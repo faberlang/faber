@@ -41,6 +41,179 @@ class EmitUnitResult {
     let list<diagnostic.Diagnostic> diagnostics
 }
 
+fn is_block_keyword(string word) → bool {
+    return word ≡ "if" or word ≡ "elif" or word ≡ "else" or word ≡ "do" or word ≡ "catch" or word ≡ "while" or word ≡ "for" or word ≡ "match" or word ≡ "switch" or word ≡ "guard" or word ≡ "fn"
+}
+
+fn is_cont_keyword(string word) → bool {
+    return word ≡ "elif" or word ≡ "else" or word ≡ "catch"
+}
+
+fn is_case_keyword(string word) → bool {
+    return word ≡ "case" or word ≡ "default"
+}
+
+fn is_assign_op(string word) → bool {
+    return word ≡ "←" or word ≡ "=" or word ≡ "+=" or word ≡ "-=" or word ≡ "*=" or word ≡ "/=" or word ≡ "%="
+}
+
+fn brace_delta_outside_literals(string line) → int {
+    ref list<b8> bs ← line.bytes()
+    mut int delta ← 0
+    mut int quote ← 0
+    mut bool in_guil ← false
+    mut int i ← 0
+
+    for ∞ while i ≺ bs.length() {
+        let int b ← (bs[i] ↦ u8) ↦ int
+
+        if in_guil {
+            if b ≡ 92 and i + 1 ≺ bs.length() {
+                i ← i + 2
+                continue
+            }
+
+            if b ≡ 0xC2 and i + 1 ≺ bs.length() {
+                let int ni ← i + 1
+
+                if ((bs[ni] ↦ u8) ↦ int) ≡ 0xBB {
+                    in_guil ← false
+                    i ← i + 2
+                    continue
+                }
+            }
+
+            i ↑
+            continue
+        }
+
+        if quote ≢ 0 {
+            if b ≡ 92 and i + 1 ≺ bs.length() {
+                i ← i + 2
+                continue
+            }
+
+            if b ≡ quote {
+                quote ← 0
+            }
+
+            i ↑
+            continue
+        }
+
+        if b ≡ 35 then break
+
+        if b ≡ 0xC2 and i + 1 ≺ bs.length() {
+            let int ni ← i + 1
+
+            if ((bs[ni] ↦ u8) ↦ int) ≡ 0xAB {
+                in_guil ← true
+                i ← i + 2
+                continue
+            }
+        }
+
+        if b ≡ 34 or b ≡ 39 or b ≡ 96 {
+            quote ← b
+            i ↑
+            continue
+        }
+
+        if b ≡ 123 {
+            delta ↑
+        }
+        elif b ≡ 125 {
+            delta ↓
+        }
+
+        i ↑
+    }
+
+    return delta
+}
+
+fn normalize_block_blank_lines(list<string> body_lines) → list<string> {
+    mut list<string> out ← []
+    mut list<bool> seen_stmt ← [false]
+    mut list<bool> last_block ← [false]
+    mut int depth ← 0
+
+    for from body_lines let raw {
+        let string trimmed ← raw.trim()
+
+        if trimmed.length() ≡ 0 then continue
+
+        if trimmed.starts_with("}") {
+            out.append(raw)
+            let int d ← brace_delta_outside_literals(trimmed)
+            depth ← depth + d
+
+            if depth ≺ 0 {
+                depth ← 0
+            }
+
+            for ∞ while seen_stmt.length() ≼ depth {
+                seen_stmt.append(false)
+                last_block.append(false)
+            }
+
+            continue
+        }
+
+        let list<string> words ← trimmed.split(" ")
+        let string word ← when words.length() ≻ 0 then words[0] else ""
+        let bool assigned ← words.length() ≽ 2 and is_assign_op(words[1])
+        let bool is_case ← ¬ assigned and is_case_keyword(word)
+        let bool is_cont ← ¬ assigned and is_cont_keyword(word)
+        let bool is_block ← ¬ assigned and ¬ is_cont and ¬ is_case and is_block_keyword(word)
+
+        if ¬ is_case and ¬ is_cont and seen_stmt[depth] and (is_block or last_block[depth]) {
+            out.append("")
+        }
+
+        out.append(raw)
+
+        if is_case {
+            seen_stmt[depth] ← true
+            last_block[depth] ← false
+        }
+        elif ¬ is_cont {
+            seen_stmt[depth] ← true
+            last_block[depth] ← is_block
+        }
+
+        let int d ← brace_delta_outside_literals(trimmed)
+
+        if d ≻ 0 {
+            mut int k ← 0
+
+            for ∞ while k ≺ d {
+                depth ↑
+
+                if depth ≺ seen_stmt.length() {
+                    seen_stmt[depth] ← false
+                    last_block[depth] ← false
+                }
+                else {
+                    seen_stmt.append(false)
+                    last_block.append(false)
+                }
+
+                k ↑
+            }
+        }
+        elif d ≺ 0 {
+            depth ← depth + d
+
+            if depth ≺ 0 {
+                depth ← 0
+            }
+        }
+    }
+
+    return out
+}
+
 fn render_fn_decl(body_lower.LoweredFn f, map<string, string> type_quals) → list<string> {
     mut list<string> lines ← []
     mut list<string> pparts ← []
@@ -60,7 +233,7 @@ fn render_fn_decl(body_lower.LoweredFn f, map<string, string> type_quals) → li
     lines.append("@ public")
     lines.append("fn §(§) → § {"(f.faber_name, pparts.join(", "), rty))
 
-    for from f.body_lines let bl {
+    for from normalize_block_blank_lines(f.body_lines) let bl {
         lines.append(bl)
     }
 
@@ -183,7 +356,7 @@ fn emit_single_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> 
         }
     }
 
-    let list<string> helpers ← call_lower.emit_needed_runtime_helpers(cenv.runtime_helpers)
+    let list<string> helpers ← normalize_block_blank_lines(call_lower.emit_needed_runtime_helpers(cenv.runtime_helpers))
     append_block(mut body_lines, helpers)
 
     for from cenv.fun_order let f {
@@ -325,7 +498,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
         }
 
         if fn_text.contains("fmt_hex_") or fn_text.contains("fmt_zero_pad") or fn_text.contains("fmt_debug_") or fn_text.contains("fmt_char_") or fn_text.contains("ci_") {
-            append_block(mut mlines, call_lower.emit_needed_runtime_helpers(cenv.runtime_helpers))
+            append_block(mut mlines, normalize_block_blank_lines(call_lower.emit_needed_runtime_helpers(cenv.runtime_helpers)))
         }
 
         append_block(mut mlines, fn_blocks)
@@ -348,6 +521,74 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
 @ public
 fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, bool prefer_multi_module) → EmitUnitResult {
     mut list<string> exported ← []
+    mut bool prequalified ← false
+
+    if prefer_multi_module {
+        mut map<string, bool> root_mods ← empty
+
+        for from root_fun_ids let fid {
+            let string rp ← cenv.ir.fun_paths.get("§"(fid)) ⁇ ""
+            let list<string> segs ← rp.split("::")
+            mut list<string> msegs ← []
+
+            if segs.length() ≻ 2 {
+                mut int si ← 1
+
+                for ∞ while si ≺ segs.length() - 1 {
+                    let string s ← segs[si]
+                    let bool is_noise ← s.starts_with("impl") or s.starts_with("<impl") or s ≡ "inst" or s ≡ "Global" or s ≡ "constant" or s.starts_with("{")
+
+                    if ¬ is_noise {
+                        msegs.append(s)
+                    }
+
+                    si ↑
+                }
+            }
+
+            let string mk ← type_lower.module_key_from_segments(msegs)
+            root_mods[mk] ← true
+        }
+
+        if root_mods.length() ≻ 1 {
+            mut map<string, string> pre_tq ← empty
+            mut map<string, string> pre_gq ← empty
+            mut map<string, string> pre_fq ← empty
+            pre_tq["__tuple__"] ← "types"
+            pre_tq["*"] ← "types"
+            pre_gq["*"] ← "types"
+
+            for from cenv.ir.fun_paths.keys() let fid_k {
+                let string rp ← cenv.ir.fun_paths[fid_k]
+                let list<string> segs ← rp.split("::")
+                mut list<string> msegs ← []
+
+                if segs.length() ≻ 2 {
+                    mut int si ← 1
+
+                    for ∞ while si ≺ segs.length() - 1 {
+                        let string s ← segs[si]
+                        let bool is_noise ← s.starts_with("impl") or s.starts_with("<impl") or s ≡ "inst" or s ≡ "Global" or s ≡ "constant" or s.starts_with("{")
+
+                        if ¬ is_noise {
+                            msegs.append(s)
+                        }
+
+                        si ↑
+                    }
+                }
+
+                let string fmk ← type_lower.module_key_from_segments(msegs)
+                let string safe_fmk ← when fmk ≡ "types" then "types_ops" else fmk
+                pre_fq[fid_k] ← safe_fmk
+            }
+
+            cenv.type_qualifiers ← pre_tq
+            cenv.global_qualifiers ← pre_gq
+            cenv.fn_qualifiers ← pre_fq
+            prequalified ← true
+        }
+    }
 
     for from root_fun_ids let fid {
         let body_lower.FnLowerResult res ← body_lower.ensure_fun_lowered(mut cenv, fid)
@@ -366,6 +607,10 @@ fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, b
     let list<string> sorted_exports ← sort via asc from exported
 
     if prefer_multi_module and mod_keys.length() ≻ 1 {
+        if prequalified {
+            return emit_multi_module(cenv, adts, mod_keys, sorted_exports)
+        }
+
         # Re-lower functions with `types.` qualification populated for every ADT, tuple class,
         # and global placed in `src/types.fab` so all body references resolve via `import from "./types"`.
         mut map<string, string> t_quals ← empty

@@ -1,0 +1,1125 @@
++++ toml
+locale = "en"
+
++++ faber
+# Reusable zero-map flat JSON tape parser for low-RSS LLBC decoding.
+# Stores parsed JSON tokens in four parallel `list<int>` arrays overwritten in
+# place between declarations, avoiding per-node `map<string, value>`,
+# `list<value>`, and `ScanResult` heap allocations on CLIF's bump arena.
+
+@ public
+const int K_NULL = 0
+
+@ public
+const int K_FALSE = 1
+
+@ public
+const int K_TRUE = 2
+
+@ public
+const int K_NUM = 3
+
+@ public
+const int K_STR = 4
+
+@ public
+const int K_ARR = 5
+
+@ public
+const int K_OBJ = 6
+
+@ public
+class JsonTape {
+    mut string src
+    mut int byte_len
+    mut bool is_ascii
+    mut bool skip_unused
+    mut int pos
+    mut bool ok
+    mut list<int> kind
+    mut list<int> a
+    mut list<int> b
+    mut list<int> next
+    mut int len
+    mut list<int> cont_bytes = []
+}
+
+@ public
+fn new_tape() → JsonTape {
+    return JsonTape { src ← "", byte_len ← 0, is_ascii ← true, skip_unused ← true, pos ← 0, ok ← true, kind ← [], a ← [], b ← [], next ← [], len ← 0 }
+}
+
+fn push_node(mut JsonTape t, int k, int a, int b) → int {
+    let int id ← t.len
+
+    if id ≺ t.kind.length() {
+        t.kind[id] ← k
+        t.a[id] ← a
+        t.b[id] ← b
+        t.next[id] ← -1
+    }
+    else {
+        t.kind.append(k)
+        t.a.append(a)
+        t.b.append(b)
+        t.next.append(-1)
+    }
+
+    t.len ← id + 1
+    return id
+}
+
+fn byte_at(ref list<b8> bv, int idx) → int {
+    return (bv[idx] ↦ u8) ↦ int
+}
+
+fn is_ws(int ch) → bool {
+    return ch ≡ 32 or ch ≡ 10 or ch ≡ 13 or ch ≡ 9
+}
+
+fn is_digit(int ch) → bool {
+    return ch ≽ 48 and ch ≼ 57
+}
+
+fn skip_ws(ref list<b8> bv, mut JsonTape t) → void {
+    for ∞ while t.pos ≺ t.byte_len {
+        if is_ws(byte_at(bv, t.pos)) {
+            t.pos ↑
+        }
+        else {
+            return
+        }
+    }
+}
+
+fn key_bytes_eq(ref list<b8> bv, int s, int e, string target) → bool {
+    ref list<b8> tb ← target.bytes()
+    let int tlen ← tb.length()
+
+    if e - s ≢ tlen then return false
+
+    mut int i ← 0
+
+    for ∞ while i ≺ tlen {
+        if byte_at(bv, s + i) ≢ byte_at(tb, i) then return false
+
+        i ↑
+    }
+
+    return true
+}
+
+fn is_skippable_key_bytes(ref list<b8> bv, int s, int e, bool skip_unused) → bool {
+    if ¬ skip_unused then return false
+
+    let int n ← e - s
+
+    if n ≡ 4 then return key_bytes_eq(bv, s, e, "span")
+
+    if n ≡ 11 then return key_bytes_eq(bv, s, e, "source_text") or key_bytes_eq(bv, s, e, "StorageLive") or key_bytes_eq(bv, s, e, "StorageDead")
+
+    if n ≡ 12 then return key_bytes_eq(bv, s, e, "PlaceMention") or key_bytes_eq(bv, s, e, "UnwindResume")
+
+    if n ≡ 15 then return key_bytes_eq(bv, s, e, "comments_before")
+
+    if n ≡ 19 then return key_bytes_eq(bv, s, e, "generated_from_span")
+
+    return false
+}
+
+fn skip_string_bytes(ref list<b8> bv, mut JsonTape t) → void {
+    if t.pos ≽ t.byte_len or byte_at(bv, t.pos) ≢ 34 {
+        t.ok ← false
+        return
+    }
+
+    t.pos ↑
+
+    for ∞ while t.pos ≺ t.byte_len {
+        let int ch ← byte_at(bv, t.pos)
+
+        if ch ≡ 34 {
+            t.pos ↑
+            return
+        }
+
+        if ch ≡ 92 {
+            t.pos ← t.pos + 2
+        }
+        else {
+            t.pos ↑
+        }
+    }
+
+    t.ok ← false
+}
+
+fn skip_value_bytes(ref list<b8> bv, mut JsonTape t) → void {
+    skip_ws(bv, mut t)
+
+    if t.pos ≽ t.byte_len {
+        t.ok ← false
+        return
+    }
+
+    let int ch ← byte_at(bv, t.pos)
+
+    if ch ≡ 34 {
+        skip_string_bytes(bv, mut t)
+        return
+    }
+
+    if ch ≡ 123 or ch ≡ 91 {
+        mut int depth ← 0
+
+        for ∞ while t.pos ≺ t.byte_len {
+            let int b ← byte_at(bv, t.pos)
+
+            if b ≡ 34 {
+                skip_string_bytes(bv, mut t)
+            }
+            elif b ≡ 123 or b ≡ 91 {
+                depth ↑
+                t.pos ↑
+            }
+            elif b ≡ 125 or b ≡ 93 {
+                depth ↓
+                t.pos ↑
+
+                if depth ≡ 0 then return
+            }
+            else {
+                t.pos ↑
+            }
+        }
+
+        t.ok ← false
+        return
+    }
+
+    for ∞ while t.pos ≺ t.byte_len {
+        let int b ← byte_at(bv, t.pos)
+
+        if is_ws(b) or b ≡ 44 or b ≡ 125 or b ≡ 93 then return
+
+        t.pos ↑
+    }
+}
+
+fn parse_str_node(ref list<b8> bv, mut JsonTape t) → int {
+    if t.pos ≽ t.byte_len or byte_at(bv, t.pos) ≢ 34 {
+        t.ok ← false
+        return -1
+    }
+
+    let int start ← t.pos + 1
+    mut int i ← start
+
+    for ∞ while i ≺ t.byte_len {
+        let int ch ← byte_at(bv, i)
+
+        if ch ≡ 34 {
+            t.pos ← i + 1
+            return push_node(mut t, K_STR, start, i)
+        }
+
+        if ch ≡ 92 {
+            i ← i + 2
+        }
+        else {
+            i ↑
+        }
+    }
+
+    t.ok ← false
+    return -1
+}
+
+fn parse_num_node(ref list<b8> bv, mut JsonTape t) → int {
+    let int start ← t.pos
+
+    for ∞ while t.pos ≺ t.byte_len {
+        let int ch ← byte_at(bv, t.pos)
+
+        if is_digit(ch) or ch ≡ 45 or ch ≡ 43 or ch ≡ 46 or ch ≡ 101 or ch ≡ 69 {
+            t.pos ↑
+        }
+        else {
+            break
+        }
+    }
+
+    if t.pos ≡ start {
+        t.ok ← false
+        return -1
+    }
+
+    let int end_pos ← t.pos
+    return push_node(mut t, K_NUM, start, end_pos)
+}
+
+fn parse_kw_node(ref list<b8> bv, mut JsonTape t, string kw, int node_kind) → int {
+    ref list<b8> kb ← kw.bytes()
+    let int klen ← kb.length()
+
+    if t.pos + klen ≻ t.byte_len {
+        t.ok ← false
+        return -1
+    }
+
+    mut int i ← 0
+
+    for ∞ while i ≺ klen {
+        if byte_at(bv, t.pos + i) ≢ byte_at(kb, i) {
+            t.ok ← false
+            return -1
+        }
+
+        i ↑
+    }
+
+    t.pos ← t.pos + klen
+    return push_node(mut t, node_kind, 0, 0)
+}
+
+fn parse_arr_node(ref list<b8> bv, mut JsonTape t) → int {
+    let int arr_id ← push_node(mut t, K_ARR, -1, 0)
+    t.pos ↑
+    skip_ws(bv, mut t)
+
+    if t.pos ≺ t.byte_len and byte_at(bv, t.pos) ≡ 93 {
+        t.pos ↑
+        return arr_id
+    }
+
+    mut int first ← -1
+    mut int prev ← -1
+    mut int count ← 0
+
+    for ∞ while t.ok and t.pos ≺ t.byte_len {
+        let int elem ← parse_val_node(bv, mut t)
+
+        if ¬ t.ok or elem ≺ 0 then return -1
+
+        if first ≺ 0 {
+            first ← elem
+        }
+        else {
+            t.next[prev] ← elem
+        }
+
+        prev ← elem
+        count ↑
+        skip_ws(bv, mut t)
+
+        if t.pos ≽ t.byte_len {
+            t.ok ← false
+            return -1
+        }
+
+        let int delim ← byte_at(bv, t.pos)
+
+        if delim ≡ 93 {
+            t.pos ↑
+            t.a[arr_id] ← first
+            t.b[arr_id] ← count
+            return arr_id
+        }
+
+        if delim ≢ 44 {
+            t.ok ← false
+            return -1
+        }
+
+        t.pos ↑
+        skip_ws(bv, mut t)
+    }
+
+    t.ok ← false
+    return -1
+}
+
+fn parse_obj_node(ref list<b8> bv, mut JsonTape t) → int {
+    let int obj_id ← push_node(mut t, K_OBJ, -1, 0)
+    t.pos ↑
+    skip_ws(bv, mut t)
+
+    if t.pos ≺ t.byte_len and byte_at(bv, t.pos) ≡ 125 {
+        t.pos ↑
+        return obj_id
+    }
+
+    mut int first ← -1
+    mut int prev ← -1
+    mut int count ← 0
+
+    for ∞ while t.ok and t.pos ≺ t.byte_len {
+        if t.pos ≽ t.byte_len or byte_at(bv, t.pos) ≢ 34 {
+            t.ok ← false
+            return -1
+        }
+
+        let int kstart ← t.pos + 1
+        mut int ki ← kstart
+
+        for ∞ while ki ≺ t.byte_len {
+            let int ch ← byte_at(bv, ki)
+
+            if ch ≡ 34 {
+                break
+            }
+
+            if ch ≡ 92 {
+                ki ← ki + 2
+            }
+            else {
+                ki ↑
+            }
+        }
+
+        if ki ≽ t.byte_len {
+            t.ok ← false
+            return -1
+        }
+
+        let int kend ← ki
+        t.pos ← ki + 1
+        skip_ws(bv, mut t)
+
+        if t.pos ≽ t.byte_len or byte_at(bv, t.pos) ≢ 58 {
+            t.ok ← false
+            return -1
+        }
+
+        t.pos ↑
+
+        if is_skippable_key_bytes(bv, kstart, kend, t.skip_unused) {
+            skip_value_bytes(bv, mut t)
+        }
+        else {
+            let int key_id ← push_node(mut t, K_STR, kstart, kend)
+            let int val_id ← parse_val_node(bv, mut t)
+
+            if ¬ t.ok or val_id ≺ 0 then return -1
+
+            t.next[key_id] ← val_id
+
+            if first ≺ 0 {
+                first ← key_id
+            }
+            else {
+                t.next[prev] ← key_id
+            }
+
+            prev ← val_id
+            count ↑
+        }
+
+        if ¬ t.ok then return -1
+
+        skip_ws(bv, mut t)
+
+        if t.pos ≽ t.byte_len {
+            t.ok ← false
+            return -1
+        }
+
+        let int delim ← byte_at(bv, t.pos)
+
+        if delim ≡ 125 {
+            t.pos ↑
+            t.a[obj_id] ← first
+            t.b[obj_id] ← count
+            return obj_id
+        }
+
+        if delim ≢ 44 {
+            t.ok ← false
+            return -1
+        }
+
+        t.pos ↑
+        skip_ws(bv, mut t)
+    }
+
+    t.ok ← false
+    return -1
+}
+
+fn parse_val_node(ref list<b8> bv, mut JsonTape t) → int {
+    skip_ws(bv, mut t)
+
+    if t.pos ≽ t.byte_len {
+        t.ok ← false
+        return -1
+    }
+
+    let int ch ← byte_at(bv, t.pos)
+
+    if ch ≡ 123 then return parse_obj_node(bv, mut t)
+
+    if ch ≡ 91 then return parse_arr_node(bv, mut t)
+
+    if ch ≡ 34 then return parse_str_node(bv, mut t)
+
+    if ch ≡ 116 then return parse_kw_node(bv, mut t, "true", K_TRUE)
+
+    if ch ≡ 102 then return parse_kw_node(bv, mut t, "false", K_FALSE)
+
+    if ch ≡ 110 then return parse_kw_node(bv, mut t, "null", K_NULL)
+
+    if ch ≡ 45 or is_digit(ch) then return parse_num_node(bv, mut t)
+
+    t.ok ← false
+    return -1
+}
+
+@ public
+fn parse_range_into(mut JsonTape t, string text, int byte_start, int byte_len, bool skip_unused) → int {
+    ref list<b8> bv ← text.bytes()
+    let int end_pos ← byte_start + byte_len
+
+    if byte_start ≺ 0 or byte_len ≼ 0 or end_pos ≻ bv.length() then return -1
+
+    t.src ← text
+    t.byte_len ← end_pos
+    t.is_ascii ← bv.length() ≡ text.length()
+    t.skip_unused ← skip_unused
+    t.pos ← byte_start
+    t.ok ← true
+    t.len ← 0
+    let int root ← parse_val_node(bv, mut t)
+    skip_ws(bv, mut t)
+
+    if ¬ t.ok or t.pos ≢ end_pos then return -1
+
+    return root
+}
+
+@ public
+fn parse_into(mut JsonTape t, string text, bool skip_unused) → int {
+    ref list<b8> bv ← text.bytes()
+    return parse_range_into(mut t, text, 0, bv.length(), skip_unused)
+}
+
+@ public
+fn node_kind(JsonTape t, int id) → int {
+    if id ≺ 0 or id ≽ t.len then return K_NULL
+
+    return t.kind[id]
+}
+
+@ public
+fn is_null(JsonTape t, int id) → bool {
+    return id ≺ 0 or node_kind(t, id) ≡ K_NULL
+}
+
+@ public
+fn is_obj(JsonTape t, int id) → bool {
+    return node_kind(t, id) ≡ K_OBJ
+}
+
+@ public
+fn is_arr(JsonTape t, int id) → bool {
+    return node_kind(t, id) ≡ K_ARR
+}
+
+@ public
+fn is_str(JsonTape t, int id) → bool {
+    return node_kind(t, id) ≡ K_STR
+}
+
+@ public
+fn is_num(JsonTape t, int id) → bool {
+    return node_kind(t, id) ≡ K_NUM
+}
+
+@ public
+fn is_bool(JsonTape t, int id) → bool {
+    let int k ← node_kind(t, id)
+    return k ≡ K_FALSE or k ≡ K_TRUE
+}
+
+@ public
+fn as_bool(JsonTape t, int id, bool fallback) → bool {
+    let int k ← node_kind(t, id)
+
+    if k ≡ K_TRUE then return true
+
+    if k ≡ K_FALSE then return false
+
+    return fallback
+}
+
+fn hex_val(int b) → int {
+    if b ≽ 48 and b ≼ 57 then return b - 48
+
+    if b ≽ 97 and b ≼ 102 then return b - 87
+
+    if b ≽ 65 and b ≼ 70 then return b - 55
+
+    return -1
+}
+
+fn append_utf8(mut list<b8> out, int cp) → void {
+    if cp ≼ 127 {
+        out.append((cp ↦ u8 ⊥ 0) ↦ b8)
+    }
+    elif cp ≼ 2047 {
+        out.append(((192 + cp / 64) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + cp % 64) ↦ u8 ⊥ 0) ↦ b8)
+    }
+    elif cp ≼ 65535 {
+        out.append(((224 + cp / 4096) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + (cp / 64) % 64) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + cp % 64) ↦ u8 ⊥ 0) ↦ b8)
+    }
+    else {
+        out.append(((240 + cp / 262144) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + (cp / 4096) % 64) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + (cp / 64) % 64) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + cp % 64) ↦ u8 ⊥ 0) ↦ b8)
+    }
+}
+
+@ public
+fn set_cont_bytes(mut JsonTape t, list<int> cb) → void {
+    t.cont_bytes ← cb
+}
+
+fn byte_to_char_offset(JsonTape t, int byte_pos) → int {
+    let int n ← t.cont_bytes.length()
+
+    if n ≡ 0 then return byte_pos
+
+    mut int delta ← 0
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        if t.cont_bytes[i] ≺ byte_pos {
+            delta ↑
+        }
+        else {
+            break
+        }
+
+        i ↑
+    }
+
+    return byte_pos - delta
+}
+
+fn match_common_str(ref list<b8> bv, int s, int e) → string {
+    let int n ← e - s
+
+    if n ≡ 1 {
+        let int b ← byte_at(bv, s)
+
+        if b ≡ 48 then return "0"
+
+        if b ≡ 49 then return "1"
+
+        if b ≡ 50 then return "2"
+
+        if b ≡ 51 then return "3"
+
+        if b ≡ 52 then return "4"
+
+        if b ≡ 53 then return "5"
+
+        if b ≡ 54 then return "6"
+
+        if b ≡ 55 then return "7"
+
+        if b ≡ 56 then return "8"
+
+        if b ≡ 57 then return "9"
+
+        return ""
+    }
+
+    if n ≡ 2 {
+        if key_bytes_eq(bv, s, e, "Ok") then return "Ok"
+
+        if key_bytes_eq(bv, s, e, "Eq") then return "Eq"
+
+        if key_bytes_eq(bv, s, e, "Ne") then return "Ne"
+
+        if key_bytes_eq(bv, s, e, "Lt") then return "Lt"
+
+        if key_bytes_eq(bv, s, e, "Le") then return "Le"
+
+        if key_bytes_eq(bv, s, e, "Gt") then return "Gt"
+
+        if key_bytes_eq(bv, s, e, "Ge") then return "Ge"
+
+        if key_bytes_eq(bv, s, e, "U8") then return "U8"
+
+        if key_bytes_eq(bv, s, e, "I8") then return "I8"
+
+        if key_bytes_eq(bv, s, e, "ty") then return "ty"
+
+        if key_bytes_eq(bv, s, e, "id") then return "id"
+
+        return ""
+    }
+
+    if n ≡ 3 {
+        if key_bytes_eq(bv, s, e, "F32") then return "F32"
+
+        if key_bytes_eq(bv, s, e, "F64") then return "F64"
+
+        if key_bytes_eq(bv, s, e, "U32") then return "U32"
+
+        if key_bytes_eq(bv, s, e, "U64") then return "U64"
+
+        if key_bytes_eq(bv, s, e, "I32") then return "I32"
+
+        if key_bytes_eq(bv, s, e, "I64") then return "I64"
+
+        if key_bytes_eq(bv, s, e, "U16") then return "U16"
+
+        if key_bytes_eq(bv, s, e, "I16") then return "I16"
+
+        if key_bytes_eq(bv, s, e, "Str") then return "Str"
+
+        if key_bytes_eq(bv, s, e, "Mut") then return "Mut"
+
+        if key_bytes_eq(bv, s, e, "Add") then return "Add"
+
+        if key_bytes_eq(bv, s, e, "Sub") then return "Sub"
+
+        if key_bytes_eq(bv, s, e, "Mul") then return "Mul"
+
+        if key_bytes_eq(bv, s, e, "Div") then return "Div"
+
+        if key_bytes_eq(bv, s, e, "Rem") then return "Rem"
+
+        if key_bytes_eq(bv, s, e, "Shl") then return "Shl"
+
+        if key_bytes_eq(bv, s, e, "Shr") then return "Shr"
+
+        if key_bytes_eq(bv, s, e, "Neg") then return "Neg"
+
+        if key_bytes_eq(bv, s, e, "Not") then return "Not"
+
+        if key_bytes_eq(bv, s, e, "Nop") then return "Nop"
+
+        if key_bytes_eq(bv, s, e, "Adt") then return "Adt"
+
+        if key_bytes_eq(bv, s, e, "Ref") then return "Ref"
+
+        if key_bytes_eq(bv, s, e, "Use") then return "Use"
+
+        if key_bytes_eq(bv, s, e, "Ptr") then return "Ptr"
+
+        if key_bytes_eq(bv, s, e, "Dyn") then return "Dyn"
+
+        if key_bytes_eq(bv, s, e, "Fun") then return "Fun"
+
+        if key_bytes_eq(bv, s, e, "Err") then return "Err"
+
+        return ""
+    }
+
+    if n ≡ 4 {
+        if key_bytes_eq(bv, s, e, "Bool") then return "Bool"
+
+        if key_bytes_eq(bv, s, e, "Char") then return "Char"
+
+        if key_bytes_eq(bv, s, e, "U128") then return "U128"
+
+        if key_bytes_eq(bv, s, e, "I128") then return "I128"
+
+        if key_bytes_eq(bv, s, e, "Copy") then return "Copy"
+
+        if key_bytes_eq(bv, s, e, "Move") then return "Move"
+
+        if key_bytes_eq(bv, s, e, "Read") then return "Read"
+
+        if key_bytes_eq(bv, s, e, "Cast") then return "Cast"
+
+        if key_bytes_eq(bv, s, e, "Call") then return "Call"
+
+        if key_bytes_eq(bv, s, e, "Loop") then return "Loop"
+
+        if key_bytes_eq(bv, s, e, "Drop") then return "Drop"
+
+        if key_bytes_eq(bv, s, e, "Enum") then return "Enum"
+
+        if key_bytes_eq(bv, s, e, "kind") then return "kind"
+
+        return ""
+    }
+
+    if n ≡ 5 {
+        if key_bytes_eq(bv, s, e, "Usize") then return "Usize"
+
+        if key_bytes_eq(bv, s, e, "Isize") then return "Isize"
+
+        if key_bytes_eq(bv, s, e, "Tuple") then return "Tuple"
+
+        if key_bytes_eq(bv, s, e, "Array") then return "Array"
+
+        if key_bytes_eq(bv, s, e, "Slice") then return "Slice"
+
+        if key_bytes_eq(bv, s, e, "Deref") then return "Deref"
+
+        if key_bytes_eq(bv, s, e, "BitOr") then return "BitOr"
+
+        if key_bytes_eq(bv, s, e, "Break") then return "Break"
+
+        if key_bytes_eq(bv, s, e, "Panic") then return "Panic"
+
+        if key_bytes_eq(bv, s, e, "Never") then return "Never"
+
+        if key_bytes_eq(bv, s, e, "Const") then return "Const"
+
+        if key_bytes_eq(bv, s, e, "Local") then return "Local"
+
+        if key_bytes_eq(bv, s, e, "Field") then return "Field"
+
+        if key_bytes_eq(bv, s, e, "Float") then return "Float"
+
+        if key_bytes_eq(bv, s, e, "Value") then return "Value"
+
+        if key_bytes_eq(bv, s, e, "Bound") then return "Bound"
+
+        if key_bytes_eq(bv, s, e, "Trait") then return "Trait"
+
+        if key_bytes_eq(bv, s, e, "Index") then return "Index"
+
+        if key_bytes_eq(bv, s, e, "Alias") then return "Alias"
+
+        if key_bytes_eq(bv, s, e, "FnPtr") then return "FnPtr"
+
+        return ""
+    }
+
+    if n ≡ 6 {
+        if key_bytes_eq(bv, s, e, "Shared") then return "Shared"
+
+        if key_bytes_eq(bv, s, e, "Scalar") then return "Scalar"
+
+        if key_bytes_eq(bv, s, e, "Assign") then return "Assign"
+
+        if key_bytes_eq(bv, s, e, "Switch") then return "Switch"
+
+        if key_bytes_eq(bv, s, e, "Return") then return "Return"
+
+        if key_bytes_eq(bv, s, e, "BitAnd") then return "BitAnd"
+
+        if key_bytes_eq(bv, s, e, "BitXor") then return "BitXor"
+
+        if key_bytes_eq(bv, s, e, "Opaque") then return "Opaque"
+
+        if key_bytes_eq(bv, s, e, "Global") then return "Global"
+
+        if key_bytes_eq(bv, s, e, "Signed") then return "Signed"
+
+        if key_bytes_eq(bv, s, e, "RawPtr") then return "RawPtr"
+
+        if key_bytes_eq(bv, s, e, "Repeat") then return "Repeat"
+
+        if key_bytes_eq(bv, s, e, "Assert") then return "Assert"
+
+        if key_bytes_eq(bv, s, e, "Clause") then return "Clause"
+
+        if key_bytes_eq(bv, s, e, "Struct") then return "Struct"
+
+        if key_bytes_eq(bv, s, e, "Unsize") then return "Unsize"
+
+        return ""
+    }
+
+    if n ≡ 7 {
+        if key_bytes_eq(bv, s, e, "Integer") then return "Integer"
+
+        if key_bytes_eq(bv, s, e, "Literal") then return "Literal"
+
+        if key_bytes_eq(bv, s, e, "UnaryOp") then return "UnaryOp"
+
+        if key_bytes_eq(bv, s, e, "Builtin") then return "Builtin"
+
+        if key_bytes_eq(bv, s, e, "Regular") then return "Regular"
+
+        if key_bytes_eq(bv, s, e, "TypeVar") then return "TypeVar"
+
+        return ""
+    }
+
+    if n ≡ 8 {
+        if key_bytes_eq(bv, s, e, "Unsigned") then return "Unsigned"
+
+        if key_bytes_eq(bv, s, e, "BinaryOp") then return "BinaryOp"
+
+        if key_bytes_eq(bv, s, e, "Continue") then return "Continue"
+
+        if key_bytes_eq(bv, s, e, "Untagged") then return "Untagged"
+
+        return ""
+    }
+
+    if n ≡ 9 {
+        if key_bytes_eq(bv, s, e, "Aggregate") then return "Aggregate"
+
+        if key_bytes_eq(bv, s, e, "TraitImpl") then return "TraitImpl"
+
+        if key_bytes_eq(bv, s, e, "Transmute") then return "Transmute"
+
+        if key_bytes_eq(bv, s, e, "RawMemory") then return "RawMemory"
+
+        return ""
+    }
+
+    if n ≡ 10 and key_bytes_eq(bv, s, e, "Projection") then return "Projection"
+
+    if n ≡ 11 {
+        if key_bytes_eq(bv, s, e, "Transparent") then return "Transparent"
+
+        if key_bytes_eq(bv, s, e, "TraitMethod") then return "TraitMethod"
+
+        return ""
+    }
+
+    if n ≡ 12 {
+        if key_bytes_eq(bv, s, e, "Deduplicated") then return "Deduplicated"
+
+        if key_bytes_eq(bv, s, e, "Discriminant") then return "Discriminant"
+
+        return ""
+    }
+
+    return ""
+}
+
+fn decode_raw_slice(JsonTape t, int s, int e, bool allow_escape) → string {
+    if e ≼ s then return ""
+
+    ref list<b8> bv ← t.src.bytes()
+    let string common ← match_common_str(bv, s, e)
+
+    if common.length() ≻ 0 then return common
+
+    mut bool has_esc ← false
+
+    if allow_escape {
+        mut int i ← s
+
+        for ∞ while i ≺ e {
+            if byte_at(bv, i) ≡ 92 {
+                has_esc ← true
+                break
+            }
+
+            i ↑
+        }
+    }
+
+    if ¬ has_esc and t.is_ascii then return t.src.slice(s, e) ⊥ ""
+
+    mut list<b8> out ← []
+    mut int pos ← s
+
+    for ∞ while pos ≺ e {
+        let int b ← byte_at(bv, pos)
+
+        if allow_escape and b ≡ 92 and pos + 1 ≺ e {
+            let int esc ← byte_at(bv, pos + 1)
+            pos ← pos + 2
+
+            if esc ≡ 34 or esc ≡ 92 or esc ≡ 47 {
+                out.append((esc ↦ u8 ⊥ 0) ↦ b8)
+            }
+            elif esc ≡ 110 {
+                out.append((10 ↦ u8 ⊥ 0) ↦ b8)
+            }
+            elif esc ≡ 114 {
+                out.append((13 ↦ u8 ⊥ 0) ↦ b8)
+            }
+            elif esc ≡ 116 {
+                out.append((9 ↦ u8 ⊥ 0) ↦ b8)
+            }
+            elif esc ≡ 98 {
+                out.append((8 ↦ u8 ⊥ 0) ↦ b8)
+            }
+            elif esc ≡ 102 {
+                out.append((12 ↦ u8 ⊥ 0) ↦ b8)
+            }
+            elif esc ≡ 117 and pos + 4 ≼ e {
+                let int d0 ← hex_val(byte_at(bv, pos))
+                let int d1 ← hex_val(byte_at(bv, pos + 1))
+                let int d2 ← hex_val(byte_at(bv, pos + 2))
+                let int d3 ← hex_val(byte_at(bv, pos + 3))
+                pos ← pos + 4
+
+                if d0 ≽ 0 and d1 ≽ 0 and d2 ≽ 0 and d3 ≽ 0 {
+                    let int hi ← d0 * 4096 + d1 * 256 + d2 * 16 + d3
+
+                    if hi ≽ 55296 and hi ≼ 56319 and pos + 6 ≼ e and byte_at(bv, pos) ≡ 92 and byte_at(bv, pos + 1) ≡ 117 {
+                        let int l0 ← hex_val(byte_at(bv, pos + 2))
+                        let int l1 ← hex_val(byte_at(bv, pos + 3))
+                        let int l2 ← hex_val(byte_at(bv, pos + 4))
+                        let int l3 ← hex_val(byte_at(bv, pos + 5))
+                        pos ← pos + 6
+
+                        if l0 ≽ 0 and l1 ≽ 0 and l2 ≽ 0 and l3 ≽ 0 {
+                            let int lo ← l0 * 4096 + l1 * 256 + l2 * 16 + l3
+                            append_utf8(mut out, 65536 + (hi - 55296) * 1024 + (lo - 56320))
+                        }
+                    }
+                    else {
+                        append_utf8(mut out, hi)
+                    }
+                }
+            }
+        }
+        else {
+            out.append(bv[pos])
+            pos ↑
+        }
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+@ public
+fn as_str(JsonTape t, int id, string fallback) → string {
+    let int k ← node_kind(t, id)
+
+    if k ≡ K_STR then return decode_raw_slice(t, t.a[id], t.b[id], true)
+
+    if k ≡ K_NUM then return decode_raw_slice(t, t.a[id], t.b[id], false)
+
+    if k ≡ K_TRUE then return "true"
+
+    if k ≡ K_FALSE then return "false"
+
+    return fallback
+}
+
+@ public
+fn as_int(JsonTape t, int id, int fallback) → int {
+    let int k ← node_kind(t, id)
+
+    if k ≡ K_NUM {
+        ref list<b8> bv ← t.src.bytes()
+        let int s ← t.a[id]
+        let int e ← t.b[id]
+
+        if e ≼ s then return fallback
+
+        mut int pos ← s
+        mut bool neg ← false
+
+        if byte_at(bv, pos) ≡ 45 {
+            neg ← true
+            pos ↑
+        }
+
+        if pos ≽ e then return fallback
+
+        mut int acc ← 0
+
+        for ∞ while pos ≺ e {
+            let int d ← byte_at(bv, pos) - 48
+
+            if d ≺ 0 or d ≻ 9 then return fallback
+
+            acc ← acc * 10 + d
+            pos ↑
+        }
+
+        return when neg then -acc else acc
+    }
+
+    if k ≡ K_STR {
+        let string s ← as_str(t, id, "")
+        return s ↦ int ⊥ fallback
+    }
+
+    return fallback
+}
+
+@ public
+fn obj_get(JsonTape t, int obj_id, string key) → int {
+    if ¬ is_obj(t, obj_id) then return -1
+
+    ref list<b8> bv ← t.src.bytes()
+    mut int cur ← t.a[obj_id]
+
+    for ∞ while cur ≽ 0 {
+        let int val_id ← t.next[cur]
+
+        if key_bytes_eq(bv, t.a[cur], t.b[cur], key) then return val_id
+
+        cur ← t.next[val_id]
+    }
+
+    return -1
+}
+
+@ public
+fn obj_first_key(JsonTape t, int obj_id) → string {
+    if ¬ is_obj(t, obj_id) then return ""
+
+    let int cur ← t.a[obj_id]
+
+    if cur ≺ 0 then return ""
+
+    return as_str(t, cur, "")
+}
+
+@ public
+fn obj_first_val(JsonTape t, int obj_id) → int {
+    if ¬ is_obj(t, obj_id) then return -1
+
+    let int cur ← t.a[obj_id]
+
+    if cur ≺ 0 then return -1
+
+    return t.next[cur]
+}
+
+@ public
+fn obj_len(JsonTape t, int obj_id) → int {
+    if ¬ is_obj(t, obj_id) then return 0
+
+    return t.b[obj_id]
+}
+
+@ public
+fn arr_len(JsonTape t, int arr_id) → int {
+    if ¬ is_arr(t, arr_id) then return 0
+
+    return t.b[arr_id]
+}
+
+@ public
+fn arr_first(JsonTape t, int arr_id) → int {
+    if ¬ is_arr(t, arr_id) then return -1
+
+    return t.a[arr_id]
+}
+
+@ public
+fn arr_get(JsonTape t, int arr_id, int idx) → int {
+    if ¬ is_arr(t, arr_id) or idx ≺ 0 or idx ≽ t.b[arr_id] then return -1
+
+    mut int cur ← t.a[arr_id]
+    mut int i ← 0
+
+    for ∞ while cur ≽ 0 and i ≺ idx {
+        cur ← t.next[cur]
+        i ↑
+    }
+
+    return cur
+}
+
+@ public
+fn elem_next(JsonTape t, int id) → int {
+    if id ≺ 0 or id ≽ t.len then return -1
+
+    return t.next[id]
+}

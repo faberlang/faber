@@ -1,0 +1,588 @@
++++ toml
+locale = "en"
+
++++ faber
+# Low-RSS byte-slice JSON parser for `decl_table.fab`.
+# Borrows UTF-8 storage via `src.bytes()` (zero-copy `ref list<b8>`), slices
+# pure-ASCII unescaped strings directly with `src.slice(s, e)`, uses a single
+# mutable cursor (zero per-node `ScanResult` allocations), and optionally skips
+# unused LLBC metadata keys (`span`, `comments_before`, `source_text`,
+# `generated_from_span`) without allocating nodes for them.
+
+class JsonCursor {
+    let string src
+    let int byte_len
+    let bool is_ascii
+    let bool skip_unused
+    mut int pos
+    mut bool ok
+    mut bool saw_wrapper
+    mut map<string, string> intern
+}
+
+@ public
+class ParseOutcome {
+    let bool ok
+    let value root
+    let bool saw_wrapper
+}
+
+fn byte_at(ref list<b8> bv, int idx) → int {
+    return (bv[idx] ↦ u8) ↦ int
+}
+
+fn skip_ws(ref list<b8> bv, mut JsonCursor c) → void {
+    for ∞ while c.pos ≺ c.byte_len {
+        let int b ← byte_at(bv, c.pos)
+
+        if b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9 {
+            c.pos ↑
+        }
+        else {
+            return
+        }
+    }
+}
+
+fn is_ws(int b) → bool {
+    return b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9
+}
+
+fn is_digit(int b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn is_skip_key(string key, bool skip_unused) → bool {
+    if ¬ skip_unused then return false
+
+    return key ≡ "span" or key ≡ "comments_before" or key ≡ "source_text" or key ≡ "generated_from_span"
+}
+
+fn is_wrapper_key(string key) → bool {
+    return key ≡ "Value" or key ≡ "Deduplicated" or key ≡ "Untagged"
+}
+
+fn intern_str(mut JsonCursor c, string s) → string {
+    if s.length() ≻ 24 then return s
+
+    if c.intern.has(s) then return c.intern[s]
+
+    if c.intern.length() ≺ 512 {
+        c.intern[s] ← s
+    }
+
+    return s
+}
+
+fn hex_digit(int b) → int {
+    if b ≽ 48 and b ≼ 57 then return b - 48
+
+    if b ≽ 97 and b ≼ 102 then return b - 87
+
+    if b ≽ 65 and b ≼ 70 then return b - 55
+
+    return -1
+}
+
+fn append_utf8_scalar(mut list<b8> out, int cp) → void {
+    if cp ≼ 127 {
+        out.append((cp ↦ u8 ⊥ 0) ↦ b8)
+    }
+    elif cp ≼ 2047 {
+        out.append(((192 + cp / 64) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + cp % 64) ↦ u8 ⊥ 0) ↦ b8)
+    }
+    elif cp ≼ 65535 {
+        out.append(((224 + cp / 4096) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + (cp / 64) % 64) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + cp % 64) ↦ u8 ⊥ 0) ↦ b8)
+    }
+    else {
+        out.append(((240 + cp / 262144) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + (cp / 4096) % 64) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + (cp / 64) % 64) ↦ u8 ⊥ 0) ↦ b8)
+        out.append(((128 + cp % 64) ↦ u8 ⊥ 0) ↦ b8)
+    }
+}
+
+fn read_hex4(ref list<b8> bv, mut JsonCursor c) → int {
+    if c.pos + 4 ≻ c.byte_len {
+        c.ok ← false
+        return -1
+    }
+
+    let int d0 ← hex_digit(byte_at(bv, c.pos))
+    let int d1 ← hex_digit(byte_at(bv, c.pos + 1))
+    let int d2 ← hex_digit(byte_at(bv, c.pos + 2))
+    let int d3 ← hex_digit(byte_at(bv, c.pos + 3))
+
+    if d0 ≺ 0 or d1 ≺ 0 or d2 ≺ 0 or d3 ≺ 0 {
+        c.ok ← false
+        return -1
+    }
+
+    c.pos ← c.pos + 4
+    return d0 * 4096 + d1 * 256 + d2 * 16 + d3
+}
+
+fn slice_raw_bytes(ref list<b8> bv, JsonCursor c, int start, int end) → string {
+    if end ≼ start then return ""
+
+    if c.is_ascii then return c.src.slice(start, end) ⊥ ""
+
+    mut list<b8> out ← []
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        out.append(bv[i])
+        i ↑
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+fn unescape_string(ref list<b8> bv, mut JsonCursor c, int start, int first_esc) → string {
+    mut list<b8> out ← []
+    mut int i ← start
+
+    for ∞ while i ≺ first_esc {
+        out.append(bv[i])
+        i ↑
+    }
+
+    c.pos ← first_esc
+
+    for ∞ while c.pos ≺ c.byte_len {
+        let int b ← byte_at(bv, c.pos)
+
+        if b ≡ 34 {
+            c.pos ↑
+            return out ↦ string ⊥ ""
+        }
+
+        if b ≢ 92 {
+            out.append(bv[c.pos])
+            c.pos ↑
+            continue
+        }
+
+        if c.pos + 1 ≽ c.byte_len {
+            c.ok ← false
+            return ""
+        }
+
+        let int esc ← byte_at(bv, c.pos + 1)
+        c.pos ← c.pos + 2
+
+        if esc ≡ 34 or esc ≡ 92 or esc ≡ 47 {
+            out.append((esc ↦ u8 ⊥ 0) ↦ b8)
+        }
+        elif esc ≡ 110 {
+            out.append((10 ↦ u8 ⊥ 0) ↦ b8)
+        }
+        elif esc ≡ 114 {
+            out.append((13 ↦ u8 ⊥ 0) ↦ b8)
+        }
+        elif esc ≡ 116 {
+            out.append((9 ↦ u8 ⊥ 0) ↦ b8)
+        }
+        elif esc ≡ 98 {
+            out.append((8 ↦ u8 ⊥ 0) ↦ b8)
+        }
+        elif esc ≡ 102 {
+            out.append((12 ↦ u8 ⊥ 0) ↦ b8)
+        }
+        elif esc ≡ 117 {
+            let int hi ← read_hex4(bv, mut c)
+
+            if hi ≺ 0 then return ""
+
+            if hi ≽ 55296 and hi ≼ 56319 {
+                if c.pos + 2 ≼ c.byte_len and byte_at(bv, c.pos) ≡ 92 and byte_at(bv, c.pos + 1) ≡ 117 {
+                    c.pos ← c.pos + 2
+                    let int lo ← read_hex4(bv, mut c)
+
+                    if lo ≽ 56320 and lo ≼ 57343 {
+                        append_utf8_scalar(mut out, 65536 + (hi - 55296) * 1024 + (lo - 56320))
+                    }
+                    else {
+                        c.ok ← false
+                        return ""
+                    }
+                }
+                else {
+                    c.ok ← false
+                    return ""
+                }
+            }
+            else {
+                append_utf8_scalar(mut out, hi)
+            }
+        }
+        else {
+            c.ok ← false
+            return ""
+        }
+    }
+
+    c.ok ← false
+    return ""
+}
+
+fn parse_string_raw(ref list<b8> bv, mut JsonCursor c) → string {
+    if c.pos ≽ c.byte_len or byte_at(bv, c.pos) ≢ 34 {
+        c.ok ← false
+        return ""
+    }
+
+    let int start ← c.pos + 1
+    mut int i ← start
+
+    for ∞ while i ≺ c.byte_len {
+        let int b ← byte_at(bv, i)
+
+        if b ≡ 34 {
+            c.pos ← i + 1
+            return slice_raw_bytes(bv, c, start, i)
+        }
+
+        if b ≡ 92 {
+            return unescape_string(bv, mut c, start, i)
+        }
+
+        i ↑
+    }
+
+    c.ok ← false
+    return ""
+}
+
+fn skip_string(ref list<b8> bv, mut JsonCursor c) → void {
+    if c.pos ≽ c.byte_len or byte_at(bv, c.pos) ≢ 34 {
+        c.ok ← false
+        return
+    }
+
+    c.pos ↑
+
+    for ∞ while c.pos ≺ c.byte_len {
+        let int b ← byte_at(bv, c.pos)
+
+        if b ≡ 34 {
+            c.pos ↑
+            return
+        }
+
+        if b ≡ 92 {
+            c.pos ← c.pos + 2
+        }
+        else {
+            c.pos ↑
+        }
+    }
+
+    c.ok ← false
+}
+
+fn skip_value(ref list<b8> bv, mut JsonCursor c) → void {
+    skip_ws(bv, mut c)
+
+    if c.pos ≽ c.byte_len {
+        c.ok ← false
+        return
+    }
+
+    let int b ← byte_at(bv, c.pos)
+
+    if b ≡ 34 {
+        skip_string(bv, mut c)
+        return
+    }
+
+    if b ≡ 123 or b ≡ 91 {
+        mut int depth ← 0
+
+        for ∞ while c.pos ≺ c.byte_len {
+            let int ch ← byte_at(bv, c.pos)
+
+            if ch ≡ 34 {
+                skip_string(bv, mut c)
+            }
+            elif ch ≡ 123 or ch ≡ 91 {
+                depth ↑
+                c.pos ↑
+            }
+            elif ch ≡ 125 or ch ≡ 93 {
+                depth ↓
+                c.pos ↑
+
+                if depth ≡ 0 then return
+            }
+            else {
+                c.pos ↑
+            }
+        }
+
+        c.ok ← false
+        return
+    }
+
+    for ∞ while c.pos ≺ c.byte_len {
+        let int ch ← byte_at(bv, c.pos)
+
+        if is_ws(ch) or ch ≡ 44 or ch ≡ 125 or ch ≡ 93 then return
+
+        c.pos ↑
+    }
+}
+
+fn parse_number(ref list<b8> bv, mut JsonCursor c) → value {
+    let int start ← c.pos
+    mut bool is_float ← false
+
+    if c.pos ≺ c.byte_len and byte_at(bv, c.pos) ≡ 45 {
+        c.pos ↑
+    }
+
+    for ∞ while c.pos ≺ c.byte_len {
+        let int b ← byte_at(bv, c.pos)
+
+        if is_digit(b) {
+            c.pos ↑
+        }
+        elif b ≡ 46 or b ≡ 101 or b ≡ 69 {
+            is_float ← true
+            c.pos ↑
+
+            if c.pos ≺ c.byte_len and (byte_at(bv, c.pos) ≡ 43 or byte_at(bv, c.pos) ≡ 45) {
+                c.pos ↑
+            }
+        }
+        else {
+            break
+        }
+    }
+
+    let string tok ← slice_raw_bytes(bv, c, start, c.pos)
+
+    if tok.length() ≡ 0 {
+        c.ok ← false
+        return null
+    }
+
+    if is_float {
+        do {
+            return (tok ↦ float) ↦ value
+        }
+        catch err {
+            let _ ? ← err
+            c.ok ← false
+            return null
+        }
+    }
+
+    if tok.length() ≼ 18 {
+        do {
+            return (tok ↦ int) ↦ value
+        }
+        catch err {
+            let _ ? ← err
+            c.ok ← false
+            return null
+        }
+    }
+
+    do {
+        let inf exact ↤ tok
+        let inf lowest ← -9223372036854775808
+        let inf highest ← 9223372036854775807
+
+        if exact ≽ lowest and exact ≼ highest then return (exact ↦ int) ↦ value
+
+        return exact ↦ value
+    }
+    catch err {
+        let _ ? ← err
+        c.ok ← false
+        return null
+    }
+}
+
+fn parse_keyword(ref list<b8> bv, mut JsonCursor c, string kw, value out) → value {
+    let ref list<b8> kb ← kw.bytes()
+    let int klen ← kb.length()
+
+    if c.pos + klen ≻ c.byte_len {
+        c.ok ← false
+        return null
+    }
+
+    mut int i ← 0
+
+    for ∞ while i ≺ klen {
+        if byte_at(bv, c.pos + i) ≢ byte_at(kb, i) {
+            c.ok ← false
+            return null
+        }
+
+        i ↑
+    }
+
+    c.pos ← c.pos + klen
+    return out
+}
+
+fn parse_array(ref list<b8> bv, mut JsonCursor c) → value {
+    c.pos ↑
+    skip_ws(bv, mut c)
+    mut list<value> out ← []
+
+    if c.pos ≺ c.byte_len and byte_at(bv, c.pos) ≡ 93 {
+        c.pos ↑
+        return out ↦ value
+    }
+
+    for ∞ while c.ok and c.pos ≺ c.byte_len {
+        out.append(parse_value(bv, mut c))
+
+        if ¬ c.ok then return null
+
+        skip_ws(bv, mut c)
+
+        if c.pos ≽ c.byte_len {
+            c.ok ← false
+            return null
+        }
+
+        let int delim ← byte_at(bv, c.pos)
+
+        if delim ≡ 93 {
+            c.pos ↑
+            return out ↦ value
+        }
+
+        if delim ≢ 44 {
+            c.ok ← false
+            return null
+        }
+
+        c.pos ↑
+        skip_ws(bv, mut c)
+    }
+
+    c.ok ← false
+    return null
+}
+
+fn parse_object(ref list<b8> bv, mut JsonCursor c) → value {
+    c.pos ↑
+    skip_ws(bv, mut c)
+    mut map<string, value> out ← empty
+
+    if c.pos ≺ c.byte_len and byte_at(bv, c.pos) ≡ 125 {
+        c.pos ↑
+        return out ↦ value
+    }
+
+    for ∞ while c.ok and c.pos ≺ c.byte_len {
+        let string raw_key ← parse_string_raw(bv, mut c)
+
+        if ¬ c.ok then return null
+
+        skip_ws(bv, mut c)
+
+        if c.pos ≽ c.byte_len or byte_at(bv, c.pos) ≢ 58 {
+            c.ok ← false
+            return null
+        }
+
+        c.pos ↑
+
+        if is_skip_key(raw_key, c.skip_unused) {
+            skip_value(bv, mut c)
+        }
+        else {
+            let string key ← intern_str(mut c, raw_key)
+
+            if is_wrapper_key(key) {
+                c.saw_wrapper ← true
+            }
+
+            let value val ← parse_value(bv, mut c)
+            out[key] ← val
+        }
+
+        if ¬ c.ok then return null
+
+        skip_ws(bv, mut c)
+
+        if c.pos ≽ c.byte_len {
+            c.ok ← false
+            return null
+        }
+
+        let int delim ← byte_at(bv, c.pos)
+
+        if delim ≡ 125 {
+            c.pos ↑
+            return out ↦ value
+        }
+
+        if delim ≢ 44 {
+            c.ok ← false
+            return null
+        }
+
+        c.pos ↑
+        skip_ws(bv, mut c)
+    }
+
+    c.ok ← false
+    return null
+}
+
+fn parse_value(ref list<b8> bv, mut JsonCursor c) → value {
+    skip_ws(bv, mut c)
+
+    if c.pos ≽ c.byte_len {
+        c.ok ← false
+        return null
+    }
+
+    let int b ← byte_at(bv, c.pos)
+
+    if b ≡ 123 then return parse_object(bv, mut c)
+
+    if b ≡ 91 then return parse_array(bv, mut c)
+
+    if b ≡ 34 {
+        let string s ← parse_string_raw(bv, mut c)
+        return intern_str(mut c, s) ↦ value
+    }
+
+    if b ≡ 116 then return parse_keyword(bv, mut c, "true", true ↦ value)
+
+    if b ≡ 102 then return parse_keyword(bv, mut c, "false", false ↦ value)
+
+    if b ≡ 110 then return parse_keyword(bv, mut c, "null", null ↦ value)
+
+    if b ≡ 45 or is_digit(b) then return parse_number(bv, mut c)
+
+    c.ok ← false
+    return null
+}
+
+@ public
+fn parse_text(string text, bool skip_unused) → ParseOutcome {
+    ref list<b8> bv ← text.bytes()
+    let int blen ← bv.length()
+    mut JsonCursor c ← JsonCursor { src ← text, byte_len ← blen, is_ascii ← blen ≡ text.length(), skip_unused ← skip_unused, pos ← 0, ok ← true, saw_wrapper ← false, intern ← empty }
+    let value root ← parse_value(bv, mut c)
+    skip_ws(bv, mut c)
+
+    if ¬ c.ok or c.pos ≢ blen {
+        return ParseOutcome { ok ← false, root ← null, saw_wrapper ← false }
+    }
+
+    return ParseOutcome { ok ← true, root ← root, saw_wrapper ← c.saw_wrapper }
+}

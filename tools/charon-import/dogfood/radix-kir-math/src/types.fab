@@ -1,0 +1,978 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+const list<bool> Builtin = [false]
+
+@ public
+const list<u8> Builtin_2 = [102, 101, 119, 32, 105, 110, 112, 117, 116, 115]
+
+@ public
+const list<u8> Builtin_3 = [97, 32, 115, 104, 111, 114, 116, 32, 112, 114, 111, 103, 114, 97, 109]
+
+@ public
+const list<u8> Builtin_4 = [5]
+
+@ public
+const list<u8> Builtin_7 = [2]
+
+@ public
+const list<u8> Builtin_8 = [4]
+
+@ public
+const list<u8> Builtin_10 = [97, 115, 115, 101, 114, 116, 105, 111, 110, 32, 102, 97, 105, 108, 101, 100, 58, 32, 116, 121, 46, 105, 115, 95, 119, 111, 114, 100, 40, 41, 32, 124, 124, 32, 116, 121, 32, 61, 61, 32, 84, 121, 58, 58, 85, 54, 52]
+
+@ public
+const u32 LN2_HI_BITS = 1060205056
+
+@ public
+const list<bool> f32_sin_Builtin = [false]
+
+@ public
+const list<u32> PIO2_PARTS = [1070141403, 3007036718, 2801216749, 424431984]
+
+@ public
+const list<u32> Builtin_13 = [10680707, 7228996, 1387004, 2578385, 16069853, 12639074, 9804092, 4427841, 16666979]
+
+@ public
+const list<u32> f32_trig_reduce_large_Builtin = [10680707, 7228996, 1387004, 2578385, 16069853, 12639074, 9804092, 4427841, 16666979]
+
+@ public
+const list<u8> Builtin_14 = [97, 32, 115, 104, 111, 114, 116, 32, 98, 108, 111, 99, 107]
+
+@ public
+const list<u8> Builtin_19 = [1]
+
+@ public
+const list<bool> f32_cos_Builtin = [true]
+
+@ public
+const list<u8> Builtin_28 = [0, 0]
+
+@ public
+const list<u8> Builtin_31 = [171, 170, 170, 190, 25, 204, 42, 50, 205, 204, 76, 62, 253, 248, 195, 177, 26, 73, 18, 190, 248, 231, 149, 49, 59, 140, 227, 61, 158, 37, 2, 49, 25, 22, 186, 189, 150, 102, 169, 176, 246, 212, 156, 61, 91, 181, 93, 177, 209, 28, 133, 189, 154, 32, 26, 177, 218, 18, 90, 61, 69, 204, 6, 176, 67, 180, 32, 189, 157, 161, 243, 48, 179, 111, 194, 60, 233, 21, 176, 47, 104, 81, 45, 188, 131, 144, 60, 175, 198, 112, 68, 59, 166, 19, 35, 172, 19, 190, 208, 185, 25, 108, 55, 45]
+
+@ public
+const list<bool> circular_sin_Builtin = [false]
+
+@ public
+const u64 circular_TWO_OVER_PI = 4603909380684499075
+
+@ public
+const u64 PIO2_1 = 4609753056924401664
+
+@ public
+const u64 PIO2_2 = 4454258360616747008
+
+@ public
+const u64 PIO2_3 = 4297306550709743731
+
+@ public
+const u64 PIO2_4 = 4053566229486013032
+
+@ public
+const list<u64> TWO_OVER_PI_WORDS = [11743562013128004905, 18169587780923219392, 15808362127397457985, 18325537948574664033, 13196794004601950944, 452944820249399836, 18311050168422213438, 16754012890938950788, 16833452818741296705, 4148332274289687028, 11278244420634880059, 2303758334597371919, 17235013589178936607, 7869616827067468215, 5712322887342352941, 8441921394348257659, 4397547296490951402, 7780917995555872008, 6197850593633725355]
+
+@ public
+const u64 PIO2_HI = 4609753056924675352
+
+@ public
+const u64 PIO2_LO = 4364452196894661639
+
+@ public
+const list<bool> circular_cos_Builtin = [true]
+
+@ public
+const list<bool> Builtin_35 = [false, true]
+
+@ public
+const list<bool> f32_sincos_Builtin = [false, true]
+
+@ public
+const list<bool> circular_sincos_Builtin = [false, true]
+
+@ public
+class Tuple2_u64_Ty {
+    mut u64 f0 = 0
+    mut Ty f1
+}
+
+@ public
+class Tuple2_Ty_Ty {
+    mut Ty f0
+    mut Ty f1
+}
+
+@ public
+class Tuple1_Ty {
+    mut Ty f0
+}
+
+@ public
+class Tuple2_V_V {
+    mut V f0
+    mut V f1
+}
+
+@ public
+class Tuple2_f32_f32 {
+    mut f32 f0 = 0.0
+    mut f32 f1 = 0.0
+}
+
+@ public
+class Tuple1_Builder {
+    mut Builder f0
+}
+
+@ public
+class Tuple2_u64_u32 {
+    mut u64 f0 = 0
+    mut u32 f1 = 0
+}
+
+@ public
+class Tuple2_Builder_V {
+    mut Builder f0
+    mut V f1
+}
+
+@ public
+class Tuple2_u64_V {
+    mut u64 f0 = 0
+    mut V f1
+}
+
+@ public
+class Tuple3_f64_f64_f64 {
+    mut f64 f0 = 0.0
+    mut f64 f1 = 0.0
+    mut f64 f2 = 0.0
+}
+
+@ public
+class Tuple1_i32 {
+    mut i32 f0 = 0
+}
+
+@ public
+class Tuple2_f64_f64 {
+    mut f64 f0 = 0.0
+    mut f64 f1 = 0.0
+}
+
+@ public
+class Tuple3_V_V_V {
+    mut V f0
+    mut V f1
+    mut V f2
+}
+
+@ public
+class Tuple4_V_V_V_V {
+    mut V f0
+    mut V f1
+    mut V f2
+    mut V f3
+}
+
+@ public
+class Tuple1_u32 {
+    mut u32 f0 = 0
+}
+
+@ public
+class Tuple1_u64 {
+    mut u64 f0 = 0
+}
+
+@ public
+class Tuple1_V {
+    mut V f0
+}
+
+@ public
+union Function {
+    Exp,
+    Exp2,
+    Log,
+    Log2,
+    Sin,
+    Cos,
+    Tanh,
+    Erf,
+    Pow,
+    Rsqrt,
+    Atan2
+}
+
+@ public
+fn mk_Function_Exp() → Function {
+    return variant Function.Exp
+}
+
+@ public
+fn mk_Function_Exp2() → Function {
+    return variant Function.Exp2
+}
+
+@ public
+fn mk_Function_Log() → Function {
+    return variant Function.Log
+}
+
+@ public
+fn mk_Function_Log2() → Function {
+    return variant Function.Log2
+}
+
+@ public
+fn mk_Function_Sin() → Function {
+    return variant Function.Sin
+}
+
+@ public
+fn mk_Function_Cos() → Function {
+    return variant Function.Cos
+}
+
+@ public
+fn mk_Function_Tanh() → Function {
+    return variant Function.Tanh
+}
+
+@ public
+fn mk_Function_Erf() → Function {
+    return variant Function.Erf
+}
+
+@ public
+fn mk_Function_Pow() → Function {
+    return variant Function.Pow
+}
+
+@ public
+fn mk_Function_Rsqrt() → Function {
+    return variant Function.Rsqrt
+}
+
+@ public
+fn mk_Function_Atan2() → Function {
+    return variant Function.Atan2
+}
+
+@ public
+class V {
+    mut u32 f0 = 0
+}
+
+@ public
+class LogParts {
+    mut V n
+    mut V f
+    mut V tail
+}
+
+@ public
+class f64_LogParts {
+    mut V n
+    mut V f
+    mut V tail
+}
+
+@ public
+union Ty {
+    F32,
+    F64,
+    U32,
+    I32,
+    U64,
+    Bool
+}
+
+@ public
+fn mk_Ty_F32() → Ty {
+    return variant Ty.F32
+}
+
+@ public
+fn mk_Ty_F64() → Ty {
+    return variant Ty.F64
+}
+
+@ public
+fn mk_Ty_U32() → Ty {
+    return variant Ty.U32
+}
+
+@ public
+fn mk_Ty_I32() → Ty {
+    return variant Ty.I32
+}
+
+@ public
+fn mk_Ty_U64() → Ty {
+    return variant Ty.U64
+}
+
+@ public
+fn mk_Ty_Bool() → Ty {
+    return variant Ty.Bool
+}
+
+@ public
+union Cmp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge
+}
+
+@ public
+fn mk_Cmp_Eq() → Cmp {
+    return variant Cmp.Eq
+}
+
+@ public
+fn mk_Cmp_Ne() → Cmp {
+    return variant Cmp.Ne
+}
+
+@ public
+fn mk_Cmp_Lt() → Cmp {
+    return variant Cmp.Lt
+}
+
+@ public
+fn mk_Cmp_Le() → Cmp {
+    return variant Cmp.Le
+}
+
+@ public
+fn mk_Cmp_Gt() → Cmp {
+    return variant Cmp.Gt
+}
+
+@ public
+fn mk_Cmp_Ge() → Cmp {
+    return variant Cmp.Ge
+}
+
+@ public
+union Op {
+    Input {
+        u32 f0
+    },
+    ConstFloat {
+        u64 f0
+    },
+    ConstInt {
+        u64 f0
+    },
+    Add {
+        V f0
+        V f1
+    },
+    Sub {
+        V f0
+        V f1
+    },
+    Mul {
+        V f0
+        V f1
+    },
+    Div {
+        V f0
+        V f1
+    },
+    Fma {
+        V f0
+        V f1
+        V f2
+    },
+    Neg {
+        V f0
+    },
+    Abs {
+        V f0
+    },
+    Sqrt {
+        V f0
+    },
+    RoundEven {
+        V f0
+    },
+    MulLo {
+        V f0
+        V f1
+    },
+    MulHi {
+        V f0
+        V f1
+    },
+    And {
+        V f0
+        V f1
+    },
+    Or {
+        V f0
+        V f1
+    },
+    Xor {
+        V f0
+        V f1
+    },
+    Not {
+        V f0
+    },
+    Shl {
+        V f0
+        V f1
+    },
+    Shr {
+        V f0
+        V f1
+    },
+    Cmp {
+        Cmp f0
+        V f1
+        V f2
+    },
+    Select {
+        V f0
+        V f1
+        V f2
+    },
+    Convert {
+        V f0
+        Ty f1
+    },
+    Bitcast {
+        V f0
+        Ty f1
+    },
+    Guard {
+        V f0
+        u32 f1
+    }
+}
+
+@ public
+fn mk_Op_Input(u32 f0) → Op {
+    return variant Op.Input { f0 ← f0 }
+}
+
+@ public
+fn mk_Op_ConstFloat(u64 f0) → Op {
+    return variant Op.ConstFloat { f0 ← f0 }
+}
+
+@ public
+fn mk_Op_ConstInt(u64 f0) → Op {
+    return variant Op.ConstInt { f0 ← f0 }
+}
+
+@ public
+fn mk_Op_Add(V f0, V f1) → Op {
+    return variant Op.Add { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Sub(V f0, V f1) → Op {
+    return variant Op.Sub { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Mul(V f0, V f1) → Op {
+    return variant Op.Mul { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Div(V f0, V f1) → Op {
+    return variant Op.Div { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Fma(V f0, V f1, V f2) → Op {
+    return variant Op.Fma { f0 ← f0, f1 ← f1, f2 ← f2 }
+}
+
+@ public
+fn mk_Op_Neg(V f0) → Op {
+    return variant Op.Neg { f0 ← f0 }
+}
+
+@ public
+fn mk_Op_Abs(V f0) → Op {
+    return variant Op.Abs { f0 ← f0 }
+}
+
+@ public
+fn mk_Op_Sqrt(V f0) → Op {
+    return variant Op.Sqrt { f0 ← f0 }
+}
+
+@ public
+fn mk_Op_RoundEven(V f0) → Op {
+    return variant Op.RoundEven { f0 ← f0 }
+}
+
+@ public
+fn mk_Op_MulLo(V f0, V f1) → Op {
+    return variant Op.MulLo { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_MulHi(V f0, V f1) → Op {
+    return variant Op.MulHi { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_And(V f0, V f1) → Op {
+    return variant Op.And { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Or(V f0, V f1) → Op {
+    return variant Op.Or { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Xor(V f0, V f1) → Op {
+    return variant Op.Xor { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Not(V f0) → Op {
+    return variant Op.Not { f0 ← f0 }
+}
+
+@ public
+fn mk_Op_Shl(V f0, V f1) → Op {
+    return variant Op.Shl { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Shr(V f0, V f1) → Op {
+    return variant Op.Shr { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Cmp(Cmp f0, V f1, V f2) → Op {
+    return variant Op.Cmp { f0 ← f0, f1 ← f1, f2 ← f2 }
+}
+
+@ public
+fn mk_Op_Select(V f0, V f1, V f2) → Op {
+    return variant Op.Select { f0 ← f0, f1 ← f1, f2 ← f2 }
+}
+
+@ public
+fn mk_Op_Convert(V f0, Ty f1) → Op {
+    return variant Op.Convert { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Bitcast(V f0, Ty f1) → Op {
+    return variant Op.Bitcast { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Op_Guard(V f0, u32 f1) → Op {
+    return variant Op.Guard { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+class Prog {
+    mut list<Ty> inputs = []
+    mut list<Op> ops = []
+    mut list<Ty> tys = []
+    mut list<V> outputs = []
+}
+
+@ public
+class Builder {
+    mut list<Ty> inputs = []
+    mut list<Op> ops = []
+    mut list<Ty> tys = []
+}
+
+@ public
+union Result_u32_string {
+    Ok {
+        u32 f0
+    },
+    Err {
+        string f0
+    }
+}
+
+@ public
+fn mk_Result_u32_string_Ok(u32 f0) → Result_u32_string {
+    return variant Result_u32_string.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_u32_string_Err(string f0) → Result_u32_string {
+    return variant Result_u32_string.Err { f0 ← f0 }
+}
+
+@ public
+union AssertKind {
+    Eq,
+    Ne,
+    Match
+}
+
+@ public
+fn mk_AssertKind_Eq() → AssertKind {
+    return variant AssertKind.Eq
+}
+
+@ public
+fn mk_AssertKind_Ne() → AssertKind {
+    return variant AssertKind.Ne
+}
+
+@ public
+fn mk_AssertKind_Match() → AssertKind {
+    return variant AssertKind.Match
+}
+
+@ public
+fn f32_exp2_Builtin() → list<Ty> {
+    return [variant Ty.F32]
+}
+
+@ public
+fn ir_select_Builtin() → Ty {
+    return variant Ty.Bool
+}
+
+@ public
+fn ir_sub_Builtin() → Ty {
+    return variant Ty.Bool
+}
+
+@ public
+fn Builtin_5() → list<f32> {
+    return [((1060205080 ↦ u32) ↦ b32) ↦ f32, ((1047920112 ↦ u32) ↦ b32) ↦ f32, ((1029920694 ↦ u32) ↦ b32) ↦ f32, ((1008571634 ↦ u32) ↦ b32) ↦ f32, ((984581199 ↦ u32) ↦ b32) ↦ f32, ((958543423 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn Builtin_6() → list<f32> {
+    return [((1060205080 ↦ u32) ↦ b32) ↦ f32, ((1047920112 ↦ u32) ↦ b32) ↦ f32, ((1029920694 ↦ u32) ↦ b32) ↦ f32, ((1008571634 ↦ u32) ↦ b32) ↦ f32, ((984581199 ↦ u32) ↦ b32) ↦ f32, ((958543423 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn ir_shr_Builtin() → Ty {
+    return variant Ty.U32
+}
+
+@ public
+fn Builtin_9() → Ty {
+    return variant Ty.U64
+}
+
+@ public
+fn ir_add_Builtin() → Ty {
+    return variant Ty.Bool
+}
+
+@ public
+fn ir_shl_Builtin() → Ty {
+    return variant Ty.U32
+}
+
+@ public
+fn Builtin_11() → Ty {
+    return variant Ty.U64
+}
+
+@ public
+fn f32_log_Builtin() → list<Ty> {
+    return [variant Ty.F32]
+}
+
+@ public
+fn Builtin_12() → list<f32> {
+    return [((1051372202 ↦ u32) ↦ b32) ↦ f32, ((3196059635 ↦ u32) ↦ b32) ↦ f32, ((1045221019 ↦ u32) ↦ b32) ↦ f32, ((3190468910 ↦ u32) ↦ b32) ↦ f32, ((1041362573 ↦ u32) ↦ b32) ↦ f32, ((3187532393 ↦ u32) ↦ b32) ↦ f32, ((1039025949 ↦ u32) ↦ b32) ↦ f32, ((3186543517 ↦ u32) ↦ b32) ↦ f32, ((1033251742 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn f32_log_parts_Builtin() → list<f32> {
+    return [((1051372202 ↦ u32) ↦ b32) ↦ f32, ((3196059635 ↦ u32) ↦ b32) ↦ f32, ((1045221019 ↦ u32) ↦ b32) ↦ f32, ((3190468910 ↦ u32) ↦ b32) ↦ f32, ((1041362573 ↦ u32) ↦ b32) ↦ f32, ((3187532393 ↦ u32) ↦ b32) ↦ f32, ((1039025949 ↦ u32) ↦ b32) ↦ f32, ((3186543517 ↦ u32) ↦ b32) ↦ f32, ((1033251742 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn LN_2() → f64 {
+    return ((4604418534313441775 ↦ u64) ↦ b64) ↦ f64
+}
+
+@ public
+fn INFINITY() → f32 {
+    return ((2139095040 ↦ u32) ↦ b32) ↦ f32
+}
+
+@ public
+fn NEG_INFINITY() → f32 {
+    return ((4286578688 ↦ u32) ↦ b32) ↦ f32
+}
+
+@ public
+fn f32_log2_Builtin() → list<Ty> {
+    return [variant Ty.F32]
+}
+
+@ public
+fn f32_trig_Builtin() → list<Ty> {
+    return [variant Ty.F32]
+}
+
+@ public
+fn TWO_OVER_PI() → f32 {
+    return ((1059256707 ↦ u32) ↦ b32) ↦ f32
+}
+
+@ public
+fn TRIG_SPLIT() → f32 {
+    return ((1207959552 ↦ u32) ↦ b32) ↦ f32
+}
+
+@ public
+fn ir_guarded_Builtin() → Ty {
+    return variant Ty.Bool
+}
+
+@ public
+fn FRAC_PI_2() → f64 {
+    return ((4609753056924675352 ↦ u64) ↦ b64) ↦ f64
+}
+
+@ public
+fn ir_mul_lo_Builtin() → Ty {
+    return variant Ty.U64
+}
+
+@ public
+fn Builtin_15() → list<f32> {
+    return [((3190467243 ↦ u32) ↦ b32) ↦ f32, ((1007192199 ↦ u32) ↦ b32) ↦ f32, ((3109030294 ↦ u32) ↦ b32) ↦ f32, ((909560691 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn Builtin_16() → list<f32> {
+    return [((3190467243 ↦ u32) ↦ b32) ↦ f32, ((1007192199 ↦ u32) ↦ b32) ↦ f32, ((3109030294 ↦ u32) ↦ b32) ↦ f32, ((909560691 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn Builtin_17() → list<f32> {
+    return [((1026206378 ↦ u32) ↦ b32) ↦ f32, ((3132492100 ↦ u32) ↦ b32) ↦ f32, ((936237107 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn Builtin_18() → list<f32> {
+    return [((1026206378 ↦ u32) ↦ b32) ↦ f32, ((3132492100 ↦ u32) ↦ b32) ↦ f32, ((936237107 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn NAN() → f32 {
+    return ((2143289344 ↦ u32) ↦ b32) ↦ f32
+}
+
+@ public
+fn f32_tanh_Builtin() → list<Ty> {
+    return [variant Ty.F32]
+}
+
+@ public
+fn Builtin_20() → list<f32> {
+    return [((3198855850 ↦ u32) ↦ b32) ↦ f32, ((1040746490 ↦ u32) ↦ b32) ↦ f32, ((3176976759 ↦ u32) ↦ b32) ↦ f32, ((1018076949 ↦ u32) ↦ b32) ↦ f32, ((3151558496 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn Builtin_21() → list<f32> {
+    return [((3198855850 ↦ u32) ↦ b32) ↦ f32, ((1040746490 ↦ u32) ↦ b32) ↦ f32, ((3176976759 ↦ u32) ↦ b32) ↦ f32, ((1018076949 ↦ u32) ↦ b32) ↦ f32, ((3151558496 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn LOG2E() → f32 {
+    return ((1069066811 ↦ u32) ↦ b32) ↦ f32
+}
+
+@ public
+fn Builtin_22() → list<f32> {
+    return [((1056964608 ↦ u32) ↦ b32) ↦ f32, ((1042983534 ↦ u32) ↦ b32) ↦ f32, ((1026206300 ↦ u32) ↦ b32) ↦ f32, ((1007224432 ↦ u32) ↦ b32) ↦ f32, ((985054111 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn f32_exp_clamped_df_Builtin() → list<f32> {
+    return [((1056964608 ↦ u32) ↦ b32) ↦ f32, ((1042983534 ↦ u32) ↦ b32) ↦ f32, ((1026206300 ↦ u32) ↦ b32) ↦ f32, ((1007224432 ↦ u32) ↦ b32) ↦ f32, ((985054111 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn f32_erf_Builtin() → list<Ty> {
+    return [variant Ty.F32]
+}
+
+@ public
+fn Builtin_23() → list<f32> {
+    return [((3200291747 ↦ u32) ↦ b32) ↦ f32, ((1038555025 ↦ u32) ↦ b32) ↦ f32, ((3168540269 ↦ u32) ↦ b32) ↦ f32, ((1001073995 ↦ u32) ↦ b32) ↦ f32, ((3126854453 ↦ u32) ↦ b32) ↦ f32, ((956004178 ↦ u32) ↦ b32) ↦ f32, ((3077376819 ↦ u32) ↦ b32) ↦ f32, ((899006328 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn Builtin_24() → list<f32> {
+    return [((3200291747 ↦ u32) ↦ b32) ↦ f32, ((1038555025 ↦ u32) ↦ b32) ↦ f32, ((3168540269 ↦ u32) ↦ b32) ↦ f32, ((1001073995 ↦ u32) ↦ b32) ↦ f32, ((3126854453 ↦ u32) ↦ b32) ↦ f32, ((956004178 ↦ u32) ↦ b32) ↦ f32, ((3077376819 ↦ u32) ↦ b32) ↦ f32, ((899006328 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn PI() → f64 {
+    return ((4614256656552045848 ↦ u64) ↦ b64) ↦ f64
+}
+
+@ public
+fn Builtin_25() → list<f32> {
+    return [((1050978008 ↦ u32) ↦ b32) ↦ f32, ((3181874371 ↦ u32) ↦ b32) ↦ f32, ((1016853780 ↦ u32) ↦ b32) ↦ f32, ((3146179364 ↦ u32) ↦ b32) ↦ f32, ((979053760 ↦ u32) ↦ b32) ↦ f32, ((3106430045 ↦ u32) ↦ b32) ↦ f32, ((938935194 ↦ u32) ↦ b32) ↦ f32, ((3065551608 ↦ u32) ↦ b32) ↦ f32, ((896932380 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn f32_erf_builtin_Builtin() → list<f32> {
+    return [((1050978008 ↦ u32) ↦ b32) ↦ f32, ((3181874371 ↦ u32) ↦ b32) ↦ f32, ((1016853780 ↦ u32) ↦ b32) ↦ f32, ((3146179364 ↦ u32) ↦ b32) ↦ f32, ((979053760 ↦ u32) ↦ b32) ↦ f32, ((3106430045 ↦ u32) ↦ b32) ↦ f32, ((938935194 ↦ u32) ↦ b32) ↦ f32, ((3065551608 ↦ u32) ↦ b32) ↦ f32, ((896932380 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn Builtin_26() → list<f32> {
+    return [((1043811348 ↦ u32) ↦ b32) ↦ f32, ((3177100645 ↦ u32) ↦ b32) ↦ f32, ((1015160817 ↦ u32) ↦ b32) ↦ f32, ((3146960282 ↦ u32) ↦ b32) ↦ f32, ((983585108 ↦ u32) ↦ b32) ↦ f32, ((3114842577 ↦ u32) ↦ b32) ↦ f32, ((950947515 ↦ u32) ↦ b32) ↦ f32, ((3083422843 ↦ u32) ↦ b32) ↦ f32, ((918721494 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn Builtin_27() → list<f32> {
+    return [((1043811348 ↦ u32) ↦ b32) ↦ f32, ((3177100645 ↦ u32) ↦ b32) ↦ f32, ((1015160817 ↦ u32) ↦ b32) ↦ f32, ((3146960282 ↦ u32) ↦ b32) ↦ f32, ((983585108 ↦ u32) ↦ b32) ↦ f32, ((3114842577 ↦ u32) ↦ b32) ↦ f32, ((950947515 ↦ u32) ↦ b32) ↦ f32, ((3083422843 ↦ u32) ↦ b32) ↦ f32, ((918721494 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn f32_pow_Builtin() → list<Ty> {
+    return [variant Ty.F32, variant Ty.F32]
+}
+
+@ public
+fn Builtin_29() → list<f32> {
+    return [((1045220557 ↦ u32) ↦ b32) ↦ f32, ((1041385806 ↦ u32) ↦ b32) ↦ f32, ((1038309961 ↦ u32) ↦ b32) ↦ f32, ((1036283090 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn f32_log2_df_Builtin() → list<f32> {
+    return [((1045220557 ↦ u32) ↦ b32) ↦ f32, ((1041385806 ↦ u32) ↦ b32) ↦ f32, ((1038309961 ↦ u32) ↦ b32) ↦ f32, ((1036283090 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn Builtin_30() → list<f32> {
+    return [((1060205080 ↦ u32) ↦ b32) ↦ f32, ((1047920112 ↦ u32) ↦ b32) ↦ f32, ((1029920694 ↦ u32) ↦ b32) ↦ f32, ((1008571634 ↦ u32) ↦ b32) ↦ f32, ((984581199 ↦ u32) ↦ b32) ↦ f32, ((958543423 ↦ u32) ↦ b32) ↦ f32]
+}
+
+@ public
+fn f32_rsqrt_Builtin() → list<Ty> {
+    return [variant Ty.F32]
+}
+
+@ public
+fn f32_atan2_Builtin() → list<Ty> {
+    return [variant Ty.F32, variant Ty.F32]
+}
+
+@ public
+fn MIN_POSITIVE() → f32 {
+    return ((8388608 ↦ u32) ↦ b32) ↦ f32
+}
+
+@ public
+fn ATAN_P() → list<Tuple2_f32_f32> {
+    return [Tuple2_f32_f32 { f0 ← ((3198855851 ↦ u32) ↦ b32) ↦ f32, f1 ← ((841665561 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1045220557 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2982410493 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3188869402 ↦ u32) ↦ b32) ↦ f32, f1 ← ((831907832 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1038322747 ↦ u32) ↦ b32) ↦ f32, f1 ← ((822224286 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3183089177 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2963891862 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1033688310 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2975708507 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3179617489 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2971279514 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1029313242 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2953235525 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3173037123 ↦ u32) ↦ b32) ↦ f32, f1 ← ((821272989 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1019375539 ↦ u32) ↦ b32) ↦ f32, f1 ← ((800069097 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3157086568 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2939981955 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((994341062 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2887979942 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3117465107 ↦ u32) ↦ b32) ↦ f32, f1 ← ((758606873 ↦ u32) ↦ b32) ↦ f32 }]
+}
+
+@ public
+fn Builtin_32() → list<Tuple2_f32_f32> {
+    return [Tuple2_f32_f32 { f0 ← ((3198855851 ↦ u32) ↦ b32) ↦ f32, f1 ← ((841665561 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1045220557 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2982410493 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3188869402 ↦ u32) ↦ b32) ↦ f32, f1 ← ((831907832 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1038322747 ↦ u32) ↦ b32) ↦ f32, f1 ← ((822224286 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3183089177 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2963891862 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1033688310 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2975708507 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3179617489 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2971279514 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1029313242 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2953235525 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3173037123 ↦ u32) ↦ b32) ↦ f32, f1 ← ((821272989 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1019375539 ↦ u32) ↦ b32) ↦ f32, f1 ← ((800069097 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3157086568 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2939981955 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((994341062 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2887979942 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3117465107 ↦ u32) ↦ b32) ↦ f32, f1 ← ((758606873 ↦ u32) ↦ b32) ↦ f32 }]
+}
+
+@ public
+fn Builtin_33() → list<Tuple2_f32_f32> {
+    return [Tuple2_f32_f32 { f0 ← ((3198855851 ↦ u32) ↦ b32) ↦ f32, f1 ← ((841665561 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1045220557 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2982410493 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3188869402 ↦ u32) ↦ b32) ↦ f32, f1 ← ((831907832 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1038322747 ↦ u32) ↦ b32) ↦ f32, f1 ← ((822224286 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3183089177 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2963891862 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1033688310 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2975708507 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3179617489 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2971279514 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1029313242 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2953235525 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3173037123 ↦ u32) ↦ b32) ↦ f32, f1 ← ((821272989 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1019375539 ↦ u32) ↦ b32) ↦ f32, f1 ← ((800069097 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3157086568 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2939981955 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((994341062 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2887979942 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3117465107 ↦ u32) ↦ b32) ↦ f32, f1 ← ((758606873 ↦ u32) ↦ b32) ↦ f32 }]
+}
+
+@ public
+fn Builtin_34() → list<Tuple2_f32_f32> {
+    return [Tuple2_f32_f32 { f0 ← ((3198855851 ↦ u32) ↦ b32) ↦ f32, f1 ← ((841665561 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1045220557 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2982410493 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3188869402 ↦ u32) ↦ b32) ↦ f32, f1 ← ((831907832 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1038322747 ↦ u32) ↦ b32) ↦ f32, f1 ← ((822224286 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3183089177 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2963891862 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1033688310 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2975708507 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3179617489 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2971279514 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1029313242 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2953235525 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3173037123 ↦ u32) ↦ b32) ↦ f32, f1 ← ((821272989 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((1019375539 ↦ u32) ↦ b32) ↦ f32, f1 ← ((800069097 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3157086568 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2939981955 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((994341062 ↦ u32) ↦ b32) ↦ f32, f1 ← ((2887979942 ↦ u32) ↦ b32) ↦ f32 }, Tuple2_f32_f32 { f0 ← ((3117465107 ↦ u32) ↦ b32) ↦ f32, f1 ← ((758606873 ↦ u32) ↦ b32) ↦ f32 }]
+}
+
+@ public
+fn f32_exp_Builtin() → list<Ty> {
+    return [variant Ty.F32]
+}
+
+@ public
+fn f64_exp2_Builtin() → list<Ty> {
+    return [variant Ty.F64]
+}
+
+@ public
+fn f64_log_Builtin() → list<Ty> {
+    return [variant Ty.F64]
+}
+
+@ public
+fn f64_MIN_POSITIVE() → f64 {
+    return ((4503599627370496 ↦ u64) ↦ b64) ↦ f64
+}
+
+@ public
+fn SQRT_2() → f64 {
+    return ((4609047870845172685 ↦ u64) ↦ b64) ↦ f64
+}
+
+@ public
+fn f64_INFINITY() → f64 {
+    return ((9218868437227405312 ↦ u64) ↦ b64) ↦ f64
+}
+
+@ public
+fn f64_NEG_INFINITY() → f64 {
+    return ((18442240474082181120 ↦ u64) ↦ b64) ↦ f64
+}
+
+@ public
+fn f64_NAN() → f64 {
+    return ((9221120237041090560 ↦ u64) ↦ b64) ↦ f64
+}
+
+@ public
+fn f64_log2_Builtin() → list<Ty> {
+    return [variant Ty.F64]
+}
+
+@ public
+fn LOG2_E() → f64 {
+    return ((4609176140021203710 ↦ u64) ↦ b64) ↦ f64
+}
+
+@ public
+fn circular_trig_Builtin() → list<Ty> {
+    return [variant Ty.F64]
+}
+
+@ public
+fn SPLIT() → f64 {
+    return ((4697254411347427328 ↦ u64) ↦ b64) ↦ f64
+}
+
+@ public
+fn f64_rsqrt_Builtin() → list<Ty> {
+    return [variant Ty.F64]
+}
+
+@ public
+fn f64_exp_Builtin() → list<Ty> {
+    return [variant Ty.F64]
+}

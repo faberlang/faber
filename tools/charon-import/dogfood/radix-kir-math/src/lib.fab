@@ -1,0 +1,127 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./types"
+
+import from "./f32"
+
+import from "./f64"
+
+import from "./circular"
+
+@ public
+fn expand_f32(types.Function l_self) → types.Prog {
+    mut types.Prog t0
+
+    for ∞ {
+        match l_self {
+            case Exp {
+            }
+            case Exp2 {
+                t0 ← f32.exp2()
+                break
+            }
+            case Log {
+                t0 ← f32.log()
+                break
+            }
+            case Log2 {
+                t0 ← f32.log2()
+                break
+            }
+            case Sin {
+                t0 ← f32.sin()
+                break
+            }
+            case Cos {
+                t0 ← f32.cos()
+                break
+            }
+            case Tanh {
+                t0 ← f32.tanh()
+                break
+            }
+            case Erf {
+                t0 ← f32.erf()
+                break
+            }
+            case Pow {
+                t0 ← f32.pow()
+                break
+            }
+            case Rsqrt {
+                t0 ← f32.rsqrt()
+                break
+            }
+            case Atan2 {
+                t0 ← f32.atan2()
+                break
+            }
+        }
+
+        t0 ← f32.exp()
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn expand_f64(types.Function l_self) → types.Prog ∪ none {
+    mut types.Prog ∪ none t0 ← null
+    mut types.Prog t2
+    mut types.Prog t3
+    mut types.Prog t4
+    mut types.Prog t5
+    mut types.Prog t6
+    mut types.Prog t7
+    mut types.Prog t8
+
+    for ∞ {
+        match l_self {
+            case Exp {
+            }
+            case Exp2 {
+                t3 ← f64.f64_exp2()
+                t0 ← t3
+                break
+            }
+            case Log {
+                t4 ← f64.f64_log()
+                t0 ← t4
+                break
+            }
+            case Log2 {
+                t5 ← f64.f64_log2()
+                t0 ← t5
+                break
+            }
+            case Sin {
+                t7 ← circular.circular_sin()
+                t0 ← t7
+                break
+            }
+            case Cos {
+                t8 ← circular.circular_cos()
+                t0 ← t8
+                break
+            }
+            case Rsqrt {
+                t6 ← f64.f64_rsqrt()
+                t0 ← t6
+                break
+            }
+            default {
+                t0 ← null
+                break
+            }
+        }
+
+        t2 ← f64.f64_exp()
+        t0 ← t2
+        break
+    }
+
+    return t0
+}

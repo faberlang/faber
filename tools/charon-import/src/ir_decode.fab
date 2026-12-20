@@ -1211,9 +1211,11 @@ fn decode_const_expr(value ce_node) → IrConstExpr {
         return IrConstExpr { kind ← "literal", lit ← inline_lit, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [], ty ← ty, raw_kind ← "Literal" }
     }
 
-    let value glb ← unwrap_node(value.get(kind, "Global"))
+    let value glb_raw ← unwrap_node(value.get(kind, "Global"))
 
-    if glb ⊨ map<string, value> {
+    if glb_raw ⊨ map<string, value> {
+        let value glb_nested ← unwrap_node(value.get(glb_raw, "Global"))
+        let value glb ← when glb_nested ⊨ map<string, value> then glb_nested else glb_raw
         return IrConstExpr { kind ← "global", lit ← null, global_def_id ← as_int(value.get(glb, "id"), -1), fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [], ty ← ty, raw_kind ← "Global" }
     }
 
@@ -1288,10 +1290,53 @@ fn decode_const_expr(value ce_node) → IrConstExpr {
         return IrConstExpr { kind ← "raw_memory", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [], ty ← ty, raw_kind ← "RawMemory" }
     }
 
-    let value rv ← value.get(kind, "Ref")
+    let value rv ← unwrap_node(value.get(kind, "Ref"))
 
     if rv ⊭ none {
-        return IrConstExpr { kind ← "ref", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [decode_const_expr(rv)], ty ← ty, raw_kind ← "Ref" }
+        let value r_inner ← when rv ⊨ list<value> and as_list(rv).length() ≽ 1 then as_list(rv)[0] else rv
+        let IrConstExpr sub ← decode_const_expr(r_inner)
+        return IrConstExpr { kind ← "ref", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [sub], ty ← ty, raw_kind ← "Ref" }
+    }
+
+    let value pv ← unwrap_node(value.get(kind, "Ptr"))
+
+    if pv ⊨ list<value> {
+        let list<value> parts ← as_list(pv)
+
+        if parts.length() ≽ 2 {
+            let IrConstExpr sub ← decode_const_expr(parts[1])
+            return IrConstExpr { kind ← "ref", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [sub], ty ← ty, raw_kind ← "Ptr" }
+        }
+    }
+
+    let value cv ← unwrap_node(value.get(kind, "Cast"))
+
+    if cv ⊨ list<value> {
+        let list<value> parts ← as_list(cv)
+
+        if parts.length() ≽ 1 {
+            let IrConstExpr sub ← decode_const_expr(parts[0])
+            return IrConstExpr { kind ← sub.kind, lit ← sub.lit, global_def_id ← sub.global_def_id, fun_def_id ← sub.fun_def_id, adt_def_id ← sub.adt_def_id, variant_id ← sub.variant_id, elements ← sub.elements, ty ← ty, raw_kind ← "Cast" }
+        }
+    }
+
+    let value prj ← unwrap_node(value.get(kind, "Projection"))
+
+    if prj ⊨ list<value> {
+        let list<value> parts ← as_list(prj)
+
+        if parts.length() ≽ 2 {
+            let value pe ← unwrap_node(parts[1])
+
+            if pe ⊨ map<string, value> and value.get(pe, "Index") ⊭ none {
+                let IrScalarLit ilit ← decode_scalar_lit(value.get(pe, "Index"))
+
+                if ilit.text ≡ "0" or ilit.text ≡ "" {
+                    let IrConstExpr base ← decode_const_expr(parts[0])
+                    return IrConstExpr { kind ← base.kind, lit ← base.lit, global_def_id ← base.global_def_id, fun_def_id ← base.fun_def_id, adt_def_id ← base.adt_def_id, variant_id ← base.variant_id, elements ← base.elements, ty ← ty, raw_kind ← "Projection" }
+                }
+            }
+        }
     }
 
     return IrConstExpr { kind ← "unknown", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [], ty ← ty, raw_kind ← first_key(kind) ⁇ "unknown" }
@@ -1514,9 +1559,11 @@ fn decode_place(value pnode) → IrPlace {
         return IrPlace { kind ← "local", local_id ← as_int(loc_v, -1), global_def_id ← -1, projs ← [], ty ← ty, valid ← true }
     }
 
-    let value glb_v ← unwrap_node(value.get(kind, "Global"))
+    let value glb_v_raw ← unwrap_node(value.get(kind, "Global"))
 
-    if glb_v ⊨ map<string, value> {
+    if glb_v_raw ⊨ map<string, value> {
+        let value glb_v_nested ← unwrap_node(value.get(glb_v_raw, "Global"))
+        let value glb_v ← when glb_v_nested ⊨ map<string, value> then glb_v_nested else glb_v_raw
         return IrPlace { kind ← "global", local_id ← -1, global_def_id ← as_int(value.get(glb_v, "id"), -1), projs ← [], ty ← ty, valid ← true }
     }
 
@@ -2790,12 +2837,9 @@ fn find_ok_in_fallback(value llbc_tree, string list_key, int def_id) → value �
 fn decode_ok_from_env(mut IrEnv env, string kind, string list_key, int def_id) → value ∪ none {
     if def_id ≺ 0 then return null
 
-    let decl_table.DeclTable ∪ none raw_tbl ← env.table
-
-    if raw_tbl ≢ null {
-        mut decl_table.DeclTable tbl ← copy raw_tbl
+    if env.table ≢ null {
+        mut decl_table.DeclTable tbl ← env.table
         let value ∪ none found ← decl_table.decode_decl_ok_by_typed_id(mut tbl, "§:§"(kind, def_id), false)
-        env.table ← tbl
         return found
     }
 

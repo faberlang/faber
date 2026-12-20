@@ -1,0 +1,1307 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./types"
+
+fn ci_hex_u32_raw(int v) → string {
+    if v ≡ 0 then return "0"
+
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    mut int n ← v
+    mut list<string> digits_out ← []
+
+    for ∞ while n ≻ 0 {
+        digits_out.append(digits[n % 16])
+        n ← n / 16
+    }
+
+    mut list<string> rev ← []
+    let int cnt ← digits_out.length()
+
+    for exclusive cnt let i { rev.append(digits_out[cnt - 1 - i]) }
+
+    return rev.join("")
+}
+
+fn fmt_zero_pad(string text, int width) → string {
+    if text.length() ≽ width then return text
+
+    mut list<string> p ← []
+
+    for exclusive (width - text.length()) { p.append("0") }
+
+    p.append(text)
+    return p.join("")
+}
+
+fn ci_hex_i64(int v) → string {
+    let i64 w ← v ↦ wrapping<i64>
+    let int vi ← w ↦ int
+
+    if vi ≽ 0 then return ci_hex_u32_raw(vi)
+
+    let int lo ← vi % 4294967296
+    let int hi ← ((vi - lo) / 4294967296) + 4294967296
+    return ci_hex_u32_raw(hi) + fmt_zero_pad(ci_hex_u32_raw(lo), 8)
+}
+
+fn ci_hex_u64(u64 v) → string {
+    let i64 s ← v ↦ wrapping<i64>
+    return ci_hex_i64(s ↦ int)
+}
+
+fn fmt_hex_lower(int v) → string { return ci_hex_i64(v) }
+
+fn fmt_hex_upper(int v) → string { return ci_hex_i64(v).uppercase() }
+
+fn ci_char_to_string(u32 cp) → string {
+    do {
+        let char ch ← cp ↦ char via code
+        return ch ↦ string
+    }
+    catch err {
+        let _ ? ← err
+        panic "invalid Unicode scalar"
+    }
+}
+
+fn fmt_char_display(u32 cp) → string { return ci_char_to_string(cp) }
+
+fn fmt_debug_str(string raw) → string {
+    mut list<string> parts ← [«"»]
+    let list<b8> bs ↤ raw
+    mut int start ← 0
+
+    for from bs at [i] let elem {
+        let int b ↤ elem ↦ u8
+
+        if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≡ 127 {
+            if i ≻ start { parts.append(bs[start ‥ i] ↦ string ⊥ "") }
+
+            if b ≡ 9 { parts.append("\\t") } elif b ≡ 10 { parts.append("\\n") } elif b ≡ 13 { parts.append("\\r") } elif b ≡ 34 { parts.append("\\\"") } elif b ≡ 92 { parts.append("\\\\") } else { parts.append("\\x" + fmt_zero_pad(ci_hex_u32_raw(b), 2)) }
+
+            start ← i + 1
+        }
+    }
+
+    if start ≺ bs.length() { parts.append(bs[start ‥ bs.length()] ↦ string ⊥ "") }
+
+    parts.append(«"»)
+    return parts.join("")
+}
+
+fn fmt_debug_char(u32 cp) → string {
+    let int v ↤ cp
+
+    if v ≡ 39 { return "'\\''" } elif v ≡ 92 { return "'\\\\'" } elif v ≡ 10 { return "'\\n'" } elif v ≡ 13 { return "'\\r'" } elif v ≡ 9 { return "'\\t'" }
+
+    return "'§'"(ci_char_to_string(cp))
+}
+
+fn ci_f32_to_le_bytes(f32 x) → list<u8> {
+    let u32 bits ← (x ↦ b32) ↦ u32
+    return [(bits % 256) ↦ u8, ((bits / 256) % 256) ↦ u8, ((bits / 65536) % 256) ↦ u8, ((bits / 16777216) % 256) ↦ u8]
+}
+
+fn ci_f32_to_be_bytes(f32 x) → list<u8> {
+    let list<u8> b ← ci_f32_to_le_bytes(x)
+    return [b[3], b[2], b[1], b[0]]
+}
+
+fn ci_f64_to_bits(f64 x) → u64 {
+    let b64 w ← x ↦ b64
+    let list<b8> bs ← w ↦ list<b8> via le
+    mut u64 bits ← 0
+    mut int i ← 7
+
+    for ∞ while i ≽ 0 {
+        let u64 byte_v ← (bs[i] ↦ u8) ↦ u64
+        bits ← (bits * 256) + byte_v
+        i ↓
+    }
+
+    return bits
+}
+
+fn ci_f64_to_le_bytes(f64 x) → list<u8> {
+    let b64 w ← x ↦ b64
+    let list<b8> bs ← w ↦ list<b8> via le
+    return [bs[0] ↦ u8, bs[1] ↦ u8, bs[2] ↦ u8, bs[3] ↦ u8, bs[4] ↦ u8, bs[5] ↦ u8, bs[6] ↦ u8, bs[7] ↦ u8]
+}
+
+fn ci_f64_to_be_bytes(f64 x) → list<u8> {
+    let list<u8> b ← ci_f64_to_le_bytes(x)
+    return [b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]]
+}
+
+fn ci_f32_copysign(f32 mag, f32 sgn) → f32 {
+    let b32 m ← (mag ↦ b32) ∧ ((0x7fff_ffff ↦ u32) ↦ b32)
+    let b32 s ← (sgn ↦ b32) ∧ ((0x8000_0000 ↦ u32) ↦ b32)
+    return (m ∨ s) ↦ f32
+}
+
+fn ci_f64_copysign(f64 mag, f64 sgn) → f64 {
+    let b64 m ← (mag ↦ b64) ∧ ((0x7fff_ffff_ffff_ffff ↦ u64) ↦ b64)
+    let b64 s ← (sgn ↦ b64) ∧ ((0x8000_0000_0000_0000 ↦ u64) ↦ b64)
+    return (m ∨ s) ↦ f64
+}
+
+@ public
+fn push(mut types.Builder l_self, types.Op op, types.Ty ty) → types.V {
+    mut types.V t0
+    mut types.V v
+    mut u32 t5 ← 0
+    mut types.Result_u32_string t6
+    mut u64 t7 ← 0
+    mut types.Op t13
+    mut types.Ty t16
+    t7 ← l_self.ops.length() ↦ wrapping<u64>
+
+    if (t7) ≽ 0 and (t7) ≼ 4294967295 {
+        let u32 __tfv ← (t7) ↦ u32 ⊥ 0
+        t6 ← types.mk_Result_u32_string_Ok(__tfv)
+    } else {
+        t6 ← types.mk_Result_u32_string_Err("TryFromIntError")
+    }
+
+    match t6 {
+        case Ok let __uv { t5 ← __uv }
+        case Err let __erv {
+            let _ ? ← __erv
+            panic "a short program"
+        }
+    }
+
+    v ← types.V { f0 ← t5 }
+    t13 ← op
+    l_self.ops.append(t13)
+    t16 ← ty
+    l_self.tys.append(t16)
+    t0 ← v
+    return t0
+}
+
+@ public
+fn new(list<types.Ty> inputs) → types.Builder {
+    mut types.Builder t0
+    mut types.Builder builder
+    mut list<types.Ty> t3 ← []
+    mut list<types.Op> t5 ← []
+    mut list<types.Ty> t6 ← []
+    mut types.Tuple2_u64_Ty ∪ none t12 ← null
+    mut u64 n ← 0
+    mut types.Ty l_ty
+    mut types.V t17
+    mut types.Op t19
+    mut u32 t20 ← 0
+    mut types.Result_u32_string t21
+    mut u64 t22 ← 0
+    mut types.Ty t25
+    t3 ← copy inputs
+
+    for ∞ {
+        t5 ← []
+        t6 ← []
+        builder ← types.Builder { inputs ← t3, ops ← t5, tys ← t6 }
+        mut int __it_idx_1 ← 0
+
+        for ∞ {
+            if __it_idx_1 ≺ (inputs).length() {
+                let _ __it_el_2 ← (inputs)[__it_idx_1]
+                t12 ← types.Tuple2_u64_Ty { f0 ← __it_idx_1 ↦ u64 ⊥ 0, f1 ← __it_el_2 }
+                __it_idx_1 ↑
+            } else {
+                t12 ← null
+            }
+
+            if (t12) ≡ null {
+                break
+            }
+
+            n ← t12.f0
+            l_ty ← t12.f1
+            t22 ← n
+
+            if (t22) ≽ 0 and (t22) ≼ 4294967295 {
+                let u32 __tfv ← (t22) ↦ u32 ⊥ 0
+                t21 ← types.mk_Result_u32_string_Ok(__tfv)
+            } else {
+                t21 ← types.mk_Result_u32_string_Err("TryFromIntError")
+            }
+
+            match t21 {
+                case Ok let __uv { t20 ← __uv }
+                case Err let __erv {
+                    let _ ? ← __erv
+                    panic "few inputs"
+                }
+            }
+
+            t19 ← types.mk_Op_Input(t20)
+            t25 ← l_ty
+            t17 ← push(mut builder, t19, t25)
+            continue
+        }
+
+        t0 ← builder
+        return t0
+        break
+        break
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn input(types.Builder l_self, u64 n) → types.V {
+    mut types.V t0
+    mut u32 t3 ← 0
+    mut types.Result_u32_string t4
+    mut u64 t5 ← 0
+    t5 ← n
+
+    if (t5) ≽ 0 and (t5) ≼ 4294967295 {
+        let u32 __tfv ← (t5) ↦ u32 ⊥ 0
+        t4 ← types.mk_Result_u32_string_Ok(__tfv)
+    } else {
+        t4 ← types.mk_Result_u32_string_Err("TryFromIntError")
+    }
+
+    match t4 {
+        case Ok let __uv { t3 ← __uv }
+        case Err let __erv {
+            let _ ? ← __erv
+            panic "few inputs"
+        }
+    }
+
+    t0 ← types.V { f0 ← t3 }
+    return t0
+}
+
+@ public
+fn fn_f32(mut types.Builder l_self, f32 l_value) → types.V {
+    mut types.V t0
+    mut types.Op t4
+    mut u64 t5 ← 0
+    mut u32 t6 ← 0
+    mut f32 t7 ← 0.0
+    mut types.Ty t8
+    t7 ← l_value
+    t6 ← ((t7) ↦ b32) ↦ u32
+    t5 ← (t6) ↦ u64
+    t4 ← types.mk_Op_ConstFloat(t5)
+    t8 ← types.mk_Ty_F32()
+    t0 ← push(mut l_self, t4, t8)
+    return t0
+}
+
+@ public
+fn ty(types.Builder l_self, types.V v) → types.Ty {
+    mut types.Ty t0
+    mut types.Ty t3
+    mut u64 t5 ← 0
+    mut u32 t6 ← 0
+    t6 ← v.f0
+    t5 ← (t6) ↦ wrapping<u64>
+    t3 ← l_self.tys[(t5) ↦ int ⊥ 0]
+    t0 ← t3
+    return t0
+}
+
+@ public
+fn same(types.Builder l_self, types.V a, types.V b) → types.Ty {
+    mut types.Ty t0
+    mut types.Ty ta
+    mut types.Ty tb
+    mut types.Tuple2_Ty_Ty t6
+    mut types.Ty t7
+    mut types.V t9
+    mut types.Ty t10
+    mut types.V t12
+    mut types.Ty left_val
+    mut types.Ty right_val
+    mut bool t18 ← false
+    mut types.AssertKind kind
+    mut types.AssertKind t22
+    mut string ∪ none t27 ← null
+    t9 ← a
+    t7 ← ty(l_self, t9)
+    t12 ← b
+    t10 ← ty(l_self, t12)
+    t6 ← types.Tuple2_Ty_Ty { f0 ← t7, f1 ← t10 }
+    ta ← t6.f0
+    tb ← t6.f1
+    left_val ← ta
+    right_val ← tb
+    t18 ← ((left_val) ≡ (right_val))
+
+    if ¬ (t18) {
+        kind ← types.mk_AssertKind_Eq()
+        t22 ← kind
+        t27 ← "operand types differ: § and §"(fmt_debug_str(«Ty»), fmt_debug_str(«Ty»))
+        panic "runtime panic"
+    }
+    else {
+    }
+
+    t0 ← ta
+    return t0
+}
+
+@ public
+fn cmp(mut types.Builder l_self, types.Cmp op, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty t5
+    mut types.V t7
+    mut types.V t8
+    mut types.Op t10
+    mut types.Cmp t11
+    mut types.V t12
+    mut types.V t13
+    mut types.Ty t14
+    t7 ← a
+    t8 ← b
+    t5 ← same(l_self, t7, t8)
+    t11 ← op
+    t12 ← a
+    t13 ← b
+    t10 ← types.mk_Op_Cmp(t11, t12, t13)
+    t14 ← types.mk_Ty_Bool()
+    t0 ← push(mut l_self, t10, t14)
+    return t0
+}
+
+@ public
+fn gt(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Cmp t5
+    mut types.V t6
+    mut types.V t7
+    t5 ← types.mk_Cmp_Gt()
+    t6 ← a
+    t7 ← b
+    t0 ← cmp(mut l_self, t5, t6, t7)
+    return t0
+}
+
+@ public
+fn select(mut types.Builder l_self, types.V cond, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty t7
+    mut types.V t9
+    mut types.Ty left_val
+    mut types.Ty right_val
+    mut bool t13 ← false
+    mut types.AssertKind kind
+    mut types.AssertKind t17
+    mut string ∪ none t22 ← null
+    mut types.Ty l_ty
+    mut types.V t25
+    mut types.V t26
+    mut types.Op t28
+    mut types.V t29
+    mut types.V t30
+    mut types.V t31
+    mut types.Ty t32
+    mut types.Ty t33
+    t9 ← cond
+    t7 ← ty(l_self, t9)
+    t33 ← types.ir_select_Builtin()
+    left_val ← t7
+    right_val ← t33
+    t13 ← ((left_val) ≡ (right_val))
+
+    if ¬ (t13) {
+        kind ← types.mk_AssertKind_Eq()
+        t17 ← kind
+        t22 ← null
+        panic "runtime panic"
+    }
+    else {
+    }
+
+    t25 ← a
+    t26 ← b
+    l_ty ← same(l_self, t25, t26)
+    t29 ← cond
+    t30 ← a
+    t31 ← b
+    t28 ← types.mk_Op_Select(t29, t30, t31)
+    t32 ← l_ty
+    t0 ← push(mut l_self, t28, t32)
+    return t0
+}
+
+@ public
+fn lt(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Cmp t5
+    mut types.V t6
+    mut types.V t7
+    t5 ← types.mk_Cmp_Lt()
+    t6 ← a
+    t7 ← b
+    t0 ← cmp(mut l_self, t5, t6, t7)
+    return t0
+}
+
+@ public
+fn is_float(types.Ty l_self) → bool {
+    mut bool t0 ← false
+
+    for ∞ {
+        match l_self {
+            case F32 {
+            }
+            case F64 {
+            }
+            default {
+                t0 ← false
+                break
+            }
+        }
+
+        t0 ← true
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn round_even(mut types.Builder l_self, types.V a) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t5
+    mut bool t6 ← false
+    mut types.Ty t7
+    mut types.Op t9
+    mut types.V t10
+    mut types.Ty t11
+    t5 ← a
+    l_ty ← ty(l_self, t5)
+    t7 ← l_ty
+    t6 ← is_float(t7)
+    t10 ← a
+    t9 ← types.mk_Op_RoundEven(t10)
+    t11 ← l_ty
+    t0 ← push(mut l_self, t9, t11)
+    return t0
+}
+
+@ public
+fn sub(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut types.Ty left_val
+    mut types.Ty right_val
+    mut bool t13 ← false
+    mut types.AssertKind kind
+    mut types.AssertKind t17
+    mut string ∪ none t22 ← null
+    mut types.Op t24
+    mut types.V t25
+    mut types.V t26
+    mut types.Ty t27
+    mut types.Ty t28
+    t6 ← a
+    t7 ← b
+    l_ty ← same(l_self, t6, t7)
+    t28 ← types.ir_sub_Builtin()
+    left_val ← l_ty
+    right_val ← t28
+    t13 ← ((left_val) ≡ (right_val))
+
+    if ¬ (t13) {
+        t25 ← a
+        t26 ← b
+        t24 ← types.mk_Op_Sub(t25, t26)
+        t27 ← l_ty
+        t0 ← push(mut l_self, t24, t27)
+        return t0
+    }
+    else {
+    }
+
+    kind ← types.mk_AssertKind_Ne()
+    t17 ← kind
+    t22 ← null
+    panic "runtime panic"
+}
+
+@ public
+fn fn_float(types.Builder l_self, types.V a, types.V b) → types.Ty {
+    mut types.Ty t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut bool t8 ← false
+    mut types.Ty t9
+    t6 ← a
+    t7 ← b
+    l_ty ← same(l_self, t6, t7)
+    t9 ← l_ty
+    t8 ← is_float(t9)
+
+    if ¬ (t8) {
+        panic "runtime panic"
+    }
+    else {
+    }
+
+    t0 ← l_ty
+    return t0
+}
+
+@ public
+fn fma(mut types.Builder l_self, types.V a, types.V b, types.V c) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t7
+    mut types.V t8
+    mut types.Ty t11
+    mut types.V t13
+    mut types.Ty left_val
+    mut types.Ty right_val
+    mut bool t17 ← false
+    mut types.AssertKind kind
+    mut types.AssertKind t21
+    mut string ∪ none t26 ← null
+    mut types.Op t28
+    mut types.V t29
+    mut types.V t30
+    mut types.V t31
+    mut types.Ty t32
+    t7 ← a
+    t8 ← b
+    l_ty ← fn_float(l_self, t7, t8)
+    t13 ← c
+    t11 ← ty(l_self, t13)
+    left_val ← t11
+    right_val ← l_ty
+    t17 ← ((left_val) ≡ (right_val))
+
+    if ¬ (t17) {
+        kind ← types.mk_AssertKind_Eq()
+        t21 ← kind
+        t26 ← null
+        panic "runtime panic"
+    }
+    else {
+    }
+
+    t29 ← a
+    t30 ← b
+    t31 ← c
+    t28 ← types.mk_Op_Fma(t29, t30, t31)
+    t32 ← l_ty
+    t0 ← push(mut l_self, t28, t32)
+    return t0
+}
+
+@ public
+fn convert(mut types.Builder l_self, types.V a, types.Ty to) → types.V {
+    mut types.V t0
+    mut types.Op t5
+    mut types.V t6
+    mut types.Ty t7
+    mut types.Ty t8
+    t6 ← a
+    t7 ← to
+    t5 ← types.mk_Op_Convert(t6, t7)
+    t8 ← to
+    t0 ← push(mut l_self, t5, t8)
+    return t0
+}
+
+@ public
+fn fn_u32(mut types.Builder l_self, u32 l_value) → types.V {
+    mut types.V t0
+    mut types.Op t4
+    mut u64 t5 ← 0
+    mut u32 t6 ← 0
+    mut types.Ty t7
+    t6 ← l_value
+    t5 ← (t6) ↦ u64
+    t4 ← types.mk_Op_ConstInt(t5)
+    t7 ← types.mk_Ty_U32()
+    t0 ← push(mut l_self, t4, t7)
+    return t0
+}
+
+@ public
+fn is_word(types.Ty l_self) → bool {
+    mut bool t0 ← false
+
+    for ∞ {
+        match l_self {
+            case U32 {
+            }
+            case I32 {
+            }
+            default {
+                t0 ← false
+                break
+            }
+        }
+
+        t0 ← true
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn shr(mut types.Builder l_self, types.V a, types.V l_count) → types.V {
+    mut types.V t0
+    mut types.Ty t6
+    mut types.V t8
+    mut types.Ty left_val
+    mut types.Ty right_val
+    mut bool t12 ← false
+    mut types.AssertKind kind
+    mut types.AssertKind t16
+    mut string ∪ none t21 ← null
+    mut types.Ty l_ty
+    mut types.V t24
+    mut bool t25 ← false
+    mut types.Ty t26
+    mut bool t27 ← false
+    mut types.Op t31
+    mut types.V t32
+    mut types.V t33
+    mut types.Ty t34
+    mut types.Ty t35
+    mut types.Ty t36
+    mut string t39 ← ""
+    t8 ← l_count
+    t6 ← ty(l_self, t8)
+    t36 ← types.ir_shr_Builtin()
+    left_val ← t6
+    right_val ← t36
+    t12 ← ((left_val) ≡ (right_val))
+
+    if ¬ (t12) {
+        kind ← types.mk_AssertKind_Eq()
+        t16 ← kind
+        t21 ← null
+        panic "runtime panic"
+    }
+    else {
+    }
+
+    t24 ← a
+    l_ty ← ty(l_self, t24)
+    t26 ← l_ty
+    t25 ← is_word(t26)
+
+    if ¬ (t25) {
+        t35 ← types.Builtin_9()
+        t27 ← ((l_ty) ≡ (t35))
+        t39 ← "assertion failed: ty.is_word() || ty == Ty::U64"
+    }
+    else {
+    }
+
+    t32 ← a
+    t33 ← l_count
+    t31 ← types.mk_Op_Shr(t32, t33)
+    t34 ← l_ty
+    t0 ← push(mut l_self, t31, t34)
+    return t0
+}
+
+@ public
+fn shr_by(mut types.Builder l_self, types.V a, u32 l_count) → types.V {
+    mut types.V t0
+    mut types.V l_count_2
+    mut u32 t6 ← 0
+    mut types.V t8
+    mut types.V t9
+    t6 ← l_count
+    l_count_2 ← fn_u32(mut l_self, t6)
+    t8 ← a
+    t9 ← l_count_2
+    t0 ← shr(mut l_self, t8, t9)
+    return t0
+}
+
+@ public
+fn fn_i32(mut types.Builder l_self, i32 l_value) → types.V {
+    mut types.V t0
+    mut types.Op t4
+    mut u64 t5 ← 0
+    mut u32 t6 ← 0
+    mut i32 t7 ← 0
+    mut types.Ty t8
+    t7 ← l_value
+    t6 ← ((t7) ↦ b32) ↦ u32
+    t5 ← (t6) ↦ u64
+    t4 ← types.mk_Op_ConstInt(t5)
+    t8 ← types.mk_Ty_I32()
+    t0 ← push(mut l_self, t4, t8)
+    return t0
+}
+
+@ public
+fn add(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut types.Ty left_val
+    mut types.Ty right_val
+    mut bool t13 ← false
+    mut types.AssertKind kind
+    mut types.AssertKind t17
+    mut string ∪ none t22 ← null
+    mut types.Op t24
+    mut types.V t25
+    mut types.V t26
+    mut types.Ty t27
+    mut types.Ty t28
+    t6 ← a
+    t7 ← b
+    l_ty ← same(l_self, t6, t7)
+    t28 ← types.ir_add_Builtin()
+    left_val ← l_ty
+    right_val ← t28
+    t13 ← ((left_val) ≡ (right_val))
+
+    if ¬ (t13) {
+        t25 ← a
+        t26 ← b
+        t24 ← types.mk_Op_Add(t25, t26)
+        t27 ← l_ty
+        t0 ← push(mut l_self, t24, t27)
+        return t0
+    }
+    else {
+    }
+
+    kind ← types.mk_AssertKind_Ne()
+    t17 ← kind
+    t22 ← null
+    panic "runtime panic"
+}
+
+@ public
+fn shl(mut types.Builder l_self, types.V a, types.V l_count) → types.V {
+    mut types.V t0
+    mut types.Ty t6
+    mut types.V t8
+    mut types.Ty left_val
+    mut types.Ty right_val
+    mut bool t12 ← false
+    mut types.AssertKind kind
+    mut types.AssertKind t16
+    mut string ∪ none t21 ← null
+    mut types.Ty l_ty
+    mut types.V t24
+    mut bool t25 ← false
+    mut types.Ty t26
+    mut bool t27 ← false
+    mut types.Op t31
+    mut types.V t32
+    mut types.V t33
+    mut types.Ty t34
+    mut types.Ty t35
+    mut types.Ty t36
+    mut string t39 ← ""
+    t8 ← l_count
+    t6 ← ty(l_self, t8)
+    t36 ← types.ir_shl_Builtin()
+    left_val ← t6
+    right_val ← t36
+    t12 ← ((left_val) ≡ (right_val))
+
+    if ¬ (t12) {
+        kind ← types.mk_AssertKind_Eq()
+        t16 ← kind
+        t21 ← null
+        panic "runtime panic"
+    }
+    else {
+    }
+
+    t24 ← a
+    l_ty ← ty(l_self, t24)
+    t26 ← l_ty
+    t25 ← is_word(t26)
+
+    if ¬ (t25) {
+        t35 ← types.Builtin_11()
+        t27 ← ((l_ty) ≡ (t35))
+        t39 ← "assertion failed: ty.is_word() || ty == Ty::U64"
+    }
+    else {
+    }
+
+    t32 ← a
+    t33 ← l_count
+    t31 ← types.mk_Op_Shl(t32, t33)
+    t34 ← l_ty
+    t0 ← push(mut l_self, t31, t34)
+    return t0
+}
+
+@ public
+fn shl_by(mut types.Builder l_self, types.V a, u32 l_count) → types.V {
+    mut types.V t0
+    mut types.V l_count_2
+    mut u32 t6 ← 0
+    mut types.V t8
+    mut types.V t9
+    t6 ← l_count
+    l_count_2 ← fn_u32(mut l_self, t6)
+    t8 ← a
+    t9 ← l_count_2
+    t0 ← shl(mut l_self, t8, t9)
+    return t0
+}
+
+@ public
+fn bitcast(mut types.Builder l_self, types.V a, types.Ty to) → types.V {
+    mut types.V t0
+    mut types.Op t5
+    mut types.V t6
+    mut types.Ty t7
+    mut types.Ty t8
+    t6 ← a
+    t7 ← to
+    t5 ← types.mk_Op_Bitcast(t6, t7)
+    t8 ← to
+    t0 ← push(mut l_self, t5, t8)
+    return t0
+}
+
+@ public
+fn mul(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut types.Op t9
+    mut types.V t10
+    mut types.V t11
+    mut types.Ty t12
+    t6 ← a
+    t7 ← b
+    l_ty ← fn_float(l_self, t6, t7)
+    t10 ← a
+    t11 ← b
+    t9 ← types.mk_Op_Mul(t10, t11)
+    t12 ← l_ty
+    t0 ← push(mut l_self, t9, t12)
+    return t0
+}
+
+@ public
+fn finish(types.Builder l_self, list<types.V> outputs) → types.Prog {
+    mut types.Prog t0
+    mut list<types.Ty> t3 ← []
+    mut list<types.Op> t4 ← []
+    mut list<types.Ty> t5 ← []
+    mut list<types.V> t6 ← []
+    t3 ← l_self.inputs
+    t4 ← l_self.ops
+    t5 ← l_self.tys
+    t6 ← copy outputs
+    t0 ← types.Prog { inputs ← t3, ops ← t4, tys ← t5, outputs ← t6 }
+    return t0
+}
+
+@ public
+fn f32_bits(mut types.Builder l_self, u32 l_bits) → types.V {
+    mut types.V t0
+    mut types.Op t4
+    mut u64 t5 ← 0
+    mut u32 t6 ← 0
+    mut types.Ty t7
+    t6 ← l_bits
+    t5 ← (t6) ↦ u64
+    t4 ← types.mk_Op_ConstFloat(t5)
+    t7 ← types.mk_Ty_F32()
+    t0 ← push(mut l_self, t4, t7)
+    return t0
+}
+
+@ public
+fn neg(mut types.Builder l_self, types.V a) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t5
+    mut bool t6 ← false
+    mut types.Ty t7
+    mut types.Op t9
+    mut types.V t10
+    mut types.Ty t11
+    t5 ← a
+    l_ty ← ty(l_self, t5)
+    t7 ← l_ty
+    t6 ← is_float(t7)
+    t10 ← a
+    t9 ← types.mk_Op_Neg(t10)
+    t11 ← l_ty
+    t0 ← push(mut l_self, t9, t11)
+    return t0
+}
+
+@ public
+fn eq(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Cmp t5
+    mut types.V t6
+    mut types.V t7
+    t5 ← types.mk_Cmp_Eq()
+    t6 ← a
+    t7 ← b
+    t0 ← cmp(mut l_self, t5, t6, t7)
+    return t0
+}
+
+@ public
+fn ne(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Cmp t5
+    mut types.V t6
+    mut types.V t7
+    t5 ← types.mk_Cmp_Ne()
+    t6 ← a
+    t7 ← b
+    t0 ← cmp(mut l_self, t5, t6, t7)
+    return t0
+}
+
+@ public
+fn abs(mut types.Builder l_self, types.V a) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t5
+    mut bool t6 ← false
+    mut types.Ty t7
+    mut types.Op t9
+    mut types.V t10
+    mut types.Ty t11
+    t5 ← a
+    l_ty ← ty(l_self, t5)
+    t7 ← l_ty
+    t6 ← is_float(t7)
+    t10 ← a
+    t9 ← types.mk_Op_Abs(t10)
+    t11 ← l_ty
+    t0 ← push(mut l_self, t9, t11)
+    return t0
+}
+
+@ public
+fn ge(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Cmp t5
+    mut types.V t6
+    mut types.V t7
+    t5 ← types.mk_Cmp_Ge()
+    t6 ← a
+    t7 ← b
+    t0 ← cmp(mut l_self, t5, t6, t7)
+    return t0
+}
+
+@ public
+fn fn_f64(mut types.Builder l_self, f64 l_value) → types.V {
+    mut types.V t0
+    mut types.Op t4
+    mut u64 t5 ← 0
+    mut f64 t6 ← 0.0
+    mut types.Ty t7
+    t6 ← l_value
+    t5 ← ci_f64_to_bits(t6)
+    t4 ← types.mk_Op_ConstFloat(t5)
+    t7 ← types.mk_Ty_F64()
+    t0 ← push(mut l_self, t4, t7)
+    return t0
+}
+
+@ public
+fn bitwise(types.Builder l_self, types.V a, types.V b) → types.Ty {
+    mut types.Ty t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut bool t8 ← false
+    mut types.Ty t9
+    t6 ← a
+    t7 ← b
+    l_ty ← same(l_self, t6, t7)
+    t9 ← l_ty
+    t8 ← is_float(t9)
+    t0 ← l_ty
+    return t0
+}
+
+@ public
+fn fn_and(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut types.Op t9
+    mut types.V t10
+    mut types.V t11
+    mut types.Ty t12
+    t6 ← a
+    t7 ← b
+    l_ty ← bitwise(l_self, t6, t7)
+    t10 ← a
+    t11 ← b
+    t9 ← types.mk_Op_And(t10, t11)
+    t12 ← l_ty
+    t0 ← push(mut l_self, t9, t12)
+    return t0
+}
+
+@ public
+fn fn_or(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut types.Op t9
+    mut types.V t10
+    mut types.V t11
+    mut types.Ty t12
+    t6 ← a
+    t7 ← b
+    l_ty ← bitwise(l_self, t6, t7)
+    t10 ← a
+    t11 ← b
+    t9 ← types.mk_Op_Or(t10, t11)
+    t12 ← l_ty
+    t0 ← push(mut l_self, t9, t12)
+    return t0
+}
+
+@ public
+fn mul_lo(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut bool t8 ← false
+    mut types.Ty t9
+    mut bool t10 ← false
+    mut types.Op t14
+    mut types.V t15
+    mut types.V t16
+    mut types.Ty t17
+    mut types.Ty t18
+    mut string t21 ← ""
+    t6 ← a
+    t7 ← b
+    l_ty ← same(l_self, t6, t7)
+    t9 ← l_ty
+    t8 ← is_word(t9)
+
+    if ¬ (t8) {
+        t18 ← types.ir_mul_lo_Builtin()
+        t10 ← ((l_ty) ≡ (t18))
+        t21 ← "assertion failed: ty.is_word() || ty == Ty::U64"
+    }
+    else {
+    }
+
+    t15 ← a
+    t16 ← b
+    t14 ← types.mk_Op_MulLo(t15, t16)
+    t17 ← l_ty
+    t0 ← push(mut l_self, t14, t17)
+    return t0
+}
+
+@ public
+fn mul_hi(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut bool t8 ← false
+    mut types.Op t10
+    mut types.V t11
+    mut types.V t12
+    mut types.Ty t13
+    t6 ← a
+    t7 ← b
+    l_ty ← same(l_self, t6, t7)
+
+    match l_ty {
+        case U32 {
+            t8 ← true
+        }
+        case U64 {
+            t8 ← true
+        }
+        default {
+            t8 ← false
+        }
+    }
+
+    t11 ← a
+    t12 ← b
+    t10 ← types.mk_Op_MulHi(t11, t12)
+    t13 ← l_ty
+    t0 ← push(mut l_self, t10, t13)
+    return t0
+}
+
+@ public
+fn fn_not(mut types.Builder l_self, types.V a) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t5
+    mut bool t6 ← false
+    mut types.Ty t7
+    mut types.Op t9
+    mut types.V t10
+    mut types.Ty t11
+    t5 ← a
+    l_ty ← ty(l_self, t5)
+    t7 ← l_ty
+    t6 ← is_float(t7)
+    t10 ← a
+    t9 ← types.mk_Op_Not(t10)
+    t11 ← l_ty
+    t0 ← push(mut l_self, t9, t11)
+    return t0
+}
+
+@ public
+fn div(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut types.Op t9
+    mut types.V t10
+    mut types.V t11
+    mut types.Ty t12
+    t6 ← a
+    t7 ← b
+    l_ty ← fn_float(l_self, t6, t7)
+    t10 ← a
+    t11 ← b
+    t9 ← types.mk_Op_Div(t10, t11)
+    t12 ← l_ty
+    t0 ← push(mut l_self, t9, t12)
+    return t0
+}
+
+@ public
+fn sqrt(mut types.Builder l_self, types.V a) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t5
+    mut bool t6 ← false
+    mut types.Ty t7
+    mut types.Op t9
+    mut types.V t10
+    mut types.Ty t11
+    t5 ← a
+    l_ty ← ty(l_self, t5)
+    t7 ← l_ty
+    t6 ← is_float(t7)
+    t10 ← a
+    t9 ← types.mk_Op_Sqrt(t10)
+    t11 ← l_ty
+    t0 ← push(mut l_self, t9, t11)
+    return t0
+}
+
+@ public
+fn fn_le(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Cmp t5
+    mut types.V t6
+    mut types.V t7
+    t5 ← types.mk_Cmp_Le()
+    t6 ← a
+    t7 ← b
+    t0 ← cmp(mut l_self, t5, t6, t7)
+    return t0
+}
+
+@ public
+fn xor(mut types.Builder l_self, types.V a, types.V b) → types.V {
+    mut types.V t0
+    mut types.Ty l_ty
+    mut types.V t6
+    mut types.V t7
+    mut types.Op t9
+    mut types.V t10
+    mut types.V t11
+    mut types.Ty t12
+    t6 ← a
+    t7 ← b
+    l_ty ← bitwise(l_self, t6, t7)
+    t10 ← a
+    t11 ← b
+    t9 ← types.mk_Op_Xor(t10, t11)
+    t12 ← l_ty
+    t0 ← push(mut l_self, t9, t12)
+    return t0
+}
+
+@ public
+fn fn_u64(mut types.Builder l_self, u64 l_value) → types.V {
+    mut types.V t0
+    mut types.Op t4
+    mut u64 t5 ← 0
+    mut types.Ty t6
+    t5 ← l_value
+    t4 ← types.mk_Op_ConstInt(t5)
+    t6 ← types.mk_Ty_U64()
+    t0 ← push(mut l_self, t4, t6)
+    return t0
+}
+
+@ public
+fn ir_ty(types.Prog l_self, types.V v) → types.Ty {
+    mut types.Ty t0
+    mut types.Ty t3
+    mut u64 t5 ← 0
+    mut u32 t6 ← 0
+    t6 ← v.f0
+    t5 ← (t6) ↦ wrapping<u64>
+    t3 ← l_self.tys[(t5) ↦ int ⊥ 0]
+    t0 ← t3
+    return t0
+}
+
+@ public
+fn cl_93_p0_fn592(types.Prog cb0_c0, types.Tuple1_V tupled_args) → types.Ty {
+    mut types.Ty t0
+    mut types.V v
+    mut types.V t5
+    v ← tupled_args.f0
+    t5 ← v
+    t0 ← ir_ty(cb0_c0, t5)
+    return t0
+}
+
+@ public
+fn output_tys(types.Prog l_self) → list<types.Ty> {
+    mut list<types.Ty> t0 ← []
+    mut int __it_idx_1 ← 0
+    mut list<types.Ty> __col_2 ← []
+
+    for from l_self.outputs let __itv_2 {
+        __col_2.append(cl_93_p0_fn592(l_self, types.Tuple1_V { f0 ← __itv_2 }))
+    }
+
+    t0 ← __col_2
+    return t0
+}

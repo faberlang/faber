@@ -68,6 +68,8 @@ import from "./inventory"
 
 import from "./ir_decode"
 
+import from "./ir_tape_decode"
+
 import from "./lexer_import"
 
 import from "./lower_calls"
@@ -877,7 +879,7 @@ fn should_try_unified_core(cli.CliOptions opts, diagnostic.Diagnostic scalar_dia
             let list<int> fids ← parse_fun_def_ids(resolved_ids)
 
             if fids.length() ≡ 1 {
-                mut ir_decode.IrEnv ir_env ← ir_decode.build_env_from_table(mut tbl)
+                mut ir_decode.IrEnv ir_env ← ir_tape_decode.build_env_from_table(mut tbl)
                 let ir_decode.IrFunDecl ∪ none fd ← ir_decode.get_fun_decl(mut ir_env, fids[0])
 
                 if fd ≢ null {
@@ -907,7 +909,7 @@ fn run_unified_translate(cli.CliOptions opts, validate.ValidatedInput summary, v
         return translate_fail(opts.command, diagnostic.make_diagnostic("lower", "empty_selection", null, null, "unified lowering requires at least one resolved function root"), diagnostic.EXIT_DATA_ERR)
     }
 
-    let ir_decode.IrEnv ir_env ← ir_decode.build_env_from_table(mut tbl)
+    let ir_decode.IrEnv ir_env ← ir_tape_decode.build_env_from_table(mut tbl)
     let bool strict_flag ← opts.mode ≢ null and opts.mode ≡ "strict"
     mut body_lower.CoreLowerEnv cenv ← body_lower.new_core_env(ir_env, ¬ strict_flag, strict_flag)
     cenv.boundaries ← boundaries

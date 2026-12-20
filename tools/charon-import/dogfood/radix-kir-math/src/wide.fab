@@ -1,0 +1,66 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./types"
+
+import from "./ir"
+
+@ public
+fn wide_horner(mut types.Builder b, types.V x, list<f64> coeffs) → types.V {
+    mut types.V t0
+    mut types.V acc
+    mut f64 t6 ← 0.0
+    mut u64 t7 ← 0
+    mut u64 t8 ← 0
+    mut u64 t10 ← 0
+    mut list<u64> t17
+    mut u64 t18 ← 0
+    mut u64 t19 ← 0
+    mut u64 t21 ← 0
+    mut f64 ∪ none t23 ← null
+    mut f64 c ← 0.0
+    mut types.V c_2
+    mut f64 t29 ← 0.0
+    mut types.V t30
+    mut types.V t32
+    mut types.V t33
+    mut types.V t34
+    t8 ← coeffs.length() ↦ wrapping<u64>
+    t10 ← t8 - 1
+    t7 ← t10
+    t6 ← coeffs[t7]
+    acc ← ir.fn_f64(mut b, t6)
+    t19 ← coeffs.length() ↦ wrapping<u64>
+    t21 ← t19 - 1
+    t18 ← t21
+    mut int __it_idx_1 ← 0
+    mut int __it_rev_2 ← (coeffs.take(t18 ↦ int ⊥ 0) ⊥ []).length()
+
+    for ∞ {
+        if __it_rev_2 ≻ 0 {
+            __it_rev_2 ↓
+            t23 ← (coeffs.take(t18 ↦ int ⊥ 0) ⊥ [])[__it_rev_2]
+        }
+        else {
+            t23 ← null
+        }
+
+        if t23 ≡ null {
+            break
+        }
+
+        c ← t23
+        t29 ← c
+        c_2 ← ir.fn_f64(mut b, t29)
+        t32 ← acc
+        t33 ← x
+        t34 ← c_2
+        t30 ← ir.fma(mut b, t32, t33, t34)
+        acc ← t30
+        continue
+    }
+
+    t0 ← acc
+    return t0
+}
