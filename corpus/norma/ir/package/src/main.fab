@@ -364,6 +364,43 @@ main {
     assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + bad_body + suffix, limits) ≡ "invalid"
     let string missing_identity ← "{\"source\":\"x.fab\",\"document\":\"x.ir\",\"imports\":[],\"providers\":[]}"
     assert error_kind(prefix + missing_identity + suffix, limits) ≡ "invalid"
+
+    let string digest ← "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    assert package.is_sha256_hex(digest)
+    assert ¬ package.is_sha256_hex("0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef")
+    assert ¬ package.is_sha256_hex("abc")
+    let string digested_mod ← "{\"source\":\"a.fab\",\"segments\":[\"a\"],\"document\":\"a.ir\",\"imports\":[],\"providers\":[],\"module_digest\":\"" + digest + "\"}"
+    let string digested_wire ← "{\"version\":1,\"manifest\":null,\"entry\":\"a.fab\",\"device\":null,\"hir_encoding\":\"bfab\",\"hir_bfab_version\":1,\"modules\":[" + digested_mod + suffix
+    assert check(digested_wire, limits)
+
+    do {
+        let package.Package digested ← package.decode(digested_wire, limits)
+        let list<package.ModuleHandle> dmods ← package.modules(digested)
+        let string ∪ none got_digest ← package.module_digest(dmods[0])
+        assert got_digest ≢ null and got_digest ≡ digest
+        let string ∪ none got_enc ← package.hir_encoding(digested)
+        assert got_enc ≢ null and got_enc ≡ "bfab"
+        let int ∪ none got_ver ← package.hir_bfab_version(digested)
+        assert got_ver ≢ null and got_ver ≡ 1
+
+        let package.Package legacy ← package.decode(prefix + a + suffix, limits)
+        let list<package.ModuleHandle> lmods ← package.modules(legacy)
+        assert package.module_digest(lmods[0]) ≡ null
+        assert package.hir_encoding(legacy) ≡ null
+        assert package.hir_bfab_version(legacy) ≡ null
+    }
+    catch err { panic "module_digest or bfab metadata access failed" }
+
+    let string bad_digest ← "{\"source\":\"a.fab\",\"segments\":[\"a\"],\"document\":\"a.ir\",\"imports\":[],\"providers\":[],\"module_digest\":\"NOT-HEX\"}"
+    assert error_kind(prefix + bad_digest + suffix, limits) ≡ "invalid"
+    let string bad_digest_type ← "{\"source\":\"a.fab\",\"segments\":[\"a\"],\"document\":\"a.ir\",\"imports\":[],\"providers\":[],\"module_digest\":123}"
+    assert error_kind(prefix + bad_digest_type + suffix, limits) ≡ "invalid"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"hir_encoding\":\"bfab\",\"modules\":[]}", limits) ≡ "invalid"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"hir_encoding\":\"bfab\",\"hir_bfab_version\":2,\"modules\":[]}", limits) ≡ "invalid"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"hir_encoding\":\"text\",\"hir_bfab_version\":1,\"modules\":[]}", limits) ≡ "invalid"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"hir_encoding\":\"cbor\",\"modules\":[]}", limits) ≡ "invalid"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"hir_bfab_version\":1,\"modules\":[]}", limits) ≡ "invalid"
+    assert check("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"hir_encoding\":\"text\",\"modules\":[]}", limits)
 }
 
 +++ text stdout
