@@ -675,10 +675,10 @@ impl LibraryResolver {
         from_module: &ResolvedLibraryModule,
         specifier: &str,
     ) -> Result<Option<ResolvedLibraryModule>, LibraryResolveError> {
-        if specifier.starts_with("./")
-            || specifier.starts_with("../")
-            || specifier.starts_with("norma/")
-        {
+        if specifier.starts_with("./") || specifier.starts_with("../") {
+            return resolve_relative_from_library(from_module, specifier);
+        }
+        if specifier.starts_with("norma/") {
             return self.resolve(specifier);
         }
         let Some((raw_provider, module_path)) = specifier.split_once(':') else {
@@ -921,6 +921,189 @@ fn installed_provider_source_root(
         });
     }
     Ok(source_root)
+}
+
+/// Resolve a relative import inside a library module while confining the target to that
+/// library's own source root.
+///
+/// WHY: Multi-file `library_home` packages (such as generated pure-Faber libraries) import
+/// intra-package siblings via `./adts` or `./adapters/foo`, and nested submodules may reach
+/// back up with `../adts`. Both lexical and canonical containment checks enforce the source
+/// root boundary so escaping `../` paths and escaping symlinks stay rejected.
+fn resolve_relative_from_library(
+    from_module: &ResolvedLibraryModule,
+    specifier: &str,
+) -> Result<Option<ResolvedLibraryModule>, LibraryResolveError> {
+    if crate::source_files::is_proba_source_path(Path::new(specifier)) {
+        return Err(LibraryResolveError::ProviderSpecifierInvalid {
+            specifier: specifier.to_owned(),
+            reason: ".proba files are test sources and cannot be imported".to_owned(),
+        });
+    }
+    let Some(source_root) = library_source_root(from_module) else {
+        return Ok(None);
+    };
+    let Some(parent) = from_module.interface_path.parent() else {
+        return Ok(None);
+    };
+
+    let raw_candidate = parent.join(specifier);
+    let norm_source_root = crate::paths::normalize_path(&source_root);
+    let norm_raw = crate::paths::normalize_path(&raw_candidate);
+    if !norm_raw.starts_with(&norm_source_root) {
+        return Err(LibraryResolveError::ProviderSpecifierInvalid {
+            specifier: specifier.to_owned(),
+            reason: "relative import resolves outside library source root".to_owned(),
+        });
+    }
+
+    let Some(target) = crate::import_graph::resolve_module_candidates(&raw_candidate) else {
+        let expected_path = if norm_raw.extension().is_some() {
+            norm_raw
+        } else {
+            norm_raw.with_extension("fab")
+        };
+        return Err(LibraryResolveError::ModuleUnknown {
+            specifier: specifier.to_owned(),
+            package: from_module.package.clone(),
+            expected_path,
+            known_modules: known_modules(&source_root),
+        });
+    };
+
+    if crate::source_files::is_proba_source_path(&target) {
+        return Err(LibraryResolveError::ProviderSpecifierInvalid {
+            specifier: specifier.to_owned(),
+            reason: ".proba files are test sources and cannot be imported".to_owned(),
+        });
+    }
+
+    let canonical_source_root = std::fs::canonicalize(&source_root).map_err(|error| {
+        LibraryResolveError::ProviderSpecifierInvalid {
+            specifier: specifier.to_owned(),
+            reason: format!("cannot canonicalize library source root: {error}"),
+        }
+    })?;
+    let canonical_target = std::fs::canonicalize(&target).map_err(|error| {
+        LibraryResolveError::ProviderSpecifierInvalid {
+            specifier: specifier.to_owned(),
+            reason: format!("cannot canonicalize relative import target: {error}"),
+        }
+    })?;
+    if !canonical_target.starts_with(&canonical_source_root) {
+        return Err(LibraryResolveError::ProviderSpecifierInvalid {
+            specifier: specifier.to_owned(),
+            reason: "relative import resolves outside library source root".to_owned(),
+        });
+    }
+
+    let segments = relative_module_segments(&canonical_source_root, &canonical_target, specifier)?;
+    Ok(Some(ResolvedLibraryModule::new(
+        from_module.package.clone(),
+        segments,
+        target,
+    )))
+}
+
+/// Recover the source root owning `from_module`.
+///
+/// Prefers matching `from_module.module_path` against the tail of `interface_path` so a
+/// manifestless checkout nested under a consumer package never climbs into the consumer's
+/// `faber.toml`. Falls back to `find_package_root` when `module_path` is empty (such as
+/// fingerprint byte scans).
+fn library_source_root(from_module: &ResolvedLibraryModule) -> Option<PathBuf> {
+    if !from_module.module_path.is_empty()
+        && let Some(root) = derive_source_root_from_module_path(
+            &from_module.interface_path,
+            &from_module.module_path,
+        )
+    {
+        return Some(root);
+    }
+    let lib_root = radix_module::program::find_package_root(&from_module.interface_path)?;
+    let lib_manifest = crate::manifest::read_manifest(&lib_root.join(crate::MANIFEST_FILE)).ok()?;
+    let source_root = lib_root.join(&lib_manifest.paths.source);
+    let norm_root = crate::paths::normalize_path(&source_root);
+    let norm_file = crate::paths::normalize_path(&from_module.interface_path);
+    (source_root.is_dir() && norm_file.starts_with(&norm_root)).then_some(source_root)
+}
+
+/// Strip matching trailing `module_path` segments from `interface_path` to find the source root.
+fn derive_source_root_from_module_path(
+    interface_path: &Path,
+    module_path: &[String],
+) -> Option<PathBuf> {
+    let last = module_path.last()?;
+    if interface_path.extension().and_then(|ext| ext.to_str()) != Some("fab") {
+        return None;
+    }
+    let stem = interface_path.file_stem().and_then(|s| s.to_str())?;
+    let mut cursor = interface_path.parent()?;
+    let remaining = if stem == last.as_str() {
+        &module_path[..module_path.len() - 1]
+    } else if matches!(stem, "main" | "mod") {
+        module_path
+    } else {
+        return None;
+    };
+    for segment in remaining.iter().rev() {
+        if cursor.file_name().and_then(|name| name.to_str()) != Some(segment.as_str()) {
+            return None;
+        }
+        cursor = cursor.parent()?;
+    }
+    cursor.is_dir().then(|| cursor.to_path_buf())
+}
+
+/// Derive validated provider-relative module segments from a canonicalized target inside
+/// `canonical_source_root`.
+fn relative_module_segments(
+    canonical_source_root: &Path,
+    canonical_target: &Path,
+    specifier: &str,
+) -> Result<Vec<String>, LibraryResolveError> {
+    let relative = canonical_target
+        .strip_prefix(canonical_source_root)
+        .map_err(|_| LibraryResolveError::ProviderSpecifierInvalid {
+            specifier: specifier.to_owned(),
+            reason: "relative import resolves outside library source root".to_owned(),
+        })?;
+    if relative.extension().and_then(|ext| ext.to_str()) != Some("fab") {
+        return Err(LibraryResolveError::ProviderSpecifierInvalid {
+            specifier: specifier.to_owned(),
+            reason: "relative library import must resolve to a .fab module".to_owned(),
+        });
+    }
+    let stem_path = relative.with_extension("");
+    let mut segments = Vec::new();
+    for component in stem_path.components() {
+        let std::path::Component::Normal(raw) = component else {
+            return Err(LibraryResolveError::ProviderSpecifierInvalid {
+                specifier: specifier.to_owned(),
+                reason: "module path must not contain empty, dot, or dot-dot segments".to_owned(),
+            });
+        };
+        let Some(segment) = raw.to_str() else {
+            return Err(LibraryResolveError::ProviderSpecifierInvalid {
+                specifier: specifier.to_owned(),
+                reason: "module path segment must be valid UTF-8".to_owned(),
+            });
+        };
+        if !is_valid_module_segment(segment) {
+            return Err(LibraryResolveError::ProviderSpecifierInvalid {
+                specifier: specifier.to_owned(),
+                reason: "module path must not contain empty, dot, or dot-dot segments".to_owned(),
+            });
+        }
+        segments.push(segment.to_owned());
+    }
+    if segments.is_empty() {
+        return Err(LibraryResolveError::ProviderSpecifierInvalid {
+            specifier: specifier.to_owned(),
+            reason: "module path segment must not be empty".to_owned(),
+        });
+    }
+    Ok(segments)
 }
 
 /// Accept only nonempty ASCII alphanumeric/underscore/hyphen module segments.
