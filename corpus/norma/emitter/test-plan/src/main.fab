@@ -26,11 +26,11 @@ fn make_case(int def_id, string name, list<string> suite, list<test_plan.Resolve
 
 fn check_hir_inventory() → void ⇥ string {
     let string fixture ← hir_fixture()
-    let string interner ← "(interner \"Salve, Munde!\" \"helper\" \"case_name\" \"outer\" \"inner\" \"skip_r\" \"future_r\" \"smoke\" \"linux\")"
-    let string test_meta ← "(test \"case_name\" (suite \"outer\" \"inner\") (modifiers (expected-failure) (only) (measure) (skip \"skip_r\") (future \"future_r\") (tag \"smoke\") (only-in \"linux\") (timeout +5) (repeat +3) (flaky +2)) (boundary 1 3) (span 10 42) " + "#false (hook-bodies (hook-body 0 1 " + "#false) (hook-body 3 5 " + "#true)))"
-    let string helper_item ← "(item 1 (def user 0) (annotations) (function \"helper\" (type-params) (parameters) " + "#nil " + "#nil " + "#nil " + "#nil sync-finite (flags " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false) " + "#nil) (span 0 5))"
-    let string test_item ← "(item 2 (def user 1) (annotations) (function \"case_name\" (type-params) (parameters) " + "#nil " + "#nil " + "#nil " + "#nil async-finite (flags " + "#true " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false) " + test_meta + ") (span 10 42))"
-    let string doc ← fixture.replace("(interner \"Salve, Munde!\")", interner).replace("(items)\n    (\n      block", "(items " + helper_item + " " + test_item + ")\n    (\n      block")
+    let string interner ← «(interner "Salve, Munde!" "helper" "case_name" "outer" "inner" "skip_r" "future_r" "smoke" "linux")»
+    let string test_meta ← «(test "case_name" (suite "outer" "inner") (modifiers (expected-failure) (only) (measure) (skip "skip_r") (future "future_r") (tag "smoke") (only-in "linux") (timeout +5) (repeat +3) (flaky +2)) (boundary 1 3) (span 10 42) #false (hook-bodies (hook-body 0 1 #false) (hook-body 3 5 #true)))»
+    let string helper_item ← «(item 1 (def user 0) (annotations) (function "helper" (type-params) (parameters) #nil #nil #nil #nil sync-finite (flags #false #false #false #false #false #false #false #false #false #false) #nil) (span 0 5))»
+    let string test_item ← «(item 2 (def user 1) (annotations) (function "case_name" (type-params) (parameters) #nil #nil #nil #nil async-finite (flags #true #false #false #false #false #false #false #false #false #false) §) (span 10 42))»(test_meta)
+    let string doc ← fixture.replace(«(interner "Salve, Munde!")», interner).replace("(items)\n    (\n      block", "(items § §)\n    (\n      block"(helper_item, test_item))
 
     let sexp.Limits wire ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
     let envelope.Limits budget ← envelope.Limits { wire = wire, sections = 10 }
@@ -113,55 +113,54 @@ fn check_focus_and_planning() → void ⇥ string {
     assert plan.focused_cases ≡ 1
     assert plan.focused_units.length() ≡ 1 and plan.focused_units[0] ≡ "src/lib.__test__.fab"
 
-    let test_plan.TestDisposition d0 ← plan.units[0].cases[0].disposition
-
-    match d0 {
-        case Skipped let reason, source {
-            assert reason ≡ test_plan.SOLUM_SKIP_REASON
-            assert source ≡ "solum"
-        }
-        case _ {
-            panic "expected inline case skipped by solum"
-        }
-    }
-
-    let test_plan.TestDisposition d1 ← plan.units[1].cases[0].disposition
-
-    match d1 {
-        case Run let timeout_secs, repeats, expect_failure, only_in {
-            assert timeout_secs ≡ null and repeats ≡ 1 and ¬ expect_failure and only_in ≡ null
-        }
-        case _ {
-            panic "expected focused case selected"
-        }
-    }
-
-    let test_plan.TestDisposition d2 ← plan.units[2].cases[0].disposition
-
-    match d2 {
-        case Skipped let reason, source {
-            assert reason ≡ test_plan.SOLUM_SKIP_REASON
-            assert source ≡ "solum"
-        }
-        case _ {
-            panic "expected test_file case skipped by solum"
-        }
-    }
+    assert_skipped(plan.units[0].cases[0].disposition, test_plan.SOLUM_SKIP_REASON, "solum")
+    assert_run_plain(plan.units[1].cases[0].disposition)
+    assert_skipped(plan.units[2].cases[0].disposition, test_plan.SOLUM_SKIP_REASON, "solum")
 
     let package.TestFocus ext_focus ← package.TestFocus { focused = true, focused_units = ["src/other.fab"], total_cases = 2, focused_cases = 1 }
     let test_plan.PackageTestPlan focused_slice ← test_plan.plan_package_tests([mod_unit], test_plan.PlanOptions {}, ext_focus)
     assert focused_slice.focused
-    let test_plan.TestDisposition ds ← focused_slice.units[0].cases[0].disposition
+    assert_skipped(focused_slice.units[0].cases[0].disposition, test_plan.SOLUM_SKIP_REASON, "solum")
 
-    match ds {
+    check_forbid_and_errors(mod_unit, sec_unit, file_unit)
+}
+
+fn assert_skipped(test_plan.TestDisposition disp, string expected_reason, string expected_source) → void {
+    match disp {
         case Skipped let reason, source {
-            assert reason ≡ test_plan.SOLUM_SKIP_REASON and source ≡ "solum"
+            assert reason ≡ expected_reason
+            assert source ≡ expected_source
         }
         case _ {
-            panic "expected external package_focus skip"
+            panic "expected Skipped disposition"
         }
     }
+}
 
+fn assert_run_plain(test_plan.TestDisposition disp) → void {
+    match disp {
+        case Run let timeout_secs, repeats, expect_failure, only_in {
+            assert timeout_secs ≡ null and repeats ≡ 1 and ¬ expect_failure and only_in ≡ null
+        }
+        case _ {
+            panic "expected Run disposition"
+        }
+    }
+}
+
+fn assert_refused(test_plan.TestDisposition disp, string expected_code, string expected_message) → void {
+    match disp {
+        case Refused let refusal {
+            assert refusal.code ≡ expected_code
+            assert refusal.message ≡ expected_message
+        }
+        case _ {
+            panic "expected Refused disposition"
+        }
+    }
+}
+
+fn check_forbid_and_errors(test_plan.UnitTestInput mod_unit, test_plan.UnitTestInput sec_unit, test_plan.UnitTestInput file_unit) → void ⇥ string {
     let test_plan.PackageTestPlan forbid_plan ← test_plan.plan_package_tests([sec_unit, file_unit], test_plan.PlanOptions { target = "rust", forbid_only = true })
     assert ¬ forbid_plan.focused
     let test_plan.TestDisposition df ← forbid_plan.units[0].cases[0].disposition
@@ -178,15 +177,7 @@ fn check_focus_and_planning() → void ⇥ string {
         }
     }
 
-    let test_plan.TestDisposition df_sib ← forbid_plan.units[1].cases[0].disposition
-
-    match df_sib {
-        case Run let ?, ?, ?, ? {
-        }
-        case _ {
-            panic "expected sibling not hidden under forbid_only"
-        }
-    }
+    assert_run_plain(forbid_plan.units[1].cases[0].disposition)
 
     mut bool dup_err ← false
 
@@ -229,29 +220,8 @@ fn check_modifiers_and_refusals() → void {
         }
     }
 
-    let test_plan.TestDisposition d1 ← test_plan.plan_case(u, u.cases[1], test_plan.PlanOptions {}, false).disposition
-
-    match d1 {
-        case Refused let refusal {
-            assert refusal.code ≡ "invalid_timeout"
-            assert refusal.message ≡ test_plan.TIMEOUT_INVALID_PREFIX + "0"
-        }
-        case _ {
-            panic "expected invalid_timeout refusal"
-        }
-    }
-
-    let test_plan.TestDisposition d2 ← test_plan.plan_case(u, u.cases[2], test_plan.PlanOptions {}, false).disposition
-
-    match d2 {
-        case Refused let refusal {
-            assert refusal.code ≡ "invalid_repeat"
-            assert refusal.message ≡ test_plan.REPEAT_INVALID_PREFIX + "-2"
-        }
-        case _ {
-            panic "expected invalid_repeat refusal"
-        }
-    }
+    assert_refused(test_plan.plan_case(u, u.cases[1], test_plan.PlanOptions {}, false).disposition, "invalid_timeout", test_plan.TIMEOUT_INVALID_PREFIX + "0")
+    assert_refused(test_plan.plan_case(u, u.cases[2], test_plan.PlanOptions {}, false).disposition, "invalid_repeat", test_plan.REPEAT_INVALID_PREFIX + "-2")
 
     let test_plan.PlanOptions env_opts ← test_plan.PlanOptions { target = "python", evaluate_only_in = true, host_os = "linux" }
     let test_plan.TestDisposition d3 ← test_plan.plan_case(u, u.cases[3], env_opts, false).disposition
@@ -269,40 +239,14 @@ fn check_modifiers_and_refusals() → void {
         }
     }
 
-    let test_plan.TestDisposition d4 ← test_plan.plan_case(u, u.cases[4], env_opts, false).disposition
+    assert_refused(test_plan.plan_case(u, u.cases[4], env_opts, false).disposition, "measure_unsupported", test_plan.MEASURE_REFUSAL_REASON)
+    assert_skipped(test_plan.plan_case(u, u.cases[5], test_plan.PlanOptions {}, false).disposition, test_plan.SKIP_REASON_PREFIX + "wip", "skip")
+    assert_skipped(test_plan.plan_case(u, u.cases[6], test_plan.PlanOptions {}, false).disposition, test_plan.FUTURE_REASON_PREFIX + "planned", "future")
 
-    match d4 {
-        case Refused let refusal {
-            assert refusal.code ≡ "measure_unsupported"
-            assert refusal.message ≡ test_plan.MEASURE_REFUSAL_REASON
-        }
-        case _ {
-            panic "expected measure refusal not masked by OnlyIn"
-        }
-    }
+    check_only_in()
+}
 
-    let test_plan.TestDisposition d5 ← test_plan.plan_case(u, u.cases[5], test_plan.PlanOptions {}, false).disposition
-
-    match d5 {
-        case Skipped let reason, source {
-            assert reason ≡ test_plan.SKIP_REASON_PREFIX + "wip" and source ≡ "skip"
-        }
-        case _ {
-            panic "expected Skip reason"
-        }
-    }
-
-    let test_plan.TestDisposition d6 ← test_plan.plan_case(u, u.cases[6], test_plan.PlanOptions {}, false).disposition
-
-    match d6 {
-        case Skipped let reason, source {
-            assert reason ≡ test_plan.FUTURE_REASON_PREFIX + "planned" and source ≡ "future"
-        }
-        case _ {
-            panic "expected Future reason"
-        }
-    }
-
+fn check_only_in() → void {
     assert test_plan.only_in_matches("linux", "linux", null)
     assert ¬ test_plan.only_in_matches("windows", "linux", null)
     assert test_plan.only_in_matches("ci", "linux", "ci")
@@ -321,16 +265,7 @@ fn check_modifiers_and_refusals() → void {
         }
     }
 
-    let test_plan.TestDisposition skipped ← test_plan.plan_case(os_unit, os_unit.cases[0], test_plan.PlanOptions { evaluate_only_in = true, host_os = "macos" }, false).disposition
-
-    match skipped {
-        case Skipped let reason, source {
-            assert reason ≡ test_plan.ONLY_IN_SKIP_PREFIX + "ci" and source ≡ "only_in"
-        }
-        case _ {
-            panic "expected OnlyIn skip"
-        }
-    }
+    assert_skipped(test_plan.plan_case(os_unit, os_unit.cases[0], test_plan.PlanOptions { evaluate_only_in = true, host_os = "macos" }, false).disposition, test_plan.ONLY_IN_SKIP_PREFIX + "ci", "only_in")
 
     let test_plan.TestDisposition matched ← test_plan.plan_case(os_unit, os_unit.cases[0], test_plan.PlanOptions { evaluate_only_in = true, host_os = "macos", only_in_alias = "ci" }, false).disposition
 
@@ -377,6 +312,9 @@ fn check_async_and_naming() → void {
     assert a.native_name ≢ d.native_name
     assert a.native_name ≢ e.native_name
     assert a.canonical_key ≢ e.canonical_key
+    let test_plan.TestIdentity alpha ← test_plan.format_test_identity("src/a.fab", "sym", "α", 1)
+    let test_plan.TestIdentity beta ← test_plan.format_test_identity("src/a.fab", "sym", "β", 1)
+    assert alpha.native_name ≢ beta.native_name
     assert test_plan.canonical_case_key("u", "s", "n", 7) ≡ "u1:u|s1:s|n1:n|d7"
     assert a.hash_hex.length() ≡ 16
 
