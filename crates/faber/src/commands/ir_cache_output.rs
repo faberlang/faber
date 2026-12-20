@@ -84,6 +84,9 @@ pub(super) struct OutputTargetOptions {
     pub(super) entry_file_name: Option<String>,
     /// Whether `FABER_EXPERIMENTAL_BFAB=1` was active.
     pub(super) experimental_bfab: bool,
+    /// Whether `--with-tests` test emission was requested.
+    #[serde(default)]
+    pub(super) with_tests: bool,
 }
 
 impl OutputTargetOptions {
@@ -97,6 +100,7 @@ impl OutputTargetOptions {
             u8::from(self.emit_library),
             u8::from(self.browser_glue),
             u8::from(self.experimental_bfab),
+            u8::from(self.with_tests),
         ]);
         hash_len_prefixed_str(hasher, &self.output_extension);
         match &self.entry_file_name {
@@ -969,21 +973,51 @@ fn remove_output_regular_file(path: &Path) -> Result<bool, String> {
 }
 
 /// Atomically materialize verified build outputs into `build_dir`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn materialize_build_output(
     verified: &VerifiedEmittedOutput,
     build_dir: &Path,
     target: &str,
     extension: &str,
 ) -> Result<PathBuf, Failure> {
+    materialize_build_output_with_options(
+        verified,
+        build_dir,
+        target,
+        extension,
+        super::emitter_files::PublishOptions::default(),
+    )?
+    .ok_or_else(|| {
+        Failure::new(
+            faber_cli::exit_status::CANT_CREATE,
+            "cannot publish cached package: missing package entry artifact",
+        )
+    })
+}
+
+/// Atomically materialize verified build outputs into `build_dir` with capability-negotiated
+/// bundle publication options (preserving manifest allowlists across `--with-tests` transitions).
+pub(super) fn materialize_build_output_with_options(
+    verified: &VerifiedEmittedOutput,
+    build_dir: &Path,
+    target: &str,
+    extension: &str,
+    publish_options: super::emitter_files::PublishOptions<'_>,
+) -> Result<Option<PathBuf>, Failure> {
     if let Some(bundle_bytes) = &verified.bundle_stdout {
-        return super::emitter_files::publish(build_dir, target, extension, bundle_bytes).map_err(
-            |error| {
-                Failure::new(
-                    faber_cli::exit_status::CANT_CREATE,
-                    format!("cannot publish cached package: {error}"),
-                )
-            },
-        );
+        return super::emitter_files::publish_bundle(
+            build_dir,
+            target,
+            extension,
+            publish_options,
+            bundle_bytes,
+        )
+        .map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::CANT_CREATE,
+                format!("cannot publish cached package: {error}"),
+            )
+        });
     }
     let primary_rel = verified
         .record
@@ -1009,7 +1043,7 @@ pub(super) fn materialize_build_output(
             .map(|path| (path.as_path(), &meta.digest));
         materialize_file_atomically(&dest, source, bytes, meta.unix_mode)?;
     }
-    Ok(build_dir.join(primary_rel))
+    Ok(Some(build_dir.join(primary_rel)))
 }
 
 /// Materialize verified `emit` output to `output` (when provided) or `stdout`.
