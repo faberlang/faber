@@ -25,6 +25,8 @@ mod clif_packed_byte_list_test;
 mod clif_pair_scalar_lowering_test;
 #[cfg(feature = "mir-clif")]
 mod clif_record_presize_test;
+#[cfg(feature = "mir-clif")]
+mod clif_scoped_arena_test;
 mod clif_tensor_views_test;
 mod cmd_hir_load_test;
 mod compile_time_local_run_test;

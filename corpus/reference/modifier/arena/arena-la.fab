@@ -1,0 +1,39 @@
++++ toml
+term = "arena"
+kind = "modifier"
+grammar = ["fab_file", "program", "functio_decl", "func_modifier", "genus_decl", "incipit_stmt", "itera_stmt", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "Scoped arena functions use the same contextual spelling in the Latin reader locale."
+syntax = "functio <nomen>(...) arena → <typus>"
+related = ["generis", "purus", "immutata"]
+locale = "la"
+
++++ faber
+importa ex "norma:console"
+
+genus Nota {
+    sit bivalens ok
+    sit textus titulus
+}
+
+functio computa(numerus semen) arena → Nota {
+    varia lista<numerus> tmp ← []
+
+    itera ante 4 sit i {
+        tmp.appende(semen + i)
+    }
+
+    redde Nota {
+        ok ← tmp[0] ≼ tmp[3],
+        titulus ← "n§"(tmp[0] + tmp[3])
+    }
+}
+
+incipit {
+    sit Nota n ← computa(5)
+    console.out ⇇ "§ §\n"(n.ok, n.titulus)
+}
+
++++ text stdout
+verum n13

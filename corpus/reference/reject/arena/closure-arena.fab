@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "clausura_expr", "func_modifier"]
+category = "function"
+canonical = false
+summary = "An arena modifier is not allowed on a closure expression."
+syntax = "fn (int x) arena → int ∴ x + 1"
+related = ["clausura"]
+no_expected = "rejects"
+diagnostics = ["E1967"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let _ f ← fn (int x) arena → int ∴ x + 1
+}

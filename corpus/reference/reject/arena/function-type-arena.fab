@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "function_type", "func_modifier"]
+category = "function"
+canonical = false
+summary = "An arena modifier is not allowed on a function type signature."
+syntax = "type Callback = (int) arena → int"
+related = ["clausura"]
+no_expected = "rejects"
+diagnostics = ["E1968"]
+
+[case.expect]
+check_only = true
+
++++ faber
+type Callback = (int) arena → int
+
+main {}

@@ -1,0 +1,125 @@
++++ toml
+term = "arena"
+kind = "modifier"
+grammar = ["fab_file", "program", "functio_decl", "func_modifier", "genus_decl", "discretio_decl", "incipit_stmt", "discerne_stmt", "fac_stmt", "cape_clause", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "Promotes classes, unions, maps, optionals, and error-channel payloads across nested arena calls."
+syntax = "fn <name>(...) arena → <type> ⇥ <err>"
+related = ["generis", "discerne", "cape"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Entry {
+    let int value
+    let string label
+}
+
+union Outcome {
+    Ok {
+        int code
+        string note
+    },
+    Empty
+}
+
+class Fault {
+    let int code
+    let string detail
+}
+
+fn inner_entry(int x) arena → Entry {
+    mut list<int> scratch ← []
+
+    for exclusive 4 let i {
+        scratch.append(x + i)
+    }
+
+    return Entry {
+        value ← scratch[0] + scratch[3],
+        label ← "e§"(x)
+    }
+}
+
+fn outer_outcome(bool ok, int x) arena → Outcome {
+    if ok {
+        let Entry entry ← inner_entry(x)
+        return variant Ok { code ← entry.value, note ← entry.label }
+    }
+
+    return variant Empty
+}
+
+fn build_map(int x) arena → map<string, int> {
+    mut map<string, int> out ← empty
+    out["a"] ← x
+    out["b"] ← x * 2
+    return out
+}
+
+fn maybe_entry(bool present, int x) arena → Entry ∪ none {
+    if present {
+        return inner_entry(x)
+    }
+
+    return null
+}
+
+fn checked_label(bool fail) arena → string ⇥ Fault {
+    if fail {
+        throw Fault { code ← 503, detail ← "unavailable" }
+    }
+
+    return "ok"
+}
+
+main {
+    let Outcome u1 ← outer_outcome(true, 10)
+    let Outcome u2 ← outer_outcome(false, 10)
+    let map<string, int> m ← build_map(4)
+    let Entry ∪ none opt ← maybe_entry(true, 5)
+    let Entry ∪ none missing ← maybe_entry(false, 5)
+
+    mut string s1 ← ""
+
+    match u1 {
+        case Ok let code, note {
+            s1 ← "§:§"(code, note)
+        }
+        case Empty {
+            s1 ← "empty"
+        }
+    }
+
+    mut string s2 ← ""
+
+    match u2 {
+        case Ok let code, note {
+            s2 ← "§:§"(code, note)
+        }
+        case Empty {
+            s2 ← "empty"
+        }
+    }
+
+    mut string err ← ""
+
+    do {
+        let string ? ← checked_label(true)
+    } catch e {
+        err ← "§:§"(e.code, e.detail)
+    }
+
+    let string ok ← checked_label(false) ⊥ "err"
+    let int opt_val ← opt?value ⁇ -1
+    let bool is_none ← missing ⊨ none
+
+    console.out ⇇ "§ | § | §,§\n"(s1, s2, m["a"], m["b"])
+    console.out ⇇ "§ § | § | §\n"(opt_val, is_none, ok, err)
+}
+
++++ text stdout
+23:e10 | empty | 4,8
+13 true | ok | 503:unavailable
