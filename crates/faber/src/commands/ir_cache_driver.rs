@@ -24,11 +24,10 @@
 //!   budget exhaustion, or other cache I/O failures never fail a valid build.
 
 #[cfg(feature = "hir-fhir")]
-use std::collections::{BTreeMap, BTreeSet};
-#[cfg(feature = "hir-fhir")]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-#[cfg(feature = "hir-fhir")]
 use radix::program::discovery::PackageSpec;
 #[cfg(feature = "hir-fhir")]
 use radix::program::ir_cache::{
@@ -36,25 +35,27 @@ use radix::program::ir_cache::{
     DiagnosticPolicyScopeMode, DiagnosticReplayOutcome, DiagnosticReplayPolicy,
     DiagnosticReplayRecord, DiagnosticReplayRequest, DiagnosticStage, EffectivePolicyFingerprint,
     ExactHitVerdict, FrontendSkipBaseline, FrontendSkipLibraryFacts, FrontendSkipModuleEvidence,
-    GenerationStore, HirInitMode, ImportBindingKind, InputCaptureContext, LogicalModuleId,
-    ManagedCache, ModeAndLintPolicy, ModuleDiagnosticState, NegotiatedCapabilities, NormaIdentity,
-    ObservedImport, POLICY_FINGERPRINT_SCHEMA_VERSION, PackageInputFingerprint, PackageInstanceId,
-    PackageLinkKind, PackageLinkRecord, PackageRouteKind, PayloadDigest, PayloadEncoding,
-    PersistedProviderBinding, PreflightAdmissionFacts, ProducerIdentity, ProviderCarriageMode,
-    ProviderFailureState, PublishPackageResult, ReaderPackFingerprint, RecordedDeprecationState,
-    RecordedDirectiveLevel, RecordedScopedPolicy, ReplayedDiagnosticFact, STORE_RELATIVE_ROOT,
-    Sha256Hex, SourcePolicyInputs, StorageBudget, StoreFaultPolicy, TargetPolicyInputs,
-    TierLoweringPolicy, TierPolicy, TierProfile, TierSchemaSpec, TransportReuseEvidence,
-    TransportReuseKey, TransportReuseVerdict, ValidatedModuleDocument,
+    GenerationStore, HirInitMode, InputCaptureContext, LogicalModuleId, ManagedCache,
+    ModeAndLintPolicy, ModuleDiagnosticState, NegotiatedCapabilities,
+    POLICY_FINGERPRINT_SCHEMA_VERSION, PackageLinkKind, PackageLinkRecord, PackageRouteKind,
+    PayloadDigest, PayloadEncoding, PersistedProviderBinding, PreflightAdmissionFacts,
+    ProducerIdentity, ProviderCarriageMode, ProviderFailureState, PublishPackageResult,
+    ReaderPackFingerprint, RecordedDeprecationState, RecordedDirectiveLevel, RecordedScopedPolicy,
+    ReplayedDiagnosticFact, SourcePolicyInputs, StorageBudget, StoreFaultPolicy,
+    TargetPolicyInputs, TierLoweringPolicy, TierPolicy, TierProfile, TierSchemaSpec,
+    TransportReuseEvidence, TransportReuseKey, TransportReuseVerdict, ValidatedModuleDocument,
     ValidatedPackagePublishInput, WholePackageBuildOutcome, WholePackageReuseRequest,
     collect_garbage, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
     evaluate_exact_hit, evaluate_module_transport_reuse, load_diagnostic_replay_record,
     load_validated_package_metadata, measure_store_bytes_if_exists,
     publish_validated_package_with_diagnostic_replay, read_reusable_module_blob,
-    replay_diagnostics_for_hit, scan_library_specifiers_in_bytes,
+    replay_diagnostics_for_hit,
 };
-use radix::program::ir_cache::{CacheControlMode, WASM_TARGET_NAME};
-#[cfg(feature = "hir-fhir")]
+use radix::program::ir_cache::{
+    CacheControlMode, ImportBindingKind, NormaIdentity, ObservedImport, PackageInputFingerprint,
+    PackageInstanceId, STORE_RELATIVE_ROOT, Sha256Hex, WASM_TARGET_NAME,
+    scan_library_specifiers_in_bytes,
+};
 use radix::program::library::LibraryResolver;
 
 #[cfg(feature = "hir-fhir")]
@@ -73,11 +74,9 @@ use super::phase_counts;
 pub(super) const IR_CACHE_ENV_VAR: &str = "FABER_IR_CACHE";
 
 /// Default package version used when a package has no `faber.toml` manifest.
-#[cfg(feature = "hir-fhir")]
 const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
 
 /// Default Faber source edition used when a package has no `faber.toml` manifest.
-#[cfg(feature = "hir-fhir")]
 const DEFAULT_PACKAGE_EDITION: &str = "balbus";
 
 /// Parse an optional raw `FABER_IR_CACHE` value using the same truthy set as
@@ -239,9 +238,16 @@ impl PreparedCacheCapture {
 }
 
 /// Package-local v1 IR cache root (`<package_root>/target/faber/ir/v1`).
-#[cfg(feature = "hir-fhir")]
 pub(super) fn cache_store_root(package_root: &Path) -> PathBuf {
     package_root.join(STORE_RELATIVE_ROOT)
+}
+
+/// Concrete producer build identity derived from `FABER_BUILD_COMMIT`, if embedded and non-empty.
+pub(super) fn producer_build_identity() -> Option<String> {
+    option_env!("FABER_BUILD_COMMIT")
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty())
+        .map(|sha| format!("git:{sha}"))
 }
 
 /// Pinned baseline generation metadata backing per-module transport reuse (`#338`).
@@ -1158,8 +1164,7 @@ pub(super) fn snapshot_pre_prepare(
     })
 }
 
-#[cfg(feature = "hir-fhir")]
-fn prescan_library_imports(
+pub(super) fn prescan_library_imports(
     spec: &PackageSpec,
     base_input: &PackageInputFingerprint,
     resolver: &LibraryResolver,
@@ -1654,8 +1659,7 @@ fn build_analysis_config(input_path: &Path, library_home: Option<&Path>) -> radi
     config
 }
 
-#[cfg(feature = "hir-fhir")]
-fn package_identity(
+pub(super) fn package_identity(
     spec: &PackageSpec,
 ) -> Result<(PackageInstanceId, String, Option<String>, String), String> {
     if spec.manifest_backed {
@@ -1682,8 +1686,7 @@ fn package_identity(
     }
 }
 
-#[cfg(feature = "hir-fhir")]
-fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<NormaIdentity, String> {
+pub(super) fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<NormaIdentity, String> {
     let version = env!("CARGO_PKG_VERSION");
     let embedded_digest = faber_cli::package::embedded_runtime_digest();
     let is_embedded_home = |path: &Path| {
@@ -1826,9 +1829,8 @@ fn build_reuse_request(
     }
 }
 
-#[cfg(any(feature = "hir-fhir", feature = "device"))]
-pub(super) fn compiled_features() -> std::collections::BTreeSet<String> {
-    let mut features = std::collections::BTreeSet::new();
+pub(super) fn compiled_features() -> BTreeSet<String> {
+    let mut features = BTreeSet::new();
     for (enabled, name) in [
         (cfg!(feature = "hir-fhir"), "hir-fhir"),
         (cfg!(feature = "hir-faber"), "hir-faber"),
@@ -1860,10 +1862,7 @@ fn build_effective_policy(
         .iter()
         .find(|req| req.tier == Tier::Hir)
         .map_or(0, |req| req.schema_version);
-    let build_identity = option_env!("FABER_BUILD_COMMIT")
-        .map(str::trim)
-        .filter(|sha| !sha.is_empty())
-        .map(|sha| format!("git:{sha}"));
+    let build_identity = producer_build_identity();
 
     let locale_name = faber_cli::package::DEFAULT_CODE_LOCALE;
     let pack =

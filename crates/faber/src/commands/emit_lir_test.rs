@@ -3,7 +3,11 @@ use std::fs::{self, File};
 use faber_cli::{exit_status, package};
 use radix::program::source_files::MAX_PACKAGE_SOURCE_BYTES;
 
-use super::imp::refresh_portable_lir_cache_file;
+use super::imp::{
+    HostLirRoute, capture_host_lir_key_context, emit_lir_with_host_cache,
+    host_lir_abi_profile_for_target, refresh_portable_lir_cache_file, validate_lir_sexp_bytes,
+};
+use crate::commands::phase_counts;
 use crate::commands::source::read_source_file_with_limit;
 
 const LIR_FIXTURE: &str = concat!(
@@ -196,22 +200,6 @@ fn emit_lir_links_norma_console_print_and_format() {
     }
 }
 
-fn validate_lir_sexp_bytes(bytes: &[u8]) -> Result<(), String> {
-    let text = std::str::from_utf8(bytes).map_err(|err| format!("invalid UTF-8: {err}"))?;
-    let payload = text
-        .strip_prefix("+++ sexp lir\n")
-        .ok_or_else(|| "missing standalone `+++ sexp lir` header".to_owned())?;
-    let program = radix_lir::sexp::decode(payload).map_err(|err| err.to_string())?;
-    radix_lir::validate(&program).map_err(|errors| {
-        errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n")
-    })?;
-    Ok(())
-}
-
 #[test]
 fn host_lir_cache_matches_clif_host_target_and_revalidates_against_fresh_emit() {
     use std::collections::{BTreeMap, BTreeSet};
@@ -227,7 +215,8 @@ fn host_lir_cache_matches_clif_host_target_and_revalidates_against_fresh_emit() 
 
     // Guard against drift between radix-program's default ABI profile and radix-lir's clif-host.
     let target = radix_lir::Target::clif_host();
-    let abi = HostLirAbiProfile::clif_host();
+    let abi = host_lir_abi_profile_for_target(&target);
+    assert_eq!(abi, HostLirAbiProfile::clif_host());
     let expected_features: BTreeSet<String> = target
         .features
         .iter()
@@ -475,4 +464,642 @@ fn host_lir_cache_matches_clif_host_target_and_revalidates_against_fresh_emit() 
             .expect("emit fallback from truncated");
     assert_eq!(radix::services::take_lir_section_cache_hits(), 0);
     assert_eq!(fallback.text, fresh);
+}
+
+#[test]
+fn host_lir_cache_route_hits_emits_byte_identical_and_respects_opt_out_and_bypass() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use radix::program::ir_cache::{CacheControlMode, STORE_RELATIVE_ROOT};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src = dir.path().join("probe.fab");
+    fs::write(&src, LIR_FIXTURE).expect("write fixture");
+    let store_root = dir.path().join(STORE_RELATIVE_ROOT);
+    let config = test_config();
+    let target = radix_lir::Target::clif_host();
+    let build_id = Some("git:test-612".to_owned());
+
+    let fresh =
+        radix::services::emit_portable_lir_document("probe.fab", LIR_FIXTURE, config.clone())
+            .expect("fresh emit")
+            .text;
+
+    let calls = AtomicUsize::new(0);
+    let compute = || {
+        calls.fetch_add(1, Ordering::Relaxed);
+        radix::services::emit_portable_lir_document("probe.fab", LIR_FIXTURE, config.clone())
+            .map(|o| o.text)
+    };
+
+    // Default (None): untouched cold path, no store created.
+    let out_none = emit_lir_with_host_cache(
+        None,
+        &src,
+        &config,
+        HostLirRoute::Linked,
+        &target,
+        None,
+        build_id.clone(),
+        None,
+        compute,
+    )
+    .expect("default emit");
+    assert_eq!(out_none, fresh);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(!store_root.exists());
+
+    // Bypass: no store created, always recomputes.
+    let (out_bypass, bypass_report) = phase_counts::capture("emit", "lir", || {
+        emit_lir_with_host_cache(
+            Some(CacheControlMode::Bypass),
+            &src,
+            &config,
+            HostLirRoute::Linked,
+            &target,
+            None,
+            build_id.clone(),
+            None,
+            compute,
+        )
+        .expect("bypass emit")
+    });
+    assert_eq!(out_bypass, fresh);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    assert_eq!(bypass_report.ir_cache.exact_hits, 0);
+    assert_eq!(bypass_report.ir_cache.exact_misses, 1);
+    assert!(!store_root.exists());
+
+    // Enabled: first call misses and populates store; second call hits byte-identically.
+    let (out_first, first_report) = phase_counts::capture("emit", "lir", || {
+        emit_lir_with_host_cache(
+            Some(CacheControlMode::Enabled),
+            &src,
+            &config,
+            HostLirRoute::Linked,
+            &target,
+            None,
+            build_id.clone(),
+            None,
+            compute,
+        )
+        .expect("first cached emit")
+    });
+    assert_eq!(out_first, fresh);
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    assert_eq!(first_report.ir_cache.exact_hits, 0);
+    assert_eq!(first_report.ir_cache.exact_misses, 1);
+    assert!(store_root.is_dir());
+
+    let (out_hit, hit_report) = phase_counts::capture("emit", "lir", || {
+        emit_lir_with_host_cache(
+            Some(CacheControlMode::Enabled),
+            &src,
+            &config,
+            HostLirRoute::Linked,
+            &target,
+            None,
+            build_id.clone(),
+            None,
+            compute,
+        )
+        .expect("second cached emit")
+    });
+    assert_eq!(out_hit, fresh);
+    assert_eq!(calls.load(Ordering::Relaxed), 3, "hit must skip compute");
+    assert_eq!(hit_report.ir_cache.exact_hits, 1);
+
+    // Distinct route (Portable vs Linked) does not alias the Linked cache entry.
+    let out_portable = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &src,
+        &config,
+        HostLirRoute::Portable,
+        &target,
+        None,
+        build_id,
+        None,
+        compute,
+    )
+    .expect("portable route emit");
+    assert_eq!(out_portable, fresh);
+    assert_eq!(calls.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn host_lir_cache_route_invalidates_on_source_manifest_target_abi_and_policy_changes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use radix::program::ir_cache::CacheControlMode;
+
+    let build_id = Some("git:test-612".to_owned());
+    let base_config = test_config();
+    let base_target = radix_lir::Target::clif_host();
+
+    // 1. Manifest-backed multi-file package: sibling edit and manifest edit invalidate cleanly.
+    let pkg_dir = tempfile::tempdir().expect("pkg tempdir");
+    let src_dir = pkg_dir.path().join("src");
+    fs::create_dir_all(&src_dir).expect("create src");
+    let manifest_path = pkg_dir.path().join("faber.toml");
+    let main_path = src_dir.join("main.fab");
+    let helper_path = src_dir.join("helper.fab");
+    fs::write(
+        &manifest_path,
+        "[package]\nname = \"lir-pkg\"\nversion = \"0.1.0\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        &main_path,
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\nimporta ex \"./helper\"\nfunctio saluta() {}\n",
+    )
+    .expect("write main");
+    fs::write(
+        &helper_path,
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ public\nfunctio auxilium() → numerus { redde 1 }\n",
+    )
+    .expect("write helper");
+
+    let (_, key_inputs) = capture_host_lir_key_context(
+        &main_path,
+        &base_config,
+        HostLirRoute::Linked,
+        &base_target,
+        None,
+        build_id.clone(),
+    )
+    .expect("manifest-backed package should be cache-eligible");
+    assert!(
+        !key_inputs.package_transport,
+        "package_transport must remain disabled"
+    );
+
+    let pkg_calls = AtomicUsize::new(0);
+    let pkg_compute = || {
+        let n = pkg_calls.fetch_add(1, Ordering::Relaxed);
+        radix::services::emit_portable_lir_document(
+            "main.fab",
+            &format!("+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio f{n}() {{}}\n"),
+            base_config.clone(),
+        )
+        .map(|o| o.text)
+    };
+
+    let first = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &main_path,
+        &base_config,
+        HostLirRoute::Linked,
+        &base_target,
+        None,
+        build_id.clone(),
+        None,
+        pkg_compute,
+    )
+    .expect("pkg first");
+    let hit = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &main_path,
+        &base_config,
+        HostLirRoute::Linked,
+        &base_target,
+        None,
+        build_id.clone(),
+        None,
+        pkg_compute,
+    )
+    .expect("pkg hit");
+    assert_eq!(hit, first);
+    assert_eq!(pkg_calls.load(Ordering::Relaxed), 1);
+
+    // Edit sibling helper -> must invalidate and recompute.
+    fs::write(
+        &helper_path,
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\n@ public\nfunctio auxilium() → numerus { redde 2 }\n",
+    )
+    .expect("edit helper");
+    let _after_helper = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &main_path,
+        &base_config,
+        HostLirRoute::Linked,
+        &base_target,
+        None,
+        build_id.clone(),
+        None,
+        pkg_compute,
+    )
+    .expect("pkg after helper edit");
+    assert_eq!(pkg_calls.load(Ordering::Relaxed), 2);
+
+    // Edit manifest -> must invalidate and recompute.
+    fs::write(
+        &manifest_path,
+        "[package]\nname = \"lir-pkg\"\nversion = \"0.2.0\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("edit manifest");
+    let _after_manifest = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &main_path,
+        &base_config,
+        HostLirRoute::Linked,
+        &base_target,
+        None,
+        build_id.clone(),
+        None,
+        pkg_compute,
+    )
+    .expect("pkg after manifest edit");
+    assert_eq!(pkg_calls.load(Ordering::Relaxed), 3);
+
+    // 2. Standalone file with local sibling import fails closed (never serves stale hit).
+    let standalone_dir = tempfile::tempdir().expect("standalone tempdir");
+    let standalone_main = standalone_dir.path().join("entry.fab");
+    let standalone_helper = standalone_dir.path().join("sibling.fab");
+    fs::write(
+        &standalone_main,
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\nimporta ex \"./sibling\"\nfunctio main() {}\n",
+    )
+    .expect("write standalone main");
+    fs::write(
+        &standalone_helper,
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio helper() {}\n",
+    )
+    .expect("write standalone helper");
+    assert!(
+        capture_host_lir_key_context(
+            &standalone_main,
+            &base_config,
+            HostLirRoute::Linked,
+            &base_target,
+            None,
+            build_id.clone(),
+        )
+        .is_none(),
+        "standalone file with local relative import must fail closed to cold path"
+    );
+
+    // 3. Standalone file without local imports: source, target, ABI, and config changes invalidate.
+    let single_dir = tempfile::tempdir().expect("single tempdir");
+    let single_src = single_dir.path().join("single.fab");
+    fs::write(&single_src, LIR_FIXTURE).expect("write single");
+    let base_key = capture_host_lir_key_context(
+        &single_src,
+        &base_config,
+        HostLirRoute::Linked,
+        &base_target,
+        None,
+        build_id.clone(),
+    )
+    .expect("single key")
+    .1;
+
+    // Target id change.
+    let mut alt_target = base_target.clone();
+    alt_target.id = radix_lir::TargetId("aarch64-apple-darwin".to_owned());
+    let alt_target_key = capture_host_lir_key_context(
+        &single_src,
+        &base_config,
+        HostLirRoute::Linked,
+        &alt_target,
+        None,
+        build_id.clone(),
+    )
+    .expect("alt target key")
+    .1;
+    assert_ne!(alt_target_key, base_key);
+
+    // ABI red-zone change.
+    let mut alt_abi = base_target.clone();
+    alt_abi.red_zone_bytes = 128;
+    let alt_abi_key = capture_host_lir_key_context(
+        &single_src,
+        &base_config,
+        HostLirRoute::Linked,
+        &alt_abi,
+        None,
+        build_id.clone(),
+    )
+    .expect("alt abi key")
+    .1;
+    assert_ne!(alt_abi_key, base_key);
+
+    // Config flag changes.
+    let mut deny_kernel = base_config.clone();
+    deny_kernel.deny_kernel_tiers = true;
+    assert_ne!(
+        capture_host_lir_key_context(
+            &single_src,
+            &deny_kernel,
+            HostLirRoute::Linked,
+            &base_target,
+            None,
+            build_id.clone(),
+        )
+        .expect("deny_kernel key")
+        .1,
+        base_key
+    );
+
+    let mut det_kernel = base_config.clone();
+    det_kernel.deterministic_kernels = true;
+    assert_ne!(
+        capture_host_lir_key_context(
+            &single_src,
+            &det_kernel,
+            HostLirRoute::Linked,
+            &base_target,
+            None,
+            build_id.clone(),
+        )
+        .expect("det_kernel key")
+        .1,
+        base_key
+    );
+
+    let mut providers_none = base_config.clone();
+    providers_none.providers_none = true;
+    assert_ne!(
+        capture_host_lir_key_context(
+            &single_src,
+            &providers_none,
+            HostLirRoute::Linked,
+            &base_target,
+            None,
+            build_id.clone(),
+        )
+        .expect("providers_none key")
+        .1,
+        base_key
+    );
+
+    let mut eligible_mode = base_config.clone();
+    eligible_mode.device_mode = radix::module::driver::DeviceMode::Eligible;
+    assert_ne!(
+        capture_host_lir_key_context(
+            &single_src,
+            &eligible_mode,
+            HostLirRoute::Linked,
+            &base_target,
+            None,
+            build_id.clone(),
+        )
+        .expect("eligible_mode key")
+        .1,
+        base_key
+    );
+
+    let mut deny_warnings = base_config.clone();
+    deny_warnings.diagnostic_policy = radix::module::driver::DiagnosticPolicy::deny_warnings();
+    assert_ne!(
+        capture_host_lir_key_context(
+            &single_src,
+            &deny_warnings,
+            HostLirRoute::Linked,
+            &base_target,
+            None,
+            build_id.clone(),
+        )
+        .expect("deny_warnings key")
+        .1,
+        base_key
+    );
+
+    assert_ne!(
+        capture_host_lir_key_context(
+            &single_src,
+            &base_config,
+            HostLirRoute::Linked,
+            &base_target,
+            Some("en"),
+            build_id.clone(),
+        )
+        .expect("explicit_locale key")
+        .1,
+        base_key
+    );
+
+    // Direct source edit invalidates.
+    fs::write(
+        &single_src,
+        "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio ave() {}\n",
+    )
+    .expect("edit single");
+    assert_ne!(
+        capture_host_lir_key_context(
+            &single_src,
+            &base_config,
+            HostLirRoute::Linked,
+            &base_target,
+            None,
+            build_id,
+        )
+        .expect("edited single key")
+        .1,
+        base_key
+    );
+}
+
+#[test]
+fn host_lir_cache_route_recovers_from_corrupt_blobs_and_unknown_build_identity() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use radix::program::ir_cache::{
+        BLOBS_DIR_NAME, CacheControlMode, GenerationStore, HostLirCache, ManagedCache,
+        PayloadEncoding, StorageBudget, StoreFaultPolicy,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src = dir.path().join("recover.fab");
+    fs::write(&src, LIR_FIXTURE).expect("write fixture");
+    let config = test_config();
+    let target = radix_lir::Target::clif_host();
+    let build_id = Some("git:test-612".to_owned());
+
+    let fresh =
+        radix::services::emit_portable_lir_document("recover.fab", LIR_FIXTURE, config.clone())
+            .expect("fresh emit")
+            .text;
+
+    // Unknown or missing build identity fails open without creating a cache store.
+    for unknown in [None, Some(String::new()), Some("unknown".to_owned())] {
+        let store_dir = dir.path().join("unknown-store");
+        let calls = AtomicUsize::new(0);
+        let out = emit_lir_with_host_cache(
+            Some(CacheControlMode::Enabled),
+            &src,
+            &config,
+            HostLirRoute::Linked,
+            &target,
+            None,
+            unknown,
+            Some(&store_dir),
+            || {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(fresh.clone())
+            },
+        )
+        .expect("unknown build id fails open");
+        assert_eq!(out, fresh);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(!store_dir.exists());
+    }
+
+    // Seed valid entry.
+    let (store_root, key_inputs) = capture_host_lir_key_context(
+        &src,
+        &config,
+        HostLirRoute::Linked,
+        &target,
+        None,
+        build_id.clone(),
+    )
+    .expect("key inputs");
+    let calls = AtomicUsize::new(0);
+    let compute = || {
+        calls.fetch_add(1, Ordering::Relaxed);
+        Ok(fresh.clone())
+    };
+    let seeded = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &src,
+        &config,
+        HostLirRoute::Linked,
+        &target,
+        None,
+        build_id.clone(),
+        None,
+        compute,
+    )
+    .expect("seed");
+    assert_eq!(seeded, fresh);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    // 1. Corrupt every blob file on disk by truncating it (Gate 2 integrity check).
+    let blobs_dir = store_root.join(BLOBS_DIR_NAME);
+    let mut blob_count = 0usize;
+    for entry in walk_files(&blobs_dir) {
+        let bytes = fs::read(&entry).expect("read blob");
+        fs::write(&entry, &bytes[..bytes.len() / 2]).expect("truncate blob");
+        blob_count += 1;
+    }
+    assert!(blob_count >= 1, "expected at least one blob file");
+
+    let recovered = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &src,
+        &config,
+        HostLirRoute::Linked,
+        &target,
+        None,
+        build_id.clone(),
+        None,
+        compute,
+    )
+    .expect("recover from truncated blob");
+    assert_eq!(recovered, fresh);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+
+    // Subsequent run hits again.
+    let hit_after_recover = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &src,
+        &config,
+        HostLirRoute::Linked,
+        &target,
+        None,
+        build_id.clone(),
+        None,
+        compute,
+    )
+    .expect("hit after blob recovery");
+    assert_eq!(hit_after_recover, fresh);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+
+    // 2. Store a wrong-schema payload with intact SHA-256 (Gate 3 validator rejection).
+    let wrong_schema = fresh.replacen("(schema 1)", "(schema 2)", 1);
+    let cache = HostLirCache::new(ManagedCache::new(
+        GenerationStore::new(&store_root),
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::FailOpen,
+    ));
+    cache
+        .publish(
+            &key_inputs,
+            wrong_schema.as_bytes(),
+            PayloadEncoding::Text,
+            |_| Ok(()),
+        )
+        .expect("seed wrong schema payload");
+    let recovered_schema = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &src,
+        &config,
+        HostLirRoute::Linked,
+        &target,
+        None,
+        build_id.clone(),
+        None,
+        compute,
+    )
+    .expect("recover from wrong schema payload");
+    assert_eq!(recovered_schema, fresh);
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+
+    let hit_after_schema = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &src,
+        &config,
+        HostLirRoute::Linked,
+        &target,
+        None,
+        build_id.clone(),
+        None,
+        compute,
+    )
+    .expect("hit after schema recovery");
+    assert_eq!(hit_after_schema, fresh);
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+
+    // 3. Mid-build source drift returns fresh output without poisoning the store.
+    let drift_store = dir.path().join("drift-store");
+    let drift_src = dir.path().join("drift.fab");
+    fs::write(&drift_src, LIR_FIXTURE).expect("write drift src");
+    let edited = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio mutata() {}\n";
+    let drift_out = emit_lir_with_host_cache(
+        Some(CacheControlMode::Enabled),
+        &drift_src,
+        &config,
+        HostLirRoute::Linked,
+        &target,
+        None,
+        build_id,
+        Some(&drift_store),
+        || {
+            fs::write(&drift_src, edited).expect("mutate mid-build");
+            Ok(fresh.clone())
+        },
+    )
+    .expect("drift returns fresh output");
+    assert_eq!(drift_out, fresh);
+    assert!(
+        !drift_store.exists(),
+        "drifted build must not publish stale entry"
+    );
+}
+
+fn walk_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return files;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(walk_files(&path));
+        } else if path.is_file() {
+            files.push(path);
+        }
+    }
+    files
 }
