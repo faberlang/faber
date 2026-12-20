@@ -1,0 +1,227 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end provenance verification for Charon LLBC fixtures (Issue #434).
+
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:process"
+
+import from "norma:value"
+
+const int MAX_TRACKED_BYTES = 262144
+
+const string NOTICE_ORIGIN = "First-party synthetic fixture in faberlang/faber (fixtures/charon/scalar); Apache-2.0 OR MIT"
+
+fn fail(string msg) → never {
+    do {
+        console.warn_line("FAIL: §"(msg))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(1)
+}
+
+fn check(bool cond, string msg) → void {
+    if ¬ cond then fail(msg)
+}
+
+fn cleanup_dir(string dir) → void {
+    do {
+        fs.remove_tree(dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn copy_fixture_crate(string src_dir, string dst_dir) → void {
+    do {
+        fs.create_dir(fs.join([dst_dir, "src"]))
+        fs.copy(fs.join([src_dir, "Cargo.toml"]), fs.join([dst_dir, "Cargo.toml"]))
+        fs.copy(fs.join([src_dir, "Cargo.lock"]), fs.join([dst_dir, "Cargo.lock"]))
+        fs.copy(fs.join([src_dir, "NOTICE"]), fs.join([dst_dir, "NOTICE"]))
+        fs.copy(fs.join([src_dir, "src", "lib.rs"]), fs.join([dst_dir, "src", "lib.rs"]))
+    }
+    catch err {
+        fail("failed copying fixture crate: §"(err))
+    }
+}
+
+fn run_extract(string extractor, string crate_dir, string out_llbc, string out_record, string overflow_mode, string target_override) → void {
+    mut list<string> argv ← ["fsh", extractor, "--crate-dir", crate_dir, "--out-llbc", out_llbc, "--out-record", out_record, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--overflow-checks", overflow_mode, "--mir", "elaborated", "--notice-origin", NOTICE_ORIGIN]
+
+    if target_override.length() ≻ 0 {
+        argv.append("--target")
+        argv.append(target_override)
+    }
+
+    do {
+        let value res ← process.capture(argv)
+        let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+        if status ≢ 0 {
+            let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
+            fail("extract.fab failed (exit §): §"(status, stderr.trim()))
+        }
+    }
+    catch err {
+        fail("failed running extract.fab: §"(err))
+    }
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail("failed reading §: §"(path, err))
+    }
+}
+
+fn parse_doc(string text, string label) → value {
+    do {
+        let json doc ← json.parse(text)
+        return doc ↦ value
+    }
+    catch err {
+        fail("failed parsing JSON for §: §"(label, err))
+    }
+}
+
+fn digest_text(string text) → string {
+    do {
+        let list<b8> bytes ↤ text
+        let list<b8> digest ← crypto.digest<via sha256>(bytes)
+        return encoding.hex(digest)
+    }
+    catch err {
+        fail("sha256 failed: §"(err))
+    }
+}
+
+fn assert_no_leaks(string text, string label, string home_dir, string home_root, string dir_a, string dir_b) → void {
+    check(¬ text.contains("pub fn add_pair"), "§ leaked add_pair source text"(label))
+    check(¬ text.contains("pub fn clamp_u8"), "§ leaked clamp_u8 source text"(label))
+    check(¬ text.contains("Tiny pure-scalar Rust fixture"), "§ leaked file header comment"(label))
+    check(¬ text.contains(home_dir), "§ leaked home directory path"(label))
+    check(¬ text.contains(home_root), "§ leaked home parent directory path"(label))
+    check(¬ text.contains(dir_a), "§ leaked temp dir_a path"(label))
+    check(¬ text.contains(dir_b), "§ leaked temp dir_b path"(label))
+}
+
+fn verify_replay_structure(string llbc_text, string rec_text) → void {
+    let value llbc_val ← parse_doc(llbc_text, "replay LLBC")
+    let value rec_val ← parse_doc(rec_text, "provenance record")
+    check(value.find(rec_val, "schema_version") ↦ string ⊥ "" ≡ "1", "schema_version must be 1")
+    check(value.find(llbc_val, "translated.files.0.contents") ⊨ none, "files[0].contents must be null")
+    check(value.find(llbc_val, "translated.fun_decls.0.Ok.item_meta.source_text") ⊨ none, "fun_decls[0] source_text must be null")
+    check(value.find(llbc_val, "translated.runtime_checks.overflow_checks") ↦ bool ⊥ false, "expected overflow_checks=true in replay LLBC")
+    let string recorded_sha ← value.find(rec_val, "artifacts.replay_llbc_sha256") ↦ string ⊥ ""
+    let string actual_sha ← digest_text(llbc_text)
+    check(recorded_sha ≡ actual_sha, "replay_llbc_sha256 mismatch: recorded § vs actual §"(recorded_sha, actual_sha))
+    let int recorded_bytes ← value.find(rec_val, "artifacts.replay_llbc_bytes") ↦ int ⊥ -1
+    let list<b8> raw_bytes ↤ llbc_text
+    check(recorded_bytes ≡ raw_bytes.length(), "replay_llbc_bytes mismatch")
+    check(raw_bytes.length() ≺ MAX_TRACKED_BYTES, "replay LLBC exceeds 256 KiB budget")
+}
+
+fn run_unit_tests(string repo_root) → void {
+    let string pkg_dir ← fs.join([repo_root, "fixtures", "charon"])
+
+    do {
+        let value res ← process.capture(["faber", "test", pkg_dir])
+        let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+        if status ≢ 0 {
+            let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
+            let string stdout ← value.get(res, "stdout") ↦ string ⊥ ""
+            fail("faber test failed (exit §): § §"(status, stdout.trim(), stderr.trim()))
+        }
+    }
+    catch err {
+        fail("failed running faber test: §"(err))
+    }
+}
+
+main {
+    let string repo_root ← process.cwd()
+    let string extractor ← fs.join([repo_root, "fixtures", "charon", "src", "extract.fab"])
+    let string fixture_dir ← fs.join([repo_root, "fixtures", "charon", "scalar"])
+    let string committed_llbc_path ← fs.join([fixture_dir, "scalar.llbc.json"])
+    let string committed_rec_path ← fs.join([fixture_dir, "scalar.provenance.json"])
+    let string home_dir ← fs.home()
+    let string home_root ← fs.parent(home_dir) + "/"
+    let string run_root ← fs.join([fs.temp_dir(), "charon-verify-§"(process.pid())])
+    let string dir_a ← fs.join([run_root, "alpha-checkout"])
+    let string dir_b ← fs.join([run_root, "beta-nested", "crate"])
+    let string out_a_llbc ← fs.join([run_root, "a.llbc.json"])
+    let string out_a_rec ← fs.join([run_root, "a.provenance.json"])
+    let string out_b_llbc ← fs.join([run_root, "b.llbc.json"])
+    let string out_b_rec ← fs.join([run_root, "b.provenance.json"])
+    let string out_off_llbc ← fs.join([run_root, "off.llbc.json"])
+    let string out_off_rec ← fs.join([run_root, "off.provenance.json"])
+    let string out_tgt_llbc ← fs.join([run_root, "tgt.llbc.json"])
+    let string out_tgt_rec ← fs.join([run_root, "tgt.provenance.json"])
+
+    copy_fixture_crate(fixture_dir, dir_a)
+    copy_fixture_crate(fixture_dir, dir_b)
+
+    run_extract(extractor, dir_a, out_a_llbc, out_a_rec, "on", "")
+    run_extract(extractor, dir_b, out_b_llbc, out_b_rec, "on", "")
+    run_extract(extractor, dir_a, out_off_llbc, out_off_rec, "off", "")
+    run_extract(extractor, dir_a, out_tgt_llbc, out_tgt_rec, "on", "aarch64-apple-darwin")
+
+    let string llbc_a ← read_text(out_a_llbc)
+    let string rec_a ← read_text(out_a_rec)
+    let string llbc_b ← read_text(out_b_llbc)
+    let string rec_b ← read_text(out_b_rec)
+    let string committed_llbc ← read_text(committed_llbc_path)
+    let string committed_rec ← read_text(committed_rec_path)
+    let string llbc_off ← read_text(out_off_llbc)
+    let string rec_off ← read_text(out_off_rec)
+    let string rec_tgt ← read_text(out_tgt_rec)
+
+    check(llbc_a ≡ llbc_b, "normalized replay LLBC differs between dir_a and dir_b")
+    check(rec_a ≡ rec_b, "provenance record differs between dir_a and dir_b")
+    check(llbc_a ≡ committed_llbc, "committed scalar.llbc.json differs from regeneration")
+    check(rec_a ≡ committed_rec, "committed scalar.provenance.json differs from regeneration")
+    check(rec_tgt ≡ rec_a, "explicit host --target should match inferred record")
+
+    assert_no_leaks(llbc_a, "replay LLBC", home_dir, home_root, dir_a, dir_b)
+    assert_no_leaks(rec_a, "provenance record", home_dir, home_root, dir_a, dir_b)
+    verify_replay_structure(llbc_a, rec_a)
+
+    let value on_rec_val ← parse_doc(rec_a, "overflow=on record")
+    let value off_rec_val ← parse_doc(rec_off, "overflow=off record")
+    let value off_llbc_val ← parse_doc(llbc_off, "overflow=off LLBC")
+    check(rec_off ≢ rec_a, "overflow=off must change provenance record")
+    check(¬ (value.find(off_rec_val, "build.overflow_checks") ↦ bool ⊥ true), "overflow=off build.overflow_checks must be false")
+    check(¬ (value.find(off_rec_val, "runtime_checks.overflow_checks") ↦ bool ⊥ true), "overflow=off runtime_checks.overflow_checks must be false")
+    check(¬ (value.find(off_llbc_val, "translated.runtime_checks.overflow_checks") ↦ bool ⊥ true), "overflow=off LLBC runtime_checks must be false")
+    let string on_sha ← value.find(on_rec_val, "artifacts.replay_llbc_sha256") ↦ string ⊥ ""
+    let string off_sha ← value.find(off_rec_val, "artifacts.replay_llbc_sha256") ↦ string ⊥ ""
+    check(on_sha ≢ off_sha, "overflow=off must change replay_llbc_sha256")
+
+    run_unit_tests(repo_root)
+    cleanup_dir(run_root)
+
+    do {
+        console.write_line("ok: charon provenance verified (dir_a==dir_b==committed, stripped, redacted, overflow/target sensitive)")
+    }
+    catch err {
+        let _ ? ← err
+    }
+}

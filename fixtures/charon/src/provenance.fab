@@ -1,0 +1,273 @@
++++ toml
+locale = "en"
+
++++ faber
+# Versioned schema v1 provenance record builder and SHA-256 helpers.
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+@ public
+const string SCHEMA_VERSION = "1"
+
+@ public
+const string DEFAULT_CHARON_RELEASE_TAG = "nightly-2026.12.19"
+
+@ public
+const string DEFAULT_CHARON_RELEASE_URL = "https://github.com/AeneasVerif/charon/releases/tag/nightly-2026.12.19"
+
+@ public
+class ExtractionRecordInput {
+    let string source_id
+    let string crate_name
+    let string crate_manifest_sha256
+    let string crate_source_sha256
+    let string lockfile_name
+    let string lockfile_sha256
+    let list<string> features
+    let string profile
+    let string target
+    let int pointer_width
+    let bool overflow_checks
+    let bool runtime_overflow_checks
+    let bool runtime_ub_checks
+    let bool runtime_contract_checks
+    let string sysroot_mode
+    let bool no_dedup_serialized_ast
+    let bool no_doc_comments
+    let bool no_code_duplication
+    let string mir_stage
+    let list<string> rustc_args
+    let list<string> cli_flags
+    let list<string> start_from
+    let list<string> include_patterns
+    let string charon_version
+    let string charon_release_tag
+    let string charon_release_url
+    let string rustc_toolchain
+    let string raw_llbc_sha256
+    let int raw_llbc_bytes
+    let string replay_llbc_sha256
+    let int replay_llbc_bytes
+    let string notice_origin
+    let string notice_file
+    let string notice_sha256
+    let int fun_decl_count
+    let int type_decl_count
+}
+
+@ public
+fn sha256_bytes(list<b8> data) → string ⇥ string {
+    let list<b8> digest ← crypto.digest<via sha256>(data)
+    return encoding.hex(digest)
+}
+
+@ public
+fn sha256_text(string text) → string ⇥ string {
+    let list<b8> bytes ↤ text
+    return sha256_bytes(bytes)
+}
+
+@ public
+fn sha256_file_hex(string path) → string ⇥ string {
+    let list<b8> data ← fs.read_bytes(path) ⊥ []
+
+    if data.length() ≡ 0 and ¬ fs.exists(path) then throw "missing file for sha256: §"(path)
+
+    return sha256_bytes(data)
+}
+
+fn has_any_prefix(string value_str, list<string> prefixes) → bool {
+    for from prefixes let p {
+        if value_str.starts_with(p) then return true
+    }
+
+    return false
+}
+
+@ public
+fn infer_pointer_width(string target) → int {
+    let list<string> p64 ← ["aarch64", "x86_64", "riscv64", "powerpc64", "s390x", "mips64", "sparc64", "wasm64"]
+    let list<string> p32 ← ["i686", "i586", "i386", "arm", "thumb", "wasm32", "riscv32", "powerpc", "mips"]
+    let list<string> p16 ← ["msp430", "avr"]
+
+    if has_any_prefix(target, p64) then return 64
+
+    if has_any_prefix(target, p32) then return 32
+
+    if has_any_prefix(target, p16) then return 16
+
+    return 64
+}
+
+fn collect_rs_files(string root, string rel_prefix, mut list<string> out) → void ⇥ string {
+    let string dir ← when rel_prefix.length() ≡ 0 then root else fs.join([root, rel_prefix])
+    let list<string> raw_entries ← fs.list_dir(dir) ⊥ []
+    mut list<string> entries ← copy raw_entries
+    entries.sort()
+
+    for from entries let name {
+        let string rel ← when rel_prefix.length() ≡ 0 then name else "§/§"(rel_prefix, name)
+        let string full ← fs.join([root, rel])
+
+        if fs.is_directory(full) {
+            collect_rs_files(root, rel, mut out)
+        }
+        elif name.ends_with(".rs") {
+            out.append(rel)
+        }
+    }
+}
+
+@ public
+fn hash_crate_sources(string crate_dir) → string ⇥ string {
+    let string src_dir ← fs.join([crate_dir, "src"])
+
+    if ¬ fs.is_directory(src_dir) then throw "missing crate src directory: §"(src_dir)
+
+    mut list<string> files ← []
+    collect_rs_files(src_dir, "", mut files)
+    files.sort()
+
+    if files.length() ≡ 0 then throw "no .rs files found under §"(src_dir)
+
+    mut list<string> parts ← []
+
+    for from files let rel {
+        let string full ← fs.join([src_dir, rel])
+        let string content ← fs.read_file<string>(full) ⊥ ""
+        let string file_hash ← sha256_text(content)
+        parts.append("§\t§\n"(rel, file_hash))
+    }
+
+    return sha256_text(parts.join(""))
+}
+
+fn string_list_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let item {
+        out.append(item ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn nullable_string_value(string s) → value {
+    if s.length() ≡ 0 then return null
+
+    return s ↦ value
+}
+
+@ public
+fn build_record_json(ExtractionRecordInput inp) → string ⇥ string {
+    mut map<string, value> source ← empty
+    source.put("source_id", inp.source_id ↦ value)
+    source.put("crate_name", inp.crate_name ↦ value)
+    source.put("crate_manifest_sha256", inp.crate_manifest_sha256 ↦ value)
+    source.put("crate_source_sha256", inp.crate_source_sha256 ↦ value)
+
+    mut map<string, value> dep_lock ← empty
+    dep_lock.put("lockfile", inp.lockfile_name ↦ value)
+    dep_lock.put("sha256", inp.lockfile_sha256 ↦ value)
+
+    mut map<string, value> build ← empty
+    build.put("features", string_list_value(inp.features))
+    build.put("profile", inp.profile ↦ value)
+    build.put("target", inp.target ↦ value)
+    build.put("pointer_width", inp.pointer_width ↦ value)
+    build.put("overflow_checks", inp.overflow_checks ↦ value)
+
+    mut map<string, value> charon_opts ← empty
+    charon_opts.put("format", "json" ↦ value)
+    charon_opts.put("representation", "structured_llbc" ↦ value)
+    charon_opts.put("sysroot", inp.sysroot_mode ↦ value)
+    charon_opts.put("no_dedup_serialized_ast", inp.no_dedup_serialized_ast ↦ value)
+    charon_opts.put("no_doc_comments", inp.no_doc_comments ↦ value)
+    charon_opts.put("no_code_duplication", inp.no_code_duplication ↦ value)
+    charon_opts.put("mir_stage", inp.mir_stage ↦ value)
+    charon_opts.put("rustc_args", string_list_value(inp.rustc_args))
+    charon_opts.put("cli_flags", string_list_value(inp.cli_flags))
+
+    mut map<string, value> selection ← empty
+    selection.put("start_from", string_list_value(inp.start_from))
+    selection.put("include", string_list_value(inp.include_patterns))
+
+    mut map<string, value> tools ← empty
+    tools.put("charon_version", inp.charon_version ↦ value)
+    tools.put("charon_release_tag", inp.charon_release_tag ↦ value)
+    tools.put("charon_release_url", inp.charon_release_url ↦ value)
+    tools.put("rustc_toolchain", inp.rustc_toolchain ↦ value)
+
+    mut map<string, value> normalization ← empty
+    normalization.put("stripped_fields", string_list_value(["translated.files[].contents", "item_meta.source_text", "comments", "comments_before", "attr_info.attributes[DocComment]"]))
+    normalization.put("path_redactions", string_list_value(["<crate-root>", "<sysroot>", "<temp-dir>", "<home>", "<home-root>"]))
+    normalization.put("canonical_json", "sorted_keys_compact" ↦ value)
+
+    mut map<string, value> artifacts ← empty
+    artifacts.put("raw_llbc_sha256", inp.raw_llbc_sha256 ↦ value)
+    artifacts.put("raw_llbc_bytes", inp.raw_llbc_bytes ↦ value)
+    artifacts.put("raw_llbc_note", "SHA-256 of raw bytes emitted by charon cargo before normalization; may differ if Charon embeds local paths or source text." ↦ value)
+    artifacts.put("replay_llbc_sha256", inp.replay_llbc_sha256 ↦ value)
+    artifacts.put("replay_llbc_bytes", inp.replay_llbc_bytes ↦ value)
+    artifacts.put("replay_llbc_note", "SHA-256 of normalized, source-stripped, path-redacted, key-sorted compact JSON written to --out-llbc." ↦ value)
+    artifacts.put("fun_decl_count", inp.fun_decl_count ↦ value)
+    artifacts.put("type_decl_count", inp.type_decl_count ↦ value)
+
+    mut map<string, value> runtime_checks ← empty
+    runtime_checks.put("overflow_checks", inp.runtime_overflow_checks ↦ value)
+    runtime_checks.put("ub_checks", inp.runtime_ub_checks ↦ value)
+    runtime_checks.put("contract_checks", inp.runtime_contract_checks ↦ value)
+
+    mut map<string, value> notice ← empty
+    notice.put("origin", inp.notice_origin ↦ value)
+    notice.put("notice_file", nullable_string_value(inp.notice_file))
+    notice.put("notice_sha256", nullable_string_value(inp.notice_sha256))
+
+    mut map<string, value> root ← empty
+    root.put("schema_version", SCHEMA_VERSION ↦ value)
+    root.put("source", source ↦ value)
+    root.put("dependency_lock", dep_lock ↦ value)
+    root.put("build", build ↦ value)
+    root.put("charon_options", charon_opts ↦ value)
+    root.put("selection", selection ↦ value)
+    root.put("tool_versions", tools ↦ value)
+    root.put("normalization", normalization ↦ value)
+    root.put("artifacts", artifacts ↦ value)
+    root.put("runtime_checks", runtime_checks ↦ value)
+    root.put("upstream_notice", notice ↦ value)
+
+    let json doc ↤ root ↦ value
+    return json.stringify_pretty(doc, 2) + "\n"
+}
+
++++ faber test
+describe "provenance record builder" {
+    test "infers pointer width and changes record when target changes" {
+        let int w64 ← infer_pointer_width("aarch64-apple-darwin")
+        let int w32 ← infer_pointer_width("i686-unknown-linux-gnu")
+        assert w64 ≡ 64
+        assert w32 ≡ 32
+
+        let ExtractionRecordInput rec64 ← ExtractionRecordInput { source_id ← "demo@0.1.0", crate_name ← "demo", crate_manifest_sha256 ← "aa", crate_source_sha256 ← "bb", lockfile_name ← "Cargo.lock", lockfile_sha256 ← "cc", features ← [], profile ← "dev", target ← "aarch64-apple-darwin", pointer_width ← w64, overflow_checks ← true, runtime_overflow_checks ← true, runtime_ub_checks ← true, runtime_contract_checks ← false, sysroot_mode ← "default", no_dedup_serialized_ast ← true, no_doc_comments ← true, no_code_duplication ← false, mir_stage ← "elaborated", rustc_args ← ["-C overflow-checks=yes"], cli_flags ← ["cargo", "--format", "json"], start_from ← ["demo::f"], include_patterns ← [], charon_version ← "0.1.343", charon_release_tag ← DEFAULT_CHARON_RELEASE_TAG, charon_release_url ← DEFAULT_CHARON_RELEASE_URL, rustc_toolchain ← "nightly-2026-11-25", raw_llbc_sha256 ← "dd", raw_llbc_bytes ← 10, replay_llbc_sha256 ← "ee", replay_llbc_bytes ← 10, notice_origin ← "test", notice_file ← "NOTICE", notice_sha256 ← "ff", fun_decl_count ← 1, type_decl_count ← 0 }
+        let ExtractionRecordInput rec32 ← ExtractionRecordInput { source_id ← "demo@0.1.0", crate_name ← "demo", crate_manifest_sha256 ← "aa", crate_source_sha256 ← "bb", lockfile_name ← "Cargo.lock", lockfile_sha256 ← "cc", features ← [], profile ← "dev", target ← "i686-unknown-linux-gnu", pointer_width ← w32, overflow_checks ← true, runtime_overflow_checks ← true, runtime_ub_checks ← true, runtime_contract_checks ← false, sysroot_mode ← "default", no_dedup_serialized_ast ← true, no_doc_comments ← true, no_code_duplication ← false, mir_stage ← "elaborated", rustc_args ← ["-C overflow-checks=yes"], cli_flags ← ["cargo", "--format", "json"], start_from ← ["demo::f"], include_patterns ← [], charon_version ← "0.1.343", charon_release_tag ← DEFAULT_CHARON_RELEASE_TAG, charon_release_url ← DEFAULT_CHARON_RELEASE_URL, rustc_toolchain ← "nightly-2026-11-25", raw_llbc_sha256 ← "dd", raw_llbc_bytes ← 10, replay_llbc_sha256 ← "ee", replay_llbc_bytes ← 10, notice_origin ← "test", notice_file ← "NOTICE", notice_sha256 ← "ff", fun_decl_count ← 1, type_decl_count ← 0 }
+
+        do {
+            let string j64 ← build_record_json(rec64)
+            let string j32 ← build_record_json(rec32)
+            assert j64 ≢ j32
+            assert j64.contains(«"pointer_width": 64»)
+            assert j32.contains(«"pointer_width": 32»)
+            assert j64.contains(«"target": "aarch64-apple-darwin"»)
+            assert j32.contains(«"target": "i686-unknown-linux-gnu"»)
+        }
+        catch err {
+            panic err
+        }
+    }
+}
