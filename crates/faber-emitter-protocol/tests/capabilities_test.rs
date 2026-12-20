@@ -455,6 +455,26 @@ fn negotiate_legacy_canonical_overlapping_mixed_and_disjoint_tiers() {
         err.contains("E1933") && err.contains("family=canonical"),
         "{err}"
     );
+
+    // Dual-capable transitional mismatch prefers reporting the canonical mismatch.
+    let dual_disjoint: Capabilities = serde_json::from_str(&format!(
+        r#"{{"protocol_version":1,"target":"example","output_extension":"ex","input_tiers":[{{"tier":"hir","schema_version":{prev},"formats":[3]}}]}}"#,
+        prev = HIR_SCHEMA - 1,
+    ))
+    .expect("dual disjoint parses");
+    let dual_err = dual_disjoint
+        .negotiate_tiers(false, |_, _| HostTierSupport {
+            legacy_schemas: vec![HIR_SCHEMA],
+            canonical_formats: vec![1, 2],
+        })
+        .expect_err("dual disjoint must fail closed");
+    assert!(
+        dual_err.contains("E1933")
+            && dual_err.contains("family=canonical")
+            && dual_err.contains("plugin_schema=3")
+            && dual_err.contains("host_schema=2"),
+        "{dual_err}"
+    );
 }
 
 #[test]

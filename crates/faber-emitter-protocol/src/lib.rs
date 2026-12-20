@@ -867,32 +867,32 @@ impl Capabilities {
                 negotiated.push(selected);
                 continue;
             }
-            let (plugin_version, host_version, family) = if let (Some(&plugin_fmt), Some(&host_fmt)) = (
-                request.formats.last(),
-                support.canonical_formats.iter().max(),
-            ) && legacy.is_empty()
-            {
-                (plugin_fmt, host_fmt, WireFamily::Canonical)
-            } else if let Some(&plugin_legacy) = legacy.last() {
-                (
-                    plugin_legacy,
-                    support
-                        .legacy_schemas
-                        .first()
+            let (plugin_version, host_version, family) =
+                if let (Some(&plugin_fmt), Some(&host_fmt)) = (
+                    request.formats.last(),
+                    support.canonical_formats.iter().max(),
+                ) {
+                    (plugin_fmt, host_fmt, WireFamily::Canonical)
+                } else if let Some(&plugin_legacy) = legacy.last() {
+                    (
+                        plugin_legacy,
+                        support
+                            .legacy_schemas
+                            .first()
+                            .copied()
+                            .unwrap_or_else(|| request.tier.expected_schema(package)),
+                        WireFamily::Legacy,
+                    )
+                } else {
+                    let plugin_fmt = request.formats.last().copied().unwrap_or(0);
+                    let host_fmt = support
+                        .canonical_formats
+                        .iter()
+                        .max()
                         .copied()
-                        .unwrap_or_else(|| request.tier.expected_schema(package)),
-                    WireFamily::Legacy,
-                )
-            } else {
-                let plugin_fmt = request.formats.last().copied().unwrap_or(0);
-                let host_fmt = support
-                    .canonical_formats
-                    .iter()
-                    .max()
-                    .copied()
-                    .unwrap_or_else(|| request.tier.expected_schema(package));
-                (plugin_fmt, host_fmt, WireFamily::Canonical)
-            };
+                        .unwrap_or_else(|| request.tier.expected_schema(package));
+                    (plugin_fmt, host_fmt, WireFamily::Canonical)
+                };
             let mut diagnostic =
                 radix_codegen_shared::emitter_operation::schema_mismatch_diagnostic(
                     &self.target,
