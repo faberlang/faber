@@ -1088,6 +1088,149 @@ fn host_lir_cache_route_recovers_from_corrupt_blobs_and_unknown_build_identity()
     );
 }
 
+#[test]
+fn host_lir_cache_replaces_legacy_target_field_once_and_reuses_clean_entry() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use radix::program::ir_cache::{
+        CacheControlMode, GenerationStore, HostLirCache, HostLirLookupOutcome, HostLirMissReason,
+        ManagedCache, PayloadEncoding, StorageBudget, StoreFaultPolicy,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src = dir.path().join("legacy.fab");
+    fs::write(&src, LIR_FIXTURE).expect("write fixture");
+    let config = test_config();
+    let target = radix_lir::Target::clif_host();
+    let build_id = Some("git:test-768".to_owned());
+
+    let fresh =
+        radix::services::emit_portable_lir_document("legacy.fab", LIR_FIXTURE, config.clone())
+            .expect("fresh emit")
+            .text;
+    let legacy_doc = fresh.replacen("(schema 1)", "(schema 1) (target \"clif-host\")", 1);
+    assert_ne!(legacy_doc, fresh, "fixture must contain (schema 1)");
+
+    let legacy_payload = legacy_doc
+        .strip_prefix("+++ sexp lir\n")
+        .expect("standalone header");
+    assert_eq!(
+        radix_lir::sexp::decode(legacy_payload),
+        Err(radix_lir::sexp::CodecError::LegacyTargetField),
+        "decoder must refuse legacy (target ...) envelope"
+    );
+    let stripped = legacy_payload.replacen(" (target \"clif-host\")", "", 1);
+    radix_lir::validate(
+        &radix_lir::sexp::decode(&stripped).expect("payload without legacy target decodes"),
+    )
+    .expect("payload without legacy target validates");
+
+    let expected_err = radix_lir::sexp::CodecError::LegacyTargetField.to_string();
+    assert_eq!(
+        validate_lir_sexp_bytes(legacy_doc.as_bytes()),
+        Err(expected_err.clone()),
+        "validator must reject legacy (target ...) payload with LegacyTargetField"
+    );
+
+    let (store_root, key_inputs) = capture_host_lir_key_context(
+        &src,
+        &config,
+        HostLirRoute::Linked,
+        &target,
+        None,
+        build_id.clone(),
+    )
+    .expect("key inputs");
+    let cache = HostLirCache::new(ManagedCache::new(
+        GenerationStore::for_v2_route(&store_root, radix::program::ir_cache::V2HeadRoute::lir()),
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::FailOpen,
+    ));
+    cache
+        .publish(
+            &key_inputs,
+            legacy_doc.as_bytes(),
+            PayloadEncoding::Text,
+            |_| Ok(()),
+        )
+        .expect("seed legacy target payload");
+
+    let lookup = cache
+        .lookup(&key_inputs, validate_lir_sexp_bytes)
+        .expect("lookup legacy target payload");
+    assert!(
+        matches!(
+            lookup,
+            HostLirLookupOutcome::Miss(HostLirMissReason::InvalidPayload { ref detail })
+                if detail == &expected_err
+        ),
+        "legacy target payload must miss as InvalidPayload(LegacyTargetField), got {lookup:?}"
+    );
+
+    let calls = AtomicUsize::new(0);
+    let compute = || {
+        calls.fetch_add(1, Ordering::Relaxed);
+        radix::services::emit_portable_lir_document("legacy.fab", LIR_FIXTURE, config.clone())
+            .map(|o| o.text)
+    };
+
+    // First call refuses the legacy payload (0 cache hits), recomputes, and replaces it once.
+    let (first, first_report) = phase_counts::capture("emit", "lir", || {
+        emit_lir_with_host_cache(
+            Some(CacheControlMode::Enabled),
+            &src,
+            &config,
+            HostLirRoute::Linked,
+            &target,
+            None,
+            build_id.clone(),
+            None,
+            compute,
+        )
+        .expect("recover from legacy target payload")
+    });
+    assert_eq!(first, fresh);
+    assert!(!first.contains("(target"), "{first}");
+    assert_eq!(validate_lir_sexp_bytes(first.as_bytes()), Ok(()));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(first_report.ir_cache.exact_hits, 0);
+    assert_eq!(first_report.ir_cache.exact_misses, 1);
+
+    // Stored entry is now clean target-free schema-1 LIR.
+    let stored = cache
+        .lookup(&key_inputs, validate_lir_sexp_bytes)
+        .expect("lookup replaced entry");
+    assert!(
+        matches!(stored, HostLirLookupOutcome::Hit(artifact) if artifact.bytes == fresh.as_bytes()),
+        "replaced cache entry must be clean target-free LIR"
+    );
+
+    // Subsequent invocation hits cache cleanly without recomputing.
+    let (second, second_report) = phase_counts::capture("emit", "lir", || {
+        emit_lir_with_host_cache(
+            Some(CacheControlMode::Enabled),
+            &src,
+            &config,
+            HostLirRoute::Linked,
+            &target,
+            None,
+            build_id,
+            None,
+            compute,
+        )
+        .expect("hit after legacy replacement")
+    });
+    assert_eq!(second, fresh);
+    assert_eq!(
+        calls.load(Ordering::Relaxed),
+        1,
+        "second call must hit cache"
+    );
+    assert_eq!(second_report.ir_cache.exact_hits, 1);
+    assert_eq!(second_report.ir_cache.exact_misses, 0);
+}
+
 fn walk_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
