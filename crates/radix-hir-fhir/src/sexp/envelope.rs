@@ -281,7 +281,7 @@ pub fn encode_sexp(artifact: &HirArtifact) -> Result<String, HirArtifactError> {
     Ok(build_artifact_sexp(artifact)?.to_string_pretty())
 }
 
-/// Serialize one unit snapshot as a single-line compact S-expression document.
+/// Serialize one unit snapshot as a canonical single-line compact S-expression document.
 ///
 /// Uses the same encoded S-expression tree, interner, header, schema version, and wire-shape hash
 /// as [`encode_sexp`], printed via [`handroll::sexp::Sexp::to_string_compact`] without
@@ -295,6 +295,30 @@ pub fn encode_sexp(artifact: &HirArtifact) -> Result<String, HirArtifactError> {
 /// example an invalid definition identity.
 pub fn encode_sexp_compact(artifact: &HirArtifact) -> Result<String, HirArtifactError> {
     Ok(build_artifact_sexp(artifact)?.to_string_compact())
+}
+
+/// Serialize one unit snapshot as an experimental BFAB v1 binary container with a single `"hir"` section.
+///
+/// Uses the exact same encoded S-expression tree, interner, header, schema version, and wire-shape
+/// hash as [`encode_sexp`], written directly via [`handroll::bfab::encode_sexp_container`] without
+/// materializing intermediate S-expression text. No validation, sorting, or canonicalization is
+/// performed: successful serialization does not prove the loader will accept the document.
+///
+/// # Errors
+/// Returns [`HirArtifactError::MalformedSnapshot`] when a component codec or BFAB framing limit
+/// rejects a value.
+pub fn encode_bfab(artifact: &HirArtifact) -> Result<Vec<u8>, HirArtifactError> {
+    let sexp = build_artifact_sexp(artifact)?;
+    handroll::bfab::encode_sexp_container(&[handroll::bfab::SexpSectionSpec {
+        name: "hir",
+        tier_schema_version: artifact.schema_version,
+        include_item_index: false,
+        root: &sexp,
+    }])
+    .map_err(|error| HirArtifactError::MalformedSnapshot {
+        kind: "bfab",
+        detail: error.to_string(),
+    })
 }
 
 /// Decode one S-expression document into a unit snapshot and check its integrity.

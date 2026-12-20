@@ -291,3 +291,169 @@ assert.equal(extInst.texts.read(extInst.exports.step_game(0.0, 0.0)), "arena:13.
 assert.deepEqual(submittedFrame, [5, 12, 13]);
 
 console.log("[PASS] call/answer routes: in-module direct, host typed openers/results, external contracts, list<float> routes, async callback, fail-closed, instantiateFaberAsync, createSession");
+
+// 5. Typed host route results & general value-typed openers: map, set, struct, option, inf, wide, list<struct>, list<bool>
+const richRouteSource = `+++ toml
+locale = "en"
+
+[routes]
+demo = "@faberlang/rich"
+
++++ faber
+class Inner {
+    let string label
+    let int code
+}
+
+class Pair {
+    let string name
+    let int count
+    let list<int> nums
+    let Inner inner
+}
+
+answer 'demo:get_map' (string k) external → map<string, int>
+answer 'demo:get_int_map' (string k) external → map<int, string>
+answer 'demo:get_set' (string k) external → set<string>
+answer 'demo:get_pair' (string k) external → Pair
+answer 'demo:get_opt_int' (bool present) external → int ∪ none
+answer 'demo:get_opt_str' (bool present) external → string ∪ none
+answer 'demo:get_inf' (string k) external → inf
+answer 'demo:get_wide' (string k) external → i128
+answer 'demo:get_bools' () external → list<bool>
+answer 'demo:get_pairs' () external → list<Pair>
+answer 'demo:echo_int' (int x) external → int
+answer 'demo:echo_map' (map<string, int> m) external → int
+answer 'demo:echo_set' (set<string> s) external → int
+answer 'demo:echo_pair' (Pair p) external → string
+answer 'demo:echo_opt' (int ∪ none o) external → int
+answer 'demo:echo_inf' (inf x) external → inf
+answer 'demo:echo_wide' (i128 x) external → i128
+answer 'demo:echo_pairs' (list<Pair> ps) external → int
+
+@ public
+fn run_rich() → string {
+    let map<string, int> empty_m ← {}
+    let map<int, string> empty_im ← empty
+    let set<string> empty_s ← []
+    let Pair empty_p ← Pair { name ← "", count ← 0, nums ← [], inner ← Inner { label ← "", code ← 0 } }
+    let list<bool> empty_b ← []
+    let list<Pair> empty_ps ← []
+
+    let map<string, int> m ← call 'demo:get_map' ("m1") ⊥ empty_m
+    let map<int, string> im ← call 'demo:get_int_map' ("im1") ⊥ empty_im
+    let set<string> s ← call 'demo:get_set' ("s1") ⊥ empty_s
+    let Pair p ← call 'demo:get_pair' ("p1") ⊥ empty_p
+    let int ∪ none oi_some ← call 'demo:get_opt_int' (true) ⊥ null
+    let int ∪ none oi_none ← call 'demo:get_opt_int' (false) ⊥ null
+    let string ∪ none os_some ← call 'demo:get_opt_str' (true) ⊥ null
+    let string ∪ none os_none ← call 'demo:get_opt_str' (false) ⊥ null
+    let inf big ← call 'demo:get_inf' ("b") ⊥ 0
+    let i128 wide ← call 'demo:get_wide' ("w") ⊥ 0
+    let list<bool> bs ← call 'demo:get_bools' ⊥ empty_b
+    let list<Pair> ps ← call 'demo:get_pairs' ⊥ empty_ps
+
+    let int op_sum ← call 'demo:echo_int' (10 + 32) ⊥ 0
+    let int m_sum ← call 'demo:echo_map' (m) ⊥ 0
+    let int s_len ← call 'demo:echo_set' (s) ⊥ 0
+    let string p_echo ← call 'demo:echo_pair' (Pair { name ← "hi", count ← 7, nums ← [1, 2], inner ← Inner { label ← "z", code ← 9 } }) ⊥ ""
+    let int o_some ← call 'demo:echo_opt' (oi_some) ⊥ -1
+    let int o_none ← call 'demo:echo_opt' (oi_none) ⊥ -1
+    let inf big2 ← call 'demo:echo_inf' (big) ⊥ 0
+    let i128 wide2 ← call 'demo:echo_wide' (wide) ⊥ 0
+    let int ps_cnt ← call 'demo:echo_pairs' (ps) ⊥ 0
+
+    let string r1 ← «§:§:§:§»(m["a"] + m["b"], im[7], s.length(), s.has("beta"))
+    let string r2 ← «§:§:§:§»(p.name, p.count, p.nums[1], p.inner.label)
+    let string r3 ← «§:§:§:§»(oi_some coalesce -1, oi_none coalesce -1, os_some coalesce "NONE", os_none coalesce "NONE")
+    let string r4 ← «§:§:§:§»(big2, wide2, bs.length(), bs[0])
+    let string r5 ← «§:§:§:§:§:§»(op_sum, m_sum, s_len, p_echo, o_some + o_none, ps_cnt)
+    return «§|§|§|§|§»(r1, r2, r3, r4, r5)
+}
+`;
+
+const richWasm = compileFaberToWasm(richRouteSource);
+const observed = {};
+const bigNum = 123456789012345678901234567890n;
+const wideNum = 1000000000000000000000n;
+
+let usePlainObjects = false;
+const richRoutes = {
+  "@faberlang/rich:get_map": (k) => {
+    assert.equal(k, "m1");
+    return usePlainObjects ? { a: 10, b: 20 } : new Map([["a", 10], ["b", 20]]);
+  },
+  "@faberlang/rich:get_int_map": (k) => {
+    assert.equal(k, "im1");
+    return new Map([[7, "seven"]]);
+  },
+  "@faberlang/rich:get_set": (k) => {
+    assert.equal(k, "s1");
+    return usePlainObjects ? ["alpha", "beta"] : new Set(["alpha", "beta"]);
+  },
+  "@faberlang/rich:get_pair": (k) => {
+    assert.equal(k, "p1");
+    return { name: "ok", count: 3, nums: [4, 9], inner: { label: "sub", code: 5 } };
+  },
+  "@faberlang/rich:get_opt_int": (present) => (present ? 42 : null),
+  "@faberlang/rich:get_opt_str": (present) => (present ? "yes" : null),
+  "@faberlang/rich:get_inf": () => bigNum,
+  "@faberlang/rich:get_wide": () => wideNum,
+  "@faberlang/rich:get_bools": () => [true, false, true],
+  "@faberlang/rich:get_pairs": () => [
+    { name: "p1", count: 1, nums: [1], inner: { label: "a", code: 1 } },
+    { name: "p2", count: 2, nums: [2, 3], inner: { label: "b", code: 2 } },
+  ],
+  "@faberlang/rich:echo_int": (x) => {
+    observed.echoInt = x;
+    return x;
+  },
+  "@faberlang/rich:echo_map": (m) => {
+    assert.ok(m instanceof Map);
+    observed.map = m;
+    let total = 0;
+    for (const v of m.values()) total += v;
+    return total;
+  },
+  "@faberlang/rich:echo_set": (s) => {
+    assert.ok(s instanceof Set);
+    observed.set = s;
+    return s.size;
+  },
+  "@faberlang/rich:echo_pair": (p) => {
+    observed.pair = p;
+    return `${p.name}/${p.count}/${p.inner.label}/${p.nums.length}`;
+  },
+  "@faberlang/rich:echo_opt": (o) => (o === null ? 0 : o),
+  "@faberlang/rich:echo_inf": (x) => {
+    assert.equal(typeof x, "bigint");
+    return x + 1n;
+  },
+  "@faberlang/rich:echo_wide": (x) => {
+    assert.equal(typeof x, "bigint");
+    return x + 2n;
+  },
+  "@faberlang/rich:echo_pairs": (ps) => {
+    assert.ok(Array.isArray(ps));
+    assert.equal(ps.length, 2);
+    assert.equal(ps[1].inner.label, "b");
+    return ps[0].count + ps[1].count;
+  },
+};
+
+const expectedRich = "30:seven:2:true|ok:3:9:sub|42:-1:yes:NONE|123456789012345678901234567891:1000000000000000000002:3:true|42:30:2:hi/7/z/2:42:3";
+const richInst = instantiateFaber(richWasm, { routes: richRoutes });
+assert.equal(richInst.texts.read(richInst.exports.run_rich()), expectedRich);
+assert.equal(observed.echoInt, 42);
+assert.deepEqual(observed.pair, { name: "hi", count: 7, nums: [1, 2], inner: { label: "z", code: 9 } });
+
+// Also verify plain JS object/array conversion for map & set results + async instantiation
+usePlainObjects = true;
+const richAsync = await instantiateFaberAsync(richWasm, { routes: richRoutes });
+assert.equal(richAsync.texts.read(richAsync.exports.run_rich()), expectedRich);
+
+// And via createSession()
+const richSess = richInst.createSession({ routes: richRoutes });
+assert.equal(richSess.withSession(() => richSess.texts.read(richSess.exports.run_rich())), expectedRich);
+
+console.log("[PASS] typed host routes: map, set, nested struct, option, inf, i128, list<bool>, list<struct>, general openers, async & session");

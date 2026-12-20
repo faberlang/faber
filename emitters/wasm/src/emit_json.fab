@@ -203,6 +203,12 @@ fn type_desc(
     if head ≡ "sized-numeric" and kn ≽ 2 {
         if hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "float" then return "f64"
 
+        if kn ≽ 3 {
+            let string w ← hir.atom_text(htree, hir.kid_at(htree, nid, 2))
+
+            if w ≡ "d32" or w ≡ "d64" or w ≡ "d128" then return "f64"
+        }
+
         return int_desc_for_sized(htree, nid)
     }
 
@@ -234,6 +240,36 @@ fn type_desc(
         let int elem ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
         return «arr:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, elem))
     }
+
+    if (head ≡ "queue" or head ≡ "bounded-queue") and kn ≽ 2 {
+        let int elem ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+        return «que:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, elem))
+    }
+
+    if (head ≡ "stack" or head ≡ "bounded-stack") and kn ≽ 2 {
+        let int elem ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+        return «stk:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, elem))
+    }
+
+    if head ≡ "heap" and kn ≽ 2 {
+        let int elem ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+        return «hep:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, elem))
+    }
+
+    if head ≡ "tuple" {
+        mut list<string> parts ← []
+
+        for range 1 ‥ kn let i {
+            let int mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
+            parts.append(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, mty))
+        }
+
+        return «tup[§]»(parts.join(","))
+    }
+
+    if head ≡ "complex" then return "cplx"
+
+    if head ≡ "range" then return "rng"
 
     if head ≡ "set" and kn ≽ 2 {
         let int elem ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))

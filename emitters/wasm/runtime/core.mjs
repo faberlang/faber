@@ -662,6 +662,46 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
 
   function read(handle) {
     if (handle >= 0 && handle < strings.length) return strings[handle];
+    if (desc.startsWith("tup[") && desc.endsWith("]")) {
+      const tup = handles.get(Number(raw));
+      const parts = [];
+      const inner = desc.slice(4, -1);
+      let depth = 0;
+      let start = 0;
+      const elems = [];
+      for (let i = 0; i < inner.length; i += 1) {
+        const ch = inner[i];
+        if (ch === "[") depth += 1;
+        else if (ch === "]") depth -= 1;
+        else if (ch === "," && depth === 0) {
+          elems.push(inner.slice(start, i));
+          start = i + 1;
+        }
+      }
+      if (inner.length > start) elems.push(inner.slice(start));
+      for (let i = 0; i < elems.length; i += 1) {
+        parts.push(formatDisplayDesc(tup.items[i], elems[i], true));
+      }
+      return `${displayTokens.tuple} [${parts.join(", ")}]`;
+    }
+    if (desc === "cplx") {
+      const c = handles.get(Number(raw));
+      const negIm = c.im < 0 || Object.is(c.im, -0);
+      const imAbs = negIm ? -c.im : c.im;
+      return `${formatFloat(c.re)} ${negIm ? "-" : "+"} ${formatFloat(imAbs)}i`;
+    }
+    if (desc.startsWith("que:") || desc.startsWith("stk:") || desc.startsWith("hep:")) {
+      const inner = desc.slice(4);
+      const col = handles.get(Number(raw));
+      return "[" + col.items.map((item) => {
+        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+        return formatDisplayDesc(valBits, inner, true);
+      }).join(", ") + "]";
+    }
+    if (desc === "rng") {
+      const r = handles.get(Number(raw));
+      return `${r.start}${r.inclusive ? "…" : "‥"}${r.end}`;
+    }
     return "";
   }
 
@@ -1226,7 +1266,47 @@ function valToCompactString(v, displayTokens) {
       }).join(", ") + "}";
     }
     default:
-      return "";
+      if (desc.startsWith("tup[") && desc.endsWith("]")) {
+      const tup = handles.get(Number(raw));
+      const parts = [];
+      const inner = desc.slice(4, -1);
+      let depth = 0;
+      let start = 0;
+      const elems = [];
+      for (let i = 0; i < inner.length; i += 1) {
+        const ch = inner[i];
+        if (ch === "[") depth += 1;
+        else if (ch === "]") depth -= 1;
+        else if (ch === "," && depth === 0) {
+          elems.push(inner.slice(start, i));
+          start = i + 1;
+        }
+      }
+      if (inner.length > start) elems.push(inner.slice(start));
+      for (let i = 0; i < elems.length; i += 1) {
+        parts.push(formatDisplayDesc(tup.items[i], elems[i], true));
+      }
+      return `${displayTokens.tuple} [${parts.join(", ")}]`;
+    }
+    if (desc === "cplx") {
+      const c = handles.get(Number(raw));
+      const negIm = c.im < 0 || Object.is(c.im, -0);
+      const imAbs = negIm ? -c.im : c.im;
+      return `${formatFloat(c.re)} ${negIm ? "-" : "+"} ${formatFloat(imAbs)}i`;
+    }
+    if (desc.startsWith("que:") || desc.startsWith("stk:") || desc.startsWith("hep:")) {
+      const inner = desc.slice(4);
+      const col = handles.get(Number(raw));
+      return "[" + col.items.map((item) => {
+        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+        return formatDisplayDesc(valBits, inner, true);
+      }).join(", ") + "]";
+    }
+    if (desc === "rng") {
+      const r = handles.get(Number(raw));
+      return `${r.start}${r.inclusive ? "…" : "‥"}${r.end}`;
+    }
+    return "";
   }
 }
 
@@ -1305,11 +1385,72 @@ function descHostKindCode(desc) {
   return 1;
 }
 
-export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external = null, routes = null } = {}) {
+function createMemoryStdin(input) {
+  const bytes =
+    input instanceof Uint8Array
+      ? input
+      : input instanceof ArrayBuffer
+        ? new Uint8Array(input)
+        : UTF8_ENCODER.encode(String(input));
+  let pos = 0;
+
+  return {
+    readLine() {
+      if (pos >= bytes.length) return null;
+      let end = pos;
+      while (end < bytes.length && bytes[end] !== 0x0a) end += 1;
+      let sliceEnd = end;
+      if (sliceEnd > pos && bytes[sliceEnd - 1] === 0x0d) sliceEnd -= 1;
+      const line = BYTE_DECODER.decode(bytes.subarray(pos, sliceEnd));
+      pos = end < bytes.length ? end + 1 : bytes.length;
+      return line;
+    },
+    readAll() {
+      if (pos >= bytes.length) return null;
+      const text = BYTE_DECODER.decode(bytes.subarray(pos));
+      pos = bytes.length;
+      return text;
+    },
+    readBytes(maxLen) {
+      if (pos >= bytes.length) return null;
+      const take = Math.min(maxLen, bytes.length - pos);
+      const out = bytes.slice(pos, pos + take);
+      pos += take;
+      return out;
+    },
+    isTty() {
+      return false;
+    },
+    ttySize() {
+      return [0, 0];
+    },
+    ttyRaw() {},
+    ttyKey() {
+      return null;
+    },
+  };
+}
+
+export function buildFaberHost({
+  onDiagnostic = () => {},
+  onStdout = null,
+  onStderr = null,
+  io = null,
+  stdin = null,
+  seams = null,
+  external = null,
+  routes = null,
+} = {}) {
   let instanceRef = null;
   let routeTable = null;
   let activeOnDiagnostic = onDiagnostic;
+  let activeOnStdout = onStdout;
+  let activeOnStderr = onStderr;
   let activeAnswer = null;
+  const memStdin = stdin != null ? createMemoryStdin(stdin) : null;
+  const activeIo = io ?? memStdin;
+  let stdoutPartial = "";
+  let stderrPartial = "";
   const getMemory = () => instanceRef?.exports?.memory ?? null;
   const decodedMemCache = new Map();
   let texts = createTextStore(getMemory, decodedMemCache);
@@ -1659,6 +1800,46 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       }
       return `${schema.name} { ${parts.join(", ")} }`;
     }
+    if (desc.startsWith("tup[") && desc.endsWith("]")) {
+      const tup = handles.get(Number(raw));
+      const parts = [];
+      const inner = desc.slice(4, -1);
+      let depth = 0;
+      let start = 0;
+      const elems = [];
+      for (let i = 0; i < inner.length; i += 1) {
+        const ch = inner[i];
+        if (ch === "[") depth += 1;
+        else if (ch === "]") depth -= 1;
+        else if (ch === "," && depth === 0) {
+          elems.push(inner.slice(start, i));
+          start = i + 1;
+        }
+      }
+      if (inner.length > start) elems.push(inner.slice(start));
+      for (let i = 0; i < elems.length; i += 1) {
+        parts.push(formatDisplayDesc(tup.items[i], elems[i], true));
+      }
+      return `${displayTokens.tuple} [${parts.join(", ")}]`;
+    }
+    if (desc === "cplx") {
+      const c = handles.get(Number(raw));
+      const negIm = c.im < 0 || Object.is(c.im, -0);
+      const imAbs = negIm ? -c.im : c.im;
+      return `${formatFloat(c.re)} ${negIm ? "-" : "+"} ${formatFloat(imAbs)}i`;
+    }
+    if (desc.startsWith("que:") || desc.startsWith("stk:") || desc.startsWith("hep:")) {
+      const inner = desc.slice(4);
+      const col = handles.get(Number(raw));
+      return "[" + col.items.map((item) => {
+        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+        return formatDisplayDesc(valBits, inner, true);
+      }).join(", ") + "]";
+    }
+    if (desc === "rng") {
+      const r = handles.get(Number(raw));
+      return `${r.start}${r.inclusive ? "…" : "‥"}${r.end}`;
+    }
     return "";
   }
 
@@ -1725,6 +1906,28 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     if (a?.kind === "instant" && b?.kind === "instant") return a.nanos === b.nanos && a.precision === b.precision ? 1 : 0;
     if (a?.kind === "value" && b?.kind === "value") return valEqual(a.v, b.v) ? 1 : 0;
     if (a?.kind === "json" && b?.kind === "json") return valEqual(a.v, b.v) ? 1 : 0;
+    if (a?.kind === "complex" && b?.kind === "complex") {
+      return a.re === b.re && a.im === b.im ? 1 : 0;
+    }
+    if (a?.kind === "tuple" && b?.kind === "tuple") {
+      if (a.items.length !== b.items.length) return 0;
+      for (let i = 0; i < a.items.length; i += 1) {
+        const ak = a.kinds[i];
+        if (ak === 2) {
+          if (i64BitsToF64(a.items[i]) !== i64BitsToF64(b.items[i])) return 0;
+        } else if (!elemEq(ak, a.items[i], b.items[i])) {
+          return 0;
+        }
+      }
+      return 1;
+    }
+    if ((a?.kind === "queue" && b?.kind === "queue") || (a?.kind === "stack" && b?.kind === "stack")) {
+      if (a.items.length !== b.items.length) return 0;
+      for (let i = 0; i < a.items.length; i += 1) {
+        if (!elemEq(a.elemKind, a.items[i], b.items[i])) return 0;
+      }
+      return 1;
+    }
     if (!a || !b || a.kind !== "struct" || b.kind !== "struct") return 0;
     if (a.genusId !== b.genusId || a.fields.length !== b.fields.length) return 0;
     for (let i = 0; i < a.fields.length; i += 1) {
@@ -1803,8 +2006,228 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     return handler(opener, activeAnswer ?? answer);
   }
 
+  function marshalScalarOrHandleToJs(desc, rawVal) {
+    if (!desc || desc.k === "void" || desc.k === "none") return desc?.k === "none" ? null : undefined;
+    switch (desc.k) {
+      case "int": {
+        const b = BigInt(rawVal);
+        return b >= BigInt(Number.MIN_SAFE_INTEGER) && b <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(b) : b;
+      }
+      case "word": {
+        const b = BigInt.asUintN(desc.w, BigInt(rawVal));
+        return b >= BigInt(Number.MIN_SAFE_INTEGER) && b <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(b) : b;
+      }
+      case "float":
+        return typeof rawVal === "bigint" ? f64BitsToNumber(rawVal) : Number(rawVal);
+      case "bool":
+        return Number(rawVal) !== 0;
+      case "str":
+        return texts.read(Number(rawVal));
+      case "inf":
+        return handles.get(Number(rawVal)).value;
+      case "wide":
+        return unpackWide(BigInt(rawVal));
+      case "list": {
+        const arr = handles.get(Number(rawVal));
+        return arr.items.map((x) => marshalScalarOrHandleToJs(desc.ek, x));
+      }
+      case "map": {
+        const m = handles.get(Number(rawVal));
+        const out = new Map();
+        for (const [k, v] of m.entries.entries()) {
+          out.set(marshalScalarOrHandleToJs(desc.kk, k), marshalScalarOrHandleToJs(desc.vk, v));
+        }
+        return out;
+      }
+      case "set": {
+        const s = handles.get(Number(rawVal));
+        const out = new Set();
+        for (const item of s.items) {
+          out.add(marshalScalarOrHandleToJs(desc.ek, item));
+        }
+        return out;
+      }
+      case "opt": {
+        const h = Number(rawVal);
+        if (h === 0) return null;
+        const opt = handles.get(h);
+        if (!opt.present) return null;
+        return marshalScalarOrHandleToJs(desc.ek, opt.value);
+      }
+      case "struct": {
+        const s = handles.get(Number(rawVal));
+        const out = {};
+        for (let i = 0; i < desc.f.length; i += 1) {
+          const [fname, fdesc] = desc.f[i];
+          out[fname] = marshalScalarOrHandleToJs(fdesc, s.fields[i]);
+        }
+        return out;
+      }
+      default:
+        return handles.tryGet(Number(rawVal)) ?? rawVal;
+    }
+  }
+
+  function marshalJsToContainerVal(desc, jsVal) {
+    if (!desc || desc.k === "void" || desc.k === "none") return 0n;
+    switch (desc.k) {
+      case "int":
+        return BigInt.asIntN(64, typeof jsVal === "bigint" ? jsVal : BigInt(Math.trunc(Number(jsVal ?? 0))));
+      case "word": {
+        const v = typeof jsVal === "bigint" ? jsVal : BigInt(Math.trunc(Number(jsVal ?? 0)));
+        return BigInt.asUintN(desc.w, v);
+      }
+      case "float":
+        return Number(jsVal ?? 0);
+      case "bool":
+        return jsVal ? 1n : 0n;
+      case "str":
+        return BigInt(texts.intern(jsVal == null ? "" : String(jsVal)));
+      case "inf": {
+        const v = typeof jsVal === "bigint" ? jsVal : BigInt(jsVal ?? 0);
+        return BigInt(handles.alloc({ kind: "inf", value: v }));
+      }
+      case "wide": {
+        const v = typeof jsVal === "bigint" ? jsVal : BigInt(jsVal ?? 0);
+        return packWide(v, desc.w || 128);
+      }
+      case "list": {
+        const items =
+          Array.isArray(jsVal) || ArrayBuffer.isView(jsVal)
+            ? Array.from(jsVal, (x) => marshalJsToContainerVal(desc.ek, x))
+            : [];
+        return BigInt(handles.alloc({ kind: "array", elemKind: desc.hc, items }));
+      }
+      case "map": {
+        const entries = new Map();
+        if (jsVal instanceof Map) {
+          for (const [k, v] of jsVal.entries()) {
+            entries.set(marshalJsToContainerVal(desc.kk, k), marshalJsToContainerVal(desc.vk, v));
+          }
+        } else if (jsVal && typeof jsVal === "object") {
+          for (const [k, v] of Object.entries(jsVal)) {
+            const rawKey = desc.kk.k === "int" || desc.kk.k === "word" ? BigInt(k) : desc.kk.k === "bool" ? k === "true" : desc.kk.k === "float" ? Number(k) : k;
+            entries.set(marshalJsToContainerVal(desc.kk, rawKey), marshalJsToContainerVal(desc.vk, v));
+          }
+        }
+        return BigInt(handles.alloc({ kind: "map", keyKind: desc.khc, valKind: desc.vhc, entries }));
+      }
+      case "set": {
+        const items = new Set();
+        if (jsVal instanceof Set || Array.isArray(jsVal) || ArrayBuffer.isView(jsVal)) {
+          for (const x of jsVal) {
+            items.add(marshalJsToContainerVal(desc.ek, x));
+          }
+        }
+        return BigInt(handles.alloc({ kind: "set", elemKind: desc.hc, items }));
+      }
+      case "opt": {
+        if (jsVal == null) {
+          return BigInt(handles.alloc({ kind: "option", elemKind: desc.hc, present: false, value: 0n }));
+        }
+        const inner = marshalJsToContainerVal(desc.ek, jsVal);
+        return BigInt(handles.alloc({ kind: "option", elemKind: desc.hc, present: true, value: inner }));
+      }
+      case "struct": {
+        const obj = jsVal && typeof jsVal === "object" ? jsVal : {};
+        const fields = desc.f.map(([fname, fdesc]) => marshalJsToStructField(fdesc, obj[fname]));
+        return BigInt(handles.alloc({ kind: "struct", genusId: desc.g, fields, fieldKinds: desc.fk || null }));
+      }
+      default:
+        return 0n;
+    }
+  }
+
+  function marshalJsToStructField(desc, jsVal) {
+    if (!desc) return 0;
+    if (desc.k === "int") return BigInt.asIntN(64, typeof jsVal === "bigint" ? jsVal : BigInt(Math.trunc(Number(jsVal ?? 0))));
+    if (desc.k === "word") {
+      const v = typeof jsVal === "bigint" ? jsVal : BigInt(Math.trunc(Number(jsVal ?? 0)));
+      return BigInt.asIntN(64, BigInt.asUintN(desc.w, v));
+    }
+    if (desc.k === "float") return Number(jsVal ?? 0);
+    if (desc.k === "wide") {
+      const v = typeof jsVal === "bigint" ? jsVal : BigInt(jsVal ?? 0);
+      return packWide(v, desc.w || 128);
+    }
+    return Number(marshalJsToContainerVal(desc, jsVal));
+  }
+
+  function marshalJsToI64Result(desc, jsVal) {
+    if (!desc || desc.k === "void" || desc.k === "none") return 0n;
+    if (desc.k === "float") {
+      const buf = new ArrayBuffer(8);
+      new DataView(buf).setFloat64(0, Number(jsVal ?? 0), true);
+      return new DataView(buf).getBigInt64(0, true);
+    }
+    if (desc.k === "int" || desc.k === "word" || desc.k === "wide") {
+      return marshalJsToContainerVal(desc, jsVal);
+    }
+    return BigInt(Number(marshalJsToContainerVal(desc, jsVal)));
+  }
+
+  function dispatchHostRouteValue(routeH, opener, routeNameOverride = null) {
+    const route = routeNameOverride ?? texts.read(routeH);
+    if (route === "runtime:echo") return opener;
+    const handler = routeTable && Object.prototype.hasOwnProperty.call(routeTable, route)
+      ? routeTable[route]
+      : null;
+    if (typeof handler !== "function") {
+      throw new Error(`host route not implemented: ${route}`);
+    }
+    return handler(opener, activeAnswer ?? answer);
+  }
+
+  function writeRawStdout(text) {
+    const s = String(text);
+    if (activeIo && typeof activeIo.writeStdout === "function") {
+      activeIo.writeStdout(s);
+      return;
+    }
+    if (typeof activeOnStdout === "function") {
+      activeOnStdout(s);
+      return;
+    }
+    stdoutPartial += s;
+    let idx = stdoutPartial.indexOf("\n");
+    while (idx >= 0) {
+      activeOnDiagnostic(stdoutPartial.slice(0, idx));
+      stdoutPartial = stdoutPartial.slice(idx + 1);
+      idx = stdoutPartial.indexOf("\n");
+    }
+  }
+
+  function writeRawStderr(text) {
+    const s = String(text);
+    if (activeIo && typeof activeIo.writeStderr === "function") {
+      activeIo.writeStderr(s);
+      return;
+    }
+    if (typeof activeOnStderr === "function") {
+      activeOnStderr(s);
+      return;
+    }
+    stderrPartial += s;
+    let idx = stderrPartial.indexOf("\n");
+    while (idx >= 0) {
+      stderrPartial = stderrPartial.slice(idx + 1);
+      idx = stderrPartial.indexOf("\n");
+    }
+  }
+
   function emitLine(line) {
-    activeOnDiagnostic(String(line));
+    const s = String(line);
+    if ((activeIo && typeof activeIo.writeStdout === "function") || typeof activeOnStdout === "function") {
+      writeRawStdout(`${s}\n`);
+      return;
+    }
+    if (stdoutPartial.length > 0) {
+      const combined = stdoutPartial + s;
+      stdoutPartial = "";
+      activeOnDiagnostic(combined);
+      return;
+    }
+    activeOnDiagnostic(s);
   }
 
   // Keep common widened intermediates inline. Odd i64 values are handles,
@@ -2135,13 +2558,13 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       const arr = handles.get(h);
       const i = Number(idx);
       if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
-      return arr.items[i];
+      return arr.kind === "stack" ? arr.items[arr.items.length - 1 - i] : arr.items[i];
     },
     __faber_rt_v1_array_get_f64(h, idx) {
       const arr = handles.get(h);
       const i = Number(idx);
       if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
-      return arr.items[i];
+      return arr.kind === "stack" ? arr.items[arr.items.length - 1 - i] : arr.items[i];
     },
     __faber_rt_v1_array_set(h, idx, val) {
       const arr = handles.get(h);
@@ -2483,6 +2906,21 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     },
     __faber_rt_v1_array_slice(h, start, end) {
       const arr = handles.get(h);
+      if (arr.kind === "queue" || arr.kind === "stack") {
+        return handles.alloc({ kind: arr.kind, elemKind: arr.elemKind, cap: arr.cap, items: arr.items.slice() });
+      }
+      if (arr.kind === "heap") {
+        return handles.alloc({ kind: "heap", elemKind: arr.elemKind, cmpKind: arr.cmpKind, cap: arr.cap, desc: arr.desc, items: arr.items.slice() });
+      }
+      if (arr.kind === "map") {
+        return handles.alloc({ kind: "map", keyKind: arr.keyKind, valKind: arr.valKind, entries: new Map(arr.entries) });
+      }
+      if (arr.kind === "set") {
+        return handles.alloc({ kind: "set", elemKind: arr.elemKind, items: new Set(arr.items) });
+      }
+      if (arr.kind === "struct") {
+        return handles.alloc({ kind: "struct", genusId: arr.genusId, fields: arr.fields.slice(), fieldKinds: arr.fieldKinds });
+      }
       const s = Number(start);
       const e = Number(end);
       if (s < 0 || e < s || e > arr.items.length) {
@@ -2854,6 +3292,93 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       const items = Array.isArray(res) ? res.map((x) => BigInt(texts.intern(String(x)))) : [];
       return handles.alloc({ kind: "array", elemKind: 4, items });
     },
+    __faber_rt_v1_route_call_typed(routeH, openerDescH, openerBits, resultDescH) {
+      const openerDesc = JSON.parse(texts.read(openerDescH));
+      const resultDesc = JSON.parse(texts.read(resultDescH));
+      const opener = marshalScalarOrHandleToJs(openerDesc, openerBits);
+      const res = dispatchHostRouteValue(routeH, opener);
+      return marshalJsToI64Result(resultDesc, res);
+    },
+    // --- Sync norma:console I/O ---
+    __faber_rt_v1_console_read_line() {
+      const line = activeIo && typeof activeIo.readLine === "function" ? activeIo.readLine() : null;
+      return handles.alloc({
+        kind: "option",
+        elemKind: 4,
+        present: line !== null && line !== undefined,
+        value: line !== null && line !== undefined ? BigInt(texts.intern(String(line))) : 0n,
+      });
+    },
+    __faber_rt_v1_console_read_all() {
+      const text = activeIo && typeof activeIo.readAll === "function" ? activeIo.readAll() : null;
+      return handles.alloc({
+        kind: "option",
+        elemKind: 4,
+        present: text !== null && text !== undefined,
+        value: text !== null && text !== undefined ? BigInt(texts.intern(String(text))) : 0n,
+      });
+    },
+    __faber_rt_v1_console_read_bytes(byteLen) {
+      const n = BigInt(byteLen);
+      if (n < 0n || n > 1048576n) {
+        if (raiseHostError("invalid byte_length")) {
+          return handles.alloc({ kind: "option", elemKind: 3, present: false, value: 0n });
+        }
+        throw new RangeError(`invalid console.read_bytes length: ${n}`);
+      }
+      if (n === 0n) {
+        const emptyArr = handles.alloc({ kind: "array", elemKind: 1, items: [] });
+        return handles.alloc({ kind: "option", elemKind: 3, present: true, value: BigInt(emptyArr) });
+      }
+      const chunk = activeIo && typeof activeIo.readBytes === "function" ? activeIo.readBytes(Number(n)) : null;
+      if (chunk === null || chunk === undefined) {
+        return handles.alloc({ kind: "option", elemKind: 3, present: false, value: 0n });
+      }
+      const items = Array.from(chunk, (b) => BigInt(b & 0xff));
+      const arrH = handles.alloc({ kind: "array", elemKind: 1, items });
+      return handles.alloc({ kind: "option", elemKind: 3, present: true, value: BigInt(arrH) });
+    },
+    __faber_rt_v1_console_write_bytes(arrH) {
+      const arr = handles.get(arrH);
+      const bytes = Uint8Array.from(arr.items, (x) => Number(x) & 0xff);
+      if (activeIo && typeof activeIo.writeBytes === "function") {
+        activeIo.writeBytes(bytes);
+        return;
+      }
+      writeRawStdout(UTF8_DECODER.decode(bytes));
+    },
+    __faber_rt_v1_console_write_partial(textH) {
+      writeRawStdout(texts.read(textH));
+    },
+    __faber_rt_v1_console_write_stderr(textH) {
+      writeRawStderr(texts.read(textH));
+    },
+    __faber_rt_v1_console_is_tty(fd) {
+      if (activeIo && typeof activeIo.isTty === "function") {
+        return activeIo.isTty(Number(fd)) ? 1 : 0;
+      }
+      return 0;
+    },
+    __faber_rt_v1_console_tty_size() {
+      const sz = activeIo && typeof activeIo.ttySize === "function" ? activeIo.ttySize() : [0, 0];
+      const cols = BigInt(Math.trunc(Number(sz?.[0] ?? 0)));
+      const rows = BigInt(Math.trunc(Number(sz?.[1] ?? 0)));
+      return handles.alloc({ kind: "array", elemKind: 1, items: [cols, rows] });
+    },
+    __faber_rt_v1_console_tty_raw(on) {
+      if (activeIo && typeof activeIo.ttyRaw === "function") {
+        activeIo.ttyRaw(Number(on) !== 0);
+      }
+    },
+    __faber_rt_v1_console_tty_key() {
+      const key = activeIo && typeof activeIo.ttyKey === "function" ? activeIo.ttyKey() : null;
+      return handles.alloc({
+        kind: "option",
+        elemKind: 4,
+        present: key !== null && key !== undefined,
+        value: key !== null && key !== undefined ? BigInt(texts.intern(String(key))) : 0n,
+      });
+    },
     __faber_rt_v1_f64_math_u1(x, op) {
       switch (op) {
         case 0: return Math.sin(x);
@@ -3204,6 +3729,265 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     },
     __faber_rt_v1_display_desc(raw, descH) {
       return texts.intern(formatDisplayDesc(raw, texts.read(descH), false));
+    },
+
+    // --- Tuples (iuncta) ---
+    __faber_rt_v1_tuple_new(len) {
+      return handles.alloc({
+        kind: "tuple",
+        items: new Array(len).fill(0n),
+        kinds: new Array(len).fill(1),
+      });
+    },
+    __faber_rt_v1_tuple_set(h, idx, val, kind) {
+      const tup = handles.get(h);
+      tup.items[idx] = val;
+      tup.kinds[idx] = kind;
+    },
+    __faber_rt_v1_tuple_get(h, idx) {
+      const tup = handles.get(h);
+      if (idx < 0 || idx >= tup.items.length) throw new Error(`tuple index out of bounds: ${idx}`);
+      return tup.items[idx];
+    },
+
+    // --- Complex (cf32 / cf64) ---
+    __faber_rt_v1_complex_new(re, im, isF32) {
+      const f = isF32 !== 0 ? Math.fround : (x) => x;
+      return handles.alloc({ kind: "complex", re: f(re), im: f(im), isF32: isF32 !== 0 });
+    },
+    __faber_rt_v1_complex_part(h, which) {
+      const c = handles.get(h);
+      return which === 0 ? c.re : c.im;
+    },
+    __faber_rt_v1_complex_abs(h) {
+      const c = handles.get(h);
+      const r = Math.hypot(c.re, c.im);
+      return c.isF32 ? Math.fround(r) : r;
+    },
+    __faber_rt_v1_complex_op(op, aH, bH) {
+      const a = handles.get(aH);
+      const isF32 = a.isF32;
+      const f = isF32 ? Math.fround : (x) => x;
+      let re = 0;
+      let im = 0;
+      if (op <= 3) {
+        const b = handles.get(bH);
+        if (op === 0) {
+          re = a.re + b.re;
+          im = a.im + b.im;
+        } else if (op === 1) {
+          re = a.re - b.re;
+          im = a.im - b.im;
+        } else if (op === 2) {
+          re = a.re * b.re - a.im * b.im;
+          im = a.re * b.im + a.im * b.re;
+        } else {
+          const d = b.re * b.re + b.im * b.im;
+          re = (a.re * b.re + a.im * b.im) / d;
+          im = (a.im * b.re - a.re * b.im) / d;
+        }
+      } else if (op === 4) {
+        re = -a.re;
+        im = -a.im;
+      } else if (op === 5) {
+        re = a.re;
+        im = -a.im;
+      } else if (op === 6) {
+        const e = Math.exp(a.re);
+        re = e * Math.cos(a.im);
+        im = e * Math.sin(a.im);
+      } else if (op === 7) {
+        re = Math.log(Math.hypot(a.re, a.im));
+        im = Math.atan2(a.im, a.re);
+      } else if (op === 8) {
+        const r = Math.hypot(a.re, a.im);
+        re = Math.sqrt(Math.max(0, (r + a.re) / 2));
+        const mag = Math.sqrt(Math.max(0, (r - a.re) / 2));
+        im = a.im < 0 || Object.is(a.im, -0) ? -mag : mag;
+      } else if (op === 9) {
+        re = Math.sin(a.re) * Math.cosh(a.im);
+        im = Math.cos(a.re) * Math.sinh(a.im);
+      } else if (op === 10) {
+        re = Math.cos(a.re) * Math.cosh(a.im);
+        im = -Math.sin(a.re) * Math.sinh(a.im);
+      }
+      return handles.alloc({ kind: "complex", re: f(re), im: f(im), isF32 });
+    },
+
+    // --- Queue & Stack ---
+    __faber_rt_v1_qstack_new(isStack, elemKind, cap) {
+      return handles.alloc({
+        kind: isStack !== 0 ? "stack" : "queue",
+        elemKind,
+        cap,
+        items: [],
+      });
+    },
+    __faber_rt_v1_qstack_from_list(listH, isStack) {
+      const arr = handles.get(listH);
+      return handles.alloc({
+        kind: isStack !== 0 ? "stack" : "queue",
+        elemKind: arr.elemKind,
+        cap: -1,
+        items: arr.items.slice(),
+      });
+    },
+    __faber_rt_v1_qstack_to_list(h) {
+      const col = handles.get(h);
+      return handles.alloc({
+        kind: "array",
+        elemKind: col.elemKind,
+        items: col.items.slice(),
+      });
+    },
+    __faber_rt_v1_qstack_push(h, raw) {
+      const col = handles.get(h);
+      if (col.cap >= 0 && col.items.length >= col.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return;
+        throw new Error("bounded collection push at capacity");
+      }
+      col.items.push(col.elemKind === 2 ? i64BitsToF64(raw) : raw);
+    },
+    __faber_rt_v1_qstack_pop(h) {
+      const col = handles.get(h);
+      if (col.items.length === 0) {
+        return handles.alloc({ kind: "option", elemKind: col.elemKind, present: false, value: 0n });
+      }
+      const item = col.kind === "stack" ? col.items.pop() : col.items.shift();
+      return handles.alloc({ kind: "option", elemKind: col.elemKind, present: true, value: item });
+    },
+    __faber_rt_v1_qstack_arith(op, aRaw, bRaw, aIsCol, bIsCol, elemIsFloat) {
+      const aCol = aIsCol !== 0 ? handles.get(Number(aRaw)) : null;
+      const bCol = bIsCol !== 0 ? handles.get(Number(bRaw)) : null;
+      if (aCol && bCol && aCol.items.length !== bCol.items.length) {
+        throw new Error("list add length mismatch");
+      }
+      const refCol = aCol ?? bCol;
+      const len = refCol.items.length;
+      const outKind = refCol.kind;
+      const outCap = aCol && bCol
+        ? (aCol.cap >= 0 && bCol.cap >= 0 ? Math.min(aCol.cap, bCol.cap) : (aCol.cap >= 0 ? aCol.cap : bCol.cap))
+        : refCol.cap;
+      const isF = elemIsFloat !== 0;
+      const outItems = new Array(len);
+      for (let i = 0; i < len; i += 1) {
+        const av = aCol ? aCol.items[i] : (isF ? i64BitsToF64(aRaw) : aRaw);
+        const bv = bCol ? bCol.items[i] : (isF ? i64BitsToF64(bRaw) : bRaw);
+        if (isF) {
+          const x = Number(av);
+          const y = Number(bv);
+          if (op === 0) outItems[i] = x + y;
+          else if (op === 1) outItems[i] = x - y;
+          else if (op === 2 || op === 5) outItems[i] = x * y;
+          else if (op === 3 || op === 6) outItems[i] = x / y;
+          else if (op === 4) outItems[i] = x % y;
+          else outItems[i] = x + y;
+        } else {
+          const x = BigInt(av);
+          const y = BigInt(bv);
+          if (op === 0) outItems[i] = BigInt.asIntN(64, x + y);
+          else if (op === 1) outItems[i] = BigInt.asIntN(64, x - y);
+          else if (op === 2 || op === 5) outItems[i] = BigInt.asIntN(64, x * y);
+          else if (op === 3 || op === 6) {
+            if (y === 0n) throw new Error("integer division by zero");
+            const q = x / y;
+            const r = x % y;
+            outItems[i] = op === 3 && r !== 0n && ((x < 0n) !== (y < 0n)) ? q - 1n : q;
+          } else if (op === 4) {
+            if (y === 0n) throw new Error("integer modulo by zero");
+            const r = x % y;
+            outItems[i] = r !== 0n && ((x < 0n) !== (y < 0n)) ? r + y : r;
+          } else outItems[i] = BigInt.asIntN(64, x + y);
+        }
+      }
+      return handles.alloc({
+        kind: outKind,
+        elemKind: isF ? 2 : 1,
+        cap: outCap,
+        items: outItems,
+      });
+    },
+
+    // --- Heap (priority queue) ---
+    __faber_rt_v1_heap_new(elemKind, cap, descAndCmp) {
+      const desc = (descAndCmp & 1) !== 0;
+      const cmpKind = descAndCmp >> 1;
+      return handles.alloc({
+        kind: "heap",
+        elemKind,
+        cmpKind,
+        cap,
+        desc,
+        items: [],
+      });
+    },
+    __faber_rt_v1_heap_push(h, raw) {
+      const hp = handles.get(h);
+      if (hp.cap >= 0 && hp.items.length >= hp.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return;
+        throw new Error("bounded collection push at capacity");
+      }
+      const val = hp.elemKind === 2 ? i64BitsToF64(raw) : raw;
+      const items = hp.items;
+      const better = (a, b) => {
+        let c = 0;
+        if (hp.cmpKind === 1) c = cmpFloatTotal(Number(a), Number(b));
+        else if (hp.cmpKind === 2) c = utf8Cmp(texts.read(Number(a)), texts.read(Number(b)));
+        else c = a < b ? -1 : a > b ? 1 : 0;
+        return hp.desc ? c > 0 : c < 0;
+      };
+      items.push(val);
+      let idx = items.length - 1;
+      while (idx > 0) {
+        const parent = (idx - 1) >> 1;
+        if (better(items[idx], items[parent])) {
+          const tmp = items[idx];
+          items[idx] = items[parent];
+          items[parent] = tmp;
+          idx = parent;
+        } else break;
+      }
+    },
+    __faber_rt_v1_heap_peek(h) {
+      const hp = handles.get(h);
+      if (hp.items.length === 0) {
+        return handles.alloc({ kind: "option", elemKind: hp.elemKind, present: false, value: 0n });
+      }
+      return handles.alloc({ kind: "option", elemKind: hp.elemKind, present: true, value: hp.items[0] });
+    },
+    __faber_rt_v1_heap_pop(h) {
+      const hp = handles.get(h);
+      const items = hp.items;
+      if (items.length === 0) {
+        return handles.alloc({ kind: "option", elemKind: hp.elemKind, present: false, value: 0n });
+      }
+      const top = items[0];
+      const last = items.pop();
+      if (items.length > 0) {
+        items[0] = last;
+        const better = (a, b) => {
+          let c = 0;
+          if (hp.cmpKind === 1) c = cmpFloatTotal(Number(a), Number(b));
+          else if (hp.cmpKind === 2) c = utf8Cmp(texts.read(Number(a)), texts.read(Number(b)));
+          else c = a < b ? -1 : a > b ? 1 : 0;
+          return hp.desc ? c > 0 : c < 0;
+        };
+        let idx = 0;
+        const n = items.length;
+        while (true) {
+          const left = idx * 2 + 1;
+          const right = left + 1;
+          let best = idx;
+          if (left < n && better(items[left], items[best])) best = left;
+          if (right < n && better(items[right], items[best])) best = right;
+          if (best === idx) break;
+          const tmp = items[idx];
+          items[idx] = items[best];
+          items[best] = tmp;
+          idx = best;
+        }
+      }
+      return handles.alloc({ kind: "option", elemKind: hp.elemKind, present: true, value: top });
     },
   };
 

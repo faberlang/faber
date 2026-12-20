@@ -1,0 +1,143 @@
++++ toml
+locale = "en"
+
++++ faber
+# Diagnostic envelope and JSON serialization helpers for `charon-import`.
+
+import from "norma:console"
+
+import from "norma:json" let json_codec
+
+@ public
+const int EXIT_OK = 0
+
+@ public
+const int EXIT_NOT_IMPLEMENTED = 2
+
+@ public
+const int EXIT_USAGE = 64
+
+@ public
+const int EXIT_DATA_ERR = 65
+
+@ public
+const int EXIT_NO_INPUT = 66
+
+@ public
+class SourceLocation {
+    let string file
+    let int line
+    let int column
+}
+
+@ public
+class Diagnostic {
+    let string stage
+    let string reason
+    let string ∪ none item
+    let SourceLocation ∪ none source
+    let string message
+}
+
+@ public
+fn source_location(string file, int line, int column) → SourceLocation {
+    return SourceLocation { file ← file, line ← line, column ← column }
+}
+
+@ public
+fn make_diagnostic(string stage, string reason, string ∪ none item, SourceLocation ∪ none source, string message) → Diagnostic {
+    return Diagnostic { stage ← stage, reason ← reason, item ← item, source ← source, message ← message }
+}
+
+fn source_to_value(SourceLocation ∪ none loc) → value {
+    if loc ≢ null {
+        mut map<string, value> obj ← empty
+        obj["file"] ← loc.file ↦ value
+        obj["line"] ← loc.line ↦ value
+        obj["column"] ← loc.column ↦ value
+        return obj ↦ value
+    }
+
+    return null
+}
+
+fn optional_string_to_value(string ∪ none item) → value {
+    if item ≢ null {
+        return item ↦ value
+    }
+
+    return null
+}
+
+fn stringify_map(map<string, value> obj) → string {
+    do {
+        let json doc ↤ obj ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize JSON envelope: §"(err)
+    }
+}
+
+@ public
+fn diagnostic_to_json(Diagnostic diag) → string {
+    mut map<string, value> obj ← empty
+    obj["stage"] ← diag.stage ↦ value
+    obj["reason"] ← diag.reason ↦ value
+    obj["item"] ← optional_string_to_value(diag.item)
+    obj["source"] ← source_to_value(diag.source)
+    obj["message"] ← diag.message ↦ value
+    return stringify_map(obj)
+}
+
+@ public
+fn inspection_to_json(string input, string input_kind, list<string> roots, string dest, string ∪ none record) → string {
+    mut list<value> root_values ← []
+
+    for from roots let root {
+        root_values.append(root ↦ value)
+    }
+
+    mut map<string, value> obj ← empty
+    obj["ok"] ← true ↦ value
+    obj["stage"] ← "intake" ↦ value
+    obj["command"] ← "inspect" ↦ value
+    obj["input"] ← input ↦ value
+    obj["input_kind"] ← input_kind ↦ value
+    obj["roots"] ← root_values ↦ value
+    obj["dest"] ← dest ↦ value
+    obj["record"] ← optional_string_to_value(record)
+    obj["translation"] ← "not_implemented" ↦ value
+    return stringify_map(obj)
+}
+
+@ public
+fn write_diagnostic(Diagnostic diag) → void {
+    let string line ← diagnostic_to_json(diag)
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
++++ faber test
+describe "diagnostic JSON envelope" {
+    test "serializes required fields with null optionals" {
+        let Diagnostic diag ← make_diagnostic("cli", "empty_selection", null, null, "missing root")
+        assert diagnostic_to_json(diag) ≡ «{"item":null,"message":"missing root","reason":"empty_selection","source":null,"stage":"cli"}»
+    }
+
+    test "serializes item, source location, and escaped message" {
+        let SourceLocation loc ← source_location("crate/lib.rs", 12, 5)
+        let Diagnostic diag ← make_diagnostic("translate", "not_implemented", "demo::main", loc, «bad "quote"↵line»)
+        assert diagnostic_to_json(diag) ≡ «{"item":"demo::main","message":"bad \"quote\"\nline","reason":"not_implemented","source":{"column":5,"file":"crate/lib.rs","line":12},"stage":"translate"}»
+    }
+
+    test "serializes deterministic inspection envelope" {
+        let string wire ← inspection_to_json("llbc.json", "object", ["demo::a", "demo::b"], "out", null)
+        assert wire ≡ «{"command":"inspect","dest":"out","input":"llbc.json","input_kind":"object","ok":true,"record":null,"roots":["demo::a","demo::b"],"stage":"intake","translation":"not_implemented"}»
+    }
+}

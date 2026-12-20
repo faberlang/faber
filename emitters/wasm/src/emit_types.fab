@@ -146,7 +146,13 @@ fn compute_type_kind(
     if head ≡ "sized-numeric" and kn ≽ 2 {
         if wide_width(htree, type_nodes, mut resolved_types, ty_id) ≻ 0 then return "wide"
 
-        if kn ≽ 3 and hir.atom_text(htree, hir.kid_at(htree, nid, 2)) ≡ "inf" then return "inf"
+        if kn ≽ 3 {
+            let string w ← hir.atom_text(htree, hir.kid_at(htree, nid, 2))
+
+            if w ≡ "inf" then return "inf"
+
+            if w ≡ "d32" or w ≡ "d64" or w ≡ "d128" then return "float"
+        }
 
         return when hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "float" then "float" else "int"
     }
@@ -158,7 +164,7 @@ fn compute_type_kind(
     if head ≡ "ref" and kn ≽ 3 {
         let string ik ← type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
 
-        if ik ≡ "array" or ik ≡ "struct" or ik ≡ "interface" or ik ≡ "map" or ik ≡ "set" or ik ≡ "range" then return ik
+        if ik ≡ "array" or ik ≡ "struct" or ik ≡ "interface" or ik ≡ "map" or ik ≡ "set" or ik ≡ "range" or ik ≡ "tuple" or ik ≡ "complex" or ik ≡ "queue" or ik ≡ "stack" or ik ≡ "heap" then return ik
     }
 
     if head ≡ "bounded-ascii" or head ≡ "bounded-string" then return "string"
@@ -176,6 +182,16 @@ fn compute_type_kind(
     if head ≡ "enum" then return "enum"
 
     if head ≡ "array" or head ≡ "bounded-array" then return "array"
+
+    if head ≡ "queue" or head ≡ "bounded-queue" then return "queue"
+
+    if head ≡ "stack" or head ≡ "bounded-stack" then return "stack"
+
+    if head ≡ "heap" then return "heap"
+
+    if head ≡ "tuple" then return "tuple"
+
+    if head ≡ "complex" then return "complex"
 
     if head ≡ "map" then return "map"
 

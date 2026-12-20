@@ -1,0 +1,129 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn push_bounded_q(queue<int, [2]> q0) → void ⇥ string {
+    mut queue<int, [2]> q ← copy q0
+    q.append(1)
+    q.append(2)
+    q.append(3)
+}
+
+fn push_bounded_s(stack<int, [2]> s0) → void ⇥ string {
+    mut stack<int, [2]> s ← copy s0
+    s.append(1)
+    s.append(2)
+    s.append(3)
+}
+
+main {
+    # Tuples: labeled, mixed, union element, destructuring, rest, display, eq
+    let tuple<gx: string, gw: int> pair ← tuple<gx: string, gw: int> ["salve", 42]
+    console.out ⇇ "§ § §\n"(pair.gx, pair.gw, pair[0])
+    let tuple<gx: string, int> mixed ← tuple<gx: string, int> ["mundus", 7]
+    console.out ⇇ "§ §\n"(mixed.gx, mixed[1])
+    let tuple<f32, _> hole ← tuple<f32, int> [1.0, 2]
+    console.out ⇇ "§\n"(hole[1])
+    let tuple<loss: _, int> lhole ← tuple<f32, int> [1.0, 3]
+    console.out ⇇ "§ §\n"(lhole.loss, lhole[1])
+    let tuple<f32, string ∪ none> cup ← tuple<f32, string ∪ none> [1.0, "x"]
+    console.out ⇇ "§\n"(cup[1])
+    let {gx, gw} ← pair
+    console.out ⇇ "§ §\n"(gx, gw)
+    let tuple<loss: f32, steps: int> metrics ← tuple<loss: f32, steps: int> [1.0, 4]
+    let {loss, rest leftover} ← metrics
+    console.out ⇇ "§ §\n"(loss, leftover[0])
+    let tuple<string, int> plain ← pair
+    console.out ⇇ "§\n"(plain[1])
+    let tuple<string, tuple<float, bool>> nested ← tuple<string, tuple<float, bool>> ["a", tuple<float, bool> [0.5, true]]
+    console.out ⇇ "§\n"(nested)
+    let tuple<int, string> ta ← tuple<int, string> [1, "hi"]
+    let tuple<int, string> tb ← tuple<int, string> [1, "hi"]
+    let tuple<int, string> tc ← tuple<int, string> [2, "hi"]
+    console.out ⇇ "§ §\n"(ta ≡ tb, ta ≢ tc)
+
+    # Complex (cf64 & cf32)
+    let cf64 a ← cf64 { re ← 3.0, im ← 4.0 }
+    let cf64 b ← cf64 { re ← 1.0, im ← -2.0 }
+    console.out ⇇ "§ §\n"(a.re, a.im)
+    console.out ⇇ "§\n"(a + b)
+    console.out ⇇ "§\n"(a - b)
+    console.out ⇇ "§\n"(a * b)
+    console.out ⇇ "§\n"(a / b)
+    console.out ⇇ "§\n"(-a)
+    console.out ⇇ "§\n"(a.conj())
+    console.out ⇇ "§ §\n"(a.abs(), a.norm())
+    console.out ⇇ "§\n"(a.sqrt())
+    console.out ⇇ "§ §\n"(a ≡ a, a ≢ b)
+    let cf32 e ← cf32 { re ← 1.5, im ← -0.5 }
+    console.out ⇇ "§\n"(e + e)
+
+    # Queue & Stack: empty, FIFO/LIFO, iteration, conversion, arithmetic, bounded cap
+    mut queue<int> q ← empty
+    q.append(1)
+    q.append(2)
+    q.append(3)
+    console.out ⇇ "§ §\n"(q.length(), q)
+    console.out ⇇ "§\n"(q.remove_first())
+
+    for from q let x {
+        console.out ⇇ "q:§\n"(x)
+    }
+
+    mut stack<string> s ← empty
+    s.append("a")
+    s.append("b")
+    console.out ⇇ "§ §\n"(s.length(), s.remove_last())
+
+    for from s let x {
+        console.out ⇇ "s:§\n"(x)
+    }
+
+    console.out ⇇ "§\n"(s.remove_last())
+    console.out ⇇ "§\n"(s.remove_last())
+    let list<int> src ← [1, 2, 3]
+    let queue<int> q2 ← src ↦ queue<int>
+    let stack<int> s2 ← src ↦ stack<int>
+    console.out ⇇ "§ §\n"(q2 ↦ list<int>, s2 ↦ list<int>)
+    mut queue<int> qa ← empty
+    qa.append(1)
+    qa.append(2)
+    mut queue<int> qb ← empty
+    qb.append(10)
+    qb.append(20)
+    console.out ⇇ "§ § §\n"(qa + qb, 2 * qa, 3 - qa)
+    mut stack<int> sa ← empty
+    sa.append(2)
+    sa.append(4)
+    mut stack<int> sb ← empty
+    sb.append(1)
+    sb.append(3)
+    console.out ⇇ "§ §\n"(sa - sa, sa ⊙ sb)
+    mut queue<int, [2]> bq ← empty
+
+    do {
+        push_bounded_q(bq)
+    }
+    catch err {
+        console.out ⇇ "qcap:§\n"(err)
+    }
+
+    mut stack<int, [2]> bs ← empty
+
+    do {
+        push_bounded_s(bs)
+    }
+    catch err {
+        console.out ⇇ "scap:§\n"(err)
+    }
+
+    # Range value display and copy independence
+    let range<int> r ← 1 ‥ 4
+    console.out ⇇ "§\n"(r)
+    let list<int> orig ← [1, 2]
+    mut list<int> dup ← copy orig
+    dup.append(3)
+    console.out ⇇ "§ | §\n"(orig, dup)
+}

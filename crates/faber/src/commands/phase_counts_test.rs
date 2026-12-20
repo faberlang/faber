@@ -18,6 +18,7 @@ fn disabled_collector_records_nothing_and_leaves_status_untouched() {
     record_ir_cache_hit();
     record_ir_cache_miss("cold");
     record_ir_cache_published();
+    record_ir_cache_blobs(2, 1, 0);
     assert_eq!(finish_if_active(0), 0);
     assert_eq!(finish_if_active(65), 65);
 }
@@ -42,6 +43,7 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
         set_ir_cache_enabled(true);
         record_ir_cache_miss("no cached generation");
         record_ir_cache_published();
+        record_ir_cache_blobs(3, 1, 1);
         preflight_val + prepare_val
     });
     assert_eq!(result, 33);
@@ -71,6 +73,9 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     assert_eq!(report.ir_cache.exact_hits, 0);
     assert_eq!(report.ir_cache.exact_misses, 1);
     assert_eq!(report.ir_cache.generations_published, 1);
+    assert_eq!(report.ir_cache.blobs_written, 3);
+    assert_eq!(report.ir_cache.blobs_deduped, 1);
+    assert_eq!(report.ir_cache.blobs_replaced_corrupt, 1);
     assert_eq!(
         report.ir_cache.last_miss_reason.as_deref(),
         Some("no cached generation")
@@ -88,6 +93,9 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     assert_eq!(json["ir_cache"]["exact_hits"], 0);
     assert_eq!(json["ir_cache"]["exact_misses"], 1);
     assert_eq!(json["ir_cache"]["generations_published"], 1);
+    assert_eq!(json["ir_cache"]["blobs_written"], 3);
+    assert_eq!(json["ir_cache"]["blobs_deduped"], 1);
+    assert_eq!(json["ir_cache"]["blobs_replaced_corrupt"], 1);
     assert_eq!(json["ir_cache"]["last_miss_reason"], "no cached generation");
     assert!(!is_active());
 }

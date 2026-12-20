@@ -220,6 +220,7 @@ def test_fixtures_parity():
             "reject_unsupported_type",
             "json_and_instant",
             "patterns_optchain_assign",
+            "tuples_and_extra_types",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -304,6 +305,175 @@ def test_call_answer_routes():
     if r.returncode != 0:
         raise RuntimeError(f"call/answer test failed:\n{r.stderr}\n{r.stdout}")
     print(r.stdout.strip())
+
+
+def test_console_io():
+    """Verify sync norma:console methods, read-all, browser stdin queue, and async refusals (#285)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+
+        def compile_src(name: str, src: str) -> tuple[pathlib.Path, pathlib.Path]:
+            fab = tmp_dir / f"{name}.fab"
+            fab.write_text(src, encoding="utf-8")
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True)
+            if hir.returncode != 0:
+                raise RuntimeError(f"hir failed for {name}: rc={hir.returncode}\n{hir.stderr.decode()}")
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            if em.returncode != 0:
+                raise RuntimeError(f"emit failed for {name}: rc={em.returncode}\n{em.stderr.decode()}")
+            wasm = tmp_dir / f"{name}.wasm"
+            wasm.write_bytes(em.stdout)
+            return fab, wasm
+
+        def run_cli(wasm: pathlib.Path, stdin_text: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                [NODE, str(RUNTIME_DIR / "host.mjs"), str(wasm)],
+                input=stdin_text,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+
+        def run_browser_stdin(wasm: pathlib.Path, stdin_text: str | None) -> str:
+            stdin_opt = "" if stdin_text is None else f", stdin: {json.dumps(stdin_text)}"
+            script = f"""
+import fs from "node:fs";
+import {{ instantiateFaber }} from {json.dumps((RUNTIME_DIR / "browser.mjs").as_uri())};
+const bytes = fs.readFileSync({json.dumps(str(wasm))});
+let out = "";
+const {{ exports }} = instantiateFaber(bytes, {{ onStdout: (s) => {{ out += s; }}{stdin_opt} }});
+(exports.incipit ?? exports.main)();
+process.stdout.write(out);
+"""
+            r = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+            return r.stdout
+
+        # 1. read_line loop (CRLF, blank line distinct from EOF, unterminated tail)
+        echo_fab, echo_wasm = compile_src(
+            "echo_lines",
+            '+++ toml\nlocale = "en"\n\n+++ faber\nimport from "norma:console"\n\n'
+            'main {\n'
+            '    mut int idx ← 0\n'
+            '    for ∞ {\n'
+            '        let string ∪ none next ← console.read_line()\n'
+            '        if next ⊨ none then break\n'
+            '        let string line ↤ next\n'
+            '        console.write_line("§:[§]"(idx, line))\n'
+            '        idx ← idx + 1\n'
+            '    }\n'
+            '    console.write_line("eof=§"(idx))\n'
+            '}\n',
+        )
+        echo_input = "hello\nworld\r\n\nlast"
+        echo_ref = subprocess.run([FABER, "run", str(echo_fab)], input=echo_input, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        echo_host = run_cli(echo_wasm, echo_input).stdout
+        echo_browser = run_browser_stdin(echo_wasm, echo_input)
+        assert echo_host == echo_ref, f"echo_lines host mismatch:\nGOT:{echo_host!r}\nEXP:{echo_ref!r}"
+        assert echo_browser == echo_ref, f"echo_lines browser mismatch:\nGOT:{echo_browser!r}\nEXP:{echo_ref!r}"
+        assert run_browser_stdin(echo_wasm, None) == "eof=0\n"
+
+        # 2. read_bytes (0-length, full read, short read, EOF) + write_bytes
+        bytes_fab, bytes_wasm = compile_src(
+            "bytes_io",
+            '+++ toml\nlocale = "en"\n\n+++ faber\nimport from "norma:console"\n\n'
+            'main {\n'
+            '    let list<b8> empty_b ← []\n'
+            '    let list<b8> ∪ none z ← console.read_bytes(0)\n'
+            '    let bool z_ok ← ¬(z ⊨ none)\n'
+            '    let list<b8> ∪ none c1 ← console.read_bytes(4)\n'
+            '    let list<b8> ∪ none c2 ← console.read_bytes(4)\n'
+            '    let list<b8> ∪ none c3 ← console.read_bytes(4)\n'
+            '    console.write_bytes(c1 coalesce empty_b)\n'
+            '    console.write_partial("|")\n'
+            '    console.write_bytes(c2 coalesce empty_b)\n'
+            '    console.write_line("|z=§|eof=§"(z_ok, c3 ⊨ none))\n'
+            '}\n',
+        )
+        bytes_input = "ABCDEF"
+        bytes_ref = subprocess.run([FABER, "run", str(bytes_fab)], input=bytes_input, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        bytes_host = run_cli(bytes_wasm, bytes_input).stdout
+        bytes_browser = run_browser_stdin(bytes_wasm, bytes_input)
+        assert bytes_host == bytes_ref, f"bytes_io host mismatch:\nGOT:{bytes_host!r}\nEXP:{bytes_ref!r}"
+        assert bytes_browser == bytes_ref, f"bytes_io browser mismatch:\nGOT:{bytes_browser!r}\nEXP:{bytes_ref!r}"
+
+        # 3. write_partial without trailing newline + console.err ⇇ goes to stderr
+        partial_fab, partial_wasm = compile_src(
+            "partial_io",
+            '+++ toml\nlocale = "en"\n\n+++ faber\nimport from "norma:console"\n\n'
+            'main {\n'
+            '    console.write_partial("alpha")\n'
+            '    console.write_partial("-")\n'
+            '    console.write_partial("beta")\n'
+            '    console.err ⇇ "warn-msg\\n"\n'
+            '}\n',
+        )
+        partial_ref = subprocess.run([FABER, "run", str(partial_fab)], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        partial_cli = run_cli(partial_wasm, "")
+        assert partial_cli.stdout == partial_ref == "alpha-beta", f"partial_io mismatch:\nGOT:{partial_cli.stdout!r}\nEXP:{partial_ref!r}"
+        assert partial_cli.stderr == "warn-msg\n", f"console.err stderr mismatch: {partial_cli.stderr!r}"
+        assert run_browser_stdin(partial_wasm, "") == "alpha-beta"
+
+        # 4. TTY predicates + tty_size + tty_raw + tty_key
+        tty_fab, tty_wasm = compile_src(
+            "tty_io",
+            '+++ toml\nlocale = "en"\n\n+++ faber\nimport from "norma:console"\n\n'
+            'main {\n'
+            '    let bool a ← console.stdin_is_tty()\n'
+            '    let bool b ← console.stdout_is_tty()\n'
+            '    let bool c ← console.stderr_is_tty()\n'
+            '    let list<int> sz ← console.tty_size()\n'
+            '    console.tty_raw(false)\n'
+            '    let string ∪ none k ← console.tty_key()\n'
+            '    console.write_line("§:§:§:§:§:§"(a, b, c, sz[0], sz[1], k ⊨ none))\n'
+            '}\n',
+        )
+        tty_ref = subprocess.run([FABER, "run", str(tty_fab)], input="", capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        tty_host = run_cli(tty_wasm, "").stdout
+        tty_browser = run_browser_stdin(tty_wasm, "")
+        assert tty_host == tty_ref, f"tty_io host mismatch:\nGOT:{tty_host!r}\nEXP:{tty_ref!r}"
+        assert tty_browser == tty_ref, f"tty_io browser mismatch:\nGOT:{tty_browser!r}\nEXP:{tty_ref!r}"
+
+        # 5. read (read-all expression)
+        rall_fab, rall_wasm = compile_src(
+            "read_all_io",
+            '+++ toml\nlocale = "en"\n\n+++ faber\nimport from "norma:console"\n\n'
+            'main {\n'
+            '    let string ∪ none x ← read\n'
+            '    console.write_line("[§]:§"(x coalesce "<EMPTY>", x ⊨ none))\n'
+            '}\n',
+        )
+        for sample in ["", "one\ntwo\n"]:
+            rall_ref = subprocess.run([FABER, "run", str(rall_fab)], input=sample, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+            assert run_cli(rall_wasm, sample).stdout == rall_ref
+            assert run_browser_stdin(rall_wasm, sample) == rall_ref
+
+        # 6. Async console variants remain refused as wasm_unsupported_async_not_yet
+        for main_kw, mcall in [
+            ("main", "console.read_line_async()"),
+            ("main", "console.read_bytes_async(4)"),
+            ("main", 'console.write_line_async("x")'),
+            ("main", 'console.write_partial_async("x")'),
+            ("main async", "let list<b8> empty_b ← []\n    await console.write_bytes_async(empty_b)"),
+            ("main", 'console.warn_line_async("x")'),
+            ("main", 'console.debug_line_async("x")'),
+        ]:
+            fab = tmp_dir / "async_reject.fab"
+            fab.write_text(
+                f'+++ toml\nlocale = "en"\n\n+++ faber\nimport from "norma:console"\n\n{main_kw} {{\n    {mcall}\n}}\n',
+                encoding="utf-8",
+            )
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True)
+            if hir.returncode != 0:
+                raise RuntimeError(f"hir failed for {mcall}: rc={hir.returncode}\n{hir.stderr.decode()}")
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            assert em.returncode == 2, f"expected exit 2 for {mcall}, got {em.returncode}"
+            refusal = json.loads(em.stderr.decode().strip().splitlines()[-1])
+            assert refusal["issue"] == "wasm_unsupported_async_not_yet", (mcall, refusal)
+            assert refusal["category"] == "not_yet", (mcall, refusal)
+            check_refusal_category(refusal)
+
+        print("[PASS] console I/O: read_line, read_bytes, write_bytes, write_partial, console.err, TTY, read-all, browser stdin, async refusals")
 
 
 def test_pair_elision():
@@ -2111,6 +2281,52 @@ def test_json_genus_corpus():
             print(f"[PASS] json-genus/{case_name} -> {len(wasm_bytes)}B .wasm ({mode} parity on host.mjs & browser.mjs)")
 
 
+def test_extra_types_corpus():
+    """Verify #284 corpus parity for tuples, complex, queue/stack, and heap."""
+    corpus_root = WASM_DIR.parent.parent / "corpus"
+    cases = [
+        ("reference/keyword/iuncta/labeled-elements.fab", "native"),
+        ("behavior/tuple-display/a-tuple-prints-with-typed-elements/main.fab", "native"),
+        ("reference/type/complex/complex.fab", "native"),
+        ("reference/concept/queue-stack/conversio-from-list.fab", "native"),
+        ("behavior/queue-stack/queue-iteration-is-fifo-and-stack-iteration-is-top-first-lifo/main.fab", "native"),
+        ("behavior/queue-stack/queue-stack-elementwise-uses-live-window-kind-and-both-broadcast-directions/main.fab", "native"),
+        ("behavior/heap/priority/main.fab", "expected"),
+        ("behavior/heap/overflow/main.fab", "expected"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        for rel_path, mode in cases:
+            fab = corpus_root / rel_path
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            if em.returncode != 0:
+                raise RuntimeError(f"emit failed for {rel_path}: rc={em.returncode}\n{em.stderr.decode()}")
+
+            wasm_bytes = em.stdout
+            assert wasm_bytes[:8] == b"\x00asm\x01\x00\x00\x00", f"bad wasm header for {rel_path}"
+            wasm_path = tmp_dir / f"{pathlib.Path(rel_path).parent.name}_{fab.stem}.wasm"
+            wasm_path.write_bytes(wasm_bytes)
+
+            if mode == "native":
+                ref = subprocess.run(
+                    [FABER, "run", str(fab)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=True,
+                )
+                expected = ref.stdout
+            else:
+                expected = _corpus_expected_stdout(fab)
+
+            out_host = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_path)
+            out_browser = run_node_wasm(RUNTIME_DIR / "browser.mjs", wasm_path)
+            assert out_host == expected, f"{rel_path} host.mjs mismatch:\nGOT:\n{out_host!r}\nEXP:\n{expected!r}"
+            assert out_browser == expected, f"{rel_path} browser.mjs mismatch:\nGOT:\n{out_browser!r}\nEXP:\n{expected!r}"
+            print(f"[PASS] extra-types/{rel_path} -> {len(wasm_bytes)}B .wasm ({mode} parity on host.mjs & browser.mjs)")
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -2147,9 +2363,11 @@ if __name__ == "__main__":
     test_capabilities()
     test_fixtures_parity()
     test_json_genus_corpus()
+    test_extra_types_corpus()
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()
+    test_console_io()
     test_pair_elision()
     test_pair_elision_runtime()
     test_host_counters()

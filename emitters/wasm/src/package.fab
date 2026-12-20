@@ -13,6 +13,8 @@ import from "norma:sexp"
 
 import from "norma:value"
 
+import from "./bfab"
+
 import from "./hir"
 
 import from "./hir_parse"
@@ -45,9 +47,218 @@ fn is_safe_document_name(string doc) → bool {
     return true
 }
 
-@ public
-fn parse_hir_document(string document) → sexp.Tree ⇥ string {
-    let sexp.Tree htree ← hir_parse.parse_hir_tree(document)
+class BfabHirDecoder {
+    mut list<sexp.SexpNode> nodes = []
+    mut list<int> kids = []
+    mut map<int, bool> quoted_symbols = empty
+    mut list<string> str_cache = []
+    mut list<bool> str_loaded = []
+    mut int span_node_id = -1
+}
+
+fn init_bfab_hir_decoder(int string_count) → BfabHirDecoder {
+    mut list<string> cache ← []
+    mut list<bool> loaded ← []
+
+    for exclusive string_count let ? {
+        cache.append("")
+        loaded.append(false)
+    }
+
+    return BfabHirDecoder { str_cache ← cache, str_loaded ← loaded }
+}
+
+fn cached_bfab_string(mut BfabHirDecoder dec, ref list<b8> data, bfab.BfabSection sec, int str_id) → string ⇥ string {
+    if dec.str_loaded[str_id] then return dec.str_cache[str_id]
+
+    do {
+        let string text ← bfab.string_at(data, sec, str_id)
+        dec.str_cache[str_id] ← text
+        dec.str_loaded[str_id] ← true
+        return text
+    }
+    catch err {
+        throw "invalid BFAB string (§): §"(err.kind, err.message)
+    }
+}
+
+fn ensure_bfab_span_node(mut BfabHirDecoder dec) → int {
+    if dec.span_node_id ≽ 0 then return dec.span_node_id
+
+    let int sym_id ← dec.nodes.length()
+    dec.nodes.append(variant sexp.SexpNode.Symbol { text ← "span" })
+    let int first ← dec.kids.length()
+    dec.kids.append(sym_id)
+    let int list_id ← dec.nodes.length()
+    dec.nodes.append(variant sexp.SexpNode.List { first ← first, count ← 1 })
+    dec.span_node_id ← list_id
+    return list_id
+}
+
+fn attach_bfab_hir_node(int node_id, mut BfabHirDecoder dec, mut list<int> stack_first, mut list<int> stack_count, mut list<int> stack_rem) → int {
+    if stack_rem.length() ≡ 0 then return node_id
+
+    let int top ← stack_rem.length() - 1
+    let int filled ← stack_count[top] - stack_rem[top]
+    dec.kids[stack_first[top] + filled] ← node_id
+    let int next_rem ← stack_rem[top] - 1
+
+    if next_rem ≻ 0 {
+        stack_rem[top] ← next_rem
+        return -1
+    }
+
+    mut int finished_id ← -1
+
+    for ∞ while stack_rem.length() ≻ 0 {
+        let int cur_top ← stack_rem.length() - 1
+        let int first ← stack_first[cur_top]
+        let int count ← stack_count[cur_top]
+        let _ ? ← stack_first.remove_last()
+        let _ ? ← stack_count.remove_last()
+        let _ ? ← stack_rem.remove_last()
+        finished_id ← dec.nodes.length()
+        dec.nodes.append(variant sexp.SexpNode.List { first ← first, count ← count })
+
+        if stack_rem.length() ≡ 0 then return finished_id
+
+        let int p_top ← stack_rem.length() - 1
+        let int p_filled ← stack_count[p_top] - stack_rem[p_top]
+        dec.kids[stack_first[p_top] + p_filled] ← finished_id
+        let int p_next ← stack_rem[p_top] - 1
+
+        if p_next ≻ 0 {
+            stack_rem[p_top] ← p_next
+            return -1
+        }
+    }
+
+    return finished_id
+}
+
+fn is_bfab_span_list(ref list<b8> data, bfab.BfabSection sec, int first_pos, int count, bfab.BfabLimits limits) → bool ⇥ string {
+    if count ≡ 0 then return false
+
+    do {
+        let bfab.BfabAtom c0 ← bfab.peek_node(data, sec, first_pos, limits)
+
+        match c0.node {
+            case bfab.BfabNode.Symbol let str_id {
+                return bfab.string_eq(data, sec, str_id, "span")
+            }
+            case _ {
+                return false
+            }
+        }
+    }
+    catch err {
+        throw "invalid BFAB HIR stream (§): §"(err.kind, err.message)
+    }
+}
+
+fn decode_bfab_hir_tree(ref list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) → sexp.Tree ⇥ string {
+    mut BfabHirDecoder dec ← init_bfab_hir_decoder(sec.string_count)
+    mut int pos ← sec.stream_pos
+    mut list<int> stack_first ← []
+    mut list<int> stack_count ← []
+    mut list<int> stack_rem ← []
+
+    for ∞ {
+        let int node_start ← pos
+        mut bfab.BfabAtom atom ← bfab.BfabAtom { node ← variant bfab.BfabNode.Nil, next_pos ← pos }
+
+        do {
+            atom ← bfab.peek_node(data, sec, pos, limits)
+        }
+        catch err {
+            throw "invalid BFAB HIR stream (§): §"(err.kind, err.message)
+        }
+
+        pos ← atom.next_pos
+        mut int ready_id ← -1
+
+        match atom.node {
+            case bfab.BfabNode.List let first, count {
+                if stack_rem.length() ≻ 0 and is_bfab_span_list(data, sec, first, count, limits) {
+                    do {
+                        pos ← bfab.skip_node(data, sec, node_start, limits)
+                    }
+                    catch err {
+                        throw "invalid BFAB HIR stream (§): §"(err.kind, err.message)
+                    }
+
+                    ready_id ← ensure_bfab_span_node(mut dec)
+                }
+                elif count ≡ 0 {
+                    ready_id ← dec.nodes.length()
+                    dec.nodes.append(variant sexp.SexpNode.List { first ← dec.kids.length(), count ← 0 })
+                }
+                else {
+                    let int kid_base ← dec.kids.length()
+
+                    for exclusive count let ? {
+                        dec.kids.append(0)
+                    }
+
+                    stack_first.append(kid_base)
+                    stack_count.append(count)
+                    stack_rem.append(count)
+                    continue
+                }
+            }
+            case bfab.BfabNode.Symbol let str_id {
+                let string text ← cached_bfab_string(mut dec, data, sec, str_id)
+                ready_id ← dec.nodes.length()
+                dec.nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+            }
+            case bfab.BfabNode.QuotedSym let str_id {
+                let string text ← cached_bfab_string(mut dec, data, sec, str_id)
+                ready_id ← dec.nodes.length()
+                dec.nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+                dec.quoted_symbols[ready_id] ← true
+            }
+            case bfab.BfabNode.Str let str_id {
+                let string text ← cached_bfab_string(mut dec, data, sec, str_id)
+                ready_id ← dec.nodes.length()
+                dec.nodes.append(variant sexp.SexpNode.Str { text ← text })
+            }
+            case bfab.BfabNode.Uint let value {
+                ready_id ← dec.nodes.length()
+                dec.nodes.append(variant sexp.SexpNode.Symbol { text ← "§"(value) })
+            }
+            case bfab.BfabNode.Int let value {
+                let string text ← when value ≽ 0 then "+§"(value) else "§"(value)
+                ready_id ← dec.nodes.length()
+                dec.nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+            }
+            case bfab.BfabNode.Bool let value {
+                let string text ← when value then "#true" else "#false"
+                ready_id ← dec.nodes.length()
+                dec.nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+            }
+            case bfab.BfabNode.ShortBool let value {
+                let string text ← when value then "#t" else "#f"
+                ready_id ← dec.nodes.length()
+                dec.nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+            }
+            case bfab.BfabNode.Nil {
+                ready_id ← dec.nodes.length()
+                dec.nodes.append(variant sexp.SexpNode.Symbol { text ← "#nil" })
+            }
+            case bfab.BfabNode.Float64 let ? {
+                throw "unexpected Float64 atom in HIR BFAB section"
+            }
+        }
+
+        let int root_id ← attach_bfab_hir_node(ready_id, mut dec, mut stack_first, mut stack_count, mut stack_rem)
+
+        if root_id ≽ 0 {
+            return sexp.Tree { nodes ← dec.nodes, kids ← dec.kids, root ← root_id, quoted_symbols ← dec.quoted_symbols }
+        }
+    }
+}
+
+fn validate_hir_artifact_tree(sexp.Tree htree) → sexp.Tree ⇥ string {
     let int root_n ← sexp.kid_count(htree, htree.root)
 
     if root_n ≡ 0 or hir.head_sym(htree, htree.root) ≢ "artifact" {
@@ -74,6 +285,60 @@ fn parse_hir_document(string document) → sexp.Tree ⇥ string {
 }
 
 @ public
+fn parse_hir_document(string document) → sexp.Tree ⇥ string {
+    let sexp.Tree htree ← hir_parse.parse_hir_tree(document)
+    return validate_hir_artifact_tree(htree)
+}
+
+@ public
+fn parse_hir_bfab_document(list<b8> raw) → sexp.Tree ⇥ string {
+    let bfab.BfabLimits limits ← bfab.default_limits()
+    mut bfab.BfabContainer container ← bfab.BfabContainer { bytes ← [], format_version ← 0, toc ← [] }
+
+    do {
+        container ← bfab.open_container(raw, limits)
+    }
+    catch err {
+        throw "invalid BFAB container (§): §"(err.kind, err.message)
+    }
+
+    let int sec_idx ← bfab.find_section(container, "hir")
+
+    if sec_idx ≺ 0 {
+        throw "missing hir section in BFAB container"
+    }
+
+    let bfab.TocEntry entry ← container.toc[sec_idx]
+
+    if entry.tier_schema_version ≢ 168 {
+        throw "unsupported HIR schema version: §"(entry.tier_schema_version)
+    }
+
+    mut bfab.BfabSection sec ← bfab.BfabSection {
+        entry ← entry,
+        string_count ← 0,
+        string_bytes_len ← 0,
+        str_offsets_pos ← 0,
+        str_data_pos ← 0,
+        stream_pos ← 0,
+        stream_len ← 0,
+        item_index_count ← 0,
+        item_index_pos ← 0
+    }
+
+    do {
+        sec ← bfab.open_section(container, sec_idx, limits)
+        bfab.validate_section(container, sec, limits)
+    }
+    catch err {
+        throw "invalid BFAB hir section (§): §"(err.kind, err.message)
+    }
+
+    let sexp.Tree htree ← decode_bfab_hir_tree(container.bytes, sec, limits)
+    return validate_hir_artifact_tree(htree)
+}
+
+@ public
 fn load_single_document(string document) → LoadedPackage ⇥ string {
     let sexp.Tree htree ← parse_hir_document(document)
     let PackageUnit unit ← PackageUnit { source ← "", tree ← htree, is_entry ← true, local_edges ← [] }
@@ -83,6 +348,16 @@ fn load_single_document(string document) → LoadedPackage ⇥ string {
 fn read_text_file(string path) → string ⇥ string {
     do {
         return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read §"(path)
+    }
+}
+
+fn read_binary_file(string path) → list<b8> ⇥ string {
+    do {
+        return fs.read_bytes(path)
     }
     catch err {
         let _ ? ← err
@@ -120,7 +395,50 @@ fn parse_local_edges(value raw) → list<PackageEdge> ⇥ string {
     return edges
 }
 
-fn load_module_row(string dir, value row, string entry) → PackageUnit ⇥ string {
+fn parse_hir_encoding(value data) → bool ⇥ string {
+    let value enc_val ← value.get(data, "hir_encoding")
+    let value ver_val ← value.get(data, "hir_bfab_version")
+
+    if value.is_null(enc_val) {
+        if ¬ value.is_null(ver_val) {
+            throw "hir_bfab_version requires hir_encoding = \"bfab\""
+        }
+
+        return false
+    }
+
+    if ¬ value.is_string(enc_val) {
+        throw "malformed hir_encoding in package.json"
+    }
+
+    let string enc ↤ enc_val ⊥ ""
+
+    if enc ≡ "text" {
+        if ¬ value.is_null(ver_val) {
+            throw "hir_bfab_version is invalid when hir_encoding = \"text\""
+        }
+
+        return false
+    }
+
+    if enc ≢ "bfab" {
+        throw "unsupported hir_encoding in package.json: §"(enc)
+    }
+
+    if ¬ value.is_int(ver_val) {
+        throw "missing or invalid hir_bfab_version in package.json"
+    }
+
+    let int version ↤ ver_val ⊥ 0
+
+    if version ≢ 1 {
+        throw "unsupported BFAB version in package.json: §"(version)
+    }
+
+    return true
+}
+
+fn load_module_row(string dir, value row, string entry, bool use_bfab) → PackageUnit ⇥ string {
     let value src_val ← value.get(row, "source")
     let value doc_val ← value.get(row, "document")
 
@@ -136,8 +454,17 @@ fn load_module_row(string dir, value row, string entry) → PackageUnit ⇥ stri
     }
 
     let string doc_path ← fs.join([dir, doc_name])
-    let string raw_doc ← read_text_file(doc_path)
-    let sexp.Tree htree ← parse_hir_document(raw_doc)
+    mut sexp.Tree htree ← sexp.Tree { nodes ← [], kids ← [], root ← -1 }
+
+    if use_bfab or doc_name.ends_with(".bfab") {
+        let list<b8> raw_bytes ← read_binary_file(doc_path)
+        htree ← parse_hir_bfab_document(raw_bytes)
+    }
+    else {
+        let string raw_doc ← read_text_file(doc_path)
+        htree ← parse_hir_document(raw_doc)
+    }
+
     let list<PackageEdge> edges ← parse_local_edges(value.get(row, "imports"))
     return PackageUnit { source ← source, tree ← htree, is_entry ← source ≡ entry, local_edges ← edges }
 }
@@ -169,6 +496,7 @@ fn load_package_dir(string dir) → LoadedPackage ⇥ string {
     let json doc ← json.parse(wire)
     let value data ↤ doc
     let string entry ← validate_package_header(data)
+    let bool use_bfab ← parse_hir_encoding(data)
     let value mods_val ← value.get(data, "modules")
 
     if ¬ value.is_list(mods_val) then throw "missing modules list in package.json"
@@ -178,7 +506,7 @@ fn load_package_dir(string dir) → LoadedPackage ⇥ string {
     mut int entry_idx ← -1
 
     for from rows let row {
-        let PackageUnit unit ← load_module_row(dir, row, entry)
+        let PackageUnit unit ← load_module_row(dir, row, entry, use_bfab)
 
         if unit.is_entry {
             if entry_idx ≽ 0 then throw "duplicate entry module in package.json"

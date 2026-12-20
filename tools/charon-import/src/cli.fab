@@ -1,0 +1,303 @@
++++ toml
+locale = "en"
+
++++ faber
+# Command-line parser and argument validation for `charon-import`.
+
+import from "./diagnostic"
+
+@ public
+class CliOptions {
+    let string command
+    let string input
+    let list<string> roots
+    let string dest
+    let string ∪ none record
+}
+
+@ public
+class ParseResult {
+    let CliOptions ∪ none options
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class ArgBuilder {
+    let string command
+    mut string input = ""
+    mut bool has_input = false
+    mut list<string> roots = []
+    mut bool saw_root_flag = false
+    mut string dest = ""
+    mut bool has_dest = false
+    mut string ∪ none record = null
+    mut bool has_record = false
+    mut bool wants_help = false
+    mut diagnostic.Diagnostic ∪ none error = null
+}
+
+@ public
+fn usage_text() → string {
+    return "usage: charon-import <inspect|translate|import> --input <llbc-json> --root <item> [--root <item>...] --dest <fresh-dir> [--record <provenance-json>]"
+}
+
+fn is_blank(string s) → bool {
+    return s.trim().length() ≡ 0
+}
+
+fn fail_cli(string reason, string ∪ none item, string message) → ParseResult {
+    let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic("cli", reason, item, null, message)
+    return ParseResult { options ← null, error ← diag }
+}
+
+fn help_result() → ParseResult {
+    let CliOptions opts ← CliOptions { command ← "help", input ← "", roots ← [], dest ← "", record ← null }
+    return ParseResult { options ← opts, error ← null }
+}
+
+fn set_error(mut ArgBuilder b, string reason, string ∪ none item, string message) → void {
+    b.error ← diagnostic.make_diagnostic("cli", reason, item, null, message)
+}
+
+fn take_next_value(mut ArgBuilder b, list<string> args, int next_idx, string flag) → string ∪ none {
+    if next_idx ≽ args.length() {
+        set_error(mut b, "invalid_arguments", null, "`§` requires a value"(flag))
+        return null
+    }
+
+    return args[next_idx]
+}
+
+fn apply_input(mut ArgBuilder b, string value_text) → void {
+    if b.has_input {
+        set_error(mut b, "invalid_arguments", null, "duplicate `--input` flag")
+        return
+    }
+
+    b.input ← value_text
+    b.has_input ← true
+}
+
+fn apply_root(mut ArgBuilder b, string value_text) → void {
+    b.saw_root_flag ← true
+
+    if is_blank(value_text) {
+        set_error(mut b, "empty_selection", null, "`--root` value must not be empty")
+        return
+    }
+
+    b.roots.append(value_text)
+}
+
+fn apply_dest(mut ArgBuilder b, string value_text) → void {
+    if b.has_dest {
+        set_error(mut b, "invalid_arguments", null, "duplicate `--dest` flag")
+        return
+    }
+
+    b.dest ← value_text
+    b.has_dest ← true
+}
+
+fn apply_record(mut ArgBuilder b, string value_text) → void {
+    if b.has_record {
+        set_error(mut b, "invalid_arguments", null, "duplicate `--record` flag")
+        return
+    }
+
+    if is_blank(value_text) {
+        set_error(mut b, "invalid_arguments", null, "`--record` value must not be empty")
+        return
+    }
+
+    b.record ← value_text
+    b.has_record ← true
+}
+
+fn apply_flag_value(mut ArgBuilder b, string flag, string value_text) → void {
+    if flag ≡ "--input" {
+        apply_input(mut b, value_text)
+        return
+    }
+
+    if flag ≡ "--root" {
+        apply_root(mut b, value_text)
+        return
+    }
+
+    if flag ≡ "--dest" {
+        apply_dest(mut b, value_text)
+        return
+    }
+
+    apply_record(mut b, value_text)
+}
+
+fn is_value_flag(string arg) → bool {
+    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--dest" or arg ≡ "--record"
+}
+
+fn split_inline_flag(string arg) → list<string> ∪ none {
+    if arg.starts_with("--input=") then return ["--input", arg.slice(8, arg.length()) ⊥ ""]
+
+    if arg.starts_with("--root=") then return ["--root", arg.slice(7, arg.length()) ⊥ ""]
+
+    if arg.starts_with("--dest=") then return ["--dest", arg.slice(7, arg.length()) ⊥ ""]
+
+    if arg.starts_with("--record=") then return ["--record", arg.slice(9, arg.length()) ⊥ ""]
+
+    return null
+}
+
+fn step_arg(mut ArgBuilder b, list<string> args, int idx) → int {
+    let string arg ← args[idx]
+
+    if arg ≡ "--help" or arg ≡ "-h" {
+        b.wants_help ← true
+        return idx + 1
+    }
+
+    if is_value_flag(arg) {
+        let string ∪ none next_val ← take_next_value(mut b, args, idx + 1, arg)
+
+        if next_val ≢ null {
+            apply_flag_value(mut b, arg, next_val)
+            return idx + 2
+        }
+
+        return args.length()
+    }
+
+    let list<string> ∪ none pair ← split_inline_flag(arg)
+
+    if pair ≢ null {
+        apply_flag_value(mut b, pair[0], pair[1])
+        return idx + 1
+    }
+
+    if arg.starts_with("-") {
+        set_error(mut b, "invalid_arguments", null, "unknown flag: " + arg)
+        return args.length()
+    }
+
+    set_error(mut b, "invalid_arguments", arg, "unexpected positional argument: " + arg)
+    return args.length()
+}
+
+fn finalize_builder(ArgBuilder b) → ParseResult {
+    if b.error ⊭ none {
+        return ParseResult { options ← null, error ← b.error }
+    }
+
+    if b.wants_help {
+        return help_result()
+    }
+
+    if ¬ b.has_input or is_blank(b.input) {
+        return fail_cli("invalid_arguments", null, "missing required `--input` path")
+    }
+
+    if ¬ b.saw_root_flag or b.roots.length() ≡ 0 {
+        return fail_cli("empty_selection", null, "at least one non-empty `--root` item is required")
+    }
+
+    if ¬ b.has_dest or is_blank(b.dest) {
+        return fail_cli("invalid_arguments", null, "missing required `--dest` path")
+    }
+
+    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, dest ← b.dest, record ← b.record }
+    return ParseResult { options ← opts, error ← null }
+}
+
+fn is_supported_command(string cmd) → bool {
+    return cmd ≡ "inspect" or cmd ≡ "translate" or cmd ≡ "import"
+}
+
+@ public
+fn parse_args(list<string> args) → ParseResult {
+    if args.length() ≡ 0 {
+        return fail_cli("invalid_arguments", null, "missing subcommand; " + usage_text())
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≡ "help" or cmd ≡ "--help" or cmd ≡ "-h" {
+        return help_result()
+    }
+
+    if ¬ is_supported_command(cmd) {
+        return fail_cli("invalid_arguments", cmd, "unknown subcommand: " + cmd)
+    }
+
+    mut ArgBuilder b ← ArgBuilder { command ← cmd }
+    mut int i ← 1
+
+    for ∞ while i ≺ args.length() and b.error ⊨ none and ¬ b.wants_help {
+        i ← step_arg(mut b, args, i)
+    }
+
+    return finalize_builder(b)
+}
+
++++ faber test
+import from "./diagnostic"
+
+describe "CLI argument parsing" {
+    test "parses inspect with repeatable roots and record" {
+        let ParseResult res ← parse_args(["inspect", "--input", "a.json", "--root", "foo::bar", "--root=baz::qux", "--dest", "out", "--record=prov.json"])
+        assert res.error ⊨ none
+        let CliOptions ∪ none opts ← res.options
+        assert opts ≢ null
+
+        if opts ≢ null {
+            assert opts.command ≡ "inspect"
+            assert opts.input ≡ "a.json"
+            assert opts.roots.length() ≡ 2
+            assert opts.roots[0] ≡ "foo::bar"
+            assert opts.roots[1] ≡ "baz::qux"
+            assert opts.dest ≡ "out"
+            let string ∪ none rec ← opts.record
+            assert rec ≢ null
+
+            if rec ≢ null {
+                assert rec ≡ "prov.json"
+            }
+        }
+    }
+
+    test "rejects empty root selection" {
+        let ParseResult missing ← parse_args(["inspect", "--input", "a.json", "--dest", "out"])
+        let diagnostic.Diagnostic ∪ none err1 ← missing.error
+        assert err1 ≢ null
+
+        if err1 ≢ null {
+            assert err1.stage ≡ "cli"
+            assert err1.reason ≡ "empty_selection"
+        }
+
+        let ParseResult blank ← parse_args(["inspect", "--input", "a.json", "--root", "   ", "--dest", "out"])
+        let diagnostic.Diagnostic ∪ none err2 ← blank.error
+        assert err2 ≢ null
+
+        if err2 ≢ null {
+            assert err2.reason ≡ "empty_selection"
+        }
+    }
+
+    test "rejects unknown subcommand and unknown flag" {
+        let ParseResult bad_cmd ← parse_args(["extract", "--input", "a.json", "--root", "x", "--dest", "out"])
+        let diagnostic.Diagnostic ∪ none err1 ← bad_cmd.error
+        assert err1 ≢ null
+
+        if err1 ≢ null {
+            assert err1.reason ≡ "invalid_arguments"
+        }
+
+        let ParseResult bad_flag ← parse_args(["inspect", "--bogus", "1"])
+        let diagnostic.Diagnostic ∪ none err2 ← bad_flag.error
+        assert err2 ≢ null
+
+        if err2 ≢ null {
+            assert err2.reason ≡ "invalid_arguments"
+        }
+    }
+}

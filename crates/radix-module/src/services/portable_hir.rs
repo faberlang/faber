@@ -38,6 +38,17 @@ pub struct PreparedPortableHirPackageDocument {
     pub artifact: radix_hir_fhir::HirArtifact,
 }
 
+/// Encoded experimental BFAB v1 package HIR container paired with the exact
+/// post-adaptation [`radix_hir_fhir::HirArtifact`] serialized into it.
+#[derive(Debug, Clone)]
+pub struct PreparedPortableHirBfabDocument {
+    /// Raw BFAB v1 binary container bytes containing a single `"hir"` section.
+    pub bytes: Vec<u8>,
+    /// Post-adaptation snapshot serialized into `bytes`, reflecting provider
+    /// omission, host-float widening, and canonical `analysis_stamp` zeroing.
+    pub artifact: radix_hir_fhir::HirArtifact,
+}
+
 /// Deterministic failure reason from [`verify_portable_hir_cache`].
 #[derive(Debug, Clone)]
 pub enum PortableHirVerifyFailure {
@@ -394,6 +405,51 @@ fn prepare_portable_hir_package_document_with_omitted_providers_and_layout(
         layout,
     )?;
     Ok(PreparedPortableHirPackageDocument { text: format_ir_only_document(None, &payload), artifact })
+}
+
+/// Encode a package-analyzed module directly as an experimental BFAB v1 binary container,
+/// bypassing intermediate S-expression text generation.
+///
+/// Mirrors the exact admission checks, optional top-level local provider omission,
+/// host-float cloning/widening, and canonical `analysis_stamp` zeroing of the text
+/// package document helpers. The shared `unit` and its provider arenas are never mutated.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module, any retained provider, or BFAB encoding fails.
+pub fn prepare_portable_hir_package_bfab(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    omitted_providers: Option<&BTreeSet<String>>,
+) -> Result<PreparedPortableHirBfabDocument, Vec<Diagnostic>> {
+    let mut unit = unit.clone();
+    if let Some(omitted) = omitted_providers
+        && !omitted.is_empty()
+    {
+        unit.provider_units = retain_non_omitted_top_level_providers(&unit.provider_units, omitted);
+    }
+    validate_analyzed_for_portable_hir(name, &unit)?;
+    if host_float_widen {
+        unit.provider_units = clone_provider_graph(&unit.provider_units, &mut std::collections::HashMap::new());
+        crate::driver::widen_portable_host_floats(&mut unit, config);
+    }
+    let relative_path = portable_relative_path(name);
+    let mut artifact = match omitted_providers {
+        Some(omitted) => {
+            crate::hir::serialize::from_analyzed_with_omitted_providers(&unit, "", &relative_path, omitted)
+        }
+        None => crate::hir::serialize::from_analyzed(&unit, "", &relative_path),
+    };
+    artifact.analysis_stamp = 0;
+    let bytes = radix_hir_fhir::encode_bfab(&artifact).map_err(|error| {
+        vec![
+            Diagnostic::error(format!("failed to encode experimental BFAB portable HIR: {error}"))
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned()),
+        ]
+    })?;
+    Ok(PreparedPortableHirBfabDocument { bytes, artifact })
 }
 
 fn retain_non_omitted_top_level_providers(
