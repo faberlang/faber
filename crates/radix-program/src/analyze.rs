@@ -43,6 +43,8 @@ mod analyze_frontend_skip;
 #[path = "analyze_phase_counts.rs"]
 pub mod phase_counts;
 
+#[cfg(feature = "hir-fhir")]
+pub use analyze_frontend_skip::analyze_package_with_frontend_skip_and_lazy_reload;
 pub use analyze_frontend_skip::{
     CapturedFrontendSkipPackage, FrontendSkipAttempt, IncrementalPackageNode,
     IncrementalPackageProgram, SkippedProgramNode, analyze_package_capturing_frontend_skip,
