@@ -47,6 +47,7 @@ fn fixture_function(source: DefId, body: AirBlock) -> AirFunction {
         body,
         return_ty: TypeId(0),
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

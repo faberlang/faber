@@ -452,6 +452,7 @@ fn encode_function(
         encode_def_field(function.source),
         named_origin(origin),
         encode_span(function.span)?,
+        named_symbol("device", if function.device { "true" } else { "false" }),
         encode_params(&function.params, interner)?,
         named_type("ret", function.return_ty),
         Sexp::List(vec![
@@ -482,19 +483,22 @@ fn decode_function(
     let id = decode_function_handle(handle_atom)?;
     let matched = required_fields(
         fields,
-        &["name", "source", "origin", "span", "params", "ret", "body"],
+        &[
+            "name", "source", "origin", "span", "device", "params", "ret", "body",
+        ],
     )
     .map_err(|error| malformed(format!("fn f{} fields: {error}", id.0)))?;
     let name = decode_name_parts(matched[0], interner)?;
     let source = decode_def_parts(matched[1])?;
     let origin = decode_origin_parts(matched[2])?;
     let span = decode_span_parts(matched[3])?;
+    let device = decode_bool_parts(matched[4])?;
     // The cited oN must own this function before the handle is reduced to a role.
     // A later (def, span, role) lookup would otherwise recover an untouched row.
     let role = origin_role(origins, origin, source, span)?;
-    let params = decode_params(matched[4], interner)?;
-    let return_ty = decode_type_parts(matched[5])?;
-    let body = match matched[6] {
+    let params = decode_params(matched[5], interner)?;
+    let return_ty = decode_type_parts(matched[6])?;
+    let body = match matched[7] {
         [block] => decode_block(block, source, origins, interner)?,
         _ => return Err(malformed("body expects one block")),
     };
@@ -507,6 +511,7 @@ fn decode_function(
         return_ty,
         span,
         role,
+        device,
     })
 }
 
@@ -1196,6 +1201,14 @@ fn named_string(name: &str, text: &str) -> Sexp {
 
 fn named_symbol(name: &str, word: &str) -> Sexp {
     Sexp::List(vec![Sexp::Symbol(name.into()), Sexp::Symbol(word.into())])
+}
+
+fn decode_bool_parts(parts: &[Sexp]) -> Result<bool, FunctionCodecError> {
+    match parts {
+        [Sexp::Symbol(word)] if word == "true" => Ok(true),
+        [Sexp::Symbol(word)] if word == "false" => Ok(false),
+        _ => Err(malformed("device expects true or false")),
+    }
 }
 
 fn decode_name_parts(

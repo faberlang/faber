@@ -545,6 +545,7 @@ impl<'a> AirFunctionLowerer<'a> {
                 return_ty,
                 span,
                 role: function_forward_role(source, span),
+                device: function.is_kernel,
             })
         } else {
             Err(self.errors)
@@ -1303,7 +1304,9 @@ impl<'a> AirFunctionLowerer<'a> {
         // the argument list is visible. Canonical AIR args are [x, gamma?, beta?];
         // axis/epsilon/None placeholders are not carried.
         let op = if matches!(op, AirTensorOp::LayerNorm { .. }) {
-            match finalize_layernorm_contract(bindings, op, &lowered_args[1..]) {
+            let resolved_bindings =
+                with_resolved_norm_epsilon(bindings, lowered_args.get(2), self.interner, self.types);
+            match finalize_layernorm_contract(&resolved_bindings, op, &lowered_args[1..]) {
                 Ok((finalized_op, affine_args)) => {
                     lowered_args.truncate(1);
                     lowered_args.extend(affine_args);
@@ -1321,7 +1324,9 @@ impl<'a> AirFunctionLowerer<'a> {
             // gamma-width contract is a static proof against the typed
             // receiver and gamma shapes. Any unresolvable or wrong pair
             // fails closed — there is no silent seed default.
-            match finalize_rms_norm_contract(bindings, op, &lowered_args[1..]) {
+            let resolved_bindings =
+                with_resolved_norm_epsilon(bindings, lowered_args.get(2), self.interner, self.types);
+            match finalize_rms_norm_contract(&resolved_bindings, op, &lowered_args[1..]) {
                 Ok((finalized_op, affine_args)) => {
                     if let AirTensorOp::RmsNorm { axis, .. } = finalized_op {
                         if let (Some(receiver_ty), Some(gamma_ty)) =
@@ -2902,6 +2907,61 @@ fn lower_un_op(op: HirUnOp) -> AirUnOp {
         HirUnOp::Not => AirUnOp::Not,
         HirUnOp::BitNot => AirUnOp::BitNot,
     }
+}
+
+fn with_resolved_norm_epsilon<'a>(
+    bindings: &'a [AirBinding],
+    eps_id: Option<&AirValueId>,
+    interner: &Interner,
+    types: &TypeTable,
+) -> std::borrow::Cow<'a, [AirBinding]> {
+    let Some(&eps_id) = eps_id else {
+        return std::borrow::Cow::Borrowed(bindings);
+    };
+    let Some(index) = bindings.iter().rposition(|b| b.value == eps_id) else {
+        return std::borrow::Cow::Borrowed(bindings);
+    };
+    let Some(value) = resolve_exact_float_for_epsilon(bindings, &bindings[index], interner, types) else {
+        return std::borrow::Cow::Borrowed(bindings);
+    };
+    let mut resolved = bindings.to_vec();
+    resolved[index].expr = AirExpr::Literal(AirLiteral::Float(value));
+    std::borrow::Cow::Owned(resolved)
+}
+
+fn resolve_exact_float_for_epsilon(
+    bindings: &[AirBinding],
+    binding: &AirBinding,
+    interner: &Interner,
+    types: &TypeTable,
+) -> Option<f64> {
+    let (raw, width) = match &binding.expr {
+        AirExpr::Literal(AirLiteral::ExactDec(sym)) => {
+            let width = match types.get(binding.ty) {
+                Type::SizedNumeric(Primitive::Float, width) => Some(*width),
+                _ => None,
+            };
+            (interner.resolve(*sym).parse::<f64>().ok()?, width)
+        }
+        AirExpr::Materialize { width, value } => {
+            let inner = bindings.iter().rev().find(|b| b.value == *value)?;
+            let AirExpr::Literal(AirLiteral::ExactDec(sym)) = inner.expr else {
+                return None;
+            };
+            (interner.resolve(sym).parse::<f64>().ok()?, Some(*width))
+        }
+        _ => return None,
+    };
+    // Preserve binary32-rounded f64 bits for f32 norm epsilons, matching
+    // `float_literal_fold` when `keep_authored_constants` was previously false.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "intentional f64 -> f32 rounding for f32 norm epsilon bits"
+    )]
+    Some(match width {
+        Some(NumericWidth::F32) => f64::from(raw as f32),
+        _ => raw,
+    })
 }
 
 #[cfg(test)]

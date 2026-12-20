@@ -586,3 +586,27 @@ fn sexp_types_projection_order() {
         );
     }
 }
+
+#[test]
+fn sexp_types_round_trip_and_validate_records() {
+    let entries = vec![
+        AirType::Width(NumericWidth::F32),
+        AirType::Width(NumericWidth::I64),
+        AirType::Record(vec![("z".to_owned(), 1), ("a".to_owned(), 0)]),
+    ];
+    let wire = encode_types(&entries).unwrap();
+    let encoded_text = wire[2].to_string_pretty();
+    assert!(encoded_text.contains("\"a\"") && encoded_text.contains("\"z\""));
+    assert!(encoded_text.find("\"a\"") < encoded_text.find("\"z\""));
+    let decoded = decode_types(&wire).unwrap();
+    assert_eq!(
+        decoded[2],
+        AirType::Record(vec![("a".to_owned(), 0), ("z".to_owned(), 1)])
+    );
+
+    let dup = handroll::sexp::parse("(t0 (record (\"a\" t0) (\"a\" t0)))").unwrap();
+    assert!(matches!(
+        decode_types(&[dup]),
+        Err(TypeCodecError::Malformed { .. })
+    ));
+}

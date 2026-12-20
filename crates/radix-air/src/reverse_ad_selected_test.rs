@@ -72,6 +72,7 @@ fn lora_primal(tensor_ty: TypeId) -> AirFunction {
         ),
         return_ty: tensor_ty,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

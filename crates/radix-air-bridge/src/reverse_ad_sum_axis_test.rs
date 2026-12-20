@@ -66,6 +66,7 @@ fn sum_axis_vjp_matches_weighted_finite_differences() {
             ),
             return_ty: scalar_ty,
             span: make_span(),
+            device: false,
             role: AirOriginRole::Primal,
         };
         radix_air::reverse_ad::ensure_broadcast_reduction_types(&primal, &mut types);

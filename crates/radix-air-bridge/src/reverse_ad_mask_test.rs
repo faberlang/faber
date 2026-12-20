@@ -87,6 +87,7 @@ fn make_masked_sum_primal(tensor_ty: TypeId, scalar_ty: TypeId) -> AirFunction {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -143,6 +144,7 @@ fn make_masked_mean_primal(tensor_ty: TypeId, scalar_ty: TypeId) -> AirFunction 
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -266,6 +268,7 @@ fn backward_only_op_stays_rejected_as_primal_op() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut names = AirNameAllocator::new();
@@ -640,6 +643,7 @@ fn make_at1_2_failable_boundary_primal(
         body: AirBlock::new(bindings, Some(result), make_span()),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

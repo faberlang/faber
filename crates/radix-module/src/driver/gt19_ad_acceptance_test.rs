@@ -247,6 +247,7 @@ fn gt19_gather_primal() -> (TypeTable, AirFunction, TypeId, TypeId) {
         body: AirBlock::new(bindings, Some(result_value), span),
         return_ty: gather_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal, table_ty, value_ty)

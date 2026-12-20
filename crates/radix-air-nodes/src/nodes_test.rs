@@ -179,6 +179,7 @@ fn companion_link_resolves_by_air_handles_not_names() {
         ),
         return_ty: TypeId(1),
         span: test_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let backward = AirFunction {
@@ -189,6 +190,7 @@ fn companion_link_resolves_by_air_handles_not_names() {
         body: AirBlock::new(vec![], None, test_span()),
         return_ty: TypeId(1),
         span: test_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let program = AirProgram {
@@ -272,6 +274,7 @@ fn vjp_origin_resolves_primal_binding_by_handle() {
         ),
         return_ty: TypeId(1),
         span: test_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let program = AirProgram {
@@ -390,6 +393,7 @@ fn air_program_keeps_function_and_binding_order() {
         ),
         return_ty: TypeId(1),
         span: test_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -803,6 +807,7 @@ fn air_function_with_no_body_result_is_none() {
         body: AirBlock::new(vec![], None, test_span()),
         return_ty: TypeId(1),
         span: test_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     assert!(function.body.result.is_none());

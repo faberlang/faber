@@ -122,6 +122,7 @@ fn gather_fixture(ids: &[i64]) -> (TypeTable, AirFunction, usize) {
         body: AirBlock::new(bindings, Some(result_value), make_span()),
         return_ty: gather_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal, ids.len() * 2)
@@ -638,6 +639,7 @@ fn test_same_op_sharing_mul_both_operands() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -866,6 +868,7 @@ fn test_disconnected_input_zero_with_active_computation() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1070,6 +1073,7 @@ fn test_relu_vjp_transform() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1314,6 +1318,7 @@ fn relu_vjp_exact_select_handles_singularities_and_positive_zero() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1482,6 +1487,7 @@ fn test_sub_vjp_transform() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1643,6 +1649,7 @@ fn test_neg_vjp_transform() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1809,6 +1816,7 @@ fn test_div_vjp_transform() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2026,6 +2034,7 @@ fn test_composed_sub_div_neg() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2447,6 +2456,7 @@ fn scalar_float_literals_in_elementwise_and_entropy_vjps_bind_as_scalars() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2514,6 +2524,7 @@ fn scalar_float_literals_in_elementwise_and_entropy_vjps_bind_as_scalars() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     companion_float_constants(&entropy_primal, &types, "cross-entropy");
@@ -2695,6 +2706,7 @@ fn companion_evaluator_fails_closed_on_literal_pair_elementwise_ops() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     for op in [
@@ -2771,6 +2783,7 @@ fn companion_evaluator_fails_closed_on_literal_pair_elementwise_ops() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut names = AirNameAllocator::new();

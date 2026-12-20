@@ -621,6 +621,7 @@ fn companion_function(
         body: AirBlock::new(bindings, Some(RESULT_VALUE), span),
         return_ty: relation.return_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     })
 }
@@ -1364,6 +1365,7 @@ fn reduction_companion_function(
         ),
         return_ty: relation.return_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -1420,6 +1422,7 @@ fn symbolic_reduction_companion_function(
         ),
         return_ty: relation.return_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -1679,6 +1682,7 @@ fn matmul_companion_function(
         ),
         return_ty: relation.return_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -1926,6 +1930,7 @@ fn shaper_companion_function(
         ),
         return_ty: relation.return_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

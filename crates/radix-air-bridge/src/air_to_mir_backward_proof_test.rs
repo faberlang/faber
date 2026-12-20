@@ -77,6 +77,7 @@ fn scatter_add_air_to_mir_fails_closed_without_mir_contract() {
         ),
         return_ty: destination_ty,
         span: test_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let errors = to_mir_program(

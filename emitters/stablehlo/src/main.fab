@@ -113,17 +113,49 @@ fn tensor_type(list<string> dims, string elem) → string {
     return "tensor<§x§>"(dims.join("x"), elem)
 }
 
-fn read_type(Reader reader, int id, map<string, string> types) → string ⇥ string {
+fn read_record_type(Reader reader, int id, map<string, string> types, mut map<string, list<string>> records, string key) → string ⇥ string {
+    mut map<string, string> field_types ← empty
+    mut list<string> field_names ← []
+
+    for range 1 ‥ sexp.count(reader.tree, id) let i {
+        let _ pair ← reader.child(id, i)
+        let _ name ← reader.atom(pair, 0)
+        let _ member ← reader.atom(pair, 1)
+
+        if field_types.has(name) then throw "duplicate record field"
+
+        if ¬ types.has(member) then throw "unknown record field type"
+
+        field_types[name] ← types[member]
+        field_names.append(name)
+    }
+
+    let list<string> ordered ← sort via asc from field_names
+    mut list<string> parts ← []
+
+    for from ordered let name {
+        parts.append(field_types[name])
+    }
+
+    records[key] ← ordered
+    return "tuple<§>"(parts.join(", "))
+}
+
+fn read_type(Reader reader, int id, map<string, string> types, mut map<string, list<string>> records, string key) → string ⇥ string {
     let _ tag ← reader.atom(id, 0)
     mut list<string> parts ← []
 
+    if tag ≡ "exact" then return "exact"
+
+    if tag ≡ "record" then return read_record_type(reader, id, types, mut records, key)
+
     if tag ≡ "tuple" {
         for range 1 ‥ sexp.count(reader.tree, id) let i {
-            let _ key ← reader.atom(id, i)
+            let _ member ← reader.atom(id, i)
 
-            if ¬ types.has(key) then throw "unknown tuple member"
+            if ¬ types.has(member) then throw "unknown tuple member"
 
-            parts.append(types[key])
+            parts.append(types[member])
         }
 
         return "tuple<§>"(parts.join(", "))
@@ -174,6 +206,7 @@ fn translate(sexp.Tree tree) → string ⇥ string {
     if reader.atom(root, 0) ≢ "air" or reader.prop(root, "schema") ≢ "1" then throw "expected AIR schema 1"
 
     mut map<string, string> types ← empty
+    mut map<string, list<string>> records ← empty
     let _ entries ← reader.kids(reader.field(root, "types"))
 
     for from entries[1 ‥ entries.length()] let entry {
@@ -181,7 +214,7 @@ fn translate(sexp.Tree tree) → string ⇥ string {
 
         if types.has(key) then throw "duplicate AIR type"
 
-        let string ty ← read_type(reader, reader.child(entry, 1), types)
+        let string ty ← read_type(reader, reader.child(entry, 1), types, mut records, key)
         types[key] ← ty
     }
 
@@ -204,7 +237,7 @@ fn translate(sexp.Tree tree) → string ⇥ string {
     }
 
     for from functions[1 ‥ functions.length()] let item {
-        mut Writer writer ← _ { reader ← reader, types ← types, symbols ← symbols }
+        mut Writer writer ← _ { reader ← reader, types ← types, records ← records, symbols ← symbols }
         lines.append(writer.render(item))
     }
 
@@ -275,8 +308,11 @@ class Writer {
     let Reader reader
     let map<string, string> symbols
     let map<string, string> types
+    let map<string, list<string>> records
     mut map<string, string> names = empty
     mut map<string, string> kinds = empty
+    mut map<string, string> value_types = empty
+    mut map<string, f64> exacts = empty
     mut list<string> lines = []
     mut int serial = 0
 
@@ -298,6 +334,10 @@ class Writer {
     fn render(int item) → string ⇥ string {
         let _ r ← self.reader
         let _ name ← symbol_text(r.prop(item, "name"))
+        let _ device ← r.prop(item, "device")
+
+        if device ≢ "true" and device ≢ "false" then throw "invalid AIR device posture"
+
         let _ ret ← self.ty(item, "ret")
         mut list<string> args ← []
         let _ params ← r.kids(r.field(item, "params"))
@@ -309,12 +349,14 @@ class Writer {
 
             if self.names.has(key) then throw "duplicate parameter"
 
+            let _ raw_ty ← r.prop(param, "ty")
             let _ kind ← self.ty(param, "ty")
             let _ label ← "%v§"(self.serial)
             self.serial ↑
             args.append("§: §"(label, kind))
             self.names[key] ← label
             self.kinds[key] ← kind
+            self.value_types[key] ← raw_ty
         }
 
         self.lines.append(«  func.func public @"§"(§) -> § {»(name, args.join(", "), ret))
@@ -323,6 +365,26 @@ class Writer {
         self.lines.append("    return § : §"(result_name, ret))
         self.lines.append("  }")
         return self.lines.join("\n")
+    }
+
+    fn bind_stmt(int stmt) → void ⇥ string {
+        let _ r ← self.reader
+        let _ key ← r.atom(stmt, 1)
+
+        if self.names.has(key) or self.exacts.has(key) then throw "duplicate binding"
+
+        let _ raw_ty ← r.prop(stmt, "ty")
+        let _ kind ← self.ty(stmt, "ty")
+        let _ expr ← r.child(stmt, sexp.count(r.tree, stmt) - 1)
+        self.kinds[key] ← kind
+        self.value_types[key] ← raw_ty
+
+        if kind ≡ "exact" {
+            self.exacts[key] ← self.exact_expr(expr)
+            return
+        }
+
+        self.names[key] ← self.lower(expr, kind, raw_ty)
     }
 
     fn block_result(int block_id, string ret) → string ⇥ string {
@@ -335,17 +397,7 @@ class Writer {
         for from body[1 ‥ body.length()] let stmt {
             let _ tag ← r.atom(stmt, 0)
 
-            if tag ≡ "bind" {
-                let _ key ← r.atom(stmt, 1)
-
-                if self.names.has(key) then throw "duplicate binding"
-
-                let _ kind ← self.ty(stmt, "ty")
-                let _ expr ← r.child(stmt, sexp.count(r.tree, stmt) - 1)
-                let _ label ← self.lower(expr, kind)
-                self.names[key] ← label
-                self.kinds[key] ← kind
-            }
+            if tag ≡ "bind" then self.bind_stmt(stmt)
             elif tag ≢ "span" and tag ≢ "result" then throw "unsupported statement " + tag
         }
 
@@ -359,11 +411,22 @@ class Writer {
     # Render each region with its own bindings. The result gets the next
     # SSA number after both regions, just like a nested block expression.
     fn region(int id, string ty) → string ⇥ string {
-        mut Writer nested ← _ { reader ← self.reader, types ← self.types, symbols ← self.symbols, serial ← self.serial }
+        mut Writer nested ← _ { reader ← self.reader, types ← self.types, records ← self.records, symbols ← self.symbols, serial ← self.serial }
 
         for from self.names.keys() let key {
             nested.names[key] ← self.names[key]
+        }
+
+        for from self.kinds.keys() let key {
             nested.kinds[key] ← self.kinds[key]
+        }
+
+        for from self.value_types.keys() let key {
+            nested.value_types[key] ← self.value_types[key]
+        }
+
+        for from self.exacts.keys() let key {
+            nested.exacts[key] ← self.exacts[key]
         }
 
         let _ label ← nested.block_result(id, ty)
@@ -383,21 +446,168 @@ class Writer {
         return self.put(«"stablehlo.if"(§) ({↵§↵  }, {↵§↵  }) : (tensor<i1>) -> §»(self.names[key], yes, no, kind))
     }
 
-    fn lower(int expr, string kind) → string ⇥ string {
+    fn exact_val(string key) → f64 ⇥ string {
+        if ¬ self.exacts.has(key) then throw "undefined exact AIR value"
+
+        return self.exacts[key]
+    }
+
+    fn exact_sym(string name) → f64 ⇥ string {
+        if name ≡ "pi" then return 3.141592653589793
+
+        if name ≡ "tau" then return 6.283185307179586
+
+        if name ≡ "e" then return 2.718281828459045
+
+        if name ≡ "pos_inf" then return ∞
+
+        if name ≡ "neg_inf" then return -∞
+
+        if name ≡ "nan" then return 0.0 ÷ 0.0
+
+        throw "unknown sym_const " + name
+    }
+
+    fn exact_literal(int lit) → f64 ⇥ string {
+        let _ form ← self.reader.atom(lit, 0)
+
+        if form ≡ "sym_const" then return self.exact_sym(self.reader.atom(lit, 1))
+
+        if form ≢ "exact_dec" then throw "unsupported exact literal " + form
+
+        let _ text ← self.reader.atom(lit, 1)
+        let f64 value
+
+        do {
+            value ↤ text
+        }
+        catch err {
+            let _ ? ← err
+            throw "invalid exact decimal " + text
+        }
+
+        return value
+    }
+
+    fn exact_binary(int expr) → f64 ⇥ string {
+        let _ op ← self.reader.atom(expr, 1)
+        let f64 lhs ← self.exact_val(self.reader.atom(expr, 2))
+        let f64 rhs ← self.exact_val(self.reader.atom(expr, 3))
+
+        if op ≡ "add" then return lhs + rhs
+
+        if op ≡ "sub" then return lhs - rhs
+
+        if op ≡ "mul" then return lhs * rhs
+
+        if op ≡ "div" then return lhs ÷ rhs
+
+        throw "unsupported exact binary op " + op
+    }
+
+    fn exact_expr(int expr) → f64 ⇥ string {
+        let _ r ← self.reader
+        let _ tag ← r.atom(expr, 0)
+
+        if tag ≡ "literal" then return self.exact_literal(r.child(expr, 1))
+
+        if tag ≡ "copy" then return self.exact_val(r.atom(expr, 1))
+
+        if tag ≡ "unary" {
+            let _ op ← r.atom(expr, 1)
+
+            if op ≢ "neg" then throw "unsupported exact unary op " + op
+
+            return -self.exact_val(r.atom(expr, 2))
+        }
+
+        if tag ≡ "binary" then return self.exact_binary(expr)
+
+        throw "unsupported exact AIR expression " + tag
+    }
+
+    fn record_expr(int expr, string kind, string raw_ty) → string ⇥ string {
+        if ¬ self.records.has(raw_ty) then throw "missing AIR record layout"
+
+        let _ r ← self.reader
+        let _ order ← self.records[raw_ty]
+        let _ entries ← r.kids(r.child(expr, 1))
+        mut map<string, string> field_vals ← empty
+
+        for from entries let entry {
+            let _ name ← r.atom(entry, 0)
+            let _ val_key ← r.atom(entry, 1)
+
+            if ¬ self.names.has(val_key) then throw "undefined AIR value"
+
+            field_vals[name] ← val_key
+        }
+
+        mut list<string> args ← []
+        mut list<string> tys ← []
+
+        for from order let name {
+            if ¬ field_vals.has(name) then throw "missing AIR record field " + name
+
+            let _ val_key ← field_vals[name]
+            args.append(self.names[val_key])
+            tys.append(self.kinds[val_key])
+        }
+
+        return self.put(«"stablehlo.tuple"(§) : (§) -> §»(args.join(", "), tys.join(", "), kind))
+    }
+
+    fn record_field_index(string key, string fname) → int ⇥ string {
+        if ¬ self.value_types.has(key) then throw "unknown AIR record value"
+
+        let _ obj_ty ← self.value_types[key]
+
+        if ¬ self.records.has(obj_ty) then throw "missing AIR record layout"
+
+        let _ order ← self.records[obj_ty]
+
+        for exclusive order.length() let i {
+            if order[i] ≡ fname then return i
+        }
+
+        throw "unknown AIR record field " + fname
+    }
+
+    fn field_proj(int expr, string kind) → string ⇥ string {
+        let _ r ← self.reader
+        let _ key ← r.atom(expr, 1)
+        let _ selector ← r.child(expr, 2)
+        let _ sel_tag ← r.atom(selector, 0)
+        mut int idx ← -1
+
+        if sel_tag ≡ "field-index" {
+            let _ raw ← r.atom(selector, 1)
+            let int parsed ↤ raw ⊥ (-1)
+            idx ← parsed
+        }
+        elif sel_tag ≡ "field" {
+            idx ← self.record_field_index(key, r.atom(selector, 1))
+        }
+        else {
+            throw "invalid field projection"
+        }
+
+        if idx ≺ 0 or ¬ self.names.has(key) then throw "invalid tuple projection"
+
+        return self.put(«"stablehlo.get_tuple_element"(§) <{index = § : i32}> : (§) -> §»(self.names[key], idx, self.kinds[key], kind))
+    }
+
+    fn lower(int expr, string kind, string raw_ty) → string ⇥ string {
         let _ r ← self.reader
         let _ tag ← r.atom(expr, 0)
 
         if tag ≡ "unit" then return self.put(«"stablehlo.tuple"() : () -> tuple<>»)
 
-        if tag ≡ "field-proj" {
-            let _ key ← r.atom(expr, 1)
-            let _ raw ← r.prop(expr, "field-index")
-            let int idx ↤ raw ⊥ (-1)
+        if tag ≡ "materialize" then return self.constant(float_text(self.exact_val(r.atom(expr, 2)), kind), kind)
 
-            if idx ≺ 0 or ¬ self.names.has(key) then throw "invalid tuple projection"
+        if tag ≡ "record" then return self.record_expr(expr, kind, raw_ty)
 
-            return self.put(«"stablehlo.get_tuple_element"(§) <{index = § : i32}> : (§) -> §»(self.names[key], idx, self.kinds[key], kind))
-        }
+        if tag ≡ "field-proj" then return self.field_proj(expr, kind)
 
         if tag ≡ "literal" then return self.literal(expr, kind)
 

@@ -752,6 +752,7 @@ fn transform_reverse_ad_core(
             return_ty: empty_tuple_ty,
             span: primal.span,
             role: AirOriginRole::Primal,
+            device: primal.device,
         };
 
         // F9: Validate generated AIR.
@@ -1236,6 +1237,7 @@ fn transform_reverse_ad_core(
             return_ty,
             span: primal.span,
             role: AirOriginRole::Primal,
+            device: primal.device,
         };
         let companion_program = crate::AirProgram {
             functions: vec![companion.clone()],
@@ -1303,6 +1305,7 @@ fn transform_reverse_ad_core(
         return_ty,
         span: primal.span,
         role: AirOriginRole::Primal,
+        device: primal.device,
     };
 
     // F9: Validate generated AIR.
@@ -1506,6 +1509,7 @@ fn build_forward_saved_function(
         return_ty: value_and_saves_ty,
         span: primal.span,
         role: AirOriginRole::Primal,
+        device: primal.device,
     };
     let program = crate::AirProgram {
         functions: vec![forward_saved.clone()],

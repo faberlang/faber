@@ -50,6 +50,7 @@ fn companion(param_count: u32, bindings: Vec<AirBinding>) -> AirFunction {
         return_ty: TypeId(1),
         span: Span::default(),
         role: AirOriginRole::Primal,
+        device: false,
     }
 }
 
@@ -376,6 +377,7 @@ fn abs_binding_derives_tensor_math_abs_kernel_unit() {
         ),
         return_ty: tensor_ty,
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     // Empty companion: Abs is forward-only and has no reverse rule.

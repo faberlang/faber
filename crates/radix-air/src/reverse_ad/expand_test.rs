@@ -68,6 +68,7 @@ fn descending_reductions_restore_singletons_and_identity_reuses_seed() {
             body: AirBlock::new(bindings, Some(result), span),
             return_ty: output,
             span,
+            device: false,
             role: AirOriginRole::Primal,
         };
         ensure_broadcast_reduction_types(&primal, &mut types);

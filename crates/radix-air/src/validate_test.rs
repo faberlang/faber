@@ -26,6 +26,7 @@ fn function(body: AirBlock) -> AirFunction {
         body,
         return_ty: TypeId(1),
         span: test_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

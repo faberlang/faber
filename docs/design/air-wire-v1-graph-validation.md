@@ -214,6 +214,7 @@ Error-channel / oracle proof metadata in `AirCompanionRelation` is a separate co
   (source (def D))
   (origin oN)
   (span START END)
+  (device true|false)
   (params
     (param vI
       (source (def P))
@@ -474,6 +475,7 @@ Illustrative **graph** shape only. Float/range payloads are placeholders; see pr
       (source (def 12))
       (origin o0)
       (span 100 240)
+      (device false)
       (params
         (param v0 (source (def 20)) (name "x") (ty t0) (mode owned) (span 110 120)))
       (ret t0)
@@ -501,6 +503,7 @@ Illustrative **graph** shape only. Float/range payloads are placeholders; see pr
       (source (def 13))
       (origin o3)
       (span 300 420)
+      (device false)
       (params
         (param v0 (source (def 20)) (name "x") (ty t0) (mode owned) (span 310 320))
         (param v1 (source (def 21)) (name "cot_out") (ty t0) (mode owned) (span 321 330)))

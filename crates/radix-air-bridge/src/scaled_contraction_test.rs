@@ -77,6 +77,7 @@ fn fixture(contract: &ScaledContraction, output: TypeId) -> AirProgram {
             ),
             return_ty: output,
             span,
+            device: false,
             role: AirOriginRole::Primal,
         }],
     }

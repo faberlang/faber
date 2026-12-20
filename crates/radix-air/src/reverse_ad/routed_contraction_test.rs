@@ -73,6 +73,7 @@ fn active_routed_contraction_declines_reverse_ad() {
         ),
         return_ty: result,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     };
     let errors = transform_reverse_ad(
