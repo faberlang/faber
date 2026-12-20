@@ -17,6 +17,7 @@ mod digest;
 #[cfg(feature = "hir-fhir")]
 mod dual_export;
 mod exact_hit;
+mod frontend_skip;
 mod generation_store;
 #[cfg(feature = "hir-fhir")]
 mod hir_validation;
@@ -87,6 +88,14 @@ pub use exact_hit::{
     WholePackageEligibility, WholePackageMissReason, WholePackagePublishEligibility,
     WholePackageReuseRequest, compute_exact_package_key, evaluate_exact_hit,
     evaluate_publish_eligibility, evaluate_request_eligibility,
+};
+pub use frontend_skip::{
+    FRONTEND_SKIP_SCHEMA_VERSION, FrontendSkipBaseline, FrontendSkipBaselineModule,
+    FrontendSkipLibraryFacts, FrontendSkipMissReason, FrontendSkipModuleEvidence,
+    check_evidence_eligible, check_import_contract_eligible,
+    check_package_routes_for_non_device_skip, check_summary_eligible_for_non_device_skip,
+    compute_non_device_semantic_digest, has_hir_comptime_or_kernel, logical_module_id_for_source,
+    summary_has_generic_or_default, validate_external_inputs_unchanged,
 };
 #[cfg(feature = "hir-fhir")]
 pub use hir_validation::{

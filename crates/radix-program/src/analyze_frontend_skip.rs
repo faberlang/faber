@@ -1,0 +1,1398 @@
+//! Summary-backed incremental package analysis skipping frontend semantic analysis for
+//! eligible unchanged declaration-only callers (F2, #339).
+//!
+//! Only freshly analyzed modules carry a real [`AnalyzedProgramNode`] / `AnalyzedModule`.
+//! Skipped modules carry a [`SkippedProgramNode`] holding verified `#333`–`#336` evidence,
+//! `#338` transport reuse evidence, and a pinned manifest artifact handle — never a placeholder
+//! `AnalyzedModule`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use radix_module::diagnostics::Diagnostic;
+use radix_module::driver::{AnalyzedModule, Session};
+use radix_module::file_interface::{DeviceSourceBodies, FileInterface};
+
+use super::{
+    AnalysisSeams, AnalyzeRequest, AnalyzedProgram, AnalyzedProgramNode, Config, ModuleGraph,
+    ModuleId, ModuleImportContract, PackageFile, PackageKernelTemplateAdmissions, SourceSelection,
+    VisibilityTier, analysis_source_for_file, analyze_source_with_kernel_template_admissions,
+    apply_import_base_override, attach_library_provenance_with_links, build_module_graph,
+    build_mount_plan, effective_package_config, file_interfaces_for_file,
+    load_package_with_session, manifest_path_for_spec, namespace_declarations_for_file,
+    namespace_exports_for_file, namespace_seams_for_file, package_analysis_order,
+    package_import_identities_for_file, package_root_for_input, phase_counts,
+    program_declaration_surface, program_export_surface, program_route_table,
+    provider_carriage_for_file, provider_session_for_library_resolver, read_manifest,
+    resolve_scoped_deprecations,
+};
+use crate::LibraryImportBinding;
+use crate::discovery::PackageSpec;
+use crate::ir_cache::{
+    DeclarationSummary, FrontendSkipBaseline, FrontendSkipLibraryFacts, FrontendSkipMissReason,
+    FrontendSkipModuleEvidence, ImportContractCaptureContext, ModuleArtifactRecord,
+    ModuleRouteFacts, NormaIdentity, ObservedImport, PackageCheckSummary, PackageInputFingerprint,
+    PackageInstanceId, PersistedProviderBinding, ResolvedImportContract, RouteModuleOrigin,
+    Sha256Hex, TransportReuseEvidence, check_evidence_eligible, check_import_contract_eligible,
+    check_package_routes_for_non_device_skip, compute_non_device_semantic_digest,
+    has_hir_comptime_or_kernel, logical_module_id_for_source, summary_has_generic_or_default,
+    validate_external_inputs_unchanged,
+};
+use crate::library::{LibraryInterfaceCache, LibraryResolver, library_cached_analysis};
+use crate::paths::normalize_path;
+use crate::route_table::RouteTable;
+
+/// One unchanged package module skipped without running frontend semantic analysis (F2, #339).
+///
+/// Intentionally carries NO `AnalyzedModule`. Downstream transport staging forwards its verified
+/// cached `.fab` blob directly from the pinned generation alongside freshly computed `package.json`
+/// metadata and link edges.
+pub struct SkippedProgramNode {
+    /// Absolute normalized path of the module on disk.
+    pub path: PathBuf,
+    /// Normalized package-relative POSIX source path.
+    pub source_path: String,
+    /// Package module identity segments.
+    pub module_segments: Vec<String>,
+    /// Whether this module is the package entry module.
+    pub is_entry: bool,
+    /// Sorted public export names verified against baseline.
+    pub export_names: Vec<String>,
+    /// Expanded library import bindings resolved from the live graph.
+    pub expanded_library_imports: Vec<LibraryImportBinding>,
+    /// Verified `#333`–`#336` frontend-skip evidence carried forward on publish.
+    pub evidence: FrontendSkipModuleEvidence,
+    /// Verified `#338` transport reuse evidence carried forward on publish.
+    pub transport_reuse: TransportReuseEvidence,
+    /// Manifest artifact record handle for reading the verified cached `.fab` blob.
+    pub artifact: ModuleArtifactRecord,
+}
+
+/// One node in an [`IncrementalPackageProgram`]: either freshly analyzed or skipped.
+pub enum IncrementalPackageNode {
+    /// Freshly analyzed module carrying a real [`AnalyzedModule`].
+    Analyzed(Box<AnalyzedProgramNode>),
+    /// Unchanged module satisfied by verified summaries and a cached transport blob handle.
+    Skipped(Box<SkippedProgramNode>),
+}
+
+/// Result of a successful summary-backed incremental package analysis (F2, #339).
+pub struct IncrementalPackageProgram {
+    /// Discovered package specification.
+    pub spec: PackageSpec,
+    /// Package entry module ID, if any.
+    pub entry: Option<ModuleId>,
+    /// All package nodes indexed by [`ModuleId`].
+    pub nodes: BTreeMap<ModuleId, IncrementalPackageNode>,
+    /// Live resolved module import graph.
+    pub imports: ModuleGraph,
+    /// Package-wide route table verified via `check_package_routes_from_summaries`.
+    pub routes: RouteTable,
+    /// Diagnostics (always empty on successful incremental skips).
+    pub diagnostics: Vec<Diagnostic>,
+    /// Active library resolver.
+    pub library_resolver: LibraryResolver,
+    /// Active library interface cache.
+    pub library_cache: LibraryInterfaceCache,
+    /// Number of local modules freshly analyzed in this run.
+    pub fresh_count: usize,
+    /// Number of local modules skipped without frontend semantic analysis.
+    pub skipped_count: usize,
+    /// Freshly captured `#339` evidence for every freshly analyzed local module.
+    pub fresh_evidence: BTreeMap<PathBuf, FrontendSkipModuleEvidence>,
+    /// Verified library route facts and summaries for publishing the new generation.
+    pub library_facts: FrontendSkipLibraryFacts,
+}
+
+/// Outcome of attempting summary-backed incremental package analysis.
+pub enum FrontendSkipAttempt {
+    /// At least one unchanged module skipped frontend semantic analysis and every safety check
+    /// passed.
+    Incremental(Box<IncrementalPackageProgram>),
+    /// Fail-closed fallback: run full `analyze_package_retaining_library_cache` instead.
+    Fallback {
+        /// Structured reason why incremental skipping was refused.
+        reason: FrontendSkipMissReason,
+    },
+}
+
+/// Captured cold-path `#339` evidence attached to a successful warning-free cold package analysis.
+#[derive(Debug, Clone)]
+pub struct CapturedFrontendSkipPackage {
+    /// Per-local-source `#339` evidence keyed by normalized package-relative source path.
+    pub modules: BTreeMap<String, FrontendSkipModuleEvidence>,
+    /// Deduplicated library route facts and declaration summaries.
+    pub library_facts: FrontendSkipLibraryFacts,
+}
+
+/// Run external-emitter preflight checks on a single freshly analyzed module node.
+///
+/// # Errors
+///
+/// Returns a named codegen diagnostic when the target rejects a construct or unbounded integer.
+pub fn preflight_external_emitter_node(
+    path: &Path,
+    analysis: &AnalyzedModule,
+    target: &str,
+    plugin: &str,
+) -> Result<(), Diagnostic> {
+    if target == "rust" {
+        use radix_module::hir::visit::HirVisitor;
+        let mut scan = super::RustEmitterCapabilityScan { found: None };
+        scan.visit_program(&analysis.hir);
+        if let Some((issue, span)) = scan.found {
+            return Err(Diagnostic::codegen_error(issue)
+                .with_bridged_id(radix_module::diagnostics::DiagnosticId::CodegenUnsupportedNotYet)
+                .with_arg("issue", issue)
+                .with_file(path.display().to_string())
+                .with_span(span));
+        }
+    }
+    if let Err(error) = radix_codegen_shared::unbounded_gate::reject_unbounded_integer_for_plugin(
+        &analysis.types,
+        target,
+        plugin,
+    ) {
+        return Err(Diagnostic::codegen_error(&error.message)
+            .with_file(path.display().to_string())
+            .with_args(error.args));
+    }
+    Ok(())
+}
+
+/// Analyze a package using `analyze_package_retaining_library_cache` while opportunistically
+/// capturing `#339` frontend-skip evidence if the package is warning-free and strictly eligible.
+///
+/// Capture is fail-open: ineligible packages (kernels, `@ nucleum`, `comptime`, generics, field
+/// defaults, CLI/test roots, warnings) simply yield `None` without affecting analysis results.
+///
+/// # Errors
+///
+/// Returns the exact same diagnostics as [`super::analyze_package_retaining_library_cache`].
+pub fn analyze_package_capturing_frontend_skip(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+    root_package: &PackageInstanceId,
+) -> Result<
+    (
+        AnalyzedProgram,
+        LibraryInterfaceCache,
+        Option<CapturedFrontendSkipPackage>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let mut captured: Option<CapturedFrontendSkipPackage> = None;
+    let config = effective_package_config(config, input, seams.locale_loader)?;
+    let mut spec = crate::discovery::discover_package(input).map_err(|diag| vec![*diag])?;
+    apply_import_base_override(&config, &mut spec);
+    let package_root = package_root_for_input(input);
+    let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
+    let (program, library_cache) = super::analyze_package_spec_with_optional_skip_capture(
+        &config,
+        spec,
+        &library_resolver,
+        false,
+        None,
+        None,
+        seams,
+        SourceSelection::Automatic,
+        Some((root_package, &mut captured)),
+    )?;
+    Ok((program, library_cache, captured))
+}
+
+/// Attempt summary-backed incremental package analysis against a verified baseline (F2, #339).
+///
+/// Unchanged callers whose providers preserve their verified [`SemanticInterfaceDigest`] and
+/// satisfy every non-device declaration-only gate skip `analyze_unit` completely without
+/// constructing fake `AnalyzedModule` values. When any check fails, returns
+/// [`FrontendSkipAttempt::Fallback`] so the caller runs full fresh analysis cleanly.
+///
+/// # Errors
+///
+/// Returns compile diagnostics directly only when fresh analysis of a changed module (or its
+/// invalidated dependents) genuinely fails with errors matching a clean build.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn analyze_package_with_frontend_skip(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+    root_package: &PackageInstanceId,
+    baseline: &FrontendSkipBaseline,
+    norma_identity: NormaIdentity,
+) -> Result<FrontendSkipAttempt, Vec<Diagnostic>> {
+    let config = effective_package_config(config, input, seams.locale_loader)?;
+    let mut spec = crate::discovery::discover_package(input).map_err(|diag| vec![*diag])?;
+    apply_import_base_override(&config, &mut spec);
+    let package_root = package_root_for_input(input);
+    let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
+
+    // Check external inputs (manifest, lock, norma, selected libraries, negative lookups,
+    // template mounts, search roots) before analyzing any module.
+    let observed_imports =
+        observed_imports_from_fingerprint(&spec.package_root, &baseline.input_fingerprint);
+    let capture_ctx = crate::ir_cache::InputCaptureContext {
+        package: root_package,
+        spec: &spec,
+        library_resolver: &library_resolver,
+        include_proba: false,
+        norma_identity,
+        extra_package_files: &[],
+        parsed_files: &[],
+        observed_imports: &observed_imports,
+    };
+    let live_input = match PackageInputFingerprint::capture(&capture_ctx) {
+        Ok(fp) => fp,
+        Err(err) => {
+            return Ok(FrontendSkipAttempt::Fallback {
+                reason: FrontendSkipMissReason::ExternalInputsChanged {
+                    detail: err.to_string(),
+                },
+            });
+        }
+    };
+    if let Err(reason) = validate_external_inputs_unchanged(
+        &baseline.input_fingerprint,
+        &live_input,
+        &spec.package_root,
+    ) {
+        return Ok(FrontendSkipAttempt::Fallback { reason });
+    }
+
+    let session = Session::new(config.clone());
+    let (files, portable_standalone) = match load_package_with_session(
+        &spec,
+        &library_resolver,
+        &session,
+        false,
+        None,
+        seams,
+        true,
+    ) {
+        Ok(loaded) => loaded,
+        Err(diags) => return Err(diags),
+    };
+    if !portable_standalone.is_empty() {
+        return Ok(FrontendSkipAttempt::Fallback {
+            reason: FrontendSkipMissReason::InvalidAnalysisOutcome {
+                detail: "portable standalone cache active".to_owned(),
+            },
+        });
+    }
+
+    let mut config = config;
+    if let Some(manifest_path) = manifest_path_for_spec(&spec)
+        && let Ok(manifest) = read_manifest(&manifest_path)
+    {
+        let mut merged_routes = crate::manifest::manifest_route_aliases(&manifest);
+        merged_routes.extend(config.route_aliases);
+        config.route_aliases = merged_routes;
+    }
+    if !spec.templates.is_empty() {
+        let mut templates = BTreeMap::new();
+        for (name, path) in &spec.templates {
+            templates.insert(name.clone(), path.display().to_string());
+        }
+        config.import_path_templates = Some(templates);
+    }
+    let session = session.re_wrap(config);
+    let mount_plan = build_mount_plan(&spec, &files)?;
+    if !mount_plan.module_cli.is_empty() || mount_plan.root_cli.is_some() {
+        return Ok(FrontendSkipAttempt::Fallback {
+            reason: FrontendSkipMissReason::CliOrTestMetadataPresent {
+                source: relative_source_path(&spec.package_root, &spec.entry),
+            },
+        });
+    }
+
+    let path_to_id: BTreeMap<PathBuf, ModuleId> = files
+        .iter()
+        .map(|file| {
+            (
+                file.path.clone(),
+                ModuleId::for_spec(&spec, file.module_segments.clone()),
+            )
+        })
+        .collect();
+    let real_nodes: BTreeMap<ModuleId, PathBuf> = path_to_id
+        .iter()
+        .map(|(path, id)| (id.clone(), path.clone()))
+        .collect();
+    let files_by_path: BTreeMap<PathBuf, &PackageFile> =
+        files.iter().map(|file| (file.path.clone(), file)).collect();
+
+    // Require exact module set parity with baseline (added/removed modules fall back cleanly).
+    let live_sources: BTreeSet<String> = files
+        .iter()
+        .map(|file| relative_source_path(&spec.package_root, &file.path))
+        .collect();
+    let baseline_sources: BTreeSet<String> = baseline.modules.keys().cloned().collect();
+    if live_sources != baseline_sources {
+        return Ok(FrontendSkipAttempt::Fallback {
+            reason: FrontendSkipMissReason::ModuleSetChanged,
+        });
+    }
+
+    let export_surfaces_by_path: BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>> = files
+        .iter()
+        .map(|file| {
+            (
+                file.path.clone(),
+                program_export_surface(&file.program, &file.interner),
+            )
+        })
+        .collect();
+    let declaration_surfaces_by_path: BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>> = files
+        .iter()
+        .map(|file| {
+            (
+                file.path.clone(),
+                program_declaration_surface(&file.program, &file.interner),
+            )
+        })
+        .collect();
+    let package_name = manifest_path_for_spec(&spec)
+        .and_then(|path| read_manifest(&path).ok())
+        .map(|manifest| manifest.package.name);
+    let imports = build_module_graph(&spec, &files, &path_to_id, &library_resolver);
+    let linked_library_crates = crate::artifact_plan::linked_library_crate_map(&spec.package_root);
+
+    let mut library_cache =
+        LibraryInterfaceCache::with_config(&session.config).with_locale_loader(seams.locale_loader);
+    let mut diagnostics = Vec::new();
+    let mut nodes: BTreeMap<ModuleId, IncrementalPackageNode> = BTreeMap::new();
+    let mut analyzed_interfaces_by_path: BTreeMap<PathBuf, FileInterface> = BTreeMap::new();
+    let mut failed_interface_paths: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut provider_carriage_minted = BTreeMap::new();
+    let mut fresh_semantic_digests: BTreeMap<String, crate::ir_cache::SemanticInterfaceDigest> =
+        BTreeMap::new();
+    let mut skipped_sources: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut fresh_evidence: BTreeMap<PathBuf, FrontendSkipModuleEvidence> = BTreeMap::new();
+    let mut route_facts_by_source: BTreeMap<String, ModuleRouteFacts> = BTreeMap::new();
+    let mut summaries_for_check: Vec<DeclarationSummary> = Vec::new();
+    let mut contracts_for_check: Vec<ResolvedImportContract> = Vec::new();
+    let mut has_device_kernels_by_source: BTreeMap<String, bool> =
+        baseline.library_facts.library_has_device_kernels.clone();
+    let mut fresh_count = 0usize;
+    let mut skipped_count = 0usize;
+    let mut analyzed_nodes_for_route_fallback: BTreeMap<ModuleId, AnalyzedProgramNode> =
+        BTreeMap::new();
+
+    for file in package_analysis_order(&spec, &files, &files_by_path, &library_resolver) {
+        let source_path = relative_source_path(&spec.package_root, &file.path);
+        let module_id = ModuleId::for_spec(&spec, file.module_segments.clone());
+        let is_entry = file.path == spec.entry;
+        let Some(base_entry) = baseline.modules.get(&source_path) else {
+            return Ok(FrontendSkipAttempt::Fallback {
+                reason: FrontendSkipMissReason::NoCachedEntry {
+                    source: source_path,
+                },
+            });
+        };
+
+        let raw_bytes = std::fs::read(&file.path).ok();
+        let source_sha256 = raw_bytes.as_deref().map(Sha256Hex::of_bytes);
+        let source_unchanged = source_sha256.as_ref() == Some(&base_entry.evidence.source_sha256);
+
+        let local_edges =
+            match collect_local_edges_map(&spec.package_root, &imports, &module_id, &real_nodes) {
+                Ok(edges) => edges,
+                Err(reason) => return Ok(FrontendSkipAttempt::Fallback { reason }),
+            };
+        let export_names: Vec<String> = export_surfaces_by_path
+            .get(&file.path)
+            .map(|surface| {
+                let mut names: Vec<String> = surface.keys().cloned().collect();
+                names.sort();
+                names
+            })
+            .unwrap_or_default();
+
+        // Check deprecated console presence (synthetic import added during semantic analysis).
+        let needs_deprecated_console =
+            radix_module::semantic::deprecated_io::required(&file.program, &file.interner)
+                .is_some();
+
+        // Evaluate whether this module can skip frontend semantic analysis!
+        let mut can_skip = source_unchanged
+            && !needs_deprecated_console
+            && file.section_warnings.is_empty()
+            && base_entry.evidence.is_entry == is_entry
+            && base_entry.evidence.module_segments == file.module_segments
+            && base_entry.evidence.export_names == export_names
+            && base_entry.evidence.local_edges == local_edges;
+
+        let frontmatter_routes = match extract_frontmatter_routes(file) {
+            Ok(routes) => routes,
+            Err(()) => {
+                can_skip = false;
+                BTreeMap::new()
+            }
+        };
+        if can_skip && frontmatter_routes != base_entry.evidence.frontmatter_routes {
+            can_skip = false;
+        }
+
+        // Verify every direct local provider preserves its verified SemanticInterfaceDigest.
+        if can_skip {
+            for target_source in local_edges.values() {
+                if skipped_sources.contains_key(target_source) {
+                    continue;
+                }
+                let Some(fresh_digest) = fresh_semantic_digests.get(target_source) else {
+                    can_skip = false;
+                    break;
+                };
+                let Some(base_provider) = baseline.modules.get(target_source) else {
+                    can_skip = false;
+                    break;
+                };
+                if fresh_digest != &base_provider.evidence.semantic_digest {
+                    can_skip = false;
+                    break;
+                }
+            }
+        }
+
+        // Verify external library bindings match baseline.
+        let persisted_providers = collect_persisted_providers(&file.expanded_library_imports);
+        if can_skip {
+            let mut sorted_live = persisted_providers.clone();
+            sorted_live.sort();
+            let mut sorted_base = base_entry.evidence.external_providers.clone();
+            sorted_base.sort();
+            if sorted_live != sorted_base {
+                can_skip = false;
+            }
+        }
+
+        // Verify fresh ResolvedImportContract matches baseline.
+        let live_import_contract = if can_skip {
+            let mut contract_ctx = ImportContractCaptureContext {
+                package: root_package,
+                spec: &spec,
+                file,
+                files_by_path: &files_by_path,
+                export_surfaces_by_path: &export_surfaces_by_path,
+                declaration_surfaces_by_path: &declaration_surfaces_by_path,
+                library_resolver: &library_resolver,
+                library_cache: &mut library_cache,
+            };
+            match ResolvedImportContract::capture(&mut contract_ctx) {
+                Ok(contract) => {
+                    let eligible = check_import_contract_eligible(
+                        &source_path,
+                        &contract,
+                        &frontmatter_routes,
+                    )
+                    .is_ok();
+                    let matches =
+                        eligible && contract.digest == base_entry.evidence.import_contract.digest;
+                    if !matches {
+                        can_skip = false;
+                    }
+                    Some(contract)
+                }
+                Err(_) => {
+                    can_skip = false;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        // Also check that the module's expanded library paths match baseline route facts.
+        let live_lib_paths: Vec<String> = file
+            .expanded_library_imports
+            .iter()
+            .map(|import| {
+                normalize_path(&import.module.interface_path)
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        if can_skip && live_lib_paths != base_entry.evidence.route_facts.expanded_library_paths {
+            can_skip = false;
+        }
+
+        if can_skip && let Some(_contract) = live_import_contract {
+            // SKIP frontend semantic analysis for this unchanged caller!
+            phase_counts::record_module_skipped_frontend();
+            skipped_count += 1;
+            skipped_sources.insert(source_path.clone(), file.path.clone());
+            has_device_kernels_by_source.insert(source_path.clone(), false);
+            route_facts_by_source
+                .insert(source_path.clone(), base_entry.evidence.route_facts.clone());
+            summaries_for_check.push(base_entry.evidence.declaration_summary.clone());
+            contracts_for_check.push(base_entry.evidence.import_contract.clone());
+            nodes.insert(
+                module_id,
+                IncrementalPackageNode::Skipped(Box::new(SkippedProgramNode {
+                    path: file.path.clone(),
+                    source_path,
+                    module_segments: file.module_segments.clone(),
+                    is_entry,
+                    export_names,
+                    expanded_library_imports: file.expanded_library_imports.clone(),
+                    evidence: base_entry.evidence.clone(),
+                    transport_reuse: base_entry.transport_reuse.clone(),
+                    artifact: base_entry.artifact.clone(),
+                })),
+            );
+            continue;
+        }
+
+        // If this module MUST be freshly analyzed, ensure every local provider it depends on
+        // already has a live `FileInterface` (never fabricate a partial `FileInterface` for a
+        // skipped provider).
+        for target_source in local_edges.values() {
+            if skipped_sources.contains_key(target_source) {
+                return Ok(FrontendSkipAttempt::Fallback {
+                    reason: FrontendSkipMissReason::FreshCallerRequiresSkippedProvider {
+                        caller: source_path,
+                        provider: target_source.clone(),
+                    },
+                });
+            }
+        }
+
+        // Run full frontend semantic analysis on this single module (same logic as
+        // `analyze_package_spec_with_deadline`).
+        let namespace_exports = match namespace_exports_for_file(
+            &spec,
+            file,
+            &export_surfaces_by_path,
+            &library_resolver,
+            &mut library_cache,
+        ) {
+            Ok(exports) => exports,
+            Err(diag) => {
+                diagnostics.push(diag);
+                failed_interface_paths.insert(file.path.clone());
+                continue;
+            }
+        };
+        let mut file_interfaces = match file_interfaces_for_file(
+            &spec,
+            file,
+            &files_by_path,
+            &library_resolver,
+            &mut library_cache,
+            &analyzed_interfaces_by_path,
+            &failed_interface_paths,
+        ) {
+            Ok(Some(interfaces)) => interfaces,
+            Ok(None) => {
+                failed_interface_paths.insert(file.path.clone());
+                continue;
+            }
+            Err(diag) => {
+                diagnostics.push(diag);
+                failed_interface_paths.insert(file.path.clone());
+                continue;
+            }
+        };
+        let deprecated_console = if needs_deprecated_console {
+            match crate::library::install_deprecated_console(
+                &file.path,
+                &mut file_interfaces,
+                &library_resolver,
+                &mut library_cache,
+            ) {
+                Ok(console) => Some(console),
+                Err(diagnostic) => {
+                    diagnostics.push(diagnostic);
+                    failed_interface_paths.insert(file.path.clone());
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        let mut expanded_library_imports = file.expanded_library_imports.clone();
+        expanded_library_imports.extend(deprecated_console.iter().cloned());
+        crate::library::extend_deprecated_console_closure(
+            &mut expanded_library_imports,
+            &library_cache,
+        );
+        let analysis_source =
+            match analysis_source_for_file(file, &library_resolver, &mut library_cache) {
+                Ok(source) => source,
+                Err(diag) => {
+                    diagnostics.push(diag);
+                    failed_interface_paths.insert(file.path.clone());
+                    continue;
+                }
+            };
+        let namespace_seams = namespace_seams_for_file(&spec, file, &library_resolver);
+        let namespace_declarations = match namespace_declarations_for_file(
+            &spec,
+            file,
+            &declaration_surfaces_by_path,
+            &library_resolver,
+            &mut library_cache,
+        ) {
+            Ok(declarations) => declarations,
+            Err(diag) => {
+                diagnostics.push(diag);
+                failed_interface_paths.insert(file.path.clone());
+                continue;
+            }
+        };
+        let mut file_config = match file.locale_pack.as_ref() {
+            Some(pack) if file.locale_declared => session
+                .config
+                .clone()
+                .with_resolved_locale_pack(pack.clone()),
+            Some(pack) => session.config.clone().with_locale_pack(pack.clone()),
+            None => session.config.clone(),
+        }
+        .with_explicit_edition(file.edition);
+        if let Some(routes_res) = file
+            .frontmatter
+            .as_ref()
+            .and_then(radix_module::driver::FileFrontmatter::routes_result)
+        {
+            match routes_res {
+                Ok(file_routes) => file_config.route_aliases.extend(file_routes),
+                Err(message) => {
+                    diagnostics.push(
+                        crate::package_diagnostic_error(message)
+                            .with_file(file.path.display().to_string())
+                            .with_arg("issue", "frontmatter_routes_invalid"),
+                    );
+                    failed_interface_paths.insert(file.path.clone());
+                    continue;
+                }
+            }
+        }
+        let library_roots: BTreeSet<PathBuf> = file
+            .library_imports
+            .iter()
+            .chain(file.expanded_library_imports.iter())
+            .filter_map(|import| {
+                import
+                    .module
+                    .interface_path
+                    .ancestors()
+                    .find(|ancestor| ancestor.join(crate::MANIFEST_FILE).is_file())
+                    .map(Path::to_path_buf)
+            })
+            .collect();
+        for (route, symbols) in
+            radix_module::program::compile::load_library_annotation_bindings_for_config(
+                &file_config,
+                &library_roots,
+                None,
+            )
+        {
+            file_config
+                .lint_annotation_bindings
+                .entry(route)
+                .or_default()
+                .extend(symbols);
+        }
+        #[cfg(feature = "mir-clif")]
+        let file_config = file_config.with_defer_imported_praefixum();
+        let numeric_policy = crate::qualify::package_numeric_specialize_policy(file_config.target);
+        let file_config = file_config.with_cross_module_numeric_specialize_policy(numeric_policy);
+        let file_session = session.re_wrap(file_config);
+        let kernel_template_admissions = export_surfaces_by_path
+            .get(&file.path)
+            .map(PackageKernelTemplateAdmissions::from_export_surface)
+            .unwrap_or_default();
+        let contract = ModuleImportContract {
+            namespace_exports: namespace_exports.clone(),
+            file_interfaces,
+            namespace_seams,
+            namespace_declarations,
+            default_import_names: file.default_import_names.clone(),
+            self_test_import: (crate::test_sections::is_test_section_unit_path(&file.path))
+                .then(|| {
+                    crate::test_sections::program_path_of_test_unit(&file.path)
+                        .filter(|program_path| files_by_path.contains_key(program_path))
+                        .and_then(|program_path| {
+                            crate::test_sections::self_import_path(&program_path)
+                        })
+                })
+                .flatten(),
+            is_test_section: crate::test_sections::is_test_section_unit_path(&file.path),
+        };
+        phase_counts::record_module_analyzed();
+        fresh_count += 1;
+        let analyzed = analyze_source_with_kernel_template_admissions(
+            &file_session,
+            &file.path.display().to_string(),
+            &analysis_source,
+            AnalyzeRequest {
+                cli_program: None,
+                contract,
+            },
+            &kernel_template_admissions,
+        );
+        let mut analysis = match analyzed {
+            Ok(mut analysis) => {
+                radix_module::driver::adjust_diagnostic_lines_for_body(
+                    &mut analysis.diagnostics,
+                    &file.raw_source,
+                    file.body_byte_offset,
+                );
+                analysis
+                    .diagnostics
+                    .extend(radix_module::driver::section_warning_diagnostics(
+                        &file.path.display().to_string(),
+                        &file.section_warnings,
+                    ));
+                analysis.provider_units = provider_carriage_for_file(
+                    &spec,
+                    file,
+                    &files_by_path,
+                    &library_resolver,
+                    &mut library_cache,
+                    &session,
+                    &mut provider_carriage_minted,
+                );
+                analysis
+            }
+            Err(mut file_diagnostics) => {
+                radix_module::driver::adjust_diagnostic_lines_for_body(
+                    &mut file_diagnostics,
+                    &file.raw_source,
+                    file.body_byte_offset,
+                );
+                file_diagnostics.extend(radix_module::driver::section_warning_diagnostics(
+                    &file.path.display().to_string(),
+                    &file.section_warnings,
+                ));
+                let scopes = radix_module::semantic::faber_annotations::collect_and_validate(
+                    &file.program,
+                    &file.interner,
+                    &mut Vec::new(),
+                );
+                resolve_scoped_deprecations(
+                    &mut file_diagnostics,
+                    &file_session.config,
+                    &scopes.scoped_policies,
+                );
+                diagnostics.extend(file_diagnostics);
+                failed_interface_paths.insert(file.path.clone());
+                continue;
+            }
+        };
+        if let Some(console) = &deprecated_console {
+            let console_session =
+                provider_session_for_library_resolver(&file_session, &library_resolver);
+            if let Err(diagnostic) =
+                crate::library::carry_deprecated_console(&mut analysis, console, &console_session)
+            {
+                diagnostics.push(diagnostic);
+                failed_interface_paths.insert(file.path.clone());
+                continue;
+            }
+        }
+        if let Err(diag) = attach_library_provenance_with_links(
+            &mut analysis,
+            &file.library_imports,
+            &library_resolver,
+            &mut library_cache,
+            Some(&linked_library_crates),
+        ) {
+            diagnostics.push(diag);
+            failed_interface_paths.insert(file.path.clone());
+            continue;
+        }
+        if !is_entry {
+            analysis.discard_imported_entry();
+        }
+        let export_identity = crate::file_interface::ExportIdentityContext {
+            provider: "package".to_owned(),
+            package: package_name.clone(),
+            module_path: file.module_segments.clone(),
+        };
+        analysis.module_identity = Some(radix_module::file_interface::InterfaceLibraryIdentity {
+            provider: export_identity.provider.clone(),
+            package: export_identity.package.clone(),
+            module_path: export_identity.module_path.clone(),
+        });
+        let mut file_interface = match crate::file_interface::extract_file_interface_with_identity(
+            &analysis,
+            &export_names,
+            &file.path.display().to_string(),
+            Some(&export_identity),
+        ) {
+            Ok(interface) => interface,
+            Err(diag) => {
+                diagnostics.push(diag);
+                failed_interface_paths.insert(file.path.clone());
+                continue;
+            }
+        };
+        crate::file_interface::attach_device_source_bodies(&mut file_interface, &analysis);
+        analyzed_interfaces_by_path.insert(file.path.clone(), file_interface.clone());
+        if !radix_module::driver::keeps_authored_form(file_session.config.target)
+            && !file_session
+                .config
+                .target
+                .supports_cross_module_numeric_specialize()
+        {
+            let selector = if file_session.config.target.is_source_language() {
+                radix_module::semantic::passes::air_specialize::SpecializationSelector::NumericAll
+            } else {
+                radix_module::semantic::passes::air_specialize::SpecializationSelector::NumericHost
+            };
+            let removed = radix_module::semantic::passes::air_specialize::remove_unused_numeric_templates_in_module(
+                &mut analysis.hir,
+                &analysis.radix_lanes,
+                selector,
+            );
+            analysis
+                .presentation
+                .loops
+                .control_destinations
+                .retain(|(id, _)| !removed.contains(id));
+        }
+        resolve_scoped_deprecations(
+            &mut analysis.diagnostics,
+            &file_session.config,
+            &analysis.scoped_policies,
+        );
+        diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
+        analysis.package_import_identities = Some(package_import_identities_for_file(
+            &spec,
+            file,
+            &files_by_path,
+            &library_resolver,
+            &analyzed_interfaces_by_path,
+        ));
+
+        // Capture `#333`–`#336` evidence for the freshly analyzed module.
+        // If it introduces warnings, kernels, `@ nucleum`, `comptime`, generics, defaults, or
+        // any unsupported construct, abort skipping cleanly so full analysis produces identical
+        // clean output and diagnostics.
+        let fresh_ev = if diagnostics.is_empty() {
+            match build_module_evidence(
+                root_package,
+                &spec,
+                file,
+                &files_by_path,
+                &export_surfaces_by_path,
+                &declaration_surfaces_by_path,
+                &imports,
+                &module_id,
+                &real_nodes,
+                &library_resolver,
+                &mut library_cache,
+                &analysis,
+                &file_interface,
+                &export_names,
+                &expanded_library_imports,
+                is_entry,
+                package_name.clone(),
+            ) {
+                Ok(ev) => {
+                    if let Err(reason) = check_evidence_eligible(&ev) {
+                        if skipped_count > 0 {
+                            return Ok(FrontendSkipAttempt::Fallback { reason });
+                        }
+                        None
+                    } else {
+                        fresh_semantic_digests
+                            .insert(source_path.clone(), ev.semantic_digest.clone());
+                        has_device_kernels_by_source
+                            .insert(source_path.clone(), ev.has_device_kernels);
+                        route_facts_by_source.insert(source_path.clone(), ev.route_facts.clone());
+                        summaries_for_check.push(ev.declaration_summary.clone());
+                        contracts_for_check.push(ev.import_contract.clone());
+                        Some(ev)
+                    }
+                }
+                Err(reason) => {
+                    if skipped_count > 0 {
+                        return Ok(FrontendSkipAttempt::Fallback { reason });
+                    }
+                    None
+                }
+            }
+        } else {
+            if skipped_count > 0 {
+                return Ok(FrontendSkipAttempt::Fallback {
+                    reason: FrontendSkipMissReason::WarningBearingBuild,
+                });
+            }
+            None
+        };
+        if let Some(ev) = fresh_ev {
+            fresh_evidence.insert(file.path.clone(), ev);
+        }
+
+        let program_node = AnalyzedProgramNode {
+            path: file.path.clone(),
+            module_segments: file.module_segments.clone(),
+            is_entry,
+            analysis,
+            file_interface,
+            export_names,
+            namespace_exports,
+            portable_hir_import_digests: None,
+            expanded_library_imports,
+            locale_pack: file.locale_pack.clone(),
+        };
+        if skipped_count == 0 {
+            analyzed_nodes_for_route_fallback.insert(module_id.clone(), program_node.clone());
+        }
+        nodes.insert(
+            module_id,
+            IncrementalPackageNode::Analyzed(Box::new(program_node)),
+        );
+    }
+
+    // If zero modules were skipped (e.g., provider public signature changed so every caller was
+    // freshly analyzed in this exact pass!), finish route checking on the real analyzed nodes
+    // and return exact errors/diagnostics without double-analyzing any module!
+    if skipped_count == 0 {
+        let routes = match program_route_table(
+            &analyzed_nodes_for_route_fallback,
+            package_name.as_ref(),
+            &library_resolver,
+            &mut library_cache,
+        ) {
+            Ok(routes) => routes,
+            Err(route_diagnostics) => {
+                diagnostics.extend(route_diagnostics);
+                RouteTable::default()
+            }
+        };
+        if !diagnostics.iter().any(Diagnostic::is_error) {
+            diagnostics.extend(crate::route_table::unknown_call_diagnostics(
+                &analyzed_nodes_for_route_fallback,
+                &routes,
+                &library_resolver,
+                &mut library_cache,
+            ));
+        }
+        if diagnostics.iter().any(Diagnostic::is_error) {
+            return Err(diagnostics);
+        }
+        // Zero skips & zero errors: return Fallback so the ordinary clean path handles output
+        // (wait: this only happens on rare non-error signature edits where callers didn't break).
+        return Ok(FrontendSkipAttempt::Fallback {
+            reason: FrontendSkipMissReason::NoModulesSkipped,
+        });
+    }
+
+    if !diagnostics.is_empty() {
+        return Ok(FrontendSkipAttempt::Fallback {
+            reason: FrontendSkipMissReason::WarningBearingBuild,
+        });
+    }
+
+    // Run package-wide route checks from combined fresh + skipped summaries (`#336`).
+    let mut local_modules: Vec<ModuleRouteFacts> = route_facts_by_source.into_values().collect();
+    local_modules.sort_by(|left, right| left.source_path.cmp(&right.source_path));
+    let package_check = PackageCheckSummary {
+        local_modules,
+        library_modules: baseline.library_facts.library_modules.clone(),
+        import_contracts: contracts_for_check,
+        declaration_summaries: summaries_for_check
+            .into_iter()
+            .chain(baseline.library_facts.library_summaries.iter().cloned())
+            .collect(),
+    };
+    let routes = match check_package_routes_for_non_device_skip(
+        &package_check,
+        &has_device_kernels_by_source,
+    ) {
+        Ok(table) => table,
+        Err(reason) => return Ok(FrontendSkipAttempt::Fallback { reason }),
+    };
+
+    let entry = files
+        .iter()
+        .find(|file| file.path == spec.entry)
+        .map(|file| ModuleId::for_spec(&spec, file.module_segments.clone()))
+        .filter(|id| match nodes.get(id) {
+            Some(IncrementalPackageNode::Analyzed(node)) => node.is_entry,
+            Some(IncrementalPackageNode::Skipped(node)) => node.is_entry,
+            None => false,
+        });
+
+    Ok(FrontendSkipAttempt::Incremental(Box::new(
+        IncrementalPackageProgram {
+            spec,
+            entry,
+            nodes,
+            imports,
+            routes,
+            diagnostics,
+            library_resolver,
+            library_cache,
+            fresh_count,
+            skipped_count,
+            fresh_evidence,
+            library_facts: baseline.library_facts.clone(),
+        },
+    )))
+}
+
+/// Capture `#339` evidence for every local and library module of a completed warning-free
+/// [`AnalyzedProgram`]. Called from `analyze_package_spec_with_optional_skip_capture` while
+/// `files`, `export_surfaces_by_path`, and `declaration_surfaces_by_path` are still in scope.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn capture_from_completed_program(
+    root_package: &PackageInstanceId,
+    spec: &PackageSpec,
+    package_name: Option<&str>,
+    files: &[PackageFile],
+    files_by_path: &BTreeMap<PathBuf, &PackageFile>,
+    export_surfaces_by_path: &BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
+    declaration_surfaces_by_path: &BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
+    imports: &ModuleGraph,
+    real_nodes: &BTreeMap<ModuleId, PathBuf>,
+    nodes: &BTreeMap<ModuleId, AnalyzedProgramNode>,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+) -> Result<CapturedFrontendSkipPackage, FrontendSkipMissReason> {
+    let mut modules = BTreeMap::new();
+    let mut lib_modules_by_path: BTreeMap<String, ModuleRouteFacts> = BTreeMap::new();
+    let mut lib_summaries_by_path: BTreeMap<String, DeclarationSummary> = BTreeMap::new();
+    let mut lib_has_kernels: BTreeMap<String, bool> = BTreeMap::new();
+
+    for file in files {
+        let module_id = ModuleId::for_spec(spec, file.module_segments.clone());
+        let Some(node) = nodes.get(&module_id) else {
+            return Err(FrontendSkipMissReason::NoCachedEntry {
+                source: relative_source_path(&spec.package_root, &file.path),
+            });
+        };
+        let evidence = build_module_evidence(
+            root_package,
+            spec,
+            file,
+            files_by_path,
+            export_surfaces_by_path,
+            declaration_surfaces_by_path,
+            imports,
+            &module_id,
+            real_nodes,
+            library_resolver,
+            library_cache,
+            &node.analysis,
+            &node.file_interface,
+            &node.export_names,
+            &node.expanded_library_imports,
+            node.is_entry,
+            package_name.map(str::to_owned),
+        )?;
+        check_evidence_eligible(&evidence)?;
+        modules.insert(evidence.source_path.clone(), evidence);
+
+        for lib_binding in &node.expanded_library_imports {
+            let norm_lib_path = normalize_path(&lib_binding.module.interface_path);
+            let lib_key = norm_lib_path.display().to_string();
+            if lib_modules_by_path.contains_key(&lib_key) {
+                continue;
+            }
+            let Ok(lib_analysis) =
+                library_cached_analysis(lib_binding, library_resolver, library_cache)
+            else {
+                return Err(FrontendSkipMissReason::RouteCheckFallback {
+                    detail: format!("missing cached library analysis for `{lib_key}`"),
+                });
+            };
+            let lib_has_k = has_hir_comptime_or_kernel(&lib_analysis.hir).1;
+            if lib_has_k {
+                return Err(FrontendSkipMissReason::DeviceKernelPresent { source: lib_key });
+            }
+            let lib_pkg_name = lib_binding.module.package.clone();
+            let lib_pkg_id = PackageInstanceId::new(lib_pkg_name.as_str(), "0.0.0", "library")
+                .map_err(|err| FrontendSkipMissReason::InvalidEvidence {
+                    detail: err.to_string(),
+                })?;
+            let lib_rel = norm_lib_path.file_name().map_or_else(
+                || "lib.fab".to_owned(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            let lib_module_id =
+                logical_module_id_for_source(&lib_pkg_id, &lib_rel).map_err(|err| {
+                    FrontendSkipMissReason::InvalidEvidence {
+                        detail: err.to_string(),
+                    }
+                })?;
+            let empty_interface = FileInterface::new();
+            let lib_facts = ModuleRouteFacts::from_analyzed_module(
+                lib_module_id.clone(),
+                RouteModuleOrigin::Library,
+                Some(lib_pkg_name),
+                &norm_lib_path,
+                lib_binding.module.module_path.clone(),
+                Vec::new(),
+                lib_analysis,
+                &empty_interface,
+                &[],
+                None,
+            );
+            if lib_facts.unsupported.has_nucleum_items {
+                return Err(FrontendSkipMissReason::NucleumMetadataPresent { source: lib_key });
+            }
+            let lib_summary =
+                DeclarationSummary::from_file_interface(lib_module_id, &empty_interface).map_err(
+                    |err| FrontendSkipMissReason::InvalidEvidence {
+                        detail: err.to_string(),
+                    },
+                )?;
+            lib_has_kernels.insert(lib_key.clone(), lib_has_k);
+            lib_modules_by_path.insert(lib_key.clone(), lib_facts);
+            lib_summaries_by_path.insert(lib_key, lib_summary);
+        }
+    }
+
+    let library_facts = FrontendSkipLibraryFacts::build(
+        lib_modules_by_path.into_values().collect(),
+        lib_summaries_by_path.into_values().collect(),
+        lib_has_kernels,
+    )
+    .map_err(|err| FrontendSkipMissReason::InvalidEvidence {
+        detail: err.to_string(),
+    })?;
+
+    Ok(CapturedFrontendSkipPackage {
+        modules,
+        library_facts,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_module_evidence(
+    root_package: &PackageInstanceId,
+    spec: &PackageSpec,
+    file: &PackageFile,
+    files_by_path: &BTreeMap<PathBuf, &PackageFile>,
+    export_surfaces_by_path: &BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
+    declaration_surfaces_by_path: &BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
+    imports: &ModuleGraph,
+    module_id: &ModuleId,
+    real_nodes: &BTreeMap<ModuleId, PathBuf>,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+    analysis: &AnalyzedModule,
+    file_interface: &FileInterface,
+    export_names: &[String],
+    expanded_library_imports: &[LibraryImportBinding],
+    is_entry: bool,
+    package_name: Option<String>,
+) -> Result<FrontendSkipModuleEvidence, FrontendSkipMissReason> {
+    let source_path = relative_source_path(&spec.package_root, &file.path);
+    let relative_path = portable_relative_path(&source_path);
+    let logical_id = logical_module_id_for_source(root_package, &source_path).map_err(|err| {
+        FrontendSkipMissReason::InvalidEvidence {
+            detail: err.to_string(),
+        }
+    })?;
+    let raw_bytes =
+        std::fs::read(&file.path).map_err(|err| FrontendSkipMissReason::InvalidEvidence {
+            detail: format!("read `{source_path}`: {err}"),
+        })?;
+    let source_sha256 = Sha256Hex::of_bytes(&raw_bytes);
+    let local_edges = collect_local_edges_map(&spec.package_root, imports, module_id, real_nodes)?;
+    let external_providers = collect_persisted_providers(expanded_library_imports);
+    let frontmatter_routes = extract_frontmatter_routes(file).map_err(|()| {
+        FrontendSkipMissReason::FrontmatterRoutesMismatch {
+            source: source_path.clone(),
+        }
+    })?;
+
+    let (has_comptime, has_hir_kernel) = has_hir_comptime_or_kernel(&analysis.hir);
+    let has_device_kernels = has_hir_kernel
+        || file_interface
+            .device_source_bodies
+            .as_ref()
+            .is_some_and(DeviceSourceBodies::has_kernels);
+
+    let declaration_summary =
+        DeclarationSummary::from_file_interface(logical_id.clone(), file_interface).map_err(
+            |err| FrontendSkipMissReason::InvalidEvidence {
+                detail: err.to_string(),
+            },
+        )?;
+    let has_generic_or_default_decl = summary_has_generic_or_default(&declaration_summary);
+
+    let mut contract_ctx = ImportContractCaptureContext {
+        package: root_package,
+        spec,
+        file,
+        files_by_path,
+        export_surfaces_by_path,
+        declaration_surfaces_by_path,
+        library_resolver,
+        library_cache,
+    };
+    let import_contract = ResolvedImportContract::capture(&mut contract_ctx).map_err(|err| {
+        FrontendSkipMissReason::InvalidEvidence {
+            detail: err.to_string(),
+        }
+    })?;
+
+    let expanded_library_paths: Vec<String> = expanded_library_imports
+        .iter()
+        .map(|import| {
+            normalize_path(&import.module.interface_path)
+                .display()
+                .to_string()
+        })
+        .collect();
+    let route_facts = ModuleRouteFacts::from_analyzed_module(
+        logical_id,
+        RouteModuleOrigin::Local,
+        package_name,
+        &file.path,
+        file.module_segments.clone(),
+        expanded_library_paths,
+        analysis,
+        file_interface,
+        export_names,
+        Some(&import_contract),
+    );
+    let has_nucleum_items = route_facts.unsupported.has_nucleum_items;
+    let has_cli_metadata = route_facts.unsupported.has_cli_metadata;
+    let is_test_root = route_facts.unsupported.is_test_root;
+
+    let semantic_digest = compute_non_device_semantic_digest(
+        &declaration_summary,
+        has_device_kernels,
+        has_nucleum_items,
+        has_comptime,
+        has_generic_or_default_decl,
+    )?;
+
+    let mut sorted_export_names = export_names.to_vec();
+    sorted_export_names.sort();
+    sorted_export_names.dedup();
+
+    FrontendSkipModuleEvidence::build(FrontendSkipModuleEvidence {
+        schema_version: crate::ir_cache::FRONTEND_SKIP_SCHEMA_VERSION,
+        source_sha256,
+        source_path,
+        relative_path,
+        module_segments: file.module_segments.clone(),
+        is_entry,
+        declaration_summary,
+        semantic_digest,
+        import_contract,
+        route_facts,
+        frontmatter_routes,
+        has_device_kernels,
+        has_nucleum_items,
+        has_comptime,
+        has_generic_or_default_decl,
+        has_cli_metadata,
+        is_test_root,
+        export_names: sorted_export_names,
+        local_edges,
+        external_providers,
+        evidence_digest: Sha256Hex::of_bytes(b""),
+    })
+    .map_err(|err| FrontendSkipMissReason::InvalidEvidence {
+        detail: err.to_string(),
+    })
+}
+
+fn collect_local_edges_map(
+    package_root: &Path,
+    imports: &ModuleGraph,
+    module_id: &ModuleId,
+    real_nodes: &BTreeMap<ModuleId, PathBuf>,
+) -> Result<BTreeMap<String, String>, FrontendSkipMissReason> {
+    let mut map = BTreeMap::new();
+    for (binding, target_id) in imports.local_edges(module_id) {
+        let Some(target_path) = real_nodes.get(target_id) else {
+            return Err(FrontendSkipMissReason::InvalidAnalysisOutcome {
+                detail: "local import target missing from loaded files".to_owned(),
+            });
+        };
+        let target_source = relative_source_path(package_root, target_path);
+        if let Some(prev) = map.insert(binding.clone(), target_source.clone())
+            && prev != target_source
+        {
+            return Err(FrontendSkipMissReason::LocalEdgesChanged {
+                source: binding.clone(),
+            });
+        }
+    }
+    Ok(map)
+}
+
+fn collect_persisted_providers(
+    expanded_library_imports: &[LibraryImportBinding],
+) -> Vec<PersistedProviderBinding> {
+    expanded_library_imports
+        .iter()
+        .map(|binding| PersistedProviderBinding {
+            binding: binding.binding.clone(),
+            selective: binding.selective,
+            provider: binding.module.package.clone(),
+            module: binding.module.module_path.clone(),
+            visibility: match binding.visibility {
+                radix_module::syntax::Visibility::Private => "private".to_owned(),
+                radix_module::syntax::Visibility::Public => "public".to_owned(),
+            },
+        })
+        .collect()
+}
+
+fn extract_frontmatter_routes(file: &PackageFile) -> Result<BTreeMap<String, String>, ()> {
+    let Some(routes_res) = file
+        .frontmatter
+        .as_ref()
+        .and_then(radix_module::driver::FileFrontmatter::routes_result)
+    else {
+        return Ok(BTreeMap::new());
+    };
+    routes_res.map_err(|_| ())
+}
+
+fn observed_imports_from_fingerprint(
+    package_root: &Path,
+    fingerprint: &PackageInputFingerprint,
+) -> Vec<ObservedImport> {
+    fingerprint
+        .resolved_imports
+        .iter()
+        .map(|edge| ObservedImport {
+            from_file: package_root.join(&edge.from_module.source_path),
+            specifier: edge.specifier.clone(),
+            alias: edge.alias.clone(),
+            import_kind: edge.import_kind,
+        })
+        .collect()
+}
+
+fn relative_source_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .ok()
+        .map(|rel| {
+            rel.components()
+                .filter_map(|component| match component {
+                    std::path::Component::Normal(part) => part.to_str(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .filter(|joined| !joined.is_empty())
+        .unwrap_or_else(|| {
+            path.file_name().map_or_else(
+                || "module.fab".to_owned(),
+                |n| n.to_string_lossy().into_owned(),
+            )
+        })
+}
+
+fn portable_relative_path(name: &str) -> String {
+    Path::new(name)
+        .file_name()
+        .and_then(|file| file.to_str())
+        .unwrap_or(name)
+        .to_owned()
+}

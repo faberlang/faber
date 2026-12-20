@@ -26,6 +26,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::frontend_skip::{FrontendSkipLibraryFacts, FrontendSkipModuleEvidence};
 use super::transport_reuse::TransportReuseEvidence;
 use super::{
     ArtifactTier, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, CommitResult, DerivationKey,
@@ -141,6 +142,10 @@ pub struct PersistedModuleEntry {
     /// omission set, resolved edges, own wire digest, and retained provider closure (`#338`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport_reuse: Option<TransportReuseEvidence>,
+    /// Optional per-module frontend-skip evidence binding declaration summary, semantic digest,
+    /// import contract, route facts, and source digest (`#339`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frontend_skip: Option<FrontendSkipModuleEvidence>,
 }
 
 impl PersistedModuleEntry {
@@ -206,6 +211,9 @@ impl PersistedModuleEntry {
         if let Some(evidence) = &self.transport_reuse {
             evidence.validate()?;
         }
+        if let Some(skip) = &self.frontend_skip {
+            skip.validate()?;
+        }
         Ok(())
     }
 
@@ -225,6 +233,10 @@ impl PersistedModuleEntry {
         if let Some(evidence) = &self.transport_reuse {
             hasher.update(&[1]);
             evidence.hash_into(hasher);
+        }
+        if let Some(skip) = &self.frontend_skip {
+            hasher.update(&[2]);
+            skip.hash_into(hasher);
         }
     }
 }
@@ -618,6 +630,9 @@ pub struct PersistedPackageAdmissionRecord {
     pub manifest_metadata: PackageManifestMetadata,
     /// Proven preflight admission facts and per-module payload digests.
     pub admission: PreflightAdmissionFacts,
+    /// Optional persisted library route facts and declaration summaries for frontend skipping (`#339`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
     /// Domain-separated SHA-256 digest binding all fields above.
     pub record_digest: Sha256Hex,
 }
@@ -635,6 +650,30 @@ impl PersistedPackageAdmissionRecord {
         manifest_metadata: PackageManifestMetadata,
         admission: PreflightAdmissionFacts,
     ) -> Result<Self, StoreContractError> {
+        Self::build_with_frontend_skip_library_facts(
+            exact_key,
+            input_fingerprint,
+            policy,
+            manifest_metadata,
+            admission,
+            None,
+        )
+    }
+
+    /// Construct a validated [`PersistedPackageAdmissionRecord`] binding optional library route
+    /// facts and declaration summaries for frontend skipping (`#339`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreContractError`] if any field fails validation.
+    pub fn build_with_frontend_skip_library_facts(
+        exact_key: ExactPackageKey,
+        input_fingerprint: PackageInputFingerprint,
+        policy: PersistedPolicySummary,
+        manifest_metadata: PackageManifestMetadata,
+        admission: PreflightAdmissionFacts,
+        frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
+    ) -> Result<Self, StoreContractError> {
         let record_digest = compute_record_digest(
             PACKAGE_RECORD_SCHEMA_VERSION,
             &exact_key,
@@ -642,6 +681,7 @@ impl PersistedPackageAdmissionRecord {
             &policy,
             &manifest_metadata,
             &admission,
+            frontend_skip_library_facts.as_ref(),
         );
         let record = Self {
             schema_version: PACKAGE_RECORD_SCHEMA_VERSION,
@@ -650,6 +690,7 @@ impl PersistedPackageAdmissionRecord {
             policy,
             manifest_metadata,
             admission,
+            frontend_skip_library_facts,
             record_digest,
         };
         record.validate()?;
@@ -666,6 +707,7 @@ impl PersistedPackageAdmissionRecord {
             &self.policy,
             &self.manifest_metadata,
             &self.admission,
+            self.frontend_skip_library_facts.as_ref(),
         )
     }
 
@@ -720,6 +762,9 @@ impl PersistedPackageAdmissionRecord {
         self.policy.validate()?;
         self.manifest_metadata.validate(&self.exact_key.package)?;
         self.admission.validate_structure()?;
+        if let Some(lib_facts) = &self.frontend_skip_library_facts {
+            lib_facts.validate()?;
+        }
         Ok(())
     }
 
@@ -774,6 +819,8 @@ pub struct ValidatedModuleDocument {
     pub providers: Vec<PersistedProviderBinding>,
     /// Optional per-module transport reuse evidence captured during preparation (`#338`).
     pub transport_reuse: Option<TransportReuseEvidence>,
+    /// Optional per-module frontend-skip evidence captured during preparation (`#339`).
+    pub frontend_skip: Option<FrontendSkipModuleEvidence>,
 }
 
 /// Complete validated package preparation payload handed to [`publish_validated_package`].
@@ -793,6 +840,8 @@ pub struct ValidatedPackagePublishInput {
     pub links: Vec<PackageLinkRecord>,
     /// Proven preflight admission facts.
     pub admission: PreflightAdmissionFacts,
+    /// Optional persisted library route facts and declaration summaries (`#339`).
+    pub frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
 }
 
 /// Content-addressed blob publication counts for module documents.
@@ -1256,6 +1305,13 @@ pub fn publish_validated_package(
             }
             None => None,
         };
+        let frontend_skip = match &module.frontend_skip {
+            Some(skip) => {
+                skip.validate()?;
+                Some(skip.clone())
+            }
+            None => None,
+        };
         module_entries.push(PersistedModuleEntry {
             source: module.source_path.clone(),
             segments: module.segments.clone(),
@@ -1264,6 +1320,7 @@ pub fn publish_validated_package(
             artifact,
             providers,
             transport_reuse,
+            frontend_skip,
         });
     }
 
@@ -1304,12 +1361,13 @@ pub fn publish_validated_package(
         tier_profile: current_policy.tier_lowering.profile.clone(),
         plugin_compatibility: exact_key.capabilities.plugin_compatibility.clone(),
     };
-    let record = PersistedPackageAdmissionRecord::build(
+    let record = PersistedPackageAdmissionRecord::build_with_frontend_skip_library_facts(
         exact_key.clone(),
         initial_input.clone(),
         policy_summary,
         manifest_metadata,
         package_input.admission.clone(),
+        package_input.frontend_skip_library_facts.clone(),
     )?;
     if record.manifest_metadata.target != WASM_TARGET_NAME {
         return Err(PublishPackageError::InvalidPackageMetadata {
@@ -1852,6 +1910,7 @@ fn compute_record_digest(
     policy: &PersistedPolicySummary,
     manifest_metadata: &PackageManifestMetadata,
     admission: &PreflightAdmissionFacts,
+    frontend_skip_library_facts: Option<&FrontendSkipLibraryFacts>,
 ) -> Sha256Hex {
     let mut hasher = handroll::Sha256::new();
     hasher.update(PACKAGE_RECORD_DIGEST_DOMAIN_V1);
@@ -1873,6 +1932,10 @@ fn compute_record_digest(
     policy.hash_into(&mut hasher);
     manifest_metadata.hash_into(&mut hasher);
     admission.hash_into(&mut hasher);
+    if let Some(lib_facts) = frontend_skip_library_facts {
+        hasher.update(&[1]);
+        lib_facts.hash_into(&mut hasher);
+    }
     Sha256Hex::from_hasher(hasher)
 }
 
