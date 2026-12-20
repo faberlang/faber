@@ -1,0 +1,35 @@
+Fixture: strsim 0.11.1 (hamming specialized & unspecialized contrast)
+Origin: crates.io crate `strsim` version `0.11.1`
+Repository: https://github.com/rapidfuzz/strsim-rs
+Crate tarball SHA-256: 7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f
+Upstream git commit (.cargo_vcs_info.json): 76c5a900e6e12cfc605eee5ab6e36300384c8682
+Toolchain reference: Charon 0.1.343 (nightly-2026.12.19), rustc nightly-2026-11-25
+Note: No upstream Rust source files from `strsim` are redistributed here. The
+normalized replay LLBC artifact has all embedded source text, comments, and
+doc-comment attributes stripped.
+
+Upstream License (strsim 0.11.1 LICENSE):
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Danny Guo
+Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
+Copyright (c) 2018 Akash Kurdekar
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
