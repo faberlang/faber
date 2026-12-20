@@ -1,0 +1,506 @@
+{
+  "call_graph": {
+    "strsim::generic_hamming::<inst>": [
+      {
+        "arg_count": 1,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:59:30-59:43",
+        "stmt_id": 46,
+        "target_fun_id": 3,
+        "target_name": "core::iter::traits::collect::<impl Trait#1>::into_iter::<inst>"
+      },
+      {
+        "arg_count": 1,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:59:45-59:58",
+        "stmt_id": 56,
+        "target_fun_id": 3,
+        "target_name": "core::iter::traits::collect::<impl Trait#1>::into_iter::<inst>"
+      },
+      {
+        "arg_count": 1,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:62:15-62:25",
+        "stmt_id": 77,
+        "target_fun_id": 5,
+        "target_name": "core::str::iter::<impl Trait#3>::next::<inst>"
+      },
+      {
+        "arg_count": 1,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:62:27-62:37",
+        "stmt_id": 86,
+        "target_fun_id": 5,
+        "target_name": "core::str::iter::<impl Trait#3>::next::<inst>"
+      },
+      {
+        "arg_count": 2,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:64:19-64:25",
+        "stmt_id": 174,
+        "target_fun_id": 6,
+        "target_name": "core::cmp::impls::<impl Trait#5>::ne"
+      },
+      {
+        "arg_count": 2,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:65:20-65:30",
+        "stmt_id": 178,
+        "target_fun_id": 7,
+        "target_name": "core::intrinsics::add_with_overflow::<inst>"
+      },
+      {
+        "check_kind": "Overflow",
+        "expected": false,
+        "kind": "assert",
+        "span": "src/lib.rs:65:20-65:30",
+        "stmt_id": 186,
+        "target_fun_id": 8,
+        "target_name": "core::panicking::panic_const::panic_const_add_overflow"
+      }
+    ],
+    "strsim::hamming": [
+      {
+        "arg_count": 1,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:85:20-85:29",
+        "stmt_id": 5,
+        "target_fun_id": 1,
+        "target_name": "core::str::<impl Ty>::chars"
+      },
+      {
+        "arg_count": 1,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:85:31-85:40",
+        "stmt_id": 11,
+        "target_fun_id": 1,
+        "target_name": "core::str::<impl Ty>::chars"
+      },
+      {
+        "arg_count": 2,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:85:4-85:41",
+        "stmt_id": 14,
+        "target_fun_id": 2,
+        "target_name": "strsim::generic_hamming::<inst>"
+      }
+    ]
+  },
+  "charon_version": "0.1.343",
+  "classification": {
+    "bodies": [
+      "strsim::hamming",
+      "strsim::generic_hamming::<inst>"
+    ],
+    "intrinsics": [
+      "core::intrinsics::add_with_overflow::<inst>"
+    ],
+    "opaque_referenced": [
+      "core::str::<impl Ty>::chars",
+      "core::iter::traits::collect::<impl Trait#1>::into_iter::<inst>",
+      "core::str::iter::<impl Trait#3>::next::<inst>",
+      "core::cmp::impls::<impl Trait#5>::ne",
+      "core::panicking::panic_const::panic_const_add_overflow"
+    ],
+    "opaque_unreferenced": [
+      "core::panicking::panic_in_cleanup"
+    ]
+  },
+  "counts": {
+    "files": 15,
+    "fun_bodies": 2,
+    "fun_decls_err": 0,
+    "fun_decls_ok": 9,
+    "fun_decls_total": 9,
+    "fun_intrinsics": 1,
+    "fun_opaque_referenced": 5,
+    "fun_opaque_total": 6,
+    "fun_opaque_unreferenced": 1,
+    "global_decls_err": 7,
+    "global_decls_ok": 0,
+    "trait_decls_ok": 8,
+    "trait_impls_ok": 11,
+    "type_decls_err": 4,
+    "type_decls_ok": 9,
+    "type_decls_total": 13
+  },
+  "epic_430_comparison": {
+    "epic_430_observation": {
+      "intrinsics": 1,
+      "opaque_functions": 5
+    },
+    "explanation": "Under Charon 0.1.343 + rustc nightly-2026-11-25 with --mono and overflow checks on, fun_decls contains 6 Opaque declarations rather than 5: the 5 actually referenced opaque calls (chars, into_iter, next, ne, and panic_const_add_overflow via Assert.call) plus 1 unreferenced compiler lang-item declaration (core::panicking::panic_in_cleanup, lang_item=PanicInCleanup, 0 Call/Assert/UnwindTerminate references). Turning overflow checks off removes both add_with_overflow (intrinsic) and panic_const_add_overflow (opaque), yielding 5 declared opaque functions (4 referenced + panic_in_cleanup) and 0 intrinsics.",
+    "observed_with_overflow_checks_off": {
+      "intrinsics": 0,
+      "opaque_declared_total": 5,
+      "opaque_referenced_in_call_graph": 4,
+      "opaque_unreferenced_lang_items": 1,
+      "structured_bodies": 2
+    },
+    "observed_with_overflow_checks_on": {
+      "intrinsics": 1,
+      "opaque_declared_total": 6,
+      "opaque_referenced_in_call_graph": 5,
+      "opaque_unreferenced_lang_items": 1,
+      "structured_bodies": 2
+    }
+  },
+  "functions": [
+    {
+      "body_kind": "Structured",
+      "concrete_api_exposed": true,
+      "def_id": 0,
+      "generics": {
+        "const_generics": 0,
+        "regions": 2,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": true,
+      "lang_item": null,
+      "name": "strsim::hamming",
+      "opacity": "Transparent",
+      "referenced_in_bodies": false,
+      "span": "src/lib.rs:84:0-86:1"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 1,
+      "generics": {
+        "const_generics": 0,
+        "regions": 1,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::str::<impl Ty>::chars",
+      "opacity": "Foreign",
+      "referenced_in_bodies": true,
+      "span": "/rustc/library/core/src/str/mod.rs:1099:4-1099:36"
+    },
+    {
+      "body_kind": "Structured",
+      "concrete_api_exposed": true,
+      "def_id": 2,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": true,
+      "lang_item": null,
+      "name": "strsim::generic_hamming::<inst>",
+      "opacity": "Transparent",
+      "referenced_in_bodies": true,
+      "span": "src/lib.rs:53:0-72:1"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 3,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::iter::traits::collect::<impl Trait#1>::into_iter::<inst>",
+      "opacity": "Foreign",
+      "referenced_in_bodies": true,
+      "span": "/rustc/library/core/src/iter/traits/collect.rs:322:4-322:27"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 4,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": "PanicInCleanup",
+      "name": "core::panicking::panic_in_cleanup",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/panicking.rs:367:0-367:26"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 5,
+      "generics": {
+        "const_generics": 0,
+        "regions": 1,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::str::iter::<impl Trait#3>::next::<inst>",
+      "opacity": "Foreign",
+      "referenced_in_bodies": true,
+      "span": "/rustc/library/core/src/str/iter.rs:39:4-39:38"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 6,
+      "generics": {
+        "const_generics": 0,
+        "regions": 2,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::cmp::impls::<impl Trait#5>::ne",
+      "opacity": "Foreign",
+      "referenced_in_bodies": true,
+      "span": "/rustc/library/core/src/cmp.rs:2171:4-2173:5"
+    },
+    {
+      "body_kind": "Intrinsic",
+      "concrete_api_exposed": false,
+      "def_id": 7,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "intrinsic": {
+        "arg_names": [
+          "x",
+          "y"
+        ],
+        "fallback": null,
+        "fallback_is_spec": false,
+        "name": "add_with_overflow"
+      },
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::intrinsics::add_with_overflow::<inst>",
+      "opacity": "Foreign",
+      "referenced_in_bodies": true,
+      "span": "/rustc/library/core/src/intrinsics/mod.rs:2019:0-2019:65"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 8,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": "PanicAddOverflow",
+      "name": "core::panicking::panic_const::panic_const_add_overflow",
+      "opacity": "Foreign",
+      "referenced_in_bodies": true,
+      "span": "/rustc/library/core/src/panicking.rs:188:4-207:5"
+    }
+  ],
+  "mode": "specialized",
+  "monomorphized": true,
+  "runtime_checks": {
+    "contract_checks": false,
+    "overflow_checks": true,
+    "ub_checks": true
+  },
+  "schema_version": "1",
+  "source_id": "strsim@0.11.1#specialized",
+  "types": [
+    {
+      "concrete_api_exposed": true,
+      "def_id": 0,
+      "field_count": 0,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Struct",
+      "name": "<{'Tuple': 0}>",
+      "opacity": "Transparent"
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 1,
+      "field_count": 1,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Struct",
+      "name": "<Str>",
+      "opacity": "Transparent"
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 2,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Enum",
+      "name": "core::result::Result::<inst>",
+      "opacity": "Foreign",
+      "variants": [
+        "Ok",
+        "Err"
+      ]
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 3,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": true,
+      "kind": "Enum",
+      "name": "strsim::StrSimError",
+      "opacity": "Transparent",
+      "variants": [
+        "DifferentLengthArgs"
+      ]
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 4,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::str::iter::Chars::<inst>",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 5,
+      "field_count": 2,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Struct",
+      "name": "<{'Tuple': 2}>::<inst>",
+      "opacity": "Transparent"
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 6,
+      "field_count": 2,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Struct",
+      "name": "<{'Tuple': 2}>::<inst>",
+      "opacity": "Transparent"
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 7,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Enum",
+      "name": "core::option::Option::<inst>",
+      "opacity": "Foreign",
+      "variants": [
+        "None",
+        "Some"
+      ]
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 8,
+      "field_count": 2,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Struct",
+      "name": "<{'Tuple': 2}>::<inst>",
+      "opacity": "Transparent"
+    }
+  ],
+  "unresolved_generics_check": {
+    "any_ok_fun_decl_has_unresolved_generics": false,
+    "any_ok_type_decl_has_unresolved_generics": false,
+    "any_unresolved_generic_exposed_as_concrete_api": false
+  }
+}

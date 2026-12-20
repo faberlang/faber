@@ -1,0 +1,1070 @@
+{
+  "call_graph": {
+    "strsim::generic_hamming": [
+      {
+        "arg_count": 1,
+        "kind": "call_trait_method",
+        "method_index": 0,
+        "span": "src/lib.rs:59:30-59:43",
+        "stmt_id": 48,
+        "trait_id": 2,
+        "trait_name": "core::iter::traits::collect::IntoIterator",
+        "trait_ref_kind": "Clause"
+      },
+      {
+        "arg_count": 1,
+        "kind": "call_trait_method",
+        "method_index": 0,
+        "span": "src/lib.rs:59:45-59:58",
+        "stmt_id": 62,
+        "trait_id": 2,
+        "trait_name": "core::iter::traits::collect::IntoIterator",
+        "trait_ref_kind": "Clause"
+      },
+      {
+        "arg_count": 1,
+        "kind": "call_trait_method",
+        "method_index": 0,
+        "span": "src/lib.rs:62:15-62:25",
+        "stmt_id": 89,
+        "trait_id": 3,
+        "trait_name": "core::iter::traits::iterator::Iterator",
+        "trait_ref_kind": "ParentClause"
+      },
+      {
+        "arg_count": 1,
+        "kind": "call_trait_method",
+        "method_index": 0,
+        "span": "src/lib.rs:62:27-62:37",
+        "stmt_id": 106,
+        "trait_id": 3,
+        "trait_name": "core::iter::traits::iterator::Iterator",
+        "trait_ref_kind": "ParentClause"
+      },
+      {
+        "arg_count": 2,
+        "kind": "call_trait_method",
+        "method_index": 1,
+        "span": "src/lib.rs:64:19-64:25",
+        "stmt_id": 394,
+        "trait_id": 4,
+        "trait_name": "core::cmp::PartialEq",
+        "trait_ref_kind": "Clause"
+      },
+      {
+        "arg_count": 2,
+        "generic_trait_ref_count": 2,
+        "generic_type_arg_count": 1,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:65:20-65:30",
+        "stmt_id": 398,
+        "target_fun_id": 7,
+        "target_name": "core::intrinsics::add_with_overflow"
+      },
+      {
+        "check_kind": "Overflow",
+        "expected": false,
+        "kind": "assert",
+        "span": "src/lib.rs:65:20-65:30",
+        "stmt_id": 416,
+        "target_fun_id": 8,
+        "target_name": "core::panicking::panic_const::panic_const_add_overflow"
+      }
+    ],
+    "strsim::hamming": [
+      {
+        "arg_count": 1,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:85:20-85:29",
+        "stmt_id": 5,
+        "target_fun_id": 1,
+        "target_name": "core::str::<impl Ty>::chars"
+      },
+      {
+        "arg_count": 1,
+        "generic_trait_ref_count": 0,
+        "generic_type_arg_count": 0,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:85:31-85:40",
+        "stmt_id": 11,
+        "target_fun_id": 1,
+        "target_name": "core::str::<impl Ty>::chars"
+      },
+      {
+        "arg_count": 2,
+        "generic_trait_ref_count": 7,
+        "generic_type_arg_count": 4,
+        "kind": "call_regular_fun",
+        "span": "src/lib.rs:85:4-85:41",
+        "stmt_id": 14,
+        "target_fun_id": 2,
+        "target_name": "strsim::generic_hamming"
+      }
+    ]
+  },
+  "charon_version": "0.1.343",
+  "classification": {
+    "bodies": [
+      "strsim::hamming",
+      "strsim::generic_hamming"
+    ],
+    "intrinsics": [
+      "core::intrinsics::add_with_overflow"
+    ],
+    "opaque_referenced": [
+      "core::str::<impl Ty>::chars",
+      "core::panicking::panic_const::panic_const_add_overflow"
+    ],
+    "opaque_unreferenced": [
+      "core::panicking::panic_in_cleanup",
+      "core::cmp::PartialEq::ne",
+      "core::iter::traits::collect::<impl Trait#1>::into_iter",
+      "core::str::iter::<impl Trait#2>::next",
+      "core::cmp::impls::<impl Trait#3>::eq",
+      "core::cmp::impls::<impl Trait#3>::ne",
+      "core::option::Option::<impl Trait#5>::<DropGlue>",
+      "core::clone::impls::<impl Trait#8>::clone",
+      "core::clone::impls::<impl Trait#9>::clone",
+      "core::num::niche_types::<impl Trait#11>::clone"
+    ]
+  },
+  "contrast_notes": {
+    "generic_hamming_concrete_api_exposed": false,
+    "generic_hamming_unresolved": true,
+    "key_differences_from_specialized": [
+      "strsim::generic_hamming retains 4 type parameters (Iter1, Iter2, Elem1, Elem2) and 7 trait clauses instead of concrete (Chars, Chars) -> Result<usize, StrSimError>.",
+      "Calls to into_iter, next, and ne are unresolved Trait::Clause / Trait::ParentClause calls instead of concrete Regular::Fun calls.",
+      "type_decls grows from 13 (9 Ok / 4 Err) to 48 (39 Ok / 9 Err) due to core iterator adapters pulled in transitively.",
+      "fun_decls grows from 9 (9 Ok / 0 Err) to 122 (15 Ok / 107 Err), with opaque Ok functions doubling from 6 to 12 (adding PartialEq::ne, Option::<DropGlue>, and clone impls)."
+    ],
+    "llbc_committed": false,
+    "llbc_omission_reason": "Normalized unspecialized LLBC JSON is 729616 bytes, exceeding the 262144-byte (256 KiB) repository tracked-file-size limit; regenerate via fixtures/charon/hamming/regenerate.fab --out-unspecialized-llbc <path>.",
+    "purpose": "Unspecialized generic contrast (same pinned Charon flags without --mono)."
+  },
+  "counts": {
+    "files": 54,
+    "fun_bodies": 2,
+    "fun_decls_err": 107,
+    "fun_decls_ok": 15,
+    "fun_decls_total": 122,
+    "fun_intrinsics": 1,
+    "fun_opaque_referenced": 2,
+    "fun_opaque_total": 12,
+    "fun_opaque_unreferenced": 10,
+    "global_decls_err": 4,
+    "global_decls_ok": 0,
+    "trait_decls_ok": 27,
+    "trait_impls_ok": 12,
+    "type_decls_err": 9,
+    "type_decls_ok": 39,
+    "type_decls_total": 48
+  },
+  "functions": [
+    {
+      "body_kind": "Structured",
+      "concrete_api_exposed": true,
+      "def_id": 0,
+      "generics": {
+        "const_generics": 0,
+        "regions": 2,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": true,
+      "lang_item": null,
+      "name": "strsim::hamming",
+      "opacity": "Transparent",
+      "referenced_in_bodies": false,
+      "span": "src/lib.rs:84:0-86:1"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 1,
+      "generics": {
+        "const_generics": 0,
+        "regions": 1,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::str::<impl Ty>::chars",
+      "opacity": "Foreign",
+      "referenced_in_bodies": true,
+      "span": "/rustc/library/core/src/str/mod.rs:1099:4-1099:36"
+    },
+    {
+      "body_kind": "Structured",
+      "concrete_api_exposed": false,
+      "def_id": 2,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 7,
+        "types": 4
+      },
+      "has_unresolved_generics": true,
+      "is_local": true,
+      "lang_item": null,
+      "name": "strsim::generic_hamming",
+      "opacity": "Transparent",
+      "referenced_in_bodies": true,
+      "span": "src/lib.rs:53:0-72:1"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 4,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": "PanicInCleanup",
+      "name": "core::panicking::panic_in_cleanup",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/panicking.rs:367:0-367:26"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 6,
+      "generics": {
+        "const_generics": 0,
+        "regions": 2,
+        "trait_clauses": 1,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::cmp::PartialEq::ne",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/cmp.rs:278:4-278:37"
+    },
+    {
+      "body_kind": "Intrinsic",
+      "concrete_api_exposed": false,
+      "def_id": 7,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "intrinsic": {
+        "arg_names": [
+          "x",
+          "y"
+        ],
+        "fallback": null,
+        "fallback_is_spec": false,
+        "name": "add_with_overflow"
+      },
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::intrinsics::add_with_overflow",
+      "opacity": "Foreign",
+      "referenced_in_bodies": true,
+      "span": "/rustc/library/core/src/intrinsics/mod.rs:2019:0-2019:65"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 8,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": "PanicAddOverflow",
+      "name": "core::panicking::panic_const::panic_const_add_overflow",
+      "opacity": "Foreign",
+      "referenced_in_bodies": true,
+      "span": "/rustc/library/core/src/panicking.rs:188:4-207:5"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 9,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::iter::traits::collect::<impl Trait#1>::into_iter",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/iter/traits/collect.rs:322:4-322:27"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 86,
+      "generics": {
+        "const_generics": 0,
+        "regions": 2,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::str::iter::<impl Trait#2>::next",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/str/iter.rs:39:4-39:38"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 91,
+      "generics": {
+        "const_generics": 0,
+        "regions": 2,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::cmp::impls::<impl Trait#3>::eq",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/cmp.rs:2171:4-2173:5"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 92,
+      "generics": {
+        "const_generics": 0,
+        "regions": 2,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::cmp::impls::<impl Trait#3>::ne",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/cmp.rs:2171:4-2173:5"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 93,
+      "generics": {
+        "const_generics": 0,
+        "regions": 1,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::option::Option::<impl Trait#5>::<DropGlue>",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/option.rs:598:0-598:18"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 117,
+      "generics": {
+        "const_generics": 0,
+        "regions": 1,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::clone::impls::<impl Trait#8>::clone",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/clone.rs:728:4-733:5"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 118,
+      "generics": {
+        "const_generics": 0,
+        "regions": 1,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::clone::impls::<impl Trait#9>::clone",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/clone.rs:728:4-733:5"
+    },
+    {
+      "body_kind": "Opaque",
+      "concrete_api_exposed": false,
+      "def_id": 121,
+      "generics": {
+        "const_generics": 0,
+        "regions": 1,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "lang_item": null,
+      "name": "core::num::niche_types::<impl Trait#11>::clone",
+      "opacity": "Foreign",
+      "referenced_in_bodies": false,
+      "span": "/rustc/library/core/src/num/niche_types.rs:117:0-142:1"
+    }
+  ],
+  "mode": "unspecialized",
+  "monomorphized": false,
+  "runtime_checks": {
+    "contract_checks": false,
+    "overflow_checks": true,
+    "ub_checks": true
+  },
+  "schema_version": "1",
+  "source_id": "strsim@0.11.1#unspecialized",
+  "types": [
+    {
+      "concrete_api_exposed": true,
+      "def_id": 0,
+      "field_count": 0,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Struct",
+      "name": "<{'Tuple': 0}>",
+      "opacity": "Transparent"
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 1,
+      "field_count": 1,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Struct",
+      "name": "<Str>",
+      "opacity": "Transparent"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 2,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Enum",
+      "name": "core::result::Result",
+      "opacity": "Foreign",
+      "variants": [
+        "Ok",
+        "Err"
+      ]
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 3,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": true,
+      "kind": "Enum",
+      "name": "strsim::StrSimError",
+      "opacity": "Transparent",
+      "variants": [
+        "DifferentLengthArgs"
+      ]
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 4,
+      "generics": {
+        "const_generics": 0,
+        "regions": 1,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::str::iter::Chars",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 6,
+      "field_count": 2,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Struct",
+      "name": "<{'Tuple': 2}>",
+      "opacity": "Transparent"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 7,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Enum",
+      "name": "core::option::Option",
+      "opacity": "Foreign",
+      "variants": [
+        "None",
+        "Some"
+      ]
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 10,
+      "generics": {
+        "const_generics": 1,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::array::iter::IntoIter",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 11,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::num::nonzero::NonZero",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 12,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::step_by::StepBy",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 13,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::chain::Chain",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 14,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::zip::Zip",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 15,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 3,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::intersperse::Intersperse",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 16,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 3,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::intersperse::IntersperseWith",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 17,
+      "field_count": 1,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Struct",
+      "name": "<{'Tuple': 1}>",
+      "opacity": "Transparent"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 18,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::map::Map",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 19,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::filter::Filter",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 20,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::filter_map::FilterMap",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 21,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::enumerate::Enumerate",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 22,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::peekable::Peekable",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 23,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::skip_while::SkipWhile",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 24,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::take_while::TakeWhile",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 25,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::map_while::MapWhile",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 26,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::skip::Skip",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 27,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::take::Take",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 28,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 3,
+        "types": 3
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::scan::Scan",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 29,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 4,
+        "types": 3
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::flatten::FlatMap",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 30,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 3,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::flatten::Flatten",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 31,
+      "generics": {
+        "const_generics": 1,
+        "regions": 0,
+        "trait_clauses": 3,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::map_windows::MapWindows",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 32,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::fuse::Fuse",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 33,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::inspect::Inspect",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 34,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Enum",
+      "name": "core::cmp::Ordering",
+      "opacity": "Foreign",
+      "variants": [
+        "Less",
+        "Equal",
+        "Greater"
+      ]
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 35,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::rev::Rev",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 36,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::copied::Copied",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 37,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::cloned::Cloned",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 38,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 1,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::cycle::Cycle",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 39,
+      "generics": {
+        "const_generics": 1,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 1
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::iter::adapters::array_chunks::ArrayChunks",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": true,
+      "def_id": 41,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 0,
+        "types": 0
+      },
+      "has_unresolved_generics": false,
+      "is_local": false,
+      "kind": "Opaque",
+      "name": "core::num::niche_types::NonZeroUsizeInner",
+      "opacity": "Foreign"
+    },
+    {
+      "concrete_api_exposed": false,
+      "def_id": 44,
+      "generics": {
+        "const_generics": 0,
+        "regions": 0,
+        "trait_clauses": 2,
+        "types": 2
+      },
+      "has_unresolved_generics": true,
+      "is_local": false,
+      "kind": "Enum",
+      "name": "core::ops::control_flow::ControlFlow",
+      "opacity": "Foreign",
+      "variants": [
+        "Continue",
+        "Break"
+      ]
+    }
+  ],
+  "unresolved_generics_check": {
+    "any_ok_fun_decl_has_unresolved_generics": true,
+    "any_ok_type_decl_has_unresolved_generics": true,
+    "any_unresolved_generic_exposed_as_concrete_api": false
+  }
+}

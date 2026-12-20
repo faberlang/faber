@@ -1,0 +1,95 @@
+{
+  "artifacts": {
+    "fun_decl_count": 9,
+    "raw_llbc_bytes": 235660,
+    "raw_llbc_note": "SHA-256 of raw bytes emitted by charon cargo before normalization; may differ if Charon embeds local paths or source text.",
+    "raw_llbc_sha256": "3ce25127207beeb461537fb6ad3d3f3d0c2ceb95fb1ce42408643cf4a843aaaf",
+    "replay_llbc_bytes": 195835,
+    "replay_llbc_note": "SHA-256 of normalized, source-stripped, path-redacted, key-sorted compact JSON written to --out-llbc.",
+    "replay_llbc_sha256": "217f55a774787255b5633f52bc0884c71eb8995f304b9c07bc89139c382966cd",
+    "type_decl_count": 13
+  },
+  "build": {
+    "features": [],
+    "overflow_checks": true,
+    "pointer_width": 64,
+    "profile": "dev",
+    "target": "aarch64-apple-darwin"
+  },
+  "charon_options": {
+    "cli_flags": [
+      "cargo",
+      "--sysroot",
+      "default",
+      "--no-dedup-serialized-ast",
+      "--no-doc-comments",
+      "--mir",
+      "elaborated",
+      "--format",
+      "json",
+      "--mono",
+      "--start-from",
+      "crate::hamming"
+    ],
+    "format": "json",
+    "mir_stage": "elaborated",
+    "no_code_duplication": false,
+    "no_dedup_serialized_ast": true,
+    "no_doc_comments": true,
+    "representation": "structured_llbc",
+    "rustc_args": [
+      "-C overflow-checks=yes"
+    ],
+    "sysroot": "default"
+  },
+  "dependency_lock": {
+    "lockfile": "Cargo.lock",
+    "sha256": "f4fe3d3c39b104ab5b1bed5cb5165e2ca884a733575a550b52a68e9ef092cad2"
+  },
+  "normalization": {
+    "canonical_json": "sorted_keys_compact",
+    "path_redactions": [
+      "<crate-root>",
+      "<sysroot>",
+      "<temp-dir>",
+      "<home>",
+      "<home-root>"
+    ],
+    "stripped_fields": [
+      "translated.files[].contents",
+      "item_meta.source_text",
+      "comments",
+      "comments_before",
+      "attr_info.attributes[DocComment]"
+    ]
+  },
+  "runtime_checks": {
+    "contract_checks": false,
+    "overflow_checks": true,
+    "ub_checks": true
+  },
+  "schema_version": "1",
+  "selection": {
+    "include": [],
+    "start_from": [
+      "crate::hamming"
+    ]
+  },
+  "source": {
+    "crate_manifest_sha256": "e74cc8f9ab1f8680c26aebab519e3fbda7521eebd1e8fdcebdfc2e1bf138a875",
+    "crate_name": "strsim",
+    "crate_source_sha256": "6a6805c56d02f23b9750920c6c8ebcd5cce12ef8dcf78932e9331f40af25d0af",
+    "source_id": "strsim@0.11.1#specialized"
+  },
+  "tool_versions": {
+    "charon_release_tag": "nightly-2026.12.19",
+    "charon_release_url": "https://github.com/AeneasVerif/charon/releases/tag/nightly-2026.12.19",
+    "charon_version": "0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)",
+    "rustc_toolchain": "nightly-2026-11-25"
+  },
+  "upstream_notice": {
+    "notice_file": "NOTICE",
+    "notice_sha256": "5699b72b63970d67d41412bd23fef0c301e89d757938843c495209849c29abca",
+    "origin": "crates.io strsim 0.11.1 (MIT); https://github.com/rapidfuzz/strsim-rs"
+  }
+}

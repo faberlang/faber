@@ -1,0 +1,796 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Regenerates the specialized (--mono) and unspecialized contrast Charon LLBC
+# artifacts and schema-v1 provenance records for strsim 0.11.1 hamming (#437).
+# Self-contained (inlines the exact #434 normalization and provenance-v1 helpers
+# so fixtures/charon/src/ remains untouched and this script passes standalone
+# faber check --lower without parent-directory imports).
+
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:process"
+
+import from "norma:value"
+
+const string SCHEMA_VERSION = "1"
+
+const string DEFAULT_CHARON_RELEASE_TAG = "nightly-2026.12.19"
+
+const string DEFAULT_CHARON_RELEASE_URL = "https://github.com/AeneasVerif/charon/releases/tag/nightly-2026.12.19"
+
+const string STRSIM_VERSION = "0.11.1"
+
+const string STRSIM_DOWNLOAD_URL = "https://crates.io/api/v1/crates/strsim/0.11.1/download"
+
+const string STRSIM_TARBALL_SHA256 = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+const string STRSIM_NOTICE_ORIGIN = "crates.io strsim 0.11.1 (MIT); https://github.com/rapidfuzz/strsim-rs"
+
+const int MAX_TRACKED_BYTES = 262144
+
+class Options {
+    mut string crate_dir = ""
+    mut string out_dir = "fixtures/charon/hamming"
+    mut string out_unspecialized_llbc = ""
+    mut string target = ""
+    mut string overflow_checks = "on"
+    mut bool write_specialized_llbc = true
+}
+
+class RedactionRule {
+    let string prefix
+    let string replacement
+}
+
+class Counters {
+    mut int stripped_contents = 0
+    mut int stripped_source_texts = 0
+    mut int stripped_comments = 0
+    mut int stripped_doc_attrs = 0
+    mut int redacted_strings = 0
+}
+
+class NormalizeResult {
+    let string replay_json
+    let bool runtime_overflow_checks
+    let bool runtime_ub_checks
+    let bool runtime_contract_checks
+    let string detected_target
+    let int detected_pointer_width
+    let string crate_name
+    let int fun_decl_count
+    let int type_decl_count
+}
+
+class ExtractOutcome {
+    let string replay_sha256
+    let int replay_bytes
+    let string replay_json
+    let string record_json
+    let int fun_decl_count
+    let int type_decl_count
+}
+
+fn die(string message, int code) → never {
+    do {
+        console.warn_line("hamming-regenerate: §"(message))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(code)
+}
+
+fn usage() → never {
+    die("usage: regenerate.fab [--crate-dir <dir>] [--out-dir <dir>] [--out-unspecialized-llbc <path>] [--target <triple>] [--overflow-checks <on|off>] [--no-write-specialized-llbc]", 64)
+}
+
+fn need_value(list<string> args, int i, string flag) → string {
+    if i + 1 ≽ args.length() then die("missing value for §"(flag), 64)
+
+    return args[i + 1]
+}
+
+fn parse_args(list<string> args) → Options {
+    mut Options opts ← Options {}
+    mut int i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if arg ≡ "--crate-dir" {
+            opts.crate_dir ← need_value(args, i, arg)
+            i ← i + 2
+        }
+        elif arg ≡ "--out-dir" {
+            opts.out_dir ← need_value(args, i, arg)
+            i ← i + 2
+        }
+        elif arg ≡ "--out-unspecialized-llbc" {
+            opts.out_unspecialized_llbc ← need_value(args, i, arg)
+            i ← i + 2
+        }
+        elif arg ≡ "--target" {
+            opts.target ← need_value(args, i, arg)
+            i ← i + 2
+        }
+        elif arg ≡ "--overflow-checks" {
+            let string raw ← need_value(args, i, arg)
+
+            if raw ≢ "on" and raw ≢ "off" then die("invalid --overflow-checks: §"(raw), 64)
+
+            opts.overflow_checks ← raw
+            i ← i + 2
+        }
+        elif arg ≡ "--no-write-specialized-llbc" {
+            opts.write_specialized_llbc ← false
+            i ← i + 1
+        }
+        elif arg ≡ "--help" or arg ≡ "-h" {
+            usage()
+        }
+        else {
+            die("unknown flag: §"(arg), 64)
+        }
+    }
+
+    return opts
+}
+
+fn sha256_bytes(list<b8> data) → string ⇥ string {
+    let list<b8> digest ← crypto.digest<via sha256>(data)
+    return encoding.hex(digest)
+}
+
+fn sha256_text(string text) → string ⇥ string {
+    let list<b8> bytes ↤ text
+    return sha256_bytes(bytes)
+}
+
+fn sha256_file_hex(string path) → string ⇥ string {
+    let list<b8> data ← fs.read_bytes(path) ⊥ []
+
+    if data.length() ≡ 0 and ¬ fs.exists(path) then throw "missing file for sha256: §"(path)
+
+    return sha256_bytes(data)
+}
+
+fn has_any_prefix(string value_str, list<string> prefixes) → bool {
+    for from prefixes let p {
+        if value_str.starts_with(p) then return true
+    }
+
+    return false
+}
+
+fn infer_pointer_width(string target) → int {
+    let list<string> p64 ← ["aarch64", "x86_64", "riscv64", "powerpc64", "s390x", "mips64", "sparc64", "wasm64"]
+    let list<string> p32 ← ["i686", "i586", "i386", "arm", "thumb", "wasm32", "riscv32", "powerpc", "mips"]
+    let list<string> p16 ← ["msp430", "avr"]
+
+    if has_any_prefix(target, p64) then return 64
+
+    if has_any_prefix(target, p32) then return 32
+
+    if has_any_prefix(target, p16) then return 16
+
+    return 64
+}
+
+fn collect_rs_files(string root, string rel_prefix, mut list<string> out) → void ⇥ string {
+    let string dir ← when rel_prefix.length() ≡ 0 then root else fs.join([root, rel_prefix])
+    let list<string> raw_entries ← fs.list_dir(dir) ⊥ []
+    mut list<string> entries ← copy raw_entries
+    entries.sort()
+
+    for from entries let name {
+        let string rel ← when rel_prefix.length() ≡ 0 then name else "§/§"(rel_prefix, name)
+        let string full ← fs.join([root, rel])
+
+        if fs.is_directory(full) {
+            collect_rs_files(root, rel, mut out)
+        }
+        elif name.ends_with(".rs") {
+            out.append(rel)
+        }
+    }
+}
+
+fn hash_crate_sources(string crate_dir) → string ⇥ string {
+    let string src_dir ← fs.join([crate_dir, "src"])
+
+    if ¬ fs.is_directory(src_dir) then throw "missing crate src directory: §"(src_dir)
+
+    mut list<string> files ← []
+    collect_rs_files(src_dir, "", mut files)
+    files.sort()
+
+    if files.length() ≡ 0 then throw "no .rs files found under §"(src_dir)
+
+    mut list<string> parts ← []
+
+    for from files let rel {
+        let string full ← fs.join([src_dir, rel])
+        let string content ← fs.read_file<string>(full) ⊥ ""
+        let string file_hash ← sha256_text(content)
+        parts.append("§\t§\n"(rel, file_hash))
+    }
+
+    return sha256_text(parts.join(""))
+}
+
+fn trim_trailing_slash(string path) → string {
+    if path.length() ≻ 1 and path.ends_with("/") {
+        return path.slice(0, path.length() - 1) ⊥ path
+    }
+
+    return path
+}
+
+fn append_rule(mut list<RedactionRule> rules, string raw_prefix, string replacement) → void {
+    let string clean ← trim_trailing_slash(raw_prefix)
+
+    if clean.length() ≺ 2 then return
+
+    rules.append(RedactionRule { prefix ← clean, replacement ← replacement })
+}
+
+fn build_redaction_rules(string crate_dir, string sysroot_dir, string temp_dir, string home_dir, string home_parent_dir) → list<RedactionRule> {
+    mut list<RedactionRule> rules ← []
+    append_rule(mut rules, crate_dir, "<crate-root>")
+    append_rule(mut rules, sysroot_dir, "<sysroot>")
+    append_rule(mut rules, temp_dir, "<temp-dir>")
+    append_rule(mut rules, home_dir, "<home>")
+    append_rule(mut rules, home_parent_dir, "<home-root>")
+    return rules
+}
+
+fn redact_string(string input, list<RedactionRule> rules, mut Counters counters) → string {
+    mut string out ← input
+
+    for from rules let rule {
+        if rule.prefix.length() ≻ 0 and out.contains(rule.prefix) {
+            out ← out.replace(rule.prefix, rule.replacement)
+            counters.redacted_strings ↑
+        }
+    }
+
+    return out
+}
+
+fn is_doc_comment_attr(value item) → bool {
+    if item ⊭ map<string, value> then return false
+
+    let map<string, value> m ↤ item ⊥ empty
+    return m.has("DocComment") or m.has("doc_comment")
+}
+
+fn normalize_files(value files_val, list<RedactionRule> rules, mut Counters counters) → value {
+    if files_val ⊭ list<value> then return files_val
+
+    let list<value> files ↤ files_val ⊥ []
+    mut list<value> out ← []
+
+    for from files let entry {
+        if entry ⊭ map<string, value> {
+            out.append(normalize_value(entry, "", rules, mut counters))
+            continue
+        }
+
+        let map<string, value> m ↤ entry ⊥ empty
+        mut map<string, value> next ← empty
+
+        for from m.keys() let key {
+            let value val ← m[key]
+
+            if key ≡ "contents" {
+                if val ⊭ none then counters.stripped_contents ↑
+
+                next.put(key, null)
+            }
+            else {
+                next.put(key, normalize_value(val, key, rules, mut counters))
+            }
+        }
+
+        out.append(next ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn normalize_list(list<value> items, string field_key, list<RedactionRule> rules, mut Counters counters) → value {
+    mut list<value> out ← []
+
+    for from items let item {
+        if field_key ≡ "attributes" and is_doc_comment_attr(item) {
+            counters.stripped_doc_attrs ↑
+            continue
+        }
+
+        out.append(normalize_value(item, "", rules, mut counters))
+    }
+
+    return out ↦ value
+}
+
+fn normalize_map(map<string, value> m, list<RedactionRule> rules, mut Counters counters) → value {
+    mut map<string, value> next ← empty
+
+    for from m.keys() let key {
+        let value val ← m[key]
+
+        if key ≡ "source_text" {
+            if val ⊭ none then counters.stripped_source_texts ↑
+
+            next.put(key, null)
+        }
+        elif key ≡ "comments" or key ≡ "comments_before" {
+            if val ⊨ list<value> {
+                let list<value> citems ↤ val ⊥ []
+                counters.stripped_comments ← counters.stripped_comments + citems.length()
+            }
+
+            let list<value> empty_comments ← []
+            next.put(key, empty_comments ↦ value)
+        }
+        elif key ≡ "files" {
+            next.put(key, normalize_files(val, rules, mut counters))
+        }
+        else {
+            next.put(key, normalize_value(val, key, rules, mut counters))
+        }
+    }
+
+    return next ↦ value
+}
+
+fn normalize_value(value node, string field_key, list<RedactionRule> rules, mut Counters counters) → value {
+    if node ⊨ string {
+        let string s ↤ node ⊥ ""
+        return redact_string(s, rules, mut counters) ↦ value
+    }
+
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+        return normalize_list(items, field_key, rules, mut counters)
+    }
+
+    if node ⊨ map<string, value> {
+        let map<string, value> m ↤ node ⊥ empty
+        return normalize_map(m, rules, mut counters)
+    }
+
+    return node
+}
+
+fn read_bool_field(value obj, string key, bool fallback) → bool {
+    let value v ← value.get(obj, key)
+
+    if v ⊨ bool then return v ↦ bool ⊥ fallback
+
+    return fallback
+}
+
+fn read_string_field(value obj, string key, string fallback) → string {
+    let value v ← value.get(obj, key)
+
+    if v ⊨ string then return v ↦ string ⊥ fallback
+
+    return fallback
+}
+
+fn read_int_field(value obj, string key, int fallback) → int {
+    let value v ← value.get(obj, key)
+
+    if v ⊨ int then return v ↦ int ⊥ fallback
+
+    return fallback
+}
+
+fn list_length(value obj, string key) → int {
+    let value v ← value.get(obj, key)
+
+    if v ⊨ list<value> {
+        let list<value> items ↤ v ⊥ []
+        return items.length()
+    }
+
+    return 0
+}
+
+fn normalize_llbc(string raw_json, list<RedactionRule> rules) → NormalizeResult ⇥ string {
+    let json parsed ← json.parse(raw_json)
+    let value root_val ← parsed ↦ value
+
+    if root_val ⊭ map<string, value> then throw "LLBC root is not a JSON object"
+
+    let value translated ← value.get(root_val, "translated")
+
+    if translated ⊭ map<string, value> then throw "LLBC missing translated object"
+
+    let string crate_name ← read_string_field(translated, "crate_name", "")
+    let int fun_count ← list_length(translated, "fun_decls")
+    let int type_count ← list_length(translated, "type_decls")
+
+    if fun_count ≡ 0 then throw "LLBC contains no fun_decls; refusing empty replay artifact"
+
+    let value rc ← value.get(translated, "runtime_checks")
+    let bool overflow_checks ← read_bool_field(rc, "overflow_checks", true)
+    let bool ub_checks ← read_bool_field(rc, "ub_checks", true)
+    let bool contract_checks ← read_bool_field(rc, "contract_checks", false)
+
+    mut string detected_target ← ""
+    mut int detected_pointer_width ← 0
+    let value target_info ← value.get(translated, "target_information")
+
+    if target_info ⊨ list<value> {
+        let value first ← value.get_index(target_info, 0)
+        detected_target ← read_string_field(first, "key", "")
+        let value tval ← value.get(first, "value")
+        let int ptr_bytes ← read_int_field(tval, "target_pointer_size", 0)
+
+        if ptr_bytes ≻ 0 then detected_pointer_width ← ptr_bytes * 8
+    }
+
+    mut Counters counters ← Counters {}
+    let value cleaned ← normalize_value(root_val, "", rules, mut counters)
+    let json cleaned_json ↤ cleaned
+    let string replay_json ← json.stringify(cleaned_json)
+
+    return NormalizeResult { replay_json ← replay_json, runtime_overflow_checks ← overflow_checks, runtime_ub_checks ← ub_checks, runtime_contract_checks ← contract_checks, detected_target ← detected_target, detected_pointer_width ← detected_pointer_width, crate_name ← crate_name, fun_decl_count ← fun_count, type_decl_count ← type_count }
+}
+
+fn string_list_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let item {
+        out.append(item ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn build_record_json(string source_id, string crate_name, string manifest_sha256, string crate_src_sha256, string lock_sha256, string target, int pointer_width, bool overflow_on, NormalizeResult norm, list<string> cli_flags, string rustflags, string charon_version, string rustc_toolchain, string raw_sha256, int raw_bytes_len, string replay_sha256, int replay_bytes_len, string notice_sha256) → string ⇥ string {
+    mut map<string, value> source ← empty
+    source.put("source_id", source_id ↦ value)
+    source.put("crate_name", crate_name ↦ value)
+    source.put("crate_manifest_sha256", manifest_sha256 ↦ value)
+    source.put("crate_source_sha256", crate_src_sha256 ↦ value)
+
+    mut map<string, value> dep_lock ← empty
+    dep_lock.put("lockfile", "Cargo.lock" ↦ value)
+    dep_lock.put("sha256", lock_sha256 ↦ value)
+
+    let list<string> empty_list ← []
+    mut map<string, value> build ← empty
+    build.put("features", string_list_value(empty_list))
+    build.put("profile", "dev" ↦ value)
+    build.put("target", target ↦ value)
+    build.put("pointer_width", pointer_width ↦ value)
+    build.put("overflow_checks", overflow_on ↦ value)
+
+    mut map<string, value> charon_opts ← empty
+    charon_opts.put("format", "json" ↦ value)
+    charon_opts.put("representation", "structured_llbc" ↦ value)
+    charon_opts.put("sysroot", "default" ↦ value)
+    charon_opts.put("no_dedup_serialized_ast", true ↦ value)
+    charon_opts.put("no_doc_comments", true ↦ value)
+    charon_opts.put("no_code_duplication", false ↦ value)
+    charon_opts.put("mir_stage", "elaborated" ↦ value)
+    charon_opts.put("rustc_args", string_list_value([rustflags]))
+    charon_opts.put("cli_flags", string_list_value(cli_flags))
+
+    mut map<string, value> selection ← empty
+    selection.put("start_from", string_list_value(["crate::hamming"]))
+    selection.put("include", string_list_value(empty_list))
+
+    mut map<string, value> tools ← empty
+    tools.put("charon_version", charon_version ↦ value)
+    tools.put("charon_release_tag", DEFAULT_CHARON_RELEASE_TAG ↦ value)
+    tools.put("charon_release_url", DEFAULT_CHARON_RELEASE_URL ↦ value)
+    tools.put("rustc_toolchain", rustc_toolchain ↦ value)
+
+    mut map<string, value> normalization ← empty
+    normalization.put("stripped_fields", string_list_value(["translated.files[].contents", "item_meta.source_text", "comments", "comments_before", "attr_info.attributes[DocComment]"]))
+    normalization.put("path_redactions", string_list_value(["<crate-root>", "<sysroot>", "<temp-dir>", "<home>", "<home-root>"]))
+    normalization.put("canonical_json", "sorted_keys_compact" ↦ value)
+
+    mut map<string, value> artifacts ← empty
+    artifacts.put("raw_llbc_sha256", raw_sha256 ↦ value)
+    artifacts.put("raw_llbc_bytes", raw_bytes_len ↦ value)
+    artifacts.put("raw_llbc_note", "SHA-256 of raw bytes emitted by charon cargo before normalization; may differ if Charon embeds local paths or source text." ↦ value)
+    artifacts.put("replay_llbc_sha256", replay_sha256 ↦ value)
+    artifacts.put("replay_llbc_bytes", replay_bytes_len ↦ value)
+    artifacts.put("replay_llbc_note", "SHA-256 of normalized, source-stripped, path-redacted, key-sorted compact JSON written to --out-llbc." ↦ value)
+    artifacts.put("fun_decl_count", norm.fun_decl_count ↦ value)
+    artifacts.put("type_decl_count", norm.type_decl_count ↦ value)
+
+    mut map<string, value> runtime_checks ← empty
+    runtime_checks.put("overflow_checks", norm.runtime_overflow_checks ↦ value)
+    runtime_checks.put("ub_checks", norm.runtime_ub_checks ↦ value)
+    runtime_checks.put("contract_checks", norm.runtime_contract_checks ↦ value)
+
+    mut map<string, value> notice ← empty
+    notice.put("origin", STRSIM_NOTICE_ORIGIN ↦ value)
+    notice.put("notice_file", "NOTICE" ↦ value)
+    notice.put("notice_sha256", notice_sha256 ↦ value)
+
+    mut map<string, value> root ← empty
+    root.put("schema_version", SCHEMA_VERSION ↦ value)
+    root.put("source", source ↦ value)
+    root.put("dependency_lock", dep_lock ↦ value)
+    root.put("build", build ↦ value)
+    root.put("charon_options", charon_opts ↦ value)
+    root.put("selection", selection ↦ value)
+    root.put("tool_versions", tools ↦ value)
+    root.put("normalization", normalization ↦ value)
+    root.put("artifacts", artifacts ↦ value)
+    root.put("runtime_checks", runtime_checks ↦ value)
+    root.put("upstream_notice", notice ↦ value)
+
+    let json doc ↤ root ↦ value
+    return json.stringify_pretty(doc, 2) + "\n"
+}
+
+fn capture_stdout(list<string> argv) → string {
+    do {
+        let value res ← process.capture(argv)
+        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let string stdout ← value.get(res, "stdout") ↦ string ⊥ ""
+        let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
+
+        if status ≢ 0 then die("command failed (exit §): §"(status, stderr.trim()), 1)
+
+        return stdout.trim()
+    }
+    catch err {
+        die("failed running command: §"(err), 1)
+    }
+}
+
+fn run_checked(list<string> argv, string cwd_dir, map<string, string> env_map) → void {
+    do {
+        let process.CaptureOptions cap_opts ← process.CaptureOptions { cwd ← cwd_dir, env ← env_map }
+        let value res ← process.capture_with(argv, cap_opts)
+        let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+        if status ≢ 0 {
+            let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
+            die("command failed (exit §): §"(status, stderr.trim()), 1)
+        }
+    }
+    catch err {
+        die("failed running command: §"(err), 1)
+    }
+}
+
+fn cleanup_dir(string dir) → void {
+    do {
+        fs.remove_tree(dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn fetch_strsim(string work_dir) → string {
+    let string tarball ← fs.join([work_dir, "strsim-§.crate"(STRSIM_VERSION)])
+    let string crate_dir ← fs.join([work_dir, "strsim-§"(STRSIM_VERSION)])
+    let map<string, string> empty_env ← empty
+
+    run_checked(["curl", "-sSfL", "-H", "User-Agent: faber-charon-fixture/1.0", STRSIM_DOWNLOAD_URL, "-o", tarball], work_dir, empty_env)
+
+    mut string actual_sha ← ""
+
+    do {
+        actual_sha ← sha256_file_hex(tarball)
+    }
+    catch err {
+        die("failed hashing tarball: §"(err), 1)
+    }
+
+    if actual_sha ≢ STRSIM_TARBALL_SHA256 then die("strsim tarball sha256 mismatch: expected § got §"(STRSIM_TARBALL_SHA256, actual_sha), 1)
+
+    run_checked(["tar", "-xzf", tarball, "-C", work_dir], work_dir, empty_env)
+    run_checked(["cargo", "generate-lockfile", "--offline"], crate_dir, empty_env)
+    return crate_dir
+}
+
+fn ensure_lockfile(string crate_dir) → void {
+    let string lock_path ← fs.join([crate_dir, "Cargo.lock"])
+
+    if fs.exists(lock_path) then return
+
+    let map<string, string> empty_env ← empty
+    run_checked(["cargo", "generate-lockfile", "--offline"], crate_dir, empty_env)
+}
+
+fn extract_variant(string crate_dir, string work_dir, string variant_name, bool mono, string target_override, bool overflow_on, string charon_version, string rustc_toolchain, string sysroot_dir, string temp_base, string manifest_sha256, string crate_src_sha256, string lock_sha256, string notice_sha256) → ExtractOutcome {
+    let string target_dir ← fs.join([work_dir, "target-§"(variant_name)])
+    let string raw_llbc_path ← fs.join([work_dir, "§.raw.llbc.json"(variant_name)])
+
+    do {
+        fs.create_dir(target_dir)
+    }
+    catch err {
+        die("failed creating target dir: §"(err), 1)
+    }
+
+    mut list<string> recorded_flags ← ["cargo", "--sysroot", "default", "--no-dedup-serialized-ast", "--no-doc-comments", "--mir", "elaborated", "--format", "json"]
+
+    if mono then recorded_flags.append("--mono")
+
+    recorded_flags.append("--start-from")
+    recorded_flags.append("crate::hamming")
+
+    mut list<string> argv ← ["charon"]
+
+    for from recorded_flags let flag {
+        argv.append(flag)
+    }
+
+    argv.append("--dest-file")
+    argv.append(raw_llbc_path)
+    argv.append("--")
+    argv.append("--lib")
+    argv.append("--locked")
+    argv.append("--offline")
+    argv.append("--target-dir")
+    argv.append(target_dir)
+
+    if target_override.length() ≻ 0 {
+        argv.append("--target")
+        argv.append(target_override)
+    }
+
+    let string rustflags ← when overflow_on then "-C overflow-checks=yes" else "-C overflow-checks=no"
+    mut map<string, string> env_map ← empty
+    env_map.put("RUSTFLAGS", rustflags)
+
+    run_checked(argv, crate_dir, env_map)
+
+    mut string raw_json ← ""
+    mut string raw_sha256 ← ""
+    mut int raw_bytes_len ← 0
+
+    do {
+        let list<b8> raw_bytes ← fs.read_bytes(raw_llbc_path)
+        raw_bytes_len ← raw_bytes.length()
+        raw_sha256 ← sha256_bytes(raw_bytes)
+        raw_json ← raw_bytes ↦ string
+    }
+    catch err {
+        die("failed reading raw LLBC for §: §"(variant_name, err), 1)
+    }
+
+    let string home_dir ← fs.home()
+    let string home_parent_dir ← fs.parent(home_dir)
+    let list<RedactionRule> rules ← build_redaction_rules(crate_dir, sysroot_dir, temp_base, home_dir, home_parent_dir)
+
+    mut NormalizeResult norm
+    mut string replay_sha256 ← ""
+    mut int replay_bytes_len ← 0
+
+    do {
+        norm ← normalize_llbc(raw_json, rules)
+        let list<b8> replay_bytes ↤ norm.replay_json
+        replay_bytes_len ← replay_bytes.length()
+        replay_sha256 ← sha256_bytes(replay_bytes)
+    }
+    catch err {
+        die("failed normalizing LLBC for §: §"(variant_name, err), 1)
+    }
+
+    let string effective_target ← when target_override.length() ≻ 0 then target_override else norm.detected_target
+    mut int effective_pointer_width ← infer_pointer_width(effective_target)
+
+    if norm.detected_pointer_width ≻ 0 then effective_pointer_width ← norm.detected_pointer_width
+
+    let string source_id ← "strsim@§#§"(STRSIM_VERSION, variant_name)
+    mut string record_json ← ""
+
+    do {
+        record_json ← build_record_json(source_id, norm.crate_name, manifest_sha256, crate_src_sha256, lock_sha256, effective_target, effective_pointer_width, overflow_on, norm, recorded_flags, rustflags, charon_version, rustc_toolchain, raw_sha256, raw_bytes_len, replay_sha256, replay_bytes_len, notice_sha256)
+    }
+    catch err {
+        die("failed building provenance record for §: §"(variant_name, err), 1)
+    }
+
+    return ExtractOutcome { replay_sha256 ← replay_sha256, replay_bytes ← replay_bytes_len, replay_json ← norm.replay_json, record_json ← record_json, fun_decl_count ← norm.fun_decl_count, type_decl_count ← norm.type_decl_count }
+}
+
+main {
+    let Options opts ← parse_args(process.argv())
+    let string out_dir ← fs.resolve(opts.out_dir)
+    let string notice_path ← fs.join([out_dir, "NOTICE"])
+
+    if ¬ fs.exists(notice_path) then die("NOTICE not found in §"(out_dir), 66)
+
+    let string charon_version ← capture_stdout(["charon", "version"])
+    let string rustc_toolchain ← capture_stdout(["charon", "toolchain-version"])
+    let string sysroot_dir ← capture_stdout(["charon", "toolchain-path"])
+    let string temp_base ← fs.temp_dir()
+    let string work_dir ← fs.join([temp_base, "charon-hamming-regen-§"(process.pid())])
+
+    do {
+        fs.create_dir(work_dir)
+    }
+    catch err {
+        die("failed creating work dir: §"(err), 1)
+    }
+
+    mut string crate_dir ← ""
+
+    if opts.crate_dir.length() ≻ 0 {
+        crate_dir ← fs.resolve(opts.crate_dir)
+        ensure_lockfile(crate_dir)
+    }
+    else {
+        crate_dir ← fetch_strsim(work_dir)
+    }
+
+    let string manifest_path ← fs.join([crate_dir, "Cargo.toml"])
+    let string lock_path ← fs.join([crate_dir, "Cargo.lock"])
+    mut string manifest_sha256 ← ""
+    mut string lock_sha256 ← ""
+    mut string crate_src_sha256 ← ""
+    mut string notice_sha256 ← ""
+
+    do {
+        manifest_sha256 ← sha256_file_hex(manifest_path)
+        lock_sha256 ← sha256_file_hex(lock_path)
+        crate_src_sha256 ← hash_crate_sources(crate_dir)
+        notice_sha256 ← sha256_file_hex(notice_path)
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed hashing inputs: §"(err), 1)
+    }
+
+    let bool overflow_on ← opts.overflow_checks ≡ "on"
+    let ExtractOutcome spec ← extract_variant(crate_dir, work_dir, "specialized", true, opts.target, overflow_on, charon_version, rustc_toolchain, sysroot_dir, temp_base, manifest_sha256, crate_src_sha256, lock_sha256, notice_sha256)
+    let ExtractOutcome unspec ← extract_variant(crate_dir, work_dir, "unspecialized", false, opts.target, overflow_on, charon_version, rustc_toolchain, sysroot_dir, temp_base, manifest_sha256, crate_src_sha256, lock_sha256, notice_sha256)
+
+    cleanup_dir(work_dir)
+
+    if opts.write_specialized_llbc and spec.replay_bytes ≽ MAX_TRACKED_BYTES {
+        die("specialized replay LLBC exceeds 256 KiB budget: § bytes"(spec.replay_bytes), 1)
+    }
+
+    do {
+        if opts.write_specialized_llbc {
+            fs.write_file(fs.join([out_dir, "specialized.llbc.json"]), spec.replay_json)
+        }
+
+        fs.write_file(fs.join([out_dir, "specialized.provenance.json"]), spec.record_json)
+        fs.write_file(fs.join([out_dir, "unspecialized.provenance.json"]), unspec.record_json)
+
+        if opts.out_unspecialized_llbc.length() ≻ 0 {
+            fs.write_file(opts.out_unspecialized_llbc, unspec.replay_json)
+        }
+    }
+    catch err {
+        die("failed writing outputs: §"(err), 1)
+    }
+
+    do {
+        console.write_line("ok: specialized=§ bytes (sha256:§) fun_decls=§ type_decls=§"(spec.replay_bytes, spec.replay_sha256, spec.fun_decl_count, spec.type_decl_count))
+        console.write_line("ok: unspecialized=§ bytes (sha256:§) fun_decls=§ type_decls=§"(unspec.replay_bytes, unspec.replay_sha256, unspec.fun_decl_count, unspec.type_decl_count))
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
