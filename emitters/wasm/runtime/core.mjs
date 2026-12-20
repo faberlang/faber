@@ -252,7 +252,7 @@ function re2Compile(pattern) {
         classFirst = false;
         continue;
       }
-      if (ch === "[" && !classFirst) {
+      if (ch === "[") {
         if (pattern[i + 1] === ":") {
           const close = pattern.indexOf(":]", i + 2);
           if (close < 0) return re2Reject("syntax", "unclosed POSIX class");
@@ -282,7 +282,7 @@ function re2Compile(pattern) {
           classFirst = false;
           continue;
         }
-        return re2Reject("syntax", "nested character class");
+        if (!classFirst) return re2Reject("syntax", "nested character class");
       }
       if ((ch === "&" && pattern[i + 1] === "&") || (ch === "-" && pattern[i + 1] === "-") || (ch === "~" && pattern[i + 1] === "~")) {
         return re2Reject("syntax", "character class set operation");
@@ -300,15 +300,7 @@ function re2Compile(pattern) {
         i += 1;
         continue;
       }
-      if (ch === ".") {
-      out += top().sMode ? "[\\s\\S]" : "[^\\n]";
-      i += 1;
-      lastWasQuant = false;
-      afterQuantBase = true;
-      continue;
-    }
-
-    out += ch;
+      out += ch;
       classFirst = false;
       i += 1;
       continue;
@@ -446,7 +438,8 @@ function re2Compile(pattern) {
         const parsed = re2ParseFlagSet(pattern, i + 2);
         if (parsed.err) return parsed.err;
         const jsAdd = re2FilterJsFlags(parsed.add);
-        const jsRem = re2FilterJsFlags(parsed.rem).replace(new RegExp(`[${jsAdd || "^"}]`, "g"), "");
+        const rawJsRem = re2FilterJsFlags(parsed.rem);
+        const jsRem = jsAdd.length > 0 ? rawJsRem.replace(new RegExp(`[${jsAdd}]`, "g"), "") : rawJsRem;
         const modSpec = jsAdd + (jsRem ? `-${jsRem}` : "");
         const nextX = parsed.add.includes("x") ? true : parsed.rem.includes("x") ? false : top().xMode;
         const nextS = parsed.add.includes("s") ? true : parsed.rem.includes("s") ? false : top().sMode;
@@ -486,30 +479,14 @@ function re2Compile(pattern) {
       if (lastWasQuant) {
         if (ch === "+") return re2Reject("possessive", "possessive quantifiers are not supported");
         if (ch !== "?") return re2Reject("syntax", "repetition of a repetition");
-        if (ch === ".") {
-      out += top().sMode ? "[\\s\\S]" : "[^\\n]";
-      i += 1;
-      lastWasQuant = false;
-      afterQuantBase = true;
-      continue;
-    }
-
-    out += ch;
+        out += ch;
         i += 1;
         lastWasQuant = false;
         afterQuantBase = false;
         continue;
       }
       if (!afterQuantBase) return re2Reject("syntax", "missing repetition target");
-      if (ch === ".") {
-      out += top().sMode ? "[\\s\\S]" : "[^\\n]";
-      i += 1;
-      lastWasQuant = false;
-      afterQuantBase = true;
-      continue;
-    }
-
-    out += ch;
+      out += ch;
       i += 1;
       lastWasQuant = true;
       afterQuantBase = false;

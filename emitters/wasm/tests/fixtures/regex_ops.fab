@@ -108,4 +108,36 @@ main {
     console.out ⇇ "§\n"(verdict("a(?=b)"))
     console.out ⇇ "§\n"(verdict("(?<=a)b"))
     console.out ⇇ "§\n"(verdict("(a)\\1"))
+
+    # Character class literal dot & leading POSIX classes
+    let regex litDot ← "[.]" ↦ regex
+    console.out ⇇ "§\n"(litDot.matches("a.b"))
+    console.out ⇇ "§\n"(litDot.matches("axb"))
+    console.out ⇇ "§\n"(litDot.matches("\n"))
+
+    let regex classDot ← "[a.b]" ↦ regex
+    console.out ⇇ "§\n"(classDot.matches("."))
+    console.out ⇇ "§\n"(classDot.matches("b"))
+    console.out ⇇ "§\n"(classDot.matches("x"))
+
+    let regex posixDigit ← "[[:digit:]]" ↦ regex
+    console.out ⇇ "§\n"(posixDigit.matches("5"))
+    console.out ⇇ "§\n"(posixDigit.matches("a"))
+
+    let regex posixNonDigit ← "[^[:digit:]]" ↦ regex
+    console.out ⇇ "§\n"(posixNonDigit.matches("a"))
+    console.out ⇇ "§\n"(posixNonDigit.matches("5"))
+
+    # Negated inline flags
+    let regex negI ← "(?i:a(?-i)b)" ↦ regex
+    console.out ⇇ "§\n"(negI.matches("Ab"))
+    console.out ⇇ "§\n"(negI.matches("AB"))
+    let regex negIOnly ← "(?-i:abc)" ↦ regex
+    console.out ⇇ "§\n"(negIOnly.matches("abc"))
+    console.out ⇇ "§\n"(negIOnly.matches("ABC"))
+    let regex negM ← "(?m:^a\n(?-m)^b)" ↦ regex
+    console.out ⇇ "§\n"(negM.matches("a\nb"))
+    let regex negS ← "(?s:.(?-s).)" ↦ regex
+    console.out ⇇ "§\n"(negS.matches("\nb"))
+    console.out ⇇ "§\n"(negS.matches("a\n"))
 }
