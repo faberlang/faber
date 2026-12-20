@@ -191,7 +191,10 @@ fn resolve_place_scalar_info(
             (
                 MirProjection::Index(_) | MirProjection::ProvenIndex(_),
                 ValueRepr::RuntimeArray(a),
-            ) => ValueRepr::Scalar(a.elem),
+            ) => match a.elem {
+                crate::layout::RuntimeArrayElem::Scalar(s) => ValueRepr::Scalar(s),
+                crate::layout::RuntimeArrayElem::Handle(_) => return None,
+            },
             _ => return None,
         };
     }

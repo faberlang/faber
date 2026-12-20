@@ -71,8 +71,8 @@ pub(crate) const VALOR_CLASS_GENUS: i32 = 10;
 /// element tag alongside the underlying [`List`] without altering `List`'s ABI layout.
 #[repr(C)]
 pub struct RtArray {
-    elem_tag: i32,
-    list: *mut List,
+    pub(crate) elem_tag: i32,
+    pub(crate) list: *mut List,
 }
 
 /// Arena-owned `faber-rt-v1` map wrapper preserving declared `VALUE_KIND_*` key and
@@ -85,7 +85,7 @@ pub struct RtMap {
 }
 
 /// Map `radix_abi::VALUE_KIND_*` wire codes to `runtime/clif`'s internal `TAG_*`.
-const fn value_kind_to_tag(value_kind: i32) -> i32 {
+pub(crate) const fn value_kind_to_tag(value_kind: i32) -> i32 {
     match value_kind {
         1 => TAG_BOOL,
         5 | 13 => TAG_FLOAT32,

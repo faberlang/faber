@@ -396,7 +396,12 @@ impl FnLowerer<'_> {
                         (
                             MirProjection::Index(_) | MirProjection::ProvenIndex(_),
                             ValueRepr::RuntimeArray(info),
-                        ) => ValueRepr::Scalar(info.elem),
+                        ) => match info.elem {
+                            crate::layout::RuntimeArrayElem::Scalar(s) => ValueRepr::Scalar(s),
+                            crate::layout::RuntimeArrayElem::Handle(kind) => {
+                                ValueRepr::Handle(kind)
+                            }
+                        },
                         _ => return None,
                     };
                 }

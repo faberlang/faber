@@ -3171,6 +3171,7 @@ mod emit;
 mod fusion;
 mod layout;
 mod option;
+mod provider;
 mod runtime;
 
 #[cfg(test)]

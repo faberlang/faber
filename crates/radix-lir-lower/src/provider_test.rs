@@ -1,0 +1,827 @@
+//! LIR lowering & validation tests for `MirIntrinsic::Provider`, `CliEntry`, `argv`, and
+//! `list<string>` handle-element runtime arrays.
+
+use crate::{LowerError, lower_program};
+use radix_abi::{
+    SYMBOL_ARGUMENTS, SYMBOL_CLI_DISPATCH, SYMBOL_CLI_ENTRY_RECORD, SYMBOL_CLI_RECORD_FIELD_ARRAY,
+    SYMBOL_CLI_RECORD_FIELD_BITS, SYMBOL_CLI_RECORD_FIELD_BYTES, SYMBOL_CLI_RECORD_FIELD_OPT_BITS,
+    SYMBOL_CLI_RECORD_FIELD_OPT_TAG, SYMBOL_CLI_SUBCOMMAND_RECORD, SYMBOL_PROVIDER_CALL,
+    SYMBOL_PROVIDER_CALL_I1_OR, SYMBOL_PROVIDER_CALL_I64_OR, SYMBOL_PROVIDER_CALL_TEXT_OR,
+    SYMBOL_TEXT_CONCAT,
+};
+use radix_lexer::{Interner, Span, Symbol};
+use radix_lir::validate;
+use radix_mir::{
+    KernelModule, MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock,
+    MirBlockId, MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirInterner,
+    MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirPlace, MirProgram, MirProvider,
+    MirProviderKind, MirRuntimeCall, MirStatement, MirStatementKind, MirTerminator,
+    MirTerminatorKind, MirType, MirValidationContext, ValidatedMir,
+};
+use radix_runtime_contract::clif_cli::{Field, Kind, Source, encode_native_dispatch};
+use radix_types::{Primitive, Type, TypeId, TypeTable};
+
+fn span() -> Span {
+    Span::new(0, 0)
+}
+
+fn empty_ctx<'a>(types: &'a TypeTable, interner: &'a Interner) -> MirValidationContext<'a> {
+    let mut ctx = MirValidationContext::new(types);
+    ctx.interner = MirInterner::Borrowed(interner);
+    ctx
+}
+
+fn make_fn(
+    name: Option<Symbol>,
+    return_ty: TypeId,
+    locals: Vec<MirLocal>,
+    blocks: Vec<MirBlock>,
+) -> MirFunction {
+    MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name,
+        params: vec![],
+        return_ty: MirType::semantic(return_ty),
+        error_ty: None,
+        is_generator: false,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        locals,
+        temps: vec![],
+        blocks,
+        span: span(),
+    }
+}
+
+fn import_names(program: &radix_lir::Program) -> Vec<&str> {
+    program
+        .imports
+        .iter()
+        .map(|imp| imp.name.as_str())
+        .collect()
+}
+
+fn data_contains_bytes(program: &radix_lir::Program, needle: &[u8]) -> bool {
+    program.data.iter().any(|d| {
+        d.bytes == needle || (d.align == 8 && d.bytes.len() >= 8 && &d.bytes[8..] == needle)
+    })
+}
+
+fn lower_checked(mir: &MirProgram, types: &TypeTable, interner: &Interner) -> radix_lir::Program {
+    let ctx = empty_ctx(types, interner);
+    let validated = ValidatedMir::new(mir.clone(), ctx).expect("MIR should validate");
+    let lir = lower_program(&validated).expect("LIR lowering should succeed");
+    validate(&lir).expect("LIR should validate");
+    lir
+}
+
+#[test]
+fn norma_console_print_and_write_line_lower_to_consolum_dic_with_newline() {
+    let types = TypeTable::new();
+    let void_ty = types.primitive(Primitive::Void);
+    let mut interner = Interner::new();
+    let mod_sym = interner.intern("norma:console");
+    let print_sym = interner.intern("print");
+    let write_sym = interner.intern("write");
+    let msg_sym = interner.intern("hello");
+    let fn_name = interner.intern("main_console");
+
+    let mir = MirProgram {
+        functions: vec![make_fn(
+            Some(fn_name),
+            void_ty,
+            vec![],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                span: span(),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![mod_sym],
+                                    name: print_sym,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(msg_sym))],
+                                return_ty: MirType::semantic(void_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![mod_sym],
+                                    name: write_sym,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(msg_sym))],
+                                return_ty: MirType::semantic(void_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: span(),
+                },
+            }],
+        )],
+    };
+
+    let lir = lower_checked(&mir, &types, &interner);
+    let imports = import_names(&lir);
+    assert!(imports.contains(&SYMBOL_PROVIDER_CALL));
+    assert!(imports.contains(&SYMBOL_TEXT_CONCAT));
+    assert!(data_contains_bytes(&lir, b"consolum:dic"));
+    assert!(data_contains_bytes(&lir, b"\n"));
+    assert!(data_contains_bytes(&lir, b"hello"));
+}
+
+#[test]
+fn norma_fs_process_time_random_and_db_providers_lower_to_leaf_routes() {
+    let types = TypeTable::new();
+    let void_ty = types.primitive(Primitive::Void);
+    let str_ty = types.primitive(Primitive::String);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let int_ty = types.primitive(Primitive::Int);
+    let mut interner = Interner::new();
+    let fs_mod = interner.intern("norma:fs");
+    let proc_mod = interner.intern("norma:process");
+    let time_mod = interner.intern("norma:time");
+    let rand_mod = interner.intern("norma:random");
+    let db_mod = interner.intern("norma:db");
+    let write_fn = interner.intern("write_file");
+    let read_fn = interner.intern("read_file");
+    let exists_fn = interner.intern("exists");
+    let cwd_fn = interner.intern("cwd");
+    let mono_fn = interner.intern("monotonic");
+    let uuid_fn = interner.intern("uuid");
+    let exec_fn = interner.intern("execute");
+    let path_lit = interner.intern("\"/tmp/test.txt\"");
+    let data_lit = interner.intern("\"ok\"");
+    let sql_lit = interner.intern("\"SELECT 1\"");
+
+    let mir = MirProgram {
+        functions: vec![make_fn(
+            None,
+            int_ty,
+            vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: MirType::semantic(str_ty),
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: MirType::semantic(bool_ty),
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: MirType::semantic(int_ty),
+                    mutable: true,
+                    span: span(),
+                },
+            ],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                span: span(),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![fs_mod],
+                                    name: write_fn,
+                                }),
+                                args: vec![
+                                    MirOperand::Constant(MirConstant::String(path_lit)),
+                                    MirOperand::Constant(MirConstant::String(data_lit)),
+                                ],
+                                return_ty: MirType::semantic(void_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(0))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![fs_mod],
+                                    name: read_fn,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(path_lit))],
+                                return_ty: MirType::semantic(str_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(1))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![fs_mod],
+                                    name: exists_fn,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(path_lit))],
+                                return_ty: MirType::semantic(bool_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(0))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![proc_mod],
+                                    name: cwd_fn,
+                                }),
+                                args: vec![],
+                                return_ty: MirType::semantic(str_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![time_mod],
+                                    name: mono_fn,
+                                }),
+                                args: vec![],
+                                return_ty: MirType::semantic(int_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(0))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![rand_mod],
+                                    name: uuid_fn,
+                                }),
+                                args: vec![],
+                                return_ty: MirType::semantic(str_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![db_mod],
+                                    name: exec_fn,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(sql_lit))],
+                                return_ty: MirType::semantic(int_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(2),
+                    )))),
+                    span: span(),
+                },
+            }],
+        )],
+    };
+
+    let lir = lower_checked(&mir, &types, &interner);
+    let imports = import_names(&lir);
+    assert!(imports.contains(&SYMBOL_PROVIDER_CALL));
+    assert!(imports.contains(&SYMBOL_PROVIDER_CALL_TEXT_OR));
+    assert!(imports.contains(&SYMBOL_PROVIDER_CALL_I1_OR));
+    assert!(imports.contains(&SYMBOL_PROVIDER_CALL_I64_OR));
+    for route in [
+        b"solum:scribe".as_slice(),
+        b"solum:lege",
+        b"solum:exstat",
+        b"processus:sedes",
+        b"tempus:monotonicum",
+        b"aleator:uuid",
+        b"db:execute",
+    ] {
+        assert!(
+            data_contains_bytes(&lir, route),
+            "missing route data {:?}",
+            std::str::from_utf8(route)
+        );
+    }
+}
+
+#[test]
+fn main_args_and_list_of_strings_lower_to_arguments_import() {
+    let mut types = TypeTable::new();
+    let str_ty = types.primitive(Primitive::String);
+    let int_ty = types.primitive(Primitive::Int);
+    let str_list_ty = types.intern(Type::Array(str_ty));
+    let mut interner = Interner::new();
+    let proc_mod = interner.intern("processus");
+    let argv_sym = interner.intern("argv");
+    let lit = interner.intern("fallback");
+
+    let mir = MirProgram {
+        functions: vec![make_fn(
+            None,
+            int_ty,
+            vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: MirType::semantic(str_list_ty),
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: MirType::semantic(str_list_ty),
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: MirType::semantic(int_ty),
+                    mutable: true,
+                    span: span(),
+                },
+            ],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                span: span(),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(0))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Kernel(KernelModule::Process),
+                                    module: vec![proc_mod],
+                                    name: argv_sym,
+                                }),
+                                args: vec![],
+                                return_ty: MirType::semantic(str_list_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(1)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Array,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::String(lit),
+                                    )),
+                                ]),
+                                ty: MirType::semantic(str_list_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                                return_ty: MirType::semantic(int_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(2),
+                    )))),
+                    span: span(),
+                },
+            }],
+        )],
+    };
+
+    let lir = lower_checked(&mir, &types, &interner);
+    let imports = import_names(&lir);
+    assert!(imports.contains(&SYMBOL_ARGUMENTS));
+    assert!(data_contains_bytes(&lir, b"fallback"));
+}
+
+#[test]
+fn cli_dispatch_entry_record_and_subcommand_record_lower_cleanly() {
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let float_ty = types.primitive(Primitive::Float);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let str_ty = types.primitive(Primitive::String);
+    let bytes_ty = types.primitive(Primitive::Bytes);
+    let opt_int_ty = types.intern(Type::Option(int_ty));
+    let str_list_ty = types.intern(Type::Array(str_ty));
+
+    let mut interner = Interner::new();
+    let f_count = interner.intern("count");
+    let f_name = interner.intern("name");
+    let f_ratio = interner.intern("ratio");
+    let f_raw = interner.intern("raw");
+    let f_rest = interner.intern("rest");
+    let f_verbose = interner.intern("verbose");
+
+    let mut fields_map = std::collections::HashMap::default();
+    fields_map.insert(f_count, opt_int_ty);
+    fields_map.insert(f_name, str_ty);
+    fields_map.insert(f_ratio, float_ty);
+    fields_map.insert(f_raw, bytes_ty);
+    fields_map.insert(f_rest, str_list_ty);
+    fields_map.insert(f_verbose, bool_ty);
+    let record_ty = types.intern(Type::Record(fields_map));
+
+    let mut rec_desc = String::new();
+    for field in [
+        Field {
+            name: "count",
+            kind: Kind::Int,
+            source: Source::Option {
+                short: "n",
+                long: "count",
+                flag: false,
+            },
+            default: None,
+        },
+        Field {
+            name: "name",
+            kind: Kind::Text,
+            source: Source::Operand { rest: false },
+            default: None,
+        },
+        Field {
+            name: "ratio",
+            kind: Kind::Float,
+            source: Source::Option {
+                short: "r",
+                long: "ratio",
+                flag: false,
+            },
+            default: Some("1.5"),
+        },
+        Field {
+            name: "raw",
+            kind: Kind::Bytes,
+            source: Source::Option {
+                short: "b",
+                long: "raw",
+                flag: false,
+            },
+            default: Some("ok"),
+        },
+        Field {
+            name: "rest",
+            kind: Kind::Text,
+            source: Source::Operand { rest: true },
+            default: None,
+        },
+        Field {
+            name: "verbose",
+            kind: Kind::Bool,
+            source: Source::Option {
+                short: "v",
+                long: "verbose",
+                flag: true,
+            },
+            default: Some("false"),
+        },
+    ] {
+        field.encode(&mut rec_desc);
+    }
+    let mut dispatch_desc = String::new();
+    encode_native_dispatch(&mut dispatch_desc, "", [&["run"][..], &["help"][..]]);
+
+    let dispatch_sym = interner.intern(radix_runtime_contract::clif_cli::DISPATCH_PROVIDER);
+    let record_sym = interner.intern(radix_runtime_contract::clif_cli::RECORD_PROVIDER);
+    let sub_sym = interner.intern(radix_runtime_contract::clif_cli::SUBCOMMAND_RECORD_PROVIDER);
+    let rec_desc_sym = interner.intern(&rec_desc);
+    let dispatch_desc_sym = interner.intern(&dispatch_desc);
+
+    let mir = MirProgram {
+        functions: vec![make_fn(
+            None,
+            int_ty,
+            vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: MirType::semantic(int_ty),
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: MirType::semantic(record_ty),
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: MirType::semantic(record_ty),
+                    mutable: true,
+                    span: span(),
+                },
+            ],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                span: span(),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(0))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Kernel(KernelModule::Process),
+                                    module: vec![],
+                                    name: dispatch_sym,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(
+                                    dispatch_desc_sym,
+                                ))],
+                                return_ty: MirType::semantic(int_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(1))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Kernel(KernelModule::Process),
+                                    module: vec![],
+                                    name: record_sym,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(rec_desc_sym))],
+                                return_ty: MirType::semantic(record_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Kernel(KernelModule::Process),
+                                    module: vec![],
+                                    name: sub_sym,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(rec_desc_sym))],
+                                return_ty: MirType::semantic(record_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    )))),
+                    span: span(),
+                },
+            }],
+        )],
+    };
+
+    let lir = lower_checked(&mir, &types, &interner);
+    let imports = import_names(&lir);
+    for sym in [
+        SYMBOL_CLI_DISPATCH,
+        SYMBOL_CLI_ENTRY_RECORD,
+        SYMBOL_CLI_SUBCOMMAND_RECORD,
+        SYMBOL_CLI_RECORD_FIELD_BITS,
+        SYMBOL_CLI_RECORD_FIELD_OPT_TAG,
+        SYMBOL_CLI_RECORD_FIELD_OPT_BITS,
+        SYMBOL_CLI_RECORD_FIELD_BYTES,
+        SYMBOL_CLI_RECORD_FIELD_ARRAY,
+    ] {
+        assert!(imports.contains(&sym), "missing import {sym}");
+    }
+    assert!(data_contains_bytes(&lir, dispatch_desc.as_bytes()));
+    assert!(data_contains_bytes(&lir, rec_desc.as_bytes()));
+}
+
+#[test]
+fn unlinked_pure_faber_provider_refuses_explicitly_with_route_name() {
+    let types = TypeTable::new();
+    let str_ty = types.primitive(Primitive::String);
+    let mut interner = Interner::new();
+    let json_mod = interner.intern("norma:json");
+    let parse_sym = interner.intern("parse");
+    let raw = interner.intern("\"{}\"");
+
+    let mir = MirProgram {
+        functions: vec![make_fn(
+            None,
+            str_ty,
+            vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: MirType::semantic(str_ty),
+                mutable: true,
+                span: span(),
+            }],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                span: span(),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Provider(MirProvider {
+                                kind: MirProviderKind::Package,
+                                module: vec![json_mod],
+                                name: parse_sym,
+                            }),
+                            args: vec![MirOperand::Constant(MirConstant::String(raw))],
+                            return_ty: MirType::semantic(str_ty),
+                        },
+                    },
+                    span: span(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    )))),
+                    span: span(),
+                },
+            }],
+        )],
+    };
+
+    let ctx = empty_ctx(&types, &interner);
+    let validated = ValidatedMir::new(mir, ctx).expect("MIR validates");
+    let err = lower_program(&validated).expect_err("unlinked norma:json must refuse");
+    assert!(matches!(
+        err,
+        LowerError::Unsupported {
+            feature: "runtime-call-provider",
+            context,
+        } if context.contains("norma:json::parse")
+    ));
+}
+
+#[test]
+fn panic_on_union_fault_and_bounded_string_and_channel_scalar_lower_cleanly() {
+    let mut types = TypeTable::new();
+    let void_ty = types.primitive(Primitive::Void);
+    let never_ty = types.primitive(Primitive::Never);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let str_ty = types.primitive(Primitive::String);
+    let cap_id = types.intern_index(radix_types::IndexExpr::Literal(64));
+    let bounded_str = types.intern(Type::BoundedString { capacity: cap_id });
+    let variant_def = radix_hir::DefId(9001);
+    let fault_struct = types.intern(Type::Struct(variant_def));
+    let union_ty = types.intern(Type::Union(vec![fault_struct]));
+
+    let mut interner = Interner::new();
+    let path_field = interner.intern("path");
+    let route = interner.intern("consolum:desinit");
+
+    let mut ctx = empty_ctx(&types, &interner);
+    ctx.struct_field_order.insert(variant_def, vec![path_field]);
+    let mut sf = std::collections::HashMap::default();
+    sf.insert(path_field, MirType::semantic(str_ty));
+    ctx.struct_fields.insert(variant_def, sf);
+    ctx.display_names.insert(variant_def, "NotFound".to_owned());
+
+    let mir = MirProgram {
+        functions: vec![make_fn(
+            None,
+            void_ty,
+            vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: MirType::semantic(union_ty),
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: MirType::semantic(bounded_str),
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: MirType::semantic(str_ty),
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(3),
+                    name: None,
+                    ty: MirType::semantic(bool_ty),
+                    mutable: true,
+                    span: span(),
+                },
+            ],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                span: span(),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::ChannelOpen,
+                                args: vec![MirOperand::Constant(MirConstant::String(route))],
+                                return_ty: MirType::semantic(str_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(3))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Convert(radix_mir::MirConversion {
+                                    store: None,
+                                    flavor: radix_mir::MirConversionFlavor::Cast,
+                                    source_ty: MirType::semantic(str_ty),
+                                    target_ty: MirType::semantic(bool_ty),
+                                    params: vec![],
+                                    recovery: None,
+                                    recovery_block: None,
+                                    struct_defaults: vec![],
+                                }),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                                return_ty: MirType::semantic(bool_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Panic,
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                                return_ty: MirType::semantic(never_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: span(),
+                },
+            }],
+        )],
+    };
+
+    let validated = ValidatedMir::new(mir, ctx).expect("MIR validates");
+    let lir = lower_program(&validated).expect("LIR lowering should succeed");
+    validate(&lir).expect("LIR validates");
+    assert!(data_contains_bytes(&lir, b"NotFound"));
+    let imports = import_names(&lir);
+    assert!(imports.contains(&radix_abi::SYMBOL_SERMO_MATERIALIZE_VALOR));
+    assert!(imports.contains(&radix_abi::SYMBOL_VALOR_GET_I1_OR));
+    assert!(imports.contains(&radix_abi::SYMBOL_TRAP));
+}
