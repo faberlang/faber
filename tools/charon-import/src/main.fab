@@ -8,23 +8,53 @@ locale = "en"
 
 import from "norma:console"
 
+import from "norma:crypto"
+
+import from "norma:encoding"
+
 import from "norma:fs"
 
 import from "norma:process"
 
+import from "./adapter"
+
 import from "./admit"
+
+import from "./admit_iter_borrow"
+
+import from "./alignment_import"
+
+import from "./calendar_import"
 
 import from "./cli"
 
 import from "./diagnostic"
 
+import from "./elide_temps"
+
+import from "./generics"
+
+import from "./hamming_import"
+
 import from "./index"
 
+import from "./inventory"
+
+import from "./lexer_import"
+
 import from "./lower_calls"
+
+import from "./lower_closure"
+
+import from "./lower_loop"
+
+import from "./naming"
 
 import from "./package_emit"
 
 import from "./reach"
+
+import from "./revision_diff"
 
 import from "./validate"
 
@@ -62,8 +92,245 @@ fn file_paths_of(list<package_emit.GeneratedFileDigest> digests) → list<string
     return paths
 }
 
+fn write_stdout_or_exit(string text) → void {
+    do {
+        console.write_line(text)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}
+
+fn sha256_hex_text(string text) → string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        panic "charon-import: failed to compute SHA-256 digest: §"(err)
+    }
+}
+
+fn read_optional_notice(string ∪ none notice_path, int max_bytes) → string ∪ none {
+    if notice_path ≡ null then return null
+
+    if ¬ fs.exists(notice_path) or fs.is_directory(notice_path) {
+        fail_and_exit(diagnostic.make_diagnostic("intake", "missing_notice", notice_path, null, "notice file does not exist or is a directory: §"(notice_path)), diagnostic.EXIT_NO_INPUT)
+    }
+
+    do {
+        let int sz ← fs.byte_length(notice_path)
+
+        if sz ≻ max_bytes {
+            fail_and_exit(diagnostic.make_diagnostic("intake", "file_too_large", notice_path, null, "notice file exceeds --max-bytes limit (§ > §)"(sz, max_bytes)), diagnostic.EXIT_DATA_ERR)
+        }
+
+        return fs.read_file<string>(notice_path)
+    }
+    catch err {
+        fail_and_exit(diagnostic.make_diagnostic("intake", "unreadable_notice", notice_path, null, "failed to read notice file: §"(err)), diagnostic.EXIT_NO_INPUT)
+    }
+}
+
+fn run_diff(cli.CliOptions opts) → never {
+    let string prev_dir ← opts.previous ⁇ ""
+    let string cand_dir ← opts.candidate ⁇ ""
+    let revision_diff.RevisionDiffReport report ← revision_diff.compare_revisions(prev_dir, cand_dir, revision_diff.default_compare_options())
+    let revision_diff.ApplyGuardResult guard ← revision_diff.check_apply_guard(report)
+    let string rendered ← when opts.format ≡ "markdown" then revision_diff.format_review_markdown(report) else revision_diff.report_to_json(report)
+    write_stdout_or_exit(rendered)
+
+    if report.safe_to_apply and ¬ guard.refused {
+        process.exit_process(diagnostic.EXIT_OK)
+    }
+
+    process.exit_process(1)
+}
+
+fn run_profile_import(cli.CliOptions opts, string profile) → never {
+    if profile ≡ "calendar" {
+        let calendar_import.CalendarImportOptions cal_opts ← calendar_import.CalendarImportOptions { input ← opts.input, roots ← opts.roots, extra_exports ← opts.exports, dest ← opts.dest, record ← opts.record, package_name ← opts.package_name, faber_bin ← null, max_bytes ← opts.max_bytes, max_depth ← opts.max_depth }
+        let calendar_import.CalendarImportResult res ← calendar_import.run_calendar_import(cal_opts)
+
+        if ¬ res.ok {
+            let diagnostic.Diagnostic diag ← when res.diagnostics.length() ≻ 0 then res.diagnostics[0] else diagnostic.make_diagnostic("calendar", "import_failed", opts.roots[0], null, "calendar import failed")
+            fail_and_exit(diag, res.exit_code)
+        }
+
+        let string envelope ← diagnostic.translate_success_to_json(opts.command, res.package_name, res.dest, res.report_path, opts.roots, res.ordered_typed_ids, res.exported_names, file_paths_of(res.generated_files), res.report_sha256)
+        write_stdout_or_exit(envelope)
+        process.exit_process(diagnostic.EXIT_OK)
+    }
+
+    if profile ≡ "lexer" {
+        let string ∪ none rec_path ← opts.record
+
+        if rec_path ≡ null {
+            fail_and_exit(diagnostic.make_diagnostic("cli", "invalid_arguments", null, null, "`--profile lexer` requires `--record <provenance-json>`"), diagnostic.EXIT_USAGE)
+        }
+
+        let string pkg_name ← opts.package_name ⁇ lexer_import.DEFAULT_LEXER_PACKAGE
+        let lexer_import.LexerImportResult res ← lexer_import.import_lexer_predicate(opts.input, rec_path, opts.dest, pkg_name, opts.roots[0], null)
+
+        if ¬ res.ok {
+            let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic("lexer", "import_failed", opts.roots[0], null, "lexer import failed")
+            fail_and_exit(diag, res.exit_code)
+        }
+
+        let string envelope ← diagnostic.translate_success_to_json(opts.command, res.package_name, res.dest, res.report_path, opts.roots, opts.roots, res.exported_names, [package_emit.MANIFEST_FILE_NAME, package_emit.GENERATED_REL, lexer_import.LIMITATIONS_FILE_NAME], res.report_sha256)
+        write_stdout_or_exit(envelope)
+        process.exit_process(diagnostic.EXIT_OK)
+    }
+
+    if profile ≡ "alignment" {
+        let string pkg_name ← opts.package_name ⁇ "alignment-lib"
+        let alignment_import.AlignmentImportRequest req ← alignment_import.AlignmentImportRequest { input_path ← opts.input, record_path ← opts.record, roots ← opts.roots, dest ← opts.dest, package_name ← pkg_name, locale ← "en", max_bytes ← opts.max_bytes, max_depth ← opts.max_depth, faber_bin ← null }
+        let alignment_import.AlignmentImportResult res ← alignment_import.import_alignment_package(req)
+
+        if ¬ res.ok or res.emitted ≡ null {
+            let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic("alignment", "import_failed", opts.roots[0], null, "alignment import failed")
+            fail_and_exit(diag, res.exit_code)
+        }
+
+        let package_emit.EmitResult emitted ← res.emitted
+        let string envelope ← diagnostic.translate_success_to_json(opts.command, emitted.package_name, emitted.dest, emitted.report_path, opts.roots, res.resolved_root_ids, emitted.exported_names, file_paths_of(emitted.generated_files), emitted.report_sha256)
+        write_stdout_or_exit(envelope)
+        process.exit_process(diagnostic.EXIT_OK)
+    }
+
+    if profile ≡ "hamming" {
+        let hamming_import.HammingImportOptions base_opts ← hamming_import.default_hamming_import_options(opts.input, opts.record, opts.notice, opts.dest)
+        let string pkg_name ← opts.package_name ⁇ base_opts.package_name
+        let hamming_import.HammingImportOptions h_opts ← hamming_import.HammingImportOptions { llbc_path ← opts.input, provenance_path ← opts.record, notice_path ← opts.notice, dest_dir ← opts.dest, package_name ← pkg_name, locale ← "en", max_bytes ← opts.max_bytes, max_depth ← opts.max_depth, expected_pointer_width ← base_opts.expected_pointer_width, faber_bin ← null }
+        let hamming_import.HammingImportResult res ← hamming_import.import_hamming_package(h_opts)
+
+        if ¬ res.ok {
+            let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic("hamming", "import_failed", null, null, "hamming import failed")
+            fail_and_exit(diag, res.exit_code)
+        }
+
+        mut list<string> exported ← []
+
+        if res.specialization ≢ null {
+            exported.append(res.specialization.entry_faber_name)
+        }
+
+        let string envelope ← diagnostic.translate_success_to_json(opts.command, res.package_name, res.dest, res.report_path, opts.roots, opts.roots, exported, res.generated_files, res.import_report_sha256)
+        write_stdout_or_exit(envelope)
+        process.exit_process(diagnostic.EXIT_OK)
+    }
+
+    let string pkg_name ← opts.package_name ⁇ "closure-lib"
+    let lower_closure.ClosureImportResult res ← lower_closure.import_noncapturing_closure(opts.input, opts.record, opts.dest, pkg_name, opts.roots[0], null)
+
+    if ¬ res.ok {
+        let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic("closure", "import_failed", opts.roots[0], null, "closure import failed")
+        fail_and_exit(diag, res.exit_code)
+    }
+
+    let string envelope ← diagnostic.translate_success_to_json(opts.command, res.package_name, res.dest, res.report_path, opts.roots, opts.roots, res.exported_names, [package_emit.MANIFEST_FILE_NAME, package_emit.GENERATED_REL], res.report_sha256)
+    write_stdout_or_exit(envelope)
+    process.exit_process(diagnostic.EXIT_OK)
+}
+
+fn check_iter_borrows_or_exit(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph, int expected_width) → void {
+    let int ∪ none maybe_width ← when expected_width ≻ 0 then expected_width else null
+    let generics.TargetWidthResult tw ← generics.resolve_target_width(llbc_tree, maybe_width)
+
+    if tw.error ≢ null or tw.info ≡ null {
+        let diagnostic.Diagnostic diag ← when tw.error ≢ null then tw.error else diagnostic.make_diagnostic(generics.STAGE_GENERICS, "missing_target_info", null, null, "failed to resolve target pointer width for iterator borrow check")
+        fail_and_exit(diag, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let admit_iter_borrow.IterBorrowReport iter_report ← admit_iter_borrow.classify_iter_borrows(llbc_tree, decl_index, graph, tw.info)
+
+    if ¬ iter_report.admitted {
+        let diagnostic.Diagnostic diag ← when iter_report.diagnostics.length() ≻ 0 then iter_report.diagnostics[0] else diagnostic.make_diagnostic(admit_iter_borrow.STAGE_ITER_BORROW, "iter_borrow_refused", null, null, "iterator borrow check refused reachable item")
+        fail_and_exit(diag, diagnostic.EXIT_DATA_ERR)
+    }
+}
+
+fn try_lower_loops(value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, list<string> resolved_ids) → string ∪ none {
+    if resolved_ids.length() ≡ 0 then return null
+
+    mut list<lower_loop.LoopFn> funcs ← []
+
+    for from resolved_ids let fid {
+        let lower_loop.LoopLowerResult lr ← lower_loop.lower_loop_function(llbc_tree, decl_index, item_names, fid, true)
+
+        if ¬ lr.ok or lr.func ≡ null then return null
+
+        funcs.append(lr.func)
+    }
+
+    return lower_loop.render_loop_module(funcs)
+}
+
+fn maybe_elide_source(string source, bool enabled) → string {
+    if ¬ enabled then return source
+
+    let elide_temps.ElisionResult elided ← elide_temps.elide_generated_source(source, package_emit.GENERATED_REL, empty)
+
+    if ¬ elided.ok {
+        fail_and_exit(diagnostic.make_diagnostic("elide", "elision_failed", package_emit.GENERATED_REL, null, elided.error ⁇ "failed to elide compiler temporaries"), diagnostic.EXIT_DATA_ERR)
+    }
+
+    return elided.after_source
+}
+
+fn exported_names_of(naming.ItemNameTable item_names) → list<string> {
+    mut list<string> names ← []
+
+    for from item_names.entries let entry {
+        if entry.is_public_export {
+            names.append(entry.faber_name)
+        }
+    }
+
+    return sort via asc from names
+}
+
+fn emit_via_inventory(cli.CliOptions opts, package_emit.EmitRequest req, value ∪ none record_tree, list<string> resolved_ids) → never {
+    let string ∪ none notice_text ← read_optional_notice(opts.notice, opts.max_bytes)
+    mut list<inventory.OriginNoticeInput> origins ← when record_tree ≢ null then inventory.origins_from_provenance_record(record_tree, notice_text) else inventory.origins_from_source_identity(req.source_identity, notice_text)
+
+    if notice_text ≢ null and origins.length() ≡ 0 {
+        origins.append(inventory.OriginNoticeInput { origin_id ← req.package_name, crate_name ← req.source_identity.crate_name, version ← null, revision ← req.source_identity.crate_source_sha256, source_url ← null, license_id ← null, attribution ← null, notice_text ← notice_text, notice_rel_path ← null, expected_sha256 ← req.source_identity.notice_sha256, source_prefix ← req.source_identity.crate_name })
+    }
+
+    let string manifest ← package_emit.render_library_manifest(req.package_name, req.locale, req.tool_settings.faber_targets)
+    let list<package_emit.GeneratedFileDigest> file_digests ← [package_emit.GeneratedFileDigest { path ← package_emit.MANIFEST_FILE_NAME, byte_length ← manifest.length(), sha256 ← sha256_hex_text(manifest) }, package_emit.GeneratedFileDigest { path ← package_emit.GENERATED_REL, byte_length ← req.generated_source.length(), sha256 ← sha256_hex_text(req.generated_source) }]
+    let string report_json ← package_emit.build_import_report_json(req, file_digests)
+    let string report_sha256 ← sha256_hex_text(report_json)
+    let list<inventory.GeneratedFileInput> gen_files ← [inventory.GeneratedFileInput { rel_path ← package_emit.MANIFEST_FILE_NAME, content ← manifest, origin_id ← null }, inventory.GeneratedFileInput { rel_path ← package_emit.GENERATED_REL, content ← req.generated_source, origin_id ← null }, inventory.GeneratedFileInput { rel_path ← package_emit.REPORT_FILE_NAME, content ← report_json, origin_id ← null }]
+    let inventory.InventoryRequest inv_req ← inventory.InventoryRequest { package_name ← req.package_name, dest ← req.dest, locale ← req.locale, tool_name ← req.tool_settings.tool_name, tool_version ← req.tool_settings.tool_version, origins ← origins, generated_files ← gen_files, item_names ← req.item_names, reach_graph ← req.reach_graph, adapter_report ← req.adapter_report, explicit_item_origins ← empty, strict_provenance ← false, allow_update ← opts.allow_update, source_llbc_sha256 ← req.source_identity.llbc_sha256, charon_version ← req.source_identity.charon_version }
+    let inventory.InventoryResult inv_res ← inventory.emit_package_with_inventory(inv_req)
+
+    if ¬ inv_res.ok {
+        let diagnostic.Diagnostic diag ← when inv_res.error ≢ null then inv_res.error else diagnostic.make_diagnostic(inventory.STAGE_INVENTORY, "inventory_emit_failed", req.package_name, null, "failed to emit inventory-managed package")
+        fail_and_exit(diag, inv_res.exit_code)
+    }
+
+    mut list<string> emitted_paths ← []
+
+    for from inv_res.files let f {
+        if f.ownership ≡ inventory.OWNERSHIP_GENERATED or f.ownership ≡ inventory.OWNERSHIP_NOTICE {
+            emitted_paths.append(f.path)
+        }
+    }
+
+    let string envelope ← diagnostic.translate_success_to_json(opts.command, inv_res.package_name, inv_res.dest, fs.join([inv_res.dest, package_emit.REPORT_FILE_NAME]), opts.roots, resolved_ids, exported_names_of(req.item_names), emitted_paths, report_sha256)
+    write_stdout_or_exit(envelope)
+    process.exit_process(diagnostic.EXIT_OK)
+}
+
 fn run_translate(cli.CliOptions opts, validate.ValidatedInput summary, value llbc_tree, value ∪ none record_tree, index.DeclIndex decl_index, list<string> resolved_ids) → never {
     let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolved_ids)
+    let int ∪ none expected_width ← when summary.pointer_width ≻ 0 then summary.pointer_width else null
+    let generics.GenericResolutionReport gen_report ← generics.resolve_concrete_instances(llbc_tree, decl_index, resolved_ids, expected_width)
     let admit.AdmissionPolicy policy ← admit.default_scalar_policy()
     let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, graph, policy)
 
@@ -72,18 +339,44 @@ fn run_translate(cli.CliOptions opts, validate.ValidatedInput summary, value llb
         fail_and_exit(diag, diagnostic.EXIT_DATA_ERR)
     }
 
-    let lower_calls.LoweredCallUnit lowered ← lower_calls.lower_call_unit(llbc_tree, decl_index, resolved_ids, "en")
+    if opts.iter_borrow {
+        check_iter_borrows_or_exit(llbc_tree, decl_index, graph, summary.pointer_width)
+    }
 
-    if ¬ lowered.ok {
-        let diagnostic.Diagnostic diag ← when lowered.diagnostics.length() ≻ 0 then lowered.diagnostics[0] else diagnostic.make_diagnostic("lower", "lowering_failed", opts.roots[0], null, "failed to lower selected roots")
+    let int eff_width ← when gen_report.target_width ≢ null then gen_report.target_width.pointer_width_bits else summary.pointer_width
+    let adapter.AdapterPlan adp_plan ← adapter.AdapterPlan { prefer_included_bodies ← true, included_body_ids ← graph.bodies, charon_version ← summary.charon_version, pointer_width_bits ← eff_width }
+    let adapter.AdapterResolutionReport adp_report ← adapter.resolve_adapters(graph, decl_index, adapter.AdapterRegistry { entries ← [] }, adp_plan)
+
+    if ¬ adp_report.ok {
+        let diagnostic.Diagnostic diag ← when adp_report.blockers.length() ≻ 0 then adp_report.blockers[0] else diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, adapter.REASON_UNMAPPED, opts.roots[0], null, "adapter resolution failed")
         fail_and_exit(diag, diagnostic.EXIT_DATA_ERR)
     }
 
+    let lower_calls.LoweredCallUnit lowered ← lower_calls.lower_call_unit(llbc_tree, decl_index, resolved_ids, "en")
+    mut string generated_source ← lowered.faber_source
+
+    if ¬ lowered.ok {
+        let string ∪ none loop_src ← try_lower_loops(llbc_tree, decl_index, lowered.item_names, resolved_ids)
+
+        if loop_src ≡ null {
+            let diagnostic.Diagnostic diag ← when lowered.diagnostics.length() ≻ 0 then lowered.diagnostics[0] else diagnostic.make_diagnostic("lower", "lowering_failed", opts.roots[0], null, "failed to lower selected roots")
+            fail_and_exit(diag, diagnostic.EXIT_DATA_ERR)
+        }
+
+        generated_source ← loop_src
+    }
+
+    let string final_source ← maybe_elide_source(generated_source, opts.elide_temps)
     let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
     let string pkg_name ← package_emit.derive_package_name(opts.package_name, src_id.crate_name, opts.roots)
     let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", opts.max_bytes, opts.max_depth, policy.name)
     let list<package_emit.RootSelection> root_sels ← build_root_selections(opts.roots, resolved_ids)
-    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← pkg_name, dest ← opts.dest, locale ← "en", selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← lowered.item_names, reach_graph ← lowered.reach_graph, admission_report ← admission, adapter_report ← null, generated_source ← lowered.faber_source, faber_bin ← null }
+    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← pkg_name, dest ← opts.dest, locale ← "en", selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← lowered.item_names, reach_graph ← lowered.reach_graph, admission_report ← admission, adapter_report ← adp_report, generated_source ← final_source, faber_bin ← null }
+
+    if opts.allow_update or opts.notice ≢ null {
+        emit_via_inventory(opts, req, record_tree, resolved_ids)
+    }
+
     let package_emit.EmitResult emitted ← package_emit.emit_verified_package(req)
 
     if ¬ emitted.ok {
@@ -92,15 +385,7 @@ fn run_translate(cli.CliOptions opts, validate.ValidatedInput summary, value llb
     }
 
     let string envelope ← diagnostic.translate_success_to_json(opts.command, emitted.package_name, emitted.dest, emitted.report_path, opts.roots, resolved_ids, emitted.exported_names, file_paths_of(emitted.generated_files), emitted.report_sha256)
-
-    do {
-        console.write_line(envelope)
-    }
-    catch err {
-        let _ ? ← err
-        process.exit_process(1)
-    }
-
+    write_stdout_or_exit(envelope)
     process.exit_process(diagnostic.EXIT_OK)
 }
 
@@ -120,15 +405,18 @@ main {
     }
 
     if opts.command ≡ "help" {
-        do {
-            console.write_line(cli.usage_text())
-        }
-        catch err {
-            let _ ? ← err
-            process.exit_process(1)
-        }
-
+        write_stdout_or_exit(cli.usage_text())
         process.exit_process(diagnostic.EXIT_OK)
+    }
+
+    if opts.command ≡ "diff" {
+        run_diff(opts)
+    }
+
+    let string ∪ none profile ← opts.profile
+
+    if (opts.command ≡ "translate" or opts.command ≡ "import") and profile ≢ null and profile ≢ "scalar" {
+        run_profile_import(opts, profile)
     }
 
     let validate.ValidationResult checked ← validate.validate_inputs(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
@@ -145,10 +433,12 @@ main {
         fail_and_exit(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no summary"), diagnostic.EXIT_DATA_ERR)
     }
 
-    let diagnostic.Diagnostic ∪ none dest_err ← validate_destination_fresh(opts.dest)
+    if ¬ opts.allow_update {
+        let diagnostic.Diagnostic ∪ none dest_err ← validate_destination_fresh(opts.dest)
 
-    if dest_err ≢ null {
-        fail_and_exit(dest_err, diagnostic.EXIT_USAGE)
+        if dest_err ≢ null {
+            fail_and_exit(dest_err, diagnostic.EXIT_USAGE)
+        }
     }
 
     let index.DeclIndex decl_index ← index.build_index(llbc_tree)
@@ -164,15 +454,12 @@ main {
     }
 
     let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolution.resolved_ids)
+
+    if opts.iter_borrow {
+        check_iter_borrows_or_exit(llbc_tree, decl_index, graph, summary.pointer_width)
+    }
+
     let string envelope ← diagnostic.reach_inspection_to_json(opts.input, summary.input_kind, opts.roots, resolution.resolved_ids, opts.dest, opts.record, summary.charon_version, summary.schema_version, summary.target, summary.pointer_width, summary.overflow_checks, summary.fun_decl_count, summary.type_decl_count, decl_index.counts.global_count, summary.byte_length, summary.max_depth_seen, summary.sha256, summary.digest_verified, index.inventory_to_value(decl_index), reach.reach_to_value(graph))
-
-    do {
-        console.write_line(envelope)
-    }
-    catch err {
-        let _ ? ← err
-        process.exit_process(1)
-    }
-
+    write_stdout_or_exit(envelope)
     process.exit_process(diagnostic.EXIT_OK)
 }

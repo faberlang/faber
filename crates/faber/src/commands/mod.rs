@@ -99,6 +99,11 @@ pub(crate) mod init;
 #[path = "init_test.rs"]
 mod init_test;
 mod ir_cache_driver;
+#[cfg(feature = "hir-fhir")]
+mod ir_cache_output;
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "ir_cache_output_test.rs"]
+mod ir_cache_output_test;
 mod ir_cache_transport;
 #[cfg(test)]
 #[path = "ir_cache_transport_test.rs"]
@@ -2253,6 +2258,7 @@ fn maybe_dispatch_wasm_browser_product(args: &crate::cli::BuildArgs) {
                 library_home,
                 false,
                 false,
+                args.no_ir_cache,
             )
             .map_err(|failure| {
                 Box::new(

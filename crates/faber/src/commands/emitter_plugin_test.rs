@@ -1595,6 +1595,7 @@ fn lean_plugin_requesting_hir_and_air_caches_lean_model() {
                 library_home: None,
                 rational: None,
                 preflight_package: None,
+                deferred_preflight: None,
             },
             Tier::preparation_available,
             &canned_prepare,
@@ -2334,8 +2335,16 @@ fn wasm_browser_package_build_publishes_glue_and_refuses_unknown_import() {
     with_mock_env(dir.path(), &dir.path().join("received"), None, |_| {
         for setting in ["", "[target.wasm]\nbrowser = false"] {
             std::fs::write(package.join("faber.toml"), manifest(setting)).unwrap();
-            let artifact =
-                external_build("wasm", package.to_str().unwrap(), &out, true, None, false).unwrap();
+            let artifact = external_build(
+                "wasm",
+                package.to_str().unwrap(),
+                &out,
+                true,
+                None,
+                false,
+                false,
+            )
+            .unwrap();
             assert_eq!(artifact, out.join("pkg.wasm"));
             assert!(!out.join("browser.mjs").exists());
         }
@@ -2345,8 +2354,16 @@ fn wasm_browser_package_build_publishes_glue_and_refuses_unknown_import() {
                 manifest(&format!("[target.{spelling}]\nbrowser = true")),
             )
             .unwrap();
-            let artifact =
-                external_build("wasm", package.to_str().unwrap(), &out, true, None, false).unwrap();
+            let artifact = external_build(
+                "wasm",
+                package.to_str().unwrap(),
+                &out,
+                true,
+                None,
+                false,
+                false,
+            )
+            .unwrap();
             assert_eq!(artifact, out.join("browser.mjs"));
             assert!(
                 std::fs::read_to_string(&artifact)
@@ -2361,8 +2378,16 @@ fn wasm_browser_package_build_publishes_glue_and_refuses_unknown_import() {
             b"\0asm\x01\0\0\0\x01\x04\x01\x60\x00\x00\x02\x09\x01\x03bad\x01x\x00\x00",
         )
         .unwrap();
-        let error =
-            external_build("wasm", package.to_str().unwrap(), &out, true, None, false).unwrap_err();
+        let error = external_build(
+            "wasm",
+            package.to_str().unwrap(),
+            &out,
+            true,
+            None,
+            false,
+            false,
+        )
+        .unwrap_err();
         assert_eq!(error.status, faber_cli::exit_status::DATA_ERROR);
         assert!(error.rendered);
         assert_eq!(std::fs::read(out.join("browser.mjs")).unwrap(), previous);

@@ -1,0 +1,216 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end CLI verification for the unified `charon-import` and `charon-diff` entry points (Issue #591).
+# Exercises:
+#   - `charon-import translate --profile calendar|lexer|alignment|hamming|closure`
+#   - `charon-import translate --iter-borrow --elide-temps` (with non-null `adapters` in `import-report.json`)
+#   - `charon-import translate --notice` + `--allow-update` via `inventory.fab`
+#   - `charon-import diff --previous ... --candidate ... --format json|markdown` via `revision_diff.fab`
+#   - `charon-diff --stage-report ... --format json|markdown` via `stage_report.fab`
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_fsh_binary() → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", "fsh"]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `fsh` binary"
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which fsh` failed"
+    }
+
+    return out
+}
+
+fn run_cli(string fsh_bin, string entry_path, list<string> cli_args) → RunResult ⇥ string {
+    mut list<string> argv ← [fsh_bin, entry_path]
+
+    for from cli_args let arg {
+        argv.append(arg)
+    }
+
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute `§`"(entry_path)
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn expect_ok(RunResult res, string label) → value ⇥ string {
+    if res.status ≢ 0 {
+        throw "§ failed (exit §):\nstdout: §\nstderr: §"(label, res.status, res.stdout, res.stderr)
+    }
+
+    let json doc ← json_codec.parse(res.stdout.trim())
+    let value tree ← doc ↦ value
+
+    if ¬ value.is_map(tree) {
+        throw "§: expected JSON object on stdout"(label)
+    }
+
+    return tree
+}
+
+fn require_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read `§`"(path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write `§`"(path)
+    }
+}
+
+fn cleanup_temp(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn sample_receipt_json() → string {
+    return «{↵  "schema_version": 1,↵  "suite_id": "cli-smoke",↵  "issue": 591,↵  "source_fixture": "fixtures/charon/scalar/scalar.llbc.json",↵  "source_provenance": "fixtures/charon/scalar/scalar.provenance.json",↵  "entry_points": [↵    {↵      "item_id": "demo::id_i32",↵      "extraction": "succeeded",↵      "extraction_reason": "",↵      "translation": "succeeded",↵      "translation_reason": "",↵      "build": "succeeded",↵      "build_reason": ""↵    }↵  ],↵  "included_helpers": [],↵  "opaque_dependencies": [],↵  "cases": [↵    {↵      "case_id": "id_zero",↵      "path": "cli-smoke",↵      "outcome": "succeeded",↵      "count": 1,↵      "reason": "",↵      "item": "demo::id_i32"↵    }↵  ]↵}↵»
+}
+
+fn verify_profiles(string fsh_bin, string import_entry, string tmp_dir) → void ⇥ string {
+    let string cal_dest ← fs.join([tmp_dir, "pkg-calendar"])
+    let value cal_obj ← expect_ok(run_cli(fsh_bin, import_entry, ["translate", "--profile", "calendar", "--input", "fixtures/charon/calendar/expanded.llbc.json", "--record", "fixtures/charon/calendar/expanded.provenance.json", "--root", "time_core::util::days_in_year", "--export", "time_core::util::is_leap_year", "--package-name", "time-core-calendar", "--dest", cal_dest]), "profile calendar")
+    require_true(value.get(cal_obj, "ok") ↦ bool ⊥ false, "calendar ok")
+    require_true(fs.exists(fs.join([cal_dest, "charon-inventory.json"])), "calendar inventory exists")
+    console.out ⇇ "ok 1/7 unified charon-import --profile calendar (time-core)\n"
+
+    let string lex_dest ← fs.join([tmp_dir, "pkg-lexer"])
+    let value lex_obj ← expect_ok(run_cli(fsh_bin, import_entry, ["translate", "--profile", "lexer", "--input", "fixtures/charon/lexer/bidi.llbc.json", "--record", "fixtures/charon/lexer/provenance.json", "--root", "radix_lexer::scan::is_trojan_bidi_control", "--package-name", "radix-lexer-bidi", "--dest", lex_dest]), "profile lexer")
+    require_true(value.get(lex_obj, "ok") ↦ bool ⊥ false, "lexer ok")
+    require_true(fs.exists(fs.join([lex_dest, "lexer-limitations.json"])), "lexer limitations exists")
+    console.out ⇇ "ok 2/7 unified charon-import --profile lexer (lexer-bidi)\n"
+
+    let string align_dest ← fs.join([tmp_dir, "pkg-alignment"])
+    let value align_obj ← expect_ok(run_cli(fsh_bin, import_entry, ["translate", "--profile", "alignment", "--input", "fixtures/charon/alignment/alignment.llbc.json", "--record", "fixtures/charon/alignment/provenance.json", "--root", "charon_alignment_fixture::align_up_u32", "--root", "charon_alignment_fixture::align_up_u64", "--package-name", "macho-alignment", "--dest", align_dest]), "profile alignment")
+    require_true(value.get(align_obj, "ok") ↦ bool ⊥ false, "alignment ok")
+    require_true(fs.exists(fs.join([align_dest, "src/generated.fab"])), "alignment generated exists")
+    console.out ⇇ "ok 3/7 unified charon-import --profile alignment (macho)\n"
+
+    let string ham_dest ← fs.join([tmp_dir, "pkg-hamming"])
+    let value ham_obj ← expect_ok(run_cli(fsh_bin, import_entry, ["translate", "--profile", "hamming", "--input", "fixtures/charon/hamming/specialized.llbc.json", "--record", "fixtures/charon/hamming/specialized.provenance.json", "--notice", "fixtures/charon/hamming/NOTICE", "--package-name", "strsim-hamming", "--dest", ham_dest]), "profile hamming")
+    require_true(value.get(ham_obj, "ok") ↦ bool ⊥ false, "hamming ok")
+    require_true(fs.exists(fs.join([ham_dest, "src/generated.fab"])), "hamming generated exists")
+    console.out ⇇ "ok 4/7 unified charon-import --profile hamming (strsim)\n"
+
+    let string clo_dest ← fs.join([tmp_dir, "pkg-closure"])
+    let value clo_obj ← expect_ok(run_cli(fsh_bin, import_entry, ["translate", "--profile", "closure", "--input", "fixtures/charon/closures/noncapturing.llbc.json", "--record", "fixtures/charon/closures/provenance.json", "--root", "charon_closures_fixture::double_plus_one_twice", "--package-name", "closures-demo", "--dest", clo_dest]), "profile closure")
+    require_true(value.get(clo_obj, "ok") ↦ bool ⊥ false, "closure ok")
+    require_true(fs.exists(fs.join([clo_dest, "src/generated.fab"])), "closure generated exists")
+    console.out ⇇ "ok 5/7 unified charon-import --profile closure\n"
+}
+
+fn verify_scalar_and_diff(string fsh_bin, string import_entry, string diff_entry, string tmp_dir) → void ⇥ string {
+    let string scalar_llbc ← fs.join([tmp_dir, "admitted.llbc.json"])
+    let string notice_path ← fs.join([tmp_dir, "NOTICE"])
+    write_text(scalar_llbc, «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[{"id":0,"name":{"Local":"src/lib.rs"}}],"fun_decls":[{"Ok":{"body":{"Structured":{"arg_count":1,"body":{"span":{"Untagged":{"data":{"beg":{"col":0,"line":1},"end":{"col":1,"line":1},"file_id":0},"span_kind":"User"}},"statements":[{"id":0,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"Use":[{"Copy":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{}]},"Yes"]}]}},{"id":99,"kind":"Return"}]},"locals":{"arg_count":1,"locals":[{"index":0,"name":null,"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"index":1,"name":"x","ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}}]},"span":{"Untagged":{"data":{"beg":{"col":0,"line":1},"end":{"col":1,"line":1},"file_id":0},"span_kind":"User"}}}},"def_id":0,"generics":{"const_var_groups":[],"region_var_groups":[],"trait_clauses":[],"type_var_groups":[]},"item_meta":{"attr_info":{"attributes":[],"public":true},"is_local":true,"name":{"Untagged":{"elem":{"Ident":["id_i32",0]},"parent":{"Untagged":{"elem":{"Ident":["smoke_demo",0]},"parent":null}}}},"opacity":"Public","span":{"Untagged":{"data":{"beg":{"col":0,"line":1},"end":{"col":1,"line":1},"file_id":0},"span_kind":"User"}}},"signature":{"inputs":[{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}],"output":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"regions_hierarchy":[]}}}],"global_decls":[],"runtime_checks":{"contract_checks":false,"overflow_checks":true,"ub_checks":true},"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"type_decls":[]}}»)
+    write_text(notice_path, "Copyright Example\n")
+
+    let string pkg_a ← fs.join([tmp_dir, "pkg-scalar-a"])
+    let value obj_a ← expect_ok(run_cli(fsh_bin, import_entry, ["translate", "--input", scalar_llbc, "--root", "smoke_demo::id_i32", "--dest", pkg_a, "--iter-borrow", "--elide-temps"]), "scalar iter-borrow elide-temps")
+    require_true(value.get(obj_a, "ok") ↦ bool ⊥ false, "scalar ok")
+    let json rep_doc ← json_codec.parse(read_text(fs.join([pkg_a, "import-report.json"])))
+    let value rep_val ← rep_doc ↦ value
+    let value mappings_val ← value.get(rep_val, "mappings")
+    require_true(value.is_map(mappings_val) and value.is_map(value.get(mappings_val, "adapters")), "import-report mappings.adapters populated (non-null)")
+    let json inv_doc ← json_codec.parse(read_text(fs.join([pkg_a, "charon-inventory.json"])))
+    let value inv_val ← inv_doc ↦ value
+    require_true(value.is_map(value.get(inv_val, "adapters")), "charon-inventory adapters populated (non-null)")
+
+    let string pkg_b ← fs.join([tmp_dir, "pkg-scalar-inv"])
+    let value obj_b ← expect_ok(run_cli(fsh_bin, import_entry, ["translate", "--input", scalar_llbc, "--root", "smoke_demo::id_i32", "--dest", pkg_b, "--notice", notice_path, "--allow-update"]), "scalar notice inventory")
+    require_true(value.get(obj_b, "ok") ↦ bool ⊥ false, "inventory emit ok")
+    require_true(fs.exists(fs.join([pkg_b, "notices"])), "inventory notices dir created")
+    let value obj_b2 ← expect_ok(run_cli(fsh_bin, import_entry, ["translate", "--input", scalar_llbc, "--root", "smoke_demo::id_i32", "--dest", pkg_b, "--notice", notice_path, "--allow-update"]), "scalar allow-update re-run")
+    require_true(value.get(obj_b2, "ok") ↦ bool ⊥ false, "inventory allow-update ok")
+    console.out ⇇ "ok 6/7 unified charon-import --iter-borrow --elide-temps --notice --allow-update + non-null adapters\n"
+
+    let string cal_prev ← fs.join([tmp_dir, "pkg-calendar"])
+    let string cal_next ← fs.join([tmp_dir, "pkg-calendar-rev2"])
+    let _ ? ← expect_ok(run_cli(fsh_bin, import_entry, ["translate", "--profile", "calendar", "--input", "fixtures/charon/calendar-rev2/expanded.llbc.json", "--record", "fixtures/charon/calendar-rev2/expanded.provenance.json", "--root", "time_core::util::days_in_year", "--export", "time_core::util::is_leap_year", "--package-name", "time-core-calendar", "--dest", cal_next]), "profile calendar rev2")
+    let value diff_obj ← expect_ok(run_cli(fsh_bin, import_entry, ["diff", "--previous", cal_prev, "--candidate", cal_next, "--format", "json"]), "charon-import diff json")
+    require_true(value.get(diff_obj, "ok") ↦ bool ⊥ false, "diff ok")
+    require_true(value.get(diff_obj, "safe_to_apply") ↦ bool ⊥ false, "diff safe_to_apply")
+    let RunResult diff_md ← run_cli(fsh_bin, import_entry, ["diff", "--previous", cal_prev, "--candidate", cal_next, "--format", "markdown"])
+    require_true(diff_md.status ≡ 0, "diff markdown exit 0")
+    require_true(diff_md.stdout.contains("# Charon Revision Review"), "diff markdown heading")
+
+    let string receipt_path ← fs.join([tmp_dir, "receipt.json"])
+    write_text(receipt_path, sample_receipt_json())
+    let value sr_json ← expect_ok(run_cli(fsh_bin, diff_entry, ["--stage-report", receipt_path, "--format", "json"]), "charon-diff stage-report json")
+    require_true(value.get(sr_json, "all_passed") ↦ bool ⊥ false, "stage-report all_passed")
+    let RunResult sr_md ← run_cli(fsh_bin, diff_entry, ["--stage-report", receipt_path, "--format", "markdown"])
+    require_true(sr_md.status ≡ 0, "stage-report markdown exit 0")
+    require_true(sr_md.stdout.contains("# Charon Stage-Separated Comparison Report"), "stage-report markdown heading")
+    console.out ⇇ "ok 7/7 charon-import diff + charon-diff --stage-report\n"
+}
+
+main {
+    let string import_entry ← fs.resolve("tools/charon-import/src/main.fab")
+    let string diff_entry ← fs.resolve("tools/charon-diff/src/main.fab")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-unified-cli-§"(process.pid())])
+    mut int exit_code ← 0
+
+    do {
+        let string fsh_bin ← find_fsh_binary()
+        fs.create_dir(tmp_dir)
+        verify_profiles(fsh_bin, import_entry, tmp_dir)
+        verify_scalar_and_diff(fsh_bin, import_entry, diff_entry, tmp_dir)
+        console.write_line("unified_cli_test: PASS (7/7)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

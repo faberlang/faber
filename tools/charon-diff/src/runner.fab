@@ -125,7 +125,7 @@ fn compile_rust(string driver_path, string work_dir) → CompileOutcome {
     }
 
     let string out_bin ← fs.join([work_dir, "rust_driver"])
-    let SideResult raw ← capture_command(["rustc", source_file, "-o", out_bin], "", -1)
+    let SideResult raw ← capture_command(["rustc", "-C", "overflow-checks=yes", source_file, "-o", out_bin], "", -1)
     let bool ok ← raw.status ≡ 0 and ¬ raw.timed_out and fs.exists(out_bin)
     mut string cls ← "compiler_refusal"
 
