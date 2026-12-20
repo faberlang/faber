@@ -509,6 +509,56 @@ impl ModuleSink {
         Ok((metal.index, lane_dispatches))
     }
 
+    /// Emit a validated batch of compatible CUDA programs through `emit --json`,
+    /// keeping each program's PTX as its own lazily loadable module (or index 0
+    /// when `dry`). Nothing is pushed into `self.modules` unless the whole batch
+    /// validates cleanly.
+    #[cfg(feature = "device")]
+    pub(super) fn emit_cuda_batch(
+        &mut self,
+        items: &[(radix_kir::Program, Target)],
+        limits: crate::device_kernels_cuda::BatchLimits,
+    ) -> Result<Vec<(radix_kir::DispatchRecord, usize)>, crate::device_kernels_cuda::BatchError>
+    {
+        let emitted = crate::device_kernels_cuda::print_batch_with_session(
+            items,
+            limits,
+            &mut self.metrics,
+            &mut self.emitter_session,
+        )?;
+        let mut pending = Vec::with_capacity(emitted.len());
+        let mut records = Vec::with_capacity(emitted.len());
+        for (record, printed) in emitted {
+            if self.dry {
+                records.push((record, 0));
+                continue;
+            }
+            let radix_kir::printer::Artifact::Text(text) = printed.artifact else {
+                return Err(crate::device_kernels_cuda::BatchError::InvalidResponse(
+                    "CUDA emitter did not return PTX text".into(),
+                ));
+            };
+            let entries = printed
+                .stages
+                .into_iter()
+                .map(|stage| stage.entry)
+                .collect();
+            pending.push(radix_device_core::runtime::ModuleSource::new(
+                text.into_bytes(),
+                entries,
+            ));
+            records.push((record, 0));
+        }
+        if !self.dry {
+            let base = self.modules.len();
+            self.modules.extend(pending);
+            for (offset, (_, index)) in records.iter_mut().enumerate() {
+                *index = base + offset;
+            }
+        }
+        Ok(records)
+    }
+
     /// The CPU session's modules (one per class, all under the image's token) and its native
     /// stages, each named for the logical kernel it serves: `units` says which kernel owns which
     /// stage entry.
