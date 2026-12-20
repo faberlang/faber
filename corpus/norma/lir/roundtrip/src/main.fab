@@ -299,6 +299,9 @@ main {
         assert dec_c.header.requires[0] ≡ "int-64-v1"
         assert dec_c.header.requires[1] ≡ "multi-return-v1"
         assert lir.encode_canonical(dec_c.prog) ≡ g_canon
+        let decoder.DecodedLir dec_cb ← lir.decode_bounded_with_header(g_canon ↦ list<b8>, lir.default_limits())
+        assert dec_cb.header.family ≡ types.WireFamily.Canonical
+        assert lir.encode_canonical(dec_cb.prog) ≡ g_canon
         let types.LirHeader hdr_l ← lir.decode_header(golden)
         assert hdr_l.family ≡ types.WireFamily.Legacy
         assert hdr_l.version ≡ 1
