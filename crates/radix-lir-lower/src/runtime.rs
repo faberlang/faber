@@ -101,19 +101,13 @@ fn is_explicit_number_entry(
         && !referenced.contains(&func.id)
 }
 
-/// Select the program's explicit synthetic entry (`EntryKind::Main`), matching
-/// `radix_mir::MirNames::explicit_entry_function`, plus `EntryKind::Export` entries
-/// for authored named functions.
-pub(crate) fn collect_entries(
-    program: &MirProgram,
-    types: &TypeTable,
-    fn_map: &HashMap<MirFunctionId, FnSigInfo>,
-    interner: Option<&Interner>,
-) -> Vec<Entry> {
+/// Locate the program's explicit synthetic entry (`EntryKind::Main`), matching
+/// `radix_mir::MirNames::explicit_entry_function`.
+pub(crate) fn find_explicit_main(program: &MirProgram, types: &TypeTable) -> Option<MirFunctionId> {
     let mut collector = ReferencedFunctions::default();
     walk_program(&mut collector, program);
 
-    let explicit_main = program
+    program
         .functions
         .iter()
         .filter(|f| is_explicit_vacuum_entry(f, types, &collector.functions))
@@ -125,8 +119,81 @@ pub(crate) fn collect_entries(
                 .filter(|f| is_explicit_number_entry(f, types, &collector.functions))
                 .max_by_key(|f| f.id.0)
         })
-        .map(|f| f.id);
+        .map(|f| f.id)
+}
 
+/// Assign deterministic, collision-free LIR function and export names across all modules.
+///
+/// Unique authored names retain their original spelling so single-file output is unchanged.
+/// Colliding names (for example duplicate module-local helpers across sibling modules, or an
+/// authored function colliding with the synthetic `main` entry) are deterministically suffixed
+/// with `_f<MirFunctionId>` (plus a numeric tie-breaker if that candidate is already taken).
+pub(crate) fn assign_function_names(
+    program: &MirProgram,
+    explicit_main: Option<MirFunctionId>,
+    interner: Option<&Interner>,
+) -> HashMap<MirFunctionId, String> {
+    let mut ordered: Vec<&MirFunction> = program.functions.iter().collect();
+    ordered.sort_by_key(|func| func.id.0);
+
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for func in &ordered {
+        let base = if Some(func.id) == explicit_main {
+            "main".to_owned()
+        } else {
+            func_name(func, interner)
+        };
+        *counts.entry(base).or_insert(0) += 1;
+    }
+
+    let mut used: HashSet<String> = HashSet::new();
+    let mut assigned: HashMap<MirFunctionId, String> = HashMap::with_capacity(ordered.len());
+
+    if let Some(main_id) = explicit_main {
+        used.insert("main".to_owned());
+        assigned.insert(main_id, "main".to_owned());
+    }
+    for func in &ordered {
+        if Some(func.id) == explicit_main {
+            continue;
+        }
+        let base = func_name(func, interner);
+        let collides_with_main = explicit_main.is_some() && base == "main";
+        if !collides_with_main && counts.get(&base).copied().unwrap_or(0) == 1 {
+            used.insert(base.clone());
+            assigned.insert(func.id, base);
+        }
+    }
+
+    for func in &ordered {
+        if assigned.contains_key(&func.id) {
+            continue;
+        }
+        let base = func_name(func, interner);
+        let mut candidate = format!("{base}_f{}", func.id.0);
+        if used.contains(&candidate) {
+            let mut suffix = 0usize;
+            while used.contains(&candidate) {
+                candidate = format!("{base}_f{}_{suffix}", func.id.0);
+                suffix += 1;
+            }
+        }
+        used.insert(candidate.clone());
+        assigned.insert(func.id, candidate);
+    }
+
+    assigned
+}
+
+/// Select the program's explicit synthetic entry (`EntryKind::Main`), matching
+/// `radix_mir::MirNames::explicit_entry_function`, plus `EntryKind::Export` entries
+/// for authored named functions using the shared disambiguated function names.
+pub(crate) fn collect_entries(
+    program: &MirProgram,
+    explicit_main: Option<MirFunctionId>,
+    fn_map: &HashMap<MirFunctionId, FnSigInfo>,
+    fn_names: &HashMap<MirFunctionId, String>,
+) -> Vec<Entry> {
     let mut entries = Vec::new();
     if let Some(main_id) = explicit_main
         && let Some(sig) = fn_map.get(&main_id)
@@ -138,16 +205,6 @@ pub(crate) fn collect_entries(
         });
     }
 
-    let mut name_counts: HashMap<String, usize> = HashMap::new();
-    for func in &program.functions {
-        if Some(func.id) == explicit_main {
-            continue;
-        }
-        if func.source.is_some() && func.name.is_some() {
-            *name_counts.entry(func_name(func, interner)).or_insert(0) += 1;
-        }
-    }
-
     for func in &program.functions {
         if Some(func.id) == explicit_main {
             continue;
@@ -156,14 +213,10 @@ pub(crate) fn collect_entries(
             && func.name.is_some()
             && let Some(sig) = fn_map.get(&func.id)
         {
-            let base = func_name(func, interner);
-            let collides_with_main = explicit_main.is_some() && base == "main";
-            let duplicate = name_counts.get(&base).copied().unwrap_or(0) > 1;
-            let export_name = if collides_with_main || duplicate {
-                format!("{base}_f{}", func.id.0)
-            } else {
-                base
-            };
+            let export_name = fn_names
+                .get(&func.id)
+                .cloned()
+                .unwrap_or_else(|| format!("fn_{}", func.id.0));
             entries.push(Entry {
                 name: export_name,
                 func: sig.lir_id,

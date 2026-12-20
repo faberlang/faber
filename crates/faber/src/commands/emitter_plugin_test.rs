@@ -1257,17 +1257,20 @@ fn unavailable_lir_tier_refuses_before_preparation_or_publication() {
 }
 
 #[test]
-fn lir_tier_refuses_package_dispatch() {
+fn lir_tier_admits_package_dispatch_when_supported() {
     let caps: Capabilities = serde_json::from_str(&schema_fixture(
         r#"{"protocol_version":1,"target":"pkg-lir","supports_package":true,"input_tiers":["lir"],"schema_versions":{"lir":LIR_SCHEMA_FIXTURE}}"#,
     ))
     .unwrap();
-    let error = caps.check_dispatch(true, false, |_| true).unwrap_err();
+    assert_eq!(caps.check_dispatch(true, false, |_| true).unwrap(), None);
+
+    let no_pkg: Capabilities = serde_json::from_str(&schema_fixture(
+        r#"{"protocol_version":1,"target":"single-lir","supports_package":false,"input_tiers":["lir"],"schema_versions":{"lir":LIR_SCHEMA_FIXTURE}}"#,
+    ))
+    .unwrap();
+    let error = no_pkg.check_dispatch(true, false, |_| true).unwrap_err();
     assert_eq!(error.status, faber_cli::exit_status::UNAVAILABLE);
-    assert!(
-        error.contains("external lir tier preparation does not support packages"),
-        "{error}"
-    );
+    assert!(error.contains("does not support packages"), "{error}");
 }
 
 #[test]
@@ -1282,7 +1285,7 @@ fn route_advertising_observes_tier_preparation_features() {
             "",
         ),
         ("air", AIR_SCHEMA, cfg!(feature = "device"), true, false, ""),
-        ("lir", LIR_SCHEMA, cfg!(feature = "lir"), true, false, ""),
+        ("lir", LIR_SCHEMA, cfg!(feature = "lir"), true, true, ""),
         (
             "kir",
             KIR_SCHEMA,

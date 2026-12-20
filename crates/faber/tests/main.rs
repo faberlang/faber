@@ -86,6 +86,7 @@ mod manifest_check_test;
 mod norma_examples_check_test;
 mod norma_integration_check_test;
 mod norma_module_check_test;
+mod package_lir_test;
 mod phase_counts_test;
 mod portable_air_cli_test;
 mod portable_hir_cli_test;

@@ -590,13 +590,21 @@ pub fn lower_program_with_config(
         );
     }
 
+    let explicit_main = runtime::find_explicit_main(mir.program(), types);
+    let fn_names = runtime::assign_function_names(mir.program(), explicit_main, interner);
+
     let mut data = DataTable::new();
     let mut imports = ImportTable::new(config.thread_arena);
     let mut functions = Vec::with_capacity(mir.program().functions.len());
     for func in &mir.program().functions {
         let sig_info = &fn_map[&func.id];
+        let assigned_name = fn_names
+            .get(&func.id)
+            .cloned()
+            .unwrap_or_else(|| func_name(func, interner));
         let lowered = lower_function(
             func,
+            assigned_name,
             sig_info,
             &fn_map,
             &def_index,
@@ -611,7 +619,7 @@ pub fn lower_program_with_config(
         functions.push(lowered);
     }
 
-    let entries = runtime::collect_entries(mir.program(), types, &fn_map, interner);
+    let entries = runtime::collect_entries(mir.program(), explicit_main, &fn_map, &fn_names);
 
     let program = Program {
         name: "faber_lir".to_owned(),
@@ -2092,6 +2100,7 @@ impl FnLowerer<'_> {
 #[allow(clippy::too_many_arguments)]
 fn lower_function(
     func: &MirFunction,
+    name: String,
     sig_info: &FnSigInfo,
     fn_map: &HashMap<MirFunctionId, FnSigInfo>,
     def_index: &HashMap<DefId, MirFunctionId>,
@@ -2103,7 +2112,6 @@ fn lower_function(
     imports: &mut ImportTable,
     config: LowerConfig,
 ) -> Result<Function, LowerError> {
-    let name = func_name(func, interner);
     // Diagnose unsupported operations before their operand storage is classified: callable,
     // atomic, character, tensor, and similar locals can themselves be unsupported.
     for block in &func.blocks {
