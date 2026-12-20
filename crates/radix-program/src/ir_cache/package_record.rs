@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use super::comptime_reads::ComptimeReadManifest;
 use super::diagnostic_replay::DiagnosticReplayRecord;
 use super::frontend_skip::{FrontendSkipLibraryFacts, FrontendSkipModuleEvidence};
+use super::template_deps::PackageTemplateDeps;
 use super::transport_reuse::TransportReuseEvidence;
 use super::{
     ArtifactTier, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, CommitResult, DerivationKey,
@@ -61,8 +62,15 @@ pub const DIAGNOSTIC_REPLAY_SOURCE_PATH: &str = "diagnostic-replay-record.json";
 /// Display name tag identifying the dedicated diagnostic replay artifact in a [`GenerationManifest`].
 pub const DIAGNOSTIC_REPLAY_DISPLAY_NAME: &str = "__faber_diagnostic_replay_record_v1__";
 
+/// Reserved source path inside the synthetic metadata package instance for template dependency facts.
+pub const TEMPLATE_DEPS_SOURCE_PATH: &str = "template-deps-record.json";
+
+/// Display name tag identifying the dedicated template dependency artifact in a [`GenerationManifest`].
+pub const TEMPLATE_DEPS_DISPLAY_NAME: &str = "__faber_template_deps_record_v1__";
+
 const ADMISSION_RECORD_SOURCE_ID_PREFIX: &str = "faber-ir-cache-meta:admission-record:";
 const DIAGNOSTIC_REPLAY_SOURCE_ID_PREFIX: &str = "faber-ir-cache-meta:diagnostic-replay:";
+const TEMPLATE_DEPS_SOURCE_ID_PREFIX: &str = "faber-ir-cache-meta:template-deps:";
 const PACKAGE_RECORD_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.package-admission-record.v1\0";
 const PACKAGE_DOCUMENT_EXTENSION: &str = ".fab";
 const WASM_BINARY_MAGIC: &[u8] = b"\0asm";
@@ -681,6 +689,10 @@ pub struct PersistedPackageAdmissionRecord {
     /// admitting warning-bearing package hits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostic_replay_digest: Option<PayloadDigest>,
+    /// Optional content-addressed digest of a persisted [`PackageTemplateDeps`] (`#346`, `#602`)
+    /// binding imported template bodies, transitive helpers, field walks, and default expressions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_deps_digest: Option<PayloadDigest>,
     /// Domain-separated SHA-256 digest binding all fields above.
     pub record_digest: Sha256Hex,
 }
@@ -750,6 +762,36 @@ impl PersistedPackageAdmissionRecord {
         frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
         diagnostic_replay_digest: Option<PayloadDigest>,
     ) -> Result<Self, StoreContractError> {
+        Self::build_with_all_metadata(
+            exact_key,
+            input_fingerprint,
+            policy,
+            manifest_metadata,
+            admission,
+            frontend_skip_library_facts,
+            diagnostic_replay_digest,
+            None,
+        )
+    }
+
+    /// Construct a validated [`PersistedPackageAdmissionRecord`] binding optional frontend-skip
+    /// library facts, diagnostic replay blob digest, and template dependency blob digest
+    /// (`#339`, `#346`, `#348`, `#600`, `#602`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreContractError`] if any field fails validation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_all_metadata(
+        exact_key: ExactPackageKey,
+        input_fingerprint: PackageInputFingerprint,
+        policy: PersistedPolicySummary,
+        manifest_metadata: PackageManifestMetadata,
+        admission: PreflightAdmissionFacts,
+        frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
+        diagnostic_replay_digest: Option<PayloadDigest>,
+        template_deps_digest: Option<PayloadDigest>,
+    ) -> Result<Self, StoreContractError> {
         let record_digest = compute_record_digest(
             PACKAGE_RECORD_SCHEMA_VERSION,
             &exact_key,
@@ -759,6 +801,7 @@ impl PersistedPackageAdmissionRecord {
             &admission,
             frontend_skip_library_facts.as_ref(),
             diagnostic_replay_digest.as_ref(),
+            template_deps_digest.as_ref(),
         );
         let record = Self {
             schema_version: PACKAGE_RECORD_SCHEMA_VERSION,
@@ -769,6 +812,7 @@ impl PersistedPackageAdmissionRecord {
             admission,
             frontend_skip_library_facts,
             diagnostic_replay_digest,
+            template_deps_digest,
             record_digest,
         };
         record.validate()?;
@@ -787,6 +831,7 @@ impl PersistedPackageAdmissionRecord {
             &self.admission,
             self.frontend_skip_library_facts.as_ref(),
             self.diagnostic_replay_digest.as_ref(),
+            self.template_deps_digest.as_ref(),
         )
     }
 
@@ -846,6 +891,9 @@ impl PersistedPackageAdmissionRecord {
         }
         if let Some(replay_digest) = &self.diagnostic_replay_digest {
             replay_digest.validate("package_record.diagnostic_replay_digest.sha256")?;
+        }
+        if let Some(template_deps_digest) = &self.template_deps_digest {
+            template_deps_digest.validate("package_record.template_deps_digest.sha256")?;
         }
         Ok(())
     }
@@ -1309,6 +1357,41 @@ pub fn publish_validated_package_with_diagnostic_replay(
     package_input: &ValidatedPackagePublishInput,
     diagnostic_replay: Option<&DiagnosticReplayRecord>,
 ) -> Result<PublishPackageResult, PublishPackageError> {
+    publish_validated_package_with_metadata(
+        store,
+        request,
+        initial_input,
+        ctx,
+        initial_policy,
+        current_policy,
+        outcome,
+        package_input,
+        diagnostic_replay,
+        None,
+    )
+}
+
+/// Atomically validate, deduplicate, persist, and commit a prepared whole-package generation,
+/// optionally persisting a verified [`DiagnosticReplayRecord`] (`#348`, `#600`) and/or a verified
+/// [`PackageTemplateDeps`] snapshot (`#346`, `#602`) alongside it.
+///
+/// # Errors
+///
+/// Returns [`PublishPackageError`] if publication is refused, replay/template-deps validation
+/// fails, admission facts are incomplete, metadata/payload checks fail, or persistence fails.
+#[allow(clippy::too_many_arguments)]
+pub fn publish_validated_package_with_metadata(
+    store: &GenerationStore,
+    request: &WholePackageReuseRequest,
+    initial_input: &PackageInputFingerprint,
+    ctx: &InputCaptureContext<'_>,
+    initial_policy: &EffectivePolicyFingerprint,
+    current_policy: &EffectivePolicyFingerprint,
+    outcome: &WholePackageBuildOutcome,
+    package_input: &ValidatedPackagePublishInput,
+    diagnostic_replay: Option<&DiagnosticReplayRecord>,
+    template_deps: Option<&PackageTemplateDeps>,
+) -> Result<PublishPackageResult, PublishPackageError> {
     let has_verified_replay = diagnostic_replay.is_some();
     if let Some(replay) = diagnostic_replay {
         validate_diagnostic_replay_for_publish(replay, &package_input.admission, outcome)?;
@@ -1513,7 +1596,32 @@ pub fn publish_validated_package_with_diagnostic_replay(
         }
         None => None,
     };
-    let record = PersistedPackageAdmissionRecord::build_with_optional_metadata(
+    let template_deps_blob = match template_deps {
+        Some(deps) => {
+            deps.validate()
+                .map_err(|err| PublishPackageError::InvalidPackageMetadata {
+                    detail: format!("invalid template deps record: {err}"),
+                })?;
+            if let Some(deps_policy) = &deps.policy_digest
+                && *deps_policy != exact_key.policy_digest
+            {
+                return Err(PublishPackageError::InvalidPackageMetadata {
+                    detail: "template deps policy_digest does not match exact_key.policy_digest"
+                        .to_owned(),
+                });
+            }
+            let json = deps.to_canonical_json().map_err(|err| {
+                PublishPackageError::InvalidPackageMetadata {
+                    detail: format!("failed to encode template deps record: {err}"),
+                }
+            })?;
+            let bytes = json.into_bytes();
+            let digest = PayloadDigest::compute(&bytes, PayloadEncoding::CompactText);
+            Some((digest, bytes))
+        }
+        None => None,
+    };
+    let record = PersistedPackageAdmissionRecord::build_with_all_metadata(
         exact_key.clone(),
         initial_input.clone(),
         policy_summary,
@@ -1521,6 +1629,9 @@ pub fn publish_validated_package_with_diagnostic_replay(
         package_input.admission.clone(),
         package_input.frontend_skip_library_facts.clone(),
         replay_blob.as_ref().map(|(digest, _)| digest.clone()),
+        template_deps_blob
+            .as_ref()
+            .map(|(digest, _)| digest.clone()),
     )?;
     if record.manifest_metadata.target != WASM_TARGET_NAME {
         return Err(PublishPackageError::InvalidPackageMetadata {
@@ -1550,6 +1661,9 @@ pub fn publish_validated_package_with_diagnostic_replay(
     if let Some((replay_digest, replay_bytes)) = &replay_blob {
         store.publish_blob(replay_digest, replay_bytes)?;
     }
+    if let Some((deps_digest, deps_bytes)) = &template_deps_blob {
+        store.publish_blob(deps_digest, deps_bytes)?;
+    }
     let admission_blob_outcome = store.publish_blob(&admission_blob_digest, record_bytes)?;
 
     let mut manifest_artifacts: Vec<ModuleArtifactRecord> = record
@@ -1567,6 +1681,14 @@ pub fn publish_validated_package_with_diagnostic_replay(
             &exact_key.package,
             &derivation_key,
             replay_digest,
+            &record.record_digest,
+        )?);
+    }
+    if let Some((deps_digest, _)) = &template_deps_blob {
+        manifest_artifacts.push(build_template_deps_artifact_record(
+            &exact_key.package,
+            &derivation_key,
+            deps_digest,
             &record.record_digest,
         )?);
     }
@@ -1669,6 +1791,7 @@ pub fn load_validated_package_metadata(
 
     let mut manifest_modules: BTreeMap<&str, &ModuleArtifactRecord> = BTreeMap::new();
     let mut replay_artifact: Option<&ModuleArtifactRecord> = None;
+    let mut template_deps_artifact: Option<&ModuleArtifactRecord> = None;
     for artifact in &manifest.artifacts {
         if is_admission_artifact(artifact, &manifest.package) {
             continue;
@@ -1681,6 +1804,16 @@ pub fn load_validated_package_metadata(
                 });
             }
             replay_artifact = Some(artifact);
+            continue;
+        }
+        if is_template_deps_artifact(artifact, &manifest.package) {
+            if template_deps_artifact.is_some() {
+                return Err(PackageRecordMissReason::ManifestMismatch {
+                    detail: "pinned generation contains multiple template deps artifacts"
+                        .to_owned(),
+                });
+            }
+            template_deps_artifact = Some(artifact);
             continue;
         }
         manifest_modules.insert(artifact.module.source_path.as_str(), artifact);
@@ -1700,6 +1833,27 @@ pub fn load_validated_package_metadata(
     }
     if let Some(replay) = load_diagnostic_replay_record(pinned, &record)? {
         verify_loaded_diagnostic_replay(&replay, &record)?;
+    }
+    match (&record.template_deps_digest, template_deps_artifact) {
+        (Some(_), Some(_)) | (None, None) => {}
+        (Some(_), None) => {
+            return Err(PackageRecordMissReason::ManifestMismatch {
+                detail: "pinned generation is missing its template deps artifact".to_owned(),
+            });
+        }
+        (None, Some(_)) => {
+            return Err(PackageRecordMissReason::ManifestMismatch {
+                detail: "manifest contains unexpected template deps artifact".to_owned(),
+            });
+        }
+    }
+    if let Some(deps) = load_template_deps_record(pinned, &record)?
+        && let Some(deps_policy) = &deps.policy_digest
+        && *deps_policy != record.exact_key.policy_digest
+    {
+        return Err(PackageRecordMissReason::PolicyMetadataMismatch {
+            detail: "template deps policy_digest does not match exact_key.policy_digest".to_owned(),
+        });
     }
     for entry in &record.manifest_metadata.modules {
         let Some(manifest_artifact) = manifest_modules.remove(entry.source.as_str()) else {
@@ -1758,6 +1912,7 @@ pub fn load_validated_package(
     for artifact in &manifest.artifacts {
         if is_admission_artifact(artifact, &manifest.package)
             || is_diagnostic_replay_artifact(artifact, &manifest.package)
+            || is_template_deps_artifact(artifact, &manifest.package)
         {
             continue;
         }
@@ -1862,6 +2017,62 @@ pub fn load_diagnostic_replay_record(
         }
     })?;
     Ok(Some(replay))
+}
+
+/// Load and cryptographically verify the persisted [`PackageTemplateDeps`] associated with
+/// `record` from `pinned`, returning `Ok(None)` when `record.template_deps_digest` is `None`.
+///
+/// # Errors
+///
+/// Returns [`PackageRecordMissReason`] if the template deps artifact is missing, duplicated,
+/// unbound, unreadable, corrupted, or fails schema/digest validation.
+pub fn load_template_deps_record(
+    pinned: &PinnedGeneration,
+    record: &PersistedPackageAdmissionRecord,
+) -> Result<Option<PackageTemplateDeps>, PackageRecordMissReason> {
+    let Some(expected_digest) = &record.template_deps_digest else {
+        return Ok(None);
+    };
+    let artifact = find_template_deps_artifact(pinned.manifest())?;
+    if artifact.derivation_key.as_str() != record.exact_key.derivation_digest.as_str() {
+        return Err(PackageRecordMissReason::InvalidAdmissionArtifact {
+            detail: "template deps artifact derivation_key does not match exact_key".to_owned(),
+        });
+    }
+    if artifact.metadata_digest.as_ref() != Some(&record.record_digest) {
+        return Err(PackageRecordMissReason::InvalidAdmissionArtifact {
+            detail: "template deps artifact metadata_digest does not match record_digest"
+                .to_owned(),
+        });
+    }
+    if &artifact.payload_digest != expected_digest {
+        return Err(PackageRecordMissReason::ManifestMismatch {
+            detail: "template deps artifact payload_digest disagrees with admission record"
+                .to_owned(),
+        });
+    }
+    let raw_bytes = match pinned.read_artifact(artifact) {
+        Ok(BlobReadOutcome::Hit(bytes)) => bytes,
+        Ok(BlobReadOutcome::Miss(reason)) => {
+            return Err(PackageRecordMissReason::AdmissionBlobMiss(reason));
+        }
+        Err(error) => {
+            return Err(PackageRecordMissReason::AdmissionBlobReadFailed {
+                detail: error.to_string(),
+            });
+        }
+    };
+    let raw_text = std::str::from_utf8(&raw_bytes).map_err(|error| {
+        PackageRecordMissReason::InvalidEncoding {
+            detail: format!("template deps blob is not valid UTF-8: {error}"),
+        }
+    })?;
+    let deps = PackageTemplateDeps::from_canonical_json(raw_text).map_err(|error| {
+        PackageRecordMissReason::ContractInvalid {
+            detail: format!("invalid template deps record: {error}"),
+        }
+    })?;
+    Ok(Some(deps))
 }
 
 fn validate_diagnostic_replay_for_publish(
@@ -2310,6 +2521,69 @@ fn build_diagnostic_replay_artifact_record(
     })
 }
 
+fn template_deps_package_id(
+    owner: &PackageInstanceId,
+) -> Result<PackageInstanceId, StoreContractError> {
+    PackageInstanceId::new(
+        owner.name.clone(),
+        owner.version.clone(),
+        format!("{TEMPLATE_DEPS_SOURCE_ID_PREFIX}{}", owner.source_id),
+    )
+}
+
+fn is_template_deps_artifact(artifact: &ModuleArtifactRecord, owner: &PackageInstanceId) -> bool {
+    let expected_source_id = format!("{TEMPLATE_DEPS_SOURCE_ID_PREFIX}{}", owner.source_id);
+    artifact.module.package.name == owner.name
+        && artifact.module.package.version == owner.version
+        && artifact.module.package.source_id == expected_source_id
+        && artifact.module.source_path == TEMPLATE_DEPS_SOURCE_PATH
+        && artifact.display_name.as_deref() == Some(TEMPLATE_DEPS_DISPLAY_NAME)
+}
+
+fn find_template_deps_artifact(
+    manifest: &GenerationManifest,
+) -> Result<&ModuleArtifactRecord, PackageRecordMissReason> {
+    let mut found: Option<&ModuleArtifactRecord> = None;
+    for artifact in &manifest.artifacts {
+        if is_template_deps_artifact(artifact, &manifest.package) {
+            if found.is_some() {
+                return Err(PackageRecordMissReason::ManifestMismatch {
+                    detail: "pinned generation contains multiple template deps artifacts"
+                        .to_owned(),
+                });
+            }
+            found = Some(artifact);
+        }
+    }
+    found.ok_or_else(|| PackageRecordMissReason::ManifestMismatch {
+        detail: "pinned generation is missing its template deps artifact".to_owned(),
+    })
+}
+
+fn build_template_deps_artifact_record(
+    owner: &PackageInstanceId,
+    derivation_key: &DerivationKey,
+    payload_digest: &PayloadDigest,
+    record_digest: &Sha256Hex,
+) -> Result<ModuleArtifactRecord, StoreContractError> {
+    let module = LogicalModuleId::new(template_deps_package_id(owner)?, TEMPLATE_DEPS_SOURCE_PATH)?;
+    Ok(ModuleArtifactRecord {
+        module,
+        display_name: Some(TEMPLATE_DEPS_DISPLAY_NAME.to_owned()),
+        tier: ArtifactTier::Iface,
+        profile: TierProfile {
+            schema_version: PACKAGE_RECORD_SCHEMA_VERSION,
+            provider_carriage: ProviderCarriageMode::NotApplicable,
+            policy: TierPolicy::Iface {
+                include_locale_metadata: false,
+            },
+        },
+        derivation_key: derivation_key.clone(),
+        payload_digest: payload_digest.clone(),
+        metadata_digest: Some(record_digest.clone()),
+    })
+}
+
 fn compute_record_digest(
     schema_version: u32,
     exact_key: &ExactPackageKey,
@@ -2319,6 +2593,7 @@ fn compute_record_digest(
     admission: &PreflightAdmissionFacts,
     frontend_skip_library_facts: Option<&FrontendSkipLibraryFacts>,
     diagnostic_replay_digest: Option<&PayloadDigest>,
+    template_deps_digest: Option<&PayloadDigest>,
 ) -> Sha256Hex {
     let mut hasher = handroll::Sha256::new();
     hasher.update(PACKAGE_RECORD_DIGEST_DOMAIN_V1);
@@ -2347,6 +2622,10 @@ fn compute_record_digest(
     if let Some(replay_digest) = diagnostic_replay_digest {
         hasher.update(&[2]);
         hash_payload_digest(&mut hasher, replay_digest);
+    }
+    if let Some(deps_digest) = template_deps_digest {
+        hasher.update(&[3]);
+        hash_payload_digest(&mut hasher, deps_digest);
     }
     Sha256Hex::from_hasher(hasher)
 }

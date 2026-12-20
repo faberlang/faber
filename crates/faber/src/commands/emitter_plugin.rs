@@ -788,6 +788,28 @@ fn preflight_external_input(
     air_library: bool,
     retain_package: bool,
 ) -> Result<PreflightResult, Failure> {
+    preflight_external_input_with_policy_digest(
+        target,
+        input,
+        stdin,
+        library_home,
+        air_library,
+        retain_package,
+        None,
+    )
+}
+
+fn preflight_external_input_with_policy_digest(
+    target: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    library_home: Option<&Path>,
+    air_library: bool,
+    retain_package: bool,
+    #[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))] template_policy_digest: Option<
+        radix::program::ir_cache::Sha256Hex,
+    >,
+) -> Result<PreflightResult, Failure> {
     let staged = if let Some(bytes) = stdin {
         use std::io::Write as _;
         let mut file = tempfile::Builder::new()
@@ -830,47 +852,49 @@ fn preflight_external_input(
     });
     // Without a typed arena admission cannot be established; never invoke a plugin.
     #[cfg(feature = "hir-fhir")]
-    let (package, library_cache, captured_skip, captured_comptime) = if reuse_eligible
-        && let Some(pkg_id) = super::ir_cache_driver::package_instance_id_for_input(&path)
-    {
-        phase_counts::measure_preflight(|| {
-            radix::program::analyze::analyze_package_capturing_skip_and_comptime_reads(
-                &config,
-                &path,
-                &faber_cli::package::faber_analysis_seams(),
-                &pkg_id,
-            )
-        })
-        .map_err(|diagnostics| {
-            Failure::new(
-                faber_cli::exit_status::DATA_ERROR,
-                diagnostics
-                    .iter()
-                    .map(radix::module::diagnostics::render_plain)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        })?
-    } else {
-        let (pkg, cache) = phase_counts::measure_preflight(|| {
-            radix::program::analyze::analyze_package_retaining_library_cache(
-                &config,
-                &path,
-                &faber_cli::package::faber_analysis_seams(),
-            )
-        })
-        .map_err(|diagnostics| {
-            Failure::new(
-                faber_cli::exit_status::DATA_ERROR,
-                diagnostics
-                    .iter()
-                    .map(radix::module::diagnostics::render_plain)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        })?;
-        (pkg, cache, None, std::collections::BTreeMap::new())
-    };
+    let (package, library_cache, captured_skip, captured_comptime, captured_template_deps) =
+        if reuse_eligible
+            && let Some(pkg_id) = super::ir_cache_driver::package_instance_id_for_input(&path)
+        {
+            phase_counts::measure_preflight(|| {
+                radix::program::analyze::analyze_package_capturing_skip_comptime_and_template_deps(
+                    &config,
+                    &path,
+                    &faber_cli::package::faber_analysis_seams(),
+                    &pkg_id,
+                    template_policy_digest,
+                )
+            })
+            .map_err(|diagnostics| {
+                Failure::new(
+                    faber_cli::exit_status::DATA_ERROR,
+                    diagnostics
+                        .iter()
+                        .map(radix::module::diagnostics::render_plain)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            })?
+        } else {
+            let (pkg, cache) = phase_counts::measure_preflight(|| {
+                radix::program::analyze::analyze_package_retaining_library_cache(
+                    &config,
+                    &path,
+                    &faber_cli::package::faber_analysis_seams(),
+                )
+            })
+            .map_err(|diagnostics| {
+                Failure::new(
+                    faber_cli::exit_status::DATA_ERROR,
+                    diagnostics
+                        .iter()
+                        .map(radix::module::diagnostics::render_plain)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            })?;
+            (pkg, cache, None, std::collections::BTreeMap::new(), None)
+        };
     #[cfg(not(feature = "hir-fhir"))]
     let (package, library_cache) = phase_counts::measure_preflight(|| {
         radix::program::analyze::analyze_package_retaining_library_cache(
@@ -927,7 +951,8 @@ fn preflight_external_input(
             #[cfg(feature = "hir-fhir")]
             let preflight = preflight
                 .with_frontend_skip_package(captured_skip)
-                .with_comptime_reads(captured_comptime);
+                .with_comptime_reads(captured_comptime)
+                .with_template_deps(captured_template_deps);
             preflight
         });
     Ok(PreflightResult {
@@ -1311,13 +1336,17 @@ fn emit_with_artifact(
                             }
                             super::ir_cache_driver::FrontendSkipLookup::Fallback { reason } => {
                                 phase_counts::record_ir_cache_frontend_skip_fallback(reason);
-                                let deferred = preflight_external_input(
+                                let policy_digest = pre
+                                    .as_ref()
+                                    .and_then(|snap| snap.initial_policy.compute_digest().ok());
+                                let deferred = preflight_external_input_with_policy_digest(
                                     target,
                                     input,
                                     stdin,
                                     library_home,
                                     false,
                                     true,
+                                    policy_digest,
                                 )?;
                                 if !caps.supports_rational
                                     && let Some(error) = deferred.rational
@@ -1396,11 +1425,12 @@ fn emit_with_artifact(
                         && super::ir_cache_driver::is_hir_only_capabilities(&caps)
                 })
                 .map(|route| {
-                    (
-                        route,
-                        deferred_pre_snapshot,
-                        super::ir_cache_driver::PreparedCacheCapture::empty_placeholder(),
-                    )
+                    let mut capture =
+                        super::ir_cache_driver::PreparedCacheCapture::empty_placeholder();
+                    capture.policy_digest = deferred_pre_snapshot
+                        .as_ref()
+                        .and_then(|snap| snap.initial_policy.compute_digest().ok());
+                    (route, deferred_pre_snapshot, capture)
                 });
             #[cfg(feature = "hir-fhir")]
             let mut transport_reuse_session = deferred_preflight.and_then(|route| {
