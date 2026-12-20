@@ -329,6 +329,7 @@ pub(super) struct V2StoreSnapshot {
     pub(super) fragment_emitter_dirs: Vec<PathBuf>,
     pub(super) fragments_root_dir: Option<PathBuf>,
     pub(super) budget_state_bytes: u64,
+    pub(super) lock_files_bytes: u64,
     pub(super) total_bytes: u64,
 }
 
@@ -430,6 +431,7 @@ pub(super) fn scan_v2_store_entries(
     .map_or(0, |meta| meta.len());
     total_bytes = total_bytes.saturating_add(budget_state_bytes);
 
+    let mut lock_files_bytes: u64 = 0;
     for lock_name in [LIFETIME_LOCK_FILE_NAME, COMMIT_LOCK_FILE_NAME] {
         let lock_path = root.join(lock_name);
         if let Some(meta) = inspect_contained_regular_file(
@@ -439,6 +441,7 @@ pub(super) fn scan_v2_store_entries(
         )
         .map_err(V2StoreError::from_maintenance_error)?
         {
+            lock_files_bytes = lock_files_bytes.saturating_add(meta.len());
             total_bytes = total_bytes.saturating_add(meta.len());
         }
     }
@@ -510,6 +513,7 @@ pub(super) fn scan_v2_store_entries(
         fragment_emitter_dirs,
         fragments_root_dir,
         budget_state_bytes,
+        lock_files_bytes,
         total_bytes,
     })
 }
@@ -1122,4 +1126,193 @@ fn is_sha256_hex_name(name: &str) -> bool {
 fn is_wasm_fragment_file_name(name: &str) -> bool {
     strip_extension(name, WASM_FRAGMENT_EXTENSION).is_some()
         || name.contains(WASM_FRAGMENT_TMP_MARKER)
+}
+
+/// Measure regular non-symlink files inside `root` that are not accounted for in `snapshot`
+/// (excluding the stable lockfiles `lifetime.lock` and `commit.lock`). Never follows symlinks.
+pub(super) fn scan_other_regular_files(
+    root: &Path,
+    canonical_root: &Path,
+    snapshot: &V2StoreSnapshot,
+) -> Result<(u64, usize), V2StoreError> {
+    let mut total_regular_bytes = 0u64;
+    let mut total_regular_count = 0usize;
+    walk_regular_files(
+        root,
+        canonical_root,
+        canonical_root,
+        &mut total_regular_bytes,
+        &mut total_regular_count,
+    )?;
+
+    let mut accounted_count = snapshot.heads.len()
+        + snapshot.generations.len()
+        + snapshot.blobs.len()
+        + snapshot.tmp_files.len()
+        + snapshot.output_indexes.len()
+        + snapshot.output_blobs.len()
+        + snapshot.output_tmp_files.len()
+        + snapshot.fragments.len();
+    for stage in &snapshot.stage_dirs {
+        let mut stage_bytes = 0u64;
+        let mut stage_count = 0usize;
+        if let Ok(canonical_stage) = fs::canonicalize(&stage.path)
+            && canonical_stage.starts_with(canonical_root)
+        {
+            drop(walk_regular_files(
+                &stage.path,
+                canonical_root,
+                &canonical_stage,
+                &mut stage_bytes,
+                &mut stage_count,
+            ));
+        }
+        accounted_count = accounted_count.saturating_add(stage_count);
+    }
+    if fs::symlink_metadata(root.join(BUDGET_STATE_FILE_NAME))
+        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.file_type().is_file())
+    {
+        accounted_count = accounted_count.saturating_add(1);
+    }
+    for lock_name in [LIFETIME_LOCK_FILE_NAME, COMMIT_LOCK_FILE_NAME] {
+        let lock_path = root.join(lock_name);
+        if fs::symlink_metadata(&lock_path)
+            .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.file_type().is_file())
+        {
+            accounted_count = accounted_count.saturating_add(1);
+        }
+    }
+
+    let other_bytes = total_regular_bytes.saturating_sub(snapshot.total_bytes);
+    let other_count = total_regular_count.saturating_sub(accounted_count);
+    Ok((other_bytes, other_count))
+}
+
+fn walk_regular_files(
+    dir: &Path,
+    canonical_root: &Path,
+    expected_dir: &Path,
+    bytes: &mut u64,
+    count: &mut usize,
+) -> Result<(), V2StoreError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(V2StoreError::io(dir, "read v2 cache directory", &error)),
+    };
+    for entry_res in entries {
+        let entry = match entry_res {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(V2StoreError::io(dir, "iterate v2 cache directory", &error)),
+        };
+        let file_name = entry.file_name();
+        let path = dir.join(&file_name);
+        let expected_path = expected_dir.join(&file_name);
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(V2StoreError::io(&path, "lstat v2 cache entry", &error)),
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let canonical = match fs::canonicalize(&path) {
+            Ok(canonical) => canonical,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(V2StoreError::io(
+                    &path,
+                    "canonicalize v2 cache entry",
+                    &error,
+                ));
+            }
+        };
+        if canonical != expected_path || !canonical.starts_with(canonical_root) {
+            continue;
+        }
+        if meta.file_type().is_file() {
+            *bytes = bytes.saturating_add(meta.len());
+            *count = count.saturating_add(1);
+        } else if meta.file_type().is_dir() {
+            walk_regular_files(&path, canonical_root, &expected_path, bytes, count)?;
+        }
+    }
+    Ok(())
+}
+
+/// Recursively remove all remaining disposable non-symlink regular files and empty non-symlink
+/// subdirectories under `root`, preserving root-level `lifetime.lock` and `commit.lock` and
+/// never following or unlinking symlinks.
+pub(super) fn sweep_unexpected_entries(
+    root: &Path,
+    canonical_root: &Path,
+) -> Result<(usize, u64), V2StoreError> {
+    sweep_dir_recursive(root, canonical_root, canonical_root, true)
+}
+
+fn sweep_dir_recursive(
+    dir: &Path,
+    canonical_root: &Path,
+    expected_dir: &Path,
+    is_store_root: bool,
+) -> Result<(usize, u64), V2StoreError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok((0, 0)),
+        Err(error) => return Err(V2StoreError::io(dir, "read v2 cache directory", &error)),
+    };
+    let mut removed_count = 0usize;
+    let mut removed_bytes = 0u64;
+    for entry_res in entries {
+        let entry = match entry_res {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(V2StoreError::io(dir, "iterate v2 cache directory", &error)),
+        };
+        let file_name = entry.file_name();
+        if is_store_root
+            && (file_name == LIFETIME_LOCK_FILE_NAME || file_name == COMMIT_LOCK_FILE_NAME)
+        {
+            continue;
+        }
+        let path = dir.join(&file_name);
+        let expected_path = expected_dir.join(&file_name);
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(V2StoreError::io(&path, "lstat v2 cache entry", &error)),
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let canonical = match fs::canonicalize(&path) {
+            Ok(canonical) => canonical,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(V2StoreError::io(
+                    &path,
+                    "canonicalize v2 cache entry",
+                    &error,
+                ));
+            }
+        };
+        if canonical != expected_path || !canonical.starts_with(canonical_root) {
+            continue;
+        }
+        if meta.file_type().is_file() {
+            let len = meta.len();
+            if remove_file_checked(&path)? {
+                removed_count = removed_count.saturating_add(1);
+                removed_bytes = removed_bytes.saturating_add(len);
+            }
+        } else if meta.file_type().is_dir() {
+            let (sub_count, sub_bytes) =
+                sweep_dir_recursive(&path, canonical_root, &expected_path, false)?;
+            removed_count = removed_count.saturating_add(sub_count);
+            removed_bytes = removed_bytes.saturating_add(sub_bytes);
+            remove_dir_if_empty(&path);
+        }
+    }
+    Ok((removed_count, removed_bytes))
 }

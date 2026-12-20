@@ -1580,3 +1580,96 @@ fn count_files_with_ext(root: &Path, ext: &str) -> usize {
     }
     count
 }
+
+#[test]
+fn v2_status_is_read_only_and_clean_all_sweeps_unexpected_entries_preserving_locks_and_symlinks() {
+    let dir = TempDir::new().expect("create temp dir");
+    let store = V2Store::for_package(dir.path());
+
+    // Absent store status must not create directories or lockfiles.
+    let absent = store.status().expect("absent status");
+    assert!(!absent.exists);
+    assert_eq!(absent.total_bytes, 0);
+    assert_eq!(absent.locks.lifetime, V2LockContentionStatus::Missing);
+    assert_eq!(absent.locks.commit, V2LockContentionStatus::Missing);
+    assert!(!store.root().exists());
+
+    // Populate a generation, fresh tmp file, and unexpected regular file + nested dir + symlink.
+    let pkg = app_package();
+    let art = make_artifact_v2(
+        &store,
+        &pkg,
+        "src/main.fab",
+        hir_profile(),
+        b"seed-s1",
+        b"(hir s1 status payload)",
+    );
+    let manifest = build_manifest(&pkg, b"inputs-s1", vec![art], Vec::new());
+    store
+        .commit_generation_for(&V2HeadRoute::wasm_build(), &manifest)
+        .expect("commit generation");
+    let fresh_tmp = store.root().join(TMP_DIR_NAME).join("fresh.tmp");
+    fs::create_dir_all(fresh_tmp.parent().expect("tmp parent")).expect("create tmp dir");
+    fs::write(&fresh_tmp, b"fresh-temp-bytes").expect("write fresh tmp");
+    let unexpected = store.root().join("unexpected-dir").join("junk.bin");
+    fs::create_dir_all(unexpected.parent().expect("unexpected parent")).expect("create junk dir");
+    fs::write(&unexpected, vec![42u8; 77]).expect("write junk");
+
+    let outside = dir.path().join("outside-keep.txt");
+    fs::write(&outside, b"keep-outside").expect("write outside");
+    #[cfg(unix)]
+    let symlink_path = {
+        let link = store.root().join("unexpected-dir").join("link.txt");
+        std::os::unix::fs::symlink(&outside, &link).expect("create symlink");
+        link
+    };
+
+    let status = store.status().expect("populated status");
+    assert!(status.exists);
+    assert_eq!(status.heads_count, 1);
+    assert_eq!(status.heads, vec![V2HeadRoute::wasm_build()]);
+    assert_eq!(status.generations_count, 1);
+    assert_eq!(status.blobs_count, 1);
+    assert_eq!(status.tmp_files_count, 1);
+    assert_eq!(status.other_bytes, 77);
+    assert_eq!(status.other_entries_count, 1);
+    assert_eq!(status.locks.lifetime, V2LockContentionStatus::Available);
+    assert_eq!(status.locks.commit, V2LockContentionStatus::Available);
+    assert_eq!(
+        status.total_bytes,
+        status.heads_bytes
+            + status.generations_bytes
+            + status.blobs_bytes
+            + status.outputs_bytes
+            + status.wasm_fragments_bytes
+            + status.tmp_bytes
+            + status.budget_state_bytes
+            + status.lock_files_bytes
+            + status.other_bytes
+    );
+
+    let report = match store.clean_all().expect("clean_all") {
+        V2CleanOutcome::Completed(report) => report,
+        V2CleanOutcome::Busy => panic!("expected clean_all completion"),
+    };
+    assert_eq!(report.bytes_after, 0);
+    assert!(report.bytes_before >= 77);
+    assert_eq!(report.other_removed, 1);
+    assert!(!fresh_tmp.exists());
+    assert!(!unexpected.exists());
+    assert!(store.lifetime_lock_path().is_file());
+    assert!(store.commit_lock_path().is_file());
+    assert_eq!(fs::read(&outside).expect("read outside"), b"keep-outside");
+    #[cfg(unix)]
+    assert!(
+        fs::symlink_metadata(&symlink_path)
+            .expect("lstat symlink")
+            .file_type()
+            .is_symlink()
+    );
+
+    let after = store.status().expect("post-clean status");
+    assert_eq!(after.total_bytes, 0);
+    assert_eq!(after.heads_count, 0);
+    assert_eq!(after.other_entries_count, 0);
+}

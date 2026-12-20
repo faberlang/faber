@@ -42,7 +42,7 @@ use radix::program::ir_cache::{
 };
 use serde::{Deserialize, Serialize};
 
-pub(super) use super::clean::{OUTPUT_INDEX_DIR_NAME, OUTPUT_TMP_DIR_NAME, OUTPUTS_DIR_NAME};
+pub(super) use super::cache::{OUTPUT_INDEX_DIR_NAME, OUTPUT_TMP_DIR_NAME, OUTPUTS_DIR_NAME};
 use super::emitter_plugin::Failure;
 use super::phase_counts;
 
@@ -403,6 +403,75 @@ pub(super) fn compute_emitter_sha256(exe_path: &Path) -> Result<Sha256Hex, Strin
     }
     Sha256Hex::parse("emitted_output.emitter_sha256", hasher.finalize_hex())
         .map_err(|err| err.to_string())
+}
+
+/// Validate one output index pointer, its referenced record blob, and every referenced output
+/// artifact blob for `faber cache doctor` without mutating disk.
+pub(super) fn validate_output_index_entry(
+    outputs_root: &Path,
+    canonical_outputs_root: &Path,
+    index_path: &Path,
+    expected_key_hex: &str,
+) -> Result<(), String> {
+    let expected_key = Sha256Hex::parse("emitted_output.index.filename", expected_key_hex)
+        .map_err(|err| err.to_string())?;
+    let expected_index_path = canonical_outputs_root
+        .join(OUTPUT_INDEX_DIR_NAME)
+        .join(index_file_name(&expected_key));
+    let Some(index_bytes) =
+        read_contained_regular_file(index_path, canonical_outputs_root, &expected_index_path)?
+    else {
+        return Err("output index file disappeared during inspection".to_owned());
+    };
+    let pointer: OutputIndexPointer = serde_json::from_slice(&index_bytes)
+        .map_err(|err| format!("invalid emitted output index JSON: {err}"))?;
+    pointer.validate(&expected_key)?;
+
+    let blob_store = BlobStore::new_v2(outputs_root);
+    let record_bytes = match blob_store
+        .read_verified(&pointer.record_blob_digest)
+        .map_err(|err| err.to_string())?
+    {
+        BlobReadOutcome::Hit(bytes) => bytes,
+        BlobReadOutcome::Miss(reason) => {
+            return Err(format!("emitted output record blob unavailable: {reason}"));
+        }
+    };
+    let record: EmittedOutputRecord = serde_json::from_slice(&record_bytes)
+        .map_err(|err| format!("invalid emitted output record JSON: {err}"))?;
+    if record.key.digest != expected_key {
+        return Err("emitted output record key digest does not match index filename".to_owned());
+    }
+    record.verify_integrity(&record.key)?;
+
+    for file_record in &record.files {
+        match blob_store
+            .read_verified(&file_record.digest)
+            .map_err(|err| err.to_string())?
+        {
+            BlobReadOutcome::Hit(_) => {}
+            BlobReadOutcome::Miss(reason) => {
+                return Err(format!(
+                    "emitted output blob for `{}` unavailable: {reason}",
+                    file_record.rel_path
+                ));
+            }
+        }
+    }
+    if let Some(bundle_digest) = &record.bundle_stdout {
+        match blob_store
+            .read_verified(bundle_digest)
+            .map_err(|err| err.to_string())?
+        {
+            BlobReadOutcome::Hit(_) => {}
+            BlobReadOutcome::Miss(reason) => {
+                return Err(format!(
+                    "emitted output bundle_stdout blob unavailable: {reason}"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Look up and fully verify a cached [`EmittedOutputRecord`] and every referenced blob.

@@ -105,8 +105,8 @@ use super::maintenance::{BlobFileEntry, is_older_or_equal_age};
 use super::store_v2_budget::{
     V2BudgetReservation, V2BudgetState, V2PendingReservation, collect_head_manifest_map,
     head_route_sort_key, read_budget_state_file, remove_dir_if_empty, remove_file_checked,
-    remove_stage_dir_safe, scan_heads_dir, scan_v2_store_entries, system_time_to_ms,
-    write_budget_state_file,
+    remove_stage_dir_safe, scan_heads_dir, scan_other_regular_files, scan_v2_store_entries,
+    sweep_unexpected_entries, system_time_to_ms, write_budget_state_file,
 };
 use super::{
     ArtifactTier, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore, BlobStoreError,
@@ -771,6 +771,61 @@ pub struct V2CleanReport {
     pub fragments_removed: usize,
     /// Number of abandoned staging files removed from `tmp/` and `outputs/tmp/`.
     pub tmp_files_removed: usize,
+    /// Number of unexpected disposable regular files removed during full clean (`clean_all`).
+    pub other_removed: usize,
+}
+
+/// Read-only status snapshot of a v2 IR cache store (`target/faber/ir/v2`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct V2StoreStatus {
+    /// Store root path (`<package_root>/target/faber/ir/v2`).
+    pub root: PathBuf,
+    /// Whether the v2 store root directory currently exists.
+    pub exists: bool,
+    /// Total bytes across all regular non-symlink files inside the v2 store.
+    pub total_bytes: u64,
+    /// Bytes used by named per-route head pointers under `heads/`.
+    pub heads_bytes: u64,
+    /// Number of valid named per-route head pointer files.
+    pub heads_count: usize,
+    /// Sorted list of present route head slugs.
+    pub heads: Vec<V2HeadRoute>,
+    /// Bytes used by generation manifests under `generations/`.
+    pub generations_bytes: u64,
+    /// Number of generation manifest files.
+    pub generations_count: usize,
+    /// Bytes used by shared content-addressed IR blobs under `blobs/`.
+    pub blobs_bytes: u64,
+    /// Number of unique shared IR blob files.
+    pub blobs_count: usize,
+    /// Bytes used by emitted output cache files under `outputs/`.
+    pub outputs_bytes: u64,
+    /// Number of output index pointer files under `outputs/index/`.
+    pub outputs_index_count: usize,
+    /// Number of output blob files under `outputs/blobs/`.
+    pub outputs_blob_count: usize,
+    /// Number of staging files under `outputs/tmp/`.
+    pub outputs_tmp_count: usize,
+    /// Bytes used by Wasm L3 fragments under `wasm-fragments/`.
+    pub wasm_fragments_bytes: u64,
+    /// Number of Wasm L3 fragment files under `wasm-fragments/`.
+    pub wasm_fragments_count: usize,
+    /// Bytes used by staging files and orphaned fragment stage dirs under `tmp/`.
+    pub tmp_bytes: u64,
+    /// Number of staging files directly under `tmp/`.
+    pub tmp_files_count: usize,
+    /// Number of orphaned `tmp/wasm-frag-stage-*` directories.
+    pub stage_dirs_count: usize,
+    /// Bytes used by `budget-state.json`.
+    pub budget_state_bytes: u64,
+    /// Bytes used by `lifetime.lock` and `commit.lock`.
+    pub lock_files_bytes: u64,
+    /// Bytes used by unexpected regular non-symlink files inside the store.
+    pub other_bytes: u64,
+    /// Count of unexpected regular non-symlink files inside the store.
+    pub other_entries_count: usize,
+    /// Advisory lock contention probe (`lifetime.lock` and `commit.lock`).
+    pub locks: V2LockProbe,
 }
 
 /// Outcome of an explicit non-blocking v2 clean attempt.
@@ -2530,6 +2585,21 @@ impl V2Store {
         self.clean_at(stale_tmp_age, SystemTime::now())
     }
 
+    /// Explicitly clean **all** disposable contents under the v2 store while holding exclusive
+    /// `lifetime.lock` and `commit.lock`, including fresh `tmp/` entries, orphaned staging dirs,
+    /// and unexpected regular files/directories.
+    ///
+    /// Never unlinks live `lifetime.lock`/`commit.lock`, never follows or unlinks symlinks, and
+    /// refuses symlinked container directories with [`V2StoreError::UnsafePath`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] if OS locking is unavailable, a symlink/containment escape is
+    /// detected, or an unexpected filesystem I/O error occurs.
+    pub fn clean_all(&self) -> Result<V2CleanOutcome, V2StoreError> {
+        self.clean_inner(Duration::ZERO, SystemTime::now(), true)
+    }
+
     /// Variant of [`Self::clean`] accepting an explicit reference timestamp.
     ///
     /// # Errors
@@ -2541,6 +2611,15 @@ impl V2Store {
         stale_tmp_age: Duration,
         now: SystemTime,
     ) -> Result<V2CleanOutcome, V2StoreError> {
+        self.clean_inner(stale_tmp_age, now, false)
+    }
+
+    fn clean_inner(
+        &self,
+        stale_tmp_age: Duration,
+        now: SystemTime,
+        sweep_unexpected: bool,
+    ) -> Result<V2CleanOutcome, V2StoreError> {
         let Some(canonical_root) = canonical_existing_v2_root(&self.root)? else {
             return Ok(V2CleanOutcome::Completed(V2CleanReport::default()));
         };
@@ -2550,7 +2629,12 @@ impl V2Store {
         let _commit_guard = self.acquire_commit_lock_exclusive(&lease)?;
 
         let snapshot = scan_v2_store_entries(&self.root, &canonical_root)?;
-        let bytes_before = snapshot.total_bytes;
+        let (other_bytes_before, _other_count) = if sweep_unexpected {
+            scan_other_regular_files(&self.root, &canonical_root, &snapshot)?
+        } else {
+            (0, 0)
+        };
+        let bytes_before = snapshot.total_bytes.saturating_add(other_bytes_before);
         let mut bytes_after = bytes_before;
 
         let mut heads_removed = 0usize;
@@ -2633,6 +2717,13 @@ impl V2Store {
             remove_dir_if_empty(dir);
         }
 
+        let mut other_removed = 0usize;
+        if sweep_unexpected {
+            let (swept_count, swept_bytes) = sweep_unexpected_entries(&self.root, &canonical_root)?;
+            other_removed = swept_count;
+            bytes_after = bytes_after.saturating_sub(swept_bytes);
+        }
+
         Ok(V2CleanOutcome::Completed(V2CleanReport {
             bytes_before,
             bytes_after,
@@ -2643,7 +2734,101 @@ impl V2Store {
             outputs_removed,
             fragments_removed,
             tmp_files_removed,
+            other_removed,
         }))
+    }
+
+    /// Inspect store usage, route heads, and advisory lock contention without creating or
+    /// modifying any directory or file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] on unsafe container paths or unexpected filesystem I/O failures.
+    pub fn status(&self) -> Result<V2StoreStatus, V2StoreError> {
+        let locks = self.probe_locks();
+        let Some(canonical_root) = canonical_existing_v2_root(&self.root)? else {
+            return Ok(V2StoreStatus {
+                root: self.root.clone(),
+                exists: false,
+                total_bytes: 0,
+                heads_bytes: 0,
+                heads_count: 0,
+                heads: Vec::new(),
+                generations_bytes: 0,
+                generations_count: 0,
+                blobs_bytes: 0,
+                blobs_count: 0,
+                outputs_bytes: 0,
+                outputs_index_count: 0,
+                outputs_blob_count: 0,
+                outputs_tmp_count: 0,
+                wasm_fragments_bytes: 0,
+                wasm_fragments_count: 0,
+                tmp_bytes: 0,
+                tmp_files_count: 0,
+                stage_dirs_count: 0,
+                budget_state_bytes: 0,
+                lock_files_bytes: 0,
+                other_bytes: 0,
+                other_entries_count: 0,
+                locks,
+            });
+        };
+        let snapshot = scan_v2_store_entries(&self.root, &canonical_root)?;
+        let (other_bytes, other_entries_count) =
+            scan_other_regular_files(&self.root, &canonical_root, &snapshot)?;
+        let sum_bytes = |it: &mut dyn Iterator<Item = u64>| it.fold(0u64, u64::saturating_add);
+        let heads_bytes = sum_bytes(&mut snapshot.heads.iter().map(|e| e.byte_len));
+        let generations_bytes = sum_bytes(&mut snapshot.generations.iter().map(|e| e.byte_len));
+        let blobs_bytes = sum_bytes(&mut snapshot.blobs.iter().map(|e| e.byte_len));
+        let outputs_bytes = sum_bytes(
+            &mut snapshot
+                .output_indexes
+                .iter()
+                .map(|e| e.byte_len)
+                .chain(snapshot.output_blobs.iter().map(|e| e.byte_len))
+                .chain(snapshot.output_tmp_files.iter().map(|e| e.byte_len)),
+        );
+        let wasm_fragments_bytes = sum_bytes(&mut snapshot.fragments.iter().map(|e| e.byte_len));
+        let tmp_bytes = sum_bytes(
+            &mut snapshot
+                .tmp_files
+                .iter()
+                .map(|e| e.byte_len)
+                .chain(snapshot.stage_dirs.iter().map(|e| e.byte_len)),
+        );
+        let total_bytes = snapshot.total_bytes.saturating_add(other_bytes);
+
+        Ok(V2StoreStatus {
+            root: self.root.clone(),
+            exists: true,
+            total_bytes,
+            heads_bytes,
+            heads_count: snapshot.heads.len(),
+            heads: snapshot
+                .heads
+                .into_iter()
+                .map(|entry| entry.route)
+                .collect(),
+            generations_bytes,
+            generations_count: snapshot.generations.len(),
+            blobs_bytes,
+            blobs_count: snapshot.blobs.len(),
+            outputs_bytes,
+            outputs_index_count: snapshot.output_indexes.len(),
+            outputs_blob_count: snapshot.output_blobs.len(),
+            outputs_tmp_count: snapshot.output_tmp_files.len(),
+            wasm_fragments_bytes,
+            wasm_fragments_count: snapshot.fragments.len(),
+            tmp_bytes,
+            tmp_files_count: snapshot.tmp_files.len(),
+            stage_dirs_count: snapshot.stage_dirs.len(),
+            budget_state_bytes: snapshot.budget_state_bytes,
+            lock_files_bytes: snapshot.lock_files_bytes,
+            other_bytes,
+            other_entries_count,
+            locks,
+        })
     }
 
     /// Measure total byte size of regular files currently owned by this v2 store without creating

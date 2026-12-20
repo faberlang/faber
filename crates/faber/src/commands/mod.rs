@@ -19,6 +19,8 @@
 //! in `format`/`convert`, and execution in the feature-gated `run` module.
 
 mod abi;
+pub(super) mod cache;
+mod cache_doctor;
 mod check_air;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_air_test.rs"]
@@ -35,7 +37,6 @@ mod check_perf_lints_test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_test.rs"]
 mod check_test;
-pub(super) mod clean;
 mod convert;
 mod corpus;
 mod cost;
@@ -736,7 +737,7 @@ fn dispatch(command: Command) {
                 }
             }
         }
-        Command::Clean(args) => clean::cmd_clean(&args),
+        Command::Cache(args) => cache::cmd_cache(&args),
         Command::Corpus(args) => cmd_corpus(&args),
         Command::Perf(args) => cmd_perf(&args),
         Command::Skill(args) => skills::run(args),
