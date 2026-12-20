@@ -74,6 +74,7 @@ fn sample_entry(key: &TransportReuseKey, bytes: &[u8]) -> PersistedModuleEntry {
         artifact,
         providers: key.external_providers.clone(),
         transport_reuse: Some(TransportReuseEvidence::build(key.clone()).unwrap()),
+        frontend_skip: None,
     }
 }
 

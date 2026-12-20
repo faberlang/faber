@@ -1,0 +1,2066 @@
++++ toml
+locale = "en"
+
++++ faber
+# Concrete generic instance resolution and target-sized integer mapping for `charon-import`.
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./index"
+
+@ public
+const string STAGE_GENERICS = "generics"
+
+@ public
+class TargetWidthInfo {
+    let string target
+    let int pointer_width_bits
+    let string usize_type
+    let string isize_type
+}
+
+@ public
+class TargetWidthResult {
+    let TargetWidthInfo ∪ none info
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class TypeKeyResult {
+    let string ∪ none key
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class InstanceKey {
+    let string kind
+    let string typed_id
+    let string path
+    let string canonical_key
+    let list<string> type_args
+    let list<string> const_args
+    let bool is_narrowed_specialization
+    let string ∪ none narrowing_note
+}
+
+@ public
+class ResolvedCallSite {
+    let string caller_id
+    let string callee_id
+    let string callee_path
+    let string instance_key
+    let list<string> iterator_types
+    let list<string> element_types
+    let string ∪ none resolved_return_type
+}
+
+@ public
+class GenericResolutionReport {
+    let TargetWidthInfo ∪ none target_width
+    let list<InstanceKey> instances
+    let list<ResolvedCallSite> call_sites
+    let list<InstanceKey> narrowed_apis
+    let list<diagnostic.Diagnostic> refusals
+}
+
+class ResolutionTables {
+    let map<string, string> files
+    let map<string, value> fun_decls
+    let map<string, value> type_decls
+    let map<string, value> trait_decls
+    let map<string, string> trait_paths
+    let map<string, string> trait_short
+    let map<string, string> type_base_paths
+    let map<string, string> type_builtins
+}
+
+class NameParts {
+    let string base_path
+    let list<value> inst_type_nodes
+    let list<value> inst_const_nodes
+    let list<value> inst_trait_refs
+    let bool has_inst_node
+    let bool inst_params_unresolved
+    let string inst_params_reason
+    let string inst_params_detail
+}
+
+class CallTarget {
+    let string callee_id
+    let list<value> type_args
+    let list<value> const_args
+    let list<value> trait_refs
+    let value dest_ty
+    let diagnostic.SourceLocation ∪ none source
+}
+
+class CalleeIterInfo {
+    let list<string> iterator_types
+    let list<string> element_types
+    let string ∪ none return_type
+}
+
+class ResolutionState {
+    let ResolutionTables tables
+    let TargetWidthInfo width_info
+    let index.DeclIndex decl_index
+    mut map<string, bool> visited_items
+    mut map<string, bool> seen_instances
+    mut map<string, bool> seen_refusals
+    mut list<InstanceKey> instances
+    mut list<ResolvedCallSite> call_sites
+    mut list<InstanceKey> narrowed_apis
+    mut list<diagnostic.Diagnostic> refusals
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn ascii_lower(string s) → string {
+    let list<b8> src ↤ s
+    mut list<b8> out ← []
+
+    for from src let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(raw_byte)
+        }
+    }
+
+    return out ↦ string ⊥ s
+}
+
+fn map_first_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn list_len_of_field(value obj, string key) → int {
+    let value v ← value.get(obj, key)
+
+    if v ⊭ list<value> then return 0
+
+    let list<value> items ↤ v ⊥ []
+    return items.length()
+}
+
+fn list_field(value obj, string key) → list<value> {
+    let value v ← value.get(obj, key)
+
+    if v ⊭ list<value> then return []
+
+    return v ↦ list<value> ⊥ []
+}
+
+fn extract_file_name(value file_obj) → string {
+    let value name_val ← value.get(file_obj, "name")
+
+    if name_val ⊨ string then return name_val ↦ string ⊥ ""
+
+    if name_val ⊨ map<string, value> {
+        let value local_val ← value.get(name_val, "Local")
+
+        if local_val ⊨ string then return local_val ↦ string ⊥ ""
+
+        let value virt_val ← value.get(name_val, "Virtual")
+
+        if virt_val ⊨ string then return virt_val ↦ string ⊥ ""
+    }
+
+    return ""
+}
+
+fn build_file_table(value translated) → map<string, string> {
+    mut map<string, string> files ← empty
+    let list<value> items ← list_field(translated, "files")
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let string fname ← extract_file_name(item)
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn extract_span_location(value span_val, map<string, string> files) → diagnostic.SourceLocation ∪ none {
+    let value raw ← unwrap_untagged(span_val)
+    let value data_val ← value.get(raw, "data")
+
+    if data_val ⊭ map<string, value> then return null
+
+    let value beg_val ← value.get(data_val, "beg")
+
+    if beg_val ⊭ map<string, value> then return null
+
+    let int line ← value.get(beg_val, "line") ↦ int ⊥ 0
+    let int col ← value.get(beg_val, "col") ↦ int ⊥ 0
+    let value file_id_val ← value.get(data_val, "file_id")
+    mut string file_name ← "<unknown>"
+
+    if file_id_val ⊨ int {
+        let string fid ← "§"(file_id_val ↦ int ⊥ -1)
+        let string ∪ none resolved ← files.get(fid)
+
+        if resolved ≢ null {
+            file_name ← resolved
+        }
+        else {
+            file_name ← "file:§"(fid)
+        }
+    }
+
+    return diagnostic.source_location(file_name, line, col)
+}
+
+fn extract_decl_source(value decl_obj, map<string, string> files) → diagnostic.SourceLocation ∪ none {
+    let value span_val ← value.get(value.get(decl_obj, "item_meta"), "span")
+    return extract_span_location(span_val, files)
+}
+
+fn target_width_err(string reason, string message) → TargetWidthResult {
+    return TargetWidthResult { info ← null, error ← diagnostic.make_diagnostic(STAGE_GENERICS, reason, null, null, message) }
+}
+
+@ public
+fn resolve_target_width(value llbc_tree, int ∪ none expected_pointer_width) → TargetWidthResult {
+    let value translated ← value.get(llbc_tree, "translated")
+
+    if translated ⊭ map<string, value> {
+        return target_width_err("missing_target_info", "LLBC input missing `translated` object")
+    }
+
+    let value target_info_val ← value.get(translated, "target_information")
+
+    if target_info_val ⊭ list<value> {
+        return target_width_err("missing_target_info", "LLBC input missing `translated.target_information` array")
+    }
+
+    let list<value> target_info ↤ target_info_val ⊥ []
+
+    if target_info.length() ≡ 0 {
+        return target_width_err("missing_target_info", "LLBC input has empty `translated.target_information` array")
+    }
+
+    let value first_target ← target_info[0]
+    let value target_key_val ← value.get(first_target, "key")
+    let value target_obj_val ← value.get(first_target, "value")
+
+    if target_key_val ⊭ string or target_obj_val ⊭ map<string, value> {
+        return target_width_err("missing_target_info", "LLBC `translated.target_information[0]` missing target key or value object")
+    }
+
+    let string target ← target_key_val ↦ string ⊥ ""
+
+    if target.trim().length() ≡ 0 {
+        return target_width_err("missing_target_info", "LLBC `translated.target_information[0].key` must not be empty")
+    }
+
+    let value ptr_size_val ← value.get(target_obj_val, "target_pointer_size")
+
+    if ptr_size_val ⊭ int {
+        return target_width_err("missing_target_info", "LLBC target information missing integer `target_pointer_size`")
+    }
+
+    let int ptr_bytes ← ptr_size_val ↦ int ⊥ 0
+
+    if ptr_bytes ≺ 1 {
+        return target_width_err("unsupported_pointer_width", "LLBC `target_pointer_size` must be positive, got § bytes"(ptr_bytes))
+    }
+
+    let int bits ← ptr_bytes * 8
+
+    if bits ≢ 32 and bits ≢ 64 {
+        return target_width_err("unsupported_pointer_width", "unsupported target pointer width §-bit (expected 32 or 64)"(bits))
+    }
+
+    if expected_pointer_width ≢ null and expected_pointer_width ≢ bits {
+        return target_width_err("pointer_width_mismatch", "target pointer width mismatch: LLBC reports §-bit (`target_pointer_size` = §), expected §-bit"(bits, ptr_bytes, expected_pointer_width))
+    }
+
+    let string usize_ty ← when bits ≡ 32 then "u32" else "u64"
+    let string isize_ty ← when bits ≡ 32 then "i32" else "i64"
+    let TargetWidthInfo info ← TargetWidthInfo { target ← target, pointer_width_bits ← bits, usize_type ← usize_ty, isize_type ← isize_ty }
+    return TargetWidthResult { info ← info, error ← null }
+}
+
+fn empty_tables() → ResolutionTables {
+    return ResolutionTables { files ← empty, fun_decls ← empty, type_decls ← empty, trait_decls ← empty, trait_paths ← empty, trait_short ← empty, type_base_paths ← empty, type_builtins ← empty }
+}
+
+fn extract_name_nodes(value name_val) → list<value> {
+    mut list<value> reversed ← []
+    mut value current ← unwrap_untagged(name_val)
+    mut int guard_count ← 0
+
+    for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
+        let value elem ← value.get(current, "elem")
+
+        if elem ⊭ none {
+            reversed.append(elem)
+            current ← unwrap_untagged(value.get(current, "parent"))
+        }
+        else {
+            break
+        }
+
+        guard_count ↑
+    }
+
+    mut list<value> ordered ← []
+    mut int i ← reversed.length() - 1
+
+    for ∞ while i ≽ 0 {
+        ordered.append(reversed[i])
+        i ↓
+    }
+
+    return ordered
+}
+
+fn format_ident_pair(value ident_val) → string {
+    if ident_val ⊨ list<value> {
+        let list<value> parts ↤ ident_val ⊥ []
+
+        if parts.length() ≽ 1 and parts[0] ⊨ string {
+            let string base ← parts[0] ↦ string ⊥ ""
+
+            if parts.length() ≽ 2 and parts[1] ⊨ int {
+                let int disambig ← parts[1] ↦ int ⊥ 0
+
+                if disambig ≢ 0 {
+                    return "§#§"(base, disambig)
+                }
+            }
+
+            return base
+        }
+    }
+
+    if ident_val ⊨ string then return ident_val ↦ string ⊥ ""
+
+    return "unknown"
+}
+
+fn format_builtin_elem(value builtin_elem) → string {
+    if builtin_elem ⊨ string then return builtin_elem ↦ string ⊥ ""
+
+    if builtin_elem ⊨ map<string, value> {
+        let value tuple_val ← value.get(builtin_elem, "Tuple")
+
+        if tuple_val ⊨ int then return "Tuple(§)"(tuple_val ↦ int ⊥ 0)
+
+        let string ∪ none key ← map_first_key(builtin_elem)
+
+        if key ≢ null then return key
+    }
+
+    return "Builtin"
+}
+
+fn format_raw_name_segment(value elem) → string {
+    if elem ⊭ map<string, value> {
+        return when elem ⊨ string then elem ↦ string ⊥ "" else "unknown"
+    }
+
+    let value ident_val ← value.get(elem, "Ident")
+
+    if ident_val ⊭ none then return format_ident_pair(ident_val)
+
+    let value crate_val ← value.get(elem, "Crate")
+
+    if crate_val ⊨ string then return crate_val ↦ string ⊥ ""
+
+    let value dis_val ← value.get(elem, "Disambiguator")
+
+    if dis_val ⊨ int then return "#§"(dis_val ↦ int ⊥ 0)
+
+    let value builtin_val ← value.get(elem, "Builtin")
+
+    if builtin_val ⊨ list<value> {
+        let list<value> parts ↤ builtin_val ⊥ []
+
+        if parts.length() ≽ 1 then return format_builtin_elem(parts[0])
+    }
+
+    let string ∪ none key ← map_first_key(elem)
+    return when key ≢ null then key else "unknown"
+}
+
+fn format_plain_name_path(value name_val) → string {
+    let list<value> nodes ← extract_name_nodes(name_val)
+    mut list<string> segs ← []
+
+    for from nodes let elem {
+        if elem ⊨ map<string, value> and value.get(elem, "Instantiated") ⊭ none {
+            continue
+        }
+
+        segs.append(format_raw_name_segment(elem))
+    }
+
+    return segs.join("::")
+}
+
+fn leaf_of_path(string path) → string {
+    let list<string> parts ← path.split("::")
+
+    if parts.length() ≡ 0 then return path
+
+    return parts[parts.length() - 1]
+}
+
+fn extract_builtin_tag(value name_val) → string {
+    let list<value> nodes ← extract_name_nodes(name_val)
+
+    if nodes.length() ≡ 0 then return ""
+
+    for from nodes let elem {
+        let value bval ← value.get(elem, "Builtin")
+
+        if bval ⊨ list<value> {
+            let list<value> parts ↤ bval ⊥ []
+
+            if parts.length() ≽ 1 {
+                let string tag ← format_builtin_elem(parts[0])
+
+                if tag.starts_with("Tuple(") then return "Tuple"
+
+                if tag ≡ "Str" then return "Str"
+
+                return tag
+            }
+        }
+    }
+
+    return ""
+}
+
+fn index_ok_decls(value translated, string field_name) → map<string, value> {
+    mut map<string, value> out ← empty
+    let list<value> items ← list_field(translated, field_name)
+    mut int idx ← 0
+
+    for from items let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊨ map<string, value> {
+            let value id_val ← value.get(ok_val, "def_id")
+            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            out["§"(did)] ← ok_val
+        }
+
+        idx ↑
+    }
+
+    return out
+}
+
+fn build_resolution_tables(value llbc_tree) → ResolutionTables {
+    let value translated ← value.get(llbc_tree, "translated")
+
+    if translated ⊭ map<string, value> then return empty_tables()
+
+    let map<string, string> files ← build_file_table(translated)
+    let map<string, value> fun_decls ← index_ok_decls(translated, "fun_decls")
+    let map<string, value> type_decls ← index_ok_decls(translated, "type_decls")
+    let map<string, value> trait_decls ← index_ok_decls(translated, "trait_decls")
+    mut map<string, string> trait_paths ← empty
+    mut map<string, string> trait_short ← empty
+
+    let list<string> trait_keys ← sort via asc from trait_decls.keys()
+
+    for from trait_keys let tid {
+        let value ok_val ← trait_decls[tid]
+        let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
+        let string full ← format_plain_name_path(name_val)
+
+        if full.length() ≻ 0 {
+            trait_paths[tid] ← full
+            trait_short[tid] ← leaf_of_path(full)
+        }
+    }
+
+    mut map<string, string> type_base_paths ← empty
+    mut map<string, string> type_builtins ← empty
+
+    let list<string> type_keys ← sort via asc from type_decls.keys()
+
+    for from type_keys let tid {
+        let value ok_val ← type_decls[tid]
+        let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
+        let string full ← format_plain_name_path(name_val)
+
+        if full.length() ≻ 0 {
+            type_base_paths[tid] ← full
+        }
+
+        let string btag ← extract_builtin_tag(name_val)
+
+        if btag.length() ≻ 0 {
+            type_builtins[tid] ← btag
+        }
+    }
+
+    return ResolutionTables { files ← files, fun_decls ← fun_decls, type_decls ← type_decls, trait_decls ← trait_decls, trait_paths ← trait_paths, trait_short ← trait_short, type_base_paths ← type_base_paths, type_builtins ← type_builtins }
+}
+
+fn type_key_ok(string key) → TypeKeyResult {
+    return TypeKeyResult { key ← key, error ← null }
+}
+
+fn type_key_err(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → TypeKeyResult {
+    return TypeKeyResult { key ← null, error ← diagnostic.make_diagnostic(STAGE_GENERICS, reason, item, source, message) }
+}
+
+fn format_int_scalar(value int_val, TargetWidthInfo width_info) → string {
+    let value signed_val ← value.get(int_val, "Signed")
+
+    if signed_val ⊨ string {
+        let string s ← signed_val ↦ string ⊥ ""
+
+        if s ≡ "Isize" then return width_info.isize_type
+
+        return ascii_lower(s)
+    }
+
+    let value unsigned_val ← value.get(int_val, "Unsigned")
+
+    if unsigned_val ⊨ string {
+        let string u ← unsigned_val ↦ string ⊥ ""
+
+        if u ≡ "Usize" then return width_info.usize_type
+
+        return ascii_lower(u)
+    }
+
+    return "integer"
+}
+
+fn format_scalar_key(value scalar_val, TargetWidthInfo width_info) → string {
+    if scalar_val ⊨ string {
+        let string s ← scalar_val ↦ string ⊥ ""
+
+        if s ≡ "Bool" then return "bool"
+
+        if s ≡ "Char" then return "char"
+
+        return ascii_lower(s)
+    }
+
+    let value int_val ← value.get(scalar_val, "Integer")
+
+    if int_val ⊨ map<string, value> then return format_int_scalar(int_val, width_info)
+
+    let value float_val ← value.get(scalar_val, "Float")
+
+    if float_val ⊨ string then return ascii_lower(float_val ↦ string ⊥ "")
+
+    let string ∪ none k ← map_first_key(scalar_val)
+    return when k ≢ null then k else "scalar"
+}
+
+fn strip_instantiated_suffix(string path) → string {
+    if path.ends_with("::Instantiated") {
+        let int new_len ← path.length() - 14
+        return path.slice(0, new_len) ⊥ path
+    }
+
+    return path
+}
+
+fn format_const_literal_value(value kind_val) → string {
+    if kind_val ⊭ map<string, value> then return "const"
+
+    let value bool_val ← value.get(kind_val, "Bool")
+
+    if bool_val ⊨ bool then return when bool_val ↦ bool ⊥ false then "true" else "false"
+
+    let value char_val ← value.get(kind_val, "Char")
+
+    if char_val ⊨ string then return "'§'"(char_val ↦ string ⊥ "")
+
+    let value int_val ← value.get(kind_val, "Integer")
+
+    if int_val ⊨ map<string, value> {
+        let value uval ← value.get(int_val, "Unsigned")
+
+        if uval ⊨ list<value> {
+            let list<value> parts ↤ uval ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string then return parts[1] ↦ string ⊥ "0"
+        }
+
+        let value sval ← value.get(int_val, "Signed")
+
+        if sval ⊨ list<value> {
+            let list<value> parts ↤ sval ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string then return parts[1] ↦ string ⊥ "0"
+        }
+    }
+
+    let string ∪ none k ← map_first_key(kind_val)
+    return when k ≢ null then k else "const"
+}
+
+fn format_const_generic_key(value cg_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → TypeKeyResult {
+    let value raw ← unwrap_untagged(cg_val)
+
+    if raw ⊨ map<string, value> {
+        if value.get(raw, "Var") ⊭ none {
+            return type_key_err("unresolved_type_var", item, source, "unresolved const generic variable in type or instance arguments")
+        }
+
+        let value global_val ← value.get(raw, "Global")
+
+        if global_val ⊨ int {
+            return type_key_ok("global:§"(global_val ↦ int ⊥ -1))
+        }
+
+        let value val_obj ← value.get(raw, "Value")
+
+        if val_obj ⊨ map<string, value> {
+            let value kind_val ← value.get(unwrap_untagged(val_obj), "kind")
+            return type_key_ok(format_const_literal_value(kind_val))
+        }
+
+        let value lit_obj ← value.get(raw, "Literal")
+
+        if lit_obj ⊭ none then return type_key_ok(format_const_literal_value(lit_obj))
+    }
+
+    if raw ⊨ int {
+        return type_key_ok("§"(raw ↦ int ⊥ 0))
+    }
+
+    if raw ⊨ string {
+        return type_key_ok(raw ↦ string ⊥ "")
+    }
+
+    return type_key_ok("const")
+}
+
+fn check_trait_ref_concrete(value trait_ref_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value raw ← unwrap_untagged(trait_ref_val)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value kind_val ← value.get(raw, "kind")
+
+    if kind_val ⊨ string {
+        let string ks ← kind_val ↦ string ⊥ ""
+
+        if ks ≡ "Dyn" {
+            return diagnostic.make_diagnostic(STAGE_GENERICS, "unsupported_dyn_trait", item, source, "unsupported dynamic trait object (`Dyn`) in generic arguments")
+        }
+
+        if ks ≡ "Self" or ks ≡ "UnknownOrError" {
+            return diagnostic.make_diagnostic(STAGE_GENERICS, "unsupported_dynamic_dispatch", item, source, "unresolved trait reference (`§`) in generic arguments"(ks))
+        }
+
+        return null
+    }
+
+    if kind_val ⊨ map<string, value> {
+        if value.get(kind_val, "Dyn") ⊭ none {
+            return diagnostic.make_diagnostic(STAGE_GENERICS, "unsupported_dyn_trait", item, source, "unsupported dynamic trait object (`Dyn`) in generic arguments")
+        }
+
+        if value.get(kind_val, "Clause") ⊭ none {
+            return diagnostic.make_diagnostic(STAGE_GENERICS, "unsupported_dynamic_dispatch", item, source, "unresolved trait clause reference (`Trait::Clause`) prevents concrete specialization")
+        }
+
+        if value.get(kind_val, "ParentClause") ⊭ none {
+            return diagnostic.make_diagnostic(STAGE_GENERICS, "unsupported_dynamic_dispatch", item, source, "unresolved parent trait clause reference (`Trait::ParentClause`) prevents concrete specialization")
+        }
+
+        if value.get(kind_val, "ItemClause") ⊭ none {
+            return diagnostic.make_diagnostic(STAGE_GENERICS, "unsupported_dynamic_dispatch", item, source, "unresolved associated item trait clause (`Trait::ItemClause`) prevents concrete specialization")
+        }
+
+        let value impl_val ← value.get(kind_val, "TraitImpl")
+
+        if impl_val ⊨ map<string, value> {
+            let value inner_gens ← value.get(impl_val, "generics")
+            let list<value> nested ← list_field(inner_gens, "trait_refs")
+
+            for from nested let nr {
+                let diagnostic.Diagnostic ∪ none err ← check_trait_ref_concrete(nr, item, source)
+
+                if err ≢ null then return err
+            }
+        }
+    }
+
+    return null
+}
+
+fn find_instantiated_node(value name_val) → value ∪ none {
+    let list<value> nodes ← extract_name_nodes(name_val)
+
+    for from nodes let elem {
+        let value inst ← value.get(elem, "Instantiated")
+
+        if inst ⊨ map<string, value> then return inst
+    }
+
+    return null
+}
+
+fn lookup_type_base_path(string id_key, ResolutionTables tables, index.DeclIndex decl_index) → string {
+    let string ∪ none from_tbl ← tables.type_base_paths.get(id_key)
+
+    if from_tbl ≢ null then return from_tbl
+
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, "type:§"(id_key))
+
+    if entry ≢ null and entry.path.length() ≻ 0 {
+        return strip_instantiated_suffix(entry.path)
+    }
+
+    return "type:§"(id_key)
+}
+
+fn format_type_key_rec(value ty_val, ResolutionTables tables, index.DeclIndex decl_index, TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source, int depth) → TypeKeyResult {
+    if depth ≻ 64 {
+        return type_key_err("type_recursion_limit", item, source, "type nesting depth exceeded 64 while resolving canonical instance key")
+    }
+
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊨ string {
+        let string s ← raw ↦ string ⊥ ""
+
+        if s ≡ "Never" then return type_key_ok("!")
+
+        if s ≡ "Error" then return type_key_err("unresolved_type_var", item, source, "encountered unresolved error type while resolving concrete instance")
+
+        return type_key_ok(s)
+    }
+
+    if raw ⊭ map<string, value> then return type_key_ok("unknown")
+
+    if value.get(raw, "TypeVar") ⊭ none {
+        return type_key_err("unresolved_type_var", item, source, "unresolved type variable (`TypeVar`) cannot be resolved to a concrete instance")
+    }
+
+    if value.get(raw, "DynTrait") ⊭ none {
+        return type_key_err("unsupported_dyn_trait", item, source, "unsupported dynamic dispatch trait object (`DynTrait`)")
+    }
+
+    let value scalar_val ← value.get(raw, "Scalar")
+
+    if scalar_val ⊭ none then return type_key_ok(format_scalar_key(scalar_val, width_info))
+
+    let value literal_val ← value.get(raw, "Literal")
+
+    if literal_val ⊭ none then return type_key_ok(format_scalar_key(literal_val, width_info))
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        return format_adt_key_rec(adt_val, tables, decl_index, width_info, item, source, depth + 1)
+    }
+
+    let value ref_val ← value.get(raw, "Ref")
+
+    if ref_val ⊨ list<value> {
+        let list<value> parts ↤ ref_val ⊥ []
+
+        if parts.length() ≽ 2 {
+            let TypeKeyResult inner ← format_type_key_rec(parts[1], tables, decl_index, width_info, item, source, depth + 1)
+
+            if inner.error ≢ null then return inner
+
+            let string mut_kw ← when parts.length() ≽ 3 and parts[2] ⊨ string and parts[2] ↦ string ⊥ "" ≡ "Mut" then "mut " else ""
+            return type_key_ok("&§§"(mut_kw, inner.key ⁇ "unknown"))
+        }
+    }
+
+    let value ptr_val ← value.get(raw, "RawPtr")
+
+    if ptr_val ⊨ list<value> {
+        let list<value> parts ↤ ptr_val ⊥ []
+
+        if parts.length() ≽ 2 {
+            let TypeKeyResult inner ← format_type_key_rec(parts[0], tables, decl_index, width_info, item, source, depth + 1)
+
+            if inner.error ≢ null then return inner
+
+            let string mut_kw ← when parts.length() ≽ 2 and parts[1] ⊨ string and parts[1] ↦ string ⊥ "" ≡ "Mut" then "mut " else "const "
+            return type_key_ok("*§§"(mut_kw, inner.key ⁇ "unknown"))
+        }
+    }
+
+    let value slice_val ← value.get(raw, "Slice")
+
+    if slice_val ⊨ list<value> {
+        let list<value> parts ↤ slice_val ⊥ []
+
+        if parts.length() ≽ 1 {
+            let TypeKeyResult inner ← format_type_key_rec(parts[0], tables, decl_index, width_info, item, source, depth + 1)
+
+            if inner.error ≢ null then return inner
+
+            return type_key_ok("[§]"(inner.key ⁇ "unknown"))
+        }
+    }
+
+    let value array_val ← value.get(raw, "Array")
+
+    if array_val ⊨ list<value> {
+        let list<value> parts ↤ array_val ⊥ []
+
+        if parts.length() ≽ 2 {
+            let TypeKeyResult elem ← format_type_key_rec(parts[0], tables, decl_index, width_info, item, source, depth + 1)
+
+            if elem.error ≢ null then return elem
+
+            let TypeKeyResult len_res ← format_const_generic_key(parts[1], item, source)
+
+            if len_res.error ≢ null then return len_res
+
+            return type_key_ok("[§; §]"(elem.key ⁇ "unknown", len_res.key ⁇ "0"))
+        }
+    }
+
+    let value trait_ty_val ← value.get(raw, "TraitType")
+
+    if trait_ty_val ⊨ list<value> {
+        let list<value> parts ↤ trait_ty_val ⊥ []
+
+        if parts.length() ≽ 1 {
+            let diagnostic.Diagnostic ∪ none tr_err ← check_trait_ref_concrete(parts[0], item, source)
+
+            if tr_err ≢ null {
+                return TypeKeyResult { key ← null, error ← tr_err }
+            }
+        }
+
+        let string assoc ← when parts.length() ≽ 2 and parts[1] ⊨ string then parts[1] ↦ string ⊥ "Item" else "Item"
+        return type_key_ok("Assoc::§"(assoc))
+    }
+
+    let value fn_ptr_val ← value.get(raw, "FnPtr")
+
+    if fn_ptr_val ⊭ none {
+        return type_key_err("unsupported_dynamic_dispatch", item, source, "unsupported dynamic dispatch via function pointer (`FnPtr`)")
+    }
+
+    let string ∪ none k ← map_first_key(raw)
+    return type_key_ok(when k ≢ null then k else "unknown")
+}
+
+fn format_adt_key_rec(value adt_val, ResolutionTables tables, index.DeclIndex decl_index, TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source, int depth) → TypeKeyResult {
+    let value builtin_val ← value.get(adt_val, "builtin")
+    let value id_val ← value.get(adt_val, "id")
+    let value gens_val ← value.get(adt_val, "generics")
+    let list<value> trait_refs ← list_field(gens_val, "trait_refs")
+
+    for from trait_refs let tr {
+        let diagnostic.Diagnostic ∪ none tr_err ← check_trait_ref_concrete(tr, item, source)
+
+        if tr_err ≢ null {
+            return TypeKeyResult { key ← null, error ← tr_err }
+        }
+    }
+
+    mut list<value> type_arg_nodes ← list_field(gens_val, "types")
+    mut list<value> const_arg_nodes ← list_field(gens_val, "const_generics")
+    mut string builtin_tag ← ""
+
+    if builtin_val ⊨ string {
+        builtin_tag ← builtin_val ↦ string ⊥ ""
+    }
+
+    let string id_key ← when id_val ⊨ int then "§"(id_val ↦ int ⊥ -1) else ""
+
+    if builtin_tag.length() ≡ 0 and id_key.length() ≻ 0 {
+        let string ∪ none inferred_b ← tables.type_builtins.get(id_key)
+
+        if inferred_b ≢ null {
+            builtin_tag ← inferred_b
+        }
+    }
+
+    if type_arg_nodes.length() ≡ 0 and const_arg_nodes.length() ≡ 0 and id_key.length() ≻ 0 {
+        let value decl_val ← tables.type_decls.get(id_key)
+
+        if decl_val ⊨ map<string, value> {
+            let value inst_val ← find_instantiated_node(value.get(value.get(decl_val, "item_meta"), "name"))
+
+            if inst_val ⊨ map<string, value> {
+                let value skip_binder ← value.get(inst_val, "skip_binder")
+                type_arg_nodes ← list_field(skip_binder, "types")
+                const_arg_nodes ← list_field(skip_binder, "const_generics")
+            }
+        }
+    }
+
+    if builtin_tag ≡ "Str" then return type_key_ok("str")
+
+    mut list<string> formatted_args ← []
+
+    for from type_arg_nodes let targ {
+        let TypeKeyResult arg_res ← format_type_key_rec(targ, tables, decl_index, width_info, item, source, depth + 1)
+
+        if arg_res.error ≢ null then return arg_res
+
+        formatted_args.append(arg_res.key ⁇ "unknown")
+    }
+
+    for from const_arg_nodes let carg {
+        let TypeKeyResult carg_res ← format_const_generic_key(carg, item, source)
+
+        if carg_res.error ≢ null then return carg_res
+
+        formatted_args.append(carg_res.key ⁇ "const")
+    }
+
+    if builtin_tag ≡ "Tuple" {
+        return type_key_ok("(§)"(formatted_args.join(", ")))
+    }
+
+    mut string base_path ← "Adt"
+
+    if id_key.length() ≻ 0 {
+        base_path ← lookup_type_base_path(id_key, tables, decl_index)
+    }
+    elif builtin_tag.length() ≻ 0 {
+        base_path ← builtin_tag
+    }
+
+    if formatted_args.length() ≻ 0 {
+        return type_key_ok("§<§>"(base_path, formatted_args.join(", ")))
+    }
+
+    return type_key_ok(base_path)
+}
+
+@ public
+fn canonical_type_key(value ty_val, index.DeclIndex decl_index, TargetWidthInfo width_info) → TypeKeyResult {
+    return format_type_key_rec(ty_val, empty_tables(), decl_index, width_info, null, null, 0)
+}
+
+fn format_trait_impl_segment_resolved(value trait_val, ResolutionTables tables, index.DeclIndex decl_index, TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → string {
+    let value impl_trait ← unwrap_untagged(value.get(trait_val, "impl_trait"))
+    let value skip_binder ← value.get(impl_trait, "skip_binder")
+    let value target_ref ← when skip_binder ⊭ none then skip_binder else impl_trait
+    mut string trait_name ← "Trait"
+    let value trait_id_val ← value.get(target_ref, "id")
+
+    if trait_id_val ⊨ int {
+        let string tid ← "§"(trait_id_val ↦ int ⊥ -1)
+        let string ∪ none tp ← tables.trait_paths.get(tid)
+
+        if tp ≢ null {
+            trait_name ← tp
+        }
+        else {
+            let string ∪ none ts ← tables.trait_short.get(tid)
+            trait_name ← when ts ≢ null then ts else "trait:§"(tid)
+        }
+    }
+
+    let list<value> ts ← list_field(value.get(target_ref, "generics"), "types")
+
+    if ts.length() ≽ 1 {
+        let TypeKeyResult self_res ← format_type_key_rec(ts[0], tables, decl_index, width_info, item, source, 0)
+        let string self_ty ← when self_res.error ≡ null then self_res.key ⁇ "unknown" else "unknown"
+
+        if ts.length() ≻ 1 {
+            mut list<string> extra ← []
+            mut int i ← 1
+
+            for ∞ while i ≺ ts.length() {
+                let TypeKeyResult er ← format_type_key_rec(ts[i], tables, decl_index, width_info, item, source, 0)
+                extra.append(when er.error ≡ null then er.key ⁇ "unknown" else "unknown")
+                i ↑
+            }
+
+            return "<impl §<§> for §>"(trait_name, extra.join(", "), self_ty)
+        }
+
+        return "<impl § for §>"(trait_name, self_ty)
+    }
+
+    return "<impl §>"(trait_name)
+}
+
+fn parse_item_name(value name_val, ResolutionTables tables, index.DeclIndex decl_index, TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → NameParts {
+    let list<value> nodes ← extract_name_nodes(name_val)
+    mut list<string> segs ← []
+    mut list<value> inst_types ← []
+    mut list<value> inst_consts ← []
+    mut list<value> inst_traits ← []
+    mut bool has_inst ← false
+    mut bool params_bad ← false
+    mut string params_reason ← ""
+    mut string params_detail ← ""
+
+    for from nodes let elem {
+        if elem ⊭ map<string, value> {
+            segs.append(when elem ⊨ string then elem ↦ string ⊥ "" else "unknown")
+            continue
+        }
+
+        let value inst_val ← value.get(elem, "Instantiated")
+
+        if inst_val ⊨ map<string, value> {
+            has_inst ← true
+            let value params_val ← value.get(inst_val, "params")
+            let int pt ← list_len_of_field(params_val, "types")
+            let int pc ← list_len_of_field(params_val, "const_generics")
+            let int ptr ← list_len_of_field(params_val, "trait_clauses")
+
+            if pt ≻ 0 or pc ≻ 0 {
+                params_bad ← true
+                params_reason ← "unresolved_type_var"
+                params_detail ← "instantiated item retains unresolved generic parameters (types=§, const_generics=§, trait_clauses=§)"(pt, pc, ptr)
+            }
+            elif ptr ≻ 0 {
+                params_bad ← true
+                params_reason ← "unresolved_generic_params"
+                params_detail ← "instantiated item retains unresolved trait clauses (trait_clauses=§)"(ptr)
+            }
+
+            let value skip_val ← value.get(inst_val, "skip_binder")
+            inst_types ← list_field(skip_val, "types")
+            inst_consts ← list_field(skip_val, "const_generics")
+            inst_traits ← list_field(skip_val, "trait_refs")
+            continue
+        }
+
+        let value impl_val ← value.get(elem, "Impl")
+
+        if impl_val ⊨ map<string, value> {
+            let value inherent_ty ← value.get(impl_val, "Ty")
+
+            if inherent_ty ⊨ map<string, value> {
+                let value skip_ty ← value.get(inherent_ty, "skip_binder")
+                let value ty_node ← when skip_ty ⊭ none then skip_ty else inherent_ty
+                let TypeKeyResult ty_res ← format_type_key_rec(ty_node, tables, decl_index, width_info, item, source, 0)
+                segs.append("<impl §>"(when ty_res.error ≡ null then ty_res.key ⁇ "unknown" else "unknown"))
+                continue
+            }
+
+            let value inherent_val ← value.get(impl_val, "Inherent")
+
+            if inherent_val ⊭ none {
+                let value ty_node ← when inherent_val ⊨ map<string, value> and value.get(inherent_val, "ty") ⊭ none then value.get(inherent_val, "ty") else inherent_val
+                let TypeKeyResult ty_res ← format_type_key_rec(ty_node, tables, decl_index, width_info, item, source, 0)
+                segs.append("<impl §>"(when ty_res.error ≡ null then ty_res.key ⁇ "unknown" else "unknown"))
+                continue
+            }
+
+            let value trait_val ← value.get(impl_val, "Trait")
+
+            if trait_val ⊨ map<string, value> {
+                segs.append(format_trait_impl_segment_resolved(trait_val, tables, decl_index, width_info, item, source))
+                continue
+            }
+        }
+
+        segs.append(format_raw_name_segment(elem))
+    }
+
+    return NameParts { base_path ← segs.join("::"), inst_type_nodes ← inst_types, inst_const_nodes ← inst_consts, inst_trait_refs ← inst_traits, has_inst_node ← has_inst, inst_params_unresolved ← params_bad, inst_params_reason ← params_reason, inst_params_detail ← params_detail }
+}
+
+fn add_refusal(mut ResolutionState state, diagnostic.Diagnostic diag) → void {
+    let string item_key ← diag.item ⁇ ""
+    let string dedup ← "§|§|§"(diag.reason, item_key, diag.message)
+
+    if state.seen_refusals.has(dedup) then return
+
+    state.seen_refusals[dedup] ← true
+    state.refusals.append(diag)
+}
+
+fn record_instance(mut ResolutionState state, InstanceKey inst) → void {
+    let string dedup ← "§|§"(inst.kind, inst.canonical_key)
+
+    if state.seen_instances.has(dedup) then return
+
+    state.seen_instances[dedup] ← true
+    state.instances.append(inst)
+
+    if inst.is_narrowed_specialization {
+        state.narrowed_apis.append(inst)
+    }
+}
+
+fn check_decl_generics(mut ResolutionState state, string typed_id, value decl_obj, diagnostic.SourceLocation ∪ none source) → bool {
+    let value gen_val ← value.get(decl_obj, "generics")
+    let int type_params ← list_len_of_field(gen_val, "types")
+    let int const_params ← list_len_of_field(gen_val, "const_generics")
+    let int trait_clauses ← list_len_of_field(gen_val, "trait_clauses")
+
+    if type_params ≻ 0 or const_params ≻ 0 {
+        add_refusal(mut state, diagnostic.make_diagnostic(STAGE_GENERICS, "unresolved_type_var", typed_id, source, "declaration `§` has unresolved generic parameters (types=§, const_generics=§, trait_clauses=§)"(typed_id, type_params, const_params, trait_clauses)))
+        return false
+    }
+
+    if trait_clauses ≻ 0 {
+        add_refusal(mut state, diagnostic.make_diagnostic(STAGE_GENERICS, "unresolved_generic_params", typed_id, source, "declaration `§` has unresolved trait clauses (trait_clauses=§)"(typed_id, trait_clauses)))
+        return false
+    }
+
+    return true
+}
+
+fn build_canonical_key(string base_path, list<string> type_args, list<string> const_args) → string {
+    if base_path.starts_with("Tuple(") and base_path.ends_with(")") {
+        return "(§)"(type_args.join(", "))
+    }
+
+    mut list<string> all_args ← []
+
+    for from type_args let t {
+        all_args.append(t)
+    }
+
+    for from const_args let c {
+        all_args.append(c)
+    }
+
+    if all_args.length() ≻ 0 {
+        return "§<§>"(base_path, all_args.join(", "))
+    }
+
+    return base_path
+}
+
+fn make_narrowing_note(string base_path, list<string> type_args, list<string> const_args) → string ∪ none {
+    mut list<string> all_args ← []
+
+    for from type_args let t {
+        all_args.append(t)
+    }
+
+    for from const_args let c {
+        all_args.append(c)
+    }
+
+    if all_args.length() ≡ 0 then return null
+
+    return "specialized from generic declaration `§` to concrete instantiation (§)"(base_path, all_args.join(", "))
+}
+
+fn collect_type_ids_in_node(value node, mut list<string> out) → void {
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+
+        for from items let item {
+            collect_type_ids_in_node(item, mut out)
+        }
+
+        return
+    }
+
+    if node ⊭ map<string, value> then return
+
+    let value adt_val ← value.get(node, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        let value id_val ← value.get(adt_val, "id")
+
+        if id_val ⊨ int {
+            out.append("type:§"(id_val ↦ int ⊥ -1))
+        }
+    }
+
+    let map<string, value> m ↤ node ⊥ empty
+
+    let list<string> m_keys ← sort via asc from m.keys()
+
+    for from m_keys let k {
+        if k ≡ "span" or k ≡ "attr_info" or k ≡ "item_meta" or k ≡ "name" then continue
+
+        collect_type_ids_in_node(m.get(k), mut out)
+    }
+}
+
+fn extract_option_inner(string ty_key) → string ∪ none {
+    if ty_key.starts_with("core::option::Option<") and ty_key.ends_with(">") {
+        let int end_idx ← ty_key.length() - 1
+        return ty_key.slice(21, end_idx) ⊥ null
+    }
+
+    if ty_key.starts_with("Option<") and ty_key.ends_with(">") {
+        let int end_idx ← ty_key.length() - 1
+        return ty_key.slice(7, end_idx) ⊥ null
+    }
+
+    return null
+}
+
+fn unwrap_ref_type(string ty_key) → string {
+    if ty_key.starts_with("&mut ") {
+        return ty_key.slice(5, ty_key.length()) ⊥ ty_key
+    }
+
+    if ty_key.starts_with("&") {
+        return ty_key.slice(1, ty_key.length()) ⊥ ty_key
+    }
+
+    return ty_key
+}
+
+fn is_method_name(string path, string method) → bool {
+    return path.ends_with("::§"(method)) or path ≡ method
+}
+
+fn collect_call_targets_in_stmt(value node, map<string, string> files, mut list<CallTarget> out, mut list<diagnostic.Diagnostic> call_refusals, string caller_id) → void {
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+
+        for from items let item {
+            collect_call_targets_in_stmt(item, files, mut out, mut call_refusals, caller_id)
+        }
+
+        return
+    }
+
+    if node ⊭ map<string, value> then return
+
+    let value stmt_span ← value.get(node, "span")
+    let diagnostic.SourceLocation ∪ none stmt_loc ← extract_span_location(stmt_span, files)
+    let value call_obj ← value.get(node, "Call")
+
+    if call_obj ⊨ map<string, value> {
+        let value func_val ← value.get(value.get(call_obj, "call"), "func")
+        let value dest_ty ← value.get(value.get(call_obj, "dest"), "ty")
+        record_call_func(func_val, dest_ty, stmt_loc, caller_id, mut out, mut call_refusals)
+    }
+
+    let value assert_obj ← value.get(node, "Assert")
+
+    if assert_obj ⊨ map<string, value> {
+        let value acall ← value.get(value.get(assert_obj, "assert"), "call")
+
+        if acall ⊨ map<string, value> {
+            record_call_func(value.get(acall, "func"), null, stmt_loc, caller_id, mut out, mut call_refusals)
+        }
+    }
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> m_keys ← sort via asc from m.keys()
+
+    for from m_keys let k {
+        if k ≡ "on_unwind" or k ≡ "span" or k ≡ "attr_info" or k ≡ "comments_before" then continue
+
+        collect_call_targets_in_stmt(m.get(k), files, mut out, mut call_refusals, caller_id)
+    }
+}
+
+fn record_call_func(value func_val, value dest_ty, diagnostic.SourceLocation ∪ none loc, string caller_id, mut list<CallTarget> out, mut list<diagnostic.Diagnostic> call_refusals) → void {
+    let value raw ← unwrap_untagged(func_val)
+
+    if raw ⊭ map<string, value> then return
+
+    let value reg_val ← value.get(raw, "Regular")
+
+    if reg_val ⊨ map<string, value> {
+        let value kind_val ← value.get(reg_val, "kind")
+        let value fun_id_val ← value.get(kind_val, "Fun")
+        let value gens_val ← value.get(reg_val, "generics")
+        let list<value> t_args ← list_field(gens_val, "types")
+        let list<value> c_args ← list_field(gens_val, "const_generics")
+        let list<value> tr_refs ← list_field(gens_val, "trait_refs")
+
+        if fun_id_val ⊨ int {
+            let string cid ← "fun:§"(fun_id_val ↦ int ⊥ -1)
+            out.append(CallTarget { callee_id ← cid, type_args ← t_args, const_args ← c_args, trait_refs ← tr_refs, dest_ty ← dest_ty, source ← loc })
+            return
+        }
+
+        if value.get(kind_val, "FnPtr") ⊭ none {
+            call_refusals.append(diagnostic.make_diagnostic(STAGE_GENERICS, "unsupported_dynamic_dispatch", caller_id, loc, "unsupported dynamic dispatch via function pointer call in `§`"(caller_id)))
+            return
+        }
+    }
+
+    let value trait_call ← value.get(raw, "Trait")
+
+    if trait_call ⊨ map<string, value> {
+        let value tr_ref ← value.get(trait_call, "trait_ref")
+        let diagnostic.Diagnostic ∪ none tr_err ← check_trait_ref_concrete(tr_ref, caller_id, loc)
+
+        if tr_err ≢ null {
+            call_refusals.append(tr_err)
+        }
+        else {
+            call_refusals.append(diagnostic.make_diagnostic(STAGE_GENERICS, "unsupported_dynamic_dispatch", caller_id, loc, "unresolved dynamic trait method call inside `§`"(caller_id)))
+        }
+
+        return
+    }
+
+    if value.get(raw, "FnPtr") ⊭ none {
+        call_refusals.append(diagnostic.make_diagnostic(STAGE_GENERICS, "unsupported_dynamic_dispatch", caller_id, loc, "unsupported dynamic dispatch via function pointer call in `§`"(caller_id)))
+    }
+}
+
+fn check_type_list_in_fun(mut ResolutionState state, string typed_id, list<value> nodes, diagnostic.SourceLocation ∪ none source) → bool {
+    mut bool all_ok ← true
+
+    for from nodes let ty_node {
+        let TypeKeyResult res ← format_type_key_rec(ty_node, state.tables, state.decl_index, state.width_info, typed_id, source, 0)
+        let diagnostic.Diagnostic ∪ none err ← res.error
+
+        if err ≢ null {
+            add_refusal(mut state, err)
+            all_ok ← false
+        }
+    }
+
+    return all_ok
+}
+
+fn inspect_callee_iter_info(ResolutionState state, string callee_id, value callee_obj, string callee_base_path) → CalleeIterInfo {
+    let value sig_val ← value.get(callee_obj, "signature")
+    let list<value> inputs ← list_field(sig_val, "inputs")
+    let value out_val ← value.get(sig_val, "output")
+    mut string ∪ none ret_ty ← null
+
+    if out_val ⊭ none {
+        let TypeKeyResult out_res ← format_type_key_rec(out_val, state.tables, state.decl_index, state.width_info, callee_id, null, 0)
+
+        if out_res.error ≡ null {
+            ret_ty ← out_res.key
+        }
+    }
+
+    mut list<string> iter_types ← []
+    mut list<string> elem_types ← []
+    let value body_val ← value.get(value.get(callee_obj, "body"), "Structured")
+
+    if body_val ⊨ map<string, value> {
+        mut list<CallTarget> inner_calls ← []
+        mut list<diagnostic.Diagnostic> ignored_refusals ← []
+        collect_call_targets_in_stmt(value.get(body_val, "body"), state.tables.files, mut inner_calls, mut ignored_refusals, callee_id)
+        mut bool calls_iter ← false
+
+        for from inner_calls let ic {
+            let string raw_id ← ic.callee_id.slice(4, ic.callee_id.length()) ⊥ ""
+            let value ic_obj ← state.tables.fun_decls.get(raw_id)
+
+            if ic_obj ⊨ map<string, value> {
+                let NameParts ic_parts ← parse_item_name(value.get(value.get(ic_obj, "item_meta"), "name"), state.tables, state.decl_index, state.width_info, ic.callee_id, ic.source)
+
+                if is_method_name(ic_parts.base_path, "into_iter") {
+                    calls_iter ← true
+                }
+
+                if is_method_name(ic_parts.base_path, "next") {
+                    calls_iter ← true
+                    let value dt ← ic.dest_ty
+
+                    if dt ⊭ none {
+                        let TypeKeyResult dt_res ← format_type_key_rec(dt, state.tables, state.decl_index, state.width_info, ic.callee_id, ic.source, 0)
+
+                        if dt_res.error ≡ null {
+                            let string ∪ none elem ← extract_option_inner(dt_res.key ⁇ "")
+
+                            if elem ≢ null {
+                                elem_types.append(elem)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if calls_iter {
+            for from inputs let inp {
+                let TypeKeyResult inp_res ← format_type_key_rec(inp, state.tables, state.decl_index, state.width_info, callee_id, null, 0)
+
+                if inp_res.error ≡ null {
+                    iter_types.append(unwrap_ref_type(inp_res.key ⁇ "unknown"))
+                }
+            }
+        }
+    }
+    elif is_method_name(callee_base_path, "next") {
+        for from inputs let inp {
+            let TypeKeyResult inp_res ← format_type_key_rec(inp, state.tables, state.decl_index, state.width_info, callee_id, null, 0)
+
+            if inp_res.error ≡ null {
+                iter_types.append(unwrap_ref_type(inp_res.key ⁇ "unknown"))
+            }
+        }
+
+        if ret_ty ≢ null {
+            let string ∪ none elem ← extract_option_inner(ret_ty)
+
+            if elem ≢ null {
+                elem_types.append(elem)
+            }
+        }
+    }
+
+    return CalleeIterInfo { iterator_types ← iter_types, element_types ← elem_types, return_type ← ret_ty }
+}
+
+fn resolve_type_decl(mut ResolutionState state, string raw_id) → void {
+    let string typed_id ← "type:§"(raw_id)
+
+    if state.visited_items.has(typed_id) then return
+
+    state.visited_items[typed_id] ← true
+    let value decl_obj ← state.tables.type_decls.get(raw_id)
+
+    if decl_obj ⊭ map<string, value> then return
+
+    let diagnostic.SourceLocation ∪ none source ← extract_decl_source(decl_obj, state.tables.files)
+    let bool gens_ok ← check_decl_generics(mut state, typed_id, decl_obj, source)
+    let value name_val ← value.get(value.get(decl_obj, "item_meta"), "name")
+    let NameParts parts ← parse_item_name(name_val, state.tables, state.decl_index, state.width_info, typed_id, source)
+
+    if parts.inst_params_unresolved {
+        add_refusal(mut state, diagnostic.make_diagnostic(STAGE_GENERICS, parts.inst_params_reason, typed_id, source, parts.inst_params_detail))
+        return
+    }
+
+    for from parts.inst_trait_refs let tr {
+        let diagnostic.Diagnostic ∪ none tr_err ← check_trait_ref_concrete(tr, typed_id, source)
+
+        if tr_err ≢ null {
+            add_refusal(mut state, tr_err)
+            return
+        }
+    }
+
+    mut list<string> type_args ← []
+    mut bool args_ok ← gens_ok
+
+    for from parts.inst_type_nodes let tnode {
+        let TypeKeyResult tres ← format_type_key_rec(tnode, state.tables, state.decl_index, state.width_info, typed_id, source, 0)
+        let diagnostic.Diagnostic ∪ none terr ← tres.error
+
+        if terr ≢ null {
+            add_refusal(mut state, terr)
+            args_ok ← false
+        }
+        else {
+            type_args.append(tres.key ⁇ "unknown")
+        }
+    }
+
+    mut list<string> const_args ← []
+
+    for from parts.inst_const_nodes let cnode {
+        let TypeKeyResult cres ← format_const_generic_key(cnode, typed_id, source)
+        let diagnostic.Diagnostic ∪ none cerr ← cres.error
+
+        if cerr ≢ null {
+            add_refusal(mut state, cerr)
+            args_ok ← false
+        }
+        else {
+            const_args.append(cres.key ⁇ "const")
+        }
+    }
+
+    if ¬ args_ok then return
+
+    let string base_path ← when parts.base_path.length() ≻ 0 then parts.base_path else typed_id
+    let string canon ← build_canonical_key(base_path, type_args, const_args)
+    let bool narrowed ← type_args.length() ≻ 0 or const_args.length() ≻ 0
+    let string ∪ none note ← make_narrowing_note(base_path, type_args, const_args)
+    record_instance(mut state, InstanceKey { kind ← index.KIND_TYPE, typed_id ← typed_id, path ← base_path, canonical_key ← canon, type_args ← type_args, const_args ← const_args, is_narrowed_specialization ← narrowed, narrowing_note ← note })
+    mut list<string> child_type_ids ← []
+    collect_type_ids_in_node(value.get(decl_obj, "kind"), mut child_type_ids)
+    collect_type_ids_in_node(name_val, mut child_type_ids)
+
+    for from child_type_ids let cid {
+        if cid.starts_with("type:") {
+            resolve_type_decl(mut state, cid.slice(5, cid.length()) ⊥ "")
+        }
+    }
+}
+
+fn check_body_for_unresolved_types(mut ResolutionState state, string typed_id, value body_obj, diagnostic.SourceLocation ∪ none source) → void {
+    let list<value> locals ← list_field(value.get(body_obj, "locals"), "locals")
+
+    for from locals let local_obj {
+        let value lty ← value.get(local_obj, "ty")
+
+        if lty ⊭ none {
+            let TypeKeyResult tres ← format_type_key_rec(lty, state.tables, state.decl_index, state.width_info, typed_id, source, 0)
+            let diagnostic.Diagnostic ∪ none terr ← tres.error
+
+            if terr ≢ null {
+                add_refusal(mut state, terr)
+            }
+        }
+    }
+}
+
+fn resolve_fun_decl(mut ResolutionState state, string raw_id) → void {
+    let string typed_id ← "fun:§"(raw_id)
+
+    if state.visited_items.has(typed_id) then return
+
+    state.visited_items[typed_id] ← true
+    let value decl_obj ← state.tables.fun_decls.get(raw_id)
+
+    if decl_obj ⊭ map<string, value> then return
+
+    let diagnostic.SourceLocation ∪ none source ← extract_decl_source(decl_obj, state.tables.files)
+    let bool gens_ok ← check_decl_generics(mut state, typed_id, decl_obj, source)
+    let value name_val ← value.get(value.get(decl_obj, "item_meta"), "name")
+    let NameParts parts ← parse_item_name(name_val, state.tables, state.decl_index, state.width_info, typed_id, source)
+
+    if parts.inst_params_unresolved {
+        add_refusal(mut state, diagnostic.make_diagnostic(STAGE_GENERICS, parts.inst_params_reason, typed_id, source, parts.inst_params_detail))
+        return
+    }
+
+    for from parts.inst_trait_refs let tr {
+        let diagnostic.Diagnostic ∪ none tr_err ← check_trait_ref_concrete(tr, typed_id, source)
+
+        if tr_err ≢ null {
+            add_refusal(mut state, tr_err)
+            return
+        }
+    }
+
+    mut list<string> type_args ← []
+    mut bool args_ok ← gens_ok
+
+    for from parts.inst_type_nodes let tnode {
+        let TypeKeyResult tres ← format_type_key_rec(tnode, state.tables, state.decl_index, state.width_info, typed_id, source, 0)
+        let diagnostic.Diagnostic ∪ none terr ← tres.error
+
+        if terr ≢ null {
+            add_refusal(mut state, terr)
+            args_ok ← false
+        }
+        else {
+            type_args.append(tres.key ⁇ "unknown")
+        }
+    }
+
+    mut list<string> const_args ← []
+
+    for from parts.inst_const_nodes let cnode {
+        let TypeKeyResult cres ← format_const_generic_key(cnode, typed_id, source)
+        let diagnostic.Diagnostic ∪ none cerr ← cres.error
+
+        if cerr ≢ null {
+            add_refusal(mut state, cerr)
+            args_ok ← false
+        }
+        else {
+            const_args.append(cres.key ⁇ "const")
+        }
+    }
+
+    let value sig_val ← value.get(decl_obj, "signature")
+    let bool inputs_ok ← check_type_list_in_fun(mut state, typed_id, list_field(sig_val, "inputs"), source)
+    let value out_val ← value.get(sig_val, "output")
+    mut bool out_ok ← true
+
+    if out_val ⊭ none {
+        let TypeKeyResult ores ← format_type_key_rec(out_val, state.tables, state.decl_index, state.width_info, typed_id, source, 0)
+        let diagnostic.Diagnostic ∪ none oerr ← ores.error
+
+        if oerr ≢ null {
+            add_refusal(mut state, oerr)
+            out_ok ← false
+        }
+    }
+
+    let string base_path ← when parts.base_path.length() ≻ 0 then parts.base_path else typed_id
+
+    if args_ok and inputs_ok and out_ok {
+        let string canon ← build_canonical_key(base_path, type_args, const_args)
+        let bool narrowed ← type_args.length() ≻ 0 or const_args.length() ≻ 0
+        let string ∪ none note ← make_narrowing_note(base_path, type_args, const_args)
+        record_instance(mut state, InstanceKey { kind ← index.KIND_FUN, typed_id ← typed_id, path ← base_path, canonical_key ← canon, type_args ← type_args, const_args ← const_args, is_narrowed_specialization ← narrowed, narrowing_note ← note })
+    }
+
+    mut list<string> referenced_types ← []
+    collect_type_ids_in_node(sig_val, mut referenced_types)
+    collect_type_ids_in_node(name_val, mut referenced_types)
+    let value body_val ← value.get(value.get(decl_obj, "body"), "Structured")
+
+    if body_val ⊨ map<string, value> {
+        check_body_for_unresolved_types(mut state, typed_id, body_val, source)
+        collect_type_ids_in_node(value.get(body_val, "locals"), mut referenced_types)
+        mut list<CallTarget> calls ← []
+        mut list<diagnostic.Diagnostic> call_refusals ← []
+        collect_call_targets_in_stmt(value.get(body_val, "body"), state.tables.files, mut calls, mut call_refusals, typed_id)
+
+        for from call_refusals let cr {
+            add_refusal(mut state, cr)
+        }
+
+        for from calls let ct {
+            resolve_call_site(mut state, typed_id, ct)
+        }
+    }
+
+    for from referenced_types let rtid {
+        if rtid.starts_with("type:") {
+            resolve_type_decl(mut state, rtid.slice(5, rtid.length()) ⊥ "")
+        }
+    }
+}
+
+fn resolve_call_site(mut ResolutionState state, string caller_id, CallTarget ct) → void {
+    for from ct.trait_refs let tr {
+        let diagnostic.Diagnostic ∪ none tr_err ← check_trait_ref_concrete(tr, ct.callee_id, ct.source)
+
+        if tr_err ≢ null {
+            add_refusal(mut state, tr_err)
+            return
+        }
+    }
+
+    let string raw_callee ← ct.callee_id.slice(4, ct.callee_id.length()) ⊥ ""
+    let value callee_obj ← state.tables.fun_decls.get(raw_callee)
+
+    if callee_obj ⊭ map<string, value> then return
+
+    let NameParts cparts ← parse_item_name(value.get(value.get(callee_obj, "item_meta"), "name"), state.tables, state.decl_index, state.width_info, ct.callee_id, ct.source)
+    let string callee_base ← when cparts.base_path.length() ≻ 0 then cparts.base_path else ct.callee_id
+    let list<value> effective_t_nodes ← when ct.type_args.length() ≻ 0 then ct.type_args else cparts.inst_type_nodes
+    let list<value> effective_c_nodes ← when ct.const_args.length() ≻ 0 then ct.const_args else cparts.inst_const_nodes
+
+    mut list<string> eff_type_args ← []
+    mut bool args_ok ← true
+
+    for from effective_t_nodes let tnode {
+        let TypeKeyResult tres ← format_type_key_rec(tnode, state.tables, state.decl_index, state.width_info, ct.callee_id, ct.source, 0)
+        let diagnostic.Diagnostic ∪ none terr ← tres.error
+
+        if terr ≢ null {
+            add_refusal(mut state, terr)
+            args_ok ← false
+        }
+        else {
+            eff_type_args.append(tres.key ⁇ "unknown")
+        }
+    }
+
+    mut list<string> eff_const_args ← []
+
+    for from effective_c_nodes let cnode {
+        let TypeKeyResult cres ← format_const_generic_key(cnode, ct.callee_id, ct.source)
+        let diagnostic.Diagnostic ∪ none cerr ← cres.error
+
+        if cerr ≢ null {
+            add_refusal(mut state, cerr)
+            args_ok ← false
+        }
+        else {
+            eff_const_args.append(cres.key ⁇ "const")
+        }
+    }
+
+    if args_ok {
+        let string inst_key ← build_canonical_key(callee_base, eff_type_args, eff_const_args)
+
+        if ct.type_args.length() ≻ 0 or ct.const_args.length() ≻ 0 {
+            let string ∪ none note ← make_narrowing_note(callee_base, eff_type_args, eff_const_args)
+            record_instance(mut state, InstanceKey { kind ← index.KIND_FUN, typed_id ← ct.callee_id, path ← callee_base, canonical_key ← inst_key, type_args ← eff_type_args, const_args ← eff_const_args, is_narrowed_specialization ← true, narrowing_note ← note })
+        }
+
+        let CalleeIterInfo iter_info ← inspect_callee_iter_info(state, ct.callee_id, callee_obj, callee_base)
+        mut string ∪ none resolved_ret ← iter_info.return_type
+
+        if ct.dest_ty ⊭ none {
+            let TypeKeyResult dest_res ← format_type_key_rec(ct.dest_ty, state.tables, state.decl_index, state.width_info, ct.callee_id, ct.source, 0)
+
+            if dest_res.error ≡ null {
+                resolved_ret ← dest_res.key
+            }
+        }
+
+        state.call_sites.append(ResolvedCallSite { caller_id ← caller_id, callee_id ← ct.callee_id, callee_path ← callee_base, instance_key ← inst_key, iterator_types ← iter_info.iterator_types, element_types ← iter_info.element_types, resolved_return_type ← resolved_ret })
+    }
+
+    resolve_fun_decl(mut state, raw_callee)
+}
+
+@ public
+fn resolve_concrete_instances(value llbc_tree, index.DeclIndex decl_index, list<string> root_ids, int ∪ none expected_pointer_width) → GenericResolutionReport {
+    let TargetWidthResult tw ← resolve_target_width(llbc_tree, expected_pointer_width)
+    let diagnostic.Diagnostic ∪ none tw_err ← tw.error
+
+    if tw_err ≢ null {
+        return GenericResolutionReport { target_width ← null, instances ← [], call_sites ← [], narrowed_apis ← [], refusals ← [tw_err] }
+    }
+
+    let TargetWidthInfo ∪ none maybe_info ← tw.info
+
+    if maybe_info ≡ null {
+        return GenericResolutionReport { target_width ← null, instances ← [], call_sites ← [], narrowed_apis ← [], refusals ← [diagnostic.make_diagnostic(STAGE_GENERICS, "missing_target_info", null, null, "failed to resolve target pointer width")] }
+    }
+
+    let TargetWidthInfo width_info ← maybe_info
+    let ResolutionTables tables ← build_resolution_tables(llbc_tree)
+    mut ResolutionState state ← ResolutionState { tables ← tables, width_info ← width_info, decl_index ← decl_index, visited_items ← empty, seen_instances ← empty, seen_refusals ← empty, instances ← [], call_sites ← [], narrowed_apis ← [], refusals ← [] }
+
+    if root_ids.length() ≻ 0 {
+        for from root_ids let rid {
+            if rid.starts_with("fun:") {
+                resolve_fun_decl(mut state, rid.slice(4, rid.length()) ⊥ "")
+            }
+            elif rid.starts_with("type:") {
+                resolve_type_decl(mut state, rid.slice(5, rid.length()) ⊥ "")
+            }
+        }
+    }
+    else {
+        let list<string> fun_keys ← sort via asc from tables.fun_decls.keys()
+
+        for from fun_keys let fid {
+            resolve_fun_decl(mut state, fid)
+        }
+
+        let list<string> type_keys ← sort via asc from tables.type_decls.keys()
+
+        for from type_keys let tid {
+            resolve_type_decl(mut state, tid)
+        }
+    }
+
+    let list<InstanceKey> sorted_instances ← sort via asc from state.instances let inst {
+        return "§|§|§"(inst.kind, inst.canonical_key, inst.typed_id)
+    }
+    let list<InstanceKey> sorted_narrowed ← sort via asc from state.narrowed_apis let inst {
+        return "§|§|§"(inst.kind, inst.canonical_key, inst.typed_id)
+    }
+    return GenericResolutionReport { target_width ← width_info, instances ← sorted_instances, call_sites ← state.call_sites, narrowed_apis ← sorted_narrowed, refusals ← state.refusals }
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn opt_str_value(string ∪ none s) → value {
+    if s ≢ null then return s ↦ value
+
+    return null
+}
+
+fn width_to_value(TargetWidthInfo ∪ none info) → value {
+    if info ≡ null then return null
+
+    mut map<string, value> obj ← empty
+    obj["target"] ← info.target ↦ value
+    obj["pointer_width_bits"] ← info.pointer_width_bits ↦ value
+    obj["usize_type"] ← info.usize_type ↦ value
+    obj["isize_type"] ← info.isize_type ↦ value
+    return obj ↦ value
+}
+
+fn instance_to_value(InstanceKey inst) → value {
+    mut map<string, value> obj ← empty
+    obj["kind"] ← inst.kind ↦ value
+    obj["typed_id"] ← inst.typed_id ↦ value
+    obj["path"] ← inst.path ↦ value
+    obj["canonical_key"] ← inst.canonical_key ↦ value
+    obj["type_args"] ← str_list_to_value(inst.type_args)
+    obj["const_args"] ← str_list_to_value(inst.const_args)
+    obj["is_narrowed_specialization"] ← inst.is_narrowed_specialization ↦ value
+    obj["narrowing_note"] ← opt_str_value(inst.narrowing_note)
+    return obj ↦ value
+}
+
+fn call_site_to_value(ResolvedCallSite cs) → value {
+    mut map<string, value> obj ← empty
+    obj["caller_id"] ← cs.caller_id ↦ value
+    obj["callee_id"] ← cs.callee_id ↦ value
+    obj["callee_path"] ← cs.callee_path ↦ value
+    obj["instance_key"] ← cs.instance_key ↦ value
+    obj["iterator_types"] ← str_list_to_value(cs.iterator_types)
+    obj["element_types"] ← str_list_to_value(cs.element_types)
+    obj["resolved_return_type"] ← opt_str_value(cs.resolved_return_type)
+    return obj ↦ value
+}
+
+fn diag_to_value(diagnostic.Diagnostic diag) → value {
+    mut map<string, value> obj ← empty
+    obj["stage"] ← diag.stage ↦ value
+    obj["reason"] ← diag.reason ↦ value
+    obj["item"] ← opt_str_value(diag.item)
+    obj["message"] ← diag.message ↦ value
+
+    if diag.source ≢ null {
+        mut map<string, value> sobj ← empty
+        sobj["file"] ← diag.source.file ↦ value
+        sobj["line"] ← diag.source.line ↦ value
+        sobj["column"] ← diag.source.column ↦ value
+        obj["source"] ← sobj ↦ value
+    }
+    else {
+        obj["source"] ← null
+    }
+
+    return obj ↦ value
+}
+
+@ public
+fn resolution_to_value(GenericResolutionReport report) → value {
+    mut list<value> inst_vals ← []
+
+    for from report.instances let inst {
+        inst_vals.append(instance_to_value(inst))
+    }
+
+    mut list<value> call_vals ← []
+
+    for from report.call_sites let cs {
+        call_vals.append(call_site_to_value(cs))
+    }
+
+    mut list<value> narrowed_vals ← []
+
+    for from report.narrowed_apis let inst {
+        narrowed_vals.append(instance_to_value(inst))
+    }
+
+    mut list<value> refusal_vals ← []
+
+    for from report.refusals let diag {
+        refusal_vals.append(diag_to_value(diag))
+    }
+
+    mut map<string, value> root ← empty
+    root["target_width"] ← width_to_value(report.target_width)
+    root["instances"] ← inst_vals ↦ value
+    root["call_sites"] ← call_vals ↦ value
+    root["narrowed_apis"] ← narrowed_vals ↦ value
+    root["refusals"] ← refusal_vals ↦ value
+    return root ↦ value
+}
+
+@ public
+fn resolution_to_json(GenericResolutionReport report) → string {
+    do {
+        let json doc ↤ resolution_to_value(report)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize generic resolution JSON: §"(err)
+    }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./index"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+describe "target width resolution" {
+    test "resolves 64-bit target pointer width to u64 and i64" {
+        let string raw ← «{"translated":{"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}]}}»
+        let TargetWidthResult res ← resolve_target_width(parse_doc(raw), 64)
+        assert res.error ⊨ none
+        assert res.info ≢ null
+
+        if res.info ≢ null {
+            assert res.info.target ≡ "aarch64-apple-darwin"
+            assert res.info.pointer_width_bits ≡ 64
+            assert res.info.usize_type ≡ "u64"
+            assert res.info.isize_type ≡ "i64"
+        }
+    }
+
+    test "resolves 32-bit target pointer width to u32 and i32" {
+        let string raw ← «{"translated":{"target_information":[{"key":"wasm32-unknown-unknown","value":{"target_pointer_size":4}}]}}»
+        let TargetWidthResult res ← resolve_target_width(parse_doc(raw), 32)
+        assert res.error ⊨ none
+        assert res.info ≢ null
+
+        if res.info ≢ null {
+            assert res.info.pointer_width_bits ≡ 32
+            assert res.info.usize_type ≡ "u32"
+            assert res.info.isize_type ≡ "i32"
+        }
+    }
+
+    test "refuses mismatched pointer width" {
+        let string raw ← «{"translated":{"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}]}}»
+        let TargetWidthResult res ← resolve_target_width(parse_doc(raw), 32)
+        assert res.info ⊨ none
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.reason ≡ "pointer_width_mismatch"
+        }
+    }
+
+    test "refuses unsupported pointer width" {
+        let string raw ← «{"translated":{"target_information":[{"key":"msp430-none-elf","value":{"target_pointer_size":2}}]}}»
+        let TargetWidthResult res ← resolve_target_width(parse_doc(raw), null)
+        assert res.info ⊨ none
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.reason ≡ "unsupported_pointer_width"
+        }
+    }
+}
+
+describe "canonical type keys" {
+    test "maps usize and isize according to target width" {
+        let string raw64 ← «{"translated":{"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"type_decls":[],"fun_decls":[],"global_decls":[]}}»
+        let string raw32 ← «{"translated":{"target_information":[{"key":"wasm32-unknown-unknown","value":{"target_pointer_size":4}}],"type_decls":[],"fun_decls":[],"global_decls":[]}}»
+        let value doc64 ← parse_doc(raw64)
+        let value doc32 ← parse_doc(raw32)
+        let TargetWidthResult tw64 ← resolve_target_width(doc64, 64)
+        let TargetWidthResult tw32 ← resolve_target_width(doc32, 32)
+        let TargetWidthInfo ∪ none w64 ← tw64.info
+        let TargetWidthInfo ∪ none w32 ← tw32.info
+        assert w64 ≢ null
+        assert w32 ≢ null
+
+        if w64 ≢ null and w32 ≢ null {
+            let value usize_ty ← parse_doc(«{"Untagged":{"Scalar":{"Integer":{"Unsigned":"Usize"}}}}»)
+            let value isize_ty ← parse_doc(«{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}»)
+            assert (canonical_type_key(usize_ty, index.build_index(doc64), w64).key ⁇ "") ≡ "u64"
+            assert (canonical_type_key(isize_ty, index.build_index(doc64), w64).key ⁇ "") ≡ "i64"
+            assert (canonical_type_key(usize_ty, index.build_index(doc32), w32).key ⁇ "") ≡ "u32"
+            assert (canonical_type_key(isize_ty, index.build_index(doc32), w32).key ⁇ "") ≡ "i32"
+        }
+    }
+
+    test "refuses TypeVar and DynTrait" {
+        let string raw ← «{"translated":{"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"type_decls":[],"fun_decls":[],"global_decls":[]}}»
+        let value doc ← parse_doc(raw)
+        let TargetWidthResult tw64 ← resolve_target_width(doc, 64)
+        let TargetWidthInfo ∪ none w64 ← tw64.info
+        assert w64 ≢ null
+
+        if w64 ≢ null {
+            let index.DeclIndex idx ← index.build_index(doc)
+            let TypeKeyResult tv ← canonical_type_key(parse_doc(«{"Untagged":{"TypeVar":0}}»), idx, w64)
+            assert tv.error ≢ null
+
+            if tv.error ≢ null {
+                assert tv.error.reason ≡ "unresolved_type_var"
+            }
+
+            let TypeKeyResult dt ← canonical_type_key(parse_doc(«{"Untagged":{"DynTrait":{}}}»), idx, w64)
+            assert dt.error ≢ null
+
+            if dt.error ≢ null {
+                assert dt.error.reason ≡ "unsupported_dyn_trait"
+            }
+        }
+    }
+}
+
+describe "concrete instance resolution" {
+    test "distinguishes same-named concrete Option instances with different type arguments" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [{"id": 0, "name": {"Local": "src/lib.rs"}}],
+    "target_information": [{"key": "aarch64-apple-darwin", "value": {"target_pointer_size": 8}}],
+    "trait_decls": [],
+    "global_decls": [],
+    "type_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": false, "opacity": "Foreign", "name": {"Untagged": {"elem": {"Instantiated": {"kind": "Other", "params": {"types": [], "const_generics": [], "trait_clauses": []}, "skip_binder": {"types": [{"Untagged": {"Scalar": "Char"}}], "const_generics": [], "regions": [], "trait_refs": []}}}, "parent": {"Untagged": {"elem": {"Ident": ["Option", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["option", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["core", 0]}, "parent": null}}}}}}}}}, "generics": {"types": [], "const_generics": [], "trait_clauses": []}, "kind": {"Enum": []}}},
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": false, "opacity": "Foreign", "name": {"Untagged": {"elem": {"Instantiated": {"kind": "Other", "params": {"types": [], "const_generics": [], "trait_clauses": []}, "skip_binder": {"types": [{"Untagged": {"Scalar": {"Integer": {"Unsigned": "U32"}}}}], "const_generics": [], "regions": [], "trait_refs": []}}}, "parent": {"Untagged": {"elem": {"Ident": ["Option", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["option", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["core", 0]}, "parent": null}}}}}}}}}, "generics": {"types": [], "const_generics": [], "trait_clauses": []}, "kind": {"Enum": []}}}
+    ],
+    "fun_decls": []
+  }
+}»
+        let value doc ← parse_doc(raw)
+        let GenericResolutionReport report ← resolve_concrete_instances(doc, index.build_index(doc), [], 64)
+        assert report.refusals.length() ≡ 0
+        assert report.instances.length() ≡ 2
+        assert report.instances[0].canonical_key ≡ "core::option::Option<char>"
+        assert report.instances[1].canonical_key ≡ "core::option::Option<u32>"
+        assert report.narrowed_apis.length() ≡ 2
+    }
+
+    test "refuses unresolved type variables and Trait::Clause calls" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [{"id": 0, "name": {"Local": "src/lib.rs"}}],
+    "target_information": [{"key": "aarch64-apple-darwin", "value": {"target_pointer_size": 8}}],
+    "trait_decls": [],
+    "global_decls": [],
+    "type_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["generic_hamming", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["strsim", 0]}, "parent": null}}}}}, "generics": {"types": [{"index": 0, "name": "Iter1"}], "const_generics": [], "trait_clauses": [{"clause_id": 0, "trait": {}}]}, "signature": {"inputs": [{"Untagged": {"TypeVar": 0}}], "output": {"Untagged": {"Scalar": {"Integer": {"Unsigned": "Usize"}}}}}, "body": {"Structured": {"locals": {"locals": []}, "body": {"statements": [{"Call": {"call": {"func": {"Trait": {"trait_ref": {"Untagged": {"kind": {"Clause": 0}}}, "method_name": "into_iter"}}}, "dest": {"ty": {"Untagged": {"Scalar": "Bool"}}}}}]}}}}}
+    ]
+  }
+}»
+        let value doc ← parse_doc(raw)
+        let GenericResolutionReport report ← resolve_concrete_instances(doc, index.build_index(doc), ["fun:0"], 64)
+        assert report.refusals.length() ≽ 2
+        mut bool saw_type_var ← false
+        mut bool saw_dyn ← false
+
+        for from report.refusals let r {
+            if r.reason ≡ "unresolved_type_var" {
+                saw_type_var ← true
+            }
+
+            if r.reason ≡ "unsupported_dynamic_dispatch" {
+                saw_dyn ← true
+            }
+        }
+
+        assert saw_type_var
+        assert saw_dyn
+    }
+}

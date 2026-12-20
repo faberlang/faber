@@ -1,0 +1,378 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end reachability test suite for `charon-import` (Issue #441).
+# Compares both pinned calendar fixtures (`expanded.llbc.json` vs `unexpanded.llbc.json`),
+# checks the pinned scalar fixture (intrinsic + assert panic obligation + tuple type),
+# and exercises synthetic diamonds, cycles, opaque helpers, indirect/unsupported calls,
+# unreachable-item isolation, and path/root-order determinism — offline with `cargo` and
+# `charon` absent from PATH.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_fsh_binary() → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", "fsh"]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `fsh` binary"
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which fsh` failed"
+    }
+
+    return out
+}
+
+fn check_tool_absent(string tool, string cwd, map<string, string> env) → void ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(["/usr/bin/env", "which", tool], opts) ⊥ null
+
+    if res ⊨ none then return
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+    if status ≡ 0 {
+        throw "expected `§` to be absent from restricted PATH"(tool)
+    }
+}
+
+fn run_entry(string fsh_bin, string entry_path, list<string> cli_args, string cwd, map<string, string> env) → RunResult ⇥ string {
+    mut list<string> argv ← [fsh_bin, entry_path]
+
+    for from cli_args let arg {
+        argv.append(arg)
+    }
+
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute charon-import entry point"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn parse_object(string raw, string label) → value ⇥ string {
+    let json doc ← json_codec.parse(raw.trim())
+    let value tree ← doc ↦ value
+
+    if ¬ value.is_map(tree) {
+        throw "§: expected JSON object"(label)
+    }
+
+    return tree
+}
+
+fn stringify_value(value v) → string ⇥ string {
+    let json doc ↤ v
+    return json_codec.stringify(doc)
+}
+
+fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected §, got §"(label, expected, actual)
+    }
+}
+
+fn expect_eq_bool(bool actual, bool expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected §, got §"(label, expected, actual)
+    }
+}
+
+fn expect_eq_str(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected '§', got '§'"(label, expected, actual)
+    }
+}
+
+fn expect_absent(string path, string label) → void ⇥ string {
+    if fs.exists(path) or fs.is_symlink(path) {
+        throw "§: destination was unexpectedly created: §"(label, path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn as_list(value v) → list<value> {
+    let list<value> items ↤ v ⊥ []
+    return items
+}
+
+fn get_int(value obj, string key) → int {
+    return value.get(obj, key) ↦ int ⊥ -1
+}
+
+fn get_bool(value obj, string key) → bool {
+    return value.get(obj, key) ↦ bool ⊥ false
+}
+
+fn find_node(value reach, string typed_id) → value ⇥ string {
+    let list<value> nodes ← as_list(value.get(reach, "nodes"))
+
+    for from nodes let n {
+        if value.require_string(n, "typed_id") ≡ typed_id {
+            return n
+        }
+    }
+
+    throw "node `§` not found in reachability graph"(typed_id)
+}
+
+fn find_blocker_by_reason(value reach, string reason) → value ⇥ string {
+    let list<value> blockers ← as_list(value.get(reach, "blockers"))
+
+    for from blockers let b {
+        if value.require_string(b, "blocker_reason") ≡ reason {
+            return b
+        }
+    }
+
+    throw "blocker with reason `§` not found in reachability graph"(reason)
+}
+
+fn verify_calendar_expanded_and_unexpanded(string fsh_bin, string entry_path, string fresh_dest, string tmp_dir, map<string, string> env) → void ⇥ string {
+    let string expanded_llbc ← fs.resolve("fixtures/charon/calendar/expanded.llbc.json")
+    let string unexpanded_llbc ← fs.resolve("fixtures/charon/calendar/unexpanded.llbc.json")
+    let RunResult exp_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", expanded_llbc, "--root", "time_core::util::days_in_year", "--dest", fresh_dest], tmp_dir, env)
+    expect_eq_int(exp_res.status, 0, "calendar expanded status")
+    expect_absent(fresh_dest, "calendar expanded")
+    let value exp_reach ← value.get(parse_object(exp_res.stdout, "calendar expanded"), "reachability")
+    expect_eq_bool(get_bool(exp_reach, "complete"), true, "calendar expanded complete")
+    let list<value> exp_bodies ← as_list(value.get(exp_reach, "bodies"))
+    expect_eq_int(exp_bodies.length(), 4, "calendar expanded bodies len")
+    expect_eq_str(exp_bodies[0] ↦ string ⊥ "", "fun:0", "expanded body[0]")
+    expect_eq_str(exp_bodies[1] ↦ string ⊥ "", "fun:1", "expanded body[1]")
+    expect_eq_str(exp_bodies[2] ↦ string ⊥ "", "fun:2", "expanded body[2]")
+    expect_eq_str(exp_bodies[3] ↦ string ⊥ "", "fun:3", "expanded body[3]")
+    expect_eq_int(as_list(value.get(exp_reach, "blockers")).length(), 0, "calendar expanded blockers len")
+    let value exp_counts ← value.get(exp_reach, "counts")
+    expect_eq_int(get_int(exp_counts, "body"), 4, "expanded counts.body")
+    expect_eq_int(get_int(exp_counts, "external_obligation"), 0, "expanded counts.external_obligation")
+    expect_eq_int(get_int(exp_counts, "intrinsic"), 0, "expanded counts.intrinsic")
+    expect_eq_int(get_int(exp_counts, "edge"), 3, "expanded counts.edge")
+    let RunResult unexp_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", unexpanded_llbc, "--root", "time_core::util::days_in_year", "--dest", fresh_dest], tmp_dir, env)
+    expect_eq_int(unexp_res.status, 0, "calendar unexpanded status")
+    expect_absent(fresh_dest, "calendar unexpanded")
+    let value unexp_reach ← value.get(parse_object(unexp_res.stdout, "calendar unexpanded"), "reachability")
+    expect_eq_bool(get_bool(unexp_reach, "complete"), false, "calendar unexpanded complete")
+    let list<value> unexp_bodies ← as_list(value.get(unexp_reach, "bodies"))
+    expect_eq_int(unexp_bodies.length(), 2, "calendar unexpanded bodies len")
+    expect_eq_str(unexp_bodies[0] ↦ string ⊥ "", "fun:0", "unexpanded body[0]")
+    expect_eq_str(unexp_bodies[1] ↦ string ⊥ "", "fun:1", "unexpanded body[1]")
+    let value unexp_counts ← value.get(unexp_reach, "counts")
+    expect_eq_int(get_int(unexp_counts, "external_obligation"), 2, "unexpanded counts.external_obligation")
+    expect_eq_int(get_int(unexp_counts, "blocker"), 2, "unexpanded counts.blocker")
+    let list<value> unexp_blockers ← as_list(value.get(unexp_reach, "blockers"))
+    expect_eq_int(unexp_blockers.length(), 2, "unexpanded blockers len")
+    let value b0 ← unexp_blockers[0]
+    expect_eq_str(value.require_string(b0, "typed_id"), "fun:2", "unexpanded blocker[0].typed_id")
+    expect_eq_str(value.require_string(b0, "category"), "external_obligation", "unexpanded blocker[0].category")
+    let list<value> b0_path ← as_list(value.get(b0, "root_path"))
+    expect_eq_int(b0_path.length(), 3, "unexpanded blocker[0] path len")
+    expect_eq_str(b0_path[0] ↦ string ⊥ "", "fun:0 (time_core::util::days_in_year)", "unexpanded blocker[0] path[0]")
+    expect_eq_str(b0_path[1] ↦ string ⊥ "", "fun:1 (time_core::util::is_leap_year)", "unexpanded blocker[0] path[1]")
+    let value b1 ← unexp_blockers[1]
+    expect_eq_str(value.require_string(b1, "typed_id"), "fun:3", "unexpanded blocker[1].typed_id")
+    expect_eq_str(value.require_string(b1, "category"), "external_obligation", "unexpanded blocker[1].category")
+    let list<value> b1_path ← as_list(value.get(b1, "root_path"))
+    expect_eq_int(b1_path.length(), 3, "unexpanded blocker[1] path len")
+    expect_eq_str(b1_path[0] ↦ string ⊥ "", "fun:0 (time_core::util::days_in_year)", "unexpanded blocker[1] path[0]")
+    expect_eq_str(b1_path[1] ↦ string ⊥ "", "fun:1 (time_core::util::is_leap_year)", "unexpanded blocker[1] path[1]")
+}
+
+fn verify_scalar_reachability(string fsh_bin, string entry_path, string fresh_dest, string tmp_dir, map<string, string> env) → string ⇥ string {
+    let string llbc_fixture ← fs.resolve("fixtures/charon/scalar/scalar.llbc.json")
+    let string record_fixture ← fs.resolve("fixtures/charon/scalar/scalar.provenance.json")
+    let RunResult res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--dest", fresh_dest, "--record", record_fixture], tmp_dir, env)
+    expect_eq_int(res.status, 0, "scalar reach status")
+    expect_absent(fresh_dest, "scalar reach")
+    let value reach ← value.get(parse_object(res.stdout, "scalar reach"), "reachability")
+    expect_eq_bool(get_bool(reach, "complete"), false, "scalar reach complete")
+    let value counts ← value.get(reach, "counts")
+    expect_eq_int(get_int(counts, "body"), 3, "scalar counts.body")
+    expect_eq_int(get_int(counts, "intrinsic"), 1, "scalar counts.intrinsic")
+    expect_eq_int(get_int(counts, "external_obligation"), 1, "scalar counts.external_obligation")
+    expect_eq_int(get_int(counts, "blocker"), 1, "scalar counts.blocker")
+    let value f2 ← find_node(reach, "fun:2")
+    expect_eq_str(value.require_string(f2, "category"), "intrinsic", "scalar fun:2 category")
+    let value f3 ← find_node(reach, "fun:3")
+    expect_eq_str(value.require_string(f3, "category"), "external_obligation", "scalar fun:3 category")
+    expect_eq_str(value.require_string(f3, "blocker_reason"), "opaque_function", "scalar fun:3 blocker_reason")
+    let list<value> f3_path ← as_list(value.get(f3, "root_path"))
+    expect_eq_int(f3_path.length(), 2, "scalar fun:3 path len")
+    expect_eq_str(f3_path[0] ↦ string ⊥ "", "fun:0 (charon_scalar_fixture::add_pair)", "scalar fun:3 path[0]")
+    let value t1 ← find_node(reach, "type:1")
+    expect_eq_str(value.require_string(t1, "category"), "body", "scalar type:1 category")
+    return stringify_value(reach)
+}
+
+fn verify_synthetic_diamond_and_cycle(string fsh_bin, string entry_path, string fresh_dest, string tmp_dir, map<string, string> env) → void ⇥ string {
+    let string diamond_path ← fs.join([tmp_dir, "diamond.llbc.json"])
+    write_text(diamond_path, «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[],"global_decls":[],"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["a",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{}}},"args":[]},"dest":{}}}},{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":2},"generics":{}}},"args":[]},"dest":{}}}}]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["b",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":3},"generics":{}}},"args":[]},"dest":{}}}}]}}}}},{"Ok":{"def_id":2,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["c",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":3},"generics":{}}},"args":[]},"dest":{}}}}]}}}}},{"Ok":{"def_id":3,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["d",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[]}}}}}]}}»)
+    let RunResult dres ← run_entry(fsh_bin, entry_path, ["inspect", "--input", diamond_path, "--root", "a", "--dest", fresh_dest], tmp_dir, env)
+    expect_eq_int(dres.status, 0, "diamond status")
+    let value dreach ← value.get(parse_object(dres.stdout, "diamond"), "reachability")
+    expect_eq_bool(get_bool(dreach, "complete"), true, "diamond complete")
+    expect_eq_int(as_list(value.get(dreach, "bodies")).length(), 4, "diamond bodies len")
+    expect_eq_int(get_int(value.get(dreach, "counts"), "node"), 4, "diamond node count")
+    expect_eq_int(get_int(value.get(dreach, "counts"), "edge"), 4, "diamond edge count")
+    let list<value> d_path ← as_list(value.get(find_node(dreach, "fun:3"), "root_path"))
+    expect_eq_int(d_path.length(), 3, "diamond d path len")
+    expect_eq_str(d_path[0] ↦ string ⊥ "", "fun:0 (a)", "diamond d path[0]")
+    expect_eq_str(d_path[1] ↦ string ⊥ "", "fun:1 (b)", "diamond d path[1]")
+    expect_eq_str(d_path[2] ↦ string ⊥ "", "fun:3 (d)", "diamond d path[2]")
+    let string cycle_path ← fs.join([tmp_dir, "cycle.llbc.json"])
+    write_text(cycle_path, «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[],"global_decls":[],"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["a",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":0},"generics":{}}},"args":[]},"dest":{}}}},{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{}}},"args":[]},"dest":{}}}}]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["b",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":0},"generics":{}}},"args":[]},"dest":{}}}}]}}}}}]}}»)
+    let RunResult cres ← run_entry(fsh_bin, entry_path, ["inspect", "--input", cycle_path, "--root", "a", "--dest", fresh_dest], tmp_dir, env)
+    expect_eq_int(cres.status, 0, "cycle status")
+    let value creach ← value.get(parse_object(cres.stdout, "cycle"), "reachability")
+    expect_eq_bool(get_bool(creach, "complete"), true, "cycle complete")
+    expect_eq_int(as_list(value.get(creach, "bodies")).length(), 2, "cycle bodies len")
+    expect_eq_int(get_int(value.get(creach, "counts"), "node"), 2, "cycle node count")
+    expect_eq_int(get_int(value.get(creach, "counts"), "edge"), 3, "cycle edge count")
+}
+
+fn verify_blockers_and_isolation(string fsh_bin, string entry_path, string fresh_dest, string tmp_dir, map<string, string> env) → void ⇥ string {
+    let string mixed_path ← fs.join([tmp_dir, "mixed-blockers.llbc.json"])
+    write_text(mixed_path, «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[],"global_decls":[],"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["bad_root",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Switch":{"branches":[{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{}}},"args":[]},"dest":{}}}}]}],"data":{}}}},{"kind":{"Loop":{"body":{"statements":[{"kind":{"Sequence":[{"statements":[{"kind":{"Call":{"call":{"func":{"FnPtr":{"Local":1}},"args":[]},"dest":{}}}}]},{"statements":[{"kind":{"Call":{"call":{"func":{"UnknownCallable":{}},"args":[]},"dest":{}}}}]}]}}]}}}}]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["ext_helper",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":"Opaque"}},{"Ok":{"def_id":2,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["good_root",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[]}}}}}]}}»)
+    let RunResult bad_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", mixed_path, "--root", "bad_root", "--dest", fresh_dest], tmp_dir, env)
+    expect_eq_int(bad_res.status, 0, "mixed bad_root status")
+    let value bad_reach ← value.get(parse_object(bad_res.stdout, "mixed bad_root"), "reachability")
+    expect_eq_bool(get_bool(bad_reach, "complete"), false, "bad_root complete")
+    expect_eq_int(get_int(value.get(bad_reach, "counts"), "external_obligation"), 1, "bad_root external_obligation")
+    expect_eq_int(get_int(value.get(bad_reach, "counts"), "unsupported_reference"), 2, "bad_root unsupported_reference")
+    expect_eq_int(get_int(value.get(bad_reach, "counts"), "blocker"), 3, "bad_root blocker")
+    let value ext_b ← find_blocker_by_reason(bad_reach, "opaque_function")
+    expect_eq_str(value.require_string(ext_b, "typed_id"), "fun:1", "ext blocker typed_id")
+    let list<value> ext_path ← as_list(value.get(ext_b, "root_path"))
+    expect_eq_str(ext_path[0] ↦ string ⊥ "", "fun:0 (bad_root)", "ext blocker path[0]")
+    expect_eq_str(ext_path[1] ↦ string ⊥ "", "fun:1 (ext_helper)", "ext blocker path[1]")
+    let value fp_b ← find_blocker_by_reason(bad_reach, "indirect_fn_ptr")
+    expect_eq_str(value.require_string(fp_b, "category"), "unsupported_reference", "fn_ptr blocker category")
+    let value unk_b ← find_blocker_by_reason(bad_reach, "unknown_callable_form:UnknownCallable")
+    expect_eq_str(value.require_string(unk_b, "category"), "unsupported_reference", "unknown callable blocker category")
+    let RunResult good_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", mixed_path, "--root", "good_root", "--dest", fresh_dest], tmp_dir, env)
+    expect_eq_int(good_res.status, 0, "mixed good_root status")
+    let value good_reach ← value.get(parse_object(good_res.stdout, "mixed good_root"), "reachability")
+    expect_eq_bool(get_bool(good_reach, "complete"), true, "good_root isolated complete")
+    expect_eq_int(get_int(value.get(good_reach, "counts"), "body"), 1, "good_root body count")
+    expect_eq_int(get_int(value.get(good_reach, "counts"), "blocker"), 0, "good_root blocker count")
+    expect_eq_int(get_int(value.get(good_reach, "counts"), "unsupported_reference"), 0, "good_root unsupported count")
+}
+
+fn verify_determinism(string fsh_bin, string entry_path, string expected_scalar_reach, string fresh_dest, string tmp_dir, map<string, string> env) → void ⇥ string {
+    let string llbc_fixture ← fs.resolve("fixtures/charon/scalar/scalar.llbc.json")
+    let string dir_a ← fs.join([tmp_dir, "reach-a"])
+    let string dir_b ← fs.join([tmp_dir, "reach-b"])
+    make_dir(dir_a)
+    make_dir(dir_b)
+    let string copy_a ← fs.join([dir_a, "one.llbc.json"])
+    let string copy_b ← fs.join([dir_b, "two.llbc.json"])
+    let string content ← read_text(llbc_fixture)
+    write_text(copy_a, content)
+    write_text(copy_b, content)
+    let RunResult res_a ← run_entry(fsh_bin, entry_path, ["inspect", "--input", copy_a, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--dest", fresh_dest], tmp_dir, env)
+    let RunResult res_b ← run_entry(fsh_bin, entry_path, ["inspect", "--input", copy_b, "--root", "charon_scalar_fixture::clamp_u8", "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
+    expect_eq_int(res_a.status, 0, "determinism res_a status")
+    expect_eq_int(res_b.status, 0, "determinism res_b status")
+    let string reach_a ← stringify_value(value.get(parse_object(res_a.stdout, "reach_a"), "reachability"))
+    let string reach_b ← stringify_value(value.get(parse_object(res_b.stdout, "reach_b"), "reachability"))
+    expect_eq_str(reach_a, reach_b, "reachability identical across paths and root order")
+    expect_eq_str(reach_a, expected_scalar_reach, "reachability matches scalar replay")
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+    let string raw_entry ← "tools/charon-import/src/main.fab"
+    let string selected_entry ← when args.length() ≻ 0 then fs.resolve(args[0]) else fs.resolve(raw_entry)
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-reach-§"(process.pid())])
+    let string restricted_bin ← fs.join([tmp_dir, "bin"])
+    let string fresh_dest ← fs.join([tmp_dir, "fresh-dest"])
+    mut int exit_code ← 0
+
+    do {
+        let string fsh_bin ← find_fsh_binary()
+        fs.create_dir(tmp_dir)
+        fs.create_dir(restricted_bin)
+        fs.create_link(fsh_bin, fs.join([restricted_bin, "fsh"]))
+        mut map<string, string> restricted_env ← empty
+        restricted_env["PATH"] ← restricted_bin + ":/usr/bin:/bin"
+        check_tool_absent("cargo", tmp_dir, restricted_env)
+        check_tool_absent("charon", tmp_dir, restricted_env)
+        let string wrapped_fsh ← fs.join([restricted_bin, "fsh"])
+        verify_calendar_expanded_and_unexpanded(wrapped_fsh, selected_entry, fresh_dest, tmp_dir, restricted_env)
+        let string scalar_reach ← verify_scalar_reachability(wrapped_fsh, selected_entry, fresh_dest, tmp_dir, restricted_env)
+        verify_synthetic_diamond_and_cycle(wrapped_fsh, selected_entry, fresh_dest, tmp_dir, restricted_env)
+        verify_blockers_and_isolation(wrapped_fsh, selected_entry, fresh_dest, tmp_dir, restricted_env)
+        verify_determinism(wrapped_fsh, selected_entry, scalar_reach, fresh_dest, tmp_dir, restricted_env)
+        console.write_line("ok: charon-import reachability tests passed (5 suites, cargo/charon absent)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

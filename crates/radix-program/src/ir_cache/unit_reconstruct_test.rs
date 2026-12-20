@@ -272,6 +272,7 @@ fn persist_package(
                 profile: profile.clone(),
                 providers: Vec::new(),
                 transport_reuse: None,
+                frontend_skip: None,
             },
             ValidatedModuleDocument {
                 source_path: "src/main.fab".to_owned(),
@@ -282,6 +283,7 @@ fn persist_package(
                 profile,
                 providers: Vec::new(),
                 transport_reuse: None,
+                frontend_skip: None,
             },
         ],
         links: Vec::new(),
@@ -296,6 +298,7 @@ fn persist_package(
             output_collision_checked: true,
             emitted_module_digests,
         },
+        frontend_skip_library_facts: None,
     };
     let outcome = WholePackageBuildOutcome {
         error_count: 0,

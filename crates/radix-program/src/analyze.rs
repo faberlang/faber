@@ -37,9 +37,17 @@
 
 #[path = "analyze_carried.rs"]
 pub(crate) mod analyze_carried;
+#[path = "analyze_frontend_skip.rs"]
+mod analyze_frontend_skip;
 /// Opt-in thread-local counters for package analysis phases.
 #[path = "analyze_phase_counts.rs"]
 pub mod phase_counts;
+
+pub use analyze_frontend_skip::{
+    CapturedFrontendSkipPackage, FrontendSkipAttempt, IncrementalPackageNode,
+    IncrementalPackageProgram, SkippedProgramNode, analyze_package_capturing_frontend_skip,
+    analyze_package_with_frontend_skip, preflight_external_emitter_node,
+};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -801,7 +809,7 @@ fn analyze_package_spec_retaining_library_cache(
     selection: SourceSelection,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     let deadline = include_proba.then(|| Instant::now() + PACKAGE_TEST_ANALYSIS_BUDGET);
-    analyze_package_spec_with_deadline(
+    analyze_package_spec_with_optional_skip_capture(
         config,
         spec,
         library_resolver,
@@ -810,21 +818,12 @@ fn analyze_package_spec_retaining_library_cache(
         deadline,
         seams,
         selection,
+        None,
     )
 }
 
-/// Compose loading, mount planning, import contracts, module analysis, and routes.
-///
-/// `deadline == None` disables expiry checks; an explicit instant also permits
-/// deterministic expiry tests. Local interfaces are published only after their
-/// provider succeeds. Errors skip dependent modules while allowing independent
-/// work, then reject the entire graph. The contract combines parsed export and
-/// declaration inventories, typed provider interfaces, same-package access flags,
-/// and default import names; none of these alone replaces the other facts.
-///
-/// Final definition-closure and artifact-metadata checks run only after ordinary
-/// diagnostics contain no errors. They are controlled by the `hir-rust` and
-/// `hir-fhir` build features, respectively, not by the selected analysis target.
+#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 fn analyze_package_spec_with_deadline(
     config: &Config,
     spec: PackageSpec,
@@ -834,6 +833,34 @@ fn analyze_package_spec_with_deadline(
     deadline: Option<Instant>,
     seams: &AnalysisSeams,
     selection: SourceSelection,
+) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
+    analyze_package_spec_with_optional_skip_capture(
+        config,
+        spec,
+        library_resolver,
+        include_proba,
+        proba_filter,
+        deadline,
+        seams,
+        selection,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_package_spec_with_optional_skip_capture(
+    config: &Config,
+    spec: PackageSpec,
+    library_resolver: &LibraryResolver,
+    include_proba: bool,
+    proba_filter: Option<&TestSourceFilter>,
+    deadline: Option<Instant>,
+    seams: &AnalysisSeams,
+    selection: SourceSelection,
+    capture_skip: Option<(
+        &crate::ir_cache::PackageInstanceId,
+        &mut Option<CapturedFrontendSkipPackage>,
+    )>,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     // Sharing one session's memo identity avoids repeating import-target parsing
     // and package-root discovery when loading and per-file analysis revisit paths.
@@ -1672,6 +1699,30 @@ fn analyze_package_spec_with_deadline(
                 return Err(std::mem::take(&mut program.diagnostics));
             }
         }
+    }
+
+    if let Some((root_package, out)) = capture_skip
+        && program.diagnostics.is_empty()
+        && !include_proba
+    {
+        let mut capture_lib_cache = library_cache;
+        if let Ok(captured) = analyze_frontend_skip::capture_from_completed_program(
+            root_package,
+            &program.spec,
+            package_name.as_deref(),
+            &files,
+            &files_by_path,
+            &export_surfaces_by_path,
+            &declaration_surfaces_by_path,
+            &program.imports,
+            &real_nodes,
+            &program.nodes,
+            library_resolver,
+            &mut capture_lib_cache,
+        ) {
+            *out = Some(captured);
+        }
+        return Ok((program, capture_lib_cache));
     }
 
     Ok((program, library_cache))
