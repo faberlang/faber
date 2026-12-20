@@ -109,3 +109,4 @@ mod scoped_library_imports_test;
 
 #[cfg(all(unix, feature = "device"))]
 mod stablehlo_external_test;
+mod standalone_air_ir_cache_cli_test;
