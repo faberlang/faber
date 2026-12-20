@@ -1589,10 +1589,20 @@ pub(crate) fn plain_host_library_lowering(
 static MIR_SECTION_CACHE_HITS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// Read and reset the `+++ sexp mir` library / plain-host local cache-hit counter.
+/// Read and reset the precompiled `+++ sexp mir` library section cache-hit counter.
 #[doc(hidden)]
 pub fn take_mir_section_cache_hits() -> usize {
     MIR_SECTION_CACHE_HITS.swap(0, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Local sibling units served from a verified plain-host `HostMirCache` entry.
+static LOCAL_HOST_MIR_CACHE_HITS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Read and reset the local plain-host MIR cache-hit counter.
+#[doc(hidden)]
+pub fn take_local_host_mir_cache_hits() -> usize {
+    LOCAL_HOST_MIR_CACHE_HITS.swap(0, std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Local sibling units lowered from HIR while a `HostMirCacheContext` was active.
@@ -1858,7 +1868,7 @@ fn lower_local_unit_with_host_mir_cache<'a>(
         && let Some(reconstructed) = crate::ir_cache::reconstruct_plain_host_mir_unit(text)
         && verify_cached_unit_coherence(&reconstructed, &unit.analysis, unit_path, source_rewrites)
     {
-        MIR_SECTION_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        LOCAL_HOST_MIR_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         return Ok(reconstructed);
     }
 

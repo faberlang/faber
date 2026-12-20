@@ -190,6 +190,10 @@ pub struct Capabilities {
     /// Experimental BFAB container format versions accepted for HIR-only package transport.
     #[serde(default)]
     pub package_bfab_versions: Vec<u16>,
+    /// Opt in to receiving optional per-module `TransportReuseKey` digests (`module_digest`) in
+    /// package transport `package.json` entries.
+    #[serde(default)]
+    pub package_module_digests: bool,
     /// Opt in to entryless libraries and name their artifact extension.
     #[serde(default)]
     pub library_output_extension: Option<String>,
@@ -283,6 +287,8 @@ struct RawCapabilities {
     #[serde(default)]
     package_bfab_versions: Vec<u16>,
     #[serde(default)]
+    package_module_digests: bool,
+    #[serde(default)]
     library_output_extension: Option<String>,
     #[serde(default)]
     supports_emit_library: bool,
@@ -361,6 +367,7 @@ impl TryFrom<RawCapabilities> for Capabilities {
             package_omit_local_providers: raw.package_omit_local_providers,
             package_compact_hir: raw.package_compact_hir,
             package_bfab_versions: raw.package_bfab_versions,
+            package_module_digests: raw.package_module_digests,
             library_output_extension: raw.library_output_extension,
             supports_emit_library: raw.supports_emit_library,
             supports_run: raw.supports_run,

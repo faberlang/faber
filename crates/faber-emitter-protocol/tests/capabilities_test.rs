@@ -229,3 +229,46 @@ fn package_bfab_versions_rejects_malformed_types() {
         );
     }
 }
+
+#[test]
+fn package_module_digests_defaults_false_and_is_independent() {
+    let legacy: Capabilities =
+        serde_json::from_str(&descriptor("")).expect("legacy descriptor without field");
+    assert!(!legacy.package_module_digests);
+    legacy.validate().expect("legacy descriptor validates");
+
+    let disabled: Capabilities =
+        serde_json::from_str(&descriptor(r#","package_module_digests":false"#))
+            .expect("explicit false descriptor");
+    assert!(!disabled.package_module_digests);
+    disabled.validate().expect("disabled descriptor validates");
+
+    let enabled: Capabilities =
+        serde_json::from_str(&descriptor(r#","package_module_digests":true"#))
+            .expect("explicit true descriptor");
+    assert!(enabled.package_module_digests);
+    assert!(!enabled.package_omit_local_providers);
+    assert!(!enabled.package_compact_hir);
+    assert!(enabled.package_bfab_versions.is_empty());
+    enabled.validate().expect("enabled descriptor validates");
+    enabled.check_target("wasm").expect("target matches");
+
+    let invalid =
+        serde_json::from_str::<Capabilities>(&descriptor(r#","package_module_digests":"yes""#));
+    assert!(
+        invalid.is_err(),
+        "non-boolean package_module_digests must fail deserialization"
+    );
+
+    let wrong_schema = format!(
+        r#"{{"protocol_version":1,"target":"wasm","supports_package":true,"package_module_digests":true,"input_tiers":[{{"tier":"hir","schema_version":{}}}]}}"#,
+        HIR_SCHEMA + 1
+    );
+    let mismatched: Capabilities =
+        serde_json::from_str(&wrong_schema).expect("descriptor with wrong HIR schema parses");
+    assert!(mismatched.package_module_digests);
+    assert!(
+        mismatched.validate().is_err(),
+        "schema mismatch must still fail validation"
+    );
+}

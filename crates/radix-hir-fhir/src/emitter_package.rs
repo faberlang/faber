@@ -28,6 +28,9 @@ pub struct EmitterModule {
     pub document: String,
     pub imports: Vec<EmitterImport>,
     pub providers: Vec<EmitterProvider>,
+    /// Optional lowercase SHA-256 hex `TransportReuseKey` digest (capability-negotiated).
+    #[serde(default)]
+    pub module_digest: Option<String>,
 }
 
 /// A local import edge, named in the source module's namespace.
@@ -69,6 +72,13 @@ fn safe_path(path: &str) -> bool {
         })
 }
 
+fn is_lower_sha256_hex(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 impl EmitterPackage {
     /// Check identities, document paths and local edges before opening documents.
     pub fn validate(&self) -> Result<(), String> {
@@ -84,6 +94,11 @@ impl EmitterPackage {
             }
             if module.segments.iter().any(String::is_empty) {
                 return Err("invalid module identity".into());
+            }
+            if let Some(digest) = &module.module_digest
+                && !is_lower_sha256_hex(digest)
+            {
+                return Err("invalid module digest".into());
             }
             if !sources.insert(&module.source)
                 || !identities.insert(&module.segments)

@@ -687,6 +687,7 @@ pub fn export_dual_document_to_path(
     options: DualExportOptions,
 ) -> Result<DualExportOutput, DualExportRefusal> {
     ensure_distinct_paths(source_path, output_path)?;
+    refuse_signed_destination(output_path)?;
     let authored_bytes = fs::read(source_path).map_err(|error| DualExportRefusal::Io {
         path: source_path.to_path_buf(),
         operation: "read source document",
@@ -721,6 +722,7 @@ pub fn strip_dual_document_to_path(
     reversal: Option<&ReversalMetadata>,
 ) -> Result<Vec<u8>, DualExportRefusal> {
     ensure_distinct_paths(dual_path, output_path)?;
+    refuse_signed_destination(output_path)?;
     let merged_bytes = fs::read(dual_path).map_err(|error| DualExportRefusal::Io {
         path: dual_path.to_path_buf(),
         operation: "read dual document",
@@ -959,6 +961,28 @@ fn validate_utf8_no_bom(bytes: &[u8]) -> Result<&str, DualExportRefusal> {
         ));
     }
     Ok(text)
+}
+
+fn refuse_signed_destination(path: &Path) -> Result<(), DualExportRefusal> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let existing = fs::read(path).map_err(|error| DualExportRefusal::Io {
+        path: path.to_path_buf(),
+        operation: "read existing output destination",
+        detail: error.to_string(),
+    })?;
+    let text = validate_utf8_no_bom(&existing)?;
+    if let Some(trailer) = inspect_signature_trailer(text)? {
+        return Err(DualExportRefusal::Projection(
+            ProjectionRefusalReason::SignedInputRefused {
+                signature_count: trailer.markers.len(),
+                unsigned_prefix_bytes: trailer.unsigned_prefix_range.len(),
+                unsigned_prefix_sha256: trailer.unsigned_prefix_sha256,
+            },
+        ));
+    }
+    Ok(())
 }
 
 fn ensure_distinct_paths(source_path: &Path, output_path: &Path) -> Result<(), DualExportRefusal> {

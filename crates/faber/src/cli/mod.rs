@@ -200,6 +200,7 @@ Package & Execution:
   init       Create a new Faber package
   check      Run semantic analysis on a file or package
   build      Compile a file or package and write output to disk
+  clean      Clean disposable compiler or cache artifacts (--ir-cache)
   run        Run Faber source (single file or package)
   shell      Run Faber scripts and inline snippets (`fsh`, `fsh -c`, `fsh -e`)
   test       Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
@@ -208,6 +209,7 @@ Source & Reference:
   format     Format Faber source (HIR re-emit at the source's own locale)
   convert    Convert source between reader-locale surfaces
   emit       Compile to target for stdout
+  ir         Export or strip out-of-place dual/standalone HIR documents (`export-dual`, `strip-dual`, `export-standalone`)
   doc        Render exported declarations with their signatures and doc comments
   explain    Explain a Faber glyph, keyword, or grammar term
   skill      List, read, or install embedded skills
@@ -289,6 +291,9 @@ pub enum Command {
     #[command(override_usage = "faber build [OPTIONS] [PATH]")]
     Build(BuildArgs),
 
+    /// Clean disposable compiler or cache artifacts for a package
+    Clean(CleanArgs),
+
     /// Verify a corpus case or suite against the sections in its input files
     Corpus(CorpusArgs),
 
@@ -359,6 +364,9 @@ pub enum Command {
     /// Compile to target for stdout (compatibility alias for `radix emit`)
     Emit(EmitArgs),
 
+    /// Export or strip out-of-place dual and standalone HIR `.fab` documents
+    Ir(IrArgs),
+
     /// Format Faber source (layout-only by default, or `--canonical` / `--compact` / `--common`)
     #[command(long_about = FORMAT_LONG_ABOUT)]
     Format(FormatArgs),
@@ -419,6 +427,12 @@ impl Command {
                     .filter(|s| s.as_str() != "-")
                     .map(PathBuf::from),
             ),
+            Self::Ir(IrArgs {
+                command: IrCommand::ExportDual(args),
+            }) => (args.library.library_home.clone(), Some(args.input.clone())),
+            Self::Ir(IrArgs {
+                command: IrCommand::ExportStandalone(args),
+            }) => (args.library.library_home.clone(), Some(args.input.clone())),
             Self::Run(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Test(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Format(args) => (
@@ -492,6 +506,7 @@ impl Command {
         match self {
             Self::Check(args) => args.air || args.input.first().is_some_and(|input| input == "-"),
             Self::Emit(_)
+            | Self::Ir(_)
             | Self::Format(_)
             | Self::Convert(_)
             | Self::Shell(_)

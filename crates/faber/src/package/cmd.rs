@@ -2132,12 +2132,7 @@ pub(super) fn package_compile_result(
 ) -> CompileResult {
     #[cfg(feature = "mir-clif")]
     if target == Target::MirClif {
-        return radix::program::emit::compile_package_clif_with_arguments(
-            config,
-            input_path,
-            &super::mir::faber_mir_seams(),
-            argumenta,
-        );
+        return super::clif_build::compile_package_clif(config, input_path, argumenta);
     }
     if let Some(result) = compile_wasm_result(config, input_path, target, true) {
         return result;

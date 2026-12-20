@@ -347,6 +347,16 @@ impl TransportReuseEvidence {
         Ok(())
     }
 
+    /// Return the validated lowercase SHA-256 hex digest of [`Self::key`] when both structural
+    /// invariants and `key_digest` integrity hold.
+    #[must_use]
+    pub fn verified_digest(&self) -> Option<&Sha256Hex> {
+        if self.validate().is_err() || self.verify_digest().is_err() {
+            return None;
+        }
+        Some(&self.key_digest)
+    }
+
     pub(crate) fn hash_into(&self, hasher: &mut handroll::Sha256) {
         let digest = self.key.compute_digest();
         hash_len_prefixed_str(hasher, digest.as_str());

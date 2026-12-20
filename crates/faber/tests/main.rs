@@ -13,6 +13,8 @@ mod clif_alloc_probe_test;
 mod clif_byte_list_probe_test;
 #[cfg(feature = "mir-clif")]
 mod clif_carrier_chain_pipeline_test;
+#[cfg(feature = "mir-clif")]
+mod clif_ir_cache_test;
 mod clif_jit_parity_regression_test;
 mod clif_jit_test;
 #[cfg(feature = "mir-clif")]
@@ -62,7 +64,9 @@ mod init_cold_start_test;
 mod ir_cache_exact_hit_test;
 mod ir_cache_frontend_skip_test;
 mod ir_cache_lazy_reload_test;
+mod ir_cache_maintenance_test;
 mod ir_cache_transport_reuse_test;
+mod ir_export_cli_test;
 mod kernel_complexity_test;
 mod kernel_head_equivalence_test;
 #[cfg(feature = "hir-faber")]

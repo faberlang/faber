@@ -7,9 +7,10 @@ use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 
 use super::{
-    CacheControlMode, CacheDegradationReason, CacheOpOutcome, FaultInjection, MaintenanceError,
-    ManagedCache, StorageBudget, StoreFaultPolicy, clean_store, clean_store_at, collect_garbage,
-    collect_garbage_at, measure_store_bytes_if_exists,
+    CacheControlMode, CacheDegradationReason, CacheOpOutcome, CleanHookReport, FaultInjection,
+    MaintenanceError, ManagedCache, StorageBudget, StoreFaultPolicy, clean_store, clean_store_at,
+    clean_store_with_hook, collect_garbage, collect_garbage_at, maybe_collect_garbage,
+    measure_store_bytes_if_exists,
 };
 use crate::ir_cache::{
     ArtifactTier, BlobReadOutcome, COMMIT_LOCK_FILE_NAME, DerivationKey, EntryMetadata,
@@ -979,4 +980,151 @@ fn concurrent_commit_and_update_with_gc_and_clean_never_dangle_head() {
             }
         }
     }
+}
+
+#[test]
+fn gc_high_water_bytes_computes_80_percent_without_overflow() {
+    assert_eq!(
+        StorageBudget::new(0, Duration::ZERO).gc_high_water_bytes(),
+        0
+    );
+    assert_eq!(
+        StorageBudget::new(1_000, Duration::ZERO).gc_high_water_bytes(),
+        800
+    );
+    assert_eq!(
+        StorageBudget::default().gc_high_water_bytes(),
+        super::DEFAULT_MAX_BYTES - (super::DEFAULT_MAX_BYTES / 5)
+    );
+    let max_hw = StorageBudget::new(u64::MAX, Duration::ZERO).gc_high_water_bytes();
+    assert!(max_hw < u64::MAX);
+}
+
+#[test]
+fn maybe_collect_garbage_bounds_repeated_publishes_and_preserves_pins() {
+    let (_dir, store_root, store) = make_workspace();
+    let pkg = app_package();
+
+    // Below threshold: returns None without touching disk.
+    assert!(maybe_collect_garbage(&store, StorageBudget::new(10_000, Duration::ZERO), 0).is_none());
+
+    let art1 = make_artifact(&store, &pkg, "src/main.fab", b"g1", &vec![b'1'; 2048]);
+    let gen1 = make_manifest(&pkg, "src/main.fab", b"i1", vec![art1.clone()]);
+    store.commit_generation(&gen1).expect("commit gen1");
+
+    let one_gen_bytes = measure_store_bytes_if_exists(&store_root).expect("measure gen1");
+    let budget = StorageBudget::new(one_gen_bytes.saturating_mul(3), Duration::from_secs(60));
+    assert!(one_gen_bytes < budget.gc_high_water_bytes());
+    assert!(maybe_collect_garbage(&store, budget, 0).is_none());
+
+    // Simulate repeated edits; opportunistic GC keeps store bounded without manual deletion.
+    let mut active_pin = None;
+    for i in 2u8..=8u8 {
+        let seed = [i];
+        let payload = vec![i; 2048];
+        let art = make_artifact(&store, &pkg, "src/main.fab", &seed, &payload);
+        let generation = make_manifest(&pkg, "src/main.fab", &seed, vec![art]);
+        store.commit_generation(&generation).expect("commit gen");
+        if i == 3 {
+            // Hold a reader pin across subsequent GC passes.
+            active_pin = store.open_pinned_generation().expect("open pin");
+        }
+        drop(maybe_collect_garbage(&store, budget, 0));
+        let size = measure_store_bytes_if_exists(&store_root).expect("measure");
+        assert!(
+            size <= budget.max_bytes,
+            "round {i}: store size {size} exceeded budget {}",
+            budget.max_bytes
+        );
+    }
+
+    // Active pin remained valid throughout repeated opportunistic GC passes.
+    let pinned = active_pin.expect("active pin held");
+    let pin_art = pinned.manifest().artifacts[0].clone();
+    assert!(matches!(
+        pinned.read_artifact(&pin_art).expect("read pinned"),
+        BlobReadOutcome::Hit(_)
+    ));
+    drop(pinned);
+
+    // Extra bytes from sibling cache subtrees (e.g. outputs/) also trigger opportunistic GC.
+    let current = measure_store_bytes_if_exists(&store_root).expect("measure current");
+    let extra = budget.gc_high_water_bytes();
+    let triggered = maybe_collect_garbage(&store, budget, extra);
+    assert!(
+        triggered.is_some(),
+        "expected extra bytes ({extra}) + current ({current}) to trigger opportunistic GC"
+    );
+}
+
+#[test]
+fn clean_store_with_hook_gates_on_pins_and_aggregates_bytes() {
+    let (_dir, store_root, store) = make_workspace();
+    let pkg = app_package();
+
+    // Missing root skips hook entirely and creates nothing.
+    let mut called = false;
+    let missing = clean_store_with_hook(&store, Duration::ZERO, |_, _| {
+        called = true;
+        Ok(CleanHookReport::default())
+    })
+    .expect("clean missing");
+    assert!(!called);
+    assert!(!store_root.exists());
+    assert_eq!(missing.bytes_before, 0);
+
+    let art = make_artifact(&store, &pkg, "src/main.fab", b"k", b"payload bytes");
+    let generation = make_manifest(&pkg, "src/main.fab", b"in", vec![art]);
+    store.commit_generation(&generation).expect("commit");
+
+    // While pinned: hook receives all_unpinned == false and remaining bytes are reflected.
+    let pinned = store
+        .open_pinned_generation()
+        .expect("open pin")
+        .expect("pinned");
+    let mut seen_unpinned = None;
+    let during = clean_store_with_hook(&store, Duration::ZERO, |_, unpinned| {
+        seen_unpinned = Some(unpinned);
+        Ok(CleanHookReport {
+            bytes_removed: 0,
+            bytes_remaining: 512,
+        })
+    })
+    .expect("clean pinned");
+    assert_eq!(seen_unpinned, Some(false));
+    assert!(!during.head_removed);
+    assert!(during.bytes_after >= 512);
+    drop(pinned);
+
+    // Unreadable pin also keeps all_unpinned == false.
+    let pins_dir = store_root.join(PINS_DIR_NAME);
+    fs::create_dir_all(&pins_dir).expect("pins dir");
+    let corrupt_pin = pins_dir.join("corrupt.json");
+    fs::write(&corrupt_pin, b"{").expect("write corrupt pin");
+    let mut seen_with_corrupt = None;
+    let with_corrupt = clean_store_with_hook(&store, Duration::ZERO, |_, unpinned| {
+        seen_with_corrupt = Some(unpinned);
+        Ok(CleanHookReport {
+            bytes_removed: 0,
+            bytes_remaining: 128,
+        })
+    })
+    .expect("clean corrupt pin");
+    assert_eq!(seen_with_corrupt, Some(false));
+    assert_eq!(with_corrupt.unreadable_pins, 1);
+    fs::remove_file(&corrupt_pin).expect("remove corrupt pin");
+
+    // Once unpinned and no unreadable pins remain: hook receives all_unpinned == true.
+    let mut seen_after = None;
+    let after = clean_store_with_hook(&store, Duration::ZERO, |_, unpinned| {
+        seen_after = Some(unpinned);
+        Ok(CleanHookReport {
+            bytes_removed: 256,
+            bytes_remaining: 0,
+        })
+    })
+    .expect("clean unpinned");
+    assert_eq!(seen_after, Some(true));
+    assert_eq!(after.bytes_before, 256);
+    assert_eq!(after.bytes_after, 0);
 }

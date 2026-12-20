@@ -199,10 +199,11 @@ pub use lazy_reload::{
     plan_mixed_build_nodes, provider_unit_from_analyzed, reload_cached_provider,
 };
 pub use maintenance::{
-    CacheControlMode, CacheDegradationReason, CacheOpOutcome, CleanReport, DEFAULT_MAX_BYTES,
-    DEFAULT_STALE_TMP_AGE, FaultInjection, GcReport, IR_CACHE_BYPASS_ENV_VAR, MaintenanceError,
-    ManagedCache, StorageBudget, StoreFaultPolicy, clean_store, clean_store_at, collect_garbage,
-    collect_garbage_at, measure_store_bytes_if_exists,
+    CacheControlMode, CacheDegradationReason, CacheOpOutcome, CleanHookReport, CleanReport,
+    DEFAULT_MAX_BYTES, DEFAULT_STALE_TMP_AGE, FaultInjection, GcReport, IR_CACHE_BYPASS_ENV_VAR,
+    MaintenanceError, ManagedCache, StorageBudget, StoreFaultPolicy, clean_store, clean_store_at,
+    clean_store_at_with_hook, clean_store_with_hook, collect_garbage, collect_garbage_at,
+    maybe_collect_garbage, measure_store_bytes_if_exists,
 };
 pub use manifest::{
     EntryMetadata, GenerationId, GenerationManifest, ModuleArtifactRecord, PackageLinkKind,

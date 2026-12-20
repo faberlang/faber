@@ -1115,3 +1115,284 @@ fn transitive_library_cycle_terminates_cleanly() {
     assert!(fp.selected_libraries.contains_key("extlib"));
     assert!(fp.selected_libraries.contains_key("sublib"));
 }
+
+#[allow(clippy::too_many_lines)]
+fn build_portable_workspace(root: &Path) -> (PackageSpec, LibraryResolver, Vec<ObservedImport>) {
+    let pkg_root = root.join("pkg");
+    let ext_tpl = root.join("external_tpl");
+    let locked_dep = root.join("locked_dep");
+    let unused_locked = root.join("unused_locked");
+    let home = root.join("home");
+    let fallback = root.join("runtime");
+    let in_tree = root.join("in_tree_lib");
+
+    write_file(
+        &pkg_root.join("faber.toml"),
+        b"[package]\nname = \"sample_app\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    );
+    write_file(
+        &pkg_root.join("src/main.fab"),
+        b"importa ex \"./util\" util\nimporta ex \"extlib:badge\" badge\nimporta ex \"norma:io\" io\nimporta ex \"gradus:tensor\" tensor\nmain {}\n",
+    );
+    write_file(
+        &pkg_root.join("src/util.fab"),
+        b"functio alpha() -> numerus { redde 1 }\n",
+    );
+    write_file(
+        &pkg_root.join("templates/local_tpl/helper.fab"),
+        b"functio h() -> numerus { redde 7 }\n",
+    );
+    write_file(
+        &ext_tpl.join("argv.fab"),
+        b"functio args() -> numerus { redde 0 }\n",
+    );
+
+    write_file(
+        &locked_dep.join("faber.toml"),
+        b"[package]\nname = \"gradus\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[library]\nprovider = \"gradus\"\n",
+    );
+    write_file(
+        &locked_dep.join("src/tensor.fab"),
+        b"functio t() -> numerus { redde 1 }\n",
+    );
+    write_file(
+        &unused_locked.join("faber.toml"),
+        b"[package]\nname = \"extra_lock\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[library]\nprovider = \"extra_lock\"\n",
+    );
+    write_file(
+        &unused_locked.join("src/mod.fab"),
+        b"functio u() -> numerus { redde 3 }\n",
+    );
+
+    make_library_provider(
+        &home,
+        "extlib",
+        "badge",
+        b"import from \"sublib:token\" let token\n@ public\nfn badge() -> int { return token.val() }\n",
+    );
+    make_library_provider(
+        &home,
+        "sublib",
+        "token",
+        b"@ public\nfn val() -> int { return 1 }\n",
+    );
+    make_library_provider(&fallback, "norma", "io", b"functio print(textus s) {}\n");
+    fs::create_dir_all(&in_tree).expect("create in_tree dir");
+
+    let mut spec = discover_package(&pkg_root).expect("discover package");
+    spec.templates
+        .insert("local".to_owned(), pkg_root.join("templates/local_tpl"));
+    spec.templates.insert("ext".to_owned(), ext_tpl);
+
+    let mut locked = BTreeMap::new();
+    locked.insert(
+        "gradus".to_owned(),
+        LockedLibraryPackage {
+            name: "gradus".to_owned(),
+            version: "0.1.0".to_owned(),
+            interface_root: locked_dep.join("src"),
+        },
+    );
+    locked.insert(
+        "extra_lock".to_owned(),
+        LockedLibraryPackage {
+            name: "extra_lock".to_owned(),
+            version: "0.1.0".to_owned(),
+            interface_root: unused_locked.join("src"),
+        },
+    );
+    locked.insert(
+        "sample_app".to_owned(),
+        LockedLibraryPackage {
+            name: "sample_app".to_owned(),
+            version: "0.1.0".to_owned(),
+            interface_root: pkg_root.join("src"),
+        },
+    );
+
+    let resolver = LibraryResolver::new(&home)
+        .with_norma_fallback_home(Some(fallback))
+        .with_package_lock(BTreeMap::new(), locked);
+    let imports = vec![
+        ObservedImport {
+            from_file: spec.entry.clone(),
+            specifier: "./util".to_owned(),
+            alias: "util".to_owned(),
+            import_kind: ImportBindingKind::Named,
+        },
+        ObservedImport {
+            from_file: spec.entry.clone(),
+            specifier: "§local/helper".to_owned(),
+            alias: "helper".to_owned(),
+            import_kind: ImportBindingKind::Named,
+        },
+        ObservedImport {
+            from_file: spec.entry.clone(),
+            specifier: "§ext/argv".to_owned(),
+            alias: "argv".to_owned(),
+            import_kind: ImportBindingKind::Named,
+        },
+        ObservedImport {
+            from_file: spec.entry.clone(),
+            specifier: "extlib:badge".to_owned(),
+            alias: "badge".to_owned(),
+            import_kind: ImportBindingKind::Named,
+        },
+        ObservedImport {
+            from_file: spec.entry.clone(),
+            specifier: "norma:io".to_owned(),
+            alias: "io".to_owned(),
+            import_kind: ImportBindingKind::Named,
+        },
+        ObservedImport {
+            from_file: spec.entry.clone(),
+            specifier: "gradus:tensor".to_owned(),
+            alias: "tensor".to_owned(),
+            import_kind: ImportBindingKind::Named,
+        },
+        ObservedImport {
+            from_file: spec.entry.clone(),
+            specifier: "missing_lib:foo".to_owned(),
+            alias: "foo".to_owned(),
+            import_kind: ImportBindingKind::Named,
+        },
+    ];
+    (spec, resolver, imports)
+}
+
+#[test]
+fn identical_package_across_checkout_and_home_dirs_matches_digest_and_json() {
+    let dir_a = TempDir::new().expect("tempdir a");
+    let dir_b = TempDir::new().expect("tempdir b");
+    let checkout_a = dir_a.path().join("checkout-alpha");
+    let checkout_b = dir_b.path().join("checkout-beta");
+
+    let (spec_a, resolver_a, imports_a) = build_portable_workspace(&checkout_a);
+    let (spec_b, resolver_b, imports_b) = build_portable_workspace(&checkout_b);
+    let pkg = app_package();
+
+    let fp_a = capture_simple(&pkg, &spec_a, &resolver_a, default_norma(), &imports_a);
+    let fp_b = capture_simple(&pkg, &spec_b, &resolver_b, default_norma(), &imports_b);
+
+    assert_eq!(fp_a.digest, fp_b.digest);
+    assert_eq!(fp_a.diff_against(&fp_b), InputRevalidationOutcome::Hit);
+
+    let json_a = fp_a.to_canonical_json().expect("json a");
+    let json_b = fp_b.to_canonical_json().expect("json b");
+    assert_eq!(json_a, json_b);
+
+    // Ensure no host checkout paths leak into canonical JSON.
+    for forbidden in [
+        "checkout-alpha",
+        "checkout-beta",
+        &dir_a.path().to_string_lossy().replace('\\', "/"),
+        &dir_b.path().to_string_lossy().replace('\\', "/"),
+    ] {
+        assert!(
+            !json_a.contains(forbidden),
+            "canonical JSON leaked host path `{forbidden}`: {json_a}"
+        );
+    }
+    assert_eq!(fp_a.templates["local"].root_path, "templates/local_tpl");
+    assert_eq!(fp_a.templates["ext"].root_path, "<external>");
+}
+
+#[test]
+fn cross_home_changes_in_library_manifest_lock_inventory_or_locked_dep_invalidate() {
+    let dir_a = TempDir::new().expect("tempdir a");
+    let dir_b = TempDir::new().expect("tempdir b");
+    let checkout_a = dir_a.path().join("checkout-a");
+    let checkout_b = dir_b.path().join("checkout-b");
+
+    let (spec_a, resolver_a, imports_a) = build_portable_workspace(&checkout_a);
+    let pkg = app_package();
+    let baseline = capture_simple(&pkg, &spec_a, &resolver_a, default_norma(), &imports_a);
+
+    // 1. Source edit under HOME_B in transitive external library.
+    let (spec_b, resolver_b, imports_b) = build_portable_workspace(&checkout_b);
+    write_file(
+        &checkout_b.join("home/sublib/src/token.fab"),
+        b"@ public\nfn val() -> int { return 99 }\n",
+    );
+    let fp_src = capture_simple(&pkg, &spec_b, &resolver_b, default_norma(), &imports_b);
+    assert_ne!(baseline.digest, fp_src.digest);
+    assert!(matches!(
+        baseline.diff_against(&fp_src),
+        InputRevalidationOutcome::Miss { .. }
+    ));
+
+    // 2. Manifest edit under HOME_B.
+    let dir_c = TempDir::new().expect("tempdir c");
+    let checkout_c = dir_c.path().join("checkout-c");
+    let (spec_c, resolver_c, imports_c) = build_portable_workspace(&checkout_c);
+    write_file(
+        &checkout_c.join("home/extlib/faber.toml"),
+        b"[package]\nname = \"extlib\"\nversion = \"0.9.0\"\nedition = \"balbus\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[library]\nprovider = \"extlib\"\n",
+    );
+    let fp_manifest = capture_simple(&pkg, &spec_c, &resolver_c, default_norma(), &imports_c);
+    assert_ne!(baseline.digest, fp_manifest.digest);
+
+    // 3. Adding a lockfile inside resolved library under HOME_D.
+    let dir_d = TempDir::new().expect("tempdir d");
+    let checkout_d = dir_d.path().join("checkout-d");
+    let (spec_d, resolver_d, imports_d) = build_portable_workspace(&checkout_d);
+    write_file(&checkout_d.join("home/extlib/faber.lock"), b"");
+    let fp_lock = capture_simple(&pkg, &spec_d, &resolver_d, default_norma(), &imports_d);
+    assert_ne!(baseline.digest, fp_lock.digest);
+
+    // 4. Adding an extra provider directory into HOME_E inventory.
+    let dir_e = TempDir::new().expect("tempdir e");
+    let checkout_e = dir_e.path().join("checkout-e");
+    let (spec_e, resolver_e, imports_e) = build_portable_workspace(&checkout_e);
+    fs::create_dir_all(checkout_e.join("home/shadow_pkg")).expect("create shadow dir");
+    let fp_inv = capture_simple(&pkg, &spec_e, &resolver_e, default_norma(), &imports_e);
+    assert_ne!(baseline.digest, fp_inv.digest);
+
+    // 5. Editing an unimported external locked dependency still invalidates via content digest.
+    let dir_f = TempDir::new().expect("tempdir f");
+    let checkout_f = dir_f.path().join("checkout-f");
+    let (spec_f, resolver_f, imports_f) = build_portable_workspace(&checkout_f);
+    write_file(
+        &checkout_f.join("unused_locked/src/mod.fab"),
+        b"functio u() -> numerus { redde 42 }\n",
+    );
+    let fp_locked = capture_simple(&pkg, &spec_f, &resolver_f, default_norma(), &imports_f);
+    assert_ne!(baseline.digest, fp_locked.digest);
+    assert!(matches!(
+        baseline.diff_against(&fp_locked),
+        InputRevalidationOutcome::Miss { reasons, .. }
+            if reasons.iter().any(|r| matches!(r, InputMismatchReason::SearchPrecedenceChanged { .. }))
+    ));
+
+    // 6. Changing LibraryHomePolicy (Explicit -> Managed) invalidates.
+    let managed_resolver = resolver_a.clone().with_home_kind(LibraryHomeKind::Managed);
+    let fp_managed = capture_simple(
+        &pkg,
+        &spec_a,
+        &managed_resolver,
+        default_norma(),
+        &imports_a,
+    );
+    assert_ne!(baseline.digest, fp_managed.digest);
+
+    // 7. Shadowing norma from fallback home in primary home invalidates.
+    let dir_g = TempDir::new().expect("tempdir g");
+    let checkout_g = dir_g.path().join("checkout-g");
+    let (spec_g, resolver_g, imports_g) = build_portable_workspace(&checkout_g);
+    make_library_provider(
+        &checkout_g.join("home"),
+        "norma",
+        "io",
+        b"functio print(textus s) {}\n",
+    );
+    let fp_shadow = capture_simple(&pkg, &spec_g, &resolver_g, default_norma(), &imports_g);
+    assert_ne!(baseline.digest, fp_shadow.digest);
+    assert!(matches!(
+        baseline.diff_against(&fp_shadow),
+        InputRevalidationOutcome::Miss { reasons, .. }
+            if reasons.iter().any(|r| matches!(
+                r,
+                InputMismatchReason::ShadowingProviderAdded { provider, .. } if provider == "norma"
+            ))
+    ));
+}

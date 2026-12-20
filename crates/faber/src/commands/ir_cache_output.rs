@@ -28,25 +28,17 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use radix::program::ir_cache::{
-    BlobReadOutcome, BlobStore, PackageRouteKind, PayloadDigest, PayloadEncoding, Sha256Hex,
-    StorageBudget, measure_store_bytes_if_exists,
+    BlobReadOutcome, BlobStore, GenerationStore, PackageRouteKind, PayloadDigest, PayloadEncoding,
+    Sha256Hex, StorageBudget, collect_garbage, measure_store_bytes_if_exists,
 };
 use serde::{Deserialize, Serialize};
 
+pub(super) use super::clean::{OUTPUT_INDEX_DIR_NAME, OUTPUT_TMP_DIR_NAME, OUTPUTS_DIR_NAME};
 use super::emitter_plugin::Failure;
 use super::phase_counts;
 
 /// Schema version for [`EmittedOutputKey`], [`EmittedOutputRecord`], and [`OutputIndexPointer`].
 pub(super) const EMITTED_OUTPUT_SCHEMA_VERSION: u32 = 1;
-
-/// Subdirectory under `target/faber/ir/v1` owning emitted artifact blobs, index entries, and staging.
-pub(super) const OUTPUTS_DIR_NAME: &str = "outputs";
-
-/// Subdirectory under `outputs/` holding atomic key-to-record-blob index pointers.
-pub(super) const OUTPUT_INDEX_DIR_NAME: &str = "index";
-
-/// Subdirectory under `outputs/` holding same-filesystem temporary files for index swaps.
-const OUTPUT_TMP_DIR_NAME: &str = "tmp";
 
 const OUTPUT_INDEX_EXTENSION: &str = "json";
 const OUTPUT_KEY_DOMAIN_V1: &[u8] = b"faber.ir-cache.emitted-output-key.v1\0";
@@ -510,13 +502,31 @@ pub(super) fn publish_emitted_output(
     }
     let budget = StorageBudget::default();
     let ir_bytes = measure_store_bytes_if_exists(cache_root).map_err(|err| err.to_string())?;
-    let out_bytes = measure_store_bytes_if_exists(&outputs_root).map_err(|err| err.to_string())?;
+    let out_bytes =
+        super::clean::measure_outputs_bytes_if_exists(cache_root).map_err(|err| err.to_string())?;
     if ir_bytes
         .saturating_add(out_bytes)
         .saturating_add(incoming_bytes)
         > budget.max_bytes
     {
-        return Err("cache storage budget exceeded".to_owned());
+        let store = GenerationStore::new(cache_root);
+        let gc_target = budget
+            .max_bytes
+            .saturating_sub(out_bytes)
+            .saturating_sub(incoming_bytes);
+        let reclaimed_enough =
+            collect_garbage(&store, StorageBudget::new(gc_target, budget.stale_tmp_age)).is_ok_and(
+                |report| {
+                    report
+                        .bytes_after
+                        .saturating_add(out_bytes)
+                        .saturating_add(incoming_bytes)
+                        <= budget.max_bytes
+                },
+            );
+        if !reclaimed_enough {
+            return Err("cache storage budget exceeded".to_owned());
+        }
     }
 
     let blob_store = BlobStore::new(&outputs_root);

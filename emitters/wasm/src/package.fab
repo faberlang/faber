@@ -31,6 +31,7 @@ class PackageUnit {
     let sexp.Tree tree
     let bool is_entry
     let list<PackageEdge> local_edges
+    let string module_digest
 }
 
 @ public
@@ -341,7 +342,7 @@ fn parse_hir_bfab_document(list<b8> raw) → sexp.Tree ⇥ string {
 @ public
 fn load_single_document(string document) → LoadedPackage ⇥ string {
     let sexp.Tree htree ← parse_hir_document(document)
-    let PackageUnit unit ← PackageUnit { source ← "", tree ← htree, is_entry ← true, local_edges ← [] }
+    let PackageUnit unit ← PackageUnit { source ← "", tree ← htree, is_entry ← true, local_edges ← [], module_digest ← "" }
     return LoadedPackage { units ← [unit], entry_idx ← 0 }
 }
 
@@ -363,6 +364,36 @@ fn read_binary_file(string path) → list<b8> ⇥ string {
         let _ ? ← err
         throw "failed to read §"(path)
     }
+}
+
+fn is_sha256_hex(string digest) → bool {
+    if digest.length() ≢ 64 then return false
+
+    let ref list<b8> bs ← digest.bytes()
+
+    if bs.length() ≢ 64 then return false
+
+    for from bs let b {
+        let int v ← (b ↦ u8) ↦ int
+        let bool is_digit ← v ≽ 48 and v ≼ 57
+        let bool is_lower_hex ← v ≽ 97 and v ≼ 102
+
+        if ¬ is_digit and ¬ is_lower_hex then return false
+    }
+
+    return true
+}
+
+fn parse_module_digest(value raw) → string ⇥ string {
+    if value.is_null(raw) then return ""
+
+    if ¬ value.is_string(raw) then throw "malformed module_digest in package.json"
+
+    let string digest ↤ raw ⊥ ""
+
+    if ¬ is_sha256_hex(digest) then throw "invalid module_digest in package.json"
+
+    return digest
 }
 
 fn parse_local_edges(value raw) → list<PackageEdge> ⇥ string {
@@ -466,7 +497,8 @@ fn load_module_row(string dir, value row, string entry, bool use_bfab) → Packa
     }
 
     let list<PackageEdge> edges ← parse_local_edges(value.get(row, "imports"))
-    return PackageUnit { source ← source, tree ← htree, is_entry ← source ≡ entry, local_edges ← edges }
+    let string module_digest ← parse_module_digest(value.get(row, "module_digest"))
+    return PackageUnit { source ← source, tree ← htree, is_entry ← source ≡ entry, local_edges ← edges, module_digest ← module_digest }
 }
 
 fn validate_package_header(value data) → string ⇥ string {

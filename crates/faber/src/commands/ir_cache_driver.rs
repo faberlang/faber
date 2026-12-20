@@ -24,11 +24,10 @@
 //!   budget exhaustion, or other cache I/O failures never fail a valid build.
 
 #[cfg(feature = "hir-fhir")]
-use std::collections::{BTreeMap, BTreeSet};
-#[cfg(feature = "hir-fhir")]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-#[cfg(feature = "hir-fhir")]
 use radix::program::discovery::PackageSpec;
 #[cfg(feature = "hir-fhir")]
 use radix::program::ir_cache::{
@@ -36,25 +35,27 @@ use radix::program::ir_cache::{
     DiagnosticPolicyScopeMode, DiagnosticReplayOutcome, DiagnosticReplayPolicy,
     DiagnosticReplayRecord, DiagnosticReplayRequest, DiagnosticStage, EffectivePolicyFingerprint,
     ExactHitVerdict, FrontendSkipBaseline, FrontendSkipLibraryFacts, FrontendSkipModuleEvidence,
-    GenerationStore, HirInitMode, ImportBindingKind, InputCaptureContext, LogicalModuleId,
-    ManagedCache, ModeAndLintPolicy, ModuleDiagnosticState, NegotiatedCapabilities, NormaIdentity,
-    ObservedImport, POLICY_FINGERPRINT_SCHEMA_VERSION, PackageInputFingerprint, PackageInstanceId,
-    PackageLinkKind, PackageLinkRecord, PackageRouteKind, PayloadDigest, PayloadEncoding,
-    PersistedProviderBinding, PreflightAdmissionFacts, ProducerIdentity, ProviderCarriageMode,
-    ProviderFailureState, PublishPackageResult, ReaderPackFingerprint, RecordedDeprecationState,
-    RecordedDirectiveLevel, RecordedScopedPolicy, ReplayedDiagnosticFact, STORE_RELATIVE_ROOT,
-    Sha256Hex, SourcePolicyInputs, StorageBudget, StoreFaultPolicy, TargetPolicyInputs,
-    TierLoweringPolicy, TierPolicy, TierProfile, TierSchemaSpec, TransportReuseEvidence,
-    TransportReuseKey, TransportReuseVerdict, ValidatedModuleDocument,
+    GenerationStore, HirInitMode, InputCaptureContext, LogicalModuleId, ManagedCache,
+    ModeAndLintPolicy, ModuleDiagnosticState, NegotiatedCapabilities,
+    POLICY_FINGERPRINT_SCHEMA_VERSION, PackageLinkKind, PackageLinkRecord, PackageRouteKind,
+    PayloadDigest, PayloadEncoding, PersistedProviderBinding, PreflightAdmissionFacts,
+    ProducerIdentity, ProviderCarriageMode, ProviderFailureState, PublishPackageResult,
+    ReaderPackFingerprint, RecordedDeprecationState, RecordedDirectiveLevel, RecordedScopedPolicy,
+    ReplayedDiagnosticFact, SourcePolicyInputs, StorageBudget, StoreFaultPolicy,
+    TargetPolicyInputs, TierLoweringPolicy, TierPolicy, TierProfile, TierSchemaSpec,
+    TransportReuseEvidence, TransportReuseKey, TransportReuseVerdict, ValidatedModuleDocument,
     ValidatedPackagePublishInput, WholePackageBuildOutcome, WholePackageReuseRequest,
     collect_garbage, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
     evaluate_exact_hit, evaluate_module_transport_reuse, load_diagnostic_replay_record,
-    load_validated_package_metadata, measure_store_bytes_if_exists,
+    load_validated_package_metadata, maybe_collect_garbage, measure_store_bytes_if_exists,
     publish_validated_package_with_diagnostic_replay, read_reusable_module_blob,
-    replay_diagnostics_for_hit, scan_library_specifiers_in_bytes,
+    replay_diagnostics_for_hit,
 };
-use radix::program::ir_cache::{CacheControlMode, WASM_TARGET_NAME};
-#[cfg(feature = "hir-fhir")]
+use radix::program::ir_cache::{
+    CacheControlMode, ImportBindingKind, NormaIdentity, ObservedImport, PackageInputFingerprint,
+    PackageInstanceId, STORE_RELATIVE_ROOT, Sha256Hex, WASM_TARGET_NAME,
+    scan_library_specifiers_in_bytes,
+};
 use radix::program::library::LibraryResolver;
 
 #[cfg(feature = "hir-fhir")]
@@ -73,11 +74,9 @@ use super::phase_counts;
 pub(super) const IR_CACHE_ENV_VAR: &str = "FABER_IR_CACHE";
 
 /// Default package version used when a package has no `faber.toml` manifest.
-#[cfg(feature = "hir-fhir")]
 const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
 
 /// Default Faber source edition used when a package has no `faber.toml` manifest.
-#[cfg(feature = "hir-fhir")]
 const DEFAULT_PACKAGE_EDITION: &str = "balbus";
 
 /// Parse an optional raw `FABER_IR_CACHE` value using the same truthy set as
@@ -239,9 +238,16 @@ impl PreparedCacheCapture {
 }
 
 /// Package-local v1 IR cache root (`<package_root>/target/faber/ir/v1`).
-#[cfg(feature = "hir-fhir")]
 pub(super) fn cache_store_root(package_root: &Path) -> PathBuf {
     package_root.join(STORE_RELATIVE_ROOT)
+}
+
+/// Concrete producer build identity derived from `FABER_BUILD_COMMIT`, if embedded and non-empty.
+pub(super) fn producer_build_identity() -> Option<String> {
+    option_env!("FABER_BUILD_COMMIT")
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty())
+        .map(|sha| format!("git:{sha}"))
 }
 
 /// Pinned baseline generation metadata backing per-module transport reuse (`#338`).
@@ -289,6 +295,7 @@ pub(super) struct TransportReuseSession {
     init_mode: HirInitMode,
     supports_rational: bool,
     carriage_mode: ProviderCarriageMode,
+    expose_module_digests: bool,
     provider_digest_memo: BTreeMap<usize, String>,
 }
 
@@ -350,8 +357,15 @@ impl TransportReuseSession {
             init_mode: HirInitMode::Eager,
             supports_rational: caps.supports_rational,
             carriage_mode: ProviderCarriageMode::OmitCarried,
+            expose_module_digests: caps.package_module_digests,
             provider_digest_memo: BTreeMap::new(),
         })
+    }
+
+    /// Whether negotiated capabilities opted into exposing `module_digest` in `package.json`.
+    #[must_use]
+    pub(super) const fn expose_module_digests(&self) -> bool {
+        self.expose_module_digests
     }
 
     /// Compute complete [`TransportReuseEvidence`] for one freshly analyzed module.
@@ -841,7 +855,11 @@ pub(super) fn try_serve_exact_hit_with_config(
             rendered_diagnostics,
             ..
         } => {
-            let transport_spec = match build_transport_spec(&pinned, &metadata.admission_record) {
+            let transport_spec = match build_transport_spec(
+                &pinned,
+                &metadata.admission_record,
+                ctx.caps.package_module_digests,
+            ) {
                 Ok(spec) => spec,
                 Err(reason) => {
                     drop(pinned);
@@ -908,7 +926,11 @@ pub(super) fn try_serve_exact_hit_or_output(
         };
     }
 
-    let transport_spec = match build_transport_spec(&pinned, &metadata.admission_record) {
+    let transport_spec = match build_transport_spec(
+        &pinned,
+        &metadata.admission_record,
+        ctx.caps.package_module_digests,
+    ) {
         Ok(spec) => spec,
         Err(reason) => {
             drop(pinned);
@@ -1088,6 +1110,7 @@ fn evaluate_exact_hit_candidate(
 
     if let Err(failure) = check_cached_output_collisions(
         &spec.package_root,
+        &resolver,
         &metadata.admission_record.manifest_metadata.modules,
         &metadata.admission_record.input_fingerprint,
         ctx.build_output,
@@ -1158,8 +1181,7 @@ pub(super) fn snapshot_pre_prepare(
     })
 }
 
-#[cfg(feature = "hir-fhir")]
-fn prescan_library_imports(
+pub(super) fn prescan_library_imports(
     spec: &PackageSpec,
     base_input: &PackageInputFingerprint,
     resolver: &LibraryResolver,
@@ -1186,11 +1208,16 @@ fn prescan_library_imports(
     for rel in base_input.source_files.keys() {
         scan_file(spec.package_root.join(rel))?;
     }
-    for mount in base_input.templates.values() {
+    for (name, mount) in &base_input.templates {
         if !mount.exists {
             continue;
         }
-        let root = Path::new(&mount.root_path);
+        let Some(root) = spec.templates.get(name) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("template mount `{name}` is missing from package spec"),
+            ));
+        };
         for rel in mount.files.keys() {
             scan_file(root.join(rel))?;
         }
@@ -1440,9 +1467,12 @@ fn publish_after_cold_prepare_inner(
     };
 
     let store = GenerationStore::new(cache_store_root(&capture.spec.package_root));
+    let budget = StorageBudget::default();
+    let output_bytes = super::clean::measure_outputs_bytes_if_exists(store.root()).unwrap_or(0);
     ensure_publish_budget(
         &store,
-        StorageBudget::default(),
+        budget,
+        output_bytes,
         publish_input.admission.emitted_module_digests.values(),
     )?;
     let capture_ctx = InputCaptureContext {
@@ -1473,6 +1503,7 @@ fn publish_after_cold_prepare_inner(
         capture.diagnostic_replay.as_ref(),
     )
     .map_err(|err| err.to_string())?;
+    drop(maybe_collect_garbage(&store, budget, output_bytes));
     phase_counts::record_ir_cache_published();
     let (adm_written, adm_deduped, adm_replaced) = match &result.admission_blob_outcome {
         radix::program::ir_cache::BlobPublishOutcome::Published { .. } => (1u64, 0u64, 0u64),
@@ -1498,12 +1529,14 @@ fn publish_after_cold_prepare_inner(
     Ok((result, exact_key, capture.spec.package_root.clone()))
 }
 
-/// Ensure `store` has room for `incoming_digests` under `budget`, deduplicating already-present
-/// verified blobs and invoking [`collect_garbage`] once before refusing publication.
+/// Ensure `store` has room for `incoming_digests` under `budget` (accounting for `extra_bytes`
+/// from sibling cache subtrees such as `outputs/`), deduplicating already-present verified blobs
+/// and invoking [`collect_garbage`] once before refusing publication.
 #[cfg(feature = "hir-fhir")]
 fn ensure_publish_budget<'a>(
     store: &GenerationStore,
     budget: StorageBudget,
+    extra_bytes: u64,
     incoming_digests: impl IntoIterator<Item = &'a PayloadDigest>,
 ) -> Result<(), String> {
     let mut seen = BTreeSet::new();
@@ -1518,24 +1551,40 @@ fn ensure_publish_budget<'a>(
 
     let current_bytes =
         measure_store_bytes_if_exists(store.root()).map_err(|err| err.to_string())?;
-    if current_bytes.saturating_add(raw_incoming_bytes) <= budget.max_bytes {
+    if current_bytes
+        .saturating_add(extra_bytes)
+        .saturating_add(raw_incoming_bytes)
+        <= budget.max_bytes
+    {
         return Ok(());
     }
 
     // Account for deduplicated blobs that are already present and verified before triggering GC.
     let new_bytes = estimate_new_blob_bytes(store, &unique_digests);
-    if current_bytes.saturating_add(new_bytes) <= budget.max_bytes {
+    if current_bytes
+        .saturating_add(extra_bytes)
+        .saturating_add(new_bytes)
+        <= budget.max_bytes
+    {
         return Ok(());
     }
 
     let gc_budget = StorageBudget::new(
-        budget.max_bytes.saturating_sub(new_bytes),
+        budget
+            .max_bytes
+            .saturating_sub(extra_bytes)
+            .saturating_sub(new_bytes),
         budget.stale_tmp_age,
     );
     let report = collect_garbage(store, gc_budget).map_err(|err| err.to_string())?;
     // Re-measure incoming growth in case GC evicted an unreferenced blob matching an incoming digest.
     let post_gc_new_bytes = estimate_new_blob_bytes(store, &unique_digests);
-    if report.bytes_after.saturating_add(post_gc_new_bytes) > budget.max_bytes {
+    if report
+        .bytes_after
+        .saturating_add(extra_bytes)
+        .saturating_add(post_gc_new_bytes)
+        > budget.max_bytes
+    {
         return Err("cache storage budget exceeded".to_owned());
     }
     Ok(())
@@ -1654,8 +1703,7 @@ fn build_analysis_config(input_path: &Path, library_home: Option<&Path>) -> radi
     config
 }
 
-#[cfg(feature = "hir-fhir")]
-fn package_identity(
+pub(super) fn package_identity(
     spec: &PackageSpec,
 ) -> Result<(PackageInstanceId, String, Option<String>, String), String> {
     if spec.manifest_backed {
@@ -1682,8 +1730,7 @@ fn package_identity(
     }
 }
 
-#[cfg(feature = "hir-fhir")]
-fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<NormaIdentity, String> {
+pub(super) fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<NormaIdentity, String> {
     let version = env!("CARGO_PKG_VERSION");
     let embedded_digest = faber_cli::package::embedded_runtime_digest();
     let is_embedded_home = |path: &Path| {
@@ -1707,12 +1754,8 @@ fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<NormaIdentity, S
         }
         let norma_dir = home.join("norma");
         if norma_dir.is_dir() {
-            return NormaIdentity::from_directory(
-                version,
-                format!("home:{}", home.display()),
-                &norma_dir,
-            )
-            .map_err(|err| err.to_string());
+            return NormaIdentity::from_directory(version, "home", &norma_dir)
+                .map_err(|err| err.to_string());
         }
     }
     if let Some(fallback) = resolver.norma_fallback_home() {
@@ -1728,12 +1771,8 @@ fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<NormaIdentity, S
         }
         let norma_dir = fallback.join("norma");
         if norma_dir.is_dir() {
-            return NormaIdentity::from_directory(
-                version,
-                format!("embedded:{}", fallback.display()),
-                &norma_dir,
-            )
-            .map_err(|err| err.to_string());
+            return NormaIdentity::from_directory(version, "embedded", &norma_dir)
+                .map_err(|err| err.to_string());
         }
     }
     NormaIdentity::new(version, "absent", Sha256Hex::of_bytes(b"norma-absent"))
@@ -1826,9 +1865,8 @@ fn build_reuse_request(
     }
 }
 
-#[cfg(any(feature = "hir-fhir", feature = "device"))]
-pub(super) fn compiled_features() -> std::collections::BTreeSet<String> {
-    let mut features = std::collections::BTreeSet::new();
+pub(super) fn compiled_features() -> BTreeSet<String> {
+    let mut features = BTreeSet::new();
     for (enabled, name) in [
         (cfg!(feature = "hir-fhir"), "hir-fhir"),
         (cfg!(feature = "hir-faber"), "hir-faber"),
@@ -1860,10 +1898,7 @@ fn build_effective_policy(
         .iter()
         .find(|req| req.tier == Tier::Hir)
         .map_or(0, |req| req.schema_version);
-    let build_identity = option_env!("FABER_BUILD_COMMIT")
-        .map(str::trim)
-        .filter(|sha| !sha.is_empty())
-        .map(|sha| format!("git:{sha}"));
+    let build_identity = producer_build_identity();
 
     let locale_name = faber_cli::package::DEFAULT_CODE_LOCALE;
     let pack =
@@ -1996,6 +2031,7 @@ fn observed_imports_from_fingerprint(
 #[cfg(feature = "hir-fhir")]
 fn check_cached_output_collisions(
     package_root: &Path,
+    resolver: &LibraryResolver,
     modules: &[radix::program::ir_cache::PersistedModuleEntry],
     fingerprint: &PackageInputFingerprint,
     build_output: Option<&Path>,
@@ -2013,8 +2049,12 @@ fn check_cached_output_collisions(
             } = &edge.target
                 && let Some(library) = fingerprint.selected_libraries.get(provider)
             {
-                let interface_path = PathBuf::from(&library.root_path).join(interface_rel_path);
-                emitter_plugin::check_build_collision(output, &interface_path)?;
+                if let Ok(Some(resolved)) = resolver.resolve(&edge.specifier) {
+                    emitter_plugin::check_build_collision(output, &resolved.interface_path)?;
+                } else if Path::new(&library.root_path).is_absolute() {
+                    let interface_path = PathBuf::from(&library.root_path).join(interface_rel_path);
+                    emitter_plugin::check_build_collision(output, &interface_path)?;
+                }
             }
         }
     }
@@ -2025,6 +2065,7 @@ fn check_cached_output_collisions(
 fn build_transport_spec(
     pinned: &radix::program::ir_cache::PinnedGeneration,
     record: &radix::program::ir_cache::PersistedPackageAdmissionRecord,
+    expose_module_digests: bool,
 ) -> Result<TransportPackageSpec, String> {
     let manifest = pinned.manifest();
     let mut modules = Vec::with_capacity(record.manifest_metadata.modules.len());
@@ -2059,6 +2100,15 @@ fn build_transport_spec(
                 visibility: provider.visibility.clone(),
             })
             .collect();
+        let module_digest = if expose_module_digests {
+            entry
+                .transport_reuse
+                .as_ref()
+                .and_then(|evidence| evidence.verified_digest())
+                .map(|digest| digest.as_str().to_owned())
+        } else {
+            None
+        };
         modules.push(StagedModuleSpec {
             source: entry.source.clone(),
             segments: entry.segments.clone(),
@@ -2066,6 +2116,7 @@ fn build_transport_spec(
             artifact: artifact.clone(),
             imports,
             providers,
+            module_digest,
         });
     }
     Ok(TransportPackageSpec {
