@@ -134,6 +134,10 @@ pub struct EmitArgs {
     #[arg(long)]
     pub linter: bool,
 
+    /// Disable reading from or writing to the opt-in local IR/output cache for this invocation.
+    #[arg(long = "no-ir-cache")]
+    pub no_ir_cache: bool,
+
     /// Select GPU reflection JSON instead of the normal artifact. The handler refuses outputs
     /// without reflection metadata; this flag does not make a target device-executable.
     #[arg(long)]
