@@ -12,6 +12,22 @@ import from "norma:sexp"
 const int SCHEMA_VERSION = 1
 
 @ public
+const int CANONICAL_FORMAT_VERSION = 1
+
+@ public
+enum WireFamily {
+    Legacy,
+    Canonical
+}
+
+@ public
+class LirHeader {
+    let WireFamily family
+    let int version
+    let list<string> requires
+}
+
+@ public
 const int CANONICAL_PTR_BYTES = 8
 
 @ public
@@ -103,6 +119,9 @@ union CodecError {
     },
     InvalidEnvelope,
     UnsupportedSchema {
+        int version
+    },
+    UnsupportedFormat {
         int version
     },
     LegacyTargetField,
@@ -345,6 +364,7 @@ fn codec_error_name(CodecError err) → string {
         case Syntax let ?, ?, ?, ? then return "syntax"
         case InvalidEnvelope then return "invalid-envelope"
         case UnsupportedSchema let ? then return "unsupported-schema"
+        case UnsupportedFormat let ? then return "unsupported-format"
         case LegacyTargetField then return "legacy-target-field"
         case Malformed let ? then return "malformed"
         case LimitExceeded let ? then return "limit-exceeded"
@@ -357,6 +377,7 @@ fn format_codec_error(CodecError err) → string {
         case Syntax let line, column, offset, reason then return "line §, column § (offset §): §"(line, column, offset, reason)
         case InvalidEnvelope then return "invalid LIR S-expression envelope"
         case UnsupportedSchema let version then return "unsupported LIR schema §"(version)
+        case UnsupportedFormat let version then return "unsupported LIR format §"(version)
         case LegacyTargetField then return "legacy LIR `(target ...)` envelope field is refused in target-free schema 1"
         case Malformed let reason then return reason
         case LimitExceeded let reason then return reason

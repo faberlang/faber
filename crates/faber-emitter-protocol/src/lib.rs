@@ -42,6 +42,11 @@ pub const LIR_SCHEMA: u32 = radix_lir::sexp::SCHEMA_VERSION as u32;
 // permits descriptors to be listed, never an artifact to be emitted.
 #[cfg(not(feature = "lir"))]
 pub const LIR_SCHEMA: u32 = 1;
+/// Canonical format major version supported for LIR.
+#[cfg(feature = "lir")]
+pub const LIR_CANONICAL_FORMAT: u32 = radix_lir::sexp::CANONICAL_FORMAT_VERSION;
+#[cfg(not(feature = "lir"))]
+pub const LIR_CANONICAL_FORMAT: u32 = 1;
 #[cfg(feature = "kir")]
 pub const KIR_SCHEMA: u32 = radix_kir::program_codec::SCHEMA_VERSION as u32;
 // Without KIR support the builtin preparation route refuses the request; this value only
@@ -174,7 +179,8 @@ impl HostTierSupport {
         }
         let canonical_formats = match tier {
             Tier::Hir => vec![HIR_CANONICAL_FORMAT],
-            Tier::Air | Tier::Mir | Tier::Lir | Tier::Kir => Vec::new(),
+            Tier::Lir => vec![LIR_CANONICAL_FORMAT],
+            Tier::Air | Tier::Mir | Tier::Kir => Vec::new(),
         };
         Self {
             legacy_schemas,

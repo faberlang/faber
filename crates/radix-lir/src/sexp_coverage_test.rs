@@ -272,6 +272,7 @@ fn codec_error_name(err: &CodecError) -> &'static str {
         CodecError::Syntax(_) => "syntax",
         CodecError::InvalidEnvelope => "invalid-envelope",
         CodecError::UnsupportedSchema(_) => "unsupported-schema",
+        CodecError::UnsupportedFormat(_) => "unsupported-format",
         CodecError::LegacyTargetField => "legacy-target-field",
         CodecError::Malformed(_) => "malformed",
     }

@@ -417,6 +417,7 @@ fn host_mir_profiles_and_host_lir_coexist_in_shared_store() {
     let pkg = mir_a.module.package.clone();
     let lir_inputs = crate::ir_cache::HostLirCacheKeyInputs {
         cache_schema_version: crate::ir_cache::HOST_LIR_CACHE_SCHEMA_VERSION,
+        wire_family: crate::ir_cache::HostLirWireFamily::Legacy,
         lir_schema_version: 1,
         module: LogicalModuleId::new(pkg, "src/lib.fab").expect("lir module"),
         input_ir_digest: Sha256Hex::of_bytes(b"validated-mir-v1"),

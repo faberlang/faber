@@ -221,19 +221,46 @@ pub fn emit_portable_lir_document(
     raw_source: &str,
     config: Config,
 ) -> Result<PortableLirOutput, Vec<String>> {
+    emit_portable_lir_document_with_format(name, raw_source, config, false)
+}
+
+/// Analyze `raw_source` and emit one standalone `+++ sexp lir` document in either
+/// legacy `(schema 1)` (`canonical == false`) or canonical `(format 1) (requires (...))`
+/// (`canonical == true`) form.
+///
+/// # Errors
+///
+/// Returns human-readable lines for preparation, analysis, MIR lowering,
+/// unsupported MIR, LIR validation, or encode failures. A refusal returns no
+/// document text.
+pub fn emit_portable_lir_document_with_format(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+    canonical: bool,
+) -> Result<PortableLirOutput, Vec<String>> {
     let analyzed = analyze_for_portable_lir(name, raw_source, config)?;
     let profile = PortableLirProfile::clif_host_with_options(LowerConfig::canonical(), analyzed.infer_kernel_helpers);
+    let expected_family = if canonical {
+        radix_lir::sexp::WireFamily::Canonical
+    } else {
+        radix_lir::sexp::WireFamily::Legacy
+    };
     if let Ok(split) = split_frontmatter(raw_source)
         && split.has_program
-        && let Some(cached_payload) =
-            try_reuse_fresh_lir_section(&split, &profile, analyzed.imported_interface_digests.as_deref())
+        && let Some(cached_payload) = try_reuse_fresh_lir_section(
+            &split,
+            &profile,
+            analyzed.imported_interface_digests.as_deref(),
+            expected_family,
+        )
     {
         return Ok(PortableLirOutput {
             text: format_standalone_lir(cached_payload),
             diagnostics: analyzed.diagnostics,
         });
     }
-    let payload = lower_and_encode_lir(&analyzed)?;
+    let payload = lower_and_encode_lir(&analyzed, canonical)?;
     Ok(PortableLirOutput { text: format_standalone_lir(&payload), diagnostics: analyzed.diagnostics })
 }
 
@@ -271,12 +298,14 @@ pub fn refresh_portable_lir_cache(
         )]);
     };
     let profile = PortableLirProfile::clif_host_with_options(LowerConfig::canonical(), analyzed.infer_kernel_helpers);
-    if try_reuse_fresh_lir_section(&split, &profile, Some(digests.as_slice())).is_some() {
+    if try_reuse_fresh_lir_section(&split, &profile, Some(digests.as_slice()), radix_lir::sexp::WireFamily::Legacy)
+        .is_some()
+    {
         return Ok(PortableLirOutput { text: source.to_owned(), diagnostics: analyzed.diagnostics });
     }
     let effective_body = body_after_lir_splice(source, &split);
     let stamp = portable_lir_freshness_stamp_for_profile(&profile, &effective_body, digests);
-    let payload = lower_and_encode_lir(&analyzed)?;
+    let payload = lower_and_encode_lir(&analyzed, false)?;
     let text = splice_lir_section(source, Some(&stamp), &payload).map_err(|error| {
         let diagnostic =
             source_load_diagnostic(&name, &crate::driver::SourceLoadError::Frontmatter(name.clone(), error));
@@ -320,6 +349,7 @@ fn try_reuse_fresh_lir_section<'a>(
     split: &'a SplitFrontmatter<'a>,
     profile: &PortableLirProfile,
     imported_interface_digests: Option<&[String]>,
+    expected_family: radix_lir::sexp::WireFamily,
 ) -> Option<&'a str> {
     let section = split.lir_section()?;
     let stamp = section.digest?;
@@ -327,8 +357,11 @@ fn try_reuse_fresh_lir_section<'a>(
     if stamp != portable_lir_freshness_stamp_for_profile(profile, split.body, digests) {
         return None;
     }
-    let program = radix_lir::sexp::decode(section.content).ok()?;
-    radix_lir::validate(&program).ok()?;
+    let decoded = radix_lir::sexp::decode_with_header(section.content).ok()?;
+    if decoded.header.family != expected_family {
+        return None;
+    }
+    radix_lir::validate(&decoded.program).ok()?;
     LIR_SECTION_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
     Some(section.content)
 }
@@ -341,6 +374,21 @@ fn try_reuse_fresh_lir_section<'a>(
 /// Returns human-readable error lines when `radix-lir-lower` refuses an unsupported
 /// MIR construct or when `radix-lir` validation fails.
 pub fn lower_validated_mir_to_lir_document(validated: &crate::mir::ValidatedMir<'_>) -> Result<String, Vec<String>> {
+    lower_validated_mir_to_lir_document_with_format(validated, false)
+}
+
+/// Lower a validated MIR program to a standalone `+++ sexp lir` document in either
+/// legacy `(schema 1)` (`canonical == false`) or canonical `(format 1) (requires (...))`
+/// (`canonical == true`) form.
+///
+/// # Errors
+///
+/// Returns human-readable error lines when `radix-lir-lower` refuses an unsupported
+/// MIR construct or when `radix-lir` validation fails.
+pub fn lower_validated_mir_to_lir_document_with_format(
+    validated: &crate::mir::ValidatedMir<'_>,
+    canonical: bool,
+) -> Result<String, Vec<String>> {
     let program = match lower_program_with_config(validated, LowerConfig::canonical()) {
         Ok(program) => program,
         Err(error) => return Err(vec![format!("error: {error}")]),
@@ -351,10 +399,15 @@ pub fn lower_validated_mir_to_lir_document(validated: &crate::mir::ValidatedMir<
             .map(|error| format!("error: {error}"))
             .collect());
     }
-    Ok(format_standalone_lir(&radix_lir::sexp::encode(&program).to_string_pretty()))
+    let encoded = if canonical {
+        radix_lir::sexp::encode_canonical(&program)
+    } else {
+        radix_lir::sexp::encode(&program)
+    };
+    Ok(format_standalone_lir(&encoded.to_string_pretty()))
 }
 
-fn lower_and_encode_lir(analyzed: &AnalyzedForLir) -> Result<String, Vec<String>> {
+fn lower_and_encode_lir(analyzed: &AnalyzedForLir, canonical: bool) -> Result<String, Vec<String>> {
     let options = crate::mir::MirLoweringOptions {
         infer_kernel_helpers: analyzed.infer_kernel_helpers,
         ..crate::mir::MirLoweringOptions::default()
@@ -378,7 +431,12 @@ fn lower_and_encode_lir(analyzed: &AnalyzedForLir) -> Result<String, Vec<String>
             .map(|error| format!("error: {error}"))
             .collect());
     }
-    Ok(radix_lir::sexp::encode(&program).to_string_pretty())
+    let encoded = if canonical {
+        radix_lir::sexp::encode_canonical(&program)
+    } else {
+        radix_lir::sexp::encode(&program)
+    };
+    Ok(encoded.to_string_pretty())
 }
 
 fn format_standalone_lir(payload: &str) -> String {

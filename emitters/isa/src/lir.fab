@@ -5,6 +5,7 @@ locale = "en"
 # Shared mutable Schema-1 LIR IR and `norma:lir` adapter for the pure-Faber direct-ISA emitter.
 
 import from "norma:lir" let lir_codec
+import from "norma:lir/decode" let decoder
 import from "norma:lir/ir" let ir
 import from "norma:lir/program" let program
 import from "norma:lir/types" let types
@@ -536,6 +537,7 @@ fn check_scalar_int_func(LirFunc f) → void ⇥ string {
 fn format_codec_error(types.CodecError err) → string {
     match err {
         case UnsupportedSchema let version then return "unsupported LIR schema version § (expected 1)"(version)
+        case UnsupportedFormat let version then return "unsupported LIR format version § (expected 1)"(version)
         case _ then return lir_codec.format_codec_error(err)
     }
 }
@@ -824,16 +826,49 @@ fn convert_func(program.Function src) → LirFunc ⇥ string {
     return LirFunc { id ← fn_name(src.id), name ← src.name, section ← src.section, param_tys ← map_tys(src.sig.params), ret_tys ← map_tys(src.sig.rets), slots ← slots, blocks ← blocks }
 }
 
+fn supports_canonical_feature(string tag) → bool {
+    switch tag {
+        case "atomics-v1" then return true
+        case "float-32-v1" then return true
+        case "float-64-v1" then return true
+        case "fma-v1" then return true
+        case "int-64-v1" then return true
+        case "multi-return-v1" then return true
+        case "simd-128-v1" then return true
+        default then return false
+    }
+}
+
+fn check_canonical_requires(types.LirHeader header) → void ⇥ string {
+    match header.family {
+        case Legacy then return
+        case Canonical {
+            mut list<string> missing ← []
+
+            for from header.requires let tag {
+                if ¬ supports_canonical_feature(tag) then missing.append(tag)
+            }
+
+            if missing.length() ≻ 0 then throw "unsupported LIR required feature(s) in pure-Faber ISA emitter: " + missing.join(", ")
+        }
+    }
+}
+
 @ public
 fn parse_program_sexp(string payload) → LirProgram ⇥ string {
     mut program.Program decoded ← program.Program { name ← "", data ← [], imports ← [], functions ← [], entries ← [] }
+    mut types.LirHeader header ← types.LirHeader { family ← types.WireFamily.Legacy, version ← types.SCHEMA_VERSION, requires ← [] }
 
     do {
-        decoded ← lir_codec.decode(payload)
+        let decoder.DecodedLir parsed ← lir_codec.decode_with_header(payload)
+        header ← parsed.header
+        decoded ← parsed.prog
     }
     catch err {
         throw format_codec_error(err)
     }
+
+    check_canonical_requires(header)
 
     let list<validator.ValidationError> errs ← lir_codec.validate(decoded)
 

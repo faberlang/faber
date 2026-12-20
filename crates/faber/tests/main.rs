@@ -80,6 +80,7 @@ mod kernel_head_equivalence_test;
 mod kernel_tier_test;
 mod lean_hir_air_cache_test;
 mod library_home_dispatch_test;
+mod lir_canonical_cache_test;
 mod locale_lanes_test;
 mod macos_clif_build_test;
 mod manifest_check_test;

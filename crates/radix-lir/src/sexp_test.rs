@@ -443,3 +443,213 @@ fn decode_envelope_negative_matrix() {
         Err(CodecError::Syntax(_))
     ));
 }
+
+#[test]
+fn canonical_format_1_roundtrip_and_zero_aliasing() {
+    let plain = Program {
+        name: "plain".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "add_i32".to_owned(),
+            sig: Sig {
+                params: vec![Ty::I32, Ty::I32],
+                rets: vec![Ty::I32],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![(ValId(0), Ty::I32), (ValId(1), Ty::I32)],
+                insts: vec![Inst {
+                    results: vec![(ValId(2), Ty::I32)],
+                    op: Op::IntBin {
+                        op: IntBinOp::Add,
+                        lhs: ValId(0),
+                        rhs: ValId(1),
+                    },
+                }],
+                term: Term::Return {
+                    vals: vec![ValId(2)],
+                },
+            }],
+        }],
+    };
+    assert!(crate::capability::required_feature_tags(&plain).is_empty());
+
+    let canonical_text = to_string_pretty_canonical(&plain);
+    assert!(
+        canonical_text.starts_with("(\n  lir\n  (format 1)\n  (requires ())"),
+        "unexpected canonical header: {canonical_text}"
+    );
+    assert!(!canonical_text.contains("(schema 1)"));
+    let decoded_canon = decode_with_header(&canonical_text).expect("decode canonical plain");
+    assert_eq!(
+        decoded_canon.header,
+        LirHeader {
+            family: WireFamily::Canonical,
+            version: 1,
+            requires: vec![],
+        }
+    );
+    assert_eq!(decoded_canon.program, plain);
+
+    let legacy_text = to_string_pretty(&plain);
+    assert!(
+        legacy_text.starts_with("(\n  lir\n  (schema 1)"),
+        "unexpected legacy header: {legacy_text}"
+    );
+    let decoded_legacy = decode_with_header(&legacy_text).expect("decode legacy plain");
+    assert_eq!(
+        decoded_legacy.header,
+        LirHeader {
+            family: WireFamily::Legacy,
+            version: 1,
+            requires: vec![],
+        }
+    );
+    assert_eq!(decoded_legacy.program, plain);
+
+    // Feature-rich program emits exact sorted minimal tags including func-addr-v1.
+    let rich = Program {
+        name: "rich".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "f".to_owned(),
+            sig: Sig {
+                params: vec![Ty::I64, Ty::F64, Ty::V128(crate::LaneTy::I32)],
+                rets: vec![Ty::I64, Ty::I8],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![
+                    (ValId(0), Ty::I64),
+                    (ValId(1), Ty::F64),
+                    (ValId(2), Ty::V128(crate::LaneTy::I32)),
+                ],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(3), Ty::Ptr)],
+                        op: Op::FuncAddr(FuncId(0)),
+                    },
+                    Inst {
+                        results: vec![(ValId(4), Ty::F64)],
+                        op: Op::Fma {
+                            a: ValId(1),
+                            b: ValId(1),
+                            c: ValId(1),
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(5), Ty::I128)],
+                        op: Op::Const(Constant::I128(1)),
+                    },
+                    Inst {
+                        results: vec![(ValId(6), Ty::I64), (ValId(7), Ty::I8)],
+                        op: Op::IntBinOvf {
+                            op: IntOvfOp::SMulOvf,
+                            lhs: ValId(0),
+                            rhs: ValId(0),
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(8), Ty::I64)],
+                        op: Op::Atomic {
+                            op: AtomicOp::Load,
+                            addr: ValId(3),
+                            val: None,
+                            expected: None,
+                            ordering: Ordering::Acquire,
+                        },
+                    },
+                ],
+                term: Term::Return {
+                    vals: vec![ValId(6), ValId(7)],
+                },
+            }],
+        }],
+    };
+    let expected_tags = vec![
+        "atomics-v1",
+        "float-64-v1",
+        "fma-v1",
+        "func-addr-v1",
+        "i128-arith-v1",
+        "int-64-v1",
+        "mul-ovf-64-v1",
+        "multi-return-v1",
+        "simd-128-v1",
+    ];
+    let rich_canon = to_string_pretty_canonical(&rich);
+    let rich_header = decode_header(&rich_canon).expect("decode canonical header");
+    assert_eq!(rich_header.family, WireFamily::Canonical);
+    assert_eq!(rich_header.version, 1);
+    assert_eq!(rich_header.requires, expected_tags);
+    assert_eq!(decode(&rich_canon).expect("decode canonical body"), rich);
+
+    // Every canonical feature tag satisfies the grammar and round-trips through Feature::from_tag.
+    for &feature in crate::Feature::all() {
+        let tag = feature.tag();
+        assert!(valid_feature_tag(tag), "invalid tag {tag}");
+        assert_eq!(crate::Feature::from_tag(tag), Some(feature));
+    }
+
+    // Unsupported format majors fail with UnsupportedFormat, never UnsupportedSchema.
+    for (version, input) in [
+        (0, "(lir (format 0) (requires ()) (name \"n\"))"),
+        (2, "(lir (format 2) (requires ()) (name \"n\"))"),
+    ] {
+        assert_eq!(
+            decode(input),
+            Err(CodecError::UnsupportedFormat(version)),
+            "input: {input}"
+        );
+    }
+
+    // Hybrid and malformed canonical headers are rejected cleanly (zero aliasing).
+    for invalid in [
+        "(lir (format 1))",
+        "(lir (format \"1\") (requires ()) (name \"n\"))",
+        "(lir (format -1) (requires ()) (name \"n\"))",
+    ] {
+        assert_eq!(
+            decode(invalid),
+            Err(CodecError::InvalidEnvelope),
+            "input: {invalid}"
+        );
+    }
+    for malformed in [
+        "(lir (format 1) (name \"n\"))",
+        "(lir (format 1) (schema 1) (name \"n\"))",
+        "(lir (schema 1) (requires ()) (name \"n\"))",
+        "(lir (schema 1) (format 1) (name \"n\"))",
+        "(lir (format 1) (requires ()) (schema 1) (name \"n\"))",
+        "(lir (format 1) (requires ()) (requires ()) (name \"n\"))",
+        "(lir (format 1) (requires (simd-128-v1 fma-v1)) (name \"n\"))",
+        "(lir (format 1) (requires (fma-v1 fma-v1)) (name \"n\"))",
+        "(lir (format 1) (requires (fma)) (name \"n\"))",
+        "(lir (format 1) (requires (Fma-v1)) (name \"n\"))",
+        "(lir (format 1) (requires ()) (name \"n\") (bogus))",
+    ] {
+        assert!(
+            matches!(decode(malformed), Err(CodecError::Malformed(_))),
+            "expected Malformed for {malformed}, got {:?}",
+            decode(malformed)
+        );
+    }
+    assert_eq!(
+        decode("(lir (format 1) (requires ()) (target \"clif-host\") (name \"n\"))"),
+        Err(CodecError::LegacyTargetField)
+    );
+}
