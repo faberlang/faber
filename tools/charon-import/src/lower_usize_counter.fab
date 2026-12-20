@@ -1,0 +1,1862 @@
++++ toml
+locale = "en"
+
++++ faber
+# Checked `usize` counter increment lowering for `charon-import` (Issue #463).
+# Recognizes the exact pinned Hamming instance of
+# `core::intrinsics::add_with_overflow::<usize>` (`(usize, usize) -> (usize, bool)`)
+# and its matching `Assert(Overflow, expected: false, on_failure: Panic)` ->
+# `core::panicking::panic_const::panic_const_add_overflow`.
+#
+# Resolves target pointer width strictly from LLBC `translated.target_information`
+# via `generics.resolve_target_width` (`u32` for 32-bit fixtures, `u64` for 64-bit
+# fixtures — independent of the host architecture), evaluates each operand exactly
+# once into dedicated temporaries, and either:
+# - folds the `(wrapped, overflow)` pair into a single target-width
+#   `let trapping<u32|u64> ...` store ONLY when the pair feeds exclusively the
+#   matching overflow assert on field `.1` and result read(s) on field `.0`, or
+# - preserves the explicit `(wrapped, overflow)` pair (`wrapping<u32|u64>` +
+#   `val < lhs`) when field `.1` is observed directly (or folding is disabled).
+#
+# Fails closed with structured stage `"lower"` diagnostics on nontrivial
+# `on_unwind` cleanup handlers, flipped assertion polarity (`expected: true`),
+# extra observed uses of a folded overflow flag, arbitrary unmapped intrinsics
+# sharing a short name, signature/width mismatches, and invalid constants.
+
+import from "norma:value"
+
+import from "./adapter"
+
+import from "./diagnostic"
+
+import from "./generics"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+@ public
+const string TARGET_INTRINSIC_PATH = "core::intrinsics::add_with_overflow"
+
+@ public
+const string TARGET_INTRINSIC_NAME = "add_with_overflow"
+
+@ public
+const string PANIC_PATH_ADD_OVERFLOW = "core::panicking::panic_const::panic_const_add_overflow"
+
+@ public
+const string FAILURE_CLASS_EXECUTION = "execution_failure"
+
+@ public
+const string FAILURE_CLASS_NONE = "none"
+
+@ public
+const string POLICY_TRAPPING = "trapping"
+
+@ public
+const string POLICY_WRAPPING = "wrapping"
+
+@ public
+const string MODE_FOLDED = "folded_trapping"
+
+@ public
+const string MODE_PAIR = "explicit_pair"
+
+@ public
+const string REASON_UNSUPPORTED_UNWIND = "unsupported_unwind"
+
+@ public
+const string REASON_INVALID_POLARITY = "invalid_overflow_assert_polarity"
+
+@ public
+const string REASON_OBSERVED_FLAG = "observed_overflow_flag"
+
+@ public
+const string REASON_UNMAPPED_INTRINSIC = "unmapped_intrinsic"
+
+@ public
+const string REASON_INVALID_SIGNATURE = "invalid_intrinsic_signature"
+
+@ public
+const string REASON_UNSUPPORTED_WIDTH = "unsupported_pointer_width"
+
+@ public
+const string REASON_UNSUPPORTED_ASSERT = "unsupported_assert"
+
+@ public
+const string REASON_UNSUPPORTED_FAILURE_HANDLER = "unsupported_failure_handler"
+
+@ public
+const string REASON_UNSUPPORTED_OPERAND = "unsupported_operand"
+
+@ public
+const string REASON_INVALID_CONSTANT = "invalid_constant"
+
+const string U32_MAX_DECIMAL = "4294967295"
+
+const string U64_MAX_DECIMAL = "18446744073709551615"
+
+@ public
+class CounterTargetSpec {
+    let string target
+    let int pointer_width_bits
+    let string usize_type
+    let string pair_type
+}
+
+@ public
+class CounterOperands {
+    let string lhs_kind
+    let string lhs_text
+    let int ∪ none lhs_local_id
+    let string rhs_kind
+    let string rhs_text
+    let int ∪ none rhs_local_id
+}
+
+@ public
+class CounterUseSummary {
+    let int tuple_local_id
+    let int assert_count
+    let int assert_flag_uses
+    let int extra_flag_uses
+    let int field0_uses
+    let int whole_tuple_uses
+    let bool can_fold
+}
+
+@ public
+class LoweredUsizeCounterOp {
+    let string mode
+    let string intrinsic_id
+    let string intrinsic_path
+    let string intrinsic_signature
+    let CounterTargetSpec target_width
+    let string policy
+    let string ∪ none panic_path
+    let string failure_class
+    let int ∪ none call_stmt_id
+    let int ∪ none assert_stmt_id
+    let int ∪ none assign_stmt_id
+    let string lhs_temp
+    let string rhs_temp
+    let string result_temp
+    let string ∪ none wrapped_temp
+    let string ∪ none overflow_temp
+    let int ∪ none dest_local_id
+    let CounterOperands operands
+    let CounterUseSummary use_summary
+    let list<string> faber_lines
+}
+
+@ public
+class UsizeCounterLowerResult {
+    let bool ok
+    let LoweredUsizeCounterOp ∪ none op
+    let string faber_source
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class HammingSliceMatch {
+    let bool ok
+    let string caller_typed_id
+    let string intrinsic_typed_id
+    let string ∪ none panic_typed_id
+    let int call_stmt_id
+    let int assert_stmt_id
+    let int assign_stmt_id
+    let int tuple_local_id
+    let int counter_local_id
+    let CounterTargetSpec ∪ none target_width
+    let LoweredUsizeCounterOp ∪ none op
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class UseCounters {
+    mut int assert_count = 0
+    mut int assert_flag_uses = 0
+    mut int extra_flag_uses = 0
+    mut int field0_uses = 0
+    mut int whole_tuple_uses = 0
+    mut bool flag_used_before_assert = false
+}
+
+class FoundSlice {
+    let value call_stmt
+    let value assert_stmt
+    let value assign_stmt
+    let int call_stmt_id
+    let int assert_stmt_id
+    let int assign_stmt_id
+    let int fun_id
+    let int tuple_local_id
+    let int counter_local_id
+    let int ∪ none panic_fun_id
+}
+
+class PlaceInfo {
+    let int local_id
+    let int ∪ none field_index
+}
+
+class DecodedOperand {
+    let string kind
+    let string text
+    let int ∪ none local_id
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn first_map_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn counter_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(lower_scalar.STAGE_LOWER, reason, item, source, message)
+}
+
+fn counter_fail(diagnostic.Diagnostic err) → UsizeCounterLowerResult {
+    return UsizeCounterLowerResult { ok ← false, op ← null, faber_source ← "", error ← err }
+}
+
+fn hamming_fail(string caller_id, diagnostic.Diagnostic err) → HammingSliceMatch {
+    return HammingSliceMatch { ok ← false, caller_typed_id ← caller_id, intrinsic_typed_id ← "", panic_typed_id ← null, call_stmt_id ← -1, assert_stmt_id ← -1, assign_stmt_id ← -1, tuple_local_id ← -1, counter_local_id ← -1, target_width ← null, op ← null, error ← err }
+}
+
+fn extract_file_name(value item) → string {
+    let value name_val ← value.get(item, "name")
+
+    if name_val ⊨ string then return name_val ↦ string ⊥ ""
+
+    if name_val ⊨ map<string, value> {
+        let value local_v ← value.get(name_val, "Local")
+
+        if local_v ⊨ string then return local_v ↦ string ⊥ ""
+
+        let value virt_v ← value.get(name_val, "Virtual")
+
+        if virt_v ⊨ string then return virt_v ↦ string ⊥ ""
+    }
+
+    return ""
+}
+
+fn build_file_map(value llbc_root) → map<string, string> {
+    mut map<string, string> files ← empty
+    let value files_val ← value.get(value.get(llbc_root, "translated"), "files")
+
+    if files_val ⊭ list<value> then return files
+
+    let list<value> items ↤ files_val ⊥ []
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let string fname ← extract_file_name(item)
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn find_decl_ok(value llbc_root, string table_name, int def_id) → value ∪ none {
+    let value decls_val ← value.get(value.get(llbc_root, "translated"), table_name)
+
+    if decls_val ⊭ list<value> then return null
+
+    let list<value> decls ↤ decls_val ⊥ []
+
+    for from decls let slot {
+        let value ok_val ← value.get(slot, "Ok")
+
+        if ok_val ⊨ map<string, value> {
+            let value id_val ← value.get(ok_val, "def_id")
+
+            if id_val ⊨ int and id_val ↦ int ⊥ -1 ≡ def_id {
+                return ok_val
+            }
+        }
+    }
+
+    return null
+}
+
+fn extract_name_nodes(value name_val) → list<value> {
+    mut list<value> reversed ← []
+    mut value current ← unwrap_untagged(name_val)
+    mut int guard_count ← 0
+
+    for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
+        let value elem ← value.get(current, "elem")
+
+        if elem ⊭ none {
+            reversed.append(elem)
+            current ← unwrap_untagged(value.get(current, "parent"))
+        }
+        else {
+            break
+        }
+
+        guard_count ↑
+    }
+
+    mut list<value> ordered ← []
+    mut int i ← reversed.length() - 1
+
+    for ∞ while i ≽ 0 {
+        ordered.append(reversed[i])
+        i ↓
+    }
+
+    return ordered
+}
+
+fn format_ident_segment(value elem) → string ∪ none {
+    if elem ⊭ map<string, value> then return null
+
+    if value.get(elem, "Instantiated") ⊭ none then return null
+
+    let value ident_val ← value.get(elem, "Ident")
+
+    if ident_val ⊨ list<value> {
+        let list<value> parts ↤ ident_val ⊥ []
+
+        if parts.length() ≽ 1 and parts[0] ⊨ string {
+            let string base ← parts[0] ↦ string ⊥ ""
+
+            if parts.length() ≽ 2 and parts[1] ⊨ int {
+                let int disambig ← parts[1] ↦ int ⊥ 0
+
+                if disambig ≢ 0 {
+                    return "§#§"(base, disambig)
+                }
+            }
+
+            return base
+        }
+    }
+
+    let value crate_val ← value.get(elem, "Crate")
+
+    if crate_val ⊨ string then return crate_val ↦ string ⊥ ""
+
+    return null
+}
+
+fn extract_plain_name_path(value name_val) → string {
+    let list<value> nodes ← extract_name_nodes(name_val)
+    mut list<string> segs ← []
+
+    for from nodes let elem {
+        let string ∪ none seg ← format_ident_segment(elem)
+
+        if seg ≢ null {
+            segs.append(seg)
+        }
+    }
+
+    return segs.join("::")
+}
+
+fn extract_instantiated_types(value name_val) → list<value> ∪ none {
+    let list<value> nodes ← extract_name_nodes(name_val)
+
+    for from nodes let elem {
+        let value inst ← value.get(elem, "Instantiated")
+
+        if inst ⊨ map<string, value> {
+            let value types_val ← value.get(value.get(inst, "skip_binder"), "types")
+
+            if types_val ⊨ list<value> {
+                return types_val ↦ list<value> ⊥ []
+            }
+        }
+    }
+
+    return null
+}
+
+fn is_usize_type_node(value ty_val) → bool {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return false
+
+    let value u_val ← value.get(value.get(value.get(raw, "Scalar"), "Integer"), "Unsigned")
+    return u_val ⊨ string and u_val ↦ string ⊥ "" ≡ "Usize"
+}
+
+fn is_bool_type_node(value ty_val) → bool {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return false
+
+    let value s_val ← value.get(raw, "Scalar")
+    return s_val ⊨ string and s_val ↦ string ⊥ "" ≡ "Bool"
+}
+
+fn is_never_type_node(value ty_val) → bool {
+    let value raw ← unwrap_untagged(ty_val)
+    return raw ⊨ string and raw ↦ string ⊥ "" ≡ "Never"
+}
+
+fn is_ascii_digits(string s) → bool {
+    if s.length() ≡ 0 then return false
+
+    let list<b8> raw ↤ s
+
+    for from raw let b {
+        let int code ← (b ↦ u8) ↦ int
+
+        if code ≺ 48 or code ≻ 57 then return false
+    }
+
+    return true
+}
+
+fn strip_leading_zeros(string s) → string {
+    let list<b8> raw ↤ s
+    mut int start ← 0
+
+    for ∞ while start + 1 ≺ raw.length() and (raw[start] ↦ u8) ↦ int ≡ 48 {
+        start ↑
+    }
+
+    return s.slice(start, s.length()) ⊥ s
+}
+
+@ public
+fn decimal_fits_unsigned_width(string decimal, int pointer_width_bits) → bool {
+    if pointer_width_bits ≢ 32 and pointer_width_bits ≢ 64 then return false
+
+    let string trimmed ← decimal.trim()
+
+    if ¬ is_ascii_digits(trimmed) then return false
+
+    let string norm ← strip_leading_zeros(trimmed)
+    let string limit ← when pointer_width_bits ≡ 32 then U32_MAX_DECIMAL else U64_MAX_DECIMAL
+
+    if norm.length() ≺ limit.length() then return true
+
+    if norm.length() ≻ limit.length() then return false
+
+    let list<b8> nb ↤ norm
+    let list<b8> lb ↤ limit
+
+    for exclusive norm.length() let idx {
+        let int nc ← (nb[idx] ↦ u8) ↦ int
+        let int lc ← (lb[idx] ↦ u8) ↦ int
+
+        if nc ≺ lc then return true
+
+        if nc ≻ lc then return false
+    }
+
+    return true
+}
+
+@ public
+fn resolve_counter_target_width(value llbc_root, int ∪ none expected_pointer_width) → diagnostic.Diagnostic ∪ CounterTargetSpec {
+    let generics.TargetWidthResult wres ← generics.resolve_target_width(llbc_root, expected_pointer_width)
+
+    if wres.error ≢ null {
+        return counter_diag(wres.error.reason, null, null, wres.error.message)
+    }
+
+    let generics.TargetWidthInfo ∪ none info ← wres.info
+
+    if info ≡ null {
+        return counter_diag("missing_target_info", null, null, "failed to resolve LLBC target pointer width")
+    }
+
+    let string usize_ty ← adapter.normalize_type_name("usize", info.pointer_width_bits)
+    let string pair_ty ← "tuple<§, bool>"(usize_ty)
+    return CounterTargetSpec { target ← info.target, pointer_width_bits ← info.pointer_width_bits, usize_type ← usize_ty, pair_type ← pair_ty }
+}
+
+fn check_decl_tuple_fields_usize_bool(value llbc_root, int adt_id, string item_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value ∪ none decl_ok ← find_decl_ok(llbc_root, "type_decls", adt_id)
+
+    if decl_ok ≡ null {
+        return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "specialized tuple ADT `type:§` is missing from type_decls"(adt_id))
+    }
+
+    let value fields_val ← value.get(value.get(decl_ok, "kind"), "Struct")
+
+    if fields_val ⊭ list<value> {
+        return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "tuple ADT `type:§` must be a positional Struct"(adt_id))
+    }
+
+    let list<value> fields ↤ fields_val ⊥ []
+
+    if fields.length() ≢ 2 {
+        return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "expected 2-field `(usize, bool)` tuple ADT `type:§`, got § fields"(adt_id, fields.length()))
+    }
+
+    let value f0_pos ← value.get(fields[0], "is_positional")
+    let value f1_pos ← value.get(fields[1], "is_positional")
+
+    if (f0_pos ⊨ bool and ¬ (f0_pos ↦ bool ⊥ true)) or (f1_pos ⊨ bool and ¬ (f1_pos ↦ bool ⊥ true)) {
+        return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "tuple ADT `type:§` must have positional fields"(adt_id))
+    }
+
+    if ¬ is_usize_type_node(value.get(fields[0], "ty")) or ¬ is_bool_type_node(value.get(fields[1], "ty")) {
+        return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "tuple ADT `type:§` must have concrete field types `(usize, bool)`"(adt_id))
+    }
+
+    return null
+}
+
+fn verify_usize_bool_tuple_type(value llbc_root, value ty_val, string item_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value raw ← unwrap_untagged(ty_val)
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊭ map<string, value> {
+        return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "expected `(usize, bool)` tuple ADT type")
+    }
+
+    let value builtin_val ← value.get(adt_val, "builtin")
+
+    if builtin_val ⊭ string or builtin_val ↦ string ⊥ "" ≢ "Tuple" {
+        return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "expected builtin Tuple ADT for `(usize, bool)` result")
+    }
+
+    let value gen_types ← value.get(value.get(adt_val, "generics"), "types")
+
+    if gen_types ⊨ list<value> {
+        let list<value> ts ↤ gen_types ⊥ []
+
+        if ts.length() ≻ 0 {
+            if ts.length() ≢ 2 or ¬ is_usize_type_node(ts[0]) or ¬ is_bool_type_node(ts[1]) {
+                return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "tuple generic type arguments must be `(usize, bool)`")
+            }
+
+            return null
+        }
+    }
+
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊭ int {
+        return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "tuple ADT is missing generic arguments and integer def_id")
+    }
+
+    return check_decl_tuple_fields_usize_bool(llbc_root, id_val ↦ int ⊥ -1, item_id, source)
+}
+
+@ public
+fn verify_intrinsic_identity(value llbc_root, int fun_id, CounterTargetSpec width_spec, diagnostic.SourceLocation ∪ none source) → string ∪ diagnostic.Diagnostic {
+    let string item_id ← "fun:§"(fun_id)
+    let value ∪ none ok_val ← find_decl_ok(llbc_root, "fun_decls", fun_id)
+
+    if ok_val ≡ null {
+        return counter_diag(REASON_UNMAPPED_INTRINSIC, item_id, source, "could not resolve intrinsic declaration `§`"(item_id))
+    }
+
+    let value intr_val ← value.get(value.get(ok_val, "body"), "Intrinsic")
+
+    if intr_val ⊭ map<string, value> {
+        return counter_diag(REASON_UNMAPPED_INTRINSIC, item_id, source, "declaration `§` is not an LLBC Intrinsic"(item_id))
+    }
+
+    let value intr_name_val ← value.get(intr_val, "name")
+    let string intr_name ← when intr_name_val ⊨ string then intr_name_val ↦ string ⊥ "" else ""
+    let string full_path ← extract_plain_name_path(value.get(value.get(ok_val, "item_meta"), "name"))
+
+    if full_path ≢ TARGET_INTRINSIC_PATH or intr_name ≢ TARGET_INTRINSIC_NAME {
+        return counter_diag(REASON_UNMAPPED_INTRINSIC, item_id, source, "unmapped intrinsic `§` (`§`): only exact `§` is supported"(full_path, intr_name, TARGET_INTRINSIC_PATH))
+    }
+
+    let list<value> ∪ none inst_types ← extract_instantiated_types(value.get(value.get(ok_val, "item_meta"), "name"))
+
+    if inst_types ≢ null and inst_types.length() ≻ 0 {
+        if inst_types.length() ≢ 1 or ¬ is_usize_type_node(inst_types[0]) {
+            return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "intrinsic `§` type instantiation must be `<usize>`"(TARGET_INTRINSIC_PATH))
+        }
+    }
+
+    let value sig_val ← value.get(ok_val, "signature")
+    let value inputs_val ← value.get(sig_val, "inputs")
+
+    if inputs_val ⊭ list<value> {
+        return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "intrinsic `§` is missing signature inputs"(TARGET_INTRINSIC_PATH))
+    }
+
+    let list<value> inputs ↤ inputs_val ⊥ []
+
+    if inputs.length() ≢ 2 or ¬ is_usize_type_node(inputs[0]) or ¬ is_usize_type_node(inputs[1]) {
+        return counter_diag(REASON_INVALID_SIGNATURE, item_id, source, "intrinsic `§` signature inputs must be `(usize, usize)`"(TARGET_INTRINSIC_PATH))
+    }
+
+    let diagnostic.Diagnostic ∪ none out_err ← verify_usize_bool_tuple_type(llbc_root, value.get(sig_val, "output"), item_id, source)
+
+    if out_err ≢ null then return out_err
+
+    let string wty ← adapter.normalize_type_name("usize", width_spec.pointer_width_bits)
+    return "(§, §) -> (§, bool)"(wty, wty, wty)
+}
+
+@ public
+fn verify_panic_add_overflow(value llbc_root, value assert_obj, diagnostic.SourceLocation ∪ none source) → string ∪ diagnostic.Diagnostic {
+    let value call_obj ← value.get(assert_obj, "call")
+
+    if call_obj ⊨ none {
+        return PANIC_PATH_ADD_OVERFLOW
+    }
+
+    let value fid_val ← value.get(value.get(value.get(value.get(call_obj, "func"), "Regular"), "kind"), "Fun")
+
+    if fid_val ⊭ int {
+        return counter_diag(REASON_UNSUPPORTED_FAILURE_HANDLER, null, source, "overflow Assert panic target must be a direct Fun call")
+    }
+
+    let int fid ← fid_val ↦ int ⊥ -1
+    let string item_id ← "fun:§"(fid)
+    let value ∪ none ok_val ← find_decl_ok(llbc_root, "fun_decls", fid)
+
+    if ok_val ≡ null {
+        return counter_diag(REASON_UNSUPPORTED_FAILURE_HANDLER, item_id, source, "could not resolve overflow Assert panic target `§`"(item_id))
+    }
+
+    let string path ← extract_plain_name_path(value.get(value.get(ok_val, "item_meta"), "name"))
+
+    if path ≢ PANIC_PATH_ADD_OVERFLOW {
+        return counter_diag(REASON_UNSUPPORTED_FAILURE_HANDLER, item_id, source, "unexpected overflow Assert panic target `§` (expected `§`)"(path, PANIC_PATH_ADD_OVERFLOW))
+    }
+
+    let value sig_val ← value.get(ok_val, "signature")
+    let value inputs_val ← value.get(sig_val, "inputs")
+
+    if inputs_val ⊨ list<value> {
+        let list<value> inps ↤ inputs_val ⊥ []
+
+        if inps.length() ≢ 0 {
+            return counter_diag(REASON_UNSUPPORTED_FAILURE_HANDLER, item_id, source, "panic target `§` must take zero arguments"(path))
+        }
+    }
+
+    if ¬ is_never_type_node(value.get(sig_val, "output")) {
+        return counter_diag(REASON_UNSUPPORTED_FAILURE_HANDLER, item_id, source, "panic target `§` must return Never (`!`)"(path))
+    }
+
+    return path
+}
+
+fn is_pure_local_bool_scrutinee(value scrutinee_val) → bool {
+    let value val_obj ← value.get(scrutinee_val, "Value")
+
+    if val_obj ⊭ map<string, value> then return false
+
+    mut value place_val ← null
+    let value copy_val ← value.get(val_obj, "Copy")
+
+    if copy_val ⊨ list<value> {
+        let list<value> cparts ↤ copy_val ⊥ []
+
+        if cparts.length() ≽ 1 {
+            place_val ← cparts[0]
+        }
+    }
+    elif copy_val ⊨ map<string, value> {
+        place_val ← copy_val
+    }
+    else {
+        let value move_val ← value.get(val_obj, "Move")
+
+        if move_val ⊨ map<string, value> {
+            place_val ← move_val
+        }
+    }
+
+    if place_val ⊭ map<string, value> then return false
+
+    let value local_val ← value.get(value.get(place_val, "kind"), "Local")
+    return local_val ⊨ int and is_bool_type_node(value.get(place_val, "ty"))
+}
+
+fn check_trivial_unwind_switch(value switch_val, string typed_id, string ctx_label, diagnostic.SourceLocation ∪ none source, int depth) → diagnostic.Diagnostic ∪ none {
+    if depth ≻ 8 {
+        return counter_diag(REASON_UNSUPPORTED_UNWIND, typed_id, source, "nested `on_unwind` Switch depth exceeded limit on §"(ctx_label))
+    }
+
+    let value scrutinee ← value.get(value.get(switch_val, "data"), "scrutinee")
+
+    if ¬ is_pure_local_bool_scrutinee(scrutinee) {
+        return counter_diag(REASON_UNSUPPORTED_UNWIND, typed_id, source, "nontrivial `on_unwind` Switch scrutinee on §"(ctx_label))
+    }
+
+    let value branches_val ← value.get(switch_val, "branches")
+
+    if branches_val ⊭ list<value> {
+        return counter_diag(REASON_UNSUPPORTED_UNWIND, typed_id, source, "malformed `on_unwind` Switch branches on §"(ctx_label))
+    }
+
+    let list<value> branches ↤ branches_val ⊥ []
+
+    for from branches let branch {
+        let diagnostic.Diagnostic ∪ none berr ← verify_trivial_on_unwind_rec(branch, typed_id, ctx_label, source, depth + 1)
+
+        if berr ≢ null then return berr
+    }
+
+    return null
+}
+
+fn is_trivial_unwind_kind(string s) → bool {
+    return s ≡ "UndefinedBehavior" or s ≡ "UnwindResume" or s ≡ "Nop"
+}
+
+fn verify_trivial_on_unwind_rec(value on_unwind_val, string typed_id, string ctx_label, diagnostic.SourceLocation ∪ none source, int depth) → diagnostic.Diagnostic ∪ none {
+    if on_unwind_val ⊨ none then return null
+
+    if on_unwind_val ⊨ string {
+        let string s ← on_unwind_val ↦ string ⊥ ""
+
+        if is_trivial_unwind_kind(s) or s ≡ "UnwindTerminate" then return null
+
+        return counter_diag(REASON_UNSUPPORTED_UNWIND, typed_id, source, "unsupported `on_unwind` handler `§` on §"(s, ctx_label))
+    }
+
+    let value stmts_val ← value.get(on_unwind_val, "statements")
+
+    if stmts_val ⊭ list<value> {
+        return counter_diag(REASON_UNSUPPORTED_UNWIND, typed_id, source, "malformed or missing `on_unwind.statements` on §"(ctx_label))
+    }
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let st {
+        if st ⊭ map<string, value> {
+            return counter_diag(REASON_UNSUPPORTED_UNWIND, typed_id, source, "malformed statement inside `on_unwind` handler on §"(ctx_label))
+        }
+
+        let value sk ← value.get(st, "kind")
+
+        if sk ⊨ string {
+            let string sks ← sk ↦ string ⊥ ""
+
+            if ¬ is_trivial_unwind_kind(sks) {
+                return counter_diag(REASON_UNSUPPORTED_UNWIND, typed_id, source, "nontrivial `on_unwind` cleanup statement `§` on §"(sks, ctx_label))
+            }
+        }
+        elif sk ⊨ map<string, value> {
+            let value sw ← value.get(sk, "Switch")
+
+            if sw ⊨ map<string, value> {
+                let diagnostic.Diagnostic ∪ none sw_err ← check_trivial_unwind_switch(sw, typed_id, ctx_label, source, depth)
+
+                if sw_err ≢ null then return sw_err
+            }
+            else {
+                let string ∪ none kname ← first_map_key(sk)
+                return counter_diag(REASON_UNSUPPORTED_UNWIND, typed_id, source, "nontrivial `on_unwind` cleanup statement `§` on §"(kname ⁇ "unknown", ctx_label))
+            }
+        }
+        else {
+            return counter_diag(REASON_UNSUPPORTED_UNWIND, typed_id, source, "malformed `on_unwind` statement kind on §"(ctx_label))
+        }
+    }
+
+    return null
+}
+
+@ public
+fn verify_trivial_on_unwind(value on_unwind_val, string typed_id, string ctx_label, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    return verify_trivial_on_unwind_rec(on_unwind_val, typed_id, ctx_label, source, 0)
+}
+
+fn unwrap_copy_place(value copy_val) → value ∪ none {
+    if copy_val ⊨ list<value> {
+        let list<value> parts ↤ copy_val ⊥ []
+
+        if parts.length() ≽ 1 then return parts[0]
+
+        return null
+    }
+
+    if copy_val ⊨ map<string, value> then return copy_val
+
+    return null
+}
+
+fn decode_place_info(value place_val) → PlaceInfo ∪ none {
+    let value raw ← unwrap_untagged(place_val)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value kind_val ← value.get(raw, "kind")
+
+    if kind_val ⊭ map<string, value> then return null
+
+    let value local_val ← value.get(kind_val, "Local")
+
+    if local_val ⊨ int {
+        return PlaceInfo { local_id ← local_val ↦ int ⊥ -1, field_index ← null }
+    }
+
+    let value proj_val ← value.get(kind_val, "Projection")
+
+    if proj_val ⊨ list<value> {
+        let list<value> parts ↤ proj_val ⊥ []
+
+        if parts.length() ≡ 2 {
+            let value base_raw ← unwrap_untagged(parts[0])
+            let value base_local ← value.get(value.get(base_raw, "kind"), "Local")
+            let value field_val ← value.get(parts[1], "Field")
+
+            if base_local ⊨ int and field_val ⊨ list<value> {
+                let list<value> fparts ↤ field_val ⊥ []
+
+                if fparts.length() ≡ 2 and fparts[1] ⊨ int {
+                    return PlaceInfo { local_id ← base_local ↦ int ⊥ -1, field_index ← fparts[1] ↦ int ⊥ -1 }
+                }
+            }
+        }
+    }
+
+    return null
+}
+
+fn lookup_local_name(value locals_obj, int lid) → string {
+    let value list_val ← value.get(locals_obj, "locals")
+
+    if list_val ⊨ list<value> {
+        let list<value> items ↤ list_val ⊥ []
+
+        for from items let item {
+            let value idx_val ← value.get(item, "index")
+
+            if idx_val ⊨ int and idx_val ↦ int ⊥ -1 ≡ lid {
+                let value name_val ← value.get(item, "name")
+
+                if name_val ⊨ string {
+                    let string raw_name ← (name_val ↦ string ⊥ "").trim()
+
+                    if raw_name.length() ≻ 0 and ¬ naming.is_reserved_name(raw_name, "en") {
+                        return raw_name
+                    }
+                }
+            }
+        }
+    }
+
+    return "l_§"(lid)
+}
+
+fn operand_ok(string kind, string text, int ∪ none local_id) → DecodedOperand {
+    return DecodedOperand { kind ← kind, text ← text, local_id ← local_id, error ← null }
+}
+
+fn operand_err(diagnostic.Diagnostic err) → DecodedOperand {
+    return DecodedOperand { kind ← "", text ← "", local_id ← null, error ← err }
+}
+
+fn decode_operand_place(value place_val, value locals_obj, string typed_id, diagnostic.SourceLocation ∪ none source) → DecodedOperand {
+    let value raw ← unwrap_untagged(place_val)
+
+    if ¬ is_usize_type_node(value.get(raw, "ty")) {
+        return operand_err(counter_diag(REASON_INVALID_SIGNATURE, typed_id, source, "add_with_overflow operand must have type `usize`"))
+    }
+
+    let PlaceInfo ∪ none pl ← decode_place_info(raw)
+
+    if pl ≡ null or pl.field_index ≢ null {
+        return operand_err(counter_diag(REASON_UNSUPPORTED_OPERAND, typed_id, source, "add_with_overflow operand must be a direct local slot"))
+    }
+
+    return operand_ok("local", lookup_local_name(locals_obj, pl.local_id), pl.local_id)
+}
+
+fn decode_usize_operand(value op_val, value locals_obj, CounterTargetSpec width_spec, string typed_id, diagnostic.SourceLocation ∪ none source) → DecodedOperand {
+    let value raw ← unwrap_untagged(op_val)
+
+    if raw ⊭ map<string, value> {
+        return operand_err(counter_diag(REASON_UNSUPPORTED_OPERAND, typed_id, source, "operand must be an object"))
+    }
+
+    let value copy_val ← value.get(raw, "Copy")
+
+    if copy_val ⊭ none {
+        let value ∪ none place_val ← unwrap_copy_place(copy_val)
+
+        if place_val ≡ null {
+            return operand_err(counter_diag(REASON_UNSUPPORTED_OPERAND, typed_id, source, "malformed Copy operand"))
+        }
+
+        return decode_operand_place(place_val, locals_obj, typed_id, source)
+    }
+
+    let value move_val ← value.get(raw, "Move")
+
+    if move_val ⊭ none {
+        return decode_operand_place(move_val, locals_obj, typed_id, source)
+    }
+
+    let value const_val ← value.get(raw, "Const")
+
+    if const_val ⊭ none {
+        let value craw ← unwrap_untagged(const_val)
+
+        if ¬ is_usize_type_node(value.get(craw, "ty")) {
+            return operand_err(counter_diag(REASON_INVALID_SIGNATURE, typed_id, source, "add_with_overflow constant operand must have type `usize`"))
+        }
+
+        let value uval ← value.get(value.get(value.get(craw, "kind"), "Integer"), "Unsigned")
+
+        if uval ⊭ list<value> {
+            return operand_err(counter_diag(REASON_INVALID_CONSTANT, typed_id, source, "expected unsigned `Usize` constant payload"))
+        }
+
+        let list<value> parts ↤ uval ⊥ []
+
+        if parts.length() ≢ 2 or parts[0] ⊭ string or parts[0] ↦ string ⊥ "" ≢ "Usize" or parts[1] ⊭ string {
+            return operand_err(counter_diag(REASON_INVALID_CONSTANT, typed_id, source, "malformed `Usize` constant payload"))
+        }
+
+        let string lit ← parts[1] ↦ string ⊥ ""
+
+        if ¬ decimal_fits_unsigned_width(lit, width_spec.pointer_width_bits) {
+            return operand_err(counter_diag(REASON_INVALID_CONSTANT, typed_id, source, "constant `§` does not fit target §-bit `§`"(lit, width_spec.pointer_width_bits, width_spec.usize_type)))
+        }
+
+        return operand_ok("const", strip_leading_zeros(lit.trim()), null)
+    }
+
+    let string ∪ none k ← first_map_key(raw)
+    return operand_err(counter_diag(REASON_UNSUPPORTED_OPERAND, typed_id, source, "unsupported operand kind `§`"(k ⁇ "unknown")))
+}
+
+fn record_tuple_use_in_place(value node, int tuple_lid, bool is_assert_cond, mut UseCounters acc) → void {
+    let PlaceInfo ∪ none pl ← decode_place_info(node)
+
+    if pl ≡ null or pl.local_id ≢ tuple_lid then return
+
+    if pl.field_index ≡ null {
+        acc.whole_tuple_uses ↑
+        return
+    }
+
+    if pl.field_index ≡ 0 {
+        acc.field0_uses ↑
+        return
+    }
+
+    if pl.field_index ≡ 1 {
+        if is_assert_cond {
+            acc.assert_flag_uses ↑
+        }
+        else {
+            acc.extra_flag_uses ↑
+
+            if acc.assert_count ≡ 0 {
+                acc.flag_used_before_assert ← true
+            }
+        }
+    }
+}
+
+fn scan_value_for_tuple_uses(value node, int tuple_lid, int call_stmt_id, int assert_stmt_id, bool inside_assert_cond, mut UseCounters acc) → void {
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+
+        for from items let item {
+            scan_value_for_tuple_uses(item, tuple_lid, call_stmt_id, assert_stmt_id, inside_assert_cond, mut acc)
+        }
+
+        return
+    }
+
+    if node ⊭ map<string, value> then return
+
+    let value id_val ← value.get(node, "id")
+    let value kind_val ← value.get(node, "kind")
+
+    if id_val ⊨ int and kind_val ⊨ map<string, value> {
+        let int sid ← id_val ↦ int ⊥ -1
+
+        if sid ≡ call_stmt_id and value.get(kind_val, "Call") ⊭ none {
+            let value call_args ← value.get(value.get(value.get(kind_val, "Call"), "call"), "args")
+            scan_value_for_tuple_uses(call_args, tuple_lid, call_stmt_id, assert_stmt_id, false, mut acc)
+            return
+        }
+
+        let value asrt_stmt ← value.get(kind_val, "Assert")
+
+        if asrt_stmt ⊨ map<string, value> {
+            let value cond_val ← value.get(value.get(asrt_stmt, "assert"), "cond")
+            let bool is_matching_assert ← sid ≡ assert_stmt_id
+            scan_value_for_tuple_uses(cond_val, tuple_lid, call_stmt_id, assert_stmt_id, is_matching_assert, mut acc)
+            return
+        }
+    }
+
+    let PlaceInfo ∪ none pl ← decode_place_info(node)
+
+    if pl ≢ null and pl.local_id ≡ tuple_lid {
+        record_tuple_use_in_place(node, tuple_lid, inside_assert_cond, mut acc)
+        return
+    }
+
+    let map<string, value> nmap ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from nmap.keys()
+
+    for from keys let k {
+        if k ≢ "on_unwind" and k ≢ "span" and k ≢ "comments_before" {
+            scan_value_for_tuple_uses(value.get(nmap, k), tuple_lid, call_stmt_id, assert_stmt_id, inside_assert_cond, mut acc)
+        }
+    }
+}
+
+fn find_matching_assert_in_node(value node, int tuple_lid) → value ∪ none {
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+
+        for from items let item {
+            let value ∪ none hit ← find_matching_assert_in_node(item, tuple_lid)
+
+            if hit ≢ null then return hit
+        }
+
+        return null
+    }
+
+    if node ⊭ map<string, value> then return null
+
+    let value asrt_val ← value.get(value.get(node, "kind"), "Assert")
+
+    if asrt_val ⊨ map<string, value> {
+        let value cond_raw ← unwrap_untagged(value.get(value.get(asrt_val, "assert"), "cond"))
+        let value move_pl ← value.get(cond_raw, "Move")
+        let value ∪ none place_val ← when move_pl ⊭ none then move_pl else unwrap_copy_place(value.get(cond_raw, "Copy"))
+
+        if place_val ≢ null {
+            let PlaceInfo ∪ none pl ← decode_place_info(place_val)
+
+            if pl ≢ null and pl.local_id ≡ tuple_lid and pl.field_index ⁇ (-1) ≡ 1 {
+                return node
+            }
+        }
+    }
+
+    let map<string, value> nmap ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from nmap.keys()
+
+    for from keys let k {
+        if k ≢ "on_unwind" and k ≢ "span" and k ≢ "comments_before" {
+            let value ∪ none hit ← find_matching_assert_in_node(value.get(nmap, k), tuple_lid)
+
+            if hit ≢ null then return hit
+        }
+    }
+
+    return null
+}
+
+fn find_matching_assert(list<value> stmts, int tuple_lid) → value ∪ none {
+    for from stmts let st {
+        let value ∪ none hit ← find_matching_assert_in_node(st, tuple_lid)
+
+        if hit ≢ null then return hit
+    }
+
+    return null
+}
+
+fn extract_assign_f0_match(value st, int tuple_lid) → int ∪ none {
+    let value assign_val ← value.get(value.get(st, "kind"), "Assign")
+
+    if assign_val ⊭ list<value> then return null
+
+    let list<value> pair ↤ assign_val ⊥ []
+
+    if pair.length() ≢ 2 then return null
+
+    let value use_val ← value.get(unwrap_untagged(pair[1]), "Use")
+    mut value ∪ none op_node ← null
+
+    if use_val ⊨ list<value> {
+        let list<value> uitems ↤ use_val ⊥ []
+
+        if uitems.length() ≽ 1 {
+            op_node ← uitems[0]
+        }
+    }
+    elif use_val ⊨ map<string, value> {
+        op_node ← use_val
+    }
+
+    if op_node ≡ null then return null
+
+    let value raw_op ← unwrap_untagged(op_node)
+    let value move_pl ← value.get(raw_op, "Move")
+    let value ∪ none src_pl_val ← when move_pl ⊭ none then move_pl else unwrap_copy_place(value.get(raw_op, "Copy"))
+
+    if src_pl_val ≡ null then return null
+
+    let PlaceInfo ∪ none src_pl ← decode_place_info(src_pl_val)
+
+    if src_pl ≡ null or src_pl.local_id ≢ tuple_lid or src_pl.field_index ⁇ (-1) ≢ 0 then return null
+
+    let PlaceInfo ∪ none dst_pl ← decode_place_info(pair[0])
+
+    if dst_pl ≡ null or dst_pl.field_index ≢ null then return null
+
+    return dst_pl.local_id
+}
+
+fn find_assign_dest_in_node(value node, int tuple_lid) → int ∪ none {
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+
+        for from items let item {
+            let int ∪ none hit ← find_assign_dest_in_node(item, tuple_lid)
+
+            if hit ≢ null then return hit
+        }
+
+        return null
+    }
+
+    if node ⊭ map<string, value> then return null
+
+    let int ∪ none local_hit ← extract_assign_f0_match(node, tuple_lid)
+
+    if local_hit ≢ null then return local_hit
+
+    let map<string, value> nmap ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from nmap.keys()
+
+    for from keys let k {
+        if k ≢ "on_unwind" and k ≢ "span" and k ≢ "comments_before" {
+            let int ∪ none hit ← find_assign_dest_in_node(value.get(nmap, k), tuple_lid)
+
+            if hit ≢ null then return hit
+        }
+    }
+
+    return null
+}
+
+fn find_assign_dest_from_field0(list<value> stmts, int tuple_lid) → int ∪ none {
+    for from stmts let st {
+        let int ∪ none hit ← find_assign_dest_in_node(st, tuple_lid)
+
+        if hit ≢ null then return hit
+    }
+
+    return null
+}
+
+fn find_assign_stmt_id_in_node(value node, int tuple_lid) → int ∪ none {
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+
+        for from items let item {
+            let int ∪ none hit ← find_assign_stmt_id_in_node(item, tuple_lid)
+
+            if hit ≢ null then return hit
+        }
+
+        return null
+    }
+
+    if node ⊭ map<string, value> then return null
+
+    let int ∪ none local_hit ← extract_assign_f0_match(node, tuple_lid)
+
+    if local_hit ≢ null {
+        let value id_val ← value.get(node, "id")
+
+        if id_val ⊨ int then return id_val ↦ int ⊥ -1
+    }
+
+    let map<string, value> nmap ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from nmap.keys()
+
+    for from keys let k {
+        if k ≢ "on_unwind" and k ≢ "span" and k ≢ "comments_before" {
+            let int ∪ none hit ← find_assign_stmt_id_in_node(value.get(nmap, k), tuple_lid)
+
+            if hit ≢ null then return hit
+        }
+    }
+
+    return null
+}
+
+fn find_assign_stmt_id_from_field0(list<value> stmts, int tuple_lid) → int ∪ none {
+    for from stmts let st {
+        let int ∪ none hit ← find_assign_stmt_id_in_node(st, tuple_lid)
+
+        if hit ≢ null then return hit
+    }
+
+    return null
+}
+
+fn verify_overflow_assert(value llbc_root, value assert_stmt, string caller_id, diagnostic.SourceLocation ∪ none source) → string ∪ diagnostic.Diagnostic {
+    let value asrt_stmt_val ← value.get(value.get(assert_stmt, "kind"), "Assert")
+
+    if asrt_stmt_val ⊭ map<string, value> {
+        return counter_diag(REASON_UNSUPPORTED_ASSERT, caller_id, source, "malformed Assert statement")
+    }
+
+    let diagnostic.Diagnostic ∪ none unwind_err ← verify_trivial_on_unwind(value.get(asrt_stmt_val, "on_unwind"), caller_id, "Assert", source)
+
+    if unwind_err ≢ null then return unwind_err
+
+    let value on_fail ← value.get(asrt_stmt_val, "on_failure")
+
+    if on_fail ⊭ string or on_fail ↦ string ⊥ "" ≢ "Panic" {
+        return counter_diag(REASON_UNSUPPORTED_FAILURE_HANDLER, caller_id, source, "overflow Assert `on_failure` must be `Panic`")
+    }
+
+    let value assert_obj ← value.get(asrt_stmt_val, "assert")
+
+    if assert_obj ⊭ map<string, value> {
+        return counter_diag(REASON_UNSUPPORTED_ASSERT, caller_id, source, "Assert is missing inner `assert` object")
+    }
+
+    let value exp_val ← value.get(assert_obj, "expected")
+
+    if exp_val ⊭ bool {
+        return counter_diag(REASON_INVALID_POLARITY, caller_id, source, "overflow Assert `expected` must be boolean `false`")
+    }
+
+    if exp_val ↦ bool ⊥ true {
+        return counter_diag(REASON_INVALID_POLARITY, caller_id, source, "flipped overflow Assert polarity: expected `false` (no overflow), got `true`")
+    }
+
+    let value ovf_val ← value.get(value.get(assert_obj, "check_kind"), "Overflow")
+
+    if ovf_val ⊭ list<value> {
+        return counter_diag(REASON_UNSUPPORTED_ASSERT, caller_id, source, "overflow Assert must carry `check_kind.Overflow`")
+    }
+
+    let list<value> op_parts ↤ ovf_val ⊥ []
+
+    if op_parts.length() ≺ 1 {
+        return counter_diag(REASON_UNSUPPORTED_ASSERT, caller_id, source, "malformed `check_kind.Overflow` payload")
+    }
+
+    let value add_pol ← value.get(op_parts[0], "Add")
+    let bool is_add_str ← op_parts[0] ⊨ string and (op_parts[0] ↦ string ⊥ "" ≡ "Add" or op_parts[0] ↦ string ⊥ "" ≡ "CheckedAdd")
+    let bool is_add_pol ← add_pol ⊨ string and (add_pol ↦ string ⊥ "" ≡ "Wrap" or add_pol ↦ string ⊥ "" ≡ "Checked" or add_pol ↦ string ⊥ "" ≡ "Panic")
+
+    if ¬ is_add_str and ¬ is_add_pol {
+        return counter_diag(REASON_UNSUPPORTED_ASSERT, caller_id, source, "overflow Assert check_kind does not match `Add`")
+    }
+
+    return verify_panic_add_overflow(llbc_root, assert_obj, source)
+}
+
+fn find_first_call_stmt(list<value> stmts) → value ∪ none {
+    for from stmts let st {
+        if value.get(value.get(st, "kind"), "Call") ⊨ map<string, value> {
+            return st
+        }
+    }
+
+    return null
+}
+
+fn build_folded_lines(CounterTargetSpec width_spec, CounterOperands ops) → list<string> {
+    let string wty ← width_spec.usize_type
+    return ["let § op_lhs_1 ← §"(wty, ops.lhs_text), "let § op_rhs_2 ← §"(wty, ops.rhs_text), "let §<§> chk_3 ← op_lhs_1 + op_rhs_2"(POLICY_TRAPPING, wty)]
+}
+
+fn build_pair_lines(CounterTargetSpec width_spec, CounterOperands ops) → list<string> {
+    let string wty ← width_spec.usize_type
+    return ["let § op_lhs_1 ← §"(wty, ops.lhs_text), "let § op_rhs_2 ← §"(wty, ops.rhs_text), "let §<§> wrap_3 ← op_lhs_1 + op_rhs_2"(POLICY_WRAPPING, wty), "let § val_4 ← wrap_3"(wty), "let bool ovf_5 ← val_4 ≺ op_lhs_1"]
+}
+
+fn lower_counter_call_internal(value llbc_root, string caller_typed_id, value call_stmt, list<value> scan_roots, value locals_obj, CounterTargetSpec width_spec, bool require_folded) → UsizeCounterLowerResult {
+    let map<string, string> files ← build_file_map(llbc_root)
+    let diagnostic.SourceLocation ∪ none source ← lower_scalar.extract_source_location(call_stmt, files)
+    let value call_val ← value.get(value.get(call_stmt, "kind"), "Call")
+
+    if call_val ⊭ map<string, value> {
+        return counter_fail(counter_diag(REASON_UNMAPPED_INTRINSIC, caller_typed_id, source, "statement is not a Call"))
+    }
+
+    let diagnostic.Diagnostic ∪ none call_unwind_err ← verify_trivial_on_unwind(value.get(call_val, "on_unwind"), caller_typed_id, "Call", source)
+
+    if call_unwind_err ≢ null then return counter_fail(call_unwind_err)
+
+    let value call_obj ← value.get(call_val, "call")
+    let value fid_val ← value.get(value.get(value.get(value.get(call_obj, "func"), "Regular"), "kind"), "Fun")
+
+    if fid_val ⊭ int {
+        return counter_fail(counter_diag(REASON_UNMAPPED_INTRINSIC, caller_typed_id, source, "Call target is not a direct Fun reference"))
+    }
+
+    let int fun_id ← fid_val ↦ int ⊥ -1
+    let string ∪ diagnostic.Diagnostic sig_res ← verify_intrinsic_identity(llbc_root, fun_id, width_spec, source)
+
+    if sig_res ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic serr ↤ sig_res ⊥ counter_diag(REASON_UNMAPPED_INTRINSIC, caller_typed_id, source, "invalid intrinsic")
+        return counter_fail(serr)
+    }
+
+    let string norm_sig ↤ sig_res ⊥ ""
+    let value dest_val ← value.get(call_val, "dest")
+    let diagnostic.Diagnostic ∪ none dest_ty_err ← verify_usize_bool_tuple_type(llbc_root, value.get(dest_val, "ty"), caller_typed_id, source)
+
+    if dest_ty_err ≢ null then return counter_fail(dest_ty_err)
+
+    let PlaceInfo ∪ none dest_pl ← decode_place_info(dest_val)
+
+    if dest_pl ≡ null or dest_pl.field_index ≢ null {
+        return counter_fail(counter_diag(REASON_INVALID_SIGNATURE, caller_typed_id, source, "add_with_overflow destination must be a direct local `(usize, bool)` slot"))
+    }
+
+    let value args_val ← value.get(call_obj, "args")
+
+    if args_val ⊭ list<value> {
+        return counter_fail(counter_diag(REASON_INVALID_SIGNATURE, caller_typed_id, source, "add_with_overflow Call is missing args list"))
+    }
+
+    let list<value> args ↤ args_val ⊥ []
+
+    if args.length() ≢ 2 {
+        return counter_fail(counter_diag(REASON_INVALID_SIGNATURE, caller_typed_id, source, "add_with_overflow Call must have exactly 2 arguments"))
+    }
+
+    let DecodedOperand lres ← decode_usize_operand(args[0], locals_obj, width_spec, caller_typed_id, source)
+
+    if lres.error ≢ null then return counter_fail(lres.error)
+
+    let DecodedOperand rres ← decode_usize_operand(args[1], locals_obj, width_spec, caller_typed_id, source)
+
+    if rres.error ≢ null then return counter_fail(rres.error)
+
+    let CounterOperands ops ← CounterOperands { lhs_kind ← lres.kind, lhs_text ← lres.text, lhs_local_id ← lres.local_id, rhs_kind ← rres.kind, rhs_text ← rres.text, rhs_local_id ← rres.local_id }
+    let value call_id_val ← value.get(call_stmt, "id")
+    let int ∪ none call_stmt_id ← when call_id_val ⊨ int then call_id_val ↦ int ⊥ -1 else null
+    let value ∪ none assert_stmt ← find_matching_assert(scan_roots, dest_pl.local_id)
+    mut int ∪ none assert_stmt_id ← null
+    mut string ∪ none panic_path ← null
+    mut UseCounters acc ← UseCounters {}
+
+    if assert_stmt ≢ null {
+        let value aid_val ← value.get(assert_stmt, "id")
+        assert_stmt_id ← when aid_val ⊨ int then aid_val ↦ int ⊥ -1 else null
+        acc.assert_count ← 1
+        let diagnostic.SourceLocation ∪ none asource ← lower_scalar.extract_source_location(assert_stmt, files) ⁇ source
+        let string ∪ diagnostic.Diagnostic pres ← verify_overflow_assert(llbc_root, assert_stmt, caller_typed_id, asource)
+
+        if pres ⊨ diagnostic.Diagnostic {
+            let diagnostic.Diagnostic perr ↤ pres ⊥ counter_diag(REASON_UNSUPPORTED_ASSERT, caller_typed_id, asource, "invalid overflow Assert")
+            return counter_fail(perr)
+        }
+
+        panic_path ← pres ↦ string ⊥ PANIC_PATH_ADD_OVERFLOW
+    }
+
+    for from scan_roots let root_node {
+        scan_value_for_tuple_uses(root_node, dest_pl.local_id, call_stmt_id ⁇ (-999), assert_stmt_id ⁇ (-999), false, mut acc)
+    }
+
+    let bool can_fold ← acc.assert_count ≡ 1 and acc.assert_flag_uses ≡ 1 and acc.extra_flag_uses ≡ 0 and acc.whole_tuple_uses ≡ 0 and acc.field0_uses ≽ 1
+    let CounterUseSummary summary ← CounterUseSummary { tuple_local_id ← dest_pl.local_id, assert_count ← acc.assert_count, assert_flag_uses ← acc.assert_flag_uses, extra_flag_uses ← acc.extra_flag_uses, field0_uses ← acc.field0_uses, whole_tuple_uses ← acc.whole_tuple_uses, can_fold ← can_fold }
+    let int ∪ none assign_dest_lid ← find_assign_dest_from_field0(scan_roots, dest_pl.local_id)
+    let int ∪ none assign_stmt_id ← find_assign_stmt_id_from_field0(scan_roots, dest_pl.local_id)
+
+    if can_fold {
+        let list<string> lines ← build_folded_lines(width_spec, ops)
+        let LoweredUsizeCounterOp lowered ← LoweredUsizeCounterOp { mode ← MODE_FOLDED, intrinsic_id ← "fun:§"(fun_id), intrinsic_path ← TARGET_INTRINSIC_PATH, intrinsic_signature ← norm_sig, target_width ← width_spec, policy ← POLICY_TRAPPING, panic_path ← panic_path, failure_class ← FAILURE_CLASS_EXECUTION, call_stmt_id ← call_stmt_id, assert_stmt_id ← assert_stmt_id, assign_stmt_id ← assign_stmt_id, lhs_temp ← "op_lhs_1", rhs_temp ← "op_rhs_2", result_temp ← "chk_3", wrapped_temp ← null, overflow_temp ← null, dest_local_id ← assign_dest_lid, operands ← ops, use_summary ← summary, faber_lines ← lines }
+        return UsizeCounterLowerResult { ok ← true, op ← lowered, faber_source ← lines.join("\n"), error ← null }
+    }
+
+    if require_folded {
+        if acc.extra_flag_uses ≻ 0 or acc.whole_tuple_uses ≻ 0 {
+            return counter_fail(counter_diag(REASON_OBSERVED_FLAG, caller_typed_id, source, "cannot fold overflow check on tuple slot `§`: overflow flag has § extra observation(s) and § whole-tuple use(s)"(dest_pl.local_id, acc.extra_flag_uses, acc.whole_tuple_uses)))
+        }
+
+        return counter_fail(counter_diag(REASON_UNSUPPORTED_ASSERT, caller_typed_id, source, "cannot fold overflow check on tuple slot `§`: requires exactly one matching Assert(Overflow) on field 1 and field 0 read"(dest_pl.local_id)))
+    }
+
+    let list<string> pair_lines ← build_pair_lines(width_spec, ops)
+    let string fclass ← when panic_path ≢ null then FAILURE_CLASS_EXECUTION else FAILURE_CLASS_NONE
+    let LoweredUsizeCounterOp pair_op ← LoweredUsizeCounterOp { mode ← MODE_PAIR, intrinsic_id ← "fun:§"(fun_id), intrinsic_path ← TARGET_INTRINSIC_PATH, intrinsic_signature ← norm_sig, target_width ← width_spec, policy ← POLICY_WRAPPING, panic_path ← panic_path, failure_class ← fclass, call_stmt_id ← call_stmt_id, assert_stmt_id ← assert_stmt_id, assign_stmt_id ← assign_stmt_id, lhs_temp ← "op_lhs_1", rhs_temp ← "op_rhs_2", result_temp ← "val_4", wrapped_temp ← "wrap_3", overflow_temp ← "ovf_5", dest_local_id ← assign_dest_lid, operands ← ops, use_summary ← summary, faber_lines ← pair_lines }
+    return UsizeCounterLowerResult { ok ← true, op ← pair_op, faber_source ← pair_lines.join("\n"), error ← null }
+}
+
+@ public
+fn lower_usize_counter_slice(value llbc_root, string caller_typed_id, list<value> stmts, value locals_obj, int ∪ none expected_pointer_width, bool require_folded) → UsizeCounterLowerResult {
+    let diagnostic.Diagnostic ∪ CounterTargetSpec wres ← resolve_counter_target_width(llbc_root, expected_pointer_width)
+
+    if wres ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic werr ↤ wres ⊥ counter_diag(REASON_UNSUPPORTED_WIDTH, caller_typed_id, null, "invalid target width")
+        return counter_fail(werr)
+    }
+
+    let CounterTargetSpec width_spec ↤ wres ⊥ CounterTargetSpec { target ← "", pointer_width_bits ← 64, usize_type ← "u64", pair_type ← "tuple<u64, bool>" }
+    let value ∪ none call_stmt ← find_first_call_stmt(stmts)
+
+    if call_stmt ≡ null {
+        return counter_fail(counter_diag(REASON_UNMAPPED_INTRINSIC, caller_typed_id, null, "statement slice contains no Call to `§`"(TARGET_INTRINSIC_PATH)))
+    }
+
+    return lower_counter_call_internal(llbc_root, caller_typed_id, call_stmt, stmts, locals_obj, width_spec, require_folded)
+}
+
+fn find_slice_in_stmts(value llbc_root, list<value> stmts) → FoundSlice ∪ none {
+    for exclusive stmts.length() let idx {
+        let value st ← stmts[idx]
+        let value call_val ← value.get(value.get(st, "kind"), "Call")
+
+        if call_val ⊨ map<string, value> {
+            let value fid_val ← value.get(value.get(value.get(value.get(call_val, "call"), "func"), "Regular"), "kind")
+            let value inner_fid ← value.get(fid_val, "Fun")
+
+            if inner_fid ⊨ int {
+                let int fid ← inner_fid ↦ int ⊥ -1
+                let value ∪ none decl_ok ← find_decl_ok(llbc_root, "fun_decls", fid)
+
+                if decl_ok ≢ null {
+                    let string path ← extract_plain_name_path(value.get(value.get(decl_ok, "item_meta"), "name"))
+
+                    if path ≡ TARGET_INTRINSIC_PATH {
+                        let PlaceInfo ∪ none dpl ← decode_place_info(value.get(call_val, "dest"))
+
+                        if dpl ≢ null and dpl.field_index ≡ null {
+                            let value ∪ none asrt ← find_matching_assert(stmts, dpl.local_id)
+                            let int ∪ none assign_lid ← find_assign_dest_from_field0(stmts, dpl.local_id)
+                            let int ∪ none assign_sid ← find_assign_stmt_id_from_field0(stmts, dpl.local_id)
+
+                            if asrt ≢ null and assign_lid ≢ null {
+                                let int cid ← value.get(st, "id") ↦ int ⊥ -1
+                                let int aid ← value.get(asrt, "id") ↦ int ⊥ -1
+                                let value pfun ← value.get(value.get(value.get(value.get(value.get(value.get(asrt, "kind"), "Assert"), "assert"), "call"), "func"), "Regular")
+                                let value pfid_v ← value.get(value.get(pfun, "kind"), "Fun")
+                                let int ∪ none pfid ← when pfid_v ⊨ int then pfid_v ↦ int ⊥ -1 else null
+                                return FoundSlice { call_stmt ← st, assert_stmt ← asrt, assign_stmt ← stmts[idx], call_stmt_id ← cid, assert_stmt_id ← aid, assign_stmt_id ← assign_sid ⁇ (-1), fun_id ← fid, tuple_local_id ← dpl.local_id, counter_local_id ← assign_lid, panic_fun_id ← pfid }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return null
+}
+
+fn search_node_for_hamming_slice(value llbc_root, value node) → FoundSlice ∪ none {
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+
+        for from items let item {
+            let FoundSlice ∪ none hit ← search_node_for_hamming_slice(llbc_root, item)
+
+            if hit ≢ null then return hit
+        }
+
+        return null
+    }
+
+    if node ⊭ map<string, value> then return null
+
+    let value stmts_val ← value.get(node, "statements")
+
+    if stmts_val ⊨ list<value> {
+        let list<value> stmts ↤ stmts_val ⊥ []
+        let FoundSlice ∪ none local_hit ← find_slice_in_stmts(llbc_root, stmts)
+
+        if local_hit ≢ null then return local_hit
+
+        for from stmts let st {
+            let FoundSlice ∪ none nested ← search_node_for_hamming_slice(llbc_root, st)
+
+            if nested ≢ null then return nested
+        }
+
+        return null
+    }
+
+    let map<string, value> nmap ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from nmap.keys()
+
+    for from keys let k {
+        if k ≢ "on_unwind" and k ≢ "span" and k ≢ "comments_before" {
+            let FoundSlice ∪ none hit ← search_node_for_hamming_slice(llbc_root, value.get(nmap, k))
+
+            if hit ≢ null then return hit
+        }
+    }
+
+    return null
+}
+
+fn parse_fun_def_id(string typed_id) → int ∪ none {
+    if ¬ typed_id.starts_with("fun:") then return null
+
+    let string tail ← typed_id.slice(4, typed_id.length()) ⊥ ""
+
+    if ¬ is_ascii_digits(tail) then return null
+
+    let int parsed ← tail ↦ int ⊥ -1
+    return when parsed ≽ 0 then parsed else null
+}
+
+@ public
+fn recognize_hamming_counter_in_function(value llbc_root, string caller_typed_id, int ∪ none expected_pointer_width, bool require_folded) → HammingSliceMatch {
+    let diagnostic.Diagnostic ∪ CounterTargetSpec wres ← resolve_counter_target_width(llbc_root, expected_pointer_width)
+
+    if wres ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic werr ↤ wres ⊥ counter_diag(REASON_UNSUPPORTED_WIDTH, caller_typed_id, null, "invalid target width")
+        return hamming_fail(caller_typed_id, werr)
+    }
+
+    let CounterTargetSpec width_spec ↤ wres ⊥ CounterTargetSpec { target ← "", pointer_width_bits ← 64, usize_type ← "u64", pair_type ← "tuple<u64, bool>" }
+    let int ∪ none caller_id ← parse_fun_def_id(caller_typed_id)
+
+    if caller_id ≡ null {
+        return hamming_fail(caller_typed_id, counter_diag(REASON_UNMAPPED_INTRINSIC, caller_typed_id, null, "invalid function typed id `§`"(caller_typed_id)))
+    }
+
+    let value ∪ none fun_ok ← find_decl_ok(llbc_root, "fun_decls", caller_id)
+
+    if fun_ok ≡ null {
+        return hamming_fail(caller_typed_id, counter_diag(REASON_UNMAPPED_INTRINSIC, caller_typed_id, null, "could not locate function `§`"(caller_typed_id)))
+    }
+
+    let value struct_val ← value.get(value.get(fun_ok, "body"), "Structured")
+    let value body_block ← value.get(struct_val, "body")
+    let value locals_obj ← value.get(struct_val, "locals")
+    let FoundSlice ∪ none hit ← search_node_for_hamming_slice(llbc_root, body_block)
+
+    if hit ≡ null {
+        return hamming_fail(caller_typed_id, counter_diag(REASON_UNMAPPED_INTRINSIC, caller_typed_id, null, "no `§` checked counter slice found in `§`"(TARGET_INTRINSIC_PATH, caller_typed_id)))
+    }
+
+    let value body_stmts_val ← value.get(body_block, "statements")
+    mut list<value> body_stmts ← []
+
+    if body_stmts_val ⊨ list<value> {
+        body_stmts ← body_stmts_val ↦ list<value> ⊥ []
+    }
+
+    let UsizeCounterLowerResult lres ← lower_counter_call_internal(llbc_root, caller_typed_id, hit.call_stmt, body_stmts, locals_obj, width_spec, require_folded)
+
+    if ¬ lres.ok or lres.op ≡ null {
+        let diagnostic.Diagnostic err ← lres.error ⁇ counter_diag(REASON_UNSUPPORTED_ASSERT, caller_typed_id, null, "failed to lower checked counter slice")
+        return hamming_fail(caller_typed_id, err)
+    }
+
+    let string ∪ none panic_tid ← when hit.panic_fun_id ≢ null then "fun:§"(hit.panic_fun_id) else null
+    return HammingSliceMatch { ok ← true, caller_typed_id ← caller_typed_id, intrinsic_typed_id ← "fun:§"(hit.fun_id), panic_typed_id ← panic_tid, call_stmt_id ← hit.call_stmt_id, assert_stmt_id ← hit.assert_stmt_id, assign_stmt_id ← hit.assign_stmt_id, tuple_local_id ← hit.tuple_local_id, counter_local_id ← hit.counter_local_id, target_width ← width_spec, op ← lres.op, error ← null }
+}
+
+@ public
+fn render_checked_increment_fn(LoweredUsizeCounterOp op, string fn_name, bool is_public) → string {
+    let string wty ← op.target_width.usize_type
+    mut list<string> params ← []
+
+    if op.operands.lhs_kind ≡ "local" {
+        params.append("§ §"(wty, op.operands.lhs_text))
+    }
+
+    if op.operands.rhs_kind ≡ "local" and op.operands.rhs_text ≢ op.operands.lhs_text {
+        params.append("§ §"(wty, op.operands.rhs_text))
+    }
+
+    let string ret_ty ← when op.mode ≡ MODE_FOLDED then wty else op.target_width.pair_type
+    mut list<string> lines ← []
+
+    if is_public {
+        lines.append("@ public")
+    }
+
+    lines.append("fn §(§) → § {"(fn_name, params.join(", "), ret_ty))
+
+    for from op.faber_lines let body_line {
+        lines.append("    §"(body_line))
+    }
+
+    if op.mode ≡ MODE_FOLDED {
+        lines.append("    return §"(op.result_temp))
+    }
+    else {
+        lines.append("    return [§, §]"(op.result_temp, op.overflow_temp ⁇ "false"))
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn render_module(list<string> fn_blocks) → string {
+    let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵»
+
+    if fn_blocks.length() ≡ 0 then return header
+
+    return "§§\n"(header, fn_blocks.join("\n\n"))
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./diagnostic"
+
+import from "./lower_scalar"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+fn ty_usize() → string {
+    return «{"Untagged":{"Scalar":{"Integer":{"Unsigned":"Usize"}}}}»
+}
+
+fn ty_bool() → string {
+    return «{"Untagged":{"Scalar":"Bool"}}»
+}
+
+fn ty_tuple_ref(int id) → string {
+    return «{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":§}}}»(id)
+}
+
+fn mk_name_chain(list<string> parts) → string {
+    mut string cur ← "null"
+
+    for from parts let part {
+        cur ← «{"Untagged":{"elem":{"Ident":["§",0]},"parent":§}}»(part, cur)
+    }
+
+    return cur
+}
+
+fn mk_target_info(int ptr_size) → string {
+    let string target ← when ptr_size ≡ 4 then "wasm32-unknown-unknown" else "aarch64-apple-darwin"
+    return «[{"key":"§","value":{"target_pointer_size":§}}]»(target, ptr_size)
+}
+
+fn mk_tuple_decl(int id) → string {
+    return «{"Ok":{"def_id":§,"kind":{"Struct":[{"is_positional":true,"name":"_0","ty":§},{"is_positional":true,"name":"_1","ty":§}]}}}»(id, ty_usize(), ty_bool())
+}
+
+fn mk_intr_decl(int id, string path_json, string intr_name) → string {
+    return «{"Ok":{"def_id":§,"item_meta":{"name":§,"is_local":false,"opacity":"Transparent"},"signature":{"inputs":[§,§],"output":§},"body":{"Intrinsic":{"name":"§","arg_names":["x","y"]}}}}»(id, path_json, ty_usize(), ty_usize(), ty_tuple_ref(8), intr_name)
+}
+
+fn mk_panic_decl(int id) → string {
+    let string name_json ← mk_name_chain(["core", "panicking", "panic_const", "panic_const_add_overflow"])
+    return «{"Ok":{"def_id":§,"item_meta":{"name":§,"is_local":false,"opacity":"Opaque"},"signature":{"inputs":[],"output":{"Untagged":"Never"}},"body":"Opaque"}}»(id, name_json)
+}
+
+fn mk_test_doc(int ptr_size, string intr_decl_json, string panic_decl_json) → value {
+    let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":§,"files":[],"type_decls":[§],"global_decls":[],"fun_decls":[§,§]}}»(mk_target_info(ptr_size), mk_tuple_decl(8), intr_decl_json, panic_decl_json)
+    return parse_doc(raw)
+}
+
+fn mk_locals() → value {
+    return parse_doc(«{"arg_count":1,"locals":[{"index":0,"name":null,"ty":§},{"index":1,"name":"count","ty":§},{"index":2,"name":null,"ty":§}]}»(ty_usize(), ty_usize(), ty_tuple_ref(8)))
+}
+
+fn mk_call_stmt(string on_unwind_json) → value {
+    return parse_doc(«{"id":178,"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":7},"generics":{"types":[]}}},"args":[{"Copy":[{"kind":{"Local":1},"ty":§},{}]},{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["Usize","1"]}},"ty":§}}}]},"dest":{"kind":{"Local":2},"ty":§},"on_unwind":§}}}»(ty_usize(), ty_usize(), ty_tuple_ref(8), on_unwind_json))
+}
+
+fn mk_assert_stmt(bool expected, string on_unwind_json) → value {
+    let string exp_s ← when expected then "true" else "false"
+    return parse_doc(«{"id":186,"kind":{"Assert":{"assert":{"call":{"func":{"Regular":{"kind":{"Fun":8},"generics":{"types":[]}}},"args":[]},"cond":{"Move":{"kind":{"Projection":[{"kind":{"Local":2},"ty":§},{"Field":[null,1]}]},"ty":§}},"expected":§,"check_kind":{"Overflow":[{"Add":"Wrap"},{"Copy":[{"kind":{"Local":1},"ty":§},{}]},{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["Usize","1"]}},"ty":§}}}]}},"on_failure":"Panic","on_unwind":§}}}»(ty_tuple_ref(8), ty_bool(), exp_s, ty_usize(), ty_usize(), on_unwind_json))
+}
+
+fn mk_assign_f0_stmt(int dest_local) → value {
+    return parse_doc(«{"id":183,"kind":{"Assign":[{"kind":{"Local":§},"ty":§},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":2},"ty":§},{"Field":[null,0]}]},"ty":§}},"Yes"]}]}}»(dest_local, ty_usize(), ty_tuple_ref(8), ty_usize()))
+}
+
+fn mk_assign_f1_stmt(int dest_local) → value {
+    return parse_doc(«{"id":190,"kind":{"Assign":[{"kind":{"Local":§},"ty":§},{"Use":[{"Copy":[{"kind":{"Projection":[{"kind":{"Local":2},"ty":§},{"Field":[null,1]}]},"ty":§},{}]},"Yes"]}]}}»(dest_local, ty_bool(), ty_tuple_ref(8), ty_bool()))
+}
+
+describe "usize counter target width and constants" {
+    test "resolves 32-bit and 64-bit pointer widths from LLBC metadata" {
+        let string intr_path ← mk_name_chain(["core", "intrinsics", "add_with_overflow"])
+        let value doc32 ← mk_test_doc(4, mk_intr_decl(7, intr_path, "add_with_overflow"), mk_panic_decl(8))
+        let CounterTargetSpec ∪ diagnostic.Diagnostic r32 ← resolve_counter_target_width(doc32, 32)
+        assert r32 ⊨ CounterTargetSpec
+
+        if r32 ⊨ CounterTargetSpec {
+            let CounterTargetSpec s32 ↤ r32 ⊥ CounterTargetSpec { target ← "", pointer_width_bits ← 0, usize_type ← "", pair_type ← "" }
+            assert s32.pointer_width_bits ≡ 32
+            assert s32.usize_type ≡ "u32"
+            assert s32.pair_type ≡ "tuple<u32, bool>"
+        }
+
+        let value doc64 ← mk_test_doc(8, mk_intr_decl(7, intr_path, "add_with_overflow"), mk_panic_decl(8))
+        let CounterTargetSpec ∪ diagnostic.Diagnostic r64 ← resolve_counter_target_width(doc64, 64)
+        assert r64 ⊨ CounterTargetSpec
+
+        if r64 ⊨ CounterTargetSpec {
+            let CounterTargetSpec s64 ↤ r64 ⊥ CounterTargetSpec { target ← "", pointer_width_bits ← 0, usize_type ← "", pair_type ← "" }
+            assert s64.pointer_width_bits ≡ 64
+            assert s64.usize_type ≡ "u64"
+            assert s64.pair_type ≡ "tuple<u64, bool>"
+        }
+
+        let value doc16 ← mk_test_doc(2, mk_intr_decl(7, intr_path, "add_with_overflow"), mk_panic_decl(8))
+        let CounterTargetSpec ∪ diagnostic.Diagnostic r16 ← resolve_counter_target_width(doc16, null)
+        assert r16 ⊨ diagnostic.Diagnostic
+    }
+
+    test "validates unsigned decimal bounds strictly per target width" {
+        assert decimal_fits_unsigned_width("0", 32)
+        assert decimal_fits_unsigned_width("4294967294", 32)
+        assert decimal_fits_unsigned_width("4294967295", 32)
+        assert ¬ decimal_fits_unsigned_width("4294967296", 32)
+        assert decimal_fits_unsigned_width("18446744073709551614", 64)
+        assert decimal_fits_unsigned_width("18446744073709551615", 64)
+        assert ¬ decimal_fits_unsigned_width("18446744073709551616", 64)
+    }
+}
+
+describe "usize counter folding and pair modes" {
+    test "folds checked increment to trapping<u32> on 32-bit and trapping<u64> on 64-bit" {
+        let string intr_path ← mk_name_chain(["core", "intrinsics", "add_with_overflow"])
+        let string ub_unwind ← «{"statements":[{"kind":"UndefinedBehavior"}]}»
+        let string sw_unwind ← «{"statements":[{"kind":{"Switch":{"branches":[{"statements":[]},{"statements":[]}],"data":{"branches":[[{},1]],"fallback":0,"scrutinee":{"Value":{"Copy":[{"kind":{"Local":31},"ty":{"Untagged":{"Scalar":"Bool"}}},{}]}}}}} ,"id":181},{"id":182,"kind":"UnwindResume"}]}»
+        let list<value> stmts ← [mk_call_stmt(ub_unwind), mk_assert_stmt(false, sw_unwind), mk_assign_f0_stmt(0)]
+        let value locals ← mk_locals()
+        let value doc32 ← mk_test_doc(4, mk_intr_decl(7, intr_path, "add_with_overflow"), mk_panic_decl(8))
+        let UsizeCounterLowerResult r32 ← lower_usize_counter_slice(doc32, "fun:2", stmts, locals, 32, true)
+        assert r32.ok
+        assert r32.faber_source.contains("let u32 op_lhs_1 ← l_1")
+        assert r32.faber_source.contains("let u32 op_rhs_2 ← 1")
+        assert r32.faber_source.contains("let trapping<u32> chk_3 ← op_lhs_1 + op_rhs_2")
+
+        if r32.op ≢ null {
+            assert r32.op.mode ≡ MODE_FOLDED
+            assert r32.op.failure_class ≡ FAILURE_CLASS_EXECUTION
+            assert (r32.op.panic_path ⁇ "") ≡ PANIC_PATH_ADD_OVERFLOW
+            assert r32.op.intrinsic_signature ≡ "(u32, u32) -> (u32, bool)"
+        }
+
+        let value doc64 ← mk_test_doc(8, mk_intr_decl(7, intr_path, "add_with_overflow"), mk_panic_decl(8))
+        let UsizeCounterLowerResult r64 ← lower_usize_counter_slice(doc64, "fun:2", stmts, locals, 64, true)
+        assert r64.ok
+        assert r64.faber_source.contains("let u64 op_lhs_1 ← l_1")
+        assert r64.faber_source.contains("let trapping<u64> chk_3 ← op_lhs_1 + op_rhs_2")
+
+        if r64.op ≢ null {
+            assert r64.op.intrinsic_signature ≡ "(u64, u64) -> (u64, bool)"
+        }
+    }
+
+    test "preserves explicit pair when overflow flag has extra observation and refuses folding" {
+        let string intr_path ← mk_name_chain(["core", "intrinsics", "add_with_overflow"])
+        let string ub_unwind ← «{"statements":[{"kind":"UndefinedBehavior"}]}»
+        let string resume_unwind ← «{"statements":[{"kind":"UnwindResume"}]}»
+        let value doc64 ← mk_test_doc(8, mk_intr_decl(7, intr_path, "add_with_overflow"), mk_panic_decl(8))
+        let list<value> stmts ← [mk_call_stmt(ub_unwind), mk_assert_stmt(false, resume_unwind), mk_assign_f0_stmt(0), mk_assign_f1_stmt(3)]
+        let value locals ← mk_locals()
+        let UsizeCounterLowerResult fold_fail ← lower_usize_counter_slice(doc64, "fun:2", stmts, locals, 64, true)
+        assert ¬ fold_fail.ok
+        assert fold_fail.error ≢ null
+
+        if fold_fail.error ≢ null {
+            assert fold_fail.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert fold_fail.error.reason ≡ REASON_OBSERVED_FLAG
+        }
+
+        let UsizeCounterLowerResult pair_ok ← lower_usize_counter_slice(doc64, "fun:2", stmts, locals, 64, false)
+        assert pair_ok.ok
+        assert pair_ok.faber_source.contains("let wrapping<u64> wrap_3 ← op_lhs_1 + op_rhs_2")
+        assert pair_ok.faber_source.contains("let bool ovf_5 ← val_4 ≺ op_lhs_1")
+
+        if pair_ok.op ≢ null {
+            assert pair_ok.op.mode ≡ MODE_PAIR
+            assert pair_ok.op.use_summary.extra_flag_uses ≡ 1
+        }
+    }
+}
+
+describe "usize counter negative refusals" {
+    test "rejects flipped assertion polarity expected: true" {
+        let string intr_path ← mk_name_chain(["core", "intrinsics", "add_with_overflow"])
+        let string ub_unwind ← «{"statements":[{"kind":"UndefinedBehavior"}]}»
+        let value doc ← mk_test_doc(8, mk_intr_decl(7, intr_path, "add_with_overflow"), mk_panic_decl(8))
+        let list<value> stmts ← [mk_call_stmt(ub_unwind), mk_assert_stmt(true, ub_unwind), mk_assign_f0_stmt(0)]
+        let UsizeCounterLowerResult res ← lower_usize_counter_slice(doc, "fun:2", stmts, mk_locals(), 64, true)
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert res.error.reason ≡ REASON_INVALID_POLARITY
+        }
+    }
+
+    test "rejects nontrivial on_unwind cleanup handlers" {
+        let string intr_path ← mk_name_chain(["core", "intrinsics", "add_with_overflow"])
+        let string drop_unwind ← «{"statements":[{"kind":{"Drop":{"kind":{"Local":1}}}}]}»
+        let string non_empty_sw ← «{"statements":[{"kind":{"Switch":{"branches":[{"statements":[{"kind":{"Drop":{"kind":{"Local":1}}}}]},{"statements":[]}],"data":{"branches":[],"fallback":0,"scrutinee":{"Value":{"Copy":[{"kind":{"Local":31},"ty":{"Untagged":{"Scalar":"Bool"}}},{}]}}}}} ,"id":181}]}»
+        let value doc ← mk_test_doc(8, mk_intr_decl(7, intr_path, "add_with_overflow"), mk_panic_decl(8))
+        let list<value> s_drop ← [mk_call_stmt(drop_unwind), mk_assert_stmt(false, «{"statements":[{"kind":"UnwindResume"}]}»), mk_assign_f0_stmt(0)]
+        let UsizeCounterLowerResult r_drop ← lower_usize_counter_slice(doc, "fun:2", s_drop, mk_locals(), 64, true)
+        assert ¬ r_drop.ok
+        assert r_drop.error ≢ null
+
+        if r_drop.error ≢ null {
+            assert r_drop.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert r_drop.error.reason ≡ REASON_UNSUPPORTED_UNWIND
+        }
+
+        let list<value> s_sw ← [mk_call_stmt(«{"statements":[{"kind":"UndefinedBehavior"}]}»), mk_assert_stmt(false, non_empty_sw), mk_assign_f0_stmt(0)]
+        let UsizeCounterLowerResult r_sw ← lower_usize_counter_slice(doc, "fun:2", s_sw, mk_locals(), 64, true)
+        assert ¬ r_sw.ok
+        assert r_sw.error ≢ null
+
+        if r_sw.error ≢ null {
+            assert r_sw.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert r_sw.error.reason ≡ REASON_UNSUPPORTED_UNWIND
+        }
+    }
+
+    test "rejects arbitrary unmapped intrinsic sharing short name add_with_overflow" {
+        let string spoof_path ← mk_name_chain(["evil_crate", "math", "add_with_overflow"])
+        let string ub_unwind ← «{"statements":[{"kind":"UndefinedBehavior"}]}»
+        let value doc ← mk_test_doc(8, mk_intr_decl(7, spoof_path, "add_with_overflow"), mk_panic_decl(8))
+        let list<value> stmts ← [mk_call_stmt(ub_unwind), mk_assert_stmt(false, ub_unwind), mk_assign_f0_stmt(0)]
+        let UsizeCounterLowerResult res ← lower_usize_counter_slice(doc, "fun:2", stmts, mk_locals(), 64, true)
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert res.error.reason ≡ REASON_UNMAPPED_INTRINSIC
+        }
+    }
+}
