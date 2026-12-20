@@ -3646,7 +3646,9 @@ fn dense_tensor_to_bytes_matches_legacy_route_and_preserves_patterns() {
         }
     }
     for (big, flag) in [(false, 0), (true, 1)] {
-        let direct = unsafe { super::__faber_clif_v1_tensor_to_bytes(arena, u32_tensor, 4, flag) };
+        let direct = unsafe {
+            crate::tensor_bytes::__faber_clif_v1_tensor_to_bytes(arena, u32_tensor, 4, flag)
+        };
         let legacy_flat =
             unsafe { super::__faber_clif_v1_tensor_flatten(arena, u32_tensor, TAG_INT) };
         let legacy =
@@ -3687,7 +3689,9 @@ fn dense_tensor_to_bytes_matches_legacy_route_and_preserves_patterns() {
         };
     }
     for (big, flag) in [(false, 4), (true, 5)] {
-        let direct = unsafe { super::__faber_clif_v1_tensor_to_bytes(arena, f32_tensor, 4, flag) };
+        let direct = unsafe {
+            crate::tensor_bytes::__faber_clif_v1_tensor_to_bytes(arena, f32_tensor, 4, flag)
+        };
         let legacy_flat =
             unsafe { super::__faber_clif_v1_tensor_flatten(arena, f32_tensor, super::TAG_FLOAT32) };
         let legacy =
@@ -3699,11 +3703,15 @@ fn dense_tensor_to_bytes_matches_legacy_route_and_preserves_patterns() {
     let empty =
         unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, &[0, 3]), 5) };
     assert!(
-        bytes_of(unsafe { super::__faber_clif_v1_tensor_to_bytes(arena, empty, 4, 0) }).is_empty()
+        bytes_of(unsafe {
+            crate::tensor_bytes::__faber_clif_v1_tensor_to_bytes(arena, empty, 4, 0)
+        })
+        .is_empty()
     );
 
     let transposed = unsafe { super::__faber_clif_v1_tensor_transpose(arena, u32_tensor) };
-    let direct_t = unsafe { super::__faber_clif_v1_tensor_to_bytes(arena, transposed, 4, 0) };
+    let direct_t =
+        unsafe { crate::tensor_bytes::__faber_clif_v1_tensor_to_bytes(arena, transposed, 4, 0) };
     let legacy_t_flat =
         unsafe { super::__faber_clif_v1_tensor_flatten(arena, transposed, TAG_INT) };
     let legacy_t = unsafe { crate::__faber_clif_v1_list_encode_bytes(arena, legacy_t_flat, 4, 0) };
@@ -3711,7 +3719,8 @@ fn dense_tensor_to_bytes_matches_legacy_route_and_preserves_patterns() {
 
     // Allocation budget: one exact-sized cell buffer plus the List header (2 allocations total).
     let before = unsafe { &*arena }.allocations();
-    let encoded = unsafe { super::__faber_clif_v1_tensor_to_bytes(arena, u32_tensor, 4, 0) };
+    let encoded =
+        unsafe { crate::tensor_bytes::__faber_clif_v1_tensor_to_bytes(arena, u32_tensor, 4, 0) };
     let after = unsafe { &*arena }.allocations();
     assert_eq!(bytes_of(encoded).len(), u32_values.len() * 4);
     assert_eq!(

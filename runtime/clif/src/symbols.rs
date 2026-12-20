@@ -10,7 +10,7 @@ use crate as root;
 use crate::{
     bits_words, cli_entry, complex, dec, dynamic, format_rt, inf, ins, interval, list, map,
     numeric, packed_byte_list, pages, producer, rational, regex_rt, rt_v1, sermo, tensor,
-    tensor_routed, tensor_scaled, tensor_topk, text, values, wide_limbs,
+    tensor_bytes, tensor_routed, tensor_scaled, tensor_topk, text, values, wide_limbs,
 };
 
 macro_rules! sym {
@@ -455,7 +455,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(tensor, __faber_clif_v1_tensor_length),
         sym!(tensor, __faber_clif_v1_tensor_shape),
         sym!(tensor, __faber_clif_v1_tensor_flatten),
-        sym!(tensor, __faber_clif_v1_tensor_to_bytes),
+        sym!(tensor_bytes, __faber_clif_v1_tensor_to_bytes),
         sym!(tensor, __faber_clif_v1_tensor_from_flat),
         sym!(tensor, __faber_clif_v1_tensor_flat_failure),
         sym!(tensor, __faber_clif_v1_tensor_narrow_checked),

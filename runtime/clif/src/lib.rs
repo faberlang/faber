@@ -57,6 +57,7 @@ mod bits_words;
 mod format_spec_tests;
 mod symbols;
 pub(crate) mod tensor;
+mod tensor_bytes;
 mod tensor_routed;
 mod tensor_scaled;
 mod tensor_topk;
