@@ -1,0 +1,197 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end differential test for `core::fmt`, `format!`, `write!`, and `writeln!`
+# lowering in `tools/charon-import/src/lower_fmt.fab` (Issue #667).
+#
+# Stages `diagnostic.fab` and `lower_fmt.fab` into a temp directory (respecting E0570), then:
+# 1. Lowers all 9 positive emitter functions from `fixtures/charon/fmt_write/fmt_write.llbc.json`
+#    into a standalone `.fab` module (`generated_fmt.fab`).
+# 2. Verifies `generated_fmt.fab` passes `faber check --lower`, `faber format --check`,
+#    and compiles natively via `faber build --target clif`.
+# 3. Compiles and runs a live `rustc -C overflow-checks=yes` harness against
+#    `fixtures/charon/fmt_write/src/lib.rs` and compares stdout BYTE-FOR-BYTE against
+#    the native Faber CLIF binary.
+# 4. Verifies negative refusal controls fail closed cleanly with stage `"lower"` diagnostics:
+#    - `bad_custom_display` -> `unsupported_custom_formatter`
+#    - `bad_format_spec_center` -> `unsupported_format_spec`
+#    - `bad_format_spec_prec` -> `unsupported_format_spec`
+#    - full mixed LLBC crate -> fails closed (`ok == false`)
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class FmtTestRun {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_bin(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none then throw "could not locate `§` binary"(tool)
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 then throw "`which §` failed"(tool)
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → FmtTestRun ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none then throw "failed to execute command"
+
+    return FmtTestRun { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn copy_text(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn assert_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond then throw "assertion failed: §"(label)
+}
+
+fn assert_bytes_eq(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§ byte mismatch:\n--- actual (§B) ---\n§\n--- expected (§B) ---\n§"(label, actual.length(), actual, expected.length(), expected)
+    }
+}
+
+fn lower_driver_source(string llbc_path, string out_mod_path) → string {
+    let string tmpl ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵↵import from "norma:fs"↵↵import from "./lower_fmt" let lf↵↵fn must_fail_reason(string text, string fn_name, string expected_reason) → void {↵    let lf.FmtLowerResult res ← lf.lower_fmt_function_from_llbc(text, fn_name)↵↵    if res.ok {↵        panic "expected refusal for §"(fn_name)↵    }↵↵    if res.diagnostics.length() ≡ 0 {↵        panic "missing diagnostic for §"(fn_name)↵    }↵↵    let _ d ← res.diagnostics[0]↵↵    if d.stage ≢ lf.STAGE_LOWER_FMT {↵        panic "wrong stage for §: §"(fn_name, d.stage)↵    }↵↵    if d.reason ≢ expected_reason {↵        panic "wrong reason for §: got § expected §"(fn_name, d.reason, expected_reason)↵    }↵↵    console.out ⇇ "refused:§:§:§\n"(fn_name, d.stage, d.reason)↵}↵↵main {↵    let string text ← fs.read_file<string>("__LLBC_PATH__") ⊥ ""↵↵    if text.length() ≡ 0 {↵        panic "failed to read LLBC fixture"↵    }↵↵    let list<string> pos_fns ← ["fmt_mov", "fmt_display_types", "write_hex_padded", "writeln_hex_braces", "fmt_hex_variants", "fmt_debug_values", "emit_ptx_snippet", "next_with_log", "fmt_eval_order"]↵    let lf.FmtLowerResult pos ← lf.lower_fmt_positive_module_from_llbc(text, pos_fns)↵↵    if ¬ pos.ok {↵        mut list<string> errs ← []↵↵        for from pos.diagnostics let d {↵            errs.append("§:§:§"(d.stage, d.reason, d.message))↵        }↵↵        panic "positive lowering failed: §"(errs.join("; "))↵    }↵↵    if pos.lowered_fns.length() ≢ 9 {↵        panic "expected 9 lowered functions, got §"(pos.lowered_fns.length())↵    }↵↵    fs.write_file("__OUT_MOD_PATH__", pos.module_source) ⊥ pass↵    console.out ⇇ "positive_count=§\n"(pos.lowered_fns.length())↵    must_fail_reason(text, "bad_custom_display", lf.REASON_UNSUPPORTED_CUSTOM_FORMATTER)↵    must_fail_reason(text, "bad_format_spec_center", lf.REASON_UNSUPPORTED_FORMAT_SPEC)↵    must_fail_reason(text, "bad_format_spec_prec", lf.REASON_UNSUPPORTED_FORMAT_SPEC)↵    let lf.FmtLowerResult mixed ← lf.lower_fmt_llbc_json(text)↵↵    if mixed.ok {↵        panic "expected mixed crate lowering to fail closed"↵    }↵↵    console.out ⇇ "mixed_refused_count=§\n"(mixed.diagnostics.length())↵}↵»
+    return tmpl.replace("__LLBC_PATH__", llbc_path).replace("__OUT_MOD_PATH__", out_mod_path)
+}
+
+fn faber_diff_main_source() → string {
+    return «main {↵    console.out ⇇ "M1=[§]\n"(fmt_mov(0, 0))↵    console.out ⇇ "M2=[§]\n"(fmt_mov(7, 42))↵    console.out ⇇ "M3=[§]\n"(fmt_mov(31, -99999))↵    console.out ⇇ "D1=[§]\n"(fmt_display_types("alpha", "beta", true, 90))↵    console.out ⇇ "D2=[§]\n"(fmt_display_types("", "ω", false, 955))↵    mut IndentWriter h1 ← new_writer()↵    write_hex_padded(mut h1, 0)↵    write_hex_padded(mut h1, 42)↵    write_hex_padded(mut h1, 3735928559)↵    console.out ⇇ "H1=[§]\n"(h1.finish())↵    mut IndentWriter h2 ← new_writer()↵    writeln_hex_braces(mut h2, 255, 10)↵    writeln_hex_braces(mut h2, 0, 65535)↵    console.out ⇇ "H2=[§]"(h2.finish())↵    console.out ⇇ "HV1=[§]\n"(fmt_hex_variants(26, 7))↵    console.out ⇇ "HV2=[§]\n"(fmt_hex_variants(48879, 12345))↵    console.out ⇇ "DBG1=[§]\n"(fmt_debug_values("a\"b\\c\nd\te", "ok\r\n", -17, true, 65))↵    console.out ⇇ "DBG2=[§]\n"(fmt_debug_values("", "raw", 0, false, 39))↵    console.out ⇇ "DBG3=[§]\n"(fmt_debug_values("x", "y", 99, true, 92))↵    console.out ⇇ "DBG4=[§]\n"(fmt_debug_values("z", "w", 1, false, 10))↵    mut IndentWriter ptx ← new_writer()↵    emit_ptx_snippet(mut ptx, "entry_0", 3, 305419896)↵    emit_ptx_snippet(mut ptx, "k\"1", 12, 0)↵    console.out ⇇ "PTX=[\n§]"(ptx.finish())↵    mut IndentWriter log ← new_writer()↵    let string ord ← fmt_eval_order(mut log, 10, 20)↵    console.out ⇇ "ORD=[§] LOG=[§]\n"(ord, log.finish())↵}»
+}
+
+fn rust_diff_harness_source() → string {
+    return «#[path = "fixture_lib.rs"]↵mod fx;↵↵fn main() {↵    println!("M1=[{}]", fx::fmt_mov(0, 0));↵    println!("M2=[{}]", fx::fmt_mov(7, 42));↵    println!("M3=[{}]", fx::fmt_mov(31, -99999));↵    println!("D1=[{}]", fx::fmt_display_types("alpha", &String::from("beta"), true, 'Z'));↵    println!("D2=[{}]", fx::fmt_display_types("", &String::from("ω"), false, 'λ'));↵    let mut h1 = String::new();↵    fx::write_hex_padded(&mut h1, 0);↵    fx::write_hex_padded(&mut h1, 42);↵    fx::write_hex_padded(&mut h1, 0xdeadbeef);↵    println!("H1=[{}]", h1);↵    let mut h2 = String::new();↵    fx::writeln_hex_braces(&mut h2, 255, 10);↵    fx::writeln_hex_braces(&mut h2, 0, 65535);↵    print!("H2=[{}]", h2);↵    println!("HV1=[{}]", fx::fmt_hex_variants(26, 7));↵    println!("HV2=[{}]", fx::fmt_hex_variants(48879, 12345));↵    println!("DBG1=[{}]", fx::fmt_debug_values("a\"b\\c\nd\te", &String::from("ok\r\n"), -17, true, 'A'));↵    println!("DBG2=[{}]", fx::fmt_debug_values("", &String::from("raw"), 0, false, '\''));↵    println!("DBG3=[{}]", fx::fmt_debug_values("x", &String::from("y"), 99, true, '\\'));↵    println!("DBG4=[{}]", fx::fmt_debug_values("z", &String::from("w"), 1, false, '\n'));↵    let mut ptx = String::new();↵    fx::emit_ptx_snippet(&mut ptx, "entry_0", 3, 0x12345678);↵    fx::emit_ptx_snippet(&mut ptx, "k\"1", 12, 0);↵    print!("PTX=[\n{}]", ptx);↵    let mut log = String::new();↵    let ord = fx::fmt_eval_order(&mut log, 10, 20);↵    println!("ORD=[{}] LOG=[{}]", ord, log);↵}↵»
+}
+
+fn run_suite(string faber_bin, string rustc_bin, string root, string tmp_dir) → void ⇥ string {
+    let string llbc_path ← "§/fixtures/charon/fmt_write/fmt_write.llbc.json"(root)
+    let string rs_lib_path ← "§/fixtures/charon/fmt_write/src/lib.rs"(root)
+    let string src_dir ← "§/tools/charon-import/src"(root)
+    copy_text("§/diagnostic.fab"(src_dir), "§/diagnostic.fab"(tmp_dir))
+    copy_text("§/lower_fmt.fab"(src_dir), "§/lower_fmt.fab"(tmp_dir))
+    copy_text(rs_lib_path, "§/fixture_lib.rs"(tmp_dir))
+    let string gen_mod_path ← "§/generated_fmt.fab"(tmp_dir)
+    let string driver_path ← "§/driver.fab"(tmp_dir)
+    write_text(driver_path, lower_driver_source(llbc_path, gen_mod_path))
+    let FmtTestRun drv_res ← run_cmd([faber_bin, "run", "--target", "clif-jit", driver_path])
+    assert_true(drv_res.status ≡ 0, "lower_fmt driver failed:\n§\n§"(drv_res.stdout, drv_res.stderr))
+    assert_true(drv_res.stdout.contains("positive_count=9"), "expected 9 positive lowered fns")
+    assert_true(drv_res.stdout.contains("refused:bad_custom_display:lower:unsupported_custom_formatter"), "missing bad_custom_display refusal")
+    assert_true(drv_res.stdout.contains("refused:bad_format_spec_center:lower:unsupported_format_spec"), "missing bad_format_spec_center refusal")
+    assert_true(drv_res.stdout.contains("refused:bad_format_spec_prec:lower:unsupported_format_spec"), "missing bad_format_spec_prec refusal")
+    assert_true(drv_res.stdout.contains("mixed_refused_count=3"), "expected 3 refusals on mixed crate")
+    let FmtTestRun fmt_write ← run_cmd([faber_bin, "format", "--write", gen_mod_path])
+    assert_true(fmt_write.status ≡ 0, "format --write generated_fmt.fab failed: §"(fmt_write.stderr))
+    let FmtTestRun fmt_chk ← run_cmd([faber_bin, "format", "--check", gen_mod_path])
+    assert_true(fmt_chk.status ≡ 0, "format --check generated_fmt.fab failed: §"(fmt_chk.stderr))
+    let FmtTestRun chk_res ← run_cmd([faber_bin, "check", "--lower", gen_mod_path])
+    assert_true(chk_res.status ≡ 0, "check --lower generated_fmt.fab failed:\n§\n§"(chk_res.stdout, chk_res.stderr))
+
+    # Build & run native Faber CLIF differential harness
+    let string gen_src ← fs.read_file<string>(gen_mod_path) ⊥ ""
+    let string diff_fab_path ← "§/diff_harness.fab"(tmp_dir)
+    let string diff_fab_out ← "§/diff_fab_out"(tmp_dir)
+    let string header_prefix ← «import from "norma:console"» + "\n\n"
+    let string with_console ← gen_src.replace("+++ faber\n", "+++ faber\n§"(header_prefix))
+    write_text(diff_fab_path, with_console + faber_diff_main_source())
+    let FmtTestRun fab_build ← run_cmd([faber_bin, "build", "--target", "clif", "-o", diff_fab_out, diff_fab_path])
+    assert_true(fab_build.status ≡ 0, "faber build diff harness failed:\n§\n§"(fab_build.stdout, fab_build.stderr))
+    let FmtTestRun fab_run ← run_cmd(["§/diff_harness"(diff_fab_out)])
+    assert_true(fab_run.status ≡ 0, "faber diff harness failed:\n§\n§"(fab_run.stdout, fab_run.stderr))
+
+    # Build & run live rustc differential harness
+    let string diff_rs_path ← "§/diff_harness.rs"(tmp_dir)
+    let string diff_rs_bin ← "§/diff_harness_rs"(tmp_dir)
+    write_text(diff_rs_path, rust_diff_harness_source())
+    let FmtTestRun rs_build ← run_cmd([rustc_bin, "--edition", "2021", "-C", "overflow-checks=yes", "-o", diff_rs_bin, diff_rs_path])
+    assert_true(rs_build.status ≡ 0, "rustc build diff harness failed:\n§"(rs_build.stderr))
+    let FmtTestRun rs_run ← run_cmd([diff_rs_bin])
+    assert_true(rs_run.status ≡ 0, "rustc diff harness failed:\n§"(rs_run.stderr))
+    assert_bytes_eq(fab_run.stdout, rs_run.stdout, "rustc vs Faber CLIF fmt_write stdout")
+    console.out ⇇ "lower_fmt_test: PASS (9 lowered, 3 refused, byte-for-byte match § bytes)\n"(rs_run.stdout.length())
+}
+
+main {
+    let string faber_bin ← find_bin("faber") ⊥ ""
+
+    if faber_bin.length() ≡ 0 {
+        panic "could not find faber"
+    }
+
+    let string rustc_bin ← find_bin("rustc") ⊥ ""
+
+    if rustc_bin.length() ≡ 0 {
+        panic "could not find rustc"
+    }
+
+    let FmtTestRun pwd_res ← run_cmd(["/bin/pwd"]) ⊥ FmtTestRun { status ← -1, stdout ← "", stderr ← "" }
+    let string root ← pwd_res.stdout.trim()
+    let FmtTestRun mk_res ← run_cmd(["/usr/bin/mktemp", "-d", "/tmp/charon-lower-fmt-test.XXXXXX"]) ⊥ FmtTestRun { status ← -1, stdout ← "", stderr ← "" }
+
+    if mk_res.status ≢ 0 {
+        panic "lower_fmt_test: mktemp failed"
+    }
+
+    let string tmp_dir ← mk_res.stdout.trim()
+    mut string fail_msg ← ""
+
+    do {
+        run_suite(faber_bin, rustc_bin, root, tmp_dir)
+    }
+    catch err {
+        fail_msg ← "§"(err)
+    }
+
+    cleanup_temp(tmp_dir)
+
+    if fail_msg.length() ≻ 0 {
+        panic "lower_fmt_test failed: §"(fail_msg)
+    }
+}
