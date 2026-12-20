@@ -99,6 +99,16 @@ fn host_lir_cache_isolates_legacy_schema_1_and_canonical_format_1() {
 
     let pkg = PackageInstanceId::new("lir-iso", "0.1.0", "root").expect("pkg");
     let module = LogicalModuleId::new(pkg, "src/main.fab").expect("module");
+    let abi = HostLirAbiProfile::clif_host();
+    let target_features: std::collections::BTreeSet<String> = radix_lir::Target::clif_host()
+        .features
+        .into_iter()
+        .map(|f| f.name().to_owned())
+        .collect();
+    assert_eq!(
+        abi.features, target_features,
+        "HostLirAbiProfile::clif_host() must match radix_lir::Target::clif_host()"
+    );
     let legacy_inputs = HostLirCacheKeyInputs {
         cache_schema_version: HOST_LIR_CACHE_SCHEMA_VERSION,
         wire_family: HostLirWireFamily::Legacy,
@@ -110,7 +120,7 @@ fn host_lir_cache_isolates_legacy_schema_1_and_canonical_format_1() {
         producer_build_identity: Some("test-build-sha".to_owned()),
         edition: "balbus".to_owned(),
         target_id: "clif-host".to_owned(),
-        abi: HostLirAbiProfile::clif_host(),
+        abi,
         lowering: HostLirLoweringSettings::default(),
         package_transport: false,
     };

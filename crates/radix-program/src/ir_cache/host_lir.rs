@@ -123,6 +123,7 @@ impl HostLirAbiProfile {
                 "float-32".to_owned(),
                 "float-64".to_owned(),
                 "fma".to_owned(),
+                "func-addr".to_owned(),
                 "i128-arith".to_owned(),
                 "int-64".to_owned(),
                 "int-div".to_owned(),
