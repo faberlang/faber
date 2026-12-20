@@ -241,6 +241,7 @@ pub fn decode_hir_function(
         is_pure: boolean(&flags[3])?,
         is_readonly: boolean(&flags[4])?,
         is_static: boolean(&flags[5])?,
+        is_arena: false,
         is_kernel: boolean(&flags[6])?,
         field_walk_template: boolean(&flags[7])?,
         field_walk_instance: boolean(&flags[8])?,

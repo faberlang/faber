@@ -11,7 +11,7 @@ impl Parser {
         let params = self.parse_closure_param_list_until(&TokenKind::RParen)?;
         self.expect_issue(&TokenKind::RParen, DiagnosticId::ClosureParametersEnd)?;
         let (is_capturing, is_pure, is_readonly, is_static) =
-            self.parse_callable_purity_modifiers()?;
+            self.parse_callable_purity_modifiers(DiagnosticId::ArenaOnClosure)?;
         let (ret, err) = self.parse_optional_closure_signature()?;
         let body = if self.check(&TokenKind::LBrace) {
             ClosureBody::Block(self.parse_block()?)

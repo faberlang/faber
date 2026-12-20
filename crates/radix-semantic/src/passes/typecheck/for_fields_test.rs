@@ -1394,6 +1394,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
         is_pure: false,
         is_readonly: false,
         is_static: false,
+        is_arena: false,
     };
 
     let resolver = crate::Resolver::new();
@@ -1718,6 +1719,7 @@ mod reduction_prelude_remap_test {
             is_pure: false,
             is_readonly: false,
             is_static: false,
+            is_arena: false,
         };
 
         let resolver = Resolver::new();

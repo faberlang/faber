@@ -79,6 +79,7 @@ fn sexp_module_fixture() -> (HirModule, Interner) {
         is_pure: true,
         is_readonly: true,
         is_static: false,
+        is_arena: false,
         is_kernel: true,
         test: Some(HirTestMetadata {
             is_async: true,

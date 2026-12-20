@@ -212,8 +212,13 @@ fn non_number_is_a_tokenless_literal_registry_row() {
 }
 
 #[test]
-fn allocator_kind_names_are_not_keywords() {
-    assert!(lookup_keyword_spec("arena").is_none());
+fn allocator_kind_names_remain_identifiers() {
+    let arena = lookup_keyword_spec("arena").expect("arena is a contextual function modifier");
+    assert!(arena.token_kind.is_none());
+    assert!(matches!(
+        arena.scope,
+        KeywordScope::Contextual(owners) if owners == [crate::KeywordOwner::FunctionModifier]
+    ));
     assert!(lookup_keyword_spec("page").is_none());
 
     let result = lex("sit _ arena ← page");
@@ -224,6 +229,7 @@ fn allocator_kind_names_are_not_keywords() {
         .count();
     // `fixum` is tokenless since Batch E, so it also counts as an identifier.
     assert_eq!(idents, 3);
+    assert!(!result.reader_keyword_latin_keys.contains_key("arena"));
 }
 
 #[test]

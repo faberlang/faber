@@ -610,6 +610,10 @@ pub struct HirFunction {
     #[serde(default)]
     pub is_static: bool,
 
+    /// Authored contextual postfix `arena` function/method modifier.
+    #[serde(default)]
+    pub is_arena: bool,
+
     /// Device classification (`@ nucleum`), shared by every device lane.
     /// Launch eligibility is the visibility gate, not this bit.
     pub is_kernel: bool,
