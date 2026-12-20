@@ -176,6 +176,16 @@ fn count_lines(path: &Path) -> usize {
     fs::read_to_string(path).map_or(0, |text| text.lines().count())
 }
 
+fn blob_file_path(
+    root: &Path,
+    digest: &radix::program::ir_cache::PayloadDigest,
+) -> std::path::PathBuf {
+    let hex = digest.sha256.as_str();
+    root.join("blobs")
+        .join(&hex[..2])
+        .join(format!("{hex}.blob"))
+}
+
 fn find_first_blob_file(blobs_dir: &Path) -> std::path::PathBuf {
     let mut stack = vec![blobs_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -288,7 +298,46 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     );
     assert_eq!(cold_counts["plugin"]["launches"], 1);
 
-    // 3. Warm opt-in run: skips BOTH preflight AND prepare/HIR encode, invokes plugin once.
+    // 2b. Warm opt-in run with unchanged emitter binary: L1 zero-spawn hit.
+    let emit_l1_counts_path = dir.path().join("emit-l1.json");
+    let emit_l1_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &emit_l1_counts_path)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(
+        emit_l1_out.status.success(),
+        "emit L1 warm failed: {}",
+        String::from_utf8_lossy(&emit_l1_out.stderr)
+    );
+    assert_eq!(emit_l1_out.stdout, baseline_out.stdout);
+    assert_eq!(emit_l1_out.stderr, baseline_out.stderr);
+    let emit_l1_counts = read_counts(&emit_l1_counts_path);
+    assert_eq!(emit_l1_counts["ir_cache"]["enabled"], true);
+    assert_eq!(emit_l1_counts["ir_cache"]["exact_hits"], 1);
+    assert_eq!(emit_l1_counts["ir_cache"]["exact_misses"], 0);
+    assert_eq!(emit_l1_counts["ir_cache"]["generations_published"], 0);
+    assert_eq!(emit_l1_counts["ir_cache"]["blobs_written"], 0);
+    assert_eq!(emit_l1_counts["ir_cache"]["blobs_deduped"], 0);
+    assert_eq!(emit_l1_counts["ir_cache"]["blobs_replaced_corrupt"], 0);
+    assert_eq!(emit_l1_counts["preflight"]["analyses"], 0);
+    assert_eq!(emit_l1_counts["preflight"]["modules_analyzed"], 0);
+    assert_eq!(emit_l1_counts["prepare"]["analyses"], 0);
+    assert_eq!(emit_l1_counts["prepare"]["modules_analyzed"], 0);
+    assert_eq!(emit_l1_counts["prepare"]["hir_snapshots_encoded"], 0);
+    assert_eq!(emit_l1_counts["decodes"]["hir_document_decodes"], 0);
+    assert_eq!(emit_l1_counts["decodes"]["hir_artifact_validations"], 0);
+    assert_eq!(emit_l1_counts["transport"]["document_writes"], 0);
+    assert_eq!(emit_l1_counts["transport"]["manifest_writes"], 0);
+    assert_eq!(emit_l1_counts["transport"]["transport_bytes_written"], 0);
+    assert_eq!(emit_l1_counts["plugin"]["launches"], 0);
+    assert_eq!(count_lines(&sentinel), 2);
+
+    // 3. Warm opt-in run with updated emitter script (changes emitter_sha256, invalidating L1
+    // `outputs/`): falls back to L2 transport staging, skips BOTH preflight AND prepare/HIR encode,
+    // and invokes plugin once with transport directory parity.
     write_wasm_plugin(
         &plugin_dir,
         &MockPluginOpts {
@@ -352,7 +401,8 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
         "expected no lingering pins: {remaining_pins:?}"
     );
 
-    // 4. Build route also populates and hits warm cleanly.
+    // 4. Build route populates cold, serves L1 zero-spawn warm hit with byte-exact directory
+    // parity, and still stages L2 transport when `outputs/` is absent.
     let out_dir = dir.path().join("out");
     fs::create_dir_all(&out_dir).unwrap();
     let build_cold_counts = dir.path().join("build-cold.json");
@@ -372,13 +422,17 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     let bc = read_counts(&build_cold_counts);
     assert_eq!(bc["ir_cache"]["exact_hits"], 0);
     assert_eq!(bc["ir_cache"]["generations_published"], 1);
+    assert_eq!(bc["plugin"]["launches"], 1);
+    let build_cold_files = read_dir_bytes(&out_dir);
 
+    let build_warm_dir = dir.path().join("out-warm");
+    fs::create_dir_all(&build_warm_dir).unwrap();
     let build_warm_counts = dir.path().join("build-warm.json");
     let build_warm = faber_cmd(&plugin_dir)
         .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &build_warm_counts)
         .args(["build", "--target", "wasm", "--package", "-o"])
-        .arg(&out_dir)
+        .arg(&build_warm_dir)
         .arg(&pkg)
         .output()
         .unwrap();
@@ -387,17 +441,63 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
         "build warm failed: {}",
         String::from_utf8_lossy(&build_warm.stderr)
     );
+    assert_eq!(build_warm.stderr, build_cold.stderr);
     let bw = read_counts(&build_warm_counts);
     assert_eq!(bw["ir_cache"]["exact_hits"], 1);
+    assert_eq!(bw["ir_cache"]["exact_misses"], 0);
     assert_eq!(bw["ir_cache"]["blobs_written"], 0);
     assert_eq!(bw["ir_cache"]["generations_published"], 0);
     assert_eq!(bw["preflight"]["analyses"], 0);
     assert_eq!(bw["prepare"]["analyses"], 0);
     assert_eq!(bw["prepare"]["hir_snapshots_encoded"], 0);
-    assert_eq!(bw["transport"]["document_writes"], 4);
-    assert_eq!(bw["transport"]["manifest_writes"], 1);
+    assert_eq!(bw["transport"]["document_writes"], 0);
+    assert_eq!(bw["transport"]["manifest_writes"], 0);
+    assert_eq!(bw["transport"]["transport_bytes_written"], 0);
     assert_eq!(bw["transport"]["persisted_writes"], 1);
-    assert_eq!(bw["plugin"]["launches"], 1);
+    assert_eq!(bw["plugin"]["launches"], 0);
+    assert_eq!(read_dir_bytes(&build_warm_dir), build_cold_files);
+    assert_eq!(count_lines(&sentinel), 4);
+
+    // Removing `outputs/` forces L2 transport staging on the build route with byte-exact parity.
+    fs::remove_dir_all(cache_root(&pkg).join("outputs")).unwrap();
+    let build_l2_dir = dir.path().join("out-l2");
+    fs::create_dir_all(&build_l2_dir).unwrap();
+    let build_l2_counts = dir.path().join("build-l2.json");
+    let build_l2 = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &build_l2_counts)
+        .args(["build", "--target", "wasm", "--package", "-o"])
+        .arg(&build_l2_dir)
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(
+        build_l2.status.success(),
+        "build L2 failed: {}",
+        String::from_utf8_lossy(&build_l2.stderr)
+    );
+    assert_eq!(build_l2.stderr, build_cold.stderr);
+    let bl2 = read_counts(&build_l2_counts);
+    assert_eq!(bl2["ir_cache"]["exact_hits"], 1);
+    assert_eq!(bl2["ir_cache"]["exact_misses"], 0);
+    assert_eq!(bl2["ir_cache"]["blobs_written"], 0);
+    assert_eq!(bl2["ir_cache"]["generations_published"], 0);
+    assert_eq!(bl2["preflight"]["analyses"], 0);
+    assert_eq!(bl2["prepare"]["analyses"], 0);
+    assert_eq!(bl2["prepare"]["hir_snapshots_encoded"], 0);
+    assert_eq!(bl2["transport"]["document_writes"], 4);
+    assert_eq!(bl2["transport"]["manifest_writes"], 1);
+    assert_eq!(bl2["transport"]["persisted_writes"], 1);
+    assert_eq!(bl2["plugin"]["launches"], 1);
+    assert_eq!(read_dir_bytes(&build_l2_dir), build_cold_files);
+    assert_eq!(count_lines(&sentinel), 5);
+    let remaining_pins: Vec<_> = fs::read_dir(&pins_dir)
+        .map(|it| it.collect::<Result<Vec<_>, _>>().unwrap())
+        .unwrap_or_default();
+    assert!(
+        remaining_pins.is_empty(),
+        "expected no lingering pins: {remaining_pins:?}"
+    );
 }
 
 #[test]
@@ -585,7 +685,14 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
     let plugin_dir = dir.path().join("bin");
     fs::create_dir_all(&plugin_dir).unwrap();
     write_diamond_package(&pkg, 2);
-    write_wasm_plugin(&plugin_dir, &MockPluginOpts::default());
+    let sentinel = dir.path().join("tamper-launches");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            sentinel: Some(&sentinel),
+            ..Default::default()
+        },
+    );
 
     let cold_out = faber_cmd(&plugin_dir)
         .env(IR_CACHE_ENV, "1")
@@ -594,14 +701,47 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
         .output()
         .unwrap();
     assert!(cold_out.status.success());
+    assert_eq!(count_lines(&sentinel), 1);
 
-    // Tamper with a cached blob on disk.
-    let blob_path = find_first_blob_file(&cache_root(&pkg).join("blobs"));
-    let mut bytes = fs::read(&blob_path).unwrap();
-    bytes[0] ^= 0xff;
-    fs::write(&blob_path, bytes).unwrap();
+    // Pick a deterministic HIR module blob so admission metadata validation still succeeds.
+    let store = radix::program::ir_cache::GenerationStore::new(cache_root(&pkg));
+    let pinned = store.open_pinned_generation().unwrap().unwrap();
+    let meta = radix::program::ir_cache::load_validated_package_metadata(&pinned).unwrap();
+    let hir_blob_digest = meta.admission_record.manifest_metadata.modules[0]
+        .payload_digest
+        .clone();
+    drop(pinned);
+    let hir_blob_path = blob_file_path(&cache_root(&pkg), &hir_blob_digest);
+    let original_hir_bytes = fs::read(&hir_blob_path).unwrap();
+    let mut tampered_hir_bytes = original_hir_bytes.clone();
+    tampered_hir_bytes[0] ^= 0xff;
+    fs::write(&hir_blob_path, &tampered_hir_bytes).unwrap();
 
-    // Next run: safe miss, cold fallback, succeeds, heals cache.
+    // 1. Corrupt HIR blob WITH L1 `outputs/` intact: independently verified L1 artifact is served
+    // directly with zero plugin launch and byte-exact parity.
+    let l1_counts_path = dir.path().join("l1-with-corrupt-hir.json");
+    let l1_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &l1_counts_path)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(
+        l1_out.status.success(),
+        "L1 hit with corrupt HIR blob failed: {}",
+        String::from_utf8_lossy(&l1_out.stderr)
+    );
+    assert_eq!(l1_out.stdout, cold_out.stdout);
+    assert_eq!(l1_out.stderr, cold_out.stderr);
+    let l1_counts = read_counts(&l1_counts_path);
+    assert_eq!(l1_counts["ir_cache"]["exact_hits"], 1);
+    assert_eq!(l1_counts["transport"]["document_writes"], 0);
+    assert_eq!(l1_counts["plugin"]["launches"], 0);
+    assert_eq!(count_lines(&sentinel), 1);
+
+    // 2. Corrupt HIR blob WITHOUT `outputs/`: fails closed, rebuilds cleanly, and heals blob.
+    fs::remove_dir_all(cache_root(&pkg).join("outputs")).unwrap();
     let heal_counts_path = dir.path().join("heal.json");
     let heal_out = faber_cmd(&plugin_dir)
         .env(IR_CACHE_ENV, "1")
@@ -612,18 +752,29 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
         .unwrap();
     assert!(
         heal_out.status.success(),
-        "tamper fallback failed: {}",
+        "tamper fallback without outputs failed: {}",
         String::from_utf8_lossy(&heal_out.stderr)
     );
     assert_eq!(heal_out.stdout, cold_out.stdout);
+    assert_eq!(heal_out.stderr, cold_out.stderr);
     let heal_counts = read_counts(&heal_counts_path);
     assert_eq!(heal_counts["ir_cache"]["exact_hits"], 0);
     assert_eq!(heal_counts["ir_cache"]["exact_misses"], 1);
     assert_eq!(heal_counts["ir_cache"]["generations_published"], 1);
+    assert!(
+        heal_counts["ir_cache"]["blobs_replaced_corrupt"]
+            .as_u64()
+            .unwrap()
+            >= 1,
+        "expected corrupt HIR blob replacement: {heal_counts}"
+    );
     assert_eq!(heal_counts["preflight"]["analyses"], 1);
     assert_eq!(heal_counts["prepare"]["analyses"], 0);
+    assert_eq!(heal_counts["plugin"]["launches"], 1);
+    assert_eq!(count_lines(&sentinel), 2);
+    assert_eq!(fs::read(&hir_blob_path).unwrap(), original_hir_bytes);
 
-    // Subsequent run: warm hit again!
+    // Subsequent run: L1 zero-spawn hit again!
     let warm_counts_path = dir.path().join("warm-after-heal.json");
     let warm_out = faber_cmd(&plugin_dir)
         .env(IR_CACHE_ENV, "1")
@@ -633,11 +784,102 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
         .output()
         .unwrap();
     assert!(warm_out.status.success());
+    assert_eq!(warm_out.stdout, cold_out.stdout);
+    assert_eq!(warm_out.stderr, cold_out.stderr);
     let warm_counts = read_counts(&warm_counts_path);
     assert_eq!(warm_counts["ir_cache"]["exact_hits"], 1);
     assert_eq!(warm_counts["preflight"]["analyses"], 0);
     assert_eq!(warm_counts["prepare"]["analyses"], 0);
     assert_eq!(warm_counts["prepare"]["hir_snapshots_encoded"], 0);
+    assert_eq!(warm_counts["transport"]["document_writes"], 0);
+    assert_eq!(warm_counts["plugin"]["launches"], 0);
+    assert_eq!(count_lines(&sentinel), 2);
+
+    // 3. Corrupt `outputs/` blob: falls back to L2 HIR transport + plugin emission, matches
+    // clean output byte-for-byte, and heals the corrupt L1 blob.
+    let output_blob_path = find_first_blob_file(&cache_root(&pkg).join("outputs/blobs"));
+    let original_output_blob = fs::read(&output_blob_path).unwrap();
+    let mut tampered_output_blob = original_output_blob.clone();
+    tampered_output_blob[0] ^= 0xff;
+    fs::write(&output_blob_path, &tampered_output_blob).unwrap();
+
+    let out_blob_counts_path = dir.path().join("corrupt-output-blob.json");
+    let out_blob_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &out_blob_counts_path)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(
+        out_blob_out.status.success(),
+        "corrupt output blob fallback failed: {}",
+        String::from_utf8_lossy(&out_blob_out.stderr)
+    );
+    assert_eq!(out_blob_out.stdout, cold_out.stdout);
+    assert_eq!(out_blob_out.stderr, cold_out.stderr);
+    let out_blob_counts = read_counts(&out_blob_counts_path);
+    assert_eq!(out_blob_counts["ir_cache"]["exact_hits"], 1);
+    assert_eq!(out_blob_counts["preflight"]["analyses"], 0);
+    assert_eq!(out_blob_counts["prepare"]["analyses"], 0);
+    assert_eq!(out_blob_counts["prepare"]["hir_snapshots_encoded"], 0);
+    assert_eq!(out_blob_counts["transport"]["document_writes"], 4);
+    assert_eq!(out_blob_counts["transport"]["manifest_writes"], 1);
+    assert_eq!(out_blob_counts["plugin"]["launches"], 1);
+    assert_eq!(count_lines(&sentinel), 3);
+    assert_eq!(fs::read(&output_blob_path).unwrap(), original_output_blob);
+
+    // 4. Corrupt `outputs/` index: falls back to L2 HIR transport + plugin emission, matches
+    // clean output byte-for-byte, and restores L1 zero-spawn hits.
+    let index_dir = cache_root(&pkg).join("outputs/index");
+    let index_path = fs::read_dir(&index_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_file())
+        .expect("expected emitted output index file");
+    fs::write(&index_path, b"{corrupt-index").unwrap();
+
+    let out_index_counts_path = dir.path().join("corrupt-output-index.json");
+    let out_index_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &out_index_counts_path)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(
+        out_index_out.status.success(),
+        "corrupt output index fallback failed: {}",
+        String::from_utf8_lossy(&out_index_out.stderr)
+    );
+    assert_eq!(out_index_out.stdout, cold_out.stdout);
+    assert_eq!(out_index_out.stderr, cold_out.stderr);
+    let out_index_counts = read_counts(&out_index_counts_path);
+    assert_eq!(out_index_counts["ir_cache"]["exact_hits"], 1);
+    assert_eq!(out_index_counts["preflight"]["analyses"], 0);
+    assert_eq!(out_index_counts["prepare"]["analyses"], 0);
+    assert_eq!(out_index_counts["prepare"]["hir_snapshots_encoded"], 0);
+    assert_eq!(out_index_counts["transport"]["document_writes"], 4);
+    assert_eq!(out_index_counts["transport"]["manifest_writes"], 1);
+    assert_eq!(out_index_counts["plugin"]["launches"], 1);
+    assert_eq!(count_lines(&sentinel), 4);
+
+    let final_l1_counts_path = dir.path().join("final-l1.json");
+    let final_l1_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &final_l1_counts_path)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(final_l1_out.status.success());
+    assert_eq!(final_l1_out.stdout, cold_out.stdout);
+    assert_eq!(final_l1_out.stderr, cold_out.stderr);
+    let final_l1_counts = read_counts(&final_l1_counts_path);
+    assert_eq!(final_l1_counts["ir_cache"]["exact_hits"], 1);
+    assert_eq!(final_l1_counts["transport"]["document_writes"], 0);
+    assert_eq!(final_l1_counts["plugin"]["launches"], 0);
+    assert_eq!(count_lines(&sentinel), 4);
 }
 
 #[test]
