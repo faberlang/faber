@@ -2,9 +2,13 @@
 locale = "en"
 
 +++ faber
-# Shared mutable Schema-1 LIR IR and `+++ sexp lir` parser for the pure-Faber direct-ISA emitter.
+# Shared mutable Schema-1 LIR IR and `faber:lir` adapter for the pure-Faber direct-ISA emitter.
 
-import from "norma:sexp"
+import from "faber:lir" let lir_codec
+import from "faber:lir/ir" let lir_ir
+import from "faber:lir/program" let lir_prog
+import from "faber:lir/types" let lir_types
+import from "faber:lir/validate" let lir_val
 
 @ public
 class LirSlot {
@@ -324,22 +328,6 @@ fn order_blocks(LirFunc f) → list<int> {
     return ordered
 }
 
-fn head_sym(sexp.Tree t, int node_id) → string {
-    if node_id ≺ 0 or ¬ sexp.is_list(t, node_id) ∴ ""
-
-    let list<int> ks ← sexp.kids_of(t, node_id)
-
-    if ks.length() ≡ 0 ∴ ""
-
-    return sexp.text(t, ks[0])
-}
-
-fn unquote(string s) → string {
-    if s.length() ≽ 2 and s.starts_with(«"») and s.ends_with(«"») ∴ s.slice(1, s.length() - 1) ⊥ s
-
-    return s
-}
-
 @ public
 fn sanitize_symbol(string name) → string {
     mut string out ← ""
@@ -382,150 +370,197 @@ fn check_scalar_int_func(LirFunc f) → void ⇥ string {
     }
 }
 
-fn parse_signed_int(string raw) → int ⇥ string {
-    mut string s ← raw.trim()
-
-    if s.starts_with("+") then s ← s.slice(1, s.length()) ⊥ s
-
-    if s.length() ≡ 0 then throw "invalid integer literal: " + raw
-
-    let int ∪ none parsed ← s ↦ int
-
-    if parsed ⊨ int {
-        let int val ↤ parsed
-        return val
+fn format_codec_error(lir_types.CodecError err) → string {
+    match err {
+        case UnsupportedSchema let version then return "unsupported LIR schema version § (expected 1)"(version)
+        case _ then return lir_codec.format_codec_error(err)
     }
-
-    throw "invalid integer literal: " + raw
 }
 
-fn parse_volatile(sexp.Tree t, int node_id) → bool {
-    if sexp.is_list(t, node_id) ∴ head_sym(t, node_id) ≡ "volatile"
+fn val_name(int id) → string ∴ "v§"(id)
 
-    return sexp.text(t, node_id) ≡ "volatile"
+fn block_name(int id) → string ∴ "bb§"(id)
+
+fn slot_name(int id) → string ∴ "s§"(id)
+
+fn fn_name(int id) → string ∴ "fn§"(id)
+
+fn map_val_names(list<int> ids) → list<string> {
+    mut list<string> out ← []
+
+    for from ids let id {
+        out.append(val_name(id))
+    }
+
+    return out
 }
 
-fn parse_inst(sexp.Tree t, int item) → LirInst ⇥ string {
-    let list<int> iks ← sexp.kids_of(t, item)
+fn map_tys(list<lir_types.Ty> tys) → list<string> {
+    mut list<string> out ← []
 
-    if iks.length() ≺ 3 then throw "malformed (inst ...) form"
-
-    let list<int> rks ← sexp.kids_of(t, iks[1])
-
-    if rks.length() ≺ 1 or sexp.text(t, rks[0]) ≢ "res" then throw "malformed (res ...) in inst"
-
-    let int op_node ← iks[2]
-    let list<int> oks ← sexp.kids_of(t, op_node)
-
-    if oks.length() ≺ 1 then throw "empty op form in inst"
-
-    let string op_head ← sexp.text(t, oks[0])
-    mut LirInst inst ← make_inst(op_head)
-
-    if rks.length() ≻ 1 {
-        for range 1 ‥ rks.length() let ridx {
-            let list<int> pair ← sexp.kids_of(t, rks[ridx])
-
-            if pair.length() ≺ 2 then throw "malformed result pair in inst"
-
-            inst.res_names.append(sexp.text(t, pair[0]))
-            inst.res_tys.append(sexp.text(t, pair[1]))
-        }
+    for from tys let ty {
+        out.append(lir_types.ty_name(ty))
     }
 
-    if op_head ≡ "const" {
-        if oks.length() ≺ 2 then throw "malformed const op"
+    return out
+}
 
-        let list<int> cks ← sexp.kids_of(t, oks[1])
-
-        if cks.length() ≺ 1 then throw "malformed const value"
-
-        let string cty ← sexp.text(t, cks[0])
-        inst.subop ← cty
-
-        if cty ≡ "i8" or cty ≡ "i16" or cty ≡ "i32" or cty ≡ "i64" {
-            if cks.length() ≺ 2 then throw "missing const integer operand"
-
-            inst.imm ← parse_signed_int(sexp.text(t, cks[1]))
-        }
-        elif cty ≡ "null-ptr" then inst.imm ← 0
-        else then throw "unsupported const type: " + cty
+fn convert_op_name(lir_ir.ConvertOp op) → string ⇥ string {
+    match op {
+        case SExt then return "sext"
+        case ZExt then return "zext"
+        case lir_ir.ConvertOp.Trunc then return "trunc"
+        case Bitcast then return "bitcast"
+        case SIntToFloat then throw "unsupported convert op in pure-Faber ISA emitter: sitofp"
+        case UIntToFloat then throw "unsupported convert op in pure-Faber ISA emitter: uitofp"
+        case FloatToSInt let ? then throw "unsupported convert op in pure-Faber ISA emitter: fptosi"
+        case FloatToUInt let ? then throw "unsupported convert op in pure-Faber ISA emitter: fptoui"
+        case FloatPromote then throw "unsupported convert op in pure-Faber ISA emitter: fpromote"
+        case FloatDemote then throw "unsupported convert op in pure-Faber ISA emitter: fdemote"
     }
-    elif op_head ≡ "stack.addr" {
-        if oks.length() ≺ 2 then throw "malformed stack.addr op"
+}
 
-        inst.a ← sexp.text(t, oks[1])
+fn convert_inst(lir_ir.Inst src) → LirInst ⇥ string {
+    mut LirInst inst ← make_inst("")
+
+    for from src.results let res {
+        inst.res_names.append(val_name(res.val))
+        inst.res_tys.append(lir_types.ty_name(res.ty))
     }
-    elif op_head ≡ "load" {
-        if oks.length() ≺ 4 then throw "malformed load op"
 
-        inst.ty ← sexp.text(t, oks[1])
-        inst.a ← sexp.text(t, oks[2])
-        inst.disp ← parse_signed_int(sexp.text(t, oks[3]))
+    match src.op {
+        case Const let value {
+            inst.op ← "const"
 
-        if oks.length() ≽ 5 then inst.volatile ← parse_volatile(t, oks[4])
-    }
-    elif op_head ≡ "store" {
-        if oks.length() ≺ 4 then throw "malformed store op"
-
-        inst.a ← sexp.text(t, oks[1])
-        inst.disp ← parse_signed_int(sexp.text(t, oks[2]))
-        inst.b ← sexp.text(t, oks[3])
-
-        if oks.length() ≽ 5 then inst.volatile ← parse_volatile(t, oks[4])
-    }
-    elif op_head ≡ "int" or op_head ≡ "int.ovf" or op_head ≡ "bit" or op_head ≡ "cmp" {
-        if oks.length() ≺ 4 then throw "malformed binary op: " + op_head
-
-        inst.subop ← sexp.text(t, oks[1])
-        inst.a ← sexp.text(t, oks[2])
-        inst.b ← sexp.text(t, oks[3])
-    }
-    elif op_head ≡ "bitnot" {
-        if oks.length() ≺ 2 then throw "malformed bitnot op"
-
-        inst.a ← sexp.text(t, oks[1])
-    }
-    elif op_head ≡ "select" {
-        if oks.length() ≺ 4 then throw "malformed select op"
-
-        inst.a ← sexp.text(t, oks[1])
-        inst.b ← sexp.text(t, oks[2])
-        inst.c ← sexp.text(t, oks[3])
-    }
-    elif op_head ≡ "convert" {
-        if oks.length() ≺ 4 then throw "malformed convert op"
-
-        inst.subop ← sexp.text(t, oks[1])
-        inst.a ← sexp.text(t, oks[2])
-        inst.ty ← sexp.text(t, oks[3])
-    }
-    elif op_head ≡ "call" {
-        if oks.length() ≺ 2 then throw "malformed call op"
-
-        inst.a ← sexp.text(t, oks[1])
-
-        if oks.length() ≻ 2 {
-            for range 2 ‥ oks.length() let aidx {
-                inst.call_args.append(sexp.text(t, oks[aidx]))
+            match value {
+                case lir_ir.Constant.I8 let v {
+                    inst.subop ← "i8"
+                    inst.imm ← v
+                }
+                case lir_ir.Constant.I16 let v {
+                    inst.subop ← "i16"
+                    inst.imm ← v
+                }
+                case lir_ir.Constant.I32 let v {
+                    inst.subop ← "i32"
+                    inst.imm ← v
+                }
+                case lir_ir.Constant.I64 let v {
+                    inst.subop ← "i64"
+                    inst.imm ← v
+                }
+                case NullPtr {
+                    inst.subop ← "null-ptr"
+                    inst.imm ← 0
+                }
+                case lir_ir.Constant.I128 let ? then throw "unsupported const type: i128"
+                case lir_ir.Constant.F32 let ? then throw "unsupported const type: f32"
+                case lir_ir.Constant.F64 let ? then throw "unsupported const type: f64"
             }
         }
+        case IntBin let op, lhs, rhs {
+            inst.op ← "int"
+            inst.subop ← lir_ir.int_bin_name(op)
+            inst.a ← val_name(lhs)
+            inst.b ← val_name(rhs)
+        }
+        case IntBinOvf let op, lhs, rhs {
+            inst.op ← "int.ovf"
+            inst.subop ← lir_ir.int_ovf_name(op)
+            inst.a ← val_name(lhs)
+            inst.b ← val_name(rhs)
+        }
+        case IntBinSat let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: int.sat"
+        case FloatBin let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: float"
+        case Fma let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: fma"
+        case Bit let op, lhs, rhs {
+            inst.op ← "bit"
+            inst.subop ← lir_ir.bit_name(op)
+            inst.a ← val_name(lhs)
+            inst.b ← val_name(rhs)
+        }
+        case BitNot let val {
+            inst.op ← "bitnot"
+            inst.a ← val_name(val)
+        }
+        case Cmp let op, lhs, rhs {
+            if lir_ir.cmp_is_float(op) then throw "unsupported float cmp op in pure-Faber ISA emitter: " + lir_ir.cmp_name(op)
+
+            inst.op ← "cmp"
+            inst.subop ← lir_ir.cmp_name(op)
+            inst.a ← val_name(lhs)
+            inst.b ← val_name(rhs)
+        }
+        case Select let cond, when_true, when_false {
+            inst.op ← "select"
+            inst.a ← val_name(cond)
+            inst.b ← val_name(when_true)
+            inst.c ← val_name(when_false)
+        }
+        case Convert let op, src_val, dst {
+            inst.op ← "convert"
+            inst.subop ← convert_op_name(op)
+            inst.a ← val_name(src_val)
+            inst.ty ← lir_types.ty_name(dst)
+        }
+        case StackAddr let slot {
+            inst.op ← "stack.addr"
+            inst.a ← slot_name(slot)
+        }
+        case DataAddr let ? then throw "unsupported LIR op in pure-Faber ISA emitter: data.addr"
+        case PtrAdd let ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: ptr.add"
+        case lir_ir.Op.Load let addr, offset, ty, flags {
+            inst.op ← "load"
+            inst.ty ← lir_types.ty_name(ty)
+            inst.a ← val_name(addr)
+            inst.disp ← offset
+            inst.volatile ← flags.volatile
+        }
+        case lir_ir.Op.Store let addr, offset, val, flags {
+            inst.op ← "store"
+            inst.a ← val_name(addr)
+            inst.disp ← offset
+            inst.b ← val_name(val)
+            inst.volatile ← flags.volatile
+        }
+        case Fence let ? then throw "unsupported LIR op in pure-Faber ISA emitter: fence"
+        case MemCopy let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: memcpy"
+        case MemZero let ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: memzero"
+        case Call let func, args {
+            inst.op ← "call"
+            inst.a ← fn_name(func)
+            inst.call_args ← map_val_names(args)
+        }
+        case CallImport let ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: call.import"
+        case CallIndirect let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: call.indirect"
+        case Atomic let ?, ?, ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: atomic"
     }
-    else then throw "unsupported LIR op in pure-Faber ISA emitter: " + op_head
 
     return inst
 }
 
-fn parse_block(sexp.Tree t, int node) → LirBlock ⇥ string {
-    let list<int> bks ← sexp.kids_of(t, node)
-
-    if bks.length() ≺ 2 then throw "malformed (block ...) form"
-
-    let string bname ← sexp.text(t, bks[1])
+fn convert_block(lir_ir.Block src) → LirBlock ⇥ string {
     mut bool is_cold ← false
+
+    match src.hint {
+        case Cold then is_cold ← true
+        case Normal then is_cold ← false
+    }
+
     mut list<string> pnames ← []
     mut list<string> ptys ← []
+
+    for from src.params let p {
+        pnames.append(val_name(p.val))
+        ptys.append(lir_types.ty_name(p.ty))
+    }
+
     mut list<LirInst> insts ← []
+
+    for from src.insts let src_inst {
+        insts.append(convert_inst(src_inst))
+    }
+
     mut string term_op ← ""
     mut string term_cond ← ""
     mut string term_t1 ← ""
@@ -536,262 +571,83 @@ fn parse_block(sexp.Tree t, int node) → LirBlock ⇥ string {
     mut string term_trap_kind ← ""
     mut int term_trap_site ← 0
 
-    if bks.length() ≻ 2 {
-        for range 2 ‥ bks.length() let bidx {
-            let int item ← bks[bidx]
-            let string itag ← head_sym(t, item)
-
-            if itag ≡ "hint" {
-                let list<int> hks ← sexp.kids_of(t, item)
-
-                if hks.length() ≽ 2 and sexp.text(t, hks[1]) ≡ "cold" then is_cold ← true
-            }
-            elif itag ≡ "params" {
-                let list<int> pks ← sexp.kids_of(t, item)
-
-                if pks.length() ≻ 1 {
-                    for range 1 ‥ pks.length() let pidx {
-                        let list<int> pair ← sexp.kids_of(t, pks[pidx])
-
-                        if pair.length() ≺ 2 then throw "malformed block param pair"
-
-                        pnames.append(sexp.text(t, pair[0]))
-                        ptys.append(sexp.text(t, pair[1]))
-                    }
-                }
-            }
-            elif itag ≡ "inst" then insts.append(parse_inst(t, item))
-            elif itag ≡ "br" {
-                let list<int> tks ← sexp.kids_of(t, item)
-
-                if tks.length() ≺ 4 then throw "malformed br terminator"
-
-                let list<int> then_ks ← sexp.kids_of(t, tks[2])
-                let list<int> else_ks ← sexp.kids_of(t, tks[3])
-
-                if then_ks.length() ≺ 1 or else_ks.length() ≺ 1 then throw "malformed br target edge"
-
-                term_op ← "br"
-                term_cond ← sexp.text(t, tks[1])
-                term_t1 ← sexp.text(t, then_ks[0])
-                term_t2 ← sexp.text(t, else_ks[0])
-
-                if then_ks.length() ≻ 1 {
-                    for range 1 ‥ then_ks.length() let i {
-                        term_a1.append(sexp.text(t, then_ks[i]))
-                    }
-                }
-
-                if else_ks.length() ≻ 1 {
-                    for range 1 ‥ else_ks.length() let i {
-                        term_a2.append(sexp.text(t, else_ks[i]))
-                    }
-                }
-            }
-            elif itag ≡ "jmp" or itag ≡ "jump" {
-                let list<int> tks ← sexp.kids_of(t, item)
-
-                if tks.length() ≺ 2 then throw "malformed jmp terminator"
-
-                term_op ← "jmp"
-
-                if sexp.is_list(t, tks[1]) {
-                    let list<int> edge_ks ← sexp.kids_of(t, tks[1])
-
-                    if edge_ks.length() ≺ 1 then throw "malformed jmp target edge"
-
-                    term_t1 ← sexp.text(t, edge_ks[0])
-
-                    if edge_ks.length() ≻ 1 {
-                        for range 1 ‥ edge_ks.length() let i {
-                            term_a1.append(sexp.text(t, edge_ks[i]))
-                        }
-                    }
-                }
-                else {
-                    term_t1 ← sexp.text(t, tks[1])
-
-                    if tks.length() ≻ 2 {
-                        for range 2 ‥ tks.length() let i {
-                            term_a1.append(sexp.text(t, tks[i]))
-                        }
-                    }
-                }
-            }
-            elif itag ≡ "ret" {
-                let list<int> tks ← sexp.kids_of(t, item)
-                term_op ← "ret"
-
-                if tks.length() ≻ 1 {
-                    for range 1 ‥ tks.length() let i {
-                        term_vals.append(sexp.text(t, tks[i]))
-                    }
-                }
-            }
-            elif itag ≡ "trap" {
-                let list<int> tks ← sexp.kids_of(t, item)
-
-                if tks.length() ≺ 3 then throw "malformed trap terminator"
-
-                term_op ← "trap"
-                term_trap_kind ← sexp.text(t, tks[1])
-                term_trap_site ← parse_signed_int(sexp.text(t, tks[2]))
-            }
-            elif itag ≡ "unreachable" then term_op ← "unreachable"
-            else then throw "unsupported LIR block item: " + itag
+    match src.term {
+        case Jump let target, args {
+            term_op ← "jmp"
+            term_t1 ← block_name(target)
+            term_a1 ← map_val_names(args)
         }
+        case Branch let cond, then_bb, then_args, else_bb, else_args {
+            term_op ← "br"
+            term_cond ← val_name(cond)
+            term_t1 ← block_name(then_bb)
+            term_a1 ← map_val_names(then_args)
+            term_t2 ← block_name(else_bb)
+            term_a2 ← map_val_names(else_args)
+        }
+        case Switch let ?, ?, ?, ? then throw "unsupported LIR terminator in pure-Faber ISA emitter: switch"
+        case Return let vals {
+            term_op ← "ret"
+            term_vals ← map_val_names(vals)
+        }
+        case Trap let kind, site {
+            term_op ← "trap"
+            term_trap_kind ← lir_types.trap_name(kind)
+            term_trap_site ← site
+        }
+        case Unreachable then term_op ← "unreachable"
     }
 
-    if term_op.length() ≡ 0 then throw "block " + bname + " is missing a terminator"
-
-    return LirBlock { id ← bname, is_cold ← is_cold, param_names ← pnames, param_tys ← ptys, insts ← insts, term_op ← term_op, term_cond ← term_cond, term_t1 ← term_t1, term_a1 ← term_a1, term_t2 ← term_t2, term_a2 ← term_a2, term_vals ← term_vals, term_trap_kind ← term_trap_kind, term_trap_site ← term_trap_site }
+    return LirBlock { id ← block_name(src.id), is_cold ← is_cold, param_names ← pnames, param_tys ← ptys, insts ← insts, term_op ← term_op, term_cond ← term_cond, term_t1 ← term_t1, term_a1 ← term_a1, term_t2 ← term_t2, term_a2 ← term_a2, term_vals ← term_vals, term_trap_kind ← term_trap_kind, term_trap_site ← term_trap_site }
 }
 
-fn parse_func(sexp.Tree t, int fn_node) → LirFunc ⇥ string {
-    let list<int> ks ← sexp.kids_of(t, fn_node)
-
-    if ks.length() ≺ 3 then throw "malformed (fn ...) form"
-
-    let string fid ← sexp.text(t, ks[1])
-    let string fname ← unquote(sexp.text(t, ks[2]))
-    mut list<string> param_tys ← []
-    mut list<string> ret_tys ← []
+fn convert_func(lir_prog.Function src) → LirFunc ⇥ string {
     mut list<LirSlot> slots ← []
-    mut list<LirBlock> blocks ← []
 
-    if ks.length() ≻ 3 {
-        for range 3 ‥ ks.length() let idx {
-            let int child ← ks[idx]
-            let string tag ← head_sym(t, child)
-
-            if tag ≡ "sig" {
-                let list<int> sig_ks ← sexp.kids_of(t, child)
-
-                if sig_ks.length() ≻ 1 {
-                    for range 1 ‥ sig_ks.length() let sidx {
-                        let string stag ← head_sym(t, sig_ks[sidx])
-                        let list<int> parts ← sexp.kids_of(t, sig_ks[sidx])
-
-                        if stag ≡ "params" and parts.length() ≻ 1 {
-                            for range 1 ‥ parts.length() let pi {
-                                param_tys.append(sexp.text(t, parts[pi]))
-                            }
-                        }
-                        elif stag ≡ "rets" and parts.length() ≻ 1 {
-                            for range 1 ‥ parts.length() let ri {
-                                ret_tys.append(sexp.text(t, parts[ri]))
-                            }
-                        }
-                    }
-                }
-            }
-            elif tag ≡ "slots" {
-                let list<int> sks ← sexp.kids_of(t, child)
-
-                if sks.length() ≻ 1 {
-                    for range 1 ‥ sks.length() let sidx {
-                        let list<int> sp ← sexp.kids_of(t, sks[sidx])
-
-                        if sp.length() ≺ 3 then throw "malformed (slot ...) form"
-
-                        let string sname ← sexp.text(t, sp[1])
-                        let string skind ← sexp.text(t, sp[2])
-                        mut int sz ← 8
-                        mut int al ← 8
-
-                        if sp.length() ≻ 3 {
-                            for range 3 ‥ sp.length() let pidx {
-                                let string ptag ← head_sym(t, sp[pidx])
-                                let list<int> pks ← sexp.kids_of(t, sp[pidx])
-
-                                if ptag ≡ "size" {
-                                    if pks.length() ≺ 2 then throw "malformed slot (size ...)"
-
-                                    sz ← parse_signed_int(sexp.text(t, pks[1]))
-                                }
-                                elif ptag ≡ "align" {
-                                    if pks.length() ≺ 2 then throw "malformed slot (align ...)"
-
-                                    al ← parse_signed_int(sexp.text(t, pks[1]))
-                                }
-                            }
-                        }
-
-                        slots.append(LirSlot { id ← sname, kind ← skind, size ← sz, align ← al })
-                    }
-                }
-            }
-            elif tag ≡ "block" then blocks.append(parse_block(t, child))
-        }
+    for from src.slots let s {
+        slots.append(LirSlot { id ← slot_name(s.id), kind ← lir_prog.slot_kind_name(s.kind), size ← s.size, align ← s.align })
     }
 
-    return LirFunc { id ← fid, name ← fname, param_tys ← param_tys, ret_tys ← ret_tys, slots ← slots, blocks ← blocks }
+    mut list<LirBlock> blocks ← []
+
+    for from src.blocks let b {
+        blocks.append(convert_block(b))
+    }
+
+    return LirFunc { id ← fn_name(src.id), name ← src.name, param_tys ← map_tys(src.sig.params), ret_tys ← map_tys(src.sig.rets), slots ← slots, blocks ← blocks }
 }
 
 @ public
 fn parse_program_sexp(string payload) → LirProgram ⇥ string {
-    mut sexp.Tree t ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+    mut lir_prog.Program decoded ← lir_prog.Program { name ← "", data ← [], imports ← [], functions ← [], entries ← [] }
 
     do {
-        t ← sexp.parse(payload)
+        decoded ← lir_codec.decode(payload)
     }
     catch err {
-        throw sexp.describe(err)
+        throw format_codec_error(err)
     }
 
-    if head_sym(t, t.root) ≢ "lir" then throw "expected top-level (lir ...) form"
+    if decoded.data.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: data"
 
-    let list<int> root_ks ← sexp.kids_of(t, t.root)
-    mut bool seen_schema ← false
-    mut int funcs_node ← -1
-    mut int entries_node ← -1
+    if decoded.imports.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: imports"
 
-    if root_ks.length() ≻ 1 {
-        for range 1 ‥ root_ks.length() let idx {
-            let int child ← root_ks[idx]
-            let string tag ← head_sym(t, child)
+    let list<lir_val.ValidationError> errs ← lir_codec.validate(decoded)
 
-            if tag ≡ "schema" {
-                let list<int> sks ← sexp.kids_of(t, child)
+    if errs.length() ≻ 0 then throw lir_codec.format_error(errs[0])
 
-                if sks.length() ≺ 2 or parse_signed_int(sexp.text(t, sks[1])) ≢ 1 then throw "unsupported LIR schema version (expected 1)"
-
-                seen_schema ← true
-            }
-            elif tag ≡ "functions" then funcs_node ← child
-            elif tag ≡ "entries" then entries_node ← child
-        }
-    }
-
-    if ¬ seen_schema then throw "LIR document missing (schema 1) header"
-
-    if funcs_node ≺ 0 then throw "LIR document has no (functions ...) section"
-
-    let list<int> fks ← sexp.kids_of(t, funcs_node)
     mut list<LirFunc> funcs ← []
 
-    if fks.length() ≻ 1 {
-        for range 1 ‥ fks.length() let idx {
-            funcs.append(parse_func(t, fks[idx]))
-        }
+    for from decoded.functions let f {
+        funcs.append(convert_func(f))
     }
 
     mut list<string> entry_names ← []
     mut list<string> entry_fids ← []
 
-    if entries_node ≽ 0 {
-        let list<int> eks ← sexp.kids_of(t, entries_node)
-
-        if eks.length() ≻ 1 {
-            for range 1 ‥ eks.length() let idx {
-                let list<int> eparts ← sexp.kids_of(t, eks[idx])
-
-                if eparts.length() ≺ 4 then throw "malformed (entry ...) form"
-
-                entry_names.append(unquote(sexp.text(t, eparts[2])))
-                entry_fids.append(sexp.text(t, eparts[3]))
-            }
-        }
+    for from decoded.entries let e {
+        entry_names.append(e.name)
+        entry_fids.append(fn_name(e.func))
     }
 
     return LirProgram { funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids }
