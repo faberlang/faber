@@ -85,14 +85,19 @@ pub(super) fn ir_cache_requested_value(value: Option<&str>) -> bool {
     )
 }
 
+/// Whether `FABER_IR_CACHE` is set to a truthy value in the current environment.
+pub(super) fn ir_cache_requested_from_env() -> bool {
+    let raw = std::env::var(IR_CACHE_ENV_VAR).ok();
+    ir_cache_requested_value(raw.as_deref())
+}
+
 /// Resolve the active cache mode from `FABER_IR_CACHE` and `FABER_IR_CACHE_BYPASS`.
 ///
 /// Returns `None` when `FABER_IR_CACHE` is unset or falsy so default CLI behavior is untouched.
 /// Returns `Some(CacheControlMode::Bypass)` when opted in and `FABER_IR_CACHE_BYPASS` is set,
 /// and `Some(CacheControlMode::Enabled)` otherwise.
 pub(super) fn active_cache_mode_from_env() -> Option<CacheControlMode> {
-    let raw = std::env::var(IR_CACHE_ENV_VAR).ok();
-    if !ir_cache_requested_value(raw.as_deref()) {
+    if !ir_cache_requested_from_env() {
         return None;
     }
     Some(CacheControlMode::from_env())
@@ -131,6 +136,7 @@ pub(super) struct ExactHitContext<'a> {
 
 /// Outcome of attempting to serve a pre-preflight exact IR cache hit.
 #[cfg(feature = "hir-fhir")]
+#[allow(dead_code)]
 pub(super) enum ExactHitLookup {
     /// Verified generation pinned and staged into an isolated plugin transport view.
     Hit(PinnedTransportView),
@@ -467,21 +473,140 @@ fn portable_relative_path(name: &str) -> String {
         .to_owned()
 }
 
+/// L1 emitted-output lookup request bound to the emitter binary digest and target options (`#606`).
+#[cfg(feature = "hir-fhir")]
+pub(super) struct OutputCacheLookup<'a> {
+    pub(super) emitter_sha256: &'a Sha256Hex,
+    pub(super) options: &'a super::ir_cache_output::OutputTargetOptions,
+}
+
+/// Outcome of attempting to serve a pre-preflight L1 emitted-output hit or L2 IR transport hit.
+#[cfg(feature = "hir-fhir")]
+pub(super) enum ExactHitOrOutput {
+    /// Verified emitted artifact bundle ready to materialize without launching the plugin (`#606`).
+    OutputHit {
+        verified: super::ir_cache_output::VerifiedEmittedOutput,
+    },
+    /// L2 IR exact hit staged into an isolated plugin transport view (output cache missed).
+    TransportHit {
+        view: PinnedTransportView,
+        exact_key: radix::program::ir_cache::ExactPackageKey,
+        package_root: PathBuf,
+    },
+    /// Cache cannot satisfy this request; pin (if any) has been released.
+    Miss { reason: String },
+    /// An output path collides with a cached module or library interface path.
+    Collision(Failure),
+}
+
+#[cfg(feature = "hir-fhir")]
+enum ExactHitCandidate {
+    Ready {
+        spec: PackageSpec,
+        pinned: radix::program::ir_cache::PinnedGeneration,
+        metadata: radix::program::ir_cache::LoadedPackageMetadata,
+        exact_key: radix::program::ir_cache::ExactPackageKey,
+    },
+    Miss {
+        reason: String,
+    },
+    Collision(Failure),
+}
+
 /// Attempt to serve a verified exact whole-package hit before preflight analysis.
 #[cfg(feature = "hir-fhir")]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
+    match evaluate_exact_hit_candidate(ctx) {
+        ExactHitCandidate::Ready {
+            pinned, metadata, ..
+        } => {
+            let transport_spec = match build_transport_spec(&pinned, &metadata.admission_record) {
+                Ok(spec) => spec,
+                Err(reason) => {
+                    drop(pinned);
+                    return ExactHitLookup::Miss { reason };
+                }
+            };
+            match stage_pinned_transport_view(pinned, &transport_spec) {
+                Ok(view) => ExactHitLookup::Hit(view),
+                Err(error) => ExactHitLookup::Miss {
+                    reason: error.to_string(),
+                },
+            }
+        }
+        ExactHitCandidate::Miss { reason } => ExactHitLookup::Miss { reason },
+        ExactHitCandidate::Collision(failure) => ExactHitLookup::Collision(failure),
+    }
+}
+
+/// Attempt to serve a verified L1 emitted-output hit before staging transport files (`#606`),
+/// falling back to a verified L2 IR transport hit or cold miss when absent/corrupt/mismatched.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn try_serve_exact_hit_or_output(
+    ctx: &ExactHitContext<'_>,
+    output_lookup: Option<&OutputCacheLookup<'_>>,
+) -> ExactHitOrOutput {
+    let (spec, pinned, metadata, exact_key) = match evaluate_exact_hit_candidate(ctx) {
+        ExactHitCandidate::Ready {
+            spec,
+            pinned,
+            metadata,
+            exact_key,
+        } => (spec, pinned, metadata, exact_key),
+        ExactHitCandidate::Miss { reason } => return ExactHitOrOutput::Miss { reason },
+        ExactHitCandidate::Collision(failure) => return ExactHitOrOutput::Collision(failure),
+    };
+
+    if let Some(lookup) = output_lookup
+        && let Ok(output_key) = super::ir_cache_output::EmittedOutputKey::compute(
+            exact_key.derivation_digest.clone(),
+            lookup.emitter_sha256.clone(),
+            lookup.options.clone(),
+        )
+        && let Ok(Some(verified)) = super::ir_cache_output::try_load_verified_output(
+            &cache_store_root(&spec.package_root),
+            &output_key,
+        )
+    {
+        drop(pinned);
+        return ExactHitOrOutput::OutputHit { verified };
+    }
+
+    let transport_spec = match build_transport_spec(&pinned, &metadata.admission_record) {
+        Ok(spec) => spec,
+        Err(reason) => {
+            drop(pinned);
+            return ExactHitOrOutput::Miss { reason };
+        }
+    };
+
+    match stage_pinned_transport_view(pinned, &transport_spec) {
+        Ok(view) => ExactHitOrOutput::TransportHit {
+            view,
+            exact_key,
+            package_root: spec.package_root,
+        },
+        Err(error) => ExactHitOrOutput::Miss {
+            reason: error.to_string(),
+        },
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn evaluate_exact_hit_candidate(ctx: &ExactHitContext<'_>) -> ExactHitCandidate {
     if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false) {
-        return ExactHitLookup::Miss {
+        return ExactHitCandidate::Miss {
             reason: "unsupported v1 target or route".to_owned(),
         };
     }
     if !ctx.caps.package_omit_local_providers {
-        return ExactHitLookup::Miss {
+        return ExactHitCandidate::Miss {
             reason: "full provider carriage is not eligible for v1 reuse".to_owned(),
         };
     }
     if !is_hir_only_capabilities(ctx.caps) {
-        return ExactHitLookup::Miss {
+        return ExactHitCandidate::Miss {
             reason: "non-HIR or empty requested tier set is not eligible for v1 reuse".to_owned(),
         };
     }
@@ -490,7 +615,7 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
     let spec = match faber_cli::package::discover_package(&input_path) {
         Ok(spec) => spec,
         Err(diagnostic) => {
-            return ExactHitLookup::Miss {
+            return ExactHitCandidate::Miss {
                 reason: format!(
                     "package discovery failed: {}",
                     diagnostic.issue().unwrap_or("invalid_package")
@@ -501,7 +626,7 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
 
     let (package_id, _pkg_name, _pkg_kind, edition) = match package_identity(&spec) {
         Ok(identity) => identity,
-        Err(reason) => return ExactHitLookup::Miss { reason },
+        Err(reason) => return ExactHitCandidate::Miss { reason },
     };
 
     let config = build_analysis_config(&input_path, ctx.library_home);
@@ -509,7 +634,7 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         match faber_cli::package::library_resolver_for_package(&config, &spec.package_root) {
             Ok(resolver) => resolver,
             Err(diags) => {
-                return ExactHitLookup::Miss {
+                return ExactHitCandidate::Miss {
                     reason: format!(
                         "library resolver setup failed ({} diagnostic(s))",
                         diags.len()
@@ -519,11 +644,11 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         };
     let norma_identity = match resolve_norma_identity(&resolver) {
         Ok(identity) => identity,
-        Err(reason) => return ExactHitLookup::Miss { reason },
+        Err(reason) => return ExactHitCandidate::Miss { reason },
     };
     let live_policy = match build_effective_policy(ctx.route, &edition, ctx.caps, &config) {
         Ok(policy) => policy,
-        Err(reason) => return ExactHitLookup::Miss { reason },
+        Err(reason) => return ExactHitCandidate::Miss { reason },
     };
     let reuse_request =
         build_reuse_request(true, ctx.target, ctx.route, ctx.package_mode, ctx.caps);
@@ -538,17 +663,17 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
     let pinned = match managed.open_pinned_generation_metadata() {
         Ok(CacheOpOutcome::Completed(Some(pinned))) => pinned,
         Ok(CacheOpOutcome::Completed(None)) => {
-            return ExactHitLookup::Miss {
+            return ExactHitCandidate::Miss {
                 reason: "no cached generation".to_owned(),
             };
         }
         Ok(CacheOpOutcome::Degraded(reason)) => {
-            return ExactHitLookup::Miss {
+            return ExactHitCandidate::Miss {
                 reason: reason.to_string(),
             };
         }
         Err(error) => {
-            return ExactHitLookup::Miss {
+            return ExactHitCandidate::Miss {
                 reason: error.to_string(),
             };
         }
@@ -560,7 +685,7 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         Ok(metadata) => metadata,
         Err(reason) => {
             drop(pinned);
-            return ExactHitLookup::Miss {
+            return ExactHitCandidate::Miss {
                 reason: reason.to_string(),
             };
         }
@@ -581,7 +706,7 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         observed_imports: &observed_imports,
     };
 
-    match evaluate_exact_hit(
+    let exact_key = match evaluate_exact_hit(
         &reuse_request,
         &capture_ctx,
         &live_policy,
@@ -589,15 +714,15 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         &metadata.admission_record.input_fingerprint,
         &metadata.generation_id,
     ) {
-        ExactHitVerdict::EligibleForPayloadVerification { .. } => {}
+        ExactHitVerdict::EligibleForPayloadVerification { key, .. } => key,
         ExactHitVerdict::Miss(reasons) => {
             drop(pinned);
             let reason = reasons
                 .first()
                 .map_or_else(|| "exact hit mismatch".to_owned(), ToString::to_string);
-            return ExactHitLookup::Miss { reason };
+            return ExactHitCandidate::Miss { reason };
         }
-    }
+    };
 
     if let Err(failure) = check_cached_output_collisions(
         &spec.package_root,
@@ -607,22 +732,14 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         ctx.browser_output,
     ) {
         drop(pinned);
-        return ExactHitLookup::Collision(failure);
+        return ExactHitCandidate::Collision(failure);
     }
 
-    let transport_spec = match build_transport_spec(&pinned, &metadata.admission_record) {
-        Ok(spec) => spec,
-        Err(reason) => {
-            drop(pinned);
-            return ExactHitLookup::Miss { reason };
-        }
-    };
-
-    match stage_pinned_transport_view(pinned, &transport_spec) {
-        Ok(view) => ExactHitLookup::Hit(view),
-        Err(error) => ExactHitLookup::Miss {
-            reason: error.to_string(),
-        },
+    ExactHitCandidate::Ready {
+        spec,
+        pinned,
+        metadata,
+        exact_key,
     }
 }
 
@@ -807,27 +924,46 @@ pub(super) fn finalize_initial_snapshot(
     capture.initial_policy = Some(pre.initial_policy.clone());
 }
 
-/// Publish a validated cold preparation to the package-local IR cache (fail-open).
-///
-/// Must be called only after preflight, package preparation, plugin execution, and output
-/// publishing have all succeeded with exit status 0.
+/// Publish a validated cold preparation to the package-local IR cache (fail-open) and return
+/// the committed `(ExactPackageKey, package_root)` for optional L1 emitted-output caching (`#606`).
 #[cfg(feature = "hir-fhir")]
-pub(super) fn publish_after_cold_prepare(
+pub(super) fn publish_after_cold_prepare_with_key(
     transport_dir: &Path,
     route: PackageRouteKind,
     caps: &Capabilities,
     capture: &PreparedCacheCapture,
-) -> Option<PublishPackageResult> {
-    publish_after_cold_prepare_checked(transport_dir, route, caps, capture).ok()
+) -> Option<(radix::program::ir_cache::ExactPackageKey, PathBuf)> {
+    publish_after_cold_prepare_inner(transport_dir, route, caps, capture)
+        .ok()
+        .map(|(_result, key, root)| (key, root))
 }
 
 #[cfg(feature = "hir-fhir")]
+#[cfg_attr(not(test), allow(dead_code))]
 fn publish_after_cold_prepare_checked(
     transport_dir: &Path,
     route: PackageRouteKind,
     caps: &Capabilities,
     capture: &PreparedCacheCapture,
 ) -> Result<PublishPackageResult, String> {
+    publish_after_cold_prepare_inner(transport_dir, route, caps, capture)
+        .map(|(result, _key, _root)| result)
+}
+
+#[cfg(feature = "hir-fhir")]
+fn publish_after_cold_prepare_inner(
+    transport_dir: &Path,
+    route: PackageRouteKind,
+    caps: &Capabilities,
+    capture: &PreparedCacheCapture,
+) -> Result<
+    (
+        PublishPackageResult,
+        radix::program::ir_cache::ExactPackageKey,
+        PathBuf,
+    ),
+    String,
+> {
     if !CacheControlMode::from_env().allows_write() {
         return Err("cache write bypassed".to_owned());
     }
@@ -973,7 +1109,17 @@ fn publish_after_cold_prepare_checked(
     let blobs_deduped = result.module_blob_stats.already_present as u64 + adm_deduped;
     let blobs_replaced_corrupt = result.module_blob_stats.replaced_corrupt as u64 + adm_replaced;
     phase_counts::record_ir_cache_blobs(blobs_written, blobs_deduped, blobs_replaced_corrupt);
-    Ok(result)
+    let exact_key = radix::program::ir_cache::compute_exact_package_key(
+        &reuse_request,
+        initial_input,
+        &current_policy,
+    )
+    .map_err(|reasons| {
+        reasons
+            .first()
+            .map_or_else(|| "exact key ineligible".to_owned(), ToString::to_string)
+    })?;
+    Ok((result, exact_key, capture.spec.package_root.clone()))
 }
 
 /// Ensure `store` has room for `incoming_digests` under `budget`, deduplicating already-present
