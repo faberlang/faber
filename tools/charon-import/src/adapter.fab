@@ -1,0 +1,733 @@
++++ toml
+locale = "en"
+
++++ faber
+# Reviewed-adapter resolution and dependency reporting for `charon-import` (Issue #455).
+# Matches foreign calls and intrinsics strictly on exact resolved Rust path and concrete
+# normalized signature (including receiver type and target pointer width), rejecting
+# name-only matches, signature mismatches, stale mappings, and duplicate definitions.
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:json" let json_codec
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./reach"
+
+@ public
+const string STAGE_ADAPTER = "adapter"
+
+@ public
+const string RESOLUTION_ADAPTER = "adapter"
+
+@ public
+const string RESOLUTION_INCLUDED_BODY = "included_body"
+
+@ public
+const string REASON_SIGNATURE_MISMATCH = "adapter_signature_mismatch"
+
+@ public
+const string REASON_STALE_MAPPING = "stale_adapter_mapping"
+
+@ public
+const string REASON_AMBIGUOUS = "ambiguous_adapter"
+
+@ public
+const string REASON_UNMAPPED = "unmapped_external_call"
+
+@ public
+const string REASON_UNSUPPORTED_WIDTH = "unsupported_pointer_width"
+
+@ public
+class AdapterSignature {
+    let list<string> inputs
+    let string output
+    let int ∪ none pointer_width_bits
+}
+
+@ public
+class AdapterEntry {
+    let string adapter_id
+    let string version
+    let string rust_path
+    let AdapterSignature signature
+    let list<string> preconditions
+    let string faber_module
+    let string faber_symbol
+    let string adapter_file
+    let string ∪ none expected_charon_version
+    let string ∪ none expected_signature_digest
+}
+
+@ public
+class AdapterRegistry {
+    let list<AdapterEntry> entries
+}
+
+@ public
+class AdapterPlan {
+    let bool prefer_included_bodies
+    let list<string> included_body_ids
+    let string charon_version
+    let int pointer_width_bits
+}
+
+@ public
+class ResolvedAdapterUse {
+    let string target_id
+    let string rust_path
+    let string adapter_id
+    let string version
+    let list<string> preconditions
+    let string faber_module
+    let string faber_symbol
+    let string adapter_file
+    let string resolution_kind
+}
+
+@ public
+class AdapterResolutionReport {
+    let bool ok
+    let list<ResolvedAdapterUse> resolved
+    let list<diagnostic.Diagnostic> blockers
+    let string report_digest
+}
+
+class ResolutionAcc {
+    mut list<ResolvedAdapterUse> resolved = []
+    mut list<diagnostic.Diagnostic> blockers = []
+}
+
+fn is_ident_byte(int b) → bool {
+    let bool is_upper ← b ≽ 65 and b ≼ 90
+    let bool is_lower ← b ≽ 97 and b ≼ 122
+    let bool is_digit ← b ≽ 48 and b ≼ 57
+    return is_upper or is_lower or is_digit or b ≡ 95
+}
+
+fn flush_type_token(string token, string usize_ty, string isize_ty) → string {
+    if token ≡ "usize" then return usize_ty
+
+    if token ≡ "isize" then return isize_ty
+
+    return token
+}
+
+@ public
+fn normalize_type_name(string ty_name, int pointer_width_bits) → string {
+    let string usize_ty ← when pointer_width_bits ≡ 32 then "u32" else "u64"
+    let string isize_ty ← when pointer_width_bits ≡ 32 then "i32" else "i64"
+    let list<b8> src ↤ ty_name.trim()
+    mut string out ← ""
+    mut list<b8> tok ← []
+
+    for from src let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+
+        if is_ident_byte(b) {
+            tok.append(raw_byte)
+        }
+        else {
+            if tok.length() ≻ 0 {
+                out ← out + flush_type_token(tok ↦ string ⊥ "", usize_ty, isize_ty)
+                tok ← []
+            }
+
+            let list<b8> single ← [raw_byte]
+            out ← out + (single ↦ string ⊥ "")
+        }
+    }
+
+    if tok.length() ≻ 0 {
+        out ← out + flush_type_token(tok ↦ string ⊥ "", usize_ty, isize_ty)
+    }
+
+    return out
+}
+
+fn normalize_inputs(list<string> inputs, int pointer_width_bits) → list<string> {
+    mut list<string> out ← []
+
+    for from inputs let ty {
+        out.append(normalize_type_name(ty, pointer_width_bits))
+    }
+
+    return out
+}
+
+fn format_signature_text(AdapterSignature sig) → string {
+    return "(§) -> §"(sig.inputs.join(", "), sig.output)
+}
+
+fn sha256_hex(string text) → string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        panic "charon-import: failed to compute SHA-256 digest: §"(err)
+    }
+}
+
+@ public
+fn compute_signature_digest(string rust_path, AdapterSignature sig, int pointer_width_bits) → string {
+    let list<string> norm_in ← normalize_inputs(sig.inputs, pointer_width_bits)
+    let string norm_out ← normalize_type_name(sig.output, pointer_width_bits)
+    mut map<string, value> obj ← empty
+    mut list<value> in_vals ← []
+
+    for from norm_in let item {
+        in_vals.append(item ↦ value)
+    }
+
+    obj["rust_path"] ← rust_path ↦ value
+    obj["inputs"] ← in_vals ↦ value
+    obj["output"] ← norm_out ↦ value
+    obj["pointer_width_bits"] ← pointer_width_bits ↦ value
+
+    do {
+        let json doc ↤ obj ↦ value
+        return sha256_hex(json_codec.stringify(doc))
+    }
+    catch err {
+        panic "charon-import: failed to canonicalize adapter signature: §"(err)
+    }
+}
+
+fn str_list_contains(list<string> items, string needle) → bool {
+    for from items let item {
+        if item ≡ needle then return true
+    }
+
+    return false
+}
+
+fn lists_equal_str(list<string> a, list<string> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let idx {
+        if a[idx] ≢ b[idx] then return false
+    }
+
+    return true
+}
+
+fn target_is_included(reach.ReachNode node, AdapterPlan plan) → bool {
+    if plan.prefer_included_bodies then return true
+
+    if str_list_contains(plan.included_body_ids, node.typed_id) then return true
+
+    return str_list_contains(plan.included_body_ids, node.path)
+}
+
+fn find_exact_path_matches(AdapterRegistry registry, string rust_path) → list<AdapterEntry> {
+    mut list<AdapterEntry> matches ← []
+
+    for from registry.entries let entry {
+        if entry.rust_path ≡ rust_path {
+            matches.append(entry)
+        }
+    }
+
+    return matches
+}
+
+fn entry_matches_signature(AdapterEntry entry, AdapterSignature target_norm, int pointer_width_bits) → bool {
+    let int ∪ none req_width ← entry.signature.pointer_width_bits
+
+    if req_width ≢ null and req_width ≢ pointer_width_bits then return false
+
+    let list<string> entry_in ← normalize_inputs(entry.signature.inputs, pointer_width_bits)
+    let string entry_out ← normalize_type_name(entry.signature.output, pointer_width_bits)
+    return lists_equal_str(entry_in, target_norm.inputs) and entry_out ≡ target_norm.output
+}
+
+fn filter_signature_matches(list<AdapterEntry> path_matches, AdapterSignature target_norm, int pointer_width_bits) → list<AdapterEntry> {
+    mut list<AdapterEntry> out ← []
+
+    for from path_matches let entry {
+        if entry_matches_signature(entry, target_norm, pointer_width_bits) {
+            out.append(entry)
+        }
+    }
+
+    return out
+}
+
+fn format_candidate_labels(list<AdapterEntry> entries) → string {
+    mut list<string> labels ← []
+
+    for from entries let entry {
+        labels.append("§@§"(entry.adapter_id, entry.version))
+    }
+
+    let list<string> ordered ← sort via asc from labels
+    return ordered.join(", ")
+}
+
+fn format_width_suffix(int ∪ none width_bits) → string {
+    if width_bits ≢ null {
+        return " [§-bit]"(width_bits)
+    }
+
+    return ""
+}
+
+fn format_candidate_signatures(list<AdapterEntry> entries) → string {
+    mut list<string> labels ← []
+
+    for from entries let entry {
+        let string width_suffix ← format_width_suffix(entry.signature.pointer_width_bits)
+        labels.append("§@§§§"(entry.adapter_id, entry.version, format_signature_text(entry.signature), width_suffix))
+    }
+
+    let list<string> ordered ← sort via asc from labels
+    return ordered.join("; ")
+}
+
+fn extract_node_signature(reach.ReachNode node, index.DeclIndex decl_index, int pointer_width_bits) → AdapterSignature ∪ none {
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, node.typed_id)
+
+    if entry ≡ null then return null
+
+    let index.SignatureSummary ∪ none sig ← entry.signature
+
+    if sig ≡ null or sig.kind ≢ index.KIND_FUN then return null
+
+    let list<string> norm_in ← normalize_inputs(sig.inputs, pointer_width_bits)
+    let string raw_out ← sig.output ⁇ "()"
+    let string norm_out ← normalize_type_name(raw_out, pointer_width_bits)
+    return AdapterSignature { inputs ← norm_in, output ← norm_out, pointer_width_bits ← pointer_width_bits }
+}
+
+fn check_entry_freshness(AdapterEntry entry, string target_id, string rust_path, AdapterSignature target_norm, AdapterPlan plan) → diagnostic.Diagnostic ∪ none {
+    let string ∪ none exp_charon ← entry.expected_charon_version
+
+    if exp_charon ≢ null and exp_charon ≢ plan.charon_version {
+        return diagnostic.make_diagnostic(STAGE_ADAPTER, REASON_STALE_MAPPING, target_id, null, "adapter `§@§` for `§` expects Charon §, but input reports §"(entry.adapter_id, entry.version, rust_path, exp_charon, plan.charon_version))
+    }
+
+    let string ∪ none exp_digest ← entry.expected_signature_digest
+
+    if exp_digest ≢ null {
+        let string actual_digest ← compute_signature_digest(rust_path, target_norm, plan.pointer_width_bits)
+
+        if actual_digest ≢ exp_digest {
+            return diagnostic.make_diagnostic(STAGE_ADAPTER, REASON_STALE_MAPPING, target_id, null, "adapter `§@§` for `§` has stale signature digest: expected `§`, got `§`"(entry.adapter_id, entry.version, rust_path, exp_digest, actual_digest))
+        }
+    }
+
+    return null
+}
+
+fn make_adapter_use(reach.ReachNode node, AdapterEntry entry) → ResolvedAdapterUse {
+    return ResolvedAdapterUse { target_id ← node.typed_id, rust_path ← node.path, adapter_id ← entry.adapter_id, version ← entry.version, preconditions ← entry.preconditions, faber_module ← entry.faber_module, faber_symbol ← entry.faber_symbol, adapter_file ← entry.adapter_file, resolution_kind ← RESOLUTION_ADAPTER }
+}
+
+fn make_included_body_use(reach.ReachNode node) → ResolvedAdapterUse {
+    return ResolvedAdapterUse { target_id ← node.typed_id, rust_path ← node.path, adapter_id ← "included_body", version ← "", preconditions ← [], faber_module ← "", faber_symbol ← "", adapter_file ← "", resolution_kind ← RESOLUTION_INCLUDED_BODY }
+}
+
+fn resolve_fun_node(reach.ReachNode node, index.DeclIndex decl_index, AdapterRegistry registry, AdapterPlan plan, mut ResolutionAcc acc) → void {
+    let list<AdapterEntry> path_matches ← find_exact_path_matches(registry, node.path)
+
+    if path_matches.length() ≡ 0 {
+        if node.is_blocker {
+            acc.blockers.append(diagnostic.make_diagnostic(STAGE_ADAPTER, REASON_UNMAPPED, node.typed_id, null, "no reviewed adapter registered for external call `§` (`§`)"(node.typed_id, node.path)))
+        }
+
+        return
+    }
+
+    let AdapterSignature ∪ none target_norm ← extract_node_signature(node, decl_index, plan.pointer_width_bits)
+
+    if target_norm ≡ null {
+        acc.blockers.append(diagnostic.make_diagnostic(STAGE_ADAPTER, REASON_SIGNATURE_MISMATCH, node.typed_id, null, "cannot match adapter for `§` (`§`): missing concrete function signature"(node.typed_id, node.path)))
+        return
+    }
+
+    let list<AdapterEntry> sig_matches ← filter_signature_matches(path_matches, target_norm, plan.pointer_width_bits)
+
+    if sig_matches.length() ≡ 0 {
+        acc.blockers.append(diagnostic.make_diagnostic(STAGE_ADAPTER, REASON_SIGNATURE_MISMATCH, node.typed_id, null, "adapter signature mismatch for `§` (`§`): call is § [§-bit], registered: §"(node.typed_id, node.path, format_signature_text(target_norm), plan.pointer_width_bits, format_candidate_signatures(path_matches))))
+        return
+    }
+
+    if sig_matches.length() ≻ 1 {
+        acc.blockers.append(diagnostic.make_diagnostic(STAGE_ADAPTER, REASON_AMBIGUOUS, node.typed_id, null, "ambiguous adapter definitions for `§` (`§`) § [§-bit]: §"(node.typed_id, node.path, format_signature_text(target_norm), plan.pointer_width_bits, format_candidate_labels(sig_matches))))
+        return
+    }
+
+    let AdapterEntry chosen ← sig_matches[0]
+    let diagnostic.Diagnostic ∪ none stale_err ← check_entry_freshness(chosen, node.typed_id, node.path, target_norm, plan)
+
+    if stale_err ≢ null {
+        acc.blockers.append(stale_err)
+        return
+    }
+
+    acc.resolved.append(make_adapter_use(node, chosen))
+}
+
+fn process_reach_node(reach.ReachNode node, index.DeclIndex decl_index, AdapterRegistry registry, AdapterPlan plan, mut ResolutionAcc acc) → void {
+    if node.category ≡ reach.CATEGORY_BODY {
+        let bool has_path_adapter ← find_exact_path_matches(registry, node.path).length() ≻ 0
+        let bool explicitly_listed ← str_list_contains(plan.included_body_ids, node.typed_id) or str_list_contains(plan.included_body_ids, node.path)
+
+        if target_is_included(node, plan) {
+            if has_path_adapter or explicitly_listed {
+                acc.resolved.append(make_included_body_use(node))
+            }
+
+            return
+        }
+
+        if has_path_adapter {
+            resolve_fun_node(node, decl_index, registry, plan, mut acc)
+        }
+
+        return
+    }
+
+    if node.category ≡ reach.CATEGORY_EXTERNAL_OBLIGATION {
+        if node.kind ≡ index.KIND_FUN {
+            resolve_fun_node(node, decl_index, registry, plan, mut acc)
+            return
+        }
+
+        acc.blockers.append(diagnostic.make_diagnostic(STAGE_ADAPTER, REASON_UNMAPPED, node.typed_id, null, "no reviewed adapter registered for external item `§` (`§`, kind: §)"(node.typed_id, node.path, node.kind)))
+        return
+    }
+
+    if node.category ≡ reach.CATEGORY_INTRINSIC {
+        resolve_fun_node(node, decl_index, registry, plan, mut acc)
+        return
+    }
+
+    if node.is_blocker {
+        let string reason ← node.blocker_reason ⁇ REASON_UNMAPPED
+        acc.blockers.append(diagnostic.make_diagnostic(STAGE_ADAPTER, reason, node.typed_id, null, "unresolved reachable dependency `§` (`§`): §"(node.typed_id, node.path, reason)))
+    }
+}
+
+fn resolved_sort_key(ResolvedAdapterUse item) → string {
+    return "§\t§\t§\t§"(item.target_id, item.resolution_kind, item.adapter_id, item.version)
+}
+
+fn blocker_sort_key(diagnostic.Diagnostic d) → string {
+    return "§\t§\t§\t§"(d.stage, d.reason, d.item ⁇ "", d.message)
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn resolved_use_to_value(ResolvedAdapterUse item) → value {
+    mut map<string, value> obj ← empty
+    obj["target_id"] ← item.target_id ↦ value
+    obj["rust_path"] ← item.rust_path ↦ value
+    obj["adapter_id"] ← item.adapter_id ↦ value
+    obj["version"] ← item.version ↦ value
+    obj["preconditions"] ← str_list_to_value(item.preconditions)
+    obj["faber_module"] ← item.faber_module ↦ value
+    obj["faber_symbol"] ← item.faber_symbol ↦ value
+    obj["adapter_file"] ← item.adapter_file ↦ value
+    obj["resolution_kind"] ← item.resolution_kind ↦ value
+    return obj ↦ value
+}
+
+fn optional_item_to_value(string ∪ none item) → value {
+    if item ≢ null {
+        return item ↦ value
+    }
+
+    return null
+}
+
+fn blocker_to_value(diagnostic.Diagnostic diag) → value {
+    mut map<string, value> obj ← empty
+    obj["stage"] ← diag.stage ↦ value
+    obj["reason"] ← diag.reason ↦ value
+    obj["item"] ← optional_item_to_value(diag.item)
+    obj["message"] ← diag.message ↦ value
+    return obj ↦ value
+}
+
+fn build_report_payload_map(bool ok, list<ResolvedAdapterUse> resolved, list<diagnostic.Diagnostic> blockers) → map<string, value> {
+    mut list<value> res_vals ← []
+
+    for from resolved let item {
+        res_vals.append(resolved_use_to_value(item))
+    }
+
+    mut list<value> blk_vals ← []
+
+    for from blockers let diag {
+        blk_vals.append(blocker_to_value(diag))
+    }
+
+    mut map<string, value> obj ← empty
+    obj["ok"] ← ok ↦ value
+    obj["stage"] ← STAGE_ADAPTER ↦ value
+    obj["resolved"] ← res_vals ↦ value
+    obj["blockers"] ← blk_vals ↦ value
+    return obj
+}
+
+fn compute_report_digest(bool ok, list<ResolvedAdapterUse> resolved, list<diagnostic.Diagnostic> blockers) → string {
+    let map<string, value> payload ← build_report_payload_map(ok, resolved, blockers)
+
+    do {
+        let json doc ↤ payload ↦ value
+        return sha256_hex(json_codec.stringify(doc))
+    }
+    catch err {
+        panic "charon-import: failed to serialize adapter report for digest: §"(err)
+    }
+}
+
+fn finalize_report(list<ResolvedAdapterUse> raw_resolved, list<diagnostic.Diagnostic> raw_blockers) → AdapterResolutionReport {
+    let list<ResolvedAdapterUse> resolved ← sort via asc from raw_resolved let item {
+        return resolved_sort_key(item)
+    }
+    let list<diagnostic.Diagnostic> blockers ← sort via asc from raw_blockers let d {
+        return blocker_sort_key(d)
+    }
+    let bool ok ← blockers.length() ≡ 0
+    let string digest ← compute_report_digest(ok, resolved, blockers)
+    return AdapterResolutionReport { ok ← ok, resolved ← resolved, blockers ← blockers, report_digest ← digest }
+}
+
+@ public
+fn resolve_adapters(reach.ReachGraph reach_graph, index.DeclIndex decl_index, AdapterRegistry registry, AdapterPlan plan) → AdapterResolutionReport {
+    if plan.pointer_width_bits ≢ 32 and plan.pointer_width_bits ≢ 64 {
+        let diagnostic.Diagnostic err ← diagnostic.make_diagnostic(STAGE_ADAPTER, REASON_UNSUPPORTED_WIDTH, null, null, "unsupported target pointer width §-bit (expected 32 or 64)"(plan.pointer_width_bits))
+        return finalize_report([], [err])
+    }
+
+    mut ResolutionAcc acc ← ResolutionAcc {}
+
+    for from reach_graph.nodes let node {
+        process_reach_node(node, decl_index, registry, plan, mut acc)
+    }
+
+    return finalize_report(acc.resolved, acc.blockers)
+}
+
+@ public
+fn adapter_report_to_value(AdapterResolutionReport report) → value {
+    mut map<string, value> obj ← build_report_payload_map(report.ok, report.resolved, report.blockers)
+    obj["report_digest"] ← report.report_digest ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn adapter_report_to_json(AdapterResolutionReport report) → string {
+    do {
+        let json doc ↤ adapter_report_to_value(report)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize adapter resolution JSON: §"(err)
+    }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./index"
+
+import from "./reach"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+fn make_entry(string adapter_id, string version, string rust_path, list<string> inputs, string output, int ∪ none width_bits, string ∪ none exp_charon, string ∪ none exp_digest) → AdapterEntry {
+    let AdapterSignature sig ← AdapterSignature { inputs ← inputs, output ← output, pointer_width_bits ← width_bits }
+    return AdapterEntry { adapter_id ← adapter_id, version ← version, rust_path ← rust_path, signature ← sig, preconditions ← ["pure scalar operation"], faber_module ← "./scalar_adapters", faber_symbol ← "wrapping_mul_u64", adapter_file ← "scalar_adapters.fab", expected_charon_version ← exp_charon, expected_signature_digest ← exp_digest }
+}
+
+fn single_opaque_fun_llbc(string crate_name, string fn_name, string unsigned_in, string unsigned_out) → value {
+    let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["root",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{}}},"args":[]},"dest":{}}}}]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["§",0]},"parent":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}}}}},"signature":{"inputs":[{"Untagged":{"Scalar":{"Integer":{"Unsigned":"§"}}}},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"§"}}}}],"output":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"§"}}}}},"generics":{},"body":"Opaque"}}]}}»(fn_name, crate_name, unsigned_in, unsigned_in, unsigned_out)
+    return parse_doc(raw)
+}
+
+fn find_blocker_reason(AdapterResolutionReport report, string reason) → bool {
+    for from report.blockers let diag {
+        if diag.reason ≡ reason then return true
+    }
+
+    return false
+}
+
+describe "reviewed adapter resolution" {
+    test "exact match resolves cleanly and records identity, version, preconditions, and separate adapter file" {
+        let value doc ← single_opaque_fun_llbc("core_num", "wrapping_mul", "U64", "U64")
+        let index.DeclIndex idx ← index.build_index(doc)
+        let reach.ReachGraph graph ← reach.trace_reachable(doc, idx, ["fun:0"])
+        let AdapterSignature expected_sig ← AdapterSignature { inputs ← ["u64", "u64"], output ← "u64", pointer_width_bits ← 64 }
+        let string digest ← compute_signature_digest("core_num::wrapping_mul", expected_sig, 64)
+        let AdapterRegistry reg ← AdapterRegistry { entries ← [make_entry("core.num.u64.wrapping_mul", "1.0.0", "core_num::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", digest)] }
+        let AdapterPlan plan ← AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }
+        let AdapterResolutionReport report ← resolve_adapters(graph, idx, reg, plan)
+        assert report.ok
+        assert report.blockers.length() ≡ 0
+        assert report.resolved.length() ≡ 1
+        let ResolvedAdapterUse use_item ← report.resolved[0]
+        assert use_item.target_id ≡ "fun:1"
+        assert use_item.rust_path ≡ "core_num::wrapping_mul"
+        assert use_item.adapter_id ≡ "core.num.u64.wrapping_mul"
+        assert use_item.version ≡ "1.0.0"
+        assert use_item.resolution_kind ≡ RESOLUTION_ADAPTER
+        assert use_item.adapter_file ≡ "scalar_adapters.fab"
+        assert use_item.preconditions.length() ≡ 1
+        assert use_item.faber_module ≡ "./scalar_adapters"
+        assert use_item.faber_symbol ≡ "wrapping_mul_u64"
+    }
+
+    test "rejects mismatched receiver and argument signature" {
+        let value doc ← single_opaque_fun_llbc("core_num", "wrapping_mul", "U32", "U32")
+        let index.DeclIndex idx ← index.build_index(doc)
+        let reach.ReachGraph graph ← reach.trace_reachable(doc, idx, ["fun:0"])
+        let AdapterRegistry reg ← AdapterRegistry { entries ← [make_entry("core.num.u64.wrapping_mul", "1.0.0", "core_num::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", null)] }
+        let AdapterPlan plan ← AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }
+        let AdapterResolutionReport report ← resolve_adapters(graph, idx, reg, plan)
+        assert ¬ report.ok
+        assert report.resolved.length() ≡ 0
+        assert find_blocker_reason(report, REASON_SIGNATURE_MISMATCH)
+    }
+
+    test "never matches by final short name across distinct module paths" {
+        let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["root",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{}}},"args":[]},"dest":{}}}},{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":2},"generics":{}}},"args":[]},"dest":{}}}}]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["wrap_add",0]},"parent":{"Untagged":{"elem":{"Ident":["mod_a",0]},"parent":null}}}}},"signature":{"inputs":[{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}}],"output":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}}},"generics":{},"body":"Opaque"}},{"Ok":{"def_id":2,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["wrap_add",0]},"parent":{"Untagged":{"elem":{"Ident":["mod_b",0]},"parent":null}}}}},"signature":{"inputs":[{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}}],"output":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}}},"generics":{},"body":"Opaque"}}]}}»
+        let value doc ← parse_doc(raw)
+        let index.DeclIndex idx ← index.build_index(doc)
+        let reach.ReachGraph graph ← reach.trace_reachable(doc, idx, ["fun:0"])
+        let AdapterRegistry reg ← AdapterRegistry { entries ← [make_entry("mod_a.wrap_add", "1.0.0", "mod_a::wrap_add", ["u64", "u64"], "u64", 64, "0.1.343", null)] }
+        let AdapterPlan plan ← AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }
+        let AdapterResolutionReport report ← resolve_adapters(graph, idx, reg, plan)
+        assert ¬ report.ok
+        assert report.resolved.length() ≡ 1
+        assert report.resolved[0].rust_path ≡ "mod_a::wrap_add"
+        assert report.blockers.length() ≡ 1
+        assert report.blockers[0].reason ≡ REASON_UNMAPPED
+        assert (report.blockers[0].item ⁇ "") ≡ "fun:2"
+    }
+
+    test "rejects stale charon version and stale signature digest" {
+        let value doc ← single_opaque_fun_llbc("core_num", "wrapping_mul", "U64", "U64")
+        let index.DeclIndex idx ← index.build_index(doc)
+        let reach.ReachGraph graph ← reach.trace_reachable(doc, idx, ["fun:0"])
+        let AdapterPlan plan ← AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }
+        let AdapterRegistry stale_ver ← AdapterRegistry { entries ← [make_entry("core.num.u64.wrapping_mul", "1.0.0", "core_num::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.300", null)] }
+        let AdapterResolutionReport r_ver ← resolve_adapters(graph, idx, stale_ver, plan)
+        assert ¬ r_ver.ok
+        assert find_blocker_reason(r_ver, REASON_STALE_MAPPING)
+        let AdapterRegistry stale_dig ← AdapterRegistry { entries ← [make_entry("core.num.u64.wrapping_mul", "1.0.0", "core_num::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", "deadbeef")] }
+        let AdapterResolutionReport r_dig ← resolve_adapters(graph, idx, stale_dig, plan)
+        assert ¬ r_dig.ok
+        assert find_blocker_reason(r_dig, REASON_STALE_MAPPING)
+    }
+
+    test "rejects ambiguous duplicate adapter definitions for identical path and signature" {
+        let value doc ← single_opaque_fun_llbc("core_num", "wrapping_mul", "U64", "U64")
+        let index.DeclIndex idx ← index.build_index(doc)
+        let reach.ReachGraph graph ← reach.trace_reachable(doc, idx, ["fun:0"])
+        let AdapterRegistry reg ← AdapterRegistry { entries ← [make_entry("adapter.a", "1.0.0", "core_num::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", null), make_entry("adapter.b", "1.0.0", "core_num::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", null)] }
+        let AdapterPlan plan ← AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }
+        let AdapterResolutionReport report ← resolve_adapters(graph, idx, reg, plan)
+        assert ¬ report.ok
+        assert find_blocker_reason(report, REASON_AMBIGUOUS)
+    }
+
+    test "normalizes target pointer width for usize/isize signatures" {
+        let value doc ← single_opaque_fun_llbc("core_idx", "scale_offset", "Usize", "Usize")
+        let index.DeclIndex idx ← index.build_index(doc)
+        let reach.ReachGraph graph ← reach.trace_reachable(doc, idx, ["fun:0"])
+        let AdapterRegistry reg64 ← AdapterRegistry { entries ← [make_entry("core.idx.u64", "1.0.0", "core_idx::scale_offset", ["u64", "u64"], "u64", 64, "0.1.343", null)] }
+        let AdapterPlan plan64 ← AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }
+        let AdapterResolutionReport r64 ← resolve_adapters(graph, idx, reg64, plan64)
+        assert r64.ok
+        let AdapterPlan plan32 ← AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 32 }
+        let AdapterResolutionReport r32 ← resolve_adapters(graph, idx, reg64, plan32)
+        assert ¬ r32.ok
+        assert find_blocker_reason(r32, REASON_SIGNATURE_MISMATCH)
+    }
+
+    test "changing adapter version changes deterministic report JSON and digest" {
+        let value doc ← single_opaque_fun_llbc("core_num", "wrapping_mul", "U64", "U64")
+        let index.DeclIndex idx ← index.build_index(doc)
+        let reach.ReachGraph graph ← reach.trace_reachable(doc, idx, ["fun:0"])
+        let AdapterPlan plan ← AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }
+        let AdapterRegistry reg_v1 ← AdapterRegistry { entries ← [make_entry("core.num.u64.wrapping_mul", "1.0.0", "core_num::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", null)] }
+        let AdapterRegistry reg_v2 ← AdapterRegistry { entries ← [make_entry("core.num.u64.wrapping_mul", "2.0.0", "core_num::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", null)] }
+        let AdapterResolutionReport r1a ← resolve_adapters(graph, idx, reg_v1, plan)
+        let AdapterResolutionReport r1b ← resolve_adapters(graph, idx, reg_v1, plan)
+        let AdapterResolutionReport r2 ← resolve_adapters(graph, idx, reg_v2, plan)
+        let string j1a ← adapter_report_to_json(r1a)
+        let string j1b ← adapter_report_to_json(r1b)
+        let string j2 ← adapter_report_to_json(r2)
+        assert j1a ≡ j1b
+        assert j1a ≢ j2
+        assert r1a.report_digest ≡ r1b.report_digest
+        assert r1a.report_digest ≢ r2.report_digest
+    }
+
+    test "prefers included body when plan enables prefer_included_bodies or lists item" {
+        let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["root",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{}}},"args":[]},"dest":{}}}}]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["wrapping_mul",0]},"parent":{"Untagged":{"elem":{"Ident":["core_num",0]},"parent":null}}}}},"signature":{"inputs":[{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}}],"output":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}}},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[]}}}}}]}}»
+        let value doc ← parse_doc(raw)
+        let index.DeclIndex idx ← index.build_index(doc)
+        let reach.ReachGraph graph ← reach.trace_reachable(doc, idx, ["fun:0"])
+        let AdapterRegistry reg ← AdapterRegistry { entries ← [make_entry("core.num.u64.wrapping_mul", "1.0.0", "core_num::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", null)] }
+        let AdapterPlan prefer_plan ← AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }
+        let AdapterResolutionReport r_pref ← resolve_adapters(graph, idx, reg, prefer_plan)
+        assert r_pref.ok
+        assert r_pref.resolved.length() ≡ 1
+        assert r_pref.resolved[0].resolution_kind ≡ RESOLUTION_INCLUDED_BODY
+        let AdapterPlan listed_plan ← AdapterPlan { prefer_included_bodies ← false, included_body_ids ← ["fun:1"], charon_version ← "0.1.343", pointer_width_bits ← 64 }
+        let AdapterResolutionReport r_list ← resolve_adapters(graph, idx, reg, listed_plan)
+        assert r_list.ok
+        assert r_list.resolved.length() ≡ 1
+        assert r_list.resolved[0].resolution_kind ≡ RESOLUTION_INCLUDED_BODY
+        let AdapterPlan adapter_plan ← AdapterPlan { prefer_included_bodies ← false, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }
+        let AdapterResolutionReport r_adp ← resolve_adapters(graph, idx, reg, adapter_plan)
+        assert r_adp.ok
+        assert r_adp.resolved.length() ≡ 1
+        assert r_adp.resolved[0].resolution_kind ≡ RESOLUTION_ADAPTER
+    }
+
+    test "normalizes usize/isize only at identifier token boundaries and rejects unsupported width" {
+        assert normalize_type_name("usize", 64) ≡ "u64"
+        assert normalize_type_name("usize", 32) ≡ "u32"
+        assert normalize_type_name("&mut isize", 64) ≡ "&mut i64"
+        assert normalize_type_name("&mut isize", 32) ≡ "&mut i32"
+        assert normalize_type_name("my_usize_helper", 64) ≡ "my_usize_helper"
+        let value doc ← single_opaque_fun_llbc("core_num", "wrapping_mul", "U64", "U64")
+        let index.DeclIndex idx ← index.build_index(doc)
+        let reach.ReachGraph graph ← reach.trace_reachable(doc, idx, ["fun:0"])
+        let AdapterRegistry reg ← AdapterRegistry { entries ← [] }
+        let AdapterPlan bad_plan ← AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 16 }
+        let AdapterResolutionReport bad_rep ← resolve_adapters(graph, idx, reg, bad_plan)
+        assert ¬ bad_rep.ok
+        assert find_blocker_reason(bad_rep, REASON_UNSUPPORTED_WIDTH)
+    }
+}

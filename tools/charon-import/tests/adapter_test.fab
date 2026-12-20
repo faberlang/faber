@@ -1,0 +1,203 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Offline end-to-end reviewed-adapter resolution test suite for `charon-import` (Issue #455).
+# Tests exact path + concrete signature matching, receiver/argument mismatch refusal,
+# short-name collision isolation, stale mapping refusal, duplicate ambiguity refusal,
+# unmapped blockers, real calendar expanded vs unexpanded replay (preferring included bodies),
+# deterministic report digest sensitivity to adapter version, and live check/run of a
+# separate executable scalar adapter module imported by generated Faber code.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn check_tool_absent(string tool, string cwd, map<string, string> env) → void ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(["/usr/bin/env", "which", tool], opts) ⊥ null
+
+    if res ⊨ none then return
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+    if status ≡ 0 {
+        throw "expected `§` to be absent from restricted PATH"(tool)
+    }
+}
+
+fn copy_text(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn scalar_adapter_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵# Separate reviewed scalar adapter module used by Issue #455 end-to-end test.↵↵@ public↵fn wrapping_mul_u64(u64 a, u64 b) → u64 {↵    let wrapping<u64> wrapped ← a * b↵    return wrapped ↦ u64↵}↵↵@ public↵fn unsigned_abs_i64(i64 x) → u64 {↵    if x ≺ 0 {↵        return (0 - x) ↦ u64 ⊥ 0↵    }↵↵    return x ↦ u64 ⊥ 0↵}↵»
+}
+
+fn generated_caller_source(string adapter_symbol_mul, string adapter_symbol_abs) → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵# Generated caller referencing reviewed scalar adapters in a separate module.↵↵import from "norma:console"↵↵import from "./scalar_adapters"↵↵fn compute_sample(i64 year, u64 factor) → u64 {↵    let u64 abs_year ← scalar_adapters.§(year)↵    return scalar_adapters.§(abs_year, factor)↵}↵↵main {↵    assert compute_sample(-42, 3) ≡ 126↵    assert scalar_adapters.§(18446744073709551615, 2) ≡ 18446744073709551614↵    assert scalar_adapters.§(-9223372036854775808) ≡ 9223372036854775808↵    assert scalar_adapters.§(0) ≡ 0↵    console.out ⇇ "ok: executable scalar adapter verified\n"↵}↵»(adapter_symbol_abs, adapter_symbol_mul, adapter_symbol_mul, adapter_symbol_abs, adapter_symbol_abs)
+}
+
+fn driver_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵↵import from "norma:fs"↵↵import from "norma:json" let json_codec↵↵import from "norma:process"↵↵import from "./adapter"↵↵import from "./diagnostic"↵↵import from "./index"↵↵import from "./reach"↵↵fn parse_object(string path) → value ⇥ string {↵    mut string raw ← ""↵    do {↵        raw ← fs.read_file<string>(path)↵    }↵    catch err {↵        let _ ? ← err↵        throw "failed to read §"(path)↵    }↵    let json doc ← json_codec.parse(raw)↵    return doc ↦ value↵}↵↵fn parse_raw(string raw) → value ⇥ string {↵    let json doc ← json_codec.parse(raw)↵    return doc ↦ value↵}↵↵fn expect_true(bool cond, string label) → void ⇥ string {↵    if ¬ cond {↵        throw "assertion failed: §"(label)↵    }↵}↵↵fn expect_eq_str(string actual, string expected, string label) → void ⇥ string {↵    if actual ≢ expected {↵        throw "§: expected '§', got '§'"(label, expected, actual)↵    }↵}↵↵fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {↵    if actual ≢ expected {↵        throw "§: expected §, got §"(label, expected, actual)↵    }↵}↵↵fn find_use(adapter.AdapterResolutionReport report, string target_id) → adapter.ResolvedAdapterUse ∪ none {↵    for from report.resolved let u {↵        if u.target_id ≡ target_id then return u↵    }↵↵    return null↵}↵↵fn has_blocker(adapter.AdapterResolutionReport report, string target_id, string reason) → bool {↵    for from report.blockers let b {↵        if (b.item ⁇ "") ≡ target_id and b.reason ≡ reason then return true↵    }↵↵    return false↵}↵↵fn make_mul_entry(string id, string ver, string path, list<string> inputs, string output, int ∪ none width, string ∪ none charon_ver, string ∪ none digest) → adapter.AdapterEntry {↵    let adapter.AdapterSignature sig ← adapter.AdapterSignature { inputs ← inputs, output ← output, pointer_width_bits ← width }↵    return adapter.AdapterEntry { adapter_id ← id, version ← ver, rust_path ← path, signature ← sig, preconditions ← ["pure wrapping u64 multiply"], faber_module ← "./scalar_adapters", faber_symbol ← "wrapping_mul_u64", adapter_file ← "scalar_adapters.fab", expected_charon_version ← charon_ver, expected_signature_digest ← digest }↵}↵↵fn make_abs_entry(string id, string ver, string path, list<string> inputs, string output, int ∪ none width, string ∪ none charon_ver, string ∪ none digest) → adapter.AdapterEntry {↵    let adapter.AdapterSignature sig ← adapter.AdapterSignature { inputs ← inputs, output ← output, pointer_width_bits ← width }↵    return adapter.AdapterEntry { adapter_id ← id, version ← ver, rust_path ← path, signature ← sig, preconditions ← ["total i64 -> u64 magnitude including i64::MIN"], faber_module ← "./scalar_adapters", faber_symbol ← "unsigned_abs_i64", adapter_file ← "scalar_adapters.fab", expected_charon_version ← charon_ver, expected_signature_digest ← digest }↵}↵↵fn test_exact_match_and_mismatches() → void ⇥ string {↵    let string raw ← "{\"charon_version\":\"0.1.343\",\"has_errors\":false,\"translated\":{\"type_decls\":[],\"global_decls\":[],\"fun_decls\":[{\"Ok\":{\"def_id\":0,\"item_meta\":{\"is_local\":true,\"opacity\":\"Transparent\",\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"root\",0]},\"parent\":null}}},\"signature\":{\"inputs\":[],\"output\":null},\"generics\":{},\"body\":{\"Structured\":{\"locals\":{},\"body\":{\"statements\":[{\"kind\":{\"Call\":{\"call\":{\"func\":{\"Regular\":{\"kind\":{\"Fun\":1},\"generics\":{}}},\"args\":[]},\"dest\":{}}}},{\"kind\":{\"Call\":{\"call\":{\"func\":{\"Regular\":{\"kind\":{\"Fun\":2},\"generics\":{}}},\"args\":[]},\"dest\":{}}}},{\"kind\":{\"Call\":{\"call\":{\"func\":{\"Regular\":{\"kind\":{\"Fun\":3},\"generics\":{}}},\"args\":[]},\"dest\":{}}}},{\"kind\":{\"Call\":{\"call\":{\"func\":{\"Regular\":{\"kind\":{\"Fun\":4},\"generics\":{}}},\"args\":[]},\"dest\":{}}}}]}}}}},{\"Ok\":{\"def_id\":1,\"item_meta\":{\"is_local\":false,\"opacity\":\"Foreign\",\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"wrapping_mul\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"u64\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"core_num\",0]},\"parent\":null}}}}}}},\"signature\":{\"inputs\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U64\"}}}},{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U64\"}}}}],\"output\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U64\"}}}}},\"generics\":{},\"body\":\"Opaque\"}},{\"Ok\":{\"def_id\":2,\"item_meta\":{\"is_local\":false,\"opacity\":\"Foreign\",\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"wrapping_mul\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"u32\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"core_num\",0]},\"parent\":null}}}}}}},\"signature\":{\"inputs\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}},{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}}],\"output\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}}},\"generics\":{},\"body\":\"Opaque\"}},{\"Ok\":{\"def_id\":3,\"item_meta\":{\"is_local\":false,\"opacity\":\"Foreign\",\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"wrap_add\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"mod_a\",0]},\"parent\":null}}}}},\"signature\":{\"inputs\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U64\"}}}},{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U64\"}}}}],\"output\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U64\"}}}}},\"generics\":{},\"body\":\"Opaque\"}},{\"Ok\":{\"def_id\":4,\"item_meta\":{\"is_local\":false,\"opacity\":\"Foreign\",\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"wrap_add\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"mod_b\",0]},\"parent\":null}}}}},\"signature\":{\"inputs\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U64\"}}}},{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U64\"}}}}],\"output\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U64\"}}}}},\"generics\":{},\"body\":\"Opaque\"}}]}}"↵    let value doc ← parse_raw(raw)↵    let index.DeclIndex idx ← index.build_index(doc)↵    let reach.ReachGraph graph ← reach.trace_reachable(doc, idx, ["fun:0"])↵    let adapter.AdapterSignature mul64_sig ← adapter.AdapterSignature { inputs ← ["u64", "u64"], output ← "u64", pointer_width_bits ← 64 }↵    let string mul64_digest ← adapter.compute_signature_digest("core_num::u64::wrapping_mul", mul64_sig, 64)↵    let adapter.AdapterRegistry reg ← adapter.AdapterRegistry { entries ← [make_mul_entry("core.num.u64.wrapping_mul", "1.0.0", "core_num::u64::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", mul64_digest), make_mul_entry("core.num.u32.mismatch", "1.0.0", "core_num::u32::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", null), make_mul_entry("mod_a.wrap_add", "1.0.0", "mod_a::wrap_add", ["u64", "u64"], "u64", 64, "0.1.343", null)] }↵    let adapter.AdapterPlan plan ← adapter.AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }↵    let adapter.AdapterResolutionReport report ← adapter.resolve_adapters(graph, idx, reg, plan)↵    expect_true(¬ report.ok, "report must fail while mismatch and unmapped remain")↵    expect_eq_int(report.resolved.length(), 2, "only exact u64 wrapping_mul and mod_a::wrap_add resolve")↵    let adapter.ResolvedAdapterUse ∪ none u1 ← find_use(report, "fun:1")↵    expect_true(u1 ≢ null, "fun:1 resolved")↵↵    if u1 ≢ null {↵        expect_eq_str(u1.adapter_id, "core.num.u64.wrapping_mul", "fun:1 adapter_id")↵        expect_eq_str(u1.version, "1.0.0", "fun:1 version")↵        expect_eq_str(u1.adapter_file, "scalar_adapters.fab", "fun:1 adapter_file")↵        expect_eq_str(u1.resolution_kind, adapter.RESOLUTION_ADAPTER, "fun:1 resolution_kind")↵    }↵↵    expect_true(find_use(report, "fun:3") ≢ null, "mod_a::wrap_add resolved")↵    expect_true(find_use(report, "fun:4") ≡ null, "mod_b::wrap_add must NOT match mod_a::wrap_add adapter")↵    expect_true(has_blocker(report, "fun:2", adapter.REASON_SIGNATURE_MISMATCH), "u32 call rejected as adapter_signature_mismatch")↵    expect_true(has_blocker(report, "fun:4", adapter.REASON_UNMAPPED), "mod_b::wrap_add stays unmapped_external_call")↵    let adapter.AdapterRegistry stale_reg ← adapter.AdapterRegistry { entries ← [make_mul_entry("core.num.u64.wrapping_mul", "1.0.0", "core_num::u64::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.300", null)] }↵    let adapter.AdapterResolutionReport stale_rep ← adapter.resolve_adapters(graph, idx, stale_reg, plan)↵    expect_true(has_blocker(stale_rep, "fun:1", adapter.REASON_STALE_MAPPING), "stale charon version rejected")↵    let adapter.AdapterRegistry ambig_reg ← adapter.AdapterRegistry { entries ← [make_mul_entry("dup.a", "1.0.0", "core_num::u64::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", null), make_mul_entry("dup.b", "1.0.0", "core_num::u64::wrapping_mul", ["u64", "u64"], "u64", 64, "0.1.343", null)] }↵    let adapter.AdapterResolutionReport ambig_rep ← adapter.resolve_adapters(graph, idx, ambig_reg, plan)↵    expect_true(has_blocker(ambig_rep, "fun:1", adapter.REASON_AMBIGUOUS), "duplicate exact adapter rejected")↵    console.out ⇇ "ok: exact match, mismatch, short-name isolation, stale, ambiguous, unmapped\n"↵}↵↵fn test_calendar_expanded_vs_unexpanded(string expanded_path, string unexpanded_path) → void ⇥ string {↵    let value exp_doc ← parse_object(expanded_path)↵    let index.DeclIndex exp_idx ← index.build_index(exp_doc)↵    let reach.ReachGraph exp_graph ← reach.trace_reachable(exp_doc, exp_idx, ["fun:0"])↵    let value un_doc ← parse_object(unexpanded_path)↵    let index.DeclIndex un_idx ← index.build_index(un_doc)↵    let reach.ReachGraph un_graph ← reach.trace_reachable(un_doc, un_idx, ["fun:0"])↵    let index.DeclEntry ∪ none abs_entry ← index.lookup_entry(un_idx, "fun:2")↵    let index.DeclEntry ∪ none mul_entry ← index.lookup_entry(un_idx, "fun:3")↵    expect_true(abs_entry ≢ null and mul_entry ≢ null, "calendar fun:2 and fun:3 exist")↵    let string abs_path ← when abs_entry ≢ null then abs_entry.path else ""↵    let string mul_path ← when mul_entry ≢ null then mul_entry.path else ""↵    let adapter.AdapterSignature abs_sig ← adapter.AdapterSignature { inputs ← ["i64"], output ← "u64", pointer_width_bits ← 64 }↵    let adapter.AdapterSignature mul_sig ← adapter.AdapterSignature { inputs ← ["u64", "u64"], output ← "u64", pointer_width_bits ← 64 }↵    let string abs_dig ← adapter.compute_signature_digest(abs_path, abs_sig, 64)↵    let string mul_dig ← adapter.compute_signature_digest(mul_path, mul_sig, 64)↵    let adapter.AdapterRegistry reg_v1 ← adapter.AdapterRegistry { entries ← [make_abs_entry("core.num.i64.unsigned_abs", "1.0.0", abs_path, ["i64"], "u64", 64, "0.1.343", abs_dig), make_mul_entry("core.num.u64.wrapping_mul", "1.0.0", mul_path, ["u64", "u64"], "u64", 64, "0.1.343", mul_dig)] }↵    let adapter.AdapterRegistry reg_v2 ← adapter.AdapterRegistry { entries ← [make_abs_entry("core.num.i64.unsigned_abs", "1.0.0", abs_path, ["i64"], "u64", 64, "0.1.343", abs_dig), make_mul_entry("core.num.u64.wrapping_mul", "1.1.0", mul_path, ["u64", "u64"], "u64", 64, "0.1.343", mul_dig)] }↵    let adapter.AdapterPlan prefer_plan ← adapter.AdapterPlan { prefer_included_bodies ← true, included_body_ids ← [], charon_version ← "0.1.343", pointer_width_bits ← 64 }↵    let adapter.AdapterResolutionReport exp_pref ← adapter.resolve_adapters(exp_graph, exp_idx, reg_v1, prefer_plan)↵    expect_true(exp_pref.ok, "expanded calendar with prefer_included_bodies succeeds")↵    expect_eq_int(exp_pref.resolved.length(), 2, "expanded records both included bodies")↵    expect_eq_str((find_use(exp_pref, "fun:2")?resolution_kind) ⁇ "", adapter.RESOLUTION_INCLUDED_BODY, "expanded fun:2 prefers included body")↵    expect_eq_str((find_use(exp_pref, "fun:3")?resolution_kind) ⁇ "", adapter.RESOLUTION_INCLUDED_BODY, "expanded fun:3 prefers included body")↵    let adapter.AdapterPlan partial_plan ← adapter.AdapterPlan { prefer_included_bodies ← false, included_body_ids ← ["fun:2"], charon_version ← "0.1.343", pointer_width_bits ← 64 }↵    let adapter.AdapterResolutionReport exp_partial ← adapter.resolve_adapters(exp_graph, exp_idx, reg_v1, partial_plan)↵    expect_true(exp_partial.ok, "expanded partial included plan succeeds")↵    expect_eq_str((find_use(exp_partial, "fun:2")?resolution_kind) ⁇ "", adapter.RESOLUTION_INCLUDED_BODY, "listed fun:2 keeps included body")↵    expect_eq_str((find_use(exp_partial, "fun:3")?resolution_kind) ⁇ "", adapter.RESOLUTION_ADAPTER, "unlisted fun:3 uses adapter")↵    let adapter.AdapterResolutionReport un_empty ← adapter.resolve_adapters(un_graph, un_idx, adapter.AdapterRegistry { entries ← [] }, prefer_plan)↵    expect_true(¬ un_empty.ok, "unexpanded calendar without adapters has blockers")↵    expect_true(has_blocker(un_empty, "fun:2", adapter.REASON_UNMAPPED), "unexpanded fun:2 unmapped blocker")↵    expect_true(has_blocker(un_empty, "fun:3", adapter.REASON_UNMAPPED), "unexpanded fun:3 unmapped blocker")↵    let adapter.AdapterResolutionReport un_v1a ← adapter.resolve_adapters(un_graph, un_idx, reg_v1, prefer_plan)↵    let adapter.AdapterResolutionReport un_v1b ← adapter.resolve_adapters(un_graph, un_idx, reg_v1, prefer_plan)↵    let adapter.AdapterResolutionReport un_v2 ← adapter.resolve_adapters(un_graph, un_idx, reg_v2, prefer_plan)↵    expect_true(un_v1a.ok, "unexpanded calendar with adapters resolves cleanly")↵    expect_eq_int(un_v1a.resolved.length(), 2, "unexpanded resolves both opaque helpers")↵    expect_eq_str((find_use(un_v1a, "fun:2")?resolution_kind) ⁇ "", adapter.RESOLUTION_ADAPTER, "unexpanded fun:2 uses adapter")↵    expect_eq_str((find_use(un_v1a, "fun:3")?resolution_kind) ⁇ "", adapter.RESOLUTION_ADAPTER, "unexpanded fun:3 uses adapter")↵    let string json_v1a ← adapter.adapter_report_to_json(un_v1a)↵    let string json_v1b ← adapter.adapter_report_to_json(un_v1b)↵    let string json_v2 ← adapter.adapter_report_to_json(un_v2)↵    expect_eq_str(json_v1a, json_v1b, "adapter report JSON is deterministic")↵    expect_true(json_v1a ≢ json_v2, "changing adapter version changes report JSON")↵    expect_true(un_v1a.report_digest ≢ un_v2.report_digest, "changing adapter version changes report_digest")↵    console.out ⇇ "ok: calendar expanded vs unexpanded + deterministic version sensitivity\n"↵}↵↵main {↵    let list<string> args ← process.argv()↵↵    if args.length() ≺ 2 {↵        console.warn_line("usage: driver.fab <expanded.llbc.json> <unexpanded.llbc.json>")↵        process.exit_process(64)↵    }↵↵    do {↵        test_exact_match_and_mismatches()↵        test_calendar_expanded_vs_unexpanded(args[0], args[1])↵    }↵    catch err {↵        console.warn_line("FAIL: §"(err))↵        process.exit_process(1)↵    }↵}↵»
+}
+
+main {
+    let string expanded_fixture ← fs.resolve("fixtures/charon/calendar/expanded.llbc.json")
+    let string unexpanded_fixture ← fs.resolve("fixtures/charon/calendar/unexpanded.llbc.json")
+    let string src_dir ← fs.resolve("tools/charon-import/src")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-adapter-§"(process.pid())])
+    let string pkg_dir ← fs.join([tmp_dir, "pkg"])
+    let string exec_dir ← fs.join([tmp_dir, "exec"])
+    let string bin_dir ← fs.join([tmp_dir, "bin"])
+    mut int exit_code ← 0
+
+    do {
+        let string fsh_bin ← find_binary("fsh")
+        let string faber_bin ← find_binary("faber")
+        fs.create_dir(tmp_dir)
+        fs.create_dir(pkg_dir)
+        fs.create_dir(exec_dir)
+        fs.create_dir(bin_dir)
+        fs.create_link(fsh_bin, fs.join([bin_dir, "fsh"]))
+        mut map<string, string> restricted_env ← empty
+        restricted_env["PATH"] ← bin_dir + ":/usr/bin:/bin"
+        check_tool_absent("cargo", tmp_dir, restricted_env)
+        check_tool_absent("charon", tmp_dir, restricted_env)
+        copy_text(fs.join([src_dir, "diagnostic.fab"]), fs.join([pkg_dir, "diagnostic.fab"]))
+        copy_text(fs.join([src_dir, "index.fab"]), fs.join([pkg_dir, "index.fab"]))
+        copy_text(fs.join([src_dir, "reach.fab"]), fs.join([pkg_dir, "reach.fab"]))
+        copy_text(fs.join([src_dir, "adapter.fab"]), fs.join([pkg_dir, "adapter.fab"]))
+        let string driver_path ← fs.join([pkg_dir, "driver.fab"])
+        write_text(driver_path, driver_source())
+        let process.CaptureOptions opts ← process.CaptureOptions { cwd ← tmp_dir, env ← restricted_env }
+        let value drv_val ← process.capture_with([fs.join([bin_dir, "fsh"]), driver_path, expanded_fixture, unexpanded_fixture], opts) ⊥ null
+
+        if drv_val ⊨ none {
+            throw "failed to execute staged adapter driver"
+        }
+
+        let int drv_status ← value.get(drv_val, "status") ↦ int ⊥ -1
+        let string drv_out ← value.get(drv_val, "stdout") ↦ string ⊥ ""
+        let string drv_err ← value.get(drv_val, "stderr") ↦ string ⊥ ""
+
+        if drv_out.length() ≻ 0 {
+            console.out ⇇ drv_out
+        }
+
+        if drv_err.length() ≻ 0 {
+            console.warn_line(drv_err.trim())
+        }
+
+        if drv_status ≢ 0 {
+            throw "staged adapter driver exited with status §"(drv_status)
+        }
+
+        let string adapter_path ← fs.join([exec_dir, "scalar_adapters.fab"])
+        let string caller_path ← fs.join([exec_dir, "caller.fab"])
+        write_text(adapter_path, scalar_adapter_source())
+        write_text(caller_path, generated_caller_source("wrapping_mul_u64", "unsigned_abs_i64"))
+        let RunResult chk_adapter ← run_cmd([faber_bin, "check", "--lower", adapter_path])
+
+        if chk_adapter.status ≢ 0 {
+            throw "scalar_adapters.fab failed `faber check --lower`:\n§\n§"(chk_adapter.stdout, chk_adapter.stderr)
+        }
+
+        let RunResult chk_caller ← run_cmd([faber_bin, "check", "--lower", caller_path])
+
+        if chk_caller.status ≢ 0 {
+            throw "caller.fab failed `faber check --lower`:\n§\n§"(chk_caller.stdout, chk_caller.stderr)
+        }
+
+        let RunResult run_fsh ← run_cmd([fsh_bin, caller_path])
+
+        if run_fsh.status ≢ 0 {
+            throw "caller.fab failed under `fsh`:\n§\n§"(run_fsh.stdout, run_fsh.stderr)
+        }
+
+        if run_fsh.stdout.length() ≻ 0 {
+            console.out ⇇ run_fsh.stdout
+        }
+
+        let RunResult run_faber ← run_cmd([faber_bin, "run", caller_path])
+
+        if run_faber.status ≢ 0 {
+            throw "caller.fab failed under `faber run`:\n§\n§"(run_faber.stdout, run_faber.stderr)
+        }
+
+        console.write_line("ok: charon-import adapter tests passed (offline, calendar, check+fsh+run)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

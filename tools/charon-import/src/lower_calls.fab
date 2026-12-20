@@ -1,0 +1,1763 @@
++++ toml
+locale = "en"
+
++++ faber
+# Monomorphic direct-call lowering for `charon-import` (Issue #446).
+# Resolves direct scalar calls by `typed_id`, emits reachable helper functions
+# exactly once in deterministic callee-before-caller order (only selected roots
+# receive `@ public`), evaluates call arguments strictly left-to-right into fresh
+# temporaries without duplicating expressions or effects, and enforces single-use
+# move tracking. Fails closed before accepting output while keeping every edge
+# visible in the returned `reach.ReachGraph`.
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+import from "./reach"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+class FunSig {
+    let list<lower_scalar.ScalarType> inputs
+    let lower_scalar.ScalarType output
+}
+
+@ public
+class LoweredCallArg {
+    let lower_scalar.ScalarType ty
+    let string kind
+    let string ∪ none literal
+    let int ∪ none source_local_id
+    let string ∪ none source_name
+}
+
+@ public
+class LoweredCallStmt {
+    let string kind
+    let int ∪ none target_local_id
+    let string ∪ none target_name
+    let lower_scalar.LoweredRvalue ∪ none rhs
+    let string ∪ none callee_typed_id
+    let string ∪ none callee_name
+    let list<LoweredCallArg> call_args
+    let lower_scalar.ScalarType ∪ none return_ty
+    let string ∪ none return_name
+}
+
+@ public
+class LoweredCallFn {
+    let string typed_id
+    let string faber_name
+    let bool is_public
+    let string origin
+    let list<lower_scalar.LoweredLocal> params
+    let list<lower_scalar.LoweredLocal> locals
+    let lower_scalar.ScalarType return_ty
+    let string ∪ none return_slot_name
+    let list<LoweredCallStmt> stmts
+    let naming.BodyNameTable body_names
+}
+
+@ public
+class LoweredCallUnit {
+    let bool ok
+    let list<string> roots
+    let list<LoweredCallFn> functions
+    let naming.ItemNameTable item_names
+    let reach.ReachGraph reach_graph
+    let string faber_source
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+class LocalState {
+    let int local_id
+    let string faber_name
+    let string role
+    let lower_scalar.ScalarType ty
+    mut string life
+    mut bool is_assigned
+    mut bool is_read
+}
+
+class CallLowerCtx {
+    let string typed_id
+    let int arg_count
+    let lower_scalar.ScalarType return_ty
+    let naming.BodyNameTable body_names
+    let naming.ItemNameTable item_names
+    let index.DeclIndex decl_index
+    let map<string, FunSig> sigs
+    let map<string, string> files
+    let diagnostic.SourceLocation ∪ none fn_source
+    mut map<string, LocalState> states
+    mut list<int> local_order
+    mut list<LoweredCallStmt> stmts
+    mut bool returned
+}
+
+class PlaceDecodeResult {
+    let int ∪ none local_id
+    let lower_scalar.ScalarType ∪ none ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class RvalueDecodeResult {
+    let lower_scalar.LoweredRvalue ∪ none rhs
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class LhsTargetResult {
+    let LocalState ∪ none state
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class SigDecodeResult {
+    let FunSig ∪ none sig
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class CalleeResolveResult {
+    let string ∪ none typed_id
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class TopoState {
+    mut map<string, int> color
+    mut list<string> order
+    mut diagnostic.Diagnostic ∪ none cycle_error
+}
+
+class FnLowerResult {
+    let LoweredCallFn ∪ none func
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BodyInitResult {
+    let CallLowerCtx ∪ none ctx
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn first_map_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn lower_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
+}
+
+fn unit_fail(list<string> roots, naming.ItemNameTable item_names, reach.ReachGraph reach_graph, list<diagnostic.Diagnostic> diags) → LoweredCallUnit {
+    return LoweredCallUnit { ok ← false, roots ← roots, functions ← [], item_names ← item_names, reach_graph ← reach_graph, faber_source ← "", diagnostics ← diags }
+}
+
+fn normalize_locale(string locale) → string {
+    let string trimmed ← locale.trim()
+    return when trimmed.length() ≡ 0 then naming.DEFAULT_LOCALE else trimmed
+}
+
+fn pad_sort_num(int n) → string {
+    let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
+    mut string zeros ← ""
+
+    for exclusive 20 - digits.length() {
+        zeros ← zeros + "0"
+    }
+
+    if n ≺ 0 then return "0§§"(zeros, digits)
+
+    return "1§§"(zeros, digits)
+}
+
+fn parse_fun_id_suffix(string typed_id) → int ∪ none {
+    let list<string> parts ← typed_id.split(":")
+
+    if parts.length() ≺ 2 or parts[1].length() ≡ 0 then return null
+
+    do {
+        let int parsed ↤ parts[1]
+        return parsed
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn fun_sort_key(string typed_id) → string {
+    let int ∪ none num ← parse_fun_id_suffix(typed_id)
+
+    if num ≢ null then return "0|§|§"(pad_sort_num(num), typed_id)
+
+    return "1|§"(typed_id)
+}
+
+fn unique_sorted_roots(list<string> root_ids) → list<string> {
+    mut map<string, bool> seen ← empty
+    mut list<string> out ← []
+
+    for from root_ids let rid {
+        if ¬ seen.has(rid) {
+            seen[rid] ← true
+            out.append(rid)
+        }
+    }
+
+    return sort via asc from out let rid {
+        return fun_sort_key(rid)
+    }
+}
+
+fn extract_file_name(value file_obj) → string {
+    let value name_val ← value.get(file_obj, "name")
+
+    if name_val ⊨ string then return name_val ↦ string ⊥ ""
+
+    if name_val ⊨ map<string, value> {
+        let value local_val ← value.get(name_val, "Local")
+
+        if local_val ⊨ string then return local_val ↦ string ⊥ ""
+
+        let value virt_val ← value.get(name_val, "Virtual")
+
+        if virt_val ⊨ string then return virt_val ↦ string ⊥ ""
+    }
+
+    return ""
+}
+
+fn build_file_name_map(value translated) → map<string, string> {
+    mut map<string, string> files ← empty
+    let value files_val ← value.get(translated, "files")
+
+    if files_val ⊭ list<value> then return files
+
+    let list<value> items ↤ files_val ⊥ []
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let string fname ← extract_file_name(item)
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn find_fun_decl_obj(value llbc_root, index.DeclEntry entry) → value ∪ none {
+    let value translated ← value.get(llbc_root, "translated")
+
+    if translated ⊭ map<string, value> then return null
+
+    let value funs_val ← value.get(translated, "fun_decls")
+
+    if funs_val ⊭ list<value> then return null
+
+    let list<value> funs ↤ funs_val ⊥ []
+
+    if entry.slot_index ≺ 0 or entry.slot_index ≽ funs.length() then return null
+
+    let value slot ← funs[entry.slot_index]
+    let value ok_val ← value.get(slot, "Ok")
+
+    if ok_val ⊭ map<string, value> then return null
+
+    let value def_id_val ← value.get(ok_val, "def_id")
+
+    if def_id_val ⊨ int and def_id_val ↦ int ⊥ -1 ≢ entry.id then return null
+
+    return ok_val
+}
+
+fn extract_int_id(value v) → int ∪ none {
+    if v ⊨ int then return v ↦ int ⊥ -1
+
+    if v ⊨ map<string, value> {
+        let value id_val ← value.get(v, "id")
+
+        if id_val ⊨ int then return id_val ↦ int ⊥ -1
+    }
+
+    return null
+}
+
+fn list_field_nonempty(value obj, string field_name) → bool {
+    let value v ← value.get(obj, field_name)
+
+    if v ⊭ list<value> then return false
+
+    let list<value> items ↤ v ⊥ []
+    return items.length() ≻ 0
+}
+
+fn has_nonempty_generics(value reg_val) → bool {
+    let value gens ← value.get(reg_val, "generics")
+
+    if gens ⊭ map<string, value> then return false
+
+    return list_field_nonempty(gens, "types") or list_field_nonempty(gens, "const_generics") or list_field_nonempty(gens, "trait_refs") or list_field_nonempty(gens, "regions")
+}
+
+fn resolve_regular_callee(value reg_val, string caller_id, diagnostic.SourceLocation ∪ none source) → CalleeResolveResult {
+    let value kind_val ← value.get(reg_val, "kind")
+
+    if kind_val ⊭ map<string, value> {
+        return CalleeResolveResult { typed_id ← null, error ← lower_diag("indirect_call_unsupported", caller_id, source, "unsupported Regular callable encoding without `kind` map") }
+    }
+
+    let value fun_val ← value.get(kind_val, "Fun")
+
+    if fun_val ⊭ none {
+        if has_nonempty_generics(reg_val) {
+            return CalleeResolveResult { typed_id ← null, error ← lower_diag("generic_call_unsupported", caller_id, source, "generic call specialization is outside this lowering slice") }
+        }
+
+        let int ∪ none fid ← extract_int_id(fun_val)
+
+        if fid ≡ null {
+            return CalleeResolveResult { typed_id ← null, error ← lower_diag("indirect_call_unsupported", caller_id, source, "malformed Fun callee id in Regular call") }
+        }
+
+        return CalleeResolveResult { typed_id ← index.format_typed_id(index.KIND_FUN, fid), error ← null }
+    }
+
+    let string ∪ none k ← first_map_key(kind_val)
+    return CalleeResolveResult { typed_id ← null, error ← lower_diag("indirect_call_unsupported", caller_id, source, "unsupported callable kind `§`"(k ⁇ "unknown")) }
+}
+
+fn resolve_call_func(value raw_func, string caller_id, diagnostic.SourceLocation ∪ none source) → CalleeResolveResult {
+    let value func ← unwrap_untagged(raw_func)
+
+    if func ⊭ map<string, value> {
+        return CalleeResolveResult { typed_id ← null, error ← lower_diag("indirect_call_unsupported", caller_id, source, "call target must be a structured callable object") }
+    }
+
+    let value reg_val ← value.get(func, "Regular")
+
+    if reg_val ⊨ map<string, value> {
+        return resolve_regular_callee(reg_val, caller_id, source)
+    }
+
+    let string ∪ none k ← first_map_key(func)
+    return CalleeResolveResult { typed_id ← null, error ← lower_diag("indirect_call_unsupported", caller_id, source, "indirect or unsupported call form `§`"(k ⁇ "unknown")) }
+}
+
+fn is_trivial_unwind_stmt(value stmt_val) → bool {
+    if stmt_val ⊭ map<string, value> then return false
+
+    let value kind_val ← value.get(stmt_val, "kind")
+
+    if kind_val ⊨ string {
+        let string ks ← kind_val ↦ string ⊥ ""
+        return ks ≡ "Nop" or ks ≡ "UnwindResume"
+    }
+
+    if kind_val ⊨ map<string, value> {
+        if value.get(kind_val, "UnwindResume") ⊭ none then return true
+
+        let value seq_val ← value.get(kind_val, "Sequence")
+
+        if seq_val ⊨ list<value> {
+            let list<value> items ↤ seq_val ⊥ []
+
+            for from items let child {
+                if ¬ is_trivial_unwind_stmt(child) then return false
+            }
+
+            return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn check_unwind_block(value on_unwind, string item, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if on_unwind ⊨ none then return null
+
+    if on_unwind ⊭ map<string, value> {
+        return lower_diag("nontrivial_unwind", item, source, "call `on_unwind` must be absent or a trivial block")
+    }
+
+    let value stmts_val ← value.get(on_unwind, "statements")
+
+    if stmts_val ⊨ none then return null
+
+    if stmts_val ⊭ list<value> {
+        return lower_diag("nontrivial_unwind", item, source, "call `on_unwind.statements` must be a list")
+    }
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let st {
+        if ¬ is_trivial_unwind_stmt(st) {
+            return lower_diag("nontrivial_unwind", item, source, "call has nontrivial `on_unwind` handler (only empty or UnwindResume is admitted)")
+        }
+    }
+
+    return null
+}
+
+fn is_structured_fun_entry(index.DeclEntry ∪ none entry) → bool {
+    if entry ≡ null then return false
+
+    return entry.kind ≡ index.KIND_FUN and entry.status ≡ "ok" and entry.body_status ≡ "structured"
+}
+
+fn decode_fun_sig(value ok_val, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → SigDecodeResult {
+    let value sig_val ← value.get(ok_val, "signature")
+
+    if sig_val ⊭ map<string, value> {
+        return SigDecodeResult { sig ← null, error ← lower_diag("invalid_signature", typed_id, fn_source, "function is missing `signature` object") }
+    }
+
+    let lower_scalar.ScalarTypeResult out_res ← lower_scalar.decode_return_type(value.get(sig_val, "output"), typed_id, fn_source)
+
+    if out_res.error ≢ null then return SigDecodeResult { sig ← null, error ← out_res.error }
+
+    let lower_scalar.ScalarType ∪ none out_ty ← out_res.ty
+
+    if out_ty ≡ null {
+        return SigDecodeResult { sig ← null, error ← lower_diag("invalid_signature", typed_id, fn_source, "missing signature output type") }
+    }
+
+    let value inputs_val ← value.get(sig_val, "inputs")
+
+    if inputs_val ⊭ list<value> {
+        return SigDecodeResult { sig ← null, error ← lower_diag("invalid_signature", typed_id, fn_source, "function signature is missing `inputs` list") }
+    }
+
+    let list<value> raw_inputs ↤ inputs_val ⊥ []
+    mut list<lower_scalar.ScalarType> inputs ← []
+
+    for from raw_inputs let inp {
+        let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_scalar_type(inp, typed_id, fn_source)
+
+        if dec.error ≢ null then return SigDecodeResult { sig ← null, error ← dec.error }
+
+        let lower_scalar.ScalarType ∪ none ity ← dec.ty
+
+        if ity ≢ null {
+            inputs.append(ity)
+        }
+    }
+
+    return SigDecodeResult { sig ← FunSig { inputs ← inputs, output ← out_ty }, error ← null }
+}
+
+fn build_adj_from_reach(reach.ReachGraph reach_graph) → map<string, list<string>> {
+    mut map<string, map<string, bool>> seen ← empty
+
+    for from reach_graph.edges let edge {
+        if edge.edge_kind ≡ reach.EDGE_CALL and edge.from_id.starts_with("fun:") and edge.to_id.starts_with("fun:") {
+            if ¬ seen.has(edge.from_id) {
+                mut map<string, bool> inner ← empty
+                inner[edge.to_id] ← true
+                seen[edge.from_id] ← inner
+            }
+            else {
+                mut map<string, bool> inner ← seen[edge.from_id]
+                inner[edge.to_id] ← true
+                seen[edge.from_id] ← inner
+            }
+        }
+    }
+
+    mut map<string, list<string>> adj ← empty
+
+    for from seen.keys() let src {
+        let map<string, bool> dst_map ← seen[src]
+        let list<string> sorted_dsts ← sort via asc from dst_map.keys() let d {
+            return fun_sort_key(d)
+        }
+        adj[src] ← sorted_dsts
+    }
+
+    return adj
+}
+
+fn check_reach_blockers(list<string> roots, value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph reach_graph, map<string, string> files) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> diags ← []
+
+    for from roots let root_id {
+        let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, root_id)
+
+        if ¬ is_structured_fun_entry(entry) {
+            diags.append(lower_diag("unresolved_callee", root_id, null, "selected root `§` is missing or lacks a structured function body"(root_id)))
+        }
+    }
+
+    for from reach_graph.nodes let node {
+        if node.is_blocker {
+            if node.category ≡ reach.CATEGORY_UNSUPPORTED_REFERENCE {
+                let string reason_note ← node.blocker_reason ⁇ "unsupported_call"
+                diags.append(lower_diag("indirect_call_unsupported", node.typed_id, null, "reachable indirect or unsupported call `§` (§)"(node.path, reason_note)))
+            }
+            elif node.kind ≡ index.KIND_FUN {
+                let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, node.typed_id)
+                let value ∪ none ok_val ← when entry ≢ null then find_fun_decl_obj(llbc_tree, entry) else null
+                let diagnostic.SourceLocation ∪ none src ← when ok_val ≢ null then lower_scalar.extract_source_location(value.get(ok_val, "item_meta"), files) else null
+                diags.append(lower_diag("unresolved_callee", node.typed_id, src, "reachable callee `§` has no structured body (§)"(node.typed_id, node.body_status)))
+            }
+        }
+    }
+
+    return diags
+}
+
+fn topo_visit(string node_id, map<string, list<string>> adj, map<string, bool> allowed, mut TopoState state) → void {
+    if state.cycle_error ≢ null then return
+
+    if ¬ allowed.has(node_id) then return
+
+    let int cur ← when state.color.has(node_id) then state.color[node_id] else 0
+
+    if cur ≡ 2 then return
+
+    if cur ≡ 1 {
+        state.cycle_error ← lower_diag("unsupported_recursion", node_id, null, "unsupported direct or mutual recursion involving `§`"(node_id))
+        return
+    }
+
+    state.color[node_id] ← 1
+
+    if adj.has(node_id) {
+        for from adj[node_id] let callee_id {
+            if allowed.has(callee_id) {
+                let int cstate ← when state.color.has(callee_id) then state.color[callee_id] else 0
+
+                if cstate ≡ 1 {
+                    state.cycle_error ← lower_diag("unsupported_recursion", callee_id, null, "unsupported recursion cycle: `§` calls `§`"(node_id, callee_id))
+                    return
+                }
+
+                topo_visit(callee_id, adj, allowed, mut state)
+
+                if state.cycle_error ≢ null then return
+            }
+        }
+    }
+
+    state.color[node_id] ← 2
+    state.order.append(node_id)
+}
+
+fn compute_topo_order(list<string> roots, map<string, list<string>> adj, index.DeclIndex decl_index, reach.ReachGraph reach_graph) → TopoState {
+    mut map<string, bool> allowed ← empty
+
+    for from reach_graph.bodies let bid {
+        if bid.starts_with("fun:") {
+            let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, bid)
+
+            if is_structured_fun_entry(entry) {
+                allowed[bid] ← true
+            }
+        }
+    }
+
+    mut TopoState state ← TopoState { color ← empty, order ← [], cycle_error ← null }
+
+    for from roots let root_id {
+        topo_visit(root_id, adj, allowed, mut state)
+
+        if state.cycle_error ≢ null then return state
+    }
+
+    return state
+}
+
+fn collect_sigs(list<string> fun_ids, value llbc_tree, index.DeclIndex decl_index, map<string, string> files, mut map<string, FunSig> sigs) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> diags ← []
+
+    for from fun_ids let fid {
+        let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fid)
+
+        if entry ≡ null or ¬ is_structured_fun_entry(entry) {
+            diags.append(lower_diag("unresolved_callee", fid, null, "function `§` is unavailable or not structured"(fid)))
+            continue
+        }
+
+        let value ∪ none ok_val ← find_fun_decl_obj(llbc_tree, entry)
+
+        if ok_val ≡ null {
+            diags.append(lower_diag("unresolved_callee", fid, null, "could not locate LLBC declaration payload for `§`"(fid)))
+            continue
+        }
+
+        let diagnostic.SourceLocation ∪ none fn_src ← lower_scalar.extract_source_location(value.get(ok_val, "item_meta"), files)
+        let SigDecodeResult sres ← decode_fun_sig(ok_val, fid, fn_src)
+
+        if sres.error ≢ null {
+            diags.append(sres.error)
+        }
+        elif sres.sig ≢ null {
+            sigs[fid] ← sres.sig
+        }
+    }
+
+    return diags
+}
+
+fn decode_place_local(value place_val, string item, diagnostic.SourceLocation ∪ none source) → PlaceDecodeResult {
+    let value raw ← unwrap_untagged(place_val)
+
+    if raw ⊭ map<string, value> {
+        return PlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("invalid_place", item, source, "place must be an object") }
+    }
+
+    let value kind_val ← value.get(raw, "kind")
+
+    if kind_val ⊭ map<string, value> {
+        return PlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place encoding") }
+    }
+
+    let value local_val ← value.get(kind_val, "Local")
+
+    if local_val ⊭ int {
+        let string ∪ none pkey ← first_map_key(kind_val)
+        return PlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place kind `§` (only direct local slots are supported)"(pkey ⁇ "unknown")) }
+    }
+
+    let int lid ← local_val ↦ int ⊥ -1
+    let value ty_val ← value.get(raw, "ty")
+
+    if ty_val ⊭ none {
+        let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_return_type(ty_val, item, source)
+
+        if dec.error ≢ null {
+            return PlaceDecodeResult { local_id ← null, ty ← null, error ← dec.error }
+        }
+
+        return PlaceDecodeResult { local_id ← lid, ty ← dec.ty, error ← null }
+    }
+
+    return PlaceDecodeResult { local_id ← lid, ty ← null, error ← null }
+}
+
+fn lookup_local_state(CallLowerCtx ctx, int lid) → LocalState ∪ none {
+    let string key ← "§"(lid)
+
+    if ¬ ctx.states.has(key) then return null
+
+    return ctx.states[key]
+}
+
+fn set_local_state(mut CallLowerCtx ctx, int lid, string life, bool assigned, bool read) → void {
+    let string key ← "§"(lid)
+
+    if ¬ ctx.states.has(key) then return
+
+    let LocalState cur ← ctx.states[key]
+    ctx.states[key] ← LocalState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, ty ← cur.ty, life ← life, is_assigned ← assigned, is_read ← read }
+}
+
+fn verify_read_local(mut CallLowerCtx ctx, value place_val, string op_kind, diagnostic.SourceLocation ∪ none source) → RvalueDecodeResult {
+    let PlaceDecodeResult pl ← decode_place_local(place_val, ctx.typed_id, source)
+
+    if pl.error ≢ null then return RvalueDecodeResult { rhs ← null, error ← pl.error }
+
+    let int ∪ none lid ← pl.local_id
+
+    if lid ≡ null {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing local slot id") }
+    }
+
+    let LocalState ∪ none st ← lookup_local_state(ctx, lid)
+
+    if st ≡ null {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "local slot `§` is out of range"(lid)) }
+    }
+
+    if st.ty.name ≡ lower_scalar.TY_VOID {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_type", ctx.typed_id, source, "cannot read void slot `§`"(lid)) }
+    }
+
+    let lower_scalar.ScalarType ∪ none pty ← pl.ty
+
+    if pty ≢ null and pty.name ≢ st.ty.name {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("incompatible_type", ctx.typed_id, source, "place type `§` does not match local slot `§` type `§`"(pty.name, lid, st.ty.name)) }
+    }
+
+    if st.life ≡ "moved" {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("moved_local_reuse", ctx.typed_id, source, "local slot `§` was moved and reused without re-assignment"(lid)) }
+    }
+
+    if st.life ≢ "init" {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("uninitialized_read", ctx.typed_id, source, "read of uninitialized or dead local slot `§` (state: §)"(lid, st.life)) }
+    }
+
+    let string next_life ← when op_kind ≡ "move" then "moved" else st.life
+    set_local_state(mut ctx, lid, next_life, st.is_assigned, true)
+    return RvalueDecodeResult { rhs ← lower_scalar.LoweredRvalue { kind ← op_kind, ty ← st.ty, literal ← null, source_local_id ← lid, source_name ← st.faber_name }, error ← null }
+}
+
+fn decode_operand(mut CallLowerCtx ctx, value op_val, diagnostic.SourceLocation ∪ none source) → RvalueDecodeResult {
+    let value raw ← unwrap_untagged(op_val)
+
+    if raw ⊭ map<string, value> {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "operand must be an object") }
+    }
+
+    let value copy_val ← value.get(raw, "Copy")
+
+    if copy_val ⊭ none {
+        if copy_val ⊨ list<value> {
+            let list<value> parts ↤ copy_val ⊥ []
+
+            if parts.length() ≽ 1 {
+                return verify_read_local(mut ctx, parts[0], "copy", source)
+            }
+        }
+
+        if copy_val ⊨ map<string, value> {
+            return verify_read_local(mut ctx, copy_val, "copy", source)
+        }
+
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Copy operand") }
+    }
+
+    let value move_val ← value.get(raw, "Move")
+
+    if move_val ⊭ none {
+        return verify_read_local(mut ctx, move_val, "move", source)
+    }
+
+    let value const_val ← value.get(raw, "Const")
+
+    if const_val ⊭ none {
+        let lower_scalar.ScalarConstResult cres ← lower_scalar.decode_scalar_constant(const_val, ctx.typed_id, source)
+
+        if cres.error ≢ null then return RvalueDecodeResult { rhs ← null, error ← cres.error }
+
+        let lower_scalar.ScalarConst ∪ none cv ← cres.const_val
+
+        if cv ≡ null {
+            return RvalueDecodeResult { rhs ← null, error ← lower_diag("invalid_constant", ctx.typed_id, source, "missing constant value") }
+        }
+
+        return RvalueDecodeResult { rhs ← lower_scalar.LoweredRvalue { kind ← "const", ty ← cv.ty, literal ← cv.literal, source_local_id ← null, source_name ← null }, error ← null }
+    }
+
+    let string ∪ none okey ← first_map_key(raw)
+    return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported operand kind `§`"(okey ⁇ "unknown")) }
+}
+
+fn decode_rvalue(mut CallLowerCtx ctx, value rval, diagnostic.SourceLocation ∪ none source) → RvalueDecodeResult {
+    let value raw ← unwrap_untagged(rval)
+
+    if raw ⊭ map<string, value> {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "rvalue must be an object") }
+    }
+
+    let value use_val ← value.get(raw, "Use")
+
+    if use_val ⊭ none {
+        if use_val ⊨ list<value> {
+            let list<value> items ↤ use_val ⊥ []
+
+            if items.length() ≽ 1 {
+                return decode_operand(mut ctx, items[0], source)
+            }
+
+            return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "empty Use rvalue payload") }
+        }
+
+        if use_val ⊨ map<string, value> {
+            return decode_operand(mut ctx, use_val, source)
+        }
+
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Use rvalue") }
+    }
+
+    let string ∪ none rkey ← first_map_key(raw)
+    return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported rvalue kind `§`"(rkey ⁇ "unknown")) }
+}
+
+fn resolve_dest_target(CallLowerCtx ctx, value place_val, bool allow_void, string mismatch_reason, diagnostic.SourceLocation ∪ none source) → LhsTargetResult {
+    let PlaceDecodeResult pl ← decode_place_local(place_val, ctx.typed_id, source)
+
+    if pl.error ≢ null then return LhsTargetResult { state ← null, error ← pl.error }
+
+    let int ∪ none lid ← pl.local_id
+
+    if lid ≡ null {
+        return LhsTargetResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot id") }
+    }
+
+    let LocalState ∪ none st ← lookup_local_state(ctx, lid)
+
+    if st ≡ null {
+        return LhsTargetResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "destination local slot `§` is out of range"(lid)) }
+    }
+
+    if ¬ allow_void and st.ty.name ≡ lower_scalar.TY_VOID {
+        return LhsTargetResult { state ← null, error ← lower_diag(mismatch_reason, ctx.typed_id, source, "cannot assign non-void value to void slot `§`"(lid)) }
+    }
+
+    let lower_scalar.ScalarType ∪ none pty ← pl.ty
+
+    if pty ≢ null and pty.name ≢ st.ty.name {
+        return LhsTargetResult { state ← null, error ← lower_diag(mismatch_reason, ctx.typed_id, source, "destination place type `§` does not match local slot `§` type `§`"(pty.name, lid, st.ty.name)) }
+    }
+
+    return LhsTargetResult { state ← st, error ← null }
+}
+
+fn lower_assign_stmt(mut CallLowerCtx ctx, value assign_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if assign_val ⊭ list<value> {
+        return lower_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must be a [place, rvalue] pair")
+    }
+
+    let list<value> pair ↤ assign_val ⊥ []
+
+    if pair.length() ≢ 2 {
+        return lower_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must have exactly 2 elements")
+    }
+
+    let LhsTargetResult target ← resolve_dest_target(ctx, pair[0], false, "incompatible_type", source)
+
+    if target.error ≢ null then return target.error
+
+    let LocalState ∪ none lhs_st ← target.state
+
+    if lhs_st ≡ null {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot")
+    }
+
+    let RvalueDecodeResult rhs_res ← decode_rvalue(mut ctx, pair[1], source)
+
+    if rhs_res.error ≢ null then return rhs_res.error
+
+    let lower_scalar.LoweredRvalue ∪ none rhs ← rhs_res.rhs
+
+    if rhs ≡ null {
+        return lower_diag("unsupported_rvalue", ctx.typed_id, source, "missing lowered rvalue")
+    }
+
+    if rhs.ty.name ≢ lhs_st.ty.name {
+        return lower_diag("incompatible_type", ctx.typed_id, source, "cannot assign value of type `§` to local slot `§` of type `§`"(rhs.ty.name, lhs_st.local_id, lhs_st.ty.name))
+    }
+
+    if lhs_st.life ≡ "dead" {
+        return lower_diag("dead_local_write", ctx.typed_id, source, "write to dead local slot `§` after StorageDead without StorageLive"(lhs_st.local_id))
+    }
+
+    set_local_state(mut ctx, lhs_st.local_id, "init", true, lhs_st.is_read)
+    ctx.stmts.append(LoweredCallStmt { kind ← "assign", target_local_id ← lhs_st.local_id, target_name ← lhs_st.faber_name, rhs ← rhs, callee_typed_id ← null, callee_name ← null, call_args ← [], return_ty ← null, return_name ← null })
+    return null
+}
+
+fn lower_call_args(mut CallLowerCtx ctx, value args_val, FunSig callee_sig, string callee_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ list<LoweredCallArg> {
+    if args_val ⊭ list<value> {
+        return lower_diag("call_arity_mismatch", ctx.typed_id, source, "call `args` for `§` must be a list"(callee_id))
+    }
+
+    let list<value> raw_args ↤ args_val ⊥ []
+
+    if raw_args.length() ≢ callee_sig.inputs.length() {
+        return lower_diag("call_arity_mismatch", ctx.typed_id, source, "call to `§` passes § argument(s), expected §"(callee_id, raw_args.length(), callee_sig.inputs.length()))
+    }
+
+    mut list<LoweredCallArg> lowered_args ← []
+    mut int idx ← 0
+
+    for from raw_args let raw_arg {
+        let RvalueDecodeResult ares ← decode_operand(mut ctx, raw_arg, source)
+
+        if ares.error ≢ null then return ares.error
+
+        let lower_scalar.LoweredRvalue ∪ none aval ← ares.rhs
+
+        if aval ≡ null {
+            return lower_diag("unsupported_rvalue", ctx.typed_id, source, "missing lowered call argument")
+        }
+
+        let lower_scalar.ScalarType expected ← callee_sig.inputs[idx]
+
+        if aval.ty.name ≢ expected.name {
+            return lower_diag("call_signature_mismatch", ctx.typed_id, source, "call to `§` argument § has type `§`, expected `§`"(callee_id, idx, aval.ty.name, expected.name))
+        }
+
+        lowered_args.append(LoweredCallArg { ty ← aval.ty, kind ← aval.kind, literal ← aval.literal, source_local_id ← aval.source_local_id, source_name ← aval.source_name })
+        idx ↑
+    }
+
+    return lowered_args
+}
+
+fn lower_call_stmt(mut CallLowerCtx ctx, value call_payload, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if call_payload ⊭ map<string, value> {
+        return lower_diag("unsupported_statement", ctx.typed_id, source, "Call payload must be an object")
+    }
+
+    let diagnostic.Diagnostic ∪ none unwind_err ← check_unwind_block(value.get(call_payload, "on_unwind"), ctx.typed_id, source)
+
+    if unwind_err ≢ null then return unwind_err
+
+    let value inner_call ← value.get(call_payload, "call")
+    let value call_obj ← when inner_call ⊨ map<string, value> then inner_call else call_payload
+    let CalleeResolveResult cres ← resolve_call_func(value.get(call_obj, "func"), ctx.typed_id, source)
+
+    if cres.error ≢ null then return cres.error
+
+    let string ∪ none callee_id ← cres.typed_id
+
+    if callee_id ≡ null {
+        return lower_diag("unresolved_callee", ctx.typed_id, source, "missing resolved callee id")
+    }
+
+    let index.DeclEntry ∪ none callee_entry ← index.lookup_entry(ctx.decl_index, callee_id)
+
+    if ¬ is_structured_fun_entry(callee_entry) or ¬ ctx.sigs.has(callee_id) {
+        return lower_diag("unresolved_callee", callee_id, source, "callee `§` is missing or has no structured body"(callee_id))
+    }
+
+    let string ∪ none callee_name ← naming.lookup_item_name(ctx.item_names, callee_id)
+
+    if callee_name ≡ null {
+        return lower_diag("missing_item_name", callee_id, source, "item name table is missing entry for callee `§`"(callee_id))
+    }
+
+    let FunSig callee_sig ← ctx.sigs[callee_id]
+    let diagnostic.Diagnostic ∪ list<LoweredCallArg> args_res ← lower_call_args(mut ctx, value.get(call_obj, "args"), callee_sig, callee_id, source)
+
+    if args_res ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic aerr ↤ args_res ⊥ lower_diag("call_arity_mismatch", ctx.typed_id, source, "invalid call arguments")
+        return aerr
+    }
+
+    let list<LoweredCallArg> lowered_args ↤ args_res ⊥ []
+    return finish_call_dest(mut ctx, value.get(call_payload, "dest"), callee_id, callee_name, callee_sig, lowered_args, source)
+}
+
+fn finish_call_dest(mut CallLowerCtx ctx, value dest_val, string callee_id, string callee_name, FunSig callee_sig, list<LoweredCallArg> lowered_args, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let bool is_void ← callee_sig.output.name ≡ lower_scalar.TY_VOID
+    let LhsTargetResult target ← resolve_dest_target(ctx, dest_val, is_void, "call_signature_mismatch", source)
+
+    if target.error ≢ null then return target.error
+
+    let LocalState ∪ none dst_st ← target.state
+
+    if dst_st ≡ null {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "missing call destination local slot")
+    }
+
+    if dst_st.ty.name ≢ callee_sig.output.name {
+        return lower_diag("call_signature_mismatch", ctx.typed_id, source, "call to `§` returns `§`, but destination slot `§` has type `§`"(callee_id, callee_sig.output.name, dst_st.local_id, dst_st.ty.name))
+    }
+
+    if dst_st.life ≡ "dead" {
+        return lower_diag("dead_local_write", ctx.typed_id, source, "call destination local slot `§` is dead after StorageDead"(dst_st.local_id))
+    }
+
+    set_local_state(mut ctx, dst_st.local_id, "init", true, dst_st.is_read)
+    ctx.stmts.append(LoweredCallStmt { kind ← "call", target_local_id ← dst_st.local_id, target_name ← dst_st.faber_name, rhs ← null, callee_typed_id ← callee_id, callee_name ← callee_name, call_args ← lowered_args, return_ty ← callee_sig.output, return_name ← null })
+    return null
+}
+
+fn lower_storage_marker(mut CallLowerCtx ctx, value local_id_val, string next_life, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if local_id_val ⊭ int {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "storage marker local id must be an integer")
+    }
+
+    let int lid ← local_id_val ↦ int ⊥ -1
+    let LocalState ∪ none st ← lookup_local_state(ctx, lid)
+
+    if st ≡ null {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "storage marker references out-of-range local slot `§`"(lid))
+    }
+
+    set_local_state(mut ctx, lid, next_life, st.is_assigned, st.is_read)
+    return null
+}
+
+fn lower_return_stmt(mut CallLowerCtx ctx, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if ctx.return_ty.name ≡ lower_scalar.TY_VOID {
+        ctx.returned ← true
+        ctx.stmts.append(LoweredCallStmt { kind ← "return", target_local_id ← null, target_name ← null, rhs ← null, callee_typed_id ← null, callee_name ← null, call_args ← [], return_ty ← ctx.return_ty, return_name ← null })
+        return null
+    }
+
+    let LocalState ∪ none ret_st ← lookup_local_state(ctx, 0)
+
+    if ret_st ≡ null {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "missing return slot 0")
+    }
+
+    if ret_st.life ≡ "moved" {
+        return lower_diag("moved_local_reuse", ctx.typed_id, source, "return slot 0 was moved before Return without re-assignment")
+    }
+
+    if ret_st.life ≢ "init" {
+        return lower_diag("uninitialized_read", ctx.typed_id, source, "return without initializing slot 0 (state: §)"(ret_st.life))
+    }
+
+    set_local_state(mut ctx, 0, ret_st.life, ret_st.is_assigned, true)
+    ctx.returned ← true
+    ctx.stmts.append(LoweredCallStmt { kind ← "return", target_local_id ← 0, target_name ← null, rhs ← null, callee_typed_id ← null, callee_name ← null, call_args ← [], return_ty ← ctx.return_ty, return_name ← ret_st.faber_name })
+    return null
+}
+
+fn lower_string_stmt(mut CallLowerCtx ctx, string ks, diagnostic.SourceLocation ∪ none loc) → diagnostic.Diagnostic ∪ none {
+    if ks ≡ "Nop" then return null
+
+    if ks ≡ "Return" {
+        if ctx.returned {
+            return lower_diag("statement_after_return", ctx.typed_id, loc, "duplicate Return statement after function already returned")
+        }
+
+        return lower_return_stmt(mut ctx, loc)
+    }
+
+    return lower_diag("unsupported_statement", ctx.typed_id, loc, "unsupported statement `§`"(ks))
+}
+
+fn lower_map_stmt(mut CallLowerCtx ctx, value kind_val, diagnostic.SourceLocation ∪ none loc) → diagnostic.Diagnostic ∪ none {
+    let value seq_val ← value.get(kind_val, "Sequence")
+
+    if seq_val ⊭ none then return lower_sequence(mut ctx, seq_val, loc)
+
+    let value dead_val ← value.get(kind_val, "StorageDead")
+
+    if dead_val ⊭ none then return lower_storage_marker(mut ctx, dead_val, "dead", loc)
+
+    if ctx.returned {
+        let string ∪ none k ← first_map_key(kind_val)
+        return lower_diag("statement_after_return", ctx.typed_id, loc, "statement `§` is unreachable after Return"(k ⁇ "unknown"))
+    }
+
+    let value live_val ← value.get(kind_val, "StorageLive")
+
+    if live_val ⊭ none then return lower_storage_marker(mut ctx, live_val, "live", loc)
+
+    let value assign_val ← value.get(kind_val, "Assign")
+
+    if assign_val ⊭ none then return lower_assign_stmt(mut ctx, assign_val, loc)
+
+    let value call_val ← value.get(kind_val, "Call")
+
+    if call_val ⊭ none then return lower_call_stmt(mut ctx, call_val, loc)
+
+    let string ∪ none k ← first_map_key(kind_val)
+    return lower_diag("unsupported_statement", ctx.typed_id, loc, "unsupported statement kind `§`"(k ⁇ "unknown"))
+}
+
+fn lower_statement(mut CallLowerCtx ctx, value stmt_val) → diagnostic.Diagnostic ∪ none {
+    if stmt_val ⊭ map<string, value> {
+        return lower_diag("unsupported_statement", ctx.typed_id, ctx.fn_source, "statement must be an object")
+    }
+
+    let diagnostic.SourceLocation ∪ none loc ← lower_scalar.extract_source_location(stmt_val, ctx.files) ⁇ ctx.fn_source
+    let value kind_val ← value.get(stmt_val, "kind")
+
+    if kind_val ⊨ string {
+        return lower_string_stmt(mut ctx, kind_val ↦ string ⊥ "", loc)
+    }
+
+    if kind_val ⊭ map<string, value> {
+        return lower_diag("unsupported_statement", ctx.typed_id, loc, "missing statement kind")
+    }
+
+    return lower_map_stmt(mut ctx, kind_val, loc)
+}
+
+fn lower_sequence(mut CallLowerCtx ctx, value seq_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if seq_val ⊨ list<value> {
+        let list<value> items ↤ seq_val ⊥ []
+
+        for from items let child {
+            let diagnostic.Diagnostic ∪ none err ← lower_statement(mut ctx, child)
+
+            if err ≢ null then return err
+        }
+
+        return null
+    }
+
+    if seq_val ⊨ map<string, value> {
+        let value stmts_val ← value.get(seq_val, "statements")
+
+        if stmts_val ⊨ list<value> {
+            let list<value> items ↤ stmts_val ⊥ []
+
+            for from items let child {
+                let diagnostic.Diagnostic ∪ none err ← lower_statement(mut ctx, child)
+
+                if err ≢ null then return err
+            }
+
+            return null
+        }
+    }
+
+    return lower_diag("unsupported_statement", ctx.typed_id, source, "malformed Sequence statement")
+}
+
+fn local_role_for(int lid, int arg_count) → string {
+    if lid ≡ 0 then return naming.ROLE_RETURN
+
+    if lid ≽ 1 and lid ≼ arg_count then return naming.ROLE_PARAM
+
+    return naming.ROLE_LOCAL
+}
+
+fn check_local_sig_type(int lid, lower_scalar.ScalarType ty, int arg_count, FunSig sig, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    if lid ≡ 0 and ty.name ≢ sig.output.name {
+        return lower_diag("incompatible_type", typed_id, fn_source, "return slot 0 type `§` does not match signature output `§`"(ty.name, sig.output.name))
+    }
+
+    if lid ≽ 1 and lid ≼ arg_count and ty.name ≢ sig.inputs[lid - 1].name {
+        return lower_diag("incompatible_type", typed_id, fn_source, "parameter slot `§` type `§` does not match signature input `§`"(lid, ty.name, sig.inputs[lid - 1].name))
+    }
+
+    return null
+}
+
+fn register_local_entry(int lid, lower_scalar.ScalarType ty, int arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+    let string ∪ none fname ← naming.lookup_local_name(body_names, lid)
+
+    if fname ≡ null {
+        return lower_diag("missing_local_name", typed_id, fn_source, "name table is missing entry for local slot `§`"(lid))
+    }
+
+    let string role ← local_role_for(lid, arg_count)
+    let bool is_param ← lid ≽ 1 and lid ≼ arg_count
+    let string init_life ← when is_param then "init" else "uninit"
+    states["§"(lid)] ← LocalState { local_id ← lid, faber_name ← fname, role ← role, ty ← ty, life ← init_life, is_assigned ← is_param, is_read ← false }
+    ids.append(lid)
+    return null
+}
+
+fn validate_and_register_local(value item, int pos, int arg_count, FunSig sig, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+    if item ⊭ map<string, value> {
+        return lower_diag("bad_local_slot", typed_id, fn_source, "local entry at position § is not an object"(pos))
+    }
+
+    let value idx_val ← value.get(item, "index")
+    let int lid ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+
+    if lid ≺ 0 or states.has("§"(lid)) {
+        return lower_diag("bad_local_slot", typed_id, fn_source, "invalid or duplicate local slot id `§`"(lid))
+    }
+
+    let value ty_val ← value.get(item, "ty")
+    let lower_scalar.ScalarTypeResult dec ← when lid ≽ 1 and lid ≼ arg_count then lower_scalar.decode_scalar_type(ty_val, typed_id, fn_source) else lower_scalar.decode_return_type(ty_val, typed_id, fn_source)
+
+    if dec.error ≢ null then return dec.error
+
+    let lower_scalar.ScalarType ∪ none ty ← dec.ty
+
+    if ty ≡ null {
+        return lower_diag("unsupported_type", typed_id, fn_source, "failed to decode type for local slot `§`"(lid))
+    }
+
+    let diagnostic.Diagnostic ∪ none mismatch ← check_local_sig_type(lid, ty, arg_count, sig, typed_id, fn_source)
+
+    if mismatch ≢ null then return mismatch
+
+    return register_local_entry(lid, ty, arg_count, body_names, typed_id, fn_source, mut states, mut ids)
+}
+
+fn verify_required_slots(map<string, LocalState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    if ¬ states.has("0") {
+        return lower_diag("bad_local_slot", typed_id, fn_source, "locals table is missing return slot 0")
+    }
+
+    mut int p ← 1
+
+    for ∞ while p ≼ arg_count {
+        if ¬ states.has("§"(p)) {
+            return lower_diag("bad_local_slot", typed_id, fn_source, "locals table is missing parameter slot `§`"(p))
+        }
+
+        p ↑
+    }
+
+    return null
+}
+
+fn init_call_ctx(value ok_val, string typed_id, FunSig sig, naming.ItemNameTable item_names, index.DeclIndex decl_index, map<string, FunSig> sigs, map<string, string> files, diagnostic.SourceLocation ∪ none fn_source, string locale) → BodyInitResult {
+    let value struct_val ← value.get(value.get(ok_val, "body"), "Structured")
+
+    if struct_val ⊭ map<string, value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("unsupported_body", typed_id, fn_source, "function does not have a Structured LLBC body") }
+    }
+
+    let value locals_val ← value.get(struct_val, "locals")
+
+    if locals_val ⊭ map<string, value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function body is missing `locals` table") }
+    }
+
+    let int arg_count ← value.get(locals_val, "arg_count") ↦ int ⊥ -1
+
+    if arg_count ≢ sig.inputs.length() {
+        return BodyInitResult { ctx ← null, error ← lower_diag("bad_local_slot", typed_id, fn_source, "locals arg_count (§) does not match signature inputs (§)"(arg_count, sig.inputs.length())) }
+    }
+
+    let value list_val ← value.get(locals_val, "locals")
+
+    if list_val ⊭ list<value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function `locals.locals` must be a list") }
+    }
+
+    let list<value> raw_locals ↤ list_val ⊥ []
+    let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, locale)
+    mut map<string, LocalState> states ← empty
+    mut list<int> raw_ids ← []
+    mut int pos ← 0
+
+    for from raw_locals let item {
+        let diagnostic.Diagnostic ∪ none err ← validate_and_register_local(item, pos, arg_count, sig, body_names, typed_id, fn_source, mut states, mut raw_ids)
+
+        if err ≢ null then return BodyInitResult { ctx ← null, error ← err }
+
+        pos ↑
+    }
+
+    let diagnostic.Diagnostic ∪ none slot_err ← verify_required_slots(states, arg_count, typed_id, fn_source)
+
+    if slot_err ≢ null then return BodyInitResult { ctx ← null, error ← slot_err }
+
+    let list<int> sorted_ids ← sort via asc from raw_ids let id {
+        return pad_sort_num(id)
+    }
+    return BodyInitResult { ctx ← CallLowerCtx { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig.output, body_names ← body_names, item_names ← item_names, decl_index ← decl_index, sigs ← sigs, files ← files, fn_source ← fn_source, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false }, error ← null }
+}
+
+fn lower_body_block(mut CallLowerCtx ctx, value ok_val, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    let value body_block ← value.get(value.get(value.get(ok_val, "body"), "Structured"), "body")
+
+    if body_block ⊭ map<string, value> {
+        return lower_diag("missing_body", ctx.typed_id, fn_source, "structured function body block is missing")
+    }
+
+    let value stmts_val ← value.get(body_block, "statements")
+
+    if stmts_val ⊭ list<value> {
+        return lower_diag("missing_body", ctx.typed_id, fn_source, "structured body is missing `statements` list")
+    }
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let st {
+        let diagnostic.Diagnostic ∪ none serr ← lower_statement(mut ctx, st)
+
+        if serr ≢ null then return serr
+    }
+
+    if ¬ ctx.returned {
+        return lower_diag("missing_return", ctx.typed_id, fn_source, "function ended without a Return statement")
+    }
+
+    return null
+}
+
+fn build_lowered_call_fn(CallLowerCtx ctx, string faber_name, bool is_public, string origin) → LoweredCallFn {
+    mut list<lower_scalar.LoweredLocal> params ← []
+    mut list<lower_scalar.LoweredLocal> locals ← []
+
+    for from ctx.local_order let lid {
+        let LocalState st ← ctx.states["§"(lid)]
+        let naming.LocalNameEntry ∪ none entry ← when ctx.body_names.by_local_id.has("§"(lid)) then ctx.body_names.by_local_id["§"(lid)] else null
+        let string role ← when entry ≢ null then entry.role else st.role
+        let lower_scalar.LoweredLocal rec ← lower_scalar.LoweredLocal { local_id ← st.local_id, faber_name ← st.faber_name, role ← role, ty ← st.ty, is_assigned ← st.is_assigned, is_read ← st.is_read }
+
+        if lid ≽ 1 and lid ≼ ctx.arg_count {
+            params.append(rec)
+        }
+        else {
+            locals.append(rec)
+        }
+    }
+
+    let string ∪ none ret_slot_name ← when ctx.return_ty.name ≡ lower_scalar.TY_VOID then null else ctx.states["0"].faber_name
+    return LoweredCallFn { typed_id ← ctx.typed_id, faber_name ← faber_name, is_public ← is_public, origin ← origin, params ← params, locals ← locals, return_ty ← ctx.return_ty, return_slot_name ← ret_slot_name, stmts ← ctx.stmts, body_names ← ctx.body_names }
+}
+
+fn lower_one_function(string fun_id, bool is_public, value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, map<string, FunSig> sigs, map<string, string> files, string locale) → FnLowerResult {
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fun_id)
+
+    if entry ≡ null or ¬ is_structured_fun_entry(entry) {
+        return FnLowerResult { func ← null, error ← lower_diag("unresolved_callee", fun_id, null, "function `§` is missing or not structured"(fun_id)) }
+    }
+
+    let string ∪ none faber_name ← naming.lookup_item_name(item_names, fun_id)
+
+    if faber_name ≡ null {
+        return FnLowerResult { func ← null, error ← lower_diag("missing_item_name", fun_id, null, "item name table has no entry for `§`"(fun_id)) }
+    }
+
+    let value ∪ none ok_val ← find_fun_decl_obj(llbc_tree, entry)
+
+    if ok_val ≡ null {
+        return FnLowerResult { func ← null, error ← lower_diag("unresolved_callee", fun_id, null, "could not locate LLBC declaration payload for `§`"(fun_id)) }
+    }
+
+    let diagnostic.SourceLocation ∪ none fn_src ← lower_scalar.extract_source_location(value.get(ok_val, "item_meta"), files)
+    let BodyInitResult init_res ← init_call_ctx(ok_val, fun_id, sigs[fun_id], item_names, decl_index, sigs, files, fn_src, locale)
+
+    if init_res.error ≢ null then return FnLowerResult { func ← null, error ← init_res.error }
+
+    let CallLowerCtx ∪ none ctx_opt ← init_res.ctx
+
+    if ctx_opt ≡ null {
+        return FnLowerResult { func ← null, error ← lower_diag("internal_error", fun_id, fn_src, "failed to initialize call lowering context") }
+    }
+
+    mut CallLowerCtx ctx ← copy ctx_opt
+    let diagnostic.Diagnostic ∪ none berr ← lower_body_block(mut ctx, ok_val, fn_src)
+
+    if berr ≢ null then return FnLowerResult { func ← null, error ← berr }
+
+    return FnLowerResult { func ← build_lowered_call_fn(ctx, faber_name, is_public, entry.origin), error ← null }
+}
+
+fn remap_name(string raw_name, map<string, string> name_remap) → string {
+    if name_remap.has(raw_name) then return name_remap[raw_name]
+
+    return raw_name
+}
+
+fn pick_unique_name(string base_name, mut map<string, bool> used, string locale) → string {
+    mut string cand ← base_name
+    mut int attempt ← 1
+
+    for ∞ while used.has(cand) or naming.is_reserved_name(cand, locale) {
+        cand ← "§_§"(base_name, attempt)
+        attempt ↑
+    }
+
+    used[cand] ← true
+    return cand
+}
+
+fn collect_mutated_params(LoweredCallFn func) → map<string, bool> {
+    mut map<string, int> param_ids ← empty
+
+    for from func.params let p {
+        param_ids["§"(p.local_id)] ← 1
+    }
+
+    mut map<string, bool> mutated ← empty
+
+    for from func.stmts let st {
+        if (st.kind ≡ "assign" or st.kind ≡ "call") and st.target_local_id ≢ null {
+            let string key ← "§"(st.target_local_id)
+
+            if param_ids.has(key) {
+                mutated[key] ← true
+            }
+        }
+    }
+
+    return mutated
+}
+
+fn render_arg_expr(LoweredCallArg arg, map<string, string> name_remap) → string {
+    if arg.kind ≡ "const" then return arg.literal ⁇ "0"
+
+    return remap_name(arg.source_name ⁇ "", name_remap)
+}
+
+fn render_call_stmt_lines(LoweredCallStmt st, map<string, string> name_remap, mut map<string, bool> used_names, int call_seq, string locale) → list<string> {
+    mut list<string> out ← []
+    mut list<string> arg_names ← []
+    mut int aidx ← 0
+
+    for from st.call_args let arg {
+        let string tmp_name ← pick_unique_name("call_arg_§_§"(call_seq, aidx), mut used_names, locale)
+        out.append("    let § § ← §"(arg.ty.name, tmp_name, render_arg_expr(arg, name_remap)))
+        arg_names.append(tmp_name)
+        aidx ↑
+    }
+
+    let string call_expr ← "§(§)"(st.callee_name ⁇ "", arg_names.join(", "))
+
+    if st.return_ty ≢ null and st.return_ty.name ≡ lower_scalar.TY_VOID {
+        out.append("    §"(call_expr))
+    }
+    else {
+        out.append("    § ← §"(remap_name(st.target_name ⁇ "ret_0", name_remap), call_expr))
+    }
+
+    return out
+}
+
+fn render_assign_stmt_line(LoweredCallStmt st, map<string, string> name_remap) → string {
+    let string dst ← remap_name(st.target_name ⁇ "ret_0", name_remap)
+    let lower_scalar.LoweredRvalue ∪ none rhs ← st.rhs
+
+    if rhs ≡ null then return "    pass"
+
+    if rhs.kind ≡ "const" then return "    § ← §"(dst, rhs.literal ⁇ "0")
+
+    return "    § ← §"(dst, remap_name(rhs.source_name ⁇ "", name_remap))
+}
+
+fn seed_used_names(LoweredCallFn func, map<string, bool> item_name_set) → map<string, bool> {
+    mut map<string, bool> used_names ← empty
+
+    for from item_name_set.keys() let iname {
+        used_names[iname] ← true
+    }
+
+    for from func.params let p {
+        used_names[p.faber_name] ← true
+    }
+
+    for from func.locals let l {
+        used_names[l.faber_name] ← true
+    }
+
+    return used_names
+}
+
+fn format_param_sig(list<lower_scalar.LoweredLocal> params) → string {
+    mut list<string> parts ← []
+
+    for from params let p {
+        parts.append("§ §"(p.ty.name, p.faber_name))
+    }
+
+    return parts.join(", ")
+}
+
+fn render_fn_prologue(LoweredCallFn func, mut map<string, bool> used_names, string locale, mut map<string, string> name_remap) → list<string> {
+    let map<string, bool> mutated_params ← collect_mutated_params(func)
+    mut list<string> lines ← []
+
+    for from func.params let p {
+        if mutated_params.has("§"(p.local_id)) {
+            let string shadow ← pick_unique_name("mut_" + p.faber_name, mut used_names, locale)
+            name_remap[p.faber_name] ← shadow
+            lines.append("    mut § § ← §"(p.ty.name, shadow, p.faber_name))
+        }
+    }
+
+    for from func.locals let l {
+        if l.ty.name ≢ lower_scalar.TY_VOID and (l.is_assigned or l.is_read) {
+            lines.append("    mut § §"(l.ty.name, l.faber_name))
+        }
+    }
+
+    return lines
+}
+
+fn render_return_stmt_line(LoweredCallStmt st, map<string, string> name_remap) → string {
+    if st.return_ty ≢ null and st.return_ty.name ≡ lower_scalar.TY_VOID {
+        return "    return"
+    }
+
+    return "    return §"(remap_name(st.return_name ⁇ "ret_0", name_remap))
+}
+
+fn render_fn_body(list<LoweredCallStmt> stmts, map<string, string> name_remap, mut map<string, bool> used_names, string locale) → list<string> {
+    mut list<string> lines ← []
+    mut int call_seq ← 0
+
+    for from stmts let st {
+        if st.kind ≡ "return" {
+            lines.append(render_return_stmt_line(st, name_remap))
+        }
+        elif st.kind ≡ "call" {
+            let list<string> call_lines ← render_call_stmt_lines(st, name_remap, mut used_names, call_seq, locale)
+
+            for from call_lines let cl {
+                lines.append(cl)
+            }
+
+            call_seq ↑
+        }
+        else {
+            lines.append(render_assign_stmt_line(st, name_remap))
+        }
+    }
+
+    return lines
+}
+
+@ public
+fn render_call_function(LoweredCallFn func, map<string, bool> item_name_set, string locale) → string {
+    mut map<string, bool> used_names ← seed_used_names(func, item_name_set)
+    mut list<string> lines ← []
+
+    if func.is_public {
+        lines.append("@ public")
+    }
+
+    lines.append("fn §(§) → § {"(func.faber_name, format_param_sig(func.params), func.return_ty.name))
+    mut map<string, string> name_remap ← empty
+
+    for from render_fn_prologue(func, mut used_names, locale, mut name_remap) let line {
+        lines.append(line)
+    }
+
+    for from render_fn_body(func.stmts, name_remap, mut used_names, locale) let line {
+        lines.append(line)
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn render_call_module(list<LoweredCallFn> funcs, naming.ItemNameTable item_names, string locale) → string {
+    let string eff_locale ← normalize_locale(locale)
+    mut map<string, bool> item_name_set ← empty
+
+    for from item_names.by_faber_name.keys() let k {
+        item_name_set[k] ← true
+    }
+
+    mut list<string> blocks ← []
+
+    for from funcs let f {
+        blocks.append(render_call_function(f, item_name_set, eff_locale))
+    }
+
+    let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵»
+
+    if blocks.length() ≡ 0 then return header
+
+    return "§§\n"(header, blocks.join("\n\n"))
+}
+
+@ public
+fn lower_call_unit(value llbc_tree, index.DeclIndex decl_index, list<string> selected_root_ids, string locale) → LoweredCallUnit {
+    let string eff_locale ← normalize_locale(locale)
+    let list<string> roots ← unique_sorted_roots(selected_root_ids)
+    let naming.ItemNameTable item_names ← naming.allocate_item_names(decl_index, roots, eff_locale)
+    let reach.ReachGraph reach_graph ← reach.trace_reachable(llbc_tree, decl_index, roots)
+
+    if roots.length() ≡ 0 {
+        return unit_fail(roots, item_names, reach_graph, [lower_diag("empty_selection", null, null, "no root functions selected for lowering")])
+    }
+
+    let map<string, string> files ← build_file_name_map(value.get(llbc_tree, "translated"))
+    let list<diagnostic.Diagnostic> blocker_diags ← check_reach_blockers(roots, llbc_tree, decl_index, reach_graph, files)
+
+    if blocker_diags.length() ≻ 0 {
+        return unit_fail(roots, item_names, reach_graph, blocker_diags)
+    }
+
+    let map<string, list<string>> adj ← build_adj_from_reach(reach_graph)
+    let TopoState topo ← compute_topo_order(roots, adj, decl_index, reach_graph)
+
+    if topo.cycle_error ≢ null {
+        return unit_fail(roots, item_names, reach_graph, [topo.cycle_error])
+    }
+
+    mut map<string, FunSig> sigs ← empty
+    let list<diagnostic.Diagnostic> sig_diags ← collect_sigs(topo.order, llbc_tree, decl_index, files, mut sigs)
+
+    if sig_diags.length() ≻ 0 {
+        return unit_fail(roots, item_names, reach_graph, sig_diags)
+    }
+
+    return lower_ordered_functions(roots, topo.order, llbc_tree, decl_index, item_names, reach_graph, sigs, files, eff_locale)
+}
+
+fn lower_ordered_functions(list<string> roots, list<string> ordered_ids, value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, reach.ReachGraph reach_graph, map<string, FunSig> sigs, map<string, string> files, string locale) → LoweredCallUnit {
+    mut map<string, bool> root_set ← empty
+
+    for from roots let r {
+        root_set[r] ← true
+    }
+
+    mut list<LoweredCallFn> lowered ← []
+
+    for from ordered_ids let fid {
+        let FnLowerResult fres ← lower_one_function(fid, root_set.has(fid), llbc_tree, decl_index, item_names, sigs, files, locale)
+
+        if fres.error ≢ null {
+            return unit_fail(roots, item_names, reach_graph, [fres.error])
+        }
+
+        if fres.func ≢ null {
+            lowered.append(fres.func)
+        }
+    }
+
+    let string source_out ← render_call_module(lowered, item_names, locale)
+    return LoweredCallUnit { ok ← true, roots ← roots, functions ← lowered, item_names ← item_names, reach_graph ← reach_graph, faber_source ← source_out, diagnostics ← [] }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./diagnostic"
+
+import from "./index"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+fn lower_roots(string raw, list<string> roots) → LoweredCallUnit {
+    let value root ← parse_doc(raw)
+    let index.DeclIndex idx ← index.build_index(root)
+    return lower_call_unit(root, idx, roots, "en")
+}
+
+describe "unwind block checks" {
+    test "admits absent, empty, and UnwindResume-only blocks" {
+        assert check_unwind_block(null, "fun:0", null) ⊨ none
+        assert check_unwind_block(parse_doc(«{"statements":[]}»), "fun:0", null) ⊨ none
+        assert check_unwind_block(parse_doc(«{"statements":[{"id":1,"kind":"UnwindResume"}]}»), "fun:0", null) ⊨ none
+        assert check_unwind_block(parse_doc(«{"statements":[{"id":1,"kind":{"Sequence":[{"id":2,"kind":"Nop"},{"id":3,"kind":"UnwindResume"}]}}]}»), "fun:0", null) ⊨ none
+    }
+
+    test "refuses nontrivial cleanup statements" {
+        let diagnostic.Diagnostic ∪ none d_drop ← check_unwind_block(parse_doc(«{"statements":[{"id":1,"kind":{"Drop":{}}}]}»), "fun:0", null)
+        assert d_drop ≢ null
+
+        if d_drop ≢ null {
+            assert d_drop.stage ≡ STAGE_LOWER
+            assert d_drop.reason ≡ "nontrivial_unwind"
+        }
+
+        let diagnostic.Diagnostic ∪ none d_call ← check_unwind_block(parse_doc(«{"statements":[{"id":1,"kind":{"Call":{}}}]}»), "fun:0", null)
+        assert d_call ≢ null
+
+        if d_call ≢ null {
+            assert d_call.reason ≡ "nontrivial_unwind"
+        }
+    }
+}
+
+describe "direct call lowering" {
+    test "lowers two-level chain once in callee-before-caller order with private helpers" {
+        let string t_i32 ← «{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}»
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [{"id": 0, "name": {"Local": "src/lib.rs"}}],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["root", 0]}, "parent": null}}}, "signature": {"inputs": [$T], "output": $T}, "generics": {}, "body": {"Structured": {"locals": {"arg_count": 1, "locals": [{"index": 0, "name": null, "ty": $T}, {"index": 1, "name": "x", "ty": $T}, {"index": 2, "name": null, "ty": $T}]}, "body": {"statements": [{"id": 1, "kind": {"StorageLive": 2}}, {"id": 2, "kind": {"Call": {"call": {"args": [{"Copy": [{"kind": {"Local": 1}, "ty": $T}, {}]}], "func": {"Regular": {"generics": {"const_generics": [], "regions": [], "trait_refs": [], "types": []}, "kind": {"Fun": 1}}}, "safety": "Inherit"}, "dest": {"kind": {"Local": 2}, "ty": $T}, "on_unwind": {"statements": [{"id": 3, "kind": "UnwindResume"}]}}}}, {"id": 4, "kind": {"Assign": [{"kind": {"Local": 0}, "ty": $T}, {"Use": [{"Move": {"kind": {"Local": 2}, "ty": $T}}, "Yes"]}]}}, {"id": 5, "kind": {"StorageDead": 2}}, {"id": 6, "kind": "Return"}]}}}}},
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["mid", 0]}, "parent": null}}}, "signature": {"inputs": [$T], "output": $T}, "generics": {}, "body": {"Structured": {"locals": {"arg_count": 1, "locals": [{"index": 0, "name": null, "ty": $T}, {"index": 1, "name": "x", "ty": $T}, {"index": 2, "name": null, "ty": $T}]}, "body": {"statements": [{"id": 1, "kind": {"StorageLive": 2}}, {"id": 2, "kind": {"Call": {"call": {"args": [{"Move": {"kind": {"Local": 1}, "ty": $T}}], "func": {"Regular": {"generics": {}, "kind": {"Fun": 2}}}, "safety": "Inherit"}, "dest": {"kind": {"Local": 2}, "ty": $T}}}}, {"id": 3, "kind": {"Assign": [{"kind": {"Local": 0}, "ty": $T}, {"Use": [{"Move": {"kind": {"Local": 2}, "ty": $T}}, "Yes"]}]}}, {"id": 4, "kind": "Return"}]}}}}},
+      {"Ok": {"def_id": 2, "item_meta": {"is_local": false, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["leaf", 0]}, "parent": null}}}, "signature": {"inputs": [$T], "output": $T}, "generics": {}, "body": {"Structured": {"locals": {"arg_count": 1, "locals": [{"index": 0, "name": null, "ty": $T}, {"index": 1, "name": "x", "ty": $T}]}, "body": {"statements": [{"id": 1, "kind": {"Assign": [{"kind": {"Local": 0}, "ty": $T}, {"Use": [{"Move": {"kind": {"Local": 1}, "ty": $T}}, "Yes"]}]}}, {"id": 2, "kind": "Return"}]}}}}}
+    ]
+  }
+}».replace("$T", t_i32)
+        let LoweredCallUnit res ← lower_roots(raw, ["fun:0"])
+        assert res.ok
+        assert res.diagnostics.length() ≡ 0
+        assert res.functions.length() ≡ 3
+        assert res.functions[0].typed_id ≡ "fun:2"
+        assert ¬ res.functions[0].is_public
+        assert res.functions[0].origin ≡ "foreign"
+        assert res.functions[1].typed_id ≡ "fun:1"
+        assert ¬ res.functions[1].is_public
+        assert res.functions[2].typed_id ≡ "fun:0"
+        assert res.functions[2].is_public
+        assert res.faber_source.contains("@ public\nfn root(")
+        assert ¬ res.faber_source.contains("@ public\nfn mid(")
+        assert ¬ res.faber_source.contains("@ public\nfn leaf(")
+    }
+
+    test "refuses direct self-recursion while keeping edge in reach graph" {
+        let string t_i32 ← «{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}»
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["spin", 0]}, "parent": null}}}, "signature": {"inputs": [$T], "output": $T}, "generics": {}, "body": {"Structured": {"locals": {"arg_count": 1, "locals": [{"index": 0, "name": null, "ty": $T}, {"index": 1, "name": "x", "ty": $T}]}, "body": {"statements": [{"id": 1, "kind": {"Call": {"call": {"args": [{"Move": {"kind": {"Local": 1}, "ty": $T}}], "func": {"Regular": {"generics": {}, "kind": {"Fun": 0}}}}, "dest": {"kind": {"Local": 0}, "ty": $T}}}}, {"id": 2, "kind": "Return"}]}}}}}
+    ]
+  }
+}».replace("$T", t_i32)
+        let LoweredCallUnit res ← lower_roots(raw, ["fun:0"])
+        assert ¬ res.ok
+        assert res.reach_graph.counts.edge_count ≻ 0
+        assert res.diagnostics.length() ≡ 1
+        assert res.diagnostics[0].reason ≡ "unsupported_recursion"
+    }
+
+    test "refuses moved local reuse without re-assignment" {
+        let string t_i32 ← «{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}»
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["root", 0]}, "parent": null}}}, "signature": {"inputs": [$T], "output": $T}, "generics": {}, "body": {"Structured": {"locals": {"arg_count": 1, "locals": [{"index": 0, "name": null, "ty": $T}, {"index": 1, "name": "x", "ty": $T}, {"index": 2, "name": null, "ty": $T}]}, "body": {"statements": [{"id": 1, "kind": {"Call": {"call": {"args": [{"Move": {"kind": {"Local": 1}, "ty": $T}}], "func": {"Regular": {"generics": {}, "kind": {"Fun": 1}}}}, "dest": {"kind": {"Local": 2}, "ty": $T}}}}, {"id": 2, "kind": {"Assign": [{"kind": {"Local": 0}, "ty": $T}, {"Use": [{"Copy": [{"kind": {"Local": 1}, "ty": $T}, {}]}, "Yes"]}]}}, {"id": 3, "kind": "Return"}]}}}}},
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["take", 0]}, "parent": null}}}, "signature": {"inputs": [$T], "output": $T}, "generics": {}, "body": {"Structured": {"locals": {"arg_count": 1, "locals": [{"index": 0, "name": null, "ty": $T}, {"index": 1, "name": "a", "ty": $T}]}, "body": {"statements": [{"id": 1, "kind": {"Assign": [{"kind": {"Local": 0}, "ty": $T}, {"Use": [{"Move": {"kind": {"Local": 1}, "ty": $T}}, "Yes"]}]}}, {"id": 2, "kind": "Return"}]}}}}}
+    ]
+  }
+}».replace("$T", t_i32)
+        let LoweredCallUnit res ← lower_roots(raw, ["fun:0"])
+        assert ¬ res.ok
+        assert res.diagnostics.length() ≡ 1
+        assert res.diagnostics[0].reason ≡ "moved_local_reuse"
+    }
+
+    test "refuses opaque callee while keeping reach edge visible" {
+        let string t_i32 ← «{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}»
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["root", 0]}, "parent": null}}}, "signature": {"inputs": [$T], "output": $T}, "generics": {}, "body": {"Structured": {"locals": {"arg_count": 1, "locals": [{"index": 0, "name": null, "ty": $T}, {"index": 1, "name": "x", "ty": $T}]}, "body": {"statements": [{"id": 1, "kind": {"Call": {"call": {"args": [{"Move": {"kind": {"Local": 1}, "ty": $T}}], "func": {"Regular": {"generics": {}, "kind": {"Fun": 1}}}}, "dest": {"kind": {"Local": 0}, "ty": $T}}}}, {"id": 2, "kind": "Return"}]}}}}},
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": false, "opacity": "Foreign", "name": {"Untagged": {"elem": {"Ident": ["ext_fn", 0]}, "parent": null}}}, "signature": {"inputs": [$T], "output": $T}, "generics": {}, "body": "Opaque"}}
+    ]
+  }
+}».replace("$T", t_i32)
+        let LoweredCallUnit res ← lower_roots(raw, ["fun:0"])
+        assert ¬ res.ok
+        assert res.reach_graph.counts.external_obligation_count ≡ 1
+        assert res.diagnostics.length() ≽ 1
+        assert res.diagnostics[0].reason ≡ "unresolved_callee"
+    }
+}
