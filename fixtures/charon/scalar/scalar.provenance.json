@@ -1,0 +1,97 @@
+{
+  "artifacts": {
+    "fun_decl_count": 7,
+    "raw_llbc_bytes": 68043,
+    "raw_llbc_note": "SHA-256 of raw bytes emitted by charon cargo before normalization; may differ if Charon embeds local paths or source text.",
+    "raw_llbc_sha256": "b2106522b7654ba4826060ea836e494850251f70708af55aecb5725d1f71db4c",
+    "replay_llbc_bytes": 67375,
+    "replay_llbc_note": "SHA-256 of normalized, source-stripped, path-redacted, key-sorted compact JSON written to --out-llbc.",
+    "replay_llbc_sha256": "ffc24dcd1f8cce973a2758a7277f59058fe41e1b0f3c2089387d28465ccf144d",
+    "type_decl_count": 3
+  },
+  "build": {
+    "features": [],
+    "overflow_checks": true,
+    "pointer_width": 64,
+    "profile": "dev",
+    "target": "aarch64-apple-darwin"
+  },
+  "charon_options": {
+    "cli_flags": [
+      "cargo",
+      "--sysroot",
+      "default",
+      "--no-dedup-serialized-ast",
+      "--no-doc-comments",
+      "--mir",
+      "elaborated",
+      "--format",
+      "json",
+      "--start-from",
+      "charon_scalar_fixture::add_pair",
+      "--start-from",
+      "charon_scalar_fixture::clamp_u8"
+    ],
+    "format": "json",
+    "mir_stage": "elaborated",
+    "no_code_duplication": false,
+    "no_dedup_serialized_ast": true,
+    "no_doc_comments": true,
+    "representation": "structured_llbc",
+    "rustc_args": [
+      "-C overflow-checks=yes"
+    ],
+    "sysroot": "default"
+  },
+  "dependency_lock": {
+    "lockfile": "Cargo.lock",
+    "sha256": "0daa42823a05fc492d840a96913b8e477a75de2cc4c7668ac104b790bc6f33af"
+  },
+  "normalization": {
+    "canonical_json": "sorted_keys_compact",
+    "path_redactions": [
+      "<crate-root>",
+      "<sysroot>",
+      "<temp-dir>",
+      "<home>",
+      "<home-root>"
+    ],
+    "stripped_fields": [
+      "translated.files[].contents",
+      "item_meta.source_text",
+      "comments",
+      "comments_before",
+      "attr_info.attributes[DocComment]"
+    ]
+  },
+  "runtime_checks": {
+    "contract_checks": false,
+    "overflow_checks": true,
+    "ub_checks": true
+  },
+  "schema_version": "1",
+  "selection": {
+    "include": [],
+    "start_from": [
+      "charon_scalar_fixture::add_pair",
+      "charon_scalar_fixture::clamp_u8"
+    ]
+  },
+  "source": {
+    "crate_manifest_sha256": "eb0fcea7634aac2c9f600a3ef3ab06d89ef3d82705c0ca389fed07f7d9cc207f",
+    "crate_name": "charon_scalar_fixture",
+    "crate_source_sha256": "c18030527280b45c4e8e384e24f94a72c4e55363906adc9990d09c105604e748",
+    "source_id": "charon_scalar_fixture@0.1.0"
+  },
+  "tool_versions": {
+    "charon_release_tag": "nightly-2026.12.19",
+    "charon_release_url": "https://github.com/AeneasVerif/charon/releases/tag/nightly-2026.12.19",
+    "charon_version": "0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)",
+    "rustc_toolchain": "nightly-2026-11-25"
+  },
+  "upstream_notice": {
+    "notice_file": "NOTICE",
+    "notice_sha256": "2735c792e3d133a1c1975ebc97ee97b217ba121b1b6f8003c400b25019de9bae",
+    "origin": "First-party synthetic fixture in faberlang/faber (fixtures/charon/scalar); Apache-2.0 OR MIT"
+  }
+}

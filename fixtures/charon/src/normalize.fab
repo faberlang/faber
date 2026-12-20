@@ -1,0 +1,292 @@
++++ toml
+locale = "en"
+
++++ faber
+# Normalizes Charon 0.1.343 LLBC JSON for deterministic, path-free replay.
+
+import from "norma:json"
+
+import from "norma:value"
+
+@ public
+class RedactionRule {
+    let string prefix
+    let string replacement
+}
+
+@ public
+class NormalizeResult {
+    let string replay_json
+    let int stripped_contents
+    let int stripped_source_texts
+    let int stripped_comments
+    let int stripped_doc_attrs
+    let int redacted_strings
+    let bool runtime_overflow_checks
+    let bool runtime_ub_checks
+    let bool runtime_contract_checks
+    let string detected_target
+    let int detected_pointer_width
+    let string crate_name
+    let int fun_decl_count
+    let int type_decl_count
+}
+
+class Counters {
+    mut int stripped_contents = 0
+    mut int stripped_source_texts = 0
+    mut int stripped_comments = 0
+    mut int stripped_doc_attrs = 0
+    mut int redacted_strings = 0
+}
+
+fn trim_trailing_slash(string path) → string {
+    if path.length() ≻ 1 and path.ends_with("/") {
+        return path.slice(0, path.length() - 1) ⊥ path
+    }
+
+    return path
+}
+
+fn redact_string(string input, list<RedactionRule> rules, mut Counters counters) → string {
+    mut string out ← input
+
+    for from rules let rule {
+        if rule.prefix.length() ≻ 0 and out.contains(rule.prefix) {
+            out ← out.replace(rule.prefix, rule.replacement)
+            counters.redacted_strings ↑
+        }
+    }
+
+    return out
+}
+
+fn is_doc_comment_attr(value item) → bool {
+    if item ⊭ map<string, value> then return false
+
+    let map<string, value> m ↤ item ⊥ empty
+    return m.has("DocComment") or m.has("doc_comment")
+}
+
+fn normalize_files(value files_val, list<RedactionRule> rules, mut Counters counters) → value {
+    if files_val ⊭ list<value> then return files_val
+
+    let list<value> files ↤ files_val ⊥ []
+    mut list<value> out ← []
+
+    for from files let entry {
+        if entry ⊭ map<string, value> {
+            out.append(normalize_value(entry, "", rules, mut counters))
+            continue
+        }
+
+        let map<string, value> m ↤ entry ⊥ empty
+        mut map<string, value> next ← empty
+
+        for from m.keys() let key {
+            let value val ← m[key]
+
+            if key ≡ "contents" {
+                if val ⊭ none then counters.stripped_contents ↑
+
+                next.put(key, null)
+            }
+            else {
+                next.put(key, normalize_value(val, key, rules, mut counters))
+            }
+        }
+
+        out.append(next ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn normalize_list(list<value> items, string field_key, list<RedactionRule> rules, mut Counters counters) → value {
+    mut list<value> out ← []
+
+    for from items let item {
+        if field_key ≡ "attributes" and is_doc_comment_attr(item) {
+            counters.stripped_doc_attrs ↑
+            continue
+        }
+
+        out.append(normalize_value(item, "", rules, mut counters))
+    }
+
+    return out ↦ value
+}
+
+fn normalize_map(map<string, value> m, list<RedactionRule> rules, mut Counters counters) → value {
+    mut map<string, value> next ← empty
+
+    for from m.keys() let key {
+        let value val ← m[key]
+
+        if key ≡ "source_text" {
+            if val ⊭ none then counters.stripped_source_texts ↑
+
+            next.put(key, null)
+        }
+        elif key ≡ "comments" or key ≡ "comments_before" {
+            if val ⊨ list<value> {
+                let list<value> citems ↤ val ⊥ []
+                counters.stripped_comments ← counters.stripped_comments + citems.length()
+            }
+
+            let list<value> empty_comments ← []
+            next.put(key, empty_comments ↦ value)
+        }
+        elif key ≡ "files" {
+            next.put(key, normalize_files(val, rules, mut counters))
+        }
+        else {
+            next.put(key, normalize_value(val, key, rules, mut counters))
+        }
+    }
+
+    return next ↦ value
+}
+
+fn normalize_value(value node, string field_key, list<RedactionRule> rules, mut Counters counters) → value {
+    if node ⊨ string {
+        let string s ↤ node ⊥ ""
+        return redact_string(s, rules, mut counters) ↦ value
+    }
+
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+        return normalize_list(items, field_key, rules, mut counters)
+    }
+
+    if node ⊨ map<string, value> {
+        let map<string, value> m ↤ node ⊥ empty
+        return normalize_map(m, rules, mut counters)
+    }
+
+    return node
+}
+
+fn read_bool_field(value obj, string key, bool fallback) → bool {
+    let value v ← value.get(obj, key)
+
+    if v ⊨ bool then return v ↦ bool ⊥ fallback
+
+    return fallback
+}
+
+fn read_string_field(value obj, string key, string fallback) → string {
+    let value v ← value.get(obj, key)
+
+    if v ⊨ string then return v ↦ string ⊥ fallback
+
+    return fallback
+}
+
+fn read_int_field(value obj, string key, int fallback) → int {
+    let value v ← value.get(obj, key)
+
+    if v ⊨ int then return v ↦ int ⊥ fallback
+
+    return fallback
+}
+
+fn list_length(value obj, string key) → int {
+    let value v ← value.get(obj, key)
+
+    if v ⊨ list<value> {
+        let list<value> items ↤ v ⊥ []
+        return items.length()
+    }
+
+    return 0
+}
+
+fn append_rule(mut list<RedactionRule> rules, string raw_prefix, string replacement) → void {
+    let string clean ← trim_trailing_slash(raw_prefix)
+
+    if clean.length() ≺ 2 then return
+
+    rules.append(RedactionRule { prefix ← clean, replacement ← replacement })
+}
+
+@ public
+fn build_redaction_rules(string crate_dir, string sysroot_dir, string temp_dir, string home_dir, string home_parent_dir) → list<RedactionRule> {
+    mut list<RedactionRule> rules ← []
+    append_rule(mut rules, crate_dir, "<crate-root>")
+    append_rule(mut rules, sysroot_dir, "<sysroot>")
+    append_rule(mut rules, temp_dir, "<temp-dir>")
+    append_rule(mut rules, home_dir, "<home>")
+    append_rule(mut rules, home_parent_dir, "<home-root>")
+    return rules
+}
+
+@ public
+fn normalize_llbc(string raw_json, list<RedactionRule> rules) → NormalizeResult ⇥ string {
+    let json parsed ← json.parse(raw_json)
+    let value root_val ← parsed ↦ value
+
+    if root_val ⊭ map<string, value> then throw "LLBC root is not a JSON object"
+
+    let value translated ← value.get(root_val, "translated")
+
+    if translated ⊭ map<string, value> then throw "LLBC missing translated object"
+
+    let string crate_name ← read_string_field(translated, "crate_name", "")
+    let int fun_count ← list_length(translated, "fun_decls")
+    let int type_count ← list_length(translated, "type_decls")
+
+    if fun_count ≡ 0 then throw "LLBC contains no fun_decls; refusing empty replay artifact"
+
+    let value rc ← value.get(translated, "runtime_checks")
+    let bool overflow_checks ← read_bool_field(rc, "overflow_checks", true)
+    let bool ub_checks ← read_bool_field(rc, "ub_checks", true)
+    let bool contract_checks ← read_bool_field(rc, "contract_checks", false)
+
+    mut string detected_target ← ""
+    mut int detected_pointer_width ← 0
+    let value target_info ← value.get(translated, "target_information")
+
+    if target_info ⊨ list<value> {
+        let value first ← value.get_index(target_info, 0)
+        detected_target ← read_string_field(first, "key", "")
+        let value tval ← value.get(first, "value")
+        let int ptr_bytes ← read_int_field(tval, "target_pointer_size", 0)
+
+        if ptr_bytes ≻ 0 then detected_pointer_width ← ptr_bytes * 8
+    }
+
+    mut Counters counters ← Counters {}
+    let value cleaned ← normalize_value(root_val, "", rules, mut counters)
+    let json cleaned_json ↤ cleaned
+    let string replay_json ← json.stringify(cleaned_json)
+
+    return NormalizeResult { replay_json ← replay_json, stripped_contents ← counters.stripped_contents, stripped_source_texts ← counters.stripped_source_texts, stripped_comments ← counters.stripped_comments, stripped_doc_attrs ← counters.stripped_doc_attrs, redacted_strings ← counters.redacted_strings, runtime_overflow_checks ← overflow_checks, runtime_ub_checks ← ub_checks, runtime_contract_checks ← contract_checks, detected_target ← detected_target, detected_pointer_width ← detected_pointer_width, crate_name ← crate_name, fun_decl_count ← fun_count, type_decl_count ← type_count }
+}
+
++++ faber test
+describe "normalize_llbc" {
+    test "strips source, comments, doc attributes, and redacts paths" {
+        let string fake_crate ← "/fake-root/secret-checkout/mycrate"
+        let string fake_sysroot ← "/fake-root/rustup-sysroot"
+        let string fake_raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"crate_name":"demo","files":[{"contents":"fn secret() {}","crate_name":"demo","id":0,"name":{"Local":"§/src/lib.rs"}}],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"attr_info":{"attributes":[{"DocComment":"secret doc"}]},"comments_before":["line comment"],"source_text":"fn secret() {}"}}}],"runtime_checks":{"contract_checks":false,"overflow_checks":true,"ub_checks":true},"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"type_decls":[]}}»(fake_crate)
+        let list<RedactionRule> rules ← build_redaction_rules(fake_crate, fake_sysroot, "/tmp/charon-test", "/fake-root", "/fake-root")
+
+        do {
+            let NormalizeResult res ← normalize_llbc(fake_raw, rules)
+            assert res.stripped_contents ≡ 1
+            assert res.stripped_source_texts ≡ 1
+            assert res.stripped_comments ≡ 1
+            assert res.stripped_doc_attrs ≡ 1
+            assert res.redacted_strings ≽ 1
+            assert ¬ res.replay_json.contains(fake_crate)
+            assert ¬ res.replay_json.contains("secret doc")
+            assert ¬ res.replay_json.contains("fn secret()")
+            assert ¬ res.replay_json.contains("line comment")
+            assert res.replay_json.contains("<crate-root>/src/lib.rs")
+        }
+        catch err {
+            panic err
+        }
+    }
+}
