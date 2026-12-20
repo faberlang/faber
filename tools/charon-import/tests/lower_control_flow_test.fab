@@ -1,0 +1,242 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end differential verification for Issue #662:
+# - Multi-level Break(n)/Continue(n) with per-level definite-init joins
+# - General integer and char SwitchInt grouped arms and fallbacks
+# - Monomorphized Result<T, E> and Option<T> `?` propagation
+# - Negative refusals: unsupported_try_residual (real Charon cross-type From + custom Try),
+#   uninitialized_join_read across Break(1), and loop_exit_depth_out_of_range
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+fn die(string msg) → never {
+    do {
+        console.warn_line("FAIL lower_control_flow_test: §"(msg))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(1)
+}
+
+fn cleanup_dir(string dir) → void {
+    do {
+        if fs.exists(dir) then fs.remove_tree(dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn run_capture(list<string> argv, string cwd) → value {
+    do {
+        let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd }
+        return process.capture_with(argv, opts)
+    }
+    catch err {
+        die("failed to run §: §"(argv.join(" "), err))
+    }
+}
+
+fn stage_sources(string src_dir, string stage_dir) → void {
+    do {
+        fs.create_dir(stage_dir)
+        let list<string> entries ← fs.list_dir(src_dir)
+
+        for from entries let name {
+            if name.ends_with(".fab") {
+                let string src_file ← fs.join([src_dir, name])
+                let string dst_file ← fs.join([stage_dir, name])
+                let string content ← fs.read_file<string>(src_file)
+                fs.write_file(dst_file, content)
+            }
+        }
+    }
+    catch err {
+        die("failed to stage sources: §"(err))
+    }
+}
+
+fn driver_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:fs"↵import from "norma:json" let json_codec↵import from "norma:process"↵import from "norma:value"↵import from "./diagnostic"↵import from "./lower_control_flow"↵↵fn fail(string msg) → never {↵    do {↵        console.warn_line("DRIVER FAIL: §"(msg))↵    }↵    catch err {↵        let _ ? ← err↵    }↵    process.exit_process(1)↵}↵↵fn load_llbc(string path) → value {↵    do {↵        let string raw ← fs.read_file<string>(path)↵        let json doc ← json_codec.parse(raw)↵        return doc ↦ value↵    }↵    catch err {↵        fail("failed to load §: §"(path, err))↵    }↵}↵↵fn write_text(string path, string content) → void {↵    do {↵        fs.write_file(path, content)↵    }↵    catch err {↵        fail("failed to write §: §"(path, err))↵    }↵}↵↵fn synthetic_uninit_break1_llbc() → value {↵    let string raw ← «{↵      "charon_version": "0.1.343",↵      "translated": {↵        "type_decls": [],↵        "fun_decls": [↵          {↵            "Ok": {↵              "def_id": 0,↵              "item_meta": {↵                "name": {"Untagged": {"parent": null, "elem": {"Ident": ["uninit_break1", 0]}}}↵              },↵              "signature": {↵                "inputs": [{"Untagged": {"Scalar": "Bool"}}],↵                "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}↵              },↵              "body": {↵                "Structured": {↵                  "locals": {↵                    "arg_count": 1,↵                    "locals": [↵                      {"index": 0, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},↵                      {"index": 1, "ty": {"Untagged": {"Scalar": "Bool"}}},↵                      {"index": 2, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}↵                    ]↵                  },↵                  "body": {↵                    "statements": [↵                      {↵                        "kind": {↵                          "Loop": {↵                            "statements": [↵                              {↵                                "kind": {↵                                  "Loop": {↵                                    "statements": [↵                                      {↵                                        "kind": {↵                                          "Switch": {↵                                            "data": {↵                                              "scrutinee": {"Value": {"Copy": [{"kind": {"Local": 1}}]}},↵                                              "branches": [[{"Untagged": {"kind": {"Bool": false}}}, 1]],↵                                              "fallback": 0↵                                            },↵                                            "branches": [↵                                              {↵                                                "statements": [↵                                                  {"kind": {"Assign": [{"kind": {"Local": 2}}, {"Use": [{"Const": {"Untagged": {"kind": {"Integer": {"Signed": ["I32", "7"]}}}}}]}]}},↵                                                  {"kind": {"Break": 1}}↵                                                ]↵                                              },↵                                              {↵                                                "statements": [↵                                                  {"kind": {"Break": 1}}↵                                                ]↵                                              }↵                                            ]↵                                          }↵                                        }↵                                      }↵                                    ]↵                                  }↵                                }↵                              }↵                            ]↵                          }↵                        }↵                      },↵                      {"kind": {"Assign": [{"kind": {"Local": 0}}, {"Use": [{"Copy": [{"kind": {"Local": 2}}]}]}]}},↵                      {"kind": "Return"}↵                    ]↵                  }↵                }↵              }↵            }↵          }↵        ]↵      }↵    }»↵    do {↵        let json doc ← json_codec.parse(raw)↵        return doc ↦ value↵    }↵    catch err {↵        fail("bad synthetic_uninit_break1_llbc: §"(err))↵    }↵}↵↵fn synthetic_depth_oor_llbc() → value {↵    let string raw ← «{↵      "charon_version": "0.1.343",↵      "translated": {↵        "type_decls": [],↵        "fun_decls": [↵          {↵            "Ok": {↵              "def_id": 0,↵              "item_meta": {↵                "name": {"Untagged": {"parent": null, "elem": {"Ident": ["depth_oor", 0]}}}↵              },↵              "signature": {↵                "inputs": [],↵                "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}↵              },↵              "body": {↵                "Structured": {↵                  "locals": {↵                    "arg_count": 0,↵                    "locals": [↵                      {"index": 0, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}↵                    ]↵                  },↵                  "body": {↵                    "statements": [↵                      {↵                        "kind": {↵                          "Loop": {↵                            "statements": [↵                              {↵                                "kind": {↵                                  "Loop": {↵                                    "statements": [↵                                      {"kind": {"Break": 2}}↵                                    ]↵                                  }↵                                }↵                              }↵                            ]↵                          }↵                        }↵                      },↵                      {"kind": {"Assign": [{"kind": {"Local": 0}}, {"Use": [{"Const": {"Untagged": {"kind": {"Integer": {"Signed": ["I32", "0"]}}}}}]}]}},↵                      {"kind": "Return"}↵                    ]↵                  }↵                }↵              }↵            }↵          }↵        ]↵      }↵    }»↵    do {↵        let json doc ← json_codec.parse(raw)↵        return doc ↦ value↵    }↵    catch err {↵        fail("bad synthetic_depth_oor_llbc: §"(err))↵    }↵}↵↵fn synthetic_custom_try_llbc() → value {↵    let string raw ← «{↵      "charon_version": "0.1.343",↵      "translated": {↵        "type_decls": [],↵        "fun_decls": [↵          {↵            "Ok": {↵              "def_id": 0,↵              "item_meta": {↵                "name": {"Untagged": {"parent": null, "elem": {"Ident": ["custom_try_fn", 0]}}}↵              },↵              "signature": {↵                "inputs": [{"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}],↵                "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}↵              },↵              "body": {↵                "Structured": {↵                  "locals": {↵                    "arg_count": 1,↵                    "locals": [↵                      {"index": 0, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},↵                      {"index": 1, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}↵                    ]↵                  },↵                  "body": {↵                    "statements": [↵                      {↵                        "kind": {↵                          "Call": {↵                            "result": {"kind": {"Local": 0}},↵                            "call": {↵                              "func": {"Regular": {"kind": {"Fun": 1}}},↵                              "args": [{"Copy": [{"kind": {"Local": 1}}]}]↵                            }↵                          }↵                        }↵                      },↵                      {"kind": "Return"}↵                    ]↵                  }↵                }↵              }↵            }↵          },↵          {↵            "Ok": {↵              "def_id": 1,↵              "item_meta": {↵                "name": {↵                  "Untagged": {↵                    "parent": {"Untagged": {"parent": null, "elem": {"Ident": ["my_crate", 0]}}},↵                    "elem": {"Ident": ["branch", 0]}↵                  }↵                }↵              },↵              "signature": {↵                "inputs": [{"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}],↵                "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}↵              },↵              "body": "Opaque"↵            }↵          }↵        ]↵      }↵    }»↵    do {↵        let json doc ← json_codec.parse(raw)↵        return doc ↦ value↵    }↵    catch err {↵        fail("bad synthetic_custom_try_llbc: §"(err))↵    }↵}↵↵main {↵    let list<string> args ← process.argv()↵    if args.length() ≺ 3 then fail("driver expects: <cf_llbc> <try_llbc> <out_dir>")↵    let string cf_llbc ← args[0]↵    let string try_llbc ← args[1]↵    let string out_dir ← args[2]↵↵    # 1. Lower loops + SwitchInt bundle from real Charon 0.1.343 control_flow.llbc.json↵    let value cf_doc ← load_llbc(cf_llbc)↵    let lower_control_flow.CfBundleResult cf_res ← lower_control_flow.lower_control_flow_bundle(cf_doc, [↵        "charon_control_flow_fixture::nested_break_continue_outer",↵        "charon_control_flow_fixture::three_level_break",↵        "charon_control_flow_fixture::classify_i32",↵        "charon_control_flow_fixture::classify_u32",↵        "charon_control_flow_fixture::classify_u8",↵        "charon_control_flow_fixture::classify_char"↵    ])↵    if ¬ cf_res.ok {↵        let string r ← when cf_res.error ≢ null then cf_res.error.reason else "unknown"↵        let string m ← when cf_res.error ≢ null then cf_res.error.message else ""↵        fail("control_flow bundle failed: reason=§ msg=§"(r, m))↵    }↵    mut bool saw_nested ← false↵    mut bool saw_deep ← false↵    mut int total_sw_arms ← 0↵    for from cf_res.summaries let sm {↵        if sm.name ≡ "nested_break_continue_outer" {↵            saw_nested ← true↵            if ¬ sm.has_multilevel_exit or sm.max_break_depth ≺ 1 or sm.max_continue_depth ≺ 1 {↵                fail("nested_break_continue_outer summary mismatch")↵            }↵        }↵        elif sm.name ≡ "three_level_break" {↵            saw_deep ← true↵            if ¬ sm.has_multilevel_exit or sm.max_break_depth ≺ 2 {↵                fail("three_level_break summary mismatch")↵            }↵        }↵        total_sw_arms ← total_sw_arms + sm.switch_arm_count↵    }↵    if ¬ saw_nested or ¬ saw_deep or total_sw_arms ≺ 9 {↵        fail("missing expected control_flow summary coverage: nested=§ deep=§ arms=§"(saw_nested, saw_deep, total_sw_arms))↵    }↵    write_text(fs.join([out_dir, "gen_cf.fab"]), cf_res.faber_source)↵↵    # 2. Lower Result/Option ? chain bundle from real Charon 0.1.343 try_chain.llbc.json↵    let value try_doc ← load_llbc(try_llbc)↵    let lower_control_flow.CfBundleResult try_res ← lower_control_flow.lower_control_flow_bundle(try_doc, [↵        "charon_control_flow_fixture::res_chain",↵        "charon_control_flow_fixture::opt_chain"↵    ])↵    if ¬ try_res.ok {↵        let string r ← when try_res.error ≢ null then try_res.error.reason else "unknown"↵        let string m ← when try_res.error ≢ null then try_res.error.message else ""↵        fail("try_chain bundle failed: reason=§ msg=§"(r, m))↵    }↵    if try_res.faber_source.contains("try_trait") or try_res.faber_source.contains("ControlFlow") or try_res.faber_source.contains("from_residual") {↵        fail("generated try_chain leaked opaque try_trait/ControlFlow/from_residual")↵    }↵    mut int total_tries ← 0↵    for from try_res.summaries let sm {↵        total_tries ← total_tries + sm.try_count↵    }↵    if total_tries ≢ 4 {↵        fail("expected 4 lowered `?` sites (2 Result + 2 Option), got §"(total_tries))↵    }↵    write_text(fs.join([out_dir, "gen_try.fab"]), try_res.faber_source)↵↵    # 3. Negative refusal: real Charon cross-type From<ErrCode> for OuterErr↵    let lower_control_flow.CfBundleResult neg_from ← lower_control_flow.lower_control_flow_bundle(try_doc, [↵        "charon_control_flow_fixture::res_convert_unsupported"↵    ])↵    if neg_from.ok then fail("res_convert_unsupported must be refused")↵    if neg_from.error ≡ null or neg_from.error.reason ≢ lower_control_flow.REASON_UNSUPPORTED_TRY_RESIDUAL {↵        fail("expected unsupported_try_residual for res_convert_unsupported")↵    }↵↵    # 4. Negative refusal: uninitialized_join_read across Break(1)↵    let lower_control_flow.CfBundleResult neg_uninit ← lower_control_flow.lower_control_flow_bundle(synthetic_uninit_break1_llbc(), ["uninit_break1"])↵    if neg_uninit.ok then fail("uninit_break1 must be refused")↵    if neg_uninit.error ≡ null or neg_uninit.error.reason ≢ lower_control_flow.REASON_UNINITIALIZED_JOIN_READ {↵        let string got ← when neg_uninit.error ≢ null then neg_uninit.error.reason else "none"↵        fail("expected uninitialized_join_read for uninit_break1, got §"(got))↵    }↵↵    # 5. Negative refusal: loop_exit_depth_out_of_range↵    let lower_control_flow.CfBundleResult neg_depth ← lower_control_flow.lower_control_flow_bundle(synthetic_depth_oor_llbc(), ["depth_oor"])↵    if neg_depth.ok then fail("depth_oor must be refused")↵    if neg_depth.error ≡ null or neg_depth.error.reason ≢ lower_control_flow.REASON_LOOP_EXIT_DEPTH_OUT_OF_RANGE {↵        let string got ← when neg_depth.error ≢ null then neg_depth.error.reason else "none"↵        fail("expected loop_exit_depth_out_of_range for depth_oor, got §"(got))↵    }↵↵    # 6. Negative refusal: custom Try::branch impl↵    let lower_control_flow.CfBundleResult neg_custom ← lower_control_flow.lower_control_flow_bundle(synthetic_custom_try_llbc(), ["custom_try_fn"])↵    if neg_custom.ok then fail("custom_try_fn must be refused")↵    if neg_custom.error ≡ null or neg_custom.error.reason ≢ lower_control_flow.REASON_UNSUPPORTED_TRY_RESIDUAL {↵        let string got ← when neg_custom.error ≢ null then neg_custom.error.reason else "none"↵        fail("expected unsupported_try_residual for custom_try_fn, got §"(got))↵    }↵↵    do {↵        console.write_line("DRIVER_OK arms=§ tries=§"(total_sw_arms, total_tries))↵    }↵    catch err {↵        let _ ? ← err↵    }↵}↵»
+}
+
+fn faber_cf_harness() → string {
+    return «import from "norma:console"↵↵main {↵    console.out ⇇ "nested:§\n"(nested_break_continue_outer(5, 31))↵    console.out ⇇ "nested:§\n"(nested_break_continue_outer(4, 99))↵    console.out ⇇ "deep:§\n"(three_level_break(4, 210))↵    console.out ⇇ "deep:§\n"(three_level_break(3, 999))↵    let list<i32> xs ← [-2, -1, 0, 1, 2, 10, 20, 30, 33, 35, 99]↵    for from xs let x {↵        console.out ⇇ "i32:§=§\n"(x, classify_i32(x))↵    }↵    let list<u32> us ← [0, 1, 2, 4, 8, 16, 19, 25]↵    for from us let u {↵        console.out ⇇ "u32:§=§\n"(u, classify_u32(u))↵    }↵    let list<u8> bs ← [0, 9, 10, 13, 32, 48, 57, 65, 97, 122]↵    for from bs let b {↵        console.out ⇇ "u8:§=§\n"(b, classify_u8(b))↵    }↵    let list<u32> cs ← [97, 101, 117, 48, 57, 10, 9, 32, 120]↵    for from cs let c {↵        console.out ⇇ "char:§=§\n"(c, classify_char(c))↵    }↵}↵»
+}
+
+fn faber_try_harness() → string {
+    return «import from "norma:console"↵↵fn fmt_res(Result_i64_ErrCode r) → string {↵    match r {↵        case Ok let v {↵            return "Ok(§)"(v)↵        }↵        case Err let e {↵            match e {↵                case Neg {↵                    return "Err(Neg)"↵                }↵                case Zero {↵                    return "Err(Zero)"↵                }↵                case Big {↵                    return "Err(Big)"↵                }↵            }↵        }↵    }↵}↵↵fn fmt_opt(Option_i64 o) → string {↵    match o {↵        case Some let v {↵            return "Some(§)"(v)↵        }↵        case None {↵            return "None"↵        }↵    }↵}↵↵main {↵    let list<i64> rxs ← [5, -3, 0, 60]↵    for from rxs let x {↵        console.out ⇇ "res:§=§\n"(x, fmt_res(res_chain(x)))↵    }↵    let list<i64> oxs ← [4, -1, 60]↵    for from oxs let x {↵        console.out ⇇ "opt:§=§\n"(x, fmt_opt(opt_chain(x)))↵    }↵}↵»
+}
+
+fn rust_cf_oracle() → string {
+    return «mod fixture;↵↵fn main() {↵    println!("nested:{}", fixture::nested_break_continue_outer(5, 31));↵    println!("nested:{}", fixture::nested_break_continue_outer(4, 99));↵    println!("deep:{}", fixture::three_level_break(4, 210));↵    println!("deep:{}", fixture::three_level_break(3, 999));↵    for x in [-2i32, -1, 0, 1, 2, 10, 20, 30, 33, 35, 99] {↵        println!("i32:{}={}", x, fixture::classify_i32(x));↵    }↵    for u in [0u32, 1, 2, 4, 8, 16, 19, 25] {↵        println!("u32:{}={}", u, fixture::classify_u32(u));↵    }↵    for b in [0u8, 9, 10, 13, 32, 48, 57, 65, 97, 122] {↵        println!("u8:{}={}", b, fixture::classify_u8(b));↵    }↵    for c in [97u32, 101, 117, 48, 57, 10, 9, 32, 120] {↵        println!("char:{}={}", c, fixture::classify_char(char::from_u32(c).unwrap()));↵    }↵}↵»
+}
+
+fn rust_try_oracle() → string {
+    return «mod fixture;↵↵fn main() {↵    for x in [5i64, -3, 0, 60] {↵        match fixture::res_chain(x) {↵            Ok(v) => println!("res:{}=Ok({})", x, v),↵            Err(fixture::ErrCode::Neg) => println!("res:{}=Err(Neg)", x),↵            Err(fixture::ErrCode::Zero) => println!("res:{}=Err(Zero)", x),↵            Err(fixture::ErrCode::Big) => println!("res:{}=Err(Big)", x),↵        }↵    }↵    for x in [4i64, -1, 60] {↵        match fixture::opt_chain(x) {↵            Some(v) => println!("opt:{}=Some({})", x, v),↵            None => println!("opt:{}=None", x),↵        }↵    }↵}↵»
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        die("failed to read §: §"(path, err))
+    }
+}
+
+fn write_text(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        die("failed to write §: §"(path, err))
+    }
+}
+
+fn inject_main(string gen_src, string harness) → string {
+    let list<string> parts ← gen_src.split("+++ faber")
+
+    if parts.length() ≺ 2 {
+        die("generated source missing `+++ faber` section")
+    }
+
+    return "§+++ faber\n§\n§"(parts[0], harness, parts[1])
+}
+
+fn assert_ok(value res, string label) → void {
+    let int code ← value.get(res, "status") ↦ int ⊥ -1
+
+    if code ≢ 0 {
+        let string err ← value.get(res, "stderr") ↦ string ⊥ ""
+        let string out_s ← value.get(res, "stdout") ↦ string ⊥ ""
+        die("§ failed (exit §):\nstdout:\n§\nstderr:\n§"(label, code, out_s, err))
+    }
+}
+
+fn get_cwd() → string {
+    do {
+        return process.cwd()
+    }
+    catch err {
+        die("cwd failed: §"(err))
+    }
+}
+
+fn make_temp_dir(string cwd, string prefix) → string {
+    let value res ← run_capture(["mktemp", "-d", "/tmp/§XXXXXX"(prefix)], cwd)
+    assert_ok(res, "mktemp -d")
+    return (value.get(res, "stdout") ↦ string ⊥ "").trim()
+}
+
+main {
+    let string repo_root ← get_cwd()
+    let string src_dir ← fs.join([repo_root, "tools/charon-import/src"])
+    let string cf_llbc ← fs.join([repo_root, "fixtures/charon/control_flow/control_flow.llbc.json"])
+    let string try_llbc ← fs.join([repo_root, "fixtures/charon/control_flow/try_chain.llbc.json"])
+    let string rust_lib ← fs.join([repo_root, "fixtures/charon/control_flow/src/lib.rs"])
+    let string work_dir ← make_temp_dir(repo_root, "charon-cf-test-")
+    let string stage_dir ← fs.join([work_dir, "stage"])
+    stage_sources(src_dir, stage_dir)
+    let string driver_path ← fs.join([stage_dir, "driver.fab"])
+    write_text(driver_path, driver_source())
+
+    # Run lowering & negative refusal driver via fsh
+    let value drv_res ← run_capture(["fsh", driver_path, cf_llbc, try_llbc, work_dir], stage_dir)
+
+    if value.get(drv_res, "status") ↦ int ⊥ -1 ≢ 0 {
+        let string se ← value.get(drv_res, "stderr") ↦ string ⊥ ""
+        let string so ← value.get(drv_res, "stdout") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("driver failed:\nstdout:\n§\nstderr:\n§"(so, se))
+    }
+
+    let string drv_out ← value.get(drv_res, "stdout") ↦ string ⊥ ""
+
+    if ¬ drv_out.contains("DRIVER_OK") {
+        cleanup_dir(work_dir)
+        die("driver did not print DRIVER_OK: §"(drv_out))
+    }
+
+    # Verify generated modules pass faber format --write / --check and faber check --lower
+    let string gen_cf_path ← fs.join([work_dir, "gen_cf.fab"])
+    let string gen_try_path ← fs.join([work_dir, "gen_try.fab"])
+    assert_ok(run_capture(["faber", "format", "--write", gen_cf_path, gen_try_path], work_dir), "faber format --write generated")
+    assert_ok(run_capture(["faber", "format", "--check", gen_cf_path, gen_try_path], work_dir), "faber format --check generated")
+    assert_ok(run_capture(["faber", "check", "--lower", gen_cf_path], work_dir), "faber check --lower gen_cf.fab")
+    assert_ok(run_capture(["faber", "check", "--lower", gen_try_path], work_dir), "faber check --lower gen_try.fab")
+
+    # Build & run native Faber CLIF for loops + SwitchInt
+    let string fab_cf_main ← fs.join([work_dir, "fab_cf_main.fab"])
+    write_text(fab_cf_main, inject_main(read_text(gen_cf_path), faber_cf_harness()))
+    let string fab_cf_out_dir ← fs.join([work_dir, "fab_cf_bin"])
+    assert_ok(run_capture(["faber", "build", "--target", "clif", "--out-dir", fab_cf_out_dir, fab_cf_main], work_dir), "faber build clif cf")
+    let value fab_cf_run ← run_capture([fs.join([fab_cf_out_dir, "fab_cf_main"])], work_dir)
+    assert_ok(fab_cf_run, "run fab_cf_main")
+    let string fab_cf_stdout ← value.get(fab_cf_run, "stdout") ↦ string ⊥ ""
+
+    # Build & run native Faber CLIF for Result/Option ? chains
+    let string fab_try_main ← fs.join([work_dir, "fab_try_main.fab"])
+    write_text(fab_try_main, inject_main(read_text(gen_try_path), faber_try_harness()))
+    let string fab_try_out_dir ← fs.join([work_dir, "fab_try_bin"])
+    assert_ok(run_capture(["faber", "build", "--target", "clif", "--out-dir", fab_try_out_dir, fab_try_main], work_dir), "faber build clif try")
+    let value fab_try_run ← run_capture([fs.join([fab_try_out_dir, "fab_try_main"])], work_dir)
+    assert_ok(fab_try_run, "run fab_try_main")
+    let string fab_try_stdout ← value.get(fab_try_run, "stdout") ↦ string ⊥ ""
+
+    # Build & run live rustc -C overflow-checks=yes oracles
+    let string rs_dir ← fs.join([work_dir, "rs"])
+
+    do {
+        fs.create_dir(rs_dir)
+    }
+    catch err {
+        die("mkdir rs failed: §"(err))
+    }
+
+    write_text(fs.join([rs_dir, "fixture.rs"]), read_text(rust_lib))
+    write_text(fs.join([rs_dir, "cf_oracle.rs"]), rust_cf_oracle())
+    write_text(fs.join([rs_dir, "try_oracle.rs"]), rust_try_oracle())
+    let string rs_cf_bin ← fs.join([rs_dir, "cf_oracle"])
+    let string rs_try_bin ← fs.join([rs_dir, "try_oracle"])
+    assert_ok(run_capture(["rustc", "--edition=2021", "-C", "overflow-checks=yes", fs.join([rs_dir, "cf_oracle.rs"]), "-o", rs_cf_bin], rs_dir), "rustc cf_oracle")
+    assert_ok(run_capture(["rustc", "--edition=2021", "-C", "overflow-checks=yes", fs.join([rs_dir, "try_oracle.rs"]), "-o", rs_try_bin], rs_dir), "rustc try_oracle")
+    let value rs_cf_run ← run_capture([rs_cf_bin], rs_dir)
+    assert_ok(rs_cf_run, "run rs_cf_oracle")
+    let string rs_cf_stdout ← value.get(rs_cf_run, "stdout") ↦ string ⊥ ""
+    let value rs_try_run ← run_capture([rs_try_bin], rs_dir)
+    assert_ok(rs_try_run, "run rs_try_oracle")
+    let string rs_try_stdout ← value.get(rs_try_run, "stdout") ↦ string ⊥ ""
+
+    # Compare line-for-line!
+    if fab_cf_stdout ≢ rs_cf_stdout {
+        cleanup_dir(work_dir)
+        die("control_flow parity mismatch:\n--- rustc ---\n§\n--- faber clif ---\n§"(rs_cf_stdout, fab_cf_stdout))
+    }
+
+    if fab_try_stdout ≢ rs_try_stdout {
+        cleanup_dir(work_dir)
+        die("try_chain parity mismatch:\n--- rustc ---\n§\n--- faber clif ---\n§"(rs_try_stdout, fab_try_stdout))
+    }
+
+    cleanup_dir(work_dir)
+
+    do {
+        console.write_line("PASS lower_control_flow_test: §"(drv_out.trim()))
+        console.write_line("  cf_lines=§ try_lines=§"(rs_cf_stdout.trim().split("\n").length(), rs_try_stdout.trim().split("\n").length()))
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
