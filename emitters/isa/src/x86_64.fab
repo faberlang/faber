@@ -929,6 +929,7 @@ fn allocate_x86_64(lir.LirFunc f, list<int> block_order, map<string, bool> elide
     for from f.ret_tys let rty {
         if ¬ lir.is_float_ty(rty) then num_rets ↑
     }
+
     mut list<int> reg_pool ← []
 
     if ¬ has_call {

@@ -769,6 +769,7 @@ fn allocate_aarch64(lir.LirFunc f, list<int> block_order, map<string, bool> elid
     for from f.ret_tys let rty {
         if ¬ lir.is_float_ty(rty) then num_rets ↑
     }
+
     mut list<int> reg_pool ← []
 
     if ¬ has_call {
