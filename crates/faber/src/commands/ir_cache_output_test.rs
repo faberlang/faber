@@ -631,7 +631,20 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     assert!(!output_blobs.is_empty());
     let target_blob = output_blobs
         .iter()
-        .find(|p| std::fs::read(p).is_ok_and(|b| b.starts_with(b"\0asm")))
+        .find(|p| {
+            let Ok(raw) = std::fs::read(p) else {
+                return false;
+            };
+            let len = raw.len() as u64;
+            let mut cursor = std::io::Cursor::new(raw);
+            radix::program::ir_cache::decode_v2_to_vec(
+                &mut cursor,
+                len,
+                radix::program::ir_cache::BlobEnvelopeLimits::default(),
+                None,
+            )
+            .is_ok_and(|(_, payload)| payload.starts_with(b"\0asm"))
+        })
         .expect("wasm blob")
         .clone();
     std::fs::write(&target_blob, b"\0asmCORRUPT").unwrap();
@@ -774,4 +787,279 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     assert_eq!(rep10.plugin.launches, 1);
     assert_eq!(rep10.preflight.analyses, 1);
     assert_eq!(read_launch_lines(&launch_log).len(), 8);
+}
+
+fn strip_line_comments(source: &str) -> String {
+    source
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") {
+                ""
+            } else {
+                line.split("//").next().unwrap_or(line)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn output_cache_source_has_no_sync_or_hardlink_calls() {
+    let code = strip_line_comments(include_str!("ir_cache_output.rs"));
+    let wasm_frag_code = strip_line_comments(include_str!("ir_cache_wasm_fragments.rs"));
+    assert!(
+        !code.contains("sync_all("),
+        "ir_cache_output.rs must not call sync_all() on disposable L1 cache paths"
+    );
+    assert!(
+        !code.contains("sync_data("),
+        "ir_cache_output.rs must not call sync_data() on disposable L1 cache paths"
+    );
+    assert!(
+        !code.contains("sync_dir_best_effort("),
+        "ir_cache_output.rs must not call sync_dir_best_effort() on disposable L1 cache paths"
+    );
+    assert!(
+        !code.contains("hard_link("),
+        "ir_cache_output.rs must never hardlink cache blobs to mutable user outputs"
+    );
+    assert!(
+        !wasm_frag_code.contains("sync_all("),
+        "ir_cache_wasm_fragments.rs must not call sync_all() on disposable L3 fragment writes"
+    );
+    assert!(
+        !wasm_frag_code.contains("sync_data("),
+        "ir_cache_wasm_fragments.rs must not call sync_data() on disposable L3 fragment writes"
+    );
+    assert!(
+        !wasm_frag_code.contains("sync_dir_best_effort("),
+        "ir_cache_wasm_fragments.rs must not call sync_dir_best_effort() on disposable L3 fragment writes"
+    );
+}
+
+#[test]
+fn output_cache_crash_states_and_reordered_persistence_fail_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_root = dir.path().join("ir-v2");
+    let key = sample_key();
+    let payload = b"\0asm\x01\x00\x00\x00crash-state-test-bytes";
+    let record = publish_emitted_output(
+        &cache_root,
+        &key,
+        &[OutputFileInput {
+            rel_path: "sample.wasm",
+            bytes: payload,
+            unix_mode: None,
+        }],
+        None,
+        Some("sample.wasm"),
+    )
+    .expect("publish output");
+
+    let outputs_root = outputs_store_root(&cache_root);
+    let index_path = outputs_root
+        .join(OUTPUT_INDEX_DIR_NAME)
+        .join(format!("{}.json", key.digest.as_str()));
+    let blob_store = radix::program::ir_cache::BlobStore::new_v2(&outputs_root);
+    let artifact_blob_path = blob_store
+        .blob_path(&record.files[0].digest.sha256)
+        .expect("artifact blob path");
+
+    let orig_index = std::fs::read(&index_path).expect("read index");
+    let orig_blob = std::fs::read(&artifact_blob_path).expect("read artifact blob");
+    let ptr: serde_json::Value = serde_json::from_slice(&orig_index).expect("parse index json");
+    let record_sha = ptr["record_blob_digest"]["sha256"]
+        .as_str()
+        .expect("record sha256");
+    let record_blob_path = blob_store
+        .blob_path(&Sha256Hex::parse("test.record_blob", record_sha).expect("parse record sha"))
+        .expect("record blob path");
+    let orig_record = std::fs::read(&record_blob_path).expect("read record blob");
+
+    // 1. Zero-byte and truncated index pointer.
+    for broken in [&b""[..], &orig_index[..orig_index.len() / 2]] {
+        std::fs::write(&index_path, broken).expect("corrupt index");
+        assert!(
+            try_load_verified_output(&cache_root, &key).is_err(),
+            "corrupt index must fail closed"
+        );
+    }
+    std::fs::write(&index_path, &orig_index).expect("restore index");
+
+    // 2. Reordered persistence: index present, record blob missing / zero-byte / truncated.
+    std::fs::remove_file(&record_blob_path).expect("remove record blob");
+    assert!(
+        try_load_verified_output(&cache_root, &key).is_err(),
+        "missing record blob must fail closed"
+    );
+    for broken in [&b""[..], &orig_record[..orig_record.len() / 2]] {
+        std::fs::write(&record_blob_path, broken).expect("corrupt record blob");
+        assert!(
+            try_load_verified_output(&cache_root, &key).is_err(),
+            "corrupt record blob must fail closed"
+        );
+    }
+    std::fs::write(&record_blob_path, &orig_record).expect("restore record blob");
+
+    // 3. Reordered persistence: index + record present, artifact blob missing / zero-byte / truncated.
+    std::fs::remove_file(&artifact_blob_path).expect("remove artifact blob");
+    assert!(
+        try_load_verified_output(&cache_root, &key).is_err(),
+        "missing artifact blob must fail closed"
+    );
+    for broken in [&b""[..], &orig_blob[..orig_blob.len() / 2]] {
+        std::fs::write(&artifact_blob_path, broken).expect("corrupt artifact blob");
+        assert!(
+            try_load_verified_output(&cache_root, &key).is_err(),
+            "corrupt artifact blob must fail closed"
+        );
+    }
+    std::fs::write(&artifact_blob_path, &orig_blob).expect("restore artifact blob");
+
+    // Restored state hits cleanly.
+    assert!(
+        try_load_verified_output(&cache_root, &key)
+            .expect("restored load")
+            .is_some()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn materialized_output_mutation_and_chmod_leave_cached_blob_intact() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache_root = dir.path().join("ir-v2");
+    let key = sample_key();
+    let payload = b"\0asm\x01\x00\x00\x00cow-independence-payload-0123456789";
+    let record = publish_emitted_output(
+        &cache_root,
+        &key,
+        &[OutputFileInput {
+            rel_path: "sample.wasm",
+            bytes: payload,
+            unix_mode: Some(0o644),
+        }],
+        None,
+        Some("sample.wasm"),
+    )
+    .expect("publish output");
+
+    let blob_store = radix::program::ir_cache::BlobStore::new_v2(outputs_store_root(&cache_root));
+    let blob_path = blob_store
+        .blob_path(&record.files[0].digest.sha256)
+        .expect("blob path");
+    let blob_meta_before = std::fs::metadata(&blob_path).expect("blob metadata before");
+    let blob_bytes_before = std::fs::read(&blob_path).expect("blob bytes before");
+
+    let out_dir1 = dir.path().join("out1");
+    let loaded1 = try_load_verified_output(&cache_root, &key)
+        .expect("load 1")
+        .expect("hit 1");
+    let materialized1 =
+        materialize_build_output(&loaded1, &out_dir1, "wasm", "wasm").expect("materialize 1");
+    let out_meta1 = std::fs::metadata(&materialized1).expect("out1 metadata");
+    assert_ne!(
+        (out_meta1.dev(), out_meta1.ino()),
+        (blob_meta_before.dev(), blob_meta_before.ino()),
+        "materialized output must never share an inode (hardlink) with the cached blob"
+    );
+    assert_eq!(std::fs::read(&materialized1).expect("read out1"), payload);
+
+    // Mutate bytes and chmod the materialized output file.
+    std::fs::write(&materialized1, b"MUTATED-BY-USER-ZZZZ").expect("mutate out1");
+    std::fs::set_permissions(&materialized1, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod out1");
+
+    // Cached blob inode, permissions, and bytes must remain completely untouched.
+    let blob_meta_after = std::fs::metadata(&blob_path).expect("blob metadata after");
+    assert_eq!(blob_meta_after.ino(), blob_meta_before.ino());
+    assert_eq!(
+        blob_meta_after.permissions().mode() & 0o777,
+        blob_meta_before.permissions().mode() & 0o777
+    );
+    assert_eq!(
+        std::fs::read(&blob_path).expect("read blob after"),
+        blob_bytes_before
+    );
+
+    // Subsequent cache hit and materialization yields clean unmutated bytes.
+    let out_dir2 = dir.path().join("out2");
+    let loaded2 = try_load_verified_output(&cache_root, &key)
+        .expect("load 2")
+        .expect("hit 2");
+    let materialized2 =
+        materialize_build_output(&loaded2, &out_dir2, "wasm", "wasm").expect("materialize 2");
+    assert_eq!(std::fs::read(&materialized2).expect("read out2"), payload);
+    assert_eq!(
+        std::fs::metadata(&materialized2)
+            .expect("out2 metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o644
+    );
+}
+
+#[test]
+fn output_cache_staging_failure_leaves_no_partial_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_root = dir.path().join("ir-v2");
+    let key1 = sample_key();
+    publish_emitted_output(
+        &cache_root,
+        &key1,
+        &[OutputFileInput {
+            rel_path: "sample.wasm",
+            bytes: b"\0asm\x01\x00\x00\x00baseline",
+            unix_mode: None,
+        }],
+        None,
+        Some("sample.wasm"),
+    )
+    .expect("publish key1");
+
+    let outputs_root = outputs_store_root(&cache_root);
+    let tmp_dir = outputs_root.join(super::ir_cache_output::OUTPUT_TMP_DIR_NAME);
+    let tmp_backup = outputs_root.join("tmp-backup-q4");
+    let index_dir = outputs_root.join(OUTPUT_INDEX_DIR_NAME);
+
+    // Block staging deterministically with a regular file (fails even when running as root).
+    std::fs::rename(&tmp_dir, &tmp_backup).unwrap();
+    std::fs::write(&tmp_dir, b"not-a-directory").unwrap();
+
+    let key2 = EmittedOutputKey::compute(
+        Sha256Hex::of_bytes(b"exact-package-key-ro-fail"),
+        Sha256Hex::of_bytes(b"emitter-binary-ro-fail"),
+        base_options(),
+    )
+    .unwrap();
+    let res2 = publish_emitted_output(
+        &cache_root,
+        &key2,
+        &[OutputFileInput {
+            rel_path: "sample.wasm",
+            bytes: b"\0asm\x01\x00\x00\x00should-fail",
+            unix_mode: None,
+        }],
+        None,
+        Some("sample.wasm"),
+    );
+
+    std::fs::remove_file(&tmp_dir).unwrap();
+    std::fs::rename(&tmp_backup, &tmp_dir).unwrap();
+
+    assert!(
+        res2.is_err(),
+        "publish must fail when staging dir is blocked"
+    );
+    let key2_index = index_dir.join(format!("{}.json", key2.digest.as_str()));
+    assert!(!key2_index.exists());
+    assert!(
+        try_load_verified_output(&cache_root, &key1)
+            .expect("load key1")
+            .is_some()
+    );
 }
