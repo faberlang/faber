@@ -50,7 +50,6 @@ pub(crate) unsafe fn complex_ref<'a>(ptr: *const u8) -> &'a ComplexCell {
 /// # Safety
 ///
 /// `arena` is live and `handle` addresses a live [`ComplexCell`].
-#[allow(dead_code)] // consumed by #520 CLIF lowering via promote_to_arena
 pub(crate) unsafe fn clone_into(arena: *const Arena, handle: *const u8) -> *const u8 {
     let cell = unsafe { *complex_ref(handle) };
     unsafe { &*arena }.put(cell).cast::<u8>()

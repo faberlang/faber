@@ -714,10 +714,17 @@ impl FunctionLower<'_, '_> {
         Ok(Some(()))
     }
 
-    /// Cleanly exit a generator function: close its frame (finishing any nested stepped cursors,
-    /// leaving tensor roots, and decrementing call depth) and return normal completion.
+    /// Cleanly exit a generator function: close its frame (detaching/releasing any child arena,
+    /// finishing any nested stepped cursors, leaving tensor roots, and decrementing call depth)
+    /// and return normal completion.
     pub(super) fn return_from_generator(&mut self) -> Lowered<()> {
-        self.leave_function_frame()?;
+        let child = self.detach_arena_child()?;
+        self.finish_stepped_cursors()?;
+        self.leave_tensor_roots()?;
+        if let Some(child) = child {
+            self.release_arena_child(child)?;
+        }
+        self.leave_call_depth()?;
         if self.abi.is_failable() {
             let ok = self.builder.ins().iconst(types::I8, 0);
             let zero = self.builder.ins().iconst(types::I64, 0);

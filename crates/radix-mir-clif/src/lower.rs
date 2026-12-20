@@ -1416,6 +1416,10 @@ struct FunctionLower<'f, 'a> {
     abi: FunctionAbi<Value>,
     /// Semantic return type selects the payload tag when boxing a plain return value.
     return_ty: MirType,
+    /// Semantic error type selects the payload tag when promoting an error-channel exit.
+    error_ty: Option<MirType>,
+    /// Saved previous `root.active` pointer for `MirFunction::is_arena` frames.
+    arena_prev: Option<Value>,
     /// Mapped MIR blocks, detached recovery regions, and defined MIR SSA values.
     cfg: FunctionCfg<Block, Value>,
     /// Physical frontend variables, semantic slot types, unit sentinels, and by-address writebacks.
@@ -1535,6 +1539,8 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             state,
             abi,
             return_ty: function.return_ty,
+            error_ty: function.error_ty,
+            arena_prev: None,
             cfg,
             slots: SlotStorage::default(),
             int_carriers: IntCarrierState::new(wrapping_temps),
@@ -1576,6 +1582,9 @@ impl FunctionLower<'_, '_> {
     /// in MIR order.
     fn run(&mut self, function: &MirFunction, entry: Block) -> Lowered<()> {
         self.enter_function_frame()?;
+        if function.is_arena {
+            self.enter_arena_child()?;
+        }
         if self
             .state
             .input
@@ -2348,12 +2357,15 @@ impl FunctionLower<'_, '_> {
         match &terminator.kind {
             MirTerminatorKind::Return(_) if self.abi.is_generator() => self.return_from_generator(),
             MirTerminatorKind::Return(value) => {
-                self.write_back_pointer_params()?;
                 let mut results = Vec::new();
                 if self.abi.is_failable() {
                     results.push(self.builder.ins().iconst(types::I8, 0));
                 }
+                let mut child = None;
                 if self.abi.ret_rep() == Rep::ByteRef {
+                    if self.arena_prev.is_some() {
+                        return Err(Decline::new("arena function returning borrowed byte ref"));
+                    }
                     let operand = value
                         .as_ref()
                         .ok_or_else(|| Decline::new("byte-list carrier return"))?;
@@ -2385,19 +2397,38 @@ impl FunctionLower<'_, '_> {
                     if let Some(sret) = self.abi.wide_sret() {
                         let bits = wide_limbs::wide_rep_bits(self.abi.ret_rep()).unwrap_or(128);
                         self.copy_wide_to_addr(sret, value, bits)?;
+                        child = self.detach_arena_child()?;
                     } else {
                         let value = if self.abi.return_rounding() == ReturnRounding::F32 {
                             self.round_f32(value)
                         } else {
                             value
                         };
+                        child = self.detach_arena_child()?;
+                        let value = match child {
+                            Some(child) => self.promote_value_for_arena(
+                                child,
+                                value,
+                                self.abi.ret_rep(),
+                                Some(self.return_ty),
+                            )?,
+                            None => value,
+                        };
                         results.push(value);
                     }
+                } else {
+                    child = self.detach_arena_child()?;
                 }
                 if self.abi.is_failable() {
                     results.push(self.builder.ins().iconst(types::I64, 0));
                 }
-                self.leave_function_frame()?;
+                self.finish_stepped_cursors()?;
+                self.leave_tensor_roots()?;
+                self.write_back_pointer_params()?;
+                if let Some(child) = child {
+                    self.release_arena_child(child)?;
+                }
+                self.leave_call_depth()?;
                 self.builder.ins().return_(&results);
                 Ok(())
             }
@@ -2607,7 +2638,7 @@ impl FunctionLower<'_, '_> {
 
 #[cfg(test)]
 #[path = "lower_test.rs"]
-mod lower_test;
+pub(super) mod lower_test;
 
 #[cfg(test)]
 #[path = "lower/char_classification_dispatch_test.rs"]

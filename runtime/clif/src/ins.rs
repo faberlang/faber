@@ -25,7 +25,6 @@ fn make(arena: *const super::Arena, value: Instans) -> *const u8 {
 /// # Safety
 ///
 /// `arena` is live and `handle` came from this module.
-#[allow(dead_code)] // consumed by #520 CLIF lowering via promote_to_arena
 pub(crate) unsafe fn clone_into(arena: *const super::Arena, handle: *const u8) -> *const u8 {
     make(arena, unsafe { get(handle) })
 }

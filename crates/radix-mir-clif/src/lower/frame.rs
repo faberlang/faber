@@ -2,10 +2,11 @@
 //! reachability.
 
 use super::{
-    Block, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
+    Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
     MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirParamMode,
-    MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth, Rep,
-    Slot, Type, call, closure, direct_slot_rep, resolve, types, wide::bit_pattern_plan,
+    MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirType, MirValueKind, NumericWidth,
+    Rep, Slot, Type, Value, abi, call, closure, direct_slot_rep, resolve, types,
+    wide::bit_pattern_plan,
 };
 
 impl FunctionLower<'_, '_> {
@@ -38,10 +39,111 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Close all run-local function bookkeeping on every returning path.
-    pub(super) fn leave_function_frame(&mut self) -> Lowered<()> {
-        self.finish_stepped_cursors()?;
-        self.leave_tensor_roots()?;
+    /// Enter a pooled child arena scope on `root` after call-depth checks pass.
+    pub(super) fn enter_arena_child(&mut self) -> Lowered<()> {
+        let prev = self
+            .call_unrooted(&abi::ARENA_ENTER, &[])?
+            .ok_or_else(|| Decline::new("arena enter result"))?;
+        self.arena_prev = Some(prev);
+        Ok(())
+    }
+
+    /// Detach the active child arena and restore `root.active` to the saved parent.
+    pub(super) fn detach_arena_child(&mut self) -> Lowered<Option<Value>> {
+        let Some(prev) = self.arena_prev else {
+            return Ok(None);
+        };
+        let child = self
+            .call_unrooted(&abi::ARENA_DETACH, &[prev])?
+            .ok_or_else(|| Decline::new("arena detach result"))?;
+        Ok(Some(child))
+    }
+
+    /// Reset a detached child arena and return it to `root`'s child pool.
+    pub(super) fn release_arena_child(&mut self, child: Value) -> Lowered<()> {
+        self.call_unrooted(&abi::ARENA_RELEASE, &[child])?;
+        Ok(())
+    }
+
+    /// Promote a returning register value out of detached `child` into `root`'s active arena.
+    ///
+    /// Scalars, root-owned tensor handles, and direct `sret` wide values are zero-copy
+    /// pass-throughs and emit zero calls to `__faber_clif_v1_arena_promote`.
+    pub(super) fn promote_value_for_arena(
+        &mut self,
+        child: Value,
+        value: Value,
+        rep: Rep,
+        ty: Option<MirType>,
+    ) -> Lowered<Value> {
+        let tag = match rep {
+            Rep::Unit
+            | Rep::Bool
+            | Rep::Int
+            | Rep::Float
+            | Rep::Bits(_)
+            | Rep::Tensor
+            | Rep::WideInt(_) => return Ok(value),
+            Rep::Text => abi::TAG_TEXT,
+            Rep::Pages => abi::TAG_PAGES,
+            Rep::Complex => abi::TAG_COMPLEX,
+            Rep::List | Rep::Func => abi::TAG_LIST,
+            Rep::Matrix => abi::TAG_MATRIX,
+            Rep::Record => abi::TAG_STRUCT,
+            Rep::Map
+                if ty.is_some_and(|ty| {
+                    matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::Ledger(..)
+                    )
+                }) =>
+            {
+                abi::TAG_LEDGER
+            }
+            Rep::Map | Rep::Set => abi::TAG_MAP,
+            Rep::Opt => abi::TAG_OPT,
+            Rep::Tuple => abi::TAG_TUPLE,
+            Rep::Dec => abi::TAG_DEC,
+            Rep::Inf => abi::TAG_INF,
+            Rep::Ins => abi::TAG_INS,
+            Rep::Regex => abi::TAG_REGEX,
+            Rep::Match => abi::TAG_MATCH,
+            Rep::ByteView | Rep::ByteRef => {
+                return Err(Decline::new("arena function returning borrowed byte view"));
+            }
+        };
+        let tag_val = self.builder.ins().iconst(types::I32, tag);
+        self.call_unrooted(&abi::ARENA_PROMOTE, &[child, tag_val, value])?
+            .ok_or_else(|| Decline::new("arena promote result"))
+    }
+
+    /// Promote a 64-bit error-channel payload encoded by `element_bits`.
+    ///
+    /// Unlike normal `sret` wide returns, wide integers and wide raw-bits on the error channel
+    /// are boxed into the active arena by `WIDE_LIMBS_BOX` and therefore must be promoted.
+    pub(super) fn promote_error_bits_for_arena(
+        &mut self,
+        child: Value,
+        payload: Value,
+        error_rep: Rep,
+        error_ty: Option<MirType>,
+    ) -> Lowered<Value> {
+        let wide_tag = match error_rep {
+            Rep::WideInt(_) => Some(abi::TAG_WIDE_INT),
+            Rep::Bits(width) if width.is_wide() => Some(abi::TAG_WIDE_BITS),
+            _ => None,
+        };
+        if let Some(tag) = wide_tag {
+            let tag_val = self.builder.ins().iconst(types::I32, tag);
+            return self
+                .call_unrooted(&abi::ARENA_PROMOTE, &[child, tag_val, payload])?
+                .ok_or_else(|| Decline::new("arena promote result"));
+        }
+        self.promote_value_for_arena(child, payload, error_rep, error_ty)
+    }
+
+    /// Decrement the run-local call depth counter on `root`.
+    pub(super) fn leave_call_depth(&mut self) -> Lowered<()> {
         if self.state.inline_call_depth {
             let arena = self.abi.arena();
             let depth = self.builder.ins().load(
@@ -61,6 +163,14 @@ impl FunctionLower<'_, '_> {
             self.call_runtime(&super::abi::CALL_LEAVE, &[])?;
         }
         Ok(())
+    }
+
+    /// Close all run-local function bookkeeping on every returning path.
+    #[allow(dead_code)]
+    pub(super) fn leave_function_frame(&mut self) -> Lowered<()> {
+        self.finish_stepped_cursors()?;
+        self.leave_tensor_roots()?;
+        self.leave_call_depth()
     }
 
     /// Cells/environments override carriers; exact integer temps use `i128`.
