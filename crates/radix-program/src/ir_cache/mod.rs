@@ -13,6 +13,7 @@ use std::fmt;
 
 mod blob_store;
 mod declaration_summary;
+mod device_demand;
 mod diagnostic_replay;
 mod digest;
 #[cfg(feature = "hir-fhir")]
@@ -85,6 +86,14 @@ pub use diagnostic_replay::{
     render_replayed_diagnostics_with_pack, replay_diagnostics_for_hit,
 };
 
+pub use device_demand::{
+    DEVICE_DEMAND_SCHEMA_VERSION, DemandEvidenceState, DemandFallbackReason, DemandTargetExport,
+    DeviceCallRewriteRecord, DeviceCloneIdentity, DeviceDemandAudit, DeviceDemandInvalidationPlan,
+    DeviceDemandPolicyProfile, DeviceDemandReuseVerdict, DeviceDemandSnapshot, DeviceRefusalRecord,
+    ModuleDeviceDemandSummary, ProviderCloneAction, ProviderDemandDelta, RecomputedDemands,
+    capture_device_demand_snapshot, extract_module_demand_summary, plan_device_demand_invalidation,
+    recompute_effective_demands, reconcile_with_clean_qualification,
+};
 pub use digest::{
     DerivationInputs, DerivationKey, PackageDerivationInputs, PayloadDigest, PayloadEncoding,
     Sha256Hex, compute_package_derivation_inputs_digest,
