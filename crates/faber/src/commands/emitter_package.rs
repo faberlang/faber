@@ -1366,10 +1366,8 @@ fn prepare_with_options_inner(
         .map_err(diagnostics)?,
     };
     #[cfg(feature = "mir-clif")]
-    if target == "rust" {
-        radix::program::qualify::evaluate_emitter_initializers(&mut package, &config)
-            .map_err(diagnostics)?;
-    }
+    radix::program::qualify::evaluate_emitter_initializers(&mut package, &config)
+        .map_err(diagnostics)?;
     if !supports_rational {
         use radix::module::codegen::input::CodegenAnalysis;
         for node in package.nodes.values() {

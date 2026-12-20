@@ -263,7 +263,6 @@ fn spawn_prepare(
     tier: Tier,
     request: &TierInput<'_>,
     library_home: Option<&Path>,
-    evaluate_initializers: bool,
 ) -> Result<String, Failure> {
     if request.emit_library && (tier != Tier::Air || !request.standalone_air) {
         return Err(Failure::new(
@@ -284,9 +283,6 @@ fn spawn_prepare(
     }
     if tier == Tier::Hir && request.host_float_widen {
         command.arg("--internal-hir-host-float-widen");
-    }
-    if tier == Tier::Hir && evaluate_initializers {
-        command.arg("--internal-hir-evaluate-initializers");
     }
     if tier == Tier::Mir && request.mir_arena {
         command.arg("--internal-mir-arena");
@@ -428,7 +424,7 @@ pub(crate) fn emit(
             program_requires: &[],
         },
         Tier::preparation_available,
-        &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
+        &|tier, request| spawn_prepare(tier, request, library_home),
     )
 }
 
@@ -488,7 +484,7 @@ pub(crate) fn emit_cache(
             program_requires: &[],
         },
         Tier::preparation_available,
-        &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
+        &|tier, request| spawn_prepare(tier, request, library_home),
     )
 }
 
@@ -2089,7 +2085,6 @@ pub(crate) fn dispatch_emit(
         || args.internal_mir_omit_i64_edge_guard
         || args.internal_mir_arena
         || args.internal_hir_host_float_widen
-        || args.internal_hir_evaluate_initializers
     {
         refuse("HIR, MIR and AIR lowering options are negotiated by the plugin descriptor");
     }
@@ -2397,7 +2392,7 @@ pub(super) fn external_build(
             program_requires: &[],
         },
         Tier::preparation_available,
-        &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
+        &|tier, request| spawn_prepare(tier, request, library_home),
         runnable,
     )?;
     let artifact = emitted.path.ok_or_else(|| {
