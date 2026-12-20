@@ -2044,3 +2044,8 @@ E1960	AnswerOverrideSignatureMismatch	Error	SEM006	answer_override_signature_mis
 E1961	ClosureHeadRetired	Error	PARSE030	closure_head_retired	active
 E1962	TensorEdgePolicyCapture	Error	SEM011	tensor_edge_policy_capture	active
 E1963	CallGeneratorRouteRequiresOpen	Error	SEM006	call_generator_route_requires_open	active
+E1964	ArenaOnInterfaceMethod	Error	PARSE001	arena_on_interface_method	active
+E1965	ArenaOnKernelDecl	Error	PARSE001	arena_on_kernel_decl	active
+E1966	ArenaOnAnswerDecl	Error	PARSE001	arena_on_answer_decl	active
+E1967	ArenaOnClosure	Error	PARSE001	arena_on_closure	active
+E1968	ArenaOnFunctionType	Error	PARSE001	arena_on_function_type	active

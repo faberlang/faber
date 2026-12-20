@@ -556,20 +556,28 @@ impl Parser {
         stmt.annotations = match head_annotation.into_iter().next() {
             Some(head) => self.merge_head_annotation(annotations, head),
             None => {
-                if self.options.edition >= radix_diagnostics::Edition::Hyginus
-                    && matches!(stmt.kind, StmtKind::Func(_))
+                if let StmtKind::Func(func) = &stmt.kind
                     && let Some(kernel_ann) = annotations
                         .iter()
                         .find(|a| matches!(a.kind, AnnotationKind::Kernel(_)))
                 {
-                    self.errors.push(
-                        ParseError::from_id(
-                            DiagnosticId::KernelAnnotationHeadRetired,
-                            ParseErrorKind::AnnotationInvalid,
+                    if func.is_arena {
+                        self.errors.push(ParseError::from_id(
+                            DiagnosticId::ArenaOnKernelDecl,
+                            ParseErrorKind::DeclarationInvalid,
                             kernel_ann.span,
-                        )
-                        .with_arg("edition", self.options.edition.name()),
-                    );
+                        ));
+                    }
+                    if self.options.edition >= radix_diagnostics::Edition::Hyginus {
+                        self.errors.push(
+                            ParseError::from_id(
+                                DiagnosticId::KernelAnnotationHeadRetired,
+                                ParseErrorKind::AnnotationInvalid,
+                                kernel_ann.span,
+                            )
+                            .with_arg("edition", self.options.edition.name()),
+                        );
+                    }
                 }
                 annotations
             }
@@ -1592,7 +1600,8 @@ impl Parser {
             DiagnosticId::FunctionDeclarationParametersEnd,
         )?;
 
-        let modifiers = self.parse_func_modifiers()?;
+        let arena_rejection = kernel_head.then_some(DiagnosticId::ArenaOnKernelDecl);
+        let (modifiers, is_arena) = self.parse_func_modifiers(arena_rejection)?;
 
         let kernel_mode = if kernel_head {
             self.parse_kernel_mode()?
@@ -1650,6 +1659,7 @@ impl Parser {
                 annotations: Vec::new(),
                 leading_trivia: Vec::new(),
                 kernel_head,
+                is_arena,
             },
             kernel_mode,
         ))
@@ -1757,7 +1767,8 @@ impl Parser {
             DiagnosticId::FunctionDeclarationParametersEnd,
         )?;
 
-        let modifiers = self.parse_func_modifiers()?;
+        let (modifiers, _is_arena) =
+            self.parse_func_modifiers(Some(DiagnosticId::ArenaOnAnswerDecl))?;
         let external_span = if self.eat_identifier_text(radix_lexer::KeywordId::Externa) {
             Some(self.previous_span())
         } else {
@@ -1837,6 +1848,7 @@ impl Parser {
             annotations: Vec::new(),
             leading_trivia: Vec::new(),
             kernel_head: false,
+            is_arena: false,
         };
         let head_newline = bare_head.then_some(Trivia::Newline(Newline { span: head_span }));
         Ok((func, annotation, head_newline))
@@ -2103,8 +2115,14 @@ impl Parser {
     /// Returns an empty vector when absent and preserves repeats for later validation. Numeric
     /// `exitus` values must fit `i64`; a nonnumeric value is parsed as a name. Removed allocator
     /// modifiers return their targeted diagnostic rather than becoming unrecognized signature text.
-    fn parse_func_modifiers(&mut self) -> Result<Vec<FuncModifier>, ParseError> {
+    /// When `arena_rejection` is `Some`, contextual `arena` fails immediately with that diagnostic;
+    /// otherwise it sets the returned `is_arena` flag and rejects duplicates.
+    fn parse_func_modifiers(
+        &mut self,
+        arena_rejection: Option<DiagnosticId>,
+    ) -> Result<(Vec<FuncModifier>, bool), ParseError> {
         let mut modifiers = Vec::new();
+        let mut is_arena = false;
 
         loop {
             if self.eat_keyword_ident(TokenKind::Argumenta) {
@@ -2161,12 +2179,28 @@ impl Parser {
                     ));
                 }
                 modifiers.push(FuncModifier::Static);
+            } else if self.eat_identifier_text(radix_lexer::KeywordId::Arena) {
+                if let Some(rejection) = arena_rejection {
+                    return Err(ParseError::from_id(
+                        rejection,
+                        ParseErrorKind::DeclarationInvalid,
+                        self.previous_span(),
+                    ));
+                }
+                if is_arena {
+                    return Err(ParseError::from_id(
+                        DiagnosticId::ModifierDuplicate,
+                        ParseErrorKind::ModifierDuplicate,
+                        self.previous_span(),
+                    ));
+                }
+                is_arena = true;
             } else {
                 break;
             }
         }
 
-        Ok(modifiers)
+        Ok((modifiers, is_arena))
     }
 
     /// Parse the optional post-name `sponte` marker shared by parameters and fields.
@@ -2499,20 +2533,28 @@ impl Parser {
                     &[radix_lexer::KeywordId::Functio],
                 ));
             };
-            if self.options.edition >= radix_diagnostics::Edition::Hyginus
-                && !func.kernel_head
+            if !func.kernel_head
                 && let Some(kernel_ann) = annotations
                     .iter()
                     .find(|a| matches!(a.kind, AnnotationKind::Kernel(_)))
             {
-                self.errors.push(
-                    ParseError::from_id(
-                        DiagnosticId::KernelAnnotationHeadRetired,
-                        ParseErrorKind::AnnotationInvalid,
+                if func.is_arena {
+                    self.errors.push(ParseError::from_id(
+                        DiagnosticId::ArenaOnKernelDecl,
+                        ParseErrorKind::DeclarationInvalid,
                         kernel_ann.span,
-                    )
-                    .with_arg("edition", self.options.edition.name()),
-                );
+                    ));
+                }
+                if self.options.edition >= radix_diagnostics::Edition::Hyginus {
+                    self.errors.push(
+                        ParseError::from_id(
+                            DiagnosticId::KernelAnnotationHeadRetired,
+                            ParseErrorKind::AnnotationInvalid,
+                            kernel_ann.span,
+                        )
+                        .with_arg("edition", self.options.edition.name()),
+                    );
+                }
             }
             ClassMemberKind::Method(func)
         } else if self.at_kernel_decl_head() {
@@ -2669,7 +2711,8 @@ impl Parser {
                 DiagnosticId::InterfaceMethodParametersEnd,
             )?;
 
-            let modifiers = self.parse_func_modifiers()?;
+            let (modifiers, _is_arena) =
+                self.parse_func_modifiers(Some(DiagnosticId::ArenaOnInterfaceMethod))?;
             let posture = self.parse_callable_posture()?;
 
             let ret = if self.eat(&TokenKind::Arrow) {

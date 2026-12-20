@@ -250,6 +250,7 @@ fn go_rejects_call_with_stable_slug() {
                 is_pure: false,
                 is_readonly: false,
                 is_static: false,
+                is_arena: false,
             })),
             span: Span::default(),
         }],

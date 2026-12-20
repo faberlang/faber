@@ -385,7 +385,11 @@ same word is the separate `PARSE010 static_member_retired`; the type-level
 member is the constant `fixum T X = e` (see Classes). In the postfix callable
 modifier slot (after `(...)` and before `→` on functions, methods, closures,
 and function types), `generis` (en `static`) is the active allocation-free
-callable modifier.
+callable modifier. In `func_modifier` on `functio` declarations and `genus`
+methods, `arena` (same spelling in `en` and `la`) is the contextual postfix
+arena-lifetime modifier; it is rejected on `implendum` methods, `nucleum`
+declarations, `responsum` declarations, closures, and function types, and it
+remains an ordinary identifier elsewhere.
 
 Constants are **immutable and initialized with `=` only**, never `←`.
 The initializer must be evaluable at compile time: literals;
