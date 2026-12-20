@@ -1,0 +1,444 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Extracts, normalizes, and records provenance for a Charon 0.1.343 LLBC fixture.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+import from "./normalize"
+
+import from "./provenance"
+
+class Options {
+    mut string crate_dir = ""
+    mut string out_llbc = ""
+    mut string out_record = ""
+    mut list<string> roots = []
+    mut list<string> includes = []
+    mut string target = ""
+    mut int pointer_width = 0
+    mut string overflow_checks = "on"
+    mut string mir_stage = "elaborated"
+    mut string features = ""
+    mut bool no_code_duplication = false
+    mut string notice_origin = ""
+    mut string source_id = ""
+    mut string release_tag = provenance.DEFAULT_CHARON_RELEASE_TAG
+    mut string release_url = provenance.DEFAULT_CHARON_RELEASE_URL
+}
+
+fn die(string message, int code) → never {
+    do {
+        console.warn_line("charon-extract: §"(message))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(code)
+}
+
+fn usage() → never {
+    die("usage: extract.fab --crate-dir <dir> --out-llbc <path> --out-record <path> [--root <pat>]... [--include <pat>]... [--target <triple>] [--pointer-width <bits>] [--overflow-checks <on|off>] [--features <csv>] [--no-code-duplication] [--notice-origin <text>] [--source-id <id>]", 64)
+}
+
+fn need_value(list<string> args, int i, string flag) → string {
+    if i + 1 ≽ args.length() then die("missing value for §"(flag), 64)
+
+    return args[i + 1]
+}
+
+fn apply_core_flag(mut Options opts, string arg, list<string> args, int i) → int {
+    if arg ≡ "--crate-dir" {
+        opts.crate_dir ← need_value(args, i, arg)
+        return i + 2
+    }
+
+    if arg ≡ "--out-llbc" {
+        opts.out_llbc ← need_value(args, i, arg)
+        return i + 2
+    }
+
+    if arg ≡ "--out-record" {
+        opts.out_record ← need_value(args, i, arg)
+        return i + 2
+    }
+
+    if arg ≡ "--root" {
+        opts.roots.append(need_value(args, i, arg))
+        return i + 2
+    }
+
+    if arg ≡ "--include" {
+        opts.includes.append(need_value(args, i, arg))
+        return i + 2
+    }
+
+    return -1
+}
+
+fn apply_config_flag(mut Options opts, string arg, list<string> args, int i) → int {
+    if arg ≡ "--target" {
+        opts.target ← need_value(args, i, arg)
+        return i + 2
+    }
+
+    if arg ≡ "--pointer-width" {
+        let string raw ← need_value(args, i, arg)
+        let int width ↤ raw ⊥ 0
+
+        if width ≼ 0 then die("invalid --pointer-width: §"(raw), 64)
+
+        opts.pointer_width ← width
+        return i + 2
+    }
+
+    if arg ≡ "--overflow-checks" {
+        let string raw ← need_value(args, i, arg)
+
+        if raw ≢ "on" and raw ≢ "off" then die("invalid --overflow-checks (expected on|off): §"(raw), 64)
+
+        opts.overflow_checks ← raw
+        return i + 2
+    }
+
+    if arg ≡ "--features" {
+        opts.features ← need_value(args, i, arg)
+        return i + 2
+    }
+
+    if arg ≡ "--no-code-duplication" {
+        opts.no_code_duplication ← true
+        return i + 1
+    }
+
+    return -1
+}
+
+fn apply_meta_flag(mut Options opts, string arg, list<string> args, int i) → int {
+    if arg ≡ "--mir" {
+        let string raw ← need_value(args, i, arg)
+
+        if raw ≢ "built" and raw ≢ "promoted" and raw ≢ "elaborated" and raw ≢ "optimized" then die("invalid --mir (expected built|promoted|elaborated|optimized): §"(raw), 64)
+
+        opts.mir_stage ← raw
+        return i + 2
+    }
+
+    if arg ≡ "--notice-origin" {
+        opts.notice_origin ← need_value(args, i, arg)
+        return i + 2
+    }
+
+    if arg ≡ "--source-id" {
+        opts.source_id ← need_value(args, i, arg)
+        return i + 2
+    }
+
+    if arg ≡ "--release-tag" {
+        opts.release_tag ← need_value(args, i, arg)
+        return i + 2
+    }
+
+    if arg ≡ "--release-url" {
+        opts.release_url ← need_value(args, i, arg)
+        return i + 2
+    }
+
+    die("unknown flag: §"(arg), 64)
+}
+
+fn parse_args(list<string> args) → Options {
+    mut Options opts ← Options {}
+    mut int i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+        mut int next_i ← apply_core_flag(mut opts, arg, args, i)
+
+        if next_i ≺ 0 then next_i ← apply_config_flag(mut opts, arg, args, i)
+
+        if next_i ≺ 0 then next_i ← apply_meta_flag(mut opts, arg, args, i)
+
+        i ← next_i
+    }
+
+    if opts.crate_dir.length() ≡ 0 or opts.out_llbc.length() ≡ 0 or opts.out_record.length() ≡ 0 then usage()
+
+    return opts
+}
+
+fn capture_stdout(list<string> argv) → string {
+    do {
+        let value res ← process.capture(argv)
+        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let string stdout ← value.get(res, "stdout") ↦ string ⊥ ""
+        let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
+
+        if status ≢ 0 then die("command failed (exit §): §"(status, stderr.trim()), 1)
+
+        return stdout.trim()
+    }
+    catch err {
+        die("failed to run command: §"(err), 1)
+    }
+}
+
+fn parse_features(string csv) → list<string> {
+    if csv.trim().length() ≡ 0 then return []
+
+    let list<string> raw ← csv.split(",")
+    mut list<string> out ← []
+
+    for from raw let item {
+        let string trimmed ← item.trim()
+
+        if trimmed.length() ≻ 0 then out.append(trimmed)
+    }
+
+    out.sort()
+    return out
+}
+
+fn read_package_version(string manifest_text) → string {
+    let list<string> lines ← manifest_text.split("\n")
+    mut bool in_package ← false
+
+    for from lines let raw_line {
+        let string line ← raw_line.trim()
+
+        if line.starts_with("[") {
+            in_package ← line ≡ "[package]"
+            continue
+        }
+
+        if in_package and line.starts_with("version") {
+            let list<string> parts ← line.split("=")
+
+            if parts.length() ≽ 2 {
+                return parts[1].trim().replace(«"», "")
+            }
+        }
+    }
+
+    return "0.0.0"
+}
+
+fn cleanup_dir(string dir) → void {
+    do {
+        fs.remove_tree(dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+main {
+    let Options opts ← parse_args(process.argv())
+    let string crate_dir ← fs.resolve(opts.crate_dir)
+    let string manifest_path ← fs.join([crate_dir, "Cargo.toml"])
+    let string lock_path ← fs.join([crate_dir, "Cargo.lock"])
+
+    if ¬ fs.exists(manifest_path) then die("Cargo.toml not found in §"(crate_dir), 66)
+
+    if ¬ fs.exists(lock_path) then die("Cargo.lock not found in §"(crate_dir), 66)
+
+    let string charon_version ← capture_stdout(["charon", "version"])
+    let string rustc_toolchain ← capture_stdout(["charon", "toolchain-version"])
+    let string sysroot_dir ← capture_stdout(["charon", "toolchain-path"])
+
+    let string temp_base ← fs.temp_dir()
+    let string work_dir ← fs.join([temp_base, "charon-extract-§"(process.pid())])
+    let string target_dir ← fs.join([work_dir, "target"])
+    let string raw_llbc_path ← fs.join([work_dir, "raw.llbc.json"])
+
+    do {
+        fs.create_dir(target_dir)
+    }
+    catch err {
+        die("failed to create temp dir: §"(err), 1)
+    }
+
+    mut list<string> recorded_flags ← ["cargo", "--sysroot", "default", "--no-dedup-serialized-ast", "--no-doc-comments", "--mir", opts.mir_stage, "--format", "json"]
+
+    if opts.no_code_duplication then recorded_flags.append("--no-code-duplication")
+
+    for from opts.roots let root_pat {
+        recorded_flags.append("--start-from")
+        recorded_flags.append(root_pat)
+    }
+
+    for from opts.includes let inc_pat {
+        recorded_flags.append("--include")
+        recorded_flags.append(inc_pat)
+    }
+
+    let list<string> feature_list ← parse_features(opts.features)
+    mut list<string> argv ← ["charon"]
+
+    for from recorded_flags let flag {
+        argv.append(flag)
+    }
+
+    argv.append("--dest-file")
+    argv.append(raw_llbc_path)
+    argv.append("--")
+    argv.append("--locked")
+    argv.append("--offline")
+    argv.append("--target-dir")
+    argv.append(target_dir)
+
+    if feature_list.length() ≻ 0 {
+        argv.append("--features")
+        argv.append(feature_list.join(","))
+    }
+
+    if opts.target.length() ≻ 0 {
+        argv.append("--target")
+        argv.append(opts.target)
+    }
+
+    let bool overflow_on ← opts.overflow_checks ≡ "on"
+    let string rustflags ← when overflow_on then "-C overflow-checks=yes" else "-C overflow-checks=no"
+    mut map<string, string> env_map ← empty
+    env_map.put("RUSTFLAGS", rustflags)
+
+    do {
+        let process.CaptureOptions cap_opts ← process.CaptureOptions { cwd ← crate_dir, env ← env_map }
+        let value res ← process.capture_with(argv, cap_opts)
+        let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+        if status ≢ 0 {
+            let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
+            cleanup_dir(work_dir)
+            die("charon cargo failed (exit §): §"(status, stderr.trim()), 1)
+        }
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to invoke charon cargo: §"(err), 1)
+    }
+
+    mut string raw_json ← ""
+    mut string raw_sha256 ← ""
+    mut int raw_bytes_len ← 0
+
+    do {
+        let list<b8> raw_bytes ← fs.read_bytes(raw_llbc_path)
+        raw_bytes_len ← raw_bytes.length()
+        raw_sha256 ← provenance.sha256_bytes(raw_bytes)
+        raw_json ← raw_bytes ↦ string
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to read/hash raw LLBC: §"(err), 1)
+    }
+
+    let string home_dir ← fs.home()
+    let string home_parent_dir ← fs.parent(home_dir)
+    let list<normalize.RedactionRule> rules ← normalize.build_redaction_rules(crate_dir, sysroot_dir, temp_base, home_dir, home_parent_dir)
+
+    mut normalize.NormalizeResult norm
+    mut string replay_sha256 ← ""
+    mut int replay_bytes_len ← 0
+
+    do {
+        norm ← normalize.normalize_llbc(raw_json, rules)
+        let list<b8> replay_bytes ↤ norm.replay_json
+        replay_bytes_len ← replay_bytes.length()
+        replay_sha256 ← provenance.sha256_bytes(replay_bytes)
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to normalize LLBC: §"(err), 1)
+    }
+
+    cleanup_dir(work_dir)
+
+    let string effective_target ← when opts.target.length() ≻ 0 then opts.target else norm.detected_target
+    mut int effective_pointer_width ← provenance.infer_pointer_width(effective_target)
+
+    if opts.pointer_width ≻ 0 {
+        effective_pointer_width ← opts.pointer_width
+    }
+    elif norm.detected_pointer_width ≻ 0 {
+        effective_pointer_width ← norm.detected_pointer_width
+    }
+
+    mut string manifest_text ← ""
+    mut string manifest_sha256 ← ""
+    mut string lock_sha256 ← ""
+    mut string crate_src_sha256 ← ""
+
+    do {
+        manifest_text ← fs.read_file<string>(manifest_path)
+        manifest_sha256 ← provenance.sha256_text(manifest_text)
+        lock_sha256 ← provenance.sha256_file_hex(lock_path)
+        crate_src_sha256 ← provenance.hash_crate_sources(crate_dir)
+    }
+    catch err {
+        die("failed to digest crate inputs: §"(err), 1)
+    }
+
+    let string crate_version ← read_package_version(manifest_text)
+    let string source_id ← when opts.source_id.length() ≻ 0 then opts.source_id else "§@§"(norm.crate_name, crate_version)
+
+    let string notice_path ← fs.join([crate_dir, "NOTICE"])
+    mut string notice_file ← ""
+    mut string notice_sha256 ← ""
+    mut string notice_origin ← opts.notice_origin
+
+    if fs.exists(notice_path) {
+        notice_file ← "NOTICE"
+
+        do {
+            notice_sha256 ← provenance.sha256_file_hex(notice_path)
+
+            if notice_origin.length() ≡ 0 {
+                let string notice_text ← fs.read_file<string>(notice_path)
+                let list<string> nlines ← notice_text.split("\n")
+
+                if nlines.length() ≻ 0 then notice_origin ← nlines[0].trim()
+            }
+        }
+        catch err {
+            let _ ? ← err
+        }
+    }
+
+    if notice_origin.length() ≡ 0 then notice_origin ← "unspecified"
+
+    let provenance.ExtractionRecordInput rec_input ← provenance.ExtractionRecordInput { source_id ← source_id, crate_name ← norm.crate_name, crate_manifest_sha256 ← manifest_sha256, crate_source_sha256 ← crate_src_sha256, lockfile_name ← "Cargo.lock", lockfile_sha256 ← lock_sha256, features ← feature_list, profile ← "dev", target ← effective_target, pointer_width ← effective_pointer_width, overflow_checks ← overflow_on, runtime_overflow_checks ← norm.runtime_overflow_checks, runtime_ub_checks ← norm.runtime_ub_checks, runtime_contract_checks ← norm.runtime_contract_checks, sysroot_mode ← "default", no_dedup_serialized_ast ← true, no_doc_comments ← true, no_code_duplication ← opts.no_code_duplication, mir_stage ← opts.mir_stage, rustc_args ← [rustflags], cli_flags ← recorded_flags, start_from ← opts.roots, include_patterns ← opts.includes, charon_version ← charon_version, charon_release_tag ← opts.release_tag, charon_release_url ← opts.release_url, rustc_toolchain ← rustc_toolchain, raw_llbc_sha256 ← raw_sha256, raw_llbc_bytes ← raw_bytes_len, replay_llbc_sha256 ← replay_sha256, replay_llbc_bytes ← replay_bytes_len, notice_origin ← notice_origin, notice_file ← notice_file, notice_sha256 ← notice_sha256, fun_decl_count ← norm.fun_decl_count, type_decl_count ← norm.type_decl_count }
+
+    mut string record_json ← ""
+
+    do {
+        record_json ← provenance.build_record_json(rec_input)
+    }
+    catch err {
+        die("failed to serialize provenance record: §"(err), 1)
+    }
+
+    do {
+        fs.write_file(opts.out_llbc, norm.replay_json)
+        fs.write_file(opts.out_record, record_json)
+    }
+    catch err {
+        die("failed to write output artifacts: §"(err), 1)
+    }
+
+    do {
+        console.write_line("ok: replay=§ bytes (sha256:§) stripped_contents=§ stripped_source_texts=§ stripped_comments=§ redacted=§"(replay_bytes_len, replay_sha256, norm.stripped_contents, norm.stripped_source_texts, norm.stripped_comments, norm.redacted_strings))
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
