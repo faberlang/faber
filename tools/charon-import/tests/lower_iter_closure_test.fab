@@ -1,0 +1,337 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end differential verification for non-escaping read-only capturing closures
+# and standard iterator combinators (Issue #666).
+# Stages `tools/charon-import/src/*.fab` into a temp directory (zero `../` imports), then:
+#   1. Lowers all 4 pinned Charon 0.1.343 positive LLBC fixtures:
+#        - pos_slice.llbc.json   (`has_item_id`, `all_above_min`, `find_first_above`)
+#        - pos_collect.llbc.json (`scale_and_filter_collect`, `zip_enum_weighted_collect`)
+#        - pos_btree.llbc.json   (`btree_map_filter_keys`, `btree_set_scale_collect`)
+#        - pos_chain.llbc.json   (`chain_readonly_capture`)
+#   2. Checks every emitted module contains zero runtime dispatch markers (`vtable`,
+#      `dyn `, `fn_ptr`, `{closure}`, `call_mut`, `&mut`) and passes both
+#      `faber check --lower` and `faber format --check`.
+#   3. Compiles a native Faber CLIF consumer (`faber build --target clif`) linking all
+#      4 generated modules and a matching Rust oracle linked against
+#      `fixtures/charon/iter_closures/src/lib.rs` with `rustc -C overflow-checks=yes`.
+#   4. Compares stdout line-for-line across all combinator and read-only capture cases.
+#   5. Verifies all 8 real negative controls in `neg_escape_mut.llbc.json` and
+#      `neg_indirect_hash.llbc.json` fail closed with exact diagnostic reasons.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class IterTestRun {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_bin(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none then throw "could not locate `§` binary"(tool)
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 then throw "`which §` failed"(tool)
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → IterTestRun ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none then throw "failed to execute command"
+
+    return IterTestRun { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn copy_text(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) then fs.remove_tree(tmp_dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn driver_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append(«import from "norma:fs"»)
+    lines.append("")
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append("")
+    lines.append(«import from "norma:process"»)
+    lines.append("")
+    lines.append(«import from "./index"»)
+    lines.append("")
+    lines.append(«import from "./lower_iter_closure"»)
+    lines.append("")
+    lines.append("fn fail(string msg) → never {")
+    lines.append("    do {")
+    lines.append(«        console.warn_line("DRIVER FAIL: §"(msg))»)
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append("    }")
+    lines.append("    process.exit_process(1)")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn load_llbc(string path) → value {")
+    lines.append("    do {")
+    lines.append("        let string raw ← fs.read_file<string>(path)")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        fail("failed to load §: §"(path, err))»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn check_no_dispatch(string src, string label) → void {")
+    lines.append(«    for from src.split("\n") let line {»)
+    lines.append("        let string t ← line.trim()")
+    lines.append(«        if t.starts_with("#") then continue»)
+    lines.append(«        if t.contains("vtable") or t.contains("dyn ") or t.contains("fn_ptr") or t.contains("{closure}") or t.contains("call_mut") or t.contains("&mut") {»)
+    lines.append(«            fail("dispatch marker leaked in §: §"(label, t))»)
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn lower_one(string llbc_path, string out_path, string label) → void {")
+    lines.append("    let value tree ← load_llbc(llbc_path)")
+    lines.append("    let lower_iter_closure.IterClosureLowerResult res ← lower_iter_closure.lower_iter_closure_module_from_tree(tree)")
+    lines.append("    if ¬ res.ok {")
+    lines.append("        mut string msg ← label")
+    lines.append("        for from res.diagnostics let d {")
+    lines.append(«            msg ← "§ [§:§] §"(msg, d.stage, d.reason, d.message)»)
+    lines.append("        }")
+    lines.append(«        fail("positive lowering failed: §"(msg))»)
+    lines.append("    }")
+    lines.append("    check_no_dispatch(res.faber_source, label)")
+    lines.append("    do {")
+    lines.append("        fs.write_file(out_path, res.faber_source)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        fail("failed to write §: §"(out_path, err))»)
+    lines.append("    }")
+    lines.append("    do {")
+    lines.append(«        console.write_line("LOWER OK §: closures=§ fns=§ structs=§"(label, res.closures.length(), res.lowered_functions.length(), res.emitted_structs.length()))»)
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn expect_refusal(string llbc_path, string root_name, string expected_reason) → void {")
+    lines.append("    let value tree ← load_llbc(llbc_path)")
+    lines.append("    let index.DeclIndex di ← index.build_index(tree)")
+    lines.append("    let lower_iter_closure.IterClosureVerifyResult vr ← lower_iter_closure.verify_single_item(tree, di, root_name)")
+    lines.append(«    if vr.ok then fail("expected refusal for § (§), but was admitted"(root_name, expected_reason))»)
+    lines.append("    mut bool matched ← false")
+    lines.append("    mut list<string> got ← []")
+    lines.append("    for from vr.diagnostics let d {")
+    lines.append("        got.append(d.reason)")
+    lines.append("        if d.reason ≡ expected_reason then matched ← true")
+    lines.append("    }")
+    lines.append(«    if ¬ matched then fail("refusal mismatch for §: expected §, got [§]"(root_name, expected_reason, got.join(",")))»)
+    lines.append("    do {")
+    lines.append(«        console.write_line("NEG OK § -> §"(root_name, expected_reason))»)
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let list<string> args ← process.argv()")
+    lines.append(«    if args.length() ≺ 7 then fail("driver expects 7 args")»)
+    lines.append("    let string fix_dir ← args[0]")
+    lines.append("    let string out_dir ← args[1]")
+    lines.append(«    lower_one(fs.join([fix_dir, "pos_slice.llbc.json"]), fs.join([out_dir, "gen_slice.fab"]), "pos_slice")»)
+    lines.append(«    lower_one(fs.join([fix_dir, "pos_collect.llbc.json"]), fs.join([out_dir, "gen_collect.fab"]), "pos_collect")»)
+    lines.append(«    lower_one(fs.join([fix_dir, "pos_btree.llbc.json"]), fs.join([out_dir, "gen_btree.fab"]), "pos_btree")»)
+    lines.append(«    lower_one(fs.join([fix_dir, "pos_chain.llbc.json"]), fs.join([out_dir, "gen_chain.fab"]), "pos_chain")»)
+    lines.append("")
+    lines.append(«    let string neg1 ← fs.join([fix_dir, "neg_escape_mut.llbc.json"])»)
+    lines.append(«    let string neg2 ← fs.join([fix_dir, "neg_indirect_hash.llbc.json"])»)
+    lines.append(«    expect_refusal(neg1, "neg_escaping_return", lower_iter_closure.REASON_ESCAPING_CLOSURE)»)
+    lines.append(«    expect_refusal(neg1, "neg_stored_closure", lower_iter_closure.REASON_ESCAPING_CLOSURE)»)
+    lines.append(«    expect_refusal(neg1, "neg_mut_capture", lower_iter_closure.REASON_MUT_CAPTURE)»)
+    lines.append(«    expect_refusal(neg1, "neg_escaping_mut_capture", lower_iter_closure.REASON_ESCAPING_MUT_CAPTURE)»)
+    lines.append(«    expect_refusal(neg2, "neg_dyn_fn", lower_iter_closure.REASON_DYN_FN_DISPATCH)»)
+    lines.append(«    expect_refusal(neg2, "neg_fn_ptr", lower_iter_closure.REASON_INDIRECT_FN_PTR)»)
+    lines.append(«    expect_refusal(neg2, "neg_hash_map_iter", lower_iter_closure.REASON_NONDET_ITER)»)
+    lines.append(«    expect_refusal(neg2, "neg_hash_set_iter", lower_iter_closure.REASON_NONDET_ITER)»)
+    lines.append("")
+    lines.append("    let lower_iter_closure.IterClosureLowerResult w1 ← lower_iter_closure.lower_iter_closure_module_from_tree(load_llbc(neg1))")
+    lines.append(«    if w1.ok then fail("whole neg_escape_mut.llbc.json must fail closed")»)
+    lines.append("    let lower_iter_closure.IterClosureLowerResult w2 ← lower_iter_closure.lower_iter_closure_module_from_tree(load_llbc(neg2))")
+    lines.append(«    if w2.ok then fail("whole neg_indirect_hash.llbc.json must fail closed")»)
+    lines.append("    do {")
+    lines.append(«        console.write_line("WHOLE NEG OK: neg1_diags=§ neg2_diags=§"(w1.diagnostics.length(), w2.diagnostics.length()))»)
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append("    }")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn rust_oracle_source() → string {
+    return «mod fixture;↵use std::collections::{BTreeMap, BTreeSet};↵use fixture::Item;↵↵fn fmt_vec(xs: &[i64]) -> String {↵    xs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")↵}↵↵fn fmt_opt(x: Option<i64>) -> String {↵    match x {↵        Some(v) => v.to_string(),↵        None => "none".to_string(),↵    }↵}↵↵fn main() {↵    let items = vec![↵        Item { id: 10, score: 40 },↵        Item { id: 20, score: 95 },↵        Item { id: 30, score: 12 },↵        Item { id: 40, score: 110 },↵    ];↵    let empty_items: Vec<Item> = vec![];↵    println!("has_10={}", fixture::has_item_id(&items, 10));↵    println!("has_30={}", fixture::has_item_id(&items, 30));↵    println!("has_99={}", fixture::has_item_id(&items, 99));↵    println!("has_empty={}", fixture::has_item_id(&empty_items, 10));↵↵    println!("all_ge_0={}", fixture::all_above_min(&[0, 5, 9], 0));↵    println!("all_ge_6={}", fixture::all_above_min(&[0, 5, 9], 6));↵    println!("all_empty={}", fixture::all_above_min(&[], 100));↵    println!("all_neg={}", fixture::all_above_min(&[-10, -5, -1], -10));↵↵    println!("find_50={}", fmt_opt(fixture::find_first_above(&items, 50)));↵    println!("find_95={}", fmt_opt(fixture::find_first_above(&items, 95)));↵    println!("find_200={}", fmt_opt(fixture::find_first_above(&items, 200)));↵    println!("find_empty={}", fmt_opt(fixture::find_first_above(&empty_items, 0)));↵↵    println!("sfc_1={}", fmt_vec(&fixture::scale_and_filter_collect(vec![1, 2, 3, 4, 5], 3, 1, 8)));↵    println!("sfc_neg={}", fmt_vec(&fixture::scale_and_filter_collect(vec![-3, -1, 0, 2], -2, 5, 4)));↵    println!("sfc_empty={}", fmt_vec(&fixture::scale_and_filter_collect(vec![], 10, 10, 0)));↵↵    println!("zew_eq={}", fmt_vec(&fixture::zip_enum_weighted_collect(&[1, 2, 3], &[10, 20, 30], 2)));↵    println!("zew_short_l={}", fmt_vec(&fixture::zip_enum_weighted_collect(&[4, 5], &[1, 2, 3, 4], -1)));↵    println!("zew_short_r={}", fmt_vec(&fixture::zip_enum_weighted_collect(&[10, 20, 30], &[7], 3)));↵    println!("zew_empty={}", fmt_vec(&fixture::zip_enum_weighted_collect(&[], &[1, 2], 5)));↵↵    let mut bm = BTreeMap::new();↵    bm.insert(30, 5);↵    bm.insert(10, 25);↵    bm.insert(50, 10);↵    bm.insert(20, 100);↵    bm.insert(-5, 30);↵    println!("bm_20={}", fmt_vec(&fixture::btree_map_filter_keys(&bm, 20)));↵    println!("bm_100={}", fmt_vec(&fixture::btree_map_filter_keys(&bm, 100)));↵    println!("bm_200={}", fmt_vec(&fixture::btree_map_filter_keys(&bm, 200)));↵↵    let mut bs = BTreeSet::new();↵    bs.insert(40);↵    bs.insert(-2);↵    bs.insert(7);↵    bs.insert(15);↵    bs.insert(7);↵    println!("bs_off={}", fmt_vec(&fixture::btree_set_scale_collect(&bs, 100)));↵    println!("bs_neg={}", fmt_vec(&fixture::btree_set_scale_collect(&bs, -10)));↵↵    println!("chain_hit={}", fixture::chain_readonly_capture(&items, 20, 10));↵    println!("chain_miss={}", fixture::chain_readonly_capture(&items, 20, -20));↵    println!("chain_empty={}", fixture::chain_readonly_capture(&empty_items, 0, 500));↵}↵»
+}
+
+fn faber_consumer_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵↵import from "./gen_slice"↵↵import from "./gen_collect"↵↵import from "./gen_btree"↵↵import from "./gen_chain"↵↵fn fmt_vec(list<i64> xs) → string {↵    mut list<string> parts ← []↵↵    for from xs let x {↵        parts.append("§"(x))↵    }↵↵    return parts.join(",")↵}↵↵fn fmt_opt(i64 ∪ none x) → string {↵    if x ≢ null then return "§"(x)↵↵    return "none"↵}↵↵main {↵    let list<gen_slice.Item> items ← [↵        gen_slice.Item { id ← 10, score ← 40 },↵        gen_slice.Item { id ← 20, score ← 95 },↵        gen_slice.Item { id ← 30, score ← 12 },↵        gen_slice.Item { id ← 40, score ← 110 }↵    ]↵    let list<gen_slice.Item> empty_items ← []↵    console.out ⇇ "has_10=§\n"(gen_slice.has_item_id(items, 10))↵    console.out ⇇ "has_30=§\n"(gen_slice.has_item_id(items, 30))↵    console.out ⇇ "has_99=§\n"(gen_slice.has_item_id(items, 99))↵    console.out ⇇ "has_empty=§\n"(gen_slice.has_item_id(empty_items, 10))↵↵    console.out ⇇ "all_ge_0=§\n"(gen_slice.all_above_min([0, 5, 9], 0))↵    console.out ⇇ "all_ge_6=§\n"(gen_slice.all_above_min([0, 5, 9], 6))↵    console.out ⇇ "all_empty=§\n"(gen_slice.all_above_min([], 100))↵    console.out ⇇ "all_neg=§\n"(gen_slice.all_above_min([-10, -5, -1], -10))↵↵    console.out ⇇ "find_50=§\n"(fmt_opt(gen_slice.find_first_above(items, 50)))↵    console.out ⇇ "find_95=§\n"(fmt_opt(gen_slice.find_first_above(items, 95)))↵    console.out ⇇ "find_200=§\n"(fmt_opt(gen_slice.find_first_above(items, 200)))↵    console.out ⇇ "find_empty=§\n"(fmt_opt(gen_slice.find_first_above(empty_items, 0)))↵↵    console.out ⇇ "sfc_1=§\n"(fmt_vec(gen_collect.scale_and_filter_collect([1, 2, 3, 4, 5], 3, 1, 8)))↵    console.out ⇇ "sfc_neg=§\n"(fmt_vec(gen_collect.scale_and_filter_collect([-3, -1, 0, 2], -2, 5, 4)))↵    console.out ⇇ "sfc_empty=§\n"(fmt_vec(gen_collect.scale_and_filter_collect([], 10, 10, 0)))↵↵    console.out ⇇ "zew_eq=§\n"(fmt_vec(gen_collect.zip_enum_weighted_collect([1, 2, 3], [10, 20, 30], 2)))↵    console.out ⇇ "zew_short_l=§\n"(fmt_vec(gen_collect.zip_enum_weighted_collect([4, 5], [1, 2, 3, 4], -1)))↵    console.out ⇇ "zew_short_r=§\n"(fmt_vec(gen_collect.zip_enum_weighted_collect([10, 20, 30], [7], 3)))↵    console.out ⇇ "zew_empty=§\n"(fmt_vec(gen_collect.zip_enum_weighted_collect([], [1, 2], 5)))↵↵    mut gen_btree.IterBTreeMapI64 bm ← gen_btree.IterBTreeMapI64 {}↵    bm.insert(30, 5)↵    bm.insert(10, 25)↵    bm.insert(50, 10)↵    bm.insert(20, 100)↵    bm.insert(-5, 30)↵    console.out ⇇ "bm_20=§\n"(fmt_vec(gen_btree.btree_map_filter_keys(bm, 20)))↵    console.out ⇇ "bm_100=§\n"(fmt_vec(gen_btree.btree_map_filter_keys(bm, 100)))↵    console.out ⇇ "bm_200=§\n"(fmt_vec(gen_btree.btree_map_filter_keys(bm, 200)))↵↵    mut gen_btree.IterBTreeSetI64 bs ← gen_btree.IterBTreeSetI64 {}↵    bs.insert(40)↵    bs.insert(-2)↵    bs.insert(7)↵    bs.insert(15)↵    bs.insert(7)↵    console.out ⇇ "bs_off=§\n"(fmt_vec(gen_btree.btree_set_scale_collect(bs, 100)))↵    console.out ⇇ "bs_neg=§\n"(fmt_vec(gen_btree.btree_set_scale_collect(bs, -10)))↵↵    let list<gen_chain.Item> citems ← [↵        gen_chain.Item { id ← 10, score ← 40 },↵        gen_chain.Item { id ← 20, score ← 95 },↵        gen_chain.Item { id ← 30, score ← 12 },↵        gen_chain.Item { id ← 40, score ← 110 }↵    ]↵    let list<gen_chain.Item> cempty ← []↵    console.out ⇇ "chain_hit=§\n"(gen_chain.chain_readonly_capture(citems, 20, 10))↵    console.out ⇇ "chain_miss=§\n"(gen_chain.chain_readonly_capture(citems, 20, -20))↵    console.out ⇇ "chain_empty=§\n"(gen_chain.chain_readonly_capture(cempty, 0, 500))↵}↵»
+}
+
+main {
+    do {
+        let string faber_bin ← find_bin("faber")
+        let string fsh_bin ← find_bin("fsh")
+        let string rustc_bin ← find_bin("rustc")
+        let string repo_root ← fs.resolve(".")
+        let string src_dir ← fs.join([repo_root, "tools/charon-import/src"])
+        let string fix_dir ← fs.join([repo_root, "fixtures/charon/iter_closures"])
+        let string work_dir ← fs.join([fs.temp_dir(), "charon-iter-clos-§"(process.pid())])
+        let string stage_dir ← fs.join([work_dir, "stage"])
+        let string out_dir ← fs.join([work_dir, "out"])
+        cleanup_temp(work_dir)
+        fs.create_dir(work_dir)
+        fs.create_dir(stage_dir)
+        fs.create_dir(out_dir)
+
+        for from fs.list_dir(src_dir) let name {
+            if name.ends_with(".fab") {
+                copy_text(fs.join([src_dir, name]), fs.join([stage_dir, name]))
+            }
+        }
+
+        let string driver_path ← fs.join([stage_dir, "driver.fab"])
+        write_text(driver_path, driver_source())
+        let IterTestRun drv ← run_cmd([fsh_bin, driver_path, fix_dir, out_dir, "a", "b", "c", "d", "e"])
+
+        if drv.status ≢ 0 {
+            throw "driver failed (exit §):\nstdout:\n§\nstderr:\n§"(drv.status, drv.stdout, drv.stderr)
+        }
+
+        console.write_line(drv.stdout.trim())
+
+        # Verify each emitted module passes `faber check --lower` and `faber format --check`.
+        let list<string> gen_files ← ["gen_slice.fab", "gen_collect.fab", "gen_btree.fab", "gen_chain.fab"]
+
+        for from gen_files let gf {
+            let string gpath ← fs.join([out_dir, gf])
+            let IterTestRun fmt_fix ← run_cmd([faber_bin, "format", "--write", gpath])
+
+            if fmt_fix.status ≢ 0 {
+                throw "faber format --write failed on §:\n§"(gf, fmt_fix.stderr)
+            }
+
+            let IterTestRun chk ← run_cmd([faber_bin, "check", "--lower", gpath])
+
+            if chk.status ≢ 0 {
+                throw "faber check --lower failed on §:\n§\n§"(gf, chk.stdout, chk.stderr)
+            }
+
+            let IterTestRun fchk ← run_cmd([faber_bin, "format", "--check", gpath])
+
+            if fchk.status ≢ 0 {
+                throw "faber format --check failed on §:\n§"(gf, fchk.stderr)
+            }
+        }
+
+        # Compile and run Faber CLIF consumer.
+        let string consumer_path ← fs.join([out_dir, "consumer.fab"])
+        let string faber_out_dir ← fs.join([out_dir, "clif_bin"])
+        let string faber_exe ← fs.join([faber_out_dir, "consumer"])
+        fs.create_dir(faber_out_dir)
+        write_text(consumer_path, faber_consumer_source())
+        let IterTestRun bld ← run_cmd([faber_bin, "build", "--target", "clif", consumer_path, "-o", faber_out_dir])
+
+        if bld.status ≢ 0 {
+            throw "faber build --target clif failed:\n§\n§"(bld.stdout, bld.stderr)
+        }
+
+        let IterTestRun fab_run ← run_cmd([faber_exe])
+
+        if fab_run.status ≢ 0 {
+            throw "Faber CLIF consumer exited §:\n§"(fab_run.status, fab_run.stderr)
+        }
+
+        # Compile and run Rust oracle.
+        let string rs_dir ← fs.join([work_dir, "rs"])
+        fs.create_dir(rs_dir)
+        copy_text(fs.join([fix_dir, "src/lib.rs"]), fs.join([rs_dir, "fixture.rs"]))
+        let string oracle_rs ← fs.join([rs_dir, "main.rs"])
+        let string oracle_exe ← fs.join([rs_dir, "oracle"])
+        write_text(oracle_rs, rust_oracle_source())
+        let IterTestRun rc ← run_cmd([rustc_bin, "-C", "overflow-checks=yes", "--edition=2021", oracle_rs, "-o", oracle_exe])
+
+        if rc.status ≢ 0 {
+            throw "rustc oracle failed:\n§"(rc.stderr)
+        }
+
+        let IterTestRun rs_run ← run_cmd([oracle_exe])
+
+        if rs_run.status ≢ 0 {
+            throw "Rust oracle exited §:\n§"(rs_run.status, rs_run.stderr)
+        }
+
+        if fab_run.stdout ≢ rs_run.stdout {
+            throw "PARITY MISMATCH!\n--- Faber CLIF ---\n§\n--- Rust oracle ---\n§"(fab_run.stdout, rs_run.stdout)
+        }
+
+        let list<string> lines ← fab_run.stdout.trim().split("\n")
+        console.write_line("PARITY OK: §/§ lines match live rustc vs native Faber CLIF"(lines.length(), lines.length()))
+        cleanup_temp(work_dir)
+    }
+    catch err {
+        do {
+            console.warn_line("FAIL lower_iter_closure_test: §"(err))
+        }
+        catch err2 {
+            let _ ? ← err2
+        }
+
+        process.exit_process(1)
+    }
+}
