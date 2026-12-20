@@ -85,15 +85,21 @@ pub(super) const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
 pub(super) const DEFAULT_PACKAGE_EDITION: &str = "balbus";
 
 /// Whether request-level CLI flags match the v1 exact-hit route candidate
-/// (Wasm whole-package `build` or `emit`, without stdin, `--library`, or `--cache`).
+/// (Wasm whole-package `build` or `emit`, without stdin, `--library`, `--cache`, or `--with-tests`).
 pub(super) fn is_v1_route_candidate(
     target: &str,
     package: bool,
     emit_library: bool,
     cache: bool,
     stdin_present: bool,
+    with_tests: bool,
 ) -> bool {
-    target == WASM_TARGET_NAME && package && !emit_library && !cache && !stdin_present
+    target == WASM_TARGET_NAME
+        && package
+        && !emit_library
+        && !cache
+        && !stdin_present
+        && !with_tests
 }
 
 /// Whether a plugin capability descriptor requests exclusively the HIR tier.
@@ -314,7 +320,7 @@ impl TransportReuseSession {
         caps: &Capabilities,
         library_home: Option<&Path>,
     ) -> Option<Self> {
-        if !is_v1_route_candidate(WASM_TARGET_NAME, true, false, false, false)
+        if !is_v1_route_candidate(WASM_TARGET_NAME, true, false, false, false, false)
             || !caps.package_omit_local_providers
             || !is_hir_only_capabilities(caps)
         {
@@ -1227,7 +1233,7 @@ fn evaluate_exact_hit_candidate(
     config: &radix::Config,
     locale_pack: Option<&radix::module::locale::LocalePack>,
 ) -> ExactHitCandidate {
-    if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false) {
+    if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false, false) {
         return ExactHitCandidate::Miss {
             reason: "unsupported v1 target or route".to_owned(),
         };
@@ -2752,7 +2758,7 @@ pub(super) fn package_instance_id_for_input(input: &Path) -> Option<PackageInsta
 pub(super) fn try_analyze_with_frontend_skip(
     ctx: &ExactHitContext<'_>,
 ) -> Result<FrontendSkipLookup, Failure> {
-    if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false)
+    if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false, false)
         || !ctx.caps.package_omit_local_providers
         || !is_hir_only_capabilities(ctx.caps)
     {

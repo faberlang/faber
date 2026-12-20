@@ -51,6 +51,8 @@ mod emit_kir_integration_test;
 mod emitter_cuda_cli_test;
 mod emitter_plugin_integration_test;
 mod emitter_route_integration_test;
+#[cfg(unix)]
+mod emitter_test_emission_test;
 mod exit_status_test;
 mod external_inf_preflight_test;
 mod fhir_integration_test;

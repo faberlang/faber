@@ -119,6 +119,7 @@ fn destination(root: &Path, name: &str) -> io::Result<bool> {
 
 /// Only plain text files of the negotiated extension are accepted. A build
 /// cannot replace files outside the preceding successful build's inventory.
+#[cfg(test)]
 pub(super) fn publish(
     root: &Path,
     target: &str,

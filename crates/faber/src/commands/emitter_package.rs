@@ -793,6 +793,7 @@ pub(super) enum LocaleLoaderKind {
 pub(super) struct PreflightPackageConfigKey {
     input: PathBuf,
     forced_source: bool,
+    with_tests: bool,
     locale_loader: LocaleLoaderKind,
     has_locale_pack: bool,
     target: radix::module::codegen::Target,
@@ -848,9 +849,20 @@ impl PreflightPackageConfigKey {
         locale_loader: LocaleLoaderKind,
         forced_source: bool,
     ) -> Self {
+        Self::from_config_for_mode(input, config, locale_loader, forced_source, false)
+    }
+
+    pub(super) fn from_config_for_mode(
+        input: &Path,
+        config: &radix::module::Config,
+        locale_loader: LocaleLoaderKind,
+        forced_source: bool,
+        with_tests: bool,
+    ) -> Self {
         Self {
             input: input.to_path_buf(),
             forced_source,
+            with_tests,
             locale_loader,
             has_locale_pack: config.locale_pack.is_some(),
             target: config.target,
@@ -1203,9 +1215,10 @@ pub(super) struct TestEmissionPlanOptions {
 /// Stage a test-aware package transport directory and return the package-wide test plan.
 ///
 /// Unlike [`prepare`], this analyzes via `analyze_package_for_tests_retaining_library_cache`,
-/// bypasses preflight and IR-cache reuse (partitioning belongs to `#829`), emits `kind`,
-/// `owner`, safe `unit_id`, and `test_focus` in `package.json`, and keeps `::test` spellings
-/// strictly off all transport paths (retained in [`radix::program::test_plan::TestUnitPlan::diagnostic_path`]).
+/// partitions preflight reuse by `with_tests = true`, bypasses unproven IR-cache paths, emits
+/// `kind`, `owner`, safe `unit_id`, and `test_focus` in `package.json`, and keeps `::test`
+/// spellings strictly off all transport paths (retained in
+/// [`radix::program::test_plan::TestUnitPlan::diagnostic_path`]).
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn prepare_for_tests(
@@ -1222,6 +1235,51 @@ pub(super) fn prepare_for_tests(
     supports_rational: bool,
     carriage: PackageProviderCarriage,
     hir_layout: PackageHirLayout,
+    test_options: TestEmissionPlanOptions,
+) -> Result<
+    (
+        tempfile::TempDir,
+        radix::program::test_plan::PackageTestPlan,
+    ),
+    Failure,
+> {
+    prepare_for_tests_with_preflight(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir_omit_edge_guard,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        carriage,
+        hir_layout,
+        None,
+        test_options,
+    )
+}
+
+/// Like [`prepare_for_tests`], reusing an analyzed test-mode preflight package when its
+/// `with_tests`-partitioned [`PreflightPackageConfigKey`] matches.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_for_tests_with_preflight(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir_omit_edge_guard: Option<bool>,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
+    hir_layout: PackageHirLayout,
+    preflight_package: Option<AnalyzedPreflightPackage>,
     test_options: TestEmissionPlanOptions,
 ) -> Result<
     (
@@ -1250,7 +1308,7 @@ pub(super) fn prepare_for_tests(
         carriage,
         hir_layout,
         stream_hir_only,
-        None,
+        preflight_package,
         Some(test_options),
         #[cfg(feature = "hir-fhir")]
         None,
@@ -1429,11 +1487,12 @@ fn prepare_with_options_inner(
 > {
     let input = faber_cli::package::absolutize_path(Path::new(input));
     let config = package_analysis_config(&input, library_home);
-    let prepare_key = PreflightPackageConfigKey::from_config(
+    let prepare_key = PreflightPackageConfigKey::from_config_for_mode(
         &input,
         &config,
         LocaleLoaderKind::EmbeddedProduct,
         false,
+        test_options.is_some(),
     );
     faber_cli::package::discover_package(&input).map_err(|diagnostic| {
         let status = if diagnostic.issue() == Some("package_path_missing") {
@@ -1446,13 +1505,8 @@ fn prepare_with_options_inner(
             radix::module::diagnostics::render_plain(&diagnostic),
         )
     })?;
-    // Bypass preflight and IR cache reuse when test emission is enabled; cache partitioning
-    // is owned by #829.
-    let preflight_package = if test_options.is_some() {
-        None
-    } else {
-        preflight_package
-    };
+    // Partition preflight reuse strictly on `with_tests` via `PreflightPackageConfigKey`;
+    // explicitly bypass unproven IR-cache capture and transport reuse in test mode.
     #[cfg(feature = "hir-fhir")]
     let cache_capture = if test_options.is_some() {
         None
@@ -1473,16 +1527,23 @@ fn prepare_with_options_inner(
         captured_comptime_reads,
         mut captured_template_deps,
     ) = if test_options.is_some() {
-        let (pkg, cache) = phase_counts::measure_prepare(|| {
-            radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
-                &config,
-                &input,
-                None,
-                &faber_cli::package::faber_analysis_seams(),
-            )
-        })
-        .map_err(diagnostics)?;
-        (pkg, cache, None, BTreeMap::new(), None)
+        match preflight_package {
+            Some(reusable) if reusable.matches_key(&prepare_key) => {
+                reusable.into_parts_with_captures()
+            }
+            Some(_) | None => {
+                let (pkg, cache) = phase_counts::measure_prepare(|| {
+                    radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
+                        &config,
+                        &input,
+                        None,
+                        &faber_cli::package::faber_analysis_seams(),
+                    )
+                })
+                .map_err(diagnostics)?;
+                (pkg, cache, None, BTreeMap::new(), None)
+            }
+        }
     } else {
         match preflight_package {
             Some(reusable) if reusable.matches_key(&prepare_key) => {
@@ -1533,15 +1594,18 @@ fn prepare_with_options_inner(
     }
     #[cfg(not(feature = "hir-fhir"))]
     let (mut package, library_cache) = if test_options.is_some() {
-        phase_counts::measure_prepare(|| {
-            radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
-                &config,
-                &input,
-                None,
-                &faber_cli::package::faber_analysis_seams(),
-            )
-        })
-        .map_err(diagnostics)?
+        match preflight_package {
+            Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
+            Some(_) | None => phase_counts::measure_prepare(|| {
+                radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
+                    &config,
+                    &input,
+                    None,
+                    &faber_cli::package::faber_analysis_seams(),
+                )
+            })
+            .map_err(diagnostics)?,
+        }
     } else {
         match preflight_package {
             Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
