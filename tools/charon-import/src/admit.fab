@@ -31,6 +31,8 @@ import from "norma:value"
 
 import from "./boundary"
 
+import from "./decl_table"
+
 import from "./diagnostic"
 
 import from "./index"
@@ -2353,10 +2355,7 @@ fn resolve_item_path(reach.ReachNode node, index.DeclEntry ∪ none entry) → s
     return node.typed_id
 }
 
-@ public
-fn admit_reachable_with_boundary(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph reach_graph, AdmissionPolicy policy, boundary.BoundarySet ∪ none boundaries) → AdmissionReport {
-    let map<string, string> files ← build_file_table(llbc_tree)
-    let map<string, value> raw_by_id ← build_raw_decl_map(llbc_tree)
+fn admit_reachable_core(map<string, string> files, map<string, value> raw_by_id, index.DeclIndex decl_index, reach.ReachGraph reach_graph, AdmissionPolicy policy, boundary.BoundarySet ∪ none boundaries) → AdmissionReport {
     mut list<string> checked_items ← []
     mut list<AdmissionRefusal> all_refusals ← []
 
@@ -2414,6 +2413,31 @@ fn admit_reachable_with_boundary(value llbc_tree, index.DeclIndex decl_index, re
 }
 
 @ public
+fn admit_reachable_from_table(mut decl_table.DeclTable tbl, index.DeclIndex decl_index, reach.ReachGraph reach_graph, AdmissionPolicy policy, boundary.BoundarySet ∪ none boundaries) → AdmissionReport {
+    let map<string, string> files ← decl_table.get_files_map(mut tbl)
+    mut map<string, value> raw_by_id ← empty
+
+    for from reach_graph.nodes let node {
+        if node.kind ≡ index.KIND_FUN or node.kind ≡ index.KIND_TYPE or node.kind ≡ index.KIND_GLOBAL {
+            let value ∪ none ok_val ← decl_table.decode_decl_ok_by_typed_id(mut tbl, node.typed_id, true)
+
+            if ok_val ≢ null {
+                raw_by_id[node.typed_id] ← ok_val
+            }
+        }
+    }
+
+    return admit_reachable_core(files, raw_by_id, decl_index, reach_graph, policy, boundaries)
+}
+
+@ public
+fn admit_reachable_with_boundary(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph reach_graph, AdmissionPolicy policy, boundary.BoundarySet ∪ none boundaries) → AdmissionReport {
+    let map<string, string> files ← build_file_table(llbc_tree)
+    let map<string, value> raw_by_id ← build_raw_decl_map(llbc_tree)
+    return admit_reachable_core(files, raw_by_id, decl_index, reach_graph, policy, boundaries)
+}
+
+@ public
 fn admit_reachable(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph reach_graph, AdmissionPolicy policy) → AdmissionReport {
     return admit_reachable_with_boundary(llbc_tree, decl_index, reach_graph, policy, null)
 }
@@ -2454,7 +2478,15 @@ fn diagnostic_to_value(diagnostic.Diagnostic d) → value {
     mut map<string, value> obj ← empty
     obj["stage"] ← d.stage ↦ value
     obj["reason"] ← d.reason ↦ value
-    obj["item"] ← when d.item ≢ null then d.item ↦ value else null
+    let string ∪ none item ← d.item
+
+    if item ≢ null {
+        obj["item"] ← item ↦ value
+    }
+    else {
+        obj["item"] ← null
+    }
+
     obj["source"] ← source_to_value(d.source)
     obj["message"] ← d.message ↦ value
     return obj ↦ value

@@ -255,14 +255,53 @@ fn find_charon_bin() → string ∪ none {
     return null
 }
 
+fn check_main_clif_binary(string main_bin, string work_dir) → void {
+    let string scalar ← "fixtures/charon/scalar/scalar.llbc.json"
+    let string rec ← "fixtures/charon/scalar/scalar.provenance.json"
+    let string unused_dest ← fs.join([work_dir, "unused-main-dest"])
+    let CmdOutput insp ← run_cmd(main_bin, ["inspect", "--input", scalar, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--dest", unused_dest, "--record", rec])
+    assert_eq_int(insp.code, 0, "main clif inspect scalar exit code")
+    let value doc ← parse_json_obj(insp.stdout, "main clif inspect scalar json")
+    assert_eq_int(value.get(doc, "fun_decl_count") ↦ int ⊥ -1, 7, "main clif fun_decl_count")
+    assert_eq_int(value.get(doc, "type_decl_count") ↦ int ⊥ -1, 3, "main clif type_decl_count")
+    assert_eq_int(value.get(doc, "global_decl_count") ↦ int ⊥ -1, 1, "main clif global_decl_count")
+    assert_eq_int(value.get(doc, "max_depth_seen") ↦ int ⊥ -1, 42, "main clif max_depth_seen")
+    let CmdOutput rch ← run_cmd(main_bin, ["reach", "--input", scalar, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--record", rec])
+    assert_eq_int(rch.code, 65, "main clif reach scalar exit code (opaque panic blocker)")
+    let value rdoc ← parse_json_obj(rch.stdout, "main clif reach scalar json")
+    assert_eq_int(value.get(value.get(rdoc, "counts"), "body") ↦ int ⊥ -1, 3, "main clif reach body count")
+    assert_eq_int(value.get(value.get(rdoc, "counts"), "external_obligation") ↦ int ⊥ -1, 1, "main clif reach external_obligation count")
+    assert_eq_int(value.get(value.get(rdoc, "counts"), "intrinsic") ↦ int ⊥ -1, 1, "main clif reach intrinsic count")
+    let string bad_utf8_path ← fs.join([work_dir, "main_bad_utf8.llbc.json"])
+
+    do {
+        fs.write_bytes(bad_utf8_path, [123 ∷ b8, 34 ∷ b8, 255 ∷ b8, 34 ∷ b8, 125 ∷ b8])
+    }
+    catch err {
+        fail("failed to write invalid UTF-8 test input: §"(err))
+    }
+
+    let CmdOutput bad_out ← run_cmd(main_bin, ["inspect", "--input", bad_utf8_path, "--root", "x", "--dest", unused_dest])
+    assert_eq_int(bad_out.code, 65, "main clif invalid_utf8 exit code")
+    let value bad_diag ← parse_json_obj(bad_out.stderr, "main clif invalid_utf8 diag")
+    assert_eq_str(value.get(bad_diag, "reason") ↦ string ⊥ "", "invalid_json", "main clif invalid_utf8 reason")
+    console.write_line("ok   native CLIF main binary (inspect/reach/invalid_utf8)") ⊥ pass
+}
+
 main {
     let string work_dir ← run_cmd("mktemp", ["-d"]).stdout.trim()
     let string bin_dir ← fs.join([work_dir, "bin"])
+    let string main_bin_dir ← fs.join([work_dir, "main-bin"])
     let CmdOutput build_out ← run_cmd("faber", ["build", "--target", "clif", "--out-dir", bin_dir, "tools/charon-import/src/clif_inspect.fab"])
     assert_eq_int(build_out.code, 0, "faber build --target clif clif_inspect.fab")
     let string clif_bin ← fs.join([bin_dir, "charon-import"])
     assert_true(fs.exists(clif_bin), "native CLIF binary exists")
+    let CmdOutput main_build_out ← run_cmd("faber", ["build", "--target", "clif", "--out-dir", main_bin_dir, "tools/charon-import"])
+    assert_eq_int(main_build_out.code, 0, "faber build --target clif tools/charon-import")
+    let string main_bin ← fs.join([main_bin_dir, "charon-import"])
+    assert_true(fs.exists(main_bin), "native CLIF main binary exists")
     console.write_line("ok   native CLIF build") ⊥ pass
+    check_main_clif_binary(main_bin, work_dir)
     check_parity_fixture(clif_bin, "scalar", "fixtures/charon/scalar/scalar.llbc.json", "fixtures/charon/scalar/scalar.provenance.json", ["charon_scalar_fixture::add_pair", "charon_scalar_fixture::clamp_u8"])
     check_parity_fixture(clif_bin, "calendar/expanded", "fixtures/charon/calendar/expanded.llbc.json", "fixtures/charon/calendar/expanded.provenance.json", ["time_core::util::days_in_year"])
     check_parity_fixture(clif_bin, "hamming/specialized", "fixtures/charon/hamming/specialized.llbc.json", "fixtures/charon/hamming/specialized.provenance.json", ["strsim::hamming"])

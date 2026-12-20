@@ -44,6 +44,78 @@ const string NS_BOOL_EXPR = "bool_expr"
 const string NS_GENERIC = "generic"
 
 @ public
+const int NS_ID_GENERIC = 0
+
+@ public
+const int NS_ID_NAME = 1
+
+@ public
+const int NS_ID_TYPE = 2
+
+@ public
+const int NS_ID_SPAN = 3
+
+@ public
+const int NS_ID_TRAIT_DECL_REF = 4
+
+@ public
+const int NS_ID_TRAIT_REF = 5
+
+@ public
+const int NS_ID_CONST_EXPR = 6
+
+@ public
+const int NS_ID_LAYOUT_EXPR = 7
+
+@ public
+const int NS_ID_BOOL_EXPR = 8
+
+@ public
+const int NS_ID_COUNT = 9
+
+@ public
+fn ns_name_for_id(int ns_id) → string {
+    if ns_id ≡ NS_ID_NAME then return NS_NAME
+
+    if ns_id ≡ NS_ID_TYPE then return NS_TYPE
+
+    if ns_id ≡ NS_ID_SPAN then return NS_SPAN
+
+    if ns_id ≡ NS_ID_TRAIT_DECL_REF then return NS_TRAIT_DECL_REF
+
+    if ns_id ≡ NS_ID_TRAIT_REF then return NS_TRAIT_REF
+
+    if ns_id ≡ NS_ID_CONST_EXPR then return NS_CONST_EXPR
+
+    if ns_id ≡ NS_ID_LAYOUT_EXPR then return NS_LAYOUT_EXPR
+
+    if ns_id ≡ NS_ID_BOOL_EXPR then return NS_BOOL_EXPR
+
+    return NS_GENERIC
+}
+
+@ public
+fn ns_id_for_name(string ns) → int {
+    if ns ≡ NS_NAME then return NS_ID_NAME
+
+    if ns ≡ NS_TYPE then return NS_ID_TYPE
+
+    if ns ≡ NS_SPAN then return NS_ID_SPAN
+
+    if ns ≡ NS_TRAIT_DECL_REF then return NS_ID_TRAIT_DECL_REF
+
+    if ns ≡ NS_TRAIT_REF then return NS_ID_TRAIT_REF
+
+    if ns ≡ NS_CONST_EXPR then return NS_ID_CONST_EXPR
+
+    if ns ≡ NS_LAYOUT_EXPR then return NS_ID_LAYOUT_EXPR
+
+    if ns ≡ NS_BOOL_EXPR then return NS_ID_BOOL_EXPR
+
+    return NS_ID_GENERIC
+}
+
+@ public
 const string WRAPPER_UNTAGGED = "untagged"
 
 @ public
@@ -656,20 +728,20 @@ fn register_raw_name_json(mut DedupTable tbl, string raw_json) → string {
 
 class FastCursor {
     let string src
-    let list<b8> bytes
     let int len
     mut int pos = 0
 }
 
 fn make_cursor(string src, int start_pos) → FastCursor {
-    let list<b8> raw ↤ src
-    return FastCursor { src ← src, bytes ← raw, len ← raw.length(), pos ← start_pos }
+    let ref list<b8> bv ← src.bytes()
+    return FastCursor { src ← src, len ← bv.length(), pos ← start_pos }
 }
 
 fn fc_byte(FastCursor c, int idx) → int {
     if idx ≺ 0 or idx ≽ c.len then return -1
 
-    return (c.bytes[idx] ↦ u8) ↦ int
+    let ref list<b8> bv ← c.src.bytes()
+    return (bv[idx] ↦ u8) ↦ int
 }
 
 fn fc_skip_ws(mut FastCursor c) → void {
@@ -740,6 +812,55 @@ fn fc_read_int(mut FastCursor c) → int {
     }
 
     return sign * acc
+}
+
+fn fc_skip_value(mut FastCursor c) → void {
+    fc_skip_ws(mut c)
+    mut int depth ← 0
+    mut bool in_str ← false
+    mut bool esc ← false
+
+    for ∞ while c.pos ≺ c.len {
+        let int b ← fc_byte(c, c.pos)
+
+        if in_str {
+            c.pos ↑
+
+            if esc {
+                esc ← false
+            }
+            elif b ≡ 92 {
+                esc ← true
+            }
+            elif b ≡ 34 {
+                in_str ← false
+
+                if depth ≡ 0 then break
+            }
+        }
+        elif b ≡ 34 {
+            in_str ← true
+            c.pos ↑
+        }
+        elif b ≡ 123 or b ≡ 91 {
+            depth ↑
+            c.pos ↑
+        }
+        elif b ≡ 125 or b ≡ 93 {
+            if depth ≡ 0 then break
+
+            depth ↓
+            c.pos ↑
+
+            if depth ≡ 0 then break
+        }
+        elif depth ≡ 0 and b ≡ 44 {
+            break
+        }
+        else {
+            c.pos ↑
+        }
+    }
 }
 
 fn fc_skip_value_and_capture(mut FastCursor c) → string {
@@ -821,6 +942,17 @@ fn extract_impl_label_from_raw(string raw_elem) → string {
     }
 
     if raw_elem.contains(«"Trait"») {
+        let int ∪ none id_pos ← raw_elem.find(«"id":»)
+
+        if id_pos ≢ null {
+            let int start ← id_pos + 5
+            let string tail ← raw_elem.slice(start, raw_elem.length()) ⊥ ""
+            mut FastCursor tc ← make_cursor(tail, 0)
+            let int tid ← fc_read_int(mut tc)
+
+            if tid ≽ 0 then return "<impl trait:§>"(tid)
+        }
+
         return "<impl Trait>"
     }
 
@@ -909,7 +1041,7 @@ fn parse_fast_name_inner(mut DedupTable tbl, mut FastCursor c, int depth) → st
             elem_seg ← parse_fast_elem(mut c)
         }
         else {
-            let string ? ← fc_skip_value_and_capture(mut c)
+            fc_skip_value(mut c)
         }
 
         fc_skip_ws(mut c)
@@ -972,7 +1104,7 @@ fn parse_fast_name(mut DedupTable tbl, mut FastCursor c, int depth) → string {
         }
     }
     else {
-        let string ? ← fc_skip_value_and_capture(mut c)
+        fc_skip_value(mut c)
     }
 
     let bool ? ← fc_expect_byte(mut c, 125)
@@ -993,7 +1125,8 @@ fn register_raw_name_fast(mut DedupTable tbl, string raw_json) → string {
 fn register_raw_name_bytes(mut DedupTable tbl, list<b8> raw_bytes, int start, int end_pos) → string {
     if end_pos ≼ start then return ""
 
-    mut FastCursor c ← FastCursor { src ← "", bytes ← raw_bytes, len ← end_pos, pos ← start }
+    let string s ← raw_bytes ↦ string ⊥ ""
+    mut FastCursor c ← FastCursor { src ← s, len ← end_pos, pos ← start }
     return parse_fast_name_bytes_only(mut tbl, mut c, 0)
 }
 
@@ -1001,7 +1134,8 @@ fn register_raw_name_bytes(mut DedupTable tbl, list<b8> raw_bytes, int start, in
 fn register_raw_name_bytes_pos(mut DedupTable tbl, list<b8> raw_bytes, int start, int end_pos) → int {
     if end_pos ≼ start then return start
 
-    mut FastCursor c ← FastCursor { src ← "", bytes ← raw_bytes, len ← end_pos, pos ← start }
+    let string s ← raw_bytes ↦ string ⊥ ""
+    mut FastCursor c ← FastCursor { src ← s, len ← end_pos, pos ← start }
     let string ? ← parse_fast_name_bytes_only(mut tbl, mut c, 0)
 
     if c.pos ≻ start then return c.pos
@@ -1010,15 +1144,7 @@ fn register_raw_name_bytes_pos(mut DedupTable tbl, list<b8> raw_bytes, int start
 }
 
 fn fc_slice_ascii(FastCursor c, int s, int e) → string {
-    mut list<b8> out ← []
-    mut int i ← s
-
-    for ∞ while i ≺ e and i ≺ c.len {
-        out.append(c.bytes[i])
-        i ↑
-    }
-
-    return out ↦ string ⊥ ""
+    return c.src.slice(s, e) ⊥ ""
 }
 
 fn fc_skip_val_range(mut FastCursor c) → list<int> {
@@ -1226,55 +1352,205 @@ fn parse_fast_name_bytes_only(mut DedupTable tbl, mut FastCursor c, int depth) �
     return result
 }
 
+fn is_type_variant_key(string k) → bool {
+    return k ≡ "Adt" or k ≡ "TypeVar" or k ≡ "Literal" or k ≡ "Never" or k ≡ "Ref" or k ≡ "RawPtr" or k ≡ "TraitType" or k ≡ "DynTrait" or k ≡ "FnPtr" or k ≡ "FnDef" or k ≡ "Array" or k ≡ "Slice" or k ≡ "Error" or k ≡ "Tuple" or k ≡ "Scalar" or k ≡ "PtrMetadata" or k ≡ "Box"
+}
+
+fn is_layout_variant_key(string k) → bool {
+    return k ≡ "Constant" or k ≡ "AlignOf" or k ≡ "SizeOf" or k ≡ "Plus" or k ≡ "Max" or k ≡ "AlignTo" or k ≡ "AtLeast" or k ≡ "Stride" or k ≡ "FromMetadata" or k ≡ "Align" or k ≡ "Mul" or k ≡ "Sub" or k ≡ "Div" or k ≡ "Rem" or k ≡ "RoundUp" or k ≡ "Unknown"
+}
+
+fn is_bool_variant_key(string k) → bool {
+    return k ≡ "Bool" or k ≡ "And" or k ≡ "Or" or k ≡ "Not" or k ≡ "True" or k ≡ "False" or k ≡ "GenericType" or k ≡ "Const" or k ≡ "Eq" or k ≡ "Ne" or k ≡ "Lt" or k ≡ "Le" or k ≡ "Gt" or k ≡ "Ge"
+}
+
+@ public
+fn infer_ns_id_from_key_pair(string first_key, string second_key, bool has_second) → int {
+    if has_second {
+        if (first_key ≡ "elem" and second_key ≡ "parent") or (first_key ≡ "parent" and second_key ≡ "elem") {
+            return NS_ID_NAME
+        }
+
+        if (first_key ≡ "data" and second_key ≡ "generated_from_span") or (first_key ≡ "generated_from_span" and second_key ≡ "data") {
+            return NS_ID_SPAN
+        }
+
+        if (first_key ≡ "ty" and second_key ≡ "kind") or (first_key ≡ "kind" and second_key ≡ "ty") {
+            return NS_ID_CONST_EXPR
+        }
+
+        if (first_key ≡ "trait_decl_ref" and second_key ≡ "kind") or (first_key ≡ "kind" and second_key ≡ "trait_decl_ref") {
+            return NS_ID_TRAIT_REF
+        }
+
+        if first_key ≡ "params" or second_key ≡ "params" {
+            if first_key ≡ "skip_binder" or second_key ≡ "skip_binder" or first_key ≡ "kind" or second_key ≡ "kind" {
+                return NS_ID_TRAIT_DECL_REF
+            }
+        }
+
+        return NS_ID_GENERIC
+    }
+
+    if is_type_variant_key(first_key) then return NS_ID_TYPE
+
+    if is_layout_variant_key(first_key) then return NS_ID_LAYOUT_EXPR
+
+    if is_bool_variant_key(first_key) then return NS_ID_BOOL_EXPR
+
+    return NS_ID_GENERIC
+}
+
+@ public
 fn infer_ns_from_value(value inner, string fallback_ns) → string {
+    if inner ⊨ string {
+        let string s ← inner ↦ string ⊥ ""
+
+        if s ≡ "True" or s ≡ "False" then return NS_BOOL_EXPR
+
+        if s ≡ "Never" or s ≡ "Error" then return NS_TYPE
+
+        return fallback_ns
+    }
+
     if inner ⊭ map<string, value> then return fallback_ns
+
+    if value.get(inner, "elem") ⊭ none and value.get(inner, "parent") ⊭ none then return NS_NAME
 
     if value.get(inner, "elem") ⊭ none then return NS_NAME
 
     if value.get(inner, "generated_from_span") ⊭ none then return NS_SPAN
 
-    if value.get(inner, "skip_binder") ⊭ none then return NS_TRAIT_REF
+    if value.get(inner, "skip_binder") ⊭ none and value.get(inner, "params") ⊭ none then return NS_TRAIT_DECL_REF
 
     if value.get(inner, "trait_decl_ref") ⊭ none then return NS_TRAIT_REF
+
+    if value.get(inner, "ty") ⊭ none and value.get(inner, "kind") ⊭ none then return NS_CONST_EXPR
+
+    let map<string, value> m ↤ inner ⊥ empty
+
+    if m.length() ≡ 1 {
+        let list<string> ks ← m.keys()
+
+        if ks.length() ≡ 1 {
+            let string k ← ks[0]
+
+            if is_type_variant_key(k) then return NS_TYPE
+
+            if is_layout_variant_key(k) then return NS_LAYOUT_EXPR
+
+            if is_bool_variant_key(k) then return NS_BOOL_EXPR
+        }
+    }
 
     return fallback_ns
 }
 
-fn resolve_list_items(mut DedupTable tbl, string ns, list<value> items, int depth) → value {
+@ public
+fn child_ns_id_for_key(string parent_key, string key, int fallback_ns) → int {
+    if key ≡ "name" then return NS_ID_NAME
+
+    if key ≡ "span" then return NS_ID_SPAN
+
+    if key ≡ "ty" or key ≡ "output" or key ≡ "inputs" or key ≡ "types" or key ≡ "self_ty" or key ≡ "Llo" or key ≡ "Slice" or key ≡ "Unsize" or key ≡ "ptr_metadata" or key ≡ "GenericType" {
+        return NS_ID_TYPE
+    }
+
+    if key ≡ "impl_trait" or key ≡ "trait_decl_ref" then return NS_ID_TRAIT_DECL_REF
+
+    if key ≡ "trait_refs" or key ≡ "implied_trait_refs" or key ≡ "parent_trait_refs" or key ≡ "trait_ref" or key ≡ "ParentClause" or key ≡ "TraitType" or key ≡ "Copy" or key ≡ "Trait" or key ≡ "VTable" {
+        return NS_ID_TRAIT_REF
+    }
+
+    if key ≡ "const_generics" or key ≡ "Const" or key ≡ "Repeat" or key ≡ "Length" or key ≡ "Constant" {
+        return NS_ID_CONST_EXPR
+    }
+
+    if key ≡ "Plus" or key ≡ "Max" or key ≡ "AlignTo" or key ≡ "AtLeast" or key ≡ "base" or key ≡ "chosen" or key ≡ "guarantee" or key ≡ "target_align" or key ≡ "GuaranteedAlignment" {
+        return NS_ID_LAYOUT_EXPR
+    }
+
+    if key ≡ "inhabited" or key ≡ "And" or key ≡ "Or" or key ≡ "Not" {
+        return NS_ID_BOOL_EXPR
+    }
+
+    if key ≡ "skip_binder" {
+        if parent_key ≡ "Ty" then return NS_ID_TYPE
+
+        return NS_ID_TRAIT_REF
+    }
+
+    if key ≡ "value" {
+        if fallback_ns ≡ NS_ID_NAME then return NS_ID_NAME
+
+        if parent_key ≡ "skip_binder" then return NS_ID_TYPE
+
+        return NS_ID_CONST_EXPR
+    }
+
+    if key ≡ "branches" and parent_key ≡ "data" then return NS_ID_CONST_EXPR
+
+    if key ≡ "Ty" then return NS_ID_TYPE
+
+    return fallback_ns
+}
+
+@ public
+fn child_ns_id_for_array_elem(string key, int arr_idx, int fallback_ns) → int {
+    if key ≡ "Array" {
+        if arr_idx ≡ 0 then return NS_ID_TYPE
+
+        if arr_idx ≡ 1 then return NS_ID_CONST_EXPR
+    }
+
+    if key ≡ "Ref" {
+        if arr_idx ≡ 1 then return NS_ID_TYPE
+    }
+
+    if key ≡ "RawPtr" {
+        if arr_idx ≡ 0 then return NS_ID_TYPE
+    }
+
+    return fallback_ns
+}
+
+@ public
+fn child_namespace_for_key(string key, string fallback_ns) → string {
+    return ns_name_for_id(child_ns_id_for_key("", key, ns_id_for_name(fallback_ns)))
+}
+
+@ public
+fn child_namespace_for_key_ctx(string parent_key, string key, string fallback_ns) → string {
+    return ns_name_for_id(child_ns_id_for_key(parent_key, key, ns_id_for_name(fallback_ns)))
+}
+
+fn resolve_list_items(mut DedupTable tbl, string parent_key, string ns, list<value> items, int depth) → value {
     mut list<value> out ← []
+    let int fallback_id ← ns_id_for_name(ns)
+    mut int i ← 0
 
     for from items let item {
-        out.append(resolve_all_in_value_rec(mut tbl, ns, item, depth + 1))
+        let string elem_ns ← ns_name_for_id(child_ns_id_for_array_elem(parent_key, i, fallback_id))
+        out.append(resolve_all_in_value_rec(mut tbl, parent_key, elem_ns, item, depth + 1))
+        i ↑
     }
 
     return out ↦ value
 }
 
-fn child_namespace_for_key(string key, string fallback_ns) → string {
-    if key ≡ "name" then return NS_NAME
-
-    if key ≡ "span" then return NS_SPAN
-
-    if key ≡ "ty" or key ≡ "output" then return NS_TYPE
-
-    if key ≡ "impl_trait" then return NS_TRAIT_DECL_REF
-
-    return fallback_ns
-}
-
-fn resolve_map_entries(mut DedupTable tbl, string ns, map<string, value> m, int depth) → value {
+fn resolve_map_entries(mut DedupTable tbl, string parent_key, string ns, map<string, value> m, int depth) → value {
     mut map<string, value> out ← empty
     let list<string> keys ← m.keys()
 
     for from keys let key {
-        let string child_ns ← child_namespace_for_key(key, ns)
-        out[key] ← resolve_all_in_value_rec(mut tbl, child_ns, m.get(key), depth + 1)
+        let string child_ns ← child_namespace_for_key_ctx(parent_key, key, ns)
+        out[key] ← resolve_all_in_value_rec(mut tbl, key, child_ns, m.get(key), depth + 1)
     }
 
     return out ↦ value
 }
 
-fn resolve_all_in_value_rec(mut DedupTable tbl, string ns, value node, int depth) → value {
+fn resolve_all_in_value_rec(mut DedupTable tbl, string parent_key, string ns, value node, int depth) → value {
     if depth ≻ MAX_RESOLVE_DEPTH then return node
 
     if is_untagged_wrapper(node) or is_dedup_value_wrapper(node) or is_dedup_backref(node) {
@@ -1293,7 +1569,7 @@ fn resolve_all_in_value_rec(mut DedupTable tbl, string ns, value node, int depth
 
         if ¬ uw.ok then return node
 
-        let value inner ← resolve_all_in_value_rec(mut tbl, eff_ns, uw.resolved, depth + 1)
+        let value inner ← resolve_all_in_value_rec(mut tbl, parent_key, eff_ns, uw.resolved, depth + 1)
         mut map<string, value> wrapped ← empty
         wrapped["Untagged"] ← inner
         return wrapped ↦ value
@@ -1301,12 +1577,12 @@ fn resolve_all_in_value_rec(mut DedupTable tbl, string ns, value node, int depth
 
     if node ⊨ list<value> {
         let list<value> items ↤ node ⊥ []
-        return resolve_list_items(mut tbl, ns, items, depth)
+        return resolve_list_items(mut tbl, parent_key, ns, items, depth)
     }
 
     if node ⊨ map<string, value> {
         let map<string, value> m ↤ node ⊥ empty
-        return resolve_map_entries(mut tbl, ns, m, depth)
+        return resolve_map_entries(mut tbl, parent_key, ns, m, depth)
     }
 
     return node
@@ -1314,7 +1590,7 @@ fn resolve_all_in_value_rec(mut DedupTable tbl, string ns, value node, int depth
 
 @ public
 fn resolve_all_in_value(mut DedupTable tbl, value node) → value {
-    return resolve_all_in_value_rec(mut tbl, NS_GENERIC, node, 0)
+    return resolve_all_in_value_rec(mut tbl, "", NS_GENERIC, node, 0)
 }
 
 @ public

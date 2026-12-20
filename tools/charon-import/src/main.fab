@@ -20,6 +20,8 @@ import from "./boundary"
 
 import from "./cli"
 
+import from "./decl_table"
+
 import from "./diagnostic"
 
 import from "./generics"
@@ -102,22 +104,9 @@ fn load_boundaries_or_exit(cli.CliOptions opts) → boundary.BoundarySet ∪ non
     return res.boundary_set
 }
 
-fn run_reach(cli.CliOptions opts) → never {
-    let validate.ValidationResult checked ← validate.validate_inputs(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
-    let diagnostic.Diagnostic ∪ none input_err ← checked.error
-
-    if input_err ≢ null {
-        fail_and_exit(input_err, checked.exit_code)
-    }
-
-    let value ∪ none llbc_tree ← checked.llbc_tree
-
-    if llbc_tree ≡ null {
-        fail_and_exit(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no LLBC tree"), diagnostic.EXIT_DATA_ERR)
-    }
-
+fn run_reach_checked(cli.CliOptions opts, mut decl_table.DeclTable tbl) → never {
     let boundary.BoundarySet ∪ none boundaries ← load_boundaries_or_exit(opts)
-    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let index.DeclIndex decl_index ← index.build_index_from_table(mut tbl)
     let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
     let diagnostic.Diagnostic ∪ none index_err ← resolution.error
 
@@ -125,7 +114,7 @@ fn run_reach(cli.CliOptions opts) → never {
         fail_and_exit(index_err, diagnostic.EXIT_DATA_ERR)
     }
 
-    let reach.ReachGraph graph ← reach.trace_reachable_with_boundary(llbc_tree, decl_index, resolution.resolved_ids, boundaries)
+    let reach.ReachGraph graph ← reach.trace_reachable_from_table(mut tbl, decl_index, resolution.resolved_ids, boundaries)
     write_stdout_or_exit(reach.reach_to_json(graph))
 
     if graph.complete {
@@ -135,22 +124,27 @@ fn run_reach(cli.CliOptions opts) → never {
     process.exit_process(diagnostic.EXIT_DATA_ERR)
 }
 
-fn run_admit(cli.CliOptions opts) → never {
-    let validate.ValidationResult checked ← validate.validate_inputs(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
+fn run_reach(cli.CliOptions opts) → never {
+    let validate.StreamingValidationResult checked ← validate.validate_inputs_streaming(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
     let diagnostic.Diagnostic ∪ none input_err ← checked.error
 
     if input_err ≢ null {
         fail_and_exit(input_err, checked.exit_code)
     }
 
-    let value ∪ none llbc_tree ← checked.llbc_tree
+    let decl_table.DeclTable ∪ none tbl ← checked.table
 
-    if llbc_tree ≡ null {
-        fail_and_exit(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no LLBC tree"), diagnostic.EXIT_DATA_ERR)
+    if tbl ≢ null {
+        mut decl_table.DeclTable m ← own tbl
+        run_reach_checked(opts, mut m)
     }
 
+    fail_and_exit(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no declaration table"), diagnostic.EXIT_DATA_ERR)
+}
+
+fn run_admit_checked(cli.CliOptions opts, mut decl_table.DeclTable tbl) → never {
     let boundary.BoundarySet ∪ none boundaries ← load_boundaries_or_exit(opts)
-    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let index.DeclIndex decl_index ← index.build_index_from_table(mut tbl)
     let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
     let diagnostic.Diagnostic ∪ none index_err ← resolution.error
 
@@ -158,8 +152,8 @@ fn run_admit(cli.CliOptions opts) → never {
         fail_and_exit(index_err, diagnostic.EXIT_DATA_ERR)
     }
 
-    let reach.ReachGraph graph ← reach.trace_reachable_with_boundary(llbc_tree, decl_index, resolution.resolved_ids, boundaries)
-    let admit.AdmissionReport report ← admit.admit_reachable_with_boundary(llbc_tree, decl_index, graph, admit.default_scalar_policy(), boundaries)
+    let reach.ReachGraph graph ← reach.trace_reachable_from_table(mut tbl, decl_index, resolution.resolved_ids, boundaries)
+    let admit.AdmissionReport report ← admit.admit_reachable_from_table(mut tbl, decl_index, graph, admit.default_scalar_policy(), boundaries)
     write_stdout_or_exit(admit.admission_to_json(report))
 
     if report.admitted {
@@ -169,21 +163,25 @@ fn run_admit(cli.CliOptions opts) → never {
     process.exit_process(diagnostic.EXIT_DATA_ERR)
 }
 
-fn run_inspect(cli.CliOptions opts) → never {
-    let validate.ValidationResult checked ← validate.validate_inputs(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
+fn run_admit(cli.CliOptions opts) → never {
+    let validate.StreamingValidationResult checked ← validate.validate_inputs_streaming(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
     let diagnostic.Diagnostic ∪ none input_err ← checked.error
 
     if input_err ≢ null {
         fail_and_exit(input_err, checked.exit_code)
     }
 
-    let validate.ValidatedInput ∪ none summary ← checked.summary
-    let value ∪ none llbc_tree ← checked.llbc_tree
+    let decl_table.DeclTable ∪ none tbl ← checked.table
 
-    if summary ≡ null or llbc_tree ≡ null {
-        fail_and_exit(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no summary"), diagnostic.EXIT_DATA_ERR)
+    if tbl ≢ null {
+        mut decl_table.DeclTable m ← own tbl
+        run_admit_checked(opts, mut m)
     }
 
+    fail_and_exit(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no declaration table"), diagnostic.EXIT_DATA_ERR)
+}
+
+fn run_inspect_checked(cli.CliOptions opts, validate.ValidatedInput summary, mut decl_table.DeclTable tbl) → never {
     if ¬ opts.allow_update {
         let diagnostic.Diagnostic ∪ none dest_err ← validate_destination_fresh(opts.dest)
 
@@ -193,7 +191,7 @@ fn run_inspect(cli.CliOptions opts) → never {
     }
 
     let boundary.BoundarySet ∪ none boundaries ← load_boundaries_or_exit(opts)
-    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let index.DeclIndex decl_index ← index.build_index_from_table(mut tbl)
     let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
     let diagnostic.Diagnostic ∪ none index_err ← resolution.error
 
@@ -201,15 +199,41 @@ fn run_inspect(cli.CliOptions opts) → never {
         fail_and_exit(index_err, diagnostic.EXIT_DATA_ERR)
     }
 
-    let reach.ReachGraph graph ← reach.trace_reachable_with_boundary(llbc_tree, decl_index, resolution.resolved_ids, boundaries)
+    let reach.ReachGraph graph ← reach.trace_reachable_from_table(mut tbl, decl_index, resolution.resolved_ids, boundaries)
 
     if opts.iter_borrow {
-        check_iter_borrows_or_exit(llbc_tree, decl_index, graph, summary.pointer_width)
+        let validate.ValidationResult legacy ← validate.validate_inputs(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
+
+        if legacy.error ≢ null or legacy.llbc_tree ≡ null {
+            let diagnostic.Diagnostic diag ← when legacy.error ≢ null then legacy.error else diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "failed to load LLBC tree for iterator borrow check")
+            fail_and_exit(diag, legacy.exit_code)
+        }
+
+        check_iter_borrows_or_exit(legacy.llbc_tree, decl_index, graph, summary.pointer_width)
     }
 
-    let string envelope ← diagnostic.reach_inspection_to_json(opts.input, summary.input_kind, opts.roots, resolution.resolved_ids, opts.dest, opts.record, summary.charon_version, summary.schema_version, summary.target, summary.pointer_width, summary.overflow_checks, summary.fun_decl_count, summary.type_decl_count, decl_index.counts.global_count, summary.byte_length, summary.max_depth_seen, summary.sha256, summary.digest_verified, index.inventory_to_value(decl_index), reach.reach_to_value(graph))
+    let string envelope ← diagnostic.reach_inspection_to_json_raw(opts.input, summary.input_kind, opts.roots, resolution.resolved_ids, opts.dest, opts.record, summary.charon_version, summary.schema_version, summary.target, summary.pointer_width, summary.overflow_checks, summary.fun_decl_count, summary.type_decl_count, decl_index.counts.global_count, summary.byte_length, summary.max_depth_seen, summary.sha256, summary.digest_verified, index.inventory_to_json(decl_index), reach.reach_to_json(graph))
     write_stdout_or_exit(envelope)
     process.exit_process(diagnostic.EXIT_OK)
+}
+
+fn run_inspect(cli.CliOptions opts) → never {
+    let validate.StreamingValidationResult checked ← validate.validate_inputs_streaming(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
+    let diagnostic.Diagnostic ∪ none input_err ← checked.error
+
+    if input_err ≢ null {
+        fail_and_exit(input_err, checked.exit_code)
+    }
+
+    let validate.ValidatedInput ∪ none summary ← checked.summary
+    let decl_table.DeclTable ∪ none tbl ← checked.table
+
+    if summary ≢ null and tbl ≢ null {
+        mut decl_table.DeclTable m ← own tbl
+        run_inspect_checked(opts, summary, mut m)
+    }
+
+    fail_and_exit(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no summary"), diagnostic.EXIT_DATA_ERR)
 }
 
 main {

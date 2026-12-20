@@ -14,6 +14,8 @@ import from "norma:json" let json_codec
 
 import from "norma:value"
 
+import from "./decl_table"
+
 import from "./diagnostic"
 
 @ public
@@ -57,6 +59,15 @@ class ValidatedInput {
 class ValidationResult {
     let ValidatedInput ∪ none summary
     let value ∪ none llbc_tree
+    let value ∪ none record_tree
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+@ public
+class StreamingValidationResult {
+    let ValidatedInput ∪ none summary
+    mut decl_table.DeclTable ∪ none table
     let value ∪ none record_tree
     let diagnostic.Diagnostic ∪ none error
     let int exit_code
@@ -1004,6 +1015,58 @@ fn validate_against_record(value record_root, LlbcFacts facts, int llbc_byte_len
     return ver_check
 }
 
+fn validate_record_against_facts(string record_path, LlbcFacts facts, int llbc_byte_length, string llbc_sha256, list<string> roots, int max_bytes, int max_depth) → LoadedJson {
+    let LoadedJson rec ← read_bounded_json(record_path, max_bytes, max_depth, "provenance record", false)
+
+    if rec.error ⊭ none then return rec
+
+    let value ∪ none rec_tree ← rec.tree
+
+    if rec_tree ≡ null {
+        return load_fail("intake", "invalid_json", null, "failed to load provenance record JSON", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let RecordCheck rec_check ← validate_against_record(rec_tree, facts, llbc_byte_length, llbc_sha256, roots)
+
+    if rec_check.error ⊭ none {
+        return LoadedJson { tree ← null, byte_length ← 0, max_depth_seen ← 0, sha256 ← "", error ← rec_check.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    return LoadedJson { tree ← rec_tree, byte_length ← rec.byte_length, max_depth_seen ← rec.max_depth_seen, sha256 ← rec_check.schema_version ⁇ "", error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
+@ public
+fn validate_inputs_streaming(string input_path, string ∪ none record_path, list<string> roots, int max_bytes, int max_depth) → StreamingValidationResult {
+    let decl_table.DeclTableLoadResult loaded ← decl_table.load_decl_table(input_path, max_bytes, max_depth)
+
+    if ¬ loaded.ok or loaded.table ≡ null {
+        return StreamingValidationResult { summary ← null, table ← null, record_tree ← null, error ← loaded.error, exit_code ← loaded.exit_code }
+    }
+
+    let decl_table.DeclTable tbl ← loaded.table
+    let int fun_count ← tbl.fun_slices.length()
+    let int type_count ← tbl.type_slices.length()
+    let LlbcFacts facts ← LlbcFacts { charon_version ← tbl.charon_version, target ← tbl.target, pointer_width ← tbl.pointer_width, overflow_checks ← tbl.overflow_checks, ub_checks ← tbl.ub_checks, contract_checks ← tbl.contract_checks, fun_decl_count ← fun_count, type_decl_count ← type_count, error ← null }
+    mut string ∪ none schema_ver ← null
+    mut bool digest_verified ← false
+    mut value ∪ none validated_record ← null
+
+    if record_path ≢ null {
+        let LoadedJson rec_ok ← validate_record_against_facts(record_path, facts, tbl.file_bytes, tbl.sha256, roots, max_bytes, max_depth)
+
+        if rec_ok.error ⊭ none {
+            return StreamingValidationResult { summary ← null, table ← null, record_tree ← null, error ← rec_ok.error, exit_code ← rec_ok.exit_code }
+        }
+
+        schema_ver ← rec_ok.sha256
+        digest_verified ← true
+        validated_record ← rec_ok.tree
+    }
+
+    let ValidatedInput summary ← ValidatedInput { input_kind ← "object", charon_version ← tbl.charon_version, schema_version ← schema_ver, target ← tbl.target, pointer_width ← tbl.pointer_width, overflow_checks ← tbl.overflow_checks, fun_decl_count ← fun_count, type_decl_count ← type_count, byte_length ← tbl.file_bytes, max_depth_seen ← tbl.max_depth_seen, sha256 ← tbl.sha256, digest_verified ← digest_verified }
+    return StreamingValidationResult { summary ← summary, table ← tbl, record_tree ← validated_record, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
 @ public
 fn validate_inputs(string input_path, string ∪ none record_path, list<string> roots, int max_bytes, int max_depth) → ValidationResult {
     let LoadedJson llbc ← read_bounded_json(input_path, max_bytes, max_depth, "LLBC input", true)
@@ -1029,27 +1092,15 @@ fn validate_inputs(string input_path, string ∪ none record_path, list<string> 
     mut value ∪ none validated_record ← null
 
     if record_path ≢ null {
-        let LoadedJson rec ← read_bounded_json(record_path, max_bytes, max_depth, "provenance record", false)
+        let LoadedJson rec_ok ← validate_record_against_facts(record_path, facts, llbc.byte_length, llbc.sha256, roots, max_bytes, max_depth)
 
-        if rec.error ⊭ none {
-            return ValidationResult { summary ← null, llbc_tree ← null, record_tree ← null, error ← rec.error, exit_code ← rec.exit_code }
+        if rec_ok.error ⊭ none {
+            return ValidationResult { summary ← null, llbc_tree ← null, record_tree ← null, error ← rec_ok.error, exit_code ← rec_ok.exit_code }
         }
 
-        let value ∪ none rec_tree ← rec.tree
-
-        if rec_tree ≡ null {
-            return fail_result("intake", "invalid_json", null, null, "failed to load provenance record JSON", diagnostic.EXIT_DATA_ERR)
-        }
-
-        let RecordCheck rec_check ← validate_against_record(rec_tree, facts, llbc.byte_length, llbc.sha256, roots)
-
-        if rec_check.error ⊭ none {
-            return ValidationResult { summary ← null, llbc_tree ← null, record_tree ← null, error ← rec_check.error, exit_code ← diagnostic.EXIT_DATA_ERR }
-        }
-
-        schema_ver ← rec_check.schema_version
+        schema_ver ← rec_ok.sha256
         digest_verified ← true
-        validated_record ← rec_tree
+        validated_record ← rec_ok.tree
     }
 
     let ValidatedInput summary ← ValidatedInput { input_kind ← "object", charon_version ← facts.charon_version, schema_version ← schema_ver, target ← facts.target, pointer_width ← facts.pointer_width, overflow_checks ← facts.overflow_checks, fun_decl_count ← facts.fun_decl_count, type_decl_count ← facts.type_decl_count, byte_length ← llbc.byte_length, max_depth_seen ← llbc.max_depth_seen, sha256 ← llbc.sha256, digest_verified ← digest_verified }
@@ -1057,6 +1108,8 @@ fn validate_inputs(string input_path, string ∪ none record_path, list<string> 
 }
 
 +++ faber test
+import from "./decl_table"
+
 import from "./diagnostic"
 
 describe "JSON pre-scan depth and truncation bounds" {
