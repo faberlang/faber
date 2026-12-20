@@ -88,7 +88,7 @@ class ArgBuilder {
 
 @ public
 fn usage_text() → string {
-    return "usage: charon-import <inspect|reach|admit|translate|import> --input <llbc-json> --root <item> [--root <item>...] [--export <item>...] [--boundary <file.json>...] [--library-home <dir>] --dest <dir> [--record <provenance-json>] [--package-name <name>] [--profile <scalar|calendar|lexer|alignment|hamming|closure>] [--mode <strict|checked>] [--adapter-map <registry-json>] [--notice <path>] [--iter-borrow] [--elide-temps] [--inventory] [--allow-update] [--max-bytes <bytes>] [--max-depth <depth>] | charon-import diff --previous <dir> --candidate <dir> [--format <json|markdown>]"
+    return "usage: charon-import <inspect|reach|admit|translate|import> --input <llbc-json> --root <item> [--root <item>...] [--export <item>...] [--boundary <file.json>...] [--library-home <dir>] --dest <dir> [--record <provenance-json>] [--package-name <name>] [--profile <scalar|calendar|lexer|alignment|hamming|closure|unified>] [--mode <strict|checked>] [--adapter-map <registry-json>] [--notice <path>] [--iter-borrow] [--elide-temps] [--inventory] [--allow-update] [--max-bytes <bytes>] [--max-depth <depth>] | charon-import diff --previous <dir> --candidate <dir> [--format <json|markdown>]"
 }
 
 fn is_blank(string s) → bool {
@@ -180,7 +180,7 @@ fn apply_package_name(mut ArgBuilder b, string value_text) → void {
 }
 
 fn is_supported_profile(string profile) → bool {
-    return profile ≡ "scalar" or profile ≡ "calendar" or profile ≡ "lexer" or profile ≡ "alignment" or profile ≡ "hamming" or profile ≡ "closure"
+    return profile ≡ "scalar" or profile ≡ "calendar" or profile ≡ "lexer" or profile ≡ "alignment" or profile ≡ "hamming" or profile ≡ "closure" or profile ≡ "unified"
 }
 
 fn apply_export(mut ArgBuilder b, string value_text) → void {

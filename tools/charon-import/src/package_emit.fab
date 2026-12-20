@@ -144,6 +144,12 @@ class RootSelection {
 }
 
 @ public
+class ExtraGeneratedFile {
+    let string rel_path
+    let string content
+}
+
+@ public
 class EmitRequest {
     let string package_name
     let string dest
@@ -159,6 +165,7 @@ class EmitRequest {
     let string ∪ none faber_bin
     let boundary.BoundarySet ∪ none boundaries = null
     let string ∪ none library_home = null
+    let list<ExtraGeneratedFile> extra_files = []
 }
 
 @ public
@@ -866,7 +873,7 @@ fn cleanup_dir(string dir_path) → void {
     }
 }
 
-fn write_staged_files(string stage_dir, string manifest, string generated_src, string report_json, string inventory_json) → string ∪ none {
+fn write_staged_files(string stage_dir, string manifest, string generated_src, string report_json, string inventory_json, list<ExtraGeneratedFile> extra_files) → string ∪ none {
     let string src_dir ← fs.join([stage_dir, "src"])
     let string adapters_dir ← fs.join([stage_dir, ADAPTERS_DIR_REL])
 
@@ -875,7 +882,16 @@ fn write_staged_files(string stage_dir, string manifest, string generated_src, s
         fs.create_dir(src_dir)
         fs.create_dir(adapters_dir)
         fs.write_file(fs.join([stage_dir, MANIFEST_FILE_NAME]), manifest)
-        fs.write_file(fs.join([stage_dir, GENERATED_REL]), generated_src)
+
+        if extra_files.length() ≻ 0 {
+            for from extra_files let ef {
+                fs.write_file(fs.join([stage_dir, ef.rel_path]), ef.content)
+            }
+        }
+        else {
+            fs.write_file(fs.join([stage_dir, GENERATED_REL]), generated_src)
+        }
+
         fs.write_file(fs.join([stage_dir, REPORT_FILE_NAME]), report_json)
         fs.write_file(fs.join([stage_dir, INVENTORY_FILE_NAME]), inventory_json)
         return null
@@ -899,6 +915,15 @@ fn summarize_check_output(string stderr_text, string stdout_text, int status) �
     }
 
     return "faber check --lower failed with exit status §"(status)
+}
+
+fn run_faber_format(string faber_bin, string stage_dir) → void {
+    do {
+        let value ? ← process.capture([faber_bin, "format", "--write", stage_dir])
+    }
+    catch err {
+        let _ ? ← err
+    }
 }
 
 fn run_faber_check(string faber_bin, string stage_dir, string ∪ none library_home) → CheckOutcome {
@@ -928,7 +953,7 @@ fn run_faber_check(string faber_bin, string stage_dir, string ∪ none library_h
     }
 }
 
-fn promote_staged_dir(StageLocation loc, string clean_dest) → string ∪ none {
+fn promote_staged_dir(StageLocation loc, string clean_dest, list<ExtraGeneratedFile> extra_files) → string ∪ none {
     if dest_is_occupied(clean_dest) {
         return "destination already exists: §"(clean_dest)
     }
@@ -955,11 +980,11 @@ fn promote_staged_dir(StageLocation loc, string clean_dest) → string ∪ none 
     }
     catch rename_err {
         let _ ? ← rename_err
-        return copy_promote_cross_device(loc.stage_dir, clean_dest)
+        return copy_promote_cross_device(loc.stage_dir, clean_dest, extra_files)
     }
 }
 
-fn copy_promote_cross_device(string stage_dir, string clean_dest) → string ∪ none {
+fn copy_promote_cross_device(string stage_dir, string clean_dest, list<ExtraGeneratedFile> extra_files) → string ∪ none {
     let string parent_dir ← fs.parent(clean_dest)
     let string sib_stage ← unique_stage_path(parent_dir, ".charon-import-promote-")
 
@@ -968,7 +993,16 @@ fn copy_promote_cross_device(string stage_dir, string clean_dest) → string ∪
         fs.create_dir(fs.join([sib_stage, "src"]))
         fs.create_dir(fs.join([sib_stage, ADAPTERS_DIR_REL]))
         fs.copy(fs.join([stage_dir, MANIFEST_FILE_NAME]), fs.join([sib_stage, MANIFEST_FILE_NAME]))
-        fs.copy(fs.join([stage_dir, GENERATED_REL]), fs.join([sib_stage, GENERATED_REL]))
+
+        if extra_files.length() ≻ 0 {
+            for from extra_files let ef {
+                fs.copy(fs.join([stage_dir, ef.rel_path]), fs.join([sib_stage, ef.rel_path]))
+            }
+        }
+        else {
+            fs.copy(fs.join([stage_dir, GENERATED_REL]), fs.join([sib_stage, GENERATED_REL]))
+        }
+
         fs.copy(fs.join([stage_dir, REPORT_FILE_NAME]), fs.join([sib_stage, REPORT_FILE_NAME]))
         fs.copy(fs.join([stage_dir, INVENTORY_FILE_NAME]), fs.join([sib_stage, INVENTORY_FILE_NAME]))
 
@@ -1033,12 +1067,23 @@ fn emit_verified_package(EmitRequest req) → EmitResult {
 
     let list<string> exported ← collect_exported_names(req.item_names)
     let string manifest ← render_library_manifest(req.package_name, req.locale, req.tool_settings.faber_targets)
-    let list<GeneratedFileDigest> file_digests ← sort_file_digests([GeneratedFileDigest { path ← MANIFEST_FILE_NAME, byte_length ← utf8_byte_length(manifest), sha256 ← sha256_hex_text(manifest) }, GeneratedFileDigest { path ← GENERATED_REL, byte_length ← utf8_byte_length(req.generated_source), sha256 ← sha256_hex_text(req.generated_source) }])
+    mut list<GeneratedFileDigest> raw_digests ← [GeneratedFileDigest { path ← MANIFEST_FILE_NAME, byte_length ← utf8_byte_length(manifest), sha256 ← sha256_hex_text(manifest) }]
+
+    if req.extra_files.length() ≻ 0 {
+        for from req.extra_files let ef {
+            raw_digests.append(GeneratedFileDigest { path ← ef.rel_path, byte_length ← utf8_byte_length(ef.content), sha256 ← sha256_hex_text(ef.content) })
+        }
+    }
+    else {
+        raw_digests.append(GeneratedFileDigest { path ← GENERATED_REL, byte_length ← utf8_byte_length(req.generated_source), sha256 ← sha256_hex_text(req.generated_source) })
+    }
+
+    let list<GeneratedFileDigest> file_digests ← sort_file_digests(raw_digests)
     let string report_json ← build_import_report_json(req, file_digests)
     let string inventory_json ← build_inventory_json(req, file_digests)
     let string report_sha256 ← sha256_hex_text(report_json)
     let StageLocation loc ← pick_stage_location(clean_dest)
-    let string ∪ none write_err ← write_staged_files(loc.stage_dir, manifest, req.generated_source, report_json, inventory_json)
+    let string ∪ none write_err ← write_staged_files(loc.stage_dir, manifest, req.generated_source, report_json, inventory_json, req.extra_files)
 
     if write_err ≢ null {
         cleanup_dir(loc.stage_dir)
@@ -1046,6 +1091,39 @@ fn emit_verified_package(EmitRequest req) → EmitResult {
     }
 
     let string faber_bin ← when req.faber_bin ≢ null then req.faber_bin else "faber"
+    run_faber_format(faber_bin, loc.stage_dir)
+    mut list<GeneratedFileDigest> final_digests ← [GeneratedFileDigest { path ← MANIFEST_FILE_NAME, byte_length ← utf8_byte_length(manifest), sha256 ← sha256_hex_text(manifest) }]
+
+    do {
+        if req.extra_files.length() ≻ 0 {
+            for from req.extra_files let ef {
+                let string fmt_txt ← fs.read_file<string>(fs.join([loc.stage_dir, ef.rel_path]))
+                final_digests.append(GeneratedFileDigest { path ← ef.rel_path, byte_length ← utf8_byte_length(fmt_txt), sha256 ← sha256_hex_text(fmt_txt) })
+            }
+        }
+        else {
+            let string fmt_txt ← fs.read_file<string>(fs.join([loc.stage_dir, GENERATED_REL]))
+            final_digests.append(GeneratedFileDigest { path ← GENERATED_REL, byte_length ← utf8_byte_length(fmt_txt), sha256 ← sha256_hex_text(fmt_txt) })
+        }
+    }
+    catch read_err {
+        let _ ? ← read_err
+        final_digests ← copy file_digests
+    }
+
+    let list<GeneratedFileDigest> sorted_final ← sort_file_digests(final_digests)
+    let string final_report_json ← build_import_report_json(req, sorted_final)
+    let string final_inv_json ← build_inventory_json(req, sorted_final)
+    let string final_report_sha ← sha256_hex_text(final_report_json)
+
+    do {
+        fs.write_file(fs.join([loc.stage_dir, REPORT_FILE_NAME]), final_report_json)
+        fs.write_file(fs.join([loc.stage_dir, INVENTORY_FILE_NAME]), final_inv_json)
+    }
+    catch rw_err {
+        let _ ? ← rw_err
+    }
+
     let CheckOutcome checked ← run_faber_check(faber_bin, loc.stage_dir, req.library_home)
 
     if ¬ checked.ok {
@@ -1058,14 +1136,14 @@ fn emit_verified_package(EmitRequest req) → EmitResult {
         return emit_failure(req.package_name, clean_dest, STAGE_EMIT, REASON_DEST_EXISTS, "destination already exists: §"(clean_dest), diagnostic.EXIT_USAGE)
     }
 
-    let string ∪ none promo_err ← promote_staged_dir(loc, clean_dest)
+    let string ∪ none promo_err ← promote_staged_dir(loc, clean_dest, req.extra_files)
 
     if promo_err ≢ null {
         cleanup_dir(loc.stage_dir)
         return emit_failure(req.package_name, clean_dest, STAGE_EMIT, REASON_PROMOTE_IO, promo_err, diagnostic.EXIT_IO)
     }
 
-    return EmitResult { ok ← true, package_name ← req.package_name, dest ← clean_dest, report_path ← fs.join([clean_dest, REPORT_FILE_NAME]), generated_files ← file_digests, exported_names ← exported, report_sha256 ← report_sha256, report_json ← report_json, error ← null, exit_code ← diagnostic.EXIT_OK }
+    return EmitResult { ok ← true, package_name ← req.package_name, dest ← clean_dest, report_path ← fs.join([clean_dest, REPORT_FILE_NAME]), generated_files ← sorted_final, exported_names ← exported, report_sha256 ← final_report_sha, report_json ← final_report_json, error ← null, exit_code ← diagnostic.EXIT_OK }
 }
 
 +++ faber test

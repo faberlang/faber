@@ -36,6 +36,8 @@ import from "./admit_iter_borrow"
 
 import from "./alignment_import"
 
+import from "./body_lower"
+
 import from "./boundary"
 
 import from "./calendar_import"
@@ -48,13 +50,19 @@ import from "./diagnostic"
 
 import from "./elide_temps"
 
+import from "./emit_faber"
+
 import from "./generics"
+
+import from "./global_lower"
 
 import from "./hamming_import"
 
 import from "./index"
 
 import from "./inventory"
+
+import from "./ir_decode"
 
 import from "./lexer_import"
 
@@ -71,6 +79,8 @@ import from "./naming"
 import from "./package_emit"
 
 import from "./reach"
+
+import from "./type_lower"
 
 import from "./validate"
 
@@ -602,10 +612,23 @@ fn emit_via_inventory(cli.CliOptions opts, package_emit.EmitRequest req, value �
     }
 
     let string manifest ← package_emit.render_library_manifest(req.package_name, req.locale, req.tool_settings.faber_targets)
-    let list<package_emit.GeneratedFileDigest> file_digests ← [package_emit.GeneratedFileDigest { path ← package_emit.MANIFEST_FILE_NAME, byte_length ← utf8_byte_len(manifest), sha256 ← sha256_hex_text(manifest) }, package_emit.GeneratedFileDigest { path ← package_emit.GENERATED_REL, byte_length ← utf8_byte_len(req.generated_source), sha256 ← sha256_hex_text(req.generated_source) }]
+    mut list<package_emit.GeneratedFileDigest> file_digests ← [package_emit.GeneratedFileDigest { path ← package_emit.MANIFEST_FILE_NAME, byte_length ← utf8_byte_len(manifest), sha256 ← sha256_hex_text(manifest) }]
+    mut list<inventory.GeneratedFileInput> gen_files ← [inventory.GeneratedFileInput { rel_path ← package_emit.MANIFEST_FILE_NAME, content ← manifest, origin_id ← null }]
+
+    if req.extra_files.length() ≻ 0 {
+        for from req.extra_files let ef {
+            file_digests.append(package_emit.GeneratedFileDigest { path ← ef.rel_path, byte_length ← utf8_byte_len(ef.content), sha256 ← sha256_hex_text(ef.content) })
+            gen_files.append(inventory.GeneratedFileInput { rel_path ← ef.rel_path, content ← ef.content, origin_id ← null })
+        }
+    }
+    else {
+        file_digests.append(package_emit.GeneratedFileDigest { path ← package_emit.GENERATED_REL, byte_length ← utf8_byte_len(req.generated_source), sha256 ← sha256_hex_text(req.generated_source) })
+        gen_files.append(inventory.GeneratedFileInput { rel_path ← package_emit.GENERATED_REL, content ← req.generated_source, origin_id ← null })
+    }
+
     let string report_json ← package_emit.build_import_report_json(req, file_digests)
     let string report_sha256 ← sha256_hex_text(report_json)
-    let list<inventory.GeneratedFileInput> gen_files ← [inventory.GeneratedFileInput { rel_path ← package_emit.MANIFEST_FILE_NAME, content ← manifest, origin_id ← null }, inventory.GeneratedFileInput { rel_path ← package_emit.GENERATED_REL, content ← req.generated_source, origin_id ← null }, inventory.GeneratedFileInput { rel_path ← package_emit.REPORT_FILE_NAME, content ← report_json, origin_id ← null }]
+    gen_files.append(inventory.GeneratedFileInput { rel_path ← package_emit.REPORT_FILE_NAME, content ← report_json, origin_id ← null })
     let inventory.InventoryRequest inv_req ← inventory.InventoryRequest { package_name ← req.package_name, dest ← req.dest, locale ← req.locale, tool_name ← req.tool_settings.tool_name, tool_version ← req.tool_settings.tool_version, origins ← origins, generated_files ← gen_files, item_names ← req.item_names, reach_graph ← req.reach_graph, adapter_report ← req.adapter_report, explicit_item_origins ← empty, strict_provenance ← false, allow_update ← opts.allow_update, source_llbc_sha256 ← req.source_identity.llbc_sha256, charon_version ← req.source_identity.charon_version, boundaries ← req.boundaries }
     let inventory.InventoryResult inv_res ← inventory.emit_package_with_inventory(inv_req)
 
@@ -801,6 +824,127 @@ fn run_scalar_translate(cli.CliOptions opts, validate.ValidatedInput summary, va
     return translate_ok(opts.command, emitted.package_name, emitted.dest, emitted.report_path, opts.roots, resolved_ids, emitted.exported_names, file_paths_of(emitted.generated_files), emitted.report_sha256)
 }
 
+fn parse_fun_def_ids(list<string> resolved_ids) → list<int> {
+    mut list<int> out ← []
+
+    for from resolved_ids let rid {
+        if rid.starts_with("fun:") {
+            let string num_str ← rid.slice(4, rid.length()) ⊥ ""
+            let int parsed ↤ num_str ⊥ -1
+
+            if parsed ≽ 0 {
+                out.append(parsed)
+            }
+        }
+    }
+
+    return out
+}
+
+fn block_has_non_scalar_cf(ir_decode.IrBlock blk) → bool {
+    for from blk.stmts let st {
+        if st.kind ≡ "loop" or st.kind ≡ "switch" or st.kind ≡ "break" or st.kind ≡ "continue" {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn should_try_unified_core(cli.CliOptions opts, diagnostic.Diagnostic scalar_diag, mut decl_table.DeclTable tbl, list<string> resolved_ids) → bool {
+    let string ∪ none prof ← opts.profile
+
+    if prof ≢ null and prof ≡ "scalar" then return false
+
+    if opts.mode ≢ null and (opts.mode ≡ "strict" or opts.mode ≡ "checked") then return false
+
+    let string r ← scalar_diag.reason
+    let string msg ← scalar_diag.message
+
+    # Preserve `#430` scalar controls refusals on straight-line single-root wrapping/shift/bounds-check
+    # panic probes unless the root uses unified control flow (`Loop`/`Switch`/`Break`/`Continue`) or
+    # the caller explicitly selects `--profile unified`.
+    if r ≡ "opaque_foreign_call" and resolved_ids.length() ≡ 1 {
+        let bool is_ctrl_msg ← msg.contains("wrapping_add") or msg.contains("wrapping_sub") or msg.contains("wrapping_mul") or msg.contains("panic_const_shl_overflow") or msg.contains("panic_const_shr_overflow") or msg.contains("panic_bounds_check")
+
+        if is_ctrl_msg {
+            let list<int> fids ← parse_fun_def_ids(resolved_ids)
+
+            if fids.length() ≡ 1 {
+                mut ir_decode.IrEnv ir_env ← ir_decode.build_env_from_table(mut tbl)
+                let ir_decode.IrFunDecl ∪ none fd ← ir_decode.get_fun_decl(mut ir_env, fids[0])
+
+                if fd ≢ null {
+                    let ir_decode.IrBlock ∪ none fbody ← fd.body
+
+                    if fbody ≢ null and ¬ block_has_non_scalar_cf(fbody) {
+                        return false
+                    }
+                }
+            }
+        }
+    }
+
+    if r ≡ "unsupported_binop" or r ≡ "unsupported_shift" then return false
+
+    return true
+}
+
+fn run_unified_translate(cli.CliOptions opts, validate.ValidatedInput summary, value ∪ none record_tree, mut decl_table.DeclTable tbl, index.DeclIndex decl_index, list<string> resolved_ids, boundary.BoundarySet ∪ none boundaries) → TranslateOutcome {
+    let list<int> root_fids ← parse_fun_def_ids(resolved_ids)
+
+    if root_fids.length() ≡ 0 {
+        return translate_fail(opts.command, diagnostic.make_diagnostic("lower", "empty_selection", null, null, "unified lowering requires at least one resolved function root"), diagnostic.EXIT_DATA_ERR)
+    }
+
+    let ir_decode.IrEnv ir_env ← ir_decode.build_env_from_table(mut tbl)
+    let bool strict_flag ← opts.mode ≢ null and opts.mode ≡ "strict"
+    mut body_lower.CoreLowerEnv cenv ← body_lower.new_core_env(ir_env, ¬ strict_flag, strict_flag)
+    let emit_faber.EmitUnitResult emitted_ir ← emit_faber.emit_lowered_unit(mut cenv, root_fids, true)
+
+    if ¬ emitted_ir.ok {
+        let diagnostic.Diagnostic diag ← when emitted_ir.diagnostics.length() ≻ 0 then emitted_ir.diagnostics[0] else diagnostic.make_diagnostic("lower", "lowering_failed", opts.roots[0], null, "unified lowering core failed")
+        return translate_fail(opts.command, diag, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let naming.ItemNameTable item_names ← emit_faber.build_item_name_table(cenv, root_fids)
+    mut list<string> body_ids ← []
+
+    for from cenv.fun_order let fn_item {
+        body_ids.append(fn_item.typed_id)
+    }
+
+    let reach.ReachCounts rcounts ← reach.ReachCounts { body_count ← body_ids.length(), external_obligation_count ← 0, intrinsic_count ← 0, missing_definition_count ← 0, unsupported_reference_count ← 0, blocker_count ← 0, node_count ← body_ids.length(), edge_count ← 0 }
+    let reach.ReachGraph ok_graph ← reach.ReachGraph { roots ← resolved_ids, nodes ← [], edges ← [], bodies ← body_ids, blockers ← [], counts ← rcounts, complete ← true }
+    let admit.AdmissionReport ok_adm ← admit.AdmissionReport { admitted ← true, policy_name ← "unified-core", checked_items ← body_ids, refusals ← [], diagnostics ← [] }
+    mut list<package_emit.ExtraGeneratedFile> extra ← []
+
+    if emitted_ir.is_multi_module {
+        for from emitted_ir.modules let m {
+            extra.append(package_emit.ExtraGeneratedFile { rel_path ← m.rel_path, content ← m.source })
+        }
+    }
+
+    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
+    let string pkg_name ← package_emit.derive_package_name(opts.package_name, src_id.crate_name, opts.roots)
+    let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", opts.max_bytes, opts.max_depth, "unified-core")
+    let list<package_emit.RootSelection> root_sels ← build_root_selections(opts.roots, resolved_ids)
+    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← pkg_name, dest ← opts.dest, locale ← "en", selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← item_names, reach_graph ← ok_graph, admission_report ← ok_adm, adapter_report ← null, generated_source ← emitted_ir.primary_source, faber_bin ← null, boundaries ← boundaries, library_home ← opts.library_home, extra_files ← extra }
+
+    if opts.allow_update or opts.notice ≢ null or opts.write_inventory {
+        return emit_via_inventory(opts, req, record_tree, resolved_ids)
+    }
+
+    let package_emit.EmitResult emitted ← package_emit.emit_verified_package(req)
+
+    if ¬ emitted.ok {
+        let diagnostic.Diagnostic diag ← when emitted.error ≢ null then emitted.error else diagnostic.make_diagnostic("emit", "emit_failed", pkg_name, null, "failed to emit verified library package")
+        return translate_fail(opts.command, diag, emitted.exit_code)
+    }
+
+    return translate_ok(opts.command, emitted.package_name, emitted.dest, emitted.report_path, opts.roots, resolved_ids, emitted.exported_names, file_paths_of(emitted.generated_files), emitted.report_sha256)
+}
+
 fn run_translate_checked(cli.CliOptions opts, validate.ValidatedInput summary, value ∪ none record_tree, mut decl_table.DeclTable tbl) → TranslateOutcome {
     let index.DeclIndex decl_index ← index.build_index_from_table(mut tbl)
     let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
@@ -817,6 +961,12 @@ fn run_translate_checked(cli.CliOptions opts, validate.ValidatedInput summary, v
     }
 
     let boundary.BoundarySet ∪ none boundaries ← when bnd_load.boundary_set.active then bnd_load.boundary_set else null
+
+    # Explicit `--profile unified` routes directly through the streaming DeclTable unified core.
+    if opts.profile ≢ null and opts.profile ≡ "unified" {
+        return run_unified_translate(opts, summary, record_tree, mut tbl, decl_index, resolution.resolved_ids, boundaries)
+    }
+
     let reach.ReachGraph graph ← reach.trace_reachable_from_table(mut tbl, decl_index, resolution.resolved_ids, boundaries)
     mut list<string> reach_ids ← copy resolution.resolved_ids
 
@@ -826,6 +976,7 @@ fn run_translate_checked(cli.CliOptions opts, validate.ValidatedInput summary, v
 
     let value subset_tree ← decl_table.build_subset_llbc_value(mut tbl, reach_ids)
     let index.DeclIndex eff_index ← when decl_index.index_mode ≡ index.INDEX_MODE_FULL then decl_index else index.build_index(subset_tree)
+    mut list<string> eff_resolved ← copy resolution.resolved_ids
 
     if decl_index.index_mode ≢ index.INDEX_MODE_FULL {
         let index.RootResolution eff_res ← index.resolve_roots(eff_index, opts.roots)
@@ -835,17 +986,27 @@ fn run_translate_checked(cli.CliOptions opts, validate.ValidatedInput summary, v
             return translate_fail(opts.command, eff_err, diagnostic.EXIT_DATA_ERR)
         }
 
-        return run_scalar_translate(opts, summary, subset_tree, record_tree, eff_index, eff_res.resolved_ids)
+        eff_resolved ← eff_res.resolved_ids
     }
 
-    return run_scalar_translate(opts, summary, subset_tree, record_tree, eff_index, resolution.resolved_ids)
+    let TranslateOutcome scalar_res ← run_scalar_translate(opts, summary, subset_tree, record_tree, eff_index, eff_resolved)
+
+    if scalar_res.ok {
+        return scalar_res
+    }
+
+    if scalar_res.error ≢ null and should_try_unified_core(opts, scalar_res.error, mut tbl, resolution.resolved_ids) {
+        return run_unified_translate(opts, summary, record_tree, mut tbl, decl_index, resolution.resolved_ids, boundaries)
+    }
+
+    return scalar_res
 }
 
 @ public
 fn run_translate_cli(cli.CliOptions opts) → TranslateOutcome {
     let string ∪ none profile ← opts.profile
 
-    if profile ≢ null and profile ≢ "scalar" {
+    if profile ≢ null and profile ≢ "scalar" and profile ≢ "unified" {
         return run_profile_translate(opts, profile)
     }
 

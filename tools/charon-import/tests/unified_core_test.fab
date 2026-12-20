@@ -1,0 +1,209 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end CLI verification for the unified composable core IR lowerer (Issue #740).
+# Builds/uses native CLIF `charon-import` (overridable via `CHARON_IMPORT_BIN`),
+# translates all 5 Wave 2-3 fixture crates through the live CLI entry point,
+# verifies `faber check --lower` (inside translate) and `faber format --check`,
+# verifies CLIF execution parity against exact rustc reference outputs, and
+# verifies fail-closed diagnostics on custom `impl Drop`, raw unions, `Cell`,
+# raw pointer fields, unsized tails, and `--mode strict`.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 }) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command: §"(argv.join(" "))
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn require_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn expect_translate_ok(string bin, list<string> args, string dest, string label) → void ⇥ string {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≢ 0 {
+        throw "§ translate failed (exit §):\nstdout: §\nstderr: §"(label, res.status, res.stdout, res.stderr)
+    }
+
+    let json doc ← json_codec.parse(res.stdout.trim())
+    let value obj ← doc ↦ value
+    require_true(value.get(obj, "ok") ↦ bool ⊥ false, label + " ok")
+    require_true(value.get(obj, "verified") ↦ bool ⊥ false, label + " verified")
+
+    let RunResult fmt ← run_cmd(["faber", "format", "--check", dest])
+    require_true(fmt.status ≡ 0, label + " format --check exit 0")
+}
+
+fn expect_refused(string bin, list<string> args, string dest, string expected_reason, string label) → void ⇥ string {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≡ 0 {
+        throw "§ unexpectedly succeeded:\nstdout: §"(label, res.stdout)
+    }
+
+    require_true(¬ fs.exists(dest), label + " left no partial dest")
+    let json doc ← json_codec.parse(res.stderr.trim())
+    let value obj ← doc ↦ value
+    let string got ← value.get(obj, "reason") ↦ string ⊥ ""
+    require_true(got ≡ expected_reason, "§ expected reason `§`, got `§`"(label, expected_reason, got))
+}
+
+fn check_driver_output(string driver_path, string content, string expected, string label) → void ⇥ string {
+    do {
+        fs.write_file(driver_path, content)
+    }
+    catch err {
+        throw "failed to write driver §: §"(driver_path, err)
+    }
+
+    let RunResult res ← run_cmd(["fsh", driver_path])
+
+    if res.status ≢ 0 {
+        throw "§ CLIF run failed (exit §): §"(label, res.status, res.stderr)
+    }
+
+    let string got ← res.stdout.trim()
+    require_true(got ≡ expected, "§ parity expected `§`, got `§`"(label, expected, got))
+}
+
+fn cleanup_temp(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn resolve_binary(string tmp_dir) → string ⇥ string {
+    let string env_bin ← process.read_env("CHARON_IMPORT_BIN") ⁇ ""
+
+    if env_bin.length() ≻ 0 and fs.exists(env_bin) {
+        return env_bin
+    }
+
+    let string out_dir ← fs.join([tmp_dir, "bin"])
+    do {
+        fs.create_dir(out_dir)
+    }
+    catch err {
+        throw "failed to create build dir: §"(err)
+    }
+
+    let RunResult build ← run_cmd(["faber", "build", "--target", "clif", "--out-dir", out_dir, "tools/charon-import/src/main.fab"])
+
+    if build.status ≢ 0 {
+        throw "failed to build native CLIF charon-import: §"(build.stderr)
+    }
+
+    return fs.join([out_dir, "charon-import"])
+}
+
+fn verify_wave23_parity(string bin, string tmp_dir) → void ⇥ string {
+    let string st_dest ← fs.join([tmp_dir, "structs"])
+    expect_translate_ok(bin, ["--input", "fixtures/charon/structs/structs.llbc.json", "--root", "charon_structs_fixture::make_rect", "--root", "charon_structs_fixture::rect_summary", "--root", "charon_structs_fixture::translate_and_resize", "--root", "charon_structs_fixture::swap_point_xy", "--root", "charon_structs_fixture::id_marker"], st_dest, "structs")
+    check_driver_output(fs.join([tmp_dir, "structs_driver.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./structs/src/generated" let s↵↵main {↵    mut s.Rect r ← s.make_rect(3, -5, 10, 20, 7)↵    let i32 sum ← s.rect_summary(r)↵    mut s.Rect r2 ← s.translate_and_resize(mut r, 4, 9)↵    let i32 sum2 ← s.rect_summary(r2)↵    let s.Point p ← s.swap_point_xy(mut r2.origin)↵    let s.Marker m ← s.id_marker(s.Marker {})↵    console.out ⇇ "§,§,§,§\n"(sum, sum2, p.x, p.y)↵    let _ ? ← m↵}↵», "35,41,-5,7", "structs")
+    console.out ⇇ "ok 1/6 structs (translate + format + CLIF parity)\n"
+
+    let string gl_dest ← fs.join([tmp_dir, "globals"])
+    expect_translate_ok(bin, ["--input", "fixtures/charon/globals/globals.llbc.json", "--root", "charon_globals_fixture::calendar_century_year", "--root", "charon_globals_fixture::opcode_width", "--root", "charon_globals_fixture::op_code_at"], gl_dest, "globals")
+    check_driver_output(fs.join([tmp_dir, "globals_driver.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./globals/src/lib" let g↵↵main {↵    console.out ⇇ "§,§,§,§\n"(g.calendar_century_year(2024), g.opcode_width(0), g.opcode_width(5), g.op_code_at(2))↵}↵», "2921900,1,32,3", "globals")
+    console.out ⇇ "ok 2/6 globals (multi-module translate + format + CLIF parity)\n"
+
+    let string ms_dest ← fs.join([tmp_dir, "mut_self"])
+    expect_translate_ok(bin, ["--input", "fixtures/charon/mut_self/mut_self.llbc.json", "--root", "charon_mut_self_fixture::run_emitter"], ms_dest, "mut_self")
+    check_driver_output(fs.join([tmp_dir, "mut_self_driver.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./mut_self/src/generated" let m↵↵main {↵    console.out ⇇ "§,§\n"(m.run_emitter(0, 10), m.run_emitter(4, 7))↵}↵», "0,1538", "mut_self")
+    console.out ⇇ "ok 3/6 mut_self (translate + format + CLIF parity)\n"
+
+    let string cf_dest ← fs.join([tmp_dir, "control_flow"])
+    expect_translate_ok(bin, ["--input", "fixtures/charon/control_flow/control_flow.llbc.json", "--root", "charon_control_flow_fixture::nested_break_continue_outer", "--root", "charon_control_flow_fixture::three_level_break", "--root", "charon_control_flow_fixture::classify_i32", "--root", "charon_control_flow_fixture::classify_u32", "--root", "charon_control_flow_fixture::classify_u8", "--root", "charon_control_flow_fixture::classify_char"], cf_dest, "control_flow")
+    check_driver_output(fs.join([tmp_dir, "cf_driver.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./control_flow/src/generated" let cf↵↵main {↵    console.out ⇇ "§,§,§,§,§,§\n"(cf.nested_break_continue_outer(5, 2), cf.three_level_break(4, 110), cf.classify_i32(32), cf.classify_u32(18), cf.classify_u8(50), cf.classify_char(101))↵}↵», "142,-1,40,300,2,1", "control_flow")
+    console.out ⇇ "ok 4/6 control_flow (multi-level Break/Continue + SwitchInt CLIF parity)\n"
+
+    let string en_dest ← fs.join([tmp_dir, "enums"])
+    expect_translate_ok(bin, ["--input", "fixtures/charon/enums/enums.llbc.json", "--root", "charon_enums_fixture::op_precedence", "--root", "charon_enums_fixture::eval_expr"], en_dest, "enums")
+    mut string en_src ← ""
+    do {
+        en_src ← fs.read_file<string>(fs.join([en_dest, "src/generated.fab"]))
+    }
+    catch err {
+        throw "failed to read enums generated.fab: §"(err)
+    }
+
+    let string en_driver ← en_src + "\nmain {\n    let i32 p1 ← op_precedence(variant Add)\n    let i32 p2 ← op_precedence(variant Mul)\n    let Expr expr ← variant Bin { op ← variant Mul, lhs ← variant Bin { op ← variant Add, lhs ← variant Lit { f0 ← 3 }, rhs ← variant Lit { f0 ← 4 } }, rhs ← variant Neg { f0 ← variant Lit { f0 ← 2 } } }\n    let i64 val ← eval_expr(expr)\n    print \"§,§,§\"(p1, p2, val)\n}\n"
+    check_driver_output(fs.join([tmp_dir, "enums_driver.fab"]), en_driver, "1,2,-14", "enums")
+    console.out ⇇ "ok 5/6 enums (Box<Self> recursive match + CLIF parity)\n"
+}
+
+fn verify_negative_controls(string bin, string tmp_dir) → void ⇥ string {
+    expect_refused(bin, ["--profile", "unified", "--input", "fixtures/charon/controls/controls.llbc.json", "--root", "charon_controls_fixture::observable_drop"], fs.join([tmp_dir, "neg_drop"]), "nontrivial_drop", "custom impl Drop")
+    expect_refused(bin, ["--mode", "strict", "--input", "fixtures/charon/controls/controls.llbc.json", "--root", "charon_controls_fixture::checked_add_u32"], fs.join([tmp_dir, "neg_strict"]), "nontrivial_unwind", "strict checked_add_u32")
+    expect_refused(bin, ["--input", "fixtures/charon/structs/structs.llbc.json", "--root", "charon_structs_fixture::neg_union"], fs.join([tmp_dir, "neg_union"]), "unsupported_union_type", "raw union")
+    expect_refused(bin, ["--input", "fixtures/charon/structs/structs.llbc.json", "--root", "charon_structs_fixture::neg_cell"], fs.join([tmp_dir, "neg_cell"]), "shared_mutation", "Cell interior mutability")
+    expect_refused(bin, ["--input", "fixtures/charon/structs/structs.llbc.json", "--root", "charon_structs_fixture::neg_raw_ptr"], fs.join([tmp_dir, "neg_ptr"]), "unsupported_field_type", "raw pointer field")
+    expect_refused(bin, ["--input", "fixtures/charon/structs/structs.llbc.json", "--root", "charon_structs_fixture::neg_unsized"], fs.join([tmp_dir, "neg_unsized"]), "unsized_struct_field", "unsized tail field")
+    console.out ⇇ "ok 6/6 negative controls (custom Drop, strict unwind, union, Cell, raw ptr, unsized)\n"
+}
+
+main {
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-unified-core-§"(process.pid())])
+    mut int exit_code ← 0
+
+    do {
+        fs.create_dir(tmp_dir)
+        let string bin ← resolve_binary(tmp_dir)
+        verify_wave23_parity(bin, tmp_dir)
+        verify_negative_controls(bin, tmp_dir)
+        console.write_line("unified_core_test: PASS (6/6)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

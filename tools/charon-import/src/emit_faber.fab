@@ -1,0 +1,311 @@
++++ toml
+locale = "en"
+
++++ faber
+# Canonical English-locale multi-module Faber package emitter for the unified lowering core (Issue #740).
+# Renders lowered tuple classes, Tarjan-SCC-ordered structs/enums, globals/constants,
+# and functions into either a single `src/generated.fab` (single-module crates, preserving
+# backwards compatibility) or `src/<module>.fab` files mirroring Rust submodule structure
+# via relative imports (`import from "./<mod>"`).
+
+import from "./body_lower"
+
+import from "./diagnostic"
+
+import from "./global_lower"
+
+import from "./ir_decode"
+
+import from "./naming"
+
+import from "./type_lower"
+
+@ public
+class EmittedModule {
+    let string rel_path
+    let string module_key
+    let string source
+}
+
+@ public
+class EmitUnitResult {
+    let bool ok
+    let list<EmittedModule> modules
+    let list<string> exported_names
+    let bool is_multi_module
+    let string primary_source
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+fn render_fn_decl(body_lower.LoweredFn f, map<string, string> type_quals) → list<string> {
+    mut list<string> lines ← []
+    mut list<string> pparts ← []
+
+    for from f.params let p {
+        let string pty ← type_lower.qualify_type_name(p.ty, type_quals)
+
+        if p.is_mut {
+            pparts.append("mut § §"(pty, p.faber_name))
+        }
+        else {
+            pparts.append("§ §"(pty, p.faber_name))
+        }
+    }
+
+    let string rty ← type_lower.qualify_type_name(f.return_ty, type_quals)
+    lines.append("@ public")
+    lines.append("fn §(§) → § {"(f.faber_name, pparts.join(", "), rty))
+
+    for from f.body_lines let bl {
+        lines.append(bl)
+    }
+
+    lines.append("}")
+    return lines
+}
+
+fn append_block(mut list<string> dst, list<string> block) → void {
+    if block.length() ≡ 0 then return
+
+    if dst.length() ≻ 0 and dst[dst.length() - 1] ≢ "" and dst[dst.length() - 1] ≢ "+++ faber" {
+        dst.append("")
+    }
+
+    for from block let l {
+        dst.append(l)
+    }
+}
+
+fn collect_ordered_adts(type_lower.TypeRegistry reg) → list<type_lower.LoweredAdt> {
+    mut list<type_lower.LoweredAdt> ordered ← []
+    mut map<string, bool> seen ← empty
+
+    for from reg.scc_groups let grp {
+        for from grp.members let id {
+            let string key ← "§"(id)
+
+            if reg.by_def_id.has(key) and ¬ seen.has(key) {
+                seen[key] ← true
+                ordered.append(reg.by_def_id[key])
+            }
+        }
+    }
+
+    for from reg.adts let adt {
+        let string key ← "§"(adt.def_id)
+
+        if ¬ seen.has(key) {
+            seen[key] ← true
+            ordered.append(adt)
+        }
+    }
+
+    return ordered
+}
+
+fn collect_module_keys(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> adts) → list<string> {
+    mut map<string, bool> seen ← empty
+    mut list<string> keys ← []
+
+    for from adts let a {
+        let string mk ← when a.module_key.length() ≻ 0 then a.module_key else "lib"
+
+        if ¬ seen.has(mk) {
+            seen[mk] ← true
+            keys.append(mk)
+        }
+    }
+
+    for from cenv.globals.globals let g {
+        let string mk ← when g.module_key.length() ≻ 0 then g.module_key else "lib"
+
+        if ¬ seen.has(mk) {
+            seen[mk] ← true
+            keys.append(mk)
+        }
+    }
+
+    for from cenv.fun_order let f {
+        let string mk ← when f.module_key.length() ≻ 0 then f.module_key else "lib"
+
+        if ¬ seen.has(mk) {
+            seen[mk] ← true
+            keys.append(mk)
+        }
+    }
+
+    return sort via asc from keys
+}
+
+fn file_header() → list<string> {
+    return ["+++ toml", «locale = "en"», "", "+++ faber"]
+}
+
+fn emit_single_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> adts, list<string> exported) → EmitUnitResult {
+    mut list<string> lines ← file_header()
+    mut map<string, string> empty_quals ← empty
+
+    for from cenv.globals.globals let g {
+        if g.emit_as_const {
+            append_block(mut lines, global_lower.render_global_decl(g, cenv.types, empty_quals))
+        }
+    }
+
+    for from cenv.types.tuple_classes let tc {
+        append_block(mut lines, type_lower.render_tuple_class(tc))
+    }
+
+    for from adts let adt {
+        append_block(mut lines, type_lower.render_adt_decl(adt, empty_quals))
+    }
+
+    for from cenv.globals.globals let g {
+        if ¬ g.emit_as_const {
+            append_block(mut lines, global_lower.render_global_decl(g, cenv.types, empty_quals))
+        }
+    }
+
+    for from cenv.fun_order let f {
+        append_block(mut lines, render_fn_decl(f, empty_quals))
+    }
+
+    let string src ← lines.join("\n") + "\n"
+    let list<EmittedModule> mods ← [EmittedModule { rel_path ← "src/generated.fab", module_key ← "generated", source ← src }]
+    return EmitUnitResult { ok ← true, modules ← mods, exported_names ← exported, is_multi_module ← false, primary_source ← src, diagnostics ← [] }
+}
+
+fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> adts, list<string> mod_keys, list<string> exported) → EmitUnitResult {
+    # Shared types/tuples/globals live in `src/types.fab` when cross-module imports would otherwise cycle;
+    # functions are grouped strictly by their Rust submodule (`src/<mod>.fab`) with relative imports.
+    let bool has_shared_types ← adts.length() ≻ 0 or cenv.types.tuple_classes.length() ≻ 0 or cenv.globals.globals.length() ≻ 0
+    mut list<EmittedModule> out_mods ← []
+    mut map<string, string> type_quals ← empty
+    mut map<string, string> empty_quals ← empty
+
+    if has_shared_types {
+        mut list<string> tlines ← file_header()
+
+        for from cenv.globals.globals let g {
+            if g.emit_as_const {
+                append_block(mut tlines, global_lower.render_global_decl(g, cenv.types, empty_quals))
+            }
+        }
+
+        for from cenv.types.tuple_classes let tc {
+            append_block(mut tlines, type_lower.render_tuple_class(tc))
+        }
+
+        for from adts let adt {
+            type_quals["§"(adt.def_id)] ← "types"
+            append_block(mut tlines, type_lower.render_adt_decl(adt, empty_quals))
+        }
+
+        for from cenv.globals.globals let g {
+            if ¬ g.emit_as_const {
+                append_block(mut tlines, global_lower.render_global_decl(g, cenv.types, empty_quals))
+            }
+        }
+
+        out_mods.append(EmittedModule { rel_path ← "src/types.fab", module_key ← "types", source ← tlines.join("\n") + "\n" })
+    }
+
+    mut string primary_src ← ""
+
+    for from mod_keys let mk {
+        mut list<body_lower.LoweredFn> mfuncs ← []
+
+        for from cenv.fun_order let f {
+            let string fmk ← when f.module_key.length() ≻ 0 then f.module_key else "lib"
+
+            if fmk ≡ mk {
+                mfuncs.append(f)
+            }
+        }
+
+        if mfuncs.length() ≡ 0 then continue
+
+        let string safe_mk ← when mk ≡ "types" then "types_ops" else mk
+        mut list<string> mlines ← file_header()
+
+        if has_shared_types {
+            mut list<string> imported_globals ← []
+
+            for from cenv.globals.globals let g {
+                imported_globals.append(g.faber_name)
+            }
+
+            append_block(mut mlines, [«import from "./types"»])
+
+            if imported_globals.length() ≻ 0 {
+                append_block(mut mlines, [«import from "./types" let { § }»(imported_globals.join(", "))])
+            }
+        }
+
+        for from mfuncs let f {
+            append_block(mut mlines, render_fn_decl(f, type_quals))
+        }
+
+        let string src ← mlines.join("\n") + "\n"
+        out_mods.append(EmittedModule { rel_path ← "src/§.fab"(safe_mk), module_key ← safe_mk, source ← src })
+
+        if primary_src.length() ≡ 0 {
+            primary_src ← src
+        }
+    }
+
+    if out_mods.length() ≡ 1 {
+        return EmitUnitResult { ok ← true, modules ← out_mods, exported_names ← exported, is_multi_module ← false, primary_source ← out_mods[0].source, diagnostics ← [] }
+    }
+
+    return EmitUnitResult { ok ← true, modules ← out_mods, exported_names ← exported, is_multi_module ← true, primary_source ← primary_src, diagnostics ← [] }
+}
+
+@ public
+fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, bool prefer_multi_module) → EmitUnitResult {
+    mut list<string> exported ← []
+
+    for from root_fun_ids let fid {
+        let body_lower.FnLowerResult res ← body_lower.ensure_fun_lowered(mut cenv, fid)
+
+        if res.error ≢ null or res.func ≡ null {
+            let diagnostic.Diagnostic diag ← res.error ⁇ ir_decode.lower_diag("lowering_failed", "fun:§"(fid), null, "failed to lower fun:§"(fid))
+            return EmitUnitResult { ok ← false, modules ← [], exported_names ← [], is_multi_module ← false, primary_source ← "", diagnostics ← [diag] }
+        }
+
+        exported.append(res.func.faber_name)
+    }
+
+    let list<type_lower.SccGroup> ? ← type_lower.compute_adt_sccs(mut cenv.types)
+    let list<type_lower.LoweredAdt> adts ← collect_ordered_adts(cenv.types)
+    let list<string> mod_keys ← collect_module_keys(cenv, adts)
+    let list<string> sorted_exports ← sort via asc from exported
+
+    if prefer_multi_module and mod_keys.length() ≻ 1 {
+        return emit_multi_module(cenv, adts, mod_keys, sorted_exports)
+    }
+
+    return emit_single_module(cenv, adts, sorted_exports)
+}
+
+@ public
+fn build_item_name_table(body_lower.CoreLowerEnv cenv, list<int> root_fun_ids) → naming.ItemNameTable {
+    mut map<string, bool> is_root ← empty
+
+    for from root_fun_ids let fid {
+        is_root["§"(fid)] ← true
+    }
+
+    mut list<naming.ItemNameEntry> entries ← []
+    mut map<string, naming.ItemNameEntry> by_tid ← empty
+    mut map<string, string> by_fname ← empty
+
+    for from cenv.fun_order let f {
+        let bool pub_exp ← is_root.has("§"(f.def_id))
+        let naming.ItemNameEntry entry ← naming.ItemNameEntry { typed_id ← f.typed_id, kind ← "fun", origin_path ← f.rust_path, requested_short_name ← f.faber_name, faber_name ← f.faber_name, is_public_export ← pub_exp, renamed ← false, rename_reason ← null }
+        entries.append(entry)
+        by_tid[f.typed_id] ← entry
+        by_fname[f.faber_name] ← f.typed_id
+    }
+
+    return naming.ItemNameTable { locale ← "en", entries ← entries, by_typed_id ← by_tid, by_faber_name ← by_fname, exported_renames ← [] }
+}
