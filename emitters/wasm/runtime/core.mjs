@@ -639,46 +639,6 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
 
   function read(handle) {
     if (handle >= 0 && handle < strings.length) return strings[handle];
-    if (desc.startsWith("tup[") && desc.endsWith("]")) {
-      const tup = handles.get(Number(raw));
-      const parts = [];
-      const inner = desc.slice(4, -1);
-      let depth = 0;
-      let start = 0;
-      const elems = [];
-      for (let i = 0; i < inner.length; i += 1) {
-        const ch = inner[i];
-        if (ch === "[") depth += 1;
-        else if (ch === "]") depth -= 1;
-        else if (ch === "," && depth === 0) {
-          elems.push(inner.slice(start, i));
-          start = i + 1;
-        }
-      }
-      if (inner.length > start) elems.push(inner.slice(start));
-      for (let i = 0; i < elems.length; i += 1) {
-        parts.push(formatDisplayDesc(tup.items[i], elems[i], true));
-      }
-      return `${displayTokens.tuple} [${parts.join(", ")}]`;
-    }
-    if (desc === "cplx") {
-      const c = handles.get(Number(raw));
-      const negIm = c.im < 0 || Object.is(c.im, -0);
-      const imAbs = negIm ? -c.im : c.im;
-      return `${formatFloat(c.re)} ${negIm ? "-" : "+"} ${formatFloat(imAbs)}i`;
-    }
-    if (desc.startsWith("que:") || desc.startsWith("stk:") || desc.startsWith("hep:")) {
-      const inner = desc.slice(4);
-      const col = handles.get(Number(raw));
-      return "[" + col.items.map((item) => {
-        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
-        return formatDisplayDesc(valBits, inner, true);
-      }).join(", ") + "]";
-    }
-    if (desc === "rng") {
-      const r = handles.get(Number(raw));
-      return `${r.start}${r.inclusive ? "…" : "‥"}${r.end}`;
-    }
     return "";
   }
 
@@ -1924,6 +1884,104 @@ export function buildFaberHost({
     return 1;
   }
 
+  function cloneElem(raw, seen) {
+    if (typeof raw === "number") {
+      if (!Number.isInteger(raw) || raw <= 0) return raw;
+      return cloneHandle(raw, seen);
+    }
+    if (typeof raw === "bigint") {
+      if (raw <= 0n) return raw;
+      const id = Number(raw);
+      if (!Number.isSafeInteger(id)) return raw;
+      const next = cloneHandle(id, seen);
+      return next === id ? raw : BigInt(next);
+    }
+    return raw;
+  }
+
+  function cloneHandle(h, seen = new Map()) {
+    if (!Number.isInteger(h) || h <= 0) return h;
+    if (seen.has(h)) return seen.get(h);
+    const obj = handles.tryGet(h);
+    if (!obj) return h;
+    if (obj.kind === "array") {
+      const out = { kind: "array", elemKind: obj.elemKind, items: [] };
+      const newH = handles.alloc(out);
+      seen.set(h, newH);
+      out.items = obj.elemKind === 3 ? obj.items.map((x) => cloneElem(x, seen)) : obj.items.slice();
+      return newH;
+    }
+    if (obj.kind === "queue" || obj.kind === "stack") {
+      const out = { kind: obj.kind, elemKind: obj.elemKind, cap: obj.cap, items: [] };
+      const newH = handles.alloc(out);
+      seen.set(h, newH);
+      out.items = obj.elemKind === 3 ? obj.items.map((x) => cloneElem(x, seen)) : obj.items.slice();
+      return newH;
+    }
+    if (obj.kind === "heap") {
+      const out = { kind: "heap", elemKind: obj.elemKind, cmpKind: obj.cmpKind, cap: obj.cap, desc: obj.desc, items: [] };
+      const newH = handles.alloc(out);
+      seen.set(h, newH);
+      out.items = obj.elemKind === 3 ? obj.items.map((x) => cloneElem(x, seen)) : obj.items.slice();
+      return newH;
+    }
+    if (obj.kind === "map") {
+      const entries = new Map();
+      const out = { kind: "map", keyKind: obj.keyKind, valKind: obj.valKind, entries };
+      const newH = handles.alloc(out);
+      seen.set(h, newH);
+      for (const [k, v] of obj.entries) {
+        const nv = obj.valKind === 3 ? cloneElem(v, seen) : v;
+        entries.set(k, nv);
+      }
+      return newH;
+    }
+    if (obj.kind === "set") {
+      const items = new Set();
+      const out = { kind: "set", elemKind: obj.elemKind, items };
+      const newH = handles.alloc(out);
+      seen.set(h, newH);
+      for (const item of obj.items) {
+        items.add(obj.elemKind === 3 ? cloneElem(item, seen) : item);
+      }
+      return newH;
+    }
+    if (obj.kind === "struct") {
+      const out = { kind: "struct", genusId: obj.genusId, fields: obj.fields.slice(), fieldKinds: obj.fieldKinds };
+      const newH = handles.alloc(out);
+      seen.set(h, newH);
+      if (obj.fieldKinds) {
+        for (let i = 0; i < out.fields.length; i += 1) {
+          if (obj.fieldKinds[i] === "h") {
+            out.fields[i] = cloneElem(out.fields[i], seen);
+          }
+        }
+      }
+      return newH;
+    }
+    if (obj.kind === "tuple") {
+      const out = { kind: "tuple", items: obj.items.slice(), kinds: obj.kinds.slice() };
+      const newH = handles.alloc(out);
+      seen.set(h, newH);
+      for (let i = 0; i < out.items.length; i += 1) {
+        if (out.kinds[i] === 3) {
+          out.items[i] = cloneElem(out.items[i], seen);
+        }
+      }
+      return newH;
+    }
+    if (obj.kind === "option") {
+      if (!obj.present || obj.elemKind !== 3) return h;
+      const cloned = cloneElem(obj.value, seen);
+      if (cloned === obj.value) return h;
+      const out = { kind: "option", elemKind: obj.elemKind, present: true, value: cloned };
+      const newH = handles.alloc(out);
+      seen.set(h, newH);
+      return newH;
+    }
+    return h;
+  }
+
   function answer(route, payload = "") {
     const fn = instanceRef?.exports?.__faber_answer;
     if (typeof fn !== "function") {
@@ -2881,22 +2939,15 @@ export function buildFaberHost({
       if (arr.items.length === 0) throw new Error("array_last on empty list");
       return arr.items[arr.items.length - 1];
     },
+    __faber_rt_v1_collection_copy(h) {
+      if (h === 0) return 0;
+      handles.get(h);
+      return cloneHandle(h);
+    },
     __faber_rt_v1_array_slice(h, start, end) {
       const arr = handles.get(h);
-      if (arr.kind === "queue" || arr.kind === "stack") {
-        return handles.alloc({ kind: arr.kind, elemKind: arr.elemKind, cap: arr.cap, items: arr.items.slice() });
-      }
-      if (arr.kind === "heap") {
-        return handles.alloc({ kind: "heap", elemKind: arr.elemKind, cmpKind: arr.cmpKind, cap: arr.cap, desc: arr.desc, items: arr.items.slice() });
-      }
-      if (arr.kind === "map") {
-        return handles.alloc({ kind: "map", keyKind: arr.keyKind, valKind: arr.valKind, entries: new Map(arr.entries) });
-      }
-      if (arr.kind === "set") {
-        return handles.alloc({ kind: "set", elemKind: arr.elemKind, items: new Set(arr.items) });
-      }
-      if (arr.kind === "struct") {
-        return handles.alloc({ kind: "struct", genusId: arr.genusId, fields: arr.fields.slice(), fieldKinds: arr.fieldKinds });
+      if (arr.kind !== "array") {
+        return cloneHandle(h);
       }
       const s = Number(start);
       const e = Number(end);
