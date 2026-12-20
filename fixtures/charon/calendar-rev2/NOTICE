@@ -1,0 +1,50 @@
+Fixture: charon_calendar_rev2_fixture (expanded)
+Origin: crates.io time-core 0.1.8 (https://github.com/time-rs/time) plus Rust core numeric helpers.
+Upstream crate: time-core 0.1.8
+Upstream repository: https://github.com/time-rs/time
+Upstream git commit: 14da652cc731cbe86afbc5b99442f3a0cd747e60 (path_in_vcs: time-core)
+Upstream tarball SHA-256: 7694e1cfe791f8d31026952abf09c69ca6f6fa4e1a1229e18988f06a04a12dca
+Upstream license: MIT OR Apache-2.0
+Upstream copyright: Copyright (c) Jacob Pratt et al.
+
+Additional extracted declarations:
+  - core::num::<i64>::unsigned_abs
+  - core::num::<u64>::wrapping_mul
+  Origin: Rust standard library core crate (toolchain nightly-2026-11-25)
+  License: MIT OR Apache-2.0
+  Copyright: The Rust Project Developers
+
+Toolchain reference:
+  Charon 0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61), release tag nightly-2026.12.19
+  rustc nightly-2026-11-25
+
+Replay normalization:
+  Embedded Rust source files (translated.files[].contents), item source snippets
+  (item_meta.source_text), comments, comments_before, and doc-comment attributes
+  are stripped during normalization. Only structured, typed LLBC representations
+  and metadata remain.
+
+--- MIT License (from time-core 0.1.8 LICENSE-MIT) ---
+
+Copyright (c) Jacob Pratt et al.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Apache License, Version 2.0 also applies under the dual-license terms
+"MIT OR Apache-2.0" (https://www.apache.org/licenses/LICENSE-2.0).

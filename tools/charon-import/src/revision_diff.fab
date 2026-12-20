@@ -1,0 +1,1703 @@
++++ toml
+locale = "en"
+
++++ faber
+# Revision comparison, conflict detection, review reporting, and one-time #23 migration
+# handoff metadata for `charon-import` (Issue #469).
+#
+# Compares a previous imported package (plus its `charon-inventory.json` and optional
+# `import-report.json`) against a freshly generated candidate package in a separate
+# destination directory without mutating either package.
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./inventory"
+
+import from "./package_emit"
+
+@ public
+const string DIFF_SCHEMA_VERSION = "1"
+
+@ public
+const string STATUS_ADDED = "added"
+
+@ public
+const string STATUS_MODIFIED = "modified"
+
+@ public
+const string STATUS_REMOVED = "removed"
+
+@ public
+const string STATUS_UNCHANGED = "unchanged"
+
+@ public
+const string CONFLICT_LOCAL_EDIT_GENERATED = "local_edit_to_generated_file"
+
+@ public
+const string CONFLICT_LOCAL_DELETE_GENERATED = "local_delete_of_generated_file"
+
+@ public
+const string CONFLICT_LOCAL_EDIT_NOTICE = "local_edit_to_notice_file"
+
+@ public
+const string CONFLICT_OWNERSHIP_COLLISION = "ownership_conflict"
+
+@ public
+const string CONFLICT_SYMLINK = "symlink_escape"
+
+@ public
+const string CONFLICT_INVALID_INPUT = "invalid_revision_input"
+
+@ public
+const string DISPOSITION_HAND_MAINTAINED = "become_hand_maintained"
+
+@ public
+const string DISPOSITION_RETAIN_PERMANENTLY = "retain_permanently"
+
+@ public
+const string DISPOSITION_ARCHIVE_STOP = "archive_stop_regenerating"
+
+@ public
+const string DISPOSITION_RETAIN_OR_ABSORB = "retain_or_absorb"
+
+@ public
+class DiffLine {
+    let string tag
+    let string text
+}
+
+@ public
+class FileChange {
+    let string path
+    let string status
+    let string ∪ none sha256_before
+    let string ∪ none sha256_after
+    let int bytes_before
+    let int bytes_after
+    let list<DiffLine> diff_lines
+}
+
+@ public
+class SignatureInfo {
+    let string key
+    let string file
+    let string name
+    let bool is_public
+    let string signature
+}
+
+@ public
+class SignatureChange {
+    let string key
+    let string file
+    let string name
+    let string status
+    let string ∪ none before_signature
+    let string ∪ none after_signature
+    let bool is_public_before
+    let bool is_public_after
+}
+
+@ public
+class NoticeChange {
+    let string origin_id
+    let string ∪ none crate_name
+    let string status
+    let string ∪ none version_before
+    let string ∪ none version_after
+    let string ∪ none revision_before
+    let string ∪ none revision_after
+    let string ∪ none notice_path_before
+    let string ∪ none notice_path_after
+    let string ∪ none sha256_before
+    let string ∪ none sha256_after
+    let string ∪ none license_before
+    let string ∪ none license_after
+}
+
+@ public
+class AdapterChange {
+    let string key
+    let string status
+    let string ∪ none adapter_id_before
+    let string ∪ none adapter_id_after
+    let string ∪ none version_before
+    let string ∪ none version_after
+    let string ∪ none identity_before
+    let string ∪ none identity_after
+}
+
+@ public
+class SettingChange {
+    let string key
+    let string status
+    let string ∪ none before_value
+    let string ∪ none after_value
+}
+
+@ public
+class ItemChange {
+    let string rust_path
+    let string status
+    let string ∪ none origin_before
+    let string ∪ none origin_after
+    let string ∪ none version_before
+    let string ∪ none version_after
+    let list<string> helpers_before
+    let list<string> helpers_after
+}
+
+@ public
+class DependencyIssue {
+    let string key
+    let string source
+    let string reason
+    let string message
+}
+
+@ public
+class ConflictEntry {
+    let string code
+    let string path
+    let string message
+    let string ∪ none expected_sha256
+    let string ∪ none actual_sha256
+}
+
+@ public
+class MigrationHandoffEntry {
+    let string path_pattern
+    let string current_ownership
+    let string disposition
+    let bool regenerate_after_handoff
+    let string rationale
+}
+
+@ public
+class RevisionCompareOptions {
+    let map<string, string> previous_extra_settings
+    let map<string, string> candidate_extra_settings
+}
+
+@ public
+class RevisionDiffReport {
+    let bool ok
+    let string schema_version
+    let string previous_dir
+    let string candidate_dir
+    let bool has_changes
+    let bool safe_to_apply
+    let list<FileChange> added_files
+    let list<FileChange> modified_files
+    let list<FileChange> removed_files
+    let list<string> unchanged_files
+    let list<string> preserved_files
+    let list<SignatureChange> signature_changes
+    let list<NoticeChange> notice_changes
+    let list<AdapterChange> adapter_changes
+    let list<SettingChange> setting_changes
+    let list<ItemChange> item_changes
+    let list<DependencyIssue> newly_unresolved_deps
+    let list<DependencyIssue> resolved_deps
+    let list<ConflictEntry> conflicts
+    let list<MigrationHandoffEntry> migration_handoff
+    let string ∪ none error_message
+}
+
+@ public
+class ApplyGuardResult {
+    let bool applied
+    let bool refused
+    let string reason
+    let list<ConflictEntry> conflicts
+}
+
+class DiskFile {
+    let string rel_path
+    let int byte_length
+    let string sha256
+    let string content
+    let bool is_text
+}
+
+class InvFileEntry {
+    let string path
+    let string ownership
+    let int byte_length
+    let string sha256
+    let string ∪ none origin_id
+}
+
+class InvNoticeEntry {
+    let string origin_id
+    let string ∪ none crate_name
+    let string ∪ none version
+    let string ∪ none revision
+    let string ∪ none license_id
+    let string ∪ none notice_path
+    let string sha256
+}
+
+class InvItemEntry {
+    let string rust_path
+    let string origin_id
+    let string ∪ none version
+    let list<string> helper_paths
+    let string provenance_status
+}
+
+class AdapterRecord {
+    let string key
+    let string adapter_id
+    let string version
+    let string identity
+}
+
+class LoadedPackage {
+    let string dir
+    let map<string, DiskFile> disk_files
+    let map<string, InvFileEntry> inv_files
+    let map<string, InvNoticeEntry> notices
+    let map<string, InvItemEntry> items
+    let map<string, AdapterRecord> adapters
+    let map<string, string> settings
+    let map<string, DependencyIssue> unresolved_deps
+    let list<ConflictEntry> load_conflicts
+}
+
+class FileDiffBuckets {
+    mut list<FileChange> added = []
+    mut list<FileChange> modified = []
+    mut list<FileChange> removed = []
+    mut list<string> unchanged = []
+}
+
+@ public
+fn default_compare_options() → RevisionCompareOptions {
+    return RevisionCompareOptions { previous_extra_settings ← empty, candidate_extra_settings ← empty }
+}
+
+@ public
+fn migration_handoff_plan() → list<MigrationHandoffEntry> {
+    return [MigrationHandoffEntry { path_pattern ← "src/generated.fab", current_ownership ← inventory.OWNERSHIP_GENERATED, disposition ← DISPOSITION_HAND_MAINTAINED, regenerate_after_handoff ← false, rationale ← "Once one-time compiler migration moves ownership to #23, generated Faber source becomes hand-maintained source code." }, MigrationHandoffEntry { path_pattern ← "faber.toml", current_ownership ← inventory.OWNERSHIP_GENERATED, disposition ← DISPOSITION_HAND_MAINTAINED, regenerate_after_handoff ← false, rationale ← "Package manifest becomes normal hand-maintained project configuration under #23." }, MigrationHandoffEntry { path_pattern ← "src/adapters/*", current_ownership ← inventory.OWNERSHIP_ADAPTER, disposition ← DISPOSITION_RETAIN_OR_ABSORB, regenerate_after_handoff ← false, rationale ← "Handwritten adapters remain normal Faber modules or are absorbed into native package code; never overwritten." }, MigrationHandoffEntry { path_pattern ← "notices/*.txt", current_ownership ← inventory.OWNERSHIP_NOTICE, disposition ← DISPOSITION_RETAIN_PERMANENTLY, regenerate_after_handoff ← false, rationale ← "Verbatim upstream NOTICE and license attribution files must be retained permanently for provenance compliance." }, MigrationHandoffEntry { path_pattern ← "charon-inventory.json", current_ownership ← "metadata", disposition ← DISPOSITION_ARCHIVE_STOP, regenerate_after_handoff ← false, rationale ← "Importer ownership inventory may be archived for historical provenance audit and no longer regenerated after handoff." }, MigrationHandoffEntry { path_pattern ← "import-report.json", current_ownership ← "metadata", disposition ← DISPOSITION_ARCHIVE_STOP, regenerate_after_handoff ← false, rationale ← "Importer run report may be archived as migration evidence and no longer regenerated after handoff." }, MigrationHandoffEntry { path_pattern ← "README.md / user files", current_ownership ← inventory.OWNERSHIP_USER, disposition ← DISPOSITION_RETAIN_PERMANENTLY, regenerate_after_handoff ← false, rationale ← "User-owned documentation and edits are always preserved untouched." }]
+}
+
+fn sha256_hex_bytes(list<b8> data) → string {
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(data)
+        return encoding.hex(digest)
+    }
+    catch err {
+        panic "charon-import revision_diff: SHA-256 failed: §"(err)
+    }
+}
+
+fn opt_str_value(string ∪ none s) → value {
+    if s ≢ null {
+        return s ↦ value
+    }
+
+    return null
+}
+
+fn opt_string_from_map(value obj, string key) → string ∪ none {
+    if obj ⊭ map<string, value> then return null
+
+    let value v ← value.get(obj, key)
+
+    if v ⊭ string then return null
+
+    let string text ← v ↦ string ⊥ ""
+
+    if text.length() ≡ 0 then return null
+
+    return text
+}
+
+fn bool_string_from_map(value obj, string key) → string ∪ none {
+    if obj ⊭ map<string, value> then return null
+
+    let value v ← value.get(obj, key)
+
+    if v ⊨ bool {
+        let bool b ← v ↦ bool ⊥ false
+        return when b then "true" else "false"
+    }
+
+    return null
+}
+
+fn int_string_from_map(value obj, string key) → string ∪ none {
+    if obj ⊭ map<string, value> then return null
+
+    let value v ← value.get(obj, key)
+
+    if v ⊨ int {
+        let int n ← v ↦ int ⊥ 0
+        return "§"(n)
+    }
+
+    return null
+}
+
+fn sort_strings(list<string> items) → list<string> {
+    return sort via asc from items let s {
+        return s
+    }
+}
+
+fn sort_conflicts(list<ConflictEntry> items) → list<ConflictEntry> {
+    return sort via asc from items let c {
+        return "§\t§\t§"(c.path, c.code, c.message)
+    }
+}
+
+fn sort_file_changes(list<FileChange> items) → list<FileChange> {
+    return sort via asc from items let f {
+        return "§\t§"(f.path, f.status)
+    }
+}
+
+fn sort_sig_changes(list<SignatureChange> items) → list<SignatureChange> {
+    return sort via asc from items let s {
+        return "§\t§"(s.key, s.status)
+    }
+}
+
+fn sort_notice_changes(list<NoticeChange> items) → list<NoticeChange> {
+    return sort via asc from items let n {
+        return "§\t§"(n.origin_id, n.status)
+    }
+}
+
+fn sort_adapter_changes(list<AdapterChange> items) → list<AdapterChange> {
+    return sort via asc from items let a {
+        return "§\t§"(a.key, a.status)
+    }
+}
+
+fn sort_setting_changes(list<SettingChange> items) → list<SettingChange> {
+    return sort via asc from items let s {
+        return s.key
+    }
+}
+
+fn sort_item_changes(list<ItemChange> items) → list<ItemChange> {
+    return sort via asc from items let ic {
+        return "§\t§"(ic.rust_path, ic.status)
+    }
+}
+
+fn sort_dep_issues(list<DependencyIssue> items) → list<DependencyIssue> {
+    return sort via asc from items let d {
+        return "§\t§"(d.key, d.reason)
+    }
+}
+
+fn is_metadata_file(string rel_path) → bool {
+    return rel_path ≡ inventory.INVENTORY_FILE_NAME or rel_path ≡ package_emit.REPORT_FILE_NAME
+}
+
+fn is_adapter_path(string rel_path) → bool {
+    return rel_path ≡ package_emit.ADAPTERS_DIR_REL or rel_path.starts_with(package_emit.ADAPTERS_DIR_REL + "/")
+}
+
+fn is_notice_path(string rel_path) → bool {
+    return rel_path ≡ inventory.NOTICES_DIR_REL or rel_path.starts_with(inventory.NOTICES_DIR_REL + "/")
+}
+
+fn scan_disk_tree(string root_dir, string rel_prefix, mut map<string, DiskFile> out, mut list<ConflictEntry> conflicts) → void {
+    let string cur_dir ← when rel_prefix.length() ≡ 0 then root_dir else fs.join([root_dir, rel_prefix])
+    mut list<string> entries ← []
+
+    do {
+        entries ← sort_strings(fs.list_dir(cur_dir))
+    }
+    catch err {
+        conflicts.append(ConflictEntry { code ← CONFLICT_INVALID_INPUT, path ← rel_prefix, message ← "failed to list directory `§`: §"(cur_dir, err), expected_sha256 ← null, actual_sha256 ← null })
+        return
+    }
+
+    for from entries let name {
+        let string rel ← when rel_prefix.length() ≡ 0 then name else "§/§"(rel_prefix, name)
+        let string full ← fs.join([root_dir, rel])
+
+        if fs.is_symlink(full) {
+            conflicts.append(ConflictEntry { code ← CONFLICT_SYMLINK, path ← rel, message ← "refusing symlink inside package directory: `§`"(rel), expected_sha256 ← null, actual_sha256 ← null })
+            continue
+        }
+
+        if fs.is_directory(full) {
+            scan_disk_tree(root_dir, rel, mut out, mut conflicts)
+            continue
+        }
+
+        if is_metadata_file(rel) then continue
+
+        do {
+            let list<b8> raw ← fs.read_bytes(full)
+            let string digest ← sha256_hex_bytes(raw)
+            mut string text ← ""
+            mut bool is_text ← false
+
+            do {
+                text ← fs.read_file<string>(full)
+                is_text ← true
+            }
+            catch text_err {
+                let _ ? ← text_err
+                is_text ← false
+            }
+
+            out[rel] ← DiskFile { rel_path ← rel, byte_length ← raw.length(), sha256 ← digest, content ← text, is_text ← is_text }
+        }
+        catch err {
+            conflicts.append(ConflictEntry { code ← CONFLICT_INVALID_INPUT, path ← rel, message ← "failed to read file `§`: §"(rel, err), expected_sha256 ← null, actual_sha256 ← null })
+        }
+    }
+}
+
+fn read_json_object(string path) → value ∪ none {
+    if ¬ fs.exists(path) or fs.is_symlink(path) then return null
+
+    do {
+        let string raw ← fs.read_file<string>(path)
+        let json doc ← json_codec.parse(raw)
+        let value tree ← doc ↦ value
+
+        if tree ⊭ map<string, value> then return null
+
+        return tree
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn set_opt_setting(mut map<string, string> settings, string key, string ∪ none val) → void {
+    if val ≢ null {
+        settings[key] ← val
+    }
+}
+
+fn parse_inventory_files(value tree, mut map<string, InvFileEntry> out) → void {
+    let value files_val ← value.get(tree, "files")
+
+    if files_val ⊭ list<value> then return
+
+    let list<value> files ↤ files_val ⊥ []
+
+    for from files let entry {
+        let string ∪ none p ← opt_string_from_map(entry, "path")
+        let string ∪ none own ← opt_string_from_map(entry, "ownership")
+        let string ∪ none sha ← opt_string_from_map(entry, "sha256")
+        let string ∪ none oid ← opt_string_from_map(entry, "origin_id")
+        let value bl_val ← value.get(entry, "byte_length")
+        let int byte_len ← when bl_val ⊨ int then bl_val ↦ int ⊥ 0 else 0
+
+        if p ≢ null and own ≢ null and sha ≢ null {
+            out[p] ← InvFileEntry { path ← p, ownership ← own, byte_length ← byte_len, sha256 ← sha, origin_id ← oid }
+        }
+    }
+}
+
+fn parse_inventory_origins(value tree, mut map<string, InvNoticeEntry> out) → void {
+    let value origins_val ← value.get(tree, "origins")
+
+    if origins_val ⊭ list<value> then return
+
+    let list<value> origins ↤ origins_val ⊥ []
+
+    for from origins let entry {
+        let string ∪ none oid ← opt_string_from_map(entry, "origin_id")
+        let string ∪ none sha ← opt_string_from_map(entry, "sha256")
+
+        if oid ≢ null {
+            out[oid] ← InvNoticeEntry { origin_id ← oid, crate_name ← opt_string_from_map(entry, "crate_name"), version ← opt_string_from_map(entry, "version"), revision ← opt_string_from_map(entry, "revision"), license_id ← opt_string_from_map(entry, "license_id"), notice_path ← opt_string_from_map(entry, "notice_path"), sha256 ← sha ⁇ "" }
+        }
+    }
+}
+
+fn parse_inventory_items(value tree, mut map<string, InvItemEntry> out, mut map<string, DependencyIssue> deps) → void {
+    let value items_val ← value.get(tree, "items")
+
+    if items_val ⊭ list<value> then return
+
+    let list<value> items ↤ items_val ⊥ []
+
+    for from items let entry {
+        let string ∪ none rp ← opt_string_from_map(entry, "rust_path")
+        let string ∪ none oid ← opt_string_from_map(entry, "origin_id")
+        let string ∪ none ver ← opt_string_from_map(entry, "version")
+        let string ∪ none prov ← opt_string_from_map(entry, "provenance_status")
+        mut list<string> helpers ← []
+        let value hv ← value.get(entry, "included_helpers")
+
+        if hv ⊨ list<value> {
+            let list<value> hlist ↤ hv ⊥ []
+
+            for from hlist let h {
+                let string ∪ none hrp ← opt_string_from_map(h, "rust_path")
+
+                if hrp ≢ null {
+                    helpers.append(hrp)
+                }
+            }
+        }
+
+        if rp ≢ null {
+            let string prov_str ← prov ⁇ "unknown"
+            out[rp] ← InvItemEntry { rust_path ← rp, origin_id ← oid ⁇ "unknown", version ← ver, helper_paths ← sort_strings(helpers), provenance_status ← prov_str }
+
+            if prov_str ≡ inventory.PROVENANCE_MISSING {
+                let string dk ← "item_origin:§"(rp)
+                deps[dk] ← DependencyIssue { key ← dk, source ← "inventory.items", reason ← "missing_provenance", message ← "item `§` has missing upstream origin provenance"(rp) }
+            }
+        }
+    }
+}
+
+fn parse_resolved_adapters(value res_val, string digest, mut map<string, AdapterRecord> adapters) → void {
+    if res_val ⊭ list<value> then return
+
+    let list<value> rlist ↤ res_val ⊥ []
+
+    for from rlist let r {
+        let string ∪ none rp ← opt_string_from_map(r, "rust_path")
+
+        if rp ≡ null then continue
+
+        let string eff_aid ← opt_string_from_map(r, "adapter_id") ⁇ "unknown"
+        let string eff_ver ← opt_string_from_map(r, "version") ⁇ ""
+        let string eff_sym ← opt_string_from_map(r, "faber_symbol") ⁇ ""
+        let string eff_file ← opt_string_from_map(r, "adapter_file") ⁇ ""
+        let string eff_kind ← opt_string_from_map(r, "resolution_kind") ⁇ ""
+        let string ident ← "§@§:§:§:§:§"(eff_aid, eff_ver, eff_sym, eff_file, eff_kind, digest)
+        adapters[rp] ← AdapterRecord { key ← rp, adapter_id ← eff_aid, version ← eff_ver, identity ← ident }
+    }
+}
+
+fn parse_adapter_blockers(value blk_val, mut map<string, DependencyIssue> deps) → void {
+    if blk_val ⊭ list<value> then return
+
+    let list<value> blist ↤ blk_val ⊥ []
+
+    for from blist let b {
+        let string ∪ none item ← opt_string_from_map(b, "item")
+        let string ∪ none reason ← opt_string_from_map(b, "reason")
+        let string ∪ none msg ← opt_string_from_map(b, "message")
+        let string key_item ← item ⁇ (msg ⁇ "unknown")
+        let string dk ← "adapter_blocker:§"(key_item)
+        deps[dk] ← DependencyIssue { key ← dk, source ← "adapters.blockers", reason ← reason ⁇ "blocked", message ← msg ⁇ key_item }
+    }
+}
+
+fn parse_adapter_block(value adp_obj, mut map<string, AdapterRecord> adapters, mut map<string, DependencyIssue> deps) → void {
+    if adp_obj ⊭ map<string, value> then return
+
+    let string digest ← opt_string_from_map(adp_obj, "report_digest") ⁇ ""
+    parse_resolved_adapters(value.get(adp_obj, "resolved"), digest, mut adapters)
+    parse_adapter_blockers(value.get(adp_obj, "blockers"), mut deps)
+}
+
+fn parse_inventory_review_flags(value tree, mut map<string, DependencyIssue> deps) → void {
+    let value rf_val ← value.get(tree, "review_flags")
+
+    if rf_val ⊭ list<value> then return
+
+    let list<value> rflist ↤ rf_val ⊥ []
+
+    for from rflist let rf {
+        let string ∪ none code ← opt_string_from_map(rf, "code")
+        let string ∪ none sev ← opt_string_from_map(rf, "severity")
+        let string ∪ none subj ← opt_string_from_map(rf, "subject")
+        let string ∪ none msg ← opt_string_from_map(rf, "message")
+
+        if code ≢ null {
+            let string eff_sev ← sev ⁇ ""
+
+            if code ≡ inventory.FLAG_UNMAPPED_ITEM_ORIGIN or eff_sev ≡ "error" {
+                let string eff_subj ← subj ⁇ "package"
+                let string dk ← "review_flag:§:§"(code, eff_subj)
+                deps[dk] ← DependencyIssue { key ← dk, source ← "inventory.review_flags", reason ← code, message ← msg ⁇ eff_subj }
+            }
+        }
+    }
+}
+
+fn parse_import_report(value tree, mut map<string, string> settings, mut map<string, AdapterRecord> adapters, mut map<string, DependencyIssue> deps) → void {
+    let value src_val ← value.get(tree, "source")
+
+    if src_val ⊨ map<string, value> {
+        set_opt_setting(mut settings, "source.charon_version", opt_string_from_map(src_val, "charon_version"))
+        set_opt_setting(mut settings, "source.target", opt_string_from_map(src_val, "target"))
+        set_opt_setting(mut settings, "source.pointer_width", int_string_from_map(src_val, "pointer_width"))
+        set_opt_setting(mut settings, "source.overflow_checks", bool_string_from_map(src_val, "overflow_checks"))
+        set_opt_setting(mut settings, "source.source_id", opt_string_from_map(src_val, "source_id"))
+        set_opt_setting(mut settings, "source.crate_name", opt_string_from_map(src_val, "crate_name"))
+        set_opt_setting(mut settings, "source.crate_manifest_sha256", opt_string_from_map(src_val, "crate_manifest_sha256"))
+        set_opt_setting(mut settings, "source.crate_source_sha256", opt_string_from_map(src_val, "crate_source_sha256"))
+        set_opt_setting(mut settings, "source.llbc_sha256", opt_string_from_map(src_val, "llbc_sha256"))
+        set_opt_setting(mut settings, "source.notice_sha256", opt_string_from_map(src_val, "notice_sha256"))
+    }
+
+    let value set_val ← value.get(tree, "tool_settings")
+
+    if set_val ⊨ map<string, value> {
+        set_opt_setting(mut settings, "settings.tool", opt_string_from_map(set_val, "tool"))
+        set_opt_setting(mut settings, "settings.version", opt_string_from_map(set_val, "version"))
+        set_opt_setting(mut settings, "settings.locale", opt_string_from_map(set_val, "locale"))
+        set_opt_setting(mut settings, "settings.admission_policy", opt_string_from_map(set_val, "admission_policy"))
+        set_opt_setting(mut settings, "settings.max_bytes", int_string_from_map(set_val, "max_bytes"))
+        set_opt_setting(mut settings, "settings.max_depth", int_string_from_map(set_val, "max_depth"))
+    }
+
+    let value map_val ← value.get(tree, "mappings")
+
+    if map_val ⊨ map<string, value> {
+        parse_adapter_block(value.get(map_val, "adapters"), mut adapters, mut deps)
+    }
+
+    let value unres_val ← value.get(tree, "unresolved_items")
+
+    if unres_val ⊨ list<value> {
+        let list<value> ulist ↤ unres_val ⊥ []
+
+        for from ulist let u {
+            let string ∪ none rp ← opt_string_from_map(u, "path")
+            let string ∪ none tid ← opt_string_from_map(u, "typed_id")
+            let string ∪ none reason ← opt_string_from_map(u, "blocker_reason")
+            let string eff_key ← rp ⁇ (tid ⁇ "unknown")
+            let string dk ← "unresolved:§"(eff_key)
+            deps[dk] ← DependencyIssue { key ← dk, source ← "import_report.unresolved_items", reason ← reason ⁇ "unresolved", message ← "unresolved dependency `§`"(eff_key) }
+        }
+    }
+}
+
+fn load_package(string dir, map<string, string> extra_settings) → LoadedPackage {
+    mut map<string, DiskFile> disk_files ← empty
+    mut map<string, InvFileEntry> inv_files ← empty
+    mut map<string, InvNoticeEntry> notices ← empty
+    mut map<string, InvItemEntry> items ← empty
+    mut map<string, AdapterRecord> adapters ← empty
+    mut map<string, string> settings ← empty
+    mut map<string, DependencyIssue> unresolved_deps ← empty
+    mut list<ConflictEntry> load_conflicts ← []
+
+    if ¬ fs.exists(dir) or ¬ fs.is_directory(dir) {
+        load_conflicts.append(ConflictEntry { code ← CONFLICT_INVALID_INPUT, path ← dir, message ← "package directory does not exist or is not a directory: `§`"(dir), expected_sha256 ← null, actual_sha256 ← null })
+        return LoadedPackage { dir ← dir, disk_files ← disk_files, inv_files ← inv_files, notices ← notices, items ← items, adapters ← adapters, settings ← settings, unresolved_deps ← unresolved_deps, load_conflicts ← load_conflicts }
+    }
+
+    scan_disk_tree(dir, "", mut disk_files, mut load_conflicts)
+    let value ∪ none inv_tree ← read_json_object(fs.join([dir, inventory.INVENTORY_FILE_NAME]))
+
+    if inv_tree ≢ null {
+        parse_inventory_files(inv_tree, mut inv_files)
+        parse_inventory_origins(inv_tree, mut notices)
+        parse_inventory_items(inv_tree, mut items, mut unresolved_deps)
+        parse_inventory_review_flags(inv_tree, mut unresolved_deps)
+        parse_adapter_block(value.get(inv_tree, "adapters"), mut adapters, mut unresolved_deps)
+        let value pkg_val ← value.get(inv_tree, "package")
+
+        if pkg_val ⊨ map<string, value> {
+            set_opt_setting(mut settings, "package.name", opt_string_from_map(pkg_val, "name"))
+            set_opt_setting(mut settings, "package.locale", opt_string_from_map(pkg_val, "locale"))
+            set_opt_setting(mut settings, "package.tool", opt_string_from_map(pkg_val, "tool"))
+            set_opt_setting(mut settings, "package.tool_version", opt_string_from_map(pkg_val, "tool_version"))
+            set_opt_setting(mut settings, "package.charon_version", opt_string_from_map(pkg_val, "charon_version"))
+            set_opt_setting(mut settings, "package.source_llbc_sha256", opt_string_from_map(pkg_val, "source_llbc_sha256"))
+        }
+    }
+    else {
+        load_conflicts.append(ConflictEntry { code ← CONFLICT_INVALID_INPUT, path ← inventory.INVENTORY_FILE_NAME, message ← "missing or invalid `§` in `§`"(inventory.INVENTORY_FILE_NAME, dir), expected_sha256 ← null, actual_sha256 ← null })
+    }
+
+    let value ∪ none rep_tree ← read_json_object(fs.join([dir, package_emit.REPORT_FILE_NAME]))
+
+    if rep_tree ≢ null {
+        parse_import_report(rep_tree, mut settings, mut adapters, mut unresolved_deps)
+    }
+
+    let list<string> disk_keys ← sort_strings(disk_files.keys())
+
+    for from disk_keys let rel {
+        if is_adapter_path(rel) {
+            let DiskFile df ← disk_files[rel]
+            let string ak ← "adapter_file:§"(rel)
+            adapters[ak] ← AdapterRecord { key ← ak, adapter_id ← rel, version ← "", identity ← df.sha256 }
+        }
+    }
+
+    let list<string> extra_keys ← sort_strings(extra_settings.keys())
+
+    for from extra_keys let ek {
+        settings[ek] ← extra_settings[ek]
+    }
+
+    return LoadedPackage { dir ← dir, disk_files ← disk_files, inv_files ← inv_files, notices ← notices, items ← items, adapters ← adapters, settings ← settings, unresolved_deps ← unresolved_deps, load_conflicts ← load_conflicts }
+}
+
+fn ownership_of_prev(LoadedPackage prev, string rel) → string {
+    if prev.inv_files.has(rel) {
+        return prev.inv_files[rel].ownership
+    }
+
+    if is_adapter_path(rel) {
+        return inventory.OWNERSHIP_ADAPTER
+    }
+
+    if is_notice_path(rel) {
+        return inventory.OWNERSHIP_NOTICE
+    }
+
+    return inventory.OWNERSHIP_USER
+}
+
+fn ownership_of_cand(LoadedPackage cand, string rel) → string {
+    if cand.inv_files.has(rel) {
+        return cand.inv_files[rel].ownership
+    }
+
+    if is_adapter_path(rel) {
+        return inventory.OWNERSHIP_ADAPTER
+    }
+
+    if is_notice_path(rel) {
+        return inventory.OWNERSHIP_NOTICE
+    }
+
+    return inventory.OWNERSHIP_USER
+}
+
+fn detect_local_edit_conflicts(LoadedPackage prev, LoadedPackage cand, mut list<ConflictEntry> conflicts, mut list<string> preserved) → void {
+    let list<string> inv_paths ← sort_strings(prev.inv_files.keys())
+
+    for from inv_paths let rel {
+        let InvFileEntry entry ← prev.inv_files[rel]
+
+        if entry.ownership ≡ inventory.OWNERSHIP_GENERATED {
+            if ¬ prev.disk_files.has(rel) {
+                conflicts.append(ConflictEntry { code ← CONFLICT_LOCAL_DELETE_GENERATED, path ← rel, message ← "formerly generated file `§` was deleted locally before revision import"(rel), expected_sha256 ← entry.sha256, actual_sha256 ← null })
+            }
+            else {
+                let DiskFile df ← prev.disk_files[rel]
+
+                if df.sha256 ≢ entry.sha256 {
+                    conflicts.append(ConflictEntry { code ← CONFLICT_LOCAL_EDIT_GENERATED, path ← rel, message ← "formerly generated file `§` has local edits (on-disk SHA-256 differs from inventory)"(rel), expected_sha256 ← entry.sha256, actual_sha256 ← df.sha256 })
+                }
+            }
+        }
+        elif entry.ownership ≡ inventory.OWNERSHIP_NOTICE {
+            if prev.disk_files.has(rel) {
+                let DiskFile df ← prev.disk_files[rel]
+
+                if df.sha256 ≢ entry.sha256 {
+                    conflicts.append(ConflictEntry { code ← CONFLICT_LOCAL_EDIT_NOTICE, path ← rel, message ← "preserved notice file `§` was modified locally (on-disk SHA-256 differs from inventory)"(rel), expected_sha256 ← entry.sha256, actual_sha256 ← df.sha256 })
+                }
+            }
+        }
+    }
+
+    let list<string> prev_disk_paths ← sort_strings(prev.disk_files.keys())
+
+    for from prev_disk_paths let rel {
+        let string prev_own ← ownership_of_prev(prev, rel)
+
+        if prev_own ≡ inventory.OWNERSHIP_ADAPTER or prev_own ≡ inventory.OWNERSHIP_USER {
+            if cand.disk_files.has(rel) {
+                let string cand_own ← ownership_of_cand(cand, rel)
+                conflicts.append(ConflictEntry { code ← CONFLICT_OWNERSHIP_COLLISION, path ← rel, message ← "candidate would overwrite §-owned file `§` (candidate ownership: `§`)"(prev_own, rel, cand_own), expected_sha256 ← prev.disk_files[rel].sha256, actual_sha256 ← cand.disk_files[rel].sha256 })
+            }
+            else {
+                preserved.append(rel)
+            }
+        }
+    }
+}
+
+fn split_lines(string text) → list<string> {
+    if text.length() ≡ 0 then return []
+
+    return text.split("\n")
+}
+
+@ public
+fn compute_line_diff(string before_text, string after_text) → list<DiffLine> {
+    let list<string> a ← split_lines(before_text)
+    let list<string> b ← split_lines(after_text)
+    mut int prefix ← 0
+
+    for ∞ while prefix ≺ a.length() and prefix ≺ b.length() and a[prefix] ≡ b[prefix] {
+        prefix ↑
+    }
+
+    mut int a_end ← a.length()
+    mut int b_end ← b.length()
+
+    for ∞ while a_end ≻ prefix and b_end ≻ prefix and a[a_end - 1] ≡ b[b_end - 1] {
+        a_end ↓
+        b_end ↓
+    }
+
+    mut list<DiffLine> lines ← []
+    mut int i ← prefix
+
+    for ∞ while i ≺ a_end {
+        lines.append(DiffLine { tag ← "-", text ← a[i] })
+        i ↑
+    }
+
+    mut int j ← prefix
+
+    for ∞ while j ≺ b_end {
+        lines.append(DiffLine { tag ← "+", text ← b[j] })
+        j ↑
+    }
+
+    return lines
+}
+
+fn collect_generated_paths(LoadedPackage pkg) → map<string, bool> {
+    mut map<string, bool> out ← empty
+    let list<string> paths ← sort_strings(pkg.disk_files.keys())
+
+    for from paths let rel {
+        let string own ← when pkg.inv_files.has(rel) then pkg.inv_files[rel].ownership else ownership_of_prev(pkg, rel)
+
+        if own ≡ inventory.OWNERSHIP_GENERATED {
+            out[rel] ← true
+        }
+    }
+
+    return out
+}
+
+fn union_map_keys(map<string, bool> a, map<string, bool> b) → list<string> {
+    mut map<string, bool> out ← empty
+
+    for from a.keys() let k {
+        out[k] ← true
+    }
+
+    for from b.keys() let k {
+        out[k] ← true
+    }
+
+    return sort_strings(out.keys())
+}
+
+fn record_file_pair_diff(string rel, LoadedPackage prev, LoadedPackage cand, bool in_prev, bool in_cand, mut FileDiffBuckets buckets) → void {
+    if ¬ in_prev and in_cand {
+        let DiskFile df_c ← cand.disk_files[rel]
+        buckets.added.append(FileChange { path ← rel, status ← STATUS_ADDED, sha256_before ← null, sha256_after ← df_c.sha256, bytes_before ← 0, bytes_after ← df_c.byte_length, diff_lines ← [] })
+        return
+    }
+
+    if in_prev and ¬ in_cand {
+        let DiskFile df_p ← prev.disk_files[rel]
+        buckets.removed.append(FileChange { path ← rel, status ← STATUS_REMOVED, sha256_before ← df_p.sha256, sha256_after ← null, bytes_before ← df_p.byte_length, bytes_after ← 0, diff_lines ← [] })
+        return
+    }
+
+    if ¬ in_prev or ¬ in_cand then return
+
+    let DiskFile df_p ← prev.disk_files[rel]
+    let DiskFile df_c ← cand.disk_files[rel]
+
+    if df_p.sha256 ≡ df_c.sha256 {
+        buckets.unchanged.append(rel)
+        return
+    }
+
+    let list<DiffLine> dl ← when df_p.is_text and df_c.is_text then compute_line_diff(df_p.content, df_c.content) else []
+    buckets.modified.append(FileChange { path ← rel, status ← STATUS_MODIFIED, sha256_before ← df_p.sha256, sha256_after ← df_c.sha256, bytes_before ← df_p.byte_length, bytes_after ← df_c.byte_length, diff_lines ← dl })
+}
+
+fn diff_generated_files(LoadedPackage prev, LoadedPackage cand) → FileDiffBuckets {
+    let map<string, bool> prev_gen ← collect_generated_paths(prev)
+    let map<string, bool> cand_gen ← collect_generated_paths(cand)
+    mut FileDiffBuckets buckets ← FileDiffBuckets {}
+
+    for from union_map_keys(prev_gen, cand_gen) let rel {
+        record_file_pair_diff(rel, prev, cand, prev_gen.has(rel) and prev.disk_files.has(rel), cand_gen.has(rel) and cand.disk_files.has(rel), mut buckets)
+    }
+
+    buckets.added ← sort_file_changes(buckets.added)
+    buckets.modified ← sort_file_changes(buckets.modified)
+    buckets.removed ← sort_file_changes(buckets.removed)
+    buckets.unchanged ← sort_strings(buckets.unchanged)
+    return buckets
+}
+
+fn extract_fn_name(string after_fn) → string {
+    let string trimmed ← after_fn.trim()
+    let list<string> parts_paren ← trimmed.split("(")
+    let string head ← parts_paren[0].trim()
+    let list<string> parts_gen ← head.split("<")
+    return parts_gen[0].trim()
+}
+
+fn strip_trailing_open_brace(string line) → string {
+    let string trimmed ← line.trim()
+
+    if trimmed.ends_with("{") {
+        return trimmed.slice(0, trimmed.length() - 1) ⊥ trimmed
+    }
+
+    return trimmed
+}
+
+@ public
+fn extract_signatures_from_text(string rel_path, string text, mut map<string, SignatureInfo> out) → void {
+    let list<string> lines ← split_lines(text)
+    mut bool next_public ← false
+    mut int i ← 0
+
+    for ∞ while i ≺ lines.length() {
+        let string trimmed ← lines[i].trim()
+
+        if trimmed ≡ "@ public" or trimmed.starts_with("@ public ") {
+            next_public ← true
+            i ↑
+            continue
+        }
+
+        if trimmed.starts_with("fn ") {
+            let string after_fn ← trimmed.slice(3, trimmed.length()) ⊥ ""
+            let string name ← extract_fn_name(after_fn)
+            let string header ← strip_trailing_open_brace(trimmed)
+
+            if name.length() ≻ 0 {
+                let string key ← "§::§"(rel_path, name)
+                out[key] ← SignatureInfo { key ← key, file ← rel_path, name ← name, is_public ← next_public, signature ← header.trim() }
+            }
+
+            next_public ← false
+            i ↑
+            continue
+        }
+
+        if trimmed.length() ≻ 0 and ¬ trimmed.starts_with("@") and ¬ trimmed.starts_with("#") {
+            next_public ← false
+        }
+
+        i ↑
+    }
+}
+
+fn collect_all_signatures(LoadedPackage pkg) → map<string, SignatureInfo> {
+    mut map<string, SignatureInfo> sigs ← empty
+    let map<string, bool> gen_paths ← collect_generated_paths(pkg)
+    let list<string> sorted_paths ← sort_strings(gen_paths.keys())
+
+    for from sorted_paths let rel {
+        if ¬ rel.ends_with(".fab") then continue
+
+        if pkg.disk_files.has(rel) and pkg.disk_files[rel].is_text {
+            extract_signatures_from_text(rel, pkg.disk_files[rel].content, mut sigs)
+        }
+    }
+
+    return sigs
+}
+
+fn diff_signatures(LoadedPackage prev, LoadedPackage cand) → list<SignatureChange> {
+    let map<string, SignatureInfo> prev_sigs ← collect_all_signatures(prev)
+    let map<string, SignatureInfo> cand_sigs ← collect_all_signatures(cand)
+    mut map<string, bool> keys ← empty
+
+    for from prev_sigs.keys() let k {
+        keys[k] ← true
+    }
+
+    for from cand_sigs.keys() let k {
+        keys[k] ← true
+    }
+
+    mut list<SignatureChange> out ← []
+
+    for from sort_strings(keys.keys()) let k {
+        let bool in_p ← prev_sigs.has(k)
+        let bool in_c ← cand_sigs.has(k)
+
+        if ¬ in_p and in_c {
+            let SignatureInfo cs ← cand_sigs[k]
+            out.append(SignatureChange { key ← k, file ← cs.file, name ← cs.name, status ← STATUS_ADDED, before_signature ← null, after_signature ← cs.signature, is_public_before ← false, is_public_after ← cs.is_public })
+        }
+        elif in_p and ¬ in_c {
+            let SignatureInfo ps ← prev_sigs[k]
+            out.append(SignatureChange { key ← k, file ← ps.file, name ← ps.name, status ← STATUS_REMOVED, before_signature ← ps.signature, after_signature ← null, is_public_before ← ps.is_public, is_public_after ← false })
+        }
+        elif in_p and in_c {
+            let SignatureInfo ps ← prev_sigs[k]
+            let SignatureInfo cs ← cand_sigs[k]
+
+            if ps.signature ≢ cs.signature or ps.is_public ≢ cs.is_public {
+                out.append(SignatureChange { key ← k, file ← ps.file, name ← ps.name, status ← STATUS_MODIFIED, before_signature ← ps.signature, after_signature ← cs.signature, is_public_before ← ps.is_public, is_public_after ← cs.is_public })
+            }
+        }
+    }
+
+    return sort_sig_changes(out)
+}
+
+fn notice_entries_differ(InvNoticeEntry p, InvNoticeEntry c) → bool {
+    if p.sha256 ≢ c.sha256 then return true
+
+    if p.version ≢ c.version then return true
+
+    if p.revision ≢ c.revision then return true
+
+    if p.license_id ≢ c.license_id then return true
+
+    if p.notice_path ≢ c.notice_path then return true
+
+    return false
+}
+
+fn diff_notices(LoadedPackage prev, LoadedPackage cand) → list<NoticeChange> {
+    mut map<string, bool> keys ← empty
+
+    for from prev.notices.keys() let k {
+        keys[k] ← true
+    }
+
+    for from cand.notices.keys() let k {
+        keys[k] ← true
+    }
+
+    mut list<NoticeChange> out ← []
+
+    for from sort_strings(keys.keys()) let oid {
+        let bool in_p ← prev.notices.has(oid)
+        let bool in_c ← cand.notices.has(oid)
+
+        if ¬ in_p and in_c {
+            let InvNoticeEntry cn ← cand.notices[oid]
+            out.append(NoticeChange { origin_id ← oid, crate_name ← cn.crate_name, status ← STATUS_ADDED, version_before ← null, version_after ← cn.version, revision_before ← null, revision_after ← cn.revision, notice_path_before ← null, notice_path_after ← cn.notice_path, sha256_before ← null, sha256_after ← cn.sha256, license_before ← null, license_after ← cn.license_id })
+        }
+        elif in_p and ¬ in_c {
+            let InvNoticeEntry pn ← prev.notices[oid]
+            out.append(NoticeChange { origin_id ← oid, crate_name ← pn.crate_name, status ← STATUS_REMOVED, version_before ← pn.version, version_after ← null, revision_before ← pn.revision, revision_after ← null, notice_path_before ← pn.notice_path, notice_path_after ← null, sha256_before ← pn.sha256, sha256_after ← null, license_before ← pn.license_id, license_after ← null })
+        }
+        elif in_p and in_c {
+            let InvNoticeEntry pn ← prev.notices[oid]
+            let InvNoticeEntry cn ← cand.notices[oid]
+
+            if notice_entries_differ(pn, cn) {
+                out.append(NoticeChange { origin_id ← oid, crate_name ← cn.crate_name ⁇ pn.crate_name, status ← STATUS_MODIFIED, version_before ← pn.version, version_after ← cn.version, revision_before ← pn.revision, revision_after ← cn.revision, notice_path_before ← pn.notice_path, notice_path_after ← cn.notice_path, sha256_before ← pn.sha256, sha256_after ← cn.sha256, license_before ← pn.license_id, license_after ← cn.license_id })
+            }
+        }
+    }
+
+    return sort_notice_changes(out)
+}
+
+fn adapter_record_changed(AdapterRecord pa, AdapterRecord ca) → bool {
+    return pa.identity ≢ ca.identity or pa.adapter_id ≢ ca.adapter_id or pa.version ≢ ca.version
+}
+
+fn diff_adapters(LoadedPackage prev, LoadedPackage cand) → list<AdapterChange> {
+    mut map<string, bool> keys ← empty
+
+    for from prev.adapters.keys() let k {
+        keys[k] ← true
+    }
+
+    for from cand.adapters.keys() let k {
+        keys[k] ← true
+    }
+
+    mut list<AdapterChange> out ← []
+
+    for from sort_strings(keys.keys()) let k {
+        let bool in_p ← prev.adapters.has(k)
+        let bool in_c ← cand.adapters.has(k)
+
+        if ¬ in_p and in_c {
+            let AdapterRecord ca ← cand.adapters[k]
+            out.append(AdapterChange { key ← k, status ← STATUS_ADDED, adapter_id_before ← null, adapter_id_after ← ca.adapter_id, version_before ← null, version_after ← ca.version, identity_before ← null, identity_after ← ca.identity })
+        }
+        elif in_p and ¬ in_c {
+            let AdapterRecord pa ← prev.adapters[k]
+            out.append(AdapterChange { key ← k, status ← STATUS_REMOVED, adapter_id_before ← pa.adapter_id, adapter_id_after ← null, version_before ← pa.version, version_after ← null, identity_before ← pa.identity, identity_after ← null })
+        }
+        elif adapter_record_changed(prev.adapters[k], cand.adapters[k]) {
+            let AdapterRecord pa ← prev.adapters[k]
+            let AdapterRecord ca ← cand.adapters[k]
+            out.append(AdapterChange { key ← k, status ← STATUS_MODIFIED, adapter_id_before ← pa.adapter_id, adapter_id_after ← ca.adapter_id, version_before ← pa.version, version_after ← ca.version, identity_before ← pa.identity, identity_after ← ca.identity })
+        }
+    }
+
+    return sort_adapter_changes(out)
+}
+
+fn diff_settings(LoadedPackage prev, LoadedPackage cand) → list<SettingChange> {
+    mut map<string, bool> keys ← empty
+
+    for from prev.settings.keys() let k {
+        keys[k] ← true
+    }
+
+    for from cand.settings.keys() let k {
+        keys[k] ← true
+    }
+
+    mut list<SettingChange> out ← []
+
+    for from sort_strings(keys.keys()) let k {
+        let bool in_p ← prev.settings.has(k)
+        let bool in_c ← cand.settings.has(k)
+
+        if ¬ in_p and in_c {
+            out.append(SettingChange { key ← k, status ← STATUS_ADDED, before_value ← null, after_value ← cand.settings[k] })
+        }
+        elif in_p and ¬ in_c {
+            out.append(SettingChange { key ← k, status ← STATUS_REMOVED, before_value ← prev.settings[k], after_value ← null })
+        }
+        elif in_p and in_c {
+            let string pv ← prev.settings[k]
+            let string cv ← cand.settings[k]
+
+            if pv ≢ cv {
+                out.append(SettingChange { key ← k, status ← STATUS_MODIFIED, before_value ← pv, after_value ← cv })
+            }
+        }
+    }
+
+    return sort_setting_changes(out)
+}
+
+fn string_lists_equal(list<string> a, list<string> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        if a[i] ≢ b[i] then return false
+    }
+
+    return true
+}
+
+fn item_entry_changed(InvItemEntry pi, InvItemEntry ci) → bool {
+    return pi.origin_id ≢ ci.origin_id or pi.version ≢ ci.version or ¬ string_lists_equal(pi.helper_paths, ci.helper_paths)
+}
+
+fn diff_items(LoadedPackage prev, LoadedPackage cand) → list<ItemChange> {
+    mut map<string, bool> keys ← empty
+
+    for from prev.items.keys() let k {
+        keys[k] ← true
+    }
+
+    for from cand.items.keys() let k {
+        keys[k] ← true
+    }
+
+    mut list<ItemChange> out ← []
+
+    for from sort_strings(keys.keys()) let rp {
+        let bool in_p ← prev.items.has(rp)
+        let bool in_c ← cand.items.has(rp)
+
+        if ¬ in_p and in_c {
+            let InvItemEntry ci ← cand.items[rp]
+            out.append(ItemChange { rust_path ← rp, status ← STATUS_ADDED, origin_before ← null, origin_after ← ci.origin_id, version_before ← null, version_after ← ci.version, helpers_before ← [], helpers_after ← ci.helper_paths })
+        }
+        elif in_p and ¬ in_c {
+            let InvItemEntry pi ← prev.items[rp]
+            out.append(ItemChange { rust_path ← rp, status ← STATUS_REMOVED, origin_before ← pi.origin_id, origin_after ← null, version_before ← pi.version, version_after ← null, helpers_before ← pi.helper_paths, helpers_after ← [] })
+        }
+        elif item_entry_changed(prev.items[rp], cand.items[rp]) {
+            let InvItemEntry pi ← prev.items[rp]
+            let InvItemEntry ci ← cand.items[rp]
+            out.append(ItemChange { rust_path ← rp, status ← STATUS_MODIFIED, origin_before ← pi.origin_id, origin_after ← ci.origin_id, version_before ← pi.version, version_after ← ci.version, helpers_before ← pi.helper_paths, helpers_after ← ci.helper_paths })
+        }
+    }
+
+    return sort_item_changes(out)
+}
+
+fn dep_delta(map<string, DependencyIssue> from_map, map<string, DependencyIssue> without_map) → list<DependencyIssue> {
+    mut list<DependencyIssue> out ← []
+
+    for from sort_strings(from_map.keys()) let dk {
+        if ¬ without_map.has(dk) {
+            out.append(from_map[dk])
+        }
+    }
+
+    return sort_dep_issues(out)
+}
+
+fn any_report_change(FileDiffBuckets fd, list<SignatureChange> sigs, list<NoticeChange> notices, list<AdapterChange> adps, list<SettingChange> settings, list<ItemChange> items, list<DependencyIssue> new_unres, list<DependencyIssue> resolved) → bool {
+    let bool files_changed ← fd.added.length() ≻ 0 or fd.modified.length() ≻ 0 or fd.removed.length() ≻ 0
+    let bool meta_changed ← sigs.length() ≻ 0 or notices.length() ≻ 0 or adps.length() ≻ 0 or settings.length() ≻ 0 or items.length() ≻ 0
+    let bool deps_changed ← new_unres.length() ≻ 0 or resolved.length() ≻ 0
+    return files_changed or meta_changed or deps_changed
+}
+
+@ public
+fn compare_revisions(string previous_dir, string candidate_dir, RevisionCompareOptions opts) → RevisionDiffReport {
+    let LoadedPackage prev ← load_package(previous_dir, opts.previous_extra_settings)
+    let LoadedPackage cand ← load_package(candidate_dir, opts.candidate_extra_settings)
+    mut list<ConflictEntry> conflicts ← copy prev.load_conflicts
+
+    for from cand.load_conflicts let c {
+        conflicts.append(c)
+    }
+
+    mut list<string> preserved ← []
+    detect_local_edit_conflicts(prev, cand, mut conflicts, mut preserved)
+    let list<ConflictEntry> sorted_conflicts ← sort_conflicts(conflicts)
+    let FileDiffBuckets file_diff ← diff_generated_files(prev, cand)
+    let list<SignatureChange> sig_changes ← diff_signatures(prev, cand)
+    let list<NoticeChange> notice_changes ← diff_notices(prev, cand)
+    let list<AdapterChange> adapter_changes ← diff_adapters(prev, cand)
+    let list<SettingChange> setting_changes ← diff_settings(prev, cand)
+    let list<ItemChange> item_changes ← diff_items(prev, cand)
+    let list<DependencyIssue> sorted_new_unres ← dep_delta(cand.unresolved_deps, prev.unresolved_deps)
+    let list<DependencyIssue> sorted_resolved ← dep_delta(prev.unresolved_deps, cand.unresolved_deps)
+    let bool has_any_change ← any_report_change(file_diff, sig_changes, notice_changes, adapter_changes, setting_changes, item_changes, sorted_new_unres, sorted_resolved)
+    let bool safe ← sorted_conflicts.length() ≡ 0 and sorted_new_unres.length() ≡ 0
+    return RevisionDiffReport { ok ← true, schema_version ← DIFF_SCHEMA_VERSION, previous_dir ← previous_dir, candidate_dir ← candidate_dir, has_changes ← has_any_change, safe_to_apply ← safe, added_files ← file_diff.added, modified_files ← file_diff.modified, removed_files ← file_diff.removed, unchanged_files ← file_diff.unchanged, preserved_files ← sort_strings(preserved), signature_changes ← sig_changes, notice_changes ← notice_changes, adapter_changes ← adapter_changes, setting_changes ← setting_changes, item_changes ← item_changes, newly_unresolved_deps ← sorted_new_unres, resolved_deps ← sorted_resolved, conflicts ← sorted_conflicts, migration_handoff ← migration_handoff_plan(), error_message ← null }
+}
+
+@ public
+fn check_apply_guard(RevisionDiffReport report) → ApplyGuardResult {
+    if ¬ report.safe_to_apply {
+        mut string reason ← "revision blocked by conflict(s) before applying"
+
+        if report.conflicts.length() ≡ 0 and report.newly_unresolved_deps.length() ≻ 0 {
+            reason ← "revision blocked by newly unresolved dependency/dependencies"
+        }
+
+        return ApplyGuardResult { applied ← false, refused ← true, reason ← reason, conflicts ← report.conflicts }
+    }
+
+    return ApplyGuardResult { applied ← false, refused ← false, reason ← "safe_to_apply (review passed; no conflicts or newly unresolved dependencies)", conflicts ← [] }
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn file_change_to_value(FileChange fc) → value {
+    mut list<value> dl_vals ← []
+
+    for from fc.diff_lines let dl {
+        mut map<string, value> row ← empty
+        row["tag"] ← dl.tag ↦ value
+        row["text"] ← dl.text ↦ value
+        dl_vals.append(row ↦ value)
+    }
+
+    mut map<string, value> obj ← empty
+    obj["path"] ← fc.path ↦ value
+    obj["status"] ← fc.status ↦ value
+    obj["sha256_before"] ← opt_str_value(fc.sha256_before)
+    obj["sha256_after"] ← opt_str_value(fc.sha256_after)
+    obj["bytes_before"] ← fc.bytes_before ↦ value
+    obj["bytes_after"] ← fc.bytes_after ↦ value
+    obj["diff_lines"] ← dl_vals ↦ value
+    return obj ↦ value
+}
+
+fn sig_change_to_value(SignatureChange sc) → value {
+    mut map<string, value> obj ← empty
+    obj["key"] ← sc.key ↦ value
+    obj["file"] ← sc.file ↦ value
+    obj["name"] ← sc.name ↦ value
+    obj["status"] ← sc.status ↦ value
+    obj["before_signature"] ← opt_str_value(sc.before_signature)
+    obj["after_signature"] ← opt_str_value(sc.after_signature)
+    obj["is_public_before"] ← sc.is_public_before ↦ value
+    obj["is_public_after"] ← sc.is_public_after ↦ value
+    return obj ↦ value
+}
+
+fn notice_change_to_value(NoticeChange nc) → value {
+    mut map<string, value> obj ← empty
+    obj["origin_id"] ← nc.origin_id ↦ value
+    obj["crate_name"] ← opt_str_value(nc.crate_name)
+    obj["status"] ← nc.status ↦ value
+    obj["version_before"] ← opt_str_value(nc.version_before)
+    obj["version_after"] ← opt_str_value(nc.version_after)
+    obj["revision_before"] ← opt_str_value(nc.revision_before)
+    obj["revision_after"] ← opt_str_value(nc.revision_after)
+    obj["notice_path_before"] ← opt_str_value(nc.notice_path_before)
+    obj["notice_path_after"] ← opt_str_value(nc.notice_path_after)
+    obj["sha256_before"] ← opt_str_value(nc.sha256_before)
+    obj["sha256_after"] ← opt_str_value(nc.sha256_after)
+    obj["license_before"] ← opt_str_value(nc.license_before)
+    obj["license_after"] ← opt_str_value(nc.license_after)
+    return obj ↦ value
+}
+
+fn adapter_change_to_value(AdapterChange ac) → value {
+    mut map<string, value> obj ← empty
+    obj["key"] ← ac.key ↦ value
+    obj["status"] ← ac.status ↦ value
+    obj["adapter_id_before"] ← opt_str_value(ac.adapter_id_before)
+    obj["adapter_id_after"] ← opt_str_value(ac.adapter_id_after)
+    obj["version_before"] ← opt_str_value(ac.version_before)
+    obj["version_after"] ← opt_str_value(ac.version_after)
+    obj["identity_before"] ← opt_str_value(ac.identity_before)
+    obj["identity_after"] ← opt_str_value(ac.identity_after)
+    return obj ↦ value
+}
+
+fn setting_change_to_value(SettingChange sc) → value {
+    mut map<string, value> obj ← empty
+    obj["key"] ← sc.key ↦ value
+    obj["status"] ← sc.status ↦ value
+    obj["before_value"] ← opt_str_value(sc.before_value)
+    obj["after_value"] ← opt_str_value(sc.after_value)
+    return obj ↦ value
+}
+
+fn item_change_to_value(ItemChange ic) → value {
+    mut map<string, value> obj ← empty
+    obj["rust_path"] ← ic.rust_path ↦ value
+    obj["status"] ← ic.status ↦ value
+    obj["origin_before"] ← opt_str_value(ic.origin_before)
+    obj["origin_after"] ← opt_str_value(ic.origin_after)
+    obj["version_before"] ← opt_str_value(ic.version_before)
+    obj["version_after"] ← opt_str_value(ic.version_after)
+    obj["helpers_before"] ← str_list_to_value(ic.helpers_before)
+    obj["helpers_after"] ← str_list_to_value(ic.helpers_after)
+    return obj ↦ value
+}
+
+fn dep_issue_to_value(DependencyIssue di) → value {
+    mut map<string, value> obj ← empty
+    obj["key"] ← di.key ↦ value
+    obj["source"] ← di.source ↦ value
+    obj["reason"] ← di.reason ↦ value
+    obj["message"] ← di.message ↦ value
+    return obj ↦ value
+}
+
+fn conflict_to_value(ConflictEntry ce) → value {
+    mut map<string, value> obj ← empty
+    obj["code"] ← ce.code ↦ value
+    obj["path"] ← ce.path ↦ value
+    obj["message"] ← ce.message ↦ value
+    obj["expected_sha256"] ← opt_str_value(ce.expected_sha256)
+    obj["actual_sha256"] ← opt_str_value(ce.actual_sha256)
+    return obj ↦ value
+}
+
+fn handoff_to_value(MigrationHandoffEntry mh) → value {
+    mut map<string, value> obj ← empty
+    obj["path_pattern"] ← mh.path_pattern ↦ value
+    obj["current_ownership"] ← mh.current_ownership ↦ value
+    obj["disposition"] ← mh.disposition ↦ value
+    obj["regenerate_after_handoff"] ← mh.regenerate_after_handoff ↦ value
+    obj["rationale"] ← mh.rationale ↦ value
+    return obj ↦ value
+}
+
+fn file_changes_list_to_value(list<FileChange> items) → value {
+    mut list<value> out ← []
+
+    for from items let f {
+        out.append(file_change_to_value(f))
+    }
+
+    return out ↦ value
+}
+
+fn sig_changes_list_to_value(list<SignatureChange> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(sig_change_to_value(s))
+    }
+
+    return out ↦ value
+}
+
+fn notice_changes_list_to_value(list<NoticeChange> items) → value {
+    mut list<value> out ← []
+
+    for from items let n {
+        out.append(notice_change_to_value(n))
+    }
+
+    return out ↦ value
+}
+
+fn adapter_changes_list_to_value(list<AdapterChange> items) → value {
+    mut list<value> out ← []
+
+    for from items let a {
+        out.append(adapter_change_to_value(a))
+    }
+
+    return out ↦ value
+}
+
+fn setting_changes_list_to_value(list<SettingChange> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(setting_change_to_value(s))
+    }
+
+    return out ↦ value
+}
+
+fn item_changes_list_to_value(list<ItemChange> items) → value {
+    mut list<value> out ← []
+
+    for from items let ic {
+        out.append(item_change_to_value(ic))
+    }
+
+    return out ↦ value
+}
+
+fn dep_issues_list_to_value(list<DependencyIssue> items) → value {
+    mut list<value> out ← []
+
+    for from items let d {
+        out.append(dep_issue_to_value(d))
+    }
+
+    return out ↦ value
+}
+
+fn conflicts_list_to_value(list<ConflictEntry> items) → value {
+    mut list<value> out ← []
+
+    for from items let c {
+        out.append(conflict_to_value(c))
+    }
+
+    return out ↦ value
+}
+
+fn handoffs_list_to_value(list<MigrationHandoffEntry> items) → value {
+    mut list<value> out ← []
+
+    for from items let mh {
+        out.append(handoff_to_value(mh))
+    }
+
+    return out ↦ value
+}
+
+fn counts_to_value(RevisionDiffReport report) → value {
+    mut map<string, value> counts ← empty
+    counts["added"] ← report.added_files.length() ↦ value
+    counts["modified"] ← report.modified_files.length() ↦ value
+    counts["removed"] ← report.removed_files.length() ↦ value
+    counts["unchanged"] ← report.unchanged_files.length() ↦ value
+    counts["preserved"] ← report.preserved_files.length() ↦ value
+    counts["signature_changes"] ← report.signature_changes.length() ↦ value
+    counts["notice_changes"] ← report.notice_changes.length() ↦ value
+    counts["adapter_changes"] ← report.adapter_changes.length() ↦ value
+    counts["setting_changes"] ← report.setting_changes.length() ↦ value
+    counts["item_changes"] ← report.item_changes.length() ↦ value
+    counts["newly_unresolved_deps"] ← report.newly_unresolved_deps.length() ↦ value
+    counts["conflicts"] ← report.conflicts.length() ↦ value
+    return counts ↦ value
+}
+
+@ public
+fn report_to_json(RevisionDiffReport report) → string {
+    mut map<string, value> root ← empty
+    root["schema_version"] ← report.schema_version ↦ value
+    root["ok"] ← report.ok ↦ value
+    root["has_changes"] ← report.has_changes ↦ value
+    root["safe_to_apply"] ← report.safe_to_apply ↦ value
+    root["counts"] ← counts_to_value(report)
+    root["added_files"] ← file_changes_list_to_value(report.added_files)
+    root["modified_files"] ← file_changes_list_to_value(report.modified_files)
+    root["removed_files"] ← file_changes_list_to_value(report.removed_files)
+    root["unchanged_files"] ← str_list_to_value(report.unchanged_files)
+    root["preserved_files"] ← str_list_to_value(report.preserved_files)
+    root["signature_changes"] ← sig_changes_list_to_value(report.signature_changes)
+    root["notice_changes"] ← notice_changes_list_to_value(report.notice_changes)
+    root["adapter_changes"] ← adapter_changes_list_to_value(report.adapter_changes)
+    root["setting_changes"] ← setting_changes_list_to_value(report.setting_changes)
+    root["item_changes"] ← item_changes_list_to_value(report.item_changes)
+    root["newly_unresolved_deps"] ← dep_issues_list_to_value(report.newly_unresolved_deps)
+    root["resolved_deps"] ← dep_issues_list_to_value(report.resolved_deps)
+    root["conflicts"] ← conflicts_list_to_value(report.conflicts)
+    root["migration_handoff"] ← handoffs_list_to_value(report.migration_handoff)
+
+    do {
+        let json doc ↤ root ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import revision_diff: failed to serialize JSON: §"(err)
+    }
+}
+
+fn append_conflicts_md(RevisionDiffReport report, mut list<string> lines) → void {
+    if report.conflicts.length() ≡ 0 then return
+
+    lines.append("")
+    lines.append("## Conflicts (Must Resolve Before Replacing)")
+
+    for from report.conflicts let c {
+        lines.append("- **`§`** `§`: §"(c.code, c.path, c.message))
+    }
+}
+
+fn append_sigs_and_notices_md(RevisionDiffReport report, mut list<string> lines) → void {
+    if report.signature_changes.length() ≻ 0 {
+        lines.append("")
+        lines.append("## Signature Changes")
+
+        for from report.signature_changes let sc {
+            lines.append("- [§] `§` (`§` → `§`)"(sc.status, sc.key, sc.before_signature ⁇ "none", sc.after_signature ⁇ "none"))
+        }
+    }
+
+    if report.notice_changes.length() ≻ 0 {
+        lines.append("")
+        lines.append("## Upstream Notice Changes")
+
+        for from report.notice_changes let nc {
+            lines.append("- [§] `§` (version `§` → `§`, notice sha256 `§` → `§`)"(nc.status, nc.origin_id, nc.version_before ⁇ "none", nc.version_after ⁇ "none", nc.sha256_before ⁇ "none", nc.sha256_after ⁇ "none"))
+        }
+    }
+}
+
+fn append_meta_md(RevisionDiffReport report, mut list<string> lines) → void {
+    if report.adapter_changes.length() ≻ 0 {
+        lines.append("")
+        lines.append("## Adapter Identity Changes")
+
+        for from report.adapter_changes let ac {
+            lines.append("- [§] `§`"(ac.status, ac.key))
+        }
+    }
+
+    if report.setting_changes.length() ≻ 0 {
+        lines.append("")
+        lines.append("## Setting Changes")
+
+        for from report.setting_changes let sc {
+            lines.append("- [§] `§`: `§` → `§`"(sc.status, sc.key, sc.before_value ⁇ "none", sc.after_value ⁇ "none"))
+        }
+    }
+
+    if report.newly_unresolved_deps.length() ≻ 0 {
+        lines.append("")
+        lines.append("## Newly Unresolved Dependencies")
+
+        for from report.newly_unresolved_deps let di {
+            lines.append("- **`§`** (`§`): §"(di.key, di.reason, di.message))
+        }
+    }
+}
+
+@ public
+fn format_review_markdown(RevisionDiffReport report) → string {
+    mut list<string> lines ← []
+    lines.append("# Charon Revision Review")
+    lines.append("")
+    lines.append("- **has_changes:** `§`"(report.has_changes))
+    lines.append("- **safe_to_apply:** `§`"(report.safe_to_apply))
+    lines.append("- **files:** added=`§`, modified=`§`, removed=`§`, unchanged=`§`, preserved=`§`"(report.added_files.length(), report.modified_files.length(), report.removed_files.length(), report.unchanged_files.length(), report.preserved_files.length()))
+    lines.append("- **conflicts:** `§`"(report.conflicts.length()))
+    lines.append("- **newly_unresolved_deps:** `§`"(report.newly_unresolved_deps.length()))
+    append_conflicts_md(report, mut lines)
+    append_sigs_and_notices_md(report, mut lines)
+    append_meta_md(report, mut lines)
+    lines.append("")
+    lines.append("## One-Time Migration Handoff to #23")
+    lines.append("")
+    lines.append("| Artifact | Current Ownership | Disposition | Regenerate After #23 |")
+    lines.append("| --- | --- | --- | :---: |")
+
+    for from report.migration_handoff let mh {
+        lines.append("| `§` | `§` | `§` | `§` |"(mh.path_pattern, mh.current_ownership, mh.disposition, mh.regenerate_after_handoff))
+    }
+
+    return lines.join("\n")
+}
+
++++ faber test
+describe "revision_diff" {
+    test "extracts public and private function signatures accurately" {
+        let string src ← «+++ toml↵locale = "en"↵↵+++ faber↵fn helper(u64 x) → u64 {↵    return x↵}↵↵@ public↵fn is_leap_year(i32 year) → bool {↵    return true↵}↵»
+        mut map<string, SignatureInfo> sigs ← empty
+        extract_signatures_from_text("src/generated.fab", src, mut sigs)
+        assert sigs.has("src/generated.fab::helper")
+        assert sigs.has("src/generated.fab::is_leap_year")
+        assert ¬ sigs["src/generated.fab::helper"].is_public
+        assert sigs["src/generated.fab::is_leap_year"].is_public
+        assert sigs["src/generated.fab::is_leap_year"].signature ≡ "fn is_leap_year(i32 year) → bool"
+    }
+
+    test "computes minimal line diff between modified revisions" {
+        let string a ← "a\nb\nc\nd"
+        let string b ← "a\nb\nX\nd"
+        let list<DiffLine> dl ← compute_line_diff(a, b)
+        assert dl.length() ≡ 2
+        assert dl[0].tag ≡ "-"
+        assert dl[0].text ≡ "c"
+        assert dl[1].tag ≡ "+"
+        assert dl[1].text ≡ "X"
+    }
+
+    test "classifies migration handoff artifacts for #23" {
+        let list<MigrationHandoffEntry> plan ← migration_handoff_plan()
+        mut bool found_notice ← false
+        mut bool found_generated ← false
+        mut bool found_inventory ← false
+        mut bool found_adapters ← false
+
+        for from plan let entry {
+            assert ¬ entry.regenerate_after_handoff
+
+            if entry.path_pattern ≡ "notices/*.txt" {
+                assert entry.disposition ≡ DISPOSITION_RETAIN_PERMANENTLY
+                found_notice ← true
+            }
+            elif entry.path_pattern ≡ "src/generated.fab" {
+                assert entry.disposition ≡ DISPOSITION_HAND_MAINTAINED
+                found_generated ← true
+            }
+            elif entry.path_pattern ≡ "charon-inventory.json" {
+                assert entry.disposition ≡ DISPOSITION_ARCHIVE_STOP
+                found_inventory ← true
+            }
+            elif entry.path_pattern ≡ "src/adapters/*" {
+                assert entry.disposition ≡ DISPOSITION_RETAIN_OR_ABSORB
+                found_adapters ← true
+            }
+        }
+
+        assert found_notice and found_generated and found_inventory and found_adapters
+    }
+
+    test "apply guard refuses unsafe revision report" {
+        let RevisionDiffReport unsafe_rep ← RevisionDiffReport { ok ← true, schema_version ← DIFF_SCHEMA_VERSION, previous_dir ← "prev", candidate_dir ← "cand", has_changes ← true, safe_to_apply ← false, added_files ← [], modified_files ← [], removed_files ← [], unchanged_files ← [], preserved_files ← [], signature_changes ← [], notice_changes ← [], adapter_changes ← [], setting_changes ← [], item_changes ← [], newly_unresolved_deps ← [], resolved_deps ← [], conflicts ← [ConflictEntry { code ← CONFLICT_LOCAL_EDIT_GENERATED, path ← "src/generated.fab", message ← "edited", expected_sha256 ← "aaa", actual_sha256 ← "bbb" }], migration_handoff ← migration_handoff_plan(), error_message ← null }
+        let ApplyGuardResult g ← check_apply_guard(unsafe_rep)
+        assert g.refused
+        assert ¬ g.applied
+        assert g.conflicts.length() ≡ 1
+    }
+}
