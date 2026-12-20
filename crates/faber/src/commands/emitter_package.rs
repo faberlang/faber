@@ -1021,6 +1021,8 @@ pub(super) fn prepare_with_options_and_preflight(
         preflight_package,
         #[cfg(feature = "hir-fhir")]
         None,
+        #[cfg(feature = "hir-fhir")]
+        None,
     )
 }
 
@@ -1061,6 +1063,8 @@ pub(super) fn prepare_with_options_and_cache(
         None,
         #[cfg(feature = "hir-fhir")]
         cache_capture,
+        #[cfg(feature = "hir-fhir")]
+        None,
     )
 }
 
@@ -1087,6 +1091,9 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
     #[cfg(feature = "hir-fhir")] cache_capture: Option<
         &mut super::ir_cache_driver::PreparedCacheCapture,
     >,
+    #[cfg(feature = "hir-fhir")] transport_reuse: Option<
+        &mut super::ir_cache_driver::TransportReuseSession,
+    >,
 ) -> Result<tempfile::TempDir, Failure> {
     let stream_hir_only = cfg!(feature = "hir-fhir")
         && hir
@@ -1111,6 +1118,8 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
         preflight_package,
         #[cfg(feature = "hir-fhir")]
         cache_capture,
+        #[cfg(feature = "hir-fhir")]
+        transport_reuse,
         &mut write_document,
     )
 }
@@ -1152,6 +1161,8 @@ pub(super) fn prepare_with_strategy_and_writer(
         None,
         #[cfg(feature = "hir-fhir")]
         None,
+        #[cfg(feature = "hir-fhir")]
+        None,
         write_doc,
     )
 }
@@ -1180,6 +1191,9 @@ fn prepare_with_options_inner(
     preflight_package: Option<AnalyzedPreflightPackage>,
     #[cfg(feature = "hir-fhir")] cache_capture: Option<
         &mut super::ir_cache_driver::PreparedCacheCapture,
+    >,
+    #[cfg(feature = "hir-fhir")] mut transport_reuse: Option<
+        &mut super::ir_cache_driver::TransportReuseSession,
     >,
     write_doc: &mut dyn FnMut(&Path, &str, &[(Tier, String)]) -> Result<(), Failure>,
 ) -> Result<tempfile::TempDir, Failure> {
@@ -1317,6 +1331,68 @@ fn prepare_with_options_inner(
         } else {
             format!("module-{index}.fab")
         };
+        let mut imports = Vec::new();
+        #[cfg(feature = "hir-fhir")]
+        let mut local_edges_map = BTreeMap::new();
+        #[cfg(feature = "hir-fhir")]
+        let mut local_edges_ambiguous = false;
+        for (binding, target) in package.imports.local_edges(id) {
+            let target_node = package
+                .nodes
+                .get(target)
+                .ok_or_else(|| source_error("package import target is missing"))?;
+            let target_source = relative(&target_node.path)?;
+            #[cfg(feature = "hir-fhir")]
+            if capture_enabled {
+                captured_local_links.push((source.clone(), binding.clone(), target_source.clone()));
+            }
+            #[cfg(feature = "hir-fhir")]
+            if let Some(prev) = local_edges_map.insert(binding.clone(), target_source.clone())
+                && prev != target_source
+            {
+                local_edges_ambiguous = true;
+            }
+            imports.push(serde_json::json!({"binding": binding, "source": target_source}));
+        }
+        let providers = node
+            .expanded_library_imports
+            .iter()
+            .map(|binding| {
+                serde_json::json!({
+                    "binding": binding.binding, "selective": binding.selective,
+                    "provider": binding.module.package, "module": binding.module.module_path,
+                    "visibility": match binding.visibility {
+                        radix::module::syntax::Visibility::Private => "private",
+                        radix::module::syntax::Visibility::Public => "public",
+                    },
+                })
+            })
+            .collect::<Vec<_>>();
+        #[cfg(feature = "hir-fhir")]
+        let persisted_providers: Vec<radix::program::ir_cache::PersistedProviderBinding> =
+            if capture_enabled || transport_reuse.is_some() {
+                node.expanded_library_imports
+                    .iter()
+                    .map(
+                        |binding| radix::program::ir_cache::PersistedProviderBinding {
+                            binding: binding.binding.clone(),
+                            selective: binding.selective,
+                            provider: binding.module.package.clone(),
+                            module: binding.module.module_path.clone(),
+                            visibility: match binding.visibility {
+                                radix::module::syntax::Visibility::Private => "private".to_owned(),
+                                radix::module::syntax::Visibility::Public => "public".to_owned(),
+                            },
+                        },
+                    )
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        #[cfg(feature = "hir-fhir")]
+        let warning_free = error_count == 0 && warning_count == 0;
+        #[cfg(feature = "hir-fhir")]
+        let mut module_transport_reuse = None;
         let mut tiers = Vec::new();
         #[cfg(feature = "hir-fhir")]
         if bfab_mode {
@@ -1339,48 +1415,92 @@ fn prepare_with_options_inner(
                 write_result?;
             }
         } else if hir || !supports_rational {
-            let prepared_text = {
-                let prepared = prepare_package_module_hir_with_layout(
+            let mut reused_from_cache = false;
+            if hir
+                && warning_free
+                && !local_edges_ambiguous
+                && let Some(session) = transport_reuse.as_deref_mut()
+            {
+                let omitted_spellings: BTreeSet<String> = local_selection
+                    .as_ref()
+                    .and_then(|sel| sel.omittable_spellings(&source))
+                    .map(|spellings| spellings.keys().cloned().collect())
+                    .unwrap_or_default();
+                let evidence = session.compute_module_evidence(
                     &source,
                     &node.analysis,
-                    &config,
-                    host_float_widen,
-                    local_selection.as_ref(),
-                    hir_layout,
-                )?;
-                if !supports_rational {
-                    if disable_typed_rational {
-                        emitter_plugin::reject_document_rational(
-                            Tier::Hir,
-                            &prepared.text,
-                            target,
-                        )?;
-                    } else {
-                        emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
+                    &omitted_spellings,
+                    local_edges_map,
+                    persisted_providers.clone(),
+                );
+                if let Some(evidence) = evidence {
+                    if let Some(staging) = temp.as_ref()
+                        && let Some(reused_bytes) =
+                            session.try_reuse_module(warning_free, &source, &evidence)
+                    {
+                        let doc_bytes = reused_bytes.len();
+                        pending_bytes.push(doc_bytes);
+                        let write_result =
+                            std::fs::write(staging.path().join(&document), &reused_bytes)
+                                .map_err(|e| transport_error("write", e));
+                        pending_bytes.release(doc_bytes);
+                        write_result?;
+                        phase_counts::record_document_write(doc_bytes);
+                        phase_counts::record_ir_cache_transport_reused();
+                        reused_from_cache = true;
                     }
-                } else if capture_enabled {
-                    phase_counts::record_hir_artifact_validation();
-                    radix_hir_fhir::validate_hir_artifact(&prepared.artifact).map_err(|error| {
-                        Failure::new(
-                            faber_cli::exit_status::DATA_ERROR,
-                            format!("invalid HIR document: {error:?}"),
-                        )
-                    })?;
+                    module_transport_reuse = Some(evidence);
                 }
-                if hir { Some(prepared.text) } else { None }
-                // `prepared.artifact` is dropped here before writing or moving on.
-            };
-            if let Some(text) = prepared_text {
-                let doc_bytes = text.len();
-                pending_bytes.push(doc_bytes);
-                if let Some(staging) = temp.as_ref() {
-                    let single_tier = [(Tier::Hir, text)];
-                    let write_result = write_doc(staging.path(), &document, &single_tier);
-                    drop(single_tier);
-                    pending_bytes.release(doc_bytes);
-                    write_result?;
-                } else {
-                    tiers.push((Tier::Hir, text));
+            }
+            if !reused_from_cache {
+                let prepared_text = {
+                    let prepared = prepare_package_module_hir_with_layout(
+                        &source,
+                        &node.analysis,
+                        &config,
+                        host_float_widen,
+                        local_selection.as_ref(),
+                        hir_layout,
+                    )?;
+                    if !supports_rational {
+                        if disable_typed_rational {
+                            emitter_plugin::reject_document_rational(
+                                Tier::Hir,
+                                &prepared.text,
+                                target,
+                            )?;
+                        } else {
+                            emitter_plugin::reject_hir_artifact_rational(
+                                &prepared.artifact,
+                                target,
+                            )?;
+                        }
+                    } else if capture_enabled {
+                        phase_counts::record_hir_artifact_validation();
+                        radix_hir_fhir::validate_hir_artifact(&prepared.artifact).map_err(
+                            |error| {
+                                Failure::new(
+                                    faber_cli::exit_status::DATA_ERROR,
+                                    format!("invalid HIR document: {error:?}"),
+                                )
+                            },
+                        )?;
+                    }
+                    if hir { Some(prepared.text) } else { None }
+                    // `prepared.artifact` is dropped here before writing or moving on.
+                };
+                if let Some(text) = prepared_text {
+                    let doc_bytes = text.len();
+                    pending_bytes.push(doc_bytes);
+                    if let Some(staging) = temp.as_ref() {
+                        let single_tier = [(Tier::Hir, text)];
+                        let write_result = write_doc(staging.path(), &document, &single_tier);
+                        drop(single_tier);
+                        pending_bytes.release(doc_bytes);
+                        write_result?;
+                    } else {
+                        tiers.push((Tier::Hir, text));
+                    }
                 }
             }
         } else if capture_enabled {
@@ -1393,33 +1513,6 @@ fn prepare_with_options_inner(
                 "HIR preparation is unavailable",
             ));
         }
-        let mut imports = Vec::new();
-        for (binding, target) in package.imports.local_edges(id) {
-            let target_node = package
-                .nodes
-                .get(target)
-                .ok_or_else(|| source_error("package import target is missing"))?;
-            let target_source = relative(&target_node.path)?;
-            #[cfg(feature = "hir-fhir")]
-            if capture_enabled {
-                captured_local_links.push((source.clone(), binding.clone(), target_source.clone()));
-            }
-            imports.push(serde_json::json!({"binding": binding, "source": target_source}));
-        }
-        let providers = node
-            .expanded_library_imports
-            .iter()
-            .map(|binding| {
-                serde_json::json!({
-                    "binding": binding.binding, "selective": binding.selective,
-                    "provider": binding.module.package, "module": binding.module.module_path,
-                    "visibility": match binding.visibility {
-                        radix::module::syntax::Visibility::Private => "private",
-                        radix::module::syntax::Visibility::Public => "public",
-                    },
-                })
-            })
-            .collect::<Vec<_>>();
         #[cfg(feature = "hir-fhir")]
         if capture_enabled {
             collect_observed_hir_imports(
@@ -1427,27 +1520,12 @@ fn prepare_with_options_inner(
                 &node.analysis,
                 &mut captured_observed_imports,
             );
-            let persisted_providers = node
-                .expanded_library_imports
-                .iter()
-                .map(
-                    |binding| radix::program::ir_cache::PersistedProviderBinding {
-                        binding: binding.binding.clone(),
-                        selective: binding.selective,
-                        provider: binding.module.package.clone(),
-                        module: binding.module.module_path.clone(),
-                        visibility: match binding.visibility {
-                            radix::module::syntax::Visibility::Private => "private".to_owned(),
-                            radix::module::syntax::Visibility::Public => "public".to_owned(),
-                        },
-                    },
-                )
-                .collect();
             captured_modules.push(super::ir_cache_driver::CapturedModuleDocument {
                 source: source.clone(),
                 segments: id.segments.clone(),
                 document: document.clone(),
                 providers: persisted_providers,
+                transport_reuse: module_transport_reuse,
             });
         }
         modules.push(ModuleDocument {
