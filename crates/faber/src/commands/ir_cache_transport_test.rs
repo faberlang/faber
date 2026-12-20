@@ -791,3 +791,52 @@ fn concurrent_views_pin_distinct_generations_across_head_advance() {
     drop(view_v2);
     assert!(active_pinned_generations(&fixture.store).is_empty());
 }
+
+#[test]
+fn stage_rejects_module_payload_with_wasm_binary_magic() {
+    let fixture = build_fixture(false);
+    let wasm_bytes = b"\0asm\x01\x00\x00\x00";
+    let main_record = publish_record(
+        &fixture.store,
+        &fixture.package,
+        "src/main.fab",
+        ArtifactTier::Hir,
+        hir_profile(),
+        wasm_bytes,
+        "wasm-magic",
+    );
+    let manifest = GenerationManifest::build(
+        fixture.package.clone(),
+        EntryMetadata {
+            entry_module: Some(main_record.module.clone()),
+            edition: "2026".to_owned(),
+            package_kind: Some("bin".to_owned()),
+        },
+        Sha256Hex::of_bytes(b"inputs"),
+        vec![main_record.clone()],
+        Vec::new(),
+    )
+    .unwrap();
+    fixture.store.commit_generation(&manifest).unwrap();
+
+    let spec = TransportPackageSpec {
+        manifest: None,
+        entry: Some("src/main.fab".to_owned()),
+        modules: vec![StagedModuleSpec {
+            source: "src/main.fab".to_owned(),
+            segments: vec!["main".to_owned()],
+            document: "module-0.fab".to_owned(),
+            artifact: main_record,
+            imports: Vec::new(),
+            providers: Vec::new(),
+        }],
+        device: None,
+    };
+
+    let err = stage_pinned_transport_view(open_pinned(&fixture.store), &spec).unwrap_err();
+    assert!(
+        matches!(err, TransportStageError::ForbiddenPayload { .. }),
+        "expected ForbiddenPayload, got: {err:?}"
+    );
+    assert!(active_pinned_generations(&fixture.store).is_empty());
+}

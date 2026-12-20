@@ -472,3 +472,167 @@ fn build_effective_policy_includes_wire_shape_hash() {
     assert_eq!(policy.tier_lowering.wire_shape_digest, expected);
     assert_ne!(policy.tier_lowering.wire_shape_digest, legacy_without_shape);
 }
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn ensure_publish_budget_deduplicates_and_runs_gc_before_refusing() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = GenerationStore::new(dir.path().join("store"));
+    let pkg = PackageInstanceId::new("budgetpkg", "0.1.0", "root").unwrap();
+
+    let make_rec = |source: &str, seed: &[u8], payload: &[u8]| {
+        let (digest, _) = store
+            .publish_blob_bytes(payload, PayloadEncoding::Text)
+            .unwrap();
+        let profile = TierProfile {
+            schema_version: 1,
+            provider_carriage: ProviderCarriageMode::IncludeCarried,
+            policy: TierPolicy::Hir {
+                host_float_widen: false,
+                init_mode: HirInitMode::Eager,
+            },
+        };
+        radix::program::ir_cache::ModuleArtifactRecord {
+            module: LogicalModuleId::new(pkg.clone(), source).unwrap(),
+            display_name: None,
+            tier: ArtifactTier::Hir,
+            profile,
+            derivation_key: radix::program::ir_cache::DerivationKey::parse(
+                "k",
+                Sha256Hex::of_bytes(seed).as_str(),
+            )
+            .unwrap(),
+            payload_digest: digest,
+            metadata_digest: None,
+        }
+    };
+    let make_gen = |seed: &[u8], rec: radix::program::ir_cache::ModuleArtifactRecord| {
+        radix::program::ir_cache::GenerationManifest::build(
+            pkg.clone(),
+            radix::program::ir_cache::EntryMetadata {
+                entry_module: Some(rec.module.clone()),
+                edition: "balbus".to_owned(),
+                package_kind: Some("bin".to_owned()),
+            },
+            Sha256Hex::of_bytes(seed),
+            vec![rec],
+            Vec::new(),
+        )
+        .unwrap()
+    };
+
+    // Commit a stale generation first, then overwrite head with a small live generation.
+    let stale_payload = vec![b's'; 4096];
+    let stale_rec = make_rec("src/main.fab", b"stale", &stale_payload);
+    let stale_gen = make_gen(b"stale-inputs", stale_rec.clone());
+    store.commit_generation(&stale_gen).unwrap();
+
+    let live_payload = vec![b'l'; 128];
+    let live_rec = make_rec("src/main.fab", b"live", &live_payload);
+    let live_gen = make_gen(b"live-inputs", live_rec.clone());
+    store.commit_generation(&live_gen).unwrap();
+
+    let bytes_with_stale = measure_store_bytes_if_exists(store.root()).unwrap();
+    let incoming_new = PayloadDigest::compute(&vec![b'n'; 2048], PayloadEncoding::Text);
+
+    // 1. Deduplication: re-publishing an already-present blob at exact store size is allowed.
+    let exact_budget = StorageBudget::new(bytes_with_stale, std::time::Duration::from_secs(0));
+    assert!(ensure_publish_budget(&store, exact_budget, [&live_rec.payload_digest]).is_ok());
+
+    // 2. Over budget with stale generation: GC reclaims stale gen/blob and allows new publish.
+    assert!(ensure_publish_budget(&store, exact_budget, [&incoming_new]).is_ok());
+    let stale_blob_path = store
+        .blobs()
+        .blob_path(&stale_rec.payload_digest.sha256)
+        .unwrap();
+    assert!(
+        !stale_blob_path.exists(),
+        "stale unreferenced blob must be collected before accepting new publish"
+    );
+
+    // 3. Still over budget after GC (live head alone exceeds budget): refuses cleanly.
+    let bytes_after_gc = measure_store_bytes_if_exists(store.root()).unwrap();
+    let tiny_budget = StorageBudget::new(
+        bytes_after_gc.saturating_sub(1),
+        std::time::Duration::from_secs(0),
+    );
+    let err = ensure_publish_budget(&store, tiny_budget, [&incoming_new])
+        .expect_err("must refuse when store still exceeds budget after GC");
+    assert_eq!(err, "cache storage budget exceeded");
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn try_serve_exact_hit_checks_metadata_before_reading_module_blobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    write_minimal_en_pkg(&pkg, "+++\nlocale = \"en\"\n+++\nmain {}\n");
+
+    let (temp, pre, mut capture, caps) = prepare_simple_pkg(&pkg, None);
+    finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
+    publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
+        .expect("cold publish succeeds");
+
+    // Corrupt the cached module blob (NOT the admission record blob).
+    let store = GenerationStore::new(cache_store_root(&pkg));
+    let main_digest = capture.modules[0]
+        .expected_digest
+        .as_ref()
+        .expect("main digest")
+        .sha256
+        .clone();
+    let blob_path = store.blobs().blob_path(&main_digest).unwrap();
+    std::fs::write(&blob_path, b"corrupted module bytes").unwrap();
+
+    // On a live-input miss, exact-hit evaluation must fail on input mismatch WITHOUT reading the
+    // corrupt module blob.
+    std::fs::write(
+        pkg.join("src/main.fab"),
+        "+++\nlocale = \"en\"\n+++\nmain {\n  let int x ← 1\n}\n",
+    )
+    .unwrap();
+    match try_serve_exact_hit(&ExactHitContext {
+        input: pkg.to_str().unwrap(),
+        target: "wasm",
+        route: PackageRouteKind::Emit,
+        package_mode: true,
+        caps: &caps,
+        library_home: None,
+        build_output: None,
+        browser_output: None,
+    }) {
+        ExactHitLookup::Miss { reason } => {
+            assert!(
+                !reason.contains("failed verification"),
+                "miss must short-circuit on metadata before reading module blobs, got: {reason}"
+            );
+        }
+        _ => panic!("expected Miss on edited source"),
+    }
+
+    // Restore matching source: now metadata passes and staging MUST still fail closed on the
+    // corrupt module blob.
+    std::fs::write(
+        pkg.join("src/main.fab"),
+        "+++\nlocale = \"en\"\n+++\nmain {}\n",
+    )
+    .unwrap();
+    match try_serve_exact_hit(&ExactHitContext {
+        input: pkg.to_str().unwrap(),
+        target: "wasm",
+        route: PackageRouteKind::Emit,
+        package_mode: true,
+        caps: &caps,
+        library_home: None,
+        build_output: None,
+        browser_output: None,
+    }) {
+        ExactHitLookup::Miss { reason } => {
+            assert!(
+                reason.contains("failed verification"),
+                "hit attempt must still reject corrupt module blob during staging, got: {reason}"
+            );
+        }
+        _ => panic!("expected Miss on corrupt module blob"),
+    }
+}

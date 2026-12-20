@@ -691,9 +691,11 @@ impl GenerationStore {
 
     /// Atomically commit a complete [`GenerationManifest`] as the new store head.
     ///
-    /// All referenced blobs are verified in [`BlobStore`] and the immutable manifest file is
-    /// written and verified *before* acquiring `commit.lock`. The lock is held only to read and
-    /// atomically replace `head.json`.
+    /// A protective writer pin is persisted and fenced against concurrent maintenance before
+    /// verifying referenced blobs and writing the immutable manifest file, preventing concurrent
+    /// `collect_garbage_at` / `clean_store_at` sweeps from reclaiming incoming blobs or manifests in
+    /// flight. `commit.lock` is released during blob verification and manifest persistence, then
+    /// re-acquired only to atomically replace `head.json`.
     ///
     /// # Errors
     ///
@@ -705,7 +707,9 @@ impl GenerationStore {
         manifest: &GenerationManifest,
     ) -> Result<CommitResult, GenerationStoreError> {
         validate_manifest_full(manifest)?;
-        self.verify_all_blobs(manifest)?;
+        if !self.root.exists() {
+            self.verify_all_blobs(manifest)?;
+        }
 
         let canonical_root = self.ensure_root_dir()?;
         let tmp_dir = ensure_safe_dir(&self.root, &canonical_root, &[TMP_DIR_NAME])?;
@@ -713,8 +717,15 @@ impl GenerationStore {
             ensure_safe_dir(&self.root, &canonical_root, &[GENERATIONS_DIR_NAME])?;
         let pins_dir = ensure_safe_dir(&self.root, &canonical_root, &[PINS_DIR_NAME])?;
 
-        self.write_verified_manifest(&canonical_root, &tmp_dir, &generations_dir, manifest)?;
+        // WHY: Publish the writer pin and fence against `commit.lock` before verifying blobs or
+        // writing the manifest so no in-flight GC/clean can delete them before `head.json` swaps.
         let temp_pin = write_pin_guard(&canonical_root, &tmp_dir, &pins_dir, manifest)?;
+        {
+            let _fence = self.acquire_commit_lock(&canonical_root)?;
+        }
+
+        self.verify_all_blobs(manifest)?;
+        self.write_verified_manifest(&canonical_root, &tmp_dir, &generations_dir, manifest)?;
 
         let lock = self.acquire_commit_lock(&canonical_root)?;
         let result = self.swap_head_under_lock(
@@ -736,7 +747,9 @@ impl GenerationStore {
     /// different package/entry/derivation inputs, `incoming` is committed directly as a fresh
     /// complete generation.
     ///
-    /// All blob verification and manifest writes happen *outside* `commit.lock`.
+    /// Protective writer pins are persisted and fenced against `commit.lock` before verifying
+    /// blobs and writing manifests. All blob verification and manifest writes happen *outside*
+    /// `commit.lock`.
     ///
     /// # Errors
     ///
@@ -749,13 +762,23 @@ impl GenerationStore {
         conflict_policy: MergeConflictPolicy,
     ) -> Result<CommitResult, GenerationStoreError> {
         validate_manifest_full(incoming)?;
-        self.verify_all_blobs(incoming)?;
+        if !self.root.exists() {
+            self.verify_all_blobs(incoming)?;
+        }
 
         let canonical_root = self.ensure_root_dir()?;
         let tmp_dir = ensure_safe_dir(&self.root, &canonical_root, &[TMP_DIR_NAME])?;
         let generations_dir =
             ensure_safe_dir(&self.root, &canonical_root, &[GENERATIONS_DIR_NAME])?;
         let pins_dir = ensure_safe_dir(&self.root, &canonical_root, &[PINS_DIR_NAME])?;
+
+        // WHY: Pin incoming blobs and fence against `commit.lock` before verification so
+        // concurrent GC/clean cannot reclaim incoming blobs during optimistic merge retries.
+        let incoming_pin = write_pin_guard(&canonical_root, &tmp_dir, &pins_dir, incoming)?;
+        {
+            let _fence = self.acquire_commit_lock(&canonical_root)?;
+        }
+        self.verify_all_blobs(incoming)?;
 
         let incoming_digests: BTreeSet<PayloadDigest> = incoming
             .artifacts
@@ -788,14 +811,32 @@ impl GenerationStore {
                 });
             }
 
+            let candidate_pin = if candidate.generation_id == incoming.generation_id {
+                None
+            } else {
+                let pin = write_pin_guard(&canonical_root, &tmp_dir, &pins_dir, &candidate)?;
+                {
+                    let _fence = self.acquire_commit_lock(&canonical_root)?;
+                }
+                if self
+                    .find_invalid_blob_excluding(&candidate, &incoming_digests)?
+                    .is_some()
+                {
+                    drop(pin);
+                    thread::sleep(backoff);
+                    backoff = backoff.saturating_mul(2).min(RETRY_MAX_BACKOFF);
+                    continue;
+                }
+                Some(pin)
+            };
+
             self.write_verified_manifest(&canonical_root, &tmp_dir, &generations_dir, &candidate)?;
-            let temp_pin = write_pin_guard(&canonical_root, &tmp_dir, &pins_dir, &candidate)?;
 
             let lock = self.acquire_commit_lock(&canonical_root)?;
             let current = self.read_head_state()?;
             if let HeadState::Unsafe { path, detail } = current {
                 drop(lock);
-                drop(temp_pin);
+                drop(candidate_pin);
                 return Err(GenerationStoreError::UnsafePath { path, detail });
             }
 
@@ -810,7 +851,8 @@ impl GenerationStore {
                 };
                 write_head_file(&self.root, &canonical_root, &tmp_dir, &new_head)?;
                 drop(lock);
-                drop(temp_pin);
+                drop(candidate_pin);
+                drop(incoming_pin);
                 return Ok(CommitResult {
                     sequence: next_seq,
                     generation_id: candidate.generation_id,
@@ -819,7 +861,7 @@ impl GenerationStore {
             }
 
             drop(lock);
-            drop(temp_pin);
+            drop(candidate_pin);
             thread::sleep(backoff);
             backoff = backoff.saturating_mul(2).min(RETRY_MAX_BACKOFF);
         }
@@ -843,6 +885,35 @@ impl GenerationStore {
             .map(GenerationOpenOutcome::into_option)
     }
 
+    /// Open a reader-pinned snapshot of the current generation without streaming and hashing all
+    /// referenced blobs up front.
+    ///
+    /// Callers must read every needed payload through [`PinnedGeneration::read_artifact`], which
+    /// enforces path safety, symlink refusal, identity agreement, length, and SHA-256 verification.
+    /// Intended for metadata-first exact-hit checks so misses perform zero full-blob reads and
+    /// hits verify each module blob once while staging.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GenerationStoreError`] only for unexpected filesystem I/O failures.
+    pub fn open_pinned_generation_metadata(
+        &self,
+    ) -> Result<Option<PinnedGeneration>, GenerationStoreError> {
+        self.open_pinned_generation_metadata_outcome()
+            .map(GenerationOpenOutcome::into_option)
+    }
+
+    /// Variant of [`Self::open_pinned_generation_metadata`] preserving the typed miss reason.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GenerationStoreError`] only for unexpected filesystem I/O failures.
+    pub fn open_pinned_generation_metadata_outcome(
+        &self,
+    ) -> Result<GenerationOpenOutcome, GenerationStoreError> {
+        self.open_pinned_generation_inner(false)
+    }
+
     /// Open a reader-pinned snapshot of the current complete generation, preserving the miss
     /// reason when no valid generation can be served.
     ///
@@ -851,6 +922,13 @@ impl GenerationStore {
     /// Returns [`GenerationStoreError`] only for unexpected filesystem I/O failures.
     pub fn open_pinned_generation_outcome(
         &self,
+    ) -> Result<GenerationOpenOutcome, GenerationStoreError> {
+        self.open_pinned_generation_inner(true)
+    }
+
+    fn open_pinned_generation_inner(
+        &self,
+        verify_blobs: bool,
     ) -> Result<GenerationOpenOutcome, GenerationStoreError> {
         for _attempt in 0..MAX_OPEN_RETRIES {
             let head = match self.read_head_state()? {
@@ -944,7 +1022,7 @@ impl GenerationStore {
                 }
             }
 
-            if let Some((digest, reason)) = self.find_invalid_blob(&manifest)? {
+            if verify_blobs && let Some((digest, reason)) = self.find_invalid_blob(&manifest)? {
                 drop(pin_guard);
                 return Ok(GenerationOpenOutcome::Miss(
                     GenerationMissReason::InvalidBlob {
@@ -1031,9 +1109,20 @@ impl GenerationStore {
         &self,
         manifest: &GenerationManifest,
     ) -> Result<Option<(PayloadDigest, BlobMissReason)>, GenerationStoreError> {
+        let empty = BTreeSet::new();
+        self.find_invalid_blob_excluding(manifest, &empty)
+    }
+
+    fn find_invalid_blob_excluding(
+        &self,
+        manifest: &GenerationManifest,
+        already_verified: &BTreeSet<PayloadDigest>,
+    ) -> Result<Option<(PayloadDigest, BlobMissReason)>, GenerationStoreError> {
         let mut seen = BTreeSet::new();
         for record in &manifest.artifacts {
-            if !seen.insert(record.payload_digest.clone()) {
+            if already_verified.contains(&record.payload_digest)
+                || !seen.insert(record.payload_digest.clone())
+            {
                 continue;
             }
             match self.blobs.verify_blob(&record.payload_digest)? {
