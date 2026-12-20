@@ -42,6 +42,8 @@ import from "./calendar_import"
 
 import from "./cli"
 
+import from "./decl_table"
+
 import from "./diagnostic"
 
 import from "./elide_temps"
@@ -799,26 +801,52 @@ fn run_scalar_translate(cli.CliOptions opts, validate.ValidatedInput summary, va
     return translate_ok(opts.command, emitted.package_name, emitted.dest, emitted.report_path, opts.roots, resolved_ids, emitted.exported_names, file_paths_of(emitted.generated_files), emitted.report_sha256)
 }
 
+fn run_translate_checked(cli.CliOptions opts, validate.ValidatedInput summary, value ∪ none record_tree, mut decl_table.DeclTable tbl) → TranslateOutcome {
+    let index.DeclIndex decl_index ← index.build_index_from_table(mut tbl)
+    let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
+    let diagnostic.Diagnostic ∪ none index_err ← resolution.error
+
+    if index_err ≢ null {
+        return translate_fail(opts.command, index_err, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let boundary.BoundarySetLoadResult bnd_load ← boundary.load_boundary_set(opts.boundaries, opts.max_bytes)
+
+    if bnd_load.error ≢ null or bnd_load.boundary_set ≡ null {
+        return translate_fail(opts.command, bnd_load.error ⁇ diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_INVALID_MANIFEST, null, null, "failed to load boundary manifest set"), bnd_load.exit_code)
+    }
+
+    let boundary.BoundarySet ∪ none boundaries ← when bnd_load.boundary_set.active then bnd_load.boundary_set else null
+    let reach.ReachGraph graph ← reach.trace_reachable_from_table(mut tbl, decl_index, resolution.resolved_ids, boundaries)
+    mut list<string> reach_ids ← copy resolution.resolved_ids
+
+    for from graph.nodes let node {
+        reach_ids.append(node.typed_id)
+    }
+
+    let value subset_tree ← decl_table.build_subset_llbc_value(mut tbl, reach_ids)
+    let index.DeclIndex eff_index ← when decl_index.index_mode ≡ index.INDEX_MODE_FULL then decl_index else index.build_index(subset_tree)
+
+    if decl_index.index_mode ≢ index.INDEX_MODE_FULL {
+        let index.RootResolution eff_res ← index.resolve_roots(eff_index, opts.roots)
+        let diagnostic.Diagnostic ∪ none eff_err ← eff_res.error
+
+        if eff_err ≢ null {
+            return translate_fail(opts.command, eff_err, diagnostic.EXIT_DATA_ERR)
+        }
+
+        return run_scalar_translate(opts, summary, subset_tree, record_tree, eff_index, eff_res.resolved_ids)
+    }
+
+    return run_scalar_translate(opts, summary, subset_tree, record_tree, eff_index, resolution.resolved_ids)
+}
+
 @ public
 fn run_translate_cli(cli.CliOptions opts) → TranslateOutcome {
     let string ∪ none profile ← opts.profile
 
     if profile ≢ null and profile ≢ "scalar" {
         return run_profile_translate(opts, profile)
-    }
-
-    let validate.ValidationResult checked ← validate.validate_inputs(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
-    let diagnostic.Diagnostic ∪ none input_err ← checked.error
-
-    if input_err ≢ null {
-        return translate_fail(opts.command, input_err, checked.exit_code)
-    }
-
-    let validate.ValidatedInput ∪ none summary ← checked.summary
-    let value ∪ none llbc_tree ← checked.llbc_tree
-
-    if summary ≡ null or llbc_tree ≡ null {
-        return translate_fail(opts.command, diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no summary"), diagnostic.EXIT_DATA_ERR)
     }
 
     if ¬ opts.allow_update {
@@ -829,15 +857,22 @@ fn run_translate_cli(cli.CliOptions opts) → TranslateOutcome {
         }
     }
 
-    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
-    let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
-    let diagnostic.Diagnostic ∪ none index_err ← resolution.error
+    mut validate.StreamingValidationResult checked ← validate.validate_inputs_streaming(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
+    let diagnostic.Diagnostic ∪ none input_err ← checked.error
 
-    if index_err ≢ null {
-        return translate_fail(opts.command, index_err, diagnostic.EXIT_DATA_ERR)
+    if input_err ≢ null {
+        return translate_fail(opts.command, input_err, checked.exit_code)
     }
 
-    return run_scalar_translate(opts, summary, llbc_tree, checked.record_tree, decl_index, resolution.resolved_ids)
+    let validate.ValidatedInput ∪ none summary ← checked.summary
+    let decl_table.DeclTable ∪ none raw_tbl ← checked.table
+
+    if summary ≡ null or raw_tbl ≡ null {
+        return translate_fail(opts.command, diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no summary"), diagnostic.EXIT_DATA_ERR)
+    }
+
+    mut decl_table.DeclTable tbl ← own raw_tbl
+    return run_translate_checked(opts, summary, checked.record_tree, mut tbl)
 }
 
 +++ faber test

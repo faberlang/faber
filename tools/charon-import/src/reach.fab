@@ -13,6 +13,8 @@ import from "norma:value"
 
 import from "./boundary"
 
+import from "./decl_table"
+
 import from "./index"
 
 @ public
@@ -683,13 +685,25 @@ fn scan_declaration(index.DeclEntry entry, value ok_val, mut ScanContext ctx) �
     walk_generic_refs(value.get(ok_val, "ty"), mut ctx, EDGE_TYPE, "global_type", EDGE_SIGNATURE, "global_fun", "global_ref")
     walk_generic_refs(value.get(ok_val, "generics"), mut ctx, EDGE_TYPE, "generic_type", EDGE_SIGNATURE, "global_fun", "global_ref")
     let index.SignatureSummary ∪ none sig ← entry.signature
+    mut int ∪ none init_fid ← null
 
     if sig ≢ null {
-        let int ∪ none init_fid ← sig.global_init_fun_id
+        init_fid ← sig.global_init_fun_id
+    }
+    else {
+        let value init_val ← value.get(ok_val, "init")
+        let value body_val ← value.get(ok_val, "body")
 
-        if init_fid ≢ null and entry.opacity ≢ "missing" and entry.status ≢ "missing" {
-            ctx.edges.append(ReachEdge { from_id ← entry.typed_id, to_id ← index.format_typed_id(index.KIND_FUN, init_fid), edge_kind ← EDGE_GLOBAL, detail ← "global_init" })
+        if init_val ⊨ int {
+            init_fid ← init_val ↦ int ⊥ 0
         }
+        elif body_val ⊨ int {
+            init_fid ← body_val ↦ int ⊥ 0
+        }
+    }
+
+    if init_fid ≢ null and entry.opacity ≢ "missing" and entry.status ≢ "missing" {
+        ctx.edges.append(ReachEdge { from_id ← entry.typed_id, to_id ← index.format_typed_id(index.KIND_FUN, init_fid), edge_kind ← EDGE_GLOBAL, detail ← "global_init" })
     }
 }
 
@@ -855,14 +869,10 @@ class ReachState {
     mut list<string> queue = []
 }
 
-fn expand_current_node(string current_id, index.DeclIndex decl_index, map<string, value> raw_by_id, boundary.BoundarySet ∪ none bs, mut ReachState state) → void {
+fn expand_decoded_node(string current_id, index.DeclEntry entry, value ok_val, index.DeclIndex decl_index, boundary.BoundarySet ∪ none bs, mut ReachState state) → void {
     let ReachNode current_node ← state.nodes_by_id[current_id]
-    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, current_id)
-
-    if entry ≡ null or ¬ raw_by_id.has(current_id) then return
-
     mut ScanContext ctx ← ScanContext { from_id ← current_id }
-    scan_declaration(entry, raw_by_id[current_id], mut ctx)
+    scan_declaration(entry, ok_val, mut ctx)
 
     for from ctx.synthetics.keys() let sid {
         if ¬ state.all_synthetics.has(sid) {
@@ -893,6 +903,14 @@ fn expand_current_node(string current_id, index.DeclIndex decl_index, map<string
             }
         }
     }
+}
+
+fn expand_current_node(string current_id, index.DeclIndex decl_index, map<string, value> raw_by_id, boundary.BoundarySet ∪ none bs, mut ReachState state) → void {
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, current_id)
+
+    if entry ≡ null or ¬ raw_by_id.has(current_id) then return
+
+    expand_decoded_node(current_id, entry, raw_by_id[current_id], decl_index, bs, mut state)
 }
 
 fn finalize_reach_graph(list<string> roots, ReachState state) → ReachGraph {
@@ -932,6 +950,41 @@ fn finalize_reach_graph(list<string> roots, ReachState state) → ReachGraph {
     }
     let ReachCounts counts ← ReachCounts { body_count ← acc.body_count, external_obligation_count ← acc.external_obligation_count, intrinsic_count ← acc.intrinsic_count, missing_definition_count ← acc.missing_definition_count, unsupported_reference_count ← acc.unsupported_reference_count, blocker_count ← acc.blocker_count, node_count ← nodes.length(), edge_count ← edges.length(), boundary_count ← acc.boundary_count, boundary_unmapped_count ← acc.boundary_unmapped_count }
     return ReachGraph { roots ← roots, nodes ← nodes, edges ← edges, bodies ← bodies, blockers ← blockers, counts ← counts, complete ← blockers.length() ≡ 0, boundary_refs ← brefs }
+}
+
+@ public
+fn trace_reachable_from_table(mut decl_table.DeclTable tbl, index.DeclIndex decl_index, list<string> resolved_root_ids, boundary.BoundarySet ∪ none boundaries) → ReachGraph {
+    let list<string> roots ← unique_sorted_roots(resolved_root_ids)
+    mut ReachState state ← ReachState {}
+
+    for from roots let root_id {
+        let NodeClass cls ← classify_target(root_id, decl_index, state.all_synthetics, boundaries, mut state)
+        let list<string> rpath ← [format_node_label(root_id, cls.path)]
+        state.visited[root_id] ← true
+        state.nodes_by_id[root_id] ← make_node(root_id, cls, true, rpath)
+
+        if cls.category ≡ CATEGORY_BODY {
+            state.queue.append(root_id)
+        }
+    }
+
+    mut int head ← 0
+
+    for ∞ while head ≺ state.queue.length() {
+        let string current_id ← state.queue[head]
+        head ↑
+        let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, current_id)
+
+        if entry ≡ null then continue
+
+        let value ∪ none ok_val ← decl_table.decode_decl_ok_by_typed_id(mut tbl, current_id, false)
+
+        if ok_val ≡ null then continue
+
+        expand_decoded_node(current_id, entry, ok_val, decl_index, boundaries, mut state)
+    }
+
+    return finalize_reach_graph(roots, state)
 }
 
 @ public

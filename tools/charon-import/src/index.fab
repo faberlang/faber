@@ -8,6 +8,8 @@ import from "norma:json" let json_codec
 
 import from "norma:value"
 
+import from "./decl_table"
+
 import from "./diagnostic"
 
 @ public
@@ -18,6 +20,17 @@ const string KIND_TYPE = "type"
 
 @ public
 const string KIND_GLOBAL = "global"
+
+@ public
+const string INDEX_MODE_FULL = "full"
+
+@ public
+const string INDEX_MODE_HEADERS = "headers"
+
+# Files above this size use explicit `"index_mode": "headers"` in `build_index_from_table`
+# to keep full-file inspection within `< 500 MiB` RSS; reachable declarations are still
+# decoded on demand in `reach`, `admit`, and `translate`.
+const int FULL_INDEX_DECODE_MAX_BYTES = 1048576
 
 @ public
 class DeclSpan {
@@ -109,6 +122,7 @@ class DeclIndex {
     let list<DuplicateId> duplicate_ids
     let list<AmbiguousPath> ambiguous_paths
     let DeclCounts counts
+    let string index_mode
 }
 
 @ public
@@ -1175,15 +1189,7 @@ fn detect_ambiguous_paths(map<string, list<string>> by_path) → list<AmbiguousP
     return out
 }
 
-@ public
-fn build_index(value llbc_root) → DeclIndex {
-    let value translated ← value.get(llbc_root, "translated")
-    let RawTables tables ← build_raw_tables(translated)
-    mut list<DeclEntry> raw_entries ← []
-    mut list<RefEdge> all_edges ← []
-    collect_decl_section(translated, "fun_decls", KIND_FUN, tables, mut raw_entries, mut all_edges)
-    collect_decl_section(translated, "type_decls", KIND_TYPE, tables, mut raw_entries, mut all_edges)
-    collect_decl_section(translated, "global_decls", KIND_GLOBAL, tables, mut raw_entries, mut all_edges)
+fn finalize_decl_index(list<DeclEntry> raw_entries, list<RefEdge> all_edges, string index_mode) → DeclIndex {
     let list<DeclEntry> entries ← sort via asc from raw_entries let r {
         return "§|§|§"(kind_rank(r.kind), pad_sort_num(r.id), pad_sort_num(r.slot_index))
     }
@@ -1224,7 +1230,144 @@ fn build_index(value llbc_root) → DeclIndex {
     let list<DanglingRef> dangling_ids ← detect_dangling_refs(entries, by_id, all_edges)
     let list<AmbiguousPath> ambiguous_paths ← detect_ambiguous_paths(by_path)
     let DeclCounts counts ← DeclCounts { fun_count ← cb.fun_count, type_count ← cb.type_count, global_count ← cb.global_count, ok_count ← cb.ok_count, skipped_count ← cb.skipped_count, error_count ← cb.error_count, missing_count ← cb.missing_count, local_count ← cb.local_count, foreign_count ← cb.foreign_count }
-    return DeclIndex { entries ← entries, by_id ← by_id, by_path ← by_path, dangling_ids ← dangling_ids, duplicate_ids ← duplicate_ids, ambiguous_paths ← ambiguous_paths, counts ← counts }
+    return DeclIndex { entries ← entries, by_id ← by_id, by_path ← by_path, dangling_ids ← dangling_ids, duplicate_ids ← duplicate_ids, ambiguous_paths ← ambiguous_paths, counts ← counts, index_mode ← index_mode }
+}
+
+fn build_name_table_from_table(mut decl_table.DeclTable tbl, string kind, RawTables empty_tables, bool short_only) → map<string, string> {
+    mut map<string, string> out ← empty
+    let int count ← decl_table.decl_count(tbl, kind)
+    mut int idx ← 0
+
+    for ∞ while idx ≺ count {
+        let value ∪ none raw_entry ← decl_table.decode_decl_opts(mut tbl, kind, idx, false)
+
+        if raw_entry ≢ null {
+            let value ok_val ← value.get(raw_entry, "Ok")
+
+            if ok_val ⊨ map<string, value> {
+                let value id_val ← value.get(ok_val, "def_id")
+                let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+                let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
+                let FormattedName fname ← format_name_segments(name_val, empty_tables)
+
+                if fname.path.length() ≻ 0 {
+                    let string rendered ← when short_only then leaf_segment(fname.segments, fname.path) else fname.path
+                    out["§"(did)] ← rendered
+                }
+            }
+        }
+
+        idx ↑
+    }
+
+    return out
+}
+
+fn build_raw_tables_from_table(mut decl_table.DeclTable tbl) → RawTables {
+    let RawTables empty_tables ← RawTables { files ← empty, type_paths ← empty, trait_paths ← empty, type_short ← empty, trait_short ← empty }
+    let map<string, string> files ← decl_table.get_files_map(mut tbl)
+    let map<string, string> t_paths ← build_name_table_from_table(mut tbl, "type", empty_tables, false)
+    let map<string, string> tr_paths ← build_name_table_from_table(mut tbl, "trait_decl", empty_tables, false)
+    let map<string, string> t_short ← build_name_table_from_table(mut tbl, "type", empty_tables, true)
+    let map<string, string> tr_short ← build_name_table_from_table(mut tbl, "trait_decl", empty_tables, true)
+    return RawTables { files ← files, type_paths ← t_paths, trait_paths ← tr_paths, type_short ← t_short, trait_short ← tr_short }
+}
+
+fn collect_decl_section_from_table(mut decl_table.DeclTable tbl, string kind, RawTables tables, mut list<DeclEntry> entries, mut list<RefEdge> all_edges) → void {
+    let int count ← decl_table.decl_count(tbl, kind)
+    mut int idx ← 0
+
+    for ∞ while idx ≺ count {
+        let value ∪ none raw_entry ← decl_table.decode_decl_opts(mut tbl, kind, idx, true)
+        let value entry_val ← when raw_entry ≢ null then raw_entry else null
+        entries.append(extract_entry(kind, entry_val, idx, tables, mut all_edges))
+        idx ↑
+    }
+}
+
+fn resolve_header_impl_alias(map<string, string> type_short, string path) → string ∪ none {
+    let int ∪ none marker ← path.find("<impl type:")
+
+    if marker ≡ null then return null
+
+    let string prefix ← path.slice(0, marker) ⊥ ""
+    let string rest ← path.slice(marker + 11, path.length()) ⊥ ""
+    let int ∪ none close_pos ← rest.find(">")
+
+    if close_pos ≡ null then return null
+
+    let string tid ← rest.slice(0, close_pos) ⊥ ""
+    let string suffix ← rest.slice(close_pos + 1, rest.length()) ⊥ ""
+    let string ∪ none short_name ← type_short.get(tid)
+
+    if short_name ≡ null then return null
+
+    return "§§§"(prefix, short_name, suffix)
+}
+
+fn build_index_from_headers(decl_table.DeclTable tbl) → DeclIndex {
+    mut map<string, string> type_short ← empty
+
+    for from tbl.headers let h {
+        if h.kind ≡ KIND_TYPE and h.path.length() ≻ 0 {
+            let list<string> segs ← h.path.split("::")
+
+            if segs.length() ≻ 0 {
+                type_short["§"(h.id)] ← segs[segs.length() - 1]
+            }
+        }
+    }
+
+    mut list<DeclEntry> raw_entries ← []
+
+    for from tbl.headers let h {
+        if h.kind ≢ KIND_FUN and h.kind ≢ KIND_TYPE and h.kind ≢ KIND_GLOBAL then continue
+
+        let list<string> segs ← when h.path.length() ≻ 0 then h.path.split("::") else []
+        mut list<string> aliases ← []
+        let string ∪ none aliased ← resolve_header_impl_alias(type_short, h.path)
+
+        if aliased ≢ null and aliased ≢ h.path {
+            aliases.append(aliased)
+        }
+
+        raw_entries.append(DeclEntry { typed_id ← h.typed_id, kind ← h.kind, id ← h.id, slot_index ← h.slot_index, path ← h.path, name_segments ← segs, alias_paths ← aliases, origin ← h.origin, opacity ← h.opacity, status ← h.status, error_reason ← h.error_reason, body_status ← h.body_status, signature ← null, span ← null, referenced_ids ← [] })
+    }
+
+    return finalize_decl_index(raw_entries, [], INDEX_MODE_HEADERS)
+}
+
+@ public
+fn build_index_from_table_with_refs(mut decl_table.DeclTable tbl, bool full_decode) → DeclIndex {
+    if ¬ full_decode {
+        return build_index_from_headers(tbl)
+    }
+
+    let RawTables tables ← build_raw_tables_from_table(mut tbl)
+    mut list<DeclEntry> raw_entries ← []
+    mut list<RefEdge> all_edges ← []
+    collect_decl_section_from_table(mut tbl, KIND_FUN, tables, mut raw_entries, mut all_edges)
+    collect_decl_section_from_table(mut tbl, KIND_TYPE, tables, mut raw_entries, mut all_edges)
+    collect_decl_section_from_table(mut tbl, KIND_GLOBAL, tables, mut raw_entries, mut all_edges)
+    return finalize_decl_index(raw_entries, all_edges, INDEX_MODE_FULL)
+}
+
+@ public
+fn build_index_from_table(mut decl_table.DeclTable tbl) → DeclIndex {
+    let bool full_decode ← tbl.file_bytes ≼ FULL_INDEX_DECODE_MAX_BYTES
+    return build_index_from_table_with_refs(mut tbl, full_decode)
+}
+
+@ public
+fn build_index(value llbc_root) → DeclIndex {
+    let value translated ← value.get(llbc_root, "translated")
+    let RawTables tables ← build_raw_tables(translated)
+    mut list<DeclEntry> raw_entries ← []
+    mut list<RefEdge> all_edges ← []
+    collect_decl_section(translated, "fun_decls", KIND_FUN, tables, mut raw_entries, mut all_edges)
+    collect_decl_section(translated, "type_decls", KIND_TYPE, tables, mut raw_entries, mut all_edges)
+    collect_decl_section(translated, "global_decls", KIND_GLOBAL, tables, mut raw_entries, mut all_edges)
+    return finalize_decl_index(raw_entries, all_edges, INDEX_MODE_FULL)
 }
 
 @ public
@@ -1517,22 +1660,104 @@ fn inventory_to_value(DeclIndex idx) → value {
     root["counts"] ← counts ↦ value
     root["anomalies"] ← anomalies ↦ value
     root["ambiguous_paths"] ← ambig_vals ↦ value
+    root["index_mode"] ← idx.index_mode ↦ value
     return root ↦ value
+}
+
+fn needs_json_escape(string s) → bool {
+    let ref list<b8> raw ← s.bytes()
+    let int n ← raw.length()
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int b ← (raw[i] ↦ u8) ↦ int
+
+        if b ≺ 32 or b ≡ 34 or b ≡ 92 then return true
+
+        i ↑
+    }
+
+    return false
+}
+
+fn json_quote(string s) → string {
+    if ¬ needs_json_escape(s) then return «"§"»(s)
+
+    do {
+        let json doc ↤ s ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to quote JSON string: §"(err)
+    }
+}
+
+fn json_opt_str(string ∪ none s) → string {
+    if s ≢ null then return json_quote(s)
+
+    return "null"
+}
+
+fn json_str_list(list<string> items) → string {
+    if items.length() ≡ 0 then return "[]"
+
+    mut list<string> parts ← []
+
+    for from items let s {
+        parts.append(json_quote(s))
+    }
+
+    return "[§]"(parts.join(","))
+}
+
+fn entry_to_json_fast(DeclEntry entry) → string {
+    if entry.signature ≢ null or entry.span ≢ null {
+        do {
+            let json doc ↤ entry_to_value(entry)
+            return json_codec.stringify(doc)
+        }
+        catch err {
+            panic "charon-import: failed to serialize entry JSON: §"(err)
+        }
+    }
+
+    return "{\"body_status\":§,\"error_reason\":§,\"id\":§,\"kind\":§,\"name_segments\":§,\"opacity\":§,\"origin\":§,\"path\":§,\"referenced_ids\":§,\"signature\":null,\"slot_index\":§,\"span\":null,\"status\":§,\"typed_id\":§}"(json_quote(entry.body_status), json_opt_str(entry.error_reason), entry.id, json_quote(entry.kind), json_str_list(entry.name_segments), json_quote(entry.opacity), json_quote(entry.origin), json_quote(entry.path), json_str_list(entry.referenced_ids), entry.slot_index, json_quote(entry.status), json_quote(entry.typed_id))
 }
 
 @ public
 fn inventory_to_json(DeclIndex idx) → string {
-    do {
-        let json doc ↤ inventory_to_value(idx)
-        return json_codec.stringify(doc)
+    mut list<string> decl_parts ← []
+
+    for from idx.entries let entry {
+        decl_parts.append(entry_to_json_fast(entry))
     }
-    catch err {
-        panic "charon-import: failed to serialize declaration inventory JSON: §"(err)
+
+    mut list<string> amb_parts ← []
+
+    for from idx.ambiguous_paths let amb {
+        amb_parts.append("{\"path\":§,\"typed_ids\":§}"(json_quote(amb.path), json_str_list(amb.typed_ids)))
     }
+
+    mut list<string> dang_parts ← []
+
+    for from idx.dangling_ids let d {
+        dang_parts.append("{\"context\":§,\"from\":§,\"reason\":§,\"target\":§}"(json_quote(d.context), json_quote(d.from_id), json_quote(d.reason), json_quote(d.target_id)))
+    }
+
+    mut list<string> dup_parts ← []
+
+    for from idx.duplicate_ids let dup {
+        dup_parts.append("{\"duplicate_path\":§,\"duplicate_slot\":§,\"first_path\":§,\"first_slot\":§,\"typed_id\":§}"(json_quote(dup.duplicate_path), dup.duplicate_slot, json_quote(dup.first_path), dup.first_slot, json_quote(dup.typed_id)))
+    }
+
+    let string counts_json ← "{\"error\":§,\"foreign\":§,\"fun\":§,\"global\":§,\"local\":§,\"missing\":§,\"ok\":§,\"skipped\":§,\"type\":§}"(idx.counts.error_count, idx.counts.foreign_count, idx.counts.fun_count, idx.counts.global_count, idx.counts.local_count, idx.counts.missing_count, idx.counts.ok_count, idx.counts.skipped_count, idx.counts.type_count)
+    return "{\"ambiguous_paths\":[§],\"anomalies\":{\"dangling_ids\":[§],\"duplicate_ids\":[§]},\"counts\":§,\"declarations\":[§],\"index_mode\":§}"(amb_parts.join(","), dang_parts.join(","), dup_parts.join(","), counts_json, decl_parts.join(","), json_quote(idx.index_mode))
 }
 
 +++ faber test
 import from "norma:json" let json_codec
+
+import from "./decl_table"
 
 import from "./diagnostic"
 
