@@ -84,6 +84,11 @@ fn decode_expression(types.Tables tables, int node) → body.Expression ⇥ enve
 }
 
 @ public
+fn decode_pattern(types.Tables tables, int node) → body.Pattern ⇥ envelope.HirError {
+    return body.decode_pattern(tables, node)
+}
+
+@ public
 fn lookup_local(types.Tables tables, body.Block block, envelope.DefId id) → body.Statement ⇥ envelope.HirError {
     return body.lookup_local(tables, block, id)
 }
