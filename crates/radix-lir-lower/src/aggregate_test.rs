@@ -839,14 +839,16 @@ fn aggregate_runtime_array_via_abi_imports() {
         }],
     };
 
-    // 1. Default config (no arena parameter).
+    // 1. Explicit no-arena config (`thread_arena: false`).
     let mut ctx = MirValidationContext::new(&types);
     ctx.interner = MirInterner::Borrowed(&interner);
     let mir = ValidatedMir::new(build_program(), ctx).expect("validated mir");
     let mut host = ArrayTestHost::new(None);
     let decoded = assert_decoded_parity(
         mir,
-        LowerConfig::default(),
+        LowerConfig {
+            thread_arena: false,
+        },
         &[],
         &mut host,
         Scalar::I64(110),
@@ -1377,7 +1379,7 @@ fn aggregate_value_semantics_copy_and_by_value_call() {
     let encoded_2 = sexp::encode(&decoded).to_string_pretty();
     assert_eq!(encoded_1, encoded_2);
     let checked = validate(&decoded).expect("validate decoded lir");
-    let out = run(&checked, FuncId(0), &[], &mut NoopHost).expect("oracle");
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
     assert_eq!(out, Outcome::Returned(vec![Scalar::I64(10_041)]));
 }
 
@@ -1468,7 +1470,7 @@ fn aggregate_bounds_failure_explicit_categories() {
         let encoded = sexp::encode(&lowered).to_string_pretty();
         let decoded = sexp::decode(&encoded).expect("decode");
         let checked = validate(&decoded).expect("validate decoded");
-        let lir_out = run(&checked, FuncId(0), &[], &mut NoopHost).expect("oracle");
+        let lir_out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
         assert!(
             matches!(
                 lir_out,
@@ -1490,7 +1492,7 @@ fn aggregate_bounds_failure_explicit_categories() {
         let lowered = lower_program(&mir).expect("lower");
         let decoded = sexp::decode(&sexp::encode(&lowered).to_string_pretty()).expect("decode");
         let checked = validate(&decoded).expect("validate decoded");
-        let lir_out = run(&checked, FuncId(0), &[], &mut NoopHost).expect("oracle");
+        let lir_out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
         assert!(matches!(
             lir_out,
             Outcome::Trapped {
@@ -1514,8 +1516,8 @@ fn aggregate_bounds_failure_explicit_categories() {
         let lowered = lower_program(&mir).expect("lower");
         let decoded = sexp::decode(&sexp::encode(&lowered).to_string_pretty()).expect("decode");
         let checked = validate(&decoded).expect("validate decoded");
-        let mut host = ArrayTestHost::new(None);
-        let lir_out = run(&checked, FuncId(0), &[], &mut host).expect("oracle");
+        let mut host = ArrayTestHost::new(Some(0x2000));
+        let lir_out = run(&checked, FuncId(0), &[Scalar::Ptr(0x2000)], &mut host).expect("oracle");
         assert!(
             matches!(
                 lir_out,
@@ -1756,12 +1758,20 @@ fn void_param_erasure_and_preserved_effects() {
     let mut ctx = MirValidationContext::new(&types);
     ctx.interner = MirInterner::Borrowed(&interner);
     let mir = ValidatedMir::new(program, ctx).expect("validated mir");
-    let mut host = ArrayTestHost::new(None);
-    let decoded =
-        assert_decoded_parity(mir, LowerConfig::default(), &[], &mut host, Scalar::I64(44));
+    let mut host = ArrayTestHost::new(Some(0x2000));
+    let decoded = assert_decoded_parity(
+        mir,
+        LowerConfig::default(),
+        &[Scalar::Ptr(0x2000)],
+        &mut host,
+        Scalar::I64(44),
+    );
 
-    // Void parameter in fn1 must be erased (2 LIR params, not 3; 3 slots, not 4).
-    assert_eq!(decoded.functions[1].sig.params, vec![Ty::I64, Ty::I64]);
+    // Void parameter in fn1 must be erased (leading arena + 2 LIR params, not 3; 3 slots, not 4).
+    assert_eq!(
+        decoded.functions[1].sig.params,
+        vec![Ty::Ptr, Ty::I64, Ty::I64]
+    );
     assert_eq!(decoded.functions[1].slots.len(), 3);
     // Void return in fn2 must produce zero return lanes.
     assert!(decoded.functions[2].sig.rets.is_empty());

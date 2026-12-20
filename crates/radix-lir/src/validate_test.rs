@@ -620,3 +620,103 @@ fn block_hint_is_purely_advisory() {
         capability::report(&cold, &target)
     );
 }
+
+#[test]
+fn import_signature_conflicts_are_rejected() {
+    use crate::program::Import;
+
+    let base_sig = Sig {
+        params: vec![Ty::Ptr, Ty::Ptr],
+        rets: vec![Ty::I8],
+        cc: CallConv::PlatformC,
+    };
+
+    // Identical signatures declared under distinct ImportIds are accepted.
+    let same_sig = Program {
+        name: "imp_same".to_owned(),
+        data: vec![],
+        imports: vec![
+            Import {
+                id: ImportId(0),
+                name: "__faber_rt_v1_text_eq".to_owned(),
+                sig: base_sig.clone(),
+            },
+            Import {
+                id: ImportId(1),
+                name: "__faber_rt_v1_text_eq".to_owned(),
+                sig: base_sig.clone(),
+            },
+        ],
+        entries: vec![],
+        functions: vec![],
+    };
+    assert!(validate(&same_sig).is_ok());
+
+    let conflicts = [
+        (
+            "param_count",
+            Sig {
+                params: vec![Ty::Ptr],
+                rets: vec![Ty::I8],
+                cc: CallConv::PlatformC,
+            },
+        ),
+        (
+            "param_type",
+            Sig {
+                params: vec![Ty::Ptr, Ty::I64],
+                rets: vec![Ty::I8],
+                cc: CallConv::PlatformC,
+            },
+        ),
+        (
+            "ret_type",
+            Sig {
+                params: vec![Ty::Ptr, Ty::Ptr],
+                rets: vec![Ty::I64],
+                cc: CallConv::PlatformC,
+            },
+        ),
+        (
+            "call_conv",
+            Sig {
+                params: vec![Ty::Ptr, Ty::Ptr],
+                rets: vec![Ty::I8],
+                cc: CallConv::FaberFast,
+            },
+        ),
+    ];
+
+    for (label, conflicting_sig) in conflicts {
+        let program = Program {
+            name: format!("imp_conflict_{label}"),
+            data: vec![],
+            imports: vec![
+                Import {
+                    id: ImportId(0),
+                    name: "__faber_rt_v1_text_eq".to_owned(),
+                    sig: base_sig.clone(),
+                },
+                Import {
+                    id: ImportId(1),
+                    name: "__faber_rt_v1_text_eq".to_owned(),
+                    sig: conflicting_sig,
+                },
+            ],
+            entries: vec![],
+            functions: vec![],
+        };
+        let errs = validate(&program).expect_err(label);
+        assert!(
+            errs.iter().any(|e| matches!(
+                e,
+                ValidationError::TypeMismatch {
+                    func,
+                    block: BlockId(0),
+                    detail,
+                } if func == "__faber_rt_v1_text_eq" && detail.contains("conflicting signature")
+            )),
+            "{label}: {errs:?}"
+        );
+    }
+}

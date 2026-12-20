@@ -31,7 +31,9 @@ fn runtime_exports() -> BTreeSet<String> {
                 .chars()
                 .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
                 .collect();
-            exports.insert(name);
+            if name.starts_with("__faber_clif_v1_") {
+                exports.insert(name);
+            }
         }
     }
     exports

@@ -566,8 +566,11 @@ fn panic_and_abort_report_message_and_trap() {
         let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode");
         let checked = validate(&decoded).expect("validate");
 
-        let mut host = ConsoleTrapHost::default();
-        let out = run(&checked, FuncId(0), &[], &mut host).expect("oracle run");
+        let mut host = ConsoleTrapHost {
+            thread_arena: true,
+            ..ConsoleTrapHost::default()
+        };
+        let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle run");
         assert!(
             matches!(
                 out,
@@ -631,8 +634,11 @@ fn panic_renders_integer_argument() {
     let validated = ValidatedMir::new(program, ctx).expect("valid MIR");
     let lir = lower_program(&validated).expect("lower");
     let checked = validate(&lir).expect("validate");
-    let mut host = ConsoleTrapHost::default();
-    let out = run(&checked, FuncId(0), &[], &mut host).expect("oracle run");
+    let mut host = ConsoleTrapHost {
+        thread_arena: true,
+        ..ConsoleTrapHost::default()
+    };
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle run");
     assert!(matches!(
         out,
         Outcome::Trapped {
@@ -811,9 +817,18 @@ fn option_string_coalesce_and_print_end_to_end_parity() {
         assert_eq!(decoded.entries.len(), 1);
         assert_eq!(decoded.entries[0].kind, EntryKind::Main);
 
-        let mut host = ConsoleTrapHost::default();
+        let mut host = ConsoleTrapHost {
+            thread_arena: true,
+            ..ConsoleTrapHost::default()
+        };
         assert_eq!(
-            run(&checked, decoded.entries[0].func, &[], &mut host).expect("oracle run"),
+            run(
+                &checked,
+                decoded.entries[0].func,
+                &[Scalar::Ptr(0)],
+                &mut host
+            )
+            .expect("oracle run"),
             Outcome::Returned(vec![])
         );
         assert_eq!(host.stdout, clif_stdout);
@@ -1077,20 +1092,38 @@ fn non_scalar_error_channel_enum_trycall_parity() {
     let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode");
     let checked = validate(&decoded).expect("validate");
 
-    // fn1 has `(params i8 ptr) (rets i64 i8)` (err_out for physical error).
-    assert_eq!(decoded.functions[1].sig.params, vec![Ty::I8, Ty::Ptr]);
+    // fn1 has `(params ptr i8 ptr) (rets i64 i8)` (leading arena + err_out for physical error).
+    assert_eq!(
+        decoded.functions[1].sig.params,
+        vec![Ty::Ptr, Ty::I8, Ty::Ptr]
+    );
     assert_eq!(decoded.functions[1].sig.rets, vec![Ty::I64, Ty::I8]);
-    // fn2 has `(params i8) (rets ptr i8)` (handle error in register).
-    assert_eq!(decoded.functions[2].sig.params, vec![Ty::I8]);
+    // fn2 has `(params ptr i8) (rets ptr i8)` (leading arena + handle error in register).
+    assert_eq!(decoded.functions[2].sig.params, vec![Ty::Ptr, Ty::I8]);
     assert_eq!(decoded.functions[2].sig.rets, vec![Ty::Ptr, Ty::I8]);
 
-    let mut host = ConsoleTrapHost::default();
+    let mut host = ConsoleTrapHost {
+        thread_arena: true,
+        ..ConsoleTrapHost::default()
+    };
     assert_eq!(
-        run(&checked, FuncId(0), &[Scalar::I8(0)], &mut host).expect("ok run"),
+        run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I8(0)],
+            &mut host
+        )
+        .expect("ok run"),
         Outcome::Returned(vec![Scalar::I64(42)])
     );
     assert_eq!(
-        run(&checked, FuncId(0), &[Scalar::I8(1)], &mut host).expect("err run"),
+        run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I8(1)],
+            &mut host
+        )
+        .expect("err run"),
         Outcome::Returned(vec![Scalar::I64(77)])
     );
 }

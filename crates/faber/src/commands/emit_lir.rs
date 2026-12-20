@@ -407,8 +407,8 @@ mod imp {
         extra_switches.insert("compiled_features".to_owned(), features.join(","));
 
         HostLirLoweringSettings {
-            // `radix::services::portable_lir` always lowers with `LowerConfig::default()`.
-            thread_arena: false,
+            // Share the canonical lowering configuration across linked, portable, and cached routes.
+            thread_arena: radix::services::PortableLirProfile::clif_host().thread_arena,
             infer_kernel_helpers: config.device_mode.infers_local_kernel_helpers(),
             extra_switches,
         }

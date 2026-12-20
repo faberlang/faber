@@ -51,11 +51,20 @@ enum CapturedTrap {
     },
 }
 
-#[derive(Default)]
 struct TrapCaptureHost {
     thread_arena: bool,
     seen_imports: Vec<String>,
     events: Vec<CapturedTrap>,
+}
+
+impl Default for TrapCaptureHost {
+    fn default() -> Self {
+        Self {
+            thread_arena: true,
+            seen_imports: Vec::new(),
+            events: Vec::new(),
+        }
+    }
 }
 
 impl TrapCaptureHost {
@@ -329,7 +338,13 @@ fn renamed_narrowing_locals_produce_distinct_diagnostic_payloads_matching_clif()
     let checked_other = validate(&lir_other).expect("validate other");
 
     let mut host_z = TrapCaptureHost::default();
-    let out_z = run(&checked_z, FuncId(0), &[Scalar::I64(300)], &mut host_z).expect("run z");
+    let out_z = run(
+        &checked_z,
+        FuncId(0),
+        &[Scalar::Ptr(0), Scalar::I64(300)],
+        &mut host_z,
+    )
+    .expect("run z");
     assert_eq!(
         out_z,
         Outcome::Trapped {
@@ -353,7 +368,7 @@ fn renamed_narrowing_locals_produce_distinct_diagnostic_payloads_matching_clif()
     let out_other = run(
         &checked_other,
         FuncId(0),
-        &[Scalar::I64(300)],
+        &[Scalar::Ptr(0), Scalar::I64(300)],
         &mut host_other,
     )
     .expect("run other");
@@ -379,7 +394,13 @@ fn renamed_narrowing_locals_produce_distinct_diagnostic_payloads_matching_clif()
     // Valid in-range value takes the hot path with zero runtime import calls.
     let mut ok_host = TrapCaptureHost::default();
     assert_eq!(
-        run(&checked_z, FuncId(0), &[Scalar::I64(42)], &mut ok_host).expect("run ok"),
+        run(
+            &checked_z,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(42)],
+            &mut ok_host,
+        )
+        .expect("run ok"),
         Outcome::Returned(vec![Scalar::I8(42)])
     );
     assert!(ok_host.seen_imports.is_empty());
@@ -454,7 +475,13 @@ fn negative_value_into_unsigned_slot_preserves_signed_value_and_unsigned_flag() 
     let lir = lower_and_validate(&types, &interner, prog, LowerConfig::default());
     let checked = validate(&lir).expect("validate");
     let mut host = TrapCaptureHost::default();
-    let out = run(&checked, FuncId(0), &[Scalar::I64(-1)], &mut host).expect("run");
+    let out = run(
+        &checked,
+        FuncId(0),
+        &[Scalar::Ptr(0), Scalar::I64(-1)],
+        &mut host,
+    )
+    .expect("run");
     assert_eq!(
         out,
         Outcome::Trapped {
@@ -479,7 +506,13 @@ fn negative_value_into_unsigned_slot_preserves_signed_value_and_unsigned_flag() 
     let lir = lower_and_validate(&types, &interner, prog, LowerConfig::default());
     let checked = validate(&lir).expect("validate");
     let mut host = TrapCaptureHost::default();
-    let out = run(&checked, FuncId(0), &[Scalar::I8(-5)], &mut host).expect("run");
+    let out = run(
+        &checked,
+        FuncId(0),
+        &[Scalar::Ptr(0), Scalar::I8(-5)],
+        &mut host,
+    )
+    .expect("run");
     assert_eq!(
         out,
         Outcome::Trapped {
@@ -504,7 +537,13 @@ fn negative_value_into_unsigned_slot_preserves_signed_value_and_unsigned_flag() 
     let lir = lower_and_validate(&types, &interner, prog, LowerConfig::default());
     let checked = validate(&lir).expect("validate");
     let mut host = TrapCaptureHost::default();
-    let out = run(&checked, FuncId(0), &[Scalar::I8(200u8 as i8)], &mut host).expect("run");
+    let out = run(
+        &checked,
+        FuncId(0),
+        &[Scalar::Ptr(0), Scalar::I8(200u8 as i8)],
+        &mut host,
+    )
+    .expect("run");
     assert_eq!(
         out,
         Outcome::Trapped {
@@ -548,7 +587,7 @@ fn wide_and_unsigned_64_overflow_use_trap_store_wide() {
     let out = run(
         &checked,
         FuncId(0),
-        &[Scalar::I64(u64::MAX.cast_signed())],
+        &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())],
         &mut host,
     )
     .expect("run");
@@ -581,7 +620,13 @@ fn wide_and_unsigned_64_overflow_use_trap_store_wide() {
     let lir = lower_and_validate(&types, &interner, prog, LowerConfig::default());
     let checked = validate(&lir).expect("validate");
     let mut host = TrapCaptureHost::default();
-    let out = run(&checked, FuncId(0), &[Scalar::I128(-1)], &mut host).expect("run");
+    let out = run(
+        &checked,
+        FuncId(0),
+        &[Scalar::Ptr(0), Scalar::I128(-1)],
+        &mut host,
+    )
+    .expect("run");
     assert_eq!(
         out,
         Outcome::Trapped {
@@ -618,7 +663,13 @@ fn float_store_overflow_uses_trap_float_store_with_clif_suffix() {
     // Finite value in f32 range takes the hot path without calling any runtime import.
     let mut ok_host = TrapCaptureHost::default();
     assert_eq!(
-        run(&checked, FuncId(0), &[Scalar::F64(1.5)], &mut ok_host).expect("ok"),
+        run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(1.5)],
+            &mut ok_host,
+        )
+        .expect("ok"),
         Outcome::Returned(vec![Scalar::F32(1.5)])
     );
     assert!(ok_host.seen_imports.is_empty());
@@ -627,7 +678,13 @@ fn float_store_overflow_uses_trap_float_store_with_clif_suffix() {
     let expected_suffix = " does not fit in `f32` (declaration of `fx`)";
     for bad in [1.0e40_f64, -1.0e40_f64, f64::INFINITY, f64::NAN] {
         let mut host = TrapCaptureHost::default();
-        let out = run(&checked, FuncId(0), &[Scalar::F64(bad)], &mut host).expect("trap");
+        let out = run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(bad)],
+            &mut host,
+        )
+        .expect("trap");
         assert_eq!(
             out,
             Outcome::Trapped {
@@ -787,7 +844,7 @@ fn division_by_zero_panic_abort_and_store_traps_are_strictly_distinct() {
         run(
             &div_checked,
             FuncId(0),
-            &[Scalar::I64(10), Scalar::I64(0)],
+            &[Scalar::Ptr(0), Scalar::I64(10), Scalar::I64(0)],
             &mut div_host
         )
         .expect("run div"),
@@ -849,7 +906,7 @@ fn division_by_zero_panic_abort_and_store_traps_are_strictly_distinct() {
         let checked = validate(&lir).expect("validate panic");
         let mut host = TrapCaptureHost::default();
         assert_eq!(
-            run(&checked, FuncId(0), &[], &mut host).expect("run panic"),
+            run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("run panic"),
             Outcome::Trapped {
                 kind: TrapKind::ProgramLogic,
                 site: 0,

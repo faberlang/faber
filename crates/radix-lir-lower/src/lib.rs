@@ -45,10 +45,25 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// Lowering configuration for [`lower_program_with_config`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LowerConfig {
-    /// When `true`, prepend an explicit `arena: Ptr` parameter to every lowered function.
+    /// When `true`, prepend an explicit `arena: Ptr` parameter to every lowered function
+    /// and runtime import.
     pub thread_arena: bool,
+}
+
+impl LowerConfig {
+    /// Canonical native lowering configuration with explicit arena threading enabled.
+    #[must_use]
+    pub const fn canonical() -> Self {
+        Self { thread_arena: true }
+    }
+}
+
+impl Default for LowerConfig {
+    fn default() -> Self {
+        Self::canonical()
+    }
 }
 
 /// Failure during `MIR -> LIR` lowering or post-lowering validation.
