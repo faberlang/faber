@@ -147,11 +147,12 @@ fn compute_type_kind(
         if wide_width(htree, type_nodes, mut resolved_types, ty_id) ≻ 0 then return "wide"
 
         if kn ≽ 3 {
-            let string w ← hir.atom_text(htree, hir.kid_at(htree, nid, 2))
+            let int w_nid ← hir.kid_at(htree, nid, 2)
+            let string w ← hir.atom_text(htree, w_nid)
 
             if w ≡ "inf" then return "inf"
 
-            if w ≡ "d32" or w ≡ "d64" or w ≡ "d128" then return "float"
+            if w ≡ "d32" or w ≡ "d64" or w ≡ "d128" or hir.head_sym(htree, w_nid) ≡ "decimal-bits" then return "unsupported"
         }
 
         return when hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "float" then "float" else "int"

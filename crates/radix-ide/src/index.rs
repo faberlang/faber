@@ -179,6 +179,7 @@ pub struct DocumentIndex {
     param_defs: BTreeSet<u32>,
     occurrences: Vec<SpanOccurrence>,
     external_refs: Vec<ExternalRef>,
+    resolved_imports: BTreeMap<String, PathBuf>,
     self_program_refs: Vec<SelfProgramRef>,
     test_section: Option<Box<DocumentIndex>>,
 }
@@ -280,6 +281,7 @@ impl DocumentIndex {
             param_defs: BTreeSet::new(),
             occurrences: Vec::new(),
             external_refs: Vec::new(),
+            resolved_imports: inspection.resolved_imports.clone(),
             self_program_refs: Vec::new(),
             test_section: None,
         }
@@ -519,6 +521,18 @@ impl DocumentIndex {
             }
         }
         best
+    }
+
+    /// Return all cross-file resolved import targets captured for this document.
+    #[must_use]
+    pub fn resolved_imports(&self) -> &BTreeMap<String, PathBuf> {
+        &self.resolved_imports
+    }
+
+    /// Return `true` if this document includes a `+++ faber test` section.
+    #[must_use]
+    pub const fn has_test_section(&self) -> bool {
+        self.test_section.is_some()
     }
 
     /// Return all cross-file references inside this document pointing to `target_path`
@@ -926,6 +940,7 @@ fn build_from_hir(input: HirBuildInput<'_>) -> DocumentIndex {
         param_defs: indexer.param_defs,
         occurrences: indexer.occurrences,
         external_refs: indexer.external_refs,
+        resolved_imports: input.resolved_imports.clone(),
         self_program_refs: indexer.self_program_refs,
         test_section: None,
     }

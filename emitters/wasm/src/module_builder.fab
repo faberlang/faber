@@ -313,6 +313,7 @@ class WasmModule {
     mut int imp_heap_push
     mut int imp_heap_pop
     mut int imp_heap_peek
+    mut int imp_collection_copy
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -625,6 +626,7 @@ class WasmModule {
         self.imp_heap_push ← self.add_import("faber_rt_v1", "__faber_rt_v1_heap_push", [i32, i64], [])
         self.imp_heap_pop ← self.add_import("faber_rt_v1", "__faber_rt_v1_heap_pop", [i32], [i32])
         self.imp_heap_peek ← self.add_import("faber_rt_v1", "__faber_rt_v1_heap_peek", [i32], [i32])
+        self.imp_collection_copy ← self.add_import("faber_rt_v1", "__faber_rt_v1_collection_copy", [i32], [i32])
     }
 
     fn register_operator_imports() → void {
@@ -1140,6 +1142,7 @@ fn new_module() → WasmModule {
         imp_heap_new ← -1,
         imp_heap_push ← -1,
         imp_heap_pop ← -1,
-        imp_heap_peek ← -1
+        imp_heap_peek ← -1,
+        imp_collection_copy ← -1
     }
 }
