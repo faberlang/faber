@@ -1610,9 +1610,164 @@ fn span_folding_test(string fixture, envelope.Limits budget) → void ⇥ envelo
     assert folded_outcome(fixture.replace("(span 0 0)", "(span 0 1 2)"), budget) ≡ "malformed"
 }
 
+fn test_metadata_decode_tests(string fixture, envelope.Limits budget) → void ⇥ envelope.HirError {
+    let string interner ← "(interner \"Salve, Munde!\" \"case_name\" \"outer_suite\" \"inner_suite\" \"skip_reason\" \"future_info\" \"smoke\" \"target_suite\")"
+    let string test_meta ← "(test \"case_name\" (suite \"outer_suite\" \"inner_suite\") (modifiers (expected-failure) (only) (measure) (skip \"skip_reason\") (future \"future_info\") (tag \"smoke\") (only-in \"target_suite\") (timeout +9223372036854775807) (repeat -9223372036854775808) (flaky +2)) (boundary 1 3) (span 10 42) " + "#true (hook-bodies (hook-body 0 1 " + "#false) (hook-body 3 5 " + "#true)))"
+    let string item ← "(item 1 (def user 0) (annotations) (function \"case_name\" (type-params) (parameters) " + "#nil " + "#nil " + "#nil " + "#nil async-finite (flags " + "#true " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false) " + test_meta + ") (span 10 42))"
+    let string doc ← fixture.replace("(interner \"Salve, Munde!\")", interner).replace("(items)\n    (\n      block", "(items " + item + ")\n    (\n      block")
+    let envelope.OwnerId owner ← envelope.OwnerId { value = 77 }
+
+    let envelope.Envelope env ← hir.decode(doc ↦ list<b8>, owner, budget)
+    let module.Module decoded ← hir.decode_module(env, 0, 0)
+    let module.Unit u ← decoded.units[0]
+    assert u.functions.length() ≡ 1
+    let module.Function fun ← u.functions[0]
+    assert fun.is_async
+    assert ¬ fun.is_arena
+    let module.TestMetadata ∪ none maybe_meta ← fun.test_case
+    assert maybe_meta ≢ null
+
+    if maybe_meta ≢ null {
+        let module.TestMetadata meta ← maybe_meta
+        assert hir.symbol(u.tables, meta.name) ≡ "case_name"
+        assert meta.suite_path.length() ≡ 2
+        assert hir.symbol(u.tables, meta.suite_path[0]) ≡ "outer_suite"
+        assert hir.symbol(u.tables, meta.suite_path[1]) ≡ "inner_suite"
+        assert meta.is_async
+
+        let module.TestBodyBoundary ∪ none body_b ← meta.case_body
+        assert body_b ≢ null
+
+        if body_b ≢ null {
+            assert body_b.start ≡ 1 and body_b.end ≡ 3
+        }
+
+        let module.Span ∪ none sp ← meta.span
+        assert sp ≢ null
+
+        if sp ≢ null {
+            assert sp.start ≡ 10 and sp.end ≡ 42
+        }
+
+        assert meta.hook_bodies.length() ≡ 2
+        assert meta.hook_bodies[0].boundary.start ≡ 0 and meta.hook_bodies[0].boundary.end ≡ 1 and ¬ meta.hook_bodies[0].is_async
+        assert meta.hook_bodies[1].boundary.start ≡ 3 and meta.hook_bodies[1].boundary.end ≡ 5 and meta.hook_bodies[1].is_async
+        assert meta.modifiers.length() ≡ 10
+
+        let module.TestModifier m0 ← meta.modifiers[0]
+
+        match m0 {
+            case ExpectedFailure {}
+            case _ { panic "expected ExpectedFailure" }
+        }
+
+        let module.TestModifier m1 ← meta.modifiers[1]
+
+        match m1 {
+            case Only {}
+            case _ { panic "expected Only" }
+        }
+
+        let module.TestModifier m2 ← meta.modifiers[2]
+
+        match m2 {
+            case Measure {}
+            case _ { panic "expected Measure" }
+        }
+
+        let module.TestModifier m3 ← meta.modifiers[3]
+
+        match m3 {
+            case Skip let reason { assert hir.symbol(u.tables, reason) ≡ "skip_reason" }
+            case _ { panic "expected Skip" }
+        }
+
+        let module.TestModifier m4 ← meta.modifiers[4]
+
+        match m4 {
+            case Future let payload { assert hir.symbol(u.tables, payload) ≡ "future_info" }
+            case _ { panic "expected Future" }
+        }
+
+        let module.TestModifier m5 ← meta.modifiers[5]
+
+        match m5 {
+            case Tag let label { assert hir.symbol(u.tables, label) ≡ "smoke" }
+            case _ { panic "expected Tag" }
+        }
+
+        let module.TestModifier m6 ← meta.modifiers[6]
+
+        match m6 {
+            case OnlyIn let target { assert hir.symbol(u.tables, target) ≡ "target_suite" }
+            case _ { panic "expected OnlyIn" }
+        }
+
+        let module.TestModifier m7 ← meta.modifiers[7]
+
+        match m7 {
+            case Timeout let value { assert value ≡ 9223372036854775807 }
+            case _ { panic "expected Timeout" }
+        }
+
+        let module.TestModifier m8 ← meta.modifiers[8]
+
+        match m8 {
+            case Repeat let count { assert count ≡ -9223372036854775807 - 1 }
+            case _ { panic "expected Repeat" }
+        }
+
+        let module.TestModifier m9 ← meta.modifiers[9]
+
+        match m9 {
+            case Flaky let tolerance { assert tolerance ≡ 2 }
+            case _ { panic "expected Flaky" }
+        }
+    }
+
+    # Folded spans decode cleanly with span == null while keeping boundaries and modifiers.
+    let envelope.Envelope folded_env ← hir.decode_folded(doc ↦ list<b8>, owner, budget)
+    let module.Module folded_mod ← hir.decode_module(folded_env, 0, 0)
+    let module.TestMetadata ∪ none folded_meta ← folded_mod.units[0].functions[0].test_case
+    assert folded_meta ≢ null
+
+    if folded_meta ≢ null {
+        assert folded_meta.span ≡ null
+        assert folded_meta.modifiers.length() ≡ 10
+        assert folded_meta.hook_bodies.length() ≡ 2
+    }
+
+    # Nil case_body and regular non-test function decode cleanly.
+    let string no_meta_doc ← doc.replace(test_meta, "#nil")
+    let envelope.Envelope plain_env ← hir.decode(no_meta_doc ↦ list<b8>, owner, budget)
+    let module.Module plain_mod ← hir.decode_module(plain_env, 0, 0)
+    let module.Function plain_fun ← plain_mod.units[0].functions[0]
+    assert plain_fun.is_async
+    assert plain_fun.test_case ≡ null
+
+    let string nil_boundary_doc ← doc.replace("(boundary 1 3)", "#nil")
+    let envelope.Envelope nb_env ← hir.decode(nil_boundary_doc ↦ list<b8>, owner, budget)
+    let module.Module nb_mod ← hir.decode_module(nb_env, 0, 0)
+    let module.TestMetadata ∪ none nb_meta ← nb_mod.units[0].functions[0].test_case
+    assert nb_meta ≢ null
+
+    if nb_meta ≢ null {
+        assert nb_meta.case_body ≡ null
+    }
+}
+
 main {
     let string fixture ← hir_fixture()
     let envelope.Limits budget ← limits()
+
+    do { test_metadata_decode_tests(fixture, budget) }
+    catch err {
+        match err {
+            case Malformed let reason, node { panic "test metadata malformed: " + reason }
+            case InvalidReference let reason { panic "test metadata ref: " + reason }
+            case _ { panic "test metadata decode test failed" }
+        }
+    }
 
     do { generated_console_test() }
     catch err { panic "generated console test failed" }

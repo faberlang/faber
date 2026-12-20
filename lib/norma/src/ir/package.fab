@@ -143,6 +143,37 @@ fn module_digest(ModuleHandle module) → string ∪ none ⇥ PackageError {
 }
 
 @ public
+fn module_kind(ModuleHandle module) → string ⇥ PackageError {
+    let map<string, value> fields ← object(module.record)
+    return optional_module_kind(fields)
+}
+
+@ public
+fn module_owner(ModuleHandle module) → string ∪ none ⇥ PackageError {
+    let map<string, value> fields ← object(module.record)
+    return optional_module_owner(fields)
+}
+
+@ public
+fn module_unit_id(ModuleHandle module) → string ∪ none ⇥ PackageError {
+    let map<string, value> fields ← object(module.record)
+    return optional_module_unit_id(fields)
+}
+
+@ public
+fn module_effective_unit_id(ModuleHandle module) → string ⇥ PackageError {
+    let string ∪ none explicit ← module_unit_id(module)
+
+    if explicit ≢ null then return explicit
+
+    let string source ← module_source(module)
+
+    if ¬ safe_path(source) then throw variant Path
+
+    return source
+}
+
+@ public
 fn hir_encoding(Package package) → string ∪ none ⇥ PackageError {
     let map<string, value> fields ← object(package.metadata)
     return optional_hir_encoding(fields)
@@ -420,6 +451,52 @@ fn optional_module_digest(map<string, value> fields) → string ∪ none ⇥ Pac
     return digest
 }
 
+fn optional_module_kind(map<string, value> fields) → string ⇥ PackageError {
+    if ¬ fields.has("kind") then return "module"
+
+    let value raw ← fields.get("kind")
+
+    if raw ⊭ string then throw variant Invalid { reason = "invalid module kind" }
+
+    let string kind ↤ raw ⊥ ""
+
+    if kind ≢ "module" and kind ≢ "test_section" and kind ≢ "test_file" then throw variant Invalid { reason = "invalid module kind" }
+
+    return kind
+}
+
+fn optional_module_owner(map<string, value> fields) → string ∪ none ⇥ PackageError {
+    if ¬ fields.has("owner") then return null
+
+    let value raw ← fields.get("owner")
+
+    if raw ⊨ none then return null
+
+    if raw ⊭ string then throw variant Invalid { reason = "invalid module owner" }
+
+    let string owner ↤ raw ⊥ ""
+
+    if ¬ safe_path(owner) then throw variant Path
+
+    return owner
+}
+
+fn optional_module_unit_id(map<string, value> fields) → string ∪ none ⇥ PackageError {
+    if ¬ fields.has("unit_id") then return null
+
+    let value raw ← fields.get("unit_id")
+
+    if raw ⊨ none then return null
+
+    if raw ⊭ string then throw variant Invalid { reason = "invalid unit id" }
+
+    let string unit_id ↤ raw ⊥ ""
+
+    if ¬ safe_path(unit_id) then throw variant Path
+
+    return unit_id
+}
+
 fn optional_hir_encoding(map<string, value> fields) → string ∪ none ⇥ PackageError {
     if ¬ fields.has("hir_encoding") then return null
 
@@ -633,8 +710,11 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
     }
 
     mut map<string, bool> sources ← empty
+    mut map<string, bool> production_sources ← empty
     mut map<string, bool> documents ← empty
     mut map<string, bool> identities ← empty
+    mut map<string, bool> unit_ids ← empty
+    mut map<string, bool> test_section_owners ← empty
     mut map<string, bool> provider_identities ← empty
 
     for from modules let module {
@@ -652,11 +732,30 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
 
         if identities.has(key) then throw variant Duplicate { kind = "identity" }
 
-        let string ∪ none ? ← optional_module_digest(object(module))
+        let map<string, value> fields ← object(module)
+        let string ∪ none ? ← optional_module_digest(fields)
+        let string kind ← optional_module_kind(fields)
+        let string ∪ none owner ← optional_module_owner(fields)
+        let string ∪ none unit_id ← optional_module_unit_id(fields)
+
+        if kind ≡ "test_section" {
+            if owner ≡ null then throw variant Invalid { reason = "test_section unit requires owner" }
+        }
+        elif owner ≢ null {
+            throw variant Invalid { reason = "owner is only permitted for test_section units" }
+        }
+
+        if unit_id ≢ null {
+            if unit_ids.has(unit_id) then throw variant Duplicate { kind = "unit_id" }
+
+            unit_ids.put(unit_id, true)
+        }
 
         sources.put(source, true)
         documents.put(document, true)
         identities.put(key, true)
+
+        if kind ≡ "module" then production_sources.put(source, true)
     }
 
     # Collect MIR provider documents before validating edge closure.
@@ -704,7 +803,7 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
     if entry ⊨ string {
         let string name ↤ entry ⊥ ""
 
-        if ¬ sources.has(name) then throw variant MissingTarget { kind = "entry" }
+        if ¬ production_sources.has(name) then throw variant MissingTarget { kind = "entry" }
     }
 
     if device ⊨ string {
@@ -716,6 +815,24 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
     }
 
     for from modules let module {
+        let string source ← text(module, "source")
+        let map<string, value> fields ← object(module)
+        let string kind ← optional_module_kind(fields)
+        let string ∪ none owner ← optional_module_owner(fields)
+        let string ∪ none unit_id ← optional_module_unit_id(fields)
+
+        if unit_id ≢ null and unit_id ≢ source and sources.has(unit_id) then throw variant Duplicate { kind = "unit_id" }
+
+        if kind ≡ "test_section" and owner ≢ null {
+            if ¬ sources.has(owner) then throw variant MissingTarget { kind = "owner" }
+
+            if ¬ production_sources.has(owner) then throw variant Invalid { reason = "test_section owner must be a module" }
+
+            if test_section_owners.has(owner) then throw variant Duplicate { kind = "owner" }
+
+            test_section_owners.put(owner, true)
+        }
+
         let list<value> imports ← array(module, "imports")
         let list<value> external ← array(module, "providers")
         mut map<string, bool> bindings ← empty
@@ -730,7 +847,7 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
 
             bindings.put(binding, true)
 
-            if ¬ sources.has(target) then throw variant MissingTarget { kind = "import" }
+            if ¬ production_sources.has(target) then throw variant MissingTarget { kind = "import" }
         }
 
         for from external let provider {

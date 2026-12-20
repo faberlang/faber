@@ -253,7 +253,8 @@ fn assert_bfab_roundtrip(label: &str, artifact: &HirArtifact) {
     assert_eq!(hir_sec.root, tree_pretty, "{label}: decoded Sexp mismatch");
 
     // Pass decoded Sexp through existing typed HIR shape + integrity checks.
-    let from_bfab = read_artifact(&hir_sec.root).expect("read_artifact from bfab");
+    // `external_defs: None` mirrors `decode_sexp` for standalone artifacts with no external map.
+    let from_bfab = read_artifact(&hir_sec.root, None).expect("read_artifact from bfab");
     validate_hir_artifact(&from_bfab).expect("validate_hir_artifact from bfab");
     let from_text = decode_sexp(&pretty).expect("decode_sexp from text");
     validate_hir_artifact(&from_text).expect("validate_hir_artifact from text");
@@ -320,7 +321,7 @@ fn bfab_generic_codec_stays_separate_from_typed_hir_admission() {
         .expect("generic bfab accepts stale tier schema")
         .expect("hir present");
     assert!(matches!(
-        read_artifact(&ver_sec.root),
+        read_artifact(&ver_sec.root, None),
         Err(HirArtifactError::UnsupportedSchemaVersion { .. })
     ));
 
@@ -339,7 +340,7 @@ fn bfab_generic_codec_stays_separate_from_typed_hir_admission() {
         .expect("generic bfab accepts foreign shape")
         .expect("hir present");
     assert!(matches!(
-        read_artifact(&shape_sec.root),
+        read_artifact(&shape_sec.root, None),
         Err(HirArtifactError::UnsupportedWireShape { .. })
     ));
 }
