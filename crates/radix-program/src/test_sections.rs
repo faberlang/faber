@@ -56,6 +56,50 @@ pub fn program_path_of_test_unit(path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(stem))
 }
 
+/// Derive a deterministic, `safe_path`-compliant transport path for a paired test section.
+///
+/// Converts `dir/metrics.fab` to `dir/metrics.__test__.fab` (avoiding the `::test` colon
+/// banned by emitter transport validation) and appends `-2`, `-3`, ... if that candidate
+/// already collides with a source in `used_sources`.
+#[must_use]
+pub fn safe_test_section_source(
+    owner_source: &str,
+    used_sources: &std::collections::BTreeSet<String>,
+) -> String {
+    let make_candidate = |suffix: &str| -> String {
+        if let Some(stem) = owner_source.strip_suffix(".fab") {
+            format!("{stem}.{suffix}.fab")
+        } else {
+            format!("{owner_source}.{suffix}")
+        }
+    };
+    let primary = make_candidate("__test__");
+    if !used_sources.contains(&primary) {
+        return primary;
+    }
+    let mut index = 2_u32;
+    loop {
+        let candidate = make_candidate(&format!("__test__-{index}"));
+        if !used_sources.contains(&candidate) {
+            return candidate;
+        }
+        index = index.saturating_add(1);
+    }
+}
+
+/// Return `preferred` if unused in `used_sources`, otherwise derive a safe non-colliding
+/// test-unit path using [`safe_test_section_source`].
+#[must_use]
+pub fn safe_unique_test_source(
+    preferred: &str,
+    used_sources: &std::collections::BTreeSet<String>,
+) -> String {
+    if !used_sources.contains(preferred) {
+        return preferred.to_owned();
+    }
+    safe_test_section_source(preferred, used_sources)
+}
+
 /// The import-path spelling of a file's implicit self-import: `./<stem>`.
 ///
 /// This is exactly the specifier a sibling test file would write for the same

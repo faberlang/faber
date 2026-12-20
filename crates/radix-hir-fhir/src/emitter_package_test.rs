@@ -603,3 +603,88 @@ fn emitter_package_validates_test_unit_metadata() {
     });
     assert!(check(import_targets_test).is_err());
 }
+
+#[test]
+fn emitter_package_validates_test_focus_metadata() {
+    let base = || {
+        json!({
+            "version": 1,
+            "manifest": null,
+            "entry": null,
+            "device": null,
+            "modules": [
+                {"source": "src/alpha.fab", "segments": ["alpha"], "document": "a.ir", "imports": [], "providers": [], "kind": "test_file", "unit_id": "src/alpha.fab"},
+                {"source": "src/beta.fab", "segments": ["beta"], "document": "b.ir", "imports": [], "providers": [], "kind": "test_file", "unit_id": "src/beta.fab"}
+            ]
+        })
+    };
+
+    // Omitted and null are valid.
+    let legacy: EmitterPackage = serde_json::from_value(base()).unwrap();
+    legacy.validate().unwrap();
+    assert_eq!(legacy.test_focus, None);
+
+    let mut with_null = base();
+    with_null["test_focus"] = Value::Null;
+    assert!(check(with_null).is_ok());
+
+    // Valid unfocused summary and focused summary.
+    let mut unfocused = base();
+    unfocused["test_focus"] = json!({
+        "focused": false,
+        "focused_units": [],
+        "total_cases": 3,
+        "focused_cases": 0
+    });
+    assert!(check(unfocused).is_ok());
+
+    let mut focused = base();
+    focused["test_focus"] = json!({
+        "focused": true,
+        "focused_units": ["src/alpha.fab"],
+        "total_cases": 3,
+        "focused_cases": 1
+    });
+    let parsed: EmitterPackage = serde_json::from_value(focused).unwrap();
+    parsed.validate().unwrap();
+    let tf = parsed.test_focus.unwrap();
+    assert!(tf.focused);
+    assert_eq!(tf.focused_units, vec!["src/alpha.fab".to_owned()]);
+    assert_eq!(tf.total_cases, 3);
+    assert_eq!(tf.focused_cases, 1);
+
+    // Explicit focus with zero marked cases is valid.
+    let mut explicit_empty = base();
+    explicit_empty["test_focus"] = json!({
+        "focused": true,
+        "focused_units": [],
+        "total_cases": 2,
+        "focused_cases": 0
+    });
+    assert!(check(explicit_empty).is_ok());
+
+    // forbid_only can leave focused=false while reporting marked focused_cases.
+    let mut forbid = base();
+    forbid["test_focus"] = json!({
+        "focused": false,
+        "focused_units": ["src/alpha.fab"],
+        "total_cases": 3,
+        "focused_cases": 1
+    });
+    assert!(check(forbid).is_ok());
+
+    // Reject invalid summaries.
+    for bad in [
+        json!({"focused": false, "focused_units": [], "total_cases": 1, "focused_cases": 2}),
+        json!({"focused": true, "focused_units": [], "total_cases": 2, "focused_cases": 1}),
+        json!({"focused": false, "focused_units": ["src/alpha.fab"], "total_cases": 2, "focused_cases": 0}),
+        json!({"focused": true, "focused_units": ["src/alpha.fab", "src/beta.fab"], "total_cases": 2, "focused_cases": 1}),
+        json!({"focused": true, "focused_units": ["src/alpha.fab", "src/alpha.fab"], "total_cases": 2, "focused_cases": 2}),
+        json!({"focused": true, "focused_units": ["src/missing.fab"], "total_cases": 2, "focused_cases": 1}),
+        json!({"focused": true, "focused_units": ["src/alpha.fab::test"], "total_cases": 2, "focused_cases": 1}),
+    ] {
+        let mut v = base();
+        v["test_focus"] = bad.clone();
+        assert!(check(v).is_err(), "accepted invalid test_focus {bad}");
+    }
+}
