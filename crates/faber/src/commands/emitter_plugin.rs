@@ -866,9 +866,15 @@ fn preflight_external_input(
         .nodes
         .values()
         .find_map(|node| node.analysis.reject_rational_route(target, false).err());
-    let reusable = config_key.map(|key| {
-        super::emitter_package::AnalyzedPreflightPackage::new(key, package, library_cache)
-    });
+    let reusable = config_key
+        .filter(|_| {
+            !super::emitter_package::internal_ablation_disabled(
+                "FABER_INTERNAL_DISABLE_PREFLIGHT_REUSE",
+            )
+        })
+        .map(|key| {
+            super::emitter_package::AnalyzedPreflightPackage::new(key, package, library_cache)
+        });
     Ok(PreflightResult {
         rational,
         package: reusable,
