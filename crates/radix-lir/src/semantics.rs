@@ -6,9 +6,9 @@
 //! between the oracle and the code generators.
 
 use crate::ir::{BitOp, CmpOp, ConvertOp, FloatBinOp, IntBinOp, IntOvfOp, IntSatOp};
-use crate::types::{RoundingMode, TrapKind, Ty};
+use crate::types::{LaneTy, RoundingMode, TrapKind, Ty};
 
-/// Bit-exact scalar runtime value used by [`eval_int_bin`] and `radix-lir-oracle`.
+/// Bit-exact scalar or 128-bit vector runtime value used by [`eval_int_bin`] and `radix-lir-oracle`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Scalar {
     I8(i8),
@@ -19,6 +19,7 @@ pub enum Scalar {
     F32(f32),
     F64(f64),
     Ptr(u64),
+    V128(LaneTy, [u8; 16]),
 }
 
 impl Scalar {
@@ -33,6 +34,7 @@ impl Scalar {
             Self::F32(_) => Ty::F32,
             Self::F64(_) => Ty::F64,
             Self::Ptr(_) => Ty::Ptr,
+            Self::V128(lane, _) => Ty::V128(lane),
         }
     }
 
@@ -56,6 +58,7 @@ impl Scalar {
                     v.to_le_bytes().to_vec()
                 }
             }
+            Self::V128(_, bytes) => bytes.to_vec(),
         }
     }
 
@@ -76,7 +79,7 @@ impl Scalar {
                 8 => Some(Self::Ptr(u64::from_le_bytes(bytes.try_into().ok()?))),
                 _ => None,
             },
-            Ty::V128(_) => None,
+            Ty::V128(lane) => Some(Self::V128(lane, bytes.try_into().ok()?)),
         }
     }
 }

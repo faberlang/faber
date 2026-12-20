@@ -990,16 +990,11 @@ fn abi_conformance_fixtures_decode_validate_and_run_in_oracle() {
 }
 
 #[test]
-<<<<<<< HEAD
 fn func_addr_globals_and_i128_fixtures_roundtrip_and_run_in_oracle() {
-=======
-fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
->>>>>>> 58c6827c (test(lir): add Fma, Atomic, v128, and call.indirect conformance fixtures (#905))
     fn strip_lir_header(src: &str) -> &str {
         src.strip_prefix("+++ sexp lir\n").unwrap_or(src)
     }
 
-<<<<<<< HEAD
     let fa_src = strip_lir_header(include_str!(
         "../../../emitters/isa/tests/fixtures/func-addr-globals.lir"
     ));
@@ -1305,7 +1300,7 @@ fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
         Err(OracleError::UnsupportedOp("atomic"))
     );
 
-    // 3. v128: validate, round-trip, and capability check across targets.
+    // 3. v128: validate, round-trip, capability check, and direct oracle execution.
     let v128_src = strip_lir_header(include_str!(
         "../../../emitters/isa/tests/fixtures/v128.lir"
     ));
@@ -1313,10 +1308,78 @@ fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
     let v128_roundtrip =
         sexp::decode(&sexp::to_string_pretty(&v128_prog)).expect("re-decode v128.lir");
     assert_eq!(v128_prog, v128_roundtrip);
-    assert!(validate(&v128_prog).is_ok());
+    let v128_valid = validate(&v128_prog).expect("validate v128.lir");
     assert!(radix_lir::capability::report(&v128_prog, &darwin).is_supported());
     assert!(radix_lir::capability::report(&v128_prog, &linux).is_supported());
     assert!(!radix_lir::capability::report(&v128_prog, &wasm).is_supported());
+
+    let va = Scalar::V128(
+        radix_lir::LaneTy::I32,
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+    );
+    let vb = Scalar::V128(
+        radix_lir::LaneTy::I32,
+        [
+            101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
+        ],
+    );
+    let Outcome::Returned(swap_odd) = run(
+        &v128_valid,
+        FuncId(1),
+        &[va, vb, Scalar::I8(1), Scalar::I64(3)],
+        &mut host,
+    )
+    .expect("oracle v128_select_and_swap odd") else {
+        panic!("v128_select_and_swap trapped");
+    };
+    assert_eq!(swap_odd, vec![vb, va]);
+
+    let Outcome::Returned(swap_even) = run(
+        &v128_valid,
+        FuncId(1),
+        &[va, vb, Scalar::I8(0), Scalar::I64(4)],
+        &mut host,
+    )
+    .expect("oracle v128_select_and_swap even") else {
+        panic!("v128_select_and_swap trapped");
+    };
+    assert_eq!(swap_even, vec![vb, vb]);
+
+    let vf0 = Scalar::V128(radix_lir::LaneTy::F64, [0; 16]);
+    let vf32 = Scalar::V128(radix_lir::LaneTy::F32, [0; 16]);
+    let vi64 = Scalar::V128(radix_lir::LaneTy::I64, [0; 16]);
+    let sp0 = Scalar::V128(radix_lir::LaneTy::F64, [0xAA; 16]);
+    let sp1 = Scalar::V128(radix_lir::LaneTy::F64, [0x55; 16]);
+    let Outcome::Returned(sp_ret) = run(
+        &v128_valid,
+        FuncId(3),
+        &[
+            vf0,
+            vf0,
+            vf32,
+            vi64,
+            Scalar::I32(0),
+            vf0,
+            vf0,
+            vf0,
+            vf0,
+            sp0,
+            sp1,
+        ],
+        &mut host,
+    )
+    .expect("oracle v128_spilled_caller") else {
+        panic!("v128_spilled_caller trapped");
+    };
+    assert_eq!(sp_ret, vec![sp0]);
+
+    let big = Scalar::V128(radix_lir::LaneTy::I64, [0x11; 16]);
+    let Outcome::Returned(big_ret) =
+        run(&v128_valid, FuncId(4), &[big], &mut host).expect("oracle v128_large_frame")
+    else {
+        panic!("v128_large_frame trapped");
+    };
+    assert_eq!(big_ret, vec![big]);
 
     // 4. call.indirect: validate, round-trip, capability check, and oracle invalid-callee check.
     let ind_src = strip_lir_header(include_str!(
