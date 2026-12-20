@@ -720,3 +720,37 @@ fn import_signature_conflicts_are_rejected() {
         );
     }
 }
+
+#[test]
+fn func_addr_validates_target_and_result_type() {
+    let mut ok = single_block_program("fa_ok", vec![], vec![]);
+    ok.functions[0].sig.rets = vec![Ty::Ptr];
+    ok.functions[0].blocks[0].insts.push(Inst {
+        results: vec![(ValId(0), Ty::Ptr)],
+        op: Op::FuncAddr(FuncId(0)),
+    });
+    ok.functions[0].blocks[0].term = Term::Return {
+        vals: vec![ValId(0)],
+    };
+    assert!(validate(&ok).is_ok());
+
+    let mut bad_callee = ok.clone();
+    bad_callee.functions[0].blocks[0].insts[0].op = Op::FuncAddr(FuncId(99));
+    let errs = validate(&bad_callee).expect_err("unknown func.addr target");
+    assert!(errs.iter().any(|e| matches!(
+        e,
+        ValidationError::UnknownCallee {
+            callee: FuncId(99),
+            ..
+        }
+    )));
+
+    let mut bad_ty = ok;
+    bad_ty.functions[0].sig.rets = vec![Ty::I64];
+    bad_ty.functions[0].blocks[0].insts[0].results = vec![(ValId(0), Ty::I64)];
+    let errs = validate(&bad_ty).expect_err("func.addr must return ptr");
+    assert!(
+        errs.iter()
+            .any(|e| matches!(e, ValidationError::TypeMismatch { .. }))
+    );
+}

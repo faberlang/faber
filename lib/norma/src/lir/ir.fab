@@ -207,6 +207,9 @@ union Op {
     DataAddr {
         int data
     },
+    FuncAddr {
+        int func
+    },
     PtrAdd {
         int base
         int offset
