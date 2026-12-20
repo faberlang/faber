@@ -120,10 +120,12 @@ mod imp {
             }
         }
         let config = kernel.apply(config, path);
-        let result = match (cache_mode, args.internal_standalone_air, path) {
-            (Some(CacheControlMode::Enabled), true, Some(file_path)) => {
+        let result = match (cache_mode, path) {
+            (Some(CacheControlMode::Enabled), Some(file_path)) => {
                 phase_counts::set_ir_cache_enabled(true);
-                let mode = if args.emit_library {
+                let mode = if !args.internal_standalone_air {
+                    StandaloneAirMode::Canonical
+                } else if args.emit_library {
                     StandaloneAirMode::Library
                 } else {
                     StandaloneAirMode::StrictModule
@@ -139,27 +141,17 @@ mod imp {
                     config,
                 )
             }
-            (Some(CacheControlMode::Bypass), true, Some(_)) => {
+            (Some(CacheControlMode::Bypass), _) => {
                 phase_counts::set_ir_cache_enabled(true);
                 phase_counts::record_ir_cache_miss("bypassed");
                 emit_cold(&name, &source, args, config)
             }
-            (Some(CacheControlMode::Enabled), false, _) => {
-                phase_counts::set_ir_cache_enabled(true);
-                phase_counts::record_ir_cache_miss("authored_exact");
-                emit_cold(&name, &source, args, config)
-            }
-            (Some(CacheControlMode::Bypass), false, _) => {
-                phase_counts::set_ir_cache_enabled(true);
-                phase_counts::record_ir_cache_miss("bypassed");
-                emit_cold(&name, &source, args, config)
-            }
-            (Some(_), true, None) => {
+            (Some(CacheControlMode::Enabled), None) => {
                 phase_counts::set_ir_cache_enabled(true);
                 phase_counts::record_ir_cache_miss("stdin");
                 emit_cold(&name, &source, args, config)
             }
-            (None, _, _) => emit_cold(&name, &source, args, config),
+            (None, _) => emit_cold(&name, &source, args, config),
         };
         match result {
             Ok(text) => {
@@ -219,8 +211,7 @@ mod imp {
             phase_counts::record_ir_cache_miss("identity_unavailable");
             return emit_standalone_cold(name, source, mode, config);
         };
-        let Some(policy) = build_standalone_air_policy(mode, &edition, explicit_locale, &config)
-        else {
+        let Some(policy) = build_standalone_air_policy(&edition, explicit_locale, &config) else {
             phase_counts::record_ir_cache_miss("policy_unavailable");
             return emit_standalone_cold(name, source, mode, config);
         };
@@ -229,7 +220,6 @@ mod imp {
             return emit_standalone_cold(name, source, mode, config);
         };
         let transform_profile = StandaloneAirTransformProfile::for_config(
-            mode,
             &config,
             radix::services::air_validation::SCHEMA,
         );
@@ -241,6 +231,7 @@ mod imp {
         let store = GenerationStore::for_v2_route(store_root, V2HeadRoute::air());
         let request = StandaloneAirCacheRequest {
             route: StandaloneAirRoute::Standalone,
+            mode,
             module,
             display_name,
             source_name: name,
@@ -286,6 +277,9 @@ mod imp {
         config: radix::module::driver::Config,
     ) -> Result<String, Vec<String>> {
         let emitted = match mode {
+            StandaloneAirMode::Canonical => {
+                radix::services::emit_portable_air_document(name, source, config)
+            }
             StandaloneAirMode::StrictModule => {
                 radix::services::emit_standalone_air_document(name, source, config)
             }
@@ -356,13 +350,12 @@ mod imp {
     }
 
     fn build_standalone_air_policy(
-        mode: StandaloneAirMode,
         edition: &str,
         explicit_locale: Option<(&str, &radix::module::locale::LocalePack)>,
         config: &radix::module::driver::Config,
     ) -> Option<EffectivePolicyFingerprint> {
         let air_schema_version = radix::services::air_validation::SCHEMA;
-        let profile = StandaloneAirTransformProfile::for_config(mode, config, air_schema_version);
+        let profile = StandaloneAirTransformProfile::for_config(config, air_schema_version);
         let tier_profile = profile.to_tier_profile().ok()?;
         let reader = match explicit_locale {
             Some((locale_name, pack)) => ReaderPackFingerprint::from_pack(
@@ -469,7 +462,7 @@ mod imp {
         let mut session_config = config
             .clone()
             .with_target(radix::module::codegen::Target::MirStepper);
-        session_config.keep_authored_constants = false;
+        session_config.keep_authored_constants = true;
         let session = radix::module::driver::Session::new(session_config);
         let prepared =
             radix::program::prepare_program_module_for_name(name, source, &session).ok()?;
