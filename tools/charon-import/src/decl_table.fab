@@ -547,6 +547,117 @@ fn resolve_name_by_id(mut DeclTable tbl, int def_id) → string {
     return path
 }
 
+fn parse_files_list_value(string files_json) → value {
+    let list<value> empty_list ← []
+
+    if files_json.trim().length() ≡ 0 then return empty_list ↦ value
+
+    do {
+        let json doc ← json_codec.parse(files_json)
+        let value tree ← doc ↦ value
+
+        if tree ⊨ list<value> then return tree
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    return empty_list ↦ value
+}
+
+fn build_subset_section(mut DeclTable tbl, string kind, map<string, bool> want, bool include_all) → value {
+    let int count ← decl_count(tbl, kind)
+    mut list<value> out ← []
+    mut int idx ← 0
+
+    for ∞ while idx ≺ count {
+        let string typed_id ← "§:§"(kind, idx)
+        mut bool keep ← include_all or want.has(typed_id)
+
+        if ¬ keep {
+            let string ∪ none slot_tid ← typed_id_for_slot(tbl, kind, idx)
+
+            if slot_tid ≢ null and want.has(slot_tid) {
+                keep ← true
+            }
+        }
+
+        if keep {
+            let value ∪ none decoded ← decode_decl_opts(mut tbl, kind, idx, true)
+
+            if decoded ≢ null {
+                out.append(decoded)
+            }
+            else {
+                out.append(null)
+            }
+        }
+        else {
+            out.append(null)
+        }
+
+        idx ↑
+    }
+
+    return out ↦ value
+}
+
+fn typed_id_for_slot(DeclTable tbl, string kind, int slot_index) → string ∪ none {
+    for from tbl.headers let h {
+        if h.kind ≡ kind and h.slot_index ≡ slot_index then return h.typed_id
+    }
+
+    return null
+}
+
+@ public
+fn build_subset_llbc_value(mut DeclTable tbl, list<string> reachable_ids) → value {
+    mut map<string, bool> want ← empty
+
+    for from reachable_ids let rid {
+        want[rid] ← true
+    }
+
+    mut map<string, value> target_val ← empty
+    let int ptr_bytes ← when tbl.pointer_width ≻ 0 then tbl.pointer_width / 8 else 0
+    target_val["target_pointer_size"] ← ptr_bytes ↦ value
+    mut map<string, value> target_entry ← empty
+    target_entry["key"] ← tbl.target ↦ value
+    target_entry["value"] ← target_val ↦ value
+    mut list<value> target_info ← [target_entry ↦ value]
+    mut map<string, value> rc ← empty
+    rc["overflow_checks"] ← tbl.overflow_checks ↦ value
+
+    let bool ∪ none ub ← tbl.ub_checks
+
+    if ub ≢ null {
+        rc["ub_checks"] ← ub ↦ value
+    }
+
+    let bool ∪ none cc ← tbl.contract_checks
+
+    if cc ≢ null {
+        rc["contract_checks"] ← cc ↦ value
+    }
+
+    mut map<string, value> translated ← empty
+    translated["crate_name"] ← tbl.crate_name ↦ value
+    translated["target_information"] ← target_info ↦ value
+    translated["runtime_checks"] ← rc ↦ value
+    translated["files"] ← parse_files_list_value(tbl.files_json)
+    translated["fun_decls"] ← build_subset_section(mut tbl, "fun", want, false)
+    translated["type_decls"] ← build_subset_section(mut tbl, "type", want, false)
+    translated["global_decls"] ← build_subset_section(mut tbl, "global", want, false)
+    translated["trait_decls"] ← build_subset_section(mut tbl, "trait_decl", want, true)
+    mut list<value> empty_impls ← []
+    translated["trait_impls"] ← empty_impls ↦ value
+    mut map<string, value> root ← empty
+    root["charon_version"] ← tbl.charon_version ↦ value
+    root["has_errors"] ← tbl.has_errors ↦ value
+    root["translated"] ← translated ↦ value
+    return root ↦ value
+}
+
 +++ faber test
 import from "norma:value"
 

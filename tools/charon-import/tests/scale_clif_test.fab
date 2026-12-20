@@ -208,6 +208,13 @@ fn check_live_dedup_scalar(string clif_bin, string work_dir, string charon_bin) 
     assert_eq_int(value.get(value.get(doc, "dedup"), "unresolved") ↦ int ⊥ -1, 0, "scalar-dedup unresolved backrefs")
     assert_eq_int(value.get(value.get(doc, "counts"), "ok") ↦ int ⊥ -1, 8, "scalar-dedup ok count")
     console.write_line("ok   live dedup scalar (§ bytes)"(dedup_bytes)) ⊥ pass
+    let string rt_bin_dir ← fs.join([work_dir, "rt-bin"])
+    let CmdOutput rt_build ← run_cmd("faber", ["build", "--target", "clif", "--out-dir", rt_bin_dir, "tools/charon-import/src/clif_roundtrip.fab"])
+    assert_eq_int(rt_build.code, 0, "faber build --target clif clif_roundtrip.fab")
+    let string rt_bin ← fs.join([rt_bin_dir, "charon-import"])
+    let CmdOutput rt_out ← run_cmd(rt_bin, ["--input", out_path, "--id", "fun:0"])
+    assert_eq_int(rt_out.code, 0, "clif_roundtrip scalar-dedup exit code")
+    console.write_line("ok   DeclTable roundtrip (synthetic + live scalar-dedup fun:0)") ⊥ pass
 }
 
 fn check_live_hir_mode(string clif_bin, string label, string llbc_path) → void {
@@ -301,6 +308,11 @@ main {
     let string main_bin ← fs.join([main_bin_dir, "charon-import"])
     assert_true(fs.exists(main_bin), "native CLIF main binary exists")
     console.write_line("ok   native CLIF build") ⊥ pass
+    let CmdOutput rt_build ← run_cmd("faber", ["build", "--target", "clif", "--out-dir", fs.join([work_dir, "rt-synth-bin"]), "tools/charon-import/src/clif_roundtrip.fab"])
+    assert_eq_int(rt_build.code, 0, "faber build --target clif clif_roundtrip.fab")
+    let CmdOutput rt_synth ← run_cmd(fs.join([work_dir, "rt-synth-bin", "charon-import"]), [])
+    assert_eq_int(rt_synth.code, 0, "clif_roundtrip synthetic exit code")
+    console.write_line("ok   DeclTable synthetic roundtrip") ⊥ pass
     check_main_clif_binary(main_bin, work_dir)
     check_parity_fixture(clif_bin, "scalar", "fixtures/charon/scalar/scalar.llbc.json", "fixtures/charon/scalar/scalar.provenance.json", ["charon_scalar_fixture::add_pair", "charon_scalar_fixture::clamp_u8"])
     check_parity_fixture(clif_bin, "calendar/expanded", "fixtures/charon/calendar/expanded.llbc.json", "fixtures/charon/calendar/expanded.provenance.json", ["time_core::util::days_in_year"])

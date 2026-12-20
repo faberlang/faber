@@ -21,6 +21,15 @@ const string KIND_TYPE = "type"
 @ public
 const string KIND_GLOBAL = "global"
 
+@ public
+const string INDEX_MODE_FULL = "full"
+
+@ public
+const string INDEX_MODE_HEADERS = "headers"
+
+# Files above this size use explicit `"index_mode": "headers"` in `build_index_from_table`
+# to keep full-file inspection within `< 500 MiB` RSS; reachable declarations are still
+# decoded on demand in `reach`, `admit`, and `translate`.
 const int FULL_INDEX_DECODE_MAX_BYTES = 1048576
 
 @ public
@@ -113,6 +122,7 @@ class DeclIndex {
     let list<DuplicateId> duplicate_ids
     let list<AmbiguousPath> ambiguous_paths
     let DeclCounts counts
+    let string index_mode
 }
 
 @ public
@@ -1179,7 +1189,7 @@ fn detect_ambiguous_paths(map<string, list<string>> by_path) → list<AmbiguousP
     return out
 }
 
-fn finalize_decl_index(list<DeclEntry> raw_entries, list<RefEdge> all_edges) → DeclIndex {
+fn finalize_decl_index(list<DeclEntry> raw_entries, list<RefEdge> all_edges, string index_mode) → DeclIndex {
     let list<DeclEntry> entries ← sort via asc from raw_entries let r {
         return "§|§|§"(kind_rank(r.kind), pad_sort_num(r.id), pad_sort_num(r.slot_index))
     }
@@ -1220,7 +1230,7 @@ fn finalize_decl_index(list<DeclEntry> raw_entries, list<RefEdge> all_edges) →
     let list<DanglingRef> dangling_ids ← detect_dangling_refs(entries, by_id, all_edges)
     let list<AmbiguousPath> ambiguous_paths ← detect_ambiguous_paths(by_path)
     let DeclCounts counts ← DeclCounts { fun_count ← cb.fun_count, type_count ← cb.type_count, global_count ← cb.global_count, ok_count ← cb.ok_count, skipped_count ← cb.skipped_count, error_count ← cb.error_count, missing_count ← cb.missing_count, local_count ← cb.local_count, foreign_count ← cb.foreign_count }
-    return DeclIndex { entries ← entries, by_id ← by_id, by_path ← by_path, dangling_ids ← dangling_ids, duplicate_ids ← duplicate_ids, ambiguous_paths ← ambiguous_paths, counts ← counts }
+    return DeclIndex { entries ← entries, by_id ← by_id, by_path ← by_path, dangling_ids ← dangling_ids, duplicate_ids ← duplicate_ids, ambiguous_paths ← ambiguous_paths, counts ← counts, index_mode ← index_mode }
 }
 
 fn build_name_table_from_table(mut decl_table.DeclTable tbl, string kind, RawTables empty_tables, bool short_only) → map<string, string> {
@@ -1324,7 +1334,7 @@ fn build_index_from_headers(decl_table.DeclTable tbl) → DeclIndex {
         raw_entries.append(DeclEntry { typed_id ← h.typed_id, kind ← h.kind, id ← h.id, slot_index ← h.slot_index, path ← h.path, name_segments ← segs, alias_paths ← aliases, origin ← h.origin, opacity ← h.opacity, status ← h.status, error_reason ← h.error_reason, body_status ← h.body_status, signature ← null, span ← null, referenced_ids ← [] })
     }
 
-    return finalize_decl_index(raw_entries, [])
+    return finalize_decl_index(raw_entries, [], INDEX_MODE_HEADERS)
 }
 
 @ public
@@ -1339,7 +1349,7 @@ fn build_index_from_table_with_refs(mut decl_table.DeclTable tbl, bool full_deco
     collect_decl_section_from_table(mut tbl, KIND_FUN, tables, mut raw_entries, mut all_edges)
     collect_decl_section_from_table(mut tbl, KIND_TYPE, tables, mut raw_entries, mut all_edges)
     collect_decl_section_from_table(mut tbl, KIND_GLOBAL, tables, mut raw_entries, mut all_edges)
-    return finalize_decl_index(raw_entries, all_edges)
+    return finalize_decl_index(raw_entries, all_edges, INDEX_MODE_FULL)
 }
 
 @ public
@@ -1357,7 +1367,7 @@ fn build_index(value llbc_root) → DeclIndex {
     collect_decl_section(translated, "fun_decls", KIND_FUN, tables, mut raw_entries, mut all_edges)
     collect_decl_section(translated, "type_decls", KIND_TYPE, tables, mut raw_entries, mut all_edges)
     collect_decl_section(translated, "global_decls", KIND_GLOBAL, tables, mut raw_entries, mut all_edges)
-    return finalize_decl_index(raw_entries, all_edges)
+    return finalize_decl_index(raw_entries, all_edges, INDEX_MODE_FULL)
 }
 
 @ public
@@ -1650,6 +1660,7 @@ fn inventory_to_value(DeclIndex idx) → value {
     root["counts"] ← counts ↦ value
     root["anomalies"] ← anomalies ↦ value
     root["ambiguous_paths"] ← ambig_vals ↦ value
+    root["index_mode"] ← idx.index_mode ↦ value
     return root ↦ value
 }
 
@@ -1677,8 +1688,7 @@ fn json_quote(string s) → string {
         return json_codec.stringify(doc)
     }
     catch err {
-        let _ ? ← err
-        return «""»
+        panic "charon-import: failed to quote JSON string: §"(err)
     }
 }
 
@@ -1741,7 +1751,7 @@ fn inventory_to_json(DeclIndex idx) → string {
     }
 
     let string counts_json ← "{\"error\":§,\"foreign\":§,\"fun\":§,\"global\":§,\"local\":§,\"missing\":§,\"ok\":§,\"skipped\":§,\"type\":§}"(idx.counts.error_count, idx.counts.foreign_count, idx.counts.fun_count, idx.counts.global_count, idx.counts.local_count, idx.counts.missing_count, idx.counts.ok_count, idx.counts.skipped_count, idx.counts.type_count)
-    return "{\"ambiguous_paths\":[§],\"anomalies\":{\"dangling_ids\":[§],\"duplicate_ids\":[§]},\"counts\":§,\"declarations\":[§]}"(amb_parts.join(","), dang_parts.join(","), dup_parts.join(","), counts_json, decl_parts.join(","))
+    return "{\"ambiguous_paths\":[§],\"anomalies\":{\"dangling_ids\":[§],\"duplicate_ids\":[§]},\"counts\":§,\"declarations\":[§],\"index_mode\":§}"(amb_parts.join(","), dang_parts.join(","), dup_parts.join(","), counts_json, decl_parts.join(","), json_quote(idx.index_mode))
 }
 
 +++ faber test

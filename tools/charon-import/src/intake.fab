@@ -642,8 +642,6 @@ fn fast_mul_add_digit(int acc, int digit_byte) → int {
     return r
 }
 
-
-
 fn is_unstructured_marker(string s) → bool {
     return s.contains("ullbc") or s.contains("ULLBC") or s.contains("unstructured") or s.contains("Unstructured")
 }
@@ -677,170 +675,308 @@ fn fail_intake_loc(string stage, string reason, string path, int line, int col, 
 fn classify_key_hash(u32 h, int klen) → int {
     if klen ≡ 2 {
         if h ≡ 2372 then return K_BAD_WRAPPER
+
         if h ≡ 2443 then return K_OK
+
         if h ≡ 2450 then return K_BOOL_VAR_ONLY
+
         if h ≡ 2809 then return K_TY_CAP
+
         if h ≡ 3833 then return K_TY
+
         return K_OTHER
     }
+
     if klen ≡ 3 {
         if h ≡ 66968 then return K_TYPE_VAR_ONLY
+
         if h ≡ 67828 then return K_TYPE_VAR_ONLY
+
         if h ≡ 68004 then return K_BOOL_VAR_ONLY
+
         if h ≡ 72242 then return K_ERR
+
         if h ≡ 73046 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 79252 then return K_BOOL_VAR_ONLY
+
         if h ≡ 79960 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 80588 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 81391 then return K_TYPE_NS_KEY
+
         if h ≡ 82626 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 83142 then return K_REF
+
         if h ≡ 83149 then return K_LAYOUT_VAR_ONLY
+
         return K_OTHER
     }
+
     if klen ≡ 4 {
         if h ≡ 2110073 then return K_TRAIT_REF_NS_KEY
+
         if h ≡ 2142604 then return K_BOOL_VAR_ONLY
+
         if h ≡ 2735827 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 2868933 then return K_BOOL_VAR_ONLY
+
         if h ≡ 3181061 then return K_LAYOUT_NS_KEY
+
         if h ≡ 3191033 then return K_BODY
+
         if h ≡ 3357901 then return K_ELEM
+
         if h ≡ 3377889 then return K_DATA
+
         if h ≡ 3418532 then return K_KIND
+
         if h ≡ 3574213 then return K_NAME
+
         if h ≡ 3689550 then return K_SPAN
+
         return K_OTHER
     }
+
     if klen ≡ 5 {
         if h ≡ 67515924 then return K_CONST_NS_KEY
+
         if h ≡ 69707918 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 69780569 then return K_ARRAY
+
         if h ≡ 72433157 then return K_BOOL_VAR_ONLY
+
         if h ≡ 72752326 then return K_TYPE_VAR_ONLY
+
         if h ≡ 72765170 then return K_TYPE_VAR_ONLY
+
         if h ≡ 73975186 then return K_TYPE_VAR_ONLY
+
         if h ≡ 74653392 then return K_BAD_WRAPPER
+
         if h ≡ 80958674 then return K_TYPE_VAR_ONLY
+
         if h ≡ 84387845 then return K_TYPE_NS_KEY
+
         if h ≡ 89210565 then return K_VALUE
+
         if h ≡ 91785556 then return K_TRAIT_REF_NS_KEY
+
         if h ≡ 91966949 then return K_TYPE_VAR_ONLY
+
         if h ≡ 106249427 then return K_FILES
+
         if h ≡ 108207824 then return K_BAD_DEDUP_TOP
+
         if h ≡ 122764997 then return K_VALUE_LOWER
+
         if h ≡ 124238883 then return K_ULLBC
+
         if h ≡ 125652179 then return K_TYPE_NS_KEY
+
         return K_OTHER
     }
+
     if klen ≡ 6 {
         if h ≡ 2149592260 then return K_BAD_WRAPPER
+
         if h ≡ 2657522408 then return K_CONST_NS_KEY
+
         if h ≡ 2684435538 then return K_TYPE_VAR_ONLY
+
         if h ≡ 2695667078 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 2695972036 then return K_BAD_WRAPPER
+
         if h ≡ 2709039333 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 2720714482 then return K_RAW_PTR
+
         if h ≡ 2724829268 then return K_CONST_NS_KEY
+
         if h ≡ 2842756581 then return K_TRAIT_REF_NS_KEY
+
         if h ≡ 2899847973 then return K_TYPE_NS_KEY
+
         if h ≡ 2921468100 then return K_BAD_WRAPPER
+
         if h ≡ 3233169614 then return K_LAYOUT_NS_KEY
+
         if h ≡ 3402152020 then return K_FORMAT
+
         if h ≡ 3462558020 then return K_DEF_ID
+
         if h ≡ 3571047155 then return K_TYPE_NS_KEY
+
         if h ≡ 3647721172 then return K_TYPE_NS_KEY
+
         if h ≡ 3769713860 then return K_BAD_DEDUP_TOP
+
         if h ≡ 3798024590 then return K_REASON
+
         if h ≡ 3861416403 then return K_PARAMS
+
         if h ≡ 3861420468 then return K_PARENT
+
         if h ≡ 3876798676 then return K_PRESET
+
         return K_OTHER
     }
+
     if klen ≡ 7 {
         if h ≡ 217215717 then return K_TYPE_NS_KEY
+
         if h ≡ 639642338 then return K_OPACITY
+
         if h ≡ 1141163222 then return K_BAD_WRAPPER
+
         if h ≡ 1499896516 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 2592518811 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 2661429654 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 2661430015 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 2901608964 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 3581101151 then return K_TYPE_VAR_ONLY
+
         if h ≡ 4113814599 then return K_TYPE_VAR_ONLY
+
         return K_OTHER
     }
+
     if klen ≡ 8 {
         if h ≡ 453741495 then return K_CONSTANT
+
         if h ≡ 1154494431 then return K_BRANCHES
+
         if h ≡ 1847726711 then return K_UNTAGGED
+
         if h ≡ 1852356247 then return K_BAD_WRAPPER
+
         if h ≡ 2029388568 then return K_IS_LOCAL
+
         if h ≡ 2574814058 then return K_TYPE_VAR_ONLY
+
         return K_OTHER
     }
+
     if klen ≡ 9 {
         if h ≡ 947086400 then return K_FUN_DECLS
+
         if h ≡ 2506866157 then return K_TRAIT_REF_NS_KEY
+
         if h ≡ 2507027278 then return K_TRAIT_REF_NS_KEY
+
         if h ≡ 2680647768 then return K_ITEM_META
+
         if h ≡ 2720446581 then return K_LAYOUT_NS_KEY
+
         if h ≡ 3289724590 then return K_BOOL_NS_KEY
+
         return K_OTHER
     }
+
     if klen ≡ 10 {
         if h ≡ 219533500 then return K_HAS_ERRORS
+
         if h ≡ 1281360128 then return K_BAD_DEDUP_TOP
+
         if h ≡ 1627368919 then return K_TRANSLATED
+
         if h ≡ 2781834460 then return K_BAD_DEDUP_TOP
+
         if h ≡ 2915461537 then return K_TRAIT_REF_NS_KEY
+
         if h ≡ 3111503823 then return K_TRAIT_DECL_NS_KEY
+
         if h ≡ 3486161104 then return K_CRATE_NAME
+
         if h ≡ 4169005930 then return K_TYPE_DECLS
+
         return K_OTHER
     }
+
     if klen ≡ 11 {
         if h ≡ 23761043 then return K_BAD_DEDUP_TOP
+
         if h ≡ 57120325 then return K_SKIP_BINDER
+
         if h ≡ 1426794321 then return K_GENERIC_TYPE
+
         if h ≡ 2943187600 then return K_TYPE_VAR_ONLY
+
         if h ≡ 3102589521 then return K_BAD_DEDUP_TOP
+
         if h ≡ 3104855134 then return K_SHORT_NAMES
+
         if h ≡ 3111743398 then return K_TRAIT_IMPLS
+
         if h ≡ 3115131814 then return K_TRAIT_DECLS
+
         return K_OTHER
     }
+
     if klen ≡ 12 {
         if h ≡ 2209189051 then return K_LAYOUT_NS_KEY
+
         if h ≡ 2320400608 then return K_GLOBAL_DECLS
+
         if h ≡ 2363884944 then return K_LAYOUT_VAR_ONLY
+
         if h ≡ 2549978768 then return K_TYPE_NS_KEY
+
         if h ≡ 2843442280 then return K_TRAIT_REF_NS_KEY
+
         if h ≡ 2857194313 then return K_UNSTRUCTURED_CAP
+
         if h ≡ 3125629769 then return K_UNSTRUCTURED
+
         if h ≡ 4154042975 then return K_DEDUPLICATED
+
         return K_OTHER
     }
+
     if klen ≡ 14 {
         if h ≡ 133134687 then return K_REPRESENTATION
+
         if h ≡ 1554674930 then return K_CONST_NS_KEY
+
         if h ≡ 1718505423 then return K_RUNTIME_CHECKS
+
         if h ≡ 2445580304 then return K_TRAIT_DECL_REF
+
         if h ≡ 4233995691 then return K_CHARON_VERSION
+
         return K_OTHER
     }
+
     if klen ≡ 17 and h ≡ 1992916461 then return K_TRAIT_REF_NS_KEY
+
     if klen ≡ 18 {
         if h ≡ 1021347303 then return K_TARGET_INFO
+
         if h ≡ 3287609973 then return K_TRAIT_REF_NS_KEY
+
         return K_OTHER
     }
+
     if klen ≡ 19 {
         if h ≡ 3909964628 then return K_LAYOUT_NS_KEY
+
         if h ≡ 4229889409 then return K_GEN_FROM_SPAN
+
         return K_OTHER
     }
+
     if klen ≡ 20 and h ≡ 826445752 then return K_BAD_DEDUP_TOP
+
     return K_OTHER
 }
 
@@ -1439,6 +1575,7 @@ fn finish_capture(mut ScanCtx ctx, int end_off) → void {
         ctx.cap_mode ← CAP_NONE
         return
     }
+
     let int mode ← ctx.cap_mode
     let string raw ← ctx.cap_buf ↦ string ⊥ ""
     ctx.cap_mode ← CAP_NONE
@@ -2449,6 +2586,7 @@ fn finalize_scan(ScanCtx ctx, string path, IntakeOptions opts) → IntakeResult 
     if eff_val_defs ≻ 0 or eff_backrefs ≻ 0 {
         enc_mode ← when ctx.dedup_tbl.stats.untagged_count ≻ 0 then dedup.MODE_MIXED else dedup.MODE_DEDUPLICATED
     }
+
     let IntakeSummary summary ← IntakeSummary { charon_version ← ctx.charon_version, crate_name ← ctx.crate_name, preset ← ctx.preset, target ← target_facts.target, pointer_width ← target_facts.pointer_width, overflow_checks ← rc_facts.overflow_checks, ub_checks ← rc_facts.ub_checks, contract_checks ← rc_facts.contract_checks, fun_decl_count ← ctx.fun_slots, type_decl_count ← ctx.type_slots, global_decl_count ← ctx.global_slots, trait_decl_count ← ctx.trait_decl_slots, trait_impl_count ← ctx.trait_impl_slots, ok_count ← ctx.ok_count, skipped_count ← ctx.skipped_count, error_count ← ctx.error_count, missing_count ← ctx.missing_count, local_count ← ctx.local_count, foreign_count ← ctx.foreign_count, byte_length ← ctx.byte_offset, max_depth_seen ← ctx.max_depth_seen, sha256 ← sha256_hex, encoding_mode ← enc_mode, untagged_wrapper_count ← eff_untagged, dedup_value_def_count ← eff_val_defs, dedup_backref_count ← eff_backrefs, dedup_resolved_count ← ctx.dedup_tbl.stats.resolved_count, dedup_unresolved_count ← ctx.dedup_tbl.stats.unresolved_count, has_errors ← ctx.has_errors }
     return IntakeResult { ok ← true, summary ← summary, headers ← final_headers, captured_bodies ← ctx.captured_bodies, fun_slices ← ctx.fun_slices, type_slices ← ctx.type_slices, global_slices ← ctx.global_slices, trait_decl_slices ← ctx.trait_decl_slices, trait_impl_slices ← ctx.trait_impl_slices, dedup_slices ← ctx.dedup_slices, files_json ← ctx.files_json, error ← null, exit_code ← diagnostic.EXIT_OK }
 }

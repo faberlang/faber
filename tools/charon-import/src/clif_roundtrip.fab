@@ -1,0 +1,139 @@
++++ toml
+locale = "en"
+
++++ faber
+# Native CLIF round-trip verifier for `DeclTable` single-declaration decoding
+# and full-namespace `Deduplicated<T>` resolution.
+#
+# Usage:
+#   clif_roundtrip                            (runs built-in synthetic full-namespace test)
+#   clif_roundtrip --input <path> --id <tid>  (also decodes <tid> from <path> and asserts 0 unresolved backrefs)
+
+import from "norma:console"
+
+import from "norma:process"
+
+import from "norma:value"
+
+import from "./decl_table"
+
+fn fail_msg(string msg) → never {
+    console.warn_line("FAIL: §"(msg)) ⊥ pass
+    process.exit_process(1)
+}
+
+fn check_synthetic() → void {
+    let list<b8> bytes ↤ «{"charon_version":"0.1.343","has_errors":false,"translated":{"crate_name":"demo","target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"files":[{"id":0,"name":{"Local":"src/lib.rs"}}],"short_names":[{"key":0,"value":{"Value":[10,{"parent":null,"elem":{"Ident":["demo",0]}}]}}],"type_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[11,{"parent":{"Deduplicated":10},"elem":{"Ident":["Item",0]}}]},"span":{"Value":[1,{"data":{"file_id":0,"beg":{"line":1,"col":0},"end":{"line":1,"col":10}},"generated_from_span":null}]}},"kind":{"Struct":[]},"generics":{"types":[{"Value":[2,{"Scalar":{"Integer":{"Signed":"I32"}}}]}],"const_generics":[{"Value":[3,{"ty":{"Deduplicated":2},"kind":{"Literal":{"Scalar":{"SignedInteger":{"I32":4}}}}}]}],"trait_refs":[]}}}],"trait_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[12,{"parent":{"Deduplicated":10},"elem":{"Ident":["Copyable",0]}}]},"span":{"Deduplicated":1}}}}],"trait_impls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[13,{"parent":{"Deduplicated":10},"elem":{"Impl":{"Trait":{"impl_trait":{"Value":[4,{"skip_binder":{"id":0,"generics":{"types":[{"Deduplicated":2}],"const_generics":[],"trait_refs":[]}},"params":{},"kind":"Provided"}]}}}}}]},"span":{"Deduplicated":1}},"impl_trait":{"Deduplicated":4},"trait_refs":[{"Value":[5,{"kind":{"TraitImpl":{"id":0}},"trait_decl_ref":{"Deduplicated":4}}]}]}}],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[14,{"parent":{"Deduplicated":10},"elem":{"Ident":["run",0]}}]},"span":{"Deduplicated":1}},"signature":{"inputs":[{"Deduplicated":2}],"output":{"Deduplicated":2}},"generics":{"types":[],"const_generics":[{"Deduplicated":3}],"trait_refs":[{"Deduplicated":5}]},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Switch":{"data":{"scrutinee":{},"branches":[[{"Deduplicated":3},0]],"fallback":null},"branches":[{"id":0,"span":{"Deduplicated":1},"statements":[]}]}}},{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":0},"generics":{"types":[{"Deduplicated":2}]}}},"args":[],"safety":"Safe"},"dest":{},"on_unwind":null}}}]}}}}}]}}»
+    let decl_table.DeclTableLoadResult loaded ← decl_table.load_decl_table_from_bytes("mem.json", bytes, 1048576, 64)
+
+    if ¬ loaded.ok or loaded.table ≡ null {
+        fail_msg("synthetic load_decl_table_from_bytes failed")
+    }
+
+    let decl_table.DeclTable ∪ none raw_t ← loaded.table
+
+    if raw_t ≡ null {
+        fail_msg("synthetic table is null")
+    }
+
+    mut decl_table.DeclTable tbl ← copy raw_t
+
+    if decl_table.decl_count(tbl, "type") ≢ 1 or decl_table.decl_count(tbl, "trait_decl") ≢ 1 or decl_table.decl_count(tbl, "trait_impl") ≢ 1 or decl_table.decl_count(tbl, "fun") ≢ 1 {
+        fail_msg("synthetic decl counts mismatch")
+    }
+
+    let value ∪ none decoded ← decl_table.decode_decl_by_typed_id_opts(mut tbl, "fun:0", true)
+
+    if decoded ≡ null {
+        fail_msg("synthetic fun:0 decode returned null")
+    }
+
+    let int unres ← decl_table.count_unresolved_dedup(decoded)
+
+    if unres ≢ 0 or tbl.stats.backrefs_unresolved ≢ 0 or tbl.stats.backrefs_resolved ≺ 5 {
+        fail_msg("synthetic unresolved dedup: tree=§ stats=§ resolved=§"(unres, tbl.stats.backrefs_unresolved, tbl.stats.backrefs_resolved))
+    }
+
+    let value ok_val ← value.get(decoded, "Ok")
+    let value sig_out ← value.get(value.get(value.get(ok_val, "signature"), "output"), "Untagged")
+
+    if ¬ (value.get(sig_out, "Scalar") ⊨ map<string, value>) {
+        fail_msg("synthetic signature.output did not resolve to Scalar")
+    }
+
+    let list<value> empty_vals ← []
+    let value trs_raw ← value.get(value.get(ok_val, "generics"), "trait_refs")
+    let list<value> trs ↤ trs_raw ⊥ empty_vals
+
+    if trs.length() ≢ 1 {
+        fail_msg("synthetic generics.trait_refs length mismatch")
+    }
+
+    let value tr0 ← value.get(trs[0], "Untagged")
+
+    if ¬ (value.get(tr0, "trait_decl_ref") ⊨ map<string, value>) {
+        fail_msg("synthetic trait_ref.trait_decl_ref did not resolve")
+    }
+
+    console.write_line("ok   synthetic roundtrip (resolved=§ unresolved=0)"(tbl.stats.backrefs_resolved)) ⊥ pass
+}
+
+fn check_file_decl(string path, string typed_id) → void {
+    let decl_table.DeclTableLoadResult loaded ← decl_table.load_decl_table(path, 536870912, 512)
+
+    if ¬ loaded.ok or loaded.table ≡ null {
+        fail_msg("failed to load DeclTable for §"(path))
+    }
+
+    let decl_table.DeclTable ∪ none raw_t ← loaded.table
+
+    if raw_t ≡ null {
+        fail_msg("table is null for §"(path))
+    }
+
+    mut decl_table.DeclTable tbl ← copy raw_t
+    let value ∪ none decoded ← decl_table.decode_decl_by_typed_id_opts(mut tbl, typed_id, true)
+
+    if decoded ≡ null {
+        fail_msg("failed to decode § from §"(typed_id, path))
+    }
+
+    let int unres ← decl_table.count_unresolved_dedup(decoded)
+
+    if unres ≢ 0 or tbl.stats.backrefs_unresolved ≢ 0 {
+        fail_msg("unresolved dedup in § §: tree=§ stats=§"(path, typed_id, unres, tbl.stats.backrefs_unresolved))
+    }
+
+    console.write_line("ok   file roundtrip § § (resolved=§ unresolved=0 hits=§ reads=§)"(path, typed_id, tbl.stats.backrefs_resolved, tbl.stats.cache_hits, tbl.stats.slice_reads)) ⊥ pass
+}
+
+main {
+    check_synthetic()
+    let list<string> args ← process.argv()
+    mut string ∪ none input_path ← null
+    mut string ∪ none typed_id ← null
+    mut int i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string a ← args[i]
+
+        if a ≡ "--input" and i + 1 ≺ args.length() {
+            input_path ← args[i + 1]
+            i ← i + 2
+        }
+        elif a ≡ "--id" and i + 1 ≺ args.length() {
+            typed_id ← args[i + 1]
+            i ← i + 2
+        }
+        else {
+            fail_msg("unknown argument: §"(a))
+        }
+    }
+
+    if input_path ≢ null and typed_id ≢ null {
+        check_file_decl(input_path, typed_id)
+    }
+    elif input_path ≢ null or typed_id ≢ null {
+        fail_msg("--input and --id must be passed together")
+    }
+}
