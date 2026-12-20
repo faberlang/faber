@@ -107,11 +107,8 @@ size-class free lists. The current state of the regions:
 
 - The root arena must remain stationary while raw region capabilities exist,
   just like its raw ABI handles. Its destructor destroys the host and all
-  region vectors before releasing the chunks. There are no child regions
-  yet: a future child-region context would carry the run-owned host/region
-  capability down the same hidden-argument path, rather than move collectible
-  data into a shorter-lived function region or create an independent tensor
-  registry per function.
+  region vectors before releasing the chunks. Tensor allocation always routes
+  to the root arena's `TensorHost`, never into a child arena.
 - Allocation and recycling are constant-time, with no lock and no
   per-object system allocation. A freed block stores only its next free
   pointer; blocks are aligned to their size class, so reuse honors
@@ -130,6 +127,82 @@ size-class free lists. The current state of the regions:
   and `nested_lane_copies_keep_independent_collectible_buffers` (in
   `runtime/clif/src/arena_region.rs` and `runtime/clif/src/tensor.rs` test
   modules).
+
+### Phase 1 scoped `arena` functions and methods
+
+A function or `class` method carrying the contextual postfix `arena` modifier
+(same spelling in English and Latin) executes its body inside a pooled child
+arena attached to the run's root context (`runtime/clif/src/arena.rs`,
+`runtime/clif/src/promote.rs`, `crates/radix-mir-clif/src/lower/frame.rs`):
+
+- **Root-context active pointer and pool.** `Arena::active` points to the
+  currently active child arena (null means root itself). On entry—after the
+  call-depth check passes—`arena_enter_child` pops a reusable child `Arena`
+  from `root.child_pool` (capped at `CHILD_POOL_CAP = 8`) or allocates a fresh
+  one, installs it as `root.active`, and returns the previous `root.active`
+  pointer. Nesting `arena` functions saves and restores the outer child
+  pointer along the call stack.
+- **Warm chunk retention and reset.** `arena_release_child` calls
+  `reset_for_pool`, which runs registered `DropNode`s in LIFO order while child
+  chunks remain live, clears all address-keyed caches (`text_char_lists`,
+  `text_meta`, `inf_*`, `rational_*`) and integer-list free lists, rolls up
+  test counters into `root`, trims overflow chunks whose total data capacity
+  would exceed `CHILD_WARM_CAP_BYTES` (1 MiB, returning freed overflow counts
+  to `child_overflow_chunks_freed`), and rewinds retained warm chunks to
+  `used = 0`. If `root.child_pool` already holds `CHILD_POOL_CAP` entries, the
+  reset child box is dropped.
+- **Cross-arena promotion with `owns_ptr` fast path.** `promote_to_arena`
+  (fallible core `try_promote_to_arena`) walks the returned or thrown value
+  graph using a cycle-preserving memo table and copies only nodes owned by the
+  detached child arena into `root`'s active arena. Values failing
+  `child.owns_ptr(ptr)`—including rodata, stack values, and parent- or
+  root-owned allocations—pass through untouched in O(1). Scalars, root-owned
+  tensor handles, and direct `sret` wide values emit no promotion call on
+  normal return; error-channel wide integers and wide raw bits are boxed in
+  the active arena and promoted via `TAG_WIDE_INT` / `TAG_WIDE_BITS`.
+- **CLIF exit epilogue order.** On every normal return
+  (`crates/radix-mir-clif/src/lower.rs`) and error-channel exit
+  (`crates/radix-mir-clif/src/lower/conversation.rs`), emitted code runs in
+  strict order:
+  1. `detach_arena_child` (`__faber_clif_v1_arena_detach`) restores
+     `root.active` to the saved parent while keeping the detached child live.
+  2. `promote_value_for_arena` / `promote_error_bits_for_arena`
+     (`__faber_clif_v1_arena_promote`) copies any child-owned exit graph into
+     the restored active arena (skipped for scalars, tensors, and direct `sret`
+     wide returns).
+  3. `finish_stepped_cursors` closes stepped iterator state.
+  4. `leave_tensor_roots` pops the function's tensor root frame.
+  5. `write_back_pointer_params` commits scalar `mut` parameter writebacks.
+  6. `release_arena_child` (`__faber_clif_v1_arena_release`) resets the
+     detached child and returns it to `root.child_pool`, followed by
+     `leave_call_depth`.
+  On generator returns (`crates/radix-mir-clif/src/lower/stepped.rs`), step 5
+  is absent and the same detach → cursors → tensor roots → release → call-depth
+  order applies.
+- **Root-routed subsystems and mutation guards.** `TensorHost` and its region
+  buffers stay on the root arena; `TextView.index` lazily caches character
+  offsets without mutating a parent-owned view from inside a child arena
+  (`runtime/clif/src/text.rs`); `sermo::Slot::drop` tombstones slots and
+  cancels/joins active handler producers before child chunks rewind
+  (`runtime/clif/src/sermo.rs`).
+- **Static boundary soundness.** Grammar and semantic checks enforce Phase 1
+  boundaries before lowering: `arena` is refused on interface methods
+  (`E1964`), kernels (`E1965`), `answer` routes (`E1966`), closures (`E1967`),
+  and function types (`E1968`); it cannot combine with `static`, `async`, or
+  `generator` (`E1969`), cannot be generic (`E1970`), forbids `mut` non-scalar
+  parameters (`E1971`) and `mut` receivers (`E1972`), rejects inputs
+  transitively carrying capturing closures, interfaces, dynamic values, or
+  conversation handles (`E1973`), requires promotable return and error-channel
+  types (`E1974`), and forbids `thread` (`E1975`) and `do device` (`E1976`)
+  inside the body. Non-CLIF targets treat `arena` as a semantic no-op while
+  preserving `HirFunction::is_arena` in FHIR (schema 169).
+- **Proof tests.** Unit and lowering proofs live in
+  `runtime/clif/src/arena_child_test.rs`, `runtime/clif/src/promote_test.rs`,
+  `runtime/clif/src/text_child_test.rs`,
+  `runtime/clif/src/sermo_child_test.rs`, and
+  `crates/radix-mir-clif/src/arena_lower_test.rs`. End-to-end JIT/AOT plateau
+  and regression proofs live in `crates/faber/tests/clif_scoped_arena_test.rs`
+  (run with `--features clif-test-counters` for exact child counters).
 
 The LLVM host runtime this audit originally also covered was removed with the
 llvm-host native target.

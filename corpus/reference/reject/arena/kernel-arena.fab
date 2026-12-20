@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "func_modifier"]
+category = "function"
+canonical = false
+summary = "An arena modifier is not allowed on a kernel declaration."
+syntax = "kernel step(int x) arena → int"
+related = ["nucleum"]
+no_expected = "rejects"
+diagnostics = ["E1965"]
+
+[case.expect]
+check_only = true
+
++++ faber
+kernel step(int x) arena → int {
+    return x
+}
+
+main {}

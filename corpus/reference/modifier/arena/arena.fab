@@ -1,0 +1,106 @@
++++ toml
+term = "arena"
+explains = ["arena"]
+kind = "modifier"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "return_clause", "type_annotation", "owned_type", "base_type", "genus_decl", "field_decl", "incipit_stmt", "sit_decl", "varia_decl", "itera_stmt", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["func_modifier"]
+category = "function"
+canonical = true
+summary = "Runs a function or method body in a pooled child arena and promotes only its exit values."
+syntax = "fn <name>(...) arena → <type>"
+related = ["generis", "purus", "immutata"]
+locale = "en"
+
++++ latex explain
+\subsection*{Model}
+\texttt{arena} is a contextual postfix function and method modifier (same
+spelling in English and Latin). Each call executes its body inside a pooled
+child arena attached to the run's root context, resets all scratch chunks on
+exit, and promotes only the returned value (or error-channel payload) into the
+caller's active arena. Scalars, root-owned tensor handles, direct \texttt{sret}
+wide values, and values already owned outside the child arena pass through
+without copying.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Mark loop-called builders or analyzers \texttt{arena} when they allocate
+        temporary records, strings, lists, maps, regexes, or \texttt{inf} values
+        and return a compact result.
+  \item Combine \texttt{arena} with \texttt{pure} or \texttt{readonly} when the
+        function is also effect-free or read-only over its inputs.
+  \item Return promotable values (\texttt{class}, records, unions, collections,
+        \texttt{T ∪ none}, or error channels \texttt{⇥ E}) freely; only the
+        reachable exit graph is promoted.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Combining with \texttt{static}, \texttt{async}, or
+        \texttt{generator} (\texttt{E1969}):} child-arena scopes are synchronous
+        and allocate scratch dynamically.
+  \item \textbf{Generic \texttt{arena} declarations (\texttt{E1970}):} Phase 1
+        requires concrete parameter and exit types.
+  \item \textbf{Mutating parent-owned inputs (\texttt{E1971} /
+        \texttt{E1972}):} mutable non-scalar parameters and mutable receivers
+        cannot be written from inside a child arena.
+  \item \textbf{Non-promotable inputs or exits (\texttt{E1973} /
+        \texttt{E1974}):} capturing closures, interfaces, dynamic values, and
+        conversation handles cannot cross the arena boundary.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+class Scratch {
+    let int id
+    let list<int> nums
+    let map<string, int> counts
+}
+
+class Counter {
+    let int bias
+
+    fn score(int seed) readonly arena → int {
+        mut list<int> tmp ← []
+
+        for exclusive 6 let i {
+            tmp.append(seed + i)
+        }
+
+        return self.bias + tmp[0] + tmp[5]
+    }
+}
+
+fn summarize(int seed) pure arena → int {
+    mut list<int> nums ← []
+
+    for exclusive 8 let i {
+        nums.append(seed + i)
+    }
+
+    mut map<string, int> counts ← empty
+    counts["lo"] ← nums[0]
+    counts["hi"] ← nums[7]
+
+    let Scratch rec ← Scratch {
+        id ← seed,
+        nums ← nums,
+        counts ← counts
+    }
+
+    return rec.id + rec.counts["lo"] + rec.counts["hi"]
+}
+
+main {
+    mut int total ← 0
+
+    for exclusive 10 let i {
+        total ← total + summarize(i)
+    }
+
+    let Counter counter ← Counter { bias ← 3 }
+    console.out ⇇ "§ §\n"(total, counter.score(4))
+}
+
++++ text stdout
+205 16
