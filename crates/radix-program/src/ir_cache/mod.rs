@@ -129,7 +129,8 @@ pub use exact_hit::{
     PackageRouteKind, TierSchemaSpec, WASM_TARGET_NAME, WholePackageBuildOutcome,
     WholePackageEligibility, WholePackageMissReason, WholePackagePublishEligibility,
     WholePackageReuseRequest, compute_exact_package_key, evaluate_exact_hit,
-    evaluate_publish_eligibility, evaluate_request_eligibility,
+    evaluate_publish_eligibility, evaluate_publish_eligibility_with_replay,
+    evaluate_request_eligibility,
 };
 pub use frontend_skip::{
     FRONTEND_SKIP_SCHEMA_VERSION, FrontendSkipBaseline, FrontendSkipBaselineModule,
@@ -224,12 +225,14 @@ pub use package_kir::{
 };
 pub use package_record::{
     ADMISSION_RECORD_DISPLAY_NAME, ADMISSION_RECORD_SOURCE_PATH, BlobPublishStats,
-    LoadedPackageMetadata, LoadedPackageRecord, PACKAGE_JSON_VERSION,
-    PACKAGE_RECORD_SCHEMA_VERSION, PackageManifestMetadata, PackageRecordMissReason,
-    PersistedModuleEntry, PersistedPackageAdmissionRecord, PersistedPolicySummary,
-    PersistedProviderBinding, PreflightAdmissionFacts, PublishPackageError, PublishPackageResult,
-    ValidatedModuleDocument, ValidatedPackagePublishInput, load_validated_package,
+    DIAGNOSTIC_REPLAY_DISPLAY_NAME, DIAGNOSTIC_REPLAY_SOURCE_PATH, LoadedPackageMetadata,
+    LoadedPackageRecord, PACKAGE_JSON_VERSION, PACKAGE_RECORD_SCHEMA_VERSION,
+    PackageManifestMetadata, PackageRecordMissReason, PersistedModuleEntry,
+    PersistedPackageAdmissionRecord, PersistedPolicySummary, PersistedProviderBinding,
+    PreflightAdmissionFacts, PublishPackageError, PublishPackageResult, ValidatedModuleDocument,
+    ValidatedPackagePublishInput, load_diagnostic_replay_record, load_validated_package,
     load_validated_package_metadata, publish_validated_package,
+    publish_validated_package_with_diagnostic_replay,
 };
 pub use policy_fingerprint::{
     CommandMode, DiagnosticCapPolicy, DiagnosticLevelPolicy, DiagnosticPolicyRule,
