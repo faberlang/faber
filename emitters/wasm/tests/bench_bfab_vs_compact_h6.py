@@ -349,7 +349,7 @@ def _capture_transport_dir(
         setup_plugin_home(home_dir, plugin_path, raw_caps, mode="capture", capture_dir=capture_dir)
         env = make_mode_env(home_dir, mode, None)
         out_wasm = root / "cap.wasm"
-        cmd = [faber_path, "emit", "--target", "wasm"]
+        cmd = [faber_path, "emit", "--target", "wasm", "--no-ir-cache"]
         if vendor_home is not None:
             cmd.extend(["--library-home", str(vendor_home)])
         cmd.extend(["-o", str(out_wasm), str(consumer_dir)])
@@ -479,7 +479,7 @@ def _run_target(
             out_dir.mkdir(parents=True)
             pc_path = work / f"pc-{mode.name}-r{rep}.json"
             env = make_mode_env(e2e_homes[mode.name], mode, pc_path)
-            cmd = [faber_path, "build", "--target", "wasm", "--out-dir", str(out_dir)]
+            cmd = [faber_path, "build", "--target", "wasm", "--no-ir-cache", "--out-dir", str(out_dir)]
             if vendor_home is not None:
                 cmd.extend(["--library-home", str(vendor_home)])
             cmd.append(str(consumer_dir))
@@ -557,7 +557,7 @@ def _run_target(
             w_out.mkdir(parents=True)
             w_pc = work / f"pc-writer-{mode.name}-r{rep}.json"
             w_env = make_mode_env(writer_homes[mode.name], mode, w_pc)
-            w_cmd = [faber_path, "build", "--target", "wasm", "--out-dir", str(w_out)]
+            w_cmd = [faber_path, "build", "--target", "wasm", "--no-ir-cache", "--out-dir", str(w_out)]
             if vendor_home is not None:
                 w_cmd.extend(["--library-home", str(vendor_home)])
             w_cmd.append(str(consumer_dir))
