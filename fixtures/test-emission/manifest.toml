@@ -315,7 +315,7 @@ kind = "lib"
 check_exit = 0
 test_exit = 0
 expected_counts = { passed = 1, failed = 0, blocked = 0, skipped = 0, success = true }
-notes = "Package-wide focus (`only`) across multiple files. Without `--forbid-only`, only the focused case in alpha runs and unfocused cases in both alpha and beta are omitted. With `--forbid-only`, exit is 1 and `focused case in alpha` fails with the solum-forbidden reason (and currently `unfocused case in beta must not run` executes and fails, while `unfocused case in alpha must not run` remains omitted per-unit)."
+notes = "Package-wide focus (`only`) across multiple files. Without `--forbid-only`, only the focused case in alpha runs and unfocused cases in both alpha and beta are omitted. With `--forbid-only -j 1`, exit is 1 and all 3 cases fail (`focused case in alpha` with the solum-forbidden reason, plus both unfocused cases). With `--forbid-only` and `-j > 1`, `alpha.fab::test`'s unfocused sibling is currently omitted because `run_proba_cases` receives the full unit slice and checks `has_solum_cases(cases)` without `!forbid_solum()`."
 
 [[packages.cases]]
 unit = "src/alpha.fab::test"

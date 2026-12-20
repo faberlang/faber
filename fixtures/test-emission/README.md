@@ -45,8 +45,8 @@ done
 faber test --json --only-in ci fixtures/test-emission/modifiers
 faber test --json --tag smoke fixtures/test-emission/modifiers
 
-# Focus prohibition check
-faber test --json --forbid-only fixtures/test-emission/focus-only
+# Focus prohibition check (pass -j 1 for full 3-case reporting; see notes below)
+faber test --json --forbid-only -j 1 fixtures/test-emission/focus-only
 
 # Deterministic stdout traces
 faber test --nocapture -j 1 fixtures/test-emission/hooks-trace
@@ -58,6 +58,6 @@ faber test --nocapture -j 1 fixtures/test-emission/isolation-repeat
 - **Hook execution order (`hooks-trace/`):** Only `setup all` / `teardown all` propagate into nested `describe` suites, and teardown hooks are appended in inherited declaration order rather than reversed (`outer:setup_all`, `inner:setup_all`, `inner:setup_each`, `inner:case`, `outer:teardown_all`, `inner:teardown_each`, `inner:teardown_all`). Teardown is trailing code (not `finally`), so an assertion failure in a case body skips teardown.
 - **Repeat stdout (`isolation-repeat/`):** Passing repeated cases execute all `N` isolated attempts and retain only the last attempt's stdout (`repeat:fresh`). Failing repeated cases stop on the first non-pass (`repeat:stop_on_fail` printed once).
 - **Standalone `.proba` privacy boundary:** `core-discovery/src/public_api.proba` stays passing by importing only `@ public` items from `./vault`. Reading `v.secret` from a standalone `.proba` file fails `faber test` analysis with `E1649` (`MemberPrivateRead`).
-- **`--forbid-only` on `focus-only/`:** With `--forbid-only`, `alpha.fab::test`'s focused case fails with `"faber: solum is forbidden here — a focused case would hide every other case"` and `beta.fab::test`'s unfocused case runs and fails. Note that `alpha.fab::test`'s unfocused sibling currently remains omitted because `proba::run_proba_cases` computes `has_focused` per unit without checking `!forbid_solum()`.
+- **`--forbid-only` on `focus-only/`:** With `--forbid-only -j 1`, all three cases report and fail (`focused case in alpha` fails with `"faber: solum is forbidden here — a focused case would hide every other case"`, and both unfocused cases in `alpha.fab` and `beta.fab` execute and fail). With `--forbid-only` and `-j > 1` (multi-core default), `alpha.fab::test`'s unfocused sibling is currently omitted because `run_proba_cases` receives the whole unit slice and computes `has_focused = has_solum_cases(cases)` without checking `!forbid_solum()`.
 - **Cross-OS `modifiers/` counts:** Default counts stay `2 passed; 4 skipped` on both macOS and Linux (with `only in macos os` and `only in linux os` swapping roles). Adding `--only-in ci` yields `3 passed; 3 skipped`.
 - **Stdout is outside `--json`:** `faber test --json` reports structured statuses, reasons, counts, and census gaps without captured stdout lines; parity checks for hook/repeat traces should inspect `--nocapture -j 1` (or equivalent runner stdout capture).
