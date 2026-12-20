@@ -1,0 +1,8 @@
+# Standalone .proba suite inside a binary-only package (exercises Cargo's
+# requirement that tests/ integration tests have an importable library target
+# or an explicit runner strategy).
+describe "binary-only standalone proba" {
+    test "runs standalone proba test without library exports" {
+        assert 4 + 5 ≡ 9
+    }
+}

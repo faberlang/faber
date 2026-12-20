@@ -1,0 +1,7 @@
++++ faber test
+# Standalone test-only .fab file: no production owner section.
+describe "standalone test-only fab" {
+    test "executes without a production owner" {
+        assert 2 * 3 ≡ 6
+    }
+}

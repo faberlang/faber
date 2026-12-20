@@ -1,0 +1,17 @@
+[package]
+name = "test-emission-intentional-failure"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "test_emission_intentional_failure"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[locale]
+locale = "en"

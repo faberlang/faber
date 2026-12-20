@@ -1,0 +1,17 @@
+[package]
+name = "test-emission-core-discovery"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "test_emission_core_discovery"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[locale]
+locale = "en"
