@@ -14,6 +14,8 @@ use std::fmt;
 mod blob_store;
 mod declaration_summary;
 mod digest;
+#[cfg(feature = "hir-fhir")]
+mod dual_export;
 mod exact_hit;
 mod generation_store;
 #[cfg(feature = "hir-fhir")]
@@ -68,6 +70,13 @@ pub use declaration_summary::{
 pub use digest::{
     DerivationInputs, DerivationKey, PackageDerivationInputs, PayloadDigest, PayloadEncoding,
     Sha256Hex, compute_package_derivation_inputs_digest,
+};
+#[cfg(feature = "hir-fhir")]
+pub use dual_export::{
+    CachedHirCandidate, CachedHirPayload, DUAL_EXPORT_SCHEMA_VERSION, DualExportOptions,
+    DualExportOutput, DualExportRefusal, DualExportRouteStatus, DualExportTierReport,
+    dual_export_support_matrix, export_dual_document_to_path, project_dual_document,
+    strip_dual_document, strip_dual_document_to_path,
 };
 pub use exact_hit::{
     EXACT_HIT_SCHEMA_VERSION, ExactHitVerdict, ExactPackageKey, NegotiatedCapabilities,

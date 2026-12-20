@@ -271,6 +271,18 @@ fn decode_dual_header<'a>(
     Some((stamp, unit))
 }
 
+/// Return the canonical neutral producer policy string (`"neutral-v1:<reader-sha256>"`)
+/// when `session`, `peeled`, and `request` satisfy the neutral dual-cache policy,
+/// or `None` when any non-neutral option, frontmatter override, or request flag is active.
+#[must_use]
+pub fn portable_hir_neutral_policy(
+    session: &Session,
+    peeled: &PeeledSource<'_>,
+    request: &AnalyzeRequest,
+) -> Option<String> {
+    neutral_policy(session, peeled, request)
+}
+
 // This predicate is applied both when recording producer provenance and when
 // consuming it. The stamp alone says nothing about the producer's policy.
 pub(super) fn neutral_policy(session: &Session, peeled: &PeeledSource<'_>, request: &AnalyzeRequest) -> Option<String> {
