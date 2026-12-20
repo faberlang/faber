@@ -18,8 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use radix::program::ir_cache::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, CleanHookReport, CleanReport, GenerationStore,
-    MaintenanceError, STORE_RELATIVE_ROOT, StorageBudget, clean_store_at_with_hook,
-    clean_store_with_hook,
+    MaintenanceError, STORE_RELATIVE_ROOT, STORE_V2_RELATIVE_ROOT, StorageBudget, V2CleanOutcome,
+    V2Store, V2StoreError, clean_store_at_with_hook, clean_store_with_hook,
 };
 
 /// Subdirectory under `target/faber/ir/v1` owning emitted artifact blobs, index entries, and staging.
@@ -53,27 +53,26 @@ pub(super) fn cmd_clean(args: &crate::cli::CleanArgs) {
         Ok(spec) => spec,
         Err(diag) => faber_cli::package::fail_with_diagnostic(&diag),
     };
-    let store_root = spec.package_root.join(STORE_RELATIVE_ROOT);
+    let v2_root = spec.package_root.join(STORE_V2_RELATIVE_ROOT);
+    let v1_root = spec.package_root.join(STORE_RELATIVE_ROOT);
     let stale_tmp_age = StorageBudget::default().stale_tmp_age;
 
-    match clean_ir_cache(&store_root, stale_tmp_age) {
-        Ok(report) => {
-            let removed = report.bytes_before.saturating_sub(report.bytes_after);
-            if report.bytes_before == 0
-                && report.pinned_generations_preserved == 0
-                && report.unreadable_pins == 0
-            {
-                println!("IR cache already clean: {}", store_root.display());
-            } else if report.pinned_generations_preserved > 0 || report.unreadable_pins > 0 {
-                println!(
-                    "cleaned IR cache: {removed} bytes removed ({} bytes remaining; {} pinned generation(s) preserved, {} unreadable pin(s) retained)",
-                    report.bytes_after, report.pinned_generations_preserved, report.unreadable_pins
-                );
-            } else {
-                println!("cleaned IR cache: {removed} bytes removed");
-            }
+    let v2_store = V2Store::new(&v2_root);
+    let mut total_bytes_before = 0u64;
+    let mut total_bytes_after = 0u64;
+    let mut total_pinned = 0usize;
+    let mut total_unreadable = 0usize;
+    let mut v2_busy = false;
+
+    match v2_store.clean(stale_tmp_age) {
+        Ok(V2CleanOutcome::Completed(report)) => {
+            total_bytes_before = total_bytes_before.saturating_add(report.bytes_before);
+            total_bytes_after = total_bytes_after.saturating_add(report.bytes_after);
         }
-        Err(err @ MaintenanceError::UnsafePath { .. }) => {
+        Ok(V2CleanOutcome::Busy) => {
+            v2_busy = true;
+        }
+        Err(err @ V2StoreError::UnsafePath { .. }) => {
             eprintln!("error: {err}");
             faber_cli::exit_status::exit_data_error();
         }
@@ -81,6 +80,40 @@ pub(super) fn cmd_clean(args: &crate::cli::CleanArgs) {
             eprintln!("error: {err}");
             faber_cli::exit_status::exit_cant_create();
         }
+    }
+
+    if v1_root.exists() {
+        match clean_ir_cache(&v1_root, stale_tmp_age) {
+            Ok(report) => {
+                total_bytes_before = total_bytes_before.saturating_add(report.bytes_before);
+                total_bytes_after = total_bytes_after.saturating_add(report.bytes_after);
+                total_pinned = total_pinned.saturating_add(report.pinned_generations_preserved);
+                total_unreadable = total_unreadable.saturating_add(report.unreadable_pins);
+            }
+            Err(err @ MaintenanceError::UnsafePath { .. }) => {
+                eprintln!("error: {err}");
+                faber_cli::exit_status::exit_data_error();
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+                faber_cli::exit_status::exit_cant_create();
+            }
+        }
+    }
+
+    let removed = total_bytes_before.saturating_sub(total_bytes_after);
+    if v2_busy {
+        println!(
+            "IR cache v2 is busy (active reader or writer holds lifetime.lock); {removed} legacy bytes removed"
+        );
+    } else if total_bytes_before == 0 && total_pinned == 0 && total_unreadable == 0 {
+        println!("IR cache already clean: {}", v2_root.display());
+    } else if total_pinned > 0 || total_unreadable > 0 {
+        println!(
+            "cleaned IR cache: {removed} bytes removed ({total_bytes_after} bytes remaining; {total_pinned} pinned generation(s) preserved, {total_unreadable} unreadable pin(s) retained)"
+        );
+    } else {
+        println!("cleaned IR cache: {removed} bytes removed");
     }
 }
 
@@ -134,6 +167,7 @@ fn combine_hook_reports(a: CleanHookReport, b: CleanHookReport) -> CleanHookRepo
 
 /// Measure total bytes in `<cache_root>/wasm-fragments` without creating directories or following
 /// symlinks.
+#[cfg(test)]
 pub(super) fn measure_wasm_fragments_bytes_if_exists(
     cache_root: &Path,
 ) -> Result<u64, MaintenanceError> {
@@ -147,6 +181,7 @@ pub(super) fn measure_wasm_fragments_bytes_if_exists(
 /// Evict oldest-mtime L3 `.fwlf` (and `.fwlf.tmp-*`) files under `<cache_root>/wasm-fragments`
 /// until total fragment bytes are at or below `max_bytes`. Symlinks and unexpected files are never
 /// followed or removed. Returns the remaining fragment byte count.
+#[cfg(test)]
 pub(super) fn trim_wasm_fragments_to_budget(
     cache_root: &Path,
     max_bytes: u64,
@@ -185,6 +220,7 @@ pub(super) fn trim_wasm_fragments_to_budget(
     Ok(total_bytes)
 }
 
+#[cfg(test)]
 fn canonical_existing_root_if_dir(cache_root: &Path) -> Result<Option<PathBuf>, MaintenanceError> {
     let meta = match fs::symlink_metadata(cache_root) {
         Ok(meta) => meta,
@@ -207,6 +243,7 @@ fn canonical_existing_root_if_dir(cache_root: &Path) -> Result<Option<PathBuf>, 
 struct FragmentFileEntry {
     path: PathBuf,
     byte_len: u64,
+    #[cfg(test)]
     modified: SystemTime,
 }
 
@@ -265,6 +302,7 @@ fn collect_wasm_fragment_files(
             files.push(FragmentFileEntry {
                 path,
                 byte_len: meta.len(),
+                #[cfg(test)]
                 modified: meta.modified().unwrap_or(UNIX_EPOCH),
             });
         }
@@ -332,6 +370,7 @@ fn clean_child_store_locked(
 
 /// Measure total bytes in `<cache_root>/outputs` (`index/`, `blobs/`, and `tmp/`) without
 /// creating directories or following symlinks.
+#[cfg(test)]
 pub(super) fn measure_outputs_bytes_if_exists(cache_root: &Path) -> Result<u64, MaintenanceError> {
     let meta = match fs::symlink_metadata(cache_root) {
         Ok(meta) => meta,

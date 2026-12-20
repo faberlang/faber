@@ -700,10 +700,11 @@ mod imp {
         };
 
         let store_root = store_root_override.unwrap_or(default_store_root.as_path());
+        let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
         let cache = HostLirCache::new(ManagedCache::new(
-            GenerationStore::new(store_root),
+            GenerationStore::for_v2_route(store_root, radix::program::ir_cache::V2HeadRoute::lir()),
             CacheControlMode::Enabled,
-            StorageBudget::default(),
+            budget,
             StoreFaultPolicy::FailOpen,
         ));
 

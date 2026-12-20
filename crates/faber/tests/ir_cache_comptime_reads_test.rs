@@ -264,8 +264,11 @@ fn cli_comptime_reads_noop_unrelated_value_preserving_transitive_and_fail_closed
 
     // 6. Verify persisted comptime_reads manifest republished ANSWER = 19, then inject an
     //    Incomplete manifest into the store and confirm fail-closed cold fallback (0 false hits).
-    let store_root = pkg.join(radix::program::ir_cache::STORE_RELATIVE_ROOT);
-    let store = radix::program::ir_cache::GenerationStore::new(store_root.clone());
+    let store_root = pkg.join(radix::program::ir_cache::STORE_V2_RELATIVE_ROOT);
+    let store = radix::program::ir_cache::GenerationStore::for_v2_route(
+        store_root.clone(),
+        radix::program::ir_cache::V2HeadRoute::wasm_emit(),
+    );
     let pinned = store.open_pinned_generation().unwrap().unwrap();
     let meta = radix::program::ir_cache::load_validated_package_metadata(&pinned).unwrap();
     let fold_entry = meta

@@ -28,7 +28,7 @@ use radix::program::discovery::PackageSpec;
 use radix::program::ir_cache::{
     CacheControlMode, CacheOpOutcome, CommandMode, EffectivePolicyFingerprint, ExactHitVerdict,
     GenerationStore, InputCaptureContext, ManagedCache, PackageInputFingerprint, PayloadDigest,
-    PayloadEncoding, StorageBudget, StoreFaultPolicy, ValidatedModuleDocument,
+    PayloadEncoding, StoreFaultPolicy, V2HeadRoute, ValidatedModuleDocument,
     WholePackageReuseRequest, evaluate_exact_hit, load_validated_package_metadata,
 };
 use radix::program::test_source_filter::TestSourceFilter;
@@ -44,10 +44,9 @@ use super::emitter_package::{
 };
 use super::emitter_plugin::{Capabilities, Tier, bundle};
 use super::ir_cache_driver::{
-    TransportReuseSession, capture_diagnostic_replay_record_for_diagnostics,
+    TransportReuseSession, cache_store_root, capture_diagnostic_replay_record_for_diagnostics,
     observed_imports_from_fingerprint, package_identity, pre_prepare_inputs_match,
     prescan_library_imports, replay_diagnostic_list_from_pinned, resolve_norma_identity,
-    test_cache_store_root,
 };
 use super::phase_counts;
 use faber_cli::package;
@@ -100,12 +99,14 @@ pub(super) fn run_test_package_preflight_cached(
         return phase_counts::measure_preflight(analyze);
     }
 
-    let store_root = test_cache_store_root(&spec.package_root);
+    let store_root = cache_store_root(&spec.package_root);
+    let head_route = V2HeadRoute::test();
     let caps = synthetic_check_capabilities();
     let reuse_request = build_test_reuse_request(&caps, config, &spec, &input_path, proba_filter);
 
     if try_exact_test_hit(
         &store_root,
+        &head_route,
         &spec,
         &input_path,
         config,
@@ -143,6 +144,7 @@ pub(super) fn run_test_package_preflight_cached(
             if warning_count == 0 || replay.is_some() {
                 if let Err(_reason) = publish_test_cold(
                     &store_root,
+                    &head_route,
                     analyzed,
                     &input_path,
                     config,
@@ -265,6 +267,7 @@ fn build_test_effective_policy(
 
 fn try_exact_test_hit(
     store_root: &Path,
+    head_route: &V2HeadRoute,
     spec: &PackageSpec,
     input_path: &Path,
     config: &radix::Config,
@@ -293,11 +296,11 @@ fn try_exact_test_hit(
             }
         };
 
-    let store = GenerationStore::new(store_root.to_path_buf());
+    let store = GenerationStore::for_v2_route(store_root.to_path_buf(), head_route.clone());
     let managed = ManagedCache::new(
         store,
         CacheControlMode::Enabled,
-        StorageBudget::default(),
+        faber_cli::package::ir_cache_control::resolve_storage_budget_from_env(),
         StoreFaultPolicy::FailOpen,
     );
     let pinned = match managed.open_pinned_generation_metadata() {
@@ -427,6 +430,7 @@ fn snapshot_test_pre_prepare(
 #[allow(clippy::too_many_arguments)]
 fn publish_test_cold(
     store_root: &Path,
+    head_route: &V2HeadRoute,
     package: &AnalyzedProgram,
     input_path: &Path,
     config: &radix::Config,
@@ -571,6 +575,7 @@ fn publish_test_cold(
     // `CommandMode::Test` policy digest so it never aliases `check` or `build`/`emit`.
     publish_validated_check_generation(
         store_root,
+        head_route,
         &package_id,
         &package_name,
         package_kind,

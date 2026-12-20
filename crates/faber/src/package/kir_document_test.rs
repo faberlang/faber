@@ -11,7 +11,7 @@ use radix::program::ir_cache::{
     PACKAGE_KIR_DEFAULT_DEVICE_DOCUMENT, PACKAGE_KIR_DOCUMENT_HEADER,
     PACKAGE_KIR_METADATA_DISPLAY_NAME, PackageKirCacheRecord, PackageKirComputeOutcome,
     PackageKirMissReason, PackageKirValidationMode, PayloadDigest, PayloadEncoding,
-    STORE_RELATIVE_ROOT, SUPPORTED_KIR_PROFILES, StorageBudget, StoreFaultPolicy,
+    STORE_V2_RELATIVE_ROOT, SUPPORTED_KIR_PROFILES, StorageBudget, StoreFaultPolicy, V2HeadRoute,
 };
 
 use super::{emit_documents, emit_documents_with_cache_mode};
@@ -135,7 +135,7 @@ fn decode_and_assert_profile(doc: &str, profile: &str) {
 }
 
 fn store_root(pkg_root: &Path) -> std::path::PathBuf {
-    pkg_root.join(STORE_RELATIVE_ROOT)
+    pkg_root.join(STORE_V2_RELATIVE_ROOT)
 }
 
 #[test]
@@ -468,7 +468,7 @@ fn corrupt_blob_fails_closed_relowers_and_heals_store() {
     };
 
     // Corrupt the cached KIR payload blob on disk.
-    let store = GenerationStore::new(store_root(work.path()));
+    let store = GenerationStore::for_v2_route(store_root(work.path()), V2HeadRoute::kir());
     let blob_path = store
         .blobs()
         .blob_path(&payload_digest.sha256)
@@ -524,7 +524,7 @@ fn wrong_target_blob_fails_closed_at_validator_and_relowers() {
 
     // Poison the metal slot with the valid cranelift document AND matching metadata/blob digests
     // so only Gate 4 (decode_programs + target descriptor check) can catch it.
-    let store = GenerationStore::new(store_root(work.path()));
+    let store = GenerationStore::for_v2_route(store_root(work.path()), V2HeadRoute::kir());
     let managed = ManagedCache::new(
         store.clone(),
         CacheControlMode::Enabled,

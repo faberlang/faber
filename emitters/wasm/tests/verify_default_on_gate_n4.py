@@ -124,7 +124,7 @@ def _store_breakdown(store: pathlib.Path) -> dict[str, int]:
             "tmp": 0,
             "head_json": 0,
         }
-    head = store / "head.json"
+    head = store / "heads" / "wasm-build.json"
     return {
         "exists": 1,
         "total": _dir_bytes(store),
@@ -1165,16 +1165,16 @@ def _run_section_concurrency(
         checks = list(ex.map(lambda i: worker("check", i, "check"), range(4)))
 
     store = pkg / CACHE_REL_ROOT
-    lingering_pins = _count_files(store / "pins", ".json") + _count_files(store / "check" / "pins", ".json")
+    lingering_pins = _count_files(store / "pins", ".json")
     # Verify head & every generation manifest parse cleanly
     bad_manifests = 0
-    for manifest in list((store / "generations").glob("*.json")) + list((store / "check" / "generations").glob("*.json")):
+    for manifest in list((store / "generations").glob("*.json")):
         try:
             json.loads(manifest.read_text(encoding="utf-8"))
         except Exception:
             bad_manifests += 1
     head_ok = True
-    for hp in (store / "head.json", store / "check" / "head.json"):
+    for hp in (store / "heads" / "wasm-build.json", store / "heads" / "check.json"):
         if hp.is_file():
             try:
                 json.loads(hp.read_text(encoding="utf-8"))
@@ -1396,7 +1396,7 @@ def _run_section_fault_injection(
         before_sources = _snapshot_fab_sources(pkg)
         chmod_target: tuple[pathlib.Path, int] | None = None
         if fault == "corrupt_head_json":
-            (store / "head.json").write_text("{not-valid-json", encoding="utf-8")
+            (store / "heads" / "wasm-build.json").write_text("{not-valid-json", encoding="utf-8")
         elif fault == "corrupt_generation_manifest":
             gen = next((store / "generations").glob("*.json"))
             gen.write_text("{corrupt-manifest", encoding="utf-8")

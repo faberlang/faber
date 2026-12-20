@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use radix::program::ir_cache::{
     ArtifactTier, COMMIT_LOCK_FILE_NAME, DerivationKey, EntryMetadata, GenerationManifest,
     GenerationStore, HirInitMode, LogicalModuleId, ModuleArtifactRecord, PackageInstanceId,
-    PayloadEncoding, ProviderCarriageMode, STORE_RELATIVE_ROOT, Sha256Hex, StorageBudget,
-    TierPolicy, TierProfile, maybe_collect_garbage, measure_store_bytes_if_exists,
+    PayloadEncoding, ProviderCarriageMode, STORE_V2_RELATIVE_ROOT, Sha256Hex, StorageBudget,
+    TierPolicy, TierProfile, V2HeadRoute, V2LockContentionStatus, V2Store, maybe_collect_garbage,
+    measure_store_bytes_if_exists,
 };
 
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
@@ -61,7 +62,7 @@ fn faber_cmd(plugin_dir: &Path) -> Command {
 }
 
 fn cache_root(pkg: &Path) -> PathBuf {
-    pkg.join(STORE_RELATIVE_ROOT)
+    pkg.join(STORE_V2_RELATIVE_ROOT)
 }
 
 fn count_files_with_ext(dir: &Path, ext: &str) -> usize {
@@ -178,7 +179,7 @@ fn clean_ir_cache_removes_ir_and_outputs_without_touching_sources_or_unrelated_t
     assert_eq!(read_launch_count(&launch_log), 1);
 
     let root = cache_root(&pkg);
-    assert!(root.join("head.json").is_file());
+    assert!(root.join("heads/wasm-build.json").is_file());
     assert!(count_files_with_ext(&root.join("generations"), "json") >= 1);
     assert!(count_files_with_ext(&root.join("blobs"), "blob") >= 1);
     assert!(count_files_with_ext(&root.join("outputs/index"), "json") >= 1);
@@ -197,12 +198,12 @@ fn clean_ir_cache_removes_ir_and_outputs_without_touching_sources_or_unrelated_t
     );
 
     // Store data and outputs/ are removed while commit.lock stays intact.
-    assert!(!root.join("head.json").exists());
+    assert!(!root.join("heads/wasm-build.json").exists());
     assert_eq!(count_files_with_ext(&root.join("generations"), "json"), 0);
     assert_eq!(count_files_with_ext(&root.join("blobs"), "blob"), 0);
     assert!(!root.join("outputs").exists());
     assert!(root.join(COMMIT_LOCK_FILE_NAME).is_file());
-    assert_eq!(measure_store_bytes_if_exists(&root).unwrap(), 0);
+    assert_eq!(V2Store::new(&root).measure_bytes_if_exists().unwrap(), 0);
 
     // Authored sources and unrelated target/ files are untouched.
     assert_eq!(fs::read(pkg.join("src/main.fab")).unwrap(), main_before);
@@ -289,9 +290,14 @@ fn clean_ir_cache_preserves_active_reader_pin_and_outputs_then_reclaims_after_re
     }
 
     let root = cache_root(&pkg);
-    assert!(count_files_with_ext(&root.join("pins"), "json") >= 1);
+    let v2_store = V2Store::new(&root);
+    assert!(!root.join("pins").exists(), "v2 must not create pins/");
+    assert_eq!(
+        v2_store.probe_locks().lifetime,
+        V2LockContentionStatus::Contended
+    );
 
-    // Run `faber clean --ir-cache` while reader pin is held: head and outputs/ must survive.
+    // Run `faber clean --ir-cache` while reader holds shared lifetime.lock: head and outputs/ must survive.
     let during = faber_cmd(&plugin_dir)
         .args(["clean", "--ir-cache"])
         .arg(&pkg)
@@ -299,10 +305,10 @@ fn clean_ir_cache_preserves_active_reader_pin_and_outputs_then_reclaims_after_re
         .unwrap();
     assert!(
         during.status.success(),
-        "clean during active pin failed: {}",
+        "clean during active lock failed: {}",
         String::from_utf8_lossy(&during.stderr)
     );
-    assert!(root.join("head.json").is_file());
+    assert!(root.join("heads/wasm-build.json").is_file());
     assert!(count_files_with_ext(&root.join("outputs/index"), "json") >= 1);
     assert!(count_files_with_ext(&root.join("outputs/blobs"), "blob") >= 1);
 
@@ -319,7 +325,7 @@ fn clean_ir_cache_preserves_active_reader_pin_and_outputs_then_reclaims_after_re
     assert_eq!(counts["ir_cache"]["exact_hits"], 1);
     assert_eq!(counts["preflight"]["analyses"], 0);
 
-    // Once the reader exits and drops its pin, clean reclaims head, blobs, and outputs/.
+    // Once the reader exits and drops its lock, clean reclaims head, blobs, and outputs/.
     let after = faber_cmd(&plugin_dir)
         .args(["clean", "--ir-cache"])
         .arg(&pkg)
@@ -330,9 +336,9 @@ fn clean_ir_cache_preserves_active_reader_pin_and_outputs_then_reclaims_after_re
         "clean after release failed: {}",
         String::from_utf8_lossy(&after.stderr)
     );
-    assert!(!root.join("head.json").exists());
+    assert!(!root.join("heads/wasm-build.json").exists());
     assert!(!root.join("outputs").exists());
-    assert_eq!(measure_store_bytes_if_exists(&root).unwrap(), 0);
+    assert_eq!(v2_store.measure_bytes_if_exists().unwrap(), 0);
 }
 
 #[test]
@@ -387,7 +393,7 @@ fn clean_ir_cache_accepts_manifest_and_source_file_paths() {
             .output()
             .unwrap();
         assert!(build.status.success());
-        assert!(cache_root(&pkg).join("head.json").is_file());
+        assert!(cache_root(&pkg).join("heads/wasm-build.json").is_file());
 
         let clean = faber_cmd(&plugin_dir)
             .args(["clean", "--ir-cache"])
@@ -400,7 +406,7 @@ fn clean_ir_cache_accepts_manifest_and_source_file_paths() {
             target_arg.display(),
             String::from_utf8_lossy(&clean.stderr)
         );
-        assert!(!cache_root(&pkg).join("head.json").exists());
+        assert!(!cache_root(&pkg).join("heads/wasm-build.json").exists());
         assert!(!cache_root(&pkg).join("outputs").exists());
     }
 }
@@ -409,7 +415,7 @@ fn clean_ir_cache_accepts_manifest_and_source_file_paths() {
 fn opportunistic_gc_keeps_store_bounded_and_fails_open_on_readonly_root() {
     let dir = tempfile::tempdir().unwrap();
     let root = cache_root(dir.path());
-    let store = GenerationStore::new(&root);
+    let store = GenerationStore::for_v2_route(&root, V2HeadRoute::wasm_build());
     let pkg = PackageInstanceId::new("gc_demo", "0.1.0", "root").unwrap();
     let profile = TierProfile {
         schema_version: 1,
@@ -450,24 +456,19 @@ fn opportunistic_gc_keeps_store_bounded_and_fails_open_on_readonly_root() {
         .unwrap()
     };
 
+    let v2 = V2Store::new(&root);
     let first = make_gen(1);
     store.commit_generation(&first).unwrap();
-    let single_size = measure_store_bytes_if_exists(&root).unwrap();
+    let single_size = v2.measure_bytes_if_exists().unwrap();
     let budget = StorageBudget::new(single_size.saturating_mul(3), Duration::from_secs(60));
 
+    // While a reader holds shared lifetime.lock, opportunistic GC defers cleanly without deleting.
     let pinned = store.open_pinned_generation().unwrap().unwrap();
-    for seed in 2u8..=7u8 {
-        let next = make_gen(seed);
-        store.commit_generation(&next).unwrap();
-        drop(maybe_collect_garbage(&store, budget, 0));
-        let size = measure_store_bytes_if_exists(&root).unwrap();
-        assert!(
-            size <= budget.max_bytes,
-            "seed {seed}: size {size} exceeded budget {}",
-            budget.max_bytes
-        );
-    }
-    // Pinned first generation remains intact despite repeated opportunistic GC passes.
+    assert_eq!(
+        v2.collect_garbage(StorageBudget::new(1, Duration::ZERO))
+            .unwrap(),
+        radix::program::ir_cache::V2GcOutcome::DeferredContended
+    );
     assert!(
         store
             .blobs()
@@ -475,6 +476,19 @@ fn opportunistic_gc_keeps_store_bounded_and_fails_open_on_readonly_root() {
             .unwrap()
     );
     drop(pinned);
+
+    // Once idle, repeated opportunistic GC keeps total v2 bytes within budget.
+    for seed in 2u8..=7u8 {
+        let next = make_gen(seed);
+        store.commit_generation(&next).unwrap();
+        drop(maybe_collect_garbage(&store, budget, 0));
+        let size = v2.measure_bytes_if_exists().unwrap();
+        assert!(
+            size <= budget.max_bytes,
+            "seed {seed}: size {size} exceeded budget {}",
+            budget.max_bytes
+        );
+    }
 
     // Read-only generations/ directory with a removable stale generation fails open (returns None
     // without error/panic) when GC tries to unlink the unreferenced manifest.

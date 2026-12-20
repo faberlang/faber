@@ -27,6 +27,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::store_v2::{
+    V2HeadRoute, V2MissReason, V2OpenOutcome, V2Snapshot, V2Store, V2StoreError,
+};
 use super::{
     ArtifactTier, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore, BlobStoreError,
     BlobVerifyOutcome, GenerationId, GenerationManifest, LogicalModuleId, ModuleArtifactRecord,
@@ -489,43 +492,81 @@ impl fmt::Display for GenerationStoreError {
 
 impl std::error::Error for GenerationStoreError {}
 
-/// RAII handle keeping one verified generation snapshot pinned for the lifetime of a reader.
+/// RAII handle keeping one verified generation snapshot protected for the lifetime of a reader.
 ///
-/// The backing lease file under `<root>/pins/<pin_id>.json` is removed automatically on [`Drop`],
-/// both on normal completion and while unwinding.
+/// For v1 stores, the backing lease file under `<root>/pins/<pin_id>.json` is removed on [`Drop`].
+/// For v2 stores, an OS shared advisory lock on `<v2_root>/lifetime.lock` is held with zero disk
+/// writes and released automatically on [`Drop`].
 #[derive(Debug)]
 pub struct PinnedGeneration {
-    pin_id: String,
-    pin_path: PathBuf,
-    sequence: u64,
-    manifest: GenerationManifest,
-    blobs: BlobStore,
+    inner: PinnedBackend,
+}
+
+#[derive(Debug)]
+enum PinnedBackend {
+    V1 {
+        pin_id: String,
+        pin_path: PathBuf,
+        sequence: u64,
+        manifest: GenerationManifest,
+        blobs: BlobStore,
+    },
+    V2(V2Snapshot),
 }
 
 impl PinnedGeneration {
+    /// Wrap a zero-write v2 snapshot as a [`PinnedGeneration`].
+    #[must_use]
+    pub const fn from_v2(snapshot: V2Snapshot) -> Self {
+        Self {
+            inner: PinnedBackend::V2(snapshot),
+        }
+    }
+
+    /// Return `true` when backed by a zero-write v2 snapshot (`lifetime.lock` shared lease).
+    #[must_use]
+    pub const fn is_v2(&self) -> bool {
+        matches!(self.inner, PinnedBackend::V2(_))
+    }
+
     /// Return the pinned generation identifier.
     pub fn generation_id(&self) -> &GenerationId {
-        &self.manifest.generation_id
+        match &self.inner {
+            PinnedBackend::V1 { manifest, .. } => &manifest.generation_id,
+            PinnedBackend::V2(snapshot) => snapshot.generation_id(),
+        }
     }
 
     /// Return the head sequence number observed when this snapshot was pinned.
     pub const fn sequence(&self) -> u64 {
-        self.sequence
+        match &self.inner {
+            PinnedBackend::V1 { sequence, .. } => *sequence,
+            PinnedBackend::V2(snapshot) => snapshot.sequence(),
+        }
     }
 
-    /// Return the unique reader pin identifier.
+    /// Return the unique reader pin identifier (empty string for zero-pin v2 snapshots).
     pub fn pin_id(&self) -> &str {
-        &self.pin_id
+        match &self.inner {
+            PinnedBackend::V1 { pin_id, .. } => pin_id,
+            PinnedBackend::V2(_) => "",
+        }
     }
 
-    /// Return the path of the active reader pin file on disk.
+    /// Return the path of the active reader pin file on disk (empty path for v2 snapshots).
     pub fn pin_path(&self) -> &Path {
-        &self.pin_path
+        match &self.inner {
+            PinnedBackend::V1 { pin_path, .. } => pin_path,
+            PinnedBackend::V2(_) => Path::new(""),
+        }
     }
 
     /// Borrow the verified immutable [`GenerationManifest`] for this snapshot.
     pub const fn manifest(&self) -> &GenerationManifest {
-        &self.manifest
+        match &self.inner {
+            PinnedBackend::V1 { manifest, .. } => manifest,
+            PinnedBackend::V2(snapshot) => snapshot.manifest(),
+        }
     }
 
     /// Read and verify one payload blob belonging to this pinned generation.
@@ -539,23 +580,40 @@ impl PinnedGeneration {
         &self,
         record: &ModuleArtifactRecord,
     ) -> Result<BlobReadOutcome, GenerationStoreError> {
-        if !self.manifest.artifacts.contains(record) {
-            return Err(GenerationStoreError::ArtifactNotInGeneration {
-                generation_id: self.manifest.generation_id.clone(),
-                module: record.module.clone(),
-                tier: record.tier,
-            });
+        match &self.inner {
+            PinnedBackend::V1 {
+                manifest, blobs, ..
+            } => {
+                if !manifest.artifacts.contains(record) {
+                    return Err(GenerationStoreError::ArtifactNotInGeneration {
+                        generation_id: manifest.generation_id.clone(),
+                        module: record.module.clone(),
+                        tier: record.tier,
+                    });
+                }
+                blobs
+                    .read_verified(&record.payload_digest)
+                    .map_err(GenerationStoreError::from)
+            }
+            PinnedBackend::V2(snapshot) => snapshot
+                .read_artifact(record)
+                .map_err(v2_store_error_to_generation),
         }
-        self.blobs
-            .read_verified(&record.payload_digest)
-            .map_err(GenerationStoreError::from)
     }
 }
 
 impl Drop for PinnedGeneration {
     fn drop(&mut self) {
-        drop(fs::remove_file(&self.pin_path));
+        if let PinnedBackend::V1 { pin_path, .. } = &self.inner {
+            drop(fs::remove_file(pin_path));
+        }
     }
+}
+
+#[derive(Debug, Clone)]
+enum StoreBackend {
+    V1,
+    V2 { store: V2Store, route: V2HeadRoute },
 }
 
 /// Local atomic generation store rooted alongside a [`BlobStore`].
@@ -563,16 +621,49 @@ impl Drop for PinnedGeneration {
 pub struct GenerationStore {
     root: PathBuf,
     blobs: BlobStore,
+    backend: StoreBackend,
 }
 
 impl GenerationStore {
-    /// Construct a handle for a generation store rooted at `root`.
+    /// Construct a handle for a legacy v1 generation store rooted at `root`.
     ///
     /// No directories are created until a blob, generation, or head commit is written.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         let blobs = BlobStore::new(&root);
-        Self { root, blobs }
+        Self {
+            root,
+            blobs,
+            backend: StoreBackend::V1,
+        }
+    }
+
+    /// Construct a handle backed by a v2 store (`target/faber/ir/v2`) targeting the named
+    /// per-route head `heads/<route>.json` with zero-write warm reads and two-lock safety.
+    pub fn for_v2_route(root: impl Into<PathBuf>, route: V2HeadRoute) -> Self {
+        let root = root.into();
+        let store = V2Store::new(&root);
+        let blobs = store.blobs().clone();
+        Self {
+            root,
+            blobs,
+            backend: StoreBackend::V2 { store, route },
+        }
+    }
+
+    /// Return `true` when this store handle targets the v2 namespace and named-head contract.
+    #[must_use]
+    pub const fn is_v2(&self) -> bool {
+        matches!(self.backend, StoreBackend::V2 { .. })
+    }
+
+    /// Borrow the backing [`V2Store`] and [`V2HeadRoute`] when this handle targets v2.
+    #[must_use]
+    pub const fn v2_parts(&self) -> Option<(&V2Store, &V2HeadRoute)> {
+        match &self.backend {
+            StoreBackend::V1 => None,
+            StoreBackend::V2 { store, route } => Some((store, route)),
+        }
     }
 
     /// Return the configured cache root directory.
@@ -590,14 +681,18 @@ impl GenerationStore {
         self.root.join(GENERATIONS_DIR_NAME)
     }
 
-    /// Return the `<root>/pins` directory path.
+    /// Return the `<root>/pins` directory path (unused for v2 stores).
     pub fn pins_dir(&self) -> PathBuf {
         self.root.join(PINS_DIR_NAME)
     }
 
-    /// Return the `<root>/head.json` pointer file path.
+    /// Return the active head pointer file path (`<root>/head.json` for v1, or
+    /// `<v2_root>/heads/<route>.json` for v2).
     pub fn head_path(&self) -> PathBuf {
-        self.root.join(HEAD_FILE_NAME)
+        match &self.backend {
+            StoreBackend::V1 => self.root.join(HEAD_FILE_NAME),
+            StoreBackend::V2 { store, route } => store.head_path_for(route),
+        }
     }
 
     /// Return the `<root>/commit.lock` advisory lockfile path.
@@ -706,6 +801,11 @@ impl GenerationStore {
         &self,
         manifest: &GenerationManifest,
     ) -> Result<CommitResult, GenerationStoreError> {
+        if let StoreBackend::V2 { store, route } = &self.backend {
+            return store
+                .commit_generation_for(route, manifest)
+                .map_err(v2_store_error_to_generation);
+        }
         validate_manifest_full(manifest)?;
         if !self.root.exists() {
             self.verify_all_blobs(manifest)?;
@@ -761,6 +861,11 @@ impl GenerationStore {
         incoming: &GenerationManifest,
         conflict_policy: MergeConflictPolicy,
     ) -> Result<CommitResult, GenerationStoreError> {
+        if let StoreBackend::V2 { store, route } = &self.backend {
+            return store
+                .update_generation_for(route, incoming, conflict_policy)
+                .map_err(v2_store_error_to_generation);
+        }
         validate_manifest_full(incoming)?;
         if !self.root.exists() {
             self.verify_all_blobs(incoming)?;
@@ -930,6 +1035,22 @@ impl GenerationStore {
         &self,
         verify_blobs: bool,
     ) -> Result<GenerationOpenOutcome, GenerationStoreError> {
+        if let StoreBackend::V2 { store, route } = &self.backend {
+            let outcome = if verify_blobs {
+                store.open_snapshot_for(route)
+            } else {
+                store.open_snapshot_metadata_for(route)
+            }
+            .map_err(v2_store_error_to_generation)?;
+            return Ok(match outcome {
+                V2OpenOutcome::Hit(snapshot) => {
+                    GenerationOpenOutcome::Pinned(PinnedGeneration::from_v2(snapshot))
+                }
+                V2OpenOutcome::Miss(reason) => {
+                    GenerationOpenOutcome::Miss(v2_miss_to_generation_miss(reason))
+                }
+            });
+        }
         for _attempt in 0..MAX_OPEN_RETRIES {
             let head = match self.read_head_state()? {
                 HeadState::Missing => {
@@ -1035,11 +1156,13 @@ impl GenerationStore {
 
             let (pin_id, pin_path) = pin_guard.into_parts();
             return Ok(GenerationOpenOutcome::Pinned(PinnedGeneration {
-                pin_id,
-                pin_path,
-                sequence: head.sequence,
-                manifest,
-                blobs: self.blobs.clone(),
+                inner: PinnedBackend::V1 {
+                    pin_id,
+                    pin_path,
+                    sequence: head.sequence,
+                    manifest,
+                    blobs: self.blobs.clone(),
+                },
             }));
         }
 
@@ -2173,6 +2296,102 @@ pub(super) fn sync_dir_best_effort(dir: &Path) {
 
 #[cfg(not(unix))]
 pub(super) fn sync_dir_best_effort(_dir: &Path) {}
+
+fn v2_miss_to_generation_miss(reason: V2MissReason) -> GenerationMissReason {
+    match reason {
+        V2MissReason::NoHead => GenerationMissReason::NoHead,
+        V2MissReason::InvalidHead { detail } => GenerationMissReason::InvalidHead { detail },
+        V2MissReason::MissingManifest { generation_id } => {
+            GenerationMissReason::MissingManifest { generation_id }
+        }
+        V2MissReason::InvalidManifest {
+            generation_id,
+            detail,
+        } => GenerationMissReason::InvalidManifest {
+            generation_id,
+            detail,
+        },
+        V2MissReason::InvalidBlob {
+            generation_id,
+            digest,
+            reason,
+        } => GenerationMissReason::InvalidBlob {
+            generation_id,
+            digest,
+            reason,
+        },
+        V2MissReason::UnsafePath { path, detail } => {
+            GenerationMissReason::UnsafePath { path, detail }
+        }
+        V2MissReason::LockUnavailable { detail, .. } => {
+            GenerationMissReason::InvalidHead { detail }
+        }
+        V2MissReason::LockTimeout { path } => GenerationMissReason::InvalidHead {
+            detail: format!("timed out acquiring v2 lifetime lock `{}`", path.display()),
+        },
+    }
+}
+
+fn v2_store_error_to_generation(error: V2StoreError) -> GenerationStoreError {
+    match error {
+        V2StoreError::InvalidContract(err) => GenerationStoreError::InvalidContract(err),
+        V2StoreError::BlobStore(err) => GenerationStoreError::BlobStore(err),
+        V2StoreError::MissingOrCorruptBlob { digest, reason } => {
+            GenerationStoreError::MissingOrCorruptBlob { digest, reason }
+        }
+        V2StoreError::MergeConflict { detail } => GenerationStoreError::MergeConflict { detail },
+        V2StoreError::ArtifactNotInGeneration {
+            generation_id,
+            module,
+            tier,
+        } => GenerationStoreError::ArtifactNotInGeneration {
+            generation_id,
+            module,
+            tier,
+        },
+        V2StoreError::UnsafePath { path, detail } => {
+            GenerationStoreError::UnsafePath { path, detail }
+        }
+        V2StoreError::LockTimeout { path } => GenerationStoreError::LockTimeout { path },
+        V2StoreError::CommitRetryExhausted { attempts } => {
+            GenerationStoreError::CommitRetryExhausted { attempts }
+        }
+        V2StoreError::TempFileAllocationFailed { dir } => {
+            GenerationStoreError::TempFileAllocationFailed { dir }
+        }
+        V2StoreError::LockUnavailable { path, detail } => GenerationStoreError::Io {
+            path,
+            operation: "v2 advisory lock",
+            detail,
+        },
+        V2StoreError::BudgetExceeded {
+            current_bytes,
+            incoming_bytes,
+            max_bytes,
+        } => GenerationStoreError::Io {
+            path: PathBuf::new(),
+            operation: "v2 budget admission",
+            detail: format!(
+                "v2 cache budget exceeded: {current_bytes} + {incoming_bytes} > {max_bytes} bytes"
+            ),
+        },
+        V2StoreError::ReadOnly { operation, detail }
+        | V2StoreError::StorageExhausted { operation, detail } => GenerationStoreError::Io {
+            path: PathBuf::new(),
+            operation,
+            detail,
+        },
+        V2StoreError::Io {
+            path,
+            operation,
+            detail,
+        } => GenerationStoreError::Io {
+            path,
+            operation,
+            detail,
+        },
+    }
+}
 
 #[cfg(test)]
 #[path = "generation_store_test.rs"]

@@ -79,14 +79,14 @@ mod imp {
     use radix::module::hir::serialize::from_analyzed;
     use radix::module::semantic::deprecated_io::CONSOLE;
     use radix::program::ir_cache::{
-        ArtifactTier, CachedHirCandidate, CachedHirPayload, DualExportOptions,
-        GenerationOpenOutcome, GenerationStore, HirInitMode, ImportedReferenceTable,
-        LoadedPackageRecord, LogicalModuleId, OriginalBytesRetention, PackageLinkKind,
-        ProjectionOutputMode, ProviderCarriageMode, ProviderExportMap, ReversalMetadata,
-        SignedInputPolicy, StandaloneExportRequest, StandaloneExportRoute, StandaloneModuleSpec,
-        StandaloneProviderTarget, TierPolicy, TierProfile, export_dual_document_to_path,
-        export_standalone_hir_to_path, inspect_signature_trailer, load_validated_package,
-        provider_unit_from_analyzed, strip_dual_document_to_path, validate_normalized_source_path,
+        ArtifactTier, CachedHirCandidate, CachedHirPayload, DualExportOptions, HirInitMode,
+        ImportedReferenceTable, LoadedPackageRecord, LogicalModuleId, OriginalBytesRetention,
+        PackageLinkKind, ProjectionOutputMode, ProviderCarriageMode, ProviderExportMap,
+        ReversalMetadata, SignedInputPolicy, StandaloneExportRequest, StandaloneExportRoute,
+        StandaloneModuleSpec, StandaloneProviderTarget, TierPolicy, TierProfile,
+        export_dual_document_to_path, export_standalone_hir_to_path, inspect_signature_trailer,
+        load_validated_package, provider_unit_from_analyzed, strip_dual_document_to_path,
+        validate_normalized_source_path,
     };
     use radix::program::library::LibraryResolver;
     use radix::program::paths::normalize_path;
@@ -799,20 +799,40 @@ mod imp {
 
         let store_root = spec
             .package_root
-            .join(radix::program::ir_cache::STORE_RELATIVE_ROOT);
-        let store = GenerationStore::new(&store_root);
-        let pinned = match store.open_pinned_generation_outcome() {
-            Ok(GenerationOpenOutcome::Pinned(pinned)) => pinned,
-            Ok(GenerationOpenOutcome::Miss(reason)) => {
+            .join(radix::program::ir_cache::STORE_V2_RELATIVE_ROOT);
+        let v2_store = radix::program::ir_cache::V2Store::new(&store_root);
+        let candidate_routes = [
+            radix::program::ir_cache::V2HeadRoute::wasm_build(),
+            radix::program::ir_cache::V2HeadRoute::wasm_emit(),
+        ];
+        let mut last_miss: Option<radix::program::ir_cache::V2MissReason> = None;
+        let mut opened_snapshot = None;
+        for route in &candidate_routes {
+            match v2_store.open_snapshot_for(route) {
+                Ok(radix::program::ir_cache::V2OpenOutcome::Hit(snapshot)) => {
+                    opened_snapshot = Some(snapshot);
+                    break;
+                }
+                Ok(radix::program::ir_cache::V2OpenOutcome::Miss(reason)) => {
+                    if !matches!(reason, radix::program::ir_cache::V2MissReason::NoHead) {
+                        last_miss = Some(reason);
+                    }
+                }
+                Err(error) => {
+                    eprintln!(
+                        "error: failed to open IR cache store `{}`: {error}",
+                        store_root.display()
+                    );
+                    exit_status::exit_data_error();
+                }
+            }
+        }
+        let pinned = match opened_snapshot {
+            Some(snapshot) => radix::program::ir_cache::PinnedGeneration::from_v2(snapshot),
+            None => {
+                let reason = last_miss.unwrap_or(radix::program::ir_cache::V2MissReason::NoHead);
                 eprintln!(
                     "error: no usable IR cache generation in `{}`: {reason}",
-                    store_root.display()
-                );
-                exit_status::exit_data_error();
-            }
-            Err(error) => {
-                eprintln!(
-                    "error: failed to open IR cache store `{}`: {error}",
                     store_root.display()
                 );
                 exit_status::exit_data_error();

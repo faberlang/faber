@@ -169,7 +169,7 @@ fn assert_transport_dir_equivalent(
 }
 
 fn cache_root(pkg: &Path) -> std::path::PathBuf {
-    pkg.join("target/faber/ir/v1")
+    pkg.join("target/faber/ir/v2")
 }
 
 fn count_lines(path: &Path) -> usize {
@@ -391,14 +391,10 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     let warm_files = read_dir_bytes(&warm_dump);
     assert_eq!(cold_files, baseline_files);
     assert_transport_dir_equivalent(&warm_files, &cold_files);
-    // Pins must be cleaned up after plugin exit.
-    let pins_dir = cache_root(&pkg).join("pins");
-    let remaining_pins: Vec<_> = fs::read_dir(&pins_dir)
-        .map(|it| it.collect::<Result<Vec<_>, _>>().unwrap())
-        .unwrap_or_default();
+    // Zero pins/ directory in v2.
     assert!(
-        remaining_pins.is_empty(),
-        "expected no lingering pins: {remaining_pins:?}"
+        !cache_root(&pkg).join("pins").exists(),
+        "v2 must never create pins/"
     );
 
     // 4. Build route populates cold, serves L1 zero-spawn warm hit with byte-exact directory
@@ -491,12 +487,9 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     assert_eq!(bl2["plugin"]["launches"], 1);
     assert_eq!(read_dir_bytes(&build_l2_dir), build_cold_files);
     assert_eq!(count_lines(&sentinel), 5);
-    let remaining_pins: Vec<_> = fs::read_dir(&pins_dir)
-        .map(|it| it.collect::<Result<Vec<_>, _>>().unwrap())
-        .unwrap_or_default();
     assert!(
-        remaining_pins.is_empty(),
-        "expected no lingering pins: {remaining_pins:?}"
+        !cache_root(&pkg).join("pins").exists(),
+        "v2 must never create pins/"
     );
 }
 
@@ -647,7 +640,7 @@ fn output_collision_rejected_before_plugin_on_cold_and_warm() {
         .unwrap();
     assert!(ok_out.status.success());
     assert!(
-        cache_root(&pkg).join("head.json").exists(),
+        cache_root(&pkg).join("heads/wasm-build.json").exists(),
         "expected clean build to populate cache before warm collision test"
     );
     assert_eq!(count_lines(&sentinel), 1);
@@ -704,7 +697,10 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
     assert_eq!(count_lines(&sentinel), 1);
 
     // Pick a deterministic HIR module blob so admission metadata validation still succeeds.
-    let store = radix::program::ir_cache::GenerationStore::new(cache_root(&pkg));
+    let store = radix::program::ir_cache::GenerationStore::for_v2_route(
+        cache_root(&pkg),
+        radix::program::ir_cache::V2HeadRoute::wasm_emit(),
+    );
     let pinned = store.open_pinned_generation().unwrap().unwrap();
     let meta = radix::program::ir_cache::load_validated_package_metadata(&pinned).unwrap();
     let hir_blob_digest = meta.admission_record.manifest_metadata.modules[0]
@@ -914,7 +910,7 @@ fn plugin_refusal_prevents_premature_publication_and_no_stale_success() {
         "expected exactly one refusal diagnostic: {stderr}"
     );
     assert!(
-        !cache_root(&pkg).join("head.json").exists(),
+        !cache_root(&pkg).join("heads/wasm-emit.json").exists(),
         "must not publish cache generation on plugin refusal"
     );
     let refuse_counts = read_counts(&refuse_counts_path);
@@ -929,7 +925,7 @@ fn plugin_refusal_prevents_premature_publication_and_no_stale_success() {
         .output()
         .unwrap();
     assert!(clean_out.status.success());
-    assert!(cache_root(&pkg).join("head.json").exists());
+    assert!(cache_root(&pkg).join("heads/wasm-emit.json").exists());
 
     // Warm run with refusing plugin: still invokes plugin, reproduces refusal cleanly.
     let sentinel = dir.path().join("warm-refuse-sentinel");
@@ -1001,7 +997,7 @@ fn bypass_env_neither_consumes_nor_populates_cache() {
         .output()
         .unwrap();
     assert!(cold.status.success());
-    assert!(cache_root(&pkg).join("head.json").exists());
+    assert!(cache_root(&pkg).join("heads/wasm-emit.json").exists());
 
     // Warm with bypass: must not consume cache.
     let bypass2_counts_path = dir.path().join("bypass2.json");
@@ -1128,7 +1124,7 @@ fn warning_bearing_build_publishes_and_replays_exact_warnings() {
         .unwrap();
     assert!(bypass_out.status.success());
     assert!(!bypass_out.stderr.is_empty());
-    assert!(!cache_root(&pkg).join("head.json").exists());
+    assert!(!cache_root(&pkg).join("heads/wasm-emit.json").exists());
 
     let cold_counts = dir.path().join("warn-cold.json");
     let cold_out = faber_cmd(&plugin_dir)
@@ -1141,7 +1137,7 @@ fn warning_bearing_build_publishes_and_replays_exact_warnings() {
     assert!(cold_out.status.success());
     assert_eq!(cold_out.stdout, bypass_out.stdout);
     assert_eq!(cold_out.stderr, bypass_out.stderr);
-    assert!(cache_root(&pkg).join("head.json").exists());
+    assert!(cache_root(&pkg).join("heads/wasm-emit.json").exists());
     let cold = read_counts(&cold_counts);
     assert_eq!(cold["ir_cache"]["enabled"], true);
     assert_eq!(cold["ir_cache"]["generations_published"], 1);
@@ -1231,7 +1227,10 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
     assert_eq!(warm["prepare"]["analyses"], 0);
 
     // Corrupt replay blob -> fails closed to cold analysis with byte-identical warnings.
-    let store = radix::program::ir_cache::GenerationStore::new(cache_root(&pkg));
+    let store = radix::program::ir_cache::GenerationStore::for_v2_route(
+        cache_root(&pkg),
+        radix::program::ir_cache::V2HeadRoute::wasm_emit(),
+    );
     let pinned = store.open_pinned_generation().unwrap().unwrap();
     let meta = radix::program::ir_cache::load_validated_package_metadata(&pinned).unwrap();
     let replay_digest = meta
@@ -1318,7 +1317,7 @@ fn preflight_error_never_invokes_plugin_and_never_serves_stale_cache() {
         .output()
         .unwrap();
     assert!(ok.status.success());
-    assert!(cache_root(&pkg).join("head.json").exists());
+    assert!(cache_root(&pkg).join("heads/wasm-emit.json").exists());
     assert_eq!(count_lines(&sentinel), 1);
 
     // Introduce a compile error in shared.fab: must miss, fail preflight, and NOT launch plugin.
@@ -1679,26 +1678,26 @@ fn clean_during_active_reader_preserves_pinned_generation_until_exit() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
-    let pins_dir = cache_root(&pkg).join("pins");
-    let active_pins: Vec<_> = fs::read_dir(&pins_dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
+    let v2 = radix::program::ir_cache::V2Store::new(cache_root(&pkg));
     assert!(
-        !active_pins.is_empty(),
-        "expected active reader pin while plugin runs"
+        !cache_root(&pkg).join("pins").exists(),
+        "v2 must not create pins/"
+    );
+    assert_eq!(
+        v2.probe_locks().lifetime,
+        radix::program::ir_cache::V2LockContentionStatus::Contended,
+        "expected active shared lifetime.lock while plugin runs"
     );
 
-    // Run clean_store while the reader pin is active: pinned generation and head must survive.
-    let store = radix::program::ir_cache::GenerationStore::new(cache_root(&pkg));
-    let during = radix::program::ir_cache::clean_store(&store, std::time::Duration::ZERO).unwrap();
+    // Run v2 clean while the reader holds shared lifetime.lock: must report Busy and leave head intact.
+    let during = v2.clean(std::time::Duration::ZERO).unwrap();
     assert!(
-        during.pinned_generations_preserved >= 1,
-        "expected pinned generation preserved: {during:?}"
+        matches!(during, radix::program::ir_cache::V2CleanOutcome::Busy),
+        "v2 clean must report Busy during active read: {during:?}"
     );
     assert!(
-        !during.head_removed,
-        "pinned head generation must not be removed during active read: {during:?}"
+        cache_root(&pkg).join("heads/wasm-emit.json").is_file(),
+        "head must not be removed during active read"
     );
 
     // Release reader and verify clean hit with exact transport parity.
@@ -1717,18 +1716,20 @@ fn clean_during_active_reader_preserves_pinned_generation_until_exit() {
     assert_eq!(wc["prepare"]["hir_snapshots_encoded"], 0);
     assert_transport_dir_equivalent(&read_dir_bytes(&warm_dump), &read_dir_bytes(&cold_dump));
 
-    // After reader exits, pin is removed and clean_store reclaims head and blobs.
-    let remaining_pins: Vec<_> = fs::read_dir(&pins_dir)
-        .map(|it| it.collect::<Result<Vec<_>, _>>().unwrap())
-        .unwrap_or_default();
+    // After reader exits, shared lifetime.lock is released and v2 clean reclaims head and blobs.
     assert!(
-        remaining_pins.is_empty(),
-        "expected no lingering pins after exit: {remaining_pins:?}"
+        !cache_root(&pkg).join("pins").exists(),
+        "v2 must never create pins/"
     );
-    let after = radix::program::ir_cache::clean_store(&store, std::time::Duration::ZERO).unwrap();
+    let after = match v2.clean(std::time::Duration::ZERO).unwrap() {
+        radix::program::ir_cache::V2CleanOutcome::Completed(report) => report,
+        radix::program::ir_cache::V2CleanOutcome::Busy => {
+            panic!("expected v2 clean completion after reader exit")
+        }
+    };
     assert!(
         after.head_removed,
-        "expected head reclaimed after unpin: {after:?}"
+        "expected head reclaimed after lock release: {after:?}"
     );
     assert!(
         after.blobs_removed >= 5,

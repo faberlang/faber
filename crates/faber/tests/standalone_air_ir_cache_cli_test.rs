@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
 const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
-const STORE_REL: &str = "target/faber/ir/v1";
+const STORE_REL: &str = "target/faber/ir/v2";
 
 const RECORD_AIR_FIXTURE: &str = concat!(
     "+++ toml\n",
@@ -171,7 +171,7 @@ fn standalone_air_cold_publish_warm_hit_and_bypass() {
     assert_eq!(cold_counts["ir_cache"]["exact_hits"], 0);
     assert_eq!(cold_counts["ir_cache"]["exact_misses"], 1);
     assert_eq!(cold_counts["ir_cache"]["generations_published"], 1);
-    assert!(dir.path().join(STORE_REL).join("head.json").is_file());
+    assert!(dir.path().join(STORE_REL).join("heads/air.json").is_file());
 
     // Warm opt-in run: verified cache hit and byte-identical output.
     let warm = run_faber(
@@ -669,9 +669,12 @@ fn standalone_air_corrupt_blob_and_head_fail_closed_and_recover() {
     assert_eq!(hit.stdout, expected);
     assert_eq!(read_counts(&counts)["ir_cache"]["exact_hits"], 1);
 
-    // Corrupt head.json -> fail closed and recompute byte-identical AIR.
-    fs::write(dir.path().join(STORE_REL).join("head.json"), b"{not-json")
-        .expect("corrupt head.json");
+    // Corrupt heads/air.json -> fail closed and recompute byte-identical AIR.
+    fs::write(
+        dir.path().join(STORE_REL).join("heads/air.json"),
+        b"{not-json",
+    )
+    .expect("corrupt heads/air.json");
     let head_recovered = run_faber(
         &[
             "emit",
