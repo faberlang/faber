@@ -296,6 +296,23 @@ class WasmModule {
     mut int imp_console_tty_raw
     mut int imp_console_tty_key
     mut int imp_route_call_typed
+    mut int imp_tuple_new
+    mut int imp_tuple_set
+    mut int imp_tuple_get
+    mut int imp_complex_new
+    mut int imp_complex_part
+    mut int imp_complex_op
+    mut int imp_complex_abs
+    mut int imp_qstack_new
+    mut int imp_qstack_from_list
+    mut int imp_qstack_to_list
+    mut int imp_qstack_push
+    mut int imp_qstack_pop
+    mut int imp_qstack_arith
+    mut int imp_heap_new
+    mut int imp_heap_push
+    mut int imp_heap_pop
+    mut int imp_heap_peek
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -482,6 +499,7 @@ class WasmModule {
         self.register_operator_imports()
         self.register_json_imports()
         self.register_console_imports()
+        self.register_extra_type_imports()
     }
 
     # Register before assigning function indices, only for programs that
@@ -582,6 +600,31 @@ class WasmModule {
         self.imp_instant_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_instant_text", [i32], [i32])
         self.imp_schema_register ← self.add_import("faber_rt_v1", "__faber_rt_v1_schema_register", [i32, i32, i32], [])
         self.imp_display_desc ← self.add_import("faber_rt_v1", "__faber_rt_v1_display_desc", [i64, i32], [i32])
+    }
+
+    fn register_extra_type_imports() → void {
+        if self.imp_tuple_new ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        let int f64 ← binary.VAL_F64
+        self.imp_tuple_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_tuple_new", [i32], [i32])
+        self.imp_tuple_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_tuple_set", [i32, i32, i64, i32], [])
+        self.imp_tuple_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_tuple_get", [i32, i32], [i64])
+        self.imp_complex_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_complex_new", [f64, f64, i32], [i32])
+        self.imp_complex_part ← self.add_import("faber_rt_v1", "__faber_rt_v1_complex_part", [i32, i32], [f64])
+        self.imp_complex_op ← self.add_import("faber_rt_v1", "__faber_rt_v1_complex_op", [i32, i32, i32], [i32])
+        self.imp_complex_abs ← self.add_import("faber_rt_v1", "__faber_rt_v1_complex_abs", [i32], [f64])
+        self.imp_qstack_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_qstack_new", [i32, i32, i32], [i32])
+        self.imp_qstack_from_list ← self.add_import("faber_rt_v1", "__faber_rt_v1_qstack_from_list", [i32, i32], [i32])
+        self.imp_qstack_to_list ← self.add_import("faber_rt_v1", "__faber_rt_v1_qstack_to_list", [i32], [i32])
+        self.imp_qstack_push ← self.add_import("faber_rt_v1", "__faber_rt_v1_qstack_push", [i32, i64], [])
+        self.imp_qstack_pop ← self.add_import("faber_rt_v1", "__faber_rt_v1_qstack_pop", [i32], [i32])
+        self.imp_qstack_arith ← self.add_import("faber_rt_v1", "__faber_rt_v1_qstack_arith", [i32, i64, i64, i32, i32, i32], [i32])
+        self.imp_heap_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_heap_new", [i32, i32, i32], [i32])
+        self.imp_heap_push ← self.add_import("faber_rt_v1", "__faber_rt_v1_heap_push", [i32, i64], [])
+        self.imp_heap_pop ← self.add_import("faber_rt_v1", "__faber_rt_v1_heap_pop", [i32], [i32])
+        self.imp_heap_peek ← self.add_import("faber_rt_v1", "__faber_rt_v1_heap_peek", [i32], [i32])
     }
 
     fn register_operator_imports() → void {
@@ -1080,6 +1123,23 @@ fn new_module() → WasmModule {
         imp_console_tty_size ← -1,
         imp_console_tty_raw ← -1,
         imp_console_tty_key ← -1,
-        imp_route_call_typed ← -1
+        imp_route_call_typed ← -1,
+        imp_tuple_new ← -1,
+        imp_tuple_set ← -1,
+        imp_tuple_get ← -1,
+        imp_complex_new ← -1,
+        imp_complex_part ← -1,
+        imp_complex_op ← -1,
+        imp_complex_abs ← -1,
+        imp_qstack_new ← -1,
+        imp_qstack_from_list ← -1,
+        imp_qstack_to_list ← -1,
+        imp_qstack_push ← -1,
+        imp_qstack_pop ← -1,
+        imp_qstack_arith ← -1,
+        imp_heap_new ← -1,
+        imp_heap_push ← -1,
+        imp_heap_pop ← -1,
+        imp_heap_peek ← -1
     }
 }

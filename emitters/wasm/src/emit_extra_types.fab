@@ -1,0 +1,492 @@
++++ toml
+locale = "en"
+
++++ faber
+# Lowering helpers for tuples (`tuple<...>`), complex numbers (`cf32`/`cf64`),
+# queues/stacks (`queue<T[, N]>`, `stack<T[, N]>`), and heaps (`heap<T, ...>`).
+
+import from "norma:sexp"
+
+import from "./binary"
+
+import from "./emit_json" let ej
+
+import from "./emit_state" let es
+
+import from "./emit_types" let et
+
+import from "./hir"
+
+import from "./module_builder" let mb
+
+@ public
+fn container_elem_ty(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.kid_count(htree, nid) ≺ 2 then return -1
+
+    let string head ← hir.head_sym(htree, nid)
+
+    if head ≡ "queue" or head ≡ "bounded-queue" or head ≡ "stack" or head ≡ "bounded-stack" or head ≡ "heap" {
+        return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+    }
+
+    return -1
+}
+
+@ public
+fn index_literal_cap(sexp.Tree htree, int root_node, int idx_id) → int {
+    if idx_id ≺ 0 or root_node ≺ 0 then return -1
+
+    let int tt ← hir.find_child_by_tag(htree, root_node, "type-table")
+
+    if tt ≺ 0 then return -1
+
+    let int indices ← hir.find_child_by_tag(htree, tt, "indices")
+
+    if indices ≺ 0 then return -1
+
+    let int slot ← idx_id + 1
+
+    if slot ≽ hir.kid_count(htree, indices) then return -1
+
+    let int inode ← hir.kid_at(htree, indices, slot)
+
+    if hir.head_sym(htree, inode) ≡ "literal" and hir.kid_count(htree, inode) ≽ 2 {
+        return hir.parse_int_atom(htree, hir.kid_at(htree, inode, 1))
+    }
+
+    return -1
+}
+
+@ public
+fn container_cap(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return -1
+
+    let string head ← hir.head_sym(htree, nid)
+    let int kn ← hir.kid_count(htree, nid)
+
+    if (head ≡ "bounded-queue" or head ≡ "bounded-stack") and kn ≽ 3 {
+        let int ix ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
+        return index_literal_cap(htree, root_node, ix)
+    }
+
+    if head ≡ "heap" and kn ≽ 3 {
+        let int cap_node ← hir.kid_at(htree, nid, 2)
+
+        if hir.is_nil(htree, cap_node) then return -1
+
+        let int ix ← hir.parse_int_atom(htree, cap_node)
+        return index_literal_cap(htree, root_node, ix)
+    }
+
+    return -1
+}
+
+@ public
+fn heap_desc_and_cmp(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int ty_id
+) → int {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "heap" then return 0
+
+    mut int desc_bit ← 0
+
+    if hir.kid_count(htree, nid) ≽ 4 {
+        let string dir ← hir.atom_text(htree, hir.kid_at(htree, nid, 3))
+
+        if dir ≡ "desc" or dir ≡ "descendens" then desc_bit ← 1
+    }
+
+    let int elem_ty ← when hir.kid_count(htree, nid) ≽ 2 then hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1)) else -1
+    let string ek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
+    mut int cmp_kind ← 0
+
+    if ek ≡ "float" {
+        cmp_kind ← 1
+    }
+    elif ek ≡ "string" {
+        cmp_kind ← 2
+    }
+
+    return (cmp_kind * 2) + desc_bit
+}
+
+@ public
+fn is_cf32(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "complex" or hir.kid_count(htree, nid) ≺ 2 then return false
+
+    let int elem_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+    let int enid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, elem_ty)
+
+    if enid ≺ 0 or hir.head_sym(htree, enid) ≢ "sized-numeric" or hir.kid_count(htree, enid) ≺ 3 then return false
+
+    return hir.atom_text(htree, hir.kid_at(htree, enid, 2)) ≡ "f32"
+}
+
+@ public
+fn tuple_elem_ty(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id,
+    int idx
+) → int {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "tuple" then return -1
+
+    let int slot ← idx + 1
+
+    if slot ≺ 1 or slot ≽ hir.kid_count(htree, nid) then return -1
+
+    return hir.parse_int_atom(htree, hir.kid_at(htree, nid, slot))
+}
+
+@ public
+fn emit_tuple_ctor_prep(mut es.FnState st, mb.WasmModule mod, int count) → int {
+    let int tup_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.i32_const(count)
+    st.call(mod.imp_tuple_new)
+    st.local_set(tup_loc)
+    return tup_loc
+}
+
+@ public
+fn emit_tuple_slot_store(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int tup_loc,
+    int idx,
+    string elem_kind
+) → void {
+    let int val_loc ← st.alloc_local(-1, binary.VAL_I64)
+    ej.emit_pack_raw_i64(mut st, elem_kind)
+    st.local_set(val_loc)
+    st.local_get(tup_loc)
+    st.i32_const(idx)
+    st.local_get(val_loc)
+    st.i32_const(es.host_kind_code(elem_kind))
+    st.call(mod.imp_tuple_set)
+}
+
+@ public
+fn emit_tuple_index_tail(mut es.FnState st, mb.WasmModule mod, string res_kind) → void {
+    st.op(binary.OP_I32_WRAP_I64)
+    st.call(mod.imp_tuple_get)
+    ej.emit_unpack_raw_i64(mut st, res_kind)
+}
+
+@ public
+fn complex_binop_code(string op) → int {
+    switch op {
+        case "add" { return 0 }
+        case "sub" { return 1 }
+        case "mul" { return 2 }
+        case "div", "true-div" { return 3 }
+        default { return -1 }
+    }
+}
+
+@ public
+fn complex_method_code(string mname) → int {
+    switch mname {
+        case "conj" { return 5 }
+        case "exp" { return 6 }
+        case "ln" { return 7 }
+        case "sqrt" { return 8 }
+        case "sin" { return 9 }
+        case "cos" { return 10 }
+        default { return -1 }
+    }
+}
+
+@ public
+fn emit_complex_part(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string fname) → void {
+    if fname ≡ "re" {
+        st.i32_const(0)
+        st.call(mod.imp_complex_part)
+        return
+    }
+
+    if fname ≡ "im" {
+        st.i32_const(1)
+        st.call(mod.imp_complex_part)
+        return
+    }
+
+    err.set_err("wasm_unknown_field", fname, «unknown complex field: §»(fname))
+}
+
+@ public
+fn emit_complex_method_tail(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname) → void {
+    if mname ≡ "abs" or mname ≡ "norm" {
+        st.call(mod.imp_complex_abs)
+        return
+    }
+
+    let int code ← complex_method_code(mname)
+
+    if code ≽ 0 {
+        let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.local_set(a_loc)
+        st.i32_const(code)
+        st.local_get(a_loc)
+        st.i32_const(0)
+        st.call(mod.imp_complex_op)
+        return
+    }
+
+    err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on complex»(mname))
+}
+
+@ public
+fn find_complex_field_expr(sexp.Tree htree, int entries_node, string target_name) → int {
+    let list<int> eks ← hir.kids_or_empty(htree, entries_node)
+
+    for range 1 ‥ eks.length() let i {
+        let int entry ← eks[i]
+        let list<int> fks ← hir.kids_or_empty(htree, entry)
+
+        if fks.length() ≺ 3 then continue
+
+        let int k_node ← fks[1]
+        let string key ← when hir.kid_count(htree, k_node) ≽ 2 then hir.string_atom_text(htree, hir.kid_at(htree, k_node, 1)) else hir.string_atom_text(htree, k_node)
+
+        if key ≡ target_name then return fks[2]
+    }
+
+    return -1
+}
+
+@ public
+fn qstack_arith_code(string op) → int {
+    switch op {
+        case "add" { return 0 }
+        case "sub" { return 1 }
+        case "mul" { return 2 }
+        case "div" { return 3 }
+        case "mod" { return 4 }
+        case "hadamard" { return 5 }
+        case "true-div", "hadamard-div" { return 6 }
+        default { return -1 }
+    }
+}
+
+@ public
+fn emit_extra_empty(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int ty_id,
+    string k
+) → bool {
+    if k ≡ "queue" or k ≡ "stack" {
+        let int elem_ty ← container_elem_ty(htree, type_nodes, mut resolved_types, ty_id)
+        let string ek ← when elem_ty ≺ 0 then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
+        let int cap ← container_cap(htree, root_node, type_nodes, mut resolved_types, ty_id)
+        st.i32_const(when k ≡ "stack" then 1 else 0)
+        st.i32_const(es.host_kind_code(ek))
+        st.i32_const(cap)
+        st.call(mod.imp_qstack_new)
+        return true
+    }
+
+    if k ≡ "heap" {
+        let int elem_ty ← container_elem_ty(htree, type_nodes, mut resolved_types, ty_id)
+        let string ek ← when elem_ty ≺ 0 then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
+        let int cap ← container_cap(htree, root_node, type_nodes, mut resolved_types, ty_id)
+        let int dc ← heap_desc_and_cmp(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id)
+        st.i32_const(es.host_kind_code(ek))
+        st.i32_const(cap)
+        st.i32_const(dc)
+        st.call(mod.imp_heap_new)
+        return true
+    }
+
+    return false
+}
+
+@ public
+fn emit_qstack_conversion(mut es.FnState st, mb.WasmModule mod, string sk, string tk) → bool {
+    if sk ≡ "array" and tk ≡ "queue" {
+        st.i32_const(0)
+        st.call(mod.imp_qstack_from_list)
+        return true
+    }
+
+    if sk ≡ "array" and tk ≡ "stack" {
+        st.i32_const(1)
+        st.call(mod.imp_qstack_from_list)
+        return true
+    }
+
+    if (sk ≡ "queue" or sk ≡ "stack") and tk ≡ "array" {
+        st.call(mod.imp_qstack_to_list)
+        return true
+    }
+
+    return false
+}
+
+@ public
+fn emit_qstack_push_tail(mut es.FnState st, mb.WasmModule mod, string elem_kind) → void {
+    ej.emit_pack_raw_i64(mut st, elem_kind)
+    st.call(mod.imp_qstack_push)
+    es.emit_post_failable_check(mut st, mod, 0)
+}
+
+@ public
+fn emit_qstack_method_noarg(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string rkind, string mname) → void {
+    if mname ≡ "longitudo" or mname ≡ "length" {
+        st.call(mod.imp_array_length)
+        return
+    }
+
+    if mname ≡ "inanis" or mname ≡ "isempty" {
+        st.call(mod.imp_array_is_empty)
+        return
+    }
+
+    if (rkind ≡ "queue" and (mname ≡ "decapita" or mname ≡ "remove_first")) or (rkind ≡ "stack" and (mname ≡ "detrahe" or mname ≡ "remove_last")) {
+        st.call(mod.imp_qstack_pop)
+        return
+    }
+
+    err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on §»(mname, rkind))
+}
+
+@ public
+fn emit_heap_push_tail(mut es.FnState st, mb.WasmModule mod, string elem_kind) → void {
+    ej.emit_pack_raw_i64(mut st, elem_kind)
+    st.call(mod.imp_heap_push)
+    es.emit_post_failable_check(mut st, mod, 0)
+}
+
+@ public
+fn emit_heap_method_noarg(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname) → void {
+    switch mname {
+        case "exime", "pop" { st.call(mod.imp_heap_pop) }
+        case "inspice", "peek" { st.call(mod.imp_heap_peek) }
+        case "longitudo", "length" { st.call(mod.imp_array_length) }
+        case "inanis", "isempty" { st.call(mod.imp_array_is_empty) }
+        default { err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on heap»(mname)) }
+    }
+}
+
+@ public
+fn emit_complex_neg(mut es.FnState st, mb.WasmModule mod) → void {
+    let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.local_set(a_loc)
+    st.i32_const(4)
+    st.local_get(a_loc)
+    st.i32_const(0)
+    st.call(mod.imp_complex_op)
+}
+
+@ public
+fn emit_complex_binop_tail(mut es.FnState st, mb.WasmModule mod, int cop) → void {
+    let int b_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.local_set(b_loc)
+    st.local_set(a_loc)
+    st.i32_const(cop)
+    st.local_get(a_loc)
+    st.local_get(b_loc)
+    st.call(mod.imp_complex_op)
+}
+
+@ public
+fn emit_marked_expr_tail(sexp.Tree htree, mut es.FnState st, mb.WasmModule mod, string mark, string ik) → void {
+    if mark ≡ "copy" and (ik ≡ "array" or ik ≡ "queue" or ik ≡ "stack" or ik ≡ "heap" or ik ≡ "map" or ik ≡ "set" or ik ≡ "struct") {
+        let int copy_tmp ← st.alloc_local(-1, binary.VAL_I32)
+        st.local_set(copy_tmp)
+        st.local_get(copy_tmp)
+        st.i64_const(0)
+        st.local_get(copy_tmp)
+        st.call(mod.imp_array_length)
+        st.call(mod.imp_array_slice)
+    }
+}
+
+@ public
+fn emit_qstack_binary_tail(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int op_code,
+    string lk,
+    string rk,
+    bool elem_is_float
+) → void {
+    let bool a_col ← lk ≡ "queue" or lk ≡ "stack"
+    let bool b_col ← rk ≡ "queue" or rk ≡ "stack"
+    let int b_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int a_loc ← st.alloc_local(-1, binary.VAL_I64)
+
+    if b_col {
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+    elif elem_is_float {
+        if rk ≡ "int" {
+            st.op(binary.OP_F64_CONVERT_I64_S)
+        }
+
+        st.op(binary.OP_I64_REINTERPRET_F64)
+    }
+
+    st.local_set(b_loc)
+
+    if a_col {
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+    elif elem_is_float {
+        if lk ≡ "int" {
+            st.op(binary.OP_F64_CONVERT_I64_S)
+        }
+
+        st.op(binary.OP_I64_REINTERPRET_F64)
+    }
+
+    st.local_set(a_loc)
+    st.i32_const(op_code)
+    st.local_get(a_loc)
+    st.local_get(b_loc)
+    st.i32_const(when a_col then 1 else 0)
+    st.i32_const(when b_col then 1 else 0)
+    st.i32_const(when elem_is_float then 1 else 0)
+    st.call(mod.imp_qstack_arith)
+}

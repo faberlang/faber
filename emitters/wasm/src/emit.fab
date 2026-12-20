@@ -16,6 +16,8 @@ import from "./emit_collections" let ecol
 
 import from "./emit_console_routes" let ecr
 
+import from "./emit_extra_types" let eet
+
 import from "./emit_graph" let eg
 
 import from "./emit_higher_order" let eho
@@ -1111,6 +1113,7 @@ class WasmEmitter {
             case "continue" { self.emit_continue(mut st) }
             case "assign" { self.emit_assign(mut st, body, false) }
             case "sink-into" { self.emit_sink_into(mut st, body) }
+            case "copy-into" { self.emit_sink_into(mut st, body) }
             default {
                 self.emit_expr(mut st, expr_node)
 
@@ -1334,8 +1337,8 @@ class WasmEmitter {
         let bool is_str ← ikind ≡ "string"
         let bool is_str_cur ← ikind ≡ "cursor-string"
 
-        if ikind ≢ "array" and ikind ≢ "set" and ¬is_str and ¬is_str_cur {
-            self.set_err("wasm_unsupported_for_not_yet", "for-from", "for-from iteration is currently supported on lists, maps, sets, strings, and ranges only")
+        if ikind ≢ "array" and ikind ≢ "set" and ikind ≢ "queue" and ikind ≢ "stack" and ¬is_str and ¬is_str_cur {
+            self.set_err("wasm_unsupported_for_not_yet", "for-from", "for-from iteration is currently supported on lists, maps, sets, queues, stacks, strings, and ranges only")
             return
         }
 
@@ -2268,6 +2271,48 @@ class WasmEmitter {
             case "map-fields" { self.emit_map_fields(mut st, body, ty_id) }
             case "reduction" { self.emit_reduction(mut st, body, ty_id) }
             case "carried-reduce" { self.emit_carried_reduce(mut st, body, ty_id) }
+            case "tuple" {
+                let list<int> tks ← hir.kids_or_empty(self.htree, body)
+                let int elems_node ← when tks.length() ≽ 2 then tks[1] else -1
+                let int types_node ← when tks.length() ≽ 3 then tks[2] else -1
+                let list<int> eks ← hir.kids_or_empty(self.htree, elems_node)
+                let int count ← eks.length() - 1
+                let int tup_loc ← eet.emit_tuple_ctor_prep(mut st, self.mod, when count ≻ 0 then count else 0)
+                let list<int> tys ← when types_node ≽ 0 and ¬hir.is_nil(self.htree, types_node) then hir.kids_or_empty(self.htree, types_node) else []
+
+                for range 1 ‥ eks.length() let i {
+                    let int en ← eks[i]
+                    let int slot_ty ← when i ≺ tys.length() then hir.parse_int_atom(self.htree, tys[i]) else eet.tuple_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, ty_id, i - 1)
+                    let int opt_c ← self.option_target_code(self.cur_unit, slot_ty)
+                    self.emit_expr_opt(mut st, en, opt_c)
+                    let string ek ← when slot_ty ≽ 0 then self.type_kind(slot_ty) else self.type_kind(self.expr_type(en))
+                    eet.emit_tuple_slot_store(mut st, self.mod, tup_loc, i - 1, ek)
+                }
+
+                st.local_get(tup_loc)
+                self.emit_wrap_if_option(mut st, ty_id, "tuple")
+            }
+            case "marked" {
+                let list<int> mks ← hir.kids_or_empty(self.htree, body)
+
+                if mks.length() ≽ 3 {
+                    self.emit_expr(mut st, mks[2])
+                    eet.emit_marked_expr_tail(self.htree, mut st, self.mod, hir.atom_text(self.htree, mks[1]), self.type_kind(self.expr_type(mks[2])))
+                }
+            }
+            case "ref" {
+                let list<int> rks ← hir.kids_or_empty(self.htree, body)
+
+                if rks.length() ≽ 3 then self.emit_expr(mut st, rks[2])
+            }
+            case "deref" {
+                let list<int> dks ← hir.kids_or_empty(self.htree, body)
+
+                if dks.length() ≽ 2 then self.emit_expr(mut st, dks[1])
+            }
+            case "struct-literal" {
+                self.emit_struct_literal_node(mut st, body, ty_id)
+            }
             case "carried-reduction" { self.set_err("wasm_unsupported_reduction_not_yet", "carried-reduction", "undesugared carried-reduction node is not yet supported by faber-emit-wasm") }
             case "scan" { self.set_err("wasm_unsupported_scan_not_yet", "scan", "tensor scan expressions are not yet supported by faber-emit-wasm") }
             case "read-all" { st.call(self.mod.imp_console_read_all) }
@@ -2783,6 +2828,13 @@ class WasmEmitter {
         let string tk ← self.type_kind(ty_id)
         let string ek ← when tk ≡ "option" then self.option_elem_kind(ty_id) else tk
 
+        if ek ≡ "complex" and op ≡ "neg" {
+            self.emit_expr(mut st, ks[2])
+            eet.emit_complex_neg(mut st, self.mod)
+            self.emit_wrap_if_option(mut st, ty_id, "complex")
+            return
+        }
+
         if ek ≡ "wide" and (op ≡ "neg" or op ≡ "bit-not") {
             st.i64_const(when op ≡ "neg" then 0 else -2)
             self.emit_wide_operand(mut st, ks[2])
@@ -2896,6 +2948,33 @@ class WasmEmitter {
             return
         }
 
+        if tk ≡ "complex" and rtk ≡ "complex" {
+            let int cop ← eet.complex_binop_code(op)
+
+            if cop ≽ 0 {
+                self.emit_expr(mut st, lhs_node)
+                self.emit_expr(mut st, rhs_node)
+                eet.emit_complex_binop_tail(mut st, self.mod, cop)
+                self.emit_wrap_if_option(mut st, res_ty_id, "complex")
+                return
+            }
+        }
+
+        if tk ≡ "queue" or tk ≡ "stack" or rtk ≡ "queue" or rtk ≡ "stack" {
+            let int qop ← eet.qstack_arith_code(op)
+
+            if qop ≽ 0 {
+                let int col_ty ← when tk ≡ "queue" or tk ≡ "stack" then lty else rty
+                let int ety ← eet.container_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, col_ty)
+                let bool is_f ← (ety ≽ 0 and self.type_kind(ety) ≡ "float") or qop ≡ 6
+                self.emit_expr(mut st, lhs_node)
+                self.emit_expr(mut st, rhs_node)
+                eet.emit_qstack_binary_tail(mut st, self.mod, qop, tk, rtk, is_f)
+                self.emit_wrap_if_option(mut st, res_ty_id, when tk ≡ "queue" or tk ≡ "stack" then tk else rtk)
+                return
+            }
+        }
+
         if op ≡ "true-div" {
             self.emit_true_div_binary(mut st, lhs_node, rhs_node, lty, rty, tk, rtk, res_ty_id)
             return
@@ -2971,7 +3050,7 @@ class WasmEmitter {
 
                 if ¬es.is_comparison_op(op) then self.mask_word(mut st, self.word_width(res_ty_id))
             }
-            case "enum", "option", "regex", "match", "struct", "array", "map", "set", "range", "json", "value", "instant" { self.emit_enum_binop(mut st, op) }
+            case "enum", "option", "regex", "match", "struct", "array", "map", "set", "range", "json", "value", "instant", "tuple", "complex", "queue", "stack" { self.emit_enum_binop(mut st, op) }
             default {
                 self.set_err("wasm_unsupported_binop_not_yet", «§ §»(tk, op), «unsupported binary op `§` on type kind `§`»(op, tk))
                 return
@@ -3715,6 +3794,8 @@ class WasmEmitter {
 
         if ej.emit_json_or_value_conversion(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, src_ty, target_ty, sk, tk) then return
 
+        if eet.emit_qstack_conversion(mut st, self.mod, sk, tk) then return
+
         let string dst_opt_ek ← when tk ≡ "option" and sk ≢ "option" then self.option_elem_kind(target_ty) else ""
         mut es.EmitErr err ← es.new_emit_err()
         eso.emit_conversion_cast_full(
@@ -3942,6 +4023,46 @@ class WasmEmitter {
 
         if rkind ≡ "match" {
             self.emit_match_method(mut st, recv, mname, aks)
+            return
+        }
+
+        if rkind ≡ "complex" {
+            self.emit_expr(mut st, recv)
+            mut es.EmitErr err ← es.new_emit_err()
+            eet.emit_complex_method_tail(mut st, self.mod, mut err, mname)
+            self.sync_err(err)
+            return
+        }
+
+        if rkind ≡ "queue" or rkind ≡ "stack" {
+            self.emit_expr(mut st, recv)
+
+            if (mname ≡ "appende" or mname ≡ "append") and aks.length() ≽ 2 {
+                let int ety ← eet.container_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, recv_ty)
+                self.emit_arg_value(mut st, aks[1])
+                eet.emit_qstack_push_tail(mut st, self.mod, when ety ≺ 0 then "int" else self.type_kind(ety))
+                return
+            }
+
+            mut es.EmitErr err ← es.new_emit_err()
+            eet.emit_qstack_method_noarg(mut st, self.mod, mut err, rkind, mname)
+            self.sync_err(err)
+            return
+        }
+
+        if rkind ≡ "heap" {
+            self.emit_expr(mut st, recv)
+
+            if (mname ≡ "inice" or mname ≡ "push") and aks.length() ≽ 2 {
+                let int ety ← eet.container_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, recv_ty)
+                self.emit_arg_value(mut st, aks[1])
+                eet.emit_heap_push_tail(mut st, self.mod, when ety ≺ 0 then "int" else self.type_kind(ety))
+                return
+            }
+
+            mut es.EmitErr err ← es.new_emit_err()
+            eet.emit_heap_method_noarg(mut st, self.mod, mut err, mname)
+            self.sync_err(err)
             return
         }
 
@@ -4618,6 +4739,20 @@ class WasmEmitter {
     }
 
     fn emit_sink_into(mut es.FnState st, int sink_node) → void {
+        let list<int> sks ← hir.kids_or_empty(self.htree, sink_node)
+
+        if sks.length() ≽ 3 {
+            let int tgt_ty ← self.expr_type(sks[1])
+
+            if self.type_kind(tgt_ty) ≡ "heap" {
+                let int ety ← eet.container_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, tgt_ty)
+                self.emit_expr(mut st, sks[1])
+                self.emit_expr(mut st, sks[2])
+                eet.emit_heap_push_tail(mut st, self.mod, when ety ≺ 0 then "int" else self.type_kind(ety))
+                return
+            }
+        }
+
         mut es.EmitErr err ← es.new_emit_err()
         let int val_node ← eha.validate_console_sink(self.htree, self.units, self.cur_unit, mut err, sink_node)
         self.sync_err(err)
@@ -4658,7 +4793,7 @@ class WasmEmitter {
         let string akind ← self.type_kind(ty_id)
         self.emit_expr(mut st, aexpr)
 
-        if akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or akind ≡ "map" or akind ≡ "set" {
+        if akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or akind ≡ "map" or akind ≡ "set" or akind ≡ "tuple" or akind ≡ "complex" or akind ≡ "queue" or akind ≡ "stack" or akind ≡ "heap" or akind ≡ "range" {
             ej.emit_display_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, ty_id, akind)
             st.call(self.mod.imp_diagnostic_nota_ptr)
             return
@@ -5000,7 +5135,7 @@ class WasmEmitter {
                 return
             }
         }
-        elif akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or akind ≡ "map" or akind ≡ "set" {
+        elif akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or akind ≡ "map" or akind ≡ "set" or akind ≡ "tuple" or akind ≡ "complex" or akind ≡ "queue" or akind ≡ "stack" or akind ≡ "heap" or akind ≡ "range" {
             let int ty_id ← self.expr_type(aexpr)
             ej.emit_display_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, ty_id, akind)
             return
@@ -5074,10 +5209,38 @@ class WasmEmitter {
         }
 
         if sidx ≺ 0 {
+            if self.type_kind(ty_id) ≡ "complex" {
+                self.emit_complex_ctor(mut st, ty_id, fields_node, res_ty_id)
+                return
+            }
+
             self.set_err("wasm_unsupported_ascribe_not_yet", "ascribe", "ascribe on non-struct type is not supported")
             return
         }
 
+        self.emit_struct_ctor_call(mut st, sidx, fields_node, res_ty_id)
+    }
+
+    fn emit_complex_ctor(mut es.FnState st, int ty_id, int fields_node, int res_ty_id) → void {
+        self.emit_opt_f64_field(mut st, eet.find_complex_field_expr(self.htree, fields_node, "re"))
+        self.emit_opt_f64_field(mut st, eet.find_complex_field_expr(self.htree, fields_node, "im"))
+        st.i32_const(when eet.is_cf32(self.htree, self.type_nodes, mut self.resolved_types, ty_id) then 1 else 0)
+        st.call(self.mod.imp_complex_new)
+        self.emit_wrap_if_option(mut st, res_ty_id, "complex")
+    }
+
+    fn emit_opt_f64_field(mut es.FnState st, int expr_node) → void {
+        if expr_node ≺ 0 {
+            eo.emit_f64_const(mut st, 0)
+            return
+        }
+
+        self.emit_expr(mut st, expr_node)
+
+        if self.type_kind(self.expr_type(expr_node)) ≡ "int" then st.op(binary.OP_F64_CONVERT_I64_S)
+    }
+
+    fn emit_struct_ctor_call(mut es.FnState st, int sidx, int fields_node, int res_ty_id) → void {
         let mb.StructMeta sm ← self.mod.structs[sidx]
         let list<int> ordered_exprs ← eso.collect_ascribe_field_exprs(self.htree, sm, fields_node)
 
@@ -5148,6 +5311,15 @@ class WasmEmitter {
         }
 
         let int obj_ty ← when obj_kn ≽ 4 then hir.parse_int_atom(self.htree, hir.kid_at(self.htree, obj_node, 3)) else -1
+
+        if self.type_kind(obj_ty) ≡ "complex" {
+            self.emit_expr(mut st, obj_node)
+            mut es.EmitErr err ← es.new_emit_err()
+            eet.emit_complex_part(mut st, self.mod, mut err, fname)
+            self.sync_err(err)
+            return
+        }
+
         let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(obj_ty))
 
         if sidx ≺ 0 {
@@ -5390,8 +5562,24 @@ class WasmEmitter {
         self.set_err("wasm_unsupported_expr_not_yet", "optional-chain", "unsupported optional-chain step")
     }
 
+    fn emit_struct_literal_node(mut es.FnState st, int lit_node, int res_ty_id) → void {
+        if hir.kid_count(self.htree, lit_node) ≺ 3 then return
+
+        let int sidx ← self.resolve_struct_idx(self.cur_unit, hir.decode_def_id(self.htree, hir.kid_at(self.htree, lit_node, 1)))
+
+        if sidx ≺ 0 {
+            self.set_err("wasm_unknown_struct", "struct-literal", "struct literal for unknown struct")
+            return
+        }
+
+        self.emit_struct_ctor_call(mut st, sidx, hir.kid_at(self.htree, lit_node, 2), res_ty_id)
+    }
+
     fn emit_empty(mut es.FnState st, int ty_id) → void {
         let string k ← self.type_kind(ty_id)
+
+        if eet.emit_extra_empty(self.htree, self.units[self.cur_unit].root_node, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, self.mod, ty_id, k) then return
+
         mut int ek ← 0
         mut int vk ← 0
 
@@ -5601,6 +5789,13 @@ class WasmEmitter {
             }
 
             ecol.emit_index_map_get_tail(mut st, self.mod, rk)
+            return
+        }
+
+        if ckind ≡ "tuple" {
+            self.emit_expr(mut st, ks[1])
+            self.emit_int_operand(mut st, ks[2])
+            eet.emit_tuple_index_tail(mut st, self.mod, self.type_kind(res_ty))
             return
         }
 
