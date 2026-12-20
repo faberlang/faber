@@ -24,7 +24,7 @@
 //!   budget exhaustion, or other cache I/O failures never fail a valid build.
 
 #[cfg(feature = "hir-fhir")]
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "hir-fhir")]
 use std::path::{Path, PathBuf};
 
@@ -40,9 +40,12 @@ use radix::program::ir_cache::{
     PreflightAdmissionFacts, ProducerIdentity, ProviderCarriageMode, PublishPackageResult,
     ReaderPackFingerprint, STORE_RELATIVE_ROOT, Sha256Hex, SourcePolicyInputs, StorageBudget,
     StoreFaultPolicy, TargetPolicyInputs, TierLoweringPolicy, TierPolicy, TierProfile,
-    TierSchemaSpec, ValidatedModuleDocument, ValidatedPackagePublishInput,
-    WholePackageBuildOutcome, WholePackageReuseRequest, evaluate_exact_hit, load_validated_package,
-    measure_store_bytes_if_exists, publish_validated_package,
+    TierSchemaSpec, TransportReuseEvidence, TransportReuseKey, TransportReuseVerdict,
+    ValidatedModuleDocument, ValidatedPackagePublishInput, WholePackageBuildOutcome,
+    WholePackageReuseRequest, compute_own_unit_wire_digest,
+    compute_retained_provider_closure_digest, evaluate_exact_hit, evaluate_module_transport_reuse,
+    load_validated_package, load_validated_package_metadata, measure_store_bytes_if_exists,
+    publish_validated_package, read_reusable_module_blob,
 };
 use radix::program::ir_cache::{CacheControlMode, WASM_TARGET_NAME};
 #[cfg(feature = "hir-fhir")]
@@ -152,6 +155,7 @@ pub(super) struct CapturedModuleDocument {
     pub(super) segments: Vec<String>,
     pub(super) document: String,
     pub(super) providers: Vec<PersistedProviderBinding>,
+    pub(super) transport_reuse: Option<TransportReuseEvidence>,
 }
 
 /// Cold-path package facts captured during `prepare_with_options` for post-success publication.
@@ -213,6 +217,250 @@ impl PreparedCacheCapture {
 #[cfg(feature = "hir-fhir")]
 pub(super) fn cache_store_root(package_root: &Path) -> PathBuf {
     package_root.join(STORE_RELATIVE_ROOT)
+}
+
+/// Pinned baseline generation metadata backing per-module transport reuse (`#338`).
+#[cfg(feature = "hir-fhir")]
+pub(super) struct PinnedTransportReuseBaseline {
+    pinned: radix::program::ir_cache::PinnedGeneration,
+    admission_record: radix::program::ir_cache::PersistedPackageAdmissionRecord,
+}
+
+#[cfg(feature = "hir-fhir")]
+impl PinnedTransportReuseBaseline {
+    fn lookup<'a>(
+        &'a self,
+        source: &str,
+    ) -> Option<(
+        &'a radix::program::ir_cache::PersistedModuleEntry,
+        &'a radix::program::ir_cache::ModuleArtifactRecord,
+    )> {
+        let entry = self
+            .admission_record
+            .manifest_metadata
+            .modules
+            .iter()
+            .find(|candidate| candidate.source == source)?;
+        let artifact = self.pinned.manifest().artifacts.iter().find(|candidate| {
+            candidate.module.source_path == source && candidate.tier == ArtifactTier::Hir
+        })?;
+        Some((entry, artifact))
+    }
+}
+
+/// Per-prepare session coordinating per-module transport reuse lookups and evidence capture.
+///
+/// Even when no baseline generation is available (first cold run), this session still computes
+/// [`TransportReuseEvidence`] for every clean module so the published generation can authorize
+/// partial reuse on subsequent edits.
+#[cfg(feature = "hir-fhir")]
+pub(super) struct TransportReuseSession {
+    baseline: Option<PinnedTransportReuseBaseline>,
+    policy_digest: Sha256Hex,
+    encoding: PayloadEncoding,
+    hir_schema_version: u32,
+    wire_shape_hash: u64,
+    host_float_widen: bool,
+    init_mode: HirInitMode,
+    supports_rational: bool,
+    carriage_mode: ProviderCarriageMode,
+    provider_digest_memo: BTreeMap<usize, String>,
+}
+
+#[cfg(feature = "hir-fhir")]
+impl TransportReuseSession {
+    /// Open a per-module transport reuse session for a Wasm HIR-only package invocation.
+    ///
+    /// Returns `None` when the route or capabilities are ineligible for v1 publication/reuse
+    /// (for example full carriage or non-HIR tiers). Missing, corrupt, or policy-mismatched
+    /// baseline generations fail closed to `baseline: None` while still allowing fresh evidence
+    /// capture for eligible cold runs.
+    pub(super) fn open(
+        input: &str,
+        route: PackageRouteKind,
+        caps: &Capabilities,
+        library_home: Option<&Path>,
+    ) -> Option<Self> {
+        if !is_v1_route_candidate(WASM_TARGET_NAME, true, false, false, false)
+            || !caps.package_omit_local_providers
+            || !is_hir_only_capabilities(caps)
+        {
+            return None;
+        }
+        let input_path = faber_cli::package::absolutize_path(Path::new(input));
+        let spec = faber_cli::package::discover_package(&input_path).ok()?;
+        let (package_id, _name, _kind, edition) = package_identity(&spec).ok()?;
+        let config = build_analysis_config(&input_path, library_home);
+        let live_policy = build_effective_policy(route, &edition, caps, &config).ok()?;
+        let policy_digest = live_policy.compute_digest().ok()?;
+        let encoding = if caps.package_compact_hir {
+            PayloadEncoding::CompactText
+        } else {
+            PayloadEncoding::Text
+        };
+        let hir_schema_version = caps
+            .input_tiers
+            .iter()
+            .find(|req| req.tier == Tier::Hir)
+            .map_or(0, |req| req.schema_version);
+        if hir_schema_version == 0 || hir_schema_version != radix_hir_fhir::SCHEMA_VERSION {
+            return None;
+        }
+
+        let baseline = open_baseline_metadata(
+            &spec.package_root,
+            &package_id,
+            route,
+            &policy_digest,
+            caps.supports_rational,
+        );
+        Some(Self {
+            baseline,
+            policy_digest,
+            encoding,
+            hir_schema_version,
+            wire_shape_hash: radix_hir_fhir::wire_shape_hash(),
+            host_float_widen: caps.host_float_widen,
+            init_mode: HirInitMode::Eager,
+            supports_rational: caps.supports_rational,
+            carriage_mode: ProviderCarriageMode::OmitCarried,
+            provider_digest_memo: BTreeMap::new(),
+        })
+    }
+
+    /// Compute complete [`TransportReuseEvidence`] for one freshly analyzed module.
+    pub(super) fn compute_module_evidence(
+        &mut self,
+        source_path: &str,
+        unit: &radix::module::driver::AnalyzedModule,
+        omitted_providers: &BTreeSet<String>,
+        local_edges: BTreeMap<String, String>,
+        external_providers: Vec<PersistedProviderBinding>,
+    ) -> Option<TransportReuseEvidence> {
+        let relative_path = portable_relative_path(source_path);
+        let own_unit_digest = compute_own_unit_wire_digest(unit, "", &relative_path).ok()?;
+        let omitted_opt = match self.carriage_mode {
+            ProviderCarriageMode::OmitCarried => Some(omitted_providers),
+            ProviderCarriageMode::IncludeCarried | ProviderCarriageMode::NotApplicable => None,
+        };
+        let retained_provider_closure_digest = compute_retained_provider_closure_digest(
+            &unit.provider_units,
+            omitted_opt,
+            &mut self.provider_digest_memo,
+        )
+        .ok()?;
+        let key = TransportReuseKey {
+            schema_version: radix::program::ir_cache::TRANSPORT_REUSE_SCHEMA_VERSION,
+            encoding: self.encoding,
+            tier: ArtifactTier::Hir,
+            hir_schema_version: self.hir_schema_version,
+            wire_shape_hash: self.wire_shape_hash,
+            host_float_widen: self.host_float_widen,
+            init_mode: self.init_mode,
+            supports_rational: self.supports_rational,
+            policy_digest: self.policy_digest.clone(),
+            carriage_mode: self.carriage_mode,
+            omitted_providers: omitted_providers.clone(),
+            source_path: source_path.to_owned(),
+            relative_path,
+            local_edges,
+            external_providers,
+            own_unit_digest,
+            retained_provider_closure_digest,
+        };
+        TransportReuseEvidence::build(key).ok()
+    }
+
+    /// Attempt to reuse verified cached `.fab` bytes for one module (strictly fail-closed).
+    pub(super) fn try_reuse_module(
+        &self,
+        warning_free: bool,
+        source_path: &str,
+        evidence: &TransportReuseEvidence,
+    ) -> Option<Vec<u8>> {
+        if !warning_free {
+            return None;
+        }
+        let baseline = self.baseline.as_ref()?;
+        if !self.supports_rational
+            && (!baseline.admission_record.admission.rational_checked
+                || baseline.admission_record.admission.rational_supported)
+        {
+            return None;
+        }
+        let (entry, artifact) = baseline.lookup(source_path)?;
+        match evaluate_module_transport_reuse(warning_free, Some(entry), &evidence.key) {
+            TransportReuseVerdict::Hit { digest } => {
+                let bytes =
+                    read_reusable_module_blob(&baseline.pinned, artifact, source_path).ok()?;
+                if bytes.len() as u64 != digest.byte_len {
+                    return None;
+                }
+                Some(bytes)
+            }
+            TransportReuseVerdict::Miss { .. } => None,
+        }
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn open_baseline_metadata(
+    package_root: &Path,
+    package_id: &PackageInstanceId,
+    route: PackageRouteKind,
+    policy_digest: &Sha256Hex,
+    supports_rational: bool,
+) -> Option<PinnedTransportReuseBaseline> {
+    let store = GenerationStore::new(cache_store_root(package_root));
+    let managed = ManagedCache::new(
+        store,
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::FailOpen,
+    );
+    let pinned = match managed.open_pinned_generation() {
+        Ok(CacheOpOutcome::Completed(Some(pinned))) => pinned,
+        Ok(CacheOpOutcome::Completed(None) | CacheOpOutcome::Degraded(_)) | Err(_) => {
+            return None;
+        }
+    };
+    let metadata = match load_validated_package_metadata(&pinned) {
+        Ok(metadata) => metadata,
+        Err(_) => {
+            drop(pinned);
+            return None;
+        }
+    };
+    let record = &metadata.admission_record;
+    if record.exact_key.package != *package_id
+        || record.manifest_metadata.target != WASM_TARGET_NAME
+        || record.manifest_metadata.route != route
+        || record.policy.digest != *policy_digest
+        || record.exact_key.capabilities.supports_rational != supports_rational
+        || !record.admission.warning_free
+        || record.admission.error_count > 0
+        || record.admission.warning_count > 0
+        || !record.admission.hir_validated
+    {
+        drop(pinned);
+        return None;
+    }
+    Some(PinnedTransportReuseBaseline {
+        pinned,
+        admission_record: metadata.admission_record,
+    })
+}
+
+#[cfg(feature = "hir-fhir")]
+fn portable_relative_path(name: &str) -> String {
+    if name == "-" || name == "<stdin>" {
+        return "<stdin>".to_owned();
+    }
+    Path::new(name)
+        .file_name()
+        .and_then(|file| file.to_str())
+        .unwrap_or(name)
+        .to_owned()
 }
 
 /// Attempt to serve a verified exact whole-package hit before preflight analysis.
@@ -548,6 +796,7 @@ fn publish_after_cold_prepare_checked(
             encoding,
             profile: profile.clone(),
             providers: module.providers.clone(),
+            transport_reuse: module.transport_reuse.clone(),
         });
     }
 

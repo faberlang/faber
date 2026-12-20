@@ -1,0 +1,120 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Bounded extraction wrapper (`charon-extract`) in pure Faber.
+# Isolates the wrapped extraction command in its own Unix process group, polls
+# elapsed wall time, summed group RSS, and staged output size, terminates only
+# the owned group on limit breach or cancellation, promotes staged output
+# atomically only on clean completion, and labels partial output unusable.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "./cli"
+
+import from "./monitor"
+
+import from "./report"
+
+fn fail_usage(string message) → never {
+    let string line ← report.error_envelope_to_json("cli", "invalid_arguments", message)
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(report.EXIT_USAGE)
+}
+
+fn fail_io(string message) → never {
+    let string line ← report.error_envelope_to_json("intake", "invalid_output_path", message)
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(report.EXIT_IO_ERROR)
+}
+
+fn validate_output_parent(string out_path) → string ∪ none {
+    let string parent_dir ← fs.parent(out_path)
+
+    if parent_dir.length() ≡ 0 or parent_dir ≡ "." {
+        return null
+    }
+
+    if ¬ fs.exists(parent_dir) or ¬ fs.is_directory(parent_dir) {
+        return "output parent directory does not exist: §"(parent_dir)
+    }
+
+    return null
+}
+
+main {
+    let list<string> args ← process.argv()
+    let cli.ParseResult parsed ← cli.parse_args(args)
+    let string ∪ none parse_err ← parsed.error_message
+
+    if parse_err ≢ null {
+        fail_usage(parse_err)
+    }
+
+    let cli.CliOptions ∪ none opts ← parsed.options
+
+    if opts ≡ null {
+        fail_usage("failed to parse arguments")
+    }
+
+    if opts.mode ≡ "help" {
+        do {
+            console.write_line(cli.usage_text())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(report.EXIT_OK)
+    }
+
+    let string ∪ none parent_err ← validate_output_parent(opts.out_path)
+
+    if parent_err ≢ null {
+        fail_io(parent_err)
+    }
+
+    let report.RunReport rep ← monitor.run_bounded(opts)
+    let string json_line ← report.report_to_json(rep)
+    let string ∪ none report_path ← opts.report_path
+
+    if report_path ≢ null {
+        do {
+            report.write_json_durably(report_path, json_line)
+        }
+        catch err {
+            console.warn_line(report.error_envelope_to_json("report", "write_failed", err)) ⊥ pass
+            process.exit_process(report.EXIT_IO_ERROR)
+        }
+    }
+
+    do {
+        console.write_line(json_line)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(report.EXIT_IO_ERROR)
+    }
+
+    process.exit_process(report.exit_code_for_reason(rep.stop_reason))
+}

@@ -264,6 +264,7 @@ impl Fixture {
                     encoding: PayloadEncoding::CompactText,
                     profile: profile.clone(),
                     providers: Vec::new(),
+                    transport_reuse: None,
                 },
                 ValidatedModuleDocument {
                     source_path: "src/main.fab".to_owned(),
@@ -279,6 +280,7 @@ impl Fixture {
                         module: vec!["trig".to_owned()],
                         visibility: "private".to_owned(),
                     }],
+                    transport_reuse: None,
                 },
             ],
             links: vec![
@@ -1144,6 +1146,7 @@ fn entryless_library_and_user_file_named_like_admission_record_do_not_collide() 
             encoding: PayloadEncoding::CompactText,
             profile: policy.tier_lowering.profile.clone(),
             providers: Vec::new(),
+            transport_reuse: None,
         }],
         links: Vec::new(),
         admission: PreflightAdmissionFacts {
