@@ -1118,7 +1118,7 @@ fn analyze_package_spec_with_captures(
     // Sharing one session's memo identity avoids repeating import-target parsing
     // and package-root discovery when loading and per-file analysis revisit paths.
     let session = Session::new(config.clone());
-    let (files, mut portable_standalone) = load_package_with_session(
+    let (files, mut portable_standalone, mut library_cache) = load_package_with_session(
         &spec,
         library_resolver,
         &session,
@@ -1156,8 +1156,7 @@ fn analyze_package_spec_with_captures(
     let session = session.re_wrap(config);
     let mount_plan = build_mount_plan(&spec, &files)?;
     let mut diagnostics = Vec::new();
-    let mut library_cache =
-        LibraryInterfaceCache::with_config(&session.config).with_locale_loader(seams.locale_loader);
+    library_cache.update_config(&session.config);
     let mut nodes = BTreeMap::new();
     // Under the neutral FHIR target the published nodes keep authored units,
     // while this parallel map holds every module's evaluated shadow, so a
@@ -1224,6 +1223,12 @@ fn analyze_package_spec_with_captures(
     // needs the complete loaded graph while successful dependency nodes accrue.
     // Error-bearing graphs are still discarded at the package boundary.
     let mut imports = build_module_graph(&spec, &files, &path_to_id, library_resolver);
+    let imported_local_paths: BTreeSet<PathBuf> = imports
+        .local
+        .values()
+        .flatten()
+        .filter_map(|(_, target_id)| real_nodes.get(target_id).cloned())
+        .collect();
     let mut carried_links: Option<BTreeMap<PathBuf, BTreeMap<String, PathBuf>>> = None;
 
     for file in package_analysis_order(&spec, &files, &files_by_path, library_resolver) {
@@ -1583,11 +1588,12 @@ fn analyze_package_spec_with_captures(
             }
         };
         if let Some(console) = &deprecated_console {
-            let console_session =
-                provider_session_for_library_resolver(&file_session, library_resolver);
-            if let Err(diagnostic) =
-                crate::library::carry_deprecated_console(&mut analysis, console, &console_session)
-            {
+            if let Err(diagnostic) = crate::library::carry_deprecated_console(
+                &mut analysis,
+                console,
+                library_resolver,
+                &mut library_cache,
+            ) {
                 diagnostics.push(diagnostic);
                 failed_interface_paths.insert(file.path.clone());
                 continue;
@@ -1622,13 +1628,16 @@ fn analyze_package_spec_with_captures(
         if !is_entry {
             analysis.discard_imported_entry();
         }
-        // A mounted module sees the root's global CLI fields only during
-        // package analysis. Carry that checked unit into the importing module
-        // so a second, isolated analysis cannot lose those fields.
-        if mount_plan.module_cli.contains_key(&file.path) {
+        // Reuse this unit's completed analysis as provider carriage for any
+        // downstream local importer instead of re-parsing and re-analyzing the
+        // file through `provider_unit_for_target`. Mounted modules also carry
+        // their package-checked unit so root CLI fields are preserved.
+        if (!selected_portable && imported_local_paths.contains(&file.path))
+            || mount_plan.module_cli.contains_key(&file.path)
+        {
             provider_carriage_minted.insert(
                 (file.path.clone(), false),
-                carried_provider_unit_from_evaluated(analysis.clone()),
+                carried_provider_unit_from_analyzed(&analysis),
             );
         }
         if is_entry && let Some(root_cli) = mount_plan.root_cli.clone() {
@@ -2015,12 +2024,43 @@ pub(crate) fn holds_deferred_praefixum(analysis: &AnalyzedModule) -> bool {
         .is_ok_and(|sites| !sites.is_empty())
 }
 
+/// Clone an analyzed module's provider facts into a [`ProviderUnit`] without
+/// cloning non-provider fields (`presentation`, `scoped_policies`, etc.).
+pub(crate) fn provider_unit_from_analyzed(analysis: &AnalyzedModule) -> ProviderUnit {
+    let mut diagnostics = analysis.diagnostics.clone();
+    let _provider_summary = radix_module::cap_provider_diagnostics(&mut diagnostics);
+    ProviderUnit {
+        hir: analysis.hir.clone(),
+        types: analysis.types.clone(),
+        interner: analysis.interner.clone(),
+        resolver: analysis.resolver.clone(),
+        tensor_edge_policies: analysis.tensor_edge_policies.clone(),
+        radix_lanes: analysis.radix_lanes.clone(),
+        kernel_eligibility: analysis.kernel_eligibility.clone(),
+        shape_obligations: analysis.shape_obligations.clone(),
+        diagnostics,
+        nested: analysis.provider_units.clone(),
+        local_constant_facts: analysis.local_constant_facts.clone(),
+    }
+}
+
+/// Clone an analyzed module's provider facts into shared emission carriage
+/// without cloning non-provider fields (`presentation`, `scoped_policies`, etc.).
+pub(crate) fn carried_provider_unit_from_analyzed(
+    analysis: &AnalyzedModule,
+) -> CarriedProviderUnit {
+    CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(
+        provider_unit_from_analyzed(analysis),
+    )))
+}
+
 /// Move an evaluated module's provider facts into shared emission carriage.
 ///
 /// Keeps HIR, arenas, resolver, tensor/shape facts, diagnostics, and nested
 /// providers together, using the same provider shape as `provider_unit_for_target`.
 /// Other application-only fields are discarded. Sharing the already-folded
 /// analysis avoids a provider re-analysis that lacks the package evaluation hook.
+#[cfg(feature = "mir-clif")]
 fn carried_provider_unit_from_evaluated(analysis: AnalyzedModule) -> CarriedProviderUnit {
     let AnalyzedModule {
         hir,
@@ -2353,7 +2393,7 @@ pub fn load_package_with_config(
         seams,
         false,
     )
-    .map(|(files, _)| files)
+    .map(|(files, _, _)| files)
 }
 
 /// Load with the caller's session so library-locale package-root walks share
@@ -2368,7 +2408,14 @@ fn load_package_with_session(
     proba_filter: Option<&TestSourceFilter>,
     seams: &AnalysisSeams,
     #[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))] allow_portable_standalone: bool,
-) -> Result<(Vec<PackageFile>, BTreeMap<PathBuf, Option<AnalyzedModule>>), Vec<Diagnostic>> {
+) -> Result<
+    (
+        Vec<PackageFile>,
+        BTreeMap<PathBuf, Option<AnalyzedModule>>,
+        LibraryInterfaceCache,
+    ),
+    Vec<Diagnostic>,
+> {
     // Revalidate at load time: discovery does not guarantee that a manifest is
     // still readable. Product-only field validation belongs to this callback.
     if let Err(diag) = (seams.manifest_validator)(spec) {
@@ -2731,7 +2778,7 @@ fn load_package_with_session(
         if diagnostics.iter().any(radix_module::Diagnostic::is_error) {
             return Err(diagnostics);
         }
-        Ok((files, portable_standalone))
+        Ok((files, portable_standalone, library_cache))
     }
 }
 
@@ -3068,38 +3115,57 @@ fn provider_carriage_for_file(
             continue;
         }
         let import_path = file.interner.resolve(decl.path);
-        let (target_path, target_source, source_is_peeled) =
-            match resolve_import(spec, library_resolver, &file.path, import_path) {
-                ImportResolution::Local(target)
-                | ImportResolution::Template { path: target, .. } => {
+        match resolve_import(spec, library_resolver, &file.path, import_path) {
+            ImportResolution::Local(target) | ImportResolution::Template { path: target, .. } => {
+                let minted_key = (target.clone(), false);
+                let carried = if let Some(existing) = minted.get(&minted_key) {
+                    existing.clone()
+                } else {
                     let Some(target_file) = files_by_path.get(&target) else {
                         continue;
                     };
-                    (target, target_file.raw_source.clone(), false)
-                }
-                ImportResolution::Library(module) => {
-                    let Some(import) = library_import_binding(&file.interner, decl, module) else {
+                    phase_counts::record_provider_unit_minted();
+                    let built = provider_unit_for_target(
+                        &provider_session,
+                        &target,
+                        &target_file.raw_source,
+                    );
+                    minted.insert(minted_key, built.clone());
+                    built
+                };
+                view.insert(import_path, carried);
+            }
+            ImportResolution::Library(module) => {
+                let Some(import) = library_import_binding(&file.interner, decl, module) else {
+                    continue;
+                };
+                let minted_key = (import.module.interface_path.clone(), true);
+                let carried = if let Some(existing) = minted.get(&minted_key) {
+                    existing.clone()
+                } else if let Ok(cached) = crate::library::library_cached_provider_unit(
+                    &import,
+                    library_resolver,
+                    library_cache,
+                ) {
+                    minted.insert(minted_key, cached.clone());
+                    cached
+                } else {
+                    let Ok(source) = library_interface_source(&import.module, library_cache) else {
                         continue;
                     };
-                    match library_interface_source(&import.module, library_cache) {
-                        Ok(source) => (import.module.interface_path.clone(), source, true),
-                        Err(_) => continue,
-                    }
-                }
-                ImportResolution::Unsupported | ImportResolution::Error(_) => continue,
-            };
-        let minted_key = (target_path, source_is_peeled);
-        let carried = minted
-            .entry(minted_key)
-            .or_insert_with_key(|(path, is_peeled)| {
-                phase_counts::record_provider_unit_minted();
-                if *is_peeled {
-                    provider_unit_for_peeled_target(&provider_session, path, &target_source)
-                } else {
-                    provider_unit_for_target(&provider_session, path, &target_source)
-                }
-            });
-        view.insert(import_path, carried.clone());
+                    phase_counts::record_provider_unit_minted();
+                    let built = provider_unit_for_peeled_target(
+                        &provider_session,
+                        &import.module.interface_path,
+                        &source,
+                    );
+                    minted.insert(minted_key, built.clone());
+                    built
+                };
+                view.insert(import_path, carried);
+            }
+            ImportResolution::Unsupported | ImportResolution::Error(_) => continue,
+        }
     }
     view
 }

@@ -139,12 +139,14 @@ fn diamond_package_phase_counts_twice_and_parity() {
     assert_eq!(run1["exit_status"], 0);
 
     // 4-module diamond: shared, left, right, main.
+    // Local providers reuse their single-pass analysis instead of re-entering
+    // `provider_unit_for_target`, so `provider_units_minted` stays 0.
     // B4 reuses the preflight analysis and retained library cache when configs match,
     // eliminating the redundant second package analysis in prepare.
     assert_eq!(run1["preflight"]["analyses"], 1);
     assert_eq!(run1["preflight"]["modules_analyzed"], 4);
     assert_eq!(run1["preflight"]["modules_reused_portable"], 0);
-    assert_eq!(run1["preflight"]["provider_units_minted"], 3);
+    assert_eq!(run1["preflight"]["provider_units_minted"], 0);
     assert_eq!(run1["preflight"]["library_interfaces_analyzed"], 0);
     assert_eq!(run1["preflight"]["library_interfaces_reused_portable"], 0);
 

@@ -25,8 +25,7 @@ use super::{
     namespace_exports_for_file, namespace_seams_for_file, package_analysis_order,
     package_import_identities_for_file, package_root_for_input, phase_counts,
     program_declaration_surface, program_export_surface, program_route_table,
-    provider_carriage_for_file, provider_session_for_library_resolver, read_manifest,
-    resolve_scoped_deprecations,
+    provider_carriage_for_file, read_manifest, resolve_scoped_deprecations,
 };
 use crate::LibraryImportBinding;
 use crate::discovery::PackageSpec;
@@ -404,7 +403,7 @@ fn analyze_package_with_frontend_skip_inner(
     }
 
     let session = Session::new(config.clone());
-    let (files, portable_standalone) = match load_package_with_session(
+    let (files, portable_standalone, mut library_cache) = match load_package_with_session(
         &spec,
         &library_resolver,
         &session,
@@ -499,10 +498,19 @@ fn analyze_package_with_frontend_skip_inner(
         .and_then(|path| read_manifest(&path).ok())
         .map(|manifest| manifest.package.name);
     let imports = build_module_graph(&spec, &files, &path_to_id, &library_resolver);
+    let imported_local_paths: BTreeSet<PathBuf> = {
+        let id_to_path: BTreeMap<&ModuleId, &PathBuf> =
+            path_to_id.iter().map(|(path, id)| (id, path)).collect();
+        imports
+            .local
+            .values()
+            .flatten()
+            .filter_map(|(_, target_id)| id_to_path.get(target_id).map(|path| (*path).clone()))
+            .collect()
+    };
     let linked_library_crates = crate::artifact_plan::linked_library_crate_map(&spec.package_root);
 
-    let mut library_cache =
-        LibraryInterfaceCache::with_config(&session.config).with_locale_loader(seams.locale_loader);
+    library_cache.update_config(&session.config);
     let mut diagnostics = Vec::new();
     let mut nodes: BTreeMap<ModuleId, IncrementalPackageNode> = BTreeMap::new();
     let mut analyzed_interfaces_by_path: BTreeMap<PathBuf, FileInterface> = BTreeMap::new();
@@ -1107,11 +1115,12 @@ fn analyze_package_with_frontend_skip_inner(
             }
         };
         if let Some(console) = &deprecated_console {
-            let console_session =
-                provider_session_for_library_resolver(&file_session, &library_resolver);
-            if let Err(diagnostic) =
-                crate::library::carry_deprecated_console(&mut analysis, console, &console_session)
-            {
+            if let Err(diagnostic) = crate::library::carry_deprecated_console(
+                &mut analysis,
+                console,
+                &library_resolver,
+                &mut library_cache,
+            ) {
                 diagnostics.push(diagnostic);
                 failed_interface_paths.insert(file.path.clone());
                 continue;
@@ -1130,6 +1139,12 @@ fn analyze_package_with_frontend_skip_inner(
         }
         if !is_entry {
             analysis.discard_imported_entry();
+        }
+        if imported_local_paths.contains(&file.path) {
+            provider_carriage_minted.insert(
+                (file.path.clone(), false),
+                super::carried_provider_unit_from_analyzed(&analysis),
+            );
         }
         let export_identity = crate::file_interface::ExportIdentityContext {
             provider: "package".to_owned(),
