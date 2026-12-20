@@ -475,6 +475,7 @@ fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
         optional: false,
         sponte: false,
         axis: true,
+        has_default: false,
     });
     iface.insert(FileExport {
         name: "convolve".to_owned(),

@@ -334,6 +334,7 @@ fn math_namespace_interface() -> crate::file_interface::FileInterface {
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 },
                 InterfaceParam {
                     ty: tensor_mn.clone(),
@@ -341,6 +342,7 @@ fn math_namespace_interface() -> crate::file_interface::FileInterface {
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 },
             ],
             ret: Box::new(tensor_mn),

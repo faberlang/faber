@@ -34,11 +34,14 @@ use crate::ir_cache::{
     ModuleRouteFacts, NormaIdentity, ObservedImport, PackageCheckSummary, PackageInputFingerprint,
     PackageInstanceId, PersistedProviderBinding, ResolvedImportContract, RouteModuleOrigin,
     Sha256Hex, TransportReuseEvidence, check_evidence_eligible, check_import_contract_eligible,
-    check_package_routes_for_non_device_skip, compute_non_device_semantic_digest,
-    has_hir_comptime_or_kernel, logical_module_id_for_source, summary_has_generic_or_default,
+    check_package_routes_for_non_device_skip, check_summary_eligible_for_non_device_skip,
+    compute_non_device_semantic_digest, has_hir_comptime_or_kernel, has_hir_param_defaults,
+    logical_module_id_for_source, summary_has_generic_or_default,
     validate_external_inputs_unchanged,
 };
-use crate::library::{LibraryInterfaceCache, LibraryResolver, library_cached_analysis};
+use crate::library::{
+    LibraryInterfaceCache, LibraryResolver, library_cached_analysis, library_cached_file_interface,
+};
 use crate::paths::normalize_path;
 use crate::route_table::RouteTable;
 
@@ -638,9 +641,12 @@ fn analyze_package_with_frontend_skip_inner(
                         spec: &spec,
                         files_by_path: &files_by_path,
                         export_surfaces_by_path: &export_surfaces_by_path,
+                        declaration_surfaces_by_path: &declaration_surfaces_by_path,
                         imports: &imports,
                         real_nodes: &real_nodes,
                         library_resolver: &library_resolver,
+                        library_cache: &mut library_cache,
+                        failed_interface_paths: &failed_interface_paths,
                         session: &session,
                         package_name: package_name.as_deref(),
                         skipped_sources: &mut skipped_sources,
@@ -1197,6 +1203,7 @@ pub(super) fn capture_from_completed_program(
     let mut lib_modules_by_path: BTreeMap<String, ModuleRouteFacts> = BTreeMap::new();
     let mut lib_summaries_by_path: BTreeMap<String, DeclarationSummary> = BTreeMap::new();
     let mut lib_has_kernels: BTreeMap<String, bool> = BTreeMap::new();
+    let mut lib_has_comptime: BTreeMap<String, bool> = BTreeMap::new();
 
     for file in files {
         let module_id = ModuleId::for_spec(spec, file.module_segments.clone());
@@ -1233,6 +1240,13 @@ pub(super) fn capture_from_completed_program(
             if lib_modules_by_path.contains_key(&lib_key) {
                 continue;
             }
+            let Ok(lib_interface) =
+                library_cached_file_interface(lib_binding, library_resolver, library_cache)
+            else {
+                return Err(FrontendSkipMissReason::RouteCheckFallback {
+                    detail: format!("missing cached library file interface for `{lib_key}`"),
+                });
+            };
             let Ok(lib_analysis) =
                 library_cached_analysis(lib_binding, library_resolver, library_cache)
             else {
@@ -1240,26 +1254,42 @@ pub(super) fn capture_from_completed_program(
                     detail: format!("missing cached library analysis for `{lib_key}`"),
                 });
             };
-            let lib_has_k = has_hir_comptime_or_kernel(&lib_analysis.hir).1;
+            let (lib_is_comptime, lib_has_k) = has_hir_comptime_or_kernel(&lib_analysis.hir);
             if lib_has_k {
                 return Err(FrontendSkipMissReason::DeviceKernelPresent { source: lib_key });
             }
+            if lib_is_comptime {
+                return Err(FrontendSkipMissReason::ComptimeConstructPresent { source: lib_key });
+            }
+            let lib_has_param_defaults = has_hir_param_defaults(&lib_analysis.hir);
             let lib_pkg_name = lib_binding.module.package.clone();
-            let lib_pkg_id = PackageInstanceId::new(lib_pkg_name.as_str(), "0.0.0", "library")
-                .map_err(|err| FrontendSkipMissReason::InvalidEvidence {
-                    detail: err.to_string(),
-                })?;
-            let lib_rel = norm_lib_path.file_name().map_or_else(
-                || "lib.fab".to_owned(),
-                |n| n.to_string_lossy().into_owned(),
-            );
+            let lib_pkg_version = norm_lib_path
+                .ancestors()
+                .find(|ancestor| ancestor.join(crate::MANIFEST_FILE).is_file())
+                .map(|root| root.join(crate::MANIFEST_FILE))
+                .and_then(|manifest_path| read_manifest(&manifest_path).ok())
+                .map_or_else(|| "0.0.0".to_owned(), |manifest| manifest.package.version);
+            let lib_pkg_id =
+                PackageInstanceId::new(lib_pkg_name.as_str(), lib_pkg_version, "library").map_err(
+                    |err| FrontendSkipMissReason::InvalidEvidence {
+                        detail: err.to_string(),
+                    },
+                )?;
+            let lib_rel = if lib_binding.module.module_path.is_empty() {
+                norm_lib_path.file_name().map_or_else(
+                    || "lib.fab".to_owned(),
+                    |n| n.to_string_lossy().into_owned(),
+                )
+            } else {
+                format!("{}.fab", lib_binding.module.module_path.join("/"))
+            };
             let lib_module_id =
                 logical_module_id_for_source(&lib_pkg_id, &lib_rel).map_err(|err| {
                     FrontendSkipMissReason::InvalidEvidence {
                         detail: err.to_string(),
                     }
                 })?;
-            let empty_interface = FileInterface::new();
+            let lib_export_names: Vec<String> = lib_interface.exports.keys().cloned().collect();
             let lib_facts = ModuleRouteFacts::from_analyzed_module(
                 lib_module_id.clone(),
                 RouteModuleOrigin::Library,
@@ -1268,20 +1298,30 @@ pub(super) fn capture_from_completed_program(
                 lib_binding.module.module_path.clone(),
                 Vec::new(),
                 lib_analysis,
-                &empty_interface,
-                &[],
+                &lib_interface,
+                &lib_export_names,
                 None,
             );
             if lib_facts.unsupported.has_nucleum_items {
                 return Err(FrontendSkipMissReason::NucleumMetadataPresent { source: lib_key });
             }
             let lib_summary =
-                DeclarationSummary::from_file_interface(lib_module_id, &empty_interface).map_err(
+                DeclarationSummary::from_file_interface(lib_module_id, &lib_interface).map_err(
                     |err| FrontendSkipMissReason::InvalidEvidence {
                         detail: err.to_string(),
                     },
                 )?;
+            let lib_has_generic_or_default =
+                lib_has_param_defaults || summary_has_generic_or_default(&lib_summary);
+            check_summary_eligible_for_non_device_skip(
+                &lib_summary,
+                lib_has_k,
+                lib_facts.unsupported.has_nucleum_items,
+                lib_is_comptime,
+                lib_has_generic_or_default,
+            )?;
             lib_has_kernels.insert(lib_key.clone(), lib_has_k);
+            lib_has_comptime.insert(lib_key.clone(), lib_is_comptime);
             lib_modules_by_path.insert(lib_key.clone(), lib_facts);
             lib_summaries_by_path.insert(lib_key, lib_summary);
         }
@@ -1291,6 +1331,7 @@ pub(super) fn capture_from_completed_program(
         lib_modules_by_path.into_values().collect(),
         lib_summaries_by_path.into_values().collect(),
         lib_has_kernels,
+        lib_has_comptime,
     )
     .map_err(|err| FrontendSkipMissReason::InvalidEvidence {
         detail: err.to_string(),
@@ -1355,7 +1396,8 @@ fn build_module_evidence(
                 detail: err.to_string(),
             },
         )?;
-    let has_generic_or_default_decl = summary_has_generic_or_default(&declaration_summary);
+    let has_generic_or_default_decl = summary_has_generic_or_default(&declaration_summary)
+        || has_hir_param_defaults(&analysis.hir);
 
     let mut contract_ctx = ImportContractCaptureContext {
         package: root_package,
@@ -1534,9 +1576,12 @@ struct LazyReloadLoopState<'a> {
     spec: &'a PackageSpec,
     files_by_path: &'a BTreeMap<PathBuf, &'a PackageFile>,
     export_surfaces_by_path: &'a BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
+    declaration_surfaces_by_path: &'a BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
     imports: &'a ModuleGraph,
     real_nodes: &'a BTreeMap<ModuleId, PathBuf>,
     library_resolver: &'a LibraryResolver,
+    library_cache: &'a mut LibraryInterfaceCache,
+    failed_interface_paths: &'a BTreeSet<PathBuf>,
     session: &'a Session,
     package_name: Option<&'a str>,
     skipped_sources: &'a mut BTreeMap<String, PathBuf>,
@@ -1730,9 +1775,180 @@ fn ensure_provider_reloaded_lazy(
         .get(&provider_file.path)
         .map(PackageKernelTemplateAdmissions::from_export_surface)
         .unwrap_or_default();
+    let namespace_exports = match namespace_exports_for_file(
+        state.spec,
+        provider_file,
+        state.export_surfaces_by_path,
+        state.library_resolver,
+        state.library_cache,
+    ) {
+        Ok(exports) => exports,
+        Err(diag) => {
+            visiting.remove(provider_source);
+            return Err(LazyEnsureOutcome::Fallback(
+                FrontendSkipMissReason::LazyReloadFailed {
+                    source: provider_source.to_owned(),
+                    detail: format!("failed to build namespace exports: {}", diag.message),
+                },
+            ));
+        }
+    };
+    let mut file_interfaces = match file_interfaces_for_file(
+        state.spec,
+        provider_file,
+        state.files_by_path,
+        state.library_resolver,
+        state.library_cache,
+        state.analyzed_interfaces_by_path,
+        state.failed_interface_paths,
+    ) {
+        Ok(Some(interfaces)) => interfaces,
+        Ok(None) => {
+            visiting.remove(provider_source);
+            return Err(LazyEnsureOutcome::Fallback(
+                FrontendSkipMissReason::LazyReloadFailed {
+                    source: provider_source.to_owned(),
+                    detail: "missing dependency interface while building lazy-reload contract"
+                        .to_owned(),
+                },
+            ));
+        }
+        Err(diag) => {
+            visiting.remove(provider_source);
+            return Err(LazyEnsureOutcome::Fallback(
+                FrontendSkipMissReason::LazyReloadFailed {
+                    source: provider_source.to_owned(),
+                    detail: format!("failed to build file interfaces: {}", diag.message),
+                },
+            ));
+        }
+    };
+    let needs_deprecated_console = radix_module::semantic::deprecated_io::required(
+        &provider_file.program,
+        &provider_file.interner,
+    )
+    .is_some();
+    if needs_deprecated_console
+        && let Err(diag) = crate::library::install_deprecated_console(
+            &provider_file.path,
+            &mut file_interfaces,
+            state.library_resolver,
+            state.library_cache,
+        )
+    {
+        visiting.remove(provider_source);
+        return Err(LazyEnsureOutcome::Fallback(
+            FrontendSkipMissReason::LazyReloadFailed {
+                source: provider_source.to_owned(),
+                detail: format!(
+                    "failed to install implicit console interface: {}",
+                    diag.message
+                ),
+            },
+        ));
+    }
+    let namespace_seams =
+        namespace_seams_for_file(state.spec, provider_file, state.library_resolver);
+    let namespace_declarations = match namespace_declarations_for_file(
+        state.spec,
+        provider_file,
+        state.declaration_surfaces_by_path,
+        state.library_resolver,
+        state.library_cache,
+    ) {
+        Ok(declarations) => declarations,
+        Err(diag) => {
+            visiting.remove(provider_source);
+            return Err(LazyEnsureOutcome::Fallback(
+                FrontendSkipMissReason::LazyReloadFailed {
+                    source: provider_source.to_owned(),
+                    detail: format!("failed to build namespace declarations: {}", diag.message),
+                },
+            ));
+        }
+    };
+    let contract = ModuleImportContract {
+        namespace_exports,
+        file_interfaces,
+        namespace_seams,
+        namespace_declarations,
+        default_import_names: provider_file.default_import_names.clone(),
+        ..ModuleImportContract::default()
+    };
+    let Some(persisted_entry) = state
+        .lazy_ctx
+        .admission_record
+        .manifest_metadata
+        .modules
+        .iter()
+        .find(|entry| entry.source == provider_source)
+    else {
+        visiting.remove(provider_source);
+        return Err(LazyEnsureOutcome::Fallback(
+            FrontendSkipMissReason::LazyReloadFailed {
+                source: provider_source.to_owned(),
+                detail: "module absent from baseline admission record".to_owned(),
+            },
+        ));
+    };
+    let relocation_table = match crate::ir_cache::ImportedReferenceTable::new(
+        persisted_entry.artifact.module.clone(),
+        Vec::new(),
+    ) {
+        Ok(table) => table,
+        Err(err) => {
+            visiting.remove(provider_source);
+            return Err(LazyEnsureOutcome::Fallback(
+                FrontendSkipMissReason::LazyReloadFailed {
+                    source: provider_source.to_owned(),
+                    detail: format!("failed to construct relocation table: {err}"),
+                },
+            ));
+        }
+    };
+    let mut provider_exports = crate::ir_cache::ProviderExportMap::new();
+    for dep_source in local_edges.values() {
+        let Some(dep_entry) = state
+            .lazy_ctx
+            .admission_record
+            .manifest_metadata
+            .modules
+            .iter()
+            .find(|entry| entry.source == *dep_source)
+        else {
+            continue;
+        };
+        let dep_table = if let Some(skip_ev) = dep_entry.frontend_skip.as_ref() {
+            crate::ir_cache::ProviderModuleExports::from_declaration_summary(
+                &skip_ev.declaration_summary,
+                dep_entry.payload_digest.clone(),
+                &BTreeMap::new(),
+            )
+        } else {
+            crate::ir_cache::ProviderModuleExports::new(
+                dep_entry.artifact.module.package.clone(),
+                dep_entry.artifact.module.clone(),
+                dep_entry.payload_digest.clone(),
+            )
+        };
+        match dep_table {
+            Ok(exports) => provider_exports.replace_provider(exports),
+            Err(err) => {
+                visiting.remove(provider_source);
+                return Err(LazyEnsureOutcome::Fallback(
+                    FrontendSkipMissReason::LazyReloadFailed {
+                        source: provider_source.to_owned(),
+                        detail: format!(
+                            "failed to construct provider export map for `{dep_source}`: {err}"
+                        ),
+                    },
+                ));
+            }
+        }
+    }
     let request = AnalyzeRequest {
         cli_program: None,
-        contract: ModuleImportContract::default(),
+        contract,
     };
     let reload_req = crate::ir_cache::LazyProviderReloadRequest {
         session: &file_session,
@@ -1741,6 +1957,8 @@ fn ensure_provider_reloaded_lazy(
         source_text: &provider_file.raw_source,
         current_providers: &current_providers,
         allowed_external_providers: &allowed_external_providers,
+        relocation_table: Some(&relocation_table),
+        provider_exports: Some(&provider_exports),
     };
 
     let reconstructed =
