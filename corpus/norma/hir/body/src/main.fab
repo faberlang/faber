@@ -1,0 +1,420 @@
++++ toml
+locale = "en"
+
++++ faber
+# Parity tests for full schema-169 faber:hir/body decoding:
+# all 12 HirStatementKind variants, all 62 encodable HirExpressionKind variants,
+# all 14 HirLiteral variants (15 wire tags), all 37 HirBinOp variants,
+# all 3 HirUnOp variants, all 9 HirPattern variants, folded spans,
+# bounded preorder walking, and malformed-node rejection.
+import from "norma:hir" let hir
+import from "norma:hir/envelope" let envelope
+import from "norma:hir/types" let types
+import from "norma:hir/module" let module
+import from "norma:hir/body" let body
+import from "norma:sexp" let sexp
+import from "norma:fs" let fs
+
+fn test_limits() → envelope.Limits {
+    let sexp.Limits wire ← sexp.Limits { bytes = 262144, nodes = 65536, children = 65536, atom_bytes = 8192, depth = 128 }
+    return envelope.Limits { wire = wire, sections = 16 }
+}
+
+fn wrap_artifact(string interner, string statements_body, string tail) → string {
+    return "(artifact "
+        + "(header 169 8636301201451487047) "
+        + "(source \"abc123\" \"body_test.fab\") "
+        + "(interner " + interner + ") "
+        + "(type-table "
+        + "(next-index-var 0) "
+        + "(unspecified-shape " + "#nil) "
+        + "(authored-bits 0) "
+        + "(authored-page-width " + "#f) "
+        + "(indices (literal 4)) "
+        + "(types "
+        + "(primitive string) "
+        + "(primitive int) "
+        + "(primitive float) "
+        + "(primitive bool) "
+        + "(primitive none) "
+        + "(primitive void) "
+        + "(primitive never) "
+        + "(primitive unknown) "
+        + "(primitive bytes) "
+        + "(primitive regex) "
+        + "(primitive match) "
+        + "(primitive json) "
+        + "(primitive value) "
+        + "(primitive ascii) "
+        + "(primitive instant) "
+        + "(primitive signed) "
+        + "(primitive unsigned) "
+        + "(primitive decimal)"
+        + ")) "
+        + "(resolved-generic-calls) "
+        + "(tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) "
+        + "(shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) "
+        + "(provenance) "
+        + "(kernel-requirements) "
+        + "(discard-exprs) "
+        + "(module (items) "
+        + "(block (statements " + statements_body + ") " + tail + " (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil) "
+        + "(annotations) " + "#nil " + "#false) "
+        + "(presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit " + "#nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) "
+        + "#nil "
+        + "(resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) "
+        + "(libraries (bindings) (items) (exports) (reexports)) "
+        + "(function-facts (entries) " + "#nil) "
+        + "(resolved-uses) (lanes) (gpu-builtins) (providers) "
+        + "(contract-roles (ordering " + "#nil) (ordering-bindings) (closing " + "#nil) (sinking " + "#nil) (sinking-bindings)) "
+        + "(kernel-eligibility) "
+        + "(display-tokens \"true\" \"false\" \"none\" \"tuple\") "
+        + "#nil "
+        + "(deprecations (module " + "#nil) (policies) (definitions) (members)) "
+        + "(stamp 1) (portable-policy \"\") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))"
+}
+
+fn empty_block() → string {
+    return "(block (statements) " + "#nil (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil)"
+}
+
+fn expr_node(int id, string ty, string kind) → string {
+    return "(expression " + "§"(id) + " (span 0 0) " + ty + " " + kind + ")"
+}
+
+fn int_expr(int id, int value) → string {
+    return expr_node(id, "1", "(literal (int " + "§"(value) + "))")
+}
+
+fn stmt_node(int id, string payload) → string {
+    return "(statement " + "§"(id) + " (span 0 0) " + payload + ")"
+}
+
+fn load_unit(string source, bool folded) → module.Unit ⇥ envelope.HirError {
+    let envelope.OwnerId owner ← envelope.OwnerId { value = 7 }
+    mut envelope.Envelope artifact ← envelope.Envelope { tree = sexp.Tree { nodes = [], kids = [], root = 0 }, owner = owner }
+
+    if folded {
+        artifact ← hir.decode_folded(source ↦ list<b8>, owner, test_limits())
+    }
+    else {
+        artifact ← hir.decode(source ↦ list<b8>, owner, test_limits())
+    }
+
+    let module.Module decoded ← hir.decode_module(artifact, 0, 0)
+    return decoded.units[0]
+}
+
+fn test_all_statements() → void ⇥ envelope.HirError {
+    let string local_stmt ← stmt_node(1, "(local-statement (local (def user 0) \"x\" 1 " + int_expr(10, 42) + " " + "#true " + "#false " + "#false (store declaration \"x\" (span 0 0) \"int\") runtime))")
+    let string expr_stmt ← stmt_node(2, "(expr " + int_expr(11, 1) + ")")
+    let string ret_stmt ← stmt_node(3, "(return " + int_expr(12, 2) + ")")
+    let string ret_nil ← stmt_node(4, "(return " + "#nil)")
+    let string ret_thread ← stmt_node(5, "(return-thread §)"("#nil"))
+    let string red_next ← stmt_node(6, "(reduce-next " + int_expr(13, 3) + ")")
+    let string red_stop ← stmt_node(7, "(reduce-stop)")
+    let string unsup_stop ← stmt_node(8, "(unsupported-reduce-stop)")
+    let string brk ← stmt_node(9, "(break)")
+    let string cont ← stmt_node(10, "(continue)")
+    let string ps ← stmt_node(11, "(pass)")
+    let string inc ← stmt_node(12, "(inc-dec " + int_expr(14, 4) + " inc)")
+    let string dec ← stmt_node(13, "(inc-dec " + int_expr(15, 5) + " dec)")
+    let string guard_body ← "(block (statements " + stmt_node(14, "(expr " + int_expr(17, 7) + ")") + ") " + "#nil (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil)"
+    let string grd ← stmt_node(15, "(guard (clause " + int_expr(16, 6) + " " + guard_body + " (span 0 0)))")
+    let string all_stmts ← local_stmt + " " + expr_stmt + " " + ret_stmt + " " + ret_nil + " " + ret_thread + " " + red_next + " " + red_stop + " " + unsup_stop + " " + brk + " " + cont + " " + ps + " " + inc + " " + dec + " " + grd
+    let string src ← wrap_artifact("\"x\"", all_stmts, "#nil")
+    let module.Unit unit ← load_unit(src, false)
+    let body.Block blk ← hir.decode_block(unit.tables, unit.entry_body)
+    assert blk.statements.length() ≡ 14
+    let list<string> expected_kinds ← ["local-statement", "expr", "return", "return", "return-thread", "reduce-next", "reduce-stop", "unsupported-reduce-stop", "break", "continue", "pass", "inc-dec", "inc-dec", "guard"]
+
+    for range 0 ‥ expected_kinds.length() let i {
+        assert blk.statements[i].kind ≡ expected_kinds[i]
+    }
+
+    assert blk.statements[13].nested_expressions.length() ≡ 1
+    assert blk.statements[13].nested_blocks.length() ≡ 1
+    let list<body.Expression> walked ← hir.walk_block(unit.tables, blk, 32)
+    assert walked.length() ≡ 8
+    assert walked[0].literal_value ≡ "42"
+    assert walked[6].literal_value ≡ "6"
+    assert walked[7].literal_value ≡ "7"
+
+    # Folded spans must decode identically.
+    let module.Unit folded_unit ← load_unit(src, true)
+    let body.Block folded_blk ← hir.decode_block(folded_unit.tables, folded_unit.entry_body)
+    assert folded_blk.statements.length() ≡ 14
+    assert hir.walk_block(folded_unit.tables, folded_blk, 32).length() ≡ 8
+
+    # Guard budget must fail closed on tight limit.
+    do {
+        hir.walk_block(unit.tables, blk, 7)
+        panic "guard budget exceeded accepted"
+    }
+    catch err {
+        match err {
+            case LimitExceeded let ? { }
+            case _ { panic "wrong budget error" }
+        }
+    }
+}
+
+fn test_all_literals_and_ops() → void ⇥ envelope.HirError {
+    let string interns ← "\"s\" \"42\" \"3.5\" \"pi\" \"a\" \"b\" \"pat\" \"g\" \"k\""
+    mut list<string> stmts ← []
+    mut int sid ← 1
+    let list<string> lits ← [
+        "(literal (int 99))",
+        "(literal (int-text 42 \"42\"))",
+        "(literal (big-int \"123456789012345678901234567890\"))",
+        "(literal (infinity))",
+        "(literal (nan))",
+        "(literal (float (f64-bits 4615063718147915776)))",
+        "(literal (float-text (f64-bits 4615063718147915776) \"3.5\"))",
+        "(literal (math-atom (f64-bits 4614256656552045848) \"pi\" (pi)))",
+        "(literal (string \"s\"))",
+        "(literal (ascii \"a\"))",
+        "(literal (bytes \"b\"))",
+        "(literal (json (object (member (span 0 0) \"k\" (array (string \"s\") (int -7) (float (f64-bits 13830554455654793216)) (bool " + "#true) (null))))))",
+        "(literal (regex \"pat\" \"g\"))",
+        "(literal (bool " + "#true))",
+        "(literal (nil))"
+    ]
+
+    for from lits let lit {
+        stmts.append(stmt_node(sid, "(expr " + expr_node(100 + sid, "1", lit) + ")"))
+        sid ↑
+    }
+
+    let list<string> bin_ops ← ["add", "sub", "mul", "div", "true-div", "mod", "dot", "cross", "tensor-product", "hadamard", "hadamard-div", "eq", "not-eq", "approx-eq", "approx-not-eq", "fuzzy-eq", "fuzzy-not-eq", "strict-eq", "strict-not-eq", "lt", "gt", "lt-eq", "gt-eq", "and", "or", "coalesce", "bit-and", "bit-or", "bit-xor", "shl", "shr", "is", "is-not", "in-range", "between", "not-in-range", "not-between"]
+    assert bin_ops.length() ≡ 37
+
+    for from bin_ops let op {
+        stmts.append(stmt_node(sid, "(expr " + expr_node(200 + sid, "1", "(binary " + op + " " + int_expr(300 + sid, 1) + " " + int_expr(400 + sid, 2) + ")") + ")"))
+        sid ↑
+    }
+
+    for from ["neg", "not", "bit-not"] let op {
+        stmts.append(stmt_node(sid, "(expr " + expr_node(500 + sid, "1", "(unary " + op + " " + int_expr(600 + sid, 3) + ")") + ")"))
+        sid ↑
+    }
+
+    let module.Unit unit ← load_unit(wrap_artifact(interns, stmts.join(" "), "#nil"), false)
+    let body.Block blk ← hir.decode_block(unit.tables, unit.entry_body)
+    assert blk.statements.length() ≡ 55
+
+    for range 0 ‥ lits.length() let i {
+        let body.Expression e ← hir.decode_expression(unit.tables, blk.statements[i].expression)
+        assert e.kind ≡ "literal"
+    }
+
+    assert hir.decode_expression(unit.tables, blk.statements[0].expression).literal_value ≡ "99"
+    assert hir.decode_expression(unit.tables, blk.statements[2].expression).literal_value ≡ "123456789012345678901234567890"
+    assert hir.decode_expression(unit.tables, blk.statements[7].expression).detail ≡ "math-atom"
+    assert hir.decode_expression(unit.tables, blk.statements[11].expression).detail ≡ "json"
+    assert hir.decode_expression(unit.tables, blk.statements[12].expression).detail ≡ "regex"
+    assert hir.decode_expression(unit.tables, blk.statements[12].expression).literal_spelling.index ≡ 7
+
+    for range 0 ‥ bin_ops.length() let i {
+        let body.Expression e ← hir.decode_expression(unit.tables, blk.statements[lits.length() + i].expression)
+        assert e.kind ≡ "binary"
+        assert e.detail ≡ bin_ops[i]
+    }
+
+    let list<string> uops ← ["neg", "not", "bit-not"]
+
+    for range 0 ‥ uops.length() let i {
+        let body.Expression e ← hir.decode_expression(unit.tables, blk.statements[lits.length() + bin_ops.length() + i].expression)
+        assert e.kind ≡ "unary"
+        assert e.detail ≡ uops[i]
+    }
+
+    # Unknown binary operator must throw Malformed.
+    let string bad_op_src ← wrap_artifact(interns, stmt_node(1, "(expr " + expr_node(2, "1", "(binary bogus " + int_expr(3, 1) + " " + int_expr(4, 2) + ")") + ")"), "#nil")
+    let module.Unit bad_unit ← load_unit(bad_op_src, false)
+    let body.Block bad_blk ← hir.decode_block(bad_unit.tables, bad_unit.entry_body)
+
+    do {
+        hir.decode_expression(bad_unit.tables, bad_blk.statements[0].expression)
+        panic "unknown binary op accepted"
+    }
+    catch err {
+        match err {
+            case Malformed let ?, ? { }
+            case _ { panic "wrong unknown binary op error" }
+        }
+    }
+}
+
+fn test_all_expressions_and_patterns() → void ⇥ envelope.HirError {
+    let string interns ← "\"f\" \"m\" \"x\" \"y\" \"p\" \"t\" \"fmt\" \"r\" \"i\" \"v\" \"n\""
+    let string eb ← empty_block()
+    let string bnd_pat ← "(binding (def user 1) \"x\")"
+    let string catch_if ← "(catch (def user 2) \"x\" 1 " + eb + " (span 0 0))"
+    let string catch_handled ← "(catch (def user 20) \"x\" 1 " + eb + " (span 0 0))"
+    let string param_node ← "(parameter (def user 3) \"x\" 1 owned " + "#false " + "#false " + "#nil (span 0 0))"
+    let string pat_all ← "(or (wildcard) " + bnd_pat + " (alias (def user 4) \"x\" (wildcard)) (variant (def user 5) (literal (int 1)) (negated-literal (int 2))) (type-test 1 (def user 6) (binding (def user 21) \"x\")) (family record (binding (def user 22) \"x\") 1) (family tensor " + "#nil " + "#nil))"
+    let list<string> exprs ← [
+        "(empty)",
+        "(read-all)",
+        "(embed \"f\")",
+        "(gradient " + int_expr(10, 1) + " (selectors " + int_expr(11, 2) + "))",
+        "(method-call " + int_expr(12, 1) + " \"m\" (types 1) (arguments (argument " + "#nil " + "#false ref " + int_expr(13, 2) + " (span 0 0))) " + "#nil)",
+        "(index " + int_expr(14, 1) + " " + int_expr(15, 2) + ")",
+        "(optional-chain " + int_expr(16, 1) + " (member \"f\"))",
+        "(optional-chain " + int_expr(17, 1) + " (index " + int_expr(18, 2) + "))",
+        "(optional-chain " + int_expr(19, 1) + " (call (arguments)))",
+        "(non-null " + int_expr(20, 1) + " (value))",
+        "(non-null " + int_expr(21, 1) + " (member \"f\"))",
+        "(block-expr " + eb + ")",
+        "(if " + int_expr(22, 1) + " " + eb + " " + catch_if + " " + eb + ")",
+        "(match (subjects " + int_expr(23, 1) + ") (arms (arm (patterns " + pat_all + ") " + int_expr(24, 2) + " (span 0 0))) " + "#true)",
+        "(policy-dispatch \"p\" (span 0 0) (arms (arm (or (member \"m\") (wildcard)) " + "#true " + int_expr(25, 1) + " (span 0 0))) " + "#true)",
+        "(policy-test \"p\" \"m\" " + "#false (span 0 0))",
+        "(for from (bindings (binding (def user 23) \"x\")) (thread lane 4) (def user 7) \"i\" 1 " + int_expr(26, 1) + " 0 (guard while " + int_expr(27, 1) + ") " + int_expr(28, 1) + " " + eb + " " + "#false)",
+        "(for-lockstep (expressions " + int_expr(29, 1) + ") (bindings (binding (def user 24) \"x\")) (bindings (binding (def user 25) \"x\")) 0 (guard until " + int_expr(30, 1) + ") " + "#nil " + eb + " " + "#false " + "#nil)",
+        "(for-range (expressions " + int_expr(31, 1) + ") (bindings (binding (def user 26) \"x\")) " + eb + " " + "#true)",
+        "(for-fields " + int_expr(32, 1) + " (def user 8) \"n\" (def user 9) \"v\" " + "#nil " + "#nil " + eb + " (field-steps (field-step \"f\" " + eb + ")))",
+        "(map-fields " + int_expr(33, 1) + " (def user 10) \"x\" 1 " + eb + " (field-steps))",
+        "(map-fields " + int_expr(34, 1) + " (def user 27) \"x\" " + "#nil " + eb + " (field-steps) (map-sources (map-source " + int_expr(35, 2) + " (def user 11) \"y\")) (binding (def user 28) \"x\"))",
+        "(range " + int_expr(36, 0) + " " + int_expr(37, 5) + " " + "#nil " + "#false exclusive)",
+        "(range " + int_expr(38, 0) + " " + int_expr(39, 5) + " " + int_expr(40, 1) + " " + "#false inclusive known-positive)",
+        "(range " + int_expr(41, 0) + " " + int_expr(42, 5) + " " + "#nil " + "#true " + "#true exclusive absent)",
+        "(assign " + int_expr(43, 1) + " " + int_expr(44, 2) + ")",
+        "(marked copy " + int_expr(45, 1) + ")",
+        "(conversion-assign " + int_expr(46, 1) + " " + int_expr(47, 2) + " " + "#nil (parameters \"p\"))",
+        "(array (element §) (spread §) (infer (span 0 0)))"(int_expr(48, 1), int_expr(49, 2)),
+        "(struct-literal (def user 12) (fields (field-value \"f\" " + int_expr(50, 1) + ")))",
+        "(tuple (elements " + int_expr(51, 1) + ") (types 1))",
+        "(format-call \"fmt\" (arguments " + int_expr(52, 1) + "))",
+        "(compile-time " + int_expr(53, 1) + ")",
+        "(assert " + int_expr(54, 1) + " " + int_expr(55, 2) + ")",
+        "(panic " + int_expr(56, 1) + ")",
+        "(throw " + int_expr(57, 1) + ")",
+        "(handled " + eb + " " + catch_handled + ")",
+        "(trap " + eb + ")",
+        "(call-default " + eb + " " + int_expr(58, 0) + " 1)",
+        "(closure (parameters " + param_node + ") 1 " + "#nil " + int_expr(59, 1) + ")",
+        "(legacy-suspend " + int_expr(60, 1) + ")",
+        "(return-await " + int_expr(61, 1) + ")",
+        "(await " + int_expr(62, 1) + ")",
+        "(yield " + int_expr(63, 1) + ")",
+        "(ascribe " + int_expr(64, 1) + " 1 (entries (object-field (ident \"f\") " + int_expr(65, 2) + ") (object-field (computed " + int_expr(66, 3) + ") " + "#nil)))",
+        "(widen " + int_expr(67, 1) + " 1 2)",
+        "(route \"r\" " + int_expr(68, 1) + ")",
+        "(ref shared " + int_expr(69, 1) + ")",
+        "(deref " + int_expr(70, 1) + ")",
+        "(type-check " + "#true " + int_expr(71, 1) + " 1)",
+        "(copy-into " + int_expr(72, 1) + " " + int_expr(73, 2) + ")",
+        "(format " + int_expr(74, 1) + " \"f\")",
+        "(reduction (sum) " + int_expr(75, 1) + " (locksteps (lockstep " + int_expr(76, 2) + " (binding (def user 29) \"x\") " + "#nil)) (bindings (binding (def user 30) \"x\")) (bindings (binding (def user 31) \"x\")) " + "#nil lane (binding (def user 32) \"x\") " + "#nil " + eb + " " + int_expr(77, 0) + " " + "#false (prelude " + stmt_node(200, "(pass)") + ") " + "#nil)",
+        "(carried-reduction " + int_expr(78, 0) + " (binding (def user 33) \"x\") " + int_expr(79, 1) + ")",
+        "(carried-reduce " + int_expr(80, 0) + " (binding (def user 34) \"x\") 1 2 " + int_expr(81, 1) + ")",
+        "(scan (sum) inclusive " + int_expr(82, 1) + " (bindings (binding (def user 35) \"x\")) " + "#nil (group-domain (integer-range -5 +5) (integer-width i32)) (ascending) ordered (binding (def user 36) \"x\") " + eb + ")",
+        "(sort (descending) values " + int_expr(83, 1) + " (binding (def user 37) \"x\") " + eb + " " + "#false)",
+        "(shaped-compare below tensor 1 0 (shapes " + int_expr(84, 1) + " " + int_expr(85, 2) + "))",
+        "(shaped-conversion (span 0 0) (span 0 0) " + int_expr(86, 1) + " 2 (parameters \"p\") " + "#nil)",
+        "(shaped-conversion-assign (span 0 0) (span 0 0) " + int_expr(87, 1) + " " + int_expr(88, 2) + " (parameters \"p\") " + "#nil)"
+    ]
+    mut list<string> stmts ← []
+    mut int sid ← 1
+
+    for from exprs let kind {
+        stmts.append(stmt_node(sid, "(expr " + expr_node(1000 + sid, "1", kind) + ")"))
+        sid ↑
+    }
+
+    let module.Unit unit ← load_unit(wrap_artifact(interns, stmts.join(" "), "#nil"), false)
+    let body.Block blk ← hir.decode_block(unit.tables, unit.entry_body)
+    assert blk.statements.length() ≡ exprs.length()
+
+    for range 0 ‥ exprs.length() let i {
+        let body.Expression e ← hir.decode_expression(unit.tables, blk.statements[i].expression)
+        assert e.id ≡ 1001 + i
+    }
+
+    # Verify decode_pattern directly on the match arm's composite pattern.
+    let body.Expression match_expr ← hir.decode_expression(unit.tables, blk.statements[13].expression)
+    assert match_expr.kind ≡ "match"
+    let sexp.Tree tree ← unit.tables.artifact.tree
+    let int arms_node ← sexp.kid_at(tree, match_expr.payload, 2)
+    let int arm0 ← sexp.kid_at(tree, arms_node, 1)
+    let int pats_node ← sexp.kid_at(tree, arm0, 1)
+    let int or_pat_node ← sexp.kid_at(tree, pats_node, 1)
+    let body.Pattern root_pat ← hir.decode_pattern(unit.tables, or_pat_node)
+
+    match root_pat {
+        case PatternOr let subpattern_nodes {
+            assert subpattern_nodes.length() ≡ 7
+            assert hir.decode_pattern(unit.tables, subpattern_nodes[0]) ⊨ body.Pattern.PatternWildcard
+            assert hir.decode_pattern(unit.tables, subpattern_nodes[1]) ⊨ body.Pattern.PatternBinding
+            assert hir.decode_pattern(unit.tables, subpattern_nodes[2]) ⊨ body.Pattern.PatternAlias
+            assert hir.decode_pattern(unit.tables, subpattern_nodes[3]) ⊨ body.Pattern.PatternVariant
+            assert hir.decode_pattern(unit.tables, subpattern_nodes[4]) ⊨ body.Pattern.PatternTypeTest
+            assert hir.decode_pattern(unit.tables, subpattern_nodes[5]) ⊨ body.Pattern.PatternFamily
+            assert hir.decode_pattern(unit.tables, subpattern_nodes[6]) ⊨ body.Pattern.PatternFamily
+        }
+        case _ { panic "expected Or pattern" }
+    }
+
+    let body.Pattern var_pat ← hir.decode_pattern(unit.tables, sexp.kid_at(tree, or_pat_node, 4))
+
+    match var_pat {
+        case PatternVariant let ?, subpattern_nodes {
+            assert subpattern_nodes.length() ≡ 2
+            assert hir.decode_pattern(unit.tables, subpattern_nodes[0]) ⊨ body.Pattern.PatternLiteral
+            assert hir.decode_pattern(unit.tables, subpattern_nodes[1]) ⊨ body.Pattern.PatternNegatedLiteral
+        }
+        case _ { panic "expected Variant pattern" }
+    }
+}
+
+fn test_live_fixtures() → void ⇥ envelope.HirError {
+    for from ["provider.fhir", "declarations.fhir"] let name {
+        mut string path ← "../envelope/" + name
+
+        if ¬ fs.exists(path) then path ← "corpus/norma/hir/envelope/" + name
+
+        let string fixture ← fs.read_file(path) ⊥ ""
+        assert fixture.length() ≻ 0
+        let envelope.Envelope artifact ← hir.decode(fixture ↦ list<b8>, envelope.OwnerId { value = 42 }, test_limits())
+        let module.Module decoded ← hir.decode_module(artifact, 2, 4)
+
+        for from decoded.units let unit {
+            if unit.entry_present {
+                let body.Block blk ← hir.decode_block(unit.tables, unit.entry_body)
+                let list<body.Expression> ? ← hir.walk_block(unit.tables, blk, 512)
+            }
+
+            for from unit.functions let func {
+                if func.body ≽ 0 {
+                    let body.Block blk ← hir.decode_block(unit.tables, func.body)
+                    let list<body.Expression> ? ← hir.walk_block(unit.tables, blk, 512)
+                }
+            }
+        }
+    }
+}
+
+main {
+    do {
+        test_all_statements()
+        test_all_literals_and_ops()
+        test_all_expressions_and_patterns()
+        test_live_fixtures()
+    }
+    catch err {
+        match err {
+            case Malformed let reason, node { panic "malformed: " + reason }
+            case UnsupportedSchema let reason { panic "schema: " + reason }
+            case UnsupportedShape let reason { panic "shape: " + reason }
+            case LimitExceeded let reason { panic "limit: " + reason }
+            case InvalidReference let reason { panic "reference: " + reason }
+            case AliasCycle let reason { panic "cycle: " + reason }
+            case WrongOwner let reason { panic "owner: " + reason }
+            case UnsupportedConstruct let reason { panic "construct: " + reason }
+        }
+    }
+}
+
++++ text stdout

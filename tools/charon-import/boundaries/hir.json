@@ -1,0 +1,408 @@
+{
+  "bindings": [
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Block",
+      "kind": "struct",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirBlock",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Constant",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirConst",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Enum",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirEnum",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Expression",
+      "kind": "struct",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirExpression",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Expression",
+      "kind": "union",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirExpressionKind",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Expression",
+      "kind": "enum",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirBinOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Expression",
+      "kind": "enum",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirUnOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Expression",
+      "kind": "enum",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirLiteral",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Function",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirFunction",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Import",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirImport",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Interface",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirInterface",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Item",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirItem",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Unit",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirModule",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Parameter",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirParam",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Pattern",
+      "kind": "union",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirPattern",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Schema",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirSchema",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Statement",
+      "kind": "struct",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirStatement",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Statement",
+      "kind": "union",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirStatementKind",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Struct",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirStruct",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "TypeAlias",
+      "kind": "struct",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir",
+      "rust_symbol": "radix_hir::HirTypeAlias",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/envelope",
+      "faber_symbol": "HirError",
+      "kind": "union",
+      "norma_backing": "norma:hir/envelope",
+      "rust_crate": "radix-hir-fhir",
+      "rust_symbol": "radix_hir_fhir::HirArtifactError",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/envelope",
+      "faber_symbol": "decode",
+      "kind": "fn",
+      "norma_backing": "norma:hir/envelope",
+      "rust_crate": "radix-hir-fhir",
+      "rust_symbol": "radix_hir_fhir::loaded::load_sexp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/envelope",
+      "faber_symbol": "schema_version",
+      "kind": "fn",
+      "norma_backing": "norma:hir/envelope",
+      "rust_crate": "radix-hir-fhir",
+      "rust_symbol": "radix_hir_fhir::SCHEMA_VERSION",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/envelope",
+      "faber_symbol": "shape_hash",
+      "kind": "fn",
+      "norma_backing": "norma:hir/envelope",
+      "rust_crate": "radix-hir-fhir",
+      "rust_symbol": "radix_hir_fhir::shape::wire_shape_hash",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "decode_block",
+      "kind": "fn",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir-fhir",
+      "rust_symbol": "radix_hir_fhir::sexp::decode_hir_block",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "decode_expression",
+      "kind": "fn",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir-fhir",
+      "rust_symbol": "radix_hir_fhir::sexp::decode_hir_expression",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "decode_pattern",
+      "kind": "fn",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-hir-fhir",
+      "rust_symbol": "radix_hir_fhir::sexp::decode_hir_pattern",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/types",
+      "faber_symbol": "decode",
+      "kind": "fn",
+      "norma_backing": "norma:hir/types",
+      "rust_crate": "radix-hir-fhir",
+      "rust_symbol": "radix_hir_fhir::sexp::decode_type_table",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "decode",
+      "kind": "fn",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-hir-fhir",
+      "rust_symbol": "radix_hir_fhir::sexp::decode_hir_module",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/types",
+      "faber_symbol": "AppliedArg",
+      "kind": "union",
+      "norma_backing": "norma:hir/types",
+      "rust_crate": "radix-types",
+      "rust_symbol": "radix_types::AppliedArg",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/envelope",
+      "faber_symbol": "DefId",
+      "kind": "struct",
+      "norma_backing": "norma:hir/envelope",
+      "rust_crate": "radix-types",
+      "rust_symbol": "radix_types::DefId",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/types",
+      "faber_symbol": "IndexNode",
+      "kind": "union",
+      "norma_backing": "norma:hir/types",
+      "rust_crate": "radix-types",
+      "rust_symbol": "radix_types::IndexExpr",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/types",
+      "faber_symbol": "IndexId",
+      "kind": "struct",
+      "norma_backing": "norma:hir/types",
+      "rust_crate": "radix-types",
+      "rust_symbol": "radix_types::IndexId",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/types",
+      "faber_symbol": "RuntimeExtent",
+      "kind": "struct",
+      "norma_backing": "norma:hir/types",
+      "rust_crate": "radix-types",
+      "rust_symbol": "radix_types::RuntimeExtentId",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/types",
+      "faber_symbol": "TypeNode",
+      "kind": "union",
+      "norma_backing": "norma:hir/types",
+      "rust_crate": "radix-types",
+      "rust_symbol": "radix_types::Type",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/envelope",
+      "faber_symbol": "TypeId",
+      "kind": "struct",
+      "norma_backing": "norma:hir/envelope",
+      "rust_crate": "radix-types",
+      "rust_symbol": "radix_types::TypeId",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/types",
+      "faber_symbol": "Tables",
+      "kind": "struct",
+      "norma_backing": "norma:hir/types",
+      "rust_crate": "radix-types",
+      "rust_symbol": "radix_types::TypeTable",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/types",
+      "faber_symbol": "TypeTableProvenance",
+      "kind": "struct",
+      "norma_backing": "norma:hir/types",
+      "rust_crate": "radix-types",
+      "rust_symbol": "radix_types::TypeTableSnapshot",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Struct",
+      "kind": "enum",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-syntax",
+      "rust_symbol": "radix_syntax::Visibility",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/module",
+      "faber_symbol": "Parameter",
+      "kind": "enum",
+      "norma_backing": "norma:hir/module",
+      "rust_crate": "radix-syntax",
+      "rust_symbol": "radix_syntax::GenericParamKind",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Block",
+      "kind": "struct",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-syntax",
+      "rust_symbol": "radix_syntax::DoDiscipline",
+      "status": "bound"
+    },
+    {
+      "faber_module": "faber:hir/body",
+      "faber_symbol": "Expression",
+      "kind": "enum",
+      "norma_backing": "norma:hir/body",
+      "rust_crate": "radix-syntax",
+      "rust_symbol": "radix_syntax::JsonValue",
+      "status": "bound"
+    }
+  ],
+  "consumers": [
+    "#671",
+    "#677",
+    "#678",
+    "#679",
+    "#680",
+    "#681",
+    "#682"
+  ],
+  "format": "charon-import-boundary-v1",
+  "package": "faber-hir",
+  "package_path": "lib/norma/src/hir",
+  "provider": "faber",
+  "schema_version": 1,
+  "source_crates": [
+    "radix-hir",
+    "radix-hir-fhir",
+    "radix-types",
+    "radix-syntax"
+  ],
+  "stop_crates": [
+    "radix_hir",
+    "radix_hir_fhir",
+    "radix_types",
+    "radix_syntax"
+  ]
+}

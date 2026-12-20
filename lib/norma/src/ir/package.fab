@@ -118,6 +118,43 @@ fn module_document(ModuleHandle module) → DocumentHandle ⇥ PackageError {
 }
 
 @ public
+fn is_sha256_hex(string digest) → bool {
+    if digest.length() ≢ 64 then return false
+
+    let list<b8> bs ↤ digest
+
+    if bs.length() ≢ 64 then return false
+
+    for from bs let b {
+        let int v ← (b ↦ u8) ↦ int
+        let bool is_digit ← v ≽ 48 and v ≼ 57
+        let bool is_lower_hex ← v ≽ 97 and v ≼ 102
+
+        if ¬ is_digit and ¬ is_lower_hex then return false
+    }
+
+    return true
+}
+
+@ public
+fn module_digest(ModuleHandle module) → string ∪ none ⇥ PackageError {
+    let map<string, value> fields ← object(module.record)
+    return optional_module_digest(fields)
+}
+
+@ public
+fn hir_encoding(Package package) → string ∪ none ⇥ PackageError {
+    let map<string, value> fields ← object(package.metadata)
+    return optional_hir_encoding(fields)
+}
+
+@ public
+fn hir_bfab_version(Package package) → int ∪ none ⇥ PackageError {
+    let map<string, value> fields ← object(package.metadata)
+    return optional_hir_bfab_version(fields)
+}
+
+@ public
 fn document_path(DocumentHandle handle) → string {
     return handle.path
 }
@@ -367,6 +404,54 @@ fn nullable_text(value item, string key) → value ⇥ PackageError {
     return child
 }
 
+fn optional_module_digest(map<string, value> fields) → string ∪ none ⇥ PackageError {
+    if ¬ fields.has("module_digest") then return null
+
+    let value raw ← fields.get("module_digest")
+
+    if raw ⊨ none then return null
+
+    if raw ⊭ string then throw variant Invalid { reason = "malformed module_digest in package.json" }
+
+    let string digest ↤ raw ⊥ ""
+
+    if ¬ is_sha256_hex(digest) then throw variant Invalid { reason = "invalid module_digest in package.json" }
+
+    return digest
+}
+
+fn optional_hir_encoding(map<string, value> fields) → string ∪ none ⇥ PackageError {
+    if ¬ fields.has("hir_encoding") then return null
+
+    let value raw ← fields.get("hir_encoding")
+
+    if raw ⊨ none then return null
+
+    if raw ⊭ string then throw variant Invalid { reason = "malformed hir_encoding in package.json" }
+
+    let string enc ↤ raw ⊥ ""
+
+    if enc ≢ "text" and enc ≢ "bfab" then throw variant Invalid { reason = "unsupported hir_encoding in package.json: " + enc }
+
+    return enc
+}
+
+fn optional_hir_bfab_version(map<string, value> fields) → int ∪ none ⇥ PackageError {
+    if ¬ fields.has("hir_bfab_version") then return null
+
+    let value raw ← fields.get("hir_bfab_version")
+
+    if raw ⊨ none then return null
+
+    if raw ⊭ int then throw variant Invalid { reason = "missing or invalid hir_bfab_version in package.json" }
+
+    let int version ↤ raw ⊥ 0
+
+    if version ≢ 1 then throw variant Invalid { reason = "unsupported BFAB version in package.json" }
+
+    return version
+}
+
 fn safe_path(string path) → bool {
     if path ≡ "" then return false
 
@@ -510,9 +595,24 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
 
     if limits.modules ≺ 0 or modules.length() ≻ limits.modules then throw variant Limit { resource = "modules" }
 
+    let map<string, value> top ← object(root)
+
+    if top.has("hir_encoding") or top.has("hir_bfab_version") {
+        let string ∪ none enc ← optional_hir_encoding(top)
+        let int ∪ none ver ← optional_hir_bfab_version(top)
+
+        if enc ≡ null {
+            if ver ≢ null then throw variant Invalid { reason = "hir_bfab_version requires hir_encoding = \"bfab\"" }
+        }
+        else {
+            if enc ≡ "text" and ver ≢ null then throw variant Invalid { reason = "hir_bfab_version is invalid when hir_encoding = \"text\"" }
+
+            if enc ≡ "bfab" and ver ≡ null then throw variant Invalid { reason = "missing or invalid hir_bfab_version in package.json" }
+        }
+    }
+
     mut int edges ← 0
     mut int providers ← 0
-    let map<string, value> top ← object(root)
 
     for from modules let module {
         let list<value> imports ← array(module, "imports")
@@ -551,6 +651,8 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
         let string key ← identity_key(identity)
 
         if identities.has(key) then throw variant Duplicate { kind = "identity" }
+
+        let string ∪ none ? ← optional_module_digest(object(module))
 
         sources.put(source, true)
         documents.put(document, true)

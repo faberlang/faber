@@ -784,21 +784,29 @@ fn module_tests(string fixture, envelope.Limits budget) → void ⇥ envelope.Hi
         }
     }
 
-    let string unsupported_source ← fixture.replace("(literal (string \"Salve, Munde!\"))", "(empty)")
-    let envelope.Envelope unsupported_artifact ← hir.decode(unsupported_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
-    let module.Module unsupported_module ← hir.decode_module(unsupported_artifact, 1, 1)
-    let module.Unit unsupported_unit ← unsupported_module.units[0]
-    let body.Block unsupported_block ← hir.decode_block(unsupported_unit.tables, unsupported_unit.entry_body)
-    let body.Expression unsupported_output ← hir.decode_expression(unsupported_unit.tables, unsupported_block.statements[0].expression)
+    let string empty_source ← fixture.replace("(literal (string \"Salve, Munde!\"))", "(empty)")
+    let envelope.Envelope empty_artifact ← hir.decode(empty_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module empty_module ← hir.decode_module(empty_artifact, 1, 1)
+    let module.Unit empty_unit ← empty_module.units[0]
+    let body.Block empty_block ← hir.decode_block(empty_unit.tables, empty_unit.entry_body)
+    let body.Expression empty_output ← hir.decode_expression(empty_unit.tables, empty_block.statements[0].expression)
+    assert hir.decode_expression(empty_unit.tables, empty_output.children[0]).kind ≡ "empty"
+
+    let string bad_expr_source ← fixture.replace("(literal (string \"Salve, Munde!\"))", "(not-an-expr)")
+    let envelope.Envelope bad_expr_artifact ← hir.decode(bad_expr_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module bad_expr_module ← hir.decode_module(bad_expr_artifact, 1, 1)
+    let module.Unit bad_expr_unit ← bad_expr_module.units[0]
+    let body.Block bad_expr_block ← hir.decode_block(bad_expr_unit.tables, bad_expr_unit.entry_body)
+    let body.Expression bad_expr_output ← hir.decode_expression(bad_expr_unit.tables, bad_expr_block.statements[0].expression)
 
     do {
-        hir.decode_expression(unsupported_unit.tables, unsupported_output.children[0])
-        panic "unsupported expression accepted"
+        hir.decode_expression(bad_expr_unit.tables, bad_expr_output.children[0])
+        panic "unknown expression accepted"
     }
     catch err {
         match err {
-            case UnsupportedConstruct let reason { }
-            case _ { panic "wrong unsupported expression error" }
+            case Malformed let reason, node { }
+            case _ { panic "wrong unknown expression error" }
         }
     }
 
@@ -1002,17 +1010,9 @@ fn module_tests(string fixture, envelope.Limits budget) → void ⇥ envelope.Hi
     let envelope.Envelope pass_artifact ← hir.decode(pass_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
     let module.Module pass_module ← hir.decode_module(pass_artifact, 1, 1)
     let module.Unit pass_unit ← pass_module.units[0]
-
-    do {
-        hir.decode_block(pass_unit.tables, pass_unit.entry_body)
-        panic "unsupported statement accepted"
-    }
-    catch err {
-        match err {
-            case UnsupportedConstruct let reason { }
-            case _ { panic "wrong unsupported statement error" }
-        }
-    }
+    let body.Block pass_block ← hir.decode_block(pass_unit.tables, pass_unit.entry_body)
+    assert pass_block.statements[0].kind ≡ "pass"
+    assert pass_block.statements[0].expression ≡ -1
 
     let body.Statement local ← hir.lookup_local(local_unit.tables, local_block, envelope.DefId { owner = local_unit.tables.artifact.owner, raw = 4101 })
     assert local.id ≡ 8
