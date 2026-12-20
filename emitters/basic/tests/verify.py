@@ -67,7 +67,7 @@ def emit_bundle(fab_path: Path) -> str:
     if hir.returncode != 0:
         raise AssertionError(f"faber emit --target hir failed for {fab_path}:\n{hir.stderr}")
     mir = subprocess.run(
-        [FABER, "emit", "--target", "mir", "--internal-mir-omit-i64-edge-guard", str(fab_path)],
+        [FABER, "emit", "--target", "mir", str(fab_path)],
         capture_output=True,
         text=True,
     )
@@ -113,7 +113,7 @@ def main() -> int:
             assert cap["input_tiers"] == ["hir", "mir"]
             assert isinstance(cap.get("schema_versions", {}).get("hir"), int)
             assert cap.get("schema_versions", {}).get("mir") == 2
-            assert cap.get("mir_options", {}).get("range_guard_i64_edges") is False
+            assert "mir_options" not in cap
         print("PASS capabilities handshake (native + JIT)")
 
         # 2. Verify every fixture in tests/fixtures/.

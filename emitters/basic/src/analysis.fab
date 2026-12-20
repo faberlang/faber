@@ -697,3 +697,295 @@ fn scan_indexed_places_in_node(sexp.Tree mtree, int node_id, mut map<string, boo
         scan_indexed_places_in_node(mtree, child, mut uses)
     }
 }
+
+# Compiler-generated i64 carrier-edge range guard slots and branches elided
+# locally by the BASIC consumer (its 32-bit float mantissa cannot hold
+# i64::MAX / i64::MIN, and float loop arithmetic cannot trap at i64 edges).
+@ public
+class ElidedRangeGuards {
+    let map<string, bool> skip_slots
+    let map<string, bool> skip_branches
+}
+
+fn inc_count(mut map<string, int> counts, string key) → void {
+    let int prev ← when key ∈ counts then counts[key] else 0
+    counts[key] ← prev + 1
+}
+
+fn count_of(map<string, int> counts, string key) → int {
+    return when key ∈ counts then counts[key] else 0
+}
+
+fn is_i64_edge_atom(sexp.Tree mtree, int op_id, bool allow_min) → bool {
+    if op_id ≺ 0 or mir.variant_tag(mtree, op_id) ≢ "Constant" then return false
+
+    let int cid ← mir.variant_newtype(mtree, op_id)
+
+    if mir.variant_tag(mtree, cid) ≢ "Int" then return false
+
+    let string raw ← mir.parse_decimal_atom(mtree, mir.variant_newtype(mtree, cid))
+
+    if raw ≡ "9223372036854775807" then return true
+
+    return allow_min and raw ≡ "-9223372036854775808"
+}
+
+fn is_i64_edge_val(sexp.Tree mtree, int val_id) → bool {
+    let int vkind ← mir.field_val(mtree, val_id, "kind")
+
+    if mir.variant_tag(mtree, vkind) ≢ "Operand" then return false
+
+    return is_i64_edge_atom(mtree, mir.variant_newtype(mtree, vkind), true)
+}
+
+fn plain_local_slot(sexp.Tree mtree, int op_id) → string {
+    if op_id ≺ 0 or mir.variant_tag(mtree, op_id) ≢ "Place" then return ""
+
+    let string slot ← place_slot(mtree, mir.variant_newtype(mtree, op_id))
+    return when slot.starts_with("L:") then slot else ""
+}
+
+fn is_brink_sub_val(sexp.Tree mtree, int val_id, string expected_lhs_slot) → bool {
+    let int vkind ← mir.field_val(mtree, val_id, "kind")
+
+    if mir.variant_tag(mtree, vkind) ≢ "Binary" then return false
+
+    let int body ← mir.variant_struct(mtree, vkind)
+    let int op ← mir.field_val(mtree, body, "op")
+
+    if mir.variant_tag(mtree, op) ≢ "Sub" then return false
+
+    let int lhs ← mir.field_val(mtree, body, "lhs")
+    let int rhs ← mir.field_val(mtree, body, "rhs")
+
+    if plain_local_slot(mtree, rhs) ≡ "" then return false
+
+    if expected_lhs_slot ≡ "" then return is_i64_edge_atom(mtree, lhs, false)
+
+    return plain_local_slot(mtree, lhs) ≡ expected_lhs_slot
+}
+
+fn is_brink_cmp_val(sexp.Tree mtree, int val_id, string rhs_slot, bool allow_lt) → bool {
+    let int vkind ← mir.field_val(mtree, val_id, "kind")
+
+    if mir.variant_tag(mtree, vkind) ≢ "Binary" then return false
+
+    let int body ← mir.variant_struct(mtree, vkind)
+    let string op ← mir.variant_tag(mtree, mir.field_val(mtree, body, "op"))
+
+    if op ≢ "Gt" and ¬(allow_lt and op ≡ "Lt") then return false
+
+    let int lhs ← mir.field_val(mtree, body, "lhs")
+    let int rhs ← mir.field_val(mtree, body, "rhs")
+    return plain_local_slot(mtree, lhs) ≢ "" and operand_slot(mtree, rhs) ≡ rhs_slot
+}
+
+fn is_single_branch_temp(map<string, int> temp_writers, map<string, int> total_reads, map<string, int> branch_uses, string tkey) → bool {
+    return count_of(temp_writers, tkey) ≡ 1 and count_of(total_reads, tkey) ≡ 1 and count_of(branch_uses, tkey) ≡ 1
+}
+
+fn is_single_use_temp(map<string, int> temp_writers, map<string, int> total_reads, string tkey) → bool {
+    return count_of(temp_writers, tkey) ≡ 1 and count_of(total_reads, tkey) ≡ 1
+}
+
+fn unnamed_plain_int_locals(sexp.Tree htree, list<int> type_nodes, sexp.Tree mtree, int fn_node, map<string, int> slot_types) → map<string, bool> {
+    mut map<string, bool> out ← {}
+    let int locals_id ← mir.field_val(mtree, fn_node, "locals")
+
+    if locals_id ≺ 0 or ¬sexp.is_list(mtree, locals_id) then return out
+
+    for from sexp.kids_of(mtree, locals_id) let l_id {
+        if ¬mir.is_nil(mtree, mir.field_val(mtree, l_id, "name")) {
+            continue
+        }
+
+        let string slot ← names.local_slot(mir.parse_int_atom(mtree, mir.field_val(mtree, l_id, "id")))
+
+        if slot ∈ slot_types and mir.is_plain_int(htree, type_nodes, slot_types[slot]) {
+            out[slot] ← true
+        }
+    }
+
+    return out
+}
+
+fn match_hoisted_brink(sexp.Tree mtree, string bslot, list<int> stmts, map<string, int> temp_defs, map<string, int> temp_writers, map<string, int> total_reads, map<string, int> branch_uses, mut map<string, bool> skip_slots, mut map<string, bool> skip_branches) → void {
+    mut bool saw_edge_const ← false
+    mut list<string> red_temps ← []
+    mut list<string> cmp_temps ← []
+
+    for from stmts let stmt_id {
+        let int dest ← stmt_written_place(mtree, stmt_id)
+        let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+        let string ktag ← mir.variant_tag(mtree, kind_id)
+        let int body ← mir.variant_struct(mtree, kind_id)
+
+        if dest ≽ 0 and place_base_slot(mtree, dest) ≡ bslot {
+            if ktag ≢ "Assign" or place_slot(mtree, dest) ≡ "" then return
+
+            let int val_id ← mir.field_val(mtree, body, "value")
+
+            if is_i64_edge_val(mtree, val_id) {
+                saw_edge_const ← true
+                continue
+            }
+
+            let int vkind ← mir.field_val(mtree, val_id, "kind")
+
+            if mir.variant_tag(mtree, vkind) ≢ "Operand" then return
+
+            let string tkey ← operand_slot(mtree, mir.variant_newtype(mtree, vkind))
+
+            if ¬tkey.starts_with("T:") or ¬(tkey ∈ temp_defs) then return
+
+            if ¬is_single_use_temp(temp_writers, total_reads, tkey) then return
+
+            if ¬is_brink_sub_val(mtree, temp_defs[tkey], bslot) then return
+
+            red_temps.append(tkey)
+            continue
+        }
+
+        if ktag ≡ "Assign" and dest ≽ 0 {
+            let string tkey ← place_slot(mtree, dest)
+            let int val_id ← mir.field_val(mtree, body, "value")
+
+            if tkey.starts_with("T:") and is_single_branch_temp(temp_writers, total_reads, branch_uses, tkey) and is_brink_cmp_val(mtree, val_id, bslot, true) {
+                cmp_temps.append(tkey)
+            }
+        }
+    }
+
+    if ¬saw_edge_const or red_temps.length() ≡ 0 then return
+
+    if red_temps.length() + cmp_temps.length() ≢ count_of(total_reads, bslot) then return
+
+    skip_slots[bslot] ← true
+
+    for from red_temps let tkey {
+        skip_slots[tkey] ← true
+    }
+
+    for from cmp_temps let tkey {
+        skip_branches[tkey] ← true
+    }
+}
+
+fn match_inline_reverse_guards(sexp.Tree mtree, list<int> stmts, map<string, int> temp_writers, map<string, int> total_reads, map<string, int> branch_uses, mut map<string, bool> skip_slots, mut map<string, bool> skip_branches) → void {
+    mut map<string, bool> inline_brinks ← {}
+
+    for from stmts let stmt_id {
+        let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+
+        if mir.variant_tag(mtree, kind_id) ≢ "Assign" then continue
+
+        let int body ← mir.variant_struct(mtree, kind_id)
+        let string tkey ← place_slot(mtree, mir.field_val(mtree, body, "place"))
+
+        if tkey.starts_with("T:") and is_single_use_temp(temp_writers, total_reads, tkey) and is_brink_sub_val(mtree, mir.field_val(mtree, body, "value"), "") {
+            inline_brinks[tkey] ← true
+        }
+    }
+
+    for from inline_brinks.keys() let brink_tkey {
+        mut list<string> cmp_temps ← []
+
+        for from stmts let stmt_id {
+            let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+
+            if mir.variant_tag(mtree, kind_id) ≢ "Assign" then continue
+
+            let int body ← mir.variant_struct(mtree, kind_id)
+            let string tkey ← place_slot(mtree, mir.field_val(mtree, body, "place"))
+            let int val_id ← mir.field_val(mtree, body, "value")
+
+            if tkey.starts_with("T:") and is_single_branch_temp(temp_writers, total_reads, branch_uses, tkey) and is_brink_cmp_val(mtree, val_id, brink_tkey, false) {
+                cmp_temps.append(tkey)
+            }
+        }
+
+        if cmp_temps.length() ≡ 1 {
+            skip_slots[brink_tkey] ← true
+            skip_branches[cmp_temps[0]] ← true
+        }
+    }
+}
+
+# Identify compiler-generated i64 range-edge guard locals, brink subtraction
+# temps, and branch comparison temps that have no other uses in `fn_node`.
+# Authored i64 constants are never matched and remain refused by `int_atom`.
+@ public
+fn compute_elided_range_guards(sexp.Tree htree, list<int> type_nodes, sexp.Tree mtree, int fn_node, map<string, int> slot_types) → ElidedRangeGuards {
+    let map<string, bool> unnamed_ints ← unnamed_plain_int_locals(htree, type_nodes, mtree, fn_node, slot_types)
+    mut list<int> stmts ← []
+    mut map<string, int> temp_defs ← {}
+    mut map<string, int> temp_writers ← {}
+    mut map<string, int> total_reads ← {}
+    mut map<string, int> branch_uses ← {}
+    mut map<string, bool> candidate_brinks ← {}
+
+    for from sexp.kids_of(mtree, mir.field_val(mtree, fn_node, "blocks")) let blk_id {
+        for from sexp.kids_of(mtree, mir.field_val(mtree, blk_id, "statements")) let stmt_id {
+            stmts.append(stmt_id)
+            let int kind_id ← mir.field_val(mtree, stmt_id, "kind")
+            let string ktag ← mir.variant_tag(mtree, kind_id)
+            let int dest ← stmt_written_place(mtree, stmt_id)
+
+            if dest ≽ 0 {
+                let string dslot ← place_slot(mtree, dest)
+
+                if dslot.starts_with("T:") {
+                    inc_count(mut temp_writers, dslot)
+
+                    if ktag ≡ "Assign" {
+                        let int body ← mir.variant_struct(mtree, kind_id)
+                        temp_defs[dslot] ← mir.field_val(mtree, body, "value")
+                    }
+                }
+                elif ktag ≡ "Assign" and dslot ∈ unnamed_ints {
+                    let int body ← mir.variant_struct(mtree, kind_id)
+
+                    if is_i64_edge_val(mtree, mir.field_val(mtree, body, "value")) {
+                        candidate_brinks[dslot] ← true
+                    }
+                }
+            }
+
+            mut list<string> reads ← []
+            collect_stmt_reads(mtree, stmt_id, mut reads)
+
+            for from reads let r {
+                inc_count(mut total_reads, r)
+            }
+        }
+
+        let int term_id ← mir.field_val(mtree, blk_id, "terminator")
+        let int tkind ← mir.field_val(mtree, term_id, "kind")
+
+        if mir.variant_tag(mtree, tkind) ≡ "Branch" {
+            let int tbody ← mir.variant_struct(mtree, tkind)
+            let string cslot ← operand_slot(mtree, mir.field_val(mtree, tbody, "condition"))
+
+            if cslot ≢ "" {
+                inc_count(mut branch_uses, cslot)
+            }
+        }
+
+        mut list<string> treads ← []
+        collect_term_reads(mtree, term_id, mut treads)
+
+        for from treads let r {
+            inc_count(mut total_reads, r)
+        }
+    }
+
+    mut map<string, bool> skip_slots ← {}
+    mut map<string, bool> skip_branches ← {}
+
+    for from candidate_brinks.keys() let bslot {
+        match_hoisted_brink(mtree, bslot, stmts, temp_defs, temp_writers, total_reads, branch_uses, mut skip_slots, mut skip_branches)
+    }
+
+    match_inline_reverse_guards(mtree, stmts, temp_writers, total_reads, branch_uses, mut skip_slots, mut skip_branches)
+    return ElidedRangeGuards { skip_slots = skip_slots, skip_branches = skip_branches }
+}
