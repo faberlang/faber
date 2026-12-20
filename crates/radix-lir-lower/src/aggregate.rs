@@ -1,9 +1,7 @@
 //! Physical aggregate construction, typed place projections, overlap-safe copies,
 //! and neutral `faber-rt-v1` runtime-backed array operations.
 
-use crate::layout::{
-    AggregateLayoutKind, HandleKind, PhysicalLayout, RuntimeArrayElem, RuntimeArrayInfo, ValueRepr,
-};
+use crate::layout::{AggregateLayoutKind, HandleKind, PhysicalLayout, RuntimeArrayInfo, ValueRepr};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
 use radix_lir::{
     BitOp, Block, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, TrapKind, Ty,

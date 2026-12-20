@@ -680,20 +680,18 @@ fn refuses_value_kind_ptr_contains_and_struct_panic() {
         "expected runtime-call-collection refusal, got {err:?}"
     );
 
-    // 2. panic(struct) refuses cleanly instead of substituting placeholder text.
+    // 2. panic(list<Struct>) refuses cleanly instead of substituting placeholder text.
+    // (`main`'s #910 handles `Physical` panic display via `render_physical_panic_text`.)
     let mut panic_fn = ret_fn(
-        vec![local(0, s_ty, true)],
+        vec![local(0, list_s_ty, true)],
         never_ty,
         vec![
             stmt(MirStatementKind::Construct {
                 destination: MirPlace::local(MirLocalId(0)),
                 aggregate: MirAggregate {
-                    kind: MirAggregateKind::Struct(def),
-                    ty: s_ty,
-                    fields: MirAggregateFields::Named(vec![radix_mir::MirNamedOperand {
-                        name: f_x,
-                        value: MirOperand::Constant(MirConstant::Int(1)),
-                    }]),
+                    kind: MirAggregateKind::Array,
+                    ty: list_s_ty,
+                    fields: MirAggregateFields::Ordered(vec![]),
                 },
             }),
             stmt(MirStatementKind::RuntimeCall {
@@ -723,7 +721,7 @@ fn refuses_value_kind_ptr_contains_and_struct_panic() {
     }
     let validated = ValidatedMir::new(prog, ctx).expect("valid panic MIR");
     let err = lower_program_with_config(&validated, LowerConfig::canonical())
-        .expect_err("panic(struct) must refuse placeholder formatting");
+        .expect_err("panic(list<Struct>) must refuse placeholder formatting");
     assert!(
         matches!(
             err,
