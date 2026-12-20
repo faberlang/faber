@@ -56,6 +56,8 @@ fn registered_formats_and_legacy_marker_errors() {
         ("+++ latex wrong", "unknown_section_name"),
         ("+++ text stdout extra", "malformed_section_marker"),
         ("+++ jsonl missing", "unknown_section_name"),
+        ("+++ signature", "malformed_section_marker"),
+        ("+++ signature ed25519 sha256:abc", "malformed_section_marker"),
         ("+++ faberr", "unknown_section_format"),
     ] {
         let source = format!("{marker}\nx\n+++ faber\nmain {{}}\n");
@@ -87,6 +89,8 @@ fn registered_formats_and_legacy_marker_errors() {
         assert_eq!(section_rank(marker), Some(rank), "{marker}");
     }
     assert_eq!(section_rank("+++ base64 stdout sha256:"), Some(6));
+    assert_eq!(section_rank(&format!("+++ signature ed25519 sha256:{hash}")), Some(15));
+    assert_eq!(section_rank("+++ signature"), None);
     for source in [
         "+++ latex explain\nx\n+++ latex explain\ny\n+++ faber\nmain {}",
         "+++ text stdout\nx\n+++ json stdout\ny\n+++ faber\nmain {}",

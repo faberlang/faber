@@ -981,3 +981,47 @@ fn symlinks_on_store_directories_head_and_lockfile_are_refused() {
     assert!(dir_entry_names(&store.root().join(GENERATIONS_DIR_NAME)).len() == 1);
     assert!(dir_entry_names(&store.root().join(PINS_DIR_NAME)).is_empty());
 }
+
+#[test]
+fn open_pinned_generation_metadata_defers_blob_verification_until_read() {
+    let (_dir, store) = make_store();
+    let pkg = app_package();
+    let art = make_artifact(
+        &store,
+        &pkg,
+        "src/main.fab",
+        hir_profile(),
+        b"deferred",
+        b"(hir deferred verification payload)",
+        PayloadEncoding::Text,
+    );
+    let manifest = build_manifest(&pkg, b"inputs", vec![art.clone()], Vec::new());
+    store.commit_generation(&manifest).expect("commit");
+
+    // Corrupt the blob on disk.
+    let blob_path = store
+        .blobs()
+        .blob_path(&art.payload_digest.sha256)
+        .expect("blob path");
+    fs::write(&blob_path, b"corrupted").expect("corrupt blob");
+
+    // Full open still fails closed immediately.
+    assert!(matches!(
+        store.open_pinned_generation_outcome().expect("full open"),
+        GenerationOpenOutcome::Miss(GenerationMissReason::InvalidBlob { .. })
+    ));
+
+    // Metadata open succeeds and holds a pin, while `read_artifact` still fails closed.
+    let pinned = store
+        .open_pinned_generation_metadata()
+        .expect("metadata open")
+        .expect("pinned metadata");
+    assert!(pinned.pin_path().is_file());
+    assert!(matches!(
+        pinned.read_artifact(&art).expect("read corrupt"),
+        BlobReadOutcome::Miss(_)
+    ));
+    let pin_path = pinned.pin_path().to_path_buf();
+    drop(pinned);
+    assert!(!pin_path.exists());
+}

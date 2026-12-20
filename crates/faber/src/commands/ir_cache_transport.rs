@@ -39,6 +39,8 @@ pub(crate) const PACKAGE_MANIFEST_FILE_NAME: &str = "package.json";
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const PACKAGE_TRANSPORT_VERSION: u32 = 1;
 
+const WASM_BINARY_MAGIC: &[u8] = b"\0asm";
+
 /// One resolved local import edge recorded in a staged module's `package.json` entry.
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +180,12 @@ pub(crate) enum TransportStageError {
         digest: PayloadDigest,
         reason: BlobMissReason,
     },
+    /// A module payload contained a forbidden binary format (for example WebAssembly magic bytes).
+    ForbiddenPayload {
+        source: String,
+        document: String,
+        detail: String,
+    },
     /// The assembled `package.json` failed serialization or `EmitterPackage` envelope validation.
     InvalidManifestEnvelope { detail: String },
     /// A staged path failed strict containment verification inside the private staging directory.
@@ -292,6 +300,14 @@ impl fmt::Display for TransportStageError {
                     digest.sha256
                 ),
             },
+            Self::ForbiddenPayload {
+                source,
+                document,
+                detail,
+            } => write!(
+                f,
+                "forbidden cached payload for `{source}` (`{document}`): {detail}"
+            ),
             Self::InvalidManifestEnvelope { detail } => {
                 write!(f, "invalid staged package.json envelope: {detail}")
             }
@@ -851,6 +867,16 @@ fn stage_single_document(
         }
         Err(error) => return Err(TransportStageError::StoreError(error)),
     };
+
+    if let Some(source) = source
+        && bytes.starts_with(WASM_BINARY_MAGIC)
+    {
+        return Err(TransportStageError::ForbiddenPayload {
+            source: source.to_owned(),
+            document: document.to_owned(),
+            detail: "contains WebAssembly binary magic bytes; final plugin outputs are not stored in the IR cache".to_owned(),
+        });
+    }
 
     let path = write_contained_file(
         staging_dir,

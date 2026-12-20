@@ -32,21 +32,22 @@ use std::path::{Path, PathBuf};
 use radix::program::discovery::PackageSpec;
 #[cfg(feature = "hir-fhir")]
 use radix::program::ir_cache::{
-    ArtifactTier, CacheOpOutcome, CommandMode, DiagnosticCapPolicy, EffectivePolicyFingerprint,
-    ExactHitVerdict, FrontendSkipBaseline, FrontendSkipLibraryFacts, FrontendSkipModuleEvidence,
-    GenerationStore, HirInitMode, ImportBindingKind, InputCaptureContext, LogicalModuleId,
-    ManagedCache, ModeAndLintPolicy, NegotiatedCapabilities, NormaIdentity, ObservedImport,
-    POLICY_FINGERPRINT_SCHEMA_VERSION, PackageInputFingerprint, PackageInstanceId, PackageLinkKind,
-    PackageLinkRecord, PackageRouteKind, PayloadDigest, PayloadEncoding, PersistedProviderBinding,
-    PreflightAdmissionFacts, ProducerIdentity, ProviderCarriageMode, PublishPackageResult,
-    ReaderPackFingerprint, STORE_RELATIVE_ROOT, Sha256Hex, SourcePolicyInputs, StorageBudget,
-    StoreFaultPolicy, TargetPolicyInputs, TierLoweringPolicy, TierPolicy, TierProfile,
-    TierSchemaSpec, TransportReuseEvidence, TransportReuseKey, TransportReuseVerdict,
-    ValidatedModuleDocument, ValidatedPackagePublishInput, WholePackageBuildOutcome,
-    WholePackageReuseRequest, compute_own_unit_wire_digest,
-    compute_retained_provider_closure_digest, evaluate_exact_hit, evaluate_module_transport_reuse,
-    load_validated_package, load_validated_package_metadata, measure_store_bytes_if_exists,
-    publish_validated_package, read_reusable_module_blob, scan_library_specifiers_in_bytes,
+    ArtifactTier, BlobVerifyOutcome, CacheOpOutcome, CommandMode, DiagnosticCapPolicy,
+    EffectivePolicyFingerprint, ExactHitVerdict, FrontendSkipBaseline, FrontendSkipLibraryFacts,
+    FrontendSkipModuleEvidence, GenerationStore, HirInitMode, ImportBindingKind,
+    InputCaptureContext, LogicalModuleId, ManagedCache, ModeAndLintPolicy, NegotiatedCapabilities,
+    NormaIdentity, ObservedImport, POLICY_FINGERPRINT_SCHEMA_VERSION, PackageInputFingerprint,
+    PackageInstanceId, PackageLinkKind, PackageLinkRecord, PackageRouteKind, PayloadDigest,
+    PayloadEncoding, PersistedProviderBinding, PreflightAdmissionFacts, ProducerIdentity,
+    ProviderCarriageMode, PublishPackageResult, ReaderPackFingerprint, STORE_RELATIVE_ROOT,
+    Sha256Hex, SourcePolicyInputs, StorageBudget, StoreFaultPolicy, TargetPolicyInputs,
+    TierLoweringPolicy, TierPolicy, TierProfile, TierSchemaSpec, TransportReuseEvidence,
+    TransportReuseKey, TransportReuseVerdict, ValidatedModuleDocument,
+    ValidatedPackagePublishInput, WholePackageBuildOutcome, WholePackageReuseRequest,
+    collect_garbage, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
+    evaluate_exact_hit, evaluate_module_transport_reuse, load_validated_package_metadata,
+    measure_store_bytes_if_exists, publish_validated_package, read_reusable_module_blob,
+    scan_library_specifiers_in_bytes,
 };
 use radix::program::ir_cache::{CacheControlMode, WASM_TARGET_NAME};
 #[cfg(feature = "hir-fhir")]
@@ -534,7 +535,7 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         StorageBudget::default(),
         StoreFaultPolicy::FailOpen,
     );
-    let pinned = match managed.open_pinned_generation() {
+    let pinned = match managed.open_pinned_generation_metadata() {
         Ok(CacheOpOutcome::Completed(Some(pinned))) => pinned,
         Ok(CacheOpOutcome::Completed(None)) => {
             return ExactHitLookup::Miss {
@@ -553,8 +554,10 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         }
     };
 
-    let loaded = match load_validated_package(&pinned) {
-        Ok(loaded) => loaded,
+    // PERF: Validate metadata before reading module blobs so misses perform zero full-blob reads
+    // and hits read/hash each module blob exactly once while staging.
+    let metadata = match load_validated_package_metadata(&pinned) {
+        Ok(metadata) => metadata,
         Err(reason) => {
             drop(pinned);
             return ExactHitLookup::Miss {
@@ -565,7 +568,7 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
 
     let observed_imports = observed_imports_from_fingerprint(
         &spec.package_root,
-        &loaded.admission_record.input_fingerprint,
+        &metadata.admission_record.input_fingerprint,
     );
     let capture_ctx = InputCaptureContext {
         package: &package_id,
@@ -582,9 +585,9 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         &reuse_request,
         &capture_ctx,
         &live_policy,
-        &loaded.admission_record.exact_key,
-        &loaded.admission_record.input_fingerprint,
-        &loaded.generation_id,
+        &metadata.admission_record.exact_key,
+        &metadata.admission_record.input_fingerprint,
+        &metadata.generation_id,
     ) {
         ExactHitVerdict::EligibleForPayloadVerification { .. } => {}
         ExactHitVerdict::Miss(reasons) => {
@@ -598,8 +601,8 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
 
     if let Err(failure) = check_cached_output_collisions(
         &spec.package_root,
-        &loaded.admission_record.manifest_metadata.modules,
-        &loaded.admission_record.input_fingerprint,
+        &metadata.admission_record.manifest_metadata.modules,
+        &metadata.admission_record.input_fingerprint,
         ctx.build_output,
         ctx.browser_output,
     ) {
@@ -607,7 +610,7 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         return ExactHitLookup::Collision(failure);
     }
 
-    let transport_spec = match build_transport_spec(&pinned, &loaded.admission_record) {
+    let transport_spec = match build_transport_spec(&pinned, &metadata.admission_record) {
         Ok(spec) => spec,
         Err(reason) => {
             drop(pinned);
@@ -866,7 +869,6 @@ fn publish_after_cold_prepare_checked(
 
     let mut validated_modules = Vec::with_capacity(capture.modules.len());
     let mut emitted_module_digests = BTreeMap::new();
-    let mut incoming_bytes = 0u64;
     for module in &capture.modules {
         let Some(expected_digest) = &module.expected_digest else {
             return Err(format!(
@@ -881,7 +883,6 @@ fn publish_after_cold_prepare_checked(
             ));
         }
         let bytes = read_verified_module_bytes(transport_dir, &module.document, expected_digest)?;
-        incoming_bytes = incoming_bytes.saturating_add(bytes.len() as u64);
         emitted_module_digests.insert(module.source.clone(), expected_digest.clone());
         validated_modules.push(ValidatedModuleDocument {
             source_path: module.source.clone(),
@@ -932,15 +933,12 @@ fn publish_after_cold_prepare_checked(
         frontend_skip_library_facts: capture.frontend_skip_library_facts.clone(),
     };
 
-    let store_root = cache_store_root(&capture.spec.package_root);
-    let budget = StorageBudget::default();
-    let current_bytes =
-        measure_store_bytes_if_exists(&store_root).map_err(|err| err.to_string())?;
-    if current_bytes.saturating_add(incoming_bytes) > budget.max_bytes {
-        return Err("cache storage budget exceeded".to_owned());
-    }
-
-    let store = GenerationStore::new(store_root);
+    let store = GenerationStore::new(cache_store_root(&capture.spec.package_root));
+    ensure_publish_budget(
+        &store,
+        StorageBudget::default(),
+        publish_input.admission.emitted_module_digests.values(),
+    )?;
     let capture_ctx = InputCaptureContext {
         package: &package_id,
         spec: &capture.spec,
@@ -976,6 +974,64 @@ fn publish_after_cold_prepare_checked(
     let blobs_replaced_corrupt = result.module_blob_stats.replaced_corrupt as u64 + adm_replaced;
     phase_counts::record_ir_cache_blobs(blobs_written, blobs_deduped, blobs_replaced_corrupt);
     Ok(result)
+}
+
+/// Ensure `store` has room for `incoming_digests` under `budget`, deduplicating already-present
+/// verified blobs and invoking [`collect_garbage`] once before refusing publication.
+#[cfg(feature = "hir-fhir")]
+fn ensure_publish_budget<'a>(
+    store: &GenerationStore,
+    budget: StorageBudget,
+    incoming_digests: impl IntoIterator<Item = &'a PayloadDigest>,
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    let mut unique_digests = Vec::new();
+    let mut raw_incoming_bytes = 0u64;
+    for digest in incoming_digests {
+        if seen.insert(&digest.sha256) {
+            raw_incoming_bytes = raw_incoming_bytes.saturating_add(digest.byte_len);
+            unique_digests.push(digest);
+        }
+    }
+
+    let current_bytes =
+        measure_store_bytes_if_exists(store.root()).map_err(|err| err.to_string())?;
+    if current_bytes.saturating_add(raw_incoming_bytes) <= budget.max_bytes {
+        return Ok(());
+    }
+
+    // Account for deduplicated blobs that are already present and verified before triggering GC.
+    let new_bytes = estimate_new_blob_bytes(store, &unique_digests);
+    if current_bytes.saturating_add(new_bytes) <= budget.max_bytes {
+        return Ok(());
+    }
+
+    let gc_budget = StorageBudget::new(
+        budget.max_bytes.saturating_sub(new_bytes),
+        budget.stale_tmp_age,
+    );
+    let report = collect_garbage(store, gc_budget).map_err(|err| err.to_string())?;
+    // Re-measure incoming growth in case GC evicted an unreferenced blob matching an incoming digest.
+    let post_gc_new_bytes = estimate_new_blob_bytes(store, &unique_digests);
+    if report.bytes_after.saturating_add(post_gc_new_bytes) > budget.max_bytes {
+        return Err("cache storage budget exceeded".to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "hir-fhir")]
+fn estimate_new_blob_bytes(store: &GenerationStore, unique_digests: &[&PayloadDigest]) -> u64 {
+    let mut new_bytes = 0u64;
+    for digest in unique_digests {
+        let already_valid = matches!(
+            store.blobs().verify_blob(digest),
+            Ok(BlobVerifyOutcome::Valid)
+        );
+        if !already_valid {
+            new_bytes = new_bytes.saturating_add(digest.byte_len);
+        }
+    }
+    new_bytes
 }
 
 /// Read a prepared module document back from the plugin-writable transport directory without
