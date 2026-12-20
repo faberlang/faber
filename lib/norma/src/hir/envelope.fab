@@ -1602,6 +1602,62 @@ fn shape_obligation_rows(sexp.Tree tree, int shapes, int index, bool def_key, bo
     }
 }
 
+fn shape_obligations(sexp.Tree tree, int parent, int index) → void ⇥ wire.WireError {
+    tagged(tree, parent, index, "shape-obligations", -1)
+    let int shapes ← wire.child(tree, parent, index)
+    let int count ← wire.arity(tree, shapes)
+
+    if count ≺ 7 or count ≻ 10 then throw variant Invalid { reason = "invalid shape-obligations arity", node = shapes }
+
+    tagged(tree, shapes, 1, "calls", -1)
+    tagged(tree, shapes, 2, "call-size-bindings", -1)
+    tagged(tree, shapes, 3, "functions", -1)
+    tagged(tree, shapes, 4, "stores", -1)
+    tagged(tree, shapes, 5, "function-size-bindings", -1)
+    tagged(tree, shapes, 6, "proven-indexes", -1)
+    rows(tree, shapes, 1, "call", 3)
+    rows(tree, shapes, 2, "call", 3)
+    rows(tree, shapes, 3, "function", 3)
+    rows(tree, shapes, 4, "store", 3)
+    rows(tree, shapes, 5, "function", 3)
+    integer_rows(tree, shapes, 6)
+    shape_rows(tree, shapes, 1, "relations", "relation", 5)
+    shape_rows(tree, shapes, 2, "bindings", "binding", 4)
+    shape_rows(tree, shapes, 3, "relations", "relation", 5)
+    shape_rows(tree, shapes, 4, "relations", "relation", 5)
+    shape_rows(tree, shapes, 5, "bindings", "binding", 4)
+    shape_obligation_rows(tree, shapes, 1, false, true)
+    shape_obligation_rows(tree, shapes, 2, false, false)
+    shape_obligation_rows(tree, shapes, 3, true, true)
+    shape_obligation_rows(tree, shapes, 4, false, true)
+    shape_obligation_rows(tree, shapes, 5, true, false)
+    mut int last_rank ← 0
+
+    for range 7 ‥ count let i {
+        let int extra ← wire.child(tree, shapes, i)
+        let string tag ← wire.symbol(tree, wire.child(tree, extra, 0))
+        mut int rank ← 0
+
+        if tag ≡ "proven-slices" {
+            rank ← 1
+        }
+        elif tag ≡ "proven-ats" {
+            rank ← 2
+        }
+        elif tag ≡ "suffix-slices" {
+            rank ← 3
+        }
+        else {
+            throw variant Invalid { reason = "unexpected shape-obligations section", node = extra }
+        }
+
+        if rank ≼ last_rank then throw variant Invalid { reason = "invalid shape-obligations section order", node = extra }
+
+        last_rank ← rank
+        integer_rows(tree, shapes, i)
+    }
+}
+
 fn provenance_rows(sexp.Tree tree, int root) → void ⇥ wire.WireError {
     let int table ← wire.child(tree, root, 8)
 
@@ -1948,7 +2004,7 @@ fn provider_rows(sexp.Tree tree, int container) → void ⇥ wire.WireError {
                 tagged(tree, carriage, 4, "interner", -1)
                 tagged(tree, carriage, 5, "resolver", 9)
                 tagged(tree, carriage, 6, "tensor-edge-policies", 11)
-                tagged(tree, carriage, 7, "shape-obligations", 7)
+                shape_obligations(tree, carriage, 7)
                 tagged(tree, carriage, 8, "providers", -1)
                 pending.append(wire.child(tree, carriage, 8))
                 tagged(tree, carriage, 9, "lanes", -1)
@@ -2311,30 +2367,7 @@ fn structural(sexp.Tree tree, OwnerId owner) → void ⇥ HirError {
         rows(tree, edges, 9, "comparison", 3)
         rows(tree, edges, 10, "route", 4)
         edge_rows(tree, edges)
-        tagged(tree, root, 7, "shape-obligations", 7)
-        let int shapes ← wire.child(tree, root, 7)
-        tagged(tree, shapes, 1, "calls", -1)
-        tagged(tree, shapes, 2, "call-size-bindings", -1)
-        tagged(tree, shapes, 3, "functions", -1)
-        tagged(tree, shapes, 4, "stores", -1)
-        tagged(tree, shapes, 5, "function-size-bindings", -1)
-        tagged(tree, shapes, 6, "proven-indexes", -1)
-        rows(tree, shapes, 1, "call", 3)
-        rows(tree, shapes, 2, "call", 3)
-        rows(tree, shapes, 3, "function", 3)
-        rows(tree, shapes, 4, "store", 3)
-        rows(tree, shapes, 5, "function", 3)
-        integer_rows(tree, shapes, 6)
-        shape_rows(tree, shapes, 1, "relations", "relation", 5)
-        shape_rows(tree, shapes, 2, "bindings", "binding", 4)
-        shape_rows(tree, shapes, 3, "relations", "relation", 5)
-        shape_rows(tree, shapes, 4, "relations", "relation", 5)
-        shape_rows(tree, shapes, 5, "bindings", "binding", 4)
-        shape_obligation_rows(tree, shapes, 1, false, true)
-        shape_obligation_rows(tree, shapes, 2, false, false)
-        shape_obligation_rows(tree, shapes, 3, true, true)
-        shape_obligation_rows(tree, shapes, 4, false, true)
-        shape_obligation_rows(tree, shapes, 5, true, false)
+        shape_obligations(tree, root, 7)
         tagged(tree, root, 8, "provenance", -1)
         rows(tree, root, 8, "function", 5)
         provenance_rows(tree, root)
