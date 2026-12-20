@@ -979,6 +979,13 @@ pub(super) fn prepare_with_options(
     )
 }
 
+/// Opt-out-only internal toggle used by cold-path ablation benchmarks (`#321`).
+///
+/// Default behavior is unchanged whenever the variable is unset or not `"1"`.
+pub(super) fn internal_ablation_disabled(var: &str) -> bool {
+    std::env::var_os(var).is_some_and(|value| value == "1")
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(all(test, feature = "private-tests")), allow(dead_code))]
 pub(super) fn prepare_with_options_and_preflight(
@@ -1081,8 +1088,11 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
         &mut super::ir_cache_driver::PreparedCacheCapture,
     >,
 ) -> Result<tempfile::TempDir, Failure> {
-    let stream_hir_only =
-        cfg!(feature = "hir-fhir") && hir && mir_omit_edge_guard.is_none() && kir.is_none();
+    let stream_hir_only = cfg!(feature = "hir-fhir")
+        && hir
+        && mir_omit_edge_guard.is_none()
+        && kir.is_none()
+        && !internal_ablation_disabled("FABER_INTERNAL_DISABLE_STREAM_STAGING");
     prepare_with_options_inner(
         input,
         library_home,
@@ -1297,6 +1307,9 @@ fn prepare_with_options_inner(
     let mut captured_observed_imports = Vec::new();
     let mut modules = Vec::with_capacity(package.nodes.len());
     let mut pending_bytes = PendingDocumentBytes::new();
+    #[cfg(feature = "hir-fhir")]
+    let disable_typed_rational =
+        internal_ablation_disabled("FABER_INTERNAL_DISABLE_TYPED_RATIONAL");
     for (index, (id, node)) in package.nodes.iter().enumerate() {
         let source = relative(&node.path)?;
         let document = if bfab_mode {
@@ -1336,7 +1349,15 @@ fn prepare_with_options_inner(
                     hir_layout,
                 )?;
                 if !supports_rational {
-                    emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
+                    if disable_typed_rational {
+                        emitter_plugin::reject_document_rational(
+                            Tier::Hir,
+                            &prepared.text,
+                            target,
+                        )?;
+                    } else {
+                        emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
+                    }
                 } else if capture_enabled {
                     phase_counts::record_hir_artifact_validation();
                     radix_hir_fhir::validate_hir_artifact(&prepared.artifact).map_err(|error| {
