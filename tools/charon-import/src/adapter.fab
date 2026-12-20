@@ -120,6 +120,10 @@ fn flush_type_token(string token, string usize_ty, string isize_ty) → string {
 
 @ public
 fn normalize_type_name(string ty_name, int pointer_width_bits) → string {
+    if pointer_width_bits ≢ 32 and pointer_width_bits ≢ 64 {
+        panic "charon-import: unsupported target pointer width §-bit (expected 32 or 64)"(pointer_width_bits)
+    }
+
     let string usize_ty ← when pointer_width_bits ≡ 32 then "u32" else "u64"
     let string isize_ty ← when pointer_width_bits ≡ 32 then "i32" else "i64"
     let list<b8> src ↤ ty_name.trim()

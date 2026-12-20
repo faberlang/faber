@@ -372,11 +372,17 @@ pub(crate) fn emit(
     library_home: Option<&Path>,
     package: bool,
     emit_library: bool,
+    no_ir_cache: bool,
 ) -> Result<(), Failure> {
     let canonical = canonical_external_target(target);
     let air_library = emit_library && canonical == "stablehlo" && !package;
     let retain_package = package || (canonical == "sexp" && input != "-");
-    let cache_mode = super::ir_cache_driver::active_cache_mode_from_env();
+    let cache_mode = if no_ir_cache {
+        super::ir_cache_driver::ir_cache_requested_from_env()
+            .then_some(radix::program::ir_cache::CacheControlMode::Bypass)
+    } else {
+        super::ir_cache_driver::active_cache_mode_from_env()
+    };
     let deferred_preflight = match cache_mode {
         Some(radix::program::ir_cache::CacheControlMode::Enabled)
             if super::ir_cache_driver::is_v1_route_candidate(
@@ -934,7 +940,7 @@ fn emit_with_options(
     prepare: &PrepareTier<'_>,
 ) -> Result<(), Failure> {
     let artifact = emit_with_artifact(request, tier_available, prepare, false)?;
-    if let Some(path) = artifact {
+    if let Some(path) = artifact.path {
         writeln!(std::io::stdout(), "{}", path.display()).map_err(|error| {
             Failure::new(
                 faber_cli::exit_status::CANT_CREATE,
@@ -945,12 +951,39 @@ fn emit_with_options(
     Ok(())
 }
 
+#[cfg(feature = "hir-fhir")]
+struct PendingOutputPublish {
+    cache_root: PathBuf,
+    output_key: super::ir_cache_output::EmittedOutputKey,
+    wasm_rel_name: String,
+}
+
+struct EmitArtifact {
+    path: Option<PathBuf>,
+    #[cfg(feature = "hir-fhir")]
+    browser_materialized: bool,
+    #[cfg(feature = "hir-fhir")]
+    pending_output_publish: Option<PendingOutputPublish>,
+}
+
+impl EmitArtifact {
+    fn plain(path: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            #[cfg(feature = "hir-fhir")]
+            browser_materialized: false,
+            #[cfg(feature = "hir-fhir")]
+            pending_output_publish: None,
+        }
+    }
+}
+
 fn emit_with_artifact(
     request: EmitRequest<'_>,
     tier_available: fn(Tier) -> bool,
     prepare: &PrepareTier<'_>,
     runnable: bool,
-) -> Result<Option<PathBuf>, Failure> {
+) -> Result<EmitArtifact, Failure> {
     let EmitRequest {
         target,
         input,
@@ -1088,6 +1121,52 @@ fn emit_with_artifact(
     let per_module_package = (package || (target == "sexp" && input != "-"))
         && caps.input_tiers.iter().any(|r| r.tier != Tier::Kir);
     phase_counts::set_package_mode(per_module_package);
+    let verb = radix_codegen_shared::emitter_operation::verb(
+        build_dir.is_some(),
+        caps.distinct_build_verb,
+    );
+    let files = package && build_dir.is_some() && caps.package_files_v1;
+    let verb = if files { "build-files" } else { verb };
+    let browser_output = if per_module_package && target == "wasm" && build_output.is_some() {
+        let spec = faber_cli::package::discover_package(Path::new(input))
+            .map_err(|diag| Failure::unsupported(&diag))?;
+        if spec.manifest_backed {
+            let manifest = faber_cli::package::read_manifest(&spec.package_root.join("faber.toml"))
+                .map_err(|diag| Failure::unsupported(&diag))?;
+            build_dir
+                .filter(|_| wasm_browser_enabled(&manifest))
+                .map(|dir| dir.join("browser.mjs"))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    #[cfg(feature = "hir-fhir")]
+    let output_cache_context =
+        deferred_preflight
+            .filter(|_| per_module_package)
+            .and_then(|route| {
+                let emitter_sha256 = super::ir_cache_output::compute_emitter_sha256(&path).ok()?;
+                let entry_file_name = build_output
+                    .as_deref()
+                    .and_then(Path::file_name)
+                    .and_then(OsStr::to_str)
+                    .map(str::to_owned);
+                let options = super::ir_cache_output::OutputTargetOptions {
+                    target: target.to_owned(),
+                    route,
+                    verb: verb.to_owned(),
+                    files_bundle: files,
+                    runnable,
+                    output_extension: extension.unwrap_or_default().to_owned(),
+                    emit_library,
+                    browser_glue: browser_output.is_some(),
+                    entry_file_name,
+                    experimental_bfab: experimental_bfab_enabled(),
+                };
+                Some((emitter_sha256, options))
+            });
     enum PackageTransport {
         #[cfg_attr(not(any(feature = "hir-fhir", feature = "run")), allow(dead_code))]
         Cold(tempfile::TempDir),
@@ -1108,29 +1187,27 @@ fn emit_with_artifact(
         radix::program::ir_cache::PackageRouteKind,
         super::ir_cache_driver::PreparedCacheCapture,
     )> = None;
+    #[cfg(feature = "hir-fhir")]
+    let mut l2_output_publish_target: Option<(
+        radix::program::ir_cache::ExactPackageKey,
+        PathBuf,
+    )> = None;
     #[cfg(any(feature = "hir-fhir", feature = "run"))]
     let package_transport = if per_module_package {
-        let browser_output = if target == "wasm" && build_output.is_some() {
-            let spec = faber_cli::package::discover_package(Path::new(input))
-                .map_err(|diag| Failure::unsupported(&diag))?;
-            if spec.manifest_backed {
-                let manifest =
-                    faber_cli::package::read_manifest(&spec.package_root.join("faber.toml"))
-                        .map_err(|diag| Failure::unsupported(&diag))?;
-                build_dir
-                    .filter(|_| wasm_browser_enabled(&manifest))
-                    .map(|dir| dir.join("browser.mjs"))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
         #[cfg(feature = "hir-fhir")]
         let (exact_hit, deferred_frontend_skip, deferred_preflight_package, deferred_pre_snapshot) =
             if let Some(route) = deferred_preflight {
                 phase_counts::set_ir_cache_enabled(true);
-                match super::ir_cache_driver::try_serve_exact_hit(
+                let output_lookup =
+                    output_cache_context
+                        .as_ref()
+                        .map(|(emitter_sha256, options)| {
+                            super::ir_cache_driver::OutputCacheLookup {
+                                emitter_sha256,
+                                options,
+                            }
+                        });
+                match super::ir_cache_driver::try_serve_exact_hit_or_output(
                     &super::ir_cache_driver::ExactHitContext {
                         input,
                         target,
@@ -1141,15 +1218,39 @@ fn emit_with_artifact(
                         build_output: build_output.as_deref(),
                         browser_output: browser_output.as_deref(),
                     },
+                    output_lookup.as_ref(),
                 ) {
-                    super::ir_cache_driver::ExactHitLookup::Hit(view) => {
+                    super::ir_cache_driver::ExactHitOrOutput::OutputHit { verified } => {
                         phase_counts::record_ir_cache_hit();
+                        if let Some(dir) = build_dir {
+                            let materialized = super::ir_cache_output::materialize_build_output(
+                                &verified,
+                                dir,
+                                target,
+                                extension.unwrap_or_default(),
+                            )?;
+                            return Ok(EmitArtifact {
+                                path: Some(materialized),
+                                browser_materialized: browser_output.is_some(),
+                                pending_output_publish: None,
+                            });
+                        }
+                        super::ir_cache_output::materialize_emit_output(&verified, output)?;
+                        return Ok(EmitArtifact::plain(None));
+                    }
+                    super::ir_cache_driver::ExactHitOrOutput::TransportHit {
+                        view,
+                        exact_key,
+                        package_root,
+                    } => {
+                        phase_counts::record_ir_cache_hit();
+                        l2_output_publish_target = Some((exact_key, package_root));
                         (Some(PackageTransport::Pinned(view)), None, None, None)
                     }
-                    super::ir_cache_driver::ExactHitLookup::Collision(failure) => {
+                    super::ir_cache_driver::ExactHitOrOutput::Collision(failure) => {
                         return Err(failure);
                     }
-                    super::ir_cache_driver::ExactHitLookup::Miss { reason } => {
+                    super::ir_cache_driver::ExactHitOrOutput::Miss { reason } => {
                         phase_counts::record_ir_cache_miss(reason);
                         let pre = if caps.package_omit_local_providers
                             && super::ir_cache_driver::is_hir_only_capabilities(&caps)
@@ -1473,12 +1574,6 @@ fn emit_with_artifact(
 
     let mut command = Command::new(&path);
     command.env_remove(phase_counts::ENV_VAR);
-    let verb = radix_codegen_shared::emitter_operation::verb(
-        build_dir.is_some(),
-        caps.distinct_build_verb,
-    );
-    let files = package && build_dir.is_some() && caps.package_files_v1;
-    let verb = if files { "build-files" } else { verb };
     command.arg(verb);
     if emit_library && caps.supports_emit_library && build_dir.is_none() {
         command.arg("--library");
@@ -1557,20 +1652,45 @@ fn emit_with_artifact(
                     )
                 })?;
         #[cfg(feature = "hir-fhir")]
-        if let (Some((route, capture)), Some(transport)) =
-            (cold_cache_capture.as_ref(), package_transport.as_ref())
         {
-            super::ir_cache_driver::publish_after_cold_prepare(
-                transport.dir(),
-                *route,
-                &caps,
-                capture,
-            );
+            let published_ir = if let (Some((route, capture)), Some(transport)) =
+                (cold_cache_capture.as_ref(), package_transport.as_ref())
+            {
+                super::ir_cache_driver::publish_after_cold_prepare_with_key(
+                    transport.dir(),
+                    *route,
+                    &caps,
+                    capture,
+                )
+            } else {
+                l2_output_publish_target
+            };
+            if let (Some((exact_key, package_root)), Some((emitter_sha256, options))) =
+                (published_ir, output_cache_context)
+                && super::ir_cache_output::compute_emitter_sha256(&path)
+                    .ok()
+                    .as_ref()
+                    == Some(&emitter_sha256)
+                && radix::program::ir_cache::CacheControlMode::from_env().allows_write()
+                && let Ok(output_key) = super::ir_cache_output::EmittedOutputKey::compute(
+                    exact_key.derivation_digest,
+                    emitter_sha256,
+                    options,
+                )
+            {
+                drop(super::ir_cache_output::publish_emitted_output(
+                    &super::ir_cache_driver::cache_store_root(&package_root),
+                    &output_key,
+                    &[],
+                    Some(&stdout),
+                    None,
+                ));
+            }
         }
-        return Ok(published);
+        return Ok(EmitArtifact::plain(published));
     }
     if let Some(cache_target) = &cache_target {
-        return write_cache_target(cache_target, &stdout).map(|_| None);
+        return write_cache_target(cache_target, &stdout).map(|()| EmitArtifact::plain(None));
     }
     if let Some(output) = output {
         if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -1640,12 +1760,80 @@ fn emit_with_artifact(
         })?;
     }
     #[cfg(feature = "hir-fhir")]
-    if let (Some((route, capture)), Some(transport)) =
-        (cold_cache_capture.as_ref(), package_transport.as_ref())
-    {
-        super::ir_cache_driver::publish_after_cold_prepare(transport.dir(), *route, &caps, capture);
-    }
-    Ok(build_output)
+    let pending_output_publish = {
+        let published_ir = if let (Some((route, capture)), Some(transport)) =
+            (cold_cache_capture.as_ref(), package_transport.as_ref())
+        {
+            super::ir_cache_driver::publish_after_cold_prepare_with_key(
+                transport.dir(),
+                *route,
+                &caps,
+                capture,
+            )
+        } else {
+            l2_output_publish_target
+        };
+        if let (Some((exact_key, package_root)), Some((emitter_sha256, options))) =
+            (published_ir, output_cache_context)
+            && super::ir_cache_output::compute_emitter_sha256(&path)
+                .ok()
+                .as_ref()
+                == Some(&emitter_sha256)
+            && radix::program::ir_cache::CacheControlMode::from_env().allows_write()
+            && let Ok(output_key) = super::ir_cache_output::EmittedOutputKey::compute(
+                exact_key.derivation_digest,
+                emitter_sha256,
+                options,
+            )
+        {
+            let cache_root = super::ir_cache_driver::cache_store_root(&package_root);
+            if browser_output.is_some()
+                && let Some(rel_name) = build_output
+                    .as_deref()
+                    .and_then(Path::file_name)
+                    .and_then(OsStr::to_str)
+            {
+                Some(PendingOutputPublish {
+                    cache_root,
+                    output_key,
+                    wasm_rel_name: rel_name.to_owned(),
+                })
+            } else {
+                let (rel_path, unix_mode) = if let Some(build_path) = build_output.as_deref() {
+                    let name = build_path
+                        .file_name()
+                        .and_then(OsStr::to_str)
+                        .unwrap_or("artifact");
+                    let mode = if cfg!(unix) { Some(0o700) } else { None };
+                    (name, mode)
+                } else {
+                    ("output", None)
+                };
+                let entry = super::ir_cache_output::OutputFileInput {
+                    rel_path,
+                    bytes: &stdout,
+                    unix_mode,
+                };
+                drop(super::ir_cache_output::publish_emitted_output(
+                    &cache_root,
+                    &output_key,
+                    &[entry],
+                    None,
+                    Some(rel_path),
+                ));
+                None
+            }
+        } else {
+            None
+        }
+    };
+    Ok(EmitArtifact {
+        path: build_output,
+        #[cfg(feature = "hir-fhir")]
+        browser_materialized: false,
+        #[cfg(feature = "hir-fhir")]
+        pending_output_publish,
+    })
 }
 
 /// Reject a destination that refers to a source file. Hard links can safely be replaced
@@ -1801,6 +1989,7 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
         args.library.library_home.as_deref(),
         package,
         args.emit_library,
+        args.no_ir_cache,
     ) {
         failure.report();
         exit_with(failure.status);
@@ -1891,6 +2080,7 @@ pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
         package,
         args.library.library_home.as_deref(),
         false,
+        args.no_ir_cache,
     );
     match result {
         Ok(path) => {
@@ -1929,17 +2119,23 @@ fn wasm_browser_enabled(manifest: &faber_cli::package::FaberManifest) -> bool {
         .unwrap_or(false)
 }
 
-fn external_build(
+pub(super) fn external_build(
     target: &str,
     input: &str,
     dir: &Path,
     package: bool,
     library_home: Option<&Path>,
     runnable: bool,
+    no_ir_cache: bool,
 ) -> Result<PathBuf, Failure> {
     let canonical = canonical_external_target(target);
     let retain_package = package || (canonical == "sexp" && input != "-");
-    let cache_mode = super::ir_cache_driver::active_cache_mode_from_env();
+    let cache_mode = if no_ir_cache {
+        super::ir_cache_driver::ir_cache_requested_from_env()
+            .then_some(radix::program::ir_cache::CacheControlMode::Bypass)
+    } else {
+        super::ir_cache_driver::active_cache_mode_from_env()
+    };
     let deferred_preflight = match cache_mode {
         Some(radix::program::ir_cache::CacheControlMode::Enabled)
             if super::ir_cache_driver::is_v1_route_candidate(
@@ -1985,7 +2181,7 @@ fn external_build(
             check_build_collision(&path, manifest)?;
         }
     }
-    let artifact = emit_with_artifact(
+    let emitted = emit_with_artifact(
         EmitRequest {
             target,
             input,
@@ -2003,14 +2199,18 @@ fn external_build(
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
         runnable,
-    )?
-    .ok_or_else(|| {
+    )?;
+    let artifact = emitted.path.ok_or_else(|| {
         Failure::new(
             faber_cli::exit_status::UNAVAILABLE,
             "external build did not publish an artifact",
         )
     })?;
     if !browser {
+        return Ok(artifact);
+    }
+    #[cfg(feature = "hir-fhir")]
+    if emitted.browser_materialized {
         return Ok(artifact);
     }
     let bytes = std::fs::read(&artifact).map_err(|error| {
@@ -2056,6 +2256,29 @@ fn external_build(
         )
     })?;
     phase_counts::record_persisted_write();
+    #[cfg(feature = "hir-fhir")]
+    if let Some(pending) = emitted.pending_output_publish {
+        let wasm_mode = if cfg!(unix) { Some(0o700) } else { None };
+        let files = [
+            super::ir_cache_output::OutputFileInput {
+                rel_path: &pending.wasm_rel_name,
+                bytes: &bytes,
+                unix_mode: wasm_mode,
+            },
+            super::ir_cache_output::OutputFileInput {
+                rel_path: "browser.mjs",
+                bytes: glue.as_bytes(),
+                unix_mode: None,
+            },
+        ];
+        drop(super::ir_cache_output::publish_emitted_output(
+            &pending.cache_root,
+            &pending.output_key,
+            &files,
+            None,
+            Some("browser.mjs"),
+        ));
+    }
     Ok(path)
 }
 
@@ -2192,6 +2415,7 @@ pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, in
         package,
         args.library.library_home.as_deref(),
         true,
+        false,
     );
     let artifact = match artifact {
         Ok(artifact) => artifact,
