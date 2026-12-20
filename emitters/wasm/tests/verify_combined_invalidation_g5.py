@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+"""Combined differential invalidation & allowlist verifier (G5, #349 / #297).
+
+Composes a 19-step mutation sequence inside a **single preserved package directory**
+(preserving `target/faber/ir/v1` across every step) and compares **every step**
+against an independent forced-clean reference copy with zero cache state:
+
+  - Core exact hit, F2 leaf body edit, F6 mid-helper edit, F6 root edit
+  - Edit + revert back to baseline
+  - G1-class construct probe (`comptime` read) — confirms live CLI stays conservative
+  - G2-class construct probe (generic fn + param default) — confirms live CLI stays conservative
+  - G4-class construct probe (warning-bearing revision) — confirms refusal / zero false hits
+  - Changed command modes: `emit`, `check`, `--deny-warnings`, `FABER_IR_CACHE_BYPASS=1`,
+    `build -t clif`, and standalone single-file Wasm build
+  - Invalid intermediate revisions (syntax error, type error) followed by repair
+  - Provider deletion (`leaf.fab` removed) followed by repair and warm recovery
+
+All executions use isolated temporary `HOME` directories so `~/.faber/` is never touched.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8")
+
+HERE = pathlib.Path(__file__).resolve().parent
+REPO_ROOT = HERE.parent.parent.parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import bench_package_hir_scale as base  # noqa: E402
+import oracle_clean_vs_reuse as oracle  # noqa: E402
+import verify_noop_milestone_d5 as d5  # noqa: E402
+
+CACHE_REL_ROOT = d5.CACHE_REL_ROOT
+PHASE_COUNTS_ENV = d5.PHASE_COUNTS_ENV
+IR_CACHE_ENV = d5.IR_CACHE_ENV
+IR_CACHE_BYPASS_ENV = d5.IR_CACHE_BYPASS_ENV
+
+
+def _sha256_file(path: pathlib.Path) -> str | None:
+    if not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_text(path: pathlib.Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def _copy_tree(src: pathlib.Path, dst: pathlib.Path) -> None:
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+
+
+def _run_faber(
+    faber_bin: pathlib.Path,
+    args: list[str],
+    cwd: pathlib.Path,
+    home: pathlib.Path,
+    env_extra: dict[str, str],
+    phase_out: pathlib.Path,
+    timeout_s: float = 120.0,
+) -> dict[str, Any]:
+    env = os.environ.copy()
+    env["HOME"] = str(home)
+    env[PHASE_COUNTS_ENV] = str(phase_out)
+    env.pop(IR_CACHE_ENV, None)
+    env.pop(IR_CACHE_BYPASS_ENV, None)
+    env.update(env_extra)
+    if phase_out.exists():
+        phase_out.unlink()
+
+    t0 = time.monotonic()
+    proc = subprocess.run(
+        [str(faber_bin), *args],
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
+    )
+    elapsed_s = time.monotonic() - t0
+    phases: dict[str, Any] = {}
+    if phase_out.is_file():
+        try:
+            phases = json.loads(phase_out.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            phases = {}
+    return {
+        "exit_code": proc.returncode,
+        "stdout": proc.stdout,
+        "stderr": proc.stderr,
+        "elapsed_s": round(elapsed_s, 4),
+        "phases": phases,
+    }
+
+
+def _phase_metrics(phases: dict[str, Any]) -> dict[str, Any]:
+    preflight = phases.get("preflight", {})
+    prepare = phases.get("prepare", {})
+    ir_cache = phases.get("ir_cache", {})
+    decodes = phases.get("decodes", {})
+    transport = phases.get("transport", {})
+    return {
+        "analyzed": int(preflight.get("modules_analyzed", 0))
+        + int(prepare.get("modules_analyzed", 0)),
+        "skipped": int(preflight.get("modules_skipped_frontend", 0)),
+        "reloaded": int(preflight.get("modules_reloaded_lazy", 0)),
+        "reload_fallbacks": int(preflight.get("lazy_reload_fallbacks", 0)),
+        "encoded": int(prepare.get("hir_snapshots_encoded", 0)),
+        "decodes": int(decodes.get("hir_document_decodes", 0)),
+        "reused": int(ir_cache.get("transport_modules_reused", 0)),
+        "exact_hits": int(ir_cache.get("exact_hits", 0)),
+        "generations_published": int(ir_cache.get("generations_published", 0)),
+        "blobs_written": int(ir_cache.get("blobs_written", 0)),
+        "blobs_deduped": int(ir_cache.get("blobs_deduped", 0)),
+        "last_miss_reason": ir_cache.get("last_miss_reason"),
+    }
+
+
+def _find_first_wasm(out_dir: pathlib.Path) -> pathlib.Path | None:
+    if not out_dir.exists():
+        return None
+    matches = sorted(p for p in out_dir.rglob("*.wasm") if p.is_file())
+    return matches[0] if matches else None
+
+
+def _norm_diag_signature(stderr: str, roots: list[tuple[pathlib.Path, str]]) -> str:
+    text = stderr
+    for root, label in roots:
+        for form in {str(root), str(root.resolve())}:
+            text = text.replace(form, label)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return "\n".join(lines)
+
+
+def _git_short_rev() -> str:
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return proc.stdout.strip() or "unknown"
+    except OSError:
+        return "unknown"
+
+
+def _make_g5_fixture(root: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+    """Create a clean 8-module package (`m8-x2-b16`) matching J4/D5 conventions."""
+    vendor_dir, pkg_dir, _stats = base.build_diamond_fixture(
+        root=root,
+        profile=base._parse_profiles("2:2:16")[0],
+    )
+    return vendor_dir, pkg_dir
+
+
+def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str, Any]:
+    results: list[dict[str, Any]] = []
+    false_hits = 0
+
+    with tempfile.TemporaryDirectory(prefix="faber-g5-") as tmp_str:
+        tmp = pathlib.Path(tmp_str)
+        home_dir = tmp / "home"
+        d5._setup_plugin_home(home_dir, plugin_bin)
+
+        cand_root = tmp / "candidate"
+        cand_vendor, cand_pkg = _make_g5_fixture(cand_root)
+        # Preserve original file contents for exact edit+revert and repair steps.
+        orig_sources: dict[str, str] = {}
+        for fp in sorted(cand_pkg.rglob("*.fab")):
+            if "target" in fp.parts:
+                continue
+            orig_sources[fp.relative_to(cand_pkg).as_posix()] = fp.read_text(encoding="utf-8")
+
+        def pick_file(suffix: str) -> str:
+            for rel in orig_sources:
+                if rel.endswith(suffix):
+                    return rel
+            raise RuntimeError(f"missing fixture file ending in {suffix}")
+
+        leaf_rel = pick_file("leaf.fab")
+        helper_rel = pick_file("helper.fab")
+        main_rel = pick_file("main.fab")
+
+        cand_out = tmp / "cand-out"
+        ref_out = tmp / "ref-out"
+        phase_cand = tmp / "phase-cand.json"
+        phase_ref = tmp / "phase-ref.json"
+
+        def sync_clean_ref() -> tuple[pathlib.Path, pathlib.Path]:
+            ref_root = tmp / "reference"
+            if ref_root.exists():
+                shutil.rmtree(ref_root)
+            _copy_tree(cand_root, ref_root)
+            ref_vendor = ref_root / cand_vendor.relative_to(cand_root)
+            ref_pkg = ref_root / cand_pkg.relative_to(cand_root)
+            cache_dir = ref_pkg / CACHE_REL_ROOT
+            if cache_dir.exists():
+                shutil.rmtree(cache_dir)
+            return ref_vendor, ref_pkg
+
+        def run_step(
+            name: str,
+            category: str,
+            args_fn: Any,
+            env_cand: dict[str, str],
+            expect_wasm: bool = True,
+            expect_exact_hit: bool | None = None,
+            expect_no_publish: bool = False,
+            expect_exit: int | None = None,
+        ) -> dict[str, Any]:
+            nonlocal false_hits
+            if cand_out.exists():
+                shutil.rmtree(cand_out)
+            if ref_out.exists():
+                shutil.rmtree(ref_out)
+            cand_out.mkdir(parents=True)
+            ref_out.mkdir(parents=True)
+
+            ref_vendor, ref_pkg = sync_clean_ref()
+            cand_args = args_fn(cand_vendor, cand_pkg, cand_out)
+            ref_args = args_fn(ref_vendor, ref_pkg, ref_out)
+
+            cand_res = _run_faber(
+                faber_bin, cand_args, cand_pkg, home_dir, env_cand, phase_cand
+            )
+            ref_res = _run_faber(
+                faber_bin, ref_args, ref_pkg, home_dir, {}, phase_ref
+            )
+
+            cand_wasm = _find_first_wasm(cand_out) if expect_wasm else None
+            ref_wasm = _find_first_wasm(ref_out) if expect_wasm else None
+            cand_sha = _sha256_file(cand_wasm) if cand_wasm else None
+            ref_sha = _sha256_file(ref_wasm) if ref_wasm else None
+
+            norm_cand = _norm_diag_signature(
+                cand_res["stderr"],
+                [(cand_root, "<ROOT>"), (cand_out, "<OUT>")],
+            )
+            norm_ref = _norm_diag_signature(
+                ref_res["stderr"],
+                [(tmp / "reference", "<ROOT>"), (ref_out, "<OUT>")],
+            )
+
+            metrics = _phase_metrics(cand_res["phases"])
+            exit_match = cand_res["exit_code"] == ref_res["exit_code"]
+            wasm_match = (not expect_wasm) or (cand_sha == ref_sha)
+            diag_match = norm_cand == norm_ref
+            exit_ok = expect_exit is None or cand_res["exit_code"] == expect_exit
+            hit_ok = (
+                expect_exact_hit is None
+                or (metrics["exact_hits"] > 0) == expect_exact_hit
+            )
+            pub_ok = (not expect_no_publish) or (metrics["generations_published"] == 0)
+
+            step_false_hit = (
+                (metrics["exact_hits"] > 0 or metrics["skipped"] > 0 or metrics["reloaded"] > 0)
+                and (not exit_match or not wasm_match or not diag_match)
+            )
+            if step_false_hit:
+                false_hits += 1
+
+            ok = exit_match and wasm_match and diag_match and exit_ok and hit_ok and pub_ok and not step_false_hit
+            entry = {
+                "step": name,
+                "category": category,
+                "ok": ok,
+                "false_hit": step_false_hit,
+                "cand_exit": cand_res["exit_code"],
+                "ref_exit": ref_res["exit_code"],
+                "wasm_match": wasm_match,
+                "wasm_sha12": cand_sha[:12] if cand_sha else None,
+                "diag_match": diag_match,
+                "metrics": metrics,
+            }
+            if not ok:
+                entry["cand_stderr"] = norm_cand
+                entry["ref_stderr"] = norm_ref
+            results.append(entry)
+            return entry
+
+        build_wasm_args = lambda vendor, pkg, out: ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(out), str(pkg)]
+        emit_wasm_args = lambda vendor, pkg, out: ["emit", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(out / "out.wasm"), str(pkg)]
+        check_args = lambda vendor, pkg, _out: ["check", "--library-home", str(vendor), str(pkg)]
+        check_deny_warn_args = lambda vendor, pkg, _out: ["check", "--deny-warnings", "--library-home", str(vendor), str(pkg)]
+        deny_warn_args = lambda vendor, pkg, out: ["build", "-t", "wasm", "--package", "--deny-warnings", "--library-home", str(vendor), "-o", str(out), str(pkg)]
+        clif_args = lambda vendor, pkg, out: ["build", "-t", "clif", "--library-home", str(vendor), "-o", str(out), str(pkg)]
+
+        # 1. Cold populate
+        base_step = run_step(
+            "01_cold_populate", "core", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=False, expect_exit=0,
+        )
+        baseline_sha = base_step["wasm_sha12"]
+
+        # 2. Warm exact hit
+        run_step(
+            "02_warm_noop", "core", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=True, expect_exit=0,
+        )
+
+        # 3. F2 leaf body edit
+        leaf_orig = orig_sources[leaf_rel]
+        if "return 13" in leaf_orig:
+            leaf_edit = leaf_orig.replace("return 13", "return 14", 1)
+        elif "redde 13" in leaf_orig:
+            leaf_edit = leaf_orig.replace("redde 13", "redde 14", 1)
+        else:
+            leaf_edit = leaf_orig + "\n# body touch\n"
+        _write_text(cand_pkg / leaf_rel, leaf_edit)
+        run_step(
+            "03_leaf_body_edit", "f2", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=False, expect_exit=0,
+        )
+
+        # 4. F6 mid-tier helper edit
+        helper_orig = orig_sources[helper_rel]
+        _write_text(cand_pkg / helper_rel, helper_orig + "\n# helper body edit\n")
+        run_step(
+            "04_mid_helper_edit", "f6", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=False, expect_exit=0,
+        )
+
+        # 5. F6 root edit
+        main_orig = orig_sources[main_rel]
+        _write_text(cand_pkg / main_rel, main_orig + "\n# root edit\n")
+        run_step(
+            "05_root_edit", "f6", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=False, expect_exit=0,
+        )
+
+        # 6. Edit + revert back to exact baseline
+        _write_text(cand_pkg / leaf_rel, leaf_orig)
+        _write_text(cand_pkg / helper_rel, helper_orig)
+        _write_text(cand_pkg / main_rel, main_orig)
+        rev_step = run_step(
+            "06_edit_and_revert", "revert", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exit=0,
+        )
+        rev_step["matches_baseline_sha"] = rev_step["wasm_sha12"] == baseline_sha
+        if not rev_step["matches_baseline_sha"]:
+            rev_step["ok"] = False
+
+        # 7. G1 comptime construct probe — live CLI stays conservative
+        _write_text(
+            cand_pkg / leaf_rel,
+            leaf_orig + "\nconst int G5_FOLD = comptime { return 2 + 3 }\n",
+        )
+        run_step(
+            "07_g1_comptime_probe", "g1_conservative", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=False,
+        )
+
+        # 8. G2 generic + default probe — live CLI stays conservative
+        _write_text(
+            cand_pkg / leaf_rel,
+            leaf_orig + "\n@ public\nfn g5_tmpl<T>(T x) → T { return x }\n",
+        )
+        run_step(
+            "08_g2_generic_default_probe", "g2_conservative", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=False, expect_exit=0,
+        )
+
+        # 9. G4 warning-bearing probe — live CLI refuses v1 publication
+        _write_text(
+            cand_pkg / leaf_rel,
+            leaf_orig + "\n@ public\nfn g5_warn() → int {\n    let int unused_local ← 42\n    return 7\n}\n",
+        )
+        run_step(
+            "09_g4_warning_bearing_probe", "g4_conservative", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=False, expect_no_publish=True, expect_exit=0,
+        )
+
+        # 10. Mode change: build --deny-warnings on warning-bearing revision
+        run_step(
+            "10a_mode_build_deny_warnings", "mode", deny_warn_args, {IR_CACHE_ENV: "1"},
+            expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
+        )
+
+        # 10b. Mode change: check --deny-warnings on warning-bearing revision
+        run_step(
+            "10b_mode_check_deny_warnings", "mode", check_deny_warn_args, {IR_CACHE_ENV: "1"},
+            expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
+        )
+
+        # Restore clean baseline for mode checks
+        _write_text(cand_pkg / leaf_rel, leaf_orig)
+
+        # 11. Mode change: emit --target wasm
+        run_step(
+            "11_mode_emit_wasm", "mode", emit_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exit=0,
+        )
+
+        # 12. Mode change: explicit bypass (FABER_IR_CACHE_BYPASS=1)
+        run_step(
+            "12_mode_bypass", "mode", build_wasm_args,
+            {IR_CACHE_ENV: "1", IR_CACHE_BYPASS_ENV: "1"},
+            expect_exact_hit=False, expect_no_publish=True, expect_exit=0,
+        )
+
+        # 13. Mode change: check
+        run_step(
+            "13_mode_check", "mode", check_args, {IR_CACHE_ENV: "1"},
+            expect_wasm=False, expect_exact_hit=False, expect_no_publish=True, expect_exit=0,
+        )
+
+        # 14. Invalid intermediate revision: syntax error
+        _write_text(cand_pkg / leaf_rel, "@ public\nfn broken( → int { return\n")
+        run_step(
+            "14_invalid_syntax_intermediate", "invalid", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
+        )
+
+        # 15. Invalid intermediate revision: type error
+        _write_text(cand_pkg / leaf_rel, "@ public\nfn broken() → int { return \"oops\" }\n")
+        run_step(
+            "15_invalid_type_intermediate", "invalid", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
+        )
+
+        # 16. Provider deletion
+        (cand_pkg / leaf_rel).unlink()
+        run_step(
+            "16_provider_deleted", "delete", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
+        )
+
+        # 17. Repair after errors & deletion
+        _write_text(cand_pkg / leaf_rel, leaf_orig)
+        rep_step = run_step(
+            "17_repair_after_errors", "repair", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exit=0,
+        )
+        rep_step["matches_baseline_sha"] = rep_step["wasm_sha12"] == baseline_sha
+        if not rep_step["matches_baseline_sha"]:
+            rep_step["ok"] = False
+
+        # 18. Post-repair warm no-op
+        run_step(
+            "18_post_repair_warm_noop", "recovery", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=True, expect_exit=0,
+        )
+
+        # 19. Non-Wasm target (clif) ignores IR cache
+        run_step(
+            "19_mode_clif", "mode", clif_args, {IR_CACHE_ENV: "1"},
+            expect_wasm=False, expect_exact_hit=False, expect_no_publish=True, expect_exit=0,
+        )
+
+    passed = sum(1 for r in results if r["ok"])
+    return {
+        "revision": _git_short_rev(),
+        "total_steps": len(results),
+        "passed_steps": passed,
+        "false_hits": false_hits,
+        "steps": results,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--faber", type=pathlib.Path, required=True)
+    parser.add_argument("--plugin", type=pathlib.Path, required=True)
+    parser.add_argument("--json-out", type=pathlib.Path, default=None)
+    args = parser.parse_args(argv)
+
+    report = run_sequence(args.faber.resolve(), args.plugin.resolve())
+    text = json.dumps(report, indent=2)
+    if args.json_out is not None:
+        args.json_out.write_text(text + "\n", encoding="utf-8")
+    else:
+        print(text)
+
+    if report["false_hits"] != 0 or report["passed_steps"] != report["total_steps"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
