@@ -19,7 +19,9 @@ import from "./report"
 
 import from "./runner"
 
-const string USAGE = "usage: charon-diff --cases <json> --rust-driver <path> --faber-driver <path> [--report <json>] [--timeout-ms <ms>] [--work-dir <dir>] [--keep-artifacts]"
+import from "./stage_report"
+
+const string USAGE = "usage: charon-diff --cases <json> --rust-driver <path> --faber-driver <path> [--report <json>] [--timeout-ms <ms>] [--work-dir <dir>] [--keep-artifacts] | charon-diff --stage-report <receipt-json> [--stage-report <receipt-json>...] [--format <json|markdown>] [--report <path>]"
 
 fn usage_error(string message) → never {
     let void ? ← console.warn_line("charon-diff: §"(message)) ⊥ pass
@@ -54,6 +56,45 @@ fn make_default_work_dir() → string {
     return fs.join([base, "charon-diff-§-§"(pid, stamp)])
 }
 
+fn run_stage_report_mode(list<string> receipt_paths, string format, string report_path) → never {
+    mut stage_report.AggregatedReport agg ← stage_report.aggregate_receipts([], [])
+
+    do {
+        agg ← stage_report.load_and_aggregate(receipt_paths)
+    }
+    catch err {
+        let void ? ← console.warn_line("charon-diff: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+
+    mut string rendered ← ""
+
+    do {
+        rendered ← when format ≡ "markdown" then stage_report.render_report_markdown(agg) else stage_report.render_report_json(agg)
+    }
+    catch err {
+        let void ? ← console.warn_line("charon-diff: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+
+    if report_path ≢ "" {
+        do {
+            fs.write_file(report_path, rendered)
+        }
+        catch err {
+            let void ? ← console.warn_line("charon-diff: failed to write stage report `§`: §"(report_path, err)) ⊥ pass
+            process.exit_process(1)
+        }
+
+        let void ? ← console.write_line("stage-report: all_passed=§ integrity_ok=§ suites=§"(agg.all_passed, agg.integrity_ok, agg.suites.length())) ⊥ pass
+    }
+    else {
+        let void ? ← console.write_partial(rendered) ⊥ pass
+    }
+
+    process.exit_process(stage_report.strict_exit_code(agg))
+}
+
 main {
     let list<string> args ← process.argv()
     mut string cases_path ← ""
@@ -63,6 +104,9 @@ main {
     mut int timeout_ms ← -1
     mut string work_dir ← ""
     mut bool keep_artifacts ← false
+    mut list<string> stage_receipts ← []
+    mut string format ← "json"
+    mut bool saw_format ← false
     mut int i ← 0
 
     for ∞ while i ≺ args.length() {
@@ -71,6 +115,24 @@ main {
         if arg ≡ "--help" or arg ≡ "-h" {
             let void ? ← console.write_line(USAGE) ⊥ pass
             process.exit_process(0)
+        }
+        elif arg ≡ "--stage-report" {
+            stage_receipts.append(require_arg(args, i + 1, "--stage-report"))
+            i ← i + 2
+        }
+        elif arg.starts_with("--stage-report=") {
+            stage_receipts.append(arg.slice(15, arg.length()) ⊥ "")
+            i ↑
+        }
+        elif arg ≡ "--format" {
+            format ← require_arg(args, i + 1, "--format")
+            saw_format ← true
+            i ← i + 2
+        }
+        elif arg.starts_with("--format=") {
+            format ← arg.slice(9, arg.length()) ⊥ ""
+            saw_format ← true
+            i ↑
         }
         elif arg ≡ "--cases" {
             cases_path ← require_arg(args, i + 1, "--cases")
@@ -127,6 +189,22 @@ main {
         else {
             usage_error("unknown argument `§`"(arg))
         }
+    }
+
+    if format ≢ "json" and format ≢ "markdown" {
+        usage_error("unsupported `--format` value `§` (expected `json` or `markdown`)"(format))
+    }
+
+    if stage_receipts.length() ≻ 0 {
+        if cases_path ≢ "" or rust_driver ≢ "" or faber_driver ≢ "" or timeout_ms ≽ 0 or work_dir ≢ "" or keep_artifacts {
+            usage_error("`--stage-report` cannot be combined with differential driver flags")
+        }
+
+        run_stage_report_mode(stage_receipts, format, report_path)
+    }
+
+    if saw_format {
+        usage_error("`--format` is only valid with `--stage-report`")
     }
 
     if cases_path ≡ "" then usage_error("missing required `--cases`")
