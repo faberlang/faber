@@ -146,6 +146,7 @@ pub(super) struct ExactHitContext<'a> {
 
 /// Verified exact whole-package hit with freshly rendered diagnostic replay output (`#600`).
 #[cfg(feature = "hir-fhir")]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct ServedExactHit {
     pub(super) view: PinnedTransportView,
     pub(super) rendered_diagnostics: Vec<String>,

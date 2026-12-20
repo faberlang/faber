@@ -170,7 +170,7 @@ impl FunctionLower<'_, '_> {
                 _ => return Err(super::Decline::new("saturating store operation")),
             };
             let bound = if signed {
-                let negative = self.builder.ins().icmp_imm(IntCC::SignedLessThan, a, 0);
+                let negative = self.builder.ins().icmp_imm_s(IntCC::SignedLessThan, a, 0);
                 let low = self.builder.ins().iconst(types::I64, low as i64);
                 let high = self.builder.ins().iconst(types::I64, high as i64);
                 self.builder.ins().select(negative, low, high)
