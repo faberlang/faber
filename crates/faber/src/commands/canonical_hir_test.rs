@@ -52,65 +52,172 @@ fn install_mock_plugin(dir: &Path, name: &str, descriptor: &str) {
 #[cfg(unix)]
 #[test]
 fn canonical_format_1_bytes_are_identical_across_all_target_choices() {
+    let _lock = CANONICAL_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let _path_guard = EnvGuard::set("PATH", dir.path().as_os_str());
+    let _home_guard = EnvGuard::set("HOME", dir.path().as_os_str());
+
     let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int ANSWER = 2 + 3\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain {\n    let int out ← ANSWER\n    assert out ≡ 5\n}\n";
     let base_config = faber_cli::package::product_locale_base();
+
+    // Baseline direct `hir` document produced by the compiler target itself.
+    let hir_baseline = radix::services::emit_executable_canonical_hir_document(
+        &base_config
+            .clone()
+            .with_target(radix::module::codegen::Target::HirFhir),
+        "prog.fab",
+        source,
+    )
+    .expect("direct canonical hir emit");
+    let hir_split =
+        radix::module::driver::split_frontmatter(&hir_baseline.text).expect("split baseline");
+    let hir_section = hir_split.hir_section().expect("baseline hir section");
+    let hir_decoded =
+        radix_hir_fhir::decode_canonical_sexp(hir_section.content).expect("decode baseline");
+    let hir_bfab =
+        radix_hir_fhir::encode_canonical_bfab(&hir_decoded.artifact).expect("encode baseline bfab");
+
+    // Non-vacuity guard: widening host floats MUST alter the legacy artifact bytes for this
+    // exact source (`chain` performs `f32` arithmetic), so if `emit_with_options` failed to
+    // suppress `host_float_widen` on canonical plugins advertising `host_float_widen: true`,
+    // the cross-emitter equality assertion below would fail.
+    let widened =
+        radix::services::emit_executable_hir_document(&base_config, "prog.fab", source, true)
+            .expect("widened legacy emit");
+    let widened_split =
+        radix::module::driver::split_frontmatter(&widened.text).expect("split widened");
+    let widened_section = widened_split.hir_section().expect("widened hir section");
+    assert_ne!(
+        hir_section.content, widened_section.content,
+        "fixture must distinguish un-widened canonical HIR from host-float-widened HIR"
+    );
+    assert!(
+        hir_section.content.contains("(format 1)")
+            && !widened_section.content.contains("(format 1)"),
+        "canonical and legacy envelopes must remain distinct"
+    );
+    let shape_hash = radix_hir_fhir::wire_shape_hash().to_string();
+    assert!(
+        !hir_section.content.contains(&shape_hash),
+        "wire_shape_hash must not appear in canonical HIR"
+    );
+
+    // Drive real `emit_with_options` dispatch across distinct external targets (`rust`, `ts`,
+    // `python`, `wasm`, `go`) with intentionally divergent capabilities (`host_float_widen`,
+    // `supports_rational`, `features`, and dual vs canonical-only declarations).
     let targets = [
-        ("rust", radix::module::codegen::Target::HirRust),
-        ("ts", radix::module::codegen::Target::HirTypeScript),
-        ("python", radix::module::codegen::Target::HirPython),
-        ("wasm", radix::module::codegen::Target::MirWasm),
-        ("go", radix::module::codegen::Target::HirGo),
-        ("hir", radix::module::codegen::Target::HirFhir),
+        (
+            "rust",
+            format!(
+                r#"{{"protocol_version":1,"target":"rust","output_extension":"rs","host_float_widen":true,"supports_rational":true,"input_tiers":[{{"tier":"hir","schema_version":{HIR_SCHEMA},"formats":[1],"features":["rational-v1"]}}]}}"#
+            ),
+        ),
+        (
+            "ts",
+            r#"{"protocol_version":1,"target":"ts","output_extension":"ts","host_float_widen":false,"supports_rational":false,"input_tiers":[{"tier":"hir","formats":[1],"features":[]}]}"#.to_owned(),
+        ),
+        (
+            "python",
+            r#"{"protocol_version":1,"target":"python","output_extension":"py","host_float_widen":true,"supports_rational":false,"supports_package":true,"supports_build":true,"distinct_build_verb":true,"package_files_v1":true,"input_tiers":[{"tier":"hir","formats":[1],"features":[]}]}"#.to_owned(),
+        ),
+        (
+            "wasm",
+            format!(
+                r#"{{"protocol_version":1,"target":"wasm","output_extension":"wasm","host_float_widen":false,"supports_rational":false,"input_tiers":[{{"tier":"hir","schema_version":{HIR_SCHEMA},"formats":[1],"features":[]}}]}}"#
+            ),
+        ),
+        (
+            "go",
+            r#"{"protocol_version":1,"target":"go","output_extension":"go","host_float_widen":true,"supports_rational":false,"input_tiers":[{"tier":"hir","formats":[1],"features":[]}]}"#.to_owned(),
+        ),
     ];
 
-    let mut first_text: Option<String> = None;
-    let mut first_bfab: Option<Vec<u8>> = None;
+    let mut first_sent: Option<String> = None;
+    for (label, descriptor) in &targets {
+        install_mock_plugin(dir.path(), label, descriptor);
+        let received = dir.path().join(format!("received_{label}.fab"));
+        let output = dir.path().join(format!("out_{label}.txt"));
+        let caps_path = dir.path().join(format!("{label}.caps.json"));
+        let _c = EnvGuard::set("MOCK_CAPS", caps_path.as_os_str());
+        let _r = EnvGuard::set("MOCK_RECEIVED", received.as_os_str());
 
-    for (label, target) in targets {
-        let cfg = base_config.clone().with_target(target);
-        let out = radix::services::emit_executable_canonical_hir_document(&cfg, "prog.fab", source)
-            .unwrap_or_else(|diags| panic!("canonical emit failed for {label}: {diags:?}"));
+        let saw_canonical = Cell::new(false);
+        let saw_widen = Cell::new(true);
+        let prepare = |tier: Tier, req: &TierInput<'_>| {
+            assert_eq!(tier, Tier::Hir, "target {label}");
+            saw_canonical.set(req.hir_canonical);
+            saw_widen.set(req.host_float_widen);
+            let out = if req.hir_canonical && !req.host_float_widen {
+                radix::services::emit_executable_canonical_hir_document(
+                    &base_config,
+                    "prog.fab",
+                    source,
+                )
+            } else {
+                radix::services::emit_executable_hir_document(
+                    &base_config,
+                    "prog.fab",
+                    source,
+                    req.host_float_widen,
+                )
+            }
+            .unwrap_or_else(|diags| panic!("prepare failed for {label}: {diags:?}"));
+            Ok(out.text)
+        };
 
-        let split = radix::module::driver::split_frontmatter(&out.text).expect("split frontmatter");
-        let hir_section = split.hir_section().expect("hir section present");
-        let header = radix_hir_fhir::decode_canonical_header_sexp(hir_section.content)
-            .expect("canonical header parses");
-        assert_eq!(header.format, 1, "target {label}");
+        emit_with_options(
+            EmitRequest {
+                target: label,
+                input: "prog.fab",
+                stdin: None,
+                output: Some(&output),
+                build_dir: None,
+                cache: false,
+                package: false,
+                emit_library: false,
+                library_home: None,
+                rational: None,
+                preflight_package: None,
+                deferred_preflight: None,
+                cache_mode: None,
+                program_requires: &[],
+            },
+            |_| true,
+            &prepare,
+        )
+        .unwrap_or_else(|err| panic!("emit failed for {label}: {err:?}"));
+
         assert!(
-            header.requires.is_empty(),
-            "plain program requires must be empty for {label}"
+            saw_canonical.get(),
+            "target {label} must negotiate canonical HIR format 1"
         );
-        let shape_hash = radix_hir_fhir::wire_shape_hash().to_string();
         assert!(
-            !hir_section.content.contains(&shape_hash),
-            "wire_shape_hash must not appear in canonical HIR for {label}"
+            !saw_widen.get(),
+            "target {label} must suppress pre-encode host_float_widen on canonical format 1"
         );
 
-        let decoded = radix_hir_fhir::decode_canonical_sexp(hir_section.content)
-            .expect("canonical sexp decodes");
-        let bfab = radix_hir_fhir::encode_canonical_bfab(&decoded.artifact)
-            .expect("canonical bfab encodes");
+        let sent = std::fs::read_to_string(&received).expect("read plugin stdin");
+        let sent_split = radix::module::driver::split_frontmatter(&sent).expect("split sent");
+        let sent_section = sent_split.hir_section().expect("sent hir section");
         assert_eq!(
-            radix_hir_fhir::decode_canonical_header_bfab(&bfab)
-                .expect("bfab header")
-                .format,
-            1
+            sent_section.content, hir_section.content,
+            "Canonical HIR format 1 payload bytes diverged for target `{label}`"
         );
-
-        match &first_text {
-            None => first_text = Some(out.text.clone()),
+        match &first_sent {
+            None => first_sent = Some(sent.clone()),
             Some(expected) => assert_eq!(
-                out.text, *expected,
-                "Canonical HIR format 1 text diverged for target `{label}`"
+                sent, *expected,
+                "Canonical HIR format 1 bundled stdin bytes diverged for target `{label}`"
             ),
         }
-        match &first_bfab {
-            None => first_bfab = Some(bfab),
-            Some(expected) => assert_eq!(
-                bfab, *expected,
-                "Canonical HIR format 1 BFAB v1 bytes diverged for target `{label}`"
-            ),
-        }
+        let sent_decoded =
+            radix_hir_fhir::decode_canonical_sexp(sent_section.content).expect("decode sent");
+        let sent_bfab = radix_hir_fhir::encode_canonical_bfab(&sent_decoded.artifact)
+            .expect("encode sent bfab");
+        assert_eq!(
+            sent_bfab, hir_bfab,
+            "Canonical HIR format 1 BFAB v1 bytes diverged for target `{label}`"
+        );
     }
 }
 
@@ -127,10 +234,14 @@ fn canonical_format_1_admission_gates_features_before_stdin_and_keeps_legacy_169
     let dual_caps = format!(
         r#"{{"protocol_version":1,"target":"dualhir","output_extension":"out","input_tiers":[{{"tier":"hir","schema_version":{HIR_SCHEMA},"formats":[1],"features":[]}}]}}"#
     );
+    let multitier_caps = format!(
+        r#"{{"protocol_version":1,"target":"dualmix","output_extension":"out","supports_rational":false,"input_tiers":[{{"tier":"hir","formats":[1],"features":["rational-v1"]}},{{"tier":"mir","schema_version":{PACKAGE_MIR_SCHEMA}}}]}}"#
+    );
     install_mock_plugin(dir.path(), "canonplain", plain_caps);
     install_mock_plugin(dir.path(), "canonrat", rat_caps);
     install_mock_plugin(dir.path(), "legacy169", &legacy_caps);
     install_mock_plugin(dir.path(), "dualhir", &dual_caps);
+    install_mock_plugin(dir.path(), "dualmix", &multitier_caps);
 
     let _path_guard = EnvGuard::set("PATH", dir.path().as_os_str());
     let _home_guard = EnvGuard::set("HOME", dir.path().as_os_str());
@@ -239,7 +350,7 @@ fn canonical_format_1_admission_gates_features_before_stdin_and_keeps_legacy_169
         );
     }
 
-    // 3. Canonical format-1 plugin with `features: ["rational-v1"]` (even with legacy
+    // 3. Canonical format-1 HIR-only plugin with `features: ["rational-v1"]` (even with legacy
     //    `supports_rational: false`) accepts `rational-v1` programs cleanly.
     let rec_rat = dir.path().join("rec_rat.fab");
     let out_rat = dir.path().join("out_rat.txt");
@@ -278,7 +389,46 @@ fn canonical_format_1_admission_gates_features_before_stdin_and_keeps_legacy_169
         assert!(rec_rat.exists());
     }
 
-    // 4. Legacy schema-169 plugin continues negotiating Legacy 169 cleanly.
+    // 4. Transitional multi-tier plugin (canonical HIR with `rational-v1` + legacy MIR +
+    //    `supports_rational: false`) MUST still reject rational programs before opening stdin.
+    let rec_mix = dir.path().join("rec_mix.fab");
+    let out_mix = dir.path().join("out_mix.txt");
+    {
+        let _c = EnvGuard::set(
+            "MOCK_CAPS",
+            dir.path().join("dualmix.caps.json").as_os_str(),
+        );
+        let _r = EnvGuard::set("MOCK_RECEIVED", rec_mix.as_os_str());
+        let prepare = |_tier: Tier, _req: &TierInput<'_>| Ok(rational_source.to_owned());
+        let err = emit_with_options(
+            EmitRequest {
+                target: "dualmix",
+                input: "rat.fab",
+                stdin: None,
+                output: Some(&out_mix),
+                build_dir: None,
+                cache: false,
+                package: false,
+                emit_library: false,
+                library_home: None,
+                rational: Some(radix_codegen_shared::rational_target_unsupported("dualmix")),
+                preflight_package: None,
+                deferred_preflight: None,
+                cache_mode: None,
+                program_requires: &[],
+            },
+            |_| true,
+            &prepare,
+        )
+        .expect_err("multi-tier plugin with legacy MIR and supports_rational=false must reject");
+        assert_eq!(err.status, faber_cli::exit_status::DATA_ERROR);
+        assert!(
+            !rec_mix.exists(),
+            "plugin stdin must NEVER be opened when legacy non-HIR tier rejects rational"
+        );
+    }
+
+    // 5. Legacy schema-169 plugin continues negotiating Legacy 169 cleanly.
     let rec_legacy = dir.path().join("rec_legacy.fab");
     let out_legacy = dir.path().join("out_legacy.txt");
     {
@@ -320,7 +470,7 @@ fn canonical_format_1_admission_gates_features_before_stdin_and_keeps_legacy_169
         assert!(rec_legacy.exists());
     }
 
-    // 5. Dual-capable plugin (schema 169 + formats [1]) prefers Canonical format 1.
+    // 6. Dual-capable plugin (schema 169 + formats [1]) prefers Canonical format 1.
     let rec_dual = dir.path().join("rec_dual.fab");
     let out_dual = dir.path().join("out_dual.txt");
     {

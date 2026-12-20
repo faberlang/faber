@@ -77,6 +77,33 @@ pub(super) fn reject_hir_artifact_rational(
     Ok(())
 }
 
+fn check_preflight_rational(
+    caps: &Capabilities,
+    hir_negotiated: Option<NegotiatedTier>,
+    hir_canonical: bool,
+    has_non_hir_tier: bool,
+    rational: Option<radix_codegen_shared::CodegenError>,
+) -> Result<(), Failure> {
+    let Some(error) = rational else {
+        return Ok(());
+    };
+    if let Some(negotiated) = hir_negotiated
+        && hir_canonical
+    {
+        let req = RequiredFeature::new(radix_hir_fhir::FEATURE_RATIONAL_V1);
+        caps.check_tier_features(negotiated, &[req])
+            .map_err(|diag| Failure::coded(&diag))?;
+        if has_non_hir_tier && !caps.supports_rational {
+            return Err(rational_failure(error));
+        }
+        return Ok(());
+    }
+    if !caps.supports_rational {
+        return Err(rational_failure(error));
+    }
+    Ok(())
+}
+
 fn check_canonical_hir_document_features(
     caps: &Capabilities,
     negotiated: NegotiatedTier,
@@ -1128,6 +1155,7 @@ fn emit_with_artifact(
             ..
         })
     );
+    let has_non_hir_tier = caps.input_tiers.iter().any(|req| req.tier != Tier::Hir);
     let hir_supports_rational = if hir_canonical {
         caps.input_tiers
             .iter()
@@ -1136,19 +1164,22 @@ fn emit_with_artifact(
     } else {
         caps.supports_rational
     };
-    if let Some(negotiated) = hir_negotiated
-        && hir_canonical
-    {
-        if rational.is_some() {
-            let req = RequiredFeature::new(radix_hir_fhir::FEATURE_RATIONAL_V1);
-            caps.check_tier_features(negotiated, &[req])
-                .map_err(|diag| Failure::coded(&diag))?;
-        }
-    } else if !caps.supports_rational {
-        if let Some(error) = rational {
-            return Err(rational_failure(error));
-        }
-    }
+    // Only substitute the HIR tier's `rational-v1` feature flag for the package-wide
+    // `supports_rational` flag on HIR-only canonical packages; multi-tier transitional
+    // descriptors (e.g. canonical HIR + legacy MIR) must keep legacy rational gating
+    // for every non-HIR tier.
+    let package_supports_rational = if hir_canonical && !has_non_hir_tier {
+        hir_supports_rational
+    } else {
+        caps.supports_rational
+    };
+    check_preflight_rational(
+        &caps,
+        hir_negotiated,
+        hir_canonical,
+        has_non_hir_tier,
+        rational,
+    )?;
     let cache_target = if cache {
         Some(prepare_cache_target(
             target,
@@ -1449,11 +1480,13 @@ fn emit_with_artifact(
                                     true,
                                     policy_digest,
                                 )?;
-                                if !caps.supports_rational
-                                    && let Some(error) = deferred.rational
-                                {
-                                    return Err(rational_failure(error));
-                                }
+                                check_preflight_rational(
+                                    &caps,
+                                    hir_negotiated,
+                                    hir_canonical,
+                                    has_non_hir_tier,
+                                    deferred.rational,
+                                )?;
                                 (None, None, deferred.package, pre)
                             }
                         }
@@ -1560,7 +1593,7 @@ fn emit_with_artifact(
                     caps.host_float_widen,
                     caps.library_output_extension.is_some(),
                     target,
-                    hir_supports_rational,
+                    package_supports_rational,
                     hir_layout,
                     caps.package_module_digests,
                     pending_capture.as_mut().map(|(_, _, capture)| capture),
@@ -1580,7 +1613,7 @@ fn emit_with_artifact(
                     browser_output.as_deref(),
                     caps.library_output_extension.is_some(),
                     target,
-                    hir_supports_rational,
+                    package_supports_rational,
                     carriage,
                     hir_layout,
                     effective_preflight_package,
@@ -1600,7 +1633,7 @@ fn emit_with_artifact(
                 browser_output.as_deref(),
                 caps.library_output_extension.is_some(),
                 target,
-                hir_supports_rational,
+                package_supports_rational,
                 carriage,
                 hir_layout,
                 effective_preflight_package,
@@ -1623,20 +1656,13 @@ fn emit_with_artifact(
         if deferred_preflight.is_some() {
             let deferred =
                 preflight_external_input(target, input, stdin, library_home, false, false)?;
-            if !hir_canonical
-                && !caps.supports_rational
-                && let Some(error) = deferred.rational
-            {
-                return Err(rational_failure(error));
-            }
-            if hir_canonical
-                && let Some(negotiated) = hir_negotiated
-                && deferred.rational.is_some()
-            {
-                let req = RequiredFeature::new(radix_hir_fhir::FEATURE_RATIONAL_V1);
-                caps.check_tier_features(negotiated, &[req])
-                    .map_err(|diag| Failure::coded(&diag))?;
-            }
+            check_preflight_rational(
+                &caps,
+                hir_negotiated,
+                hir_canonical,
+                has_non_hir_tier,
+                deferred.rational,
+            )?;
         }
         None
     };
@@ -1645,20 +1671,13 @@ fn emit_with_artifact(
         if deferred_preflight.is_some() {
             let deferred =
                 preflight_external_input(target, input, stdin, library_home, false, false)?;
-            if !hir_canonical
-                && !caps.supports_rational
-                && let Some(error) = deferred.rational
-            {
-                return Err(rational_failure(error));
-            }
-            if hir_canonical
-                && let Some(negotiated) = hir_negotiated
-                && deferred.rational.is_some()
-            {
-                let req = RequiredFeature::new(radix_hir_fhir::FEATURE_RATIONAL_V1);
-                caps.check_tier_features(negotiated, &[req])
-                    .map_err(|diag| Failure::coded(&diag))?;
-            }
+            check_preflight_rational(
+                &caps,
+                hir_negotiated,
+                hir_canonical,
+                has_non_hir_tier,
+                deferred.rational,
+            )?;
         }
         if per_module_package {
             return Err(Failure::new(
