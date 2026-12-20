@@ -252,7 +252,7 @@ fn is_option_or_result_method(string p) → bool {
     }
 
     let string m ← method_tail_of(p)
-    return m ≡ "is_some" or m ≡ "is_none" or m ≡ "is_ok" or m ≡ "is_err" or m ≡ "unwrap" or m ≡ "unwrap_or" or m ≡ "unwrap_or_else" or m ≡ "unwrap_or_default" or m ≡ "expect" or m ≡ "ok" or m ≡ "err" or m ≡ "ok_or" or m ≡ "ok_or_else" or m ≡ "map" or m ≡ "map_or" or m ≡ "map_err" or m ≡ "and_then" or m ≡ "filter" or m ≡ "cloned" or m ≡ "copied" or m ≡ "as_ref" or m ≡ "as_deref" or m ≡ "clone"
+    return m ≡ "is_some" or m ≡ "is_some_and" or m ≡ "is_none" or m ≡ "is_ok" or m ≡ "is_err" or m ≡ "unwrap" or m ≡ "unwrap_or" or m ≡ "unwrap_or_else" or m ≡ "unwrap_or_default" or m ≡ "expect" or m ≡ "ok" or m ≡ "err" or m ≡ "ok_or" or m ≡ "ok_or_else" or m ≡ "map" or m ≡ "map_or" or m ≡ "map_err" or m ≡ "and_then" or m ≡ "filter" or m ≡ "cloned" or m ≡ "copied" or m ≡ "as_ref" or m ≡ "as_deref" or m ≡ "clone"
 }
 
 fn is_string_or_str_path(string p) → bool {
@@ -310,7 +310,7 @@ fn is_int_intrinsic_op(string p) → string ∪ none {
 
     if m ≡ "checked_add" or m ≡ "checked_sub" or m ≡ "checked_mul" or m ≡ "checked_shl" or m ≡ "checked_shr" then return m
 
-    if m ≡ "saturating_add" or m ≡ "saturating_sub" or m ≡ "saturating_mul" then return m
+    if m ≡ "saturating_add" or m ≡ "saturating_sub" or m ≡ "saturating_mul" or m ≡ "div_ceil" then return m
 
     if m ≡ "cast_signed" or m ≡ "cast_unsigned" or m ≡ "leading_zeros" or m ≡ "trailing_zeros" or m ≡ "count_ones" or m ≡ "swap_bytes" then return m
 
@@ -682,6 +682,10 @@ fn lower_int_op(CallRequest req, string op) → CallOutcome {
             return assign_or_ignore(req, "((§) * (§)) ↦ saturating<§>"(args[0], args[1], dty), [], false)
         }
 
+        if op ≡ "div_ceil" {
+            return assign_or_ignore(req, "((§) / (§) + (when ((§) % (§)) ≢ 0 then 1 else 0)) ↦ §"(args[0], args[1], args[0], args[1], dty), [], false)
+        }
+
         if op ≡ "checked_add" or op ≡ "checked_sub" or op ≡ "checked_mul" or op ≡ "checked_shl" or op ≡ "checked_shr" {
             mut string ety ← "i64"
 
@@ -969,7 +973,7 @@ fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
     let list<string> args ← req.arg_exprs
     let string sp ← req.indent
 
-    if op ≡ "new" then return assign_or_ignore(req, "empty", [], false)
+    if op ≡ "new" or op ≡ "default" then return assign_or_ignore(req, "empty", [], false)
 
     if op ≡ "get" and args.length() ≽ 2 {
         return assign_or_ignore(req, "§.get(§)"(args[0], args[1]), [], false)
@@ -1041,7 +1045,7 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
     let list<string> args ← req.arg_exprs
     let string sp ← req.indent
 
-    if op ≡ "new" then return assign_or_ignore(req, "empty", [], false)
+    if op ≡ "new" or op ≡ "default" then return assign_or_ignore(req, "empty", [], false)
 
     if op ≡ "contains" and args.length() ≽ 2 {
         return assign_or_ignore(req, "§.has(§)"(args[0], args[1]), [], false)

@@ -1209,10 +1209,7 @@ fn fc_slice_bytes(FastCursor c, int s, int e) → string {
 
     if s ≺ 0 or hi ≼ s then return ""
 
-    # UTF-8 encodes every non-ASCII scalar as >= 2 bytes, so byte length == char length
-    # iff the entire string is pure ASCII (making byte offsets and char indices identical).
-    if blen ≡ c.src.length() then return c.src.slice(s, hi) ⊥ ""
-
+    # Slice raw UTF-8 bytes directly in O(e - s) without scanning `c.src.length()`.
     mut list<b8> out ← []
     mut int i ← s
 

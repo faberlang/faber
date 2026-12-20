@@ -576,7 +576,7 @@ fn parse_value(ref list<b8> bv, mut JsonCursor c) → value {
 fn parse_text(string text, bool skip_unused) → ParseOutcome {
     ref list<b8> bv ← text.bytes()
     let int blen ← bv.length()
-    mut JsonCursor c ← JsonCursor { src ← text, byte_len ← blen, is_ascii ← blen ≡ text.length(), skip_unused ← skip_unused, pos ← 0, ok ← true, saw_wrapper ← false, intern ← empty }
+    mut JsonCursor c ← JsonCursor { src ← text, byte_len ← blen, is_ascii ← false, skip_unused ← skip_unused, pos ← 0, ok ← true, saw_wrapper ← false, intern ← empty }
     let value root ← parse_value(bv, mut c)
     skip_ws(bv, mut c)
 

@@ -204,6 +204,7 @@ class FnCtx {
     mut bool wrote_mut_ref_param
     mut bool saw_panic_call
     mut int in_branch_depth = 0
+    mut string outer_return_local = ""
     mut list<ir_decode.IrType> type_subst = []
     mut list<ir_decode.IrTraitRef> trait_subst = []
     mut list<trait_lower.CallbackBinding> cb_bindings = []
@@ -518,6 +519,22 @@ fn eff_ir_type(FnCtx ctx, ir_decode.IrType ty) → ir_decode.IrType {
     return trait_lower.subst_ir_type(ty, ctx.type_subst)
 }
 
+fn has_active_guard_for_local(FnCtx ctx, int local_id) → bool {
+    for from ctx.guards let g {
+        if g.enum_local_id ≡ local_id then return true
+    }
+
+    return false
+}
+
+fn has_variant_field_proj(list<ir_decode.IrProj> projs) → bool {
+    for from projs let pr {
+        if pr.kind ≡ "field" and pr.is_variant_field then return true
+    }
+
+    return false
+}
+
 fn find_guard_binder(FnCtx ctx, int enum_local_id, int enum_def_id, int variant_id, int field_idx) → string ∪ none {
     let string fkey ← "§"(field_idx)
     mut int i ← ctx.guards.length() - 1
@@ -789,6 +806,18 @@ fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace pl
                     return troot.tuple_elem_exprs[pr.field_index]
                 }
             }
+
+            if all_projs_are_deref(slot.ref_projs) and all_projs_are_deref(place.projs) and troot.ty.kind ≡ "tuple" and troot.tuple_elem_exprs.length() ≻ 0 {
+                mut list<string> t_inits ← []
+                mut int ti ← 0
+
+                for from troot.tuple_elem_exprs let te {
+                    t_inits.append("f§ ← §"(ti, te))
+                    ti ↑
+                }
+
+                return "§ { § }"(qualify_type(ctx, troot.ty), t_inits.join(", "))
+            }
         }
     }
 
@@ -866,6 +895,10 @@ fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace pl
                 return root_slot.expr_alias
             }
 
+            if root_slot.has_alias and ¬ for_write and root_slot.expr_alias.length() ≻ 0 {
+                expr ← root_slot.expr_alias
+            }
+
             if slot.ref_projs.length() ≻ 0 {
                 mut list<ir_decode.IrProj> built_p ← []
 
@@ -907,12 +940,28 @@ fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace pl
         all_projs ← merged_p
     }
 
+    if slot.has_tuple_elems and all_projs_are_deref(all_projs) and ¬ for_write and slot.ty.kind ≡ "tuple" and slot.tuple_elem_exprs.length() ≻ 0 {
+        mut list<string> t_inits ← []
+        mut int ti ← 0
+
+        for from slot.tuple_elem_exprs let te {
+            t_inits.append("f§ ← §"(ti, te))
+            ti ↑
+        }
+
+        return "§ { § }"(qualify_type(ctx, slot.ty), t_inits.join(", "))
+    }
+
     if slot.has_alias and all_projs_are_deref(all_projs) and (¬ for_write or slot.is_lvalue_alias) {
         return slot.expr_alias
     }
 
     if slot.has_alias and all_projs.length() ≡ 1 and all_projs[0].kind ≡ "field" and all_projs[0].field_index ≡ 0 and ¬ for_write {
         return slot.expr_alias
+    }
+
+    if slot.has_alias and ¬ for_write and slot.expr_alias.length() ≻ 0 {
+        expr ← slot.expr_alias
     }
 
     for from all_projs let pr {
@@ -937,7 +986,7 @@ fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace pl
                 }
 
                 let int eff_adt_id ← when pr.adt_def_id ≽ 0 then pr.adt_def_id else cur_ty.def_id
-                let string ∪ none binder ← find_guard_binder(ctx, cur_local_id, eff_adt_id, pr.variant_id, pr.field_index)
+                let string ∪ none binder ← find_guard_binder(ctx, place.local_id, eff_adt_id, pr.variant_id, pr.field_index) ⁇ find_guard_binder(ctx, cur_local_id, eff_adt_id, pr.variant_id, pr.field_index)
 
                 if binder ≢ null {
                     expr ← binder
@@ -1172,7 +1221,8 @@ fn lower_binop_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrRvalue rv,
             return "((§) and (§))"(lhs, rhs)
         }
 
-        return "(((§) ↦ §) ∧ ((§) ↦ §)) ↦ §"(lhs, bty, rhs, bty, when op_ty ≢ null then op_ty.faber_type else "u32")
+        let string rty ← when op_ty ≢ null then op_ty.faber_type else "u32"
+        return "((((§) ↦ §) ↦ §) ∧ (((§) ↦ §) ↦ §)) ↦ §"(lhs, rty, bty, rhs, rty, bty, rty)
     }
 
     if bo ≡ "BitOr" {
@@ -1180,7 +1230,8 @@ fn lower_binop_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrRvalue rv,
             return "((§) or (§))"(lhs, rhs)
         }
 
-        return "(((§) ↦ §) ∨ ((§) ↦ §)) ↦ §"(lhs, bty, rhs, bty, when op_ty ≢ null then op_ty.faber_type else "u32")
+        let string rty ← when op_ty ≢ null then op_ty.faber_type else "u32"
+        return "((((§) ↦ §) ↦ §) ∨ (((§) ↦ §) ↦ §)) ↦ §"(lhs, rty, bty, rhs, rty, bty, rty)
     }
 
     if bo ≡ "BitXor" {
@@ -1188,7 +1239,8 @@ fn lower_binop_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrRvalue rv,
             return "((§) ≢ (§))"(lhs, rhs)
         }
 
-        return "(((§) ↦ §) ⊻ ((§) ↦ §)) ↦ §"(lhs, bty, rhs, bty, when op_ty ≢ null then op_ty.faber_type else "u32")
+        let string rty ← when op_ty ≢ null then op_ty.faber_type else "u32"
+        return "((((§) ↦ §) ↦ §) ⊻ (((§) ↦ §) ↦ §)) ↦ §"(lhs, rty, bty, rhs, rty, bty, rty)
     }
 
     if bo ≡ "Shl" or bo ≡ "ShlUnchecked" {
@@ -1508,6 +1560,20 @@ fn lower_assign_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace lhs
                 dslot.is_declared ← true
                 ctx.locals[lkey] ← dslot
                 return ["§§ ← §"(sp, dslot.faber_name, target_slot.faber_name)]
+            }
+
+            if has_variant_field_proj(rp.projs) and (has_active_guard_for_local(ctx, rp.local_id) or (target_slot.is_ref_alias and has_active_guard_for_local(ctx, target_slot.ref_local_id))) {
+                let string ∪ none gexpr ← resolve_place_expr(mut cenv, mut ctx, rp, false)
+
+                if gexpr ≢ null {
+                    mut LocalSlot gslot ← ctx.locals[lkey]
+                    gslot.is_ref_alias ← false
+                    gslot.has_alias ← true
+                    gslot.expr_alias ← gexpr
+                    gslot.is_declared ← true
+                    ctx.locals[lkey] ← gslot
+                    return cenv.empty_strs
+                }
             }
 
             mut LocalSlot slot ← ctx.locals[lkey]
@@ -2749,6 +2815,78 @@ fn dispatch_external_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCall
         }
     }
 
+    # Option closure combinators (`ok_or_else`, `is_some_and`) lowered via closure specialization.
+    if plan.category ≡ "opt_res" and (plan.op ≡ "ok_or_else" or plan.op ≡ "is_some_and") and ci.args.length() ≽ 2 and ci.dest ≢ null {
+        let string ∪ none a0 ← lower_operand_expr(mut cenv, mut ctx, ci.args[0], null)
+        let string ∪ none dst ← resolve_place_expr(mut cenv, mut ctx, ci.dest, true)
+        let LocalSlot ∪ none cl_slot ← trace_closure_slot(ctx, ci.args[1])
+        mut int cl_tid ← when cl_slot ≢ null then cl_slot.closure_type_id else -1
+        mut int cl_fid ← when cl_slot ≢ null then cl_slot.dyn_call_fun_id else -1
+
+        let ir_decode.IrType ∪ none arg1_ty ← ci.args[1].ty
+
+        if cl_tid ≺ 0 and arg1_ty ≢ null and arg1_ty.kind ≡ "adt" {
+            cl_tid ← arg1_ty.adt_def_id
+        }
+
+        if cl_fid ≺ 0 and ci.trait_refs.length() ≽ 1 and ci.trait_refs[0].impl_id ≽ 0 {
+            cl_fid ← trait_lower.extract_closure_call_fun_id(cenv.ir, ci.trait_refs[0].impl_id)
+        }
+
+        if a0 ≢ null and dst ≢ null and cl_tid ≽ 0 and cl_fid ≽ 0 {
+            let list<trait_lower.ClosureCapture> caps ← trait_lower.resolve_closure_captures(mut cenv.ir, 0, cl_tid)
+            let trait_lower.CallbackBinding cb ← trait_lower.CallbackBinding { param_index ← 0, closure_type_id ← cl_tid, call_fun_id ← cl_fid, call_trait_kind ← "fn_once", captures ← caps }
+            let FnLowerResult clr ← ensure_fun_lowered_spec(mut cenv, cl_fid, [], [], [], cb, ctx.module_key)
+
+            if clr.error ≡ null and clr.func ≢ null {
+                let LoweredFn callee ← clr.func
+
+                if callee.module_key ≢ ctx.module_key {
+                    add_unique_int(mut ctx.called_fun_ids, cl_fid)
+                }
+
+                mut list<string> cargs ← []
+                mut int ci_cap ← 0
+
+                if cl_slot ≢ null {
+                    for from cl_slot.closure_cap_locals let cid {
+                        let string ck ← "§"(cid)
+
+                        if ctx.locals.has(ck) {
+                            let string cn ← ctx.locals[ck].faber_name
+                            cargs.append(when ci_cap ≺ callee.params.length() and callee.params[ci_cap].is_mut then "mut §"(cn) else cn)
+                        }
+
+                        ci_cap ↑
+                    }
+                }
+
+                let string cname ← format_callee_name(ctx, callee)
+                mark_dest_declared(mut ctx, ci.dest)
+
+                if plan.op ≡ "ok_or_else" {
+                    let string call_expr ← "§(§)"(cname, cargs.join(", "))
+                    let string qpfx ← when ctx.type_qualifiers.has("__tuple__") then ctx.type_qualifiers["__tuple__"] else ""
+                    let type_lower.TypeLowerResult dtr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, eff_ir_type(ctx, ci.dest.ty), true, ctx.rust_path)
+                    let string res_name ← when dtr.ty ≢ null then dtr.ty.faber_type else "Result"
+                    let string mk_ok ← when qpfx.length() ≻ 0 then "§.mk_§_Ok(§)"(qpfx, res_name, a0) else "variant Ok { f0 ← § }"(a0)
+                    let string mk_err ← when qpfx.length() ≻ 0 then "§.mk_§_Err(§)"(qpfx, res_name, call_expr) else "variant Err { f0 ← § }"(call_expr)
+                    return CallDispatchResult { handled ← true, ok ← true, lines ← ["§if (§) ≢ null {"(sp, a0), "§    § ← §"(sp, dst, mk_ok), "§} else {"(sp), "§    § ← §"(sp, dst, mk_err), "§}"(sp)], error ← null }
+                }
+
+                if ci_cap ≺ callee.params.length() and callee.params[ci_cap].ty.kind ≡ "tuple" and callee.params[ci_cap].ty.tuple_elems.length() ≡ 1 {
+                    cargs.append("§ { f0 ← § }"(qualify_type(ctx, callee.params[ci_cap].ty), a0))
+                }
+                else {
+                    cargs.append(a0)
+                }
+
+                let string call_expr ← "§(§)"(cname, cargs.join(", "))
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§if (§) ≡ null {"(sp, a0), "§    § ← false"(sp, dst), "§} else {"(sp), "§    § ← §"(sp, dst, call_expr), "§}"(sp)], error ← null }
+            }
+        }
+    }
+
     # Build generic `call_lower.CallRequest` for all other Pareto `core`/`alloc`/`std` calls.
     if plan.category ≡ "unsupported" {
         return CallDispatchResult { handled ← false, ok ← false, lines ← [], error ← null }
@@ -3458,14 +3596,17 @@ fn check_drop_stmt(CoreLowerEnv cenv, FnCtx ctx, ir_decode.IrStmt st) → diagno
 
         if dty.kind ≡ "adt" and ir_decode.has_custom_drop(cenv.ir, dty.adt_def_id) {
             let string tpath ← when cenv.ir.type_paths.has("§"(dty.adt_def_id)) then cenv.ir.type_paths["§"(dty.adt_def_id)] else "type:§"(dty.adt_def_id)
-            return ir_decode.lower_diag(REASON_NONTRIVIAL_DROP, ctx.rust_path, null, "cannot elide Drop for type `§` which has a custom `impl Drop`"(tpath))
+
+            if dty.builtin ≢ "Box" and ¬ tpath.contains("boxed::Box") and ¬ tpath.contains("vec::Vec") and ¬ tpath.contains("string::String") {
+                return ir_decode.lower_diag(REASON_NONTRIVIAL_DROP, ctx.rust_path, null, "cannot elide Drop for type `§` which has a custom `impl Drop`"(tpath))
+            }
         }
 
         # Check fields recursively for custom impl Drop when type is a local concrete struct.
         if dty.kind ≡ "adt" and cenv.ir.type_cache.has("§"(dty.adt_def_id)) {
             let ir_decode.IrTypeDecl td ← cenv.ir.type_cache["§"(dty.adt_def_id)]
 
-            if td.has_drop_glue {
+            if td.has_drop_glue and dty.builtin ≢ "Box" and ¬ td.meta.rust_path.contains("boxed::Box") and ¬ td.meta.rust_path.contains("vec::Vec") and ¬ td.meta.rust_path.contains("string::String") {
                 return ir_decode.lower_diag(REASON_NONTRIVIAL_DROP, ctx.rust_path, null, "cannot elide Drop for type `§` with drop glue"(td.meta.rust_path))
             }
         }
@@ -3560,12 +3701,83 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
         return lines
     }
 
+    if enum_local_id ≽ 0 and ctx.locals.has("§"(enum_local_id)) and ctx.locals["§"(enum_local_id)].ty.kind ≡ "result" {
+        let string subject ← ctx.locals["§"(enum_local_id)].faber_name
+        mut list<string> lines ← ["§match § {"(sp, subject)]
+        mut bool saw_ok ← false
+        mut bool saw_err ← false
+
+        for from st.branches let br {
+            for from br.values let lv {
+                if lv.text ≡ "0" {
+                    saw_ok ← true
+                    let string bn ← "v§_0_0"(depth)
+                    lines.append("§    case Ok let § {"(sp, bn))
+                    mut map<string, string> fbinders ← empty
+                    fbinders["0"] ← bn
+                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← 0, binder_prefix ← "", field_binders ← fbinders })
+                    let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
+                    mut list<VariantGuard> popped ← []
+
+                    for exclusive ctx.guards.length() - 1 let gi {
+                        popped.append(ctx.guards[gi])
+                    }
+
+                    ctx.guards ← popped
+
+                    for from blines let bl {
+                        lines.append(bl)
+                    }
+
+                    lines.append("§    }"(sp))
+                }
+                elif lv.text ≡ "1" {
+                    saw_err ← true
+                    let string bn ← "v§_1_0"(depth)
+                    lines.append("§    case Err let § {"(sp, bn))
+                    mut map<string, string> fbinders ← empty
+                    fbinders["0"] ← bn
+                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← 1, binder_prefix ← "", field_binders ← fbinders })
+                    let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
+                    mut list<VariantGuard> popped ← []
+
+                    for exclusive ctx.guards.length() - 1 let gi {
+                        popped.append(ctx.guards[gi])
+                    }
+
+                    ctx.guards ← popped
+
+                    for from blines let bl {
+                        lines.append(bl)
+                    }
+
+                    lines.append("§    }"(sp))
+                }
+            }
+        }
+
+        if st.fallback ≢ null and (¬ saw_ok or ¬ saw_err) {
+            lines.append("§    default {"(sp))
+
+            for from lower_block(mut cenv, mut ctx, st.fallback, depth + 2) let bl {
+                lines.append(bl)
+            }
+
+            lines.append("§    }"(sp))
+        }
+
+        lines.append("§}"(sp))
+        return lines
+    }
+
     let type_lower.LoweredAdt ∪ none sw_adt_opt ← when enum_def_id ≽ 0 then lookup_adt_def(cenv, enum_def_id) else null
 
     if sw_adt_opt ≢ null {
         let type_lower.LoweredAdt adt ← sw_adt_opt
         let string falias ← foreign_alias_for(cenv, enum_def_id)
-        let string case_prefix ← when falias.length() ≻ 0 then "§.§."(falias, adt.faber_name) else ""
+        let string tqual ← ctx.type_qualifiers.get("§"(enum_def_id)) ⁇ (ctx.type_qualifiers.get("*") ⁇ "")
+        let string inner_prefix ← when tqual.length() ≻ 0 then "§.§."(tqual, adt.faber_name) else "§."(adt.faber_name)
+        let string case_prefix ← when falias.length() ≻ 0 then "§.§."(falias, adt.faber_name) else inner_prefix
         let string ekey ← "§"(enum_local_id)
 
         if adt.adt_kind ≡ "enum" and ctx.locals.has(ekey) {
@@ -3636,12 +3848,20 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
                 }
                 else {
                     for from matched_vars let v {
-                        if v.fields.length() ≻ 0 {
-                            ctx.diagnostics.append(ir_decode.lower_diag("unsupported_enum_or_pattern", ctx.rust_path, null, "multi-variant enum branch with payload fields on `§::§` is not supported"(adt.rust_path, v.rust_name)))
-                            return cenv.empty_strs
+                        if v.fields.length() ≡ 0 {
+                            lines.append("§    case §§ {"(sp, case_prefix, v.faber_name))
+                        }
+                        else {
+                            # Multi-variant arm binds unused payload slots as `?`; any real payload read stays guarded and fails closed.
+                            mut list<string> wilds ← []
+
+                            for from v.fields let ? {
+                                wilds.append("?")
+                            }
+
+                            lines.append("§    case §§ let § {"(sp, case_prefix, v.faber_name, wilds.join(", ")))
                         }
 
-                        lines.append("§    case §§ {"(sp, case_prefix, v.faber_name))
                         let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
 
                         for from blines let bl {
@@ -3735,7 +3955,212 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
     return lines
 }
 
+fn block_has_no_outer_jump(ir_decode.IrBlock blk, int max_break_depth) → bool {
+    for from blk.stmts let st {
+        if st.kind ≡ "continue" then return false
+
+        if st.kind ≡ "break" and st.jump_depth ≻ max_break_depth then return false
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null {
+            if ¬ block_has_no_outer_jump(st.loop_body, max_break_depth + 1) then return false
+        }
+
+        if st.kind ≡ "switch" {
+            for from st.branches let br {
+                if ¬ block_has_no_outer_jump(br.block, max_break_depth) then return false
+            }
+
+            if st.fallback ≢ null and ¬ block_has_no_outer_jump(st.fallback, max_break_depth) then return false
+        }
+    }
+
+    return true
+}
+
+fn strip_trailing_break_d(ir_decode.IrBlock blk, int want_depth) → ir_decode.IrBlock ∪ none {
+    mut int n_keep ← blk.stmts.length()
+    mut int matched_idx ← -1
+    mut int i ← blk.stmts.length() - 1
+
+    for ∞ while i ≽ 0 {
+        let ir_decode.IrStmt st ← blk.stmts[i]
+
+        if st.kind ≡ "storage_live" or st.kind ≡ "storage_dead" or st.kind ≡ "drop" or st.kind ≡ "nop" {
+            i ← i - 1
+            continue
+        }
+
+        if st.kind ≡ "break" {
+            if st.jump_depth ≡ want_depth {
+                matched_idx ← i
+            }
+
+            i ← i - 1
+            continue
+        }
+
+        break
+    }
+
+    if matched_idx ≺ 0 then return null
+
+    mut list<ir_decode.IrStmt> kept ← []
+    mut int j ← 0
+
+    for ∞ while j ≺ n_keep {
+        if j ≺ matched_idx {
+            kept.append(blk.stmts[j])
+        }
+
+        j ↑
+    }
+
+    return ir_decode.IrBlock { id ← blk.id, stmts ← kept }
+}
+
+fn unwrap_oneshot_switch_loop_d(ir_decode.IrBlock body, int want_depth) → ir_decode.IrStmt ∪ none {
+    mut ir_decode.IrStmt ∪ none only_sw ← null
+
+    for from body.stmts let st {
+        if st.kind ≡ "storage_live" or st.kind ≡ "storage_dead" or st.kind ≡ "drop" or st.kind ≡ "nop" {
+            continue
+        }
+
+        if st.kind ≡ "assign" and st.rhs ≢ null and st.rhs.kind ≡ "discriminant" {
+            continue
+        }
+
+        if st.kind ≡ "switch" and only_sw ≡ null {
+            only_sw ← st
+        }
+        else {
+            return null
+        }
+    }
+
+    if only_sw ≡ null or only_sw.branches.length() ≡ 0 then return null
+
+    if only_sw.switch_place ≡ null and only_sw.cond ≡ null then return null
+
+    mut list<ir_decode.IrSwitchBranch> new_brs ← []
+
+    for from only_sw.branches let br {
+        if ¬ block_has_no_outer_jump(br.block, want_depth) then return null
+
+        let ir_decode.IrBlock ∪ none stripped ← strip_trailing_break_d(br.block, want_depth)
+
+        if stripped ≡ null then return null
+
+        if ¬ block_has_no_outer_jump(stripped, -1) then return null
+
+        new_brs.append(ir_decode.IrSwitchBranch { values ← br.values, block ← stripped })
+    }
+
+    mut ir_decode.IrBlock ∪ none new_fb ← null
+    let ir_decode.IrBlock ∪ none fb ← only_sw.fallback
+
+    if fb ≢ null {
+        if ¬ block_has_no_outer_jump(fb, want_depth) then return null
+
+        let ir_decode.IrBlock ∪ none stripped_fb ← strip_trailing_break_d(fb, want_depth)
+
+        if stripped_fb ≡ null then return null
+
+        if ¬ block_has_no_outer_jump(stripped_fb, -1) then return null
+
+        new_fb ← stripped_fb
+    }
+
+    return ir_decode.IrStmt { id ← only_sw.id, kind ← only_sw.kind, lhs ← only_sw.lhs, rhs ← only_sw.rhs, call ← only_sw.call, cond ← only_sw.cond, expected_bool ← only_sw.expected_bool, switch_place ← only_sw.switch_place, branches ← new_brs, fallback ← new_fb, loop_body ← only_sw.loop_body, jump_depth ← only_sw.jump_depth, storage_local ← only_sw.storage_local, drop_place ← only_sw.drop_place, drop_fun_id ← only_sw.drop_fun_id, has_drop_fun ← only_sw.has_drop_fun, raw_kind ← only_sw.raw_kind }
+}
+
+fn unwrap_oneshot_switch_loop(CoreLowerEnv cenv, FnCtx ctx, ir_decode.IrBlock body) → ir_decode.IrStmt ∪ none {
+    let ir_decode.IrStmt ∪ none direct ← unwrap_oneshot_switch_loop_d(body, 0)
+
+    if direct ≢ null then return direct
+
+    # Also unwrap Charon's 2-deep `loop { loop { switch { ... break(1) } }; break(0) }` wrapper.
+    mut ir_decode.IrBlock ∪ none inner_loop ← null
+    mut bool saw_break0 ← false
+
+    for from body.stmts let st {
+        if st.kind ≡ "storage_live" or st.kind ≡ "storage_dead" or st.kind ≡ "drop" or st.kind ≡ "nop" {
+            continue
+        }
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null and inner_loop ≡ null {
+            inner_loop ← st.loop_body
+        }
+        elif st.kind ≡ "break" and st.jump_depth ≡ 0 and inner_loop ≢ null and ¬ saw_break0 {
+            saw_break0 ← true
+        }
+        else {
+            return null
+        }
+    }
+
+    if inner_loop ≢ null {
+        let ir_decode.IrBlock eff_inner ← merge_leading_switch_tail(cenv, ctx, inner_loop)
+        return unwrap_oneshot_switch_loop_d(eff_inner, 1)
+    }
+
+    return null
+}
+
+fn merge_leading_switch_tail(CoreLowerEnv cenv, FnCtx ctx, ir_decode.IrBlock body) → ir_decode.IrBlock {
+    let int n ← body.stmts.length()
+    mut int sw_idx ← -1
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let ir_decode.IrStmt st ← body.stmts[i]
+
+        if st.kind ≡ "storage_live" or st.kind ≡ "storage_dead" or st.kind ≡ "drop" or st.kind ≡ "nop" {
+            i ↑
+            continue
+        }
+
+        if st.kind ≡ "switch" {
+            sw_idx ← i
+        }
+
+        break
+    }
+
+    if sw_idx ≺ 0 or sw_idx + 1 ≽ n then return body
+
+    mut list<ir_decode.IrStmt> tail ← []
+    mut int k ← sw_idx + 1
+
+    for ∞ while k ≺ n {
+        tail.append(body.stmts[k])
+        k ↑
+    }
+
+    let ir_decode.IrStmt ∪ none merged ← try_merge_switch_tail(cenv, ctx, body.stmts[sw_idx], tail)
+
+    if merged ≡ null then return body
+
+    mut list<ir_decode.IrStmt> out_stmts ← []
+    mut int j ← 0
+
+    for ∞ while j ≺ sw_idx {
+        out_stmts.append(body.stmts[j])
+        j ↑
+    }
+
+    out_stmts.append(merged)
+    return ir_decode.IrBlock { id ← body.id, stmts ← out_stmts }
+}
+
 fn lower_loop_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrBlock body, int depth) → list<string> {
+    let ir_decode.IrBlock eff_body ← merge_leading_switch_tail(cenv, ctx, body)
+    let ir_decode.IrStmt ∪ none oneshot_sw ← unwrap_oneshot_switch_loop(cenv, ctx, eff_body)
+
+    if oneshot_sw ≢ null {
+        return lower_switch_stmt(mut cenv, mut ctx, oneshot_sw, depth)
+    }
+
     let string sp ← indent_str(depth)
     let int my_level ← ctx.loop_depth
     ctx.loop_depth ← my_level + 1
@@ -3816,6 +4241,10 @@ fn lower_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, int dep
             return cenv.empty_strs
         }
 
+        if ctx.outer_return_local.length() ≻ 0 and st.jump_depth ≡ ctx.loop_depth - 1 {
+            return ["§return §"(sp, ctx.outer_return_local)]
+        }
+
         if st.jump_depth ≡ 0 {
             return ["§break"(sp)]
         }
@@ -3871,15 +4300,375 @@ fn lower_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, int dep
     return cenv.empty_strs
 }
 
+fn stmt_always_exits(ir_decode.IrStmt st) → bool {
+    if st.kind ≡ "return" or st.kind ≡ "break" or st.kind ≡ "continue" or st.kind ≡ "unwind_resume" or st.kind ≡ "abort" {
+        return true
+    }
+
+    if st.kind ≡ "switch" {
+        if st.branches.length() ≡ 0 then return false
+
+        for from st.branches let br {
+            if ¬ block_always_exits(br.block) then return false
+        }
+
+        if st.fallback ≢ null and ¬ block_always_exits(st.fallback) then return false
+
+        return true
+    }
+
+    return false
+}
+
+fn block_always_exits(ir_decode.IrBlock blk) → bool {
+    for from blk.stmts let st {
+        if stmt_always_exits(st) then return true
+    }
+
+    return false
+}
+
+fn switch_branch_matches_single_variant(ir_decode.IrSwitchBranch br, type_lower.LoweredAdt adt) → type_lower.LoweredVariant ∪ none {
+    mut type_lower.LoweredVariant ∪ none found ← null
+    mut int count ← 0
+
+    for from br.values let lv {
+        mut bool matched ← false
+
+        for from adt.variants let v {
+            if v.discriminant.length() ≻ 0 and v.discriminant ≡ lv.text {
+                found ← v
+                count ↑
+                matched ← true
+            }
+        }
+
+        if ¬ matched {
+            for from adt.variants let v {
+                if "§"(v.variant_id) ≡ lv.text {
+                    found ← v
+                    count ↑
+                }
+            }
+        }
+    }
+
+    if count ≡ 1 then return found
+
+    return null
+}
+
+fn try_merge_switch_tail(CoreLowerEnv cenv, FnCtx ctx, ir_decode.IrStmt st, list<ir_decode.IrStmt> tail) → ir_decode.IrStmt ∪ none {
+    if st.kind ≢ "switch" or tail.length() ≡ 0 then return null
+
+    mut int enum_local_id ← -1
+    mut int enum_def_id ← -1
+
+    if st.switch_place ≢ null and st.switch_place.ty.kind ≡ "adt" {
+        enum_local_id ← st.switch_place.local_id
+        enum_def_id ← st.switch_place.ty.adt_def_id
+    }
+    elif st.cond ≢ null and (st.cond.kind ≡ "move" or st.cond.kind ≡ "copy") and st.cond.place ≢ null {
+        let string skey ← "§"(st.cond.place.local_id)
+
+        if ctx.locals.has(skey) and ctx.locals[skey].is_disc {
+            enum_local_id ← ctx.locals[skey].disc_local_id
+            enum_def_id ← ctx.locals[skey].disc_enum_id
+        }
+    }
+
+    if enum_local_id ≺ 0 or enum_def_id ≺ 0 then return null
+
+    let type_lower.LoweredAdt ∪ none adt_opt ← lookup_adt_def(cenv, enum_def_id)
+
+    if adt_opt ≡ null or adt_opt.adt_kind ≢ "enum" then return null
+
+    let type_lower.LoweredAdt adt ← adt_opt
+    mut int ft_idx ← -1
+    mut int ft_count ← 0
+    mut map<string, bool> covered ← empty
+
+    mut int bi ← 0
+
+    for from st.branches let br {
+        for from br.values let lv {
+            mut bool matched ← false
+
+            for from adt.variants let v {
+                if v.discriminant.length() ≻ 0 and v.discriminant ≡ lv.text {
+                    covered["§"(v.variant_id)] ← true
+                    matched ← true
+                }
+            }
+
+            if ¬ matched {
+                for from adt.variants let v {
+                    if "§"(v.variant_id) ≡ lv.text {
+                        covered["§"(v.variant_id)] ← true
+                    }
+                }
+            }
+        }
+
+        if ¬ block_always_exits(br.block) {
+            ft_idx ← bi
+            ft_count ↑
+        }
+
+        bi ↑
+    }
+
+    let bool fb_falls ← st.fallback ≢ null and covered.length() ≺ adt.variants.length() and ¬ block_always_exits(st.fallback)
+
+    if fb_falls {
+        ft_count ↑
+    }
+
+    if ft_count ≢ 1 then return null
+
+    if ft_idx ≽ 0 {
+        let ir_decode.IrSwitchBranch target_br ← st.branches[ft_idx]
+
+        if switch_branch_matches_single_variant(target_br, adt) ≡ null then return null
+
+        mut list<ir_decode.IrStmt> merged_stmts ← []
+
+        for from target_br.block.stmts let bs {
+            merged_stmts.append(bs)
+        }
+
+        for from tail let ts {
+            merged_stmts.append(ts)
+        }
+
+        mut list<ir_decode.IrSwitchBranch> new_branches ← []
+        mut int j ← 0
+
+        for from st.branches let br {
+            if j ≡ ft_idx {
+                new_branches.append(ir_decode.IrSwitchBranch { values ← br.values, block ← ir_decode.IrBlock { id ← br.block.id, stmts ← merged_stmts } })
+            }
+            else {
+                new_branches.append(br)
+            }
+
+            j ↑
+        }
+
+        return ir_decode.IrStmt { id ← st.id, kind ← st.kind, lhs ← st.lhs, rhs ← st.rhs, call ← st.call, cond ← st.cond, expected_bool ← st.expected_bool, switch_place ← st.switch_place, branches ← new_branches, fallback ← st.fallback, loop_body ← st.loop_body, jump_depth ← st.jump_depth, storage_local ← st.storage_local, drop_place ← st.drop_place, drop_fun_id ← st.drop_fun_id, has_drop_fun ← st.has_drop_fun, raw_kind ← st.raw_kind }
+    }
+
+    if fb_falls and st.fallback ≢ null {
+        mut type_lower.LoweredVariant ∪ none only_v ← null
+        mut int rem ← 0
+
+        for from adt.variants let v {
+            if ¬ covered.has("§"(v.variant_id)) {
+                only_v ← v
+                rem ↑
+            }
+        }
+
+        if rem ≢ 1 or only_v ≡ null then return null
+
+        mut list<ir_decode.IrStmt> merged_stmts ← []
+
+        for from st.fallback.stmts let bs {
+            merged_stmts.append(bs)
+        }
+
+        for from tail let ts {
+            merged_stmts.append(ts)
+        }
+
+        mut list<ir_decode.IrSwitchBranch> new_branches ← []
+
+        for from st.branches let br {
+            new_branches.append(br)
+        }
+
+        let string disc_txt ← when only_v.discriminant.length() ≻ 0 then only_v.discriminant else "§"(only_v.variant_id)
+        new_branches.append(ir_decode.IrSwitchBranch { values ← [ir_decode.IrScalarLit { kind ← "discriminant", scalar_name ← "isize", text ← disc_txt, bits_text ← "", bool_val ← false, char_code ← 0 }], block ← ir_decode.IrBlock { id ← st.fallback.id, stmts ← merged_stmts } })
+        return ir_decode.IrStmt { id ← st.id, kind ← st.kind, lhs ← st.lhs, rhs ← st.rhs, call ← st.call, cond ← st.cond, expected_bool ← st.expected_bool, switch_place ← st.switch_place, branches ← new_branches, fallback ← null, loop_body ← st.loop_body, jump_depth ← st.jump_depth, storage_local ← st.storage_local, drop_place ← st.drop_place, drop_fun_id ← st.drop_fun_id, has_drop_fun ← st.has_drop_fun, raw_kind ← st.raw_kind }
+    }
+
+    return null
+}
+
+fn block_only_has_return_after(list<ir_decode.IrStmt> stmts, int start_idx) → bool {
+    mut bool saw_ret ← false
+    mut int k ← start_idx
+
+    for ∞ while k ≺ stmts.length() {
+        let ir_decode.IrStmt ks ← stmts[k]
+
+        if ks.kind ≡ "storage_live" or ks.kind ≡ "storage_dead" or ks.kind ≡ "drop" or ks.kind ≡ "nop" {
+            k ↑
+            continue
+        }
+
+        if ks.kind ≡ "return" and ¬ saw_ret {
+            saw_ret ← true
+            k ↑
+            continue
+        }
+
+        return false
+    }
+
+    return saw_ret
+}
+
+fn block_has_assign_to_local(ir_decode.IrBlock blk, int target_lid) → bool {
+    for from blk.stmts let st {
+        if st.kind ≡ "assign" and st.lhs ≢ null and st.lhs.kind ≡ "local" and st.lhs.local_id ≡ target_lid then return true
+
+        if st.kind ≡ "call" and st.call ≢ null and st.call.dest ≢ null and st.call.dest.kind ≡ "local" and st.call.dest.local_id ≡ target_lid then return true
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null and block_has_assign_to_local(st.loop_body, target_lid) then return true
+
+        if st.kind ≡ "switch" {
+            for from st.branches let br {
+                if block_has_assign_to_local(br.block, target_lid) then return true
+            }
+
+            if st.fallback ≢ null and block_has_assign_to_local(st.fallback, target_lid) then return true
+        }
+    }
+
+    return false
+}
+
+fn block_has_continue_to_depth(ir_decode.IrBlock blk, int target_depth) → bool {
+    for from blk.stmts let st {
+        if st.kind ≡ "continue" and st.jump_depth ≡ target_depth then return true
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null and block_has_continue_to_depth(st.loop_body, target_depth + 1) then return true
+
+        if st.kind ≡ "switch" {
+            for from st.branches let br {
+                if block_has_continue_to_depth(br.block, target_depth) then return true
+            }
+
+            if st.fallback ≢ null and block_has_continue_to_depth(st.fallback, target_depth) then return true
+        }
+    }
+
+    return false
+}
+
+fn block_has_direct_loop_switch_exhaustive_break(ir_decode.IrBlock blk, CoreLowerEnv cenv, FnCtx ctx) → bool {
+    for from blk.stmts let st {
+        if st.kind ≡ "storage_live" or st.kind ≡ "storage_dead" or st.kind ≡ "drop" or st.kind ≡ "nop" {
+            continue
+        }
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null {
+            let ir_decode.IrBlock eff_inner ← merge_leading_switch_tail(cenv, ctx, st.loop_body)
+
+            for from eff_inner.stmts let ist {
+                if ist.kind ≡ "switch" and ist.switch_place ≢ null and ist.switch_place.ty.kind ≡ "adt" {
+                    let type_lower.LoweredAdt ∪ none adt_opt ← lookup_adt_def(cenv, ist.switch_place.ty.adt_def_id)
+
+                    if adt_opt ≢ null and adt_opt.adt_kind ≡ "enum" and ist.branches.length() ≡ adt_opt.variants.length() {
+                        mut bool all_exit ← true
+
+                        for from ist.branches let br {
+                            if ¬ block_always_exits(br.block) {
+                                all_exit ← false
+                            }
+                        }
+
+                        if all_exit then return true
+                    }
+                }
+            }
+        }
+
+        return false
+    }
+
+    return false
+}
+
 fn lower_block(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrBlock blk, int depth) → list<string> {
     mut list<string> lines ← []
+    let int n ← blk.stmts.length()
+    mut int i ← 0
 
-    for from blk.stmts let st {
-        let list<string> sl ← lower_stmt(mut cenv, mut ctx, st, depth)
+    for ∞ while i ≺ n {
+        let ir_decode.IrStmt st ← blk.stmts[i]
+        mut ir_decode.IrStmt ∪ none merged ← null
+
+        if st.kind ≡ "switch" and i + 1 ≺ n {
+            mut list<ir_decode.IrStmt> tail ← []
+            mut int k ← i + 1
+
+            for ∞ while k ≺ n {
+                tail.append(blk.stmts[k])
+                k ↑
+            }
+
+            merged ← try_merge_switch_tail(cenv, ctx, st, tail)
+        }
+
+        let ir_decode.IrStmt eff_st ← when merged ≢ null then merged else st
+
+        # Skip unreachable `break(0)` right after an exhaustive inner switch-loop inside an outer return-loop.
+        if ctx.outer_return_local.length() ≻ 0 and ctx.loop_depth ≡ 1 and eff_st.kind ≡ "break" and eff_st.jump_depth ≡ 0 {
+            mut int p ← i - 1
+
+            for ∞ while p ≽ 0 {
+                let ir_decode.IrStmt pst ← blk.stmts[p]
+
+                if pst.kind ≡ "storage_live" or pst.kind ≡ "storage_dead" or pst.kind ≡ "drop" or pst.kind ≡ "nop" or pst.kind ≡ "unwind_resume" {
+                    p ← p - 1
+                    continue
+                }
+
+                if pst.kind ≡ "loop" {
+                    lines.append(«§panic "unreachable"»(indent_str(depth)))
+                    p ← -2
+                }
+
+                break
+            }
+
+            if p ≡ -2 {
+                i ↑
+                continue
+            }
+        }
+
+        mut bool set_ret_loop ← false
+        let ir_decode.IrBlock ∪ none lb_opt ← eff_st.loop_body
+        let bool can_ret_loop ← ctx.loop_depth ≡ 0 and ctx.outer_return_local.length() ≡ 0 and eff_st.kind ≡ "loop" and lb_opt ≢ null and ctx.locals.has("0") and ¬ ctx.locals["0"].ty.is_unit and block_only_has_return_after(blk.stmts, i + 1)
+
+        if can_ret_loop and lb_opt ≢ null {
+            if ¬ block_has_continue_to_depth(lb_opt, 0) and block_has_direct_loop_switch_exhaustive_break(lb_opt, cenv, ctx) and block_has_assign_to_local(lb_opt, 0) {
+                ctx.outer_return_local ← ctx.locals["0"].faber_name
+                set_ret_loop ← true
+            }
+        }
+
+        let list<string> sl ← lower_stmt(mut cenv, mut ctx, eff_st, depth)
+
+        if set_ret_loop {
+            ctx.outer_return_local ← ""
+        }
 
         for from sl let l {
             lines.append(l)
         }
+
+        if set_ret_loop {
+            lines.append(«§panic "unreachable"»(indent_str(depth)))
+            break
+        }
+
+        if merged ≢ null then break
+
+        i ↑
     }
 
     return lines
@@ -4138,7 +4927,28 @@ fn ensure_fun_lowered_spec(mut CoreLowerEnv cenv, int def_id, list<ir_decode.IrT
         let LocalSlot slot ← ctx.locals["§"(lid)]
 
         if ¬ slot.is_param and ¬ slot.is_ref_alias and ¬ slot.is_global_ref and ¬ slot.is_disc and ¬ slot.has_alias and ¬ slot.is_fmt_arg and ¬ slot.is_fmt_args and ¬ slot.has_const_bytes and ¬ slot.has_tuple_elems and ¬ slot.has_array_elems and slot.closure_type_id ≺ 0 and ¬ slot.ty.is_unit and slot.is_declared {
-            let string dv ← type_lower.default_value_expr(slot.ty)
+            mut string dv ← type_lower.default_value_expr(slot.ty)
+
+            if dv.length() ≡ 0 and slot.ty.kind ≡ "result" and slot.ty.tuple_elems.length() ≽ 1 and slot.ty.tuple_elems[0].is_unit {
+                let string qpfx ← ctx.type_qualifiers.get("__tuple__") ⁇ ""
+                dv ← when qpfx.length() ≻ 0 then "§.mk_§_Ok()"(qpfx, slot.ty.faber_type) else "mk_§_Ok()"(slot.ty.faber_type)
+            }
+
+            if dv.length() ≡ 0 and slot.ty.kind ≡ "enum" and slot.ty.def_id ≽ 0 {
+                let type_lower.LoweredAdt ∪ none eadt_opt ← lookup_adt_def(cenv, slot.ty.def_id)
+
+                if eadt_opt ≢ null and eadt_opt.adt_kind ≡ "enum" {
+                    for from eadt_opt.variants let ev {
+                        if ev.fields.length() ≡ 0 {
+                            let string falias ← foreign_alias_for(cenv, slot.ty.def_id)
+                            let string tqual ← ctx.type_qualifiers.get("§"(slot.ty.def_id)) ⁇ (ctx.type_qualifiers.get("*") ⁇ "")
+                            let string pfx ← when falias.length() ≻ 0 then falias else tqual
+                            dv ← when pfx.length() ≻ 0 then "§.mk_§_§()"(pfx, eadt_opt.faber_name, ev.faber_name) else "mk_§_§()"(eadt_opt.faber_name, ev.faber_name)
+                            break
+                        }
+                    }
+                }
+            }
 
             if dv.length() ≻ 0 {
                 final_body.append("    mut § § ← §"(qualify_type(ctx, slot.ty), slot.faber_name, dv))

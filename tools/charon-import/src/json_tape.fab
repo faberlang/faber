@@ -483,7 +483,7 @@ fn parse_range_into(mut JsonTape t, string text, int byte_start, int byte_len, b
 
     t.src ← text
     t.byte_len ← end_pos
-    t.is_ascii ← bv.length() ≡ text.length()
+    t.is_ascii ← false
     t.skip_unused ← skip_unused
     t.pos ← byte_start
     t.ok ← true

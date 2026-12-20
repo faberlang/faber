@@ -128,6 +128,7 @@ class TypeRegistry {
     mut list<LoweredAdt> adts
     mut map<string, LoweredAdt> by_def_id
     mut map<string, LoweredAdt> by_faber_name
+    mut map<string, LoweredAdt> in_progress_adts = empty
     mut list<TupleClassDef> tuple_classes
     mut map<string, TupleClassDef> tuple_by_name
     mut list<SccGroup> scc_groups
@@ -906,6 +907,24 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
             return TypeLowerResult { ty ← FaberType { kind ← "range", faber_type ← "list<§>"(bound_t.faber_type), rust_type ← tpath, def_id ← ir_ty.adt_def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← bound_t, tuple_elems ← [bound_t], module_key ← "" }, error ← null }
         }
 
+        if tpath.contains("maybe_uninit::MaybeUninit") and eff_targs.length() ≽ 1 {
+            return lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
+        }
+
+        if tpath ≡ "core::option::Iter" or tpath ≡ "core::option::IntoIter" {
+            mut FaberType elem_t ← make_scalar_type("scalar", "u64", "usize", true, false, false, false, false, reg.pointer_width)
+
+            if eff_targs.length() ≽ 1 {
+                let TypeLowerResult er ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
+
+                if er.ty ≢ null {
+                    elem_t ← er.ty
+                }
+            }
+
+            return TypeLowerResult { ty ← FaberType { kind ← "iter", faber_type ← "list<§>"(elem_t.faber_type), rust_type ← tpath, def_id ← ir_ty.adt_def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← elem_t, tuple_elems ← [elem_t], module_key ← "" }, error ← null }
+        }
+
         if ir_ty.type_args.length() ≻ 0 {
             return TypeLowerResult { ty ← null, error ← ir_decode.lower_diag(REASON_GENERIC_TYPE, item_ctx, null, "generic ADT `§` with unspecialized type arguments is not supported"(tpath)) }
         }
@@ -929,6 +948,11 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
             let FaberType aft ← FaberType { kind ← adt.adt_kind, faber_type ← adt.faber_name, rust_type ← adt.rust_path, def_id ← adt.def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← reg.empty_tuple_elems, module_key ← adt.module_key }
             reg.scalar_cache[ak] ← aft
             return TypeLowerResult { ty ← aft, error ← null }
+        }
+
+        if reg.in_progress_adts.has(dkey) {
+            let LoweredAdt iadt ← reg.in_progress_adts[dkey]
+            return TypeLowerResult { ty ← FaberType { kind ← iadt.adt_kind, faber_type ← iadt.faber_name, rust_type ← iadt.rust_path, def_id ← iadt.def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← reg.empty_tuple_elems, module_key ← iadt.module_key }, error ← null }
         }
 
         if reg.foreign_adts.has(dkey) {
@@ -1242,6 +1266,7 @@ fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id)
     reg.visit_state[dkey] ← 1
     let string mod_key ← module_key_from_segments(td.meta.module_segments)
     let string fname ← alloc_unique_type_name(mut reg, td.meta.short_name, mod_key)
+    reg.in_progress_adts[dkey] ← LoweredAdt { def_id ← def_id, typed_id ← td.meta.typed_id, rust_path ← rpath, faber_name ← fname, adt_kind ← td.kind, struct_kind ← "named", is_public ← td.meta.is_public, is_recursive ← true, module_key ← mod_key, fields ← [], variants ← [] }
     mut list<LoweredField> lowered_fields ← []
     mut list<LoweredVariant> lowered_variants ← []
     mut string skind ← "named"
@@ -1347,6 +1372,7 @@ fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id)
     }
 
     let LoweredAdt lowered ← LoweredAdt { def_id ← def_id, typed_id ← td.meta.typed_id, rust_path ← rpath, faber_name ← fname, adt_kind ← td.kind, struct_kind ← skind, is_public ← td.meta.is_public, is_recursive ← is_rec, module_key ← mod_key, fields ← lowered_fields, variants ← lowered_variants }
+    reg.in_progress_adts.delete(dkey)
     reg.visit_state[dkey] ← 2
     reg.by_def_id[dkey] ← lowered
     reg.by_faber_name[fname] ← lowered
