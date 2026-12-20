@@ -1171,4 +1171,239 @@ fn atomic_intrinsics_lower_directly_to_lir_op_atomic_and_execute() {
         lir.imports.is_empty(),
         "atomics must lower directly to Op::Atomic with zero runtime imports"
     );
+
+    // Execute end-to-end through `radix_lir_oracle::run`!
+    // Wrap `atomic_roundtrip` inside a caller with a real local `atomic<i32>` cell.
+    let caller = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            name: None,
+            local: MirLocalId(0),
+            mode: MirParamMode::Owned,
+            ty: i32_t,
+            span: sp(),
+        }],
+        locals: vec![loc(0, i32_t), loc(1, atomic_t), loc(2, bool_t)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(MirPlace::local(MirLocalId(2))),
+                    callee: MirCallee::Function(MirFunctionId(0)),
+                    args: vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    ],
+                },
+                span: sp(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span: sp(),
+            },
+            span: sp(),
+        }],
+        return_ty: bool_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: sp(),
+    };
+    let lir_exec = lower_ok(
+        &types,
+        &interner,
+        MirProgram {
+            functions: vec![
+                MirFunction {
+                    id: MirFunctionId(0),
+                    source: None,
+                    name: None,
+                    params: vec![
+                        MirParam {
+                            name: None,
+                            local: MirLocalId(0),
+                            mode: MirParamMode::MutRef,
+                            ty: atomic_t,
+                            span: sp(),
+                        },
+                        MirParam {
+                            name: None,
+                            local: MirLocalId(1),
+                            mode: MirParamMode::Owned,
+                            ty: i32_t,
+                            span: sp(),
+                        },
+                    ],
+                    locals: vec![
+                        loc(0, atomic_t),
+                        loc(1, i32_t),
+                        loc(2, i32_t),
+                        loc(3, i32_t),
+                        loc(4, bool_t),
+                    ],
+                    temps: vec![],
+                    blocks: vec![MirBlock {
+                        id: MirBlockId(0),
+                        statements: vec![
+                            MirStatement {
+                                kind: MirStatementKind::RuntimeCall {
+                                    destination: None,
+                                    call: MirRuntimeCall {
+                                        intrinsic: MirIntrinsic::Atomic(MirAtomicOp::Store),
+                                        args: vec![
+                                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                        ],
+                                        return_ty: void_t,
+                                    },
+                                },
+                                span: sp(),
+                            },
+                            MirStatement {
+                                kind: MirStatementKind::RuntimeCall {
+                                    destination: Some(MirPlace::local(MirLocalId(2))),
+                                    call: MirRuntimeCall {
+                                        intrinsic: MirIntrinsic::Atomic(MirAtomicOp::Exchange),
+                                        args: vec![
+                                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                        ],
+                                        return_ty: i32_t,
+                                    },
+                                },
+                                span: sp(),
+                            },
+                            MirStatement {
+                                kind: MirStatementKind::RuntimeCall {
+                                    destination: Some(MirPlace::local(MirLocalId(3))),
+                                    call: MirRuntimeCall {
+                                        intrinsic: MirIntrinsic::Atomic(MirAtomicOp::Load),
+                                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(
+                                            0,
+                                        )))],
+                                        return_ty: i32_t,
+                                    },
+                                },
+                                span: sp(),
+                            },
+                            MirStatement {
+                                kind: MirStatementKind::RuntimeCall {
+                                    destination: Some(MirPlace::local(MirLocalId(4))),
+                                    call: MirRuntimeCall {
+                                        intrinsic: MirIntrinsic::Atomic(
+                                            MirAtomicOp::CompareExchange,
+                                        ),
+                                        args: vec![
+                                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                            MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                                            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                        ],
+                                        return_ty: bool_t,
+                                    },
+                                },
+                                span: sp(),
+                            },
+                        ],
+                        terminator: MirTerminator {
+                            kind: MirTerminatorKind::Return(Some(MirOperand::Place(
+                                MirPlace::local(MirLocalId(4)),
+                            ))),
+                            span: sp(),
+                        },
+                        span: sp(),
+                    }],
+                    return_ty: bool_t,
+                    error_ty: None,
+                    is_async: false,
+                    is_generator: false,
+                    is_arena: false,
+                    shader_stage: None,
+                    span: sp(),
+                },
+                caller,
+            ],
+        },
+    );
+    let checked = validate(&lir_exec).expect("valid LIR");
+    let out = run(
+        &checked,
+        FuncId(1),
+        &[Scalar::Ptr(0x1000), Scalar::I32(42)],
+        &mut NoopHost,
+    )
+    .expect("oracle run");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I8(1)]));
+}
+
+#[test]
+fn child_arena_promotes_physical_record_with_text_field_before_release() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_label = interner.intern("label");
+    let sym_val = interner.intern("value");
+    let str_id = types.primitive(Primitive::String);
+    let i64_id = types.primitive(Primitive::Int);
+    let rec_id = types.record([(sym_label, str_id), (sym_val, i64_id)]);
+    let rec_t = MirType::semantic(rec_id);
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            name: None,
+            local: MirLocalId(0),
+            mode: MirParamMode::Owned,
+            ty: rec_t,
+            span: sp(),
+        }],
+        locals: vec![loc(0, rec_t)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(0),
+                )))),
+                span: sp(),
+            },
+            span: sp(),
+        }],
+        return_ty: rec_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: true,
+        shader_stage: None,
+        span: sp(),
+    };
+
+    let lir = lower_ok(
+        &types,
+        &interner,
+        MirProgram {
+            functions: vec![func],
+        },
+    );
+    // Confirm the record return emits arena_enter -> arena_detach -> arena_promote(TEXT) -> arena_release.
+    let import_names: Vec<&str> = lir.imports.iter().map(|i| i.name.as_str()).collect();
+    assert!(import_names.contains(&SYMBOL_ARENA_ENTER));
+    assert!(import_names.contains(&SYMBOL_ARENA_DETACH));
+    assert!(import_names.contains(&SYMBOL_ARENA_PROMOTE));
+    assert!(import_names.contains(&SYMBOL_ARENA_RELEASE));
+    let has_text_promote = lir.functions[0].blocks.iter().flat_map(|b| &b.insts).any(
+        |inst| matches!(inst.op, Op::Const(radix_lir::Constant::I32(k)) if k == PROMOTE_KIND_TEXT),
+    );
+    assert!(
+        has_text_promote,
+        "expected in-place PROMOTE_KIND_TEXT for record field"
+    );
 }

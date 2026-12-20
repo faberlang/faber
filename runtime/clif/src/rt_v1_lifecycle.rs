@@ -15,8 +15,9 @@ use crate::producer::{
     __faber_clif_v1_producer_start, __faber_clif_v1_producer_yield, ProducerFn,
 };
 use crate::promote::promote_to_arena;
+use crate::regex_program::{MatchValue, RegexProgram};
 use crate::rt_v1::{RtArray, RtMap};
-use crate::values::{Present, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_MATCH, TAG_REGEX, TAG_TEXT};
+use crate::values::{Present, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_TEXT};
 use crate::{
     __faber_clif_v1_arena_detach, __faber_clif_v1_arena_enter, __faber_clif_v1_arena_promote,
     __faber_clif_v1_arena_release, __faber_clif_v1_call_enter, __faber_clif_v1_call_leave,
@@ -185,12 +186,17 @@ pub unsafe extern "C" fn __faber_rt_v1_arena_promote(
             });
             promoted.addr() as i64
         }
-        PROMOTE_KIND_REGEX => unsafe {
-            __faber_clif_v1_arena_promote(arena, child, TAG_REGEX, bits)
-        },
-        PROMOTE_KIND_MATCH => unsafe {
-            __faber_clif_v1_arena_promote(arena, child, TAG_MATCH, bits)
-        },
+        PROMOTE_KIND_REGEX => {
+            let src = unsafe { &*(ptr.cast::<RegexProgram>()) };
+            match RegexProgram::compile(src.pattern()) {
+                Ok(rebuilt) => arena.put_drop(rebuilt).addr() as i64,
+                Err(_) => bits,
+            }
+        }
+        PROMOTE_KIND_MATCH => {
+            let src = unsafe { &*(ptr.cast::<MatchValue>()) };
+            arena.put_drop(src.clone()).addr() as i64
+        }
         PROMOTE_KIND_VALUE => {
             let src = unsafe { &*(ptr.cast::<Present>()) };
             let promoted_bits = promote_to_arena(arena, child, src.tag, src.bits);

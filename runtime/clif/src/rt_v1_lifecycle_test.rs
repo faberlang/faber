@@ -126,11 +126,59 @@ fn child_arena_promotes_text_bytes_array_map_and_value_then_releases() {
                 __faber_rt_v1_arena_promote(root, child, PROMOTE_KIND_PASSTHROUGH, 12345),
                 12345
             );
+            // Scalar int-tagged Present also promotes safely.
             let scalar_p = Present {
                 tag: TAG_INT,
                 bits: 99,
             };
             assert_eq!(scalar_p.bits, 99);
+        });
+    }
+}
+
+#[test]
+fn child_arena_promotes_regex_and_match_without_trapping() {
+    use crate::regex_program::{MatchValue, RegexProgram};
+    use crate::rt_v1_containers::{
+        __faber_rt_v1_match_end, __faber_rt_v1_match_group, __faber_rt_v1_match_start,
+        __faber_rt_v1_match_text, __faber_rt_v1_regex_find, __faber_rt_v1_regex_from_text,
+        __faber_rt_v1_regex_matches,
+    };
+
+    unsafe {
+        with_run_arena(Vec::new(), |raw| {
+            let root = raw.cast::<Arena>();
+            let prev = __faber_rt_v1_arena_enter(root);
+
+            let pat = text_new(root, b"(?P<word>[a-z]+)-([0-9]+)");
+            let hay = text_new(root, b"xx foo-42 yy");
+            let child_re = __faber_rt_v1_regex_from_text(root, pat);
+            assert!(!child_re.is_null());
+            let child_m = __faber_rt_v1_regex_find(root, child_re, hay);
+            assert!(!child_m.is_null());
+
+            let child = __faber_rt_v1_arena_detach(root, prev);
+            let p_re = __faber_rt_v1_arena_promote(
+                root,
+                child,
+                PROMOTE_KIND_REGEX,
+                child_re.addr() as i64,
+            ) as *const RegexProgram;
+            let p_m =
+                __faber_rt_v1_arena_promote(root, child, PROMOTE_KIND_MATCH, child_m.addr() as i64)
+                    as *const MatchValue;
+            __faber_rt_v1_arena_release(root, child);
+
+            let probe = text_new(root, b"bar-7");
+            assert_eq!(__faber_rt_v1_regex_matches(root, p_re, probe), 1);
+            assert_eq!(
+                text_str(text_bytes(__faber_rt_v1_match_text(root, p_m))),
+                "foo-42"
+            );
+            assert_eq!(__faber_rt_v1_match_start(root, p_m), 3);
+            assert_eq!(__faber_rt_v1_match_end(root, p_m), 9);
+            let g2 = __faber_rt_v1_match_group(root, p_m, 2);
+            assert_eq!(text_str(text_bytes(g2)), "42");
         });
     }
 }

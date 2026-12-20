@@ -2891,6 +2891,15 @@ fn lower_function(
                                 }
                             }
                             child = lowerer.emit_arena_detach(&mut cursor.insts)?;
+                            if let (Some(c), Some(out_ptr)) = (child, lowerer.ret_out_ptr) {
+                                lowerer.emit_arena_promote_physical_in_place(
+                                    c,
+                                    out_ptr,
+                                    layout,
+                                    &mut cursor,
+                                    &mut completed_blocks,
+                                )?;
+                            }
                         }
                         (_, None) => {
                             child = lowerer.emit_arena_detach(&mut cursor.insts)?;
@@ -3081,6 +3090,16 @@ fn lower_function(
                                     src_addr,
                                     layout.size,
                                 );
+                            }
+                            err_child = lowerer.emit_arena_detach(&mut cursor.insts)?;
+                            if let Some(c) = err_child {
+                                lowerer.emit_arena_promote_physical_in_place(
+                                    c,
+                                    err_ptr,
+                                    layout,
+                                    &mut cursor,
+                                    &mut completed_blocks,
+                                )?;
                             }
                         }
                     }

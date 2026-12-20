@@ -1297,7 +1297,7 @@ fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
     assert!(!radix_lir::capability::report(&atomic_prog, &wasm).is_supported());
     assert_eq!(
         run(&atomic_valid, FuncId(0), &[Scalar::Ptr(16)], &mut host),
-        Err(OracleError::UnsupportedOp("atomic"))
+        Err(OracleError::InvalidMemoryAccess { addr: 16, len: 1 })
     );
 
     // 3. v128: validate, round-trip, capability check, and direct oracle execution.
