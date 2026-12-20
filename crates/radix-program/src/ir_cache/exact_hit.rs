@@ -869,6 +869,51 @@ pub fn evaluate_publish_eligibility(
     ctx: &InputCaptureContext<'_>,
     current_policy: &EffectivePolicyFingerprint,
 ) -> WholePackagePublishEligibility {
+    evaluate_publish_eligibility_inner(
+        request,
+        outcome,
+        initial_input,
+        initial_policy,
+        ctx,
+        current_policy,
+        false,
+    )
+}
+
+/// Evaluate whether a finished build may be published to the v1 whole-package cache when a
+/// verified [`super::DiagnosticReplayRecord`] accompanies any non-error warnings (`#600`).
+///
+/// Error-bearing builds, untracked reads, policy drift, and input drift remain strictly refused.
+#[must_use]
+pub fn evaluate_publish_eligibility_with_replay(
+    request: &WholePackageReuseRequest,
+    outcome: &WholePackageBuildOutcome,
+    initial_input: &PackageInputFingerprint,
+    initial_policy: &EffectivePolicyFingerprint,
+    ctx: &InputCaptureContext<'_>,
+    current_policy: &EffectivePolicyFingerprint,
+    has_verified_diagnostic_replay: bool,
+) -> WholePackagePublishEligibility {
+    evaluate_publish_eligibility_inner(
+        request,
+        outcome,
+        initial_input,
+        initial_policy,
+        ctx,
+        current_policy,
+        has_verified_diagnostic_replay,
+    )
+}
+
+fn evaluate_publish_eligibility_inner(
+    request: &WholePackageReuseRequest,
+    outcome: &WholePackageBuildOutcome,
+    initial_input: &PackageInputFingerprint,
+    initial_policy: &EffectivePolicyFingerprint,
+    ctx: &InputCaptureContext<'_>,
+    current_policy: &EffectivePolicyFingerprint,
+    allow_warning_bearing_replay: bool,
+) -> WholePackagePublishEligibility {
     let mut reasons = Vec::new();
     check_request_basics(request, &mut reasons);
 
@@ -877,7 +922,7 @@ pub fn evaluate_publish_eligibility(
             error_count: outcome.error_count,
         });
     }
-    if outcome.warning_count > 0 {
+    if outcome.warning_count > 0 && !allow_warning_bearing_replay {
         reasons.push(WholePackageMissReason::WarningBearingBuildNotEligible {
             warning_count: outcome.warning_count,
         });
@@ -922,7 +967,7 @@ pub fn evaluate_publish_eligibility(
 
     let current_input = if !request.cache_enabled
         || outcome.error_count > 0
-        || outcome.warning_count > 0
+        || (outcome.warning_count > 0 && !allow_warning_bearing_replay)
         || outcome.untracked_reads_observed
     {
         None

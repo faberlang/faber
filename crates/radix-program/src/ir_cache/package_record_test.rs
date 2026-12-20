@@ -10,20 +10,24 @@ use super::{
     PACKAGE_JSON_VERSION, PACKAGE_RECORD_SCHEMA_VERSION, PackageManifestMetadata,
     PackageRecordMissReason, PersistedPackageAdmissionRecord, PersistedProviderBinding,
     PreflightAdmissionFacts, PublishPackageError, ValidatedModuleDocument,
-    ValidatedPackagePublishInput, load_validated_package, publish_validated_package,
+    ValidatedPackagePublishInput, load_diagnostic_replay_record, load_validated_package,
+    load_validated_package_metadata, publish_validated_package,
+    publish_validated_package_with_diagnostic_replay,
 };
 use crate::discovery::{PackageSpec, discover_package};
 use crate::ir_cache::{
     ArtifactTier, BlobPublishOutcome, CommandMode, CommitOutcome, DerivationKey,
-    DiagnosticCapPolicy, EffectivePolicyFingerprint, EntryMetadata, GenerationManifest,
+    DiagnosticCapPolicy, DiagnosticPolicyScopeMode, DiagnosticReplayPolicy, DiagnosticReplayRecord,
+    DiagnosticStage, EffectivePolicyFingerprint, EntryMetadata, GenerationManifest,
     GenerationMissReason, GenerationOpenOutcome, GenerationStore, HirInitMode, ImportBindingKind,
-    InputCaptureContext, LogicalModuleId, ModeAndLintPolicy, NegotiatedCapabilities, NormaIdentity,
-    ObservedImport, POLICY_FINGERPRINT_SCHEMA_VERSION, PackageInputFingerprint, PackageInstanceId,
-    PackageLinkKind, PackageLinkRecord, PackageRouteKind, PayloadDigest, PayloadEncoding,
-    ProducerIdentity, ProviderCarriageMode, ReaderPackFingerprint, ReaderPin, Sha256Hex,
-    SourcePolicyInputs, StoreContractError, TargetPolicyInputs, TierLoweringPolicy, TierPolicy,
-    TierProfile, TierSchemaSpec, WASM_TARGET_NAME, WholePackageBuildOutcome,
-    WholePackageMissReason, WholePackageReuseRequest,
+    InputCaptureContext, LogicalModuleId, ModeAndLintPolicy, ModuleDiagnosticState,
+    NegotiatedCapabilities, NormaIdentity, ObservedImport, POLICY_FINGERPRINT_SCHEMA_VERSION,
+    PackageInputFingerprint, PackageInstanceId, PackageLinkKind, PackageLinkRecord,
+    PackageRouteKind, PayloadDigest, PayloadEncoding, ProducerIdentity, ProviderCarriageMode,
+    ProviderFailureState, ReaderPackFingerprint, ReaderPin, RecordedDeprecationState,
+    ReplayedDiagnosticFact, Sha256Hex, SourcePolicyInputs, StoreContractError, TargetPolicyInputs,
+    TierLoweringPolicy, TierPolicy, TierProfile, TierSchemaSpec, WASM_TARGET_NAME,
+    WholePackageBuildOutcome, WholePackageMissReason, WholePackageReuseRequest,
 };
 use crate::library::LibraryResolver;
 
@@ -1256,4 +1260,212 @@ fn canonical_json_validation_rejects_bad_versions_and_metadata_cycles() {
         links: Vec::new(),
     };
     assert!(empty_meta.validate(&record.exact_key.package).is_err());
+}
+
+fn sample_warning_replay(
+    fixture: &Fixture,
+    suppressed_facts_complete: bool,
+    provider_failures: ProviderFailureState,
+    severity: radix_module::diagnostics::Severity,
+) -> DiagnosticReplayRecord {
+    use radix_module::diagnostics::{Diagnostic, DiagnosticId};
+    let policy = DiagnosticReplayPolicy {
+        edition: "balbus".to_owned(),
+        deny_warnings: false,
+        deny_deprecated: false,
+        rules: Vec::new(),
+        cap: DiagnosticCapPolicy::None,
+        complexity_budget: Some(0),
+        kernel_complexity_budget: None,
+        header_comment_budget: None,
+    };
+    let main_text = fs::read_to_string(fixture.root.join("src/main.fab")).expect("read main");
+    let util_text = fs::read_to_string(fixture.root.join("src/util.fab")).expect("read util");
+    let mut modules = BTreeMap::new();
+    for (rel, text) in [("src/main.fab", &main_text), ("src/util.fab", &util_text)] {
+        modules.insert(
+            rel.to_owned(),
+            ModuleDiagnosticState {
+                source_path: rel.to_owned(),
+                source_sha256: Sha256Hex::of_bytes(text.as_bytes()),
+                scoped_policies: Vec::new(),
+                deprecation: RecordedDeprecationState::build("balbus", Vec::new(), false),
+            },
+        );
+    }
+    let diag = Diagnostic::from_id_bridged(DiagnosticId::ComplexityBudgetExceeded)
+        .with_arg("function", "main")
+        .with_arg("score", "2")
+        .with_arg("budget", "0")
+        .with_arg("top", "branches 2")
+        .with_file(fixture.root.join("src/main.fab").display().to_string());
+    let mut diag = diag;
+    diag.severity = severity;
+    let fact = ReplayedDiagnosticFact::from_diagnostic(
+        0,
+        DiagnosticStage::Analysis,
+        &diag,
+        severity,
+        Some("src/main.fab".to_owned()),
+        Some(&main_text),
+    );
+    DiagnosticReplayRecord::build(
+        policy,
+        DiagnosticPolicyScopeMode::DeprecatedOnlyWithScopes,
+        suppressed_facts_complete,
+        u64::from(!suppressed_facts_complete),
+        modules,
+        provider_failures,
+        vec![fact],
+    )
+    .expect("build replay record")
+}
+
+#[test]
+fn warning_bearing_generation_publishes_with_replay_and_fails_closed_on_corruption() {
+    use radix_module::diagnostics::Severity;
+
+    let fixture = Fixture::new(false);
+    let mut input = fixture.publish_input(MAIN_DOC, UTIL_DOC, true);
+    input.admission.warning_free = false;
+    input.admission.warning_count = 1;
+    let outcome = WholePackageBuildOutcome {
+        error_count: 0,
+        warning_count: 1,
+        untracked_reads_observed: false,
+        untracked_reads_detail: None,
+    };
+
+    // Without replay record, warning-bearing publish is strictly refused.
+    assert!(matches!(
+        publish_validated_package_with_diagnostic_replay(
+            &fixture.store,
+            &fixture.request,
+            &fixture.initial_input,
+            &fixture.ctx(),
+            &fixture.policy,
+            &fixture.policy,
+            &outcome,
+            &input,
+            None,
+        ),
+        Err(PublishPackageError::EligibilityRefused(_))
+    ));
+
+    // Incomplete suppressed facts, provider failures, untracked deps, and error facts fail closed.
+    let incomplete = sample_warning_replay(
+        &fixture,
+        false,
+        ProviderFailureState::clean(),
+        Severity::Warning,
+    );
+    assert!(matches!(
+        publish_validated_package_with_diagnostic_replay(
+            &fixture.store,
+            &fixture.request,
+            &fixture.initial_input,
+            &fixture.ctx(),
+            &fixture.policy,
+            &fixture.policy,
+            &outcome,
+            &input,
+            Some(&incomplete),
+        ),
+        Err(PublishPackageError::IncompleteAdmission { .. })
+    ));
+
+    let error_replay = sample_warning_replay(
+        &fixture,
+        true,
+        ProviderFailureState::clean(),
+        Severity::Error,
+    );
+    assert!(matches!(
+        publish_validated_package_with_diagnostic_replay(
+            &fixture.store,
+            &fixture.request,
+            &fixture.initial_input,
+            &fixture.ctx(),
+            &fixture.policy,
+            &fixture.policy,
+            &outcome,
+            &input,
+            Some(&error_replay),
+        ),
+        Err(PublishPackageError::IncompleteAdmission { .. })
+    ));
+
+    let mut failed_providers = ProviderFailureState::clean();
+    failed_providers
+        .failed_provider_paths
+        .insert("src/util.fab".to_owned());
+    let failed_replay = sample_warning_replay(&fixture, true, failed_providers, Severity::Warning);
+    assert!(matches!(
+        publish_validated_package_with_diagnostic_replay(
+            &fixture.store,
+            &fixture.request,
+            &fixture.initial_input,
+            &fixture.ctx(),
+            &fixture.policy,
+            &fixture.policy,
+            &outcome,
+            &input,
+            Some(&failed_replay),
+        ),
+        Err(PublishPackageError::IncompleteAdmission { .. })
+    ));
+
+    // Valid warning-bearing replay publishes and round-trips cleanly.
+    let replay = sample_warning_replay(
+        &fixture,
+        true,
+        ProviderFailureState::clean(),
+        Severity::Warning,
+    );
+    publish_validated_package_with_diagnostic_replay(
+        &fixture.store,
+        &fixture.request,
+        &fixture.initial_input,
+        &fixture.ctx(),
+        &fixture.policy,
+        &fixture.policy,
+        &outcome,
+        &input,
+        Some(&replay),
+    )
+    .expect("publish warning-bearing generation with verified replay");
+
+    let pinned = fixture
+        .store
+        .open_pinned_generation()
+        .expect("open")
+        .expect("pinned");
+    let loaded = load_validated_package(&pinned).expect("load warning-bearing package");
+    assert!(!loaded.admission_record.admission.warning_free);
+    assert_eq!(loaded.admission_record.admission.warning_count, 1);
+    let replay_digest = loaded
+        .admission_record
+        .diagnostic_replay_digest
+        .clone()
+        .expect("replay digest bound");
+    let loaded_replay = load_diagnostic_replay_record(&pinned, &loaded.admission_record)
+        .expect("load replay")
+        .expect("replay present");
+    assert_eq!(loaded_replay, replay);
+    drop(pinned);
+
+    // Corrupting the diagnostic replay blob forces load_validated_package_metadata to fail closed.
+    let shard = &replay_digest.sha256.as_str()[..2];
+    let blob_path = fixture
+        .store
+        .root()
+        .join("blobs")
+        .join(shard)
+        .join(format!("{}.blob", replay_digest.sha256));
+    fs::write(&blob_path, b"corrupt-replay").expect("corrupt replay blob");
+    let reopened = fixture.store.open_pinned_generation().expect("open");
+    if let Some(pinned_corrupt) = reopened {
+        assert!(load_validated_package_metadata(&pinned_corrupt).is_err());
+        assert!(load_validated_package(&pinned_corrupt).is_err());
+    }
 }

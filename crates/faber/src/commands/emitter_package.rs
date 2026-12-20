@@ -1321,6 +1321,21 @@ fn prepare_with_options_inner(
     let error_count = package.diagnostics.iter().filter(|d| d.is_error()).count();
     #[cfg(feature = "hir-fhir")]
     let warning_count = package.diagnostics.iter().filter(|d| !d.is_error()).count();
+    #[cfg(feature = "hir-fhir")]
+    let captured_diagnostic_replay = if cache_capture.is_some()
+        && error_count == 0
+        && warning_count > 0
+        && hir
+        && mir_omit_edge_guard.is_none()
+        && kir.is_none()
+    {
+        let root = &package.spec.package_root;
+        super::ir_cache_driver::capture_diagnostic_replay_record(&package, &config, |path| {
+            relative_package_source(root, path)
+        })
+    } else {
+        None
+    };
     for output in [build_output, browser_output].into_iter().flatten() {
         for node in package.nodes.values() {
             emitter_plugin::check_build_collision(output, &node.path)?;
@@ -1783,6 +1798,7 @@ fn prepare_with_options_inner(
         capture.local_links = captured_local_links;
         capture.config = config;
         capture.frontend_skip_library_facts = captured_frontend_skip.map(|pkg| pkg.library_facts);
+        capture.diagnostic_replay = captured_diagnostic_replay;
     }
     Ok(temp)
 }
@@ -2121,7 +2137,11 @@ pub(super) fn prepare_from_incremental_package(
         capture.manifest_toml = manifest;
         capture.entry = entry;
         capture.error_count = 0;
-        capture.warning_count = 0;
+        let replayed_warning_count = frontend_skip
+            .diagnostic_replay
+            .as_ref()
+            .map_or(0, |record| record.warning_count() + record.info_count());
+        capture.warning_count = replayed_warning_count;
         capture.hir_validated = true;
         capture.rational_checked = !supports_rational;
         capture.observed_imports = captured_observed_imports;
@@ -2129,6 +2149,7 @@ pub(super) fn prepare_from_incremental_package(
         capture.local_links = captured_local_links;
         capture.config = frontend_skip.config.clone();
         capture.frontend_skip_library_facts = Some(incremental.library_facts.clone());
+        capture.diagnostic_replay = frontend_skip.diagnostic_replay.clone();
     }
     Ok(temp)
 }
