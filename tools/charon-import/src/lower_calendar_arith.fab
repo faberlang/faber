@@ -89,7 +89,7 @@ class CalArithLowerResult {
     let diagnostic.Diagnostic ∪ none error
 }
 
-class LocalState {
+class CalArithLocalState {
     let int local_id
     let string faber_name
     let string role
@@ -106,7 +106,7 @@ class CalLowerCtx {
     let naming.BodyNameTable body_names
     let map<string, string> files
     let diagnostic.SourceLocation ∪ none fn_source
-    mut map<string, LocalState> states
+    mut map<string, CalArithLocalState> states
     mut list<int> local_order
     mut list<CalArithStmt> stmts
     mut bool returned
@@ -119,7 +119,7 @@ class OperandResult {
     let diagnostic.Diagnostic ∪ none error
 }
 
-class PlaceResult {
+class CalArithPlaceResult {
     let int ∪ none local_id
     let lower_scalar.ScalarType ∪ none ty
     let diagnostic.Diagnostic ∪ none error
@@ -589,11 +589,11 @@ fn find_fun_decl_obj(value llbc_root, index.DeclEntry entry) → value ∪ none 
     return ok_val
 }
 
-fn decode_place_local(value place_val, string item, diagnostic.SourceLocation ∪ none source) → PlaceResult {
+fn decode_place_local(value place_val, string item, diagnostic.SourceLocation ∪ none source) → CalArithPlaceResult {
     let value raw ← unwrap_untagged(place_val)
 
     if raw ⊭ map<string, value> {
-        return PlaceResult { local_id ← null, ty ← null, error ← cal_diag("invalid_place", item, source, "place must be an object") }
+        return CalArithPlaceResult { local_id ← null, ty ← null, error ← cal_diag("invalid_place", item, source, "place must be an object") }
     }
 
     let value kind_val ← value.get(raw, "kind")
@@ -601,7 +601,7 @@ fn decode_place_local(value place_val, string item, diagnostic.SourceLocation �
 
     if local_val ⊭ int {
         let string ∪ none pkey ← first_map_key(kind_val)
-        return PlaceResult { local_id ← null, ty ← null, error ← cal_diag("unsupported_place", item, source, "unsupported place kind `§`"(pkey ⁇ "unknown")) }
+        return CalArithPlaceResult { local_id ← null, ty ← null, error ← cal_diag("unsupported_place", item, source, "unsupported place kind `§`"(pkey ⁇ "unknown")) }
     }
 
     let int lid ← local_val ↦ int ⊥ -1
@@ -609,22 +609,22 @@ fn decode_place_local(value place_val, string item, diagnostic.SourceLocation �
 
     if ty_val ⊭ none {
         if is_float_type_node(ty_val) {
-            return PlaceResult { local_id ← null, ty ← null, error ← cal_diag("unsupported_float_op", item, source, "floating-point place type is not supported") }
+            return CalArithPlaceResult { local_id ← null, ty ← null, error ← cal_diag("unsupported_float_op", item, source, "floating-point place type is not supported") }
         }
 
         let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_scalar_type(ty_val, item, source)
 
         if dec.error ≢ null {
-            return PlaceResult { local_id ← null, ty ← null, error ← dec.error }
+            return CalArithPlaceResult { local_id ← null, ty ← null, error ← dec.error }
         }
 
-        return PlaceResult { local_id ← lid, ty ← dec.ty, error ← null }
+        return CalArithPlaceResult { local_id ← lid, ty ← dec.ty, error ← null }
     }
 
-    return PlaceResult { local_id ← lid, ty ← null, error ← null }
+    return CalArithPlaceResult { local_id ← lid, ty ← null, error ← null }
 }
 
-fn lookup_state(CalLowerCtx ctx, int lid) → LocalState ∪ none {
+fn lookup_state(CalLowerCtx ctx, int lid) → CalArithLocalState ∪ none {
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) then return null
@@ -637,16 +637,16 @@ fn set_state(mut CalLowerCtx ctx, int lid, string life, bool assigned, bool read
 
     if ¬ ctx.states.has(key) then return
 
-    let LocalState cur ← ctx.states[key]
-    ctx.states[key] ← LocalState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, ty ← cur.ty, life ← life, is_assigned ← assigned, is_read ← read }
+    let CalArithLocalState cur ← ctx.states[key]
+    ctx.states[key] ← CalArithLocalState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, ty ← cur.ty, life ← life, is_assigned ← assigned, is_read ← read }
 }
 
-fn clone_states(map<string, LocalState> src) → map<string, LocalState> {
-    mut map<string, LocalState> out ← empty
+fn clone_states(map<string, CalArithLocalState> src) → map<string, CalArithLocalState> {
+    mut map<string, CalArithLocalState> out ← empty
 
     for from src.keys() let key {
-        let LocalState st ← src[key]
-        out[key] ← LocalState { local_id ← st.local_id, faber_name ← st.faber_name, role ← st.role, ty ← st.ty, life ← st.life, is_assigned ← st.is_assigned, is_read ← st.is_read }
+        let CalArithLocalState st ← src[key]
+        out[key] ← CalArithLocalState { local_id ← st.local_id, faber_name ← st.faber_name, role ← st.role, ty ← st.ty, life ← st.life, is_assigned ← st.is_assigned, is_read ← st.is_read }
     }
 
     return out
@@ -662,33 +662,33 @@ fn merge_life(string a, string b) → string {
     return "uninit"
 }
 
-fn merge_flags_into(list<int> order, mut map<string, LocalState> target, map<string, LocalState> other) → void {
+fn merge_flags_into(list<int> order, mut map<string, CalArithLocalState> target, map<string, CalArithLocalState> other) → void {
     for from order let lid {
         let string key ← "§"(lid)
-        let LocalState cur ← target[key]
-        let LocalState alt ← other[key]
-        target[key] ← LocalState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, ty ← cur.ty, life ← cur.life, is_assigned ← cur.is_assigned or alt.is_assigned, is_read ← cur.is_read or alt.is_read }
+        let CalArithLocalState cur ← target[key]
+        let CalArithLocalState alt ← other[key]
+        target[key] ← CalArithLocalState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, ty ← cur.ty, life ← cur.life, is_assigned ← cur.is_assigned or alt.is_assigned, is_read ← cur.is_read or alt.is_read }
     }
 }
 
-fn merge_branch_states(mut CalLowerCtx ctx, map<string, LocalState> then_st, bool then_ret, map<string, LocalState> else_st, bool else_ret) → void {
+fn merge_branch_states(mut CalLowerCtx ctx, map<string, CalArithLocalState> then_st, bool then_ret, map<string, CalArithLocalState> else_st, bool else_ret) → void {
     if then_ret and else_ret {
         ctx.returned ← true
-        mut map<string, LocalState> merged ← clone_states(then_st)
+        mut map<string, CalArithLocalState> merged ← clone_states(then_st)
         merge_flags_into(ctx.local_order, mut merged, else_st)
         ctx.states ← merged
         return
     }
 
     if then_ret {
-        mut map<string, LocalState> merged ← clone_states(else_st)
+        mut map<string, CalArithLocalState> merged ← clone_states(else_st)
         merge_flags_into(ctx.local_order, mut merged, then_st)
         ctx.states ← merged
         return
     }
 
     if else_ret {
-        mut map<string, LocalState> merged ← clone_states(then_st)
+        mut map<string, CalArithLocalState> merged ← clone_states(then_st)
         merge_flags_into(ctx.local_order, mut merged, else_st)
         ctx.states ← merged
         return
@@ -696,14 +696,14 @@ fn merge_branch_states(mut CalLowerCtx ctx, map<string, LocalState> then_st, boo
 
     for from ctx.local_order let lid {
         let string key ← "§"(lid)
-        let LocalState a ← then_st[key]
-        let LocalState b ← else_st[key]
+        let CalArithLocalState a ← then_st[key]
+        let CalArithLocalState b ← else_st[key]
         set_state(mut ctx, lid, merge_life(a.life, b.life), a.is_assigned or b.is_assigned, a.is_read or b.is_read)
     }
 }
 
 fn read_local_operand(mut CalLowerCtx ctx, value place_val, diagnostic.SourceLocation ∪ none source) → OperandResult {
-    let PlaceResult pl ← decode_place_local(place_val, ctx.typed_id, source)
+    let CalArithPlaceResult pl ← decode_place_local(place_val, ctx.typed_id, source)
 
     if pl.error ≢ null then return OperandResult { expr ← null, ty ← null, is_const ← false, error ← pl.error }
 
@@ -713,7 +713,7 @@ fn read_local_operand(mut CalLowerCtx ctx, value place_val, diagnostic.SourceLoc
         return OperandResult { expr ← null, ty ← null, is_const ← false, error ← cal_diag("bad_local_slot", ctx.typed_id, source, "missing local slot id") }
     }
 
-    let LocalState ∪ none st ← lookup_state(ctx, lid)
+    let CalArithLocalState ∪ none st ← lookup_state(ctx, lid)
 
     if st ≡ null {
         return OperandResult { expr ← null, ty ← null, is_const ← false, error ← cal_diag("bad_local_slot", ctx.typed_id, source, "local slot `§` is out of range"(lid)) }
@@ -790,11 +790,11 @@ fn decode_operand(mut CalLowerCtx ctx, value op_val, diagnostic.SourceLocation �
     return OperandResult { expr ← null, ty ← null, is_const ← false, error ← cal_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported operand kind `§`"(okey ⁇ "unknown")) }
 }
 
-fn make_assign_stmt(LocalState lhs, ArithExprResult res) → CalArithStmt {
+fn make_assign_stmt(CalArithLocalState lhs, ArithExprResult res) → CalArithStmt {
     return CalArithStmt { kind ← "assign", target_local_id ← lhs.local_id, target_name ← lhs.faber_name, target_ty ← lhs.ty, rhs_expr ← res.expr, wrap_ty ← res.wrap_ty, wide_ty ← res.wide_ty, lhs_expr ← res.lhs_expr, rhs_op_expr ← res.rhs_expr, op_glyph ← res.op_glyph, cond_expr ← null, then_stmts ← [], else_stmts ← [], return_ty ← null, return_name ← null }
 }
 
-fn check_assign_dest(LocalState lhs, ArithExprResult res, string typed_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+fn check_assign_dest(CalArithLocalState lhs, ArithExprResult res, string typed_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     if res.error ≢ null then return res.error
 
     if res.ty ≡ null or res.expr ≡ null {
@@ -929,7 +929,7 @@ fn lower_assign_stmt(mut CalLowerCtx ctx, value assign_val, diagnostic.SourceLoc
         return cal_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must have 2 elements")
     }
 
-    let PlaceResult lhs_pl ← decode_place_local(pair[0], ctx.typed_id, source)
+    let CalArithPlaceResult lhs_pl ← decode_place_local(pair[0], ctx.typed_id, source)
 
     if lhs_pl.error ≢ null then return lhs_pl.error
 
@@ -939,7 +939,7 @@ fn lower_assign_stmt(mut CalLowerCtx ctx, value assign_val, diagnostic.SourceLoc
         return cal_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot id")
     }
 
-    let LocalState ∪ none lhs_st ← lookup_state(ctx, lhs_id)
+    let CalArithLocalState ∪ none lhs_st ← lookup_state(ctx, lhs_id)
 
     if lhs_st ≡ null {
         return cal_diag("bad_local_slot", ctx.typed_id, source, "destination local slot `§` is out of range"(lhs_id))
@@ -965,7 +965,7 @@ fn lower_storage_marker(mut CalLowerCtx ctx, value local_id_val, string next_lif
     }
 
     let int lid ← local_id_val ↦ int ⊥ -1
-    let LocalState ∪ none st ← lookup_state(ctx, lid)
+    let CalArithLocalState ∪ none st ← lookup_state(ctx, lid)
 
     if st ≡ null {
         return cal_diag("bad_local_slot", ctx.typed_id, source, "storage marker references out-of-range local slot `§`"(lid))
@@ -982,7 +982,7 @@ fn lower_return_stmt(mut CalLowerCtx ctx, diagnostic.SourceLocation ∪ none sou
         return null
     }
 
-    let LocalState ∪ none ret_st ← lookup_state(ctx, 0)
+    let CalArithLocalState ∪ none ret_st ← lookup_state(ctx, 0)
 
     if ret_st ≡ null {
         return cal_diag("bad_local_slot", ctx.typed_id, source, "missing return slot 0")
@@ -1295,7 +1295,7 @@ fn decode_local_slot_type(value ty_val, int lid, string typed_id, diagnostic.Sou
     return lower_scalar.decode_scalar_type(ty_val, typed_id, fn_source)
 }
 
-fn register_local(value item, int pos, int arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+fn register_local(value item, int pos, int arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, CalArithLocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
     if item ⊭ map<string, value> {
         return cal_diag("bad_local_slot", typed_id, fn_source, "local entry at position § is not an object"(pos))
     }
@@ -1330,12 +1330,12 @@ fn register_local(value item, int pos, int arg_count, list<lower_scalar.ScalarTy
     let string role ← local_role_for(lid, arg_count)
     let bool is_param ← lid ≽ 1 and lid ≼ arg_count
     let string init_life ← when is_param then "init" else "uninit"
-    states["§"(lid)] ← LocalState { local_id ← lid, faber_name ← fname, role ← role, ty ← dec_ty, life ← init_life, is_assigned ← is_param, is_read ← false }
+    states["§"(lid)] ← CalArithLocalState { local_id ← lid, faber_name ← fname, role ← role, ty ← dec_ty, life ← init_life, is_assigned ← is_param, is_read ← false }
     ids.append(lid)
     return null
 }
 
-fn verify_required_slots(map<string, LocalState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+fn verify_required_slots(map<string, CalArithLocalState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
     if ¬ states.has("0") {
         return cal_diag("bad_local_slot", typed_id, fn_source, "locals table is missing return slot 0")
     }
@@ -1370,7 +1370,7 @@ fn init_context_locals(value ok_val, string typed_id, naming.ItemNameTable item_
 
     let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, "en")
     let list<value> raw_locals ↤ list_val ⊥ []
-    mut map<string, LocalState> states ← empty
+    mut map<string, CalArithLocalState> states ← empty
     mut list<int> raw_ids ← []
     mut int pos ← 0
 
@@ -1665,7 +1665,7 @@ fn build_cal_fn(CalLowerCtx ctx, string faber_name, bool is_public) → CalArith
     mut list<CalArithLocal> locals ← []
 
     for from ctx.local_order let lid {
-        let LocalState st ← ctx.states["§"(lid)]
+        let CalArithLocalState st ← ctx.states["§"(lid)]
         let CalArithLocal rec ← CalArithLocal { local_id ← st.local_id, faber_name ← st.faber_name, role ← st.role, ty ← st.ty, is_assigned ← st.is_assigned, is_read ← st.is_read }
 
         if lid ≽ 1 and lid ≼ ctx.arg_count {

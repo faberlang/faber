@@ -1,0 +1,247 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Unified end-to-end replay verification for `charon-import translate` (Issue #656).
+# Replays ALL 6 proven `#430` slices through `fsh tools/charon-import/src/main.fab translate ...`:
+#   1. Calendar (`expanded.llbc.json` + `--elide-temps` + `--inventory`, plus `unexpanded.llbc.json` refusal)
+#   2. Lexer (`bidi.llbc.json`)
+#   3. Alignment (`alignment.llbc.json`)
+#   4. Refusal controls (`controls.llbc.json`: `checked_add_u32` translates with `trapping<u32>`,
+#      `--mode strict` refuses `checked_add_u32`, and all 5 unsafe/unsupported controls +
+#      `wrapping_add_u32` fail closed cleanly)
+#   5. Hamming (`specialized.llbc.json`)
+#   6. Closures (`noncapturing.llbc.json` succeeds; `escaping_capture.llbc.json` refuses cleanly)
+#   7. `--adapter-map` validation (missing path refuses; valid empty registry succeeds)
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_fsh_binary() → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", "fsh"]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `fsh` binary"
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which fsh` failed"
+    }
+
+    return out
+}
+
+fn run_cli(string fsh_bin, string entry_path, list<string> cli_args) → RunResult ⇥ string {
+    mut list<string> argv ← [fsh_bin, entry_path]
+
+    for from cli_args let arg {
+        argv.append(arg)
+    }
+
+    let value res ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 }) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute `§`"(entry_path)
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn expect_ok(RunResult res, string label) → value ⇥ string {
+    if res.status ≢ 0 {
+        throw "§ failed (exit §):\nstdout: §\nstderr: §"(label, res.status, res.stdout, res.stderr)
+    }
+
+    let json doc ← json_codec.parse(res.stdout.trim())
+    let value tree ← doc ↦ value
+
+    if tree ⊭ map<string, value> {
+        throw "§: expected JSON object on stdout"(label)
+    }
+
+    return tree
+}
+
+fn expect_refused(RunResult res, string dest, string expected_reason, string label) → void ⇥ string {
+    if res.status ≡ 0 {
+        throw "§ unexpectedly succeeded:\nstdout: §"(label, res.stdout)
+    }
+
+    if fs.exists(dest) or fs.is_symlink(dest) {
+        throw "§ left partial destination `§`"(label, dest)
+    }
+
+    let json doc ← json_codec.parse(res.stderr.trim())
+    let value err_obj ← doc ↦ value
+
+    if err_obj ⊭ map<string, value> {
+        throw "§: expected JSON diagnostic on stderr, got: §"(label, res.stderr)
+    }
+
+    if expected_reason.length() ≻ 0 {
+        let string got ← value.get(err_obj, "reason") ↦ string ⊥ ""
+
+        if got ≢ expected_reason {
+            throw "§: expected reason `§`, got `§` (stderr: §)"(label, expected_reason, got, res.stderr)
+        }
+    }
+}
+
+fn require_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read `§`"(path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write `§`"(path)
+    }
+}
+
+fn cleanup_temp(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn verify_calendar(string fsh_bin, string entry, string tmp_dir) → void ⇥ string {
+    let string exp_dest ← fs.join([tmp_dir, "slice-calendar-expanded"])
+    let value obj ← expect_ok(run_cli(fsh_bin, entry, ["translate", "--profile", "calendar", "--input", "fixtures/charon/calendar/expanded.llbc.json", "--record", "fixtures/charon/calendar/expanded.provenance.json", "--root", "time_core::util::days_in_year", "--export", "time_core::util::is_leap_year", "--package-name", "time-core-calendar", "--elide-temps", "--inventory", "--dest", exp_dest]), "slice 1 calendar expanded")
+    require_true(value.get(obj, "ok") ↦ bool ⊥ false, "calendar expanded ok")
+    require_true(fs.exists(fs.join([exp_dest, "src/generated.fab"])), "calendar generated.fab exists")
+    require_true(fs.exists(fs.join([exp_dest, "import-report.json"])), "calendar import-report.json exists")
+    require_true(fs.exists(fs.join([exp_dest, "charon-inventory.json"])), "calendar charon-inventory.json exists")
+
+    let string unexp_dest ← fs.join([tmp_dir, "slice-calendar-unexpanded"])
+    let RunResult unexp ← run_cli(fsh_bin, entry, ["translate", "--profile", "calendar", "--input", "fixtures/charon/calendar/unexpanded.llbc.json", "--record", "fixtures/charon/calendar/unexpanded.provenance.json", "--root", "time_core::util::days_in_year", "--package-name", "time-core-unexpanded", "--dest", unexp_dest])
+    expect_refused(unexp, unexp_dest, "opaque_foreign_call", "slice 1 calendar unexpanded refusal")
+    console.out ⇇ "ok 1/7 slice 1: calendar (expanded + --elide-temps + --inventory ok; unexpanded refused)\n"
+}
+
+fn verify_lexer_and_alignment(string fsh_bin, string entry, string tmp_dir) → void ⇥ string {
+    let string lex_dest ← fs.join([tmp_dir, "slice-lexer"])
+    let value lex_obj ← expect_ok(run_cli(fsh_bin, entry, ["translate", "--profile", "lexer", "--input", "fixtures/charon/lexer/bidi.llbc.json", "--record", "fixtures/charon/lexer/provenance.json", "--root", "radix_lexer::scan::is_trojan_bidi_control", "--package-name", "radix-lexer-bidi", "--dest", lex_dest]), "slice 2 lexer")
+    require_true(value.get(lex_obj, "ok") ↦ bool ⊥ false, "lexer ok")
+    require_true(fs.exists(fs.join([lex_dest, "lexer-limitations.json"])), "lexer limitations exists")
+    console.out ⇇ "ok 2/7 slice 2: lexer (bidi ok)\n"
+
+    let string align_dest ← fs.join([tmp_dir, "slice-alignment"])
+    let value align_obj ← expect_ok(run_cli(fsh_bin, entry, ["translate", "--profile", "alignment", "--input", "fixtures/charon/alignment/alignment.llbc.json", "--record", "fixtures/charon/alignment/provenance.json", "--root", "charon_alignment_fixture::align_up_u32", "--root", "charon_alignment_fixture::align_up_u64", "--package-name", "macho-alignment", "--dest", align_dest]), "slice 3 alignment")
+    require_true(value.get(align_obj, "ok") ↦ bool ⊥ false, "alignment ok")
+    require_true(fs.exists(fs.join([align_dest, "src/generated.fab"])), "alignment generated.fab exists")
+    console.out ⇇ "ok 3/7 slice 3: alignment (align_up_u32/u64 ok)\n"
+}
+
+fn verify_controls(string fsh_bin, string entry, string tmp_dir) → void ⇥ string {
+    let string ok_dest ← fs.join([tmp_dir, "slice-controls-checked-add"])
+    let value ok_obj ← expect_ok(run_cli(fsh_bin, entry, ["translate", "--input", "fixtures/charon/controls/controls.llbc.json", "--record", "fixtures/charon/controls/provenance.json", "--root", "charon_controls_fixture::checked_add_u32", "--package-name", "controls-checked-add", "--inventory", "--dest", ok_dest]), "slice 4 checked_add_u32")
+    require_true(value.get(ok_obj, "ok") ↦ bool ⊥ false, "checked_add_u32 ok")
+    let string gen_src ← read_text(fs.join([ok_dest, "src/generated.fab"]))
+    require_true(gen_src.contains("trapping<u32>"), "checked_add_u32 emits trapping<u32>")
+    require_true(fs.exists(fs.join([ok_dest, "charon-inventory.json"])), "checked_add_u32 writes charon-inventory.json")
+
+    let string strict_dest ← fs.join([tmp_dir, "slice-controls-strict"])
+    let RunResult strict_res ← run_cli(fsh_bin, entry, ["translate", "--mode", "strict", "--input", "fixtures/charon/controls/controls.llbc.json", "--record", "fixtures/charon/controls/provenance.json", "--root", "charon_controls_fixture::checked_add_u32", "--dest", strict_dest])
+    expect_refused(strict_res, strict_dest, "nontrivial_unwind", "slice 4 checked_add_u32 --mode strict refusal")
+
+    let list<string> refused_roots ← ["charon_controls_fixture::wrapping_add_u32", "charon_controls_fixture::shift_left_u32", "charon_controls_fixture::index_array", "charon_controls_fixture::mutate_before_panic", "charon_controls_fixture::aliased_collection", "charon_controls_fixture::observable_drop"]
+    mut int idx ← 0
+
+    for from refused_roots let root {
+        let string rdest ← fs.join([tmp_dir, "slice-controls-refused-§"(idx)])
+        let RunResult rres ← run_cli(fsh_bin, entry, ["translate", "--input", "fixtures/charon/controls/controls.llbc.json", "--record", "fixtures/charon/controls/provenance.json", "--root", root, "--dest", rdest])
+        expect_refused(rres, rdest, "", "slice 4 refused " + root)
+        idx ↑
+    }
+
+    console.out ⇇ "ok 4/7 slice 4: controls (checked_add_u32 trapping<u32> ok; --mode strict + 6 negative controls refused)\n"
+}
+
+fn verify_hamming_closures_and_adapter_map(string fsh_bin, string entry, string tmp_dir) → void ⇥ string {
+    let string ham_dest ← fs.join([tmp_dir, "slice-hamming"])
+    let value ham_obj ← expect_ok(run_cli(fsh_bin, entry, ["translate", "--profile", "hamming", "--input", "fixtures/charon/hamming/specialized.llbc.json", "--record", "fixtures/charon/hamming/specialized.provenance.json", "--notice", "fixtures/charon/hamming/NOTICE", "--package-name", "strsim-hamming", "--dest", ham_dest]), "slice 5 hamming")
+    require_true(value.get(ham_obj, "ok") ↦ bool ⊥ false, "hamming ok")
+    require_true(fs.exists(fs.join([ham_dest, "src/generated.fab"])), "hamming generated.fab exists")
+    console.out ⇇ "ok 5/7 slice 5: hamming (specialized ok)\n"
+
+    let string clo_dest ← fs.join([tmp_dir, "slice-closure-ok"])
+    let value clo_obj ← expect_ok(run_cli(fsh_bin, entry, ["translate", "--profile", "closure", "--input", "fixtures/charon/closures/noncapturing.llbc.json", "--record", "fixtures/charon/closures/provenance.json", "--root", "charon_closures_fixture::double_plus_one_twice", "--package-name", "closures-demo", "--dest", clo_dest]), "slice 6 closure noncapturing")
+    require_true(value.get(clo_obj, "ok") ↦ bool ⊥ false, "closure noncapturing ok")
+    require_true(fs.exists(fs.join([clo_dest, "src/generated.fab"])), "closure generated.fab exists")
+
+    let string esc_dest ← fs.join([tmp_dir, "slice-closure-escaping"])
+    let RunResult esc_res ← run_cli(fsh_bin, entry, ["translate", "--profile", "closure", "--input", "fixtures/charon/closures/escaping_capture.llbc.json", "--record", "fixtures/charon/closures/provenance.json", "--root", "charon_closures_fixture::escaping_mutable_capture", "--package-name", "closures-escaping", "--dest", esc_dest])
+    expect_refused(esc_res, esc_dest, "", "slice 6 closure escaping_capture refusal")
+    console.out ⇇ "ok 6/7 slice 6: closures (noncapturing ok; escaping_capture refused)\n"
+
+    let string map_path ← fs.join([tmp_dir, "empty-adapters.json"])
+    write_text(map_path, «{"entries":[]}»)
+    let string am_ok_dest ← fs.join([tmp_dir, "slice-adapter-map-ok"])
+    let value am_obj ← expect_ok(run_cli(fsh_bin, entry, ["translate", "--input", "fixtures/charon/controls/controls.llbc.json", "--record", "fixtures/charon/controls/provenance.json", "--root", "charon_controls_fixture::checked_add_u32", "--adapter-map", map_path, "--package-name", "adapter-map-ok", "--dest", am_ok_dest]), "adapter-map valid empty")
+    require_true(value.get(am_obj, "ok") ↦ bool ⊥ false, "adapter-map valid ok")
+
+    let string am_miss_dest ← fs.join([tmp_dir, "slice-adapter-map-missing"])
+    let RunResult am_miss ← run_cli(fsh_bin, entry, ["translate", "--input", "fixtures/charon/controls/controls.llbc.json", "--root", "charon_controls_fixture::checked_add_u32", "--adapter-map", fs.join([tmp_dir, "no-such-map.json"]), "--dest", am_miss_dest])
+    expect_refused(am_miss, am_miss_dest, "missing_adapter_map", "adapter-map missing refusal")
+    console.out ⇇ "ok 7/7 --adapter-map (valid registry ok; missing path refused)\n"
+}
+
+main {
+    let string entry ← fs.resolve("tools/charon-import/src/main.fab")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-translate-unified-§"(process.pid())])
+    mut int exit_code ← 0
+
+    do {
+        let string fsh_bin ← find_fsh_binary()
+        fs.create_dir(tmp_dir)
+        verify_calendar(fsh_bin, entry, tmp_dir)
+        verify_lexer_and_alignment(fsh_bin, entry, tmp_dir)
+        verify_controls(fsh_bin, entry, tmp_dir)
+        verify_hamming_closures_and_adapter_map(fsh_bin, entry, tmp_dir)
+        console.write_line("translate_unified_test: PASS (7/7)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

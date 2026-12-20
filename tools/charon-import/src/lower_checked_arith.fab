@@ -181,7 +181,7 @@ class OperandDecode {
     let diagnostic.Diagnostic ∪ none error
 }
 
-class BinOpSpec {
+class CheckedBinOpSpec {
     let string kind
     let string op_kind
     let string operator
@@ -189,7 +189,7 @@ class BinOpSpec {
 }
 
 class BinOpDecode {
-    let BinOpSpec ∪ none spec
+    let CheckedBinOpSpec ∪ none spec
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -962,21 +962,21 @@ fn decode_operand(mut CheckedContext ctx, value op_val, diagnostic.SourceLocatio
 fn check_overflow_policy(string op_name, string policy, string typed_id, diagnostic.SourceLocation ∪ none source) → BinOpDecode {
     if policy ≡ "Checked" or policy ≡ "Panic" {
         if op_name ≡ "Add" {
-            return BinOpDecode { spec ← BinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_ADD, operator ← "+", requires_zero_guard ← false }, error ← null }
+            return BinOpDecode { spec ← CheckedBinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_ADD, operator ← "+", requires_zero_guard ← false }, error ← null }
         }
 
         if op_name ≡ "Sub" {
-            return BinOpDecode { spec ← BinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_SUB, operator ← "-", requires_zero_guard ← false }, error ← null }
+            return BinOpDecode { spec ← CheckedBinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_SUB, operator ← "-", requires_zero_guard ← false }, error ← null }
         }
     }
 
     if op_name ≡ "Rem" {
         if policy ≡ "UB" {
-            return BinOpDecode { spec ← BinOpSpec { kind ← "rem", op_kind ← OP_UNSIGNED_REM, operator ← "%", requires_zero_guard ← true }, error ← null }
+            return BinOpDecode { spec ← CheckedBinOpSpec { kind ← "rem", op_kind ← OP_UNSIGNED_REM, operator ← "%", requires_zero_guard ← true }, error ← null }
         }
 
         if policy ≡ "Checked" or policy ≡ "Panic" {
-            return BinOpDecode { spec ← BinOpSpec { kind ← "rem", op_kind ← OP_UNSIGNED_REM, operator ← "%", requires_zero_guard ← false }, error ← null }
+            return BinOpDecode { spec ← CheckedBinOpSpec { kind ← "rem", op_kind ← OP_UNSIGNED_REM, operator ← "%", requires_zero_guard ← false }, error ← null }
         }
     }
 
@@ -984,13 +984,13 @@ fn check_overflow_policy(string op_name, string policy, string typed_id, diagnos
 }
 
 fn decode_binop_string(string s, string typed_id, diagnostic.SourceLocation ∪ none source) → BinOpDecode {
-    if s ≡ "CheckedAdd" then return BinOpDecode { spec ← BinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_ADD, operator ← "+", requires_zero_guard ← false }, error ← null }
+    if s ≡ "CheckedAdd" then return BinOpDecode { spec ← CheckedBinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_ADD, operator ← "+", requires_zero_guard ← false }, error ← null }
 
-    if s ≡ "CheckedSub" then return BinOpDecode { spec ← BinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_SUB, operator ← "-", requires_zero_guard ← false }, error ← null }
+    if s ≡ "CheckedSub" then return BinOpDecode { spec ← CheckedBinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_SUB, operator ← "-", requires_zero_guard ← false }, error ← null }
 
-    if s ≡ "Rem" then return BinOpDecode { spec ← BinOpSpec { kind ← "rem", op_kind ← OP_UNSIGNED_REM, operator ← "%", requires_zero_guard ← false }, error ← null }
+    if s ≡ "Rem" then return BinOpDecode { spec ← CheckedBinOpSpec { kind ← "rem", op_kind ← OP_UNSIGNED_REM, operator ← "%", requires_zero_guard ← false }, error ← null }
 
-    if s ≡ "Eq" then return BinOpDecode { spec ← BinOpSpec { kind ← "eq", op_kind ← "eq", operator ← "≡", requires_zero_guard ← false }, error ← null }
+    if s ≡ "Eq" then return BinOpDecode { spec ← CheckedBinOpSpec { kind ← "eq", op_kind ← "eq", operator ← "≡", requires_zero_guard ← false }, error ← null }
 
     return BinOpDecode { spec ← null, error ← chk_diag("unsupported_binary_op", typed_id, source, "unsupported binary operator `§`"(s)) }
 }
@@ -1100,7 +1100,7 @@ fn lower_binop_assign(mut CheckedContext ctx, SlotState lhs_st, value binop_val,
 
     if sdec.error ≢ null then return sdec.error
 
-    let BinOpSpec ∪ none spec ← sdec.spec
+    let CheckedBinOpSpec ∪ none spec ← sdec.spec
 
     if spec ≡ null {
         return chk_diag("unsupported_binary_op", ctx.typed_id, source, "missing binary operator spec")
@@ -1132,7 +1132,7 @@ fn lower_binop_assign(mut CheckedContext ctx, SlotState lhs_st, value binop_val,
     return finish_checked_add_sub_assign(mut ctx, lhs_st, spec, lop, rop, source)
 }
 
-fn finish_checked_add_sub_assign(mut CheckedContext ctx, SlotState lhs_st, BinOpSpec spec, CheckedOperand lop, CheckedOperand rop, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+fn finish_checked_add_sub_assign(mut CheckedContext ctx, SlotState lhs_st, CheckedBinOpSpec spec, CheckedOperand lop, CheckedOperand rop, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     if ¬ is_supported_checked_arith_type(lop.ty.name) or ¬ is_supported_checked_arith_type(rop.ty.name) {
         return chk_diag("unsupported_type", ctx.typed_id, source, "checked arithmetic does not support `§` / `§`"(lop.ty.name, rop.ty.name))
     }
@@ -1161,7 +1161,7 @@ fn is_rem_divisor_guarded(CheckedContext ctx, CheckedOperand rop, int ∪ none r
     return ctx.zero_guarded.has(key) and ctx.zero_guarded[key]
 }
 
-fn finish_rem_assign(mut CheckedContext ctx, SlotState lhs_st, BinOpSpec spec, CheckedOperand lop, CheckedOperand rop, int ∪ none rhs_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+fn finish_rem_assign(mut CheckedContext ctx, SlotState lhs_st, CheckedBinOpSpec spec, CheckedOperand lop, CheckedOperand rop, int ∪ none rhs_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     if lop.ty.kind ≡ "signed" or rop.ty.kind ≡ "signed" {
         return chk_diag("unsupported_signed_remainder", ctx.typed_id, source, "signed remainder on `§` is not supported (Rust truncates toward zero while Faber `%` takes the divisor's sign)"(lop.ty.name))
     }
