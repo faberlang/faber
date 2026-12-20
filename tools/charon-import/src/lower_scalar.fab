@@ -1,0 +1,1755 @@
++++ toml
+locale = "en"
+
++++ faber
+# Straight-line scalar function lowering for `charon-import` (Issue #444).
+# Decodes admitted Charon 0.1.343 LLBC scalar signatures, parameters, locals,
+# constants (exact decimal, including i64::MIN and u64 > i64::MAX), moves/copies
+# of simple values, assignments, StorageLive/StorageDead markers, and returns
+# into a typed IR and renders canonical English-locale Faber source.
+# Fails closed with structured stage "lower" diagnostics on any unsupported
+# type, width, slot, uninitialized/dead read, type mismatch, statement, or rvalue.
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./naming"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string TY_BOOL = "bool"
+
+@ public
+const string TY_I8 = "i8"
+
+@ public
+const string TY_I16 = "i16"
+
+@ public
+const string TY_I32 = "i32"
+
+@ public
+const string TY_I64 = "i64"
+
+@ public
+const string TY_U8 = "u8"
+
+@ public
+const string TY_U16 = "u16"
+
+@ public
+const string TY_U32 = "u32"
+
+@ public
+const string TY_U64 = "u64"
+
+@ public
+const string TY_VOID = "void"
+
+@ public
+class ScalarType {
+    let string name
+    let string kind
+    let int bits
+}
+
+@ public
+class ScalarTypeResult {
+    let ScalarType ∪ none ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class ScalarConst {
+    let ScalarType ty
+    let string literal
+}
+
+@ public
+class ScalarConstResult {
+    let ScalarConst ∪ none const_val
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class LoweredLocal {
+    let int local_id
+    let string faber_name
+    let string role
+    let ScalarType ty
+    let bool is_assigned
+    let bool is_read
+}
+
+@ public
+class LoweredRvalue {
+    let string kind
+    let ScalarType ty
+    let string ∪ none literal
+    let int ∪ none source_local_id
+    let string ∪ none source_name
+}
+
+@ public
+class LoweredStmt {
+    let string kind
+    let int ∪ none target_local_id
+    let string ∪ none target_name
+    let LoweredRvalue ∪ none rhs
+    let ScalarType ∪ none return_ty
+    let string ∪ none return_name
+}
+
+@ public
+class LoweredFn {
+    let string typed_id
+    let string faber_name
+    let bool is_public
+    let list<LoweredLocal> params
+    let list<LoweredLocal> locals
+    let ScalarType return_ty
+    let string ∪ none return_slot_name
+    let list<LoweredStmt> stmts
+    let naming.BodyNameTable body_names
+}
+
+@ public
+class LowerResult {
+    let bool ok
+    let LoweredFn ∪ none func
+    let string faber_source
+    let naming.BodyNameTable ∪ none body_names
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class LocalState {
+    let int local_id
+    let string faber_name
+    let string role
+    let ScalarType ty
+    mut string life
+    mut bool is_assigned
+    mut bool is_read
+}
+
+class LowerContext {
+    let string typed_id
+    let int arg_count
+    let ScalarType return_ty
+    let naming.BodyNameTable body_names
+    let map<string, string> files
+    let diagnostic.SourceLocation ∪ none fn_source
+    mut map<string, LocalState> states
+    mut list<int> local_order
+    mut list<LoweredStmt> stmts
+    mut bool returned
+}
+
+class RvalueDecodeResult {
+    let LoweredRvalue ∪ none rhs
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class PlaceDecodeResult {
+    let int ∪ none local_id
+    let ScalarType ∪ none ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class DecimalCheckResult {
+    let string ∪ none canonical
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BodyInitResult {
+    let LowerContext ∪ none ctx
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn first_map_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn lower_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
+}
+
+fn lower_fail(diagnostic.Diagnostic err) → LowerResult {
+    return LowerResult { ok ← false, func ← null, faber_source ← "", body_names ← null, error ← err }
+}
+
+fn type_ok(ScalarType ty) → ScalarTypeResult {
+    return ScalarTypeResult { ty ← ty, error ← null }
+}
+
+fn type_err(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → ScalarTypeResult {
+    return ScalarTypeResult { ty ← null, error ← lower_diag(reason, item, source, message) }
+}
+
+fn const_ok(ScalarType ty, string literal) → ScalarConstResult {
+    return ScalarConstResult { const_val ← ScalarConst { ty ← ty, literal ← literal }, error ← null }
+}
+
+fn const_err(diagnostic.Diagnostic err) → ScalarConstResult {
+    return ScalarConstResult { const_val ← null, error ← err }
+}
+
+@ public
+fn scalar_type_from_name(string name) → ScalarType ∪ none {
+    if name ≡ TY_BOOL then return ScalarType { name ← TY_BOOL, kind ← "bool", bits ← 1 }
+
+    if name ≡ TY_I8 then return ScalarType { name ← TY_I8, kind ← "signed", bits ← 8 }
+
+    if name ≡ TY_I16 then return ScalarType { name ← TY_I16, kind ← "signed", bits ← 16 }
+
+    if name ≡ TY_I32 then return ScalarType { name ← TY_I32, kind ← "signed", bits ← 32 }
+
+    if name ≡ TY_I64 then return ScalarType { name ← TY_I64, kind ← "signed", bits ← 64 }
+
+    if name ≡ TY_U8 then return ScalarType { name ← TY_U8, kind ← "unsigned", bits ← 8 }
+
+    if name ≡ TY_U16 then return ScalarType { name ← TY_U16, kind ← "unsigned", bits ← 16 }
+
+    if name ≡ TY_U32 then return ScalarType { name ← TY_U32, kind ← "unsigned", bits ← 32 }
+
+    if name ≡ TY_U64 then return ScalarType { name ← TY_U64, kind ← "unsigned", bits ← 64 }
+
+    if name ≡ TY_VOID then return ScalarType { name ← TY_VOID, kind ← "void", bits ← 0 }
+
+    return null
+}
+
+@ public
+fn is_supported_scalar_type_name(string name) → bool {
+    let ScalarType ∪ none ty ← scalar_type_from_name(name)
+    return ty ≢ null and ty.name ≢ TY_VOID
+}
+
+fn signed_type_from_tag(string tag) → ScalarType ∪ none {
+    if tag ≡ "I8" then return scalar_type_from_name(TY_I8)
+
+    if tag ≡ "I16" then return scalar_type_from_name(TY_I16)
+
+    if tag ≡ "I32" then return scalar_type_from_name(TY_I32)
+
+    if tag ≡ "I64" then return scalar_type_from_name(TY_I64)
+
+    return null
+}
+
+fn unsigned_type_from_tag(string tag) → ScalarType ∪ none {
+    if tag ≡ "U8" then return scalar_type_from_name(TY_U8)
+
+    if tag ≡ "U16" then return scalar_type_from_name(TY_U16)
+
+    if tag ≡ "U32" then return scalar_type_from_name(TY_U32)
+
+    if tag ≡ "U64" then return scalar_type_from_name(TY_U64)
+
+    return null
+}
+
+fn signed_max_pos(string ty_name) → string {
+    if ty_name ≡ TY_I8 then return "127"
+
+    if ty_name ≡ TY_I16 then return "32767"
+
+    if ty_name ≡ TY_I32 then return "2147483647"
+
+    return "9223372036854775807"
+}
+
+fn signed_min_mag(string ty_name) → string {
+    if ty_name ≡ TY_I8 then return "128"
+
+    if ty_name ≡ TY_I16 then return "32768"
+
+    if ty_name ≡ TY_I32 then return "2147483648"
+
+    return "9223372036854775808"
+}
+
+fn unsigned_max(string ty_name) → string {
+    if ty_name ≡ TY_U8 then return "255"
+
+    if ty_name ≡ TY_U16 then return "65535"
+
+    if ty_name ≡ TY_U32 then return "4294967295"
+
+    return "18446744073709551615"
+}
+
+fn is_unit_tuple_type(value ty_val) → bool {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return false
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊭ map<string, value> then return false
+
+    let value builtin_val ← value.get(adt_val, "builtin")
+
+    if builtin_val ⊭ string or builtin_val ↦ string ⊥ "" ≢ "Tuple" then return false
+
+    let value types_val ← value.get(value.get(adt_val, "generics"), "types")
+
+    if types_val ⊭ list<value> then return false
+
+    let list<value> ts ↤ types_val ⊥ []
+    return ts.length() ≡ 0
+}
+
+fn decode_int_scalar_type(value int_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → ScalarTypeResult {
+    let value signed_val ← value.get(int_val, "Signed")
+
+    if signed_val ⊨ string {
+        let string tag ← signed_val ↦ string ⊥ ""
+        let ScalarType ∪ none ty ← signed_type_from_tag(tag)
+
+        if ty ≢ null then return type_ok(ty)
+
+        return type_err("unsupported_type", item, source, "unsupported signed integer width `§`"(tag))
+    }
+
+    let value unsigned_val ← value.get(int_val, "Unsigned")
+
+    if unsigned_val ⊨ string {
+        let string tag ← unsigned_val ↦ string ⊥ ""
+        let ScalarType ∪ none ty ← unsigned_type_from_tag(tag)
+
+        if ty ≢ null then return type_ok(ty)
+
+        return type_err("unsupported_type", item, source, "unsupported unsigned integer width `§`"(tag))
+    }
+
+    return type_err("unsupported_type", item, source, "malformed integer scalar type encoding")
+}
+
+@ public
+fn decode_scalar_type(value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → ScalarTypeResult {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊨ string {
+        let string s ← raw ↦ string ⊥ ""
+        return type_err("unsupported_type", item, source, "unsupported type `§`"(s))
+    }
+
+    if raw ⊭ map<string, value> {
+        return type_err("unsupported_type", item, source, "missing or invalid type encoding")
+    }
+
+    let value scalar_val ← value.get(raw, "Scalar")
+
+    if scalar_val ⊨ string {
+        let string s ← scalar_val ↦ string ⊥ ""
+
+        if s ≡ "Bool" {
+            let ScalarType ∪ none bty ← scalar_type_from_name(TY_BOOL)
+
+            if bty ≢ null then return type_ok(bty)
+        }
+
+        return type_err("unsupported_type", item, source, "unsupported scalar type `§`"(s))
+    }
+
+    if scalar_val ⊨ map<string, value> {
+        let value int_val ← value.get(scalar_val, "Integer")
+
+        if int_val ⊨ map<string, value> {
+            return decode_int_scalar_type(int_val, item, source)
+        }
+
+        let string ∪ none skey ← first_map_key(scalar_val)
+        return type_err("unsupported_type", item, source, "unsupported scalar type `§`"(skey ⁇ "unknown"))
+    }
+
+    let string ∪ none tkey ← first_map_key(raw)
+    return type_err("unsupported_type", item, source, "unsupported non-scalar type `§`"(tkey ⁇ "unknown"))
+}
+
+@ public
+fn decode_return_type(value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → ScalarTypeResult {
+    if is_unit_tuple_type(ty_val) {
+        let ScalarType ∪ none vty ← scalar_type_from_name(TY_VOID)
+
+        if vty ≢ null then return type_ok(vty)
+    }
+
+    return decode_scalar_type(ty_val, item, source)
+}
+
+fn is_ascii_digit(int b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn strip_leading_zeros(list<b8> digits) → string {
+    mut int start ← 0
+
+    for ∞ while start + 1 ≺ digits.length() {
+        let int b ← (digits[start] ↦ u8) ↦ int
+
+        if b ≢ 48 then break
+
+        start ↑
+    }
+
+    mut list<b8> out ← []
+    mut int i ← start
+
+    for ∞ while i ≺ digits.length() {
+        out.append(digits[i])
+        i ↑
+    }
+
+    return out ↦ string ⊥ "0"
+}
+
+fn compare_unsigned_decimal(string a, string b) → int {
+    if a.length() ≺ b.length() then return -1
+
+    if a.length() ≻ b.length() then return 1
+
+    let list<b8> ab ↤ a
+    let list<b8> bb ↤ b
+    mut int i ← 0
+
+    for ∞ while i ≺ ab.length() {
+        let int da ← (ab[i] ↦ u8) ↦ int
+        let int db ← (bb[i] ↦ u8) ↦ int
+
+        if da ≺ db then return -1
+
+        if da ≻ db then return 1
+
+        i ↑
+    }
+
+    return 0
+}
+
+fn validate_digits(list<b8> raw, int start_idx) → string ∪ none {
+    if start_idx ≽ raw.length() then return null
+
+    mut list<b8> digits ← []
+    mut int i ← start_idx
+
+    for ∞ while i ≺ raw.length() {
+        let int b ← (raw[i] ↦ u8) ↦ int
+
+        if ¬ is_ascii_digit(b) then return null
+
+        digits.append(raw[i])
+        i ↑
+    }
+
+    return strip_leading_zeros(digits)
+}
+
+fn check_signed_decimal(string raw_str, ScalarType ty, string ∪ none item, diagnostic.SourceLocation ∪ none source) → DecimalCheckResult {
+    let list<b8> bytes ↤ raw_str
+
+    if bytes.length() ≡ 0 {
+        return DecimalCheckResult { canonical ← null, error ← lower_diag("invalid_constant", item, source, "empty integer constant literal") }
+    }
+
+    let bool is_neg ← (bytes[0] ↦ u8) ↦ int ≡ 45
+    let int start_idx ← when is_neg then 1 else 0
+    let string ∪ none mag ← validate_digits(bytes, start_idx)
+
+    if mag ≡ null {
+        return DecimalCheckResult { canonical ← null, error ← lower_diag("invalid_constant", item, source, "invalid decimal literal `§` for `§`"(raw_str, ty.name)) }
+    }
+
+    if is_neg {
+        if compare_unsigned_decimal(mag, signed_min_mag(ty.name)) ≻ 0 {
+            return DecimalCheckResult { canonical ← null, error ← lower_diag("constant_out_of_range", item, source, "constant `§` is out of range for `§`"(raw_str, ty.name)) }
+        }
+
+        let string canon ← when mag ≡ "0" then "0" else "-§"(mag)
+        return DecimalCheckResult { canonical ← canon, error ← null }
+    }
+
+    if compare_unsigned_decimal(mag, signed_max_pos(ty.name)) ≻ 0 {
+        return DecimalCheckResult { canonical ← null, error ← lower_diag("constant_out_of_range", item, source, "constant `§` is out of range for `§`"(raw_str, ty.name)) }
+    }
+
+    return DecimalCheckResult { canonical ← mag, error ← null }
+}
+
+fn check_unsigned_decimal(string raw_str, ScalarType ty, string ∪ none item, diagnostic.SourceLocation ∪ none source) → DecimalCheckResult {
+    let list<b8> bytes ↤ raw_str
+    let string ∪ none mag ← validate_digits(bytes, 0)
+
+    if mag ≡ null {
+        return DecimalCheckResult { canonical ← null, error ← lower_diag("invalid_constant", item, source, "invalid unsigned decimal literal `§` for `§`"(raw_str, ty.name)) }
+    }
+
+    if compare_unsigned_decimal(mag, unsigned_max(ty.name)) ≻ 0 {
+        return DecimalCheckResult { canonical ← null, error ← lower_diag("constant_out_of_range", item, source, "constant `§` is out of range for `§`"(raw_str, ty.name)) }
+    }
+
+    return DecimalCheckResult { canonical ← mag, error ← null }
+}
+
+fn check_const_type_match(value ty_val, string actual_name, string ∪ none item, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if ty_val ⊨ none then return null
+
+    let ScalarTypeResult decoded_ty ← decode_scalar_type(ty_val, item, source)
+
+    if decoded_ty.error ≢ null then return decoded_ty.error
+
+    let ScalarType ∪ none expected_ty ← decoded_ty.ty
+
+    if expected_ty ≢ null and expected_ty.name ≢ actual_name {
+        return lower_diag("incompatible_type", item, source, "constant type `§` does not match annotation `§`"(actual_name, expected_ty.name))
+    }
+
+    return null
+}
+
+fn check_and_wrap_int_const(string raw_num, ScalarType ty, bool is_signed, value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → ScalarConstResult {
+    let diagnostic.Diagnostic ∪ none ty_err ← check_const_type_match(ty_val, ty.name, item, source)
+
+    if ty_err ≢ null then return const_err(ty_err)
+
+    let DecimalCheckResult checked ← when is_signed then check_signed_decimal(raw_num, ty, item, source) else check_unsigned_decimal(raw_num, ty, item, source)
+
+    if checked.error ≢ null then return const_err(checked.error)
+
+    let string ∪ none canon ← checked.canonical
+
+    if canon ≡ null {
+        return const_err(lower_diag("invalid_constant", item, source, "failed to canonicalize integer constant"))
+    }
+
+    return const_ok(ty, canon)
+}
+
+fn decode_int_constant_pair(value pair_val, bool is_signed, value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → ScalarConstResult {
+    if pair_val ⊭ list<value> {
+        return const_err(lower_diag("invalid_constant", item, source, "malformed integer constant payload"))
+    }
+
+    let list<value> parts ↤ pair_val ⊥ []
+
+    if parts.length() ≢ 2 or parts[0] ⊭ string or parts[1] ⊭ string {
+        return const_err(lower_diag("invalid_constant", item, source, "integer constant must be a [width, decimal_string] pair"))
+    }
+
+    let string tag ← parts[0] ↦ string ⊥ ""
+    let string raw_num ← parts[1] ↦ string ⊥ ""
+    let ScalarType ∪ none ty ← when is_signed then signed_type_from_tag(tag) else unsigned_type_from_tag(tag)
+
+    if ty ≡ null {
+        return const_err(lower_diag("unsupported_type", item, source, "unsupported integer constant width `§`"(tag)))
+    }
+
+    return check_and_wrap_int_const(raw_num, ty, is_signed, ty_val, item, source)
+}
+
+fn decode_bool_constant(value bool_val, value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → ScalarConstResult {
+    if bool_val ⊭ bool {
+        return const_err(lower_diag("invalid_constant", item, source, "boolean constant payload must be a bool"))
+    }
+
+    let ScalarType ∪ none bty ← scalar_type_from_name(TY_BOOL)
+
+    if bty ≡ null {
+        return const_err(lower_diag("internal_error", item, source, "missing bool scalar type"))
+    }
+
+    let diagnostic.Diagnostic ∪ none ty_err ← check_const_type_match(ty_val, TY_BOOL, item, source)
+
+    if ty_err ≢ null then return const_err(ty_err)
+
+    let string lit ← when bool_val ↦ bool ⊥ false then "true" else "false"
+    return const_ok(bty, lit)
+}
+
+@ public
+fn decode_scalar_constant(value const_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → ScalarConstResult {
+    let value raw ← unwrap_untagged(const_val)
+
+    if raw ⊭ map<string, value> {
+        return const_err(lower_diag("invalid_constant", item, source, "constant expression must be an object"))
+    }
+
+    let value kind_val ← value.get(raw, "kind")
+    let value ty_val ← value.get(raw, "ty")
+
+    if kind_val ⊭ map<string, value> {
+        return const_err(lower_diag("unsupported_constant", item, source, "unsupported constant expression kind"))
+    }
+
+    let value bool_val ← value.get(kind_val, "Bool")
+
+    if bool_val ⊭ none then return decode_bool_constant(bool_val, ty_val, item, source)
+
+    let value int_val ← value.get(kind_val, "Integer")
+
+    if int_val ⊨ map<string, value> {
+        let value signed_val ← value.get(int_val, "Signed")
+
+        if signed_val ⊭ none then return decode_int_constant_pair(signed_val, true, ty_val, item, source)
+
+        let value unsigned_val ← value.get(int_val, "Unsigned")
+
+        if unsigned_val ⊭ none then return decode_int_constant_pair(unsigned_val, false, ty_val, item, source)
+    }
+
+    let string ∪ none k ← first_map_key(kind_val)
+    return const_err(lower_diag("unsupported_constant", item, source, "unsupported constant kind `§`"(k ⁇ "unknown")))
+}
+
+fn extract_file_name(value file_obj) → string {
+    let value name_val ← value.get(file_obj, "name")
+
+    if name_val ⊨ string then return name_val ↦ string ⊥ ""
+
+    if name_val ⊨ map<string, value> {
+        let value local_val ← value.get(name_val, "Local")
+
+        if local_val ⊨ string then return local_val ↦ string ⊥ ""
+
+        let value virt_val ← value.get(name_val, "Virtual")
+
+        if virt_val ⊨ string then return virt_val ↦ string ⊥ ""
+    }
+
+    return ""
+}
+
+fn build_file_name_map(value translated) → map<string, string> {
+    mut map<string, string> files ← empty
+    let value files_val ← value.get(translated, "files")
+
+    if files_val ⊭ list<value> then return files
+
+    let list<value> items ↤ files_val ⊥ []
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let string fname ← extract_file_name(item)
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+@ public
+fn extract_source_location(value obj, map<string, string> files) → diagnostic.SourceLocation ∪ none {
+    if obj ⊭ map<string, value> then return null
+
+    let value span_val ← unwrap_untagged(value.get(obj, "span"))
+    let value data_val ← value.get(span_val, "data")
+
+    if data_val ⊭ map<string, value> then return null
+
+    let value beg_val ← value.get(data_val, "beg")
+
+    if beg_val ⊭ map<string, value> then return null
+
+    let int line ← value.get(beg_val, "line") ↦ int ⊥ 0
+    let int col ← value.get(beg_val, "col") ↦ int ⊥ 0
+    let value fid_val ← value.get(data_val, "file_id")
+    mut string fname ← ""
+
+    if fid_val ⊨ int {
+        let string key ← "§"(fid_val ↦ int ⊥ -1)
+        let string ∪ none found ← files.get(key)
+        fname ← when found ≢ null then found else "file:§"(key)
+    }
+
+    return diagnostic.source_location(fname, line, col)
+}
+
+fn find_fun_decl_obj(value llbc_root, index.DeclEntry entry) → value ∪ none {
+    let value translated ← value.get(llbc_root, "translated")
+
+    if translated ⊭ map<string, value> then return null
+
+    let value funs_val ← value.get(translated, "fun_decls")
+
+    if funs_val ⊭ list<value> then return null
+
+    let list<value> funs ↤ funs_val ⊥ []
+
+    if entry.slot_index ≺ 0 or entry.slot_index ≽ funs.length() then return null
+
+    let value slot ← funs[entry.slot_index]
+    let value ok_val ← value.get(slot, "Ok")
+
+    if ok_val ⊭ map<string, value> then return null
+
+    let value def_id_val ← value.get(ok_val, "def_id")
+
+    if def_id_val ⊨ int and def_id_val ↦ int ⊥ -1 ≢ entry.id then return null
+
+    return ok_val
+}
+
+fn decode_place_local(value place_val, string item, diagnostic.SourceLocation ∪ none source) → PlaceDecodeResult {
+    let value raw ← unwrap_untagged(place_val)
+
+    if raw ⊭ map<string, value> {
+        return PlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("invalid_place", item, source, "place must be an object") }
+    }
+
+    let value kind_val ← value.get(raw, "kind")
+
+    if kind_val ⊭ map<string, value> {
+        return PlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place encoding") }
+    }
+
+    let value local_val ← value.get(kind_val, "Local")
+
+    if local_val ⊭ int {
+        let string ∪ none pkey ← first_map_key(kind_val)
+        return PlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place kind `§` (only direct local slots are supported)"(pkey ⁇ "unknown")) }
+    }
+
+    let int lid ← local_val ↦ int ⊥ -1
+    let value ty_val ← value.get(raw, "ty")
+
+    if ty_val ⊭ none {
+        let ScalarTypeResult decoded ← decode_scalar_type(ty_val, item, source)
+
+        if decoded.error ≢ null {
+            return PlaceDecodeResult { local_id ← null, ty ← null, error ← decoded.error }
+        }
+
+        return PlaceDecodeResult { local_id ← lid, ty ← decoded.ty, error ← null }
+    }
+
+    return PlaceDecodeResult { local_id ← lid, ty ← null, error ← null }
+}
+
+fn lookup_local_state(LowerContext ctx, int lid) → LocalState ∪ none {
+    let string key ← "§"(lid)
+
+    if ¬ ctx.states.has(key) then return null
+
+    return ctx.states[key]
+}
+
+fn set_local_state(mut LowerContext ctx, int lid, string life, bool assigned, bool read) → void {
+    let string key ← "§"(lid)
+
+    if ¬ ctx.states.has(key) then return
+
+    let LocalState cur ← ctx.states[key]
+    ctx.states[key] ← LocalState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, ty ← cur.ty, life ← life, is_assigned ← assigned, is_read ← read }
+}
+
+fn verify_read_local(mut LowerContext ctx, value place_val, string op_kind, diagnostic.SourceLocation ∪ none source) → RvalueDecodeResult {
+    let PlaceDecodeResult pl ← decode_place_local(place_val, ctx.typed_id, source)
+
+    if pl.error ≢ null then return RvalueDecodeResult { rhs ← null, error ← pl.error }
+
+    let int ∪ none lid ← pl.local_id
+
+    if lid ≡ null {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing local slot id") }
+    }
+
+    let LocalState ∪ none st ← lookup_local_state(ctx, lid)
+
+    if st ≡ null {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "local slot `§` is out of range"(lid)) }
+    }
+
+    if st.ty.name ≡ TY_VOID {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_type", ctx.typed_id, source, "cannot read void return slot `§`"(lid)) }
+    }
+
+    let ScalarType ∪ none pty ← pl.ty
+
+    if pty ≢ null and pty.name ≢ st.ty.name {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("incompatible_type", ctx.typed_id, source, "place type `§` does not match local slot `§` type `§`"(pty.name, lid, st.ty.name)) }
+    }
+
+    if st.life ≢ "init" {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("uninitialized_read", ctx.typed_id, source, "read of uninitialized or dead local slot `§` (state: §)"(lid, st.life)) }
+    }
+
+    set_local_state(mut ctx, lid, st.life, st.is_assigned, true)
+    return RvalueDecodeResult { rhs ← LoweredRvalue { kind ← op_kind, ty ← st.ty, literal ← null, source_local_id ← lid, source_name ← st.faber_name }, error ← null }
+}
+
+fn decode_operand(mut LowerContext ctx, value op_val, diagnostic.SourceLocation ∪ none source) → RvalueDecodeResult {
+    let value raw ← unwrap_untagged(op_val)
+
+    if raw ⊭ map<string, value> {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "operand must be an object") }
+    }
+
+    let value copy_val ← value.get(raw, "Copy")
+
+    if copy_val ⊭ none {
+        if copy_val ⊨ list<value> {
+            let list<value> parts ↤ copy_val ⊥ []
+
+            if parts.length() ≽ 1 {
+                return verify_read_local(mut ctx, parts[0], "copy", source)
+            }
+        }
+
+        if copy_val ⊨ map<string, value> {
+            return verify_read_local(mut ctx, copy_val, "copy", source)
+        }
+
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Copy operand") }
+    }
+
+    let value move_val ← value.get(raw, "Move")
+
+    if move_val ⊭ none {
+        return verify_read_local(mut ctx, move_val, "move", source)
+    }
+
+    let value const_val ← value.get(raw, "Const")
+
+    if const_val ⊭ none {
+        let ScalarConstResult cres ← decode_scalar_constant(const_val, ctx.typed_id, source)
+
+        if cres.error ≢ null then return RvalueDecodeResult { rhs ← null, error ← cres.error }
+
+        let ScalarConst ∪ none cv ← cres.const_val
+
+        if cv ≡ null {
+            return RvalueDecodeResult { rhs ← null, error ← lower_diag("invalid_constant", ctx.typed_id, source, "missing constant value") }
+        }
+
+        return RvalueDecodeResult { rhs ← LoweredRvalue { kind ← "const", ty ← cv.ty, literal ← cv.literal, source_local_id ← null, source_name ← null }, error ← null }
+    }
+
+    let string ∪ none okey ← first_map_key(raw)
+    return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported operand kind `§`"(okey ⁇ "unknown")) }
+}
+
+fn decode_rvalue(mut LowerContext ctx, value rval, diagnostic.SourceLocation ∪ none source) → RvalueDecodeResult {
+    let value raw ← unwrap_untagged(rval)
+
+    if raw ⊭ map<string, value> {
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "rvalue must be an object") }
+    }
+
+    let value use_val ← value.get(raw, "Use")
+
+    if use_val ⊭ none {
+        if use_val ⊨ list<value> {
+            let list<value> items ↤ use_val ⊥ []
+
+            if items.length() ≽ 1 {
+                return decode_operand(mut ctx, items[0], source)
+            }
+
+            return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "empty Use rvalue payload") }
+        }
+
+        if use_val ⊨ map<string, value> {
+            return decode_operand(mut ctx, use_val, source)
+        }
+
+        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Use rvalue") }
+    }
+
+    let string ∪ none rkey ← first_map_key(raw)
+    return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported rvalue kind `§`"(rkey ⁇ "unknown")) }
+}
+
+class LhsTargetResult {
+    let LocalState ∪ none state
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn resolve_assign_target(LowerContext ctx, value place_val, diagnostic.SourceLocation ∪ none source) → LhsTargetResult {
+    let PlaceDecodeResult lhs_pl ← decode_place_local(place_val, ctx.typed_id, source)
+
+    if lhs_pl.error ≢ null then return LhsTargetResult { state ← null, error ← lhs_pl.error }
+
+    let int ∪ none lhs_id ← lhs_pl.local_id
+
+    if lhs_id ≡ null {
+        return LhsTargetResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot id") }
+    }
+
+    let LocalState ∪ none lhs_st ← lookup_local_state(ctx, lhs_id)
+
+    if lhs_st ≡ null {
+        return LhsTargetResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "destination local slot `§` is out of range"(lhs_id)) }
+    }
+
+    let ScalarType ∪ none lhs_pty ← lhs_pl.ty
+
+    if lhs_pty ≢ null and lhs_pty.name ≢ lhs_st.ty.name {
+        return LhsTargetResult { state ← null, error ← lower_diag("incompatible_type", ctx.typed_id, source, "destination place type `§` does not match local slot `§` type `§`"(lhs_pty.name, lhs_id, lhs_st.ty.name)) }
+    }
+
+    return LhsTargetResult { state ← lhs_st, error ← null }
+}
+
+fn lower_assign_stmt(mut LowerContext ctx, value assign_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if assign_val ⊭ list<value> {
+        return lower_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must be a [place, rvalue] pair")
+    }
+
+    let list<value> pair ↤ assign_val ⊥ []
+
+    if pair.length() ≢ 2 {
+        return lower_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must have exactly 2 elements")
+    }
+
+    let LhsTargetResult target ← resolve_assign_target(ctx, pair[0], source)
+
+    if target.error ≢ null then return target.error
+
+    let LocalState ∪ none lhs_st ← target.state
+
+    if lhs_st ≡ null {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot")
+    }
+
+    let RvalueDecodeResult rhs_res ← decode_rvalue(mut ctx, pair[1], source)
+
+    if rhs_res.error ≢ null then return rhs_res.error
+
+    let LoweredRvalue ∪ none rhs ← rhs_res.rhs
+
+    if rhs ≡ null {
+        return lower_diag("unsupported_rvalue", ctx.typed_id, source, "missing lowered rvalue")
+    }
+
+    if rhs.ty.name ≢ lhs_st.ty.name {
+        return lower_diag("incompatible_type", ctx.typed_id, source, "cannot assign value of type `§` to local slot `§` of type `§`"(rhs.ty.name, lhs_st.local_id, lhs_st.ty.name))
+    }
+
+    if lhs_st.life ≡ "dead" {
+        return lower_diag("dead_local_write", ctx.typed_id, source, "write to dead local slot `§` after StorageDead without StorageLive"(lhs_st.local_id))
+    }
+
+    set_local_state(mut ctx, lhs_st.local_id, "init", true, lhs_st.is_read)
+    ctx.stmts.append(LoweredStmt { kind ← "assign", target_local_id ← lhs_st.local_id, target_name ← lhs_st.faber_name, rhs ← rhs, return_ty ← null, return_name ← null })
+    return null
+}
+
+fn lower_storage_marker(mut LowerContext ctx, value local_id_val, string next_life, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if local_id_val ⊭ int {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "storage marker local id must be an integer")
+    }
+
+    let int lid ← local_id_val ↦ int ⊥ -1
+    let LocalState ∪ none st ← lookup_local_state(ctx, lid)
+
+    if st ≡ null {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "storage marker references out-of-range local slot `§`"(lid))
+    }
+
+    set_local_state(mut ctx, lid, next_life, st.is_assigned, st.is_read)
+    return null
+}
+
+fn lower_return_stmt(mut LowerContext ctx, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if ctx.return_ty.name ≡ TY_VOID {
+        ctx.returned ← true
+        ctx.stmts.append(LoweredStmt { kind ← "return", target_local_id ← null, target_name ← null, rhs ← null, return_ty ← ctx.return_ty, return_name ← null })
+        return null
+    }
+
+    let LocalState ∪ none ret_st ← lookup_local_state(ctx, 0)
+
+    if ret_st ≡ null {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "missing return slot 0")
+    }
+
+    if ret_st.life ≢ "init" {
+        return lower_diag("uninitialized_read", ctx.typed_id, source, "return without initializing slot 0 (state: §)"(ret_st.life))
+    }
+
+    set_local_state(mut ctx, 0, ret_st.life, ret_st.is_assigned, true)
+    ctx.returned ← true
+    ctx.stmts.append(LoweredStmt { kind ← "return", target_local_id ← 0, target_name ← null, rhs ← null, return_ty ← ctx.return_ty, return_name ← ret_st.faber_name })
+    return null
+}
+
+fn lower_string_stmt(mut LowerContext ctx, string ks, diagnostic.SourceLocation ∪ none loc) → diagnostic.Diagnostic ∪ none {
+    if ks ≡ "Nop" then return null
+
+    if ks ≡ "Return" {
+        if ctx.returned {
+            return lower_diag("statement_after_return", ctx.typed_id, loc, "duplicate Return statement after function already returned")
+        }
+
+        return lower_return_stmt(mut ctx, loc)
+    }
+
+    return lower_diag("unsupported_statement", ctx.typed_id, loc, "unsupported statement `§`"(ks))
+}
+
+fn lower_map_stmt(mut LowerContext ctx, value kind_val, diagnostic.SourceLocation ∪ none loc) → diagnostic.Diagnostic ∪ none {
+    let value seq_val ← value.get(kind_val, "Sequence")
+
+    if seq_val ⊭ none then return lower_sequence(mut ctx, seq_val, loc)
+
+    let value dead_val ← value.get(kind_val, "StorageDead")
+
+    if dead_val ⊭ none then return lower_storage_marker(mut ctx, dead_val, "dead", loc)
+
+    if ctx.returned {
+        let string ∪ none k ← first_map_key(kind_val)
+        return lower_diag("statement_after_return", ctx.typed_id, loc, "statement `§` is unreachable after Return"(k ⁇ "unknown"))
+    }
+
+    let value live_val ← value.get(kind_val, "StorageLive")
+
+    if live_val ⊭ none then return lower_storage_marker(mut ctx, live_val, "live", loc)
+
+    let value assign_val ← value.get(kind_val, "Assign")
+
+    if assign_val ⊭ none then return lower_assign_stmt(mut ctx, assign_val, loc)
+
+    let string ∪ none k ← first_map_key(kind_val)
+    return lower_diag("unsupported_statement", ctx.typed_id, loc, "unsupported statement kind `§`"(k ⁇ "unknown"))
+}
+
+fn lower_statement(mut LowerContext ctx, value stmt_val) → diagnostic.Diagnostic ∪ none {
+    if stmt_val ⊭ map<string, value> {
+        return lower_diag("unsupported_statement", ctx.typed_id, ctx.fn_source, "statement must be an object")
+    }
+
+    let diagnostic.SourceLocation ∪ none loc ← extract_source_location(stmt_val, ctx.files) ⁇ ctx.fn_source
+    let value kind_val ← value.get(stmt_val, "kind")
+
+    if kind_val ⊨ string {
+        return lower_string_stmt(mut ctx, kind_val ↦ string ⊥ "", loc)
+    }
+
+    if kind_val ⊭ map<string, value> {
+        return lower_diag("unsupported_statement", ctx.typed_id, loc, "missing statement kind")
+    }
+
+    return lower_map_stmt(mut ctx, kind_val, loc)
+}
+
+fn lower_sequence(mut LowerContext ctx, value seq_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if seq_val ⊨ list<value> {
+        let list<value> items ↤ seq_val ⊥ []
+
+        for from items let child {
+            let diagnostic.Diagnostic ∪ none err ← lower_statement(mut ctx, child)
+
+            if err ≢ null then return err
+        }
+
+        return null
+    }
+
+    if seq_val ⊨ map<string, value> {
+        let value stmts_val ← value.get(seq_val, "statements")
+
+        if stmts_val ⊨ list<value> {
+            let list<value> items ↤ stmts_val ⊥ []
+
+            for from items let child {
+                let diagnostic.Diagnostic ∪ none err ← lower_statement(mut ctx, child)
+
+                if err ≢ null then return err
+            }
+
+            return null
+        }
+    }
+
+    return lower_diag("unsupported_statement", ctx.typed_id, source, "malformed Sequence statement")
+}
+
+fn decode_sig_inputs(value sig_val, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ list<ScalarType> {
+    let value inputs_val ← value.get(sig_val, "inputs")
+
+    if inputs_val ⊭ list<value> {
+        return lower_diag("invalid_signature", typed_id, fn_source, "function signature is missing `inputs` list")
+    }
+
+    let list<value> raw_inputs ↤ inputs_val ⊥ []
+    mut list<ScalarType> out ← []
+
+    for from raw_inputs let inp {
+        let ScalarTypeResult dec ← decode_scalar_type(inp, typed_id, fn_source)
+
+        if dec.error ≢ null then return dec.error
+
+        let ScalarType ∪ none ty ← dec.ty
+
+        if ty ≢ null {
+            out.append(ty)
+        }
+    }
+
+    return out
+}
+
+fn pad_sort_id(int n) → string {
+    let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
+    mut string zeros ← ""
+
+    for exclusive 20 - digits.length() {
+        zeros ← zeros + "0"
+    }
+
+    return "§§"(zeros, digits)
+}
+
+fn local_role_for(int lid, int arg_count) → string {
+    if lid ≡ 0 then return naming.ROLE_RETURN
+
+    if lid ≽ 1 and lid ≼ arg_count then return naming.ROLE_PARAM
+
+    return naming.ROLE_LOCAL
+}
+
+fn check_local_sig_type(int lid, ScalarType ty, int arg_count, list<ScalarType> sig_inputs, ScalarType sig_output, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    if lid ≡ 0 and ty.name ≢ sig_output.name {
+        return lower_diag("incompatible_type", typed_id, fn_source, "return slot 0 type `§` does not match signature output `§`"(ty.name, sig_output.name))
+    }
+
+    if lid ≽ 1 and lid ≼ arg_count and ty.name ≢ sig_inputs[lid - 1].name {
+        return lower_diag("incompatible_type", typed_id, fn_source, "parameter slot `§` type `§` does not match signature input `§`"(lid, ty.name, sig_inputs[lid - 1].name))
+    }
+
+    return null
+}
+
+fn register_local_entry(int lid, ScalarType ty, int arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+    let string ∪ none fname ← naming.lookup_local_name(body_names, lid)
+
+    if fname ≡ null {
+        return lower_diag("missing_local_name", typed_id, fn_source, "name table is missing entry for local slot `§`"(lid))
+    }
+
+    let string role ← local_role_for(lid, arg_count)
+    let bool is_param ← lid ≽ 1 and lid ≼ arg_count
+    let string init_life ← when is_param then "init" else "uninit"
+    states["§"(lid)] ← LocalState { local_id ← lid, faber_name ← fname, role ← role, ty ← ty, life ← init_life, is_assigned ← is_param, is_read ← false }
+    ids.append(lid)
+    return null
+}
+
+fn validate_and_register_local(value item, int pos, int arg_count, list<ScalarType> sig_inputs, ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+    if item ⊭ map<string, value> {
+        return lower_diag("bad_local_slot", typed_id, fn_source, "local entry at position § is not an object"(pos))
+    }
+
+    let value idx_val ← value.get(item, "index")
+    let int lid ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+
+    if lid ≺ 0 or states.has("§"(lid)) {
+        return lower_diag("bad_local_slot", typed_id, fn_source, "invalid or duplicate local slot id `§`"(lid))
+    }
+
+    let value ty_val ← value.get(item, "ty")
+    let ScalarTypeResult dec ← when lid ≡ 0 then decode_return_type(ty_val, typed_id, fn_source) else decode_scalar_type(ty_val, typed_id, fn_source)
+
+    if dec.error ≢ null then return dec.error
+
+    let ScalarType ∪ none ty ← dec.ty
+
+    if ty ≡ null {
+        return lower_diag("unsupported_type", typed_id, fn_source, "failed to decode type for local slot `§`"(lid))
+    }
+
+    let diagnostic.Diagnostic ∪ none mismatch ← check_local_sig_type(lid, ty, arg_count, sig_inputs, sig_output, typed_id, fn_source)
+
+    if mismatch ≢ null then return mismatch
+
+    return register_local_entry(lid, ty, arg_count, body_names, typed_id, fn_source, mut states, mut ids)
+}
+
+fn verify_required_slots(map<string, LocalState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    if ¬ states.has("0") {
+        return lower_diag("bad_local_slot", typed_id, fn_source, "locals table is missing return slot 0")
+    }
+
+    mut int p ← 1
+
+    for ∞ while p ≼ arg_count {
+        if ¬ states.has("§"(p)) {
+            return lower_diag("bad_local_slot", typed_id, fn_source, "locals table is missing parameter slot `§`"(p))
+        }
+
+        p ↑
+    }
+
+    return null
+}
+
+fn init_lower_context(value ok_val, string typed_id, naming.ItemNameTable item_names, map<string, string> files, diagnostic.SourceLocation ∪ none fn_source) → BodyInitResult {
+    let value sig_val ← value.get(ok_val, "signature")
+
+    if sig_val ⊭ map<string, value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("invalid_signature", typed_id, fn_source, "function is missing `signature` object") }
+    }
+
+    let ScalarTypeResult out_res ← decode_return_type(value.get(sig_val, "output"), typed_id, fn_source)
+
+    if out_res.error ≢ null then return BodyInitResult { ctx ← null, error ← out_res.error }
+
+    let ScalarType ∪ none sig_output ← out_res.ty
+
+    if sig_output ≡ null {
+        return BodyInitResult { ctx ← null, error ← lower_diag("invalid_signature", typed_id, fn_source, "missing signature output type") }
+    }
+
+    let diagnostic.Diagnostic ∪ list<ScalarType> inp_res ← decode_sig_inputs(sig_val, typed_id, fn_source)
+
+    if inp_res ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic derr ↤ inp_res ⊥ lower_diag("invalid_signature", typed_id, fn_source, "invalid signature inputs")
+        return BodyInitResult { ctx ← null, error ← derr }
+    }
+
+    let list<ScalarType> sig_inputs ↤ inp_res ⊥ []
+    return init_context_from_body(ok_val, typed_id, item_names, files, fn_source, sig_inputs, sig_output)
+}
+
+fn init_context_from_body(value ok_val, string typed_id, naming.ItemNameTable item_names, map<string, string> files, diagnostic.SourceLocation ∪ none fn_source, list<ScalarType> sig_inputs, ScalarType sig_output) → BodyInitResult {
+    let value struct_val ← value.get(value.get(ok_val, "body"), "Structured")
+
+    if struct_val ⊭ map<string, value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("unsupported_body", typed_id, fn_source, "function does not have a Structured LLBC body") }
+    }
+
+    let value locals_val ← value.get(struct_val, "locals")
+
+    if locals_val ⊭ map<string, value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function body is missing `locals` table") }
+    }
+
+    let int arg_count ← value.get(locals_val, "arg_count") ↦ int ⊥ -1
+
+    if arg_count ≢ sig_inputs.length() {
+        return BodyInitResult { ctx ← null, error ← lower_diag("bad_local_slot", typed_id, fn_source, "locals arg_count (§) does not match signature inputs (§)"(arg_count, sig_inputs.length())) }
+    }
+
+    let value list_val ← value.get(locals_val, "locals")
+
+    if list_val ⊭ list<value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function `locals.locals` must be a list") }
+    }
+
+    let list<value> raw_locals ↤ list_val ⊥ []
+    let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, "en")
+    mut map<string, LocalState> states ← empty
+    mut list<int> raw_ids ← []
+    mut int pos ← 0
+
+    for from raw_locals let item {
+        let diagnostic.Diagnostic ∪ none err ← validate_and_register_local(item, pos, arg_count, sig_inputs, sig_output, body_names, typed_id, fn_source, mut states, mut raw_ids)
+
+        if err ≢ null then return BodyInitResult { ctx ← null, error ← err }
+
+        pos ↑
+    }
+
+    let diagnostic.Diagnostic ∪ none slot_err ← verify_required_slots(states, arg_count, typed_id, fn_source)
+
+    if slot_err ≢ null then return BodyInitResult { ctx ← null, error ← slot_err }
+
+    let list<int> sorted_ids ← sort via asc from raw_ids let id {
+        return pad_sort_id(id)
+    }
+    return BodyInitResult { ctx ← LowerContext { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig_output, body_names ← body_names, files ← files, fn_source ← fn_source, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false }, error ← null }
+}
+
+fn build_lowered_fn(LowerContext ctx, string faber_name, bool is_public) → LoweredFn {
+    mut list<LoweredLocal> params ← []
+    mut list<LoweredLocal> locals ← []
+
+    for from ctx.local_order let lid {
+        let LocalState st ← ctx.states["§"(lid)]
+        let naming.LocalNameEntry ∪ none entry ← when ctx.body_names.by_local_id.has("§"(lid)) then ctx.body_names.by_local_id["§"(lid)] else null
+        let string role ← when entry ≢ null then entry.role else st.role
+        let LoweredLocal rec ← LoweredLocal { local_id ← st.local_id, faber_name ← st.faber_name, role ← role, ty ← st.ty, is_assigned ← st.is_assigned, is_read ← st.is_read }
+
+        if lid ≽ 1 and lid ≼ ctx.arg_count {
+            params.append(rec)
+        }
+        else {
+            locals.append(rec)
+        }
+    }
+
+    let string ∪ none ret_slot_name ← when ctx.return_ty.name ≡ TY_VOID then null else ctx.states["0"].faber_name
+    return LoweredFn { typed_id ← ctx.typed_id, faber_name ← faber_name, is_public ← is_public, params ← params, locals ← locals, return_ty ← ctx.return_ty, return_slot_name ← ret_slot_name, stmts ← ctx.stmts, body_names ← ctx.body_names }
+}
+
+fn pick_mut_shadow_name(string base_name, mut map<string, bool> used) → string {
+    mut string cand ← "mut_" + base_name
+    mut int attempt ← 1
+
+    for ∞ while used.has(cand) {
+        cand ← "mut_§_§"(base_name, attempt)
+        attempt ↑
+    }
+
+    used[cand] ← true
+    return cand
+}
+
+fn remap_name(string raw_name, map<string, string> name_remap) → string {
+    if name_remap.has(raw_name) then return name_remap[raw_name]
+
+    return raw_name
+}
+
+fn render_stmt_line(LoweredStmt st, map<string, string> name_remap) → string {
+    if st.kind ≡ "return" {
+        if st.return_ty ≢ null and st.return_ty.name ≡ TY_VOID {
+            return "    return"
+        }
+
+        return "    return §"(remap_name(st.return_name ⁇ "ret_0", name_remap))
+    }
+
+    let string dst ← remap_name(st.target_name ⁇ "ret_0", name_remap)
+    let LoweredRvalue ∪ none rhs ← st.rhs
+
+    if rhs ≡ null then return "    pass"
+
+    if rhs.kind ≡ "const" {
+        return "    § ← §"(dst, rhs.literal ⁇ "0")
+    }
+
+    return "    § ← §"(dst, remap_name(rhs.source_name ⁇ "", name_remap))
+}
+
+fn collect_mutated_params(LoweredFn func) → map<string, bool> {
+    mut map<string, int> param_ids ← empty
+
+    for from func.params let p {
+        param_ids["§"(p.local_id)] ← 1
+    }
+
+    mut map<string, bool> mutated ← empty
+
+    for from func.stmts let st {
+        if st.kind ≡ "assign" and st.target_local_id ≢ null {
+            let string key ← "§"(st.target_local_id)
+
+            if param_ids.has(key) {
+                mutated[key] ← true
+            }
+        }
+    }
+
+    return mutated
+}
+
+@ public
+fn render_lowered_function(LoweredFn func) → string {
+    mut list<string> param_parts ← []
+    mut map<string, bool> used_names ← empty
+
+    for from func.params let p {
+        param_parts.append("§ §"(p.ty.name, p.faber_name))
+        used_names[p.faber_name] ← true
+    }
+
+    for from func.locals let l {
+        used_names[l.faber_name] ← true
+    }
+
+    let map<string, bool> mutated_params ← collect_mutated_params(func)
+    mut list<string> lines ← []
+
+    if func.is_public {
+        lines.append("@ public")
+    }
+
+    lines.append("fn §(§) → § {"(func.faber_name, param_parts.join(", "), func.return_ty.name))
+    mut map<string, string> name_remap ← empty
+
+    for from func.params let p {
+        if mutated_params.has("§"(p.local_id)) {
+            let string shadow ← pick_mut_shadow_name(p.faber_name, mut used_names)
+            name_remap[p.faber_name] ← shadow
+            lines.append("    mut § § ← §"(p.ty.name, shadow, p.faber_name))
+        }
+    }
+
+    for from func.locals let l {
+        if l.ty.name ≢ TY_VOID and (l.is_assigned or l.is_read) {
+            lines.append("    mut § §"(l.ty.name, l.faber_name))
+        }
+    }
+
+    for from func.stmts let st {
+        lines.append(render_stmt_line(st, name_remap))
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn render_lowered_module(list<LoweredFn> funcs) → string {
+    mut list<string> blocks ← []
+
+    for from funcs let f {
+        blocks.append(render_lowered_function(f))
+    }
+
+    let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵»
+
+    if blocks.length() ≡ 0 then return header
+
+    return "§§\n"(header, blocks.join("\n\n"))
+}
+
+fn lower_body_block(mut LowerContext ctx, value ok_val, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    let value body_block ← value.get(value.get(value.get(ok_val, "body"), "Structured"), "body")
+
+    if body_block ⊭ map<string, value> {
+        return lower_diag("missing_body", ctx.typed_id, fn_source, "structured function body block is missing")
+    }
+
+    let value stmts_val ← value.get(body_block, "statements")
+
+    if stmts_val ⊭ list<value> {
+        return lower_diag("missing_body", ctx.typed_id, fn_source, "structured body is missing `statements` list")
+    }
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let st {
+        let diagnostic.Diagnostic ∪ none serr ← lower_statement(mut ctx, st)
+
+        if serr ≢ null then return serr
+    }
+
+    if ¬ ctx.returned {
+        return lower_diag("missing_return", ctx.typed_id, fn_source, "straight-line function ended without a Return statement")
+    }
+
+    return null
+}
+
+@ public
+fn lower_straight_line_function(value llbc_root, index.DeclIndex decl_index, naming.ItemNameTable item_names, string fun_typed_id, bool is_public) → LowerResult {
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fun_typed_id)
+
+    if entry ≡ null or entry.kind ≢ index.KIND_FUN or entry.status ≢ "ok" {
+        return lower_fail(lower_diag("unavailable_function", fun_typed_id, null, "function `§` is missing or unavailable in declaration index"(fun_typed_id)))
+    }
+
+    let string ∪ none faber_name ← naming.lookup_item_name(item_names, fun_typed_id)
+
+    if faber_name ≡ null {
+        return lower_fail(lower_diag("missing_item_name", fun_typed_id, null, "item name table has no entry for `§`"(fun_typed_id)))
+    }
+
+    let value ∪ none ok_val ← find_fun_decl_obj(llbc_root, entry)
+
+    if ok_val ≡ null {
+        return lower_fail(lower_diag("missing_fun_decl", fun_typed_id, null, "could not locate LLBC declaration payload for `§`"(fun_typed_id)))
+    }
+
+    let map<string, string> files ← build_file_name_map(value.get(llbc_root, "translated"))
+    let diagnostic.SourceLocation ∪ none fn_source ← extract_source_location(value.get(ok_val, "item_meta"), files)
+    let BodyInitResult init_res ← init_lower_context(ok_val, fun_typed_id, item_names, files, fn_source)
+
+    if init_res.error ≢ null then return lower_fail(init_res.error)
+
+    let LowerContext ∪ none ctx_opt ← init_res.ctx
+
+    if ctx_opt ≡ null {
+        return lower_fail(lower_diag("internal_error", fun_typed_id, fn_source, "failed to initialize lowering context"))
+    }
+
+    mut LowerContext ctx ← copy ctx_opt
+    let diagnostic.Diagnostic ∪ none berr ← lower_body_block(mut ctx, ok_val, fn_source)
+
+    if berr ≢ null then return lower_fail(berr)
+
+    let LoweredFn lowered ← build_lowered_fn(ctx, faber_name, is_public)
+    let string source_out ← render_lowered_function(lowered)
+    return LowerResult { ok ← true, func ← lowered, faber_source ← source_out, body_names ← ctx.body_names, error ← null }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./naming"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+fn lower_single(string raw, string fun_id) → LowerResult {
+    let value root ← parse_doc(raw)
+    let index.DeclIndex idx ← index.build_index(root)
+    let naming.ItemNameTable names ← naming.allocate_item_names(idx, [fun_id], "en")
+    return lower_straight_line_function(root, idx, names, fun_id, true)
+}
+
+describe "scalar type decoding" {
+    test "accepts bool and signed/unsigned 8..64-bit integers" {
+        let list<string> signed_tags ← ["I8", "I16", "I32", "I64"]
+        let list<string> signed_names ← ["i8", "i16", "i32", "i64"]
+        mut int i ← 0
+
+        for ∞ while i ≺ signed_tags.length() {
+            let value tv ← parse_doc(«{"Untagged":{"Scalar":{"Integer":{"Signed":"§"}}}}»(signed_tags[i]))
+            let ScalarTypeResult res ← decode_scalar_type(tv, "fun:0", null)
+            assert res.error ⊨ none
+            assert res.ty ≢ null
+
+            if res.ty ≢ null {
+                assert res.ty.name ≡ signed_names[i]
+            }
+
+            i ↑
+        }
+
+        let list<string> unsigned_tags ← ["U8", "U16", "U32", "U64"]
+        let list<string> unsigned_names ← ["u8", "u16", "u32", "u64"]
+        mut int j ← 0
+
+        for ∞ while j ≺ unsigned_tags.length() {
+            let value tv ← parse_doc(«{"Untagged":{"Scalar":{"Integer":{"Unsigned":"§"}}}}»(unsigned_tags[j]))
+            let ScalarTypeResult res ← decode_scalar_type(tv, "fun:0", null)
+            assert res.error ⊨ none
+            assert res.ty ≢ null
+
+            if res.ty ≢ null {
+                assert res.ty.name ≡ unsigned_names[j]
+            }
+
+            j ↑
+        }
+
+        let ScalarTypeResult bres ← decode_scalar_type(parse_doc(«{"Untagged":{"Scalar":"Bool"}}»), "fun:0", null)
+        assert bres.error ⊨ none
+        assert bres.ty ≢ null
+
+        if bres.ty ≢ null {
+            assert bres.ty.name ≡ "bool"
+        }
+    }
+
+    test "rejects unsupported widths and non-scalar types with stage lower" {
+        let list<string> bad_types ← [«{"Untagged":{"Scalar":{"Integer":{"Signed":"I128"}}}}», «{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U128"}}}}», «{"Untagged":{"Scalar":{"Integer":{"Unsigned":"Usize"}}}}», «{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}», «{"Untagged":{"Scalar":{"Float":"F32"}}}», «{"Untagged":{"Scalar":{"Float":"F64"}}}», «{"Untagged":{"Scalar":"Char"}}», «{"Untagged":{"Ref":[null,{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"Shared"]}}», «{"Untagged":{"Adt":{"id":1,"builtin":null,"generics":{"types":[]}}}}», «{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[{"Untagged":{"Scalar":"Bool"}}]}}}}»]
+
+        for from bad_types let raw {
+            let ScalarTypeResult res ← decode_scalar_type(parse_doc(raw), "fun:0", null)
+            assert res.ty ⊨ none
+            assert res.error ≢ null
+
+            if res.error ≢ null {
+                assert res.error.stage ≡ STAGE_LOWER
+                assert res.error.reason ≡ "unsupported_type"
+            }
+        }
+    }
+}
+
+describe "scalar constant decoding" {
+    test "preserves exact boundary decimal strings including i64::MIN and u64::MAX" {
+        let ScalarConstResult c_i8_min ← decode_scalar_constant(parse_doc(«{"Untagged":{"kind":{"Integer":{"Signed":["I8","-128"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I8"}}}}}}»), "fun:0", null)
+        assert c_i8_min.error ⊨ none
+        assert c_i8_min.const_val ≢ null
+
+        if c_i8_min.const_val ≢ null {
+            assert c_i8_min.const_val.literal ≡ "-128"
+        }
+
+        let ScalarConstResult c_i64_min ← decode_scalar_constant(parse_doc(«{"Untagged":{"kind":{"Integer":{"Signed":["I64","-9223372036854775808"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I64"}}}}}}»), "fun:0", null)
+        assert c_i64_min.error ⊨ none
+        assert c_i64_min.const_val ≢ null
+
+        if c_i64_min.const_val ≢ null {
+            assert c_i64_min.const_val.literal ≡ "-9223372036854775808"
+        }
+
+        let ScalarConstResult c_u64_hi ← decode_scalar_constant(parse_doc(«{"Untagged":{"kind":{"Integer":{"Unsigned":["U64","9223372036854775808"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}}}}»), "fun:0", null)
+        assert c_u64_hi.error ⊨ none
+        assert c_u64_hi.const_val ≢ null
+
+        if c_u64_hi.const_val ≢ null {
+            assert c_u64_hi.const_val.literal ≡ "9223372036854775808"
+        }
+
+        let ScalarConstResult c_u64_max ← decode_scalar_constant(parse_doc(«{"Untagged":{"kind":{"Integer":{"Unsigned":["U64","18446744073709551615"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}}}}»), "fun:0", null)
+        assert c_u64_max.error ⊨ none
+        assert c_u64_max.const_val ≢ null
+
+        if c_u64_max.const_val ≢ null {
+            assert c_u64_max.const_val.literal ≡ "18446744073709551615"
+        }
+
+        let ScalarConstResult c_bool ← decode_scalar_constant(parse_doc(«{"Untagged":{"kind":{"Bool":true},"ty":{"Untagged":{"Scalar":"Bool"}}}}»), "fun:0", null)
+        assert c_bool.error ⊨ none
+        assert c_bool.const_val ≢ null
+
+        if c_bool.const_val ≢ null {
+            assert c_bool.const_val.literal ≡ "true"
+        }
+    }
+
+    test "rejects out-of-range and malformed integer constants" {
+        let ScalarConstResult oob_u64 ← decode_scalar_constant(parse_doc(«{"Untagged":{"kind":{"Integer":{"Unsigned":["U64","18446744073709551616"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}}}}»), "fun:0", null)
+        assert oob_u64.const_val ⊨ none
+        assert oob_u64.error ≢ null
+
+        if oob_u64.error ≢ null {
+            assert oob_u64.error.reason ≡ "constant_out_of_range"
+        }
+
+        let ScalarConstResult oob_i64 ← decode_scalar_constant(parse_doc(«{"Untagged":{"kind":{"Integer":{"Signed":["I64","-9223372036854775809"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I64"}}}}}}»), "fun:0", null)
+        assert oob_i64.const_val ⊨ none
+        assert oob_i64.error ≢ null
+
+        if oob_i64.error ≢ null {
+            assert oob_i64.error.reason ≡ "constant_out_of_range"
+        }
+
+        let ScalarConstResult neg_u8 ← decode_scalar_constant(parse_doc(«{"Untagged":{"kind":{"Integer":{"Unsigned":["U8","-1"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U8"}}}}}}»), "fun:0", null)
+        assert neg_u8.const_val ⊨ none
+        assert neg_u8.error ≢ null
+
+        if neg_u8.error ≢ null {
+            assert neg_u8.error.reason ≡ "invalid_constant"
+        }
+    }
+}
+
+describe "straight-line lowering" {
+    test "lowers identity and constant functions with StorageLive/StorageDead and Sequence" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [{"id": 0, "name": {"Local": "src/lib.rs"}}],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {
+        "def_id": 0,
+        "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["id_u64", 0]}, "parent": null}}},
+        "signature": {"inputs": [{"Untagged": {"Scalar": {"Integer": {"Unsigned": "U64"}}}}], "output": {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U64"}}}}},
+        "generics": {},
+        "body": {"Structured": {
+          "locals": {
+            "arg_count": 1,
+            "locals": [
+              {"index": 0, "name": null, "ty": {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U64"}}}}},
+              {"index": 1, "name": "x", "ty": {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U64"}}}}},
+              {"index": 2, "name": null, "ty": {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U64"}}}}}
+            ]
+          },
+          "body": {"statements": [
+            {"id": 0, "kind": {"StorageLive": 0}},
+            {"id": 1, "kind": {"Sequence": [
+              {"id": 2, "kind": {"StorageLive": 2}},
+              {"id": 3, "kind": {"Assign": [{"kind": {"Local": 2}, "ty": {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U64"}}}}}, {"Use": [{"Copy": [{"kind": {"Local": 1}, "ty": {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U64"}}}}}, {}]}, "Yes"]}]}},
+              {"id": 4, "kind": {"Assign": [{"kind": {"Local": 0}, "ty": {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U64"}}}}}, {"Use": [{"Move": {"kind": {"Local": 2}, "ty": {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U64"}}}}}}, "Yes"]}]}},
+              {"id": 5, "kind": {"StorageDead": 2}}
+            ]}},
+            {"id": 6, "kind": "Return"}
+          ]}
+        }}
+      }}
+    ]
+  }
+}»
+        let LowerResult res ← lower_single(raw, "fun:0")
+        assert res.ok
+        assert res.error ⊨ none
+        assert res.faber_source ≡ «@ public↵fn id_u64(u64 x) → u64 {↵    mut u64 ret_0↵    mut u64 tmp_2↵    tmp_2 ← x↵    ret_0 ← tmp_2↵    return ret_0↵}»
+    }
+
+    test "rejects read after StorageDead as uninitialized_read" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {
+        "def_id": 0,
+        "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["bad_dead", 0]}, "parent": null}}},
+        "signature": {"inputs": [{"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+        "generics": {},
+        "body": {"Structured": {
+          "locals": {
+            "arg_count": 1,
+            "locals": [
+              {"index": 0, "name": null, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+              {"index": 1, "name": "x", "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+              {"index": 2, "name": null, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}
+            ]
+          },
+          "body": {"statements": [
+            {"id": 0, "kind": {"StorageLive": 2}},
+            {"id": 1, "kind": {"Assign": [{"kind": {"Local": 2}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"Use": [{"Copy": [{"kind": {"Local": 1}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {}]}, "Yes"]}]}},
+            {"id": 2, "kind": {"StorageDead": 2}},
+            {"id": 3, "kind": {"Assign": [{"kind": {"Local": 0}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"Use": [{"Copy": [{"kind": {"Local": 2}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {}]}, "Yes"]}]}},
+            {"id": 4, "kind": "Return"}
+          ]}
+        }}
+      }}
+    ]
+  }
+}»
+        let LowerResult res ← lower_single(raw, "fun:0")
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ STAGE_LOWER
+            assert res.error.reason ≡ "uninitialized_read"
+        }
+    }
+}
