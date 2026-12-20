@@ -1396,3 +1396,7 @@
 # Mechanically imported Tier-1 CUDA/PTX dogfood module (decimal_asm) and its verification report (#745); exact sizes.
 357777 tools/charon-import/dogfood/cuda-tier1/src/decimal_asm.fab
 551725 tools/charon-import/dogfood/cuda-tier1/import-report.json
+
+# Generic ADT fixture LLBC extracts pulling transitive BTreeMap/BTreeSet stdlib declarations (#1016); exact sizes.
+341215 fixtures/charon/generic_adts/run_memo_cache.llbc.json
+445813 fixtures/charon/generic_adts/run_nested_flow.llbc.json
