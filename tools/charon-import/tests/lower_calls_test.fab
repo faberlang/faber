@@ -1,0 +1,569 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end monomorphic direct-call lowering test suite for `charon-import` (Issue #446).
+# Stages `diagnostic.fab`, `index.fab`, `naming.fab`, `reach.fab`, `lower_scalar.fab`, and
+# `lower_calls.fab` into a temp directory with a driver harness (respecting E0570), then:
+# 1. Lowers:
+#    - two-level chain (`root -> mid -> leaf`, foreign structured `leaf`),
+#    - same-named callees in distinct modules (`demo::mod_a::step` vs `demo::mod_b::step`),
+#    - diamond shared helper (`root -> left, right -> shared`, foreign structured `shared`),
+#    - ordered multi-arg evaluation, Move-into-dest rebind, and void-returning helper call.
+# 2. Verifies generated modules with live `faber check --lower` and `faber format --check`.
+# 3. Compiles and runs a matching Rust (`rustc`) reference binary and asserts byte-for-byte
+#    identical output across `rustc`, `faber run`, and `fsh`.
+# 4. Verifies deterministic source-strip invariance and all fail-closed refusals (direct &
+#    mutual recursion, indirect FnPtr/Dynamic/Closure/Trait/TraitMethod, generic call,
+#    opaque & missing callees, nontrivial `on_unwind`, arity/signature mismatches,
+#    moved-local reuse & double-move, unreachable bad item isolation, and real calendar LLBC).
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn count_occurrences(string haystack, string needle) → int {
+    let list<string> parts ← haystack.split(needle)
+    return parts.length() - 1
+}
+
+fn rust_ref_source() → string {
+    mut list<string> r ← []
+    r.append("mod chain {")
+    r.append("    fn leaf(x: i32) -> i32 { x }")
+    r.append("    fn mid(x: i32) -> i32 { leaf(x) }")
+    r.append("    pub fn root(x: i32) -> i32 { mid(x) }")
+    r.append("}")
+    r.append("mod clash {")
+    r.append("    mod mod_a { pub fn step(_x: i32) -> i32 { 101 } }")
+    r.append("    mod mod_b { pub fn step(_x: i32) -> i32 { 202 } }")
+    r.append("    pub fn call_a(x: i32) -> i32 { mod_a::step(x) }")
+    r.append("    pub fn call_b(x: i32) -> i32 { mod_b::step(x) }")
+    r.append("}")
+    r.append("mod diamond {")
+    r.append("    fn shared(x: u64) -> u64 { x }")
+    r.append("    fn left(x: u64) -> u64 { shared(x) }")
+    r.append("    fn right(x: u64) -> u64 { shared(x) }")
+    r.append("    pub fn root(x: u64) -> u64 {")
+    r.append("        let _a = left(x);")
+    r.append("        right(x)")
+    r.append("    }")
+    r.append("}")
+    r.append("mod order {")
+    r.append("    fn pick_first(a: i32, _b: i32) -> i32 { a }")
+    r.append("    fn pick_second(_a: i32, b: i32) -> i32 { b }")
+    r.append("    fn rebind(x: i32) -> i32 { x }")
+    r.append("    fn sink(_x: i32) {}")
+    r.append("    pub fn run_first(a: i32, b: i32) -> i32 {")
+    r.append("        sink(a);")
+    r.append("        let mut cur = pick_first(a, b);")
+    r.append("        cur = rebind(cur);")
+    r.append("        cur")
+    r.append("    }")
+    r.append("    pub fn run_second(a: i32, b: i32) -> i32 {")
+    r.append("        let mut cur = pick_second(a, b);")
+    r.append("        cur = rebind(cur);")
+    r.append("        cur")
+    r.append("    }")
+    r.append("}")
+    r.append("fn main() {")
+    r.append(«    println!("chain={}", chain::root(-42));»)
+    r.append(«    println!("clash_a={}", clash::call_a(7));»)
+    r.append(«    println!("clash_b={}", clash::call_b(7));»)
+    r.append(«    println!("diamond={}", diamond::root(u64::MAX));»)
+    r.append(«    println!("order_first={}", order::run_first(11, 29));»)
+    r.append(«    println!("order_second={}", order::run_second(11, 29));»)
+    r.append("}")
+    return r.join("\n") + "\n"
+}
+
+fn harness_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:fs"»)
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append(«import from "norma:process"»)
+    lines.append(«import from "norma:value"»)
+    lines.append(«import from "./diagnostic"»)
+    lines.append(«import from "./index"»)
+    lines.append(«import from "./lower_calls"»)
+    lines.append(«import from "./reach"»)
+    lines.append("")
+    lines.append("fn parse_doc(string raw) → value {")
+    lines.append("    do {")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad fixture JSON: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn read_json(string path) → value ⇥ string {")
+    lines.append("    do {")
+    lines.append("        let string raw ← fs.read_file<string>(path)")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to read JSON: §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn write_out(string path, string content) → void ⇥ string {")
+    lines.append("    do {")
+    lines.append("        fs.write_file(path, content)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to write: §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn wrap_llbc(string fun_decls_json, bool with_source) → value {")
+    lines.append(«    let string files ← when with_source then «[{"id":0,"name":{"Local":"src/secret.rs"},"contents":"fn leak() {}"}]» else "[]"»)
+    lines.append(«    return parse_doc(«{"charon_version":"0.1.343","has_errors":false,"translated":{"files":§,"type_decls":[],"global_decls":[],"fun_decls":[§]}}»(files, fun_decls_json))»)
+    lines.append("}")
+    lines.append("")
+    lines.append(«fn t_i32() → string { return «{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}» }»)
+    lines.append(«fn t_u64() → string { return «{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}}» }»)
+    lines.append(«fn t_bool() → string { return «{"Untagged":{"Scalar":"Bool"}}» }»)
+    lines.append(«fn t_unit() → string { return «{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":0}}}» }»)
+    lines.append(«fn pl(int id, string ty) → string { return «{"kind":{"Local":§},"ty":§}»(id, ty) }»)
+    lines.append(«fn op_copy(int id, string ty) → string { return «{"Copy":[§,{}]}»(pl(id, ty)) }»)
+    lines.append(«fn op_move(int id, string ty) → string { return «{"Move":§}»(pl(id, ty)) }»)
+    lines.append(«fn op_i32(string dec) → string { return «{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["I32","§"]}},"ty":§}}}»(dec, t_i32()) }»)
+    lines.append(«fn op_u64(string dec) → string { return «{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["U64","§"]}},"ty":§}}}»(dec, t_u64()) }»)
+    lines.append(«fn st_live(int id) → string { return «{"id":§,"kind":{"StorageLive":§}}»(id, id) }»)
+    lines.append(«fn st_dead(int id) → string { return «{"id":§,"kind":{"StorageDead":§}}»(id, id) }»)
+    lines.append(«fn st_assign(int id, string ty, string op) → string { return «{"id":§,"kind":{"Assign":[§,{"Use":[§,"Yes"]}]}}»(id, pl(id, ty), op) }»)
+    lines.append(«fn st_ret() → string { return «{"id":99,"kind":"Return"}» }»)
+    lines.append("fn st_call(int target_id, string args_json, int dest_id, string dest_ty, string unwind_json) → string {")
+    lines.append(«    let string uw ← when unwind_json.length() ≻ 0 then «,"on_unwind":§»(unwind_json) else ""»)
+    lines.append(«    return «{"id":§,"kind":{"Call":{"call":{"args":[§],"func":{"Regular":{"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"kind":{"Fun":§}}},"safety":"Inherit"},"dest":§§}}}»(dest_id + 10, args_json, target_id, pl(dest_id, dest_ty), uw)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn name_1(string fn_name) → string {")
+    lines.append(«    return «{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}}»(fn_name)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn name_2(string mod_name, string fn_name) → string {")
+    lines.append(«    return «{"Untagged":{"elem":{"Ident":["§",0]},"parent":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}}}}»(fn_name, mod_name)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn fn_decl(int def_id, bool is_local, string name_json, string inputs_json, string output_json, int arg_count, string locals_json, string stmts_json, bool with_source) → string {")
+    lines.append(«    let string loc_s ← when is_local then "true" else "false"»)
+    lines.append(«    let string src_f ← when with_source then «,"source_text":"// secret source"» else ""»)
+    lines.append(«    let string cmt_f ← when with_source then «"comments":[{"text":"// secret comment"}],» else ""»)
+    lines.append(«    return «{"Ok":{"def_id":§,"item_meta":{"is_local":§,"opacity":"Transparent","name":§§},"signature":{"inputs":[§],"output":§},"generics":{},"body":{"Structured":{§"locals":{"arg_count":§,"locals":[§]},"body":{"statements":[§]}}}}}»(def_id, loc_s, name_json, src_f, inputs_json, output_json, cmt_f, arg_count, locals_json, stmts_json)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn run_lower(value root, list<string> roots) → lower_calls.LoweredCallUnit {")
+    lines.append("    let index.DeclIndex idx ← index.build_index(root)")
+    lines.append(«    return lower_calls.lower_call_unit(root, idx, roots, "en")»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn expect_ok(string label, lower_calls.LoweredCallUnit u) → string {")
+    lines.append("    if ¬ u.ok {")
+    lines.append(«        let string msg ← when u.diagnostics.length() ≻ 0 then "§: §"(u.diagnostics[0].reason, u.diagnostics[0].message) else "unknown"»)
+    lines.append(«        panic "expected ok for §, got failure (§)"(label, msg)»)
+    lines.append("    }")
+    lines.append("    return u.faber_source")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn expect_reason(string label, value root, list<string> roots, string expected_reason) → lower_calls.LoweredCallUnit {")
+    lines.append("    let lower_calls.LoweredCallUnit u ← run_lower(root, roots)")
+    lines.append("    if u.ok or u.diagnostics.length() ≡ 0 {")
+    lines.append(«        panic "expected refusal `§` for §, got ok"(expected_reason, label)»)
+    lines.append("    }")
+    lines.append("    if u.diagnostics[0].stage ≢ lower_calls.STAGE_LOWER {")
+    lines.append(«        panic "expected stage lower for §, got §"(label, u.diagnostics[0].stage)»)
+    lines.append("    }")
+    lines.append("    if u.diagnostics[0].reason ≢ expected_reason {")
+    lines.append(«        panic "expected reason `§` for §, got `§` (§)"(expected_reason, label, u.diagnostics[0].reason, u.diagnostics[0].message)»)
+    lines.append("    }")
+    lines.append("    return u")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn count_sub(string text, string needle) → int {")
+    lines.append("    let list<string> parts ← text.split(needle)")
+    lines.append("    return parts.length() - 1")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn build_chain_source(bool with_source) → string {")
+    lines.append("    let string ti ← t_i32()")
+    lines.append(«    let string resume_uw ← «{"statements":[{"id":77,"kind":"UnwindResume"}]}»»)
+    lines.append(«    let string root_l ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§},{"index":2,"name":null,"ty":§}»(ti, ti, ti)»)
+    lines.append(«    let string root_s ← "§,§,§,§,§"(st_live(2), st_call(1, op_copy(1, ti), 2, ti, resume_uw), st_assign(0, ti, op_move(2, ti)), st_dead(2), st_ret())»)
+    lines.append(«    let string mid_l ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§},{"index":2,"name":null,"ty":§}»(ti, ti, ti)»)
+    lines.append(«    let string mid_s ← "§,§,§,§"(st_live(2), st_call(2, op_move(1, ti), 2, ti, ""), st_assign(0, ti, op_move(2, ti)), st_ret())»)
+    lines.append(«    let string leaf_l ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(ti, ti)»)
+    lines.append(«    let string leaf_s ← "§,§"(st_assign(0, ti, op_move(1, ti)), st_ret())»)
+    lines.append(«    let string f0 ← fn_decl(0, true, name_1("chain_root"), ti, ti, 1, root_l, root_s, with_source)»)
+    lines.append(«    let string f1 ← fn_decl(1, true, name_1("chain_mid"), ti, ti, 1, mid_l, mid_s, with_source)»)
+    lines.append(«    let string f2 ← fn_decl(2, false, name_1("chain_leaf"), ti, ti, 1, leaf_l, leaf_s, with_source)»)
+    lines.append(«    let lower_calls.LoweredCallUnit u ← run_lower(wrap_llbc("§,§,§"(f0, f1, f2), with_source), ["fun:0"])»)
+    lines.append(«    let string src ← expect_ok("chain", u)»)
+    lines.append("    assert u.functions.length() ≡ 3")
+    lines.append(«    assert u.functions[0].typed_id ≡ "fun:2" and ¬ u.functions[0].is_public and u.functions[0].origin ≡ "foreign"»)
+    lines.append(«    assert u.functions[1].typed_id ≡ "fun:1" and ¬ u.functions[1].is_public»)
+    lines.append(«    assert u.functions[2].typed_id ≡ "fun:0" and u.functions[2].is_public»)
+    lines.append(«    assert count_sub(src, "fn chain_leaf(") ≡ 1»)
+    lines.append(«    assert count_sub(src, "fn chain_mid(") ≡ 1»)
+    lines.append(«    assert count_sub(src, "fn chain_root(") ≡ 1»)
+    lines.append(«    assert src.contains("@ public\nfn chain_root(")»)
+    lines.append(«    assert ¬ src.contains("@ public\nfn chain_mid(")»)
+    lines.append(«    assert ¬ src.contains("@ public\nfn chain_leaf(")»)
+    lines.append("    return src")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn build_clash_source() → string {")
+    lines.append("    let string ti ← t_i32()")
+    lines.append(«    let string l1 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(ti, ti)»)
+    lines.append(«    let string f0 ← fn_decl(0, true, name_1("call_a"), ti, ti, 1, l1, "§,§"(st_call(2, op_move(1, ti), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let string f1 ← fn_decl(1, true, name_1("call_b"), ti, ti, 1, l1, "§,§"(st_call(3, op_move(1, ti), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let string f2 ← fn_decl(2, true, name_2("mod_a", "step"), ti, ti, 1, l1, "§,§"(st_assign(0, ti, op_i32("101")), st_ret()), false)»)
+    lines.append(«    let string f3 ← fn_decl(3, true, name_2("mod_b", "step"), ti, ti, 1, l1, "§,§"(st_assign(0, ti, op_i32("202")), st_ret()), false)»)
+    lines.append(«    let lower_calls.LoweredCallUnit u ← run_lower(wrap_llbc("§,§,§,§"(f0, f1, f2, f3), false), ["fun:0", "fun:1"])»)
+    lines.append(«    let string src ← expect_ok("clash", u)»)
+    lines.append(«    assert src.contains("fn mod_a_step(")»)
+    lines.append(«    assert src.contains("fn mod_b_step(")»)
+    lines.append(«    assert count_sub(src, "fn mod_a_step(") ≡ 1»)
+    lines.append(«    assert count_sub(src, "fn mod_b_step(") ≡ 1»)
+    lines.append(«    assert src.contains("mod_a_step(call_arg_0_0)")»)
+    lines.append(«    assert src.contains("mod_b_step(call_arg_0_0)")»)
+    lines.append(«    assert ¬ src.contains("@ public\nfn mod_a_step(")»)
+    lines.append(«    assert ¬ src.contains("@ public\nfn mod_b_step(")»)
+    lines.append("    return src")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn build_diamond_source() → string {")
+    lines.append("    let string tu ← t_u64()")
+    lines.append(«    let string rl ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§},{"index":2,"name":null,"ty":§}»(tu, tu, tu)»)
+    lines.append(«    let string rs ← "§,§,§,§,§"(st_live(2), st_call(1, op_copy(1, tu), 2, tu, ""), st_dead(2), st_call(2, op_move(1, tu), 0, tu, ""), st_ret())»)
+    lines.append(«    let string hl ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(tu, tu)»)
+    lines.append(«    let string f0 ← fn_decl(0, true, name_1("diamond_root"), tu, tu, 1, rl, rs, false)»)
+    lines.append(«    let string f1 ← fn_decl(1, true, name_1("diamond_left"), tu, tu, 1, hl, "§,§"(st_call(3, op_move(1, tu), 0, tu, ""), st_ret()), false)»)
+    lines.append(«    let string f2 ← fn_decl(2, true, name_1("diamond_right"), tu, tu, 1, hl, "§,§"(st_call(3, op_move(1, tu), 0, tu, ""), st_ret()), false)»)
+    lines.append(«    let string f3 ← fn_decl(3, false, name_1("diamond_shared"), tu, tu, 1, hl, "§,§"(st_assign(0, tu, op_move(1, tu)), st_ret()), false)»)
+    lines.append(«    let lower_calls.LoweredCallUnit u ← run_lower(wrap_llbc("§,§,§,§"(f0, f1, f2, f3), false), ["fun:0"])»)
+    lines.append(«    let string src ← expect_ok("diamond", u)»)
+    lines.append("    assert u.functions.length() ≡ 4")
+    lines.append(«    assert u.functions[0].typed_id ≡ "fun:3" and u.functions[0].origin ≡ "foreign"»)
+    lines.append(«    assert count_sub(src, "fn diamond_shared(") ≡ 1»)
+    lines.append(«    assert count_sub(src, "diamond_shared(call_arg_0_0)") ≡ 2»)
+    lines.append("    return src")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn build_order_source() → string {")
+    lines.append("    let string ti ← t_i32()")
+    lines.append("    let string tv ← t_unit()")
+    lines.append(«    let string p2l ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(ti, ti, ti)»)
+    lines.append(«    let string p1l ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(ti, ti)»)
+    lines.append(«    let string sl ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(tv, ti)»)
+    lines.append(«    let string r1l ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§},{"index":3,"name":null,"ty":§},{"index":4,"name":null,"ty":§}»(ti, ti, ti, tv, ti)»)
+    lines.append(«    let string r1s ← "§,§,§,§,§,§,§"(st_live(3), st_call(5, op_copy(1, ti), 3, tv, ""), st_dead(3), st_live(4), st_call(2, "§,§"(op_move(1, ti), op_move(2, ti)), 4, ti, ""), st_call(4, op_move(4, ti), 4, ti, ""), st_assign(0, ti, op_move(4, ti))) + "," + st_ret()»)
+    lines.append(«    let string r2l ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§},{"index":3,"name":null,"ty":§}»(ti, ti, ti, ti)»)
+    lines.append(«    let string r2s ← "§,§,§,§,§"(st_live(3), st_call(3, "§,§"(op_move(1, ti), op_move(2, ti)), 3, ti, ""), st_call(4, op_move(3, ti), 3, ti, ""), st_assign(0, ti, op_move(3, ti)), st_ret())»)
+    lines.append(«    let string f0 ← fn_decl(0, true, name_1("run_first"), "§,§"(ti, ti), ti, 2, r1l, r1s, false)»)
+    lines.append(«    let string f1 ← fn_decl(1, true, name_1("run_second"), "§,§"(ti, ti), ti, 2, r2l, r2s, false)»)
+    lines.append(«    let string f2 ← fn_decl(2, true, name_1("pick_first"), "§,§"(ti, ti), ti, 2, p2l, "§,§"(st_assign(0, ti, op_move(1, ti)), st_ret()), false)»)
+    lines.append(«    let string f3 ← fn_decl(3, true, name_1("pick_second"), "§,§"(ti, ti), ti, 2, p2l, "§,§"(st_assign(0, ti, op_move(2, ti)), st_ret()), false)»)
+    lines.append(«    let string f4 ← fn_decl(4, true, name_1("rebind"), ti, ti, 1, p1l, "§,§"(st_assign(0, ti, op_move(1, ti)), st_ret()), false)»)
+    lines.append(«    let string f5 ← fn_decl(5, true, name_1("sink"), ti, tv, 1, sl, st_ret(), false)»)
+    lines.append(«    let lower_calls.LoweredCallUnit u ← run_lower(wrap_llbc("§,§,§,§,§,§"(f0, f1, f2, f3, f4, f5), false), ["fun:0", "fun:1"])»)
+    lines.append(«    let string src ← expect_ok("order", u)»)
+    lines.append(«    assert src.contains("let i32 call_arg_1_0 ← a\n    let i32 call_arg_1_1 ← b\n    tmp_4 ← pick_first(call_arg_1_0, call_arg_1_1)")»)
+    lines.append(«    assert src.contains("sink(call_arg_0_0)")»)
+    lines.append(«    assert ¬ src.contains("tmp_3 ← sink(")»)
+    lines.append("    return src")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_refusals(string calendar_path) → void ⇥ string {")
+    lines.append("    let string ti ← t_i32()")
+    lines.append("    let string tu ← t_u64()")
+    lines.append(«    let string l1 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(ti, ti)»)
+    lines.append(«    let string l2 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§},{"index":2,"name":null,"ty":§}»(ti, ti, ti)»)
+    lines.append(«    let string self_rec ← fn_decl(0, true, name_1("self_rec"), ti, ti, 1, l1, "§,§"(st_call(0, op_move(1, ti), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let lower_calls.LoweredCallUnit u_self ← expect_reason("self_recursion", wrap_llbc(self_rec, false), ["fun:0"], "unsupported_recursion")»)
+    lines.append("    assert u_self.reach_graph.counts.edge_count ≽ 1")
+    lines.append(«    let string mut_a ← fn_decl(0, true, name_1("mut_a"), ti, ti, 1, l1, "§,§"(st_call(1, op_move(1, ti), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let string mut_b ← fn_decl(1, true, name_1("mut_b"), ti, ti, 1, l1, "§,§"(st_call(0, op_move(1, ti), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let lower_calls.LoweredCallUnit u_mut ← expect_reason("mutual_recursion", wrap_llbc("§,§"(mut_a, mut_b), false), ["fun:0"], "unsupported_recursion")»)
+    lines.append("    assert u_mut.reach_graph.counts.edge_count ≽ 2")
+    lines.append(«    let string fn_ptr_stmt ← «{"id":1,"kind":{"Call":{"call":{"args":[],"func":{"FnPtr":{"Local":1}}},"dest":§}}}»(pl(0, ti))»)
+    lines.append(«    let lower_calls.LoweredCallUnit u_ptr ← expect_reason("fn_ptr", wrap_llbc(fn_decl(0, true, name_1("ind_ptr"), ti, ti, 1, l1, "§,§"(fn_ptr_stmt, st_ret()), false), false), ["fun:0"], "indirect_call_unsupported")»)
+    lines.append("    assert u_ptr.reach_graph.counts.unsupported_reference_count ≽ 1")
+    lines.append(«    let string dyn_stmt ← «{"id":1,"kind":{"Call":{"call":{"args":[],"func":{"Dynamic":{"Local":1}}},"dest":§}}}»(pl(0, ti))»)
+    lines.append(«    let _ ? ← expect_reason("dynamic", wrap_llbc(fn_decl(0, true, name_1("ind_dyn"), ti, ti, 1, l1, "§,§"(dyn_stmt, st_ret()), false), false), ["fun:0"], "indirect_call_unsupported")»)
+    lines.append(«    let string closure_stmt ← «{"id":1,"kind":{"Call":{"call":{"args":[],"func":{"Closure":{"Local":1}}},"dest":§}}}»(pl(0, ti))»)
+    lines.append(«    let _ ? ← expect_reason("closure", wrap_llbc(fn_decl(0, true, name_1("ind_clo"), ti, ti, 1, l1, "§,§"(closure_stmt, st_ret()), false), false), ["fun:0"], "indirect_call_unsupported")»)
+    lines.append(«    let string trait_stmt ← «{"id":1,"kind":{"Call":{"call":{"args":[],"func":{"Regular":{"generics":{},"kind":{"TraitMethod":{}}}}},"dest":§}}}»(pl(0, ti))»)
+    lines.append(«    let _ ? ← expect_reason("trait_method", wrap_llbc(fn_decl(0, true, name_1("ind_trait"), ti, ti, 1, l1, "§,§"(trait_stmt, st_ret()), false), false), ["fun:0"], "indirect_call_unsupported")»)
+    lines.append(«    let string gen_stmt ← «{"id":1,"kind":{"Call":{"call":{"args":[§],"func":{"Regular":{"generics":{"types":[§],"const_generics":[],"regions":[],"trait_refs":[]},"kind":{"Fun":1}}}},"dest":§}}}»(op_move(1, ti), t_bool(), pl(0, ti))»)
+    lines.append(«    let string id_callee ← fn_decl(1, true, name_1("id_fn"), ti, ti, 1, l1, "§,§"(st_assign(0, ti, op_move(1, ti)), st_ret()), false)»)
+    lines.append(«    let _ ? ← expect_reason("generic_call", wrap_llbc("§,§"(fn_decl(0, true, name_1("gen_caller"), ti, ti, 1, l1, "§,§"(gen_stmt, st_ret()), false), id_callee), false), ["fun:0"], "generic_call_unsupported")»)
+    lines.append(«    let string opaque_fn ← «{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":§},"signature":{"inputs":[§],"output":§},"generics":{},"body":"Opaque"}}»(name_1("ext_opaque"), ti, ti)»)
+    lines.append(«    let string call_opaque ← fn_decl(0, true, name_1("call_op"), ti, ti, 1, l1, "§,§"(st_call(1, op_move(1, ti), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let lower_calls.LoweredCallUnit u_op ← expect_reason("opaque_callee", wrap_llbc("§,§"(call_opaque, opaque_fn), false), ["fun:0"], "unresolved_callee")»)
+    lines.append("    assert u_op.reach_graph.counts.external_obligation_count ≡ 1")
+    lines.append(«    let string call_missing ← fn_decl(0, true, name_1("call_miss"), ti, ti, 1, l1, "§,§"(st_call(99, op_move(1, ti), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let lower_calls.LoweredCallUnit u_miss ← expect_reason("missing_callee", wrap_llbc(call_missing, false), ["fun:0"], "unresolved_callee")»)
+    lines.append("    assert u_miss.reach_graph.counts.missing_definition_count ≡ 1")
+    lines.append(«    let string bad_uw ← «{"statements":[{"id":8,"kind":{"Drop":{}}}]}»»)
+    lines.append(«    let string call_uw ← fn_decl(0, true, name_1("call_uw"), ti, ti, 1, l1, "§,§"(st_call(1, op_move(1, ti), 0, ti, bad_uw), st_ret()), false)»)
+    lines.append(«    let _ ? ← expect_reason("nontrivial_unwind", wrap_llbc("§,§"(call_uw, id_callee), false), ["fun:0"], "nontrivial_unwind")»)
+    lines.append(«    let string call_arity ← fn_decl(0, true, name_1("call_arity"), ti, ti, 1, l1, "§,§"(st_call(1, "§,§"(op_copy(1, ti), op_move(1, ti)), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let _ ? ← expect_reason("arity_mismatch", wrap_llbc("§,§"(call_arity, id_callee), false), ["fun:0"], "call_arity_mismatch")»)
+    lines.append(«    let string call_argty ← fn_decl(0, true, name_1("call_argty"), tu, ti, 1, «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(ti, tu), "§,§"(st_call(1, op_move(1, tu), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let _ ? ← expect_reason("arg_type_mismatch", wrap_llbc("§,§"(call_argty, id_callee), false), ["fun:0"], "call_signature_mismatch")»)
+    lines.append(«    let string call_retty ← fn_decl(0, true, name_1("call_retty"), ti, tu, 1, «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(tu, ti), "§,§"(st_call(1, op_move(1, ti), 0, tu, ""), st_ret()), false)»)
+    lines.append(«    let _ ? ← expect_reason("ret_type_mismatch", wrap_llbc("§,§"(call_retty, id_callee), false), ["fun:0"], "call_signature_mismatch")»)
+    lines.append(«    let string reuse_s ← "§,§,§,§"(st_live(2), st_call(1, op_move(1, ti), 2, ti, ""), st_assign(0, ti, op_copy(1, ti)), st_ret())»)
+    lines.append(«    let _ ? ← expect_reason("moved_reuse", wrap_llbc("§,§"(fn_decl(0, true, name_1("reuse_mv"), ti, ti, 1, l2, reuse_s, false), id_callee), false), ["fun:0"], "moved_local_reuse")»)
+    lines.append(«    let string p2l ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(ti, ti, ti)»)
+    lines.append(«    let string pair_fn ← fn_decl(1, true, name_1("pair"), "§,§"(ti, ti), ti, 2, p2l, "§,§"(st_assign(0, ti, op_move(1, ti)), st_ret()), false)»)
+    lines.append(«    let string dbl_mv ← fn_decl(0, true, name_1("dbl_mv"), ti, ti, 1, l1, "§,§"(st_call(1, "§,§"(op_move(1, ti), op_move(1, ti)), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let _ ? ← expect_reason("double_move", wrap_llbc("§,§"(dbl_mv, pair_fn), false), ["fun:0"], "moved_local_reuse")»)
+    lines.append(«    let string dead_fn ← fn_decl(2, true, name_1("unreachable_bad"), ti, ti, 1, l1, "§,§"(fn_ptr_stmt, st_ret()), false)»)
+    lines.append(«    let string clean_root ← fn_decl(0, true, name_1("clean_root"), ti, ti, 1, l1, "§,§"(st_call(1, op_move(1, ti), 0, ti, ""), st_ret()), false)»)
+    lines.append(«    let string ? ← expect_ok("isolated_unreachable", run_lower(wrap_llbc("§,§,§"(clean_root, id_callee, dead_fn), false), ["fun:0"]))»)
+    lines.append("    let value cal_root ← read_json(calendar_path)")
+    lines.append(«    let lower_calls.LoweredCallUnit u_cal ← run_lower(cal_root, ["fun:0"])»)
+    lines.append("    assert ¬ u_cal.ok")
+    lines.append("    assert u_cal.reach_graph.counts.edge_count ≽ 3")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn driver_footer() → string {")
+    lines.append("    mut list<string> d ← []")
+    lines.append(«    d.append("")»)
+    lines.append(«    d.append("import from \"norma:console\"")»)
+    lines.append(«    d.append("")»)
+    lines.append(«    d.append("main {")»)
+    lines.append(«    d.append("    console.write_line(\"chain=§\"(chain_root(-42)))")»)
+    lines.append(«    d.append("    console.write_line(\"clash_a=§\"(call_a(7)))")»)
+    lines.append(«    d.append("    console.write_line(\"clash_b=§\"(call_b(7)))")»)
+    lines.append(«    d.append("    console.write_line(\"diamond=§\"(diamond_root(18446744073709551615)))")»)
+    lines.append(«    d.append("    console.write_line(\"order_first=§\"(run_first(11, 29)))")»)
+    lines.append(«    d.append("    console.write_line(\"order_second=§\"(run_second(11, 29)))")»)
+    lines.append(«    d.append("}")»)
+    lines.append(«    return d.join("\n") + "\n"»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn strip_header(string src) → string {")
+    lines.append(«    let string marker ← "+++ faber\n"»)
+    lines.append("    let list<string> parts ← src.split(marker)")
+    lines.append("    if parts.length() ≽ 2 then return parts[1]")
+    lines.append("    return src")
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let list<string> args ← process.argv()")
+    lines.append("    do {")
+    lines.append("        let string work_dir ← args[0]")
+    lines.append("        let string calendar_path ← args[1]")
+    lines.append("        let string chain_src ← build_chain_source(true)")
+    lines.append("        let string chain_no_src ← build_chain_source(false)")
+    lines.append("        assert chain_src ≡ chain_no_src")
+    lines.append(«        assert ¬ chain_src.contains("secret")»)
+    lines.append("        let string clash_src ← build_clash_source()")
+    lines.append("        let string diamond_src ← build_diamond_source()")
+    lines.append("        let string order_src ← build_order_source()")
+    lines.append(«        write_out(fs.join([work_dir, "chain_mod.fab"]), chain_src)»)
+    lines.append(«        write_out(fs.join([work_dir, "clash_mod.fab"]), clash_src)»)
+    lines.append(«        write_out(fs.join([work_dir, "diamond_mod.fab"]), diamond_src)»)
+    lines.append(«        write_out(fs.join([work_dir, "order_mod.fab"]), order_src)»)
+    lines.append(«        let string combined ← "+++ toml\nlocale = \"en\"\n\n+++ faber\n" + strip_header(chain_src) + "\n" + strip_header(clash_src) + "\n" + strip_header(diamond_src) + "\n" + strip_header(order_src) + driver_footer()»)
+    lines.append(«        write_out(fs.join([work_dir, "gen_driver.fab"]), combined)»)
+    lines.append("        test_refusals(calendar_path)")
+    lines.append(«        console.write_line("ok: lower_calls harness")»)
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        console.warn_line("harness error: §"(err))»)
+    lines.append("        process.exit_process(1)")
+    lines.append("    }")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn check_and_format(string faber_bin, string path, string label) → void ⇥ string {
+    let RunResult chk ← run_cmd([faber_bin, "check", "--lower", path])
+
+    if chk.status ≢ 0 {
+        throw "§ failed `faber check --lower`:\n§\n§"(label, chk.stdout, chk.stderr)
+    }
+
+    let RunResult fmt ← run_cmd([faber_bin, "format", "--check", path])
+
+    if fmt.status ≢ 0 {
+        throw "§ failed `faber format --check`:\n§\n§"(label, fmt.stdout, fmt.stderr)
+    }
+}
+
+fn run_suite(string tmp_dir, string pkg_dir, string calendar_fixture) → void ⇥ string {
+    let string fsh_bin ← find_binary("fsh")
+    let string faber_bin ← find_binary("faber")
+    let string rustc_bin ← find_binary("rustc")
+    make_dir(tmp_dir)
+    make_dir(pkg_dir)
+    copy_text_file(fs.resolve("tools/charon-import/src/diagnostic.fab"), fs.join([pkg_dir, "diagnostic.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/index.fab"), fs.join([pkg_dir, "index.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/naming.fab"), fs.join([pkg_dir, "naming.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/reach.fab"), fs.join([pkg_dir, "reach.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/lower_scalar.fab"), fs.join([pkg_dir, "lower_scalar.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/lower_calls.fab"), fs.join([pkg_dir, "lower_calls.fab"]))
+    write_text(fs.join([pkg_dir, "harness.fab"]), harness_source())
+    let RunResult h_res ← run_cmd([fsh_bin, fs.join([pkg_dir, "harness.fab"]), tmp_dir, calendar_fixture])
+
+    if h_res.status ≢ 0 {
+        throw "lower_calls harness failed:\n§\n§"(h_res.stdout, h_res.stderr)
+    }
+
+    check_and_format(faber_bin, fs.join([tmp_dir, "chain_mod.fab"]), "chain_mod.fab")
+    check_and_format(faber_bin, fs.join([tmp_dir, "clash_mod.fab"]), "clash_mod.fab")
+    check_and_format(faber_bin, fs.join([tmp_dir, "diamond_mod.fab"]), "diamond_mod.fab")
+    check_and_format(faber_bin, fs.join([tmp_dir, "order_mod.fab"]), "order_mod.fab")
+    let string drv_path ← fs.join([tmp_dir, "gen_driver.fab"])
+    check_and_format(faber_bin, drv_path, "gen_driver.fab")
+    let string rs_path ← fs.join([tmp_dir, "ref.rs"])
+    let string rs_bin ← fs.join([tmp_dir, "ref_bin"])
+    write_text(rs_path, rust_ref_source())
+    let RunResult rc ← run_cmd([rustc_bin, "--edition=2021", rs_path, "-o", rs_bin])
+
+    if rc.status ≢ 0 {
+        throw "rustc reference compile failed:\n§\n§"(rc.stdout, rc.stderr)
+    }
+
+    let RunResult rs_out ← run_cmd([rs_bin])
+
+    if rs_out.status ≢ 0 {
+        throw "rustc reference binary failed:\n§\n§"(rs_out.stdout, rs_out.stderr)
+    }
+
+    let RunResult fab_out ← run_cmd([faber_bin, "run", drv_path])
+
+    if fab_out.status ≢ 0 {
+        throw "generated driver failed `faber run`:\n§\n§"(fab_out.stdout, fab_out.stderr)
+    }
+
+    let RunResult fsh_out ← run_cmd([fsh_bin, drv_path])
+
+    if fsh_out.status ≢ 0 {
+        throw "generated driver failed `fsh`:\n§\n§"(fsh_out.stdout, fsh_out.stderr)
+    }
+
+    if fab_out.stdout ≢ rs_out.stdout {
+        throw "faber run output mismatch vs rustc:\nexpected:\n§\ngot:\n§"(rs_out.stdout, fab_out.stdout)
+    }
+
+    if fsh_out.stdout ≢ rs_out.stdout {
+        throw "fsh output mismatch vs rustc:\nexpected:\n§\ngot:\n§"(rs_out.stdout, fsh_out.stdout)
+    }
+
+    assert count_occurrences(rs_out.stdout, "clash_a=101") ≡ 1
+    assert count_occurrences(rs_out.stdout, "clash_b=202") ≡ 1
+}
+
+main {
+    let string calendar_fixture ← fs.resolve("fixtures/charon/calendar/expanded.llbc.json")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-lower-calls-§"(process.pid())])
+    let string pkg_dir ← fs.join([tmp_dir, "pkg"])
+    mut int exit_code ← 0
+
+    do {
+        run_suite(tmp_dir, pkg_dir, calendar_fixture)
+        console.write_line("ok: charon-import lower_calls tests passed (chain, clash, diamond, ordered-args, void, rustc parity, check+format+run+fsh, refusals)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}
