@@ -1,0 +1,1392 @@
++++ toml
+locale = "en"
+
++++ faber
+# Unified Pareto `core`/`alloc`/`std` call lowerer for `charon-import` (Issue #741).
+# Absorbs the capabilities of `lower_calls`, `lower_fmt`, `adapter_collections`,
+# and `lower_iter_closure` into the unified lowering core (`ir_decode`, `type_lower`,
+# `global_lower`, `body_lower`, `emit_faber`).
+#
+# Covers:
+#   - `core::hint::must_use` identity passthrough and checked panic helpers
+#   - `core::fmt` (`Arguments::new`, `new_v1`, `new_v1_formatted`, `new_const`, `from_str`,
+#     `Argument::new_display`, `new_debug`, `new_lower_hex`, `new_upper_hex`,
+#     `alloc::fmt::format`, `core::fmt::Write::write_fmt`, `write_str`)
+#   - `Result` / `Option` `?` propagation (`Try::branch`, `FromResidual::from_residual`)
+#     and combinators (`map_err`, `ok_or`, `ok_or_else`, `cloned`, `copied`, `is_some`,
+#     `is_none`, `is_ok`, `is_err`, `unwrap`, `unwrap_or`, `unwrap_or_else`,
+#     `unwrap_or_default`, `expect`, `filter`, `map`, `map_or`, `and_then`, `as_ref`, `as_deref`)
+#   - Type-parameterized `String`/`&str`, `Vec<T>`/`&[T]`, `BTreeMap<K, V>`/`BTreeSet<K>`
+#     (deterministic sorted iteration), `HashMap<K, V>`/`HashSet<K>` (non-iter only;
+#     nondeterministic iteration ALWAYS fails closed!), and `Box<T>`
+#   - `Iterator` combinators and `Range`/`RangeInclusive` `next`
+#   - `PartialEq`/`Eq`/`Ord`/`PartialOrd`/`Clone`/`Default`/`From`/`TryFrom`/`Into`
+#   - Float bit ops & math (`to_bits`, `from_bits`, `to_be_bytes`, `to_le_bytes`,
+#     `abs`, `sqrt`, `mul_add`, `round_ties_even`, `is_nan`, `is_infinite`, `is_finite`,
+#     `is_sign_negative`, `min`, `max`, `copysign`)
+#   - Integer overflow/wrapping/checked/saturating/bit/mem intrinsics
+#   - Explicit extension hooks for `#742` (traits/`FnMut`) and `#743` (boundary calls).
+
+import from "./diagnostic"
+
+import from "./ir_decode"
+
+import from "./lower_fmt"
+
+import from "./type_lower"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string REASON_NONDET_ITER = "nondeterministic_iteration_forbidden"
+
+@ public
+const string REASON_UNSUPPORTED_CALL = "unsupported_call"
+
+@ public
+const string REASON_UNSUPPORTED_TRY_RESIDUAL = "unsupported_try_residual"
+
+@ public
+const string REASON_NONTRIVIAL_UNWIND = "nontrivial_unwind"
+
+@ public
+class CallPlan {
+    let string category
+    let string op
+    let bool is_admitted
+    let bool fail_closed
+    let string fail_reason
+}
+
+@ public
+class FmtEvalState {
+    let string mode
+    let string val_expr
+    let string val_type
+    let list<int> template_bytes
+    let list<string> arg_exprs
+    let list<string> arg_modes
+    let list<string> arg_types
+    let list<string> eval_stmts
+}
+
+@ public
+class CallOutcome {
+    let bool handled
+    let bool ok
+    let list<string> lines
+    let list<string> helpers_needed
+    let bool set_alias
+    let string alias_expr
+    let bool set_fmt_arg
+    let FmtEvalState ∪ none fmt_state
+    let bool set_fmt_args
+    let bool saw_panic
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class CallRequest {
+    let string callee_path
+    let string fn_kind
+    let bool strict_mode
+    let string fn_rust_path
+    let string indent
+    let int dest_local_id
+    let string ∪ none dest_expr
+    let type_lower.FaberType ∪ none dest_ty
+    let list<string> arg_exprs
+    let list<type_lower.FaberType> arg_tys
+    let list<int> arg_local_ids
+    let string type_qual_prefix
+}
+
+@ public
+fn unhandled_outcome() → CallOutcome {
+    return CallOutcome { handled ← false, ok ← false, lines ← [], helpers_needed ← [], set_alias ← false, alias_expr ← "", set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
+}
+
+@ public
+fn ok_lines_outcome(list<string> lines, list<string> helpers, bool saw_panic) → CallOutcome {
+    return CallOutcome { handled ← true, ok ← true, lines ← lines, helpers_needed ← helpers, set_alias ← false, alias_expr ← "", set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← saw_panic, error ← null }
+}
+
+@ public
+fn ok_alias_outcome(string alias_expr) → CallOutcome {
+    return CallOutcome { handled ← true, ok ← true, lines ← [], helpers_needed ← [], set_alias ← true, alias_expr ← alias_expr, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
+}
+
+@ public
+fn ok_fmt_outcome(FmtEvalState st, bool is_arguments) → CallOutcome {
+    return CallOutcome { handled ← true, ok ← true, lines ← [], helpers_needed ← [], set_alias ← false, alias_expr ← "", set_fmt_arg ← ¬ is_arguments, fmt_state ← st, set_fmt_args ← is_arguments, saw_panic ← false, error ← null }
+}
+
+@ public
+fn err_outcome(string reason, string item, string msg) → CallOutcome {
+    return CallOutcome { handled ← true, ok ← false, lines ← [], helpers_needed ← [], set_alias ← false, alias_expr ← "", set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← ir_decode.lower_diag(reason, item, null, msg) }
+}
+
+@ public
+fn normalize_call_path(string raw) → string {
+    return ir_decode.strip_inst_suffix(raw)
+}
+
+@ public
+fn method_tail_of(string path) → string {
+    let string p ← normalize_call_path(path)
+    let list<string> parts ← p.split("::")
+
+    if parts.length() ≻ 0 {
+        return parts[parts.length() - 1]
+    }
+
+    return p
+}
+
+@ public
+fn is_nondeterministic_hash_iter_path(string raw_path) → bool {
+    let string p ← normalize_call_path(raw_path)
+    let bool is_hash_map ← p.contains("collections::hash::map::") or p.contains("collections::hash_map::") or p.contains("HashMap")
+    let bool is_hash_set ← p.contains("collections::hash::set::") or p.contains("collections::hash_set::") or p.contains("HashSet")
+
+    if ¬ is_hash_map and ¬ is_hash_set then return false
+
+    let string m ← method_tail_of(p)
+    return m ≡ "iter" or m ≡ "iter_mut" or m ≡ "into_iter" or m ≡ "keys" or m ≡ "into_keys" or m ≡ "values" or m ≡ "values_mut" or m ≡ "into_values" or m ≡ "drain" or m ≡ "retain"
+}
+
+fn is_panic_helper_path(string p) → bool {
+    return p.contains("core::panicking::panic") or p.contains("core::panicking::assert_failed") or p.contains("std::panicking::") or p ≡ "core::option::unwrap_failed" or p ≡ "core::result::unwrap_failed"
+}
+
+fn is_hint_must_use_path(string p) → bool {
+    return p ≡ "core::hint::must_use" or p ≡ "std::hint::must_use" or p.ends_with("::hint::must_use")
+}
+
+fn is_fmt_arg_ctor(string p) → string ∪ none {
+    let string m ← method_tail_of(p)
+
+    if m ≡ "new_display" then return "display"
+
+    if m ≡ "new_debug" then return "debug"
+
+    if m ≡ "new_lower_hex" then return "lower_hex"
+
+    if m ≡ "new_upper_hex" then return "upper_hex"
+
+    if p.contains("core::fmt::rt::Argument") or p.contains("fmt::rt::Argument") {
+        if m ≡ "new" then return "display"
+    }
+
+    return null
+}
+
+fn is_fmt_arguments_ctor(string p) → string ∪ none {
+    let string m ← method_tail_of(p)
+
+    if p.contains("fmt::Arguments") or p.contains("::from_str") {
+        if m ≡ "new" then return "new"
+
+        if m ≡ "new_v1" then return "new_v1"
+
+        if m ≡ "new_v1_formatted" then return "new_v1_formatted"
+
+        if m ≡ "new_const" then return "new_const"
+
+        if m ≡ "from_str" then return "from_str"
+    }
+
+    if p.contains("fmt::") and m ≡ "new" {
+        return "new"
+    }
+
+    return null
+}
+
+fn is_fmt_format_path(string p) → bool {
+    return p ≡ "alloc::fmt::format" or p ≡ "std::fmt::format" or p.ends_with("::fmt::format")
+}
+
+fn is_fmt_write_path(string p) → string ∪ none {
+    let string m ← method_tail_of(p)
+
+    if m ≡ "write_fmt" then return "write_fmt"
+
+    if m ≡ "write_str" then return "write_str"
+
+    if m ≡ "write_char" then return "write_char"
+
+    return null
+}
+
+fn is_try_branch_path(string p) → bool {
+    let string m ← method_tail_of(p)
+    return m ≡ "branch" and (p.contains("core::result::") or p.contains("core::option::") or p.contains("core::ops::try_trait::"))
+}
+
+fn is_from_residual_path(string p) → bool {
+    let string m ← method_tail_of(p)
+    return m ≡ "from_residual" and (p.contains("core::result::") or p.contains("core::option::") or p.contains("core::ops::try_trait::"))
+}
+
+fn is_option_or_result_method(string p) → bool {
+    if ¬ p.contains("core::option::") and ¬ p.contains("core::result::") and ¬ p.contains("std::option::") and ¬ p.contains("std::result::") {
+        return false
+    }
+
+    let string m ← method_tail_of(p)
+    return m ≡ "is_some" or m ≡ "is_none" or m ≡ "is_ok" or m ≡ "is_err" or m ≡ "unwrap" or m ≡ "unwrap_or" or m ≡ "unwrap_or_else" or m ≡ "unwrap_or_default" or m ≡ "expect" or m ≡ "ok" or m ≡ "err" or m ≡ "ok_or" or m ≡ "ok_or_else" or m ≡ "map" or m ≡ "map_or" or m ≡ "map_err" or m ≡ "and_then" or m ≡ "filter" or m ≡ "cloned" or m ≡ "copied" or m ≡ "as_ref" or m ≡ "as_deref" or m ≡ "clone"
+}
+
+fn is_string_or_str_path(string p) → bool {
+    return p.contains("alloc::string::") or p.contains("std::string::") or p.contains("core::str::") or p.contains("alloc::str::") or p.contains("alloc::borrow::ToOwned") or p.contains("ToString::to_string")
+}
+
+fn is_vec_or_slice_path(string p) → bool {
+    return p.contains("alloc::vec::") or p.contains("std::vec::") or p.contains("core::slice::") or p.contains("alloc::slice::")
+}
+
+fn is_btree_map_path(string p) → bool {
+    return p.contains("collections::btree::map::") or p.contains("collections::btree_map::") or p.contains("BTreeMap")
+}
+
+fn is_btree_set_path(string p) → bool {
+    return p.contains("collections::btree::set::") or p.contains("collections::btree_set::") or p.contains("BTreeSet")
+}
+
+fn is_hash_map_path(string p) → bool {
+    return p.contains("collections::hash::map::") or p.contains("collections::hash_map::") or p.contains("HashMap")
+}
+
+fn is_hash_set_path(string p) → bool {
+    return p.contains("collections::hash::set::") or p.contains("collections::hash_set::") or p.contains("HashSet")
+}
+
+fn is_box_path(string p) → bool {
+    return p.contains("alloc::boxed::") or p.contains("std::boxed::") or p.contains("Box::")
+}
+
+fn is_iter_path(string p) → bool {
+    return p.contains("core::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("core::slice::iter::") or p.contains("core::ops::range::")
+}
+
+fn is_mem_path(string p) → bool {
+    return p.contains("core::mem::") or p.contains("std::mem::")
+}
+
+fn is_float_math_or_bit_op(string p) → string ∪ none {
+    let string m ← method_tail_of(p)
+
+    if m ≡ "to_bits" or m ≡ "from_bits" or m ≡ "to_be_bytes" or m ≡ "to_le_bytes" or m ≡ "abs" or m ≡ "sqrt" or m ≡ "mul_add" or m ≡ "round_ties_even" or m ≡ "is_nan" or m ≡ "is_infinite" or m ≡ "is_finite" or m ≡ "is_sign_negative" or m ≡ "copysign" then return m
+
+    if (m ≡ "min" or m ≡ "max") and (p.contains("f32") or p.contains("f64") or p.contains("core::num::")) then return m
+
+    return null
+}
+
+fn is_int_intrinsic_op(string p) → string ∪ none {
+    let string m ← method_tail_of(p)
+
+    if m ≡ "add_with_overflow" or m ≡ "sub_with_overflow" or m ≡ "mul_with_overflow" then return m
+
+    if m ≡ "wrapping_add" or m ≡ "wrapping_sub" or m ≡ "wrapping_mul" or m ≡ "wrapping_neg" or m ≡ "wrapping_shl" or m ≡ "wrapping_shr" then return m
+
+    if m ≡ "checked_add" or m ≡ "checked_sub" or m ≡ "checked_mul" or m ≡ "checked_shl" or m ≡ "checked_shr" then return m
+
+    if m ≡ "saturating_add" or m ≡ "saturating_sub" or m ≡ "saturating_mul" then return m
+
+    if m ≡ "cast_signed" or m ≡ "cast_unsigned" or m ≡ "leading_zeros" or m ≡ "trailing_zeros" or m ≡ "count_ones" or m ≡ "swap_bytes" then return m
+
+    return null
+}
+
+fn is_common_trait_op(string p) → string ∪ none {
+    let string m ← method_tail_of(p)
+
+    if m ≡ "eq" or m ≡ "ne" or m ≡ "min" or m ≡ "max" or m ≡ "clamp" or m ≡ "clone" or m ≡ "default" or m ≡ "from" or m ≡ "into" or m ≡ "try_from" or m ≡ "deref" or m ≡ "deref_mut" or m ≡ "as_ref" then return m
+
+    return null
+}
+
+@ public
+fn classify_external_call(string raw_path, string fn_kind) → CallPlan {
+    let string p ← normalize_call_path(raw_path)
+
+    if is_nondeterministic_hash_iter_path(p) {
+        return CallPlan { category ← "hash_nondet", op ← method_tail_of(p), is_admitted ← false, fail_closed ← true, fail_reason ← REASON_NONDET_ITER }
+    }
+
+    if is_hint_must_use_path(p) {
+        return CallPlan { category ← "hint_must_use", op ← "must_use", is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_panic_helper_path(p) {
+        return CallPlan { category ← "panic_helper", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    let string ∪ none farg ← is_fmt_arg_ctor(p)
+
+    if farg ≢ null {
+        return CallPlan { category ← "fmt_arg", op ← farg, is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    let string ∪ none fargs ← is_fmt_arguments_ctor(p)
+
+    if fargs ≢ null {
+        return CallPlan { category ← "fmt_arguments", op ← fargs, is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_fmt_format_path(p) {
+        return CallPlan { category ← "fmt_format", op ← "format", is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    let string ∪ none fwrite ← is_fmt_write_path(p)
+
+    if fwrite ≢ null {
+        return CallPlan { category ← "fmt_write", op ← fwrite, is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_try_branch_path(p) {
+        return CallPlan { category ← "try_branch", op ← "branch", is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_from_residual_path(p) {
+        return CallPlan { category ← "try_from_residual", op ← "from_residual", is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_option_or_result_method(p) {
+        return CallPlan { category ← "opt_res", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_box_path(p) {
+        return CallPlan { category ← "box", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_btree_map_path(p) {
+        return CallPlan { category ← "btree_map", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_btree_set_path(p) {
+        return CallPlan { category ← "btree_set", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_hash_map_path(p) {
+        return CallPlan { category ← "hash_map", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_hash_set_path(p) {
+        return CallPlan { category ← "hash_set", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_string_or_str_path(p) {
+        return CallPlan { category ← "string", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_vec_or_slice_path(p) {
+        return CallPlan { category ← "vec_slice", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_iter_path(p) {
+        return CallPlan { category ← "iter", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_mem_path(p) {
+        return CallPlan { category ← "mem", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    let string ∪ none flt_op ← is_float_math_or_bit_op(p)
+
+    if flt_op ≢ null {
+        return CallPlan { category ← "float_op", op ← flt_op, is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    let string ∪ none int_op ← is_int_intrinsic_op(p)
+
+    if int_op ≢ null {
+        return CallPlan { category ← "int_op", op ← int_op, is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    let string ∪ none trait_op ← is_common_trait_op(p)
+
+    if trait_op ≢ null {
+        return CallPlan { category ← "common_trait", op ← trait_op, is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if fn_kind ≡ "trait_method" {
+        return CallPlan { category ← "trait_hook", op ← p, is_admitted ← false, fail_closed ← false, fail_reason ← "" }
+    }
+
+    return CallPlan { category ← "unsupported", op ← p, is_admitted ← false, fail_closed ← true, fail_reason ← REASON_UNSUPPORTED_CALL }
+}
+
+@ public
+fn is_admitted_stdlib_call_path(string raw_path) → bool {
+    let CallPlan plan ← classify_external_call(raw_path, "fun")
+    return plan.is_admitted
+}
+
+# CLEAN SEAM FOR #742 (traits & `FnMut` callbacks):
+# Clause/Dyn trait calls route through this single hook.
+@ public
+fn dispatch_trait_or_clause_call(CallRequest req) → CallOutcome {
+    let _ ? ← req
+    return unhandled_outcome()
+}
+
+# CLEAN SEAM FOR #743 (transparent foreign boundary types/calls):
+# Boundary-mapped external calls route through this single hook.
+@ public
+fn dispatch_boundary_call(CallRequest req) → CallOutcome {
+    let _ ? ← req
+    return unhandled_outcome()
+}
+
+fn bits_type_for_width(int bw) → string {
+    if bw ≡ 8 then return "b8"
+
+    if bw ≡ 16 then return "b16"
+
+    if bw ≡ 32 then return "b32"
+
+    if bw ≡ 64 then return "b64"
+
+    if bw ≡ 128 then return "b128"
+
+    return "b64"
+}
+
+fn assign_or_ignore(CallRequest req, string rhs_expr, list<string> helpers, bool saw_panic) → CallOutcome {
+    if req.dest_expr ≢ null {
+        return ok_lines_outcome(["§§ ← §"(req.indent, req.dest_expr, rhs_expr)], helpers, saw_panic)
+    }
+
+    return ok_lines_outcome(["§§"(req.indent, rhs_expr)], helpers, saw_panic)
+}
+
+fn lower_int_op(CallRequest req, string op) → CallOutcome {
+    let list<string> args ← req.arg_exprs
+    let string dty ← when req.dest_ty ≢ null then req.dest_ty.faber_type else "u32"
+    let int bw ← when req.dest_ty ≢ null and req.dest_ty.bit_width ≻ 0 then req.dest_ty.bit_width else 32
+    let string bty ← bits_type_for_width(bw)
+    let string sp ← req.indent
+
+    if (op ≡ "add_with_overflow" or op ≡ "sub_with_overflow" or op ≡ "mul_with_overflow") and args.length() ≽ 2 and req.dest_expr ≢ null {
+        mut string ety ← "i32"
+
+        if req.arg_tys.length() ≽ 1 {
+            ety ← req.arg_tys[0].faber_type
+        }
+
+        mut string sym ← "+"
+
+        if op ≡ "sub_with_overflow" {
+            sym ← "-"
+        }
+        elif op ≡ "mul_with_overflow" {
+            sym ← "*"
+        }
+
+        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+
+        if req.dest_ty ≢ null and req.dest_ty.tuple_elems.length() ≽ 2 {
+            let bool is_u ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].is_unsigned
+            let string w_name ← "ovw§"(sid)
+            let string f_name ← "ovf§"(sid)
+            let string qtuple ← when req.type_qual_prefix.length() ≻ 0 then "§.§"(req.type_qual_prefix, req.dest_ty.faber_type) else req.dest_ty.faber_type
+            mut string ov_expr ← "false"
+
+            if op ≡ "add_with_overflow" {
+                ov_expr ← when is_u then "(§ ≺ (§))"(w_name, args[0]) else "(((§) ≻ 0 and § ≺ (§)) or ((§) ≺ 0 and § ≻ (§)))"(args[1], w_name, args[0], args[1], w_name, args[0])
+            }
+            elif op ≡ "sub_with_overflow" {
+                ov_expr ← when is_u then "((§) ≺ (§))"(args[0], args[1]) else "(((§) ≺ 0 and § ≺ (§)) or ((§) ≻ 0 and § ≻ (§)))"(args[1], w_name, args[0], args[1], w_name, args[0])
+            }
+            else {
+                ov_expr ← when is_u then "((§) ≢ 0 and ((§ / (§)) ≢ (§)))"(args[0], w_name, args[0], args[1]) else "(((§) ≡ -1 and (§) ≺ 0 and § ≺ 0) or ((§) ≢ 0 and (§) ≢ -1 and ((§ / (§)) ≢ (§))))"(args[0], args[1], w_name, args[0], args[0], w_name, args[0], args[1])
+            }
+
+            return ok_lines_outcome(["§let § § ← ((§) § (§)) ↦ wrapping<§>"(sp, ety, w_name, args[0], sym, args[1], ety), "§let bool § ← §"(sp, f_name, ov_expr), "§§ ← § { f0 ← §, f1 ← § }"(sp, req.dest_expr, qtuple, w_name, f_name)], [], false)
+        }
+
+        let string ov_name ← "ov§"(sid)
+        return CallOutcome { handled ← true, ok ← true, lines ← ["§let trapping<§> § ← (§) § (§)"(sp, ety, ov_name, args[0], sym, args[1])], helpers_needed ← [], set_alias ← true, alias_expr ← ov_name, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← true, error ← null }
+    }
+
+    if args.length() ≽ 1 {
+        if op ≡ "wrapping_neg" {
+            return assign_or_ignore(req, "(-(§)) ↦ wrapping<§>"(args[0], dty), [], false)
+        }
+
+        if op ≡ "cast_signed" or op ≡ "cast_unsigned" {
+            return assign_or_ignore(req, "((§) ↦ §) ↦ §"(args[0], bty, dty), [], false)
+        }
+
+        if op ≡ "leading_zeros" {
+            return assign_or_ignore(req, "ci_leading_zeros((§) ↦ u64, §)"(args[0], bw), ["int_bits"], false)
+        }
+
+        if op ≡ "trailing_zeros" {
+            return assign_or_ignore(req, "ci_trailing_zeros((§) ↦ u64, §)"(args[0], bw), ["int_bits"], false)
+        }
+
+        if op ≡ "count_ones" {
+            return assign_or_ignore(req, "ci_count_ones((§) ↦ u64, §)"(args[0], bw), ["int_bits"], false)
+        }
+
+        if op ≡ "swap_bytes" {
+            return assign_or_ignore(req, "ci_swap_bytes((§) ↦ u64, §) ↦ wrapping<§>"(args[0], bw, dty), ["int_bits"], false)
+        }
+    }
+
+    if args.length() ≽ 2 {
+        if op ≡ "wrapping_add" {
+            return assign_or_ignore(req, "((§) + (§)) ↦ wrapping<§>"(args[0], args[1], dty), [], false)
+        }
+
+        if op ≡ "wrapping_sub" {
+            return assign_or_ignore(req, "((§) - (§)) ↦ wrapping<§>"(args[0], args[1], dty), [], false)
+        }
+
+        if op ≡ "wrapping_mul" {
+            return assign_or_ignore(req, "((§) * (§)) ↦ wrapping<§>"(args[0], args[1], dty), [], false)
+        }
+
+        if op ≡ "wrapping_shl" {
+            return assign_or_ignore(req, "(((§) ↦ §) ⇐ ((§) % §)) ↦ §"(args[0], bty, args[1], bw, dty), [], false)
+        }
+
+        if op ≡ "wrapping_shr" {
+            return assign_or_ignore(req, "(((§) ↦ §) ⇒ ((§) % §)) ↦ §"(args[0], bty, args[1], bw, dty), [], false)
+        }
+
+        if op ≡ "saturating_add" {
+            return assign_or_ignore(req, "((§) + (§)) ↦ saturating<§>"(args[0], args[1], dty), [], false)
+        }
+
+        if op ≡ "saturating_sub" {
+            return assign_or_ignore(req, "((§) - (§)) ↦ saturating<§>"(args[0], args[1], dty), [], false)
+        }
+
+        if op ≡ "saturating_mul" {
+            return assign_or_ignore(req, "((§) * (§)) ↦ saturating<§>"(args[0], args[1], dty), [], false)
+        }
+
+        if op ≡ "checked_add" or op ≡ "checked_sub" or op ≡ "checked_mul" or op ≡ "checked_shl" or op ≡ "checked_shr" {
+            mut string ety ← "i64"
+
+            if req.dest_ty ≢ null and req.dest_ty.elem_type ≢ null {
+                ety ← req.dest_ty.elem_type.faber_type
+            }
+            elif req.arg_tys.length() ≽ 1 {
+                ety ← req.arg_tys[0].faber_type
+            }
+
+            if op ≡ "checked_add" {
+                return assign_or_ignore(req, "((§) + (§)) ↦ trapping<§> ⊥ null"(args[0], args[1], ety), [], false)
+            }
+
+            if op ≡ "checked_sub" {
+                return assign_or_ignore(req, "((§) - (§)) ↦ trapping<§> ⊥ null"(args[0], args[1], ety), [], false)
+            }
+
+            if op ≡ "checked_mul" {
+                return assign_or_ignore(req, "((§) * (§)) ↦ trapping<§> ⊥ null"(args[0], args[1], ety), [], false)
+            }
+
+            let int ebw ← when req.dest_ty ≢ null and req.dest_ty.elem_type ≢ null and req.dest_ty.elem_type.bit_width ≻ 0 then req.dest_ty.elem_type.bit_width else 32
+            let string ebty ← bits_type_for_width(ebw)
+
+            if op ≡ "checked_shl" {
+                return assign_or_ignore(req, "when (§) ≺ § then (((§) ↦ §) ⇐ (§)) ↦ § else null"(args[1], ebw, args[0], ebty, args[1], ety), [], false)
+            }
+
+            return assign_or_ignore(req, "when (§) ≺ § then (((§) ↦ §) ⇒ (§)) ↦ § else null"(args[1], ebw, args[0], ebty, args[1], ety), [], false)
+        }
+    }
+
+    return unhandled_outcome()
+}
+
+fn lower_float_op(CallRequest req, string op) → CallOutcome {
+    let list<string> args ← req.arg_exprs
+    let string dty ← when req.dest_ty ≢ null then req.dest_ty.faber_type else "f64"
+
+    if args.length() ≺ 1 then return unhandled_outcome()
+
+    if op ≡ "to_bits" {
+        let string bty ← when dty ≡ "u32" then "b32" else "b64"
+        return assign_or_ignore(req, "((§) ↦ §) ↦ §"(args[0], bty, dty), [], false)
+    }
+
+    if op ≡ "from_bits" {
+        let string uty ← when dty ≡ "f32" then "u32" else "u64"
+        let string bty ← when dty ≡ "f32" then "b32" else "b64"
+        return assign_or_ignore(req, "(((§) ↦ §) ↦ §) ↦ §"(args[0], uty, bty, dty), [], false)
+    }
+
+    if op ≡ "to_be_bytes" {
+        let bool is_f32 ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≡ 32
+        return assign_or_ignore(req, when is_f32 then "ci_f32_to_be_bytes(§)"(args[0]) else "ci_f64_to_be_bytes(§)"(args[0]), ["float_bytes"], false)
+    }
+
+    if op ≡ "to_le_bytes" {
+        let bool is_f32 ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≡ 32
+        return assign_or_ignore(req, when is_f32 then "ci_f32_to_le_bytes(§)"(args[0]) else "ci_f64_to_le_bytes(§)"(args[0]), ["float_bytes"], false)
+    }
+
+    if op ≡ "abs" then return assign_or_ignore(req, "abs (§)"(args[0]), [], false)
+
+    if op ≡ "sqrt" then return assign_or_ignore(req, "√ (§)"(args[0]), [], false)
+
+    if op ≡ "round_ties_even" then return assign_or_ignore(req, "((§).round()) ↦ §"(args[0], dty), [], false)
+
+    if op ≡ "is_nan" then return assign_or_ignore(req, "(§).nan()"(args[0]), [], false)
+
+    if op ≡ "is_infinite" then return assign_or_ignore(req, "(§).infinite()"(args[0]), [], false)
+
+    if op ≡ "is_finite" then return assign_or_ignore(req, "(§).finite()"(args[0]), [], false)
+
+    if op ≡ "is_sign_negative" {
+        let bool is_f32 ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≡ 32
+        return assign_or_ignore(req, when is_f32 then "(((((§) ↦ b32) ↦ u32) ⇒ 31) ≢ 0)"(args[0]) else "(((((§) ↦ b64) ↦ u64) ⇒ 63) ≢ 0)"(args[0]), [], false)
+    }
+
+    if op ≡ "min" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "(§).minimum(§)"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "max" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "(§).maximum(§)"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "copysign" and args.length() ≽ 2 {
+        let bool is_f32 ← dty ≡ "f32"
+        return assign_or_ignore(req, when is_f32 then "ci_f32_copysign(§, §)"(args[0], args[1]) else "ci_f64_copysign(§, §)"(args[0], args[1]), ["float_bytes"], false)
+    }
+
+    if op ≡ "mul_add" and args.length() ≽ 3 {
+        return assign_or_ignore(req, "(§).fma(§, §)"(args[0], args[1], args[2]), [], false)
+    }
+
+    return unhandled_outcome()
+}
+
+fn lower_mem_op(CallRequest req, string op) → CallOutcome {
+    let list<string> args ← req.arg_exprs
+    let string sp ← req.indent
+
+    if op ≡ "replace" and args.length() ≽ 2 {
+        if req.dest_expr ≢ null {
+            return ok_lines_outcome(["§§ ← §"(sp, req.dest_expr, args[0]), "§§ ← §"(sp, args[0], args[1])], [], false)
+        }
+
+        return ok_lines_outcome(["§§ ← §"(sp, args[0], args[1])], [], false)
+    }
+
+    if op ≡ "take" and args.length() ≽ 1 {
+        let string dv ← when req.dest_ty ≢ null then type_lower.default_value_expr(req.dest_ty) else ""
+        let string def_expr ← when dv.length() ≻ 0 then dv else "pass"
+
+        if req.dest_expr ≢ null {
+            return ok_lines_outcome(["§§ ← §"(sp, req.dest_expr, args[0]), "§§ ← §"(sp, args[0], def_expr)], [], false)
+        }
+
+        return ok_lines_outcome(["§§ ← §"(sp, args[0], def_expr)], [], false)
+    }
+
+    if op ≡ "swap" and args.length() ≽ 2 {
+        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let string tmp ← "swp§"(sid)
+        return ok_lines_outcome(["§let _ § ← §"(sp, tmp, args[0]), "§§ ← §"(sp, args[0], args[1]), "§§ ← §"(sp, args[1], tmp)], [], false)
+    }
+
+    if op ≡ "discriminant" and args.length() ≽ 1 {
+        return ok_alias_outcome(args[0])
+    }
+
+    return unhandled_outcome()
+}
+
+fn lower_string_op(CallRequest req, string op) → CallOutcome {
+    let list<string> args ← req.arg_exprs
+    let string sp ← req.indent
+
+    if op ≡ "new" then return assign_or_ignore(req, «""», [], false)
+
+    if op ≡ "with_capacity" then return assign_or_ignore(req, «""», [], false)
+
+    if op ≡ "from" or op ≡ "to_string" or op ≡ "to_owned" or op ≡ "as_str" or op ≡ "clone" or op ≡ "deref" {
+        if args.length() ≽ 1 then return assign_or_ignore(req, args[0], [], false)
+    }
+
+    if op ≡ "push" and args.length() ≽ 2 {
+        return ok_lines_outcome(["§§ ← § + ci_char_to_string(§)"(sp, args[0], args[0], args[1])], ["fmt_helpers"], false)
+    }
+
+    if op ≡ "push_str" and args.length() ≽ 2 {
+        return ok_lines_outcome(["§§ ← § + §"(sp, args[0], args[0], args[1])], [], false)
+    }
+
+    if op ≡ "len" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "§.length() ↦ wrapping<u64>"(args[0]), [], false)
+    }
+
+    if op ≡ "is_empty" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "(§.length() ≡ 0)"(args[0]), [], false)
+    }
+
+    if op ≡ "starts_with" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§.starts_with(§)"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "ends_with" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§.ends_with(§)"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "contains" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§.contains(§)"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "replace" and args.length() ≽ 3 {
+        return assign_or_ignore(req, "§.replace(§, §)"(args[0], args[1], args[2]), [], false)
+    }
+
+    if op ≡ "trim" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "§.trim()"(args[0]), [], false)
+    }
+
+    if op ≡ "split" and args.length() ≽ 2 {
+        return ok_alias_outcome("§.split(§)"(args[0], args[1]))
+    }
+
+    if op ≡ "chars" and args.length() ≽ 1 {
+        return CallOutcome { handled ← true, ok ← true, lines ← [], helpers_needed ← ["str_helpers"], set_alias ← true, alias_expr ← "ci_str_chars(§)"(args[0]), set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
+    }
+
+    if op ≡ "bytes" and args.length() ≽ 1 {
+        return CallOutcome { handled ← true, ok ← true, lines ← [], helpers_needed ← ["str_helpers"], set_alias ← true, alias_expr ← "ci_str_bytes(§)"(args[0]), set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
+    }
+
+    if op ≡ "eq" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "((§) ≡ (§))"(args[0], args[1]), [], false)
+    }
+
+    return unhandled_outcome()
+}
+
+fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
+    let list<string> args ← req.arg_exprs
+    let string sp ← req.indent
+
+    if op ≡ "new" or op ≡ "with_capacity" then return assign_or_ignore(req, "[]", [], false)
+
+    if op ≡ "push" and args.length() ≽ 2 {
+        return ok_lines_outcome(["§§.append(§)"(sp, args[0], args[1])], [], false)
+    }
+
+    if op ≡ "pop" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "when §.length() ≡ 0 then null else §.pop()"(args[0], args[0]), [], false)
+    }
+
+    if op ≡ "clear" and args.length() ≽ 1 {
+        return ok_lines_outcome(["§§ ← []"(sp, args[0])], [], false)
+    }
+
+    if op ≡ "resize" and args.length() ≽ 3 {
+        return ok_lines_outcome(["§for ∞ while §.length() ≻ ((§) ↦ int) and §.length() ≻ 0 { let _ ? ← §.pop() }"(sp, args[0], args[1], args[0], args[0]), "§for ∞ while §.length() ≺ ((§) ↦ int) { §.append(§) }"(sp, args[0], args[1], args[0], args[2])], [], false)
+    }
+
+    if op ≡ "len" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "§.length() ↦ wrapping<u64>"(args[0]), [], false)
+    }
+
+    if op ≡ "is_empty" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "(§.length() ≡ 0)"(args[0]), [], false)
+    }
+
+    if op ≡ "first" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "when §.length() ≻ 0 then §[0] else null"(args[0], args[0]), [], false)
+    }
+
+    if op ≡ "last" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "when §.length() ≻ 0 then §[§.length() - 1] else null"(args[0], args[0], args[0]), [], false)
+    }
+
+    if op ≡ "get" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§.get((§) ↦ wrapping<int>)"(args[0], args[1]), [], false)
+    }
+
+    if (op ≡ "index" or op ≡ "index_mut") and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§[(§) ↦ wrapping<int>]"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "deref" or op ≡ "deref_mut" or op ≡ "as_slice" or op ≡ "as_mut_slice" {
+        if args.length() ≽ 1 then return ok_alias_outcome(args[0])
+    }
+
+    if op ≡ "to_vec" or op ≡ "clone" {
+        if args.length() ≽ 1 then return assign_or_ignore(req, "copy §"(args[0]), [], false)
+    }
+
+    if (op ≡ "extend" or op ≡ "extend_from_slice") and args.length() ≽ 2 {
+        return ok_lines_outcome(["§for from § let xe {"(sp, args[1]), "§    §.append(xe)"(sp, args[0]), "§}"(sp)], [], false)
+    }
+
+    if op ≡ "join" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§.join(§)"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "contains" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§.contains(§)"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "from_ref" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "[§]"(args[0]), [], false)
+    }
+
+    if op ≡ "iter" or op ≡ "into_iter" {
+        if args.length() ≽ 1 then return ok_alias_outcome(args[0])
+    }
+
+    return unhandled_outcome()
+}
+
+fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
+    let list<string> args ← req.arg_exprs
+    let string sp ← req.indent
+
+    if op ≡ "new" then return assign_or_ignore(req, "empty", [], false)
+
+    if op ≡ "get" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§.get(§)"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "contains_key" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§.has(§)"(args[0], args[1]), [], false)
+    }
+
+    let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+
+    if op ≡ "insert" and args.length() ≽ 3 {
+        if req.dest_expr ≢ null {
+            let string prev ← "prev§"(sid)
+            return ok_lines_outcome(["§let _ § ← §.get(§)"(sp, prev, args[0], args[1]), "§§.put(§, §)"(sp, args[0], args[1], args[2]), "§§ ← §"(sp, req.dest_expr, prev)], [], false)
+        }
+
+        return ok_lines_outcome(["§§.put(§, §)"(sp, args[0], args[1], args[2])], [], false)
+    }
+
+    if op ≡ "remove" and args.length() ≽ 2 {
+        if req.dest_expr ≢ null {
+            let string prev ← "rem§"(sid)
+            return ok_lines_outcome(["§let _ § ← §.get(§)"(sp, prev, args[0], args[1]), "§§.delete(§)"(sp, args[0], args[1]), "§§ ← §"(sp, req.dest_expr, prev)], [], false)
+        }
+
+        return ok_lines_outcome(["§§.delete(§)"(sp, args[0], args[1])], [], false)
+    }
+
+    if op ≡ "len" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "§.length() ↦ wrapping<u64>"(args[0]), [], false)
+    }
+
+    if op ≡ "is_empty" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "(§.length() ≡ 0)"(args[0]), [], false)
+    }
+
+    if op ≡ "clone" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "copy §"(args[0]), [], false)
+    }
+
+    if op ≡ "clear" and args.length() ≽ 1 {
+        return ok_lines_outcome(["§§ ← empty"(sp, args[0])], [], false)
+    }
+
+    if is_btree {
+        if op ≡ "keys" and args.length() ≽ 1 {
+            let string kname ← "bm_keys_§"(sid)
+            let string kty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(req.arg_tys[0].tuple_elems[0].faber_type) else "_"
+            return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §.keys()"(sp, kty, kname, args[0])], helpers_needed ← [], set_alias ← true, alias_expr ← kname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
+        }
+
+        if op ≡ "values" and args.length() ≽ 1 {
+            let string kname ← "bm_keys_§"(sid)
+            let string vname ← "bm_vals_§"(sid)
+            let string vkname ← "bm_k_§"(sid)
+            let string vvname ← "bm_v_§"(sid)
+            let string kty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(req.arg_tys[0].tuple_elems[0].faber_type) else "_"
+            let string vty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 2 then req.arg_tys[0].tuple_elems[1].faber_type else ""
+            let string vdecl ← when vty.length() ≻ 0 then "mut list<§> § ← []"(vty, vname) else "mut list<_> § ← []"(vname)
+            return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §.keys()"(sp, kty, kname, args[0]), "§§"(sp, vdecl), "§for from § let § {"(sp, kname, vkname), "§    let _ § ← §.get(§)"(sp, vvname, args[0], vkname), "§    if § ≢ null { §.append(§) }"(sp, vvname, vname, vvname), "§}"(sp)], helpers_needed ← [], set_alias ← true, alias_expr ← vname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
+        }
+    }
+
+    return unhandled_outcome()
+}
+
+fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
+    let list<string> args ← req.arg_exprs
+    let string sp ← req.indent
+
+    if op ≡ "new" then return assign_or_ignore(req, "empty", [], false)
+
+    if op ≡ "contains" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§.has(§)"(args[0], args[1]), [], false)
+    }
+
+    let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+
+    if op ≡ "insert" and args.length() ≽ 2 {
+        if req.dest_expr ≢ null {
+            let string had ← "had§"(sid)
+            return ok_lines_outcome(["§let bool § ← §.has(§)"(sp, had, args[0], args[1]), "§§.add(§)"(sp, args[0], args[1]), "§§ ← ¬ §"(sp, req.dest_expr, had)], [], false)
+        }
+
+        return ok_lines_outcome(["§§.add(§)"(sp, args[0], args[1])], [], false)
+    }
+
+    if op ≡ "remove" and args.length() ≽ 2 {
+        if req.dest_expr ≢ null {
+            let string had ← "had§"(sid)
+            return ok_lines_outcome(["§let bool § ← §.has(§)"(sp, had, args[0], args[1]), "§§.delete(§)"(sp, args[0], args[1]), "§§ ← §"(sp, req.dest_expr, had)], [], false)
+        }
+
+        return ok_lines_outcome(["§§.delete(§)"(sp, args[0], args[1])], [], false)
+    }
+
+    if op ≡ "len" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "§.length() ↦ wrapping<u64>"(args[0]), [], false)
+    }
+
+    if op ≡ "is_empty" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "(§.length() ≡ 0)"(args[0]), [], false)
+    }
+
+    if op ≡ "clone" and args.length() ≽ 1 {
+        return assign_or_ignore(req, "copy §"(args[0]), [], false)
+    }
+
+    if op ≡ "clear" and args.length() ≽ 1 {
+        return ok_lines_outcome(["§§ ← empty"(sp, args[0])], [], false)
+    }
+
+    if is_btree and (op ≡ "iter" or op ≡ "into_iter") and args.length() ≽ 1 {
+        let string sname ← "bs_items_§"(sid)
+        let string sty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(req.arg_tys[0].tuple_elems[0].faber_type) else "_"
+        return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §"(sp, sty, sname, args[0])], helpers_needed ← [], set_alias ← true, alias_expr ← sname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
+    }
+
+    return unhandled_outcome()
+}
+
+fn lower_opt_res_op(CallRequest req, string op) → CallOutcome {
+    let list<string> args ← req.arg_exprs
+    let string sp ← req.indent
+
+    if args.length() ≺ 1 then return unhandled_outcome()
+
+    if op ≡ "is_some" then return assign_or_ignore(req, "((§) ≢ null)"(args[0]), [], false)
+
+    if op ≡ "is_none" then return assign_or_ignore(req, "((§) ≡ null)"(args[0]), [], false)
+
+    if op ≡ "is_ok" then return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok { § ← true }"(sp, req.dest_expr ⁇ "_"), "§    case Err { § ← false }"(sp, req.dest_expr ⁇ "_"), "§}"(sp)], [], false)
+
+    if op ≡ "is_err" then return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok { § ← false }"(sp, req.dest_expr ⁇ "_"), "§    case Err { § ← true }"(sp, req.dest_expr ⁇ "_"), "§}"(sp)], [], false)
+
+    if op ≡ "cloned" or op ≡ "copied" or op ≡ "as_ref" or op ≡ "as_deref" or op ≡ "clone" {
+        return ok_alias_outcome(args[0])
+    }
+
+    if (op ≡ "unwrap" or op ≡ "expect") and args.length() ≽ 1 {
+        let string msg ← when op ≡ "expect" and args.length() ≽ 2 then args[1] else «"unwrap failed"»
+        let bool is_opt ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].kind ≡ "option"
+
+        if is_opt and req.dest_expr ≢ null {
+            return ok_lines_outcome(["§if (§) ≡ null { panic § }"(sp, args[0], msg), "§§ ← (§)!"(sp, req.dest_expr, args[0])], [], true)
+        }
+
+        if req.dest_expr ≢ null {
+            return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __uv { § ← __uv }"(sp, req.dest_expr), "§    case Err { panic § }"(sp, msg), "§}"(sp)], [], true)
+        }
+
+        return ok_lines_outcome(["§if (§) ≡ null { panic § }"(sp, args[0], msg)], [], true)
+    }
+
+    if op ≡ "unwrap_or" and args.length() ≽ 2 {
+        let bool is_opt ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].kind ≡ "option"
+
+        if is_opt {
+            return assign_or_ignore(req, "((§) ⁇ (§))"(args[0], args[1]), [], false)
+        }
+
+        if req.dest_expr ≢ null {
+            return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __uv { § ← __uv }"(sp, req.dest_expr), "§    case Err { § ← § }"(sp, req.dest_expr, args[1]), "§}"(sp)], [], false)
+        }
+    }
+
+    if op ≡ "unwrap_or_default" and args.length() ≽ 1 {
+        let string dv ← when req.dest_ty ≢ null then type_lower.default_value_expr(req.dest_ty) else "0"
+        let bool is_opt ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].kind ≡ "option"
+
+        if is_opt {
+            return assign_or_ignore(req, "((§) ⁇ §)"(args[0], when dv.length() ≻ 0 then dv else "0"), [], false)
+        }
+
+        if req.dest_expr ≢ null {
+            return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __uv { § ← __uv }"(sp, req.dest_expr), "§    case Err { § ← § }"(sp, req.dest_expr, when dv.length() ≻ 0 then dv else "0"), "§}"(sp)], [], false)
+        }
+    }
+
+    if op ≡ "ok_or" and args.length() ≽ 2 and req.dest_expr ≢ null {
+        return ok_lines_outcome(["§if (§) ≢ null {"(sp, args[0]), "§    § ← variant Ok { f0 ← (§)! }"(sp, req.dest_expr, args[0]), "§} else {"(sp), "§    § ← variant Err { f0 ← § }"(sp, req.dest_expr, args[1]), "§}"(sp)], [], false)
+    }
+
+    if op ≡ "ok" and req.dest_expr ≢ null {
+        return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __ov { § ← __ov }"(sp, req.dest_expr), "§    case Err { § ← null }"(sp, req.dest_expr), "§}"(sp)], [], false)
+    }
+
+    if op ≡ "err" and req.dest_expr ≢ null {
+        return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok { § ← null }"(sp, req.dest_expr), "§    case Err let __ev { § ← __ev }"(sp, req.dest_expr), "§}"(sp)], [], false)
+    }
+
+    return unhandled_outcome()
+}
+
+fn lower_common_trait_op(CallRequest req, string op) → CallOutcome {
+    let list<string> args ← req.arg_exprs
+
+    if args.length() ≺ 1 then return unhandled_outcome()
+
+    if op ≡ "eq" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "((§) ≡ (§))"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "ne" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "((§) ≢ (§))"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "min" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "when (§) ≼ (§) then (§) else (§)"(args[0], args[1], args[0], args[1]), [], false)
+    }
+
+    if op ≡ "max" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "when (§) ≽ (§) then (§) else (§)"(args[0], args[1], args[0], args[1]), [], false)
+    }
+
+    if op ≡ "clamp" and args.length() ≽ 3 {
+        return assign_or_ignore(req, "when (§) ≺ (§) then (§) else when (§) ≻ (§) then (§) else (§)"(args[0], args[1], args[1], args[0], args[2], args[2], args[0]), [], false)
+    }
+
+    if op ≡ "clone" or op ≡ "from" or op ≡ "into" or op ≡ "deref" or op ≡ "deref_mut" or op ≡ "as_ref" {
+        return assign_or_ignore(req, args[0], [], false)
+    }
+
+    if op ≡ "default" {
+        let string dv ← when req.dest_ty ≢ null then type_lower.default_value_expr(req.dest_ty) else ""
+
+        if dv.length() ≻ 0 then return assign_or_ignore(req, dv, [], false)
+    }
+
+    return unhandled_outcome()
+}
+
+@ public
+fn lower_external_call(CallRequest req) → CallOutcome {
+    let CallPlan plan ← classify_external_call(req.callee_path, req.fn_kind)
+
+    if plan.category ≡ "hash_nondet" {
+        return err_outcome(REASON_NONDET_ITER, req.callee_path, "nondeterministic hash collection iteration `§` is refused"(req.callee_path))
+    }
+
+    if plan.category ≡ "hint_must_use" and req.arg_exprs.length() ≽ 1 {
+        return assign_or_ignore(req, req.arg_exprs[0], [], false)
+    }
+
+    if plan.category ≡ "panic_helper" {
+        if req.strict_mode {
+            return err_outcome(REASON_NONTRIVIAL_UNWIND, req.fn_rust_path, "strict mode refuses panic helper `§`"(req.callee_path))
+        }
+
+        return ok_lines_outcome(["§panic \"checked overflow or assertion failed\""(req.indent)], [], true)
+    }
+
+    if plan.category ≡ "box" {
+        if (plan.op ≡ "new" or plan.op ≡ "as_ref" or plan.op ≡ "deref" or plan.op ≡ "deref_mut" or plan.op ≡ "clone") and req.arg_exprs.length() ≽ 1 {
+            return assign_or_ignore(req, req.arg_exprs[0], [], false)
+        }
+    }
+
+    if plan.category ≡ "int_op" {
+        return lower_int_op(req, plan.op)
+    }
+
+    if plan.category ≡ "float_op" {
+        return lower_float_op(req, plan.op)
+    }
+
+    if plan.category ≡ "mem" {
+        return lower_mem_op(req, plan.op)
+    }
+
+    if plan.category ≡ "string" {
+        return lower_string_op(req, plan.op)
+    }
+
+    if plan.category ≡ "vec_slice" {
+        return lower_vec_slice_op(req, plan.op)
+    }
+
+    if plan.category ≡ "btree_map" {
+        return lower_map_op(req, plan.op, true)
+    }
+
+    if plan.category ≡ "hash_map" {
+        return lower_map_op(req, plan.op, false)
+    }
+
+    if plan.category ≡ "btree_set" {
+        return lower_set_op(req, plan.op, true)
+    }
+
+    if plan.category ≡ "hash_set" {
+        return lower_set_op(req, plan.op, false)
+    }
+
+    if plan.category ≡ "opt_res" {
+        return lower_opt_res_op(req, plan.op)
+    }
+
+    if plan.category ≡ "common_trait" {
+        return lower_common_trait_op(req, plan.op)
+    }
+
+    if plan.category ≡ "trait_hook" {
+        let CallOutcome tr ← dispatch_trait_or_clause_call(req)
+
+        if tr.handled then return tr
+    }
+
+    let CallOutcome bd ← dispatch_boundary_call(req)
+
+    if bd.handled then return bd
+
+    return unhandled_outcome()
+}
+
+@ public
+fn render_fmt_expression(list<int> template_bytes, list<string> arg_exprs, list<string> arg_modes, list<string> arg_types, string item_name) → CallOutcome {
+    let lower_fmt.FmtTemplateResult decoded ← lower_fmt.decode_fmt_template(template_bytes, arg_modes, arg_types, item_name, null)
+
+    if ¬ decoded.ok {
+        let diagnostic.Diagnostic err ← decoded.error ⁇ ir_decode.lower_diag("malformed_fmt_template", item_name, null, "failed to decode core::fmt template")
+        return CallOutcome { handled ← true, ok ← false, lines ← [], helpers_needed ← [], set_alias ← false, alias_expr ← "", set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← err }
+    }
+
+    let string rendered ← lower_fmt.fmt_render_template_expr(decoded.pieces, arg_exprs)
+    return ok_alias_outcome(rendered)
+}
+
+@ public
+fn emit_needed_runtime_helpers(map<string, bool> needed) → list<string> {
+    mut list<string> out ← []
+
+    if needed.get("fmt_helpers") ⁇ false {
+        out.append("fn ci_hex_u32_raw(int v) → string {")
+        out.append(«    if v ≡ 0 then return "0"»)
+        out.append(«    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]»)
+        out.append("    mut int n ← v")
+        out.append("    mut list<string> digits_out ← []")
+        out.append("    for ∞ while n ≻ 0 {")
+        out.append("        digits_out.append(digits[n % 16])")
+        out.append("        n ← n / 16")
+        out.append("    }")
+        out.append("    mut list<string> rev ← []")
+        out.append("    let int cnt ← digits_out.length()")
+        out.append("    for exclusive cnt let i { rev.append(digits_out[cnt - 1 - i]) }")
+        out.append(«    return rev.join("")»)
+        out.append("}")
+        out.append("")
+        out.append("fn fmt_zero_pad(string text, int width) → string {")
+        out.append("    if text.length() ≽ width then return text")
+        out.append("    mut list<string> p ← []")
+        out.append(«    for exclusive (width - text.length()) { p.append("0") }»)
+        out.append("    p.append(text)")
+        out.append(«    return p.join("")»)
+        out.append("}")
+        out.append("")
+        out.append("fn ci_hex_i64(int v) → string {")
+        out.append("    let i64 w ← v ↦ wrapping<i64>")
+        out.append("    let int vi ← w ↦ int")
+        out.append("    if vi ≽ 0 then return ci_hex_u32_raw(vi)")
+        out.append("    let int lo ← vi % 4294967296")
+        out.append("    let int hi ← ((vi - lo) / 4294967296) + 4294967296")
+        out.append("    return ci_hex_u32_raw(hi) + fmt_zero_pad(ci_hex_u32_raw(lo), 8)")
+        out.append("}")
+        out.append("")
+        out.append("fn ci_hex_u64(u64 v) → string {")
+        out.append("    let i64 s ← v ↦ wrapping<i64>")
+        out.append("    return ci_hex_i64(s ↦ int)")
+        out.append("}")
+        out.append("")
+        out.append("fn fmt_hex_lower(int v) → string { return ci_hex_i64(v) }")
+        out.append("fn fmt_hex_upper(int v) → string { return ci_hex_i64(v).uppercase() }")
+        out.append("fn ci_char_to_string(u32 cp) → string {")
+        out.append("    do {")
+        out.append("        let char ch ← cp ↦ char via code")
+        out.append("        return ch ↦ string")
+        out.append("    }")
+        out.append("    catch err {")
+        out.append("        let _ ? ← err")
+        out.append(«        panic "invalid Unicode scalar"»)
+        out.append("    }")
+        out.append("}")
+        out.append("fn fmt_char_display(u32 cp) → string { return ci_char_to_string(cp) }")
+        out.append("fn fmt_debug_str(string raw) → string {")
+        out.append("    mut list<string> parts ← [«\"»]")
+        out.append("    let list<b8> bs ↤ raw")
+        out.append("    mut int start ← 0")
+        out.append("    for from bs at [i] let elem {")
+        out.append("        let int b ↤ elem ↦ u8")
+        out.append("        if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≡ 127 {")
+        out.append(«            if i ≻ start { parts.append(bs[start ‥ i] ↦ string ⊥ "") }»)
+        out.append(«            if b ≡ 9 { parts.append("\\t") } elif b ≡ 10 { parts.append("\\n") } elif b ≡ 13 { parts.append("\\r") } elif b ≡ 34 { parts.append("\\\"") } elif b ≡ 92 { parts.append("\\\\") } else { parts.append("\\x" + fmt_zero_pad(ci_hex_u32_raw(b), 2)) }»)
+        out.append("            start ← i + 1")
+        out.append("        }")
+        out.append("    }")
+        out.append(«    if start ≺ bs.length() { parts.append(bs[start ‥ bs.length()] ↦ string ⊥ "") }»)
+        out.append("    parts.append(«\"»)")
+        out.append(«    return parts.join("")»)
+        out.append("}")
+        out.append("fn fmt_debug_char(u32 cp) → string {")
+        out.append("    let int v ↤ cp")
+        out.append(«    if v ≡ 39 { return "'\\''" } elif v ≡ 92 { return "'\\\\'" } elif v ≡ 10 { return "'\\n'" } elif v ≡ 13 { return "'\\r'" } elif v ≡ 9 { return "'\\t'" }»)
+        out.append(«    return "'§'"(ci_char_to_string(cp))»)
+        out.append("}")
+    }
+
+    if needed.get("int_bits") ⁇ false {
+        out.append("fn ci_leading_zeros(u64 v, int bits) → u32 {")
+        out.append("    if v ≡ 0 then return bits ↦ u32")
+        out.append("    mut u64 n ← v")
+        out.append("    mut int cnt ← 0")
+        out.append("    for ∞ while n ≻ 0 {")
+        out.append("        cnt ↑")
+        out.append("        n ← n / 2")
+        out.append("    }")
+        out.append("    return (bits - cnt) ↦ u32")
+        out.append("}")
+        out.append("fn ci_trailing_zeros(u64 v, int bits) → u32 {")
+        out.append("    if v ≡ 0 then return bits ↦ u32")
+        out.append("    mut u64 n ← v")
+        out.append("    mut int tz ← 0")
+        out.append("    for ∞ while (n % 2) ≡ 0 {")
+        out.append("        tz ↑")
+        out.append("        n ← n / 2")
+        out.append("    }")
+        out.append("    return tz ↦ u32")
+        out.append("}")
+        out.append("fn ci_count_ones(u64 v, int bits) → u32 {")
+        out.append("    mut u64 n ← v")
+        out.append("    mut int ones ← 0")
+        out.append("    mut int i ← 0")
+        out.append("    for ∞ while i ≺ bits and n ≻ 0 {")
+        out.append("        if (n % 2) ≡ 1 { ones ↑ }")
+        out.append("        n ← n / 2")
+        out.append("        i ↑")
+        out.append("    }")
+        out.append("    return ones ↦ u32")
+        out.append("}")
+        out.append("fn ci_swap_bytes(u64 v, int bits) → u64 {")
+        out.append("    let int nbytes ← bits / 8")
+        out.append("    mut u64 res ← 0")
+        out.append("    mut u64 src ← v")
+        out.append("    for exclusive nbytes {")
+        out.append("        res ← (res * 256) + (src % 256)")
+        out.append("        src ← src / 256")
+        out.append("    }")
+        out.append("    return res")
+        out.append("}")
+    }
+
+    if needed.get("float_bytes") ⁇ false {
+        out.append("fn ci_f32_to_le_bytes(f32 x) → list<u8> {")
+        out.append("    let u32 bits ← (x ↦ b32) ↦ u32")
+        out.append("    return [(bits % 256) ↦ u8, ((bits / 256) % 256) ↦ u8, ((bits / 65536) % 256) ↦ u8, ((bits / 16777216) % 256) ↦ u8]")
+        out.append("}")
+        out.append("fn ci_f32_to_be_bytes(f32 x) → list<u8> {")
+        out.append("    let list<u8> b ← ci_f32_to_le_bytes(x)")
+        out.append("    return [b[3], b[2], b[1], b[0]]")
+        out.append("}")
+        out.append("fn ci_f64_to_le_bytes(f64 x) → list<u8> {")
+        out.append("    mut u64 bits ← (x ↦ b64) ↦ u64")
+        out.append("    mut list<u8> out ← []")
+        out.append("    for exclusive 8 {")
+        out.append("        out.append((bits % 256) ↦ u8)")
+        out.append("        bits ← bits / 256")
+        out.append("    }")
+        out.append("    return out")
+        out.append("}")
+        out.append("fn ci_f64_to_be_bytes(f64 x) → list<u8> {")
+        out.append("    let list<u8> b ← ci_f64_to_le_bytes(x)")
+        out.append("    return [b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]]")
+        out.append("}")
+        out.append("fn ci_f32_copysign(f32 mag, f32 sgn) → f32 {")
+        out.append("    let b32 m ← (mag ↦ b32) ∧ ((0x7fff_ffff ↦ u32) ↦ b32)")
+        out.append("    let b32 s ← (sgn ↦ b32) ∧ ((0x8000_0000 ↦ u32) ↦ b32)")
+        out.append("    return (m ∨ s) ↦ f32")
+        out.append("}")
+        out.append("fn ci_f64_copysign(f64 mag, f64 sgn) → f64 {")
+        out.append("    let b64 m ← (mag ↦ b64) ∧ ((0x7fff_ffff_ffff_ffff ↦ u64) ↦ b64)")
+        out.append("    let b64 s ← (sgn ↦ b64) ∧ ((0x8000_0000_0000_0000 ↦ u64) ↦ b64)")
+        out.append("    return (m ∨ s) ↦ f64")
+        out.append("}")
+    }
+
+    if needed.get("str_helpers") ⁇ false {
+        out.append("fn ci_str_bytes(string s) → list<u8> {")
+        out.append("    let list<b8> bs ↤ s")
+        out.append("    mut list<u8> out ← []")
+        out.append("    for from bs let elem {")
+        out.append("        out.append(elem ↦ u8)")
+        out.append("    }")
+        out.append("    return out")
+        out.append("}")
+        out.append("fn ci_str_chars(string s) → list<u32> {")
+        out.append("    let list<b8> bs ↤ s")
+        out.append("    let int n ← bs.length()")
+        out.append("    mut list<u32> out ← []")
+        out.append("    mut int i ← 0")
+        out.append("    for ∞ while i ≺ n {")
+        out.append("        let int b0 ↤ bs[i] ↦ u8")
+        out.append("        if b0 ≺ 0x80 {")
+        out.append("            out.append(b0 ↦ wrapping<u32>)")
+        out.append("            i ← i + 1")
+        out.append("        }")
+        out.append("        elif b0 ≺ 0xe0 and i + 1 ≺ n {")
+        out.append("            let int b1 ↤ bs[i + 1] ↦ u8")
+        out.append("            out.append(((b0 % 32) * 64 + (b1 % 64)) ↦ wrapping<u32>)")
+        out.append("            i ← i + 2")
+        out.append("        }")
+        out.append("        elif b0 ≺ 0xf0 and i + 2 ≺ n {")
+        out.append("            let int b1 ↤ bs[i + 1] ↦ u8")
+        out.append("            let int b2 ↤ bs[i + 2] ↦ u8")
+        out.append("            out.append(((b0 % 16) * 4096 + (b1 % 64) * 64 + (b2 % 64)) ↦ wrapping<u32>)")
+        out.append("            i ← i + 3")
+        out.append("        }")
+        out.append("        elif i + 3 ≺ n {")
+        out.append("            let int b1 ↤ bs[i + 1] ↦ u8")
+        out.append("            let int b2 ↤ bs[i + 2] ↦ u8")
+        out.append("            let int b3 ↤ bs[i + 3] ↦ u8")
+        out.append("            out.append(((b0 % 8) * 262144 + (b1 % 64) * 4096 + (b2 % 64) * 64 + (b3 % 64)) ↦ wrapping<u32>)")
+        out.append("            i ← i + 4")
+        out.append("        }")
+        out.append("        else {")
+        out.append("            i ← i + 1")
+        out.append("        }")
+        out.append("    }")
+        out.append("    return out")
+        out.append("}")
+    }
+
+    return out
+}

@@ -312,6 +312,7 @@ fn fmt_escape_faber_str(string raw) → string {
     return parts.join("")
 }
 
+@ public
 fn fmt_escape_template_text(string raw) → string {
     mut list<string> parts ← empty
     let list<b8> bytes ↤ raw
@@ -977,7 +978,7 @@ fn fmt_render_arg_expr(FmtSpec spec, string raw_expr) → string {
     let string base_ty ← spec.arg_type
 
     if spec.kind ≡ "lower_hex" {
-        let string hex_expr ← "fmt_hex_lower(§ ↦ int)"(raw_expr)
+        let string hex_expr ← when base_ty ≡ "u64" then "ci_hex_u64(§)"(raw_expr) else "fmt_hex_lower(§ ↦ int)"(raw_expr)
 
         if spec.zero_pad_width ≻ 0 {
             return "fmt_zero_pad(§, §)"(hex_expr, spec.zero_pad_width)
@@ -987,7 +988,7 @@ fn fmt_render_arg_expr(FmtSpec spec, string raw_expr) → string {
     }
 
     if spec.kind ≡ "upper_hex" {
-        let string hex_expr ← "fmt_hex_upper(§ ↦ int)"(raw_expr)
+        let string hex_expr ← when base_ty ≡ "u64" then "ci_hex_u64(§).uppercase()"(raw_expr) else "fmt_hex_upper(§ ↦ int)"(raw_expr)
 
         if spec.zero_pad_width ≻ 0 {
             return "fmt_zero_pad(§, §)"(hex_expr, spec.zero_pad_width)
@@ -1026,6 +1027,7 @@ fn fmt_render_arg_expr(FmtSpec spec, string raw_expr) → string {
     return raw_expr
 }
 
+@ public
 fn fmt_render_template_expr(list<FmtPiece> pieces, list<string> arg_exprs) → string {
     if pieces.length() ≡ 0 {
         return «""»

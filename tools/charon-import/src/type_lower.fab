@@ -43,6 +43,9 @@ const string REASON_GENERIC_TYPE = "generic_type_unsupported"
 const string REASON_UNSUPPORTED_TYPE = "unsupported_type"
 
 @ public
+const string REASON_NONDET_ITER = "nondeterministic_iteration_forbidden"
+
+@ public
 class FaberType {
     let string kind
     let string faber_type
@@ -298,7 +301,11 @@ fn default_value_expr(FaberType ty) → string {
 
     if ty.kind ≡ "array" or ty.kind ≡ "slice" then return "[]"
 
+    if ty.kind ≡ "btree_map" or ty.kind ≡ "hash_map" or ty.kind ≡ "btree_set" or ty.kind ≡ "hash_set" then return "empty"
+
     if ty.kind ≡ "option" then return "null"
+
+    if ty.kind ≡ "fmt_carrier" or ty.kind ≡ "iter_carrier" then return "pass"
 
     if ty.is_unit then return "pass"
 
@@ -380,24 +387,143 @@ fn ensure_tuple_class(mut TypeRegistry reg, list<FaberType> elems) → FaberType
     return FaberType { kind ← "tuple", faber_type ← tname, rust_type ← "(§)"(rust_parts.join(", ")), def_id ← -1, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← elems.length(), elem_type ← null, tuple_elems ← elems, module_key ← "" }
 }
 
+fn strip_adt_path(string path) → string {
+    return ir_decode.strip_inst_suffix(path)
+}
+
 fn is_option_path(string path) → bool {
-    return path ≡ "core::option::Option" or path ≡ "std::option::Option"
+    let string p ← strip_adt_path(path)
+    return p ≡ "core::option::Option" or p ≡ "std::option::Option"
 }
 
 fn is_result_path(string path) → bool {
-    return path ≡ "core::result::Result" or path ≡ "std::result::Result"
+    let string p ← strip_adt_path(path)
+    return p ≡ "core::result::Result" or p ≡ "std::result::Result"
+}
+
+fn is_control_flow_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "core::ops::control_flow::ControlFlow" or p ≡ "std::ops::control_flow::ControlFlow"
+}
+
+fn is_infallible_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "core::convert::Infallible" or p ≡ "std::convert::Infallible"
 }
 
 fn is_box_builtin(ir_decode.IrType ir_ty, string path) → bool {
-    return ir_ty.builtin ≡ "Box" or path ≡ "alloc::boxed::Box" or path ≡ "std::boxed::Box"
+    let string p ← strip_adt_path(path)
+    return ir_ty.builtin ≡ "Box" or p ≡ "alloc::boxed::Box" or p ≡ "std::boxed::Box"
 }
 
 fn is_vec_path(string path) → bool {
-    return path ≡ "alloc::vec::Vec" or path ≡ "std::vec::Vec"
+    let string p ← strip_adt_path(path)
+    return p ≡ "alloc::vec::Vec" or p ≡ "std::vec::Vec"
 }
 
 fn is_string_path(string path) → bool {
-    return path ≡ "alloc::string::String" or path ≡ "std::string::String"
+    let string p ← strip_adt_path(path)
+    return p ≡ "alloc::string::String" or p ≡ "std::string::String"
+}
+
+fn is_btree_map_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "alloc::collections::btree::map::BTreeMap" or p ≡ "std::collections::btree_map::BTreeMap"
+}
+
+fn is_btree_set_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "alloc::collections::btree::set::BTreeSet" or p ≡ "std::collections::btree_set::BTreeSet"
+}
+
+fn is_hash_map_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "std::collections::hash::map::HashMap" or p ≡ "std::collections::hash_map::HashMap"
+}
+
+fn is_hash_set_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "std::collections::hash::set::HashSet" or p ≡ "std::collections::hash_set::HashSet"
+}
+
+@ public
+fn is_nondet_hash_iter_type_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p.contains("::hash::map::Iter") or p.contains("::hash::map::Keys") or p.contains("::hash::map::Values") or p.contains("::hash::map::IntoIter") or p.contains("::hash::map::IntoKeys") or p.contains("::hash::map::IntoValues") or p.contains("::hash::map::Drain") or p.contains("::hash::set::Iter") or p.contains("::hash::set::IntoIter") or p.contains("::hash::set::Drain") or p.contains("::hash_map::Iter") or p.contains("::hash_map::Keys") or p.contains("::hash_map::Values") or p.contains("::hash_map::IntoIter") or p.contains("::hash_set::Iter") or p.contains("::hash_set::IntoIter")
+}
+
+fn is_fmt_carrier_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "core::fmt::Arguments" or p ≡ "core::fmt::rt::Argument" or p ≡ "core::fmt::Formatter" or p ≡ "core::fmt::Error" or p ≡ "std::fmt::Arguments" or p ≡ "std::fmt::Formatter" or p ≡ "std::fmt::Error" or p.contains("core::fmt::rt::")
+}
+
+fn is_range_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "core::ops::range::Range" or p ≡ "std::ops::range::Range" or p ≡ "core::ops::range::RangeInclusive" or p ≡ "std::ops::range::RangeInclusive" or p ≡ "core::ops::range::RangeTo" or p ≡ "core::ops::range::RangeFrom" or p ≡ "core::ops::range::RangeFull"
+}
+
+fn is_iter_carrier_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p.contains("core::slice::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("alloc::collections::btree::map::Iter") or p.contains("alloc::collections::btree::map::Keys") or p.contains("alloc::collections::btree::map::Values") or p.contains("alloc::collections::btree::map::IntoIter") or p.contains("alloc::collections::btree::set::Iter") or p.contains("alloc::collections::btree::set::IntoIter") or p.contains("core::iter::adapters::") or p.contains("core::str::iter::") or p.contains("core::str::pattern::") or p.contains("core::array::iter::")
+}
+
+fn is_std_marker_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "alloc::alloc::Global" or p ≡ "std::collections::hash::random::RandomState" or p ≡ "core::marker::PhantomData" or p ≡ "core::alloc::Layout" or p.contains("::closure") or p.contains("::call_mut")
+}
+
+fn effective_adt_type_args(mut ir_decode.IrEnv env, ir_decode.IrType ir_ty) → list<ir_decode.IrType> {
+    if ir_ty.type_args.length() ≻ 0 then return ir_ty.type_args
+
+    if ir_ty.adt_def_id ≽ 0 {
+        let ir_decode.IrTypeDecl ∪ none td ← ir_decode.get_type_decl(mut env, ir_ty.adt_def_id)
+
+        if td ≢ null and td.inst_type_args.length() ≻ 0 {
+            return td.inst_type_args
+        }
+    }
+
+    return []
+}
+
+fn ensure_synthetic_union(mut TypeRegistry reg, int def_id, string rpath, string fname, string v0_name, FaberType ∪ none v0_ty, string v1_name, FaberType ∪ none v1_ty) → FaberType {
+    let string dkey ← "§"(def_id)
+
+    if ¬ reg.by_faber_name.has(fname) {
+        mut list<LoweredField> v0f ← []
+
+        if v0_ty ≢ null and ¬ v0_ty.is_unit and ¬ v0_ty.is_never {
+            v0f.append(LoweredField { index ← 0, rust_name ← "_0", faber_name ← "f0", ty ← v0_ty, is_positional ← true })
+        }
+
+        mut list<LoweredField> v1f ← []
+
+        if v1_ty ≢ null and ¬ v1_ty.is_unit and ¬ v1_ty.is_never {
+            v1f.append(LoweredField { index ← 0, rust_name ← "_0", faber_name ← "f0", ty ← v1_ty, is_positional ← true })
+        }
+
+        let LoweredVariant v0 ← LoweredVariant { variant_id ← 0, discriminant ← "0", rust_name ← v0_name, faber_name ← v0_name, kind ← when v0f.length() ≻ 0 then "tuple" else "unit", fields ← v0f }
+        let LoweredVariant v1 ← LoweredVariant { variant_id ← 1, discriminant ← "1", rust_name ← v1_name, faber_name ← v1_name, kind ← when v1f.length() ≻ 0 then "tuple" else "unit", fields ← v1f }
+        let LoweredAdt adt ← LoweredAdt { def_id ← def_id, typed_id ← "type:§"(def_id), rust_path ← rpath, faber_name ← fname, adt_kind ← "enum", struct_kind ← "named", is_public ← true, is_recursive ← false, module_key ← "types", fields ← [], variants ← [v0, v1] }
+        reg.by_faber_name[fname] ← adt
+        reg.adts.append(adt)
+    }
+
+    if def_id ≽ 0 and ¬ reg.by_def_id.has(dkey) {
+        reg.by_def_id[dkey] ← reg.by_faber_name[fname]
+    }
+
+    mut list<FaberType> telems ← []
+
+    if v0_ty ≢ null {
+        telems.append(v0_ty)
+    }
+
+    if v1_ty ≢ null {
+        telems.append(v1_ty)
+    }
+
+    return FaberType { kind ← "result", faber_type ← fname, rust_type ← rpath, def_id ← def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← v0_ty, tuple_elems ← telems, module_key ← "types" }
 }
 
 @ public
@@ -499,18 +625,44 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
     }
 
     if ir_ty.kind ≡ "adt" {
-        let string tpath ← when env.type_paths.has("§"(ir_ty.adt_def_id)) then env.type_paths["§"(ir_ty.adt_def_id)] else ""
+        mut string tpath ← when env.type_paths.has("§"(ir_ty.adt_def_id)) then env.type_paths["§"(ir_ty.adt_def_id)] else ""
+
+        if tpath.length() ≡ 0 and ir_ty.adt_def_id ≽ 0 {
+            let ir_decode.IrTypeDecl ∪ none td_fb ← ir_decode.get_type_decl(mut env, ir_ty.adt_def_id)
+
+            if td_fb ≢ null {
+                tpath ← td_fb.meta.rust_path
+            }
+        }
 
         if is_interior_mutable_path(tpath) {
             return TypeLowerResult { ty ← null, error ← ir_decode.lower_diag(REASON_SHARED_MUTATION, item_ctx, null, "interior mutability type `§` is not supported"(tpath)) }
         }
 
+        if is_nondet_hash_iter_type_path(tpath) {
+            return TypeLowerResult { ty ← null, error ← ir_decode.lower_diag(REASON_NONDET_ITER, item_ctx, null, "nondeterministic hash collection iterator `§` is refused"(tpath)) }
+        }
+
+        if is_infallible_path(tpath) {
+            return TypeLowerResult { ty ← never_type(), error ← null }
+        }
+
+        if is_fmt_carrier_path(tpath) {
+            return TypeLowerResult { ty ← FaberType { kind ← "fmt_carrier", faber_type ← "string", rust_type ← tpath, def_id ← ir_ty.adt_def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← [], module_key ← "" }, error ← null }
+        }
+
+        if is_iter_carrier_path(tpath) or is_std_marker_path(tpath) {
+            return TypeLowerResult { ty ← FaberType { kind ← "iter_carrier", faber_type ← "void", rust_type ← tpath, def_id ← ir_ty.adt_def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← true, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← [], module_key ← "" }, error ← null }
+        }
+
+        let list<ir_decode.IrType> eff_targs ← effective_adt_type_args(mut env, ir_ty)
+
         if is_box_builtin(ir_ty, tpath) {
-            if ir_ty.type_args.length() ≺ 1 {
+            if eff_targs.length() ≺ 1 {
                 return TypeLowerResult { ty ← null, error ← ir_decode.lower_diag(REASON_UNSUPPORTED_FIELD, item_ctx, null, "Box<T> missing inner type argument") }
             }
 
-            let TypeLowerResult inner ← lower_type(mut env, mut reg, ir_ty.type_args[0], allow_raw_ptr, item_ctx)
+            let TypeLowerResult inner ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
 
             if inner.error ≢ null or inner.ty ≡ null {
                 return inner
@@ -520,8 +672,8 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
             return TypeLowerResult { ty ← FaberType { kind ← it.kind, faber_type ← it.faber_type, rust_type ← "Box<§>"(it.rust_type), def_id ← it.def_id, is_unsigned ← it.is_unsigned, is_float ← it.is_float, is_bool ← it.is_bool, is_char ← it.is_char, is_str ← it.is_str, is_unit ← it.is_unit, is_never ← it.is_never, is_mut ← it.is_mut, is_boxed ← true, is_ref ← false, is_copy ← false, bit_width ← it.bit_width, array_len ← it.array_len, elem_type ← it.elem_type, tuple_elems ← it.tuple_elems, module_key ← it.module_key }, error ← null }
         }
 
-        if is_vec_path(tpath) and ir_ty.type_args.length() ≽ 1 {
-            let TypeLowerResult inner ← lower_type(mut env, mut reg, ir_ty.type_args[0], allow_raw_ptr, item_ctx)
+        if is_vec_path(tpath) and eff_targs.length() ≽ 1 {
+            let TypeLowerResult inner ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
 
             if inner.error ≢ null or inner.ty ≡ null {
                 return inner
@@ -535,8 +687,60 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
             return TypeLowerResult { ty ← make_scalar_type("str", "string", "String", false, false, false, false, true, 0), error ← null }
         }
 
-        if is_option_path(tpath) and ir_ty.type_args.length() ≡ 1 {
-            let TypeLowerResult inner ← lower_type(mut env, mut reg, ir_ty.type_args[0], allow_raw_ptr, item_ctx)
+        if is_btree_map_path(tpath) and eff_targs.length() ≽ 2 {
+            let TypeLowerResult kr ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
+            let FaberType ∪ none k_opt ← kr.ty
+
+            if kr.error ≢ null or k_opt ≡ null then return kr
+
+            let TypeLowerResult vr ← lower_type(mut env, mut reg, eff_targs[1], allow_raw_ptr, item_ctx)
+            let FaberType ∪ none v_opt ← vr.ty
+
+            if vr.error ≢ null or v_opt ≡ null then return vr
+
+            let FaberType kt ← k_opt
+            let FaberType vt ← v_opt
+            return TypeLowerResult { ty ← FaberType { kind ← "btree_map", faber_type ← "map<§, §>"(kt.faber_type, vt.faber_type), rust_type ← "BTreeMap<§, §>"(kt.rust_type, vt.rust_type), def_id ← -1, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← vt, tuple_elems ← [kt, vt], module_key ← "" }, error ← null }
+        }
+
+        if is_hash_map_path(tpath) and eff_targs.length() ≽ 2 {
+            let TypeLowerResult kr ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
+            let FaberType ∪ none k_opt ← kr.ty
+
+            if kr.error ≢ null or k_opt ≡ null then return kr
+
+            let TypeLowerResult vr ← lower_type(mut env, mut reg, eff_targs[1], allow_raw_ptr, item_ctx)
+            let FaberType ∪ none v_opt ← vr.ty
+
+            if vr.error ≢ null or v_opt ≡ null then return vr
+
+            let FaberType kt ← k_opt
+            let FaberType vt ← v_opt
+            return TypeLowerResult { ty ← FaberType { kind ← "hash_map", faber_type ← "map<§, §>"(kt.faber_type, vt.faber_type), rust_type ← "HashMap<§, §>"(kt.rust_type, vt.rust_type), def_id ← -1, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← vt, tuple_elems ← [kt, vt], module_key ← "" }, error ← null }
+        }
+
+        if is_btree_set_path(tpath) and eff_targs.length() ≽ 1 {
+            let TypeLowerResult er ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
+            let FaberType ∪ none e_opt ← er.ty
+
+            if er.error ≢ null or e_opt ≡ null then return er
+
+            let FaberType et ← e_opt
+            return TypeLowerResult { ty ← FaberType { kind ← "btree_set", faber_type ← "set<§>"(et.faber_type), rust_type ← "BTreeSet<§>"(et.rust_type), def_id ← -1, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← et, tuple_elems ← [et], module_key ← "" }, error ← null }
+        }
+
+        if is_hash_set_path(tpath) and eff_targs.length() ≽ 1 {
+            let TypeLowerResult er ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
+            let FaberType ∪ none e_opt ← er.ty
+
+            if er.error ≢ null or e_opt ≡ null then return er
+
+            let FaberType et ← e_opt
+            return TypeLowerResult { ty ← FaberType { kind ← "hash_set", faber_type ← "set<§>"(et.faber_type), rust_type ← "HashSet<§>"(et.rust_type), def_id ← -1, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← et, tuple_elems ← [et], module_key ← "" }, error ← null }
+        }
+
+        if is_option_path(tpath) and eff_targs.length() ≡ 1 {
+            let TypeLowerResult inner ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
 
             if inner.error ≢ null or inner.ty ≡ null {
                 return inner
@@ -546,15 +750,15 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
             return TypeLowerResult { ty ← FaberType { kind ← "option", faber_type ← "§ ∪ none"(it.faber_type), rust_type ← "Option<§>"(it.rust_type), def_id ← ir_ty.adt_def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← it.is_copy, bit_width ← 0, array_len ← 0, elem_type ← it, tuple_elems ← [], module_key ← "" }, error ← null }
         }
 
-        if is_result_path(tpath) and ir_ty.type_args.length() ≡ 2 {
-            let TypeLowerResult ok_r ← lower_type(mut env, mut reg, ir_ty.type_args[0], allow_raw_ptr, item_ctx)
+        if is_result_path(tpath) and eff_targs.length() ≽ 2 {
+            let TypeLowerResult ok_r ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
             let FaberType ∪ none ok_opt ← ok_r.ty
 
             if ok_r.error ≢ null or ok_opt ≡ null {
                 return ok_r
             }
 
-            let TypeLowerResult err_r ← lower_type(mut env, mut reg, ir_ty.type_args[1], allow_raw_ptr, item_ctx)
+            let TypeLowerResult err_r ← lower_type(mut env, mut reg, eff_targs[1], allow_raw_ptr, item_ctx)
             let FaberType ∪ none err_opt ← err_r.ty
 
             if err_r.error ≢ null or err_opt ≡ null {
@@ -563,8 +767,45 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
 
             let FaberType ok_t ← ok_opt
             let FaberType err_t ← err_opt
-            let string rname ← "Result_§_§"(sanitize_ident(ok_t.faber_type, "Ok"), sanitize_ident(err_t.faber_type, "Err"))
-            return TypeLowerResult { ty ← FaberType { kind ← "result", faber_type ← rname, rust_type ← "Result<§, §>"(ok_t.rust_type, err_t.rust_type), def_id ← ir_ty.adt_def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← ok_t, tuple_elems ← [ok_t, err_t], module_key ← "" }, error ← null }
+            let string ok_tag ← when ok_t.is_never then "Never" else sanitize_ident(ok_t.faber_type, "Ok")
+            let string err_tag ← when err_t.is_never then "Never" else sanitize_ident(err_t.faber_type, "Err")
+            let string rname ← "Result_§_§"(ok_tag, err_tag)
+            return TypeLowerResult { ty ← ensure_synthetic_union(mut reg, ir_ty.adt_def_id, "Result<§, §>"(ok_t.rust_type, err_t.rust_type), rname, "Ok", ok_t, "Err", err_t), error ← null }
+        }
+
+        if is_control_flow_path(tpath) and eff_targs.length() ≽ 2 {
+            let TypeLowerResult br_r ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
+            let FaberType ∪ none br_opt ← br_r.ty
+
+            if br_r.error ≢ null or br_opt ≡ null {
+                return br_r
+            }
+
+            let TypeLowerResult co_r ← lower_type(mut env, mut reg, eff_targs[1], allow_raw_ptr, item_ctx)
+            let FaberType ∪ none co_opt ← co_r.ty
+
+            if co_r.error ≢ null or co_opt ≡ null {
+                return co_r
+            }
+
+            let FaberType br_t ← br_opt
+            let FaberType co_t ← co_opt
+            let string cname ← "ControlFlow_§_§"(sanitize_ident(br_t.faber_type, "B"), sanitize_ident(co_t.faber_type, "C"))
+            return TypeLowerResult { ty ← ensure_synthetic_union(mut reg, ir_ty.adt_def_id, "ControlFlow<§, §>"(br_t.rust_type, co_t.rust_type), cname, "Continue", co_t, "Break", br_t), error ← null }
+        }
+
+        if is_range_path(tpath) {
+            mut FaberType bound_t ← make_scalar_type("scalar", "u64", "usize", true, false, false, false, false, reg.pointer_width)
+
+            if eff_targs.length() ≽ 1 {
+                let TypeLowerResult br ← lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
+
+                if br.ty ≢ null {
+                    bound_t ← br.ty
+                }
+            }
+
+            return TypeLowerResult { ty ← FaberType { kind ← "range", faber_type ← "list<§>"(bound_t.faber_type), rust_type ← tpath, def_id ← ir_ty.adt_def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← bound_t, tuple_elems ← [bound_t], module_key ← "" }, error ← null }
         }
 
         if ir_ty.type_args.length() ≻ 0 {
@@ -1007,14 +1248,36 @@ fn render_adt_decl(LoweredAdt adt, map<string, string> qualifier_by_def_id) → 
 
 @ public
 fn qualify_type_name(FaberType ty, map<string, string> qualifier_by_def_id) → string {
-    if ty.kind ≡ "array" or ty.kind ≡ "slice" {
+    if ty.kind ≡ "array" or ty.kind ≡ "slice" or ty.kind ≡ "range" {
         if ty.elem_type ≢ null {
             return "list<§>"(qualify_type_name(ty.elem_type, qualifier_by_def_id))
         }
     }
 
+    if (ty.kind ≡ "btree_map" or ty.kind ≡ "hash_map") and ty.tuple_elems.length() ≽ 2 {
+        return "map<§, §>"(qualify_type_name(ty.tuple_elems[0], qualifier_by_def_id), qualify_type_name(ty.tuple_elems[1], qualifier_by_def_id))
+    }
+
+    if (ty.kind ≡ "btree_set" or ty.kind ≡ "hash_set") and ty.elem_type ≢ null {
+        return "set<§>"(qualify_type_name(ty.elem_type, qualifier_by_def_id))
+    }
+
     if ty.kind ≡ "option" and ty.elem_type ≢ null {
         return "§ ∪ none"(qualify_type_name(ty.elem_type, qualifier_by_def_id))
+    }
+
+    if ty.kind ≡ "result" {
+        if ty.def_id ≽ 0 and qualifier_by_def_id.has("§"(ty.def_id)) {
+            let string q ← qualifier_by_def_id["§"(ty.def_id)]
+
+            if q.length() ≻ 0 {
+                return "§.§"(q, ty.faber_type)
+            }
+        }
+
+        if qualifier_by_def_id.has("__tuple__") and qualifier_by_def_id["__tuple__"].length() ≻ 0 {
+            return "§.§"(qualifier_by_def_id["__tuple__"], ty.faber_type)
+        }
     }
 
     if ty.kind ≡ "tuple" and qualifier_by_def_id.has("__tuple__") {
