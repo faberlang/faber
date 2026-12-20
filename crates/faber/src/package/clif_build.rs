@@ -68,7 +68,6 @@ impl OwnedHostMirCacheContext {
             producer_build_identity: self.producer_build_identity.clone(),
             edition: self.edition.clone(),
             profile_id: HOST_MIR_PROFILE_PLAIN_HOST.to_owned(),
-            omit_mir_edge_guard: false,
             air_lanes_as_host: false,
         }
     }

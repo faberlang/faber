@@ -3,12 +3,7 @@
 use super::portable_mir_input::{PortableMirLoweringPolicy, portable_mir_freshness_stamp};
 
 fn policy() -> PortableMirLoweringPolicy {
-    PortableMirLoweringPolicy {
-        schema_version: 2,
-        device_kernels: false,
-        infer_kernel_helpers: true,
-        range_guard_i64_edges: true,
-    }
+    PortableMirLoweringPolicy { schema_version: 2, device_kernels: false, infer_kernel_helpers: true }
 }
 
 #[test]
@@ -34,9 +29,6 @@ fn mir_stamp_changes_with_every_freshness_input() {
     other.infer_kernel_helpers = false;
     let inferred = portable_mir_freshness_stamp("corpus\n", &["a".to_owned()], &other);
     let mut other = policy();
-    other.range_guard_i64_edges = false;
-    let guard = portable_mir_freshness_stamp("corpus\n", &["a".to_owned()], &other);
-    let mut other = policy();
     other.schema_version = 4;
     let schema = portable_mir_freshness_stamp("corpus\n", &["a".to_owned()], &other);
     for (name, stamp) in [
@@ -44,7 +36,6 @@ fn mir_stamp_changes_with_every_freshness_input() {
         ("digests", digests),
         ("device kernels", kernels),
         ("helper inference", inferred),
-        ("edge guard", guard),
         ("schema", schema),
     ] {
         assert_ne!(base, stamp, "stamp must change with {name}");

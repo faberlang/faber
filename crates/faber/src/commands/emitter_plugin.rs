@@ -307,8 +307,6 @@ pub(crate) struct TierInput<'a> {
     pub host_float_widen: bool,
     /// Whether Canonical HIR `format 1` encoding was negotiated.
     pub hir_canonical: bool,
-    /// Whether MIR's i64 edge guard is explicitly disabled by the plugin.
-    pub omit_mir_edge_guard: bool,
     pub mir_arena: bool,
 }
 
@@ -347,9 +345,6 @@ fn spawn_prepare(
     }
     if tier == Tier::Mir && request.mir_arena {
         command.arg("--internal-mir-arena");
-    }
-    if tier == Tier::Mir && request.omit_mir_edge_guard {
-        command.arg("--internal-mir-omit-i64-edge-guard");
     }
     if tier == Tier::Kir {
         let Some(profile) = request.kir_profile else {
@@ -1851,7 +1846,6 @@ fn emit_with_artifact(
                         hir_canonical: false,
                         standalone_air: false,
                         emit_library: false,
-                        omit_mir_edge_guard: false,
                         mir_arena: false,
                         kir_profile: caps.kir_profile(),
                     },
@@ -1916,7 +1910,7 @@ fn emit_with_artifact(
                     library_home,
                     requests(Tier::Hir),
                     caps.host_float_widen,
-                    requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
+                    requests(Tier::Mir),
                     kir,
                     build_output.as_deref(),
                     browser_output.as_deref(),
@@ -1949,7 +1943,7 @@ fn emit_with_artifact(
                     library_home,
                     requests(Tier::Hir),
                     caps.host_float_widen,
-                    requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
+                    requests(Tier::Mir),
                     kir,
                     build_output.as_deref(),
                     browser_output.as_deref(),
@@ -1970,7 +1964,7 @@ fn emit_with_artifact(
                     library_home,
                     requests(Tier::Hir),
                     caps.host_float_widen,
-                    requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
+                    requests(Tier::Mir),
                     kir,
                     build_output.as_deref(),
                     browser_output.as_deref(),
@@ -1989,7 +1983,7 @@ fn emit_with_artifact(
                     library_home,
                     requests(Tier::Hir),
                     caps.host_float_widen,
-                    requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
+                    requests(Tier::Mir),
                     kir,
                     build_output.as_deref(),
                     browser_output.as_deref(),
@@ -2085,7 +2079,6 @@ fn emit_with_artifact(
                     && !hir_canonical
                     && caps.host_float_widen,
                 hir_canonical: request.tier == Tier::Hir && hir_canonical,
-                omit_mir_edge_guard: request.tier == Tier::Mir && caps.omit_mir_edge_guard(),
                 mir_arena,
                 kir_profile: if request.tier == Tier::Kir {
                     kir_profile
@@ -2573,7 +2566,6 @@ pub(crate) fn dispatch_emit(
         canonical_external_target(target),
     );
     if args.internal_standalone_air
-        || args.internal_mir_omit_i64_edge_guard
         || args.internal_mir_arena
         || args.internal_hir_host_float_widen
         || args.internal_hir_canonical

@@ -371,7 +371,6 @@ fn rational_preflight_accepts_clean_source() {
                 "clean.fab",
                 source,
                 Config::default().with_dev_locale_root(),
-                false,
                 arena,
             )
             .unwrap()

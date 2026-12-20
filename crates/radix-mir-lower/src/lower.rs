@@ -516,14 +516,6 @@ pub struct MirLoweringOptions {
     pub imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
     /// Successfully bridged AIR bodies keyed by their concrete source definition.
     pub air_forward_bodies: Arc<FxHashMap<DefId, MirFunction>>,
-    /// Canonical integer range-edge guard contract for the default `numerus` carrier.
-    ///
-    /// [`RangeGuardI64Edges::Guard`] is the single canonical observable MIR contract: range walks
-    /// guard increments against the `i64` carrier edges so the final representable value never
-    /// traps. Sized integer walks use their own representable edges regardless of this option;
-    /// unbounded `inf` walks need no guard. [`RangeGuardI64Edges::Omit`] is legacy plumbing kept
-    /// temporarily until the emitter protocol and cache-stamp flags are retired in #778.
-    pub range_guard_i64_edges: RangeGuardI64Edges,
     /// Lower AIR-lane kernel declarations as host-callable functions.
     ///
     /// Used by backends whose host lane executes AIR tensor operations through a runtime. Other
@@ -546,23 +538,9 @@ impl MirLoweringOptions {
         Self {
             kernel_lowering: CANONICAL_KERNEL_LOWERING,
             infer_kernel_helpers: CANONICAL_INFER_KERNEL_HELPERS,
-            range_guard_i64_edges: RangeGuardI64Edges::Guard,
             ..Self::default()
         }
     }
-}
-
-/// Canonical integer range-edge guard mode for the default `numerus` (`i64`) carrier;
-/// see [`MirLoweringOptions::range_guard_i64_edges`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RangeGuardI64Edges {
-    /// Canonical contract: guard the default `numerus` walk at the `i64` carrier edges.
-    #[default]
-    Guard,
-    /// Legacy consumer-requested unguarded mode; retained temporarily until protocol and
-    /// cache-stamp retirement in #778. Consumers that cannot represent `i64` edge constants
-    /// adapt canonical guarded MIR downstream instead.
-    Omit,
 }
 
 /// One named CLI record initializer field, interpreted in the lowering arenas and function storage.
@@ -2983,7 +2961,6 @@ impl<'a> MirLowerer<'a> {
             tensor_edges,
             cli,
             self.options.kernel_lowering,
-            self.options.range_guard_i64_edges,
         )
     }
 
@@ -3801,10 +3778,6 @@ pub struct FunctionBuilderContext<'a> {
     cli: CliLoweringContext,
     /// How kernels lower for this lowering call (see [`KernelLowering`]).
     kernel_lowering: KernelLowering,
-    /// Whether the range-walk increment guard may materialize the default
-    /// `numerus` carrier's `i64` edge constants (see
-    /// [`MirLoweringOptions::range_guard_i64_edges`]).
-    range_guard_i64_edges: RangeGuardI64Edges,
 }
 
 impl<'a> FunctionBuilderContext<'a> {
@@ -3817,11 +3790,6 @@ impl<'a> FunctionBuilderContext<'a> {
                 .map(|param| CallableParamLowerMeta { ty: param.ty, optional: param.optional, default: param.default })
                 .collect()
         })
-    }
-
-    /// Whether the range-walk increment guard materializes default `i64` edge constants.
-    fn uses_range_guard_i64_edges(&self) -> bool {
-        self.range_guard_i64_edges == RangeGuardI64Edges::Guard
     }
 
     #[cfg(test)]
@@ -3857,7 +3825,6 @@ impl<'a> FunctionBuilderContext<'a> {
             tensor_edges: TensorEdgeLoweringContext::default(),
             cli: CliLoweringContext::default(),
             kernel_lowering: KernelLowering::Device,
-            range_guard_i64_edges: RangeGuardI64Edges::Guard,
         }
     }
 }

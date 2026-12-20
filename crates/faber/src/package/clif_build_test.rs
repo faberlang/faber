@@ -346,7 +346,6 @@ fn host_mir_cache_ctx<'a>(
         producer_build_identity: "commit-test-358".to_owned(),
         edition: "balbus".to_owned(),
         profile_id: radix::program::ir_cache::HOST_MIR_PROFILE_PLAIN_HOST.to_owned(),
-        omit_mir_edge_guard: false,
         air_lanes_as_host: false,
     }
 }

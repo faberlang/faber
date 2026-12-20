@@ -383,28 +383,21 @@ pub fn emit_mir_document(
     path: Option<&Path>,
     stdout: &mut impl io::Write,
 ) -> Result<(), MirDocumentEmitError> {
-    emit_mir_document_with_options(name, source, config, path, false, false, stdout)
+    emit_mir_document_with_options(name, source, config, path, false, stdout)
 }
 
-/// Emit validated MIR with an explicit range-edge guard policy.
+/// Emit canonical validated MIR with optional self-contained arena encoding.
 #[cfg(feature = "run")]
 pub fn emit_mir_document_with_options(
     name: &str,
     source: &str,
     config: radix::module::Config,
     path: Option<&Path>,
-    omit_i64_edge_guard: bool,
     arena: bool,
     stdout: &mut impl io::Write,
 ) -> Result<(), MirDocumentEmitError> {
-    let text = radix::services::mir_output_for_source_with_arena(
-        name,
-        source,
-        config,
-        omit_i64_edge_guard,
-        arena,
-    )
-    .map_err(MirDocumentEmitError::Source)?;
+    let text = radix::services::mir_output_for_source_with_arena(name, source, config, arena)
+        .map_err(MirDocumentEmitError::Source)?;
     write_document_artifact(path, stdout, &text).map_err(MirDocumentEmitError::Output)
 }
 

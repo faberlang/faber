@@ -11,11 +11,9 @@
 //! 2. Imported nominal layouts digest (ordered struct fields, types, modifiers, visibility, enum
 //!    variants, shared `commune` fields, and type snapshot).
 //! 3. Direct imported-interface digests and resolved import bindings.
-//! 4. Lowering guard policy (`omit_mir_edge_guard` / `range_guard_i64_edges`, coordinating with
-//!    `TierLoweringPolicy::omit_mir_edge_guard`).
-//! 5. Helper inference policy (`infer_kernel_helpers`, derived from `DeviceMode`), kernel lowering
+//! 4. Helper inference policy (`infer_kernel_helpers`, derived from `DeviceMode`), kernel lowering
 //!    mode, `air_lanes_as_host`, `no_fuse`, and extra lowering switches.
-//! 6. MIR wire schema version (schema 4) and producer/profile identity.
+//! 5. MIR wire schema version (schema 4) and producer/profile identity.
 //!
 //! Generic declarations (functions, structs, methods, enums), device/kernel units, eligible device
 //! helpers, tensor-edge-policy providers, CLI programs, imported function parameter overrides,
@@ -48,7 +46,7 @@ use super::{
 };
 
 /// Schema version of the host MIR cache key and metadata contract.
-pub const HOST_MIR_CACHE_SCHEMA_VERSION: u32 = 1;
+pub const HOST_MIR_CACHE_SCHEMA_VERSION: u32 = 2;
 
 /// Wire schema version of self-contained schema-4 MIR arena documents.
 pub const HOST_MIR_WIRE_SCHEMA_VERSION: u64 = 4;
@@ -57,10 +55,10 @@ pub const HOST_MIR_WIRE_SCHEMA_VERSION: u64 = 4;
 pub const HOST_MIR_PROFILE_PLAIN_HOST: &str = "plain-host";
 
 /// Display name tag stored on host MIR [`ModuleArtifactRecord`] entries.
-pub const HOST_MIR_DISPLAY_NAME: &str = "__faber_host_mir_v1__";
+pub const HOST_MIR_DISPLAY_NAME: &str = "__faber_host_mir_v2__";
 
-const HOST_MIR_KEY_DOMAIN_V1: &[u8] = b"faber.ir-cache.host-mir.v1\0";
-const HOST_MIR_POLICY_DOMAIN_V1: &[u8] = b"faber.ir-cache.host-mir.policy.v1\0";
+const HOST_MIR_KEY_DOMAIN_V2: &[u8] = b"faber.ir-cache.host-mir.v2\0";
+const HOST_MIR_POLICY_DOMAIN_V2: &[u8] = b"faber.ir-cache.host-mir.policy.v2\0";
 const HOST_MIR_IMPORTS_DOMAIN_V1: &[u8] = b"faber.ir-cache.host-mir.imports.v1\0";
 #[cfg(feature = "package-mir")]
 const HOST_MIR_LAYOUTS_DOMAIN_V1: &[u8] = b"faber.ir-cache.host-mir.nominal-layouts.v1\0";
@@ -78,9 +76,6 @@ pub struct HostMirLoweringPolicy {
     pub device_kernels: bool,
     /// Whether eligible kernel helpers are inferred (`DeviceMode::infers_local_kernel_helpers()`).
     pub infer_kernel_helpers: bool,
-    /// Explicit MIR `i64` range-walk edge-guard omission switch (coordinates with
-    /// `TierLoweringPolicy::omit_mir_edge_guard`).
-    pub omit_mir_edge_guard: bool,
     /// Whether AIR-lane kernel declarations lower as host-callable functions.
     pub air_lanes_as_host: bool,
     /// Whether AIR backward-bundle fusion is disabled (`--no-fuse`).
@@ -93,25 +88,18 @@ pub struct HostMirLoweringPolicy {
 }
 
 impl HostMirLoweringPolicy {
-    /// Default plain-host policy matching schema-4 guarded host lowering.
+    /// Default plain-host policy matching canonical schema-4 host lowering.
     #[must_use]
-    pub fn plain_host(infer_kernel_helpers: bool, omit_mir_edge_guard: bool) -> Self {
+    pub fn plain_host(infer_kernel_helpers: bool) -> Self {
         Self {
             mir_schema_version: HOST_MIR_WIRE_SCHEMA_VERSION,
             device_kernels: false,
             infer_kernel_helpers,
-            omit_mir_edge_guard,
             air_lanes_as_host: false,
             no_fuse: false,
             profile_id: HOST_MIR_PROFILE_PLAIN_HOST.to_owned(),
             extra_switches: BTreeMap::new(),
         }
-    }
-
-    /// Whether the default `numerus` walk guards its `i64` carrier edges.
-    #[must_use]
-    pub const fn range_guard_i64_edges(&self) -> bool {
-        !self.omit_mir_edge_guard
     }
 
     /// Project this policy onto [`radix_module::driver::PortableMirLoweringPolicy`].
@@ -121,7 +109,6 @@ impl HostMirLoweringPolicy {
             schema_version: self.mir_schema_version,
             device_kernels: self.device_kernels,
             infer_kernel_helpers: self.infer_kernel_helpers,
-            range_guard_i64_edges: self.range_guard_i64_edges(),
         }
     }
 
@@ -135,7 +122,6 @@ impl HostMirLoweringPolicy {
             mir_schema_version: policy.schema_version,
             device_kernels: policy.device_kernels,
             infer_kernel_helpers: policy.infer_kernel_helpers,
-            omit_mir_edge_guard: !policy.range_guard_i64_edges,
             air_lanes_as_host: false,
             no_fuse: false,
             profile_id: profile_id.into(),
@@ -193,7 +179,6 @@ impl HostMirLoweringPolicy {
             policy: TierPolicy::Mir {
                 device_kernels: self.device_kernels,
                 infer_kernel_helpers: self.infer_kernel_helpers,
-                range_guard_i64_edges: self.range_guard_i64_edges(),
             },
         })
     }
@@ -202,7 +187,7 @@ impl HostMirLoweringPolicy {
     #[must_use]
     pub fn digest(&self) -> Sha256Hex {
         let mut hasher = handroll::Sha256::new();
-        hasher.update(HOST_MIR_POLICY_DOMAIN_V1);
+        hasher.update(HOST_MIR_POLICY_DOMAIN_V2);
         self.hash_into(&mut hasher);
         Sha256Hex::from_hasher(hasher)
     }
@@ -212,7 +197,6 @@ impl HostMirLoweringPolicy {
         hasher.update(&[
             u8::from(self.device_kernels),
             u8::from(self.infer_kernel_helpers),
-            u8::from(self.omit_mir_edge_guard),
             u8::from(self.air_lanes_as_host),
             u8::from(self.no_fuse),
         ]);
@@ -616,14 +600,6 @@ impl HostMirCacheKey {
             inputs.policy.infer_kernel_helpers.to_string(),
         );
         semantic_options.insert(
-            "host_mir.omit_mir_edge_guard".to_owned(),
-            inputs.policy.omit_mir_edge_guard.to_string(),
-        );
-        semantic_options.insert(
-            "host_mir.range_guard_i64_edges".to_owned(),
-            inputs.policy.range_guard_i64_edges().to_string(),
-        );
-        semantic_options.insert(
             "host_mir.air_lanes_as_host".to_owned(),
             inputs.policy.air_lanes_as_host.to_string(),
         );
@@ -654,7 +630,7 @@ impl HostMirCacheKey {
         .map_err(HostMirCacheKeyError::Contract)?;
 
         let mut hasher = handroll::Sha256::new();
-        hasher.update(HOST_MIR_KEY_DOMAIN_V1);
+        hasher.update(HOST_MIR_KEY_DOMAIN_V2);
         hasher.update(&inputs.cache_schema_version.to_be_bytes());
         inputs.module.hash_into(&mut hasher);
         hash_len_prefixed_str(&mut hasher, inputs.source_digest.as_str());
@@ -965,8 +941,6 @@ pub struct HostMirCacheContext<'a> {
     pub edition: String,
     /// Explicit profile identifier (for example [`HOST_MIR_PROFILE_PLAIN_HOST`]).
     pub profile_id: String,
-    /// Explicit MIR `i64` range-walk edge-guard omission flag.
-    pub omit_mir_edge_guard: bool,
     /// Whether AIR-lane kernel declarations lower as host-callable functions.
     pub air_lanes_as_host: bool,
 }

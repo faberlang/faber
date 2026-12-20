@@ -85,7 +85,6 @@ fn baseline() -> EffectivePolicyFingerprint {
                 },
             },
             wire_shape_digest: Sha256Hex::of_bytes(b"hir-wire-v1"),
-            omit_mir_edge_guard: false,
             deny_kernel_tiers: false,
             deterministic_kernels: false,
             providers_none: false,
@@ -454,17 +453,12 @@ fn tier_schema_wire_shape_and_lowering_switches_change_digest() {
     };
     assert_ne!(digest(&init_mode), base_digest);
 
-    let mut omit_guard = base.clone();
-    omit_guard.tier_lowering.omit_mir_edge_guard = true;
-    assert_ne!(digest(&omit_guard), base_digest);
-
     // MIR policy switches.
     let mut mir_base = base.clone();
     mir_base.tier_lowering.profile.provider_carriage = ProviderCarriageMode::NotApplicable;
     mir_base.tier_lowering.profile.policy = TierPolicy::Mir {
         device_kernels: false,
         infer_kernel_helpers: true,
-        range_guard_i64_edges: true,
     };
     let mir_digest = digest(&mir_base);
 
@@ -472,25 +466,15 @@ fn tier_schema_wire_shape_and_lowering_switches_change_digest() {
     mir_dev.tier_lowering.profile.policy = TierPolicy::Mir {
         device_kernels: true,
         infer_kernel_helpers: true,
-        range_guard_i64_edges: true,
     };
     assert_ne!(digest(&mir_dev), mir_digest);
 
-    let mut mir_helpers = mir_base.clone();
+    let mut mir_helpers = mir_base;
     mir_helpers.tier_lowering.profile.policy = TierPolicy::Mir {
         device_kernels: false,
         infer_kernel_helpers: false,
-        range_guard_i64_edges: true,
     };
     assert_ne!(digest(&mir_helpers), mir_digest);
-
-    let mut mir_guard = mir_base;
-    mir_guard.tier_lowering.profile.policy = TierPolicy::Mir {
-        device_kernels: false,
-        infer_kernel_helpers: true,
-        range_guard_i64_edges: false,
-    };
-    assert_ne!(digest(&mir_guard), mir_digest);
 
     // AIR, LIR, KIR profiles are all distinct from one another and across profile values.
     let mut air_a = base.clone();
@@ -732,11 +716,18 @@ fn missing_required_fields_schema_mismatches_and_invalid_values_fail_closed() {
         })
     );
 
-    // JSON-level refusal for future schema version, missing required field, and unknown field.
+    // JSON-level refusal for legacy/future schema version, missing required field, and unknown field.
     assert_eq!(
-        EffectivePolicyFingerprint::from_canonical_json(r#"{"schema_version":2,"future":true}"#),
+        EffectivePolicyFingerprint::from_canonical_json(r#"{"schema_version":1,"future":true}"#),
         Err(PolicyFingerprintError::UnsupportedSchemaVersion {
-            found: 2,
+            found: 1,
+            expected: POLICY_FINGERPRINT_SCHEMA_VERSION,
+        })
+    );
+    assert_eq!(
+        EffectivePolicyFingerprint::from_canonical_json(r#"{"schema_version":3,"future":true}"#),
+        Err(PolicyFingerprintError::UnsupportedSchemaVersion {
+            found: 3,
             expected: POLICY_FINGERPRINT_SCHEMA_VERSION,
         })
     );

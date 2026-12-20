@@ -511,30 +511,18 @@ pub fn mir_output_for_source_with_config(
     raw_source: &str,
     config: crate::driver::Config,
 ) -> Result<String, Vec<String>> {
-    mir_output_for_source_with_options(name, raw_source, config, false)
+    mir_output_for_source_with_arena(name, raw_source, config, false)
 }
 
-/// Emit validated MIR with an explicit i64 range-edge guard policy.
+/// Emit canonical validated MIR with an optional self-contained validation arena.
 ///
 /// # Errors
 /// Returns source, analysis, lowering, validation, or serialization failures.
-#[cfg(feature = "mir-core")]
-pub fn mir_output_for_source_with_options(
-    name: &str,
-    raw_source: &str,
-    config: crate::driver::Config,
-    omit_i64_edge_guard: bool,
-) -> Result<String, Vec<String>> {
-    mir_output_for_source_with_arena(name, raw_source, config, omit_i64_edge_guard, false)
-}
-
-/// Emit MIR with an optional self-contained validation arena.
 #[cfg(feature = "mir-core")]
 pub fn mir_output_for_source_with_arena(
     name: &str,
     raw_source: &str,
     config: crate::driver::Config,
-    omit_i64_edge_guard: bool,
     arena: bool,
 ) -> Result<String, Vec<String>> {
     let source_file = source_file(name.to_owned(), raw_source.to_owned()).map_err(|error| vec![error])?;
@@ -554,18 +542,7 @@ pub fn mir_output_for_source_with_arena(
         Err(diagnostics) => return Err(format_mir_frontend_diagnostics(&source_file, diagnostics)),
     };
 
-    let canonical = crate::mir::MirLoweringOptions::canonical();
-    let options = crate::mir::MirLoweringOptions {
-        // Canonical MIR always uses `RangeGuardI64Edges::Guard`. `omit_i64_edge_guard`
-        // remains temporarily wired until emitter protocol and cache-stamp flags are
-        // retired in #778.
-        range_guard_i64_edges: if omit_i64_edge_guard {
-            crate::mir::RangeGuardI64Edges::Omit
-        } else {
-            canonical.range_guard_i64_edges
-        },
-        ..canonical
-    };
+    let options = crate::mir::MirLoweringOptions::canonical();
     if arena {
         crate::mir::prepare_mir_lowering_interner(&mut analysis.interner);
         let lowered = crate::driver::lower_mir_with_options_for_target(&mut analysis, false, options)

@@ -910,7 +910,7 @@ fn prepare_package_mir<R>(
             config.no_fuse,
             config.kernel_lowering,
             config.device_mode.infers_local_kernel_helpers(),
-            None,
+            false,
             host_mir_cache,
         )?
     else {
@@ -985,10 +985,8 @@ pub fn prepare_external_mir_package(
     mut package: AnalyzedProgram,
     config: &Config,
     mut library_cache: LibraryInterfaceCache,
-    omit_i64_edge_guard: bool,
 ) -> Result<super::ExternalMirPackage, Vec<Diagnostic>> {
     use super::lower::{PackageUnitOutput, lower_package_units_with_mode};
-    use radix_mir_lower::lower::RangeGuardI64Edges;
     if package.diagnostics.iter().any(Diagnostic::is_error) {
         return Err(package.diagnostics);
     }
@@ -1013,11 +1011,6 @@ pub fn prepare_external_mir_package(
             &mut library_cache,
             true,
         )?;
-        let guard = if omit_i64_edge_guard {
-            RangeGuardI64Edges::Omit
-        } else {
-            RangeGuardI64Edges::Guard
-        };
         let PackageUnitOutput::Portable(portable) = lower_package_units_with_mode(
             &mut package,
             &entry,
@@ -1028,7 +1021,7 @@ pub fn prepare_external_mir_package(
             config.no_fuse,
             radix_mir_lower::lower::CANONICAL_KERNEL_LOWERING,
             radix_mir_lower::lower::CANONICAL_INFER_KERNEL_HELPERS,
-            Some(guard),
+            true,
         )?
         else {
             return Err(vec![crate::package_diagnostic_error(

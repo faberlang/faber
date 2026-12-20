@@ -1,7 +1,6 @@
 //! Capture validated package MIR while each unit still owns its original arenas.
 
 use super::*;
-use radix_mir_lower::lower::RangeGuardI64Edges;
 use radix_module::file_interface::InterfaceLibraryIdentity;
 use std::collections::BTreeSet;
 
@@ -182,7 +181,6 @@ pub(super) fn capture_units(
     no_fuse: bool,
     kernel_lowering: KernelLowering,
     infer_kernel_helpers: bool,
-    range_guard: RangeGuardI64Edges,
     air_plan: &super::super::air_backward::AirImportPlan,
     source_rewrites: &SourceRewrites,
     entry_params: &ImportedParams,
@@ -218,7 +216,6 @@ pub(super) fn capture_units(
             params,
             &air,
             &air_backward::forward_roots(&path, air_plan),
-            range_guard,
             None,
             &HashMap::new(),
             true,
@@ -260,7 +257,6 @@ pub(super) fn capture_units(
                         path,
                         kernel_lowering,
                         infer_kernel_helpers,
-                        range_guard,
                         params,
                         bundle.as_ref(),
                     )?;

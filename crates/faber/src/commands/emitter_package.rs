@@ -715,7 +715,7 @@ pub(super) fn prepare(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -728,7 +728,7 @@ pub(super) fn prepare(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -746,7 +746,7 @@ pub(super) fn prepare_with_carriage(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -760,7 +760,7 @@ pub(super) fn prepare_with_carriage(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1085,7 +1085,7 @@ pub(super) fn prepare_with_options(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1100,7 +1100,7 @@ pub(super) fn prepare_with_options(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1127,7 +1127,7 @@ pub(super) fn prepare_with_options_and_preflight(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1143,7 +1143,7 @@ pub(super) fn prepare_with_options_and_preflight(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1167,7 +1167,7 @@ pub(super) fn prepare_with_options_and_cache(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1185,7 +1185,7 @@ pub(super) fn prepare_with_options_and_cache(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1226,7 +1226,7 @@ pub(super) fn prepare_for_tests(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1248,7 +1248,7 @@ pub(super) fn prepare_for_tests(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1270,7 +1270,7 @@ pub(super) fn prepare_for_tests_with_preflight(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1290,7 +1290,7 @@ pub(super) fn prepare_for_tests_with_preflight(
 > {
     let stream_hir_only = cfg!(feature = "hir-fhir")
         && hir
-        && mir_omit_edge_guard.is_none()
+        && !mir
         && kir.is_none()
         && !internal_ablation_disabled("FABER_INTERNAL_DISABLE_STREAM_STAGING");
     let (temp, plan) = prepare_with_options_inner(
@@ -1298,7 +1298,7 @@ pub(super) fn prepare_for_tests_with_preflight(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1333,7 +1333,7 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1352,7 +1352,7 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
 ) -> Result<tempfile::TempDir, Failure> {
     let stream_hir_only = cfg!(feature = "hir-fhir")
         && hir
-        && mir_omit_edge_guard.is_none()
+        && !mir
         && kir.is_none()
         && !internal_ablation_disabled("FABER_INTERNAL_DISABLE_STREAM_STAGING");
     prepare_with_options_inner(
@@ -1360,7 +1360,7 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1391,7 +1391,7 @@ pub(super) fn prepare_with_strategy_and_writer(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1408,7 +1408,7 @@ pub(super) fn prepare_with_strategy_and_writer(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1446,7 +1446,7 @@ fn prepare_with_options_inner(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1642,7 +1642,7 @@ fn prepare_with_options_inner(
         && error_count == 0
         && warning_count > 0
         && hir
-        && mir_omit_edge_guard.is_none()
+        && !mir
         && kir.is_none()
     {
         let root = &package.spec.package_root;
@@ -1656,7 +1656,7 @@ fn prepare_with_options_inner(
     let captured_device_demand = if (cache_capture.is_some() || transport_reuse.is_some())
         && error_count == 0
         && hir
-        && mir_omit_edge_guard.is_none()
+        && !mir
         && kir.is_none()
     {
         super::ir_cache_driver::capture_device_demand_if_applicable(&package, &config)
@@ -1771,7 +1771,7 @@ fn prepare_with_options_inner(
             hir_layout,
             PackageHirLayout::BfabV1 | PackageHirLayout::CanonicalBfabV1
         );
-    if bfab_mode && (mir_omit_edge_guard.is_some() || kir.is_some()) {
+    if bfab_mode && (mir || kir.is_some()) {
         return Err(Failure::new(
             faber_cli::exit_status::UNAVAILABLE,
             "experimental BFAB package HIR transport requires an HIR-only route",
@@ -2155,16 +2155,12 @@ fn prepare_with_options_inner(
         None => tempfile::tempdir().map_err(|e| transport_error("create", e))?,
     };
     #[cfg(feature = "run")]
-    let mir_providers = mir_omit_edge_guard
-        .map(|omit| {
+    let mir_providers = mir
+        .then(|| {
             phase_counts::record_mir_package_prepared();
-            let mir = radix::program::mir::prepare_external_mir_package(
-                package,
-                &config,
-                library_cache,
-                omit,
-            )
-            .map_err(diagnostics)?;
+            let mir =
+                radix::program::mir::prepare_external_mir_package(package, &config, library_cache)
+                    .map_err(diagnostics)?;
             for diagnostic in &mir.diagnostics {
                 eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
             }
@@ -2181,7 +2177,7 @@ fn prepare_with_options_inner(
     #[cfg(not(feature = "run"))]
     let mir_providers: Option<Vec<serde_json::Value>> = {
         drop(library_cache);
-        if mir_omit_edge_guard.is_some() {
+        if mir {
             return Err(Failure::new(
                 faber_cli::exit_status::UNAVAILABLE,
                 "package MIR preparation is unavailable",

@@ -667,7 +667,7 @@ pub struct Capabilities {
     /// Widen host floats before HIR emission.
     #[serde(default)]
     pub host_float_widen: bool,
-    /// Optional MIR lowering profile spellings (for example `range_guard_i64_edges`).
+    /// Legacy MIR lowering profile spellings; `range_guard_i64_edges: false` is refused fail-closed.
     #[serde(default)]
     pub mir_options: Option<MirOptions>,
     /// Optional KIR target profile for KIR tier preparation.
@@ -1522,24 +1522,39 @@ impl Capabilities {
 
     /// Refuse negotiated lowering profiles this host cannot prepare.
     ///
-    /// MIR's `range_guard_i64_edges` defaults to enabled; an explicit setting selects either
-    /// policy. Unknown MIR options fail closed.
+    /// Canonical MIR always guards default `numerus` (`i64`) range edges. Legacy
+    /// `mir_options: { range_guard_i64_edges: false }` requests and unknown MIR options
+    /// fail closed before opening plugin stdin.
     /// `kir_target` is honored for the KIR tier and required with it.
     pub fn check_profiles(&self) -> Result<(), String> {
         let requests = |tier: Tier| self.input_tiers.iter().any(|r| r.tier == tier);
         if requests(Tier::Mir)
             && let Some(options) = &self.mir_options
         {
-            let unknown = match options {
-                MirOptions::Names(names) => names
-                    .iter()
-                    .find(|name| name.as_str() != "range_guard_i64_edges"),
-                MirOptions::Settings(settings) => settings
-                    .keys()
-                    .find(|name| name.as_str() != "range_guard_i64_edges"),
-            };
-            if let Some(option) = unknown {
-                return Err(format!("unsupported MIR lowering option `{option}`"));
+            match options {
+                MirOptions::Names(names) => {
+                    if let Some(option) = names
+                        .iter()
+                        .find(|name| name.as_str() != "range_guard_i64_edges")
+                    {
+                        return Err(format!("unsupported MIR lowering option `{option}`"));
+                    }
+                }
+                MirOptions::Settings(settings) => {
+                    if let Some(option) = settings
+                        .keys()
+                        .find(|name| name.as_str() != "range_guard_i64_edges")
+                    {
+                        return Err(format!("unsupported MIR lowering option `{option}`"));
+                    }
+                    if settings.get("range_guard_i64_edges") == Some(&false) {
+                        return Err(
+                            "refused legacy MIR lowering option `range_guard_i64_edges: false`: \
+                             canonical MIR always guards default i64 range edges"
+                                .to_owned(),
+                        );
+                    }
+                }
             }
         }
         if requests(Tier::Kir) && self.kir_target.is_none() {
@@ -1556,10 +1571,6 @@ impl Capabilities {
             return Err(format!("unsupported KIR target profile `{profile}`"));
         }
         Ok(())
-    }
-
-    pub fn omit_mir_edge_guard(&self) -> bool {
-        matches!(&self.mir_options, Some(MirOptions::Settings(options)) if options.get("range_guard_i64_edges") == Some(&false))
     }
 
     /// KIR target profile to request, only meaningful when the descriptor asks for KIR.

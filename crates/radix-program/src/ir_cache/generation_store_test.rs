@@ -47,7 +47,6 @@ fn mir_profile() -> TierProfile {
         policy: TierPolicy::Mir {
             device_kernels: false,
             infer_kernel_helpers: true,
-            range_guard_i64_edges: false,
         },
     }
 }

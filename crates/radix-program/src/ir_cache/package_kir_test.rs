@@ -201,7 +201,6 @@ fn policy_for(
                 },
             },
             wire_shape_digest: Sha256Hex::of_bytes(b"kir-wire-shape-v1"),
-            omit_mir_edge_guard: false,
             deny_kernel_tiers: options.deny_kernel_tiers,
             deterministic_kernels: options.deterministic_kernels,
             providers_none: false,
@@ -1079,7 +1078,7 @@ fn package_kir_coexists_with_host_mir_and_lir_in_shared_store() {
         producer_version: kir_inputs.producer_version.clone(),
         producer_build_identity: kir_inputs.producer_build_identity.clone(),
         edition: kir_inputs.edition.clone(),
-        policy: crate::ir_cache::HostMirLoweringPolicy::plain_host(false, false),
+        policy: crate::ir_cache::HostMirLoweringPolicy::plain_host(false),
     };
     let mir_payload = b"(mir (schema 4) (program ()))";
     mir_cache

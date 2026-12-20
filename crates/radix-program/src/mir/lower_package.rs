@@ -133,7 +133,7 @@ pub(crate) fn lower_package_units<'a>(
         no_fuse,
         kernel_lowering,
         infer_kernel_helpers,
-        None,
+        false,
     )?
     else {
         return Err(vec![crate::package_diagnostic_error(
@@ -191,7 +191,7 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
     no_fuse: bool,
     kernel_lowering: KernelLowering,
     infer_kernel_helpers: bool,
-    portable: Option<radix_mir_lower::lower::RangeGuardI64Edges>,
+    portable: bool,
 ) -> Result<PackageUnitOutput<'a>, Vec<Diagnostic>> {
     lower_package_units_with_host_mir_cache(
         package,
@@ -219,7 +219,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
     no_fuse: bool,
     kernel_lowering: KernelLowering,
     infer_kernel_helpers: bool,
-    portable: Option<radix_mir_lower::lower::RangeGuardI64Edges>,
+    portable: bool,
     host_mir_cache: Option<&crate::ir_cache::HostMirCacheContext<'_>>,
 ) -> Result<PackageUnitOutput<'a>, Vec<Diagnostic>> {
     /// Sibling MIR staged until the entry has finished allocating its merged arenas.
@@ -499,7 +499,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         super::air_backward::AirImportPlan::default()
     };
 
-    if let Some(range_guard) = portable {
+    if portable {
         return external::capture_units(
             entry,
             &mut others,
@@ -510,7 +510,6 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
             no_fuse,
             kernel_lowering,
             infer_kernel_helpers,
-            range_guard,
             &air_import_plan,
             &source_rewrites,
             &entry_imported_function_params,
@@ -649,7 +648,6 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                 &imported_function_params,
                 &sibling_imported_air,
                 &forward_roots,
-                Default::default(),
                 None,
                 &HashMap::new(),
                 false,
@@ -995,7 +993,6 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                                 schema_version: radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION,
                                 device_kernels: false,
                                 infer_kernel_helpers,
-                                range_guard_i64_edges: true,
                             },
                             || {
                                 crate::library::library_mir_import_contract(
@@ -1027,7 +1024,6 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                             &library.path,
                             kernel_lowering,
                             infer_kernel_helpers,
-                            Default::default(),
                             &imported_function_params,
                             bundle.as_ref(),
                         ) {
@@ -1320,7 +1316,6 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         &entry_imported_function_params,
         &entry_imported_air,
         &super::air_backward::forward_roots(&entry_path, &air_import_plan),
-        Default::default(),
         cli_plan.native_cli_record,
         &cli_plan.native_cli_records,
         false,
@@ -1828,7 +1823,6 @@ fn build_local_unit_host_mir_key_inputs(
         mir_schema_version: radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION,
         device_kernels: kernel_lowering == KernelLowering::Device,
         infer_kernel_helpers,
-        omit_mir_edge_guard: cache_ctx.omit_mir_edge_guard,
         air_lanes_as_host: cache_ctx.air_lanes_as_host,
         no_fuse,
         profile_id: cache_ctx.profile_id.clone(),
@@ -1925,11 +1919,6 @@ fn lower_local_unit_with_host_mir_cache<'a>(
     }
 
     LOCAL_HOST_MIR_LOWERING_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let range_guard_i64_edges = if cache_ctx.omit_mir_edge_guard {
-        radix_mir_lower::lower::RangeGuardI64Edges::Omit
-    } else {
-        radix_mir_lower::lower::RangeGuardI64Edges::Guard
-    };
     let lowered = lower_unit_with_prepared_bundle(
         unit,
         cli_entry_records,
@@ -1938,7 +1927,6 @@ fn lower_local_unit_with_host_mir_cache<'a>(
         infer_kernel_helpers,
         imported_function_params,
         bundle,
-        range_guard_i64_edges,
         None,
         &HashMap::new(),
         false,
@@ -2175,7 +2163,6 @@ fn lower_library_unit<'a>(
     path: &Path,
     kernel_lowering: KernelLowering,
     infer_kernel_helpers: bool,
-    range_guard_i64_edges: radix_mir_lower::lower::RangeGuardI64Edges,
     imported_function_params: &ImportedParams,
     bundle: Option<&super::air_backward::AirBundle>,
 ) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
@@ -2184,7 +2171,6 @@ fn lower_library_unit<'a>(
         radix_mir_lower::lower::MirLoweringOptions {
             kernel_lowering,
             infer_kernel_helpers,
-            range_guard_i64_edges,
             air_forward_bodies: super::air_backward::forward_bodies(bundle),
             imported_function_params: std::sync::Arc::new(
                 imported_function_params

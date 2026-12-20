@@ -589,7 +589,6 @@ fn build_effective_policy(
             },
         },
         wire_shape_digest,
-        omit_mir_edge_guard: false,
         deny_kernel_tiers: qualify_config.deny_kernel_tiers,
         deterministic_kernels: qualify_config.deterministic_kernels,
         providers_none: qualify_config.providers_none,

@@ -40,7 +40,7 @@ fn external_per_module_packages_emit_and_build_real_ir() {
             &schema_fixture(
                 r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"mir","schema_version":PACKAGE_MIR_SCHEMA_FIXTURE},{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}"#,
             ),
-            r#", "host_float_widen":true, "kir_target":"metal", "mir_options":{"range_guard_i64_edges":false}"#,
+            r#", "host_float_widen":true, "kir_target":"metal""#,
             "kernel-imported-generic",
             true,
             true,

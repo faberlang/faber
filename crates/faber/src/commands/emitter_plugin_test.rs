@@ -145,7 +145,6 @@ fn canned_prepare(tier: Tier, _request: &TierInput<'_>) -> Result<String, Failur
             "fixture.fab",
             source,
             radix::module::driver::Config::default().with_dev_locale_root(),
-            false,
             _request.mir_arena,
         )
         .unwrap());
@@ -385,9 +384,12 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
         .expect("host float widening is supported");
     caps.host_float_widen = false;
     caps.input_tiers = vec![TierRequest::legacy(Tier::Mir, MIR_SCHEMA)];
+    caps.mir_options = None;
+    caps.check_profiles()
+        .expect("canonical MIR descriptor without mir_options is supported");
     caps.mir_options = Some(MirOptions::Names(vec!["range_guard_i64_edges".to_owned()]));
     caps.check_profiles()
-        .expect("default MIR edge guard is supported");
+        .expect("default MIR edge guard name is supported");
     caps.mir_options = Some(MirOptions::Names(vec![
         "range_guard_i64_edges".to_owned(),
         "unknown".to_owned(),
@@ -396,8 +398,18 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
     caps.mir_options = Some(MirOptions::Settings(
         [("range_guard_i64_edges".to_owned(), false)].into(),
     ));
-    caps.check_profiles().unwrap();
-    assert!(caps.omit_mir_edge_guard());
+    let refused = caps
+        .check_profiles()
+        .expect_err("legacy range_guard_i64_edges: false must fail closed");
+    assert!(
+        refused.contains("range_guard_i64_edges: false"),
+        "{refused}"
+    );
+    caps.mir_options = Some(MirOptions::Settings(
+        [("range_guard_i64_edges".to_owned(), true)].into(),
+    ));
+    caps.check_profiles()
+        .expect("explicit true matches canonical guarded MIR");
     caps.mir_options = Some(MirOptions::Settings([("unknown".to_owned(), false)].into()));
     assert!(caps.check_profiles().unwrap_err().contains("unknown"));
     caps.mir_options = None;
@@ -1352,7 +1364,7 @@ fn basic_is_routed_to_external_emitter_plugin() {
 fn basic_external_plugin_receives_hybrid_hir_mir_and_returns_output() {
     let dir = tempfile::tempdir().unwrap();
     let descriptor = schema_fixture(
-        r#"{"protocol_version":1,"target":"basic","description":"Pure-Faber Commodore 64 BASIC V2 emitter plugin","output_extension":"bas","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["hir","mir"],"schema_versions":{"hir":HIR_SCHEMA_FIXTURE,"mir":MIR_SCHEMA_FIXTURE},"mir_options":{"range_guard_i64_edges":false}}"#,
+        r#"{"protocol_version":1,"target":"basic","description":"Pure-Faber Commodore 64 BASIC V2 emitter plugin","output_extension":"bas","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["hir","mir"],"schema_versions":{"hir":HIR_SCHEMA_FIXTURE,"mir":MIR_SCHEMA_FIXTURE}}"#,
     );
     let received = run_mock_emit(dir.path(), "basic", &descriptor, &canned_prepare, None)
         .expect("basic external emit should succeed");

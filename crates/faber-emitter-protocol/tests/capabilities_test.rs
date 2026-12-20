@@ -586,3 +586,31 @@ fn feature_admission_checks_subset_and_rejects_invalid_descriptors() {
         );
     }
 }
+
+#[test]
+fn legacy_mir_edge_guard_omission_is_refused_fail_closed() {
+    use faber_emitter_protocol::MIR_SCHEMA;
+
+    let canonical_json = format!(
+        r#"{{"protocol_version":1,"target":"basic","input_tiers":[{{"tier":"mir","schema_version":{MIR_SCHEMA}}}]}}"#
+    );
+    let canonical: Capabilities =
+        serde_json::from_str(&canonical_json).expect("canonical MIR descriptor parses");
+    assert!(canonical.mir_options.is_none());
+    canonical
+        .check_profiles()
+        .expect("canonical MIR descriptor without mir_options passes");
+
+    let legacy_omit_json = format!(
+        r#"{{"protocol_version":1,"target":"basic","input_tiers":[{{"tier":"mir","schema_version":{MIR_SCHEMA}}}],"mir_options":{{"range_guard_i64_edges":false}}}}"#
+    );
+    let legacy_omit: Capabilities =
+        serde_json::from_str(&legacy_omit_json).expect("legacy omit descriptor parses for refusal");
+    let err = legacy_omit
+        .check_profiles()
+        .expect_err("legacy range_guard_i64_edges: false must fail closed");
+    assert!(
+        err.contains("range_guard_i64_edges: false") && err.contains("canonical MIR"),
+        "{err}"
+    );
+}
