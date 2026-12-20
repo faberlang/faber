@@ -1335,9 +1335,24 @@ impl FnLowerer<'_> {
                 c @ (MirConstant::Magnus(_)
                 | MirConstant::Decimal { .. }
                 | MirConstant::Rational { .. }),
-            ) => self
-                .try_lower_numeric_constant(c, &mut cursor.insts)
-                .ok_or_else(|| refuse("constant-numeric", &self.name)),
+            ) => {
+                if let MirConstant::Magnus(_) = c {
+                    if let Some(ValueRepr::Physical(layout)) = expected
+                        && let Some(spec) = crate::wide::wide_spec(layout)
+                    {
+                        return self.lower_wide_constant(c, spec, &mut cursor.insts);
+                    }
+                    if let Some(ValueRepr::Scalar(info)) = expected
+                        && !matches!(info.ty, Ty::F32 | Ty::F64)
+                    {
+                        let (val, actual) =
+                            self.lower_constant(c, &mut cursor.insts, Some(*info))?;
+                        return Ok(LoweredValue::Scalar(val, actual));
+                    }
+                }
+                self.try_lower_numeric_constant(c, &mut cursor.insts)
+                    .ok_or_else(|| refuse("constant-numeric", &self.name))
+            }
             MirOperand::Constant(c) => {
                 if let Some(ValueRepr::Physical(layout)) = expected
                     && let Some(spec) = crate::wide::wide_spec(layout)
