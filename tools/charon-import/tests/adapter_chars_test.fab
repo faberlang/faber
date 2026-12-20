@@ -1,0 +1,584 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end reviewed `core::str::iter::Chars` cursor adapter test suite (Issue #462).
+# Stages `tools/charon-import/src/*.fab` into a temp directory (respecting E0570), then:
+# 1. Resolves all 4 reviewed adapters (`str::chars`, `into_iter`, `Chars::next`,
+#    `PartialEq<char>::ne`) against the real `fixtures/charon/hamming/specialized.llbc.json`,
+#    verifying `adapter.fab` registry digest checks, `admit_iter_borrow.fab` borrow admission,
+#    and `lower_adt.fab` concrete `OptionChar` layout.
+# 2. Verifies fail-closed refusals for normalization/lossy flags, mismatched iterator types
+#    (`core::str::iter::Bytes`, `core::slice::iter::Iter`), wrong signature/arity/mutability,
+#    short-name spoofing (`other::Chars::next`, etc.), unsafe/variadic ABI, and missing decls.
+# 3. Verifies emitted `chars_cursor_adapter.fab` passes `faber check --lower` and
+#    `faber format --check`, documents storage/traversal cost, and contains no Hamming logic.
+# 4. Runs a live `rustc` (`std::str::Chars`) differential comparison against both native
+#    Faber CLIF (`faber run`) and `fsh` across empty text, embedded NUL, combining marks,
+#    precomposed accents, non-BMP scalars through U+10FFFF, two independent interleaved
+#    cursors (same string & different strings), `into_iter` position preservation, repeated
+#    exhaustion (4 extra `next` calls after `None`), and scalar `ne` / `eq` checks.
+# 5. Verifies runtime rejection of invalid Unicode scalars (surrogates and > U+10FFFF).
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn read_text_file(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read §"(path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn assert_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn assert_eq(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§ mismatch:\nactual:\n§\nexpected:\n§"(label, actual, expected)
+    }
+}
+
+fn strip_engine_line(string raw) → string {
+    mut list<string> kept ← []
+
+    for from raw.split("\n") let line {
+        if ¬ line.starts_with("engine:") and line.trim().length() ≻ 0 {
+            kept.append(line.trim())
+        }
+    }
+
+    return kept.join("\n")
+}
+
+fn driver_source(string llbc_path, string out_mod_path) → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:fs"»)
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append(«import from "./adapter_chars"»)
+    lines.append("")
+    lines.append("fn read_json(string path) → value {")
+    lines.append("    do {")
+    lines.append("        let string raw ← fs.read_file<string>(path)")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad json file §: §"(path, err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn parse_json(string raw) → value {")
+    lines.append("    do {")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad synthetic json: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn write_out(string path, string content) → void {")
+    lines.append("    do {")
+    lines.append("        fs.write_file(path, content)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "write failed §: §"(path, err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn has_reason(adapter_chars.CharsAdapterReport rep, string reason) → bool {")
+    lines.append("    for from rep.blockers let b {")
+    lines.append("        if b.reason ≡ reason then return true")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    return false")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn find_role(adapter_chars.CharsAdapterReport rep, string role) → adapter_chars.CharsResolvedAdapter ∪ none {")
+    lines.append("    for from rep.resolved let r {")
+    lines.append("        if r.role ≡ role then return r")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    return null")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn no_borrow_opts() → adapter_chars.CharsAdapterOptions {")
+    lines.append(«    return adapter_chars.CharsAdapterOptions { normalize ← false, lossy_replacement ← false, normalization_mode ← "none", validate_borrows ← false, root_selectors ← [] }»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn expect_reject(string raw_json, string expected_reason, string label) → void {")
+    lines.append("    let adapter_chars.CharsAdapterReport rep ← adapter_chars.resolve_chars_adapters(parse_json(raw_json), no_borrow_opts())")
+    lines.append("")
+    lines.append("    if rep.ok {")
+    lines.append(«        panic "expected refusal (§) for §, but ok=true"(expected_reason, label)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    if ¬ has_reason(rep, expected_reason) {")
+    lines.append(«        panic "wrong refusal reason for §: expected §, got §"(label, expected_reason, adapter_chars.chars_adapter_report_to_json(rep))»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn synth_base(string type_extra, string fun_decls_json) → string {")
+    lines.append(«    let string head ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"target_information":[{"key":"test","value":{"target_pointer_size":8}}],"global_decls":[],"trait_decls":[{"Ok":{"def_id":2,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["IntoIterator",0]},"parent":{"Untagged":{"elem":{"Ident":["collect",0]},"parent":{"Untagged":{"elem":{"Ident":["traits",0]},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}}}},{"Ok":{"def_id":5,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["Iterator",0]},"parent":{"Untagged":{"elem":{"Ident":["iterator",0]},"parent":{"Untagged":{"elem":{"Ident":["traits",0]},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}}}},{"Ok":{"def_id":6,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["PartialEq",0]},"parent":{"Untagged":{"elem":{"Ident":["cmp",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}],"type_decls":[{"Ok":{"def_id":1,"generics":{},"item_meta":{"name":{"Untagged":{"elem":{"Builtin":["Str",0]},"parent":null}}},"kind":{"Struct":[]}}},{"Ok":{"def_id":4,"generics":{},"item_meta":{"name":{"Untagged":{"elem":{"Instantiated":{"skip_binder":{"regions":["Erased"],"types":[]}}},"parent":{"Untagged":{"elem":{"Ident":["Chars",0]},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["str",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}},"kind":"Opaque"}},{"Ok":{"def_id":7,"generics":{},"item_meta":{"name":{"Untagged":{"elem":{"Instantiated":{"skip_binder":{"types":[{"Untagged":{"Scalar":"Char"}}]}}},"parent":{"Untagged":{"elem":{"Ident":["Option",0]},"parent":{"Untagged":{"elem":{"Ident":["option",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}},"kind":{"Enum":[{"id":0,"name":"None","discriminant":{"Signed":["Isize","0"]},"fields":[]},{"id":1,"name":"Some","discriminant":{"Signed":["Isize","1"]},"fields":[{"name":"_0","is_positional":true,"ty":{"Untagged":{"Scalar":"Char"}}}]}]}}}»»)
+    lines.append("    return head + type_extra + «],\"fun_decls\":[» + fun_decls_json + «]}}»")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ok_chars_fn() → string {")
+    lines.append(«    return «{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["chars",0]},"parent":{"Untagged":{"elem":{"Impl":{"Ty":{"skip_binder":{"Untagged":{"Adt":{"builtin":"Str","generics":{"types":[]},"id":1}}}}}},"parent":{"Untagged":{"elem":{"Ident":["str",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Adt":{"builtin":"Str","generics":{"types":[]},"id":1}}},"Shared"]}}],"output":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ok_into_iter_fn() → string {")
+    lines.append(«    return «{"Ok":{"def_id":3,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Instantiated":{"skip_binder":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}]}}},"parent":{"Untagged":{"elem":{"Ident":["into_iter",0]},"parent":{"Untagged":{"elem":{"Impl":{"Trait":{"impl_id":1,"impl_trait":{"Untagged":{"skip_binder":{"id":2,"generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}]}}}}}}},"parent":{"Untagged":{"elem":{"Ident":["collect",0]},"parent":{"Untagged":{"elem":{"Ident":["traits",0]},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}],"output":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ok_next_fn() → string {")
+    lines.append(«    return «{"Ok":{"def_id":5,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Instantiated":{"skip_binder":{"regions":["Erased"],"types":[]}}},"parent":{"Untagged":{"elem":{"Ident":["next",0]},"parent":{"Untagged":{"elem":{"Impl":{"Trait":{"impl_id":3,"impl_trait":{"Untagged":{"skip_binder":{"id":5,"generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}]}}}}}}},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["str",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}},"Mut"]}}],"output":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ok_ne_fn() → string {")
+    lines.append(«    return «{"Ok":{"def_id":6,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["ne",0]},"parent":{"Untagged":{"elem":{"Impl":{"Trait":{"impl_id":5,"impl_trait":{"Untagged":{"skip_binder":{"id":6,"generics":{"types":[{"Untagged":{"Scalar":"Char"}},{"Untagged":{"Scalar":"Char"}}]}}}}}}},"parent":{"Untagged":{"elem":{"Ident":["impls",0]},"parent":{"Untagged":{"elem":{"Ident":["cmp",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Scalar":"Char"}},"Shared"]}},{"Untagged":{"Ref":[{"Var":{"Bound":[0,1]}},{"Untagged":{"Scalar":"Char"}},"Shared"]}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ok_eq_fn() → string {")
+    lines.append(«    return «{"Ok":{"def_id":9,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["eq",0]},"parent":{"Untagged":{"elem":{"Impl":{"Trait":{"impl_id":5,"impl_trait":{"Untagged":{"skip_binder":{"id":6,"generics":{"types":[{"Untagged":{"Scalar":"Char"}},{"Untagged":{"Scalar":"Char"}}]}}}}}}},"parent":{"Untagged":{"elem":{"Ident":["impls",0]},"parent":{"Untagged":{"elem":{"Ident":["cmp",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Scalar":"Char"}},"Shared"]}},{"Untagged":{"Ref":[{"Var":{"Bound":[0,1]}},{"Untagged":{"Scalar":"Char"}},"Shared"]}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_real_hamming() → void {")
+    lines.append(«    let value doc ← read_json("§")»(llbc_path))
+    lines.append("    let adapter_chars.CharsAdapterReport rep ← adapter_chars.resolve_chars_adapters(doc, adapter_chars.default_chars_adapter_options())")
+    lines.append("    assert rep.ok")
+    lines.append("    assert rep.blockers.length() ≡ 0")
+    lines.append("    assert rep.resolved.length() ≡ 4")
+    lines.append(«    assert rep.option_char_faber_name ≡ "OptionChar"»)
+    lines.append("    let adapter_chars.CharsResolvedAdapter ∪ none r_chars ← find_role(rep, adapter_chars.ROLE_STR_CHARS)")
+    lines.append("    let adapter_chars.CharsResolvedAdapter ∪ none r_into ← find_role(rep, adapter_chars.ROLE_INTO_ITER)")
+    lines.append("    let adapter_chars.CharsResolvedAdapter ∪ none r_next ← find_role(rep, adapter_chars.ROLE_ITER_NEXT)")
+    lines.append("    let adapter_chars.CharsResolvedAdapter ∪ none r_ne ← find_role(rep, adapter_chars.ROLE_CHAR_NE)")
+    lines.append("    assert r_chars ≢ null and r_chars.target_id ≡ \"fun:1\" and r_chars.faber_symbol ≡ \"str_chars\"")
+    lines.append("    assert r_into ≢ null and r_into.target_id ≡ \"fun:3\" and r_into.faber_symbol ≡ \"chars_into_iter\"")
+    lines.append("    assert r_next ≢ null and r_next.target_id ≡ \"fun:5\" and r_next.faber_symbol ≡ \"chars_next\"")
+    lines.append("    assert r_ne ≢ null and r_ne.target_id ≡ \"fun:6\" and r_ne.faber_symbol ≡ \"char_ne\"")
+    lines.append("    assert rep.registry_report ≢ null and rep.registry_report.ok and rep.registry_report.resolved.length() ≡ 4")
+    lines.append("    assert rep.borrow_report ≢ null and rep.borrow_report.admitted and rep.borrow_report.classified.length() ≡ 6")
+    lines.append("    let string json_rep ← adapter_chars.chars_adapter_report_to_json(rep)")
+    lines.append(«    assert json_rep.contains("\"repeated_exhaustion\":true")»)
+    lines.append(«    assert json_rep.contains("\"independent_state\":true")»)
+    lines.append(«    assert json_rep.contains("\"performs_normalization\":false")»)
+    lines.append(«    assert json_rep.contains("\"lossy_fffd_replacement\":false")»)
+    lines.append(«    assert json_rep.contains("O(N) target-neutral UTF-8 byte snapshot")»)
+    lines.append(«    assert json_rep.contains("O(N) total traversal")»)
+    lines.append(«    assert ¬ rep.emitted_source.contains("hamming")»)
+    lines.append(«    write_out("§", rep.emitted_source)»(out_mod_path))
+    lines.append(«    console.out ⇇ "ok: real hamming resolution\n"»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_optional_eq() → void {")
+    lines.append("    let string raw ← synth_base(\"\", ok_chars_fn() + \",\" + ok_into_iter_fn() + \",\" + ok_next_fn() + \",\" + ok_ne_fn() + \",\" + ok_eq_fn())")
+    lines.append("    let adapter_chars.CharsAdapterReport rep ← adapter_chars.resolve_chars_adapters(parse_json(raw), no_borrow_opts())")
+    lines.append("    if ¬ rep.ok {")
+    lines.append(«        panic "optional eq failed: §"(adapter_chars.chars_adapter_report_to_json(rep))»)
+    lines.append("    }")
+    lines.append("    assert rep.resolved.length() ≡ 5")
+    lines.append("    assert find_role(rep, adapter_chars.ROLE_CHAR_EQ) ≢ null")
+    lines.append(«    console.out ⇇ "ok: optional PartialEq<char>::eq resolution\n"»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_option_refusals() → void {")
+    lines.append(«    let value doc ← read_json("§")»(llbc_path))
+    lines.append(«    let adapter_chars.CharsAdapterOptions norm_bool ← adapter_chars.CharsAdapterOptions { normalize ← true, lossy_replacement ← false, normalization_mode ← "none", validate_borrows ← false, root_selectors ← [] }»)
+    lines.append("    let adapter_chars.CharsAdapterReport r1 ← adapter_chars.resolve_chars_adapters(doc, norm_bool)")
+    lines.append("    assert ¬ r1.ok and has_reason(r1, adapter_chars.REASON_NORMALIZATION_FORBIDDEN)")
+    lines.append(«    let adapter_chars.CharsAdapterOptions norm_nfc ← adapter_chars.CharsAdapterOptions { normalize ← false, lossy_replacement ← false, normalization_mode ← "NFC", validate_borrows ← false, root_selectors ← [] }»)
+    lines.append("    let adapter_chars.CharsAdapterReport r2 ← adapter_chars.resolve_chars_adapters(doc, norm_nfc)")
+    lines.append("    assert ¬ r2.ok and has_reason(r2, adapter_chars.REASON_NORMALIZATION_FORBIDDEN)")
+    lines.append(«    let adapter_chars.CharsAdapterOptions lossy ← adapter_chars.CharsAdapterOptions { normalize ← false, lossy_replacement ← true, normalization_mode ← "none", validate_borrows ← false, root_selectors ← [] }»)
+    lines.append("    let adapter_chars.CharsAdapterReport r3 ← adapter_chars.resolve_chars_adapters(doc, lossy)")
+    lines.append("    assert ¬ r3.ok and has_reason(r3, adapter_chars.REASON_LOSSY_REPLACEMENT_FORBIDDEN)")
+    lines.append(«    console.out ⇇ "ok: normalization & lossy refusals\n"»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_negative_refusals() → void {")
+    lines.append(«    let string bytes_type ← «,{"Ok":{"def_id":99,"generics":{},"item_meta":{"name":{"Untagged":{"elem":{"Ident":["Bytes",0]},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["str",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}},"kind":"Opaque"}}»»)
+    lines.append(«    let string slice_iter_type ← «,{"Ok":{"def_id":98,"generics":{},"item_meta":{"name":{"Untagged":{"elem":{"Ident":["Iter",0]},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["slice",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}},"kind":"Opaque"}}»»)
+    lines.append(«    let string bad_next_bytes ← «{"Ok":{"def_id":5,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["next",0]},"parent":{"Untagged":{"elem":{"Impl":{"Trait":{"impl_id":3,"impl_trait":{"Untagged":{"skip_binder":{"id":5,"generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":99}}}]}}}}}}},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["str",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":99}}},"Mut"]}}],"output":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("    expect_reject(synth_base(bytes_type, ok_chars_fn() + \",\" + ok_into_iter_fn() + \",\" + bad_next_bytes + \",\" + ok_ne_fn()), adapter_chars.REASON_MISMATCHED_ITERATOR_TYPE, \"Bytes next\")")
+    lines.append(«    let string bad_next_slice ← «{"Ok":{"def_id":5,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["next",0]},"parent":{"Untagged":{"elem":{"Impl":{"Trait":{"impl_id":3,"impl_trait":{"Untagged":{"skip_binder":{"id":5,"generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":98}}}]}}}}}}},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["str",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":98}}},"Mut"]}}],"output":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("    expect_reject(synth_base(slice_iter_type, ok_chars_fn() + \",\" + ok_into_iter_fn() + \",\" + bad_next_slice + \",\" + ok_ne_fn()), adapter_chars.REASON_MISMATCHED_ITERATOR_TYPE, \"slice::Iter next\")")
+    lines.append(«    let string bad_next_shared ← ok_next_fn().replace("\"Mut\"", "\"Shared\"")»)
+    lines.append("    expect_reject(synth_base(\"\", ok_chars_fn() + \",\" + ok_into_iter_fn() + \",\" + bad_next_shared + \",\" + ok_ne_fn()), adapter_chars.REASON_CHARS_SIGNATURE_MISMATCH, \"next shared &Chars\")")
+    lines.append(«    let string bad_chars_arity ← «{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["chars",0]},"parent":{"Untagged":{"elem":{"Impl":{"Ty":{"skip_binder":{"Untagged":{"Adt":{"builtin":"Str","generics":{"types":[]},"id":1}}}}}},"parent":{"Untagged":{"elem":{"Ident":["str",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Adt":{"builtin":"Str","generics":{"types":[]},"id":1}}},"Shared"]}},{"Untagged":{"Scalar":"Bool"}}],"output":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("    expect_reject(synth_base(\"\", bad_chars_arity + \",\" + ok_into_iter_fn() + \",\" + ok_next_fn() + \",\" + ok_ne_fn()), adapter_chars.REASON_CHARS_SIGNATURE_MISMATCH, \"chars wrong arity\")")
+    lines.append(«    let string bad_into_ref ← «{"Ok":{"def_id":3,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Instantiated":{"skip_binder":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}]}}},"parent":{"Untagged":{"elem":{"Ident":["into_iter",0]},"parent":{"Untagged":{"elem":{"Impl":{"Trait":{"impl_id":1,"impl_trait":{"Untagged":{"skip_binder":{"id":2,"generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}]}}}}}}},"parent":{"Untagged":{"elem":{"Ident":["collect",0]},"parent":{"Untagged":{"elem":{"Ident":["traits",0]},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}},"Mut"]}}],"output":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("    expect_reject(synth_base(\"\", ok_chars_fn() + \",\" + bad_into_ref + \",\" + ok_next_fn() + \",\" + ok_ne_fn()), adapter_chars.REASON_CHARS_SIGNATURE_MISMATCH, \"into_iter &mut Chars\")")
+    lines.append(«    let string bad_ne_val ← «{"Ok":{"def_id":6,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["ne",0]},"parent":{"Untagged":{"elem":{"Impl":{"Trait":{"impl_id":5,"impl_trait":{"Untagged":{"skip_binder":{"id":6,"generics":{"types":[{"Untagged":{"Scalar":"Char"}},{"Untagged":{"Scalar":"Char"}}]}}}}}}},"parent":{"Untagged":{"elem":{"Ident":["impls",0]},"parent":{"Untagged":{"elem":{"Ident":["cmp",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Scalar":"Char"}},{"Untagged":{"Scalar":"Char"}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("    expect_reject(synth_base(\"\", ok_chars_fn() + \",\" + ok_into_iter_fn() + \",\" + ok_next_fn() + \",\" + bad_ne_val), adapter_chars.REASON_CHARS_SIGNATURE_MISMATCH, \"ne by-value char\")")
+    lines.append(«    let string spoof_next ← «{"Ok":{"def_id":5,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["next",0]},"parent":{"Untagged":{"elem":{"Ident":["Chars",0]},"parent":{"Untagged":{"elem":{"Ident":["other",0]},"parent":null}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}},"Mut"]}}],"output":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("    expect_reject(synth_base(\"\", ok_chars_fn() + \",\" + ok_into_iter_fn() + \",\" + spoof_next + \",\" + ok_ne_fn()), adapter_chars.REASON_SPOOFED_PATH, \"spoof other::Chars::next\")")
+    lines.append(«    let string spoof_chars ← ok_chars_fn().replace("\"core\"", "\"other\"")»)
+    lines.append("    expect_reject(synth_base(\"\", spoof_chars + \",\" + ok_into_iter_fn() + \",\" + ok_next_fn() + \",\" + ok_ne_fn()), adapter_chars.REASON_SPOOFED_PATH, \"spoof other::str::chars\")")
+    lines.append(«    let string spoof_ne ← ok_ne_fn().replace("\"core\"", "\"other\"")»)
+    lines.append("    expect_reject(synth_base(\"\", ok_chars_fn() + \",\" + ok_into_iter_fn() + \",\" + ok_next_fn() + \",\" + spoof_ne), adapter_chars.REASON_SPOOFED_PATH, \"spoof other::cmp::ne\")")
+    lines.append(«    let string bad_unsafe ← ok_next_fn().replace("\"is_unsafe\":false", "\"is_unsafe\":true")»)
+    lines.append("    expect_reject(synth_base(\"\", ok_chars_fn() + \",\" + ok_into_iter_fn() + \",\" + bad_unsafe + \",\" + ok_ne_fn()), adapter_chars.REASON_CHARS_SIGNATURE_MISMATCH, \"unsafe next\")")
+    lines.append(«    let string bad_ret ← «{"Ok":{"def_id":5,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["next",0]},"parent":{"Untagged":{"elem":{"Impl":{"Trait":{"impl_id":3,"impl_trait":{"Untagged":{"skip_binder":{"id":5,"generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}]}}}}}}},"parent":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["str",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}},"Mut"]}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":"Opaque"}}»»)
+    lines.append("    expect_reject(synth_base(\"\", ok_chars_fn() + \",\" + ok_into_iter_fn() + \",\" + bad_ret + \",\" + ok_ne_fn()), adapter_chars.REASON_OPTION_CHAR_MISMATCH, \"next returning bool\")")
+    lines.append("    expect_reject(synth_base(\"\", ok_chars_fn() + \",\" + ok_into_iter_fn() + \",\" + ok_next_fn()), adapter_chars.REASON_MISSING_CHARS_DECL, \"missing ne decl\")")
+    lines.append(«    console.out ⇇ "ok: all negative refusals\n"»)
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    test_real_hamming()")
+    lines.append("    test_optional_eq()")
+    lines.append("    test_option_refusals()")
+    lines.append("    test_negative_refusals()")
+    lines.append(«    console.out ⇇ "driver_ok\n"»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn rust_reference_source() → string {
+    mut list<string> lines ← []
+    lines.append("fn fmt_opt(o: Option<char>) -> String {")
+    lines.append("    match o {")
+    lines.append("        None => \"None\".to_string(),")
+    lines.append("        Some(c) => format!(\"Some({})\", c as u32),")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn drain_with_exhaust(label: &str, s: &str, extra: usize) {")
+    lines.append("    let mut it = s.chars().into_iter();")
+    lines.append("    loop {")
+    lines.append("        match it.next() {")
+    lines.append("            Some(c) => println!(\"{}:{}\", label, fmt_opt(Some(c))),")
+    lines.append("            None => {")
+    lines.append("                println!(\"{}:None\", label);")
+    lines.append("                break;")
+    lines.append("            }")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("    for _ in 0..extra {")
+    lines.append("        println!(\"{}:exhaust={}\", label, fmt_opt(it.next()));")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn interleave_pair(label: &str, a: &str, b: &str) {")
+    lines.append("    let mut c1 = a.chars();")
+    lines.append("    let mut c2 = b.chars();")
+    lines.append("    let o1 = c1.next();")
+    lines.append("    println!(\"{}:c1_0={}\", label, fmt_opt(o1));")
+    lines.append("    let mut c1 = c1.into_iter();")
+    lines.append("    let o2 = c2.next();")
+    lines.append("    println!(\"{}:c2_0={}\", label, fmt_opt(o2));")
+    lines.append("    for step in 1..=8 {")
+    lines.append("        let x = c1.next();")
+    lines.append("        let y = c2.next();")
+    lines.append("        let cmp = match (x, y) {")
+    lines.append("            (Some(cx), Some(cy)) => format!(\"ne={} eq={}\", cx != cy, cx == cy),")
+    lines.append("            _ => \"na\".to_string(),")
+    lines.append("        };")
+    lines.append("        println!(\"{}:{}:{}|{}|{}\", label, step, fmt_opt(x), fmt_opt(y), cmp);")
+    lines.append("    }")
+    lines.append("    println!(\"{}:c1_ex={}\", label, fmt_opt(c1.next()));")
+    lines.append("    println!(\"{}:c2_ex={}\", label, fmt_opt(c2.next()));")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn main() {")
+    lines.append("    drain_with_exhaust(\"empty\", \"\", 4);")
+    lines.append("    drain_with_exhaust(\"nul\", \"a\\0b\", 4);")
+    lines.append("    drain_with_exhaust(\"combining\", \"e\\u{0301}\", 4);")
+    lines.append("    drain_with_exhaust(\"precomposed\", \"\\u{00e9}\", 4);")
+    lines.append("    drain_with_exhaust(\"nonbmp\", \"a🦀b\\u{10FFFF}\", 4);")
+    lines.append("    let shared = \"a🦀e\\u{0301}\\0\\u{00e9}\\u{10FFFF}\";")
+    lines.append("    interleave_pair(\"same\", shared, shared);")
+    lines.append("    interleave_pair(\"diff\", \"e\\u{0301}\", \"a🦀b\\u{10FFFF}\");")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn faber_consumer_source(string mod_content) → string {
+    mut list<string> lines ← []
+    lines.append(mod_content.trim())
+    lines.append("")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append("fn fmt_opt(OptionChar o) → string {")
+    lines.append("    match o {")
+    lines.append("        case None {")
+    lines.append(«            return "None"»)
+    lines.append("        }")
+    lines.append("        case Some let cp {")
+    lines.append(«            return "Some(§)"(cp)»)
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn fmt_pair_cmp(OptionChar x, OptionChar y) → string {")
+    lines.append("    match x {")
+    lines.append("        case None {")
+    lines.append(«            return "na"»)
+    lines.append("        }")
+    lines.append("        case Some let cx {")
+    lines.append("            match y {")
+    lines.append("                case None {")
+    lines.append(«                    return "na"»)
+    lines.append("                }")
+    lines.append("                case Some let cy {")
+    lines.append(«                    return "ne=§ eq=§"(char_ne(cx, cy), char_eq(cx, cy))»)
+    lines.append("                }")
+    lines.append("            }")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn drain_with_exhaust(string label, string s, int extra) → void {")
+    lines.append("    mut CharsCursor it ← chars_into_iter(str_chars(s))")
+    lines.append("    for ∞ {")
+    lines.append("        let OptionChar o ← chars_next(mut it)")
+    lines.append("        match o {")
+    lines.append("            case None {")
+    lines.append(«                console.out ⇇ "§:None\n"(label)»)
+    lines.append("                break")
+    lines.append("            }")
+    lines.append("            case Some let cp {")
+    lines.append(«                console.out ⇇ "§:Some(§)\n"(label, cp)»)
+    lines.append("            }")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    for exclusive extra {")
+    lines.append(«        console.out ⇇ "§:exhaust=§\n"(label, fmt_opt(chars_next(mut it)))»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn interleave_pair(string label, string a, string b) → void {")
+    lines.append("    mut CharsCursor c1 ← str_chars(a)")
+    lines.append("    mut CharsCursor c2 ← str_chars(b)")
+    lines.append("    let OptionChar o1 ← chars_next(mut c1)")
+    lines.append(«    console.out ⇇ "§:c1_0=§\n"(label, fmt_opt(o1))»)
+    lines.append("    mut CharsCursor c1_moved ← chars_into_iter(c1)")
+    lines.append("    let OptionChar o2 ← chars_next(mut c2)")
+    lines.append(«    console.out ⇇ "§:c2_0=§\n"(label, fmt_opt(o2))»)
+    lines.append("")
+    lines.append("    for range 1 … 8 let step {")
+    lines.append("        let OptionChar x ← chars_next(mut c1_moved)")
+    lines.append("        let OptionChar y ← chars_next(mut c2)")
+    lines.append("        let string cmp ← fmt_pair_cmp(x, y)")
+    lines.append(«        console.out ⇇ "§:§:§|§|§\n"(label, step, fmt_opt(x), fmt_opt(y), cmp)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append(«    console.out ⇇ "§:c1_ex=§\n"(label, fmt_opt(chars_next(mut c1_moved)))»)
+    lines.append(«    console.out ⇇ "§:c2_ex=§\n"(label, fmt_opt(chars_next(mut c2)))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append(«    drain_with_exhaust("empty", "", 4)»)
+    lines.append(«    drain_with_exhaust("nul", "a\u{0}b", 4)»)
+    lines.append(«    drain_with_exhaust("combining", "e\u{0301}", 4)»)
+    lines.append(«    drain_with_exhaust("precomposed", "\u{00e9}", 4)»)
+    lines.append(«    drain_with_exhaust("nonbmp", "a🦀b\u{10FFFF}", 4)»)
+    lines.append(«    let string shared ← "a🦀e\u{0301}\u{0}\u{00e9}\u{10FFFF}"»)
+    lines.append(«    interleave_pair("same", shared, shared)»)
+    lines.append(«    interleave_pair("diff", "e\u{0301}", "a🦀b\u{10FFFF}")»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn verify_trap_case(string faber_bin, string fsh_bin, string tmp_dir, string mod_content, string label, string expr) → void ⇥ string {
+    let string p ← "§/trap_§.fab"(tmp_dir, label)
+    mut list<string> lines ← []
+    lines.append(mod_content.trim())
+    lines.append("")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append("main {")
+    lines.append(«    console.out ⇇ "§\n"(§)»("§", expr))
+    lines.append("}")
+    write_text(p, lines.join("\n") + "\n")
+    let RunResult frun ← run_cmd([faber_bin, "run", p])
+    assert_true(frun.status ≢ 0, "faber run should trap on §"(label))
+    let RunResult srun ← run_cmd([fsh_bin, p])
+    assert_true(srun.status ≢ 0, "fsh should trap on §"(label))
+}
+
+fn run_suite() → void ⇥ string {
+    let string faber_bin ← find_binary("faber")
+    let string fsh_bin ← find_binary("fsh")
+    let string rustc_bin ← find_binary("rustc")
+    let string tmp_dir ← "tools/charon-import/tests/.tmp_adapter_chars_test"
+    cleanup_temp(tmp_dir)
+    make_dir(tmp_dir)
+    let list<string> src_files ← ["diagnostic.fab", "index.fab", "reach.fab", "naming.fab", "generics.fab", "adapter.fab", "admit_iter_borrow.fab", "lower_scalar.fab", "lower_branch.fab", "lower_char.fab", "lower_adt.fab", "adapter_chars.fab"]
+
+    for from src_files let fname {
+        copy_text_file("tools/charon-import/src/§"(fname), "§/§"(tmp_dir, fname))
+    }
+
+    let string driver_path ← "§/driver.fab"(tmp_dir)
+    let string out_mod_path ← "§/chars_cursor_adapter.fab"(tmp_dir)
+    write_text(driver_path, driver_source("fixtures/charon/hamming/specialized.llbc.json", out_mod_path))
+    let RunResult drv_res ← run_cmd([fsh_bin, driver_path])
+
+    if drv_res.status ≢ 0 {
+        throw "driver failed (exit §):\nstdout: §\nstderr: §"(drv_res.status, drv_res.stdout, drv_res.stderr)
+    }
+
+    assert_true(drv_res.stdout.contains("driver_ok"), "driver did not emit driver_ok")
+    let RunResult chk_res ← run_cmd([faber_bin, "check", "--lower", out_mod_path])
+
+    if chk_res.status ≢ 0 {
+        throw "emitted adapter failed faber check --lower:\n§\n§"(chk_res.stdout, chk_res.stderr)
+    }
+
+    let RunResult fmt_res ← run_cmd([faber_bin, "format", "--check", out_mod_path])
+
+    if fmt_res.status ≢ 0 {
+        throw "emitted adapter failed faber format --check:\n§\n§"(fmt_res.stdout, fmt_res.stderr)
+    }
+
+    let string rust_src ← "§/ref_chars.rs"(tmp_dir)
+    let string rust_bin ← "§/ref_chars"(tmp_dir)
+    write_text(rust_src, rust_reference_source())
+    let RunResult rbuild ← run_cmd([rustc_bin, rust_src, "-o", rust_bin])
+
+    if rbuild.status ≢ 0 {
+        throw "rustc failed:\n§\n§"(rbuild.stdout, rbuild.stderr)
+    }
+
+    let RunResult rrun ← run_cmd([rust_bin])
+
+    if rrun.status ≢ 0 {
+        throw "rust reference run failed:\n§\n§"(rrun.stdout, rrun.stderr)
+    }
+
+    let string rust_out ← strip_engine_line(rrun.stdout)
+    assert_true(rust_out.contains("combining:Some(101)\ncombining:Some(769)\ncombining:None"), "combining marks must not normalize")
+    assert_true(rust_out.contains("precomposed:Some(233)\nprecomposed:None"), "precomposed accent must decode to 233")
+    assert_true(rust_out.contains("nul:Some(97)\nnul:Some(0)\nnul:Some(98)\nnul:None"), "embedded NUL must be preserved")
+    assert_true(rust_out.contains("nonbmp:Some(97)\nnonbmp:Some(129408)\nnonbmp:Some(98)\nnonbmp:Some(1114111)\nnonbmp:None"), "non-BMP scalars must be preserved")
+    let string mod_content ← read_text_file(out_mod_path)
+    let string consumer_path ← "§/chars_consumer.fab"(tmp_dir)
+    write_text(consumer_path, faber_consumer_source(mod_content))
+    let RunResult frun ← run_cmd([faber_bin, "run", consumer_path])
+
+    if frun.status ≢ 0 {
+        throw "consumer failed on faber run:\n§\n§"(frun.stdout, frun.stderr)
+    }
+
+    let RunResult srun ← run_cmd([fsh_bin, consumer_path])
+
+    if srun.status ≢ 0 {
+        throw "consumer failed on fsh:\n§\n§"(srun.stdout, srun.stderr)
+    }
+
+    assert_eq(strip_engine_line(frun.stdout), rust_out, "faber run (CLIF) vs rustc std::str::Chars")
+    assert_eq(strip_engine_line(srun.stdout), rust_out, "fsh vs rustc std::str::Chars")
+    verify_trap_case(faber_bin, fsh_bin, tmp_dir, mod_content, "ne_d800", "char_ne(55296, 97)")
+    verify_trap_case(faber_bin, fsh_bin, tmp_dir, mod_content, "eq_dfff", "char_eq(97, 57343)")
+    verify_trap_case(faber_bin, fsh_bin, tmp_dir, mod_content, "ne_110000", "char_ne(1114112, 97)")
+    verify_trap_case(faber_bin, fsh_bin, tmp_dir, mod_content, "some_d800", "option_char_some(55296)")
+    cleanup_temp(tmp_dir)
+}
+
+main {
+    do {
+        run_suite()
+        console.out ⇇ "adapter_chars_test: ok\n"
+    }
+    catch err {
+        cleanup_temp("tools/charon-import/tests/.tmp_adapter_chars_test")
+        panic "adapter_chars_test failed: §"(err)
+    }
+}

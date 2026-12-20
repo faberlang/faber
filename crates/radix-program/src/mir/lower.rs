@@ -82,11 +82,15 @@ use library_prune::{
 };
 pub(crate) use package::plain_host_library_lowering;
 use package::remap_symbol;
+pub use package::take_local_host_mir_lowering_calls;
 pub use package::take_mir_section_cache_hits;
 pub use package::{
     ExternalMirLink, ExternalMirNominal, ExternalMirPackage, ExternalMirProvider, ExternalMirUnit,
 };
-pub(super) use package::{PackageUnitOutput, lower_package_units, lower_package_units_with_mode};
+pub(super) use package::{
+    PackageUnitOutput, lower_package_units, lower_package_units_with_host_mir_cache,
+    lower_package_units_with_mode,
+};
 
 /// Validation facts imported into the entry's definition, type, and symbol namespaces.
 ///
@@ -2987,7 +2991,37 @@ pub(super) fn lower_unit_with_air_imports<'a>(
         air_forward_roots,
     )
     .map_err(|message| vec![mir_lowering_diag(&unit.path, message)])?;
+    lower_unit_with_prepared_bundle(
+        unit,
+        cli_entry_records,
+        no_fuse,
+        kernel_lowering,
+        infer_kernel_helpers,
+        imported_function_params,
+        bundle,
+        range_guard_i64_edges,
+        native_cli_record,
+        native_cli_records,
+        neutral_cli,
+    )
+}
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower_unit_with_prepared_bundle<'a>(
+    unit: &'a mut AnalyzedProgramNode,
+    cli_entry_records: &CliEntryRecords,
+    no_fuse: bool,
+    kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
+    imported_function_params: &std::sync::Arc<
+        HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
+    >,
+    bundle: Option<super::air_backward::AirBundle>,
+    range_guard_i64_edges: radix_mir_lower::lower::RangeGuardI64Edges,
+    native_cli_record: Option<(TypeId, Symbol, Symbol)>,
+    native_cli_records: &HashMap<Symbol, (TypeId, Symbol, Symbol)>,
+    neutral_cli: bool,
+) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
     let mut options = radix_mir_lower::lower::MirLoweringOptions {
         kernel_lowering,
         infer_kernel_helpers,
