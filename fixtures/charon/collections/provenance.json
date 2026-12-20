@@ -1,0 +1,122 @@
+{
+  "artifacts": {
+    "collapsed_driver_fun_ids": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      58
+    ],
+    "fun_decl_count": 64,
+    "raw_llbc_bytes": 593530,
+    "raw_llbc_note": "SHA-256 of raw bytes emitted by charon cargo before normalization.",
+    "raw_llbc_sha256": "b606bcd2d8476a3adc594016a241d5869021a564eaaa5c53e4c901eb0ddacd8a",
+    "replay_llbc_bytes": 235253,
+    "replay_llbc_note": "SHA-256 of normalized, source-stripped, path-redacted, key-sorted compact JSON written to collections.llbc.json.",
+    "replay_llbc_sha256": "876eef858f92ee49e3fe77fd2c69dd894223ce03c2449ab76b46f924fefd0c44",
+    "type_decl_count": 20
+  },
+  "build": {
+    "features": [],
+    "overflow_checks": true,
+    "pointer_width": 64,
+    "profile": "dev",
+    "target": "aarch64-apple-darwin"
+  },
+  "charon_options": {
+    "cli_flags": [
+      "cargo",
+      "--sysroot",
+      "default",
+      "--no-doc-comments",
+      "--no-dedup-serialized-ast",
+      "--mir",
+      "elaborated",
+      "--no-code-duplication",
+      "--erase-body-lifetimes",
+      "--remove-unused-clauses",
+      "--mono",
+      "--hide-allocator",
+      "--hide-marker-traits",
+      "--opaque",
+      "alloc::_",
+      "--opaque",
+      "std::_",
+      "--opaque",
+      "core::_",
+      "--format",
+      "json"
+    ],
+    "format": "json",
+    "mir_stage": "elaborated",
+    "monomorphize": true,
+    "no_code_duplication": true,
+    "no_dedup_serialized_ast": true,
+    "no_doc_comments": true,
+    "representation": "structured_llbc",
+    "rustc_args": [
+      "-C overflow-checks=yes"
+    ],
+    "sysroot": "default"
+  },
+  "dependency_lock": {
+    "lockfile": "Cargo.lock",
+    "sha256": "e1d21572267e719ec1e230ac582c4761a9aba5754bef8edc8ffc9093a63f22b0"
+  },
+  "normalization": {
+    "canonical_json": "sorted_keys_compact",
+    "path_redactions": [
+      "<crate-root>",
+      "<sysroot>",
+      "<temp-dir>",
+      "<home>",
+      "<home-root>"
+    ],
+    "stripped_fields": [
+      "translated.files[].contents",
+      "item_meta.source_text",
+      "comments",
+      "comments_before",
+      "attr_info.attributes[DocComment]",
+      "translated.short_names (cleared to [])",
+      "local driver bodies collapsed to Opaque: [0, 1, 2, 3, 4, 5, 6, 58]"
+    ]
+  },
+  "runtime_checks": {
+    "contract_checks": false,
+    "overflow_checks": true,
+    "ub_checks": true
+  },
+  "schema_version": "1",
+  "selection": {
+    "include": [],
+    "opaque": [
+      "alloc::_",
+      "std::_",
+      "core::_"
+    ],
+    "start_from": [
+      "crate"
+    ]
+  },
+  "source": {
+    "crate_manifest_sha256": "a0ac68ec6f15b012d8afc85198bc7e8ab815b0059cf137f775f47dcbf42f2d2f",
+    "crate_name": "charon_collections_fixture",
+    "crate_source_sha256": "c72b3f81a9da86f067e2b84f6dc55db0f990445e8f6430dcdee7df34ab784fa8",
+    "source_id": "charon_collections_fixture@0.1.0"
+  },
+  "tool_versions": {
+    "charon_release_tag": "nightly-2026.12.19",
+    "charon_release_url": "https://github.com/AeneasVerif/charon/releases/tag/nightly-2026.12.19",
+    "charon_version": "0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)",
+    "rustc_toolchain": "nightly-2026-11-25"
+  },
+  "upstream_notice": {
+    "notice_file": null,
+    "notice_sha256": null,
+    "origin": "First-party synthetic fixture in faberlang/faber (fixtures/charon/collections); Apache-2.0 OR MIT"
+  }
+}
