@@ -165,7 +165,7 @@ Trap `KIND` (`TrapKind`):
 
 `hint` is omitted for `BlockHint::Normal` and `(hint cold)` for `BlockHint::Cold`. Slot kind is `local` or `out-param`. `align` must be a power of two.
 
-`data` objects: `(obj dataN "name" (align N) (readonly #t|#f) (section "…")? (bytes N …))`.
+`data` objects: `(obj dataN "name" (align N) (readonly #true|#false) (section "…")? (bytes N …))`.
 
 Imports: `(import impN "faber_rt_v1_…" SIG)`.
 

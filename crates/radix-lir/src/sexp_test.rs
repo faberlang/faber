@@ -383,7 +383,7 @@ fn decode_envelope_negative_matrix() {
         );
     }
 
-    // 4. Missing required name is rejected.
+    // 4. Missing or malformed required name is rejected.
     assert_eq!(
         decode("(lir (schema 1))"),
         Err(CodecError::Malformed("missing `name`".to_owned()))
@@ -392,6 +392,16 @@ fn decode_envelope_negative_matrix() {
         decode("(lir (schema 1) (functions))"),
         Err(CodecError::Malformed("missing `name`".to_owned()))
     );
+    for malformed_name in [
+        "(lir (schema 1) (name))",
+        "(lir (schema 1) (name \"a\" \"b\"))",
+    ] {
+        assert_eq!(
+            decode(malformed_name),
+            Err(CodecError::Malformed("malformed name".to_owned())),
+            "input: {malformed_name}"
+        );
+    }
 
     // 5. Duplicate top-level envelope fields are rejected.
     for (field, input) in [

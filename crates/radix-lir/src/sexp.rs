@@ -1093,7 +1093,10 @@ pub fn decode(text: &str) -> Result<Program, CodecError> {
         }
         match expect_sym(&items[0], "field")? {
             "target" => return Err(CodecError::LegacyTargetField),
-            "name" if items.len() == 2 => {
+            "name" => {
+                if items.len() != 2 {
+                    return Err(CodecError::Malformed("malformed name".to_owned()));
+                }
                 if name.is_some() {
                     return Err(CodecError::Malformed("duplicate field `name`".to_owned()));
                 }
