@@ -254,7 +254,10 @@ fn ordinary_byte_reference_conversion_reads_the_owned_list() {
         device: None,
     };
     let object = lower_program(&input).expect("an ordinary byte reference decodes a scalar");
-    assert!(names(&object, crate::abi::LIST_READ_SCALAR.name));
+    assert!(names(
+        &object,
+        crate::abi::PACKED_BYTE_LIST_READ_SCALAR.name
+    ));
     assert!(
         !names(&object, crate::abi::BYTE_VIEW_READ_SCALAR.name),
         "an ordinary byte reference holds an owned byte list, not a view record"

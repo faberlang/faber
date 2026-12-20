@@ -190,6 +190,27 @@ impl FnLowerer<'_> {
             {
                 Ok(LoweredValue::Handle { ptr, kind })
             }
+            (ValueRepr::Handle(dst_kind), LoweredValue::Physical { addr, layout, .. })
+                if Self::boxed_kind_matches_layout(*dst_kind, &layout) =>
+            {
+                let box_ptr = self.box_physical_to_arena(addr, &layout, &mut cursor.insts);
+                Ok(LoweredValue::Handle {
+                    ptr: box_ptr,
+                    kind: *dst_kind,
+                })
+            }
+            (ValueRepr::Physical(dst_layout), LoweredValue::Handle { ptr, kind })
+                if Self::boxed_kind_matches_layout(kind, dst_layout) =>
+            {
+                let slot = self.alloc_layout_slot(dst_layout.size, dst_layout.align);
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                self.unbox_to_physical(ptr, addr, dst_layout, &mut cursor.insts);
+                Ok(LoweredValue::Physical {
+                    addr,
+                    layout: dst_layout.clone(),
+                    base_place: None,
+                })
+            }
             (ValueRepr::Physical(dst_layout), val)
                 if matches!(dst_layout.kind, AggregateLayoutKind::Option { .. }) =>
             {

@@ -922,7 +922,7 @@ impl FunctionLower<'_, '_> {
             return self.open_json_convert(conversion, value, variable);
         }
         if rep == Rep::Opt
-            && slot_rep == Rep::List
+            && matches!(slot_rep, Rep::List | Rep::PackedBytes)
             && (matches!(source, Type::Primitive(Primitive::Value))
                 || self
                     .state
@@ -935,7 +935,13 @@ impl FunctionLower<'_, '_> {
                             Type::Primitive(Primitive::Value)
                         )
                     }))
-            && matches!(target, Type::Array(_) | Type::BoundedArray { .. })
+            && matches!(
+                target,
+                Type::Array(_)
+                    | Type::BoundedArray { .. }
+                    | Type::Primitive(Primitive::Bytes)
+                    | Type::BoundedBytes { .. }
+            )
         {
             return self.open_list_convert(conversion, value, variable);
         }

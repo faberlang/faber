@@ -3,7 +3,8 @@
 use std::mem::{offset_of, size_of};
 
 use radix_runtime_contract::clif_shapes::{
-    FaberClifListCell, FaberClifListHeader, FaberClifRecordField, FaberClifRecordHeader,
+    FaberClifListCell, FaberClifListHeader, FaberClifPackedByteListHeader, FaberClifRecordField,
+    FaberClifRecordHeader,
 };
 
 use crate::abi;
@@ -24,6 +25,29 @@ impl FunctionLower<'_, '_> {
         };
         !matches!(rep, Rep::Opt | Rep::ByteRef | Rep::ByteView)
             && !crate::lower::wide_limbs::is_wide_rep(rep)
+    }
+
+    /// Whether a MIR-proven packed byte-list projection can elide bounds checks and runtime calls.
+    pub(in crate::lower) fn has_proven_inline_packed_byte_list_layout(
+        &self,
+        projection: &MirProjection,
+        current_rep: Rep,
+    ) -> bool {
+        current_rep == Rep::PackedBytes
+            && projection.is_proven_index()
+            && self.packed_byte_list_displacements().is_some()
+    }
+
+    /// Byte displacements inside [`FaberClifPackedByteListHeader`] on 64-bit hosts.
+    pub(in crate::lower) fn packed_byte_list_displacements(&self) -> Option<(i32, i32, i32)> {
+        if self.state.pointer != types::I64 || size_of::<usize>() != 8 {
+            return None;
+        }
+        Some((
+            i32::try_from(offset_of!(FaberClifPackedByteListHeader, items)).ok()?,
+            i32::try_from(offset_of!(FaberClifPackedByteListHeader, len)).ok()?,
+            i32::try_from(offset_of!(FaberClifPackedByteListHeader, capacity)).ok()?,
+        ))
     }
 
     /// Whether a MIR-proven list projection has a statically known flat [`FaberClifListHeader`]
@@ -306,6 +330,19 @@ impl FunctionLower<'_, '_> {
         ty: MirType,
         index: &MirOperand,
     ) -> Lowered<Option<Value>> {
+        if current_rep == Rep::PackedBytes {
+            let (index_val, index_rep) = self.scalar(index)?;
+            if index_rep == Rep::Tuple {
+                return self.call_runtime(&abi::PACKED_BYTE_LIST_RANGE, &[current, index_val]);
+            }
+            let index = self.integer_index_for_operand(index, index_val, index_rep)?;
+            if self.has_proven_inline_packed_byte_list_layout(projection, current_rep) {
+                return self
+                    .inline_packed_byte_list_get_unchecked(current, index)
+                    .map(Some);
+            }
+            return self.inline_packed_byte_list_get(current, index).map(Some);
+        }
         if current_rep != Rep::List && current_rep != Rep::Tuple {
             return Err(Decline::new("index of a non-list"));
         }

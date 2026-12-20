@@ -658,6 +658,11 @@ fn parse_op(sexp.Tree tree, int id) → ir.Op ⇥ types.CodecError {
 
             return variant DataAddr { data ← parse_prefixed_id(tree, w_child(tree, id, 1, "data"), "data") }
         }
+        case "func.addr" {
+            if n ≢ 2 then throw malformed("malformed op `func.addr`")
+
+            return variant FuncAddr { func ← parse_prefixed_id(tree, w_child(tree, id, 1, "fn"), "fn") }
+        }
         case "ptr.add" {
             if n ≢ 3 then throw malformed("malformed op `ptr.add`")
 

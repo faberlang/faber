@@ -320,3 +320,411 @@ fn session_reuses_cuda_capabilities_and_invalidates_on_change() {
     assert_eq!(missing.capability_processes, 1);
     assert_eq!(missing.emit_processes, 0);
 }
+
+#[test]
+fn sexp_counts_tracks_nodes_and_children() {
+    assert_eq!(super::sexp_counts("(a (b c))"), (5, 4));
+    assert_eq!(
+        super::sexp_counts(r#"(kir (object ("k" (string "a (b) \"c\""))))"#),
+        (9, 8)
+    );
+    assert_eq!(
+        super::sexp_counts("(kir-programs\n(kir (number 1))\n(kir (number 2))\n)"),
+        (12, 11)
+    );
+}
+
+#[test]
+fn attributed_program_index_requires_single_unique_match() {
+    let target = radix_kir::Target::nvptx_sm80();
+    let spec = |name: &str| radix_kir_lower::row_stats::RowStatSpec {
+        name: name.into(),
+        kind: radix_kir_lower::row_stats::RowKind::RmsNorm,
+        params: vec![
+            radix_kir_lower::row_stats::RowParam::Input("b0".into(), radix_kir::ScalarType::F32),
+            radix_kir_lower::row_stats::RowParam::Gamma("b1".into(), radix_kir::ScalarType::F32),
+            radix_kir_lower::row_stats::RowParam::Output("b2".into(), radix_kir::ScalarType::F32),
+        ],
+        rows: radix_kir::Size::lit(8),
+        width: radix_kir::Size::lit(4096),
+        epsilon: Some(radix_kir_lower::row_stats::Epsilon::Literal(1e-5)),
+        scale: None,
+        determinism: radix_kir::Determinism::Bounded,
+    };
+    let p0 = radix_kir_lower::row_stats::build_classes(
+        &spec("alpha"),
+        &target,
+        radix_kir::KernelTier::Default,
+    )
+    .expect("alpha classes")
+    .remove(0);
+    let p1 = radix_kir_lower::row_stats::build_classes(
+        &spec("beta"),
+        &target,
+        radix_kir::KernelTier::Default,
+    )
+    .expect("beta classes")
+    .remove(0);
+    let mut p_dup = p0.clone();
+    p_dup.name = p0.name.clone();
+
+    let batch = [(p0.clone(), target.clone()), (p1.clone(), target.clone())];
+    let refusal = |msg: &str| {
+        serde_json::json!({
+            "kind": "target_refusal",
+            "category": "not_yet",
+            "issue": "ptx_not_implemented",
+            "shape": "mock",
+            "message": msg,
+        })
+        .to_string()
+    };
+
+    assert_eq!(
+        super::attributed_program_index(
+            &format!("{}\n", refusal(&format!("program `{}`: nope", p1.name))),
+            &batch
+        ),
+        Some(1)
+    );
+    assert_eq!(
+        super::attributed_program_index(
+            &format!("{}\n", refusal("program `missing`: nope")),
+            &batch
+        ),
+        None
+    );
+    assert_eq!(
+        super::attributed_program_index(&format!("{}\n", refusal("unattributed failure")), &batch),
+        None
+    );
+    assert_eq!(
+        super::attributed_program_index(
+            &format!(
+                "{}\n{}\n",
+                refusal(&format!("program `{}`: a", p0.name)),
+                refusal(&format!("program `{}`: b", p1.name))
+            ),
+            &batch
+        ),
+        None
+    );
+    let dup_batch = [(p0.clone(), target.clone()), (p_dup, target)];
+    assert_eq!(
+        super::attributed_program_index(
+            &format!("{}\n", refusal(&format!("program `{}`: dup", p0.name))),
+            &dup_batch
+        ),
+        None
+    );
+}
+
+#[cfg(unix)]
+fn doc_key_hex(doc: &str) -> String {
+    let digest = handroll::sha256::sha256(doc.as_bytes());
+    let mut hex = String::with_capacity(16);
+    for byte in &digest[..8] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+#[cfg(unix)]
+fn write_mock_json_emitter(
+    dir: &std::path::Path,
+    replies: &serde_json::Map<String, serde_json::Value>,
+) -> std::path::PathBuf {
+    let table_path = dir.join("replies.json");
+    std::fs::write(&table_path, serde_json::to_string(replies).expect("json")).expect("write");
+    let script = r#"#!/usr/bin/env python3
+import hashlib, json, pathlib, sys
+if sys.argv[1:] == ["capabilities"]:
+    print(json.dumps({
+        "protocol_version": 1,
+        "target": "cuda",
+        "output_extension": "ptx",
+        "input_tiers": ["kir"],
+        "schema_versions": {"kir": 1},
+        "kir_target": "nvptx-sm80",
+    }))
+    sys.exit(0)
+doc = sys.stdin.buffer.read()
+key = hashlib.sha256(doc).hexdigest()[:16]
+table = json.loads((pathlib.Path(__file__).parent / "replies.json").read_text())
+entry = table.get(key)
+if entry is None:
+    sys.stderr.write(f"missing mock CUDA reply for {key}\n")
+    sys.exit(2)
+if entry.get("stderr"):
+    sys.stderr.write(entry["stderr"])
+if entry.get("stdout"):
+    sys.stdout.write(entry["stdout"])
+sys.exit(entry.get("code", 0))
+"#;
+    write_mock_plugin(dir, "faber-emit-cuda", script)
+}
+
+#[cfg(unix)]
+#[test]
+fn print_batch_validates_real_recorded_replies_and_fails_closed() {
+    use radix_kir::{Determinism, KernelTier, ScalarType, Size, Target};
+    use radix_kir_lower::row_stats::{Epsilon, RowKind, RowParam, RowStatSpec, build_classes};
+    let target = Target::nvptx_sm80();
+    let spec = RowStatSpec {
+        name: "rms".into(),
+        kind: RowKind::RmsNorm,
+        params: vec![
+            RowParam::Input("b0".into(), ScalarType::F32),
+            RowParam::Gamma("b1".into(), ScalarType::F32),
+            RowParam::Output("b2".into(), ScalarType::F32),
+        ],
+        rows: Size::lit(8),
+        width: Size::lit(4096),
+        epsilon: Some(Epsilon::Literal(1e-5)),
+        scale: None,
+        determinism: Determinism::Bounded,
+    };
+    let programs = build_classes(&spec, &target, KernelTier::Default).expect("build CUDA classes");
+    assert!(programs.len() >= 2, "expected multiple RMSNorm classes");
+
+    // Capture genuine PTX and DispatchRecord payloads from the checked-in replay fixtures.
+    let mut items = Vec::new();
+    let mut recorded_json = Vec::new();
+    let mut expected_outputs = Vec::new();
+    {
+        let _replay = super::replay::enter();
+        for program in &programs {
+            let printed = super::print(program, &target).expect("recorded CUDA print");
+            let record =
+                radix_kir::DispatchRecord::new(program, &printed).expect("dispatch record");
+            let ptx = printed.artifact.text().expect("PTX text").to_owned();
+            let entries: Vec<String> = record.stages.iter().map(|s| s.entry.clone()).collect();
+            recorded_json.push(serde_json::json!({
+                "name": program.name,
+                "target_id": target.id.0,
+                "ptx": ptx,
+                "dispatch": record,
+                "entries": entries,
+            }));
+            expected_outputs.push((ptx, record));
+            items.push((program.clone(), target.clone()));
+        }
+    }
+
+    let batch_doc = format!(
+        "+++ sexp kir\n{}\n",
+        radix_kir::program_codec::encode_programs(&items).expect("encode_programs")
+    );
+    let batch_key = doc_key_hex(&batch_doc);
+    let single_doc = format!(
+        "+++ sexp kir\n{}\n",
+        radix_kir::program_codec::encode_program(&items[0].0, &items[0].1).expect("encode_program")
+    );
+    let single_key = doc_key_hex(&single_doc);
+
+    // Happy path: single-program and multi-program batch match standalone outputs byte for byte.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut table = serde_json::Map::new();
+    table.insert(
+        single_key,
+        serde_json::json!({
+            "code": 0,
+            "stdout": serde_json::to_string(&vec![recorded_json[0].clone()]).expect("json"),
+        }),
+    );
+    table.insert(
+        batch_key.clone(),
+        serde_json::json!({
+            "code": 0,
+            "stdout": serde_json::to_string(&recorded_json).expect("json"),
+        }),
+    );
+    let mock = write_mock_json_emitter(dir.path(), &table);
+    let _guard = super::replay::enter_path(mock);
+
+    let mut session = crate::emitter_session::EmitterSession::default();
+    let mut metrics = crate::receipt::KirEmitterMetrics::default();
+
+    let single = super::print_batch_with_session(
+        &items[..1],
+        super::BatchLimits::default(),
+        &mut metrics,
+        &mut session,
+    )
+    .expect("single batch succeeds");
+    assert_eq!(single.len(), 1);
+    assert_eq!(single[0].0, expected_outputs[0].1);
+    assert_eq!(
+        single[0].1.artifact.text(),
+        Some(expected_outputs[0].0.as_str())
+    );
+
+    let batch = super::print_batch_with_session(
+        &items,
+        super::BatchLimits::default(),
+        &mut metrics,
+        &mut session,
+    )
+    .expect("multi-program batch succeeds");
+    assert_eq!(batch.len(), expected_outputs.len());
+    for ((record, printed), (expected_ptx, expected_record)) in batch.iter().zip(&expected_outputs)
+    {
+        assert_eq!(record, expected_record);
+        assert_eq!(printed.artifact.text(), Some(expected_ptx.as_str()));
+    }
+    assert_eq!(metrics.capability_processes, 1);
+    assert_eq!(metrics.emit_processes, 2);
+    assert_eq!(metrics.emit_batch_sizes.get(&1), Some(&1));
+    assert_eq!(
+        metrics.emit_batch_sizes.get(&(items.len() as u64)),
+        Some(&1)
+    );
+
+    // Wire limits must reject oversized batches before spawning the emitter.
+    let (nodes, children) = super::sexp_counts(
+        batch_doc
+            .strip_prefix("+++ sexp kir\n")
+            .expect("prefix")
+            .trim_end(),
+    );
+    for limit in [
+        super::BatchLimits {
+            max_bytes: batch_doc.len() - 1,
+            max_nodes: usize::MAX,
+            max_children: usize::MAX,
+        },
+        super::BatchLimits {
+            max_bytes: usize::MAX,
+            max_nodes: nodes - 1,
+            max_children: usize::MAX,
+        },
+        super::BatchLimits {
+            max_bytes: usize::MAX,
+            max_nodes: usize::MAX,
+            max_children: children - 1,
+        },
+    ] {
+        let mut lim_metrics = crate::receipt::KirEmitterMetrics::default();
+        let err = super::print_batch_with_session(&items, limit, &mut lim_metrics, &mut session)
+            .expect_err("over-limit batch must return LimitExceeded");
+        assert!(
+            matches!(err, super::BatchError::LimitExceeded(_)),
+            "{err:?}"
+        );
+        assert_eq!(lim_metrics.emit_processes, 0);
+    }
+
+    // Build malformed success response cases; every single one must fail closed as InvalidResponse.
+    let mut reordered = recorded_json.clone();
+    reordered.swap(0, 1);
+    let missing = recorded_json[..recorded_json.len() - 1].to_vec();
+    let mut extra = recorded_json.clone();
+    extra.push(recorded_json[0].clone());
+
+    let mut wrong_name = recorded_json.clone();
+    wrong_name[1]["name"] = serde_json::json!("wrong_program");
+
+    let mut wrong_target = recorded_json.clone();
+    wrong_target[1]["target_id"] = serde_json::json!("nvptx-sm90");
+
+    let mut wrong_entries = recorded_json.clone();
+    wrong_entries[0]["entries"] = serde_json::json!(["kir_wrong"]);
+
+    let mut wrong_width = recorded_json.clone();
+    let ptx0 = wrong_width[0]["ptx"].as_str().expect("ptx str").to_owned();
+    assert!(
+        ptx0.contains(".param .u64"),
+        "expected .param .u64 in fixture PTX"
+    );
+    wrong_width[0]["ptx"] = serde_json::json!(ptx0.replacen(".param .u64", ".param .u32", 1));
+
+    let mut mismatched_entry = recorded_json.clone();
+    let first_entry = mismatched_entry[0]["entries"][0]
+        .as_str()
+        .expect("entry")
+        .to_owned();
+    mismatched_entry[0]["ptx"] = serde_json::json!(ptx0.replacen(
+        &format!(".entry {first_entry}"),
+        ".entry kir_other_entry",
+        1
+    ));
+
+    let mut dup_ptx_entry = recorded_json.clone();
+    let dup_decl = format!("\n.visible .entry {first_entry}() {{ ret; }}\n");
+    dup_ptx_entry[0]["ptx"] = serde_json::json!(format!("{ptx0}{dup_decl}"));
+
+    let mut dup_dispatch_entry = recorded_json.clone();
+    let stage0 = dup_dispatch_entry[0]["dispatch"]["stages"][0].clone();
+    let dup_stages = dup_dispatch_entry[0]["dispatch"]["stages"]
+        .as_array_mut()
+        .expect("stages array");
+    dup_stages.push(stage0);
+    let dup_entries = dup_dispatch_entry[0]["entries"]
+        .as_array_mut()
+        .expect("entries array");
+    dup_entries.push(serde_json::json!(first_entry));
+
+    let bad_cases = [
+        (
+            "reordered",
+            serde_json::to_string(&reordered).expect("json"),
+        ),
+        ("missing", serde_json::to_string(&missing).expect("json")),
+        ("extra", serde_json::to_string(&extra).expect("json")),
+        (
+            "wrong_name",
+            serde_json::to_string(&wrong_name).expect("json"),
+        ),
+        (
+            "wrong_target",
+            serde_json::to_string(&wrong_target).expect("json"),
+        ),
+        (
+            "wrong_entries",
+            serde_json::to_string(&wrong_entries).expect("json"),
+        ),
+        (
+            "wrong_width",
+            serde_json::to_string(&wrong_width).expect("json"),
+        ),
+        (
+            "mismatched_entry",
+            serde_json::to_string(&mismatched_entry).expect("json"),
+        ),
+        (
+            "dup_ptx_entry",
+            serde_json::to_string(&dup_ptx_entry).expect("json"),
+        ),
+        (
+            "dup_dispatch_entry",
+            serde_json::to_string(&dup_dispatch_entry).expect("json"),
+        ),
+        ("malformed_json", "{not valid json".to_owned()),
+        ("non_array_json", "{}".to_owned()),
+    ];
+
+    for (label, stdout) in bad_cases {
+        let mut bad_table = serde_json::Map::new();
+        bad_table.insert(
+            batch_key.clone(),
+            serde_json::json!({ "code": 0, "stdout": stdout }),
+        );
+        let bad_dir = tempfile::tempdir().expect("tempdir");
+        let bad_mock = write_mock_json_emitter(bad_dir.path(), &bad_table);
+        let _bad_guard = super::replay::enter_path(bad_mock);
+        let mut bad_session = crate::emitter_session::EmitterSession::default();
+        let mut bad_metrics = crate::receipt::KirEmitterMetrics::default();
+        let err = super::print_batch_with_session(
+            &items,
+            super::BatchLimits::default(),
+            &mut bad_metrics,
+            &mut bad_session,
+        )
+        .expect_err(&format!("{label} must fail closed"));
+        assert!(
+            matches!(err, super::BatchError::InvalidResponse(_)),
+            "{label}: expected InvalidResponse, got {err:?}"
+        );
+    }
+}

@@ -1003,6 +1003,14 @@ fn decode_const_inner(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, j
         return ir_decode.IrConstExpr { kind ← "fn_ptr", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "FnPtr" }
     }
 
+    let int fn_def ← json_tape.obj_get(t, kind, "FnDef")
+
+    if fn_def ≽ 0 {
+        let int fk ← json_tape.obj_get(t, fn_def, "kind")
+        let int fid ← when fk ≽ 0 then json_tape.as_int(t, json_tape.obj_get(t, fk, "Fun"), -1) else -1
+        return ir_decode.IrConstExpr { kind ← "fn_ptr", lit ← null, global_def_id ← -1, fun_def_id ← fid, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "FnDef" }
+    }
+
     return ir_decode.IrConstExpr { kind ← "unknown", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← json_tape.obj_first_key(t, kind) }
 }
 
@@ -1457,6 +1465,7 @@ fn decode_rvalue_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
         mut string akind ← "unknown"
         mut int adt_id ← -1
         mut int vid ← -1
+        mut list<ir_decode.IrType> agg_targs ← cache.empty_tys
         mut list<ir_decode.IrOperand> ops ← cache.empty_ops
         mut int cur ← json_tape.arr_first(t, json_tape.arr_get(t, agg_n, 1))
 
@@ -1493,6 +1502,22 @@ fn decode_rvalue_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
                         else {
                             akind ← "adt"
                             adt_id ← json_tape.as_int(t, json_tape.obj_get(t, tref, "id"), -1)
+                            let int gens_n ← unwrap_node(t, json_tape.obj_get(t, tref, "generics"))
+
+                            if gens_n ≽ 0 and json_tape.is_obj(t, gens_n) {
+                                mut int tcur ← json_tape.arr_first(t, json_tape.obj_get(t, gens_n, "types"))
+
+                                if tcur ≽ 0 {
+                                    mut list<ir_decode.IrType> built_ta ← []
+
+                                    for ∞ while tcur ≽ 0 {
+                                        built_ta.append(decode_type_t(mut cache, mut tbl, t, tcur))
+                                        tcur ← json_tape.elem_next(t, tcur)
+                                    }
+
+                                    agg_targs ← built_ta
+                                }
+                            }
                         }
                     }
                     else {
@@ -1516,6 +1541,23 @@ fn decode_rvalue_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
                         akind ← "tuple"
                     }
 
+                    let int gens_n ← unwrap_node(t, json_tape.obj_get(t, adt_k, "generics"))
+
+                    if gens_n ≽ 0 and json_tape.is_obj(t, gens_n) {
+                        mut int tcur ← json_tape.arr_first(t, json_tape.obj_get(t, gens_n, "types"))
+
+                        if tcur ≽ 0 {
+                            mut list<ir_decode.IrType> built_ta ← []
+
+                            for ∞ while tcur ≽ 0 {
+                                built_ta.append(decode_type_t(mut cache, mut tbl, t, tcur))
+                                tcur ← json_tape.elem_next(t, tcur)
+                            }
+
+                            agg_targs ← built_ta
+                        }
+                    }
+
                     let int vv ← json_tape.obj_get(t, adt_k, "variant_id")
 
                     if vv ≽ 0 {
@@ -1528,7 +1570,7 @@ fn decode_rvalue_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
             akind ← json_tape.as_str(t, ak, "").lowercase()
         }
 
-        return ir_decode.IrRvalue { kind ← "aggregate", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← adt_id, variant_id ← vid, agg_kind ← akind, agg_ops ← ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← null }
+        return ir_decode.IrRvalue { kind ← "aggregate", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← adt_id, variant_id ← vid, agg_kind ← akind, agg_ops ← ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← null, agg_type_args ← agg_targs }
     }
 
     return ir_decode.IrRvalue { kind ← json_tape.obj_first_key(t, u), op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← null }

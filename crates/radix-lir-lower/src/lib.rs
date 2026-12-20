@@ -668,6 +668,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) temp_storage: HashMap<MirTempId, LocalStorage>,
     pub(crate) local_tys: HashMap<MirLocalId, TypeId>,
     pub(crate) temp_tys: HashMap<MirTempId, TypeId>,
+    pub(crate) val_reprs: HashMap<MirValueId, ValueRepr>,
     pub(crate) block_map: HashMap<MirBlockId, BlockId>,
     pub(crate) extra_blocks: Vec<Block>,
 }
@@ -2127,13 +2128,14 @@ fn lower_function(
                     if matches!(
                         call.intrinsic,
                         radix_mir::MirIntrinsic::Atomic(_)
-                            | radix_mir::MirIntrinsic::CharClassification(_)
-                            | radix_mir::MirIntrinsic::TextBytesView
                             | radix_mir::MirIntrinsic::Suspend
                             | radix_mir::MirIntrinsic::ThreadReduce(_)
                             | radix_mir::MirIntrinsic::Scan(_)
                             | radix_mir::MirIntrinsic::Complex(_)
-                            | radix_mir::MirIntrinsic::ShapedCompare(_)
+                    ) || matches!(
+                        &call.intrinsic,
+                        radix_mir::MirIntrinsic::ShapedCompare(cmp)
+                            if matches!(cmp.family, radix_types::shaped_compare::ShapedFamily::Tensor)
                     ) =>
                 {
                     return Err(refuse(emit::intrinsic_family(&call.intrinsic), &name));
@@ -2163,6 +2165,7 @@ fn lower_function(
         local_tys: HashMap::new(),
         temp_tys: HashMap::new(),
         block_map: HashMap::new(),
+        val_reprs: HashMap::new(),
         extra_blocks: vec![],
     };
 
@@ -2300,6 +2303,14 @@ fn lower_function(
                         lowered.clone()
                     };
                     cursor.block_vals.insert(value.id, recorded);
+                    if let Ok(vr) = classify_repr_with_channels(
+                        lowerer.mir_ctx,
+                        value.ty,
+                        &lowerer.name,
+                        lowerer.channel_handles,
+                    ) {
+                        lowerer.val_reprs.insert(value.id, vr);
+                    }
                     let dest =
                         lowerer.resolve_place_typed(place, &mut cursor, &mut completed_blocks)?;
                     lowerer.write_resolved_place(
@@ -3075,7 +3086,10 @@ fn alloc_storage(
         }
         ValueRepr::RuntimeArray(info) => {
             let slot = lowerer.alloc_slot(Ty::Ptr);
-            Ok(LocalStorage::RuntimeArray { slot, info: *info })
+            Ok(LocalStorage::RuntimeArray {
+                slot,
+                info: info.clone(),
+            })
         }
         ValueRepr::Handle(kind) => {
             let slot = lowerer.alloc_slot(Ty::Ptr);
@@ -3167,6 +3181,8 @@ fn lower_call_args(
 
 mod adt;
 mod aggregate;
+mod collections;
+mod containers;
 mod emit;
 mod fusion;
 mod layout;

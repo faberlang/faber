@@ -1,0 +1,249 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end CLI verification for Issue #1015:
+#   - Nested `&mut dyn FnMut` callbacks (`walk_expr_in_block` -> `walk_stmt` -> `walk_expr`)
+#     mutating caller `Vec` and `BTreeSet` state, with `VTableUpcast` forwarding
+#   - Static byte/str/scalar globals (`read_globals`)
+#   - `Iterator::try_fold` with capturing closures returning `Option` and `Result`,
+#     plus `FnDef` (`u64::checked_mul`)
+#   - Escaping `Box<dyn Runner>` negative control (`escaping_trait_object`, exit 65)
+#   - Exact stdout parity vs `rustc` across all positive cases.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 }) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command: §"(argv.join(" "))
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn require_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn expect_translate_ok(string bin, list<string> args, string dest, string label) → void ⇥ string {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≢ 0 {
+        throw "§ translate failed (exit §):\nstdout: §\nstderr: §"(label, res.status, res.stdout, res.stderr)
+    }
+
+    let json doc ← json_codec.parse(res.stdout.trim())
+    let value obj ← doc ↦ value
+    require_true(value.get(obj, "ok") ↦ bool ⊥ false, "§ ok"(label))
+    require_true(value.get(obj, "verified") ↦ bool ⊥ false, "§ verified"(label))
+}
+
+fn expect_refused(string bin, list<string> args, string dest, string expected_stage, string expected_reason, int expected_exit, string label) → void ⇥ string {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≢ expected_exit {
+        throw "§ expected exit §, got §:\nstdout: §\nstderr: §"(label, expected_exit, res.status, res.stdout, res.stderr)
+    }
+
+    require_true(¬ fs.exists(dest), "§ left no partial dest"(label))
+    let json doc ← json_codec.parse(res.stderr.trim())
+    let value obj ← doc ↦ value
+    let string got_stage ← value.get(obj, "stage") ↦ string ⊥ ""
+    let string got_reason ← value.get(obj, "reason") ↦ string ⊥ ""
+    require_true(got_stage ≡ expected_stage, "§ expected stage `§`, got `§`"(label, expected_stage, got_stage))
+    require_true(got_reason ≡ expected_reason, "§ expected reason `§`, got `§`"(label, expected_reason, got_reason))
+}
+
+fn cleanup_temp(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn resolve_bin(string work_dir) → string ⇥ string {
+    let string env_bin ← process.read_env("CHARON_IMPORT_BIN") ⁇ ""
+
+    if env_bin.length() ≻ 0 {
+        return env_bin
+    }
+
+    let string bin_dir ← fs.join([work_dir, "bin"])
+
+    do {
+        fs.create_dir(bin_dir)
+    }
+    catch err {
+        throw "failed to create bin dir: §"(err)
+    }
+
+    let RunResult built ← run_cmd(["faber", "build", "--target", "clif", "--out-dir", bin_dir, "tools/charon-import/src/main.fab"])
+
+    if built.status ≢ 0 {
+        throw "failed to build native charon-import:\n§"(built.stderr)
+    }
+
+    return fs.join([bin_dir, "charon-import"])
+}
+
+fn assert_no_dyn_dispatch(string pkg_dir, string label) → void ⇥ string {
+    let string gen_path ← fs.join([pkg_dir, "src", "generated.fab"])
+    let string body ← fs.read_file(gen_path) ⊥ ""
+    require_true(body.length() ≻ 0, "§ emitted generated.fab"(label))
+    require_true(¬ body.contains("dyn "), "§ contains no dyn dispatch"(label))
+}
+
+fn run_rustc_oracle(string work_dir, string crate_dir) → string ⇥ string {
+    let string rlib_path ← fs.join([work_dir, "libnested_callbacks.rlib"])
+    let string rs_path ← fs.join([work_dir, "oracle.rs"])
+    let string exe_path ← fs.join([work_dir, "oracle"])
+    let string lib_rs ← fs.join([crate_dir, "src", "lib.rs"])
+    let string rs_src ← «use charon_nested_callbacks_fixture::*;↵fn main() {↵    let st = vec![↵        Stmt::Assign { target: 10, value: Expr::Field { id: 1, slot: 2 } },↵        Stmt::If {↵            cond: Expr::Field { id: 3, slot: 4 },↵            then_block: vec![Stmt::Assign { target: 20, value: Expr::Lit(99) }],↵            else_block: vec![Stmt::Assign { target: 30, value: Expr::Field { id: 5, slot: 6 } }],↵        },↵    ];↵    let targets = collect_targets(&st);↵    println!("targets={:?}", targets);↵    let fields: Vec<i32> = collect_fields(&st).into_iter().collect();↵    println!("fields={:?}", fields);↵    let gv = read_globals();↵    println!("globals={},{},{},{}", gv.0, gv.1, gv.2, gv.3);↵    let fmt_opt = |o: Option<u32>| match o { Some(v) => format!("{}", v), None => "none".to_string() };↵    let fmt_opt64 = |o: Option<u64>| match o { Some(v) => format!("{}", v), None => "none".to_string() };↵    println!("tf_opt={},{}", fmt_opt(try_fold_closure_option(&[1, 2, 3], 10)), fmt_opt(try_fold_closure_option(&[5, 6], 10)));↵    println!("tf_res={:?},{:?}", try_fold_closure_result(&[1, 2, 3], 2, 20), try_fold_closure_result(&[5, 6], 2, 20));↵    println!("tf_mul={},{}", fmt_opt64(try_fold_fndef_mul(&[2, 3, 4])), fmt_opt64(try_fold_fndef_mul(&[1000000000000, 1000000000000])));↵}↵»
+
+    do {
+        fs.write_file(rs_path, rs_src)
+    }
+    catch err {
+        throw "failed to write rustc oracle: §"(err)
+    }
+
+    let RunResult rlib_res ← run_cmd(["rustc", "--edition", "2021", "--crate-type", "rlib", lib_rs, "-o", rlib_path])
+
+    if rlib_res.status ≢ 0 {
+        throw "rustc rlib compile failed:\n§"(rlib_res.stderr)
+    }
+
+    let RunResult bin_res ← run_cmd(["rustc", "--edition", "2021", "--extern", "charon_nested_callbacks_fixture=" + rlib_path, rs_path, "-o", exe_path])
+
+    if bin_res.status ≢ 0 {
+        throw "rustc oracle compile failed:\n§"(bin_res.stderr)
+    }
+
+    let RunResult run_res ← run_cmd([exe_path])
+
+    if run_res.status ≢ 0 {
+        throw "rustc oracle run failed:\n§"(run_res.stderr)
+    }
+
+    return run_res.stdout.trim()
+}
+
+fn main_run() → void ⇥ string {
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-1015-test-§"(process.pid())])
+    cleanup_temp(work_dir)
+
+    do {
+        fs.create_dir(work_dir)
+    }
+    catch err {
+        throw "failed to create work dir: §"(err)
+    }
+
+    do {
+        let string bin ← resolve_bin(work_dir)
+        let string fix_dir ← "fixtures/charon/nested_callbacks"
+        let string targets_llbc ← fs.join([fix_dir, "collect_targets.llbc.json"])
+        let string fields_llbc ← fs.join([fix_dir, "collect_fields.llbc.json"])
+        let string globals_llbc ← fs.join([fix_dir, "read_globals.llbc.json"])
+        let string tf_opt_llbc ← fs.join([fix_dir, "try_fold_closure_option.llbc.json"])
+        let string tf_res_llbc ← fs.join([fix_dir, "try_fold_closure_result.llbc.json"])
+        let string tf_mul_llbc ← fs.join([fix_dir, "try_fold_fndef_mul.llbc.json"])
+        let string esc_box_llbc ← fs.join([fix_dir, "escape_box_dyn.llbc.json"])
+
+        let string pkg_targets ← fs.join([work_dir, "collect_targets"])
+        let string pkg_fields ← fs.join([work_dir, "collect_fields"])
+        let string pkg_globals ← fs.join([work_dir, "read_globals"])
+        let string pkg_tf_opt ← fs.join([work_dir, "try_fold_closure_option"])
+        let string pkg_tf_res ← fs.join([work_dir, "try_fold_closure_result"])
+        let string pkg_tf_mul ← fs.join([work_dir, "try_fold_fndef_mul"])
+
+        expect_translate_ok(bin, ["--input", targets_llbc, "--root", "charon_nested_callbacks_fixture::collect_targets", "--profile", "unified"], pkg_targets, "collect_targets")
+        expect_translate_ok(bin, ["--input", fields_llbc, "--root", "charon_nested_callbacks_fixture::collect_fields", "--profile", "unified"], pkg_fields, "collect_fields")
+        expect_translate_ok(bin, ["--input", globals_llbc, "--root", "charon_nested_callbacks_fixture::read_globals", "--profile", "unified"], pkg_globals, "read_globals")
+        expect_translate_ok(bin, ["--input", tf_opt_llbc, "--root", "charon_nested_callbacks_fixture::try_fold_closure_option", "--profile", "unified"], pkg_tf_opt, "try_fold_closure_option")
+        expect_translate_ok(bin, ["--input", tf_res_llbc, "--root", "charon_nested_callbacks_fixture::try_fold_closure_result", "--profile", "unified"], pkg_tf_res, "try_fold_closure_result")
+        expect_translate_ok(bin, ["--input", tf_mul_llbc, "--root", "charon_nested_callbacks_fixture::try_fold_fndef_mul", "--profile", "unified"], pkg_tf_mul, "try_fold_fndef_mul")
+
+        assert_no_dyn_dispatch(pkg_targets, "collect_targets")
+        assert_no_dyn_dispatch(pkg_fields, "collect_fields")
+
+        # Negative control: escaping `Box<dyn Runner>` must fail closed.
+        expect_refused(bin, ["--input", esc_box_llbc, "--root", "charon_nested_callbacks_fixture::escape_box_dyn", "--profile", "unified"], fs.join([work_dir, "esc_box"]), "lower", "escaping_trait_object", 65, "escape_box_dyn")
+
+        # Differential stdout parity vs `rustc`.
+        let string expected ← run_rustc_oracle(work_dir, fix_dir)
+        let string driver_path ← fs.join([work_dir, "driver.fab"])
+        let string driver_src ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./collect_targets/src/generated" let tp↵import from "./collect_fields/src/generated" let fp↵import from "./read_globals/src/generated" let gp↵import from "./try_fold_closure_option/src/lib" let top↵import from "./try_fold_closure_result/src/lib" let trp↵import from "./try_fold_closure_result/src/types" let trt↵import from "./try_fold_fndef_mul/src/generated" let tmp↵main {↵    let list<tp.Stmt> st_t ← [variant tp.Stmt.Assign { f_target ← 10, f_value ← variant tp.Expr.Field { id ← 1, slot ← 2 } }, variant tp.Stmt.If { cond ← variant tp.Expr.Field { id ← 3, slot ← 4 }, then_block ← [variant tp.Stmt.Assign { f_target ← 20, f_value ← variant tp.Expr.Lit { f0 ← 99 } }], else_block ← [variant tp.Stmt.Assign { f_target ← 30, f_value ← variant tp.Expr.Field { id ← 5, slot ← 6 } }] }]↵    console.out ⇇ "targets=§\n"(tp.collect_targets(st_t))↵    let list<fp.Stmt> st_f ← [variant fp.Stmt.Assign { f_target ← 10, f_value ← variant fp.Expr.Field { id ← 1, slot ← 2 } }, variant fp.Stmt.If { cond ← variant fp.Expr.Field { id ← 3, slot ← 4 }, then_block ← [variant fp.Stmt.Assign { f_target ← 20, f_value ← variant fp.Expr.Lit { f0 ← 99 } }], else_block ← [variant fp.Stmt.Assign { f_target ← 30, f_value ← variant fp.Expr.Field { id ← 5, slot ← 6 } }] }]↵    let list<i32> fsorted ← sort via asc from fp.collect_fields(st_f)↵    console.out ⇇ "fields=§\n"(fsorted)↵    let gp.Tuple4_u8_u8_string_f64 gv ← gp.read_globals()↵    console.out ⇇ "globals=§,§,§,§\n"(gv.f0, gv.f1, gv.f2, gv.f3)↵    console.out ⇇ "tf_opt=§,§\n"(top.try_fold_closure_option([1, 2, 3], 10), top.try_fold_closure_option([5, 6], 10))↵    let trt.Result_u32_string r1 ← trp.try_fold_closure_result([1, 2, 3], 2, 20)↵    let trt.Result_u32_string r2 ← trp.try_fold_closure_result([5, 6], 2, 20)↵    mut string r1s ← ""↵    match r1 {↵        case trt.Result_u32_string.Ok let v { r1s ← "Ok(§)"(v) }↵        case trt.Result_u32_string.Err let e { r1s ← "Err(\"§\")"(e) }↵    }↵    mut string r2s ← ""↵    match r2 {↵        case trt.Result_u32_string.Ok let v { r2s ← "Ok(§)"(v) }↵        case trt.Result_u32_string.Err let e { r2s ← "Err(\"§\")"(e) }↵    }↵    console.out ⇇ "tf_res=§,§\n"(r1s, r2s)↵    console.out ⇇ "tf_mul=§,§\n"(tmp.try_fold_fndef_mul([2, 3, 4]), tmp.try_fold_fndef_mul([1000000000000, 1000000000000]))↵}↵»
+
+        do {
+            fs.write_file(driver_path, driver_src)
+        }
+        catch err {
+            throw "failed to write parity driver: §"(err)
+        }
+
+        let RunResult fab_res ← run_cmd(["fsh", driver_path])
+
+        if fab_res.status ≢ 0 {
+            throw "CLIF parity driver failed (exit §):\n§"(fab_res.status, fab_res.stderr)
+        }
+
+        let string got ← fab_res.stdout.trim()
+        require_true(got ≡ expected, "parity mismatch:\nexpected:\n§\ngot:\n§"(expected, got))
+        cleanup_temp(work_dir)
+    }
+    catch err {
+        cleanup_temp(work_dir)
+        throw err
+    }
+}
+
+main {
+    do {
+        main_run()
+        console.out ⇇ "unified_nested_callbacks_test: PASS\n"
+    }
+    catch err {
+        console.warn_line("unified_nested_callbacks_test: FAIL: §"(err))
+        process.exit_process(1)
+    }
+}

@@ -381,6 +381,7 @@ fn encode_op(ir.Op op) → Node {
         case Convert let cop, src, dst then return list_node([sym("convert"), encode_convert_op(cop), val_sym(src), sym(types.ty_name(dst))])
         case StackAddr let slot then return list_node([sym("stack.addr"), slot_sym(slot)])
         case DataAddr let data then return list_node([sym("data.addr"), data_sym(data)])
+        case FuncAddr let func then return list_node([sym("func.addr"), fn_sym(func)])
         case PtrAdd let base, offset then return list_node([sym("ptr.add"), val_sym(base), val_sym(offset)])
         case ir.Op.Load let addr, offset, ty, flags then return list_node([sym("load"), sym(types.ty_name(ty)), val_sym(addr), int_node(offset), encode_mem_flags(flags)])
         case ir.Op.Store let addr, offset, val, flags then return list_node([sym("store"), val_sym(addr), int_node(offset), val_sym(val), encode_mem_flags(flags)])

@@ -116,6 +116,10 @@ impl FunctionLower<'_, '_> {
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 self.call_runtime(&abi::TEXT_FROM_LIST, &[value, mode])?
             }
+            Rep::PackedBytes => {
+                let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+                self.call_runtime(&abi::PACKED_BYTE_LIST_TO_TEXT, &[value, mode])?
+            }
             Rep::Matrix => return Err(Decline::new("matrix text without type")),
             Rep::Record => {
                 let fault = self
@@ -458,13 +462,44 @@ impl FunctionLower<'_, '_> {
         let mut rendered: Vec<Value> = Vec::with_capacity(args.len());
         for arg in args {
             if self.operand_rep(arg).is_ok_and(|rep| rep == Rep::ByteRef) {
-                let handle = self.byte_ref_list_handle(arg)?;
+                let (kind, handle) = self.byte_ref_operand(arg)?;
                 let dynamic = self.dynamic_display(arg);
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
-                let text = self
+                let is_packed = self.builder.ins().icmp_imm_s(
+                    IntCC::Equal,
+                    kind,
+                    abi::BYTE_LIST_CARRIER_PACKED,
+                );
+                let is_list =
+                    self.builder
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, kind, abi::BYTE_LIST_CARRIER_LIST);
+                let valid = self.builder.ins().bor(is_packed, is_list);
+                let invalid = self.builder.ins().icmp_imm_s(IntCC::Equal, valid, 0);
+                self.trap_if(invalid, "byte-list carrier requires list backing")?;
+                let packed_blk = self.builder.create_block();
+                let list_blk = self.builder.create_block();
+                let done = self.builder.create_block();
+                self.builder.append_block_param(done, types::I64);
+                self.builder
+                    .ins()
+                    .brif(is_packed, packed_blk, &[], list_blk, &[]);
+                self.builder.switch_to_block(packed_blk);
+                let packed_text = self
+                    .call_runtime(&abi::PACKED_BYTE_LIST_TO_TEXT, &[handle, mode])?
+                    .ok_or_else(|| Decline::new("packed byte-list carrier display"))?;
+                self.builder
+                    .ins()
+                    .jump(done, &[cranelift_codegen::ir::BlockArg::Value(packed_text)]);
+                self.builder.switch_to_block(list_blk);
+                let list_text = self
                     .call_runtime(&abi::TEXT_FROM_LIST, &[handle, mode])?
                     .ok_or_else(|| Decline::new("byte-list carrier display"))?;
-                rendered.push(text);
+                self.builder
+                    .ins()
+                    .jump(done, &[cranelift_codegen::ir::BlockArg::Value(list_text)]);
+                self.builder.switch_to_block(done);
+                rendered.push(self.builder.block_params(done)[0]);
                 continue;
             }
             let (value, rep) = self.scalar_wide(arg)?;

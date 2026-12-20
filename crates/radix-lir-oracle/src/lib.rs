@@ -83,14 +83,20 @@ impl fmt::Display for OracleError {
 
 impl std::error::Error for OracleError {}
 
-/// Linear byte-addressed memory holding read-only data objects and active stack frames.
+/// Linear byte-addressed memory holding static data objects, active stack frames,
+/// and synthetic non-dereferenceable addresses for internal functions.
 #[derive(Debug, Default)]
 pub struct OracleMemory {
     bytes: Vec<u8>,
     data_addrs: HashMap<DataId, u64>,
+    func_addrs: HashMap<FuncId, u64>,
+    addr_to_func: HashMap<u64, FuncId>,
     /// Half-open `[start, start+len)` ranges that must not be written (static `DataObjects`).
     readonly_ranges: Vec<(u64, usize)>,
 }
+
+const FUNC_ADDR_BASE: u64 = 0xF000_0000;
+const FUNC_ADDR_STRIDE: u64 = 16;
 
 impl OracleMemory {
     fn new(validated: &ValidatedLir<'_>) -> Self {
@@ -98,6 +104,8 @@ impl OracleMemory {
         let mut mem = Self {
             bytes: vec![0; 16],
             data_addrs: HashMap::new(),
+            func_addrs: HashMap::new(),
+            addr_to_func: HashMap::new(),
             readonly_ranges: Vec::new(),
         };
         for obj in &validated.program().data {
@@ -109,6 +117,11 @@ impl OracleMemory {
             if obj.readonly {
                 mem.readonly_ranges.push((addr, obj.bytes.len()));
             }
+        }
+        for (idx, func) in validated.program().functions.iter().enumerate() {
+            let addr = FUNC_ADDR_BASE + (idx as u64) * FUNC_ADDR_STRIDE;
+            mem.func_addrs.insert(func.id, addr);
+            mem.addr_to_func.insert(addr, func.id);
         }
         mem
     }
@@ -438,6 +451,13 @@ fn exec_function(
                         .ok_or(OracleError::InvalidMemoryAccess { addr: 0, len: 0 })?;
                     env.insert(inst.results[0].0, Scalar::Ptr(addr));
                 }
+                Op::FuncAddr(func_id) => {
+                    let addr = *memory
+                        .func_addrs
+                        .get(func_id)
+                        .ok_or(OracleError::UnknownFunction(*func_id))?;
+                    env.insert(inst.results[0].0, Scalar::Ptr(addr));
+                }
                 Op::PtrAdd { base, offset } => {
                     let Scalar::Ptr(b) = get(*base)? else {
                         return Err(OracleError::TypeMismatch);
@@ -526,7 +546,35 @@ fn exec_function(
                         Err(kind) => return Ok(Outcome::Trapped { kind, site: 0 }),
                     }
                 }
-                Op::CallIndirect { .. } => return Err(OracleError::UnsupportedOp("call.indirect")),
+                Op::CallIndirect { callee, sig, args } => {
+                    let Scalar::Ptr(addr) = get(*callee)? else {
+                        return Err(OracleError::TypeMismatch);
+                    };
+                    let func_id = *memory
+                        .addr_to_func
+                        .get(&addr)
+                        .ok_or(OracleError::InvalidMemoryAccess { addr, len: 0 })?;
+                    let target_fn = program
+                        .function(func_id)
+                        .ok_or(OracleError::UnknownFunction(func_id))?;
+                    if &target_fn.sig != sig {
+                        return Err(OracleError::TypeMismatch);
+                    }
+                    let call_args = args
+                        .iter()
+                        .map(|&v| get(v))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    match exec_function(
+                        validated, ptr_bytes, func_id, &call_args, host, memory, steps,
+                    )? {
+                        Outcome::Returned(vals) => {
+                            for (&(res_id, _), val) in inst.results.iter().zip(vals) {
+                                env.insert(res_id, val);
+                            }
+                        }
+                        trapped @ Outcome::Trapped { .. } => return Ok(trapped),
+                    }
+                }
                 Op::Atomic { .. } => return Err(OracleError::UnsupportedOp("atomic")),
             }
         }

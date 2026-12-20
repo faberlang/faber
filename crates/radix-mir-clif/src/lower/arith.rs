@@ -1172,6 +1172,7 @@ impl FunctionLower<'_, '_> {
             (a_rep, b_rep),
             (Rep::Record, Rep::Record)
                 | (Rep::List, Rep::List)
+                | (Rep::PackedBytes, Rep::PackedBytes)
                 | (Rep::Matrix, Rep::Matrix)
                 | (Rep::Tuple, Rep::Tuple)
                 | (Rep::Map, Rep::Map)
@@ -1257,6 +1258,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Ins
             | Rep::Bits(_)
             | Rep::List
+            | Rep::PackedBytes
             | Rep::Matrix
             | Rep::ByteView
             | Rep::ByteRef
@@ -1352,6 +1354,7 @@ impl FunctionLower<'_, '_> {
         let symbol = match a_rep {
             Rep::Record => &abi::RECORD_EQ,
             Rep::Matrix => &abi::MATRIX_EQ,
+            Rep::PackedBytes => &abi::PACKED_BYTE_LIST_EQ,
             _ => &abi::LIST_EQ,
         };
         let same = self

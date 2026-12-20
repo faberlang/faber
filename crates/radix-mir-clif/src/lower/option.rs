@@ -377,6 +377,12 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::LIST_GET_OPT, &[payload, index])?
                     .ok_or_else(|| Decline::new("chain index result"))?
             }
+            MirOptionChainLink::Index(index) if inner_rep == Rep::PackedBytes => {
+                let (index_val, index_rep) = self.scalar(index)?;
+                let index = self.integer_index_for_operand(index, index_val, index_rep)?;
+                self.call_runtime(&abi::PACKED_BYTE_LIST_GET_OPT, &[payload, index])?
+                    .ok_or_else(|| Decline::new("chain index result"))?
+            }
             // Keep argument reads/calls on the present edge; do not evaluate them on none.
             MirOptionChainLink::Call {
                 callee: MirCallee::Value(_),
