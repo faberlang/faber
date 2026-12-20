@@ -2276,7 +2276,7 @@ fn check_boundary_node(reach.ReachNode node, mut ItemContext ctx) → bool {
         return false
     }
 
-    let boundary.BoundaryMatch bm ← boundary.match_boundary_path(bs, ipath)
+    let boundary.BoundaryMatch bm ← boundary.match_boundary_path_kind(bs, ipath, node.kind)
 
     if bm.ambiguous {
         record_refusal(mut ctx, "boundary:ambiguous", REASON_BOUNDARY_AMBIGUOUS, "boundary item `§` (`§`) matches multiple bindings in boundary manifests"(ipath, node.typed_id), null)

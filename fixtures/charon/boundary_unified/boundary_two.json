@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "format": "charon-import-boundary-v1",
+  "package": "crate-a-lib",
+  "provider": "crate_a",
+  "stop_crates": ["crate_a"],
+  "stop_modules": [],
+  "bindings": [
+    {
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::Mode",
+      "kind": "enum",
+      "transparent": true,
+      "faber_module": "crate_a:prog",
+      "faber_symbol": "Mode",
+      "variants": [
+        { "name": "Fast", "kind": "unit" },
+        { "name": "Safe", "kind": "unit" }
+      ]
+    },
+    {
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::Op",
+      "kind": "union",
+      "transparent": true,
+      "faber_module": "crate_a:prog",
+      "faber_symbol": "Op",
+      "variants": [
+        { "name": "Noop", "kind": "unit" },
+        { "name": "Add", "kind": "tuple", "fields": [{ "name": "0", "type": "i32" }] },
+        { "name": "MulAdd", "kind": "struct", "fields": [{ "name": "factor", "type": "i32" }, { "name": "bias", "type": "i32" }] }
+      ]
+    },
+    {
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::Prog",
+      "kind": "struct",
+      "transparent": true,
+      "faber_module": "crate_a:prog",
+      "faber_symbol": "Prog",
+      "fields": [
+        { "name": "base", "type": "i32" },
+        { "name": "scale", "type": "i32" },
+        { "name": "mode", "type": "crate_a::Mode" }
+      ]
+    },
+    {
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::Impl::score",
+      "kind": "fn",
+      "faber_module": "crate_a:prog",
+      "faber_symbol": "prog_score",
+      "params": ["&crate_a::Prog", "i32"],
+      "ret": "i32"
+    },
+    {
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::Impl::bump_scale",
+      "kind": "fn",
+      "faber_module": "crate_a:prog",
+      "faber_symbol": "prog_bump_scale",
+      "params": ["&mut crate_a::Prog", "i32"],
+      "ret": "()"
+    },
+    {
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::helper_mix",
+      "kind": "fn",
+      "faber_module": "crate_a:prog",
+      "faber_symbol": "helper_mix",
+      "params": ["i32", "i32"],
+      "ret": "i32"
+    },
+    {
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::mismatch_fn",
+      "kind": "fn",
+      "faber_module": "crate_a:prog",
+      "faber_symbol": "mismatch_fn",
+      "params": ["i32"],
+      "ret": "u32"
+    }
+  ]
+}

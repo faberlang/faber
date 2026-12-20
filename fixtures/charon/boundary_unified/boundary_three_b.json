@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "format": "charon-import-boundary-v1",
+  "package": "crate-b-three",
+  "provider": "crate_b",
+  "stop_crates": ["crate_b"],
+  "stop_modules": [],
+  "bindings": [
+    {
+      "rust_crate": "crate_b",
+      "rust_symbol": "crate_b::Layer",
+      "kind": "struct",
+      "transparent": true,
+      "faber_module": "crate_b:layer_b",
+      "faber_symbol": "Layer",
+      "fields": [
+        { "name": "coeff", "type": "crate_a::Coeff" },
+        { "name": "act", "type": "crate_a::Act" }
+      ]
+    },
+    {
+      "rust_crate": "crate_b",
+      "rust_symbol": "crate_b::run_layer",
+      "kind": "fn",
+      "faber_module": "crate_b:layer_b",
+      "faber_symbol": "run_layer",
+      "params": ["&crate_b::Layer", "i32"],
+      "ret": "i32"
+    }
+  ]
+}
