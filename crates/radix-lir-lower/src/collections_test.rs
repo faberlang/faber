@@ -433,3 +433,305 @@ fn lowers_format_spec_convert_recovery_char_class_pow_and_word_bit() {
             .any(|i| i.name == "__faber_rt_v1_pow_f64")
     );
 }
+
+#[test]
+fn text_to_narrow_unsigned_recovery_checks_range_without_trapping() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let str_id = types.intern(Type::Primitive(Primitive::String));
+    let u8_id = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::U8);
+    let str_ty = MirType::semantic(str_id);
+    let u8_ty = MirType::semantic(u8_id);
+    let val_sym = interner.intern("\"300\"");
+
+    let func = ret_fn(
+        vec![local(0, u8_ty, true)],
+        u8_ty,
+        vec![stmt(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(0))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: str_ty,
+                    target_ty: u8_ty,
+                    params: vec![],
+                    recovery: Some(MirOperand::Constant(MirConstant::UInt(0))),
+                    recovery_block: None,
+                    struct_defaults: vec![],
+                }),
+                args: vec![MirOperand::Constant(MirConstant::String(val_sym))],
+                return_ty: u8_ty,
+            },
+        })],
+        Some(0),
+    );
+    let (lir, _) = make_program(types, interner, HashMap::new(), HashMap::new(), func);
+    assert!(
+        lir.imports
+            .iter()
+            .any(|i| i.name == "__faber_rt_v1_text_parse_u64_status")
+    );
+    let f = &lir.functions[0];
+    assert!(
+        f.blocks
+            .iter()
+            .all(|b| !matches!(b.term, radix_lir::Term::Trap { .. })),
+        "recoverable text -> u8 must not emit Trap terminator: {f:?}"
+    );
+    assert!(
+        f.blocks.iter().any(|b| b.insts.iter().any(|inst| matches!(
+            inst.op,
+            radix_lir::Op::Cmp {
+                op: radix_lir::CmpOp::ULe,
+                ..
+            }
+        ))),
+        "expected ULe range check before ok block: {f:?}"
+    );
+}
+
+#[test]
+fn lowers_map_construct_with_struct_and_list_values() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let int_id = types.intern(Type::Primitive(Primitive::Int));
+    let str_id = types.intern(Type::Primitive(Primitive::String));
+    let int_ty = MirType::semantic(int_id);
+    let def = radix_hir::DefId(77);
+    let f_x = interner.intern("x");
+    let s_id = types.intern(Type::Struct(def));
+    let s_ty = MirType::semantic(s_id);
+    let map_s_id = types.intern(Type::Map(str_id, s_id));
+    let map_s_ty = MirType::semantic(map_s_id);
+    let list_int_id = types.intern(Type::Array(int_id));
+    let list_int_ty = MirType::semantic(list_int_id);
+    let map_l_id = types.intern(Type::Map(str_id, list_int_id));
+    let map_l_ty = MirType::semantic(map_l_id);
+    let k_sym = interner.intern("\"k\"");
+
+    let mut fields = HashMap::new();
+    fields.insert(f_x, int_ty);
+    let mut sf = HashMap::new();
+    sf.insert(def, fields);
+    let mut sfo = HashMap::new();
+    sfo.insert(def, vec![f_x]);
+
+    let func = ret_fn(
+        vec![
+            local(0, s_ty, true),
+            local(1, map_s_ty, true),
+            local(2, list_int_ty, true),
+            local(3, map_l_ty, true),
+        ],
+        map_s_ty,
+        vec![
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(0)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Struct(def),
+                    ty: s_ty,
+                    fields: MirAggregateFields::Named(vec![radix_mir::MirNamedOperand {
+                        name: f_x,
+                        value: MirOperand::Constant(MirConstant::Int(42)),
+                    }]),
+                },
+            }),
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(1)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Map,
+                    ty: map_s_ty,
+                    fields: MirAggregateFields::Keyed(vec![radix_mir::MirKeyValueOperand {
+                        key: MirOperand::Constant(MirConstant::String(k_sym)),
+                        value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    }]),
+                },
+            }),
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(2)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Array,
+                    ty: list_int_ty,
+                    fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                        MirOperand::Constant(MirConstant::Int(1)),
+                    )]),
+                },
+            }),
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(3)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Map,
+                    ty: map_l_ty,
+                    fields: MirAggregateFields::Keyed(vec![radix_mir::MirKeyValueOperand {
+                        key: MirOperand::Constant(MirConstant::String(k_sym)),
+                        value: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    }]),
+                },
+            }),
+        ],
+        Some(1),
+    );
+    let (lir, _) = make_program(types, interner, sf, sfo, func);
+    assert!(
+        lir.imports
+            .iter()
+            .any(|i| i.name == "__faber_rt_v1_arena_alloc")
+    );
+    assert!(
+        lir.imports
+            .iter()
+            .any(|i| i.name == "__faber_rt_v1_map_put")
+    );
+}
+
+#[test]
+fn refuses_value_kind_ptr_contains_and_struct_panic() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let int_id = types.intern(Type::Primitive(Primitive::Int));
+    let bool_id = types.intern(Type::Primitive(Primitive::Bool));
+    let never_id = types.intern(Type::Primitive(Primitive::Never));
+    let int_ty = MirType::semantic(int_id);
+    let bool_ty = MirType::semantic(bool_id);
+    let never_ty = MirType::semantic(never_id);
+    let def = radix_hir::DefId(88);
+    let f_x = interner.intern("x");
+    let s_id = types.intern(Type::Struct(def));
+    let s_ty = MirType::semantic(s_id);
+    let list_s_id = types.intern(Type::Array(s_id));
+    let list_s_ty = MirType::semantic(list_s_id);
+
+    let mut fields = HashMap::new();
+    fields.insert(f_x, int_ty);
+    let mut sf = HashMap::new();
+    sf.insert(def, fields);
+    let mut sfo = HashMap::new();
+    sfo.insert(def, vec![f_x]);
+
+    // 1. list<Struct>.contains(s) refuses cleanly instead of comparing pointers.
+    let contains_fn = ret_fn(
+        vec![
+            local(0, s_ty, true),
+            local(1, list_s_ty, true),
+            local(2, bool_ty, true),
+        ],
+        bool_ty,
+        vec![
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(0)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Struct(def),
+                    ty: s_ty,
+                    fields: MirAggregateFields::Named(vec![radix_mir::MirNamedOperand {
+                        name: f_x,
+                        value: MirOperand::Constant(MirConstant::Int(1)),
+                    }]),
+                },
+            }),
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(1)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Array,
+                    ty: list_s_ty,
+                    fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    )]),
+                },
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(2))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::Contains),
+                    args: vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    ],
+                    return_ty: bool_ty,
+                },
+            }),
+        ],
+        Some(2),
+    );
+    let prog = MirProgram {
+        functions: vec![contains_fn],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = radix_mir::MirInterner::Borrowed(&interner);
+    for (d, fs) in &sf {
+        ctx.struct_fields
+            .insert(*d, fs.iter().map(|(k, v)| (*k, *v)).collect());
+    }
+    for (d, ord) in &sfo {
+        ctx.struct_field_order.insert(*d, ord.clone());
+    }
+    let validated = ValidatedMir::new(prog, ctx).expect("valid contains MIR");
+    let err = lower_program_with_config(&validated, LowerConfig::canonical())
+        .expect_err("list<Struct>.contains must refuse pointer-word comparison");
+    assert!(
+        matches!(
+            err,
+            crate::LowerError::Unsupported {
+                feature: "runtime-call-collection",
+                ..
+            }
+        ),
+        "expected runtime-call-collection refusal, got {err:?}"
+    );
+
+    // 2. panic(struct) refuses cleanly instead of substituting placeholder text.
+    let mut panic_fn = ret_fn(
+        vec![local(0, s_ty, true)],
+        never_ty,
+        vec![
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(0)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Struct(def),
+                    ty: s_ty,
+                    fields: MirAggregateFields::Named(vec![radix_mir::MirNamedOperand {
+                        name: f_x,
+                        value: MirOperand::Constant(MirConstant::Int(1)),
+                    }]),
+                },
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Panic,
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: never_ty,
+                },
+            }),
+        ],
+        None,
+    );
+    panic_fn.blocks[0].terminator.kind = MirTerminatorKind::Unreachable;
+    let prog = MirProgram {
+        functions: vec![panic_fn],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = radix_mir::MirInterner::Borrowed(&interner);
+    for (d, fs) in &sf {
+        ctx.struct_fields
+            .insert(*d, fs.iter().map(|(k, v)| (*k, *v)).collect());
+    }
+    for (d, ord) in &sfo {
+        ctx.struct_field_order.insert(*d, ord.clone());
+    }
+    let validated = ValidatedMir::new(prog, ctx).expect("valid panic MIR");
+    let err = lower_program_with_config(&validated, LowerConfig::canonical())
+        .expect_err("panic(struct) must refuse placeholder formatting");
+    assert!(
+        matches!(
+            err,
+            crate::LowerError::Unsupported {
+                feature: "runtime-call-panic-format",
+                ..
+            }
+        ),
+        "expected runtime-call-panic-format refusal, got {err:?}"
+    );
+}

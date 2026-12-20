@@ -906,6 +906,9 @@ impl FnLowerer<'_> {
                 self.write_opt_dest(destination, LoweredValue::Void, cursor, completed)
             }
             MirCollectionOp::Sort => {
+                if elem_repr.as_ref().is_some_and(Self::is_opaque_ptr_elem) {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                }
                 let imp = self.imports.array_sort();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[handle], Ty::Ptr);
                 self.write_opt_dest(
@@ -919,6 +922,12 @@ impl FnLowerer<'_> {
                 let [_, keys_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
+                if let Some(ValueRepr::RuntimeArray(info)) =
+                    self.peek_operand_repr(keys_op, &cursor.block_vals)
+                    && Self::is_opaque_ptr_elem(&info.elem)
+                {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                }
                 let LoweredValue::RuntimeArray { handle: keys } =
                     self.lower_typed_operand(keys_op, cursor, completed, None)?
                 else {
@@ -938,6 +947,9 @@ impl FnLowerer<'_> {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
                 let er = self.infer_elem_repr_for_array(elem_repr, item_op, cursor)?;
+                if Self::is_opaque_ptr_elem(&er) {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                }
                 let item = self.lower_typed_operand(item_op, cursor, completed, Some(&er))?;
                 let enc = self.encode_array_elem_value(item, &er, cursor, completed)?;
                 let imp = self.imports.array_contains();
@@ -1018,9 +1030,18 @@ impl FnLowerer<'_> {
                 }
             }
             MirCollectionOp::Compare => {
+                if elem_repr.as_ref().is_some_and(Self::is_opaque_ptr_elem) {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                }
                 let [_, rhs_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
+                if let Some(ValueRepr::RuntimeArray(info)) =
+                    self.peek_operand_repr(rhs_op, &cursor.block_vals)
+                    && Self::is_opaque_ptr_elem(&info.elem)
+                {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                }
                 let LoweredValue::RuntimeArray { handle: rhs } =
                     self.lower_typed_operand(rhs_op, cursor, completed, None)?
                 else {
@@ -1912,6 +1933,21 @@ impl FnLowerer<'_> {
         }
     }
 
+    fn is_opaque_ptr_elem(repr: &ValueRepr) -> bool {
+        matches!(
+            repr,
+            ValueRepr::Physical(_)
+                | ValueRepr::RuntimeArray(_)
+                | ValueRepr::Handle(
+                    HandleKind::Ascii
+                        | HandleKind::Bytes
+                        | HandleKind::Map
+                        | HandleKind::Value
+                        | HandleKind::Channel
+                )
+        ) || matches!(repr, ValueRepr::Scalar(s) if s.ty == Ty::I128)
+    }
+
     fn infer_elem_repr_for_array(
         &self,
         elem_repr: Option<ValueRepr>,
@@ -2515,13 +2551,30 @@ impl FnLowerer<'_> {
             let imp = self.imports.text_parse_i64_status();
             self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, radix, out_addr], Ty::I8)
         };
+        let raw_ty = if dst_info.ty.is_float() {
+            Ty::F64
+        } else {
+            Ty::I64
+        };
+        let parsed_info = if dst_info.ty.is_float() {
+            f64_info()
+        } else if dst_info.is_unsigned() || dst_info.is_raw_bits() {
+            ScalarInfo {
+                ty: Ty::I64,
+                policy: ScalarPolicy::TrappingUnsigned,
+                bit_width: 64,
+            }
+        } else {
+            i64_info()
+        };
         let ok_bb = self.alloc_block();
+        let range_bb = self.alloc_block();
         let fail_bb = self.alloc_block();
         let done_bb = self.alloc_block();
         let cur = std::mem::replace(
             cursor,
             BlockCursor {
-                cur_bb_id: ok_bb,
+                cur_bb_id: range_bb,
                 cur_bb_params: vec![],
                 insts: Vec::new(),
                 block_vals: Default::default(),
@@ -2535,17 +2588,12 @@ impl FnLowerer<'_> {
             insts: cur.insts,
             term: Term::Branch {
                 cond: ok,
-                then_bb: ok_bb,
+                then_bb: range_bb,
                 then_args: vec![],
                 else_bb: fail_bb,
                 else_args: vec![],
             },
         });
-        let raw_ty = if dst_info.ty.is_float() {
-            Ty::F64
-        } else {
-            Ty::I64
-        };
         let parsed = self.alloc_val();
         cursor.insts.push(Inst {
             results: vec![(parsed, raw_ty)],
@@ -2556,18 +2604,63 @@ impl FnLowerer<'_> {
                 flags: MemFlags::natural(),
             },
         });
-        let parsed_info = if dst_info.ty.is_float() {
-            f64_info()
-        } else if dst_info.is_unsigned() || dst_info.is_raw_bits() {
-            ScalarInfo {
-                ty: Ty::I64,
-                policy: ScalarPolicy::TrappingUnsigned,
-                bit_width: 64,
+        // Check target integer bounds inside `range_bb` before entering `ok_bb` so
+        // out-of-range narrow parses (e.g. `"300"` -> `u8 ⊥ 0`) take the recovery edge
+        // instead of trapping inside `finish_scalar_to_dst`.
+        let in_range = if !dst_info.ty.is_float()
+            && dst_info.bit_width < 64
+            && let Some((lo, hi)) = dst_info.int_range()
+        {
+            if parsed_info.is_unsigned() {
+                let hi_c =
+                    self.emit_const(&mut cursor.insts, crate::emit::encode_constant(Ty::I64, hi));
+                self.emit_cmp(&mut cursor.insts, CmpOp::ULe, parsed, hi_c)
+            } else {
+                let lo_c =
+                    self.emit_const(&mut cursor.insts, crate::emit::encode_constant(Ty::I64, lo));
+                let hi_c =
+                    self.emit_const(&mut cursor.insts, crate::emit::encode_constant(Ty::I64, hi));
+                let ge_lo = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, parsed, lo_c);
+                let le_hi = self.emit_cmp(&mut cursor.insts, CmpOp::SLe, parsed, hi_c);
+                self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, ge_lo, le_hi)
             }
         } else {
-            i64_info()
+            self.emit_const(&mut cursor.insts, Constant::I8(1))
         };
-        let val = self.finish_scalar_to_dst(cursor, completed, parsed, parsed_info, dst_info);
+        let range_done = std::mem::replace(
+            cursor,
+            BlockCursor {
+                cur_bb_id: ok_bb,
+                cur_bb_params: vec![],
+                insts: Vec::new(),
+                block_vals: cur.block_vals.clone(),
+            },
+        );
+        completed.push(Block {
+            id: range_done.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: range_done.cur_bb_params,
+            insts: range_done.insts,
+            term: Term::Branch {
+                cond: in_range,
+                then_bb: ok_bb,
+                then_args: vec![],
+                else_bb: fail_bb,
+                else_args: vec![],
+            },
+        });
+        let val = if !dst_info.ty.is_float() {
+            let narrowed = if dst_info.ty == Ty::I64 {
+                parsed
+            } else {
+                self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, parsed, dst_info.ty)
+            };
+            self.canonicalize(&mut cursor.insts, narrowed, dst_info)
+        } else if dst_info.ty == Ty::F32 {
+            self.emit_convert(&mut cursor.insts, ConvertOp::FloatDemote, parsed, Ty::F32)
+        } else {
+            parsed
+        };
         self.write_opt_dest(
             destination,
             LoweredValue::Scalar(val, dst_info),
@@ -3419,6 +3512,18 @@ impl FnLowerer<'_> {
         let [lhs_op, rhs_op] = args else {
             return Err(refuse("runtime-call-shaped", &self.name));
         };
+        if let Some(ValueRepr::RuntimeArray(info)) =
+            self.peek_operand_repr(lhs_op, &cursor.block_vals)
+            && Self::is_opaque_ptr_elem(&info.elem)
+        {
+            return Err(refuse("runtime-call-shaped", &self.name));
+        }
+        if let Some(ValueRepr::RuntimeArray(info)) =
+            self.peek_operand_repr(rhs_op, &cursor.block_vals)
+            && Self::is_opaque_ptr_elem(&info.elem)
+        {
+            return Err(refuse("runtime-call-shaped", &self.name));
+        }
         let lhs = self.lower_typed_operand(lhs_op, cursor, completed, None)?;
         let rhs = self.lower_typed_operand(rhs_op, cursor, completed, None)?;
         let (LoweredValue::RuntimeArray { handle: lh }, LoweredValue::RuntimeArray { handle: rh }) =

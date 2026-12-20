@@ -967,7 +967,6 @@ impl ImportTable {
     pub(crate) fn pow_f64(&mut self) -> ImportId {
         self.intern(SYMBOL_POW_F64, vec![Ty::F64, Ty::F64], vec![Ty::F64])
     }
->>>>>>> 488c042c (feat(lir,rt-v1): lower P0 collections, non-scalar RuntimeArray, format specs, convert recovery, and text/char intrinsics (#912))
 }
 
 /// Collect all peeled `TypeId`s produced by `MirIntrinsic::ChannelOpen` in `program`.

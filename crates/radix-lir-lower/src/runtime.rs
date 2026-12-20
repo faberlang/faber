@@ -1401,7 +1401,8 @@ impl FnLowerer<'_> {
                     let v_val =
                         self.lower_typed_operand(&entry.value, cursor, completed, Some(&val_repr))?;
                     let k_i64 = self.encode_handle_or_scalar_i64(k_val, &mut cursor.insts)?;
-                    let v_i64 = self.encode_handle_or_scalar_i64(v_val, &mut cursor.insts)?;
+                    let v_i64 =
+                        self.encode_array_elem_value(v_val, &val_repr, cursor, completed)?;
                     let put_imp = self.imports.map_put();
                     handle = self.call_rt_import_val(
                         &mut cursor.insts,

@@ -1017,7 +1017,6 @@ impl FnLowerer<'_> {
                     }
                     ResolvedPlace::RuntimeArrayElem { info, .. } => (*info.elem).clone(),
                     ResolvedPlace::MapEntry { val_repr, .. } => (**val_repr).clone(),
->>>>>>> 488c042c (feat(lir,rt-v1): lower P0 collections, non-scalar RuntimeArray, format specs, convert recovery, and text/char intrinsics (#912))
                     ResolvedPlace::HandleSlot { kind, .. } => ValueRepr::Handle(*kind),
                 };
                 let narrowed = self.extract_union_member(
