@@ -586,6 +586,11 @@ pub enum FrontendSkipMissReason {
     },
     /// No module ended up skipped (all modules needed fresh analysis).
     NoModulesSkipped,
+    /// Template/default dependency evidence triggered a conservative cold-path miss (`#346`, `#602`).
+    TemplateDepsConservativeMiss {
+        /// Structured reason forcing the cold path.
+        detail: String,
+    },
     /// Unexpected internal analysis state forced safe fallback.
     InvalidAnalysisOutcome {
         /// Detail string.
@@ -698,6 +703,9 @@ impl fmt::Display for FrontendSkipMissReason {
                 write!(f, "module segments or entry flag changed for `{source}`")
             }
             Self::NoModulesSkipped => f.write_str("no modules were eligible to skip"),
+            Self::TemplateDepsConservativeMiss { detail } => {
+                write!(f, "template dependency conservative miss: {detail}")
+            }
             Self::InvalidAnalysisOutcome { detail } => {
                 write!(f, "frontend skip aborted: {detail}")
             }
@@ -741,6 +749,11 @@ pub struct FrontendSkipBaseline {
     pub modules: BTreeMap<String, FrontendSkipBaselineModule>,
     /// Verified library route facts and summaries.
     pub library_facts: FrontendSkipLibraryFacts,
+    /// Optional verified G2 template/field-walk/default dependency snapshot (`#346`, `#602`).
+    ///
+    /// Required whenever any local module in the baseline declares generics, field defaults,
+    /// parameter defaults, or a `field_walk_template`.
+    pub template_deps: Option<super::template_deps::PackageTemplateDeps>,
 }
 
 impl FrontendSkipBaseline {
@@ -812,6 +825,55 @@ impl FrontendSkipBaseline {
         entries: &[PersistedModuleEntry],
         library_facts: Option<&FrontendSkipLibraryFacts>,
     ) -> Result<Self, FrontendSkipMissReason> {
+        Self::from_pinned_record_with_replay_and_template_deps(
+            pinned,
+            input_fingerprint,
+            policy_digest,
+            encoding,
+            hir_schema_version,
+            wire_shape_hash,
+            host_float_widen,
+            supports_rational,
+            warning_free,
+            diagnostic_replay_verified,
+            hir_validated,
+            rational_checked,
+            rational_supported,
+            entries,
+            library_facts,
+            None,
+        )
+    }
+
+    /// Like [`Self::from_pinned_record_with_replay`], additionally admitting local modules with
+    /// generic functions/types, `field_walk_template`s, struct field defaults, or parameter
+    /// defaults when a verified, conservative-miss-free [`PackageTemplateDeps`] snapshot is bound
+    /// (`#346`, `#602`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrontendSkipMissReason`] if the baseline lacks evidence, failed admission, has
+    /// tampered digests, disagrees with live wire parameters, or carries conservative template
+    /// misses.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_pinned_record_with_replay_and_template_deps(
+        pinned: &PinnedGeneration,
+        input_fingerprint: &PackageInputFingerprint,
+        policy_digest: &Sha256Hex,
+        encoding: PayloadEncoding,
+        hir_schema_version: u32,
+        wire_shape_hash: u64,
+        host_float_widen: bool,
+        supports_rational: bool,
+        warning_free: bool,
+        diagnostic_replay_verified: bool,
+        hir_validated: bool,
+        rational_checked: bool,
+        rational_supported: bool,
+        entries: &[PersistedModuleEntry],
+        library_facts: Option<&FrontendSkipLibraryFacts>,
+        template_deps: Option<super::template_deps::PackageTemplateDeps>,
+    ) -> Result<Self, FrontendSkipMissReason> {
         if (!warning_free && !diagnostic_replay_verified) || !hir_validated {
             return Err(FrontendSkipMissReason::WarningBearingBuild);
         }
@@ -875,6 +937,27 @@ impl FrontendSkipBaseline {
             )?;
         }
 
+        let allow_template_deps = if let Some(deps) = &template_deps {
+            deps.validate().map_err(|err| {
+                FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                    detail: err.to_string(),
+                }
+            })?;
+            if let Some(deps_policy) = &deps.policy_digest
+                && deps_policy != policy_digest
+            {
+                return Err(FrontendSkipMissReason::PolicyMismatch);
+            }
+            if let Some(reason) = deps.first_miss_reason() {
+                return Err(FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                    detail: reason.to_string(),
+                });
+            }
+            true
+        } else {
+            false
+        };
+
         let mut modules = BTreeMap::new();
         for entry in entries {
             let Some(evidence) = entry.frontend_skip.as_ref() else {
@@ -896,7 +979,11 @@ impl FrontendSkipBaseline {
                     ),
                 });
             }
-            check_evidence_eligible(evidence)?;
+            if allow_template_deps {
+                check_evidence_eligible_with_template_deps(evidence)?;
+            } else {
+                check_evidence_eligible(evidence)?;
+            }
             let Some(transport_reuse) = entry.transport_reuse.as_ref() else {
                 return Err(FrontendSkipMissReason::MissingTransportEvidence {
                     source: entry.source.clone(),
@@ -955,6 +1042,7 @@ impl FrontendSkipBaseline {
             rational_checked,
             modules,
             library_facts: lib_facts.clone(),
+            template_deps,
         })
     }
 }
@@ -1281,6 +1369,92 @@ pub fn check_summary_eligible_for_non_device_skip(
     Ok(())
 }
 
+/// Return `true` when `requirement` is a template or field-default requirement tracked by G2
+/// [`PackageTemplateDeps`](super::template_deps::PackageTemplateDeps) (`#346`, `#602`).
+#[must_use]
+const fn is_template_deps_tracked_requirement(requirement: &LiveProviderRequirement) -> bool {
+    matches!(
+        requirement,
+        LiveProviderRequirement::FieldWalkTemplateBody {
+            has_portable_template: true,
+            ..
+        } | LiveProviderRequirement::FieldDefaultBody { .. }
+    )
+}
+
+/// Validate that `summary` falls inside the warning-free, non-device subset, optionally admitting
+/// generics, field defaults, parameter defaults, and portable `field_walk_template`s when G2
+/// [`PackageTemplateDeps`](super::template_deps::PackageTemplateDeps) tracking is active.
+///
+/// # Errors
+///
+/// Returns [`FrontendSkipMissReason`] on any kernel, `@ nucleum`, `comptime`, unavailable
+/// template body, or unsupported live-provider requirement.
+pub fn check_summary_eligible_with_template_deps(
+    summary: &DeclarationSummary,
+    has_device_kernels: bool,
+    has_nucleum_items: bool,
+    has_comptime: bool,
+    _has_generic_or_default_decl: bool,
+) -> Result<(), FrontendSkipMissReason> {
+    let source = &summary.module.source_path;
+    if has_device_kernels {
+        return Err(FrontendSkipMissReason::DeviceKernelPresent {
+            source: source.clone(),
+        });
+    }
+    if has_nucleum_items {
+        return Err(FrontendSkipMissReason::NucleumMetadataPresent {
+            source: source.clone(),
+        });
+    }
+    if has_comptime {
+        return Err(FrontendSkipMissReason::ComptimeConstructPresent {
+            source: source.clone(),
+        });
+    }
+    for reason in summary.eligibility.reasons() {
+        if !is_benign_non_device_requirement(reason)
+            && !is_template_deps_tracked_requirement(reason)
+        {
+            return Err(FrontendSkipMissReason::UnsupportedLiveRequirement {
+                source: source.clone(),
+                detail: format!("{reason:?}"),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Verify that a module's [`FrontendSkipModuleEvidence`] satisfies F2 eligibility gates while
+/// admitting G2-tracked generic/default/field-walk declarations (`#346`, `#602`).
+///
+/// # Errors
+///
+/// Returns [`FrontendSkipMissReason`] on any unsupported flag, requirement, or import seam.
+pub fn check_evidence_eligible_with_template_deps(
+    evidence: &FrontendSkipModuleEvidence,
+) -> Result<(), FrontendSkipMissReason> {
+    let source = &evidence.source_path;
+    if evidence.has_cli_metadata || evidence.is_test_root {
+        return Err(FrontendSkipMissReason::CliOrTestMetadataPresent {
+            source: source.clone(),
+        });
+    }
+    check_summary_eligible_with_template_deps(
+        &evidence.declaration_summary,
+        evidence.has_device_kernels,
+        evidence.has_nucleum_items,
+        evidence.has_comptime,
+        evidence.has_generic_or_default_decl,
+    )?;
+    check_import_contract_eligible(
+        source,
+        &evidence.import_contract,
+        &evidence.frontmatter_routes,
+    )
+}
+
 /// Verify that a module's [`FrontendSkipModuleEvidence`] satisfies every F2 eligibility gate.
 ///
 /// # Errors
@@ -1384,6 +1558,52 @@ pub fn compute_non_device_semantic_digest(
     }
 }
 
+/// Like [`compute_non_device_semantic_digest`], additionally admitting G2-tracked generic/default
+/// and portable `field_walk_template` declarations when [`PackageTemplateDeps`](super::template_deps::PackageTemplateDeps)
+/// separately tracks their bodies, transitive helpers, and default expressions (`#346`, `#602`).
+///
+/// # Errors
+///
+/// Returns [`FrontendSkipMissReason`] if `summary` is ineligible or digest computation returns
+/// [`DigestFreshness::Unprovable`].
+pub fn compute_non_device_semantic_digest_with_template_deps(
+    summary: &DeclarationSummary,
+    has_device_kernels: bool,
+    has_nucleum_items: bool,
+    has_comptime: bool,
+    has_generic_or_default_decl: bool,
+) -> Result<SemanticInterfaceDigest, FrontendSkipMissReason> {
+    check_summary_eligible_with_template_deps(
+        summary,
+        has_device_kernels,
+        has_nucleum_items,
+        has_comptime,
+        has_generic_or_default_decl,
+    )?;
+    let sanitized = strip_benign_or_template_deps_eligibility(summary);
+    match compute_semantic_digest(&sanitized) {
+        DigestFreshness::Provable(digest) => Ok(digest),
+        DigestFreshness::Unprovable(reason) => {
+            Err(FrontendSkipMissReason::UnsupportedLiveRequirement {
+                source: summary.module.source_path.clone(),
+                detail: format!("{reason:?}"),
+            })
+        }
+    }
+}
+
+fn strip_benign_or_template_deps_eligibility(summary: &DeclarationSummary) -> DeclarationSummary {
+    let mut sanitized = summary.clone();
+    if let SummaryEligibility::RequiresLiveProvider { reasons } = &sanitized.eligibility
+        && reasons
+            .iter()
+            .all(|r| is_benign_non_device_requirement(r) || is_template_deps_tracked_requirement(r))
+    {
+        sanitized.eligibility = SummaryEligibility::SelfContained;
+    }
+    sanitized
+}
+
 fn strip_benign_non_device_eligibility(summary: &DeclarationSummary) -> DeclarationSummary {
     let mut sanitized = summary.clone();
     if let SummaryEligibility::RequiresLiveProvider { reasons } = &sanitized.eligibility
@@ -1407,6 +1627,41 @@ pub fn check_package_routes_for_non_device_skip(
     package_check: &PackageCheckSummary,
     has_device_kernels_by_source: &BTreeMap<String, bool>,
 ) -> Result<RouteTable, FrontendSkipMissReason> {
+    check_package_routes_for_non_device_skip_inner(
+        package_check,
+        has_device_kernels_by_source,
+        false,
+    )
+}
+
+/// Like [`check_package_routes_for_non_device_skip`], additionally admitting G2-tracked template
+/// and field-default live requirements when [`PackageTemplateDeps`](super::template_deps::PackageTemplateDeps)
+/// is active (`#346`, `#602`).
+///
+/// # Errors
+///
+/// Returns [`FrontendSkipMissReason`] on any kernel, `@ nucleum`, `FallbackRequired`, or route
+/// diagnostic.
+pub fn check_package_routes_for_non_device_skip_with_template_deps(
+    package_check: &PackageCheckSummary,
+    has_device_kernels_by_source: &BTreeMap<String, bool>,
+) -> Result<RouteTable, FrontendSkipMissReason> {
+    check_package_routes_for_non_device_skip_inner(
+        package_check,
+        has_device_kernels_by_source,
+        true,
+    )
+}
+
+fn check_package_routes_for_non_device_skip_inner(
+    package_check: &PackageCheckSummary,
+    has_device_kernels_by_source: &BTreeMap<String, bool>,
+    allow_template_deps: bool,
+) -> Result<RouteTable, FrontendSkipMissReason> {
+    let req_allowed = |req: &LiveProviderRequirement| {
+        is_benign_non_device_requirement(req)
+            || (allow_template_deps && is_template_deps_tracked_requirement(req))
+    };
     for facts in package_check
         .local_modules
         .iter()
@@ -1427,7 +1682,7 @@ pub fn check_package_routes_for_non_device_skip(
             });
         }
         for req in &facts.unsupported.kernel_requirements {
-            if !is_benign_non_device_requirement(req) {
+            if !req_allowed(req) {
                 return Err(FrontendSkipMissReason::UnsupportedLiveRequirement {
                     source: facts.source_path.clone(),
                     detail: format!("{req:?}"),
@@ -1446,19 +1701,14 @@ pub fn check_package_routes_for_non_device_skip(
             .unsupported
             .kernel_requirements
             .iter()
-            .all(is_benign_non_device_requirement)
+            .all(req_allowed)
         {
             facts.unsupported.has_device_source_bodies = false;
             facts.unsupported.kernel_requirements.clear();
         }
     }
     for summary in &mut sanitized.declaration_summaries {
-        if summary
-            .eligibility
-            .reasons()
-            .iter()
-            .all(is_benign_non_device_requirement)
-        {
+        if summary.eligibility.reasons().iter().all(req_allowed) {
             summary.eligibility = SummaryEligibility::SelfContained;
         }
     }

@@ -1287,3 +1287,120 @@ fn comptime_reads_fail_closed_gates_and_invalidation_plan() {
     );
     drop(pinned);
 }
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn template_deps_driver_persists_verifies_and_fails_closed_on_corruption() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let src = pkg.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"drv_tmpl\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[locale]\nlocale = \"la\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("provider.fab"),
+        "+++\nlocale = \"la\"\n+++\n\n@ privata\nfunctio leaf_bias(numerus n) → numerus {\n    redde n + 1\n}\n\n@ publica\nfunctio apply_template<T>(T item, numerus n) → numerus {\n    redde leaf_bias(n) * 2\n}\n\n@ publica\nfunctio ordinary_add(numerus a, numerus b) → numerus {\n    redde a + b\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("tc.fab"),
+        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./provider\" prov\n@ publica\nfunctio run() → numerus {\n    redde prov.apply_template(1, 2)\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("oc.fab"),
+        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./provider\" prov\n@ publica\nfunctio run() → numerus {\n    redde prov.ordinary_add(3, 4)\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("main.fab"),
+        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./tc\" tc\nimporta ex \"./oc\" oc\n@ publica\nfunctio main_val() → numerus {\n    redde tc.run() + oc.run()\n}\n",
+    )
+    .unwrap();
+
+    let pkg_str = pkg.to_str().unwrap();
+    let caps = sample_caps(true, false, false, radix_hir_fhir::SCHEMA_VERSION);
+    let pre = snapshot_pre_prepare(pkg_str, PackageRouteKind::Emit, &caps, None).expect("pre");
+    let mut capture = PreparedCacheCapture::empty_placeholder();
+    capture.policy_digest = pre.initial_policy.compute_digest().ok();
+    let temp = super::super::emitter_package::prepare_with_options_and_cache(
+        pkg_str,
+        None,
+        true,
+        caps.host_float_widen,
+        None,
+        None,
+        None,
+        None,
+        false,
+        "wasm",
+        caps.supports_rational,
+        super::super::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+        super::super::emitter_package::PackageHirLayout::Pretty,
+        Some(&mut capture),
+    )
+    .unwrap();
+    assert!(
+        capture.template_deps.is_some(),
+        "cold capture must attach PackageTemplateDeps"
+    );
+    let td_miss = capture
+        .template_deps
+        .as_ref()
+        .and_then(|td| td.first_miss_reason())
+        .map(ToString::to_string);
+    assert!(
+        capture.frontend_skip_library_facts.is_some(),
+        "cold capture must attach frontend_skip_library_facts for template package (td_miss={td_miss:?}, warnings={})",
+        capture.warning_count
+    );
+    finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
+    publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
+        .expect("publish with template deps");
+
+    let ctx = ExactHitContext {
+        input: pkg_str,
+        target: "wasm",
+        route: PackageRouteKind::Emit,
+        package_mode: true,
+        caps: &caps,
+        library_home: None,
+        build_output: None,
+        browser_output: None,
+    };
+    assert!(matches!(try_serve_exact_hit(&ctx), ExactHitLookup::Hit(_)));
+
+    let store = GenerationStore::new(cache_store_root(&pkg));
+    let pinned = store.open_pinned_generation().unwrap().unwrap();
+    let meta = load_validated_package_metadata(&pinned).unwrap();
+    let deps_digest = meta
+        .admission_record
+        .template_deps_digest
+        .clone()
+        .expect("template_deps_digest persisted");
+    let loaded =
+        radix::program::ir_cache::load_template_deps_record(&pinned, &meta.admission_record)
+            .unwrap()
+            .expect("template deps loaded");
+    assert!(!loaded.has_conservative_miss());
+    drop(pinned);
+
+    // Corrupting the template deps blob forces exact hit and frontend skip to fail closed.
+    let shard = &deps_digest.sha256.as_str()[..2];
+    let blob_path = cache_store_root(&pkg)
+        .join("blobs")
+        .join(shard)
+        .join(format!("{}.blob", deps_digest.sha256));
+    std::fs::write(&blob_path, b"corrupt-template-deps").unwrap();
+    assert!(matches!(
+        try_serve_exact_hit(&ctx),
+        ExactHitLookup::Miss { .. }
+    ));
+    assert!(matches!(
+        try_analyze_with_frontend_skip(&ctx).unwrap(),
+        FrontendSkipLookup::Fallback { .. }
+    ));
+}
