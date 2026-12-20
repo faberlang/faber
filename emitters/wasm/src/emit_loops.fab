@@ -105,27 +105,24 @@ fn emit_range_count(
     bool inclusive,
     int out_len_loc
 ) → void {
-    let int span_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.local_get(end_loc)
+    st.local_get(lower_loc)
+    st.op(when inclusive then binary.OP_I64_LT_S else binary.OP_I64_LE_S)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I64)
+    st.i64_const(0)
+    st.op(binary.OP_ELSE)
+    st.local_get(end_loc)
+    st.local_get(lower_loc)
+    st.op(binary.OP_I64_SUB)
 
     if ¬inclusive {
         st.i64_const(1)
         st.op(binary.OP_I64_SUB)
     }
 
-    st.local_get(lower_loc)
-    st.op(binary.OP_I64_SUB)
-    st.local_set(span_loc)
-    st.local_get(span_loc)
-    st.i64_const(0)
-    st.op(binary.OP_I64_LT_S)
-    st.op(binary.OP_IF)
-    st.op(binary.VAL_I64)
-    st.i64_const(0)
-    st.op(binary.OP_ELSE)
-    st.local_get(span_loc)
     st.local_get(step_loc)
-    st.op(binary.OP_I64_DIV_S)
+    st.op(binary.OP_I64_DIV_U)
     st.i64_const(1)
     st.op(binary.OP_I64_ADD)
     st.op(binary.OP_END)

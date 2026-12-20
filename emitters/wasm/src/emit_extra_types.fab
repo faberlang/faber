@@ -377,7 +377,7 @@ fn emit_qstack_method_noarg(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr
         return
     }
 
-    if mname ≡ "inanis" or mname ≡ "isempty" {
+    if mname ≡ "inanis" or mname ≡ "isempty" or mname ≡ "is_empty" {
         st.call(mod.imp_array_is_empty)
         return
     }
@@ -403,7 +403,7 @@ fn emit_heap_method_noarg(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr e
         case "exime", "pop" { st.call(mod.imp_heap_pop) }
         case "inspice", "peek" { st.call(mod.imp_heap_peek) }
         case "longitudo", "length" { st.call(mod.imp_array_length) }
-        case "inanis", "isempty" { st.call(mod.imp_array_is_empty) }
+        case "inanis", "isempty", "is_empty" { st.call(mod.imp_array_is_empty) }
         default { err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on heap»(mname)) }
     }
 }
@@ -488,4 +488,5 @@ fn emit_qstack_binary_tail(
     st.i32_const(when b_col then 1 else 0)
     st.i32_const(when elem_is_float then 1 else 0)
     st.call(mod.imp_qstack_arith)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
 }
