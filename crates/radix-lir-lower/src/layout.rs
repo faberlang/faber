@@ -10,13 +10,13 @@ use radix_abi::{
     SYMBOL_SERMO_MATERIALIZE_TEXT, SYMBOL_SERMO_MATERIALIZE_VALOR, SYMBOL_SERMO_OPEN,
     SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_SET_OPENER, SYMBOL_TEXT_CONCAT, SYMBOL_TEXT_EQ,
     SYMBOL_TEXT_F64, SYMBOL_TEXT_I1, SYMBOL_TEXT_I64, SYMBOL_TEXT_NE, SYMBOL_TRAP,
-    SYMBOL_VALOR_ARRAY, SYMBOL_VALOR_ASCII, SYMBOL_VALOR_F64, SYMBOL_VALOR_GET_F64_OR,
-    SYMBOL_VALOR_GET_I1_OR, SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR,
-    SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_I1, SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP,
-    SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_OCTETI, SYMBOL_VALOR_TEXT, VALUE_KIND_F32, VALUE_KIND_F64,
-    VALUE_KIND_I1, VALUE_KIND_I8, VALUE_KIND_I16, VALUE_KIND_I32, VALUE_KIND_I64, VALUE_KIND_PTR,
-    VALUE_KIND_TEXT, VALUE_KIND_U8, VALUE_KIND_U16, VALUE_KIND_U32, VALUE_KIND_U64,
-    VALUE_KIND_VALOR,
+    SYMBOL_TRAP_FLOAT_STORE, SYMBOL_TRAP_STORE, SYMBOL_TRAP_STORE_WIDE, SYMBOL_VALOR_ARRAY,
+    SYMBOL_VALOR_ASCII, SYMBOL_VALOR_F64, SYMBOL_VALOR_GET_F64_OR, SYMBOL_VALOR_GET_I1_OR,
+    SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_I1,
+    SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP, SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_OCTETI,
+    SYMBOL_VALOR_TEXT, VALUE_KIND_F32, VALUE_KIND_F64, VALUE_KIND_I1, VALUE_KIND_I8,
+    VALUE_KIND_I16, VALUE_KIND_I32, VALUE_KIND_I64, VALUE_KIND_PTR, VALUE_KIND_TEXT, VALUE_KIND_U8,
+    VALUE_KIND_U16, VALUE_KIND_U32, VALUE_KIND_U64, VALUE_KIND_VALOR,
 };
 use radix_hir::DefId;
 use radix_lexer::Symbol;
@@ -186,11 +186,20 @@ pub(crate) enum AggregateLayoutKind {
     },
 }
 
+/// Deduplication namespace for static read-only `DataObject` entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum DataKind {
+    Text,
+    Ascii,
+    Bytes,
+    RawUtf8,
+}
+
 /// Deduplicated program-level read-only data table (`Program.data`).
 #[derive(Debug, Default)]
 pub(crate) struct DataTable {
     objects: Vec<DataObject>,
-    by_key: HashMap<(HandleKind, Vec<u8>), DataId>,
+    by_key: HashMap<(DataKind, Vec<u8>), DataId>,
 }
 
 impl DataTable {
@@ -202,7 +211,7 @@ impl DataTable {
         self.objects
     }
 
-    fn intern(&mut self, kind: HandleKind, align: u32, bytes: Vec<u8>) -> DataId {
+    fn intern(&mut self, kind: DataKind, align: u32, bytes: Vec<u8>) -> DataId {
         let key = (kind, bytes);
         if let Some(&id) = self.by_key.get(&key) {
             return id;
@@ -210,10 +219,10 @@ impl DataTable {
         let idx = u32::try_from(self.objects.len()).unwrap_or(u32::MAX);
         let id = DataId(idx);
         let prefix = match kind {
-            HandleKind::Text => "str",
-            HandleKind::Ascii => "ascii",
-            HandleKind::Bytes => "bytes",
-            HandleKind::Value | HandleKind::Map | HandleKind::Channel => "handle",
+            DataKind::Text => "str",
+            DataKind::Ascii => "ascii",
+            DataKind::Bytes => "bytes",
+            DataKind::RawUtf8 => "trap_suffix",
         };
         self.objects.push(DataObject {
             id,
@@ -229,12 +238,12 @@ impl DataTable {
 
     /// Intern a UTF-8 text literal as `[len: i64 (LE), utf8_bytes...]` (8-byte aligned).
     pub(crate) fn intern_text(&mut self, text: &str) -> DataId {
-        self.intern_length_prefixed(HandleKind::Text, text.as_bytes())
+        self.intern_length_prefixed(DataKind::Text, text.as_bytes())
     }
 
     /// Intern a byte literal as `[len: i64 (LE), raw_bytes...]` (8-byte aligned).
     pub(crate) fn intern_bytes(&mut self, raw: &[u8]) -> DataId {
-        self.intern_length_prefixed(HandleKind::Bytes, raw)
+        self.intern_length_prefixed(DataKind::Bytes, raw)
     }
 
     /// Intern an ASCII literal as a NUL-terminated byte sequence `[ascii_bytes..., 0u8]`.
@@ -242,10 +251,16 @@ impl DataTable {
         let mut buf = Vec::with_capacity(raw.len() + 1);
         buf.extend_from_slice(raw.as_bytes());
         buf.push(0);
-        self.intern(HandleKind::Ascii, 1, buf)
+        self.intern(DataKind::Ascii, 1, buf)
     }
 
-    fn intern_length_prefixed(&mut self, kind: HandleKind, payload: &[u8]) -> DataId {
+    /// Intern raw UTF-8 bytes (no length prefix or NUL terminator, 1-byte aligned)
+    /// for `(ptr, len)` diagnostic suffixes passed to `faber-rt-v1` store traps.
+    pub(crate) fn intern_raw_utf8(&mut self, text: &str) -> DataId {
+        self.intern(DataKind::RawUtf8, 1, text.as_bytes().to_vec())
+    }
+
+    fn intern_length_prefixed(&mut self, kind: DataKind, payload: &[u8]) -> DataId {
         let len = i64::try_from(payload.len()).unwrap_or(i64::MAX);
         let mut buf = Vec::with_capacity(8 + payload.len());
         buf.extend_from_slice(&len.to_le_bytes());
@@ -326,6 +341,33 @@ impl ImportTable {
     /// `__faber_rt_v1_trap([arena: ptr], message: ptr, kind: i32)`
     pub(crate) fn trap(&mut self) -> ImportId {
         self.intern(SYMBOL_TRAP, vec![Ty::Ptr, Ty::I32], vec![])
+    }
+
+    /// `__faber_rt_v1_trap_store([arena: ptr], value: i64, suffix: ptr, length: i64, unsigned_slot: i8)`
+    pub(crate) fn trap_store(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TRAP_STORE,
+            vec![Ty::I64, Ty::Ptr, Ty::I64, Ty::I8],
+            vec![],
+        )
+    }
+
+    /// `__faber_rt_v1_trap_store_wide([arena: ptr], low: i64, high: i64, suffix: ptr, length: i64, unsigned_slot: i8)`
+    pub(crate) fn trap_store_wide(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TRAP_STORE_WIDE,
+            vec![Ty::I64, Ty::I64, Ty::Ptr, Ty::I64, Ty::I8],
+            vec![],
+        )
+    }
+
+    /// `__faber_rt_v1_trap_float_store([arena: ptr], value: f64, suffix: ptr, length: i64)`
+    pub(crate) fn trap_float_store(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TRAP_FLOAT_STORE,
+            vec![Ty::F64, Ty::Ptr, Ty::I64],
+            vec![],
+        )
     }
 
     pub(crate) fn text_eq(&mut self) -> ImportId {
@@ -582,6 +624,7 @@ fn classify_type_id(
         }
         Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool)
         | Type::SizedNumeric(_, _)
+        | Type::PolicyFloat(_, _)
         | Type::ModularWord(_)
         | Type::SaturatingWord(_)
         | Type::Bits(_) => {
