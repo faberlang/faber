@@ -167,6 +167,16 @@ pub const fn bits_tag(width: radix_types::BitsWidth) -> i64 {
 }
 /// Tagged-cell discriminator for a runtime list handle.
 pub const TAG_LIST: i64 = 8;
+/// Tagged-cell discriminator for a 1 B/byte packed byte list (`PackedByteList`).
+pub const TAG_PACKED_BYTES: i64 = 33;
+/// `ByteListCarrier` discriminator for a polymorphic `List` backing.
+pub const BYTE_LIST_CARRIER_LIST: i64 = 0;
+/// `ByteListCarrier` discriminator for a UTF-8 text handle backing.
+pub const BYTE_LIST_CARRIER_TEXT: i64 = 1;
+/// `ByteListCarrier` discriminator for a checked `ByteView` window backing.
+pub const BYTE_LIST_CARRIER_WINDOW: i64 = 2;
+/// `ByteListCarrier` discriminator for a 1 B/byte `PackedByteList` backing.
+pub const BYTE_LIST_CARRIER_PACKED: i64 = 3;
 /// Tagged-cell discriminator for a device-bridge tensor registry handle, used only in
 /// [`device`] bridge calls. The payload is the same nonzero `i64` handle a tensor value
 /// carries inside generated code; zero is never a live tensor.
@@ -631,17 +641,353 @@ pub const PACKED_BYTE_LIST_NEW: RuntimeSymbol = RuntimeSymbol {
     params: &[],
     ret: Some(Ptr),
 };
+/// Allocate an empty packed byte list with a byte capacity hint.
+pub const PACKED_BYTE_LIST_WITH_CAPACITY: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_with_capacity",
+    params: &[I64],
+    ret: Some(Ptr),
+};
+/// Clone a packed byte list into a fresh 1 B/byte allocation.
+pub const PACKED_BYTE_LIST_CLONE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_clone",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Allocate a packed byte list filled with `count` copies of `byte`.
+pub const PACKED_BYTE_LIST_REPEAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_repeat",
+    params: &[I8, I64],
+    ret: Some(Ptr),
+};
+/// Expand a packed byte list into a polymorphic `List` of `TAG_BITS` cells.
+pub const PACKED_BYTE_LIST_TO_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_to_list",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Compact a polymorphic `List` of byte cells into a 1 B/byte packed byte list.
+pub const PACKED_BYTE_LIST_FROM_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_from_list",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Number of bytes in a packed byte list.
+pub const PACKED_BYTE_LIST_LEN: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_len",
+    params: &[Ptr],
+    ret: Some(I64),
+};
 /// Append one byte to a private packed byte list (cold growth path).
 pub const PACKED_BYTE_LIST_PUSH: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_packed_byte_list_push",
     params: &[Ptr, I8],
     ret: None,
 };
+/// Remove and return the last byte as a boxed optional, or null if empty.
+pub const PACKED_BYTE_LIST_POP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_pop",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
 /// Read one zero-extended byte from a private packed byte list (cold OOB trap path).
 pub const PACKED_BYTE_LIST_GET: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_packed_byte_list_get",
     params: &[Ptr, I64],
     ret: Some(I64),
+};
+/// Read one byte as a boxed optional, or null when out of range.
+pub const PACKED_BYTE_LIST_GET_OPT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_get_opt",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Overwrite one byte at `index`; traps out of range.
+pub const PACKED_BYTE_LIST_SET: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_set",
+    params: &[Ptr, I64, I8],
+    ret: None,
+};
+/// Append every byte of `source` onto `list`.
+pub const PACKED_BYTE_LIST_EXTEND: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_extend",
+    params: &[Ptr, Ptr],
+    ret: None,
+};
+/// Append every byte of a `ByteListCarrier` onto `list`.
+pub const PACKED_BYTE_LIST_EXTEND_CARRIER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_extend_carrier",
+    params: &[Ptr, I64, Ptr],
+    ret: None,
+};
+/// Concatenate two packed byte lists into a fresh allocation.
+pub const PACKED_BYTE_LIST_CONCAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_concat",
+    params: &[Ptr, Ptr],
+    ret: Some(Ptr),
+};
+/// Return a fresh packed byte list with one byte appended.
+pub const PACKED_BYTE_LIST_APPEND_IMMUTABLE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_append_immutable",
+    params: &[Ptr, I8],
+    ret: Some(Ptr),
+};
+/// Return a fresh packed byte list for the clamped range `start..end`.
+pub const PACKED_BYTE_LIST_SLICE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_slice",
+    params: &[Ptr, I64, I64],
+    ret: Some(Ptr),
+};
+/// Return a fresh packed byte list selected by an interval handle.
+pub const PACKED_BYTE_LIST_RANGE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_range",
+    params: &[Ptr, Ptr],
+    ret: Some(Ptr),
+};
+/// Return a packed byte-list window: (list, mode, count).
+pub const PACKED_BYTE_LIST_WINDOW: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_window",
+    params: &[Ptr, I32, I64],
+    ret: Some(Ptr),
+};
+/// Reverse a packed byte list in place.
+pub const PACKED_BYTE_LIST_REVERSE_IN_PLACE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_reverse_in_place",
+    params: &[Ptr],
+    ret: None,
+};
+/// Return a reversed copy of a packed byte list.
+pub const PACKED_BYTE_LIST_REVERSED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_reversed",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Remove and return the first byte as a boxed optional, or null if empty.
+pub const PACKED_BYTE_LIST_REMOVE_FIRST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_remove_first",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Remove and return the last byte as a boxed optional, or null if empty.
+pub const PACKED_BYTE_LIST_REMOVE_LAST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_remove_last",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Return an ascending sorted copy of a packed byte list.
+pub const PACKED_BYTE_LIST_SORTED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_sorted",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Test whether a byte occurs in a packed byte list.
+pub const PACKED_BYTE_LIST_CONTAINS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_contains",
+    params: &[Ptr, I64],
+    ret: Some(I8),
+};
+/// Return the first index of a byte in a packed byte list, or `-1`.
+pub const PACKED_BYTE_LIST_INDEX_OF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_index_of",
+    params: &[Ptr, I64],
+    ret: Some(I64),
+};
+/// Three-way lexicographic unsigned comparison of two packed byte lists.
+pub const PACKED_BYTE_LIST_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_compare",
+    params: &[Ptr, Ptr],
+    ret: Some(I64),
+};
+/// Structural equality of two packed byte lists.
+pub const PACKED_BYTE_LIST_EQ: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_eq",
+    params: &[Ptr, Ptr],
+    ret: Some(I8),
+};
+/// Print a packed byte-list line: (stream, list, dynamic).
+pub const PACKED_BYTE_LIST_PRINT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_print",
+    params: &[I32, Ptr, I32],
+    ret: None,
+};
+/// Render a packed byte list as text: (list, dynamic) -> text handle.
+pub const PACKED_BYTE_LIST_TO_TEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_to_text",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Decode a packed byte list to text under `mode`: (list, mode) -> nullable text handle.
+pub const PACKED_BYTE_LIST_DECODE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_decode",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Decode a scalar from the leading `width` bytes of a packed byte list.
+pub const PACKED_BYTE_LIST_READ_SCALAR: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_read_scalar",
+    params: &[Ptr, I32, I32],
+    ret: Some(I64),
+};
+/// Append an encoded scalar directly onto a packed byte list.
+pub const PACKED_BYTE_LIST_APPEND_ENCODED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_append_encoded_bytes",
+    params: &[Ptr, I64, I32, I32],
+    ret: Some(Ptr),
+};
+/// Encode one scalar into a fresh packed byte list.
+pub const PACKED_BYTE_LIST_SCALAR_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_scalar_bytes",
+    params: &[I64, I32, I32],
+    ret: Some(Ptr),
+};
+/// Encode every element of a list into a fresh packed byte list.
+pub const PACKED_BYTE_LIST_ENCODE_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_encode_bytes",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Regroup a packed byte list into `to`-bit elements.
+pub const PACKED_BYTE_LIST_REWIDTH: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_rewidth",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Create a zero-copy checked `ByteView` over a packed byte list.
+pub const PACKED_BYTE_VIEW: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_view",
+    params: &[Ptr, I64, I64],
+    ret: Some(Ptr),
+};
+/// Copy a checked `ByteView` window into a fresh packed byte list.
+pub const BYTE_VIEW_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_view_packed_bytes",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Materialize a carrier's clamped range into a packed byte list.
+pub const BYTE_LIST_SLICE_PACKED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_slice_packed",
+    params: &[I64, Ptr, I64, I64],
+    ret: Some(Ptr),
+};
+/// Materialize a reversed carrier into a packed byte list.
+pub const BYTE_LIST_REVERSED_PACKED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_reversed_packed",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// Materialize a sorted carrier into a packed byte list.
+pub const BYTE_LIST_SORTED_PACKED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_sorted_packed",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// Materialize a carrier with one byte appended into a packed byte list.
+pub const BYTE_LIST_APPENDED_PACKED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_list_appended_packed",
+    params: &[I64, Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Unbox an open-data byte list directly into a packed byte list.
+pub const DYN_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_packed_bytes",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Encode a UTF-8 text handle directly into a packed byte list.
+pub const TEXT_ENCODE_PACKED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_encode_packed",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Convert small `bits[8..=64]` to a packed `b8` list.
+pub const BITS_SMALL_TO_PACKED_B8: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_bits_small_to_packed_b8",
+    params: &[I64, I64, I8],
+    ret: Some(Ptr),
+};
+/// Convert wide `bits[W]` to a packed `b8` list.
+pub const BITS_WIDE_TO_PACKED_B8: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_bits_wide_to_packed_b8",
+    params: &[Ptr, I64, I8],
+    ret: Some(Ptr),
+};
+/// Convert a packed `b8` list to small `bits[8..=64]`.
+pub const BITS_SMALL_FROM_PACKED_B8: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_bits_small_from_packed_b8",
+    params: &[Ptr, I64, I8],
+    ret: Some(I64),
+};
+/// Convert a packed `b8` list to wide `bits[W]` into caller slot `out`.
+pub const BITS_WIDE_FROM_PACKED_B8: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_bits_wide_from_packed_b8",
+    params: &[Ptr, I64, I8, Ptr],
+    ret: Some(Ptr),
+};
+/// Convert `list<bits[W]>` to a flat packed `b8` list.
+pub const LIST_BITS_TO_PACKED_B8: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_bits_to_packed_b8",
+    params: &[Ptr, I64, I8],
+    ret: Some(Ptr),
+};
+/// Convert a packed `b8` list to `list<bits[W]>`.
+pub const PACKED_B8_TO_LIST_BITS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_b8_to_list_bits",
+    params: &[Ptr, I64, I8],
+    ret: Some(Ptr),
+};
+/// Decode a packed byte list into scalar `complex<T>`.
+pub const COMPLEX_FROM_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_from_packed_bytes",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Encode scalar `complex<T>` into a packed byte list.
+pub const COMPLEX_TO_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_to_packed_bytes",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Decode a packed byte list into `list<complex<T>>`.
+pub const COMPLEX_LIST_FROM_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_list_from_packed_bytes",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Encode `list<complex<T>>` into a packed byte list.
+pub const COMPLEX_LIST_TO_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_complex_list_to_packed_bytes",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Encode `inf` into a minimal two's-complement packed byte list.
+pub const INF_TO_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_to_packed_bytes",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Decode a two's-complement packed byte list into `inf`.
+pub const INF_FROM_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_from_packed_bytes",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Convert `pages[N]` into a packed `b8` list.
+pub const PAGES_TO_PACKED_B8: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_to_packed_b8",
+    params: &[Ptr, I8],
+    ret: Some(Ptr),
+};
+/// Convert a packed `b8` list into `pages[N]`.
+pub const PAGES_FROM_PACKED_B8: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_from_packed_b8",
+    params: &[Ptr, I64, I8],
+    ret: Some(Ptr),
+};
+/// Materialize a conversation directly into a 1 B/byte packed byte list.
+pub const SERMO_MATERIALIZE_PACKED_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_materialize_packed_bytes",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
 };
 /// Read one element's tag: (list, zero-based index) -> tag. Companion to
 /// [`LIST_GET`] for embedder bridges that must re-discriminate mixed cells;
@@ -4326,8 +4672,64 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_WITH_CAPACITY,
     LIST_PUSH,
     PACKED_BYTE_LIST_NEW,
+    PACKED_BYTE_LIST_WITH_CAPACITY,
+    PACKED_BYTE_LIST_CLONE,
+    PACKED_BYTE_LIST_REPEAT,
+    PACKED_BYTE_LIST_TO_LIST,
+    PACKED_BYTE_LIST_FROM_LIST,
+    PACKED_BYTE_LIST_LEN,
     PACKED_BYTE_LIST_PUSH,
+    PACKED_BYTE_LIST_POP,
     PACKED_BYTE_LIST_GET,
+    PACKED_BYTE_LIST_GET_OPT,
+    PACKED_BYTE_LIST_SET,
+    PACKED_BYTE_LIST_EXTEND,
+    PACKED_BYTE_LIST_EXTEND_CARRIER,
+    PACKED_BYTE_LIST_CONCAT,
+    PACKED_BYTE_LIST_APPEND_IMMUTABLE,
+    PACKED_BYTE_LIST_SLICE,
+    PACKED_BYTE_LIST_RANGE,
+    PACKED_BYTE_LIST_WINDOW,
+    PACKED_BYTE_LIST_REVERSE_IN_PLACE,
+    PACKED_BYTE_LIST_REVERSED,
+    PACKED_BYTE_LIST_REMOVE_FIRST,
+    PACKED_BYTE_LIST_REMOVE_LAST,
+    PACKED_BYTE_LIST_SORTED,
+    PACKED_BYTE_LIST_CONTAINS,
+    PACKED_BYTE_LIST_INDEX_OF,
+    PACKED_BYTE_LIST_COMPARE,
+    PACKED_BYTE_LIST_EQ,
+    PACKED_BYTE_LIST_PRINT,
+    PACKED_BYTE_LIST_TO_TEXT,
+    PACKED_BYTE_LIST_DECODE,
+    PACKED_BYTE_LIST_READ_SCALAR,
+    PACKED_BYTE_LIST_APPEND_ENCODED_BYTES,
+    PACKED_BYTE_LIST_SCALAR_BYTES,
+    PACKED_BYTE_LIST_ENCODE_BYTES,
+    PACKED_BYTE_LIST_REWIDTH,
+    PACKED_BYTE_VIEW,
+    BYTE_VIEW_PACKED_BYTES,
+    BYTE_LIST_SLICE_PACKED,
+    BYTE_LIST_REVERSED_PACKED,
+    BYTE_LIST_SORTED_PACKED,
+    BYTE_LIST_APPENDED_PACKED,
+    DYN_PACKED_BYTES,
+    TEXT_ENCODE_PACKED,
+    BITS_SMALL_TO_PACKED_B8,
+    BITS_WIDE_TO_PACKED_B8,
+    BITS_SMALL_FROM_PACKED_B8,
+    BITS_WIDE_FROM_PACKED_B8,
+    LIST_BITS_TO_PACKED_B8,
+    PACKED_B8_TO_LIST_BITS,
+    COMPLEX_FROM_PACKED_BYTES,
+    COMPLEX_TO_PACKED_BYTES,
+    COMPLEX_LIST_FROM_PACKED_BYTES,
+    COMPLEX_LIST_TO_PACKED_BYTES,
+    INF_TO_PACKED_BYTES,
+    INF_FROM_PACKED_BYTES,
+    PAGES_TO_PACKED_B8,
+    PAGES_FROM_PACKED_B8,
+    SERMO_MATERIALIZE_PACKED_BYTES,
     LIST_EXTEND,
     BYTE_VIEW,
     BYTE_LIST_VIEW,

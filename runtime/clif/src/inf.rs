@@ -601,6 +601,47 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_from_bytes(
     make(arena, value)
 }
 
+/// `inf` as minimal two's-complement packed byte list, using big-endian when `big_endian` is nonzero.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_to_packed_bytes(
+    arena: *const super::Arena,
+    value: *const u8,
+    big_endian: i32,
+) -> *mut crate::packed_byte_list::PackedByteList {
+    let bytes = if big_endian != 0 {
+        unsafe { big(value) }.to_bytes_be()
+    } else {
+        unsafe { big(value) }.to_bytes_le()
+    };
+    crate::packed_byte_list::packed_new_from(arena, &bytes)
+}
+
+/// Decode a packed byte list as a two's-complement `inf`.
+///
+/// # Safety
+///
+/// `list` is a live runtime `PackedByteList`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_from_packed_bytes(
+    arena: *const super::Arena,
+    list: *const crate::packed_byte_list::PackedByteList,
+    big_endian: i32,
+) -> *const u8 {
+    let bytes = unsafe { crate::packed_byte_list::packed_ref(list) }
+        .items
+        .as_slice();
+    let value = if big_endian != 0 {
+        Magnus::from_bytes_be(bytes)
+    } else {
+        Magnus::from_bytes_le(bytes)
+    };
+    make(arena, value)
+}
+
 /// An `inf` as its nearest binary64 value.
 ///
 /// # Safety

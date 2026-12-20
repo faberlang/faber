@@ -6,12 +6,15 @@ use crate::arena::{Arena, ArenaBuf, ArenaPointer};
 use crate::list::{List, list_new_from, list_ref};
 use crate::map::{Map, map_find, map_index_insert, map_key_hash, map_new_from_entries};
 use crate::numeric::{f64_to_f32, i64_to_f64};
+use crate::packed_byte_list::{
+    PackedByteList, packed_bytes, packed_new_from, packed_ref, packed_to_list_handle,
+};
 use crate::text::{text_bytes, text_new};
 use crate::values::{
     __faber_clif_v1_record_new, __faber_clif_v1_record_set, Present, Record, TAG_BITS, TAG_BOOL,
     TAG_CHAR, TAG_COMPLEX, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INS, TAG_INT, TAG_LEDGER, TAG_LIST,
-    TAG_MAP, TAG_MATRIX, TAG_OPT, TAG_STRUCT, TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64,
-    TAG_WIDE_BITS, TAG_WIDE_INT, is_float_tag,
+    TAG_MAP, TAG_MATRIX, TAG_OPT, TAG_PACKED_BYTES, TAG_STRUCT, TAG_TENSOR_VALUE, TAG_TEXT,
+    TAG_TUPLE, TAG_U64, TAG_WIDE_BITS, TAG_WIDE_INT, is_float_tag,
 };
 use crate::wide_limbs::alloc_present_wide;
 use crate::{exact_trap, inf};
@@ -30,7 +33,7 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
                 }
                 if matches!(
                     present.tag,
-                    TAG_MATRIX | TAG_LIST | TAG_TUPLE | TAG_MAP | TAG_LEDGER
+                    TAG_MATRIX | TAG_LIST | TAG_PACKED_BYTES | TAG_TUPLE | TAG_MAP | TAG_LEDGER
                 ) {
                     return box_open_element(arena, present.tag, present.bits);
                 }
@@ -78,6 +81,13 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
                 .collect();
             (TAG_LIST, list_new_from(arena, &items) as i64)
         }
+        TAG_PACKED_BYTES => {
+            let source = unsafe { packed_ref(bits as *const PackedByteList) };
+            (
+                TAG_PACKED_BYTES,
+                packed_new_from(arena, source.items.as_slice()) as i64,
+            )
+        }
         TAG_LIST | TAG_TUPLE => {
             let list = unsafe { list_ref(bits as *const List) };
             let items: Vec<(i32, i64)> = list
@@ -103,24 +113,27 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
                 .entries
                 .iter()
                 .map(|&(kt, kb, vt, vb)| {
-                    let (vt, vb) =
-                        if matches!(vt, TAG_LIST | TAG_TUPLE | TAG_MAP | TAG_LEDGER | TAG_MATRIX) {
-                            let (_, boxed) = box_open_element(arena, vt, vb);
-                            let present = unsafe { &*(boxed as *const Present) };
-                            (present.tag, present.bits)
-                        } else if vt == TAG_OPT {
-                            box_open_element(arena, vt, vb)
-                        } else if vt == TAG_FLOAT32 {
-                            (TAG_FLOAT, vb)
-                        } else {
-                            (vt, vb)
-                        };
+                    let (vt, vb) = if matches!(
+                        vt,
+                        TAG_LIST | TAG_PACKED_BYTES | TAG_TUPLE | TAG_MAP | TAG_LEDGER | TAG_MATRIX
+                    ) {
+                        let (_, boxed) = box_open_element(arena, vt, vb);
+                        let present = unsafe { &*(boxed as *const Present) };
+                        (present.tag, present.bits)
+                    } else if vt == TAG_OPT {
+                        box_open_element(arena, vt, vb)
+                    } else if vt == TAG_FLOAT32 {
+                        (TAG_FLOAT, vb)
+                    } else {
+                        (vt, vb)
+                    };
                     // Composite keys can contain mutable matrix handles. Snapshot them
                     // without changing their tags, which map lookup relies on.
                     let kb = if matches!(
                         kt,
                         TAG_MATRIX
                             | TAG_LIST
+                            | TAG_PACKED_BYTES
                             | TAG_TUPLE
                             | TAG_OPT
                             | TAG_STRUCT
@@ -184,6 +197,9 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_list(
                 .collect();
             list_new_from(arena, &items)
         }
+        Some(present) if present.tag == TAG_PACKED_BYTES => packed_to_list_handle(arena, unsafe {
+            packed_bytes(present.bits as *const PackedByteList)
+        }),
         _ => std::ptr::null_mut(),
     }
 }
@@ -306,10 +322,30 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_list_convert(
     target: i32,
     name: *const u8,
 ) -> *mut List {
-    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_LIST)
-    else {
+    let Some(present) = (unsafe { handle.as_ref() }) else {
         return std::ptr::null_mut();
     };
+    if present.tag == TAG_PACKED_BYTES {
+        let src = unsafe { packed_bytes(present.bits as *const PackedByteList) };
+        let mut items = Vec::with_capacity(src.len());
+        let elem_tag = if target == TAG_BITS {
+            TAG_BITS
+        } else {
+            TAG_INT
+        };
+        for &byte in src {
+            let Some(bits) =
+                (unsafe { convert_dyn_list_item(target, elem_tag, i64::from(byte), name) })
+            else {
+                return std::ptr::null_mut();
+            };
+            items.push((target, bits));
+        }
+        return list_new_from(arena, &items);
+    }
+    if present.tag != TAG_LIST {
+        return std::ptr::null_mut();
+    }
     let source = unsafe { list_ref(present.bits as *const List) };
     let mut items = Vec::with_capacity(source.items.len());
     for &(tag, bits) in &source.items {
@@ -337,10 +373,17 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
     arena: *const Arena,
     handle: *const Present,
 ) -> *mut List {
-    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_LIST)
-    else {
+    let Some(present) = (unsafe { handle.as_ref() }) else {
         return std::ptr::null_mut();
     };
+    if present.tag == TAG_PACKED_BYTES {
+        return packed_to_list_handle(arena, unsafe {
+            packed_bytes(present.bits as *const PackedByteList)
+        });
+    }
+    if present.tag != TAG_LIST {
+        return std::ptr::null_mut();
+    }
     let mut bytes = Vec::new();
     let list = unsafe { list_ref(present.bits as *const List) };
     for &(tag, bits) in &list.items {
@@ -363,6 +406,51 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
         }
     }
     list_new_from(arena, &bytes)
+}
+
+/// Unbox an open-data byte list directly into a 1 B/byte [`PackedByteList`], or return null
+/// when absent, wrong-typed, or containing an element outside `0..=255`.
+///
+/// # Safety
+/// `handle` is null or a live boxed payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_packed_bytes(
+    arena: *const Arena,
+    handle: *const Present,
+) -> *mut PackedByteList {
+    let Some(present) = (unsafe { handle.as_ref() }) else {
+        return std::ptr::null_mut();
+    };
+    if present.tag == TAG_PACKED_BYTES {
+        return packed_new_from(arena, unsafe {
+            packed_bytes(present.bits as *const PackedByteList)
+        });
+    }
+    if present.tag != TAG_LIST {
+        return std::ptr::null_mut();
+    }
+    let list = unsafe { list_ref(present.bits as *const List) };
+    let mut items = ArenaBuf::with_capacity(arena, list.items.len());
+    for &(tag, bits) in &list.items {
+        let (tag, bits) = match tag {
+            TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
+                Some(inner) => (inner.tag, inner.bits),
+                None => return std::ptr::null_mut(),
+            },
+            tag => (tag, bits),
+        };
+        let pattern = match tag {
+            TAG_INT => u64::try_from(bits).ok(),
+            TAG_U64 => Some(u64::from_ne_bytes(bits.to_ne_bytes())),
+            tag if crate::values::is_bits_tag(tag) => Some(bits.cast_unsigned()),
+            _ => None,
+        };
+        let Some(byte) = pattern.and_then(|pattern| u8::try_from(pattern).ok()) else {
+            return std::ptr::null_mut();
+        };
+        items.push(arena, byte);
+    }
+    arena.put(PackedByteList { items })
 }
 
 /// An open-data list as a fresh list of one element kind, or null when the box is absent, holds
@@ -477,7 +565,7 @@ pub(crate) fn dyn_scalar_cell(kind: i32, tag: i32, bits: i64) -> Option<(i32, i6
         (1, tag) if is_float_tag(tag) => Some((TAG_FLOAT, bits)),
         (2, TAG_BOOL) => Some((TAG_BOOL, bits)),
         (3, TAG_TEXT) => Some((TAG_TEXT, bits)),
-        (4, TAG_LIST | TAG_STRUCT) => Some((tag, bits)),
+        (4, TAG_LIST | TAG_PACKED_BYTES | TAG_STRUCT) => Some((tag, bits)),
         _ => None,
     }
 }

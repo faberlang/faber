@@ -576,16 +576,10 @@ pub(crate) fn decode_scalar_pattern(bytes: &[u8], flags: i32) -> i64 {
     pattern.cast_signed()
 }
 
-/// A scalar written as bytes in the byte order of a flag; see the generator's
-/// `SCALAR_BYTES`.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_scalar_bytes(
-    arena: *const Arena,
-    bits: i64,
-    width: i32,
-    flags: i32,
-) -> *mut List {
-    let width = usize::try_from(width).unwrap_or(0).min(8);
+/// Encode one scalar payload pattern into `out` using the shared `SCALAR_BYTES`
+/// flag contract (bit 0: big-endian, bit 2: float narrow, bit 3: bf16 vs f16).
+pub(crate) fn encode_scalar_bytes(bits: i64, width: usize, flags: i32, out: &mut Vec<u8>) {
+    let width = width.min(8);
     let pattern = if flags & 4 != 0 {
         match width {
             2 if flags & 8 != 0 => u64::from(carrier_bits_to_bf16_pattern(bits.cast_unsigned())),
@@ -596,8 +590,43 @@ pub extern "C" fn __faber_clif_v1_scalar_bytes(
     } else {
         bits.cast_unsigned()
     };
+    push_order_bytes(out, pattern, width, flags & 1 != 0);
+}
+
+/// Regroup raw bytes into a list of `to`-bit elements; returns null when the
+/// byte count does not divide evenly into target elements.
+pub(crate) fn rewidth_byte_slice(
+    arena: *const Arena,
+    bytes: &[u8],
+    to: i32,
+    flags: i32,
+) -> *mut List {
+    let to = usize::try_from(to / 8).unwrap_or(1).clamp(1, 8);
+    if !bytes.len().is_multiple_of(to) {
+        return std::ptr::null_mut();
+    }
+    let big = flags & 1 != 0;
+    let kind = (flags >> 1) & 3;
+    let raw_tag = TAG_BITS + i32::try_from(to.trailing_zeros()).unwrap_or(0);
+    let out: Vec<(i32, i64)> = bytes
+        .chunks_exact(to)
+        .map(|chunk| rewidth_cell(decode_order_pattern(chunk, big), kind, to, raw_tag, flags))
+        .collect();
+    list_new_from(arena, &out)
+}
+
+/// A scalar written as bytes in the byte order of a flag; see the generator's
+/// `SCALAR_BYTES`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_scalar_bytes(
+    arena: *const Arena,
+    bits: i64,
+    width: i32,
+    flags: i32,
+) -> *mut List {
+    let width = usize::try_from(width).unwrap_or(0).min(8);
     let mut bytes = Vec::with_capacity(width);
-    push_order_bytes(&mut bytes, pattern, width, flags & 1 != 0);
+    encode_scalar_bytes(bits, width, flags, &mut bytes);
     list_new_from(
         arena,
         &bytes

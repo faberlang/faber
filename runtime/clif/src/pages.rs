@@ -337,3 +337,53 @@ pub extern "C" fn __faber_clif_v1_pages_from_b8_list(
     PARSE_STATUS.store(0, Ordering::Relaxed);
     handle
 }
+
+/// Convert `pages[N]` to a packed `b8` list in little- or big-endian byte order per word.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_pages_to_packed_b8(
+    arena: *const Arena,
+    pages: *const u8,
+    big_endian: i8,
+) -> *mut crate::packed_byte_list::PackedByteList {
+    let p = unsafe { pages_ref(pages) };
+    let mut out = Vec::with_capacity(p.byte_len);
+    for &word in p.as_u32_slice() {
+        let bytes = if big_endian != 0 {
+            word.to_be_bytes()
+        } else {
+            word.to_le_bytes()
+        };
+        out.extend_from_slice(&bytes);
+    }
+    crate::packed_byte_list::packed_new_from(arena, &out)
+}
+
+/// Convert a packed `b8` list to `pages[N]`; sets `PARSE_STATUS` on mismatch.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_pages_from_packed_b8(
+    arena: *const Arena,
+    list: *const crate::packed_byte_list::PackedByteList,
+    count: i64,
+    big_endian: i8,
+) -> *mut u8 {
+    let count_u32 = validate_count(count);
+    let expected_bytes = (count_u32 as usize) * PAGE_BYTES;
+    let src = unsafe { crate::packed_byte_list::packed_ref(list) }
+        .items
+        .as_slice();
+    if src.len() != expected_bytes {
+        PARSE_STATUS.store(1, Ordering::Relaxed);
+        return std::ptr::null_mut();
+    }
+    let (handle, dst_ptr) = alloc_pages(arena, count_u32);
+    let dst = unsafe { std::slice::from_raw_parts_mut(dst_ptr, expected_bytes / 4) };
+    for (dst_word, chunk) in dst.iter_mut().zip(src.as_chunks::<4>().0) {
+        *dst_word = if big_endian != 0 {
+            u32::from_be_bytes(*chunk)
+        } else {
+            u32::from_le_bytes(*chunk)
+        };
+    }
+    PARSE_STATUS.store(0, Ordering::Relaxed);
+    handle
+}

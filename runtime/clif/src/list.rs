@@ -11,6 +11,7 @@ use crate::arena::{
 use crate::interval::{interval_parts, interval_stride};
 use crate::map::{Map, map_find_hashed, map_index_insert, map_key_hash, rebase_map_entries};
 use crate::numeric::return_wide;
+use crate::packed_byte_list::{PackedByteList, packed_new_from, packed_ref};
 use crate::text::{text_bytes, text_new};
 use crate::values::{
     Present, TAG_BITS, TAG_BOOL, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_OPT, TAG_U64, TAG_WIDE_BITS,
@@ -86,6 +87,20 @@ pub struct ByteView {
 }
 
 impl ByteView {
+    pub(crate) fn from_packed(
+        arena: *const Arena,
+        source: *const PackedByteList,
+        start: usize,
+        len: usize,
+    ) -> *const Self {
+        arena.put(Self {
+            kind: ByteListCarrier::PACKED,
+            source: source.cast(),
+            start,
+            len,
+        })
+    }
+
     fn get(&self, index: i64) -> Option<i64> {
         let index = usize::try_from(index).ok()?;
         if index >= self.len {
@@ -107,6 +122,11 @@ impl ByteView {
                 // SAFETY: the text backing remains live and immutable for the view.
                 let bytes = unsafe { text_bytes(self.source) };
                 ByteListView::Text(&bytes[self.start..end])
+            }
+            ByteListCarrier::PACKED => {
+                // SAFETY: constructors retain the live immutable packed backing and its kind.
+                let source = unsafe { packed_ref(self.source.cast::<PackedByteList>()) };
+                ByteListView::Packed(&source.items.as_slice()[self.start..end])
             }
             _ => exact_trap("invalid byte view backing"),
         }
@@ -242,9 +262,25 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_bytes(
     window.slice(arena, 0, size as i64)
 }
 
+/// Copy the checked window into a fresh owned packed byte list (1 B/byte).
+///
+/// # Safety
+/// `view` must be live and `size` must equal the view's static length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_view_packed_bytes(
+    arena: *const Arena,
+    view: *const ByteView,
+    size: i64,
+) -> *mut PackedByteList {
+    let size = size as usize;
+    let window = unsafe { &*view }.view();
+    assert_eq!(size, window.len());
+    window.slice_packed(arena, 0, size as i64)
+}
+
 /// Two-word, non-owning representation reserved for immutable byte-list references.
-/// The handle retains its original list or text layout; copying this value never
-/// transfers ownership. It is not yet used by generated code.
+/// The handle retains its original list, text, or packed layout; copying this value never
+/// transfers ownership.
 #[allow(dead_code)]
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -258,6 +294,7 @@ impl ByteListCarrier {
     pub(crate) const LIST: i64 = 0;
     pub(crate) const TEXT: i64 = 1;
     pub(crate) const WINDOW: i64 = 2;
+    pub(crate) const PACKED: i64 = 3;
 
     /// Decode a valid live backing handle. Unknown kinds and null handles are rejected.
     ///
@@ -276,18 +313,23 @@ impl ByteListCarrier {
                 let view = unsafe { &*self.handle.cast::<ByteView>() };
                 Some(view.view())
             }
+            Self::PACKED => {
+                let packed = unsafe { packed_ref(self.handle.cast::<PackedByteList>()) };
+                Some(ByteListView::Packed(packed.items.as_slice()))
+            }
             _ => None,
         }
     }
 }
 
-/// Read-only view of either existing list cells or text bytes. This internal
-/// building block does not own either backing allocation.
+/// Read-only view of existing list cells, text bytes, a cell window, or packed bytes.
+/// This internal building block does not own any backing allocation.
 #[allow(dead_code)]
 pub(crate) enum ByteListView<'a> {
     List(&'a List),
     Text(&'a [u8]),
     Window(&'a [(i32, i64)]),
+    Packed(&'a [u8]),
 }
 
 #[allow(dead_code)]
@@ -295,7 +337,7 @@ impl ByteListView<'_> {
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::List(list) => list.items.len(),
-            Self::Text(bytes) => bytes.len(),
+            Self::Text(bytes) | Self::Packed(bytes) => bytes.len(),
             Self::Window(items) => items.len(),
         }
     }
@@ -304,32 +346,41 @@ impl ByteListView<'_> {
         let index = usize::try_from(index).ok()?;
         match self {
             Self::List(list) => list.items.get(index).map(|(_, bits)| bits),
-            Self::Text(bytes) => bytes.get(index).copied().map(i64::from),
+            Self::Text(bytes) | Self::Packed(bytes) => bytes.get(index).copied().map(i64::from),
             Self::Window(items) => items.get(index).map(|(_, bits)| *bits),
         }
     }
 
-    /// Iterate byte payloads without copying either backing.
+    /// Iterate byte payloads without copying any backing.
     pub(crate) fn bytes(&self) -> impl Iterator<Item = i64> + '_ {
         (0..self.len()).map(|index| match self {
             Self::List(list) => list.items[index].1,
-            Self::Text(bytes) => i64::from(bytes[index]),
+            Self::Text(bytes) | Self::Packed(bytes) => i64::from(bytes[index]),
             Self::Window(items) => items[index].1,
         })
     }
 
     pub(crate) fn contains(&self, byte: i64) -> bool {
-        self.bytes().any(|item| item == byte)
+        match self {
+            Self::Text(bytes) | Self::Packed(bytes) => {
+                u8::try_from(byte).is_ok_and(|target| bytes.contains(&target))
+            }
+            Self::List(_) | Self::Window(_) => self.bytes().any(|item| item == byte),
+        }
     }
 
     pub(crate) fn compare(&self, other: &Self) -> std::cmp::Ordering {
-        self.bytes()
-            .map(|byte| u64::from_ne_bytes(byte.to_ne_bytes()))
-            .cmp(
-                other
-                    .bytes()
-                    .map(|byte| u64::from_ne_bytes(byte.to_ne_bytes())),
-            )
+        match (self, other) {
+            (Self::Text(a) | Self::Packed(a), Self::Text(b) | Self::Packed(b)) => a.cmp(b),
+            _ => self
+                .bytes()
+                .map(|byte| u64::from_ne_bytes(byte.to_ne_bytes()))
+                .cmp(
+                    other
+                        .bytes()
+                        .map(|byte| u64::from_ne_bytes(byte.to_ne_bytes())),
+                ),
+        }
     }
 
     /// Materialize a reversed or sorted byte list, leaving the backing unchanged.
@@ -343,12 +394,30 @@ impl ByteListView<'_> {
         list_new_from(arena, &items)
     }
 
+    /// Materialize a reversed or sorted packed byte list (1 B/byte), leaving the backing unchanged.
+    pub(crate) fn ordered_copy_packed(
+        &self,
+        arena: *const Arena,
+        sorted: bool,
+    ) -> *mut PackedByteList {
+        let mut bytes: Vec<u8> = match self {
+            Self::Text(src) | Self::Packed(src) => src.to_vec(),
+            Self::List(_) | Self::Window(_) => self.bytes().map(|b| b as u8).collect(),
+        };
+        if sorted {
+            bytes.sort_unstable();
+        } else {
+            bytes.reverse();
+        }
+        packed_new_from(arena, &bytes)
+    }
+
     pub(crate) fn slice(&self, arena: *const Arena, start: i64, end: i64) -> *mut List {
         let (start, end) = clamp_range(start, end, self.len());
         match self {
             Self::List(list) => list_new_from(arena, &list.items[start..end]),
             Self::Window(items) => list_new_from(arena, &items[start..end]),
-            Self::Text(bytes) => {
+            Self::Text(bytes) | Self::Packed(bytes) => {
                 let mut items = ArenaBuf::with_capacity(arena, end - start);
                 for &byte in &bytes[start..end] {
                     items.push(arena, (TAG_BITS, i64::from(byte)));
@@ -357,6 +426,33 @@ impl ByteListView<'_> {
                     items,
                     wide_storage: ArenaBuf::new(),
                 })
+            }
+        }
+    }
+
+    /// Materialize the clamped half-open range into a packed byte list (1 B/byte).
+    pub(crate) fn slice_packed(
+        &self,
+        arena: *const Arena,
+        start: i64,
+        end: i64,
+    ) -> *mut PackedByteList {
+        let (start, end) = clamp_range(start, end, self.len());
+        match self {
+            Self::Text(bytes) | Self::Packed(bytes) => packed_new_from(arena, &bytes[start..end]),
+            Self::List(list) => {
+                let mut items = ArenaBuf::with_capacity(arena, end - start);
+                for &(_, bits) in &list.items[start..end] {
+                    items.push(arena, bits as u8);
+                }
+                arena.put(PackedByteList { items })
+            }
+            Self::Window(window) => {
+                let mut items = ArenaBuf::with_capacity(arena, end - start);
+                for &(_, bits) in &window[start..end] {
+                    items.push(arena, bits as u8);
+                }
+                arena.put(PackedByteList { items })
             }
         }
     }
@@ -561,6 +657,85 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_list_appended(
     let mut items: Vec<_> = view.bytes().map(|value| (TAG_BITS, value)).collect();
     items.push((TAG_BITS, byte));
     list_new_from(arena, &items)
+}
+
+/// Materialize the clamped half-open range of a byte-list carrier into a packed byte list.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_slice_packed(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+    start: i64,
+    end: i64,
+) -> *mut PackedByteList {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    view.slice_packed(arena, start, end)
+}
+
+/// Materialize a reversed byte-list carrier into a packed byte list.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_reversed_packed(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+) -> *mut PackedByteList {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    view.ordered_copy_packed(arena, false)
+}
+
+/// Materialize a sorted byte-list carrier into a packed byte list.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_sorted_packed(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+) -> *mut PackedByteList {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    view.ordered_copy_packed(arena, true)
+}
+
+/// Materialize a byte-list carrier with one byte appended into a packed byte list.
+///
+/// # Safety
+/// `kind` and `handle` must identify a live immutable byte-list backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_list_appended_packed(
+    arena: *const Arena,
+    kind: i64,
+    handle: *const u8,
+    byte: i64,
+) -> *mut PackedByteList {
+    let Some(view) = (unsafe { ByteListCarrier { kind, handle }.view() }) else {
+        exact_trap("invalid byte-list carrier");
+    };
+    let mut items = ArenaBuf::with_capacity(arena, view.len() + 1);
+    match view {
+        ByteListView::Text(bytes) | ByteListView::Packed(bytes) => {
+            items.extend_from_slice(arena, bytes);
+        }
+        ByteListView::List(_) | ByteListView::Window(_) => {
+            for value in view.bytes() {
+                items.push(arena, value as u8);
+            }
+        }
+    }
+    items.push(arena, byte as u8);
+    arena.put(PackedByteList { items })
 }
 
 /// The tagged cells of a runtime list or tuple, in order.
@@ -1370,7 +1545,9 @@ pub unsafe extern "C" fn __faber_clif_v1_list_topk(
     let items: Vec<(i32, i64)> = match view {
         ByteListView::List(list) => list.items.as_slice().to_vec(),
         ByteListView::Window(items) => items.to_vec(),
-        ByteListView::Text(bytes) => bytes.iter().map(|&b| (TAG_BITS, i64::from(b))).collect(),
+        ByteListView::Text(bytes) | ByteListView::Packed(bytes) => {
+            bytes.iter().map(|&b| (TAG_BITS, i64::from(b))).collect()
+        }
     };
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by(|&a, &b| {
@@ -1974,6 +2151,51 @@ pub unsafe extern "C" fn __faber_clif_v1_list_range(
     }
 }
 
+/// Decode code units of width selected by `mode` (`1` ASCII, `8` UTF-8, `16` UTF-16,
+/// otherwise UTF-32) into a runtime text handle, or null when invalid.
+pub(crate) fn decode_bytes_to_text(arena: *const Arena, bytes: &[u8], mode: i32) -> *const u8 {
+    let decoded: Option<&str> = match mode {
+        1 if bytes.is_ascii() => std::str::from_utf8(bytes).ok(),
+        8 => std::str::from_utf8(bytes).ok(),
+        _ => None,
+    };
+    if let Some(text) = decoded {
+        return text_new(arena, text.as_bytes());
+    }
+    if mode == 1 || mode == 8 {
+        return std::ptr::null();
+    }
+    let units = bytes.iter().map(|&b| u64::from(b));
+    decode_code_units_to_text(arena, units, mode)
+}
+
+pub(crate) fn decode_code_units_to_text(
+    arena: *const Arena,
+    units: impl Iterator<Item = u64>,
+    mode: i32,
+) -> *const u8 {
+    let decoded: Option<String> = match mode {
+        8 | 1 => units
+            .map(|unit| u8::try_from(unit).ok())
+            .collect::<Option<Vec<_>>>()
+            .and_then(|bytes| {
+                if mode == 1 && !bytes.is_ascii() {
+                    None
+                } else {
+                    String::from_utf8(bytes).ok()
+                }
+            }),
+        16 => units
+            .map(|unit| u16::try_from(unit).ok())
+            .collect::<Option<Vec<_>>>()
+            .and_then(|words| String::from_utf16(&words).ok()),
+        _ => units
+            .map(|unit| u32::try_from(unit).ok().and_then(char::from_u32))
+            .collect::<Option<String>>(),
+    };
+    decoded.map_or(std::ptr::null(), |text| text_new(arena, text.as_bytes()))
+}
+
 /// A list of unit patterns to text; null when the list does not decode.
 ///
 /// # Safety
@@ -1993,34 +2215,11 @@ pub unsafe extern "C" fn __faber_clif_v1_list_decode(
         16 => 0xffff,
         _ => 0xffff_ffff,
     };
-    let units: Vec<u64> = unsafe { list_ref(list) }
+    let units = unsafe { list_ref(list) }
         .items
         .iter()
-        .map(|&(_, bits)| u64::from_ne_bytes(bits.to_ne_bytes()) & width_mask)
-        .collect();
-    let decoded: Option<String> = match mode {
-        8 | 1 => units
-            .iter()
-            .map(|unit| u8::try_from(*unit).ok())
-            .collect::<Option<Vec<_>>>()
-            .and_then(|bytes| {
-                if mode == 1 && !bytes.is_ascii() {
-                    None
-                } else {
-                    String::from_utf8(bytes).ok()
-                }
-            }),
-        16 => units
-            .iter()
-            .map(|unit| u16::try_from(*unit).ok())
-            .collect::<Option<Vec<_>>>()
-            .and_then(|words| String::from_utf16(&words).ok()),
-        _ => units
-            .iter()
-            .map(|unit| u32::try_from(*unit).ok().and_then(char::from_u32))
-            .collect::<Option<String>>(),
-    };
-    decoded.map_or(std::ptr::null(), |text| text_new(arena, text.as_bytes()))
+        .map(|&(_, bits)| u64::from_ne_bytes(bits.to_ne_bytes()) & width_mask);
+    decode_code_units_to_text(arena, units, mode)
 }
 
 #[cfg(test)]

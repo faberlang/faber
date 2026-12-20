@@ -190,6 +190,20 @@ pub struct FaberClifListHeader {
     pub wide_capacity: usize,
 }
 
+/// Header of a CLIF runtime packed byte list (`PackedByteList` in `runtime/clif`).
+///
+/// Matches the 24-byte `#[repr(C)]` `ArenaBuf<u8>` header so generated Cranelift
+/// code can bounds-check and access packed `b8` elements inline at 1 byte per element.
+#[repr(C)]
+pub struct FaberClifPackedByteListHeader {
+    /// Contiguous raw byte storage (1 byte per element).
+    pub items: *mut u8,
+    /// Number of initialized bytes.
+    pub len: usize,
+    /// Byte capacity.
+    pub capacity: usize,
+}
+
 /// Prefix header of a CLIF runtime register matrix (`Matrix` in `runtime/clif`).
 ///
 /// Matches the leading scalar fields and `ArenaBuf<i64>` of `Matrix` so generated

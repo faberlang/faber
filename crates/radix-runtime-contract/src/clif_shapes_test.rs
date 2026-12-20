@@ -2,8 +2,9 @@ use std::mem::{align_of, offset_of, size_of};
 
 use super::{
     FaberClifLeafFault, FaberClifListCell, FaberClifListHeader, FaberClifMatrixHeader,
-    FaberClifRawSlice, FaberClifRecordField, FaberClifRecordHeader, FaberClifReplyAggregate,
-    FaberClifReplyField, FaberClifReplyRecord, FaberClifReplyValue, FaberClifTextHandle,
+    FaberClifPackedByteListHeader, FaberClifRawSlice, FaberClifRecordField, FaberClifRecordHeader,
+    FaberClifReplyAggregate, FaberClifReplyField, FaberClifReplyRecord, FaberClifReplyValue,
+    FaberClifTextHandle,
 };
 
 #[test]
@@ -66,6 +67,11 @@ fn clif_list_shapes_have_expected_64_bit_layout() {
     assert_eq!(offset_of!(FaberClifListHeader, wide_storage), 24);
     assert_eq!(offset_of!(FaberClifListHeader, wide_len), 32);
     assert_eq!(offset_of!(FaberClifListHeader, wide_capacity), 40);
+    assert_eq!(size_of::<FaberClifPackedByteListHeader>(), 24);
+    assert_eq!(align_of::<FaberClifPackedByteListHeader>(), 8);
+    assert_eq!(offset_of!(FaberClifPackedByteListHeader, items), 0);
+    assert_eq!(offset_of!(FaberClifPackedByteListHeader, len), 8);
+    assert_eq!(offset_of!(FaberClifPackedByteListHeader, capacity), 16);
 }
 
 #[test]

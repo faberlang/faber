@@ -12,6 +12,7 @@ use super::{
     param_float, text_new,
 };
 use crate::arena::Arena;
+use crate::packed_byte_list::{PackedByteList, packed_new_from, packed_ref};
 use std::sync::atomic::Ordering;
 
 /// Packed `FloatFormat::F64` (`signed=1, exp=11, mant=52`).
@@ -729,12 +730,28 @@ fn extract_b8_list_bytes(list_ptr: *const List) -> Vec<u8> {
     bytes
 }
 
-/// Decode `list<b8>` into scalar `complex<T>` (`big_endian != 0` selects `be`).
-/// Sets `PARSE_STATUS = 1` and returns null on length mismatch.
-#[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_complex_from_bytes(
+fn encode_component_to_raw_bytes(
+    value: f64,
+    packed_fmt: i32,
+    comp_bytes: usize,
+    big_endian: bool,
+    out: &mut Vec<u8>,
+) {
+    let raw = param_float::to_bits(value, packed_fmt).cast_unsigned();
+    if big_endian {
+        for i in (0..comp_bytes).rev() {
+            out.push(((raw >> (i * 8)) & 0xFF) as u8);
+        }
+    } else {
+        for i in 0..comp_bytes {
+            out.push(((raw >> (i * 8)) & 0xFF) as u8);
+        }
+    }
+}
+
+fn decode_complex_from_byte_slice(
     arena: *const Arena,
-    list_ptr: *const List,
+    bytes: &[u8],
     packed_fmt: i32,
     big_endian: i32,
 ) -> *mut u8 {
@@ -742,7 +759,6 @@ pub extern "C" fn __faber_clif_v1_complex_from_bytes(
         PARSE_STATUS.store(1, Ordering::Relaxed);
         return std::ptr::null_mut();
     };
-    let bytes = extract_b8_list_bytes(list_ptr);
     if bytes.len() != comp_bytes * 2 {
         PARSE_STATUS.store(1, Ordering::Relaxed);
         return std::ptr::null_mut();
@@ -752,6 +768,59 @@ pub extern "C" fn __faber_clif_v1_complex_from_bytes(
     let im = decode_component_from_bytes(&bytes[comp_bytes..], packed_fmt, be);
     PARSE_STATUS.store(0, Ordering::Relaxed);
     alloc_complex(arena, re, im, packed_fmt)
+}
+
+fn decode_complex_list_from_byte_slice(
+    arena: *const Arena,
+    bytes: &[u8],
+    packed_fmt: i32,
+    big_endian: i32,
+) -> *mut List {
+    let Some(comp_bytes) = packed_component_bytes(packed_fmt) else {
+        PARSE_STATUS.store(1, Ordering::Relaxed);
+        return std::ptr::null_mut();
+    };
+    let pair_bytes = comp_bytes * 2;
+    if !bytes.len().is_multiple_of(pair_bytes) {
+        PARSE_STATUS.store(1, Ordering::Relaxed);
+        return std::ptr::null_mut();
+    }
+    let be = big_endian != 0;
+    let mut items = Vec::with_capacity(bytes.len() / pair_bytes);
+    for chunk in bytes.chunks_exact(pair_bytes) {
+        let re = decode_component_from_bytes(&chunk[..comp_bytes], packed_fmt, be);
+        let im = decode_component_from_bytes(&chunk[comp_bytes..], packed_fmt, be);
+        let cell = alloc_complex(arena, re, im, packed_fmt);
+        items.push((TAG_COMPLEX, cell as i64));
+    }
+    PARSE_STATUS.store(0, Ordering::Relaxed);
+    list_new_from(arena, &items)
+}
+
+/// Decode `list<b8>` into scalar `complex<T>` (`big_endian != 0` selects `be`).
+/// Sets `PARSE_STATUS = 1` and returns null on length mismatch.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_complex_from_bytes(
+    arena: *const Arena,
+    list_ptr: *const List,
+    packed_fmt: i32,
+    big_endian: i32,
+) -> *mut u8 {
+    let bytes = extract_b8_list_bytes(list_ptr);
+    decode_complex_from_byte_slice(arena, &bytes, packed_fmt, big_endian)
+}
+
+/// Decode a packed byte list into scalar `complex<T>` (`big_endian != 0` selects `be`).
+/// Sets `PARSE_STATUS = 1` and returns null on length mismatch.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_complex_from_packed_bytes(
+    arena: *const Arena,
+    list_ptr: *const PackedByteList,
+    packed_fmt: i32,
+    big_endian: i32,
+) -> *mut u8 {
+    let bytes = unsafe { packed_ref(list_ptr) }.items.as_slice();
+    decode_complex_from_byte_slice(arena, bytes, packed_fmt, big_endian)
 }
 
 /// Encode scalar `complex<T>` into `list<b8>` (`big_endian != 0` selects `be`).
@@ -771,6 +840,23 @@ pub extern "C" fn __faber_clif_v1_complex_to_bytes(
     list_new_from(arena, &out)
 }
 
+/// Encode scalar `complex<T>` into a packed byte list (`big_endian != 0` selects `be`).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_complex_to_packed_bytes(
+    arena: *const Arena,
+    ptr: *const u8,
+    packed_fmt: i32,
+    big_endian: i32,
+) -> *mut PackedByteList {
+    let comp_bytes = packed_component_bytes(packed_fmt).unwrap_or(0);
+    let c = unsafe { complex_ref(ptr) };
+    let be = big_endian != 0;
+    let mut out = Vec::with_capacity(comp_bytes * 2);
+    encode_component_to_raw_bytes(c.re, packed_fmt, comp_bytes, be, &mut out);
+    encode_component_to_raw_bytes(c.im, packed_fmt, comp_bytes, be, &mut out);
+    packed_new_from(arena, &out)
+}
+
 /// Decode `list<b8>` into `list<complex<T>>` (`big_endian != 0` selects `be`).
 /// Sets `PARSE_STATUS = 1` and returns null on byte length mismatch.
 #[unsafe(no_mangle)]
@@ -780,26 +866,21 @@ pub extern "C" fn __faber_clif_v1_complex_list_from_bytes(
     packed_fmt: i32,
     big_endian: i32,
 ) -> *mut List {
-    let Some(comp_bytes) = packed_component_bytes(packed_fmt) else {
-        PARSE_STATUS.store(1, Ordering::Relaxed);
-        return std::ptr::null_mut();
-    };
-    let pair_bytes = comp_bytes * 2;
     let bytes = extract_b8_list_bytes(list_ptr);
-    if !bytes.len().is_multiple_of(pair_bytes) {
-        PARSE_STATUS.store(1, Ordering::Relaxed);
-        return std::ptr::null_mut();
-    }
-    let be = big_endian != 0;
-    let mut items = Vec::with_capacity(bytes.len() / pair_bytes);
-    for chunk in bytes.chunks_exact(pair_bytes) {
-        let re = decode_component_from_bytes(&chunk[..comp_bytes], packed_fmt, be);
-        let im = decode_component_from_bytes(&chunk[comp_bytes..], packed_fmt, be);
-        let cell = alloc_complex(arena, re, im, packed_fmt);
-        items.push((TAG_COMPLEX, cell as i64));
-    }
-    PARSE_STATUS.store(0, Ordering::Relaxed);
-    list_new_from(arena, &items)
+    decode_complex_list_from_byte_slice(arena, &bytes, packed_fmt, big_endian)
+}
+
+/// Decode a packed byte list into `list<complex<T>>` (`big_endian != 0` selects `be`).
+/// Sets `PARSE_STATUS = 1` and returns null on byte length mismatch.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_complex_list_from_packed_bytes(
+    arena: *const Arena,
+    list_ptr: *const PackedByteList,
+    packed_fmt: i32,
+    big_endian: i32,
+) -> *mut List {
+    let bytes = unsafe { packed_ref(list_ptr) }.items.as_slice();
+    decode_complex_list_from_byte_slice(arena, bytes, packed_fmt, big_endian)
 }
 
 /// Encode `list<complex<T>>` into `list<b8>` (`big_endian != 0` selects `be`).
@@ -820,6 +901,26 @@ pub extern "C" fn __faber_clif_v1_complex_list_to_bytes(
         encode_component_to_bytes(c.im, packed_fmt, comp_bytes, be, &mut out);
     }
     list_new_from(arena, &out)
+}
+
+/// Encode `list<complex<T>>` into a packed byte list (`big_endian != 0` selects `be`).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_complex_list_to_packed_bytes(
+    arena: *const Arena,
+    list_ptr: *const List,
+    packed_fmt: i32,
+    big_endian: i32,
+) -> *mut PackedByteList {
+    let comp_bytes = packed_component_bytes(packed_fmt).unwrap_or(0);
+    let list: &List = unsafe { list_ref(list_ptr) };
+    let be = big_endian != 0;
+    let mut out = Vec::with_capacity(list.items.len() * comp_bytes * 2);
+    for &(_, bits) in list.items.as_slice() {
+        let c = unsafe { complex_ref(bits as *const u8) };
+        encode_component_to_raw_bytes(c.re, packed_fmt, comp_bytes, be, &mut out);
+        encode_component_to_raw_bytes(c.im, packed_fmt, comp_bytes, be, &mut out);
+    }
+    packed_new_from(arena, &out)
 }
 
 /// Reattach the declared component format to complex values returned by a tensor bridge.
