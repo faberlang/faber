@@ -50,7 +50,8 @@ pub use portable_import_digest::{
 mod portable_hir_input;
 #[cfg(feature = "hir-fhir")]
 pub use portable_hir_input::{
-    admit_bundle_library_unit, load_portable_hir_document, portable_hir_freshness_stamp, portable_hir_payload_digest,
+    admit_bundle_library_unit, load_portable_hir_document, portable_hir_freshness_stamp, portable_hir_neutral_policy,
+    portable_hir_payload_digest,
 };
 #[cfg(feature = "hir-fhir")]
 pub use portable_mir_input::portable_mir_freshness_matches;
