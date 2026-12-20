@@ -2031,7 +2031,14 @@ fn aggregate_unsupported_carriers_classified_refusals() {
                 span: span(),
             }],
         };
-        check_refusal(prog, ctx, "runtime-array-spread");
+        let mir = ValidatedMir::new(prog, ctx).expect("validated mir");
+        let lir = lower_program(&mir).expect("runtime-array-spread lowers via array_extend");
+        assert!(
+            lir.imports
+                .iter()
+                .any(|imp| imp.name == radix_abi::SYMBOL_ARRAY_EXTEND),
+            "expected __faber_rt_v1_array_extend import"
+        );
     }
 }
 

@@ -1422,16 +1422,12 @@ fn format_string_text_ops_channel_and_wide_int_refusal() {
         bad_ctx,
     )
     .expect("valid");
-    let err = lower_program(&bad_mir).expect_err("u64 format must refuse cleanly");
+    let lir = lower_program(&bad_mir).expect("u64 format now lowers via text_wide");
     assert!(
-        matches!(
-            err,
-            LowerError::Unsupported {
-                feature: "runtime-call-format",
-                ..
-            }
-        ),
-        "expected runtime-call-format refusal, got {err:?}"
+        lir.imports
+            .iter()
+            .any(|imp| imp.name == radix_abi::SYMBOL_TEXT_WIDE),
+        "expected __faber_rt_v1_text_wide import"
     );
 
     // Dynamic `Value` holes must refuse cleanly instead of extracting text-or-empty.
@@ -1546,16 +1542,13 @@ fn format_string_text_ops_channel_and_wide_int_refusal() {
         spec_ctx,
     )
     .expect("valid");
-    let err = lower_program(&spec_mir).expect_err("non-empty FormatValue spec must refuse cleanly");
+    let spec_lir = lower_program(&spec_mir).expect("non-empty FormatValue spec now lowers");
     assert!(
-        matches!(
-            err,
-            LowerError::Unsupported {
-                feature: "runtime-call-format",
-                ..
-            }
-        ),
-        "expected runtime-call-format refusal for FormatValue spec, got {err:?}"
+        spec_lir
+            .imports
+            .iter()
+            .any(|imp| imp.name == radix_abi::SYMBOL_FORMAT_FLOAT_SPEC),
+        "expected __faber_rt_v1_format_float_spec import"
     );
 }
 

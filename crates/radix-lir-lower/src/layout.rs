@@ -4,24 +4,48 @@
 //! only schema-1 stack-slot sizes, alignments, byte offsets, and explicit `faber-rt-v1` imports.
 
 use crate::{LowerError, ScalarInfo, ScalarPolicy, classify_scalar_type, refuse};
+pub(crate) use radix_abi::{
+    ARRAY_OPTION_ARG_MAX as RT_ARRAY_OPT_ARG_MAX, ARRAY_OPTION_ARG_MIN as RT_ARRAY_OPT_ARG_MIN,
+    ARRAY_OPTION_FIRST as RT_ARRAY_OPT_FIRST, ARRAY_OPTION_INDEX as RT_ARRAY_OPT_INDEX,
+    ARRAY_OPTION_LAST as RT_ARRAY_OPT_LAST, ARRAY_OPTION_REMOVE_FIRST as RT_ARRAY_OPT_REMOVE_FIRST,
+    ARRAY_OPTION_REMOVE_LAST as RT_ARRAY_OPT_REMOVE_LAST,
+    ARRAY_RANGE_DROP_FIRST as RT_ARRAY_RANGE_DROP_FIRST, ARRAY_RANGE_SLICE as RT_ARRAY_RANGE_SLICE,
+    ARRAY_RANGE_TAKE as RT_ARRAY_RANGE_TAKE, ARRAY_RANGE_TAKE_LAST as RT_ARRAY_RANGE_TAKE_LAST,
+};
 use radix_abi::{
-    SYMBOL_ARGUMENTS, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH,
-    SYMBOL_ARRAY_SET, SYMBOL_ASCII_EQ, SYMBOL_ASCII_NE, SYMBOL_CLI_DISPATCH,
-    SYMBOL_CLI_ENTRY_RECORD, SYMBOL_CLI_HELP, SYMBOL_CLI_RECORD_FIELD_ARRAY,
-    SYMBOL_CLI_RECORD_FIELD_BITS, SYMBOL_CLI_RECORD_FIELD_BYTES, SYMBOL_CLI_RECORD_FIELD_OPT_BITS,
+    SYMBOL_ARENA_ALLOC, SYMBOL_ARGUMENTS, SYMBOL_ARRAY_APPEND_IMM, SYMBOL_ARRAY_COMPARE,
+    SYMBOL_ARRAY_CONTAINS, SYMBOL_ARRAY_DUPLICATE, SYMBOL_ARRAY_EXTEND, SYMBOL_ARRAY_GET,
+    SYMBOL_ARRAY_IS_EMPTY, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_OPT_OUT,
+    SYMBOL_ARRAY_PUSH, SYMBOL_ARRAY_RANGE, SYMBOL_ARRAY_REVERSE, SYMBOL_ARRAY_REVERSE_IN_PLACE,
+    SYMBOL_ARRAY_SET, SYMBOL_ARRAY_SORT, SYMBOL_ARRAY_SORT_BY_KEYS, SYMBOL_ARRAY_SUM,
+    SYMBOL_ARRAY_SUM_F64, SYMBOL_ASCII_EQ, SYMBOL_ASCII_FROM_TEXT, SYMBOL_ASCII_NE,
+    SYMBOL_BYTES_FROM_TEXT, SYMBOL_CHAR_CLASS, SYMBOL_CLI_DISPATCH, SYMBOL_CLI_ENTRY_RECORD,
+    SYMBOL_CLI_HELP, SYMBOL_CLI_RECORD_FIELD_ARRAY, SYMBOL_CLI_RECORD_FIELD_BITS,
+    SYMBOL_CLI_RECORD_FIELD_BYTES, SYMBOL_CLI_RECORD_FIELD_OPT_BITS,
     SYMBOL_CLI_RECORD_FIELD_OPT_TAG, SYMBOL_CLI_RECORD_FIELD_TAG, SYMBOL_CLI_SUBCOMMAND_RECORD,
-    SYMBOL_MAP_GET, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT, SYMBOL_PROVIDER_CALL,
-    SYMBOL_PROVIDER_CALL_F64_OR, SYMBOL_PROVIDER_CALL_I1_OR, SYMBOL_PROVIDER_CALL_I64_OR,
-    SYMBOL_PROVIDER_CALL_TEXT_OR, SYMBOL_SERMO_MATERIALIZE_TEXT, SYMBOL_SERMO_MATERIALIZE_VALOR,
-    SYMBOL_SERMO_OPEN, SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_SET_OPENER, SYMBOL_TEXT_CONCAT,
-    SYMBOL_TEXT_EQ, SYMBOL_TEXT_F64, SYMBOL_TEXT_I1, SYMBOL_TEXT_I64, SYMBOL_TEXT_NE, SYMBOL_TRAP,
-    SYMBOL_TRAP_FLOAT_STORE, SYMBOL_TRAP_STORE, SYMBOL_TRAP_STORE_WIDE, SYMBOL_VALOR_ARRAY,
-    SYMBOL_VALOR_ASCII, SYMBOL_VALOR_F64, SYMBOL_VALOR_GET_F64_OR, SYMBOL_VALOR_GET_I1_OR,
-    SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_I1,
-    SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP, SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_OCTETI,
-    SYMBOL_VALOR_TEXT, VALUE_KIND_F32, VALUE_KIND_F64, VALUE_KIND_I1, VALUE_KIND_I8,
-    VALUE_KIND_I16, VALUE_KIND_I32, VALUE_KIND_I64, VALUE_KIND_PTR, VALUE_KIND_TEXT, VALUE_KIND_U8,
-    VALUE_KIND_U16, VALUE_KIND_U32, VALUE_KIND_U64, VALUE_KIND_VALOR,
+    SYMBOL_FORMAT_FLOAT_SPEC, SYMBOL_FORMAT_INT_SPEC, SYMBOL_FORMAT_TEXT_SPEC, SYMBOL_MAP_CONTAINS,
+    SYMBOL_MAP_DELETE, SYMBOL_MAP_DUPLICATE, SYMBOL_MAP_GET, SYMBOL_MAP_GET_OPT_OUT,
+    SYMBOL_MAP_IS_EMPTY, SYMBOL_MAP_KEYS, SYMBOL_MAP_LENGTH, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT,
+    SYMBOL_MAP_VALUES, SYMBOL_POW_F64, SYMBOL_PROVIDER_CALL, SYMBOL_PROVIDER_CALL_F64_OR,
+    SYMBOL_PROVIDER_CALL_I1_OR, SYMBOL_PROVIDER_CALL_I64_OR, SYMBOL_PROVIDER_CALL_TEXT_OR,
+    SYMBOL_READ_ALL, SYMBOL_SERMO_MATERIALIZE_TEXT, SYMBOL_SERMO_MATERIALIZE_VALOR,
+    SYMBOL_SERMO_OPEN, SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_SET_OPENER,
+    SYMBOL_TEXT_BYTE_LEN, SYMBOL_TEXT_BYTES_LIST, SYMBOL_TEXT_CMP, SYMBOL_TEXT_CONCAT,
+    SYMBOL_TEXT_CONTAINS, SYMBOL_TEXT_DUPLICATE, SYMBOL_TEXT_ENDS_WITH, SYMBOL_TEXT_EQ,
+    SYMBOL_TEXT_F64, SYMBOL_TEXT_FIND, SYMBOL_TEXT_FROM_ASCII, SYMBOL_TEXT_FROM_BYTES,
+    SYMBOL_TEXT_I1, SYMBOL_TEXT_I64, SYMBOL_TEXT_INDEX, SYMBOL_TEXT_INDEX_OPT,
+    SYMBOL_TEXT_IS_EMPTY, SYMBOL_TEXT_JOIN_LIST, SYMBOL_TEXT_LENGTH, SYMBOL_TEXT_LOWERCASE,
+    SYMBOL_TEXT_NE, SYMBOL_TEXT_PARSE_F64_STATUS, SYMBOL_TEXT_PARSE_I64_STATUS,
+    SYMBOL_TEXT_PARSE_U64_STATUS, SYMBOL_TEXT_REPLACE, SYMBOL_TEXT_SLICE, SYMBOL_TEXT_SLICE_BYTES,
+    SYMBOL_TEXT_SLICE_FROM, SYMBOL_TEXT_SPLIT, SYMBOL_TEXT_STARTS_WITH, SYMBOL_TEXT_TRIM,
+    SYMBOL_TEXT_UPPERCASE, SYMBOL_TEXT_WIDE, SYMBOL_TRAP, SYMBOL_TRAP_FLOAT_STORE,
+    SYMBOL_TRAP_STORE, SYMBOL_TRAP_STORE_WIDE, SYMBOL_VALOR_ARRAY, SYMBOL_VALOR_ASCII,
+    SYMBOL_VALOR_F64, SYMBOL_VALOR_GET_F64_OR, SYMBOL_VALOR_GET_I1_OR, SYMBOL_VALOR_GET_I64_OR,
+    SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_I1, SYMBOL_VALOR_I64,
+    SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP, SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_OCTETI, SYMBOL_VALOR_TEXT,
+    VALUE_KIND_F32, VALUE_KIND_F64, VALUE_KIND_I1, VALUE_KIND_I8, VALUE_KIND_I16, VALUE_KIND_I32,
+    VALUE_KIND_I64, VALUE_KIND_PTR, VALUE_KIND_TEXT, VALUE_KIND_U8, VALUE_KIND_U16, VALUE_KIND_U32,
+    VALUE_KIND_U64, VALUE_KIND_VALOR,
 };
 use radix_hir::DefId;
 use radix_lexer::Symbol;
@@ -97,17 +121,16 @@ impl ValueRepr {
     }
 }
 
-/// Element carrier stored inside a runtime-backed `Type::Array(T)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RuntimeArrayElem {
-    Scalar(ScalarInfo),
-    Handle(HandleKind),
-}
-
 /// Element carrier metadata for a runtime-backed `Type::Array(T)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Scalars (up to 64 bits), handles (`string`/`ascii`/`bytes`/`value`/`map`/`channel`),
+/// and nested `RuntimeArray` handles live inline in the runtime list's 64-bit word.
+/// Physical aggregates (`Struct`, `Enum`, `Option`, `Record`, `Tuple`, `BoundedArray`,
+/// `Union`) and `i128`/`u128` scalars live in arena-allocated slots pointed to by the
+/// 64-bit word (`VALUE_KIND_PTR`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RuntimeArrayInfo {
-    pub(crate) elem: RuntimeArrayElem,
+    pub(crate) elem: Box<ValueRepr>,
     pub(crate) value_kind: u32,
 }
 
@@ -643,6 +666,308 @@ impl ImportTable {
             vec![Ty::I8],
         )
     }
+
+    pub(crate) fn arena_alloc(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARENA_ALLOC, vec![Ty::I64, Ty::I64], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_duplicate(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_DUPLICATE, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn array_duplicate(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_DUPLICATE, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn map_duplicate(&mut self) -> ImportId {
+        self.intern(SYMBOL_MAP_DUPLICATE, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn array_append_imm(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_ARRAY_APPEND_IMM,
+            vec![Ty::Ptr, Ty::I64],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn array_extend(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_EXTEND, vec![Ty::Ptr, Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn array_contains(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_CONTAINS, vec![Ty::Ptr, Ty::I64], vec![Ty::I8])
+    }
+
+    pub(crate) fn array_is_empty(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_IS_EMPTY, vec![Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn array_reverse(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_REVERSE, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn array_reverse_in_place(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_REVERSE_IN_PLACE, vec![Ty::Ptr], vec![])
+    }
+
+    pub(crate) fn array_range(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_ARRAY_RANGE,
+            vec![Ty::Ptr, Ty::I32, Ty::I64, Ty::I64],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn array_sort(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_SORT, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn array_sort_by_keys(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_ARRAY_SORT_BY_KEYS,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn array_sum(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_SUM, vec![Ty::Ptr], vec![Ty::I64])
+    }
+
+    pub(crate) fn array_sum_f64(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_SUM_F64, vec![Ty::Ptr], vec![Ty::F64])
+    }
+
+    pub(crate) fn array_opt_out(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_ARRAY_OPT_OUT,
+            vec![Ty::Ptr, Ty::I32, Ty::I64, Ty::Ptr],
+            vec![Ty::I8],
+        )
+    }
+
+    pub(crate) fn array_compare(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_COMPARE, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I64])
+    }
+
+    pub(crate) fn map_contains(&mut self) -> ImportId {
+        self.intern(SYMBOL_MAP_CONTAINS, vec![Ty::Ptr, Ty::I64], vec![Ty::I8])
+    }
+
+    pub(crate) fn map_delete(&mut self) -> ImportId {
+        self.intern(SYMBOL_MAP_DELETE, vec![Ty::Ptr, Ty::I64], vec![Ty::I8])
+    }
+
+    pub(crate) fn map_length(&mut self) -> ImportId {
+        self.intern(SYMBOL_MAP_LENGTH, vec![Ty::Ptr], vec![Ty::I64])
+    }
+
+    pub(crate) fn map_is_empty(&mut self) -> ImportId {
+        self.intern(SYMBOL_MAP_IS_EMPTY, vec![Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn map_keys(&mut self) -> ImportId {
+        self.intern(SYMBOL_MAP_KEYS, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn map_values(&mut self) -> ImportId {
+        self.intern(SYMBOL_MAP_VALUES, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn map_get_opt_out(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_MAP_GET_OPT_OUT,
+            vec![Ty::Ptr, Ty::I64, Ty::Ptr],
+            vec![Ty::I8],
+        )
+    }
+
+    pub(crate) fn text_length(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_LENGTH, vec![Ty::Ptr], vec![Ty::I64])
+    }
+
+    pub(crate) fn text_byte_len(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_BYTE_LEN, vec![Ty::Ptr], vec![Ty::I64])
+    }
+
+    pub(crate) fn text_is_empty(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_IS_EMPTY, vec![Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn text_contains(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_CONTAINS, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn text_starts_with(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TEXT_STARTS_WITH,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::I8],
+        )
+    }
+
+    pub(crate) fn text_ends_with(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_ENDS_WITH, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn text_uppercase(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_UPPERCASE, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_lowercase(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_LOWERCASE, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_trim(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_TRIM, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_slice(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TEXT_SLICE,
+            vec![Ty::Ptr, Ty::I64, Ty::I64],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn text_slice_from(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TEXT_SLICE_FROM,
+            vec![Ty::Ptr, Ty::I64],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn text_slice_bytes(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TEXT_SLICE_BYTES,
+            vec![Ty::Ptr, Ty::I64, Ty::I64],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn text_split(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_SPLIT, vec![Ty::Ptr, Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_join_list(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_JOIN_LIST, vec![Ty::Ptr, Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_replace(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TEXT_REPLACE,
+            vec![Ty::Ptr, Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+    }
+
+    pub(crate) fn text_index_opt(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_INDEX_OPT, vec![Ty::Ptr, Ty::I64], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_find(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TEXT_FIND,
+            vec![Ty::Ptr, Ty::Ptr, Ty::I64, Ty::Ptr],
+            vec![Ty::I8],
+        )
+    }
+
+    pub(crate) fn text_cmp(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_CMP, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I64])
+    }
+
+    pub(crate) fn text_bytes_list(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_BYTES_LIST, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_wide(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TEXT_WIDE,
+            vec![Ty::I64, Ty::I64, Ty::I8],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn text_parse_i64_status(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TEXT_PARSE_I64_STATUS,
+            vec![Ty::Ptr, Ty::I32, Ty::Ptr],
+            vec![Ty::I8],
+        )
+    }
+
+    pub(crate) fn text_parse_u64_status(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TEXT_PARSE_U64_STATUS,
+            vec![Ty::Ptr, Ty::I32, Ty::Ptr],
+            vec![Ty::I8],
+        )
+    }
+
+    pub(crate) fn text_parse_f64_status(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_TEXT_PARSE_F64_STATUS,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::I8],
+        )
+    }
+
+    pub(crate) fn text_from_bytes(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_FROM_BYTES, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn bytes_from_text(&mut self) -> ImportId {
+        self.intern(SYMBOL_BYTES_FROM_TEXT, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_from_ascii(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_FROM_ASCII, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn ascii_from_text(&mut self) -> ImportId {
+        self.intern(SYMBOL_ASCII_FROM_TEXT, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn format_int_spec(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_FORMAT_INT_SPEC,
+            vec![Ty::I64, Ty::I64, Ty::I8, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn format_float_spec(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_FORMAT_FLOAT_SPEC,
+            vec![Ty::F64, Ty::I32, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn format_text_spec(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_FORMAT_TEXT_SPEC,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn char_class(&mut self) -> ImportId {
+        self.intern(SYMBOL_CHAR_CLASS, vec![Ty::Ptr, Ty::I32], vec![Ty::I8])
+    }
+
+    pub(crate) fn read_all(&mut self) -> ImportId {
+        self.intern(SYMBOL_READ_ALL, vec![], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn pow_f64(&mut self) -> ImportId {
+        self.intern(SYMBOL_POW_F64, vec![Ty::F64, Ty::F64], vec![Ty::F64])
+    }
+>>>>>>> 488c042c (feat(lir,rt-v1): lower P0 collections, non-scalar RuntimeArray, format specs, convert recovery, and text/char intrinsics (#912))
 }
 
 /// Collect all peeled `TypeId`s produced by `MirIntrinsic::ChannelOpen` in `program`.
@@ -765,7 +1090,14 @@ fn classify_type_id(
         Type::BoundedArray { element, capacity } => {
             classify_bounded_array(ctx, *element, *capacity, context, visiting, channel_handles)
         }
-        Type::Array(elem) => classify_runtime_array(ctx, *elem, context),
+        Type::Array(elem) => classify_runtime_array(ctx, *elem, context, visiting, channel_handles),
+        Type::Ref(radix_types::SemanticMutability::Immutable, inner) if matches!(types.get(*inner), Type::Array(elem) if matches!(types.get(*elem), Type::Bits(radix_types::BitsWidth::B8))) =>
+        {
+            let Type::Array(elem) = types.get(*inner) else {
+                return Err(refuse("non-scalar-type", context));
+            };
+            classify_runtime_array(ctx, *elem, context, visiting, channel_handles)
+        }
         Type::Option(inner) => classify_option(ctx, *inner, context, visiting, channel_handles),
         Type::Union(members) => classify_union(ctx, members, context, visiting, channel_handles),
         Type::Enum(def) => classify_enum(ctx, *def, context, visiting, channel_handles),
@@ -1360,31 +1692,16 @@ fn classify_runtime_array(
     ctx: &MirValidationContext<'_>,
     elem_raw: TypeId,
     context: &str,
+    visiting: &mut Vec<DefId>,
+    channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
-    let Some(elem_id) = peel_aliases(ctx, elem_raw) else {
-        return Err(refuse("recursive-type-alias", context));
-    };
-    match ctx.types.as_table().get(elem_id) {
-        Type::Primitive(Primitive::String) => {
-            return Ok(ValueRepr::RuntimeArray(RuntimeArrayInfo {
-                elem: RuntimeArrayElem::Handle(HandleKind::Text),
-                value_kind: VALUE_KIND_TEXT,
-            }));
-        }
-        Type::Primitive(Primitive::Value | Primitive::Json) => {
-            return Ok(ValueRepr::RuntimeArray(RuntimeArrayInfo {
-                elem: RuntimeArrayElem::Handle(HandleKind::Value),
-                value_kind: VALUE_KIND_VALOR,
-            }));
-        }
-        _ => {}
+    let elem = classify_type_id(ctx, elem_raw, context, visiting, channel_handles)?;
+    if matches!(elem, ValueRepr::Never) {
+        return Err(refuse("never-element", context));
     }
-    let elem = classify_scalar_type(ctx.types.as_table(), elem_id, context)
-        .map_err(|_| refuse("runtime-array-non-scalar-element", context))?;
-    let value_kind = scalar_abi_value_kind(elem)
-        .ok_or_else(|| refuse("runtime-array-unsupported-element", context))?;
+    let value_kind = repr_abi_value_kind(&elem);
     Ok(ValueRepr::RuntimeArray(RuntimeArrayInfo {
-        elem: RuntimeArrayElem::Scalar(elem),
+        elem: Box::new(elem),
         value_kind,
     }))
 }
