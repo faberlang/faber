@@ -2,6 +2,51 @@
 use super::{Arg, FsError, Reply, expect_int, expect_str};
 
 pub(super) const ROUTE: &str = "package_fs:read";
+pub(super) const SHA256_MATCHES_ROUTE: &str = "package_fs:sha256_matches";
+
+fn expect_usize(
+    route: &'static str,
+    args: &[Arg],
+    index: usize,
+    name: &str,
+) -> Result<usize, FsError> {
+    let raw = expect_int(route, args, index, name)?;
+    usize::try_from(raw)
+        .map_err(|_| FsError::invalid_argument(route, format!("{name} must be non-negative")))
+}
+
+/// Compute SHA-256 over `data[start1..start1+len1] || data[start2..start2+len2]` and compare
+/// against the 32-byte digest at `data[expected_pos..expected_pos+32]`.
+pub(super) fn sha256_matches(args: &[Arg]) -> Result<Reply, FsError> {
+    let route = SHA256_MATCHES_ROUTE;
+    let data = super::expect_bytes(route, args, 0)?;
+    let start1 = expect_usize(route, args, 1, "start1")?;
+    let len1 = expect_usize(route, args, 2, "len1")?;
+    let start2 = expect_usize(route, args, 3, "start2")?;
+    let len2 = expect_usize(route, args, 4, "len2")?;
+    let expected_pos = expect_usize(route, args, 5, "expected_pos")?;
+    let end1 = start1
+        .checked_add(len1)
+        .filter(|&end| end <= data.len())
+        .ok_or_else(|| FsError::invalid_argument(route, "range 1 out of bounds"))?;
+    let end2 = start2
+        .checked_add(len2)
+        .filter(|&end| end <= data.len())
+        .ok_or_else(|| FsError::invalid_argument(route, "range 2 out of bounds"))?;
+    let expected_end = expected_pos
+        .checked_add(32)
+        .filter(|&end| end <= data.len())
+        .ok_or_else(|| FsError::invalid_argument(route, "expected digest out of bounds"))?;
+    let mut hasher = crate::sha256::Sha256::new();
+    if len1 > 0 {
+        hasher.update(&data[start1..end1]);
+    }
+    if len2 > 0 {
+        hasher.update(&data[start2..end2]);
+    }
+    let digest = hasher.finalize();
+    Ok(Reply::Bool(digest == data[expected_pos..expected_end]))
+}
 
 pub(super) fn read(args: &[Arg]) -> Result<Reply, FsError> {
     let root = expect_str(ROUTE, args, 0, "root")?;

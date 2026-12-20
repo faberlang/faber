@@ -874,3 +874,53 @@ fn confined_documents_refuse_escapes_and_symlinks() {
     assert!(read("sub/ok", 3).is_err());
     assert!(read("missing", 10).is_err());
 }
+
+#[test]
+fn package_fs_sha256_matches_ranges_and_bounds() {
+    use crate::sha256::Sha256;
+
+    let payload = b"header-body-section-payload";
+    let mut single = Sha256::new();
+    single.update(&payload[6..19]);
+    let single_digest = single.finalize();
+
+    let mut two = Sha256::new();
+    two.update(&payload[0..6]);
+    two.update(&payload[12..27]);
+    let two_digest = two.finalize();
+
+    let mut buf = payload.to_vec();
+    let d1_pos = buf.len();
+    buf.extend_from_slice(&single_digest);
+    let d2_pos = buf.len();
+    buf.extend_from_slice(&two_digest);
+
+    let call = |s1: i64, l1: i64, s2: i64, l2: i64, dp: i64| {
+        serve(
+            "package_fs:sha256_matches",
+            &[
+                Arg::Bytes(buf.clone()),
+                Arg::Int(s1),
+                Arg::Int(l1),
+                Arg::Int(s2),
+                Arg::Int(l2),
+                Arg::Int(dp),
+            ],
+        )
+        .unwrap()
+    };
+
+    assert_eq!(call(6, 13, 0, 0, d1_pos as i64).unwrap(), Reply::Bool(true));
+    assert_eq!(
+        call(0, 6, 12, 15, d2_pos as i64).unwrap(),
+        Reply::Bool(true)
+    );
+    assert_eq!(
+        call(6, 13, 0, 0, d2_pos as i64).unwrap(),
+        Reply::Bool(false)
+    );
+    assert_eq!(call(0, 0, 0, 0, d1_pos as i64).unwrap(), Reply::Bool(false));
+    assert!(call(-1, 1, 0, 0, d1_pos as i64).is_err());
+    assert!(call(0, buf.len() as i64 + 1, 0, 0, d1_pos as i64).is_err());
+    assert!(call(0, 1, 0, 0, buf.len() as i64 - 31).is_err());
+}
