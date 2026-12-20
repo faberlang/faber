@@ -756,6 +756,10 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
 
         let list<ir_decode.IrType> eff_targs ← effective_adt_type_args(mut env, ir_ty)
 
+        if (tpath ≡ "core::mem::maybe_uninit::MaybeUninit" or tpath ≡ "core::mem::manually_drop::ManuallyDrop" or tpath ≡ "std::mem::MaybeUninit" or tpath ≡ "std::mem::ManuallyDrop") and eff_targs.length() ≽ 1 {
+            return lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
+        }
+
         if is_box_builtin(ir_ty, tpath) {
             if eff_targs.length() ≺ 1 {
                 return TypeLowerResult { ty ← null, error ← ir_decode.lower_diag(REASON_UNSUPPORTED_FIELD, item_ctx, null, "Box<T> missing inner type argument") }

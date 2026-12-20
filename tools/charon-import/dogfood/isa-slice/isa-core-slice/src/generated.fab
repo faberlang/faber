@@ -1,0 +1,425 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:lir/types" let norma_lir_types
+
+@ public
+const list<u8> Builtin = [99, 121, 99, 108, 101, 32, 109, 117, 115, 116, 32, 99, 108, 111, 115, 101]
+
+@ public
+class Tuple2_u32_u32 {
+    mut u32 f0 = 0
+    mut u32 f1 = 0
+}
+
+@ public
+class Tuple1_Tuple2_u32_u32 {
+    let Tuple2_u32_u32 f0
+}
+
+@ public
+union CopyStep {
+    Move {
+        u32 src
+        u32 dst
+    },
+    SaveToScratch {
+        u32 src
+    },
+    RestoreFromScratch {
+        u32 dst
+    }
+}
+
+@ public
+fn align_up(u32 l_value, u32 align) → u32 {
+    mut u32 t0 ← 0
+    mut bool t3 ← false
+    mut u32 t4 ← 0
+    mut u32 rem ← 0
+    mut u32 t6 ← 0
+    mut u32 t7 ← 0
+    mut bool t8 ← false
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u32 t15 ← 0
+
+    for ∞ {
+        t4 ← align
+        t3 ← ((t4) ≼ (1))
+
+        if ¬ (t3) {
+            t6 ← l_value
+            t7 ← align
+            rem ← ((t6) % (t7))
+            t9 ← rem
+            t8 ← ((t9) ≡ (0))
+
+            if ¬ (t8) {
+                t10 ← l_value
+                t12 ← align
+                t13 ← rem
+                t14 ← ((t12) - (t13))
+                t11 ← t14
+                t15 ← ((t10) + (t11))
+                t0 ← t15
+            }
+            else {
+                t0 ← l_value
+            }
+
+            break
+        }
+        else {
+        }
+
+        t0 ← l_value
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn trap_kind_code(norma_lir_types.TrapKind kind) → u32 {
+    mut u32 t0 ← 0
+
+    for ∞ {
+        match kind {
+            case norma_lir_types.TrapKind.ProgramLogic {
+            }
+            case norma_lir_types.TrapKind.StoreOverflow {
+                t0 ← 2
+                break
+            }
+            case norma_lir_types.TrapKind.DivisionByZero {
+                t0 ← 3
+                break
+            }
+            case norma_lir_types.TrapKind.IndexOutOfBounds {
+                t0 ← 4
+                break
+            }
+            case norma_lir_types.TrapKind.ConversionFailed {
+                t0 ← 5
+                break
+            }
+            case norma_lir_types.TrapKind.UnhandledError {
+                t0 ← 6
+                break
+            }
+        }
+
+        t0 ← 1
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_30_p0_fn275(Tuple1_Tuple2_u32_u32 tupled_args) → bool {
+    mut bool t0 ← false
+    mut Tuple2_u32_u32 t3
+    t3 ← tupled_args.f0
+    t0 ← ((t3.f0) ≢ (t3.f1))
+    return t0
+}
+
+@ public
+fn cl_33_p0_fn276(Tuple1_Tuple2_u32_u32 tupled_args) → u32 {
+    mut u32 t0 ← 0
+    mut Tuple2_u32_u32 t3
+    t3 ← tupled_args.f0
+    t0 ← t3.f0
+    return t0
+}
+
+@ public
+fn cl_34_p0_fn277(set<u32> cb0_c0, Tuple1_Tuple2_u32_u32 tupled_args) → bool {
+    mut bool t0 ← false
+    mut Tuple2_u32_u32 t3
+    mut bool t5 ← false
+    t3 ← tupled_args.f0
+    t5 ← cb0_c0.has(t3.f1)
+    t0 ← ¬ (t5)
+    return t0
+}
+
+@ public
+fn cl_35_p0_fn278(u32 cb0_c0, Tuple1_Tuple2_u32_u32 tupled_args) → bool {
+    mut bool t0 ← false
+    mut Tuple2_u32_u32 t3
+    mut u32 t5 ← 0
+    mut u32 t6 ← 0
+    t3 ← tupled_args.f0
+    t5 ← t3.f1
+    t6 ← cb0_c0
+    t0 ← ((t5) ≡ (t6))
+    return t0
+}
+
+@ public
+fn resolve_parallel_copies(list<Tuple2_u32_u32> moves) → list<CopyStep> {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut list<CopyStep> t0 ← []
+    mut list<Tuple2_u32_u32> pending ← []
+    mut list<CopyStep> steps ← []
+    mut u64 t9 ← 0
+    mut u64 t10 ← 0
+    mut u64 t12 ← 0
+    mut bool t13 ← false
+    mut set<u32> srcs ← empty
+    mut u64 ∪ none t22 ← null
+    mut u64 pos ← 0
+    mut u32 src ← 0
+    mut u32 dst ← 0
+    mut Tuple2_u32_u32 t33
+    mut u64 t35 ← 0
+    mut CopyStep t38
+    mut u32 t39 ← 0
+    mut u32 t40 ← 0
+    mut u32 cycle_src ← 0
+    mut u32 cycle_dst ← 0
+    mut Tuple2_u32_u32 t43
+    mut CopyStep t47
+    mut u32 t48 ← 0
+    mut u32 cur_dst ← 0
+    mut bool t50 ← false
+    mut u32 t51 ← 0
+    mut u32 t52 ← 0
+    mut u64 pos_2 ← 0
+    mut u64 ∪ none t54 ← null
+    mut string t62 ← ""
+    mut string t63 ← ""
+    mut u32 next_src ← 0
+    mut u32 dst_2 ← 0
+    mut Tuple2_u32_u32 t66
+    mut u64 t68 ← 0
+    mut CopyStep t71
+    mut u32 t72 ← 0
+    mut u32 t73 ← 0
+    mut u32 t74 ← 0
+    mut CopyStep t77
+    mut u32 t78 ← 0
+    mut int __it_idx_1 ← 0
+    mut list<_> iter_flt_3 ← []
+
+    for from moves let iter_el_3 {
+        if cl_30_p0_fn275(Tuple1_Tuple2_u32_u32 { f0 ← iter_el_3 }) { iter_flt_3.append(iter_el_3) }
+    }
+
+    mut int iter_idx_3 ← 0
+    pending ← copy iter_flt_3
+
+    for ∞ {
+        for ∞ {
+            t10 ← pending.length() ↦ wrapping<u64>
+            t12 ← ((t10) + (2))
+            t9 ← t12
+            steps ← []
+
+            for ∞ {
+                for ∞ {
+                    t13 ← (pending.length() ≡ 0)
+
+                    if ¬ (t13) {
+                    }
+                    else {
+                        __cf_brk ← true
+                        __cf_lvl ← 0
+                        break
+                    }
+
+                    mut int __it_idx_2 ← 0
+                    mut set<u32> __col_3 ← empty
+
+                    for from pending let __itv_3 {
+                        __col_3.add(cl_33_p0_fn276(Tuple1_Tuple2_u32_u32 { f0 ← __itv_3 }))
+                    }
+
+                    srcs ← __col_3
+                    mut int __it_idx_4 ← 0
+                    mut u64 ∪ none __pos_res_5 ← null
+                    mut int __pos_idx_5 ← 0
+
+                    for from pending let __pos_el_5 {
+                        if __pos_res_5 ≡ null and cl_34_p0_fn277(srcs, Tuple1_Tuple2_u32_u32 { f0 ← __pos_el_5 }) { __pos_res_5 ← __pos_idx_5 ↦ wrapping<u64> }
+
+                        __pos_idx_5 ↑
+                    }
+
+                    t22 ← __pos_res_5
+
+                    if (t22) ≡ null {
+                        let int __rm_i_43 ← (0) ↦ int ⊥ 0
+                        let _ __rm_v_43 ← pending[__rm_i_43]
+
+                        for range (__rm_i_43 + 1) ‥ pending.length() let __rm_j_43 { pending[__rm_j_43 - 1] ← pending[__rm_j_43] }
+
+                        let _ ? ← pending.remove_last()
+                        t43 ← __rm_v_43
+                        cycle_src ← t43.f0
+                        cycle_dst ← t43.f1
+                        t48 ← cycle_src
+                        t47 ← variant SaveToScratch { src ← t48 }
+                        steps.append(t47)
+                        cur_dst ← cycle_src
+
+                        for ∞ {
+                            t51 ← cur_dst
+                            t52 ← cycle_dst
+                            t50 ← ((t51) ≢ (t52))
+
+                            if ¬ (t50) {
+                                break
+                            }
+                            else {
+                                mut int __it_idx_6 ← 0
+                                mut u64 ∪ none __pos_res_7 ← null
+                                mut int __pos_idx_7 ← 0
+
+                                for from pending let __pos_el_7 {
+                                    if __pos_res_7 ≡ null and cl_35_p0_fn278(cur_dst, Tuple1_Tuple2_u32_u32 { f0 ← __pos_el_7 }) { __pos_res_7 ← __pos_idx_7 ↦ wrapping<u64> }
+
+                                    __pos_idx_7 ↑
+                                }
+
+                                t54 ← __pos_res_7
+                                t63 ← "cycle must close"
+                                t62 ← t63
+
+                                if (t54) ≡ null { panic t62 } else { pos_2 ← t54 }
+
+                                t68 ← pos_2
+                                let int __rm_i_66 ← (t68) ↦ int ⊥ 0
+                                let _ __rm_v_66 ← pending[__rm_i_66]
+
+                                for range (__rm_i_66 + 1) ‥ pending.length() let __rm_j_66 { pending[__rm_j_66 - 1] ← pending[__rm_j_66] }
+
+                                let _ ? ← pending.remove_last()
+                                t66 ← __rm_v_66
+                                next_src ← t66.f0
+                                dst_2 ← t66.f1
+                                t72 ← next_src
+                                t73 ← dst_2
+                                t71 ← variant Move { src ← t72, dst ← t73 }
+                                steps.append(t71)
+                                t74 ← next_src
+                                cur_dst ← t74
+                            }
+
+                            continue
+                        }
+
+                        t78 ← cycle_dst
+                        t77 ← variant RestoreFromScratch { dst ← t78 }
+                        steps.append(t77)
+                    }
+                    else {
+                        pos ← t22
+                        t35 ← pos
+                        let int __rm_i_33 ← (t35) ↦ int ⊥ 0
+                        let _ __rm_v_33 ← pending[__rm_i_33]
+
+                        for range (__rm_i_33 + 1) ‥ pending.length() let __rm_j_33 { pending[__rm_j_33 - 1] ← pending[__rm_j_33] }
+
+                        let _ ? ← pending.remove_last()
+                        t33 ← __rm_v_33
+                        src ← t33.f0
+                        dst ← t33.f1
+                        t39 ← src
+                        t40 ← dst
+                        t38 ← variant Move { src ← t39, dst ← t40 }
+                        steps.append(t38)
+                    }
+
+                    __cf_cont ← true
+                    __cf_lvl ← 0
+                    break
+                    break
+                }
+
+                if __cf_brk {
+                    if __cf_lvl ≡ 0 {
+                        __cf_brk ← false
+                        break
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if __cf_cont {
+                    if __cf_lvl ≡ 0 {
+                        __cf_cont ← false
+                        continue
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                __cf_brk ← true
+                __cf_lvl ← 0
+                break
+                continue
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            t0 ← steps
+            return t0
+            break
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        break
+    }
+
+    panic "unreachable"
+}

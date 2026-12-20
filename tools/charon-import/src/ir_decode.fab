@@ -1879,6 +1879,17 @@ fn decode_rvalue(value rv_node) → IrRvalue {
         }
     }
 
+    if rep_v ⊨ map<string, value> {
+        let value op_v ← value.get(rep_v, "operand")
+        let value cnt_v ← value.get(rep_v, "count")
+
+        if op_v ⊭ none and cnt_v ⊭ none {
+            let IrOperand elem ← decode_operand(op_v)
+            let IrConstExpr len_ce ← decode_const_expr(cnt_v)
+            return IrRvalue { kind ← "repeat", op1 ← elem, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← [], place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← len_ce, result_ty ← null }
+        }
+    }
+
     let value agg_v ← unwrap_node(value.get(u, "Aggregate"))
 
     if agg_v ⊨ list<value> {
