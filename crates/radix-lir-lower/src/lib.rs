@@ -668,6 +668,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) temp_storage: HashMap<MirTempId, LocalStorage>,
     pub(crate) local_tys: HashMap<MirLocalId, TypeId>,
     pub(crate) temp_tys: HashMap<MirTempId, TypeId>,
+    pub(crate) val_reprs: HashMap<MirValueId, ValueRepr>,
     pub(crate) block_map: HashMap<MirBlockId, BlockId>,
     pub(crate) extra_blocks: Vec<Block>,
 }
@@ -2164,6 +2165,7 @@ fn lower_function(
         local_tys: HashMap::new(),
         temp_tys: HashMap::new(),
         block_map: HashMap::new(),
+        val_reprs: HashMap::new(),
         extra_blocks: vec![],
     };
 
@@ -2301,6 +2303,14 @@ fn lower_function(
                         lowered.clone()
                     };
                     cursor.block_vals.insert(value.id, recorded);
+                    if let Ok(vr) = classify_repr_with_channels(
+                        lowerer.mir_ctx,
+                        value.ty,
+                        &lowerer.name,
+                        lowerer.channel_handles,
+                    ) {
+                        lowerer.val_reprs.insert(value.id, vr);
+                    }
                     let dest =
                         lowerer.resolve_place_typed(place, &mut cursor, &mut completed_blocks)?;
                     lowerer.write_resolved_place(
@@ -3172,6 +3182,7 @@ fn lower_call_args(
 mod adt;
 mod aggregate;
 mod collections;
+mod containers;
 mod emit;
 mod fusion;
 mod layout;

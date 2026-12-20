@@ -392,7 +392,8 @@ impl FnLowerer<'_> {
                 }
                 (
                     MirProjection::Index(_) | MirProjection::ProvenIndex(_),
-                    radix_types::Type::Array(elem),
+                    radix_types::Type::Array(elem)
+                    | radix_types::Type::RangedArray { element: elem, .. },
                 ) => Some(*elem),
                 (
                     MirProjection::Index(_) | MirProjection::ProvenIndex(_),
@@ -400,7 +401,7 @@ impl FnLowerer<'_> {
                 ) => Some(*element),
                 (
                     MirProjection::Index(_) | MirProjection::ProvenIndex(_),
-                    radix_types::Type::Map(_, val_ty),
+                    radix_types::Type::Map(_, val_ty) | radix_types::Type::Ledger(_, val_ty),
                 ) => Some(*val_ty),
                 (MirProjection::VariantField { variant, field }, radix_types::Type::Enum(_)) => {
                     self.mir_ctx
@@ -415,7 +416,9 @@ impl FnLowerer<'_> {
         let Some(map_ty) = cur.and_then(|t| crate::layout::peel_aliases(self.mir_ctx, t)) else {
             return Err(refuse("place-projection-map-type", &self.name));
         };
-        let radix_types::Type::Map(_, val_ty) = self.types.get(map_ty) else {
+        let (radix_types::Type::Map(_, val_ty) | radix_types::Type::Ledger(_, val_ty)) =
+            self.types.get(map_ty)
+        else {
             return Err(refuse("place-projection-map-type", &self.name));
         };
         crate::layout::classify_repr_with_channels(
@@ -469,6 +472,16 @@ impl FnLowerer<'_> {
 
         for (proj_idx, proj) in place.projections.iter().enumerate() {
             let is_last = proj_idx + 1 == place.projections.len();
+            if let ValueRepr::Handle(
+                kind @ (HandleKind::BoxedStruct(_) | HandleKind::BoxedEnum(_)),
+            ) = current_repr
+            {
+                let (box_ptr, unboxed) =
+                    self.deref_boxed_nominal(addr, static_offset, kind, &mut cursor.insts)?;
+                addr = box_ptr;
+                static_offset = 0;
+                current_repr = unboxed;
+            }
             match proj {
                 MirProjection::Field(sym) => {
                     let ValueRepr::Physical(layout) = current_repr else {
@@ -632,7 +645,7 @@ impl FnLowerer<'_> {
                                 }
                             }
                         }
-                        ValueRepr::Handle(HandleKind::Map) => {
+                        ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger) => {
                             let load_off = i32::try_from(static_offset).unwrap_or(0);
                             if i32::try_from(static_offset).is_err() {
                                 addr = self.emit_ptr_offset(&mut cursor.insts, addr, static_offset);
@@ -676,7 +689,9 @@ impl FnLowerer<'_> {
                                     static_offset = 0;
                                     current_repr = ValueRepr::Physical(layout);
                                 }
-                                other @ (ValueRepr::Handle(HandleKind::Map)
+                                other @ (ValueRepr::Handle(
+                                    HandleKind::Map | HandleKind::Ledger,
+                                )
                                 | ValueRepr::RuntimeArray(_)) => {
                                     let ptr = self.emit_convert(
                                         &mut cursor.insts,
@@ -1085,6 +1100,37 @@ impl FnLowerer<'_> {
                 Ok(())
             }
             (
+                ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    layout: dst_layout,
+                    ..
+                },
+                LoweredValue::Handle { ptr, kind },
+            ) if Self::boxed_kind_matches_layout(kind, &dst_layout) => {
+                self.unbox_to_physical(ptr, dst_addr, &dst_layout, &mut cursor.insts);
+                Ok(())
+            }
+            (
+                ResolvedPlace::HandleSlot { addr, offset, kind },
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    ..
+                },
+            ) if Self::boxed_kind_matches_layout(kind, &src_layout) => {
+                let box_ptr = self.box_physical_to_arena(src_addr, &src_layout, &mut cursor.insts);
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val: box_ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
                 ResolvedPlace::HandleSlot { addr, offset, kind },
                 LoweredValue::Handle {
                     ptr,
@@ -1167,6 +1213,9 @@ impl FnLowerer<'_> {
             MirOperand::Constant(
                 c @ (MirConstant::String(_) | MirConstant::Ascii(_) | MirConstant::Bytes(_)),
             ) => self.lower_static_constant(c, &mut cursor.insts),
+            MirOperand::Constant(MirConstant::Regex { pattern, flags }) => {
+                self.lower_regex_constant(*pattern, *flags, &mut cursor.insts)
+            }
             MirOperand::Constant(c) => {
                 let scalar_hint = match expected {
                     Some(ValueRepr::Scalar(info)) => Some(*info),
@@ -1511,8 +1560,11 @@ impl FnLowerer<'_> {
                     cursor,
                     completed,
                 ),
-            (MirAggregateKind::Map, _, ValueRepr::Handle(HandleKind::Map)) => {
+            (MirAggregateKind::Map, _, ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger)) => {
                 self.lower_map_construct(destination, aggregate, cursor, completed)
+            }
+            (MirAggregateKind::Set, _, ValueRepr::Handle(HandleKind::Set)) => {
+                self.lower_set_construct(destination, aggregate, cursor, completed)
             }
             (kind, _, _) => Err(refuse(unsupported_construct_feature(kind), &self.name)),
         }
@@ -1598,6 +1650,40 @@ impl FnLowerer<'_> {
                         addr,
                         offset: off,
                         val: handle,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (ValueRepr::Physical(layout), LoweredValue::Handle { ptr, kind })
+                if Self::boxed_kind_matches_layout(kind, layout) =>
+            {
+                let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
+                self.unbox_to_physical(ptr, dst_addr, layout, &mut cursor.insts);
+                Ok(())
+            }
+            (
+                ValueRepr::Handle(kind),
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    ..
+                },
+            ) if Self::boxed_kind_matches_layout(*kind, &src_layout) => {
+                let box_ptr = self.box_physical_to_arena(src_addr, &src_layout, &mut cursor.insts);
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: box_ptr,
                         flags: MemFlags::natural(),
                     },
                 });

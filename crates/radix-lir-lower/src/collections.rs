@@ -20,7 +20,7 @@ use radix_mir::{
 };
 use radix_types::{CharClassification, WordBitOp};
 
-fn i64_info() -> ScalarInfo {
+pub(crate) fn i64_info() -> ScalarInfo {
     ScalarInfo {
         ty: Ty::I64,
         policy: ScalarPolicy::TrappingSigned,
@@ -28,7 +28,7 @@ fn i64_info() -> ScalarInfo {
     }
 }
 
-fn bool_info() -> ScalarInfo {
+pub(crate) fn bool_info() -> ScalarInfo {
     ScalarInfo {
         ty: Ty::I8,
         policy: ScalarPolicy::Bool,
@@ -750,8 +750,44 @@ impl FnLowerer<'_> {
             ),
             LoweredValue::Handle {
                 ptr,
-                kind: HandleKind::Map,
+                kind: HandleKind::Map | HandleKind::Ledger,
             } => self.lower_map_collection_op(
+                destination,
+                op,
+                ptr,
+                args,
+                return_ty,
+                cursor,
+                completed,
+            ),
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Set,
+            } => self.lower_set_collection_op(
+                destination,
+                op,
+                ptr,
+                args,
+                return_ty,
+                cursor,
+                completed,
+            ),
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Regex,
+            } => self.lower_regex_collection_op(
+                destination,
+                op,
+                ptr,
+                args,
+                return_ty,
+                cursor,
+                completed,
+            ),
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Match,
+            } => self.lower_match_collection_op(
                 destination,
                 op,
                 ptr,
@@ -1119,13 +1155,45 @@ impl FnLowerer<'_> {
                     MirCollectionOp::ArgMax => RT_ARRAY_OPT_ARG_MAX,
                     _ => RT_ARRAY_OPT_ARG_MIN,
                 };
-                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
                 let dst_repr = classify_repr_with_channels(
                     self.mir_ctx,
                     return_ty,
                     &self.name,
                     self.channel_handles,
                 )?;
+                // Non-empty `list<T, [min .. max]>` (`min > 0`) returns `T` directly for `first`/`last`.
+                if matches!(op, MirCollectionOp::First | MirCollectionOp::Last)
+                    && !matches!(
+                        &dst_repr,
+                        ValueRepr::Physical(PhysicalLayout {
+                            kind: AggregateLayoutKind::Option { .. },
+                            ..
+                        })
+                    )
+                {
+                    let idx = if matches!(op, MirCollectionOp::First) {
+                        self.emit_const(&mut cursor.insts, Constant::I64(0))
+                    } else {
+                        let len_imp = self.imports.array_length();
+                        let len =
+                            self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+                        let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
+                        let last = self.alloc_val();
+                        cursor.insts.push(Inst {
+                            results: vec![(last, Ty::I64)],
+                            op: Op::IntBin {
+                                op: IntBinOp::Sub,
+                                lhs: len,
+                                rhs: one,
+                            },
+                        });
+                        last
+                    };
+                    let raw = self.emit_array_get(&mut cursor.insts, handle, idx);
+                    let decoded = self.decode_array_elem_value(&mut cursor.insts, raw, &dst_repr);
+                    return self.write_opt_dest(destination, decoded, cursor, completed);
+                }
+                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
                 self.emit_array_opt_result(
                     destination,
                     handle,
@@ -1552,15 +1620,7 @@ impl FnLowerer<'_> {
                     _ => self.imports.text_trim(),
                 };
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr], Ty::Ptr);
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::Handle {
-                        ptr: out,
-                        kind: HandleKind::Text,
-                    },
-                    cursor,
-                    completed,
-                )
+                self.write_text_or_ascii_dest(destination, out, cursor, completed)
             }
             MirCollectionOp::Contains | MirCollectionOp::StartsWith | MirCollectionOp::EndsWith => {
                 let [_, needle_op] = args else {
@@ -1594,15 +1654,7 @@ impl FnLowerer<'_> {
                 };
                 let out =
                     self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, s, e], Ty::Ptr);
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::Handle {
-                        ptr: out,
-                        kind: HandleKind::Text,
-                    },
-                    cursor,
-                    completed,
-                )
+                self.write_text_or_ascii_dest(destination, out, cursor, completed)
             }
             MirCollectionOp::SliceFrom => {
                 let [_, start_op] = args else {
@@ -1611,15 +1663,7 @@ impl FnLowerer<'_> {
                 let s = self.lower_i64_arg(start_op, cursor, completed)?;
                 let imp = self.imports.text_slice_from();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, s], Ty::Ptr);
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::Handle {
-                        ptr: out,
-                        kind: HandleKind::Text,
-                    },
-                    cursor,
-                    completed,
-                )
+                self.write_text_or_ascii_dest(destination, out, cursor, completed)
             }
             MirCollectionOp::Split => {
                 let [_, delim_op] = args else {
@@ -1645,15 +1689,7 @@ impl FnLowerer<'_> {
                 let imp = self.imports.text_replace();
                 let out =
                     self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr, from, to], Ty::Ptr);
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::Handle {
-                        ptr: out,
-                        kind: HandleKind::Text,
-                    },
-                    cursor,
-                    completed,
-                )
+                self.write_text_or_ascii_dest(destination, out, cursor, completed)
             }
             MirCollectionOp::Compare => {
                 let [_, rhs_op] = args else {
@@ -1788,6 +1824,9 @@ impl FnLowerer<'_> {
                     cursor,
                     completed,
                 )
+            }
+            MirCollectionOp::TextEscape => {
+                self.lower_text_escape_op(destination, text_ptr, cursor, completed)
             }
             _ => Err(refuse("runtime-call-collection", &self.name)),
         }
@@ -1950,8 +1989,14 @@ impl FnLowerer<'_> {
                     HandleKind::Ascii
                         | HandleKind::Bytes
                         | HandleKind::Map
+                        | HandleKind::Ledger
+                        | HandleKind::Set
                         | HandleKind::Value
                         | HandleKind::Channel
+                        | HandleKind::Regex
+                        | HandleKind::Match
+                        | HandleKind::BoxedStruct(_)
+                        | HandleKind::BoxedEnum(_)
                 )
         ) || matches!(repr, ValueRepr::Scalar(s) if s.ty == Ty::I128)
     }
@@ -1969,7 +2014,7 @@ impl FnLowerer<'_> {
             .ok_or_else(|| refuse("runtime-call-collection", &self.name))
     }
 
-    fn lower_text_arg(
+    pub(crate) fn lower_text_arg(
         &mut self,
         op: &MirOperand,
         cursor: &mut BlockCursor,
@@ -1997,7 +2042,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn lower_i64_arg(
+    pub(crate) fn lower_i64_arg(
         &mut self,
         op: &MirOperand,
         cursor: &mut BlockCursor,
@@ -2007,7 +2052,7 @@ impl FnLowerer<'_> {
         Ok(self.fit_extend(&mut cursor.insts, v, info, Ty::I64))
     }
 
-    fn write_opt_dest(
+    pub(crate) fn write_opt_dest(
         &mut self,
         destination: &Option<MirPlace>,
         val: LoweredValue,
@@ -2146,6 +2191,19 @@ impl FnLowerer<'_> {
                 cursor,
                 completed,
             );
+        }
+
+        // 1b. Container / regex / bounded-text / ranged-array conversions.
+        if self.lower_container_convert(
+            destination,
+            conv,
+            arg,
+            &src_repr,
+            &dst_repr,
+            cursor,
+            completed,
+        )? {
+            return Ok(true);
         }
 
         // 2. `string`/`ascii` -> scalar (`int`, `u64`, `f32`, `f64`, etc.) with optional recovery / recovery_block.
@@ -3147,13 +3205,21 @@ impl FnLowerer<'_> {
             }
             LoweredValue::Handle {
                 ptr,
-                kind: HandleKind::Map,
+                kind: kind @ (HandleKind::Map | HandleKind::Ledger),
             } => {
                 let imp = self.imports.map_duplicate();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
+                LoweredValue::Handle { ptr: out, kind }
+            }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Set,
+            } => {
+                let imp = self.imports.set_duplicate();
+                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
                 LoweredValue::Handle {
                     ptr: out,
-                    kind: HandleKind::Map,
+                    kind: HandleKind::Set,
                 }
             }
             LoweredValue::Handle { ptr, kind } => LoweredValue::Handle { ptr, kind },

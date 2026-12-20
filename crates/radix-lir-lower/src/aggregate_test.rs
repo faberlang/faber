@@ -1805,7 +1805,13 @@ fn aggregate_unsupported_carriers_classified_refusals() {
         );
     };
 
-    // Ledger local refused cleanly.
+    let check_lowers = |program: MirProgram, ctx: MirValidationContext<'_>| {
+        let mir = ValidatedMir::new(program, ctx).expect("validated mir");
+        let lir = lower_program(&mir).expect("expected lowering to succeed");
+        validate(&lir).expect("valid lir");
+    };
+
+    // Ledger local lowers cleanly.
     {
         let mut ctx = MirValidationContext::new(&types);
         ctx.interner = MirInterner::Borrowed(&interner);
@@ -1835,10 +1841,10 @@ fn aggregate_unsupported_carriers_classified_refusals() {
                 span: span(),
             }],
         };
-        check_refusal(prog, ctx, "map-type");
+        check_lowers(prog, ctx);
     }
 
-    // Set local refused cleanly.
+    // Set local lowers cleanly.
     {
         let mut ctx = MirValidationContext::new(&types);
         ctx.interner = MirInterner::Borrowed(&interner);
@@ -1868,10 +1874,10 @@ fn aggregate_unsupported_carriers_classified_refusals() {
                 span: span(),
             }],
         };
-        check_refusal(prog, ctx, "set-type");
+        check_lowers(prog, ctx);
     }
 
-    // Opaque struct refused cleanly.
+    // Opaque struct lowers cleanly as an opaque channel handle.
     {
         let mut ctx = MirValidationContext::new(&types);
         ctx.interner = MirInterner::Borrowed(&interner);
@@ -1902,10 +1908,10 @@ fn aggregate_unsupported_carriers_classified_refusals() {
                 span: span(),
             }],
         };
-        check_refusal(prog, ctx, "opaque-struct");
+        check_lowers(prog, ctx);
     }
 
-    // Recursive struct refused cleanly (no stack overflow).
+    // Recursive struct lowers cleanly via arena-boxed self-reference (no stack overflow).
     {
         let mut ctx = MirValidationContext::new(&types);
         ctx.interner = MirInterner::Borrowed(&interner);
@@ -1940,7 +1946,7 @@ fn aggregate_unsupported_carriers_classified_refusals() {
                 span: span(),
             }],
         };
-        check_refusal(prog, ctx, "recursive-struct");
+        check_lowers(prog, ctx);
     }
 
     // Never parameter must NOT be silently equated with Void.
