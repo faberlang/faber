@@ -19,7 +19,7 @@ different built binary when needed.
 
 ```sh
 target/faber-emit-isa capabilities
-target/faber-emit-isa emit [--arch <triple>] [--opt <none|basic>] < lir-document > output.o
+target/faber-emit-isa emit [--arch <triple>] [--opt <none|basic>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] < lir-document > output.o
 ```
 
 The input may be a standalone LIR S-expression or a document containing one

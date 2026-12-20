@@ -2,13 +2,13 @@
 locale = "en"
 
 +++ faber
-# Shared mutable Schema-1 LIR IR and `faber:lir` adapter for the pure-Faber direct-ISA emitter.
+# Shared mutable Schema-1 LIR IR and `norma:lir` adapter for the pure-Faber direct-ISA emitter.
 
-import from "faber:lir" let lir_codec
-import from "faber:lir/ir" let lir_ir
-import from "faber:lir/program" let lir_prog
-import from "faber:lir/types" let lir_types
-import from "faber:lir/validate" let lir_val
+import from "norma:lir" let lir_codec
+import from "norma:lir/ir" let ir
+import from "norma:lir/program" let program
+import from "norma:lir/types" let types
+import from "norma:lir/validate" let validator
 
 @ public
 class LirSlot {
@@ -64,10 +64,85 @@ class LirFunc {
 }
 
 @ public
+class DisplayTokens {
+    let string true_tok
+    let string false_tok
+    let string none_tok
+    let string tuple_tok
+}
+
+@ public
+fn default_display_tokens() → DisplayTokens ∴ DisplayTokens { true_tok ← "true", false_tok ← "false", none_tok ← "none", tuple_tok ← "tuple" }
+
+@ public
 class LirProgram {
     mut list<LirFunc> funcs
     mut list<string> entry_names
     mut list<string> entry_fids
+    mut list<string> entry_kinds
+}
+
+@ public
+fn is_reserved_entry_symbol(string name) → bool ∴ name ≡ "main" or name ≡ "__faber_program_entry_v1" or name ≡ "__faber_entry_body" or name ≡ "__faber_clif_v1_set_display_tokens" or name ≡ "__faber_clif_v1_trap"
+
+@ public
+fn find_main_entry_idx(LirProgram prog) → int ⇥ string {
+    mut int found ← -1
+
+    for range 0 ‥ prog.entry_kinds.length() let idx {
+        if prog.entry_kinds[idx] ≡ "main" {
+            if found ≽ 0 then throw "multiple main entries in LIR program"
+
+            found ← idx
+        }
+    }
+
+    return found
+}
+
+@ public
+fn find_func_idx_by_id(LirProgram prog, string fid) → int {
+    for range 0 ‥ prog.funcs.length() let idx {
+        if prog.funcs[idx].id ≡ fid ∴ idx
+    }
+
+    return -1
+}
+
+@ public
+fn utf8_bytes(string s) → list<int> {
+    let lb8 raw ↤ s
+    mut list<int> out ← []
+
+    for from raw let b {
+        let u8 u ↤ b
+        let int v ↤ u ⊥ 0
+        out.append(v ∧ 0xFF)
+    }
+
+    return out
+}
+
+@ public
+fn pack_u32_le_chunks(list<int> bytes) → list<int> {
+    mut list<int> out ← []
+    mut int i ← 0
+    let int n ← bytes.length()
+
+    for ∞ while i ≺ n {
+        mut int word ← bytes[i] ∧ 0xFF
+
+        if i + 1 ≺ n then word ← word ∨ ((bytes[i + 1] ∧ 0xFF) ⇐ 8)
+
+        if i + 2 ≺ n then word ← word ∨ ((bytes[i + 2] ∧ 0xFF) ⇐ 16)
+
+        if i + 3 ≺ n then word ← word ∨ ((bytes[i + 3] ∧ 0xFF) ⇐ 24)
+
+        out.append(word)
+        i ← i + 4
+    }
+
+    return out
 }
 
 @ public
@@ -371,7 +446,7 @@ fn check_scalar_int_func(LirFunc f) → void ⇥ string {
     }
 }
 
-fn format_codec_error(lir_types.CodecError err) → string {
+fn format_codec_error(types.CodecError err) → string {
     match err {
         case UnsupportedSchema let version then return "unsupported LIR schema version § (expected 1)"(version)
         case _ then return lir_codec.format_codec_error(err)
@@ -396,21 +471,21 @@ fn map_val_names(list<int> ids) → list<string> {
     return out
 }
 
-fn map_tys(list<lir_types.Ty> tys) → list<string> {
+fn map_tys(list<types.Ty> tys) → list<string> {
     mut list<string> out ← []
 
     for from tys let ty {
-        out.append(lir_types.ty_name(ty))
+        out.append(types.ty_name(ty))
     }
 
     return out
 }
 
-fn convert_op_name(lir_ir.ConvertOp op) → string ⇥ string {
+fn convert_op_name(ir.ConvertOp op) → string ⇥ string {
     match op {
         case SExt then return "sext"
         case ZExt then return "zext"
-        case lir_ir.ConvertOp.Trunc then return "trunc"
+        case ir.ConvertOp.Trunc then return "trunc"
         case Bitcast then return "bitcast"
         case SIntToFloat then throw "unsupported convert op in pure-Faber ISA emitter: sitofp"
         case UIntToFloat then throw "unsupported convert op in pure-Faber ISA emitter: uitofp"
@@ -421,12 +496,12 @@ fn convert_op_name(lir_ir.ConvertOp op) → string ⇥ string {
     }
 }
 
-fn convert_inst(lir_ir.Inst src) → LirInst ⇥ string {
+fn convert_inst(ir.Inst src) → LirInst ⇥ string {
     mut LirInst inst ← make_inst("")
 
     for from src.results let res {
         inst.res_names.append(val_name(res.val))
-        inst.res_tys.append(lir_types.ty_name(res.ty))
+        inst.res_tys.append(types.ty_name(res.ty))
     }
 
     match src.op {
@@ -434,19 +509,19 @@ fn convert_inst(lir_ir.Inst src) → LirInst ⇥ string {
             inst.op ← "const"
 
             match value {
-                case lir_ir.Constant.I8 let v {
+                case ir.Constant.I8 let v {
                     inst.subop ← "i8"
                     inst.imm ← v
                 }
-                case lir_ir.Constant.I16 let v {
+                case ir.Constant.I16 let v {
                     inst.subop ← "i16"
                     inst.imm ← v
                 }
-                case lir_ir.Constant.I32 let v {
+                case ir.Constant.I32 let v {
                     inst.subop ← "i32"
                     inst.imm ← v
                 }
-                case lir_ir.Constant.I64 let v {
+                case ir.Constant.I64 let v {
                     inst.subop ← "i64"
                     inst.imm ← v
                 }
@@ -454,20 +529,20 @@ fn convert_inst(lir_ir.Inst src) → LirInst ⇥ string {
                     inst.subop ← "null-ptr"
                     inst.imm ← 0
                 }
-                case lir_ir.Constant.I128 let ? then throw "unsupported const type: i128"
-                case lir_ir.Constant.F32 let ? then throw "unsupported const type: f32"
-                case lir_ir.Constant.F64 let ? then throw "unsupported const type: f64"
+                case ir.Constant.I128 let ? then throw "unsupported const type: i128"
+                case ir.Constant.F32 let ? then throw "unsupported const type: f32"
+                case ir.Constant.F64 let ? then throw "unsupported const type: f64"
             }
         }
         case IntBin let op, lhs, rhs {
             inst.op ← "int"
-            inst.subop ← lir_ir.int_bin_name(op)
+            inst.subop ← ir.int_bin_name(op)
             inst.a ← val_name(lhs)
             inst.b ← val_name(rhs)
         }
         case IntBinOvf let op, lhs, rhs {
             inst.op ← "int.ovf"
-            inst.subop ← lir_ir.int_ovf_name(op)
+            inst.subop ← ir.int_ovf_name(op)
             inst.a ← val_name(lhs)
             inst.b ← val_name(rhs)
         }
@@ -476,7 +551,7 @@ fn convert_inst(lir_ir.Inst src) → LirInst ⇥ string {
         case Fma let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: fma"
         case Bit let op, lhs, rhs {
             inst.op ← "bit"
-            inst.subop ← lir_ir.bit_name(op)
+            inst.subop ← ir.bit_name(op)
             inst.a ← val_name(lhs)
             inst.b ← val_name(rhs)
         }
@@ -485,10 +560,10 @@ fn convert_inst(lir_ir.Inst src) → LirInst ⇥ string {
             inst.a ← val_name(val)
         }
         case Cmp let op, lhs, rhs {
-            if lir_ir.cmp_is_float(op) then throw "unsupported float cmp op in pure-Faber ISA emitter: " + lir_ir.cmp_name(op)
+            if ir.cmp_is_float(op) then throw "unsupported float cmp op in pure-Faber ISA emitter: " + ir.cmp_name(op)
 
             inst.op ← "cmp"
-            inst.subop ← lir_ir.cmp_name(op)
+            inst.subop ← ir.cmp_name(op)
             inst.a ← val_name(lhs)
             inst.b ← val_name(rhs)
         }
@@ -502,7 +577,7 @@ fn convert_inst(lir_ir.Inst src) → LirInst ⇥ string {
             inst.op ← "convert"
             inst.subop ← convert_op_name(op)
             inst.a ← val_name(src_val)
-            inst.ty ← lir_types.ty_name(dst)
+            inst.ty ← types.ty_name(dst)
         }
         case StackAddr let slot {
             inst.op ← "stack.addr"
@@ -510,14 +585,14 @@ fn convert_inst(lir_ir.Inst src) → LirInst ⇥ string {
         }
         case DataAddr let ? then throw "unsupported LIR op in pure-Faber ISA emitter: data.addr"
         case PtrAdd let ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: ptr.add"
-        case lir_ir.Op.Load let addr, offset, ty, flags {
+        case ir.Op.Load let addr, offset, ty, flags {
             inst.op ← "load"
-            inst.ty ← lir_types.ty_name(ty)
+            inst.ty ← types.ty_name(ty)
             inst.a ← val_name(addr)
             inst.disp ← offset
             inst.volatile ← flags.volatile
         }
-        case lir_ir.Op.Store let addr, offset, val, flags {
+        case ir.Op.Store let addr, offset, val, flags {
             inst.op ← "store"
             inst.a ← val_name(addr)
             inst.disp ← offset
@@ -540,7 +615,7 @@ fn convert_inst(lir_ir.Inst src) → LirInst ⇥ string {
     return inst
 }
 
-fn convert_block(lir_ir.Block src) → LirBlock ⇥ string {
+fn convert_block(ir.Block src) → LirBlock ⇥ string {
     mut bool is_cold ← false
 
     match src.hint {
@@ -553,7 +628,7 @@ fn convert_block(lir_ir.Block src) → LirBlock ⇥ string {
 
     for from src.params let p {
         pnames.append(val_name(p.val))
-        ptys.append(lir_types.ty_name(p.ty))
+        ptys.append(types.ty_name(p.ty))
     }
 
     mut list<LirInst> insts ← []
@@ -593,7 +668,7 @@ fn convert_block(lir_ir.Block src) → LirBlock ⇥ string {
         }
         case Trap let kind, site {
             term_op ← "trap"
-            term_trap_kind ← lir_types.trap_name(kind)
+            term_trap_kind ← types.trap_name(kind)
             term_trap_site ← site
         }
         case Unreachable then term_op ← "unreachable"
@@ -609,11 +684,11 @@ fn reject_authored_section(LirFunc f) → void ⇥ string {
     if sec ≢ null then throw "unsupported authored section placement on §: §"(f.id, sec)
 }
 
-fn convert_func(lir_prog.Function src) → LirFunc ⇥ string {
+fn convert_func(program.Function src) → LirFunc ⇥ string {
     mut list<LirSlot> slots ← []
 
     for from src.slots let s {
-        slots.append(LirSlot { id ← slot_name(s.id), kind ← lir_prog.slot_kind_name(s.kind), size ← s.size, align ← s.align })
+        slots.append(LirSlot { id ← slot_name(s.id), kind ← program.slot_kind_name(s.kind), size ← s.size, align ← s.align })
     }
 
     mut list<LirBlock> blocks ← []
@@ -627,7 +702,7 @@ fn convert_func(lir_prog.Function src) → LirFunc ⇥ string {
 
 @ public
 fn parse_program_sexp(string payload) → LirProgram ⇥ string {
-    mut lir_prog.Program decoded ← lir_prog.Program { name ← "", data ← [], imports ← [], functions ← [], entries ← [] }
+    mut program.Program decoded ← program.Program { name ← "", data ← [], imports ← [], functions ← [], entries ← [] }
 
     do {
         decoded ← lir_codec.decode(payload)
@@ -636,7 +711,7 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
         throw format_codec_error(err)
     }
 
-    let list<lir_val.ValidationError> errs ← lir_codec.validate(decoded)
+    let list<validator.ValidationError> errs ← lir_codec.validate(decoded)
 
     if errs.length() ≻ 0 then throw lir_codec.format_error(errs[0])
 
@@ -662,11 +737,13 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
 
     mut list<string> entry_names ← []
     mut list<string> entry_fids ← []
+    mut list<string> entry_kinds ← []
 
     for from decoded.entries let e {
         entry_names.append(e.name)
         entry_fids.append(fn_name(e.func))
+        entry_kinds.append(program.entry_kind_name(e.kind))
     }
 
-    return LirProgram { funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids }
+    return LirProgram { funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids, entry_kinds ← entry_kinds }
 }
