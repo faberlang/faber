@@ -537,10 +537,10 @@ fn ensure_publish_budget_deduplicates_and_runs_gc_before_refusing() {
 
     // 1. Deduplication: re-publishing an already-present blob at exact store size is allowed.
     let exact_budget = StorageBudget::new(bytes_with_stale, std::time::Duration::from_secs(0));
-    assert!(ensure_publish_budget(&store, exact_budget, [&live_rec.payload_digest]).is_ok());
+    assert!(ensure_publish_budget(&store, exact_budget, 0, [&live_rec.payload_digest]).is_ok());
 
     // 2. Over budget with stale generation: GC reclaims stale gen/blob and allows new publish.
-    assert!(ensure_publish_budget(&store, exact_budget, [&incoming_new]).is_ok());
+    assert!(ensure_publish_budget(&store, exact_budget, 0, [&incoming_new]).is_ok());
     let stale_blob_path = store
         .blobs()
         .blob_path(&stale_rec.payload_digest.sha256)
@@ -556,9 +556,15 @@ fn ensure_publish_budget_deduplicates_and_runs_gc_before_refusing() {
         bytes_after_gc.saturating_sub(1),
         std::time::Duration::from_secs(0),
     );
-    let err = ensure_publish_budget(&store, tiny_budget, [&incoming_new])
+    let err = ensure_publish_budget(&store, tiny_budget, 0, [&incoming_new])
         .expect_err("must refuse when store still exceeds budget after GC");
     assert_eq!(err, "cache storage budget exceeded");
+
+    // 4. Sibling outputs/ bytes count toward the same budget and trigger GC before refusing.
+    let extra_budget = StorageBudget::new(bytes_after_gc + 512, std::time::Duration::from_secs(0));
+    let err_with_extra = ensure_publish_budget(&store, extra_budget, 1024, [&incoming_new])
+        .expect_err("must account for sibling outputs bytes");
+    assert_eq!(err_with_extra, "cache storage budget exceeded");
 }
 
 #[cfg(feature = "hir-fhir")]
