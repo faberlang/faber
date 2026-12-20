@@ -86,8 +86,12 @@ fn narrow_complex_tensor_bytes_lower() {
         let mut interner = Interner::new();
         let le = interner.intern("le");
         for (source, target, symbol) in [
-            (bytes, tensor, crate::abi::COMPLEX_LIST_FROM_BYTES.name),
-            (tensor, bytes, crate::abi::COMPLEX_LIST_TO_BYTES.name),
+            (
+                bytes,
+                tensor,
+                crate::abi::COMPLEX_LIST_FROM_PACKED_BYTES.name,
+            ),
+            (tensor, bytes, crate::abi::COMPLEX_LIST_TO_PACKED_BYTES.name),
         ] {
             let program = single_function(FunctionShape {
                 params: Vec::new(),

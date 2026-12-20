@@ -14,15 +14,14 @@ impl FunctionLower<'_, '_> {
         destination: &MirPlace,
         aggregate: &MirAggregate,
     ) -> Lowered<()> {
-        if self.is_packed_byte_list_place(destination) {
-            return self.construct_packed_byte_list(destination, aggregate);
-        }
-        // EDGE: a list literal in a `value` slot (a leaf opener such as `[port ↦ value]`) is
-        // typed `value` itself. Its items are already `value`; the built list is boxed as one.
+        let (variable, slot_rep) = self.place_slot(destination)?;
         let open_literal = matches!(
             resolve(self.state.input.types, aggregate.ty.semantic_id()),
             Type::Primitive(Primitive::Value)
         );
+        if !open_literal && rep_of(self.state.input.types, aggregate.ty)? == Rep::PackedBytes {
+            return self.construct_packed_byte_list(destination, aggregate);
+        }
         let element = if open_literal {
             aggregate.ty
         } else {
@@ -57,14 +56,18 @@ impl FunctionLower<'_, '_> {
                 }
                 MirAggregateItem::Spread(operand) => {
                     let (source, rep) = self.scalar(operand)?;
-                    if rep != Rep::List {
+                    let source = if rep == Rep::PackedBytes {
+                        self.call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[source])?
+                            .ok_or_else(|| Decline::new("spread packed byte list"))?
+                    } else if rep != Rep::List {
                         return Err(Decline::new("spread of a non-list"));
-                    }
+                    } else {
+                        source
+                    };
                     self.call_runtime(&abi::LIST_EXTEND, &[list, source])?;
                 }
             }
         }
-        let (variable, slot_rep) = self.place_slot(destination)?;
         if open_literal {
             if slot_rep != Rep::Opt {
                 return Err(Decline::new("open list destination representation"));

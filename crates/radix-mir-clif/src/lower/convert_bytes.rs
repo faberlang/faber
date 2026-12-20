@@ -288,6 +288,7 @@ impl FunctionLower<'_, '_> {
         &mut self,
         conversion: &MirConversion,
         value: super::Value,
+        source_rep: Rep,
         bytes: u32,
         signed: bool,
         float: bool,
@@ -298,11 +299,19 @@ impl FunctionLower<'_, '_> {
             let flags = big | if signed { 2 } else { 0 } | if float { 4 } else { 0 } | extra_flags;
             let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
             let flags = self.builder.ins().iconst(types::I32, flags);
+            let (read_sym, len_sym) = if source_rep == Rep::PackedBytes {
+                (
+                    &abi::PACKED_BYTE_LIST_READ_SCALAR,
+                    &abi::PACKED_BYTE_LIST_LEN,
+                )
+            } else {
+                (&abi::LIST_READ_SCALAR, &abi::LIST_LEN)
+            };
             let bits = self
-                .call_runtime(&abi::LIST_READ_SCALAR, &[value, width, flags])?
+                .call_runtime(read_sym, &[value, width, flags])?
                 .ok_or_else(|| Decline::new("byte read result"))?;
             let length = self
-                .call_runtime(&abi::LIST_LEN, &[value])?
+                .call_runtime(len_sym, &[value])?
                 .ok_or_else(|| Decline::new("length result"))?;
             let need = self.builder.ins().iconst(types::I64, i64::from(bytes));
             let wrong = self.builder.ins().icmp(IntCC::NotEqual, length, need);
@@ -407,10 +416,10 @@ impl FunctionLower<'_, '_> {
                 .ins()
                 .iconst(types::I32, big | if float { 4 } else { 0 } | extra_flags);
             (
-                self.call_runtime(&abi::SCALAR_BYTES, &[bits, width, flags])?
+                self.call_runtime(&abi::PACKED_BYTE_LIST_SCALAR_BYTES, &[bits, width, flags])?
                     .ok_or_else(|| Decline::new("byte write result"))?,
                 None,
-                Rep::List,
+                Rep::PackedBytes,
             )
         })
     }
@@ -426,6 +435,7 @@ impl FunctionLower<'_, '_> {
             Seq::ReadHalf { bf16 } => self.sequence_read_scalar_flags(
                 conversion,
                 value,
+                rep,
                 2,
                 false,
                 true,
@@ -463,11 +473,19 @@ impl FunctionLower<'_, '_> {
                 let from = self.builder.ins().iconst(types::I32, 8);
                 let to = self.builder.ins().iconst(types::I32, i64::from(bytes) * 8);
                 let flags = self.builder.ins().iconst(types::I32, flags);
-                let decoded = self
-                    .call_runtime(&abi::LIST_REWIDTH, &[value, from, to, flags])?
-                    .ok_or_else(|| Decline::new("vector decode result"))?;
+                let decoded = if rep == Rep::PackedBytes {
+                    self.call_runtime(&abi::PACKED_BYTE_LIST_REWIDTH, &[value, to, flags])?
+                } else {
+                    self.call_runtime(&abi::LIST_REWIDTH, &[value, from, to, flags])?
+                }
+                .ok_or_else(|| Decline::new("vector decode result"))?;
+                let len_sym = if rep == Rep::PackedBytes {
+                    &abi::PACKED_BYTE_LIST_LEN
+                } else {
+                    &abi::LIST_LEN
+                };
                 let length = self
-                    .call_runtime(&abi::LIST_LEN, &[value])?
+                    .call_runtime(len_sym, &[value])?
                     .ok_or_else(|| Decline::new("length result"))?;
                 let need_bytes = i64::from(lanes) * i64::from(bytes);
                 let need = self.builder.ins().iconst(types::I64, need_bytes);
@@ -493,9 +511,9 @@ impl FunctionLower<'_, '_> {
                 let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
                 let flags = self.builder.ins().iconst(types::I32, flags);
                 let encoded = self
-                    .call_runtime(&abi::LIST_ENCODE_BYTES, &[value, width, flags])?
+                    .call_runtime(&abi::PACKED_BYTE_LIST_ENCODE_BYTES, &[value, width, flags])?
                     .ok_or_else(|| Decline::new("vector encode result"))?;
-                Ok((encoded, None, Rep::List))
+                Ok((encoded, None, Rep::PackedBytes))
             }
             _ => Err(Decline::new("unexpected sequence plan")),
         }

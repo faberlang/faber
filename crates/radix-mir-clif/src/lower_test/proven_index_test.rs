@@ -338,17 +338,6 @@ fn proven_known_layout_list_reads_and_writes_elide_bounds_checks_in_clif_ir() {
             bool_ty,
         ),
         (
-            "list<b8>",
-            MirType::semantic(types.array(b8_ty.semantic_id())),
-            b8_ty,
-        ),
-        ("bytes", ty(&types, Primitive::Bytes), b8_ty),
-        (
-            "bounded_bytes",
-            MirType::semantic(types.intern(Type::BoundedBytes { capacity: extent })),
-            b8_ty,
-        ),
-        (
             "bounded_array<int>",
             MirType::semantic(types.bounded_array(int_ty.semantic_id(), extent)),
             int_ty,
@@ -413,6 +402,84 @@ fn proven_known_layout_list_reads_and_writes_elide_bounds_checks_in_clif_ir() {
         assert!(
             names(&unproven_bytes, abi::LIST_SET.name),
             "{label}: unproven write must retain list_set fallback"
+        );
+        assert_eq!(
+            unproven_joined.matches("icmp ult").count(),
+            2,
+            "{label}: unproven read and write must retain both unsigned bounds compares:\n{unproven_joined}"
+        );
+        assert_eq!(
+            unproven_joined.matches("brif ").count(),
+            3,
+            "{label}: unproven read and write must emit both bounds branches:\n{unproven_joined}"
+        );
+    }
+
+    let packed_cases = [
+        (
+            "list<b8>",
+            MirType::semantic(types.array(b8_ty.semantic_id())),
+            b8_ty,
+        ),
+        ("bytes", ty(&types, Primitive::Bytes), b8_ty),
+        (
+            "bounded_bytes",
+            MirType::semantic(types.intern(Type::BoundedBytes { capacity: extent })),
+            b8_ty,
+        ),
+    ];
+    for (label, list, element) in packed_cases {
+        let (proven_bytes, proven_ir) = lower_sequence_with_ir(
+            &types,
+            list,
+            element,
+            &MirProjection::ProvenIndex(idx.clone()),
+            true,
+        );
+        let proven_joined = proven_ir.join("\n");
+        assert!(
+            !names(&proven_bytes, abi::PACKED_BYTE_LIST_GET.name)
+                && !names(&proven_bytes, abi::LIST_GET.name),
+            "{label}: proven read must not import packed_byte_list_get or list_get"
+        );
+        assert!(
+            !names(&proven_bytes, abi::PACKED_BYTE_LIST_SET.name)
+                && !names(&proven_bytes, abi::LIST_SET.name),
+            "{label}: proven write must not import packed_byte_list_set or list_set"
+        );
+        assert!(
+            proven_joined.contains("uload8.i64"),
+            "{label}: proven read must emit 1 B/byte uload8.i64:\n{proven_joined}"
+        );
+        assert!(
+            !proven_joined.contains("ishl_imm"),
+            "{label}: proven packed byte access must index with stride 1 (no shift):\n{proven_joined}"
+        );
+        assert!(
+            !proven_joined.contains("icmp ult"),
+            "{label}: proven access must elide unsigned bounds compare:\n{proven_joined}"
+        );
+        assert_eq!(
+            proven_joined.matches("brif ").count(),
+            1,
+            "{label}: proven access must only keep the prologue call-depth branch:\n{proven_joined}"
+        );
+
+        let (unproven_bytes, unproven_ir) = lower_sequence_with_ir(
+            &types,
+            list,
+            element,
+            &MirProjection::Index(idx.clone()),
+            true,
+        );
+        let unproven_joined = unproven_ir.join("\n");
+        assert!(
+            names(&unproven_bytes, abi::PACKED_BYTE_LIST_GET.name),
+            "{label}: unproven read must retain packed_byte_list_get fallback"
+        );
+        assert!(
+            names(&unproven_bytes, abi::PACKED_BYTE_LIST_SET.name),
+            "{label}: unproven write must retain packed_byte_list_set fallback"
         );
         assert_eq!(
             unproven_joined.matches("icmp ult").count(),

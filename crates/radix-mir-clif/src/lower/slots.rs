@@ -135,6 +135,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Complex
             | Rep::Pages
             | Rep::List
+            | Rep::PackedBytes
             | Rep::Matrix
             | Rep::ByteView
             | Rep::Record
@@ -294,15 +295,15 @@ impl FunctionLower<'_, '_> {
                 (Some(self.text_literal(text.as_bytes())?), Rep::Text)
             }
             MirConstant::Bytes(bytes) => {
+                let cap = self.builder.ins().iconst(types::I64, bytes.len() as i64);
                 let list = self
-                    .call_runtime(&abi::LIST_NEW, &[])?
+                    .call_runtime(&abi::PACKED_BYTE_LIST_WITH_CAPACITY, &[cap])?
                     .ok_or_else(|| Decline::new("octeti list"))?;
-                let tag = self.builder.ins().iconst(types::I32, abi::TAG_BITS);
                 for &byte in bytes {
-                    let bits = self.builder.ins().iconst(types::I64, i64::from(byte));
-                    self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+                    let byte_val = self.builder.ins().iconst(types::I8, i64::from(byte));
+                    self.inline_packed_byte_list_push(list, byte_val)?;
                 }
-                (Some(list), Rep::List)
+                (Some(list), Rep::PackedBytes)
             }
             _ => return Err(crate::lower::decline_not_yet!("constant", "constant")),
         })
@@ -787,6 +788,7 @@ impl FunctionLower<'_, '_> {
             Rep::Pages => abi::TAG_PAGES,
             Rep::Complex => abi::TAG_COMPLEX,
             Rep::List | Rep::Func | Rep::Tuple => abi::TAG_LIST,
+            Rep::PackedBytes => abi::TAG_PACKED_BYTES,
             Rep::Matrix => abi::TAG_MATRIX,
             Rep::ByteView => return Err(Decline::new("byte view list element")),
             // Neither word of a borrowed carrier alone is a list element.

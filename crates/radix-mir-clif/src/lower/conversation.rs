@@ -212,8 +212,8 @@ impl FunctionLower<'_, '_> {
                 let fallback = self.sermo_fallback(conversion, default)?;
                 list_fallback = Some(fallback);
                 (
-                    self.call_runtime(&abi::SERMO_MATERIALIZE_BYTES, &[handle, fallback])?,
-                    Rep::List,
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_PACKED_BYTES, &[handle, fallback])?,
+                    Rep::PackedBytes,
                 )
             }
             Reply::Ints => {
@@ -319,22 +319,35 @@ impl FunctionLower<'_, '_> {
         } else {
             value
         };
-        let value = if rep == Rep::List {
+        let value = if matches!(rep, Rep::List | Rep::PackedBytes) {
             let recovery = match (&conversion.recovery, region, list_fallback) {
-                (Some(_), None, Some(fallback)) => Some((fallback, Rep::List)),
+                (Some(_), None, Some(fallback)) => Some((fallback, rep)),
                 _ => None,
             };
-            let failed = self.over_capacity(
-                value,
-                list_capacity,
-                convert::Failure::Site {
-                    message: trap_text::LIST_TO_BOUNDED_FAILED,
-                    variant: "OutOfRange",
-                    from: label::LIST,
-                    to: label::LIST,
-                },
-            )?;
-            self.finish_conversion(value, failed, recovery, Rep::List, region)?
+            let failed = if rep == Rep::PackedBytes {
+                self.over_packed_capacity(
+                    value,
+                    list_capacity,
+                    convert::Failure::Site {
+                        message: trap_text::LIST_TO_BOUNDED_FAILED,
+                        variant: "OutOfRange",
+                        from: label::LIST,
+                        to: label::LIST,
+                    },
+                )?
+            } else {
+                self.over_capacity(
+                    value,
+                    list_capacity,
+                    convert::Failure::Site {
+                        message: trap_text::LIST_TO_BOUNDED_FAILED,
+                        variant: "OutOfRange",
+                        from: label::LIST,
+                        to: label::LIST,
+                    },
+                )?
+            };
+            self.finish_conversion(value, failed, recovery, rep, region)?
         } else {
             value
         };

@@ -50,9 +50,6 @@ impl FunctionLower<'_, '_> {
         {
             return self.collection_byte_ref(destination, op, args);
         }
-        if self.is_packed_byte_list_operand(receiver) {
-            return self.collection_packed_byte_list(destination, op, args, receiver);
-        }
         if let Some(lift) = lift::list_lift(op) {
             return self.list_lift(destination, lift, args);
         }
@@ -73,6 +70,9 @@ impl FunctionLower<'_, '_> {
         handle: Value,
         rep: Rep,
     ) -> Lowered<()> {
+        if rep == Rep::PackedBytes {
+            return self.collection_packed_byte_list(destination, op, args, receiver, handle);
+        }
         match (op, rep) {
             (MirCollectionOp::Length, Rep::Tensor) => {
                 let count = self.call_runtime(&abi::device::TENSOR_LENGTH, &[handle])?;
@@ -225,7 +225,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    fn collection_list(
+    pub(in crate::lower) fn collection_list(
         &mut self,
         destination: Option<&MirPlace>,
         op: MirCollectionOp,

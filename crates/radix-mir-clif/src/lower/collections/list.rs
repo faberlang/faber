@@ -8,7 +8,7 @@ use crate::lower::{
 };
 
 impl FunctionLower<'_, '_> {
-    pub(super) fn collection_topk(
+    pub(in crate::lower) fn collection_topk(
         &mut self,
         destination: Option<&MirPlace>,
         args: &[MirOperand],
@@ -147,7 +147,7 @@ impl FunctionLower<'_, '_> {
     /// The MIR checked helper has already validated `0 <= off <= len` and `size <= len - off`
     /// against the receiver's visible length, so this calls `BYTE_LIST_VIEW` only on success
     /// with no null-to-fault trap.
-    pub(super) fn collection_byte_view_checked(
+    pub(in crate::lower) fn collection_byte_view_checked(
         &mut self,
         destination: Option<&MirPlace>,
         args: &[MirOperand],
@@ -239,7 +239,11 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Guard literal capacity before any append-like operation; computed capacities decline.
-    fn guard_bounded_append(&mut self, receiver: &MirOperand, handle: Value) -> Lowered<()> {
+    pub(in crate::lower) fn guard_bounded_append(
+        &mut self,
+        receiver: &MirOperand,
+        handle: Value,
+    ) -> Lowered<()> {
         if let Type::BoundedArray { capacity, .. }
         | Type::BoundedQueue { capacity, .. }
         | Type::BoundedStack { capacity, .. }
@@ -254,8 +258,16 @@ impl FunctionLower<'_, '_> {
                 ));
             };
             let bound = i64::try_from(*bound).map_err(|_| Decline::new("bounded list capacity"))?;
+            let len_sym = if self
+                .operand_rep(receiver)
+                .is_ok_and(|rep| rep == Rep::PackedBytes)
+            {
+                &abi::PACKED_BYTE_LIST_LEN
+            } else {
+                &abi::LIST_LEN
+            };
             let live = self
-                .call_runtime(&abi::LIST_LEN, &[handle])?
+                .call_runtime(len_sym, &[handle])?
                 .ok_or_else(|| Decline::new("length result"))?;
             let limit = self.builder.ins().iconst(types::I64, bound);
             let full = self
@@ -439,10 +451,14 @@ impl FunctionLower<'_, '_> {
             self.byte_ref_list_handle(keys)?
         } else {
             let (keys, keys_rep) = self.scalar(keys)?;
-            if keys_rep != Rep::List {
+            if keys_rep == Rep::PackedBytes {
+                self.call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[keys])?
+                    .ok_or_else(|| Decline::new("sort keys packed expansion"))?
+            } else if keys_rep != Rep::List {
                 return Err(Decline::new("sort keys representation"));
+            } else {
+                keys
             }
-            keys
         };
         let sorted = self.call_runtime(&abi::LIST_SORTED_BY_KEYS, &[handle, keys])?;
         self.finish_collection(destination, (sorted, Rep::List))
