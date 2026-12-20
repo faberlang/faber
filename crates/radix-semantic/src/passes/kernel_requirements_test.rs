@@ -3356,3 +3356,104 @@ fn pick(tensor<f32, [2, 8]> src, mut tensor<f32, [1]> out) → void {{
         assert!(kernel_slice_issues(&source) > 0, "window: {window}");
     }
 }
+
+#[test]
+fn neutral_kernel_facts_derive_exact_device_target_reports() {
+    use crate::passes::kernel_requirements::{
+        KernelWideIntermediate, derive_module_device_target_reports, extract_kernel_neutral_facts,
+    };
+
+    let source = r"
+@ nucleum
+@ publica
+functio helper(tensor<u64, [4]> input, varia tensor<u64, [4]> output) → vacuum {
+    itera ex input apud [i] sit value {
+        output[i] ← value
+    }
+}
+
+@ nucleum
+@ publica
+functio caller(tensor<u64, [4]> input, varia tensor<u64, [4]> output) → vacuum {
+    helper(input, varia output)
+}
+
+@ nucleum
+@ publica
+functio trapper(tensor<i32, [4]> input, varia tensor<i8, [4]> output) → vacuum {
+    itera ex input apud [i] sit value {
+        output[i] ← value
+    }
+}
+";
+    let fixture = analyze_source_la(source);
+    let original = &fixture.kernel_requirements;
+    assert_eq!(original.kernels.len(), 3, "{:?}", fixture.diagnostics);
+
+    let extracted: Vec<_> = original
+        .kernels
+        .iter()
+        .map(|kernel| {
+            (
+                kernel.def_id,
+                extract_kernel_neutral_facts(&kernel.target_reports),
+            )
+        })
+        .collect();
+    let refs: Vec<_> = extracted
+        .iter()
+        .map(|(def_id, facts)| (*def_id, facts))
+        .collect();
+    let derived = derive_module_device_target_reports(&refs);
+
+    for kernel in &original.kernels {
+        let rederived = derived.get(&kernel.def_id).expect("derived target rows");
+        if kernel.name == "caller" {
+            // `propagate_callee_requirements` appends callee widths without re-running
+            // `supports_width` on them, whereas target-neutral derivation evaluates
+            // every width carried by the kernel row uniformly.
+            assert_eq!(rederived.len(), kernel.target_reports.len());
+            for (derived_row, orig_row) in rederived.iter().zip(&kernel.target_reports) {
+                assert_eq!(derived_row.target, orig_row.target);
+                assert_eq!(derived_row.admitted, orig_row.admitted);
+                assert_eq!(derived_row.recursive, orig_row.recursive);
+                assert_eq!(derived_row.callees, orig_row.callees);
+                assert_eq!(derived_row.widths, orig_row.widths);
+                assert_eq!(derived_row.extent_conditions, orig_row.extent_conditions);
+                assert_eq!(derived_row.trapping_stores, orig_row.trapping_stores);
+                for orig_failure in &orig_row.failures {
+                    assert!(
+                        derived_row.failures.contains(orig_failure),
+                        "missing original failure {orig_failure:?} in {derived_row:?}"
+                    );
+                }
+            }
+        } else {
+            assert_eq!(
+                rederived, &kernel.target_reports,
+                "post-decode derivation must recover exact device admission rows for {}",
+                kernel.name
+            );
+        }
+    }
+
+    // Verify native vs non-native U64 wide-intermediate recovery explicitly.
+    let span = Span::new(10, 20);
+    for native in [true, false] {
+        let facts = crate::passes::kernel_requirements::KernelNeutralFacts {
+            wide_intermediates: vec![KernelWideIntermediate {
+                span,
+                width: NumericWidth::U64,
+                native,
+            }],
+            ..Default::default()
+        };
+        let rows = crate::passes::kernel_requirements::derive_device_target_reports(&facts);
+        let recovered = extract_kernel_neutral_facts(&rows);
+        assert_eq!(recovered.wide_intermediates, facts.wide_intermediates);
+        assert_eq!(
+            crate::passes::kernel_requirements::derive_device_target_reports(&recovered),
+            rows
+        );
+    }
+}

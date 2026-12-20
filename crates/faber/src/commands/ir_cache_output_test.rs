@@ -241,7 +241,7 @@ fn missing_or_corrupt_output_blob_fails_closed_and_republish_heals() {
     )
     .expect("publish");
 
-    let blob_store = radix::program::ir_cache::BlobStore::new(outputs_store_root(&cache_root));
+    let blob_store = radix::program::ir_cache::BlobStore::new_v2(outputs_store_root(&cache_root));
     let wasm_blob_path = blob_store
         .blob_path(&record.files[0].digest.sha256)
         .unwrap();

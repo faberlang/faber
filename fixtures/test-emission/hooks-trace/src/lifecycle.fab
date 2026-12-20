@@ -1,0 +1,79 @@
+import from "norma:console"
+
+@ public
+fn marker(string label) → void {
+    console.out ⇇ "§\n"(label)
+}
+
++++ faber test
+describe "outer" {
+    setup all {
+        marker("outer:setup_all")
+    }
+
+    setup {
+        marker("outer:setup_each")
+    }
+
+    teardown {
+        marker("outer:teardown_each")
+    }
+
+    teardown all {
+        marker("outer:teardown_all")
+    }
+
+    test "passing outer case" {
+        marker("outer:case_pass")
+        assert 1 + 1 ≡ 2
+    }
+
+    test "failing case skips teardown" {
+        marker("outer:case_fail_before")
+        assert 1 ≡ 2
+        marker("outer:case_fail_after")
+    }
+
+    test "sibling runs after failure" {
+        marker("outer:sibling")
+        assert 2 + 2 ≡ 4
+    }
+
+    describe "inner" {
+        setup all {
+            marker("inner:setup_all")
+        }
+
+        setup {
+            marker("inner:setup_each")
+        }
+
+        teardown {
+            marker("inner:teardown_each")
+        }
+
+        teardown all {
+            marker("inner:teardown_all")
+        }
+
+        test "nested case runs full hook chain" {
+            marker("inner:case")
+            assert 3 * 3 ≡ 9
+        }
+    }
+
+    describe "async inherited" {
+        async_setup {
+            marker("async:setup")
+        }
+
+        async_teardown {
+            marker("async:teardown")
+        }
+
+        test "sync body inherited async hook" {
+            marker("async:case")
+            assert true
+        }
+    }
+}

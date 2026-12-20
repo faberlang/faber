@@ -195,6 +195,8 @@ def build_env(home_dir: pathlib.Path, *, ir_cache: bool, bypass: bool = False, s
     env.pop("FABER_IR_CACHE", None)
     env.pop("FABER_IR_CACHE_BYPASS", None)
     env.pop("FABER_WASM_FRAGMENT_CACHE_DIR", None)
+    env.pop("FABER_WASM_FRAGMENT_STAGE_DIR", None)
+    env.pop("FABER_WASM_FRAGMENT_MAX_STAGE_BYTES", None)
     env.pop("FABER_WASM_FRAGMENT_STATS_FILE", None)
     if ir_cache:
         env["FABER_IR_CACHE"] = "1"
@@ -275,11 +277,30 @@ def stage_package_dir_with_digests(pkg_dir: pathlib.Path, stage_dir: pathlib.Pat
     return captured
 
 
-def run_plugin_direct(plugin_bin: pathlib.Path, staged_pkg: pathlib.Path, frag_dir: pathlib.Path, stats_file: pathlib.Path) -> tuple[bytes, dict]:
+def assert_no_leaked_stage_dirs(pkg_dir: pathlib.Path) -> None:
+    tmp_dir = pkg_dir / "target" / "faber" / "ir" / "v2" / "tmp"
+    if not tmp_dir.is_dir():
+        return
+    leaked = [p for p in tmp_dir.iterdir() if p.name.startswith("wasm-frag-stage-")]
+    assert not leaked, f"leaked wasm fragment staging dir(s): {leaked}"
+
+
+def run_plugin_direct(
+    plugin_bin: pathlib.Path,
+    staged_pkg: pathlib.Path,
+    frag_dir: pathlib.Path,
+    stats_file: pathlib.Path,
+    *,
+    stage_dir: pathlib.Path | None = None,
+) -> tuple[bytes, dict]:
     if stats_file.exists():
         stats_file.unlink()
     env = os.environ.copy()
     env["FABER_WASM_FRAGMENT_CACHE_DIR"] = str(frag_dir)
+    env.pop("FABER_WASM_FRAGMENT_STAGE_DIR", None)
+    env.pop("FABER_WASM_FRAGMENT_MAX_STAGE_BYTES", None)
+    if stage_dir is not None:
+        env["FABER_WASM_FRAGMENT_STAGE_DIR"] = str(stage_dir)
     env["FABER_WASM_FRAGMENT_STATS_FILE"] = str(stats_file)
     r = subprocess.run([str(plugin_bin), "emit", str(staged_pkg)], capture_output=True, env=env)
     if r.returncode != 0:
@@ -324,6 +345,7 @@ def main() -> None:
         assert cold_stats["skipped_funcs"] == 0, cold_stats
         assert cold_stats["lowered_funcs"] == 16, cold_stats
         assert cold_bytes == base_clean_bytes, "cold L3 build must be byte-identical to clean build"
+        assert_no_leaked_stage_dirs(pkg_dir)
         print(f"[PASS] 2. cold L3 build populated 8 .fwlf fragments (byte-identical, stats={cold_stats})")
 
         # 3. Leaf body edit (computation + longer string literal)
@@ -341,6 +363,7 @@ def main() -> None:
         assert leaf_stats["lowered_funcs"] == 2, leaf_stats
         assert leaf_stats["corrupt_fallbacks"] == 0, leaf_stats
         assert leaf_warm_bytes == leaf_clean_bytes, "leaf warm L3 build must be byte-identical to clean build"
+        assert_no_leaked_stage_dirs(pkg_dir)
         assert run_node_wasm(leaf_warm_wasm) == run_node_wasm(leaf_clean_wasm) == "val=60 tag=root:m1:m2:mid:m4:m5:m6:leaf-edited-much-longer\n"
         print(f"[PASS] 3. leaf body edit: 7/8 modules hit (14/16 funcs skipped, byte-identical)")
 
@@ -415,9 +438,13 @@ def main() -> None:
             shutil.copytree(frag_dir, case_dir)
             (case_dir / target_frag.name).write_bytes(bad_bytes)
             out_bytes, cstats = run_plugin_direct(plugin_bin, staged_base, case_dir, stats)
+            assert (case_dir / target_frag.name).read_bytes() == bad_bytes, (
+                f"{label}: child must never mutate read-only cache_dir"
+            )
             assert cstats["corrupt_fallbacks"] == 1, (label, cstats)
             assert cstats["hits"] == 7, (label, cstats)
             assert cstats["misses"] == 1, (label, cstats)
+            assert cstats["stored_modules"] == 0, (label, cstats)
             assert cstats["lowered_funcs"] == 2, (label, cstats)
             assert out_bytes == base_clean_bytes, f"{label}: output mismatch"
         print(f"[PASS] 7. fail-closed corruption suite (6/6 cases fell back cleanly, 0 false hits)")
@@ -458,11 +485,19 @@ def main() -> None:
                 del row["module_digest"]
         (no_digest_pkg / "package.json").write_text(json.dumps(meta), encoding="utf-8")
         nd_frag_dir = root / "nd_frags"
-        nd_bytes, nd_stats = run_plugin_direct(plugin_bin, no_digest_pkg, nd_frag_dir, stats)
+        nd_stage_dir = root / "nd_stage"
+        nd_bytes, nd_stats = run_plugin_direct(
+            plugin_bin,
+            no_digest_pkg,
+            nd_frag_dir,
+            stats,
+            stage_dir=nd_stage_dir,
+        )
         assert nd_bytes == base_clean_bytes
+        assert not nd_frag_dir.exists(), "read-only cache_dir must not be created by child"
         assert nd_stats["stored_modules"] == 7, nd_stats
-        assert len(list(nd_frag_dir.glob("*.fwlf"))) == 7
-        print("[PASS] 9. absent module_digest fails closed (7 stored, unkeyed module skipped)")
+        assert len(list(nd_stage_dir.glob("*.fwlf"))) == 7
+        print("[PASS] 9. absent module_digest fails closed (7 staged, unkeyed module skipped, cache_dir untouched)")
 
         # 10. FABER_IR_CACHE_BYPASS=1 bypasses L3 cleanly
         if stats.exists():

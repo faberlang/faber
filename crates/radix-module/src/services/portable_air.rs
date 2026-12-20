@@ -7,6 +7,7 @@
 mod standalone_air;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use handroll::FxHashMap;
 use handroll::FxHashSet;
@@ -14,15 +15,27 @@ use radix_types::TypeId;
 use radix_types::scaled_contraction::ScaledContraction;
 
 use crate::air::sexp::{
-    AirType, SCHEMA_VERSION, document_from_program, encode_document, project_types_with_names, validate_document,
+    AirType, SCHEMA_VERSION, decode_document_validated, document_from_program, encode_document,
+    project_types_with_names, validate_document,
 };
 use crate::air::{AirBinding, AirBlock, AirExpr, AirFunction, AirMatchArm, AirProgram, AirUnOp, AirValueId};
 use crate::driver::{
-    Config, Session, body_after_air_splice, portable_hir_imported_interface_digests, prepare_air_for_analysis,
-    source_load_diagnostic, splice_air_section, split_frontmatter,
+    AnalyzedModule, Config, Session, SourceFile, SplitFrontmatter, body_after_air_splice,
+    portable_hir_imported_interface_digests, prepare_air_for_analysis, source_load_diagnostic, splice_air_section,
+    split_frontmatter,
 };
 use crate::semantic::Type;
 use crate::services::inspect::{format_mir_frontend_diagnostics, format_optional_location, source_file};
+
+/// Counts how many times a fresh, validated `+++ sexp air sha256:<hex>` section
+/// was reused without re-running AIR lowering, companion synthesis, or encoding.
+static AIR_SECTION_CACHE_HITS: AtomicUsize = AtomicUsize::new(0);
+
+/// Return and reset the number of fresh `+++ sexp air` cache hits observed in this process.
+#[must_use]
+pub fn take_air_section_cache_hits() -> usize {
+    AIR_SECTION_CACHE_HITS.swap(0, Ordering::Relaxed)
+}
 
 /// Canonical AIR document text plus retained analysis diagnostics.
 #[derive(Debug, Clone)]
@@ -47,6 +60,64 @@ pub struct StandaloneAirEmission {
     pub imported_interface_digests: Option<Vec<String>>,
     /// Soft diagnostics retained from analysis.
     pub diagnostics: Vec<crate::diagnostics::Diagnostic>,
+}
+
+/// Ordered transform names applied by canonical portable AIR emission.
+///
+/// Keep in sync with the lowering, companion, type-projection, exact-tagging,
+/// and document-validation steps in [`lower_and_encode_air`]; changing, adding,
+/// removing, or reordering any entry invalidates stamped `+++ sexp air` caches.
+pub const AIR_TRANSFORM_SEQUENCE: &[&str] = &[
+    "lower_air_with_origins",
+    "validate_primal_air",
+    "synthesize_backward_companions",
+    "validate_companion_air",
+    "dense_type_id_remap",
+    "project_air_types",
+    "project_exact_values",
+    "assemble_validate_sexp_document",
+];
+
+/// Semantic and transform inputs bound into `+++ sexp air sha256:<hex>`.
+#[allow(clippy::struct_excessive_bools)] // WHY: each boolean is an independent AIR transform/semantic flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortableAirProfile {
+    /// AIR S-expression wire schema version.
+    pub schema_version: u64,
+    /// Whether AIR operator fusion is disabled (`--no-fuse`).
+    pub no_fuse: bool,
+    /// Whether kernel determinism constraints are active (`--deterministic`).
+    pub deterministic_kernels: bool,
+    /// Whether kernel tier overrides are denied (`--safe`).
+    pub deny_kernel_tiers: bool,
+    /// Ordered transform names applied to produce the canonical AIR graph.
+    pub transform_sequence: &'static [&'static str],
+}
+
+impl Default for PortableAirProfile {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            no_fuse: false,
+            deterministic_kernels: false,
+            deny_kernel_tiers: false,
+            transform_sequence: AIR_TRANSFORM_SEQUENCE,
+        }
+    }
+}
+
+impl PortableAirProfile {
+    /// Construct a profile from the effective compiler driver [`Config`].
+    #[must_use]
+    pub fn for_config(config: &Config) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            no_fuse: config.no_fuse,
+            deterministic_kernels: config.deterministic_kernels,
+            deny_kernel_tiers: config.deny_kernel_tiers,
+            transform_sequence: AIR_TRANSFORM_SEQUENCE,
+        }
+    }
 }
 
 /// Ordered transform names applied by standalone AIR projection.
@@ -94,16 +165,41 @@ struct EncodedAirPayload {
     diagnostics: Vec<crate::diagnostics::Diagnostic>,
 }
 
-/// Freshness stamp for `+++ sexp air sha256:<hex>`: schema version + authored body
-/// (+ optional imported-interface digests).
+/// Freshness stamp for `+++ sexp air sha256:<hex>` under default transform flags.
 #[must_use]
 pub fn portable_air_freshness_stamp(body: &str, imported_interface_digests: &[String]) -> String {
+    portable_air_freshness_stamp_for_profile(&PortableAirProfile::default(), body, imported_interface_digests)
+}
+
+/// Freshness stamp for `+++ sexp air sha256:<hex>` under an explicit [`PortableAirProfile`].
+///
+/// Covers the AIR wire schema version, transform/semantic flags (`no_fuse`,
+/// `deterministic_kernels`, `deny_kernel_tiers`), ordered transform sequence,
+/// authored body bytes, and sorted direct imported-interface digests. Domain-separated
+/// from HIR and LIR stamps; every variable-length input is length-prefixed so distinct
+/// sequences cannot collide by concatenation.
+#[must_use]
+pub fn portable_air_freshness_stamp_for_profile(
+    profile: &PortableAirProfile,
+    body: &str,
+    imported_interface_digests: &[String],
+) -> String {
     let mut digests = imported_interface_digests.to_vec();
     digests.sort_unstable();
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&SCHEMA_VERSION.to_be_bytes());
+    bytes.extend_from_slice(b"air.profile.v1\0");
+    bytes.extend_from_slice(&profile.schema_version.to_be_bytes());
+    bytes.push(u8::from(profile.no_fuse));
+    bytes.push(u8::from(profile.deterministic_kernels));
+    bytes.push(u8::from(profile.deny_kernel_tiers));
+    bytes.extend_from_slice(&(profile.transform_sequence.len() as u64).to_be_bytes());
+    for step in profile.transform_sequence {
+        bytes.extend_from_slice(&(step.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(step.as_bytes());
+    }
     bytes.extend_from_slice(&(body.len() as u64).to_be_bytes());
     bytes.extend_from_slice(body.as_bytes());
+    bytes.extend_from_slice(&(digests.len() as u64).to_be_bytes());
     for digest in digests {
         bytes.extend_from_slice(&(digest.len() as u64).to_be_bytes());
         bytes.extend_from_slice(digest.as_bytes());
@@ -187,6 +283,33 @@ fn emit_document(
     Ok(PortableAirOutput { text: emitted.text, diagnostics: emitted.diagnostics })
 }
 
+fn format_standalone_air(payload: &str) -> String {
+    let mut text = String::with_capacity(payload.len() + 16);
+    text.push_str("+++ sexp air\n");
+    text.push_str(payload);
+    if !payload.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
+fn try_reuse_fresh_air_section<'a>(
+    split: &'a SplitFrontmatter<'a>,
+    profile: &PortableAirProfile,
+    imported_interface_digests: Option<&[String]>,
+) -> Option<&'a str> {
+    let section = split.air_section()?;
+    let stamp = section.digest?;
+    let digests = imported_interface_digests?;
+    if stamp != portable_air_freshness_stamp_for_profile(profile, split.body, digests) {
+        return None;
+    }
+    let mut interner = radix_lexer::Interner::new();
+    decode_document_validated(section.content, &mut interner).ok()?;
+    AIR_SECTION_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+    Some(section.content)
+}
+
 fn emit_document_with_evidence(
     name: &str,
     raw_source: &str,
@@ -194,14 +317,36 @@ fn emit_document_with_evidence(
     standalone: bool,
     library: bool,
 ) -> Result<StandaloneAirEmission, Vec<String>> {
-    let encoded = encode_air_payload(name, raw_source, config, standalone, library)?;
+    let analyzed = analyze_for_portable_air(name, raw_source, config, standalone, library)?;
+    if !standalone
+        && let Ok(split) = split_frontmatter(raw_source)
+        && split.has_program
+        && let Some(cached_payload) =
+            try_reuse_fresh_air_section(&split, &analyzed.profile, analyzed.imported_interface_digests.as_deref())
+    {
+        let mut payload = cached_payload.to_owned();
+        if !payload.ends_with('\n') {
+            payload.push('\n');
+        }
+        let text = format_standalone_air(&payload);
+        let imported_interface_digests = analyzed.imported_interface_digests.map(|mut digests| {
+            digests.sort_unstable();
+            digests
+        });
+        return Ok(StandaloneAirEmission {
+            text,
+            payload,
+            schema_version: crate::services::air_validation::SCHEMA,
+            imported_interface_digests,
+            diagnostics: analyzed.analysis.diagnostics,
+        });
+    }
+    let encoded = lower_and_encode_air(analyzed, standalone)?;
     let mut payload = encoded.payload;
     if !payload.ends_with('\n') {
         payload.push('\n');
     }
-    let mut text = String::with_capacity(payload.len() + 16);
-    text.push_str("+++ sexp air\n");
-    text.push_str(&payload);
+    let text = format_standalone_air(&payload);
     let imported_interface_digests = encoded.imported_interface_digests.map(|mut digests| {
         digests.sort_unstable();
         digests
@@ -215,7 +360,12 @@ fn emit_document_with_evidence(
     })
 }
 
-/// Force fresh analysis and splice or append a stamped `+++ sexp air` section.
+/// Splice or append a stamped `+++ sexp air sha256:<hex>` section into `source`.
+///
+/// A fresh, valid `+++ sexp air sha256:<hex>` section matching the authored body,
+/// direct imported-interface digests, and effective AIR transform profile is left
+/// byte-identical without re-lowering. An absent, unstamped, stale, or invalid AIR
+/// section is dropped and re-emitted with a fresh stamp.
 ///
 /// # Errors
 ///
@@ -238,9 +388,21 @@ pub fn refresh_portable_air_cache(
             "error: `{name}` has no authored Faber source to refresh an AIR cache from"
         )]);
     }
+    let analyzed = analyze_for_portable_air(&name, source, config.clone(), false, false)?;
+    // Refuse when imports lie outside the portable contract: an incomplete digest
+    // list cannot prove freshness, so stamping would keep passing after an
+    // imported interface or the library home changes.
+    let Some(digests) = analyzed.imported_interface_digests.as_deref() else {
+        return Err(vec![format!(
+            "error: `{name}` cannot compute a portable AIR freshness stamp for imports outside the portable contract"
+        )]);
+    };
+    if try_reuse_fresh_air_section(&split, &analyzed.profile, Some(digests)).is_some() {
+        return Ok(PortableAirOutput { text: source.to_owned(), diagnostics: analyzed.analysis.diagnostics });
+    }
     let effective_body = body_after_air_splice(source, &split);
-    let encoded = encode_air_payload(&name, source, config.clone(), false, false)?;
-    let stamp = required_air_freshness_stamp(&name, &effective_body, encoded.imported_interface_digests)?;
+    let stamp = portable_air_freshness_stamp_for_profile(&analyzed.profile, &effective_body, digests);
+    let encoded = lower_and_encode_air(analyzed, false)?;
     let text = splice_air_section(source, Some(&stamp), &encoded.payload).map_err(|error| {
         let diagnostic =
             source_load_diagnostic(&name, &crate::driver::SourceLoadError::Frontmatter(name.clone(), error));
@@ -249,31 +411,20 @@ pub fn refresh_portable_air_cache(
     Ok(PortableAirOutput { text, diagnostics: encoded.diagnostics })
 }
 
-/// Compute the dual-document freshness stamp over the authored body and the
-/// imported-interface digests proved by analysis. An incomplete digest list
-/// cannot prove freshness, so refuse rather than stamp imports away: a stamp
-/// that ignores them would keep passing after an imported interface or the
-/// library home changes.
-fn required_air_freshness_stamp(
-    name: &str,
-    body: &str,
+struct AnalyzedForAir {
+    source_file: SourceFile,
+    analysis: AnalyzedModule,
+    profile: PortableAirProfile,
     imported_interface_digests: Option<Vec<String>>,
-) -> Result<String, Vec<String>> {
-    let Some(digests) = imported_interface_digests else {
-        return Err(vec![format!(
-            "error: `{name}` cannot compute a portable AIR freshness stamp for imports outside the portable contract"
-        )]);
-    };
-    Ok(portable_air_freshness_stamp(body, &digests))
 }
 
-fn encode_air_payload(
+fn analyze_for_portable_air(
     name: &str,
     raw_source: &str,
     config: Config,
     standalone: bool,
     library: bool,
-) -> Result<EncodedAirPayload, Vec<String>> {
+) -> Result<AnalyzedForAir, Vec<String>> {
     let source_file = source_file(name.to_owned(), raw_source.to_owned()).map_err(|error| vec![error])?;
     // Inspection keeps authored exact expressions. Standalone emission uses the
     // same materialized numeric types as executable lowering.
@@ -293,7 +444,8 @@ fn encode_air_payload(
     };
 
     let contract = prepared.contract.clone();
-    let mut analysis = match crate::driver::analyze_source(
+    let profile = PortableAirProfile::for_config(&prepared.session.config);
+    let analysis = match crate::driver::analyze_source(
         &prepared.session,
         &source_file.name,
         raw_source,
@@ -312,6 +464,12 @@ fn encode_air_payload(
     let imported_interface_digests =
         portable_hir_imported_interface_digests(&analysis.hir, &analysis.interner, &prepared.contract);
 
+    Ok(AnalyzedForAir { source_file, analysis, profile, imported_interface_digests })
+}
+
+fn lower_and_encode_air(analyzed: AnalyzedForAir, standalone: bool) -> Result<EncodedAirPayload, Vec<String>> {
+    let source_file = analyzed.source_file;
+    let mut analysis = analyzed.analysis;
     let prepared_air = prepare_air_for_analysis(&mut analysis).map_err(|error| {
         vec![format!(
             "error: {}: {}",
@@ -351,7 +509,7 @@ fn encode_air_payload(
         .map_err(|error| vec![format!("error: AIR document encode failed: {error}")])?;
     Ok(EncodedAirPayload {
         payload: encoded.to_string_pretty(),
-        imported_interface_digests,
+        imported_interface_digests: analyzed.imported_interface_digests,
         diagnostics: analysis.diagnostics,
     })
 }

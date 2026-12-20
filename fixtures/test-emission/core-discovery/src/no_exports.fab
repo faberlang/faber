@@ -1,0 +1,10 @@
+# Paired owner with zero @ public top-level declarations.
+# Its co-located +++ faber test section has an owner but zero self-import edges.
+const int LOCAL_OFFSET = 7
+
++++ faber test
+describe "zero-export owner" {
+    test "runs co-located test with zero self-import edges" {
+        assert 3 + 4 ≡ 7
+    }
+}

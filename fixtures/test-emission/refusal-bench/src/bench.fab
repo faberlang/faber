@@ -1,0 +1,6 @@
++++ faber test
+describe "refusal bench" {
+    test "benchmarks are refused by name" bench {
+        assert 1 + 1 ≡ 2
+    }
+}

@@ -774,6 +774,86 @@ fn portable_lir_rejects_matching_stamp_invalid_memory_alignment() {
 }
 
 #[test]
+fn portable_lir_replaces_legacy_target_field_once_under_matching_stamp() {
+    let _guard = CACHE_HIT_TEST_LOCK.lock().expect("lock");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("legacy_target.fab");
+    std::fs::write(&path, scalar_source()).expect("write");
+
+    let fresh_emitted = emit_portable_lir_document("fresh.fab", scalar_source(), config()).expect("emit fresh");
+    let fresh_cached = refresh_portable_lir_cache(&config(), &path, scalar_source()).expect("seed fresh cache");
+    let fresh_split = split_frontmatter(&fresh_cached.text).expect("split fresh");
+    let fresh_lir = fresh_split.lir_section().expect("fresh lir section");
+    let stamp = fresh_lir.digest.expect("stamp").to_owned();
+
+    // Inject the retired `(target "clif-host")` field into an otherwise valid schema-1 payload
+    // while keeping the exact matching freshness stamp.
+    let legacy_payload = fresh_lir
+        .content
+        .replacen("(schema 1)", "(schema 1) (target \"clif-host\")", 1);
+    assert_ne!(legacy_payload, fresh_lir.content, "fixture must contain (schema 1)");
+    assert_eq!(
+        decode(&legacy_payload),
+        Err(radix_lir::sexp::CodecError::LegacyTargetField),
+        "decoder must refuse legacy (target ...) envelope"
+    );
+    let stripped = legacy_payload.replacen(" (target \"clif-host\")", "", 1);
+    validate(&decode(&stripped).expect("payload without legacy target decodes"))
+        .expect("payload without legacy target validates");
+
+    let legacy_doc = splice_lir_section(scalar_source(), Some(&stamp), &legacy_payload).expect("splice legacy");
+    assert_eq!(
+        split_frontmatter(&legacy_doc)
+            .expect("split legacy")
+            .lir_section()
+            .expect("legacy lir section")
+            .digest,
+        Some(stamp.as_str())
+    );
+
+    // Emit ignores the legacy payload (0 cache hits) and emits clean target-free schema-1 LIR.
+    let _ = take_lir_section_cache_hits();
+    let emitted = emit_portable_lir_document(path.to_str().unwrap(), &legacy_doc, config())
+        .expect("emit must fall back to fresh lowering on legacy target field");
+    assert_eq!(
+        take_lir_section_cache_hits(),
+        0,
+        "legacy (target ...) payload must produce zero cache hits on emit"
+    );
+    assert_eq!(emitted.text, fresh_emitted.text);
+    assert!(!emitted.text.contains("(target"), "{}", emitted.text);
+    assert_target_free_lir(&emitted.text).expect("emitted LIR must be target-free");
+
+    // First refresh replaces the legacy section once with clean target-free schema-1 LIR.
+    let _ = take_lir_section_cache_hits();
+    let refreshed =
+        refresh_portable_lir_cache(&config(), &path, &legacy_doc).expect("refresh must replace legacy target payload");
+    assert_eq!(
+        take_lir_section_cache_hits(),
+        0,
+        "legacy (target ...) payload must produce zero cache hits on refresh"
+    );
+    let split_ref = split_frontmatter(&refreshed.text).expect("split refreshed");
+    let lir_ref = split_ref.lir_section().expect("refreshed lir section");
+    assert_eq!(lir_ref.digest, Some(stamp.as_str()));
+    assert!(!lir_ref.content.contains("(target"), "{}", lir_ref.content);
+    assert_eq!(refreshed.text, fresh_cached.text);
+    validate(&decode(lir_ref.content).expect("decode refreshed LIR")).expect("validate refreshed LIR");
+
+    // Subsequent refresh and emit hit cache cleanly without re-lowering.
+    let _ = take_lir_section_cache_hits();
+    let reused = refresh_portable_lir_cache(&config(), &path, &refreshed.text).expect("reuse replaced cache");
+    assert_eq!(take_lir_section_cache_hits(), 1, "replaced cache must be fresh on refresh");
+    assert_eq!(reused.text, refreshed.text);
+
+    let _ = take_lir_section_cache_hits();
+    let emitted_after = emit_portable_lir_document(path.to_str().unwrap(), &refreshed.text, config())
+        .expect("emit from replaced cache");
+    assert_eq!(take_lir_section_cache_hits(), 1, "replaced cache must be fresh on emit");
+    assert_eq!(emitted_after.text, fresh_emitted.text);
+}
+
+#[test]
 fn portable_lir_lowers_and_runs_enums_payload_unions_shared_fields_and_type_patterns() {
     let source = r#"+++ toml
 locale = "en"

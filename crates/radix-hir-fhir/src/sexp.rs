@@ -891,7 +891,9 @@ mod module_test;
 
 mod envelope;
 pub use envelope::{
-    decode_sexp, decode_sexp_with_external_defs, encode_bfab, encode_sexp, encode_sexp_compact,
+    KernelNeutralFactsWire, KernelWideIntermediateWire, decode_sexp,
+    decode_sexp_with_external_defs, decode_sexp_with_external_defs_and_kernel_facts,
+    decode_sexp_with_kernel_facts, encode_bfab, encode_sexp, encode_sexp_compact,
 };
 
 #[cfg(test)]

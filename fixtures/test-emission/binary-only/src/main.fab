@@ -1,0 +1,17 @@
+import from "norma:console"
+
+# Binary-only package with zero @ public library exports.
+fn banner() → string {
+    return "binary-only ok"
+}
+
+main {
+    console.out ⇇ "§\n"(banner())
+}
+
++++ faber test
+describe "binary-only co-located" {
+    test "runs co-located test in binary-only package" {
+        assert 10 - 3 ≡ 7
+    }
+}

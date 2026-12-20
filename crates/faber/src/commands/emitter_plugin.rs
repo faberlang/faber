@@ -1689,29 +1689,57 @@ fn emit_with_artifact(
     };
 
     #[cfg(feature = "hir-fhir")]
-    let wasm_fragment_cache_dir = deferred_preflight
+    let wasm_fragment_session = deferred_preflight
         .filter(|_| {
             cache_mode == Some(radix::program::ir_cache::CacheControlMode::Enabled)
                 && caps.package_module_digests
                 && input != "-"
         })
-        .and_then(|_| output_cache_context.as_ref())
-        .and_then(|(emitter_sha256, _)| {
+        .and_then(|route| {
+            let (emitter_sha256, _) = output_cache_context.as_ref()?;
             let input_path = faber_cli::package::absolutize_path(Path::new(input));
             let spec = faber_cli::package::discover_package(&input_path).ok()?;
-            Some(
-                super::ir_cache_driver::cache_store_root(&spec.package_root)
-                    .join("wasm-fragments")
-                    .join(emitter_sha256.as_str()),
+            let cache_root = super::ir_cache_driver::cache_store_root(&spec.package_root);
+            let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
+            let protected_route = match route {
+                radix::program::ir_cache::PackageRouteKind::Build => {
+                    radix::program::ir_cache::V2HeadRoute::wasm_build()
+                }
+                radix::program::ir_cache::PackageRouteKind::Emit => {
+                    radix::program::ir_cache::V2HeadRoute::wasm_emit()
+                }
+                radix::program::ir_cache::PackageRouteKind::Other => {
+                    radix::program::ir_cache::V2HeadRoute::default_route()
+                }
+            };
+            super::ir_cache_wasm_fragments::WasmFragmentSession::open(
+                &cache_root,
+                emitter_sha256.as_str(),
+                budget,
+                protected_route,
             )
+            .map(|session| (emitter_sha256.clone(), session))
         });
     let mut command = Command::new(&path);
     command.env_remove(phase_counts::ENV_VAR);
     #[cfg(feature = "hir-fhir")]
-    if let Some(dir) = &wasm_fragment_cache_dir {
-        command.env("FABER_WASM_FRAGMENT_CACHE_DIR", dir);
+    if let Some((_, session)) = &wasm_fragment_session {
+        command.env(
+            super::ir_cache_wasm_fragments::WASM_FRAGMENT_CACHE_DIR_ENV,
+            session.read_dir(),
+        );
+        command.env(
+            super::ir_cache_wasm_fragments::WASM_FRAGMENT_STAGE_DIR_ENV,
+            session.stage_dir(),
+        );
+        command.env(
+            super::ir_cache_wasm_fragments::WASM_FRAGMENT_MAX_STAGE_BYTES_ENV,
+            session.max_stage_bytes().to_string(),
+        );
     } else {
-        command.env_remove("FABER_WASM_FRAGMENT_CACHE_DIR");
+        command.env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_CACHE_DIR_ENV);
+        command.env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_STAGE_DIR_ENV);
+        command.env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_MAX_STAGE_BYTES_ENV);
         command.env_remove("FABER_WASM_FRAGMENT_STATS_FILE");
     }
     if cache_mode == Some(radix::program::ir_cache::CacheControlMode::Bypass) {
@@ -1785,6 +1813,18 @@ fn emit_with_artifact(
         ));
     }
     write_result.map_err(|error| format!("cannot write the plugin document: {error}"))?;
+    #[cfg(feature = "hir-fhir")]
+    if let Some((expected_emitter_sha256, session)) = wasm_fragment_session {
+        if super::ir_cache_output::compute_emitter_sha256(&path)
+            .ok()
+            .as_ref()
+            == Some(&expected_emitter_sha256)
+        {
+            drop(session.finish_and_publish());
+        } else {
+            drop(session);
+        }
+    }
     if let Some(dir) = build_dir.filter(|_| files) {
         let published =
             super::emitter_files::publish(dir, target, extension.unwrap_or_default(), &stdout)

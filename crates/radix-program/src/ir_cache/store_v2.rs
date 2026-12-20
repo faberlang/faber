@@ -91,7 +91,8 @@ use super::maintenance::{BlobFileEntry, is_older_or_equal_age};
 use super::store_v2_budget::{
     V2BudgetReservation, V2BudgetState, V2PendingReservation, collect_head_manifest_map,
     head_route_sort_key, read_budget_state_file, remove_dir_if_empty, remove_file_checked,
-    scan_heads_dir, scan_v2_store_entries, system_time_to_ms, write_budget_state_file,
+    remove_stage_dir_safe, scan_heads_dir, scan_v2_store_entries, system_time_to_ms,
+    write_budget_state_file,
 };
 use super::{
     ArtifactTier, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore, BlobStoreError,
@@ -127,6 +128,9 @@ pub const OUTPUTS_DIR_NAME: &str = "outputs";
 
 /// Directory under the v2 cache root holding emitter-scoped Wasm L3 fragments.
 pub const WASM_FRAGMENTS_DIR_NAME: &str = "wasm-fragments";
+
+/// Filename prefix for private per-invocation Wasm L3 fragment staging directories under `tmp/`.
+pub const WASM_FRAG_STAGE_DIR_PREFIX: &str = "wasm-frag-stage-";
 
 /// Filename of the lightweight cached byte-accounting and reservation ledger under the v2 root.
 pub const BUDGET_STATE_FILE_NAME: &str = "budget-state.json";
@@ -1044,7 +1048,7 @@ impl V2Store {
     /// No directories or lockfiles are created until a write or maintenance lock is acquired.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
-        let blobs = BlobStore::new(&root);
+        let blobs = BlobStore::new_v2(&root);
         Self { root, blobs }
     }
 
@@ -2230,7 +2234,9 @@ impl V2Store {
             .flat_map(|(_, digests)| digests.iter().cloned())
             .collect();
 
-        // 1. Remove stale staging files in tmp/ and outputs/tmp/.
+        // 1. Remove stale staging files in tmp/ and outputs/tmp/, plus orphaned
+        //    wasm-frag-stage-* directories (safe unconditionally while holding exclusive
+        //    lifetime.lock because live parents hold a shared lease).
         let mut tmp_files_removed = 0usize;
         for entry in snapshot.tmp_files.iter().chain(&snapshot.output_tmp_files) {
             if is_older_or_equal_age(entry.modified, now, budget.stale_tmp_age)
@@ -2239,6 +2245,12 @@ impl V2Store {
                 tmp_files_removed += 1;
                 bytes_after = bytes_after.saturating_sub(entry.byte_len);
             }
+        }
+        for stage_dir in &snapshot.stage_dirs {
+            let (removed_count, removed_bytes) =
+                remove_stage_dir_safe(&stage_dir.path, &canonical_root)?;
+            tmp_files_removed = tmp_files_removed.saturating_add(removed_count);
+            bytes_after = bytes_after.saturating_sub(removed_bytes);
         }
 
         // 2. Remove unreferenced generation manifests oldest-first.
@@ -2582,6 +2594,12 @@ impl V2Store {
                 tmp_files_removed += 1;
                 bytes_after = bytes_after.saturating_sub(entry.byte_len);
             }
+        }
+        for stage_dir in &snapshot.stage_dirs {
+            let (removed_count, removed_bytes) =
+                remove_stage_dir_safe(&stage_dir.path, &canonical_root)?;
+            tmp_files_removed = tmp_files_removed.saturating_add(removed_count);
+            bytes_after = bytes_after.saturating_sub(removed_bytes);
         }
 
         if snapshot.budget_state_bytes > 0 && remove_file_checked(&self.budget_state_path())? {

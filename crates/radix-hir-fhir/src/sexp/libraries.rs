@@ -86,6 +86,11 @@ fn read_kind(value: &Sexp) -> Result<LibraryItemKind, HirArtifactError> {
 
 /// Encode library provenance in key order, including sorted export names.
 ///
+/// Retains the four legacy schema-169 Rust-runtime field slots on the wire
+/// (`nil`, `(methods)`, `nil`, `#f` for canonical HIR) until Canonical HIR
+/// `format 1` removes them; `reexports` carry target-neutral
+/// `<package>:<segment>/<segment>` identities.
+///
 /// # Errors
 /// Rejects invalid definition identities.
 pub fn encode_libraries(value: &LibraryRegistry) -> Result<Sexp, HirArtifactError> {

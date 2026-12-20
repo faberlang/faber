@@ -1,0 +1,30 @@
+@ public
+class Vault {
+    @ private
+    mut int secret
+    let int version
+
+    fn reveal() → int {
+        return self.secret
+    }
+}
+
+@ public
+fn create_vault(int initial) → Vault {
+    return Vault { secret ← initial, version ← 1 }
+}
+
+@ public
+fn read_version(Vault v) → int {
+    return v.version
+}
+
++++ faber test
+describe "co-located vault privacy" {
+    test "accesses public functions and private class members of its owner" {
+        let Vault v ← create_vault(42)
+        assert read_version(v) ≡ 1
+        assert v.secret ≡ 42
+        assert v.reveal() ≡ 42
+    }
+}
