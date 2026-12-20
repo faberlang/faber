@@ -2229,9 +2229,9 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     let _ header ← hir.find_child_by_tag(tree, root, "header")
     let _ hks ← hir.kids_or_empty(tree, header)
 
-    if hks.length() ≢ 3 or hir.atom_text(tree, hks[1]) ≢ "168" then throw "unsupported HIR schema"
+    if hks.length() ≢ 3 or hir.atom_text(tree, hks[1]) ≢ "169" then throw "unsupported HIR schema"
 
-    if hir.atom_text(tree, hks[2]) ≢ "12781715962893059267" then throw "unsupported HIR shape"
+    if hir.atom_text(tree, hks[2]) ≢ "8636301201451487047" then throw "unsupported HIR shape"
 
     let _ module ← hir.find_child_by_tag(tree, root, "module")
     let _ mks ← hir.kids_or_empty(tree, module)

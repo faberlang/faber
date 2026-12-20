@@ -37,7 +37,7 @@ class BenchBfabVsCompactH6Test(unittest.TestCase):
             "package_omit_local_providers": True,
             "package_compact_hir": True,
             "package_bfab_versions": [1],
-            "schema_versions": {"hir": 168},
+            "schema_versions": {"hir": 169},
         }
         h6.validate_capabilities(good)
 

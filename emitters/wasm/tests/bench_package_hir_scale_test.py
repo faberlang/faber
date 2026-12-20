@@ -275,7 +275,7 @@ class MatrixEndToEndSmokeTest(unittest.TestCase):
                 '{"protocol_version":1,"target":"wasm","output_extension":"wasm",'
                 '"supports_package":true,"supports_build":true,'
                 '"package_omit_local_providers":true,"input_tiers":["hir"],'
-                '"schema_versions":{"hir":168}}\n'
+                '"schema_versions":{"hir":169}}\n'
                 'EOF\n'
                 "else\n"
                 '  printf "\\0asm\\1\\0\\0\\0"\n'

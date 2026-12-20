@@ -452,15 +452,17 @@ fn route_outcome(string fixture, envelope.Limits budget, string route) → strin
 # The two schema differences below project this fixture onto the pinned 161 slice.
 fn generated_provider_test() → void ⇥ envelope.HirError {
     let string original ← fs.read_file("provider.fhir") ⊥ ""
-    let string fixture ← original.replace("(header 164 17010403993399033230)", "(header 161 2274128918431553436)").replace("          (authored-wide-int " + "#nil)\n", "")
+    let string f12 ← "            " + "#false\n"
+    let string f18 ← "                  " + "#false\n"
+    let string fixture ← original.replace("(header 164 17010403993399033230)", "(header 161 2274128918431553436)").replace("          (authored-wide-int " + "#nil)\n", "").replace(f12 + "          )\n          " + "#nil\n", f12 + f12 + "          )\n          " + "#nil\n").replace(f18 + "                )\n                " + "#nil\n", f18 + f18 + "                )\n                " + "#nil\n")
     assert original.replace("(header 164 17010403993399033230)", "") ≢ original
     assert original.replace("          (authored-wide-int " + "#nil)\n", "") ≢ original
     let sexp.Limits wire_budget ← sexp.Limits { bytes = 65536, nodes = 32768, children = 32768, atom_bytes = 4096, depth = 128 }
     let envelope.Limits budget ← envelope.Limits { wire = wire_budget, sections = 10 }
     let envelope.Envelope artifact ← hir.decode(fixture ↦ list<b8>, envelope.OwnerId { value = 100 }, budget)
     # Cost of the actual projected bytes, not the schema-164 original.
-    assert (fixture ↦ list<b8>).length() ≡ 30309
-    assert artifact.tree.nodes.length() ≡ 2377
+    assert (fixture ↦ list<b8>).length() ≡ 30353
+    assert artifact.tree.nodes.length() ≡ 2379
     let module.Module decoded ← hir.decode_module(artifact, 1, 1)
     assert decoded.units.length() ≡ 2
     let module.Unit root ← decoded.units[0]
@@ -818,7 +820,7 @@ fn module_tests(string fixture, envelope.Limits budget) → void ⇥ envelope.Hi
     assert ¬ original_unit.entry_async
     let string names ← «(interner "Salve, Munde!" "f" "x" "norma:console" "print")»
     let string original ← «(interner "Salve, Munde!")»
-    let string function ← «(item 1 (def user 0) (annotations) (function "f" (type-params) (parameters (parameter (def user 1) "x" 1 owned » + "#false" + « » + "#false" + « » + "#nil" + « (span 0 0))) » + "#nil" + « 5 » + "#nil" + « » + "#nil" + « sync-finite (flags » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + «) » + "#nil" + «) (span 0 0))»
+    let string function ← «(item 1 (def user 0) (annotations) (function "f" (type-params) (parameters (parameter (def user 1) "x" 1 owned » + "#false" + « » + "#false" + « » + "#nil" + « (span 0 0))) » + "#nil" + « 5 » + "#nil" + « » + "#nil" + « sync-finite (flags » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + «) » + "#nil" + «) (span 0 0))»
     let string import_row ← «(item 2 (def user 2) (annotations) (import "norma:console" (private) (items (import-item (def user 3) "print" » + "#nil" + «)) » + "#true" + « » + "#nil" + «) (span 0 0))»
     let string source ← fixture.replace(original, names).replace("(items)\n    (\n      block", "(items " + function + " " + import_row + ")\n    (\n      block").replace("(module-bindings)", «(module-bindings (row (def user 2) "norma:console"))»).replace("(libraries (bindings) (items) (exports) (reexports))", «(libraries (bindings (binding (def user 2) (def user 2) (identity (builtin "norma") (path "console")) » + "#nil" + « (methods))) (items (item (def user 3) (def user 3) (identity (builtin "norma") (path "console")) "print" function » + "#false" + « » + "#false" + « » + "#nil" + « » + "#false" + «)) (exports) (reexports))»)
     let string library_binding ← «(binding (def user 2) (def user 2) (identity (builtin "norma") (path "console")) » + "#nil" + « (methods))»
@@ -1295,7 +1297,7 @@ fn module_tests(string fixture, envelope.Limits budget) → void ⇥ envelope.Hi
     assert module_outcome(field_source.replace("\"x\" 1", "\"x\" 999"), budget) ≡ "reference"
     assert module_outcome(field_source.replace("(def user 4)", "(def user 0)"), budget) ≡ "malformed"
     assert module_outcome(field_source.replace("\"x\" 1 " + "#nil", "\"x\" 1 bad"), budget) ≡ "malformed"
-    let string method ← «(method (def user 4) (function "f" (type-params) (parameters) » + "#nil" + " 1 " + "#nil" + " " + "#nil" + « sync-finite (flags » + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + ") " + "#nil" + «) (annotations) none (span 0 0))»
+    let string method ← «(method (def user 4) (function "f" (type-params) (parameters) » + "#nil" + " 1 " + "#nil" + " " + "#nil" + « sync-finite (flags » + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + ") " + "#nil" + «) (annotations) none (span 0 0))»
     let string method_source ← struct_source.replace("(methods) (implements)", "(methods " + method + ") (implements)")
     let string method_block ← "(block (statements " + local_statement.replace("(def user 0)", "(def user 5)") + ") " + "#nil" + " (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil)"
     let string method_with_body ← method_source.replace("#nil sync-finite", method_block + " sync-finite")

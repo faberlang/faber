@@ -2,7 +2,7 @@
 
 Pure-Faber Commodore 64 BASIC V2 emitter plugin for the [Faber](https://github.com/faberlang/faber) compiler (`faber emit --target basic`).
 
-- **IR tiers:** HIR schema 168 (`+++ sexp hir`, type table, interner, display tokens) + MIR schema 2 (`+++ sexp mir`, serialized MIR program, with `mir_options.range_guard_i64_edges = false`), parsed via `norma:sexp` and `norma:emitter`
+- **IR tiers:** HIR schema 169 (`+++ sexp hir`, type table, interner, display tokens) + MIR schema 2 (`+++ sexp mir`, serialized MIR program, with `mir_options.range_guard_i64_edges = false`), parsed via `norma:sexp` and `norma:emitter`
 - **Dependencies:** Zero Rust crates; pure Faber targeting Cranelift (`clif` / `fsh`)
 - **Output:** Line-numbered Commodore 64 BASIC V2 listings (enforcing the 63999 line limit and 80-character line width), with single-use temporary folding, constant inlining, rank-1/rank-2 tensors, and exact base-256 limb arithmetic emitted on demand for widened integer intermediates. Canonical `norma:console` `print` calls are accepted; legacy `print`/Output lowering is retired in HIR 167.
 

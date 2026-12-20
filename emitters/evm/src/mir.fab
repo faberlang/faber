@@ -22,7 +22,7 @@ const int DEF_BASE_PROVIDER = 2147479552
 const int DEF_BASE_COMPANION = 2147483648
 
 @ public
-const int HIR_SCHEMA_VERSION = 168
+const int HIR_SCHEMA_VERSION = 169
 
 @ public
 fn head_sym(sexp.Tree tree, int id) → string {
