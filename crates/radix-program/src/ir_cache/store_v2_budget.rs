@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use super::blob_envelope::{BlobEnvelopeLimits, decode_v2_to_vec};
 use super::generation_store::{
     ReadFileState, StagingGuard, create_staging_file, read_contained_regular_utf8,
-    sync_dir_best_effort, verify_staged_descriptor,
+    verify_staged_descriptor,
 };
 use super::maintenance::{
     BlobFileEntry, FileEntry, GenerationFileEntry, check_contained_dir,
@@ -404,9 +404,6 @@ pub(super) fn write_budget_state_file(
     tmp_file
         .flush()
         .map_err(|error| V2StoreError::io(&tmp_path, "flush staging budget state", &error))?;
-    tmp_file
-        .sync_all()
-        .map_err(|error| V2StoreError::io(&tmp_path, "sync staging budget state", &error))?;
     verify_staged_descriptor(&mut tmp_file, &tmp_path, &expected_digest)
         .map_err(V2StoreError::from_generation_error)?;
     drop(tmp_file);
@@ -414,7 +411,6 @@ pub(super) fn write_budget_state_file(
     fs::rename(&tmp_path, &target_path)
         .map_err(|error| V2StoreError::io(&target_path, "rename staging budget state", &error))?;
     guard.disarm();
-    sync_dir_best_effort(root);
     Ok(())
 }
 

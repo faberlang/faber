@@ -12,14 +12,23 @@
 //! Isolation & fail-closed invariants:
 //! - Lives in a dedicated `outputs/` subtree beside `generations/` so `GenerationManifest`'s
 //!   HIR-only / no-`\0asm` invariant and `collect_garbage` reachability stay completely intact.
+//! - Uses [`radix::program::ir_cache::BlobDurability::DisposableCache`] (zero `sync_all` / `sync_data` calls) while
+//!   strictly preserving publication order: immutable blobs -> record blob -> index pointer via
+//!   atomic `create_new` staging and `rename`.
 //! - Both the [`EmittedOutputRecord`] metadata JSON and every emitted file blob (or `build-files`
 //!   JSON stdout blob) are stored as immutable content-addressed blobs verified via
-//!   [`BlobStore::read_verified`] before any output file is written.
-//! - The index pointer `outputs/index/<output_key_digest>.json` is written atomically via
-//!   `create_new` staging, `sync_all`, and `rename` only after all referenced blobs succeed.
-//! - Any missing, symlinked, escaping, mismatched, or corrupt index/record/blob fails closed to
-//!   a normal miss (never returning unverified bytes and never failing a valid build on cache I/O
-//!   errors).
+//!   [`BlobStore::read_verified`] before any output file is materialized.
+//! - Materializing L1 outputs attempts an independent copy-on-write clone (`clonefile` with
+//!   `CLONE_NOFOLLOW` on macOS APFS, `ioctl(FICLONE)` on Linux) and verifies the clone's digest
+//!   and distinct inode, falling back cleanly to a verified regular copy. Cache blobs are
+//!   **never** hardlinked to mutable user outputs.
+//! - Any missing, zero-byte, torn, symlinked, escaping, mismatched, or corrupt index/record/blob
+//!   fails closed to a normal miss (never returning unverified bytes and never failing a valid
+//!   build on cache I/O errors).
+//!
+//! **Trust boundary:** Integrity digests protect against accidental corruption, truncation, and
+//! reordered persistence inside a trusted local checkout; they do not protect against an
+//! adversary with write access to the checkout or cache directory.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
@@ -348,6 +357,8 @@ impl OutputIndexPointer {
 pub(super) struct VerifiedEmittedOutput {
     pub(super) record: EmittedOutputRecord,
     pub(super) files: Vec<(EmittedOutputFile, Vec<u8>)>,
+    /// Verified source blob paths matching `files` 1:1 for independent CoW clone materialization.
+    pub(super) source_blob_paths: Vec<PathBuf>,
     pub(super) bundle_stdout: Option<Vec<u8>>,
 }
 
@@ -441,6 +452,7 @@ pub(super) fn try_load_verified_output(
     record.verify_integrity(key)?;
 
     let mut verified_files = Vec::with_capacity(record.files.len());
+    let mut source_blob_paths = Vec::with_capacity(record.files.len());
     for file_record in &record.files {
         let bytes = match blob_store
             .read_verified(&file_record.digest)
@@ -454,7 +466,11 @@ pub(super) fn try_load_verified_output(
                 ));
             }
         };
+        let blob_path = blob_store
+            .blob_path(&file_record.digest.sha256)
+            .map_err(|err| err.to_string())?;
         verified_files.push((file_record.clone(), bytes));
+        source_blob_paths.push(blob_path);
     }
 
     let bundle_stdout = match &record.bundle_stdout {
@@ -475,6 +491,7 @@ pub(super) fn try_load_verified_output(
     Ok(Some(VerifiedEmittedOutput {
         record,
         files: verified_files,
+        source_blob_paths,
         bundle_stdout,
     }))
 }
@@ -915,9 +932,13 @@ pub(super) fn materialize_build_output(
                 "cached emitted output record has no primary artifact",
             )
         })?;
-    for (meta, bytes) in &verified.files {
+    for (idx, (meta, bytes)) in verified.files.iter().enumerate() {
         let dest = build_dir.join(&meta.rel_path);
-        write_file_atomically(&dest, bytes, meta.unix_mode)?;
+        let source = verified
+            .source_blob_paths
+            .get(idx)
+            .map(|path| (path.as_path(), &meta.digest));
+        materialize_file_atomically(&dest, source, bytes, meta.unix_mode)?;
     }
     Ok(build_dir.join(primary_rel))
 }
@@ -927,14 +948,18 @@ pub(super) fn materialize_emit_output(
     verified: &VerifiedEmittedOutput,
     output: Option<&Path>,
 ) -> Result<(), Failure> {
-    let (_meta, bytes) = verified.files.first().ok_or_else(|| {
+    let (meta, bytes) = verified.files.first().ok_or_else(|| {
         Failure::new(
             faber_cli::exit_status::DATA_ERROR,
             "cached emit output record has no artifact",
         )
     })?;
     if let Some(path) = output {
-        write_file_atomically(path, bytes, None)
+        let source = verified
+            .source_blob_paths
+            .first()
+            .map(|blob_path| (blob_path.as_path(), &meta.digest));
+        materialize_file_atomically(path, source, bytes, None)
     } else {
         std::io::stdout().write_all(bytes).map_err(|error| {
             Failure::new(
@@ -943,6 +968,261 @@ pub(super) fn materialize_emit_output(
             )
         })
     }
+}
+
+enum CowCloneStatus {
+    Cloned,
+    RetryName,
+    Fallback,
+}
+
+/// Attempt to materialize an independent copy-on-write clone of `src_path` at `tmp_path`,
+/// verifying distinct inode identity and digest integrity before returning [`CowCloneStatus::Cloned`].
+///
+/// Never creates hardlinks between cache blobs and mutable user outputs.
+#[cfg(target_os = "macos")]
+fn try_cow_clone_to_temp(
+    src_path: &Path,
+    tmp_path: &Path,
+    expected: &PayloadDigest,
+    unix_mode: Option<u32>,
+) -> CowCloneStatus {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    const CLONE_NOFOLLOW: u32 = 0x0001;
+    unsafe extern "C" {
+        fn clonefile(src: *const libc::c_char, dst: *const libc::c_char, flags: u32)
+        -> libc::c_int;
+    }
+
+    let Ok(src_meta) = fs::symlink_metadata(src_path) else {
+        return CowCloneStatus::Fallback;
+    };
+    if src_meta.file_type().is_symlink()
+        || !src_meta.file_type().is_file()
+        || src_meta.len() != expected.byte_len
+    {
+        return CowCloneStatus::Fallback;
+    }
+    let Ok(src_c) = CString::new(src_path.as_os_str().as_bytes()) else {
+        return CowCloneStatus::Fallback;
+    };
+    let Ok(tmp_c) = CString::new(tmp_path.as_os_str().as_bytes()) else {
+        return CowCloneStatus::Fallback;
+    };
+
+    // SAFETY: Both pointers reference valid NUL-terminated `CString` buffers for the duration of
+    // the call, and `CLONE_NOFOLLOW` prevents following a symlink at `src_path`.
+    let rc = unsafe { clonefile(src_c.as_ptr(), tmp_c.as_ptr(), CLONE_NOFOLLOW) };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        return if err.kind() == ErrorKind::AlreadyExists {
+            CowCloneStatus::RetryName
+        } else {
+            CowCloneStatus::Fallback
+        };
+    }
+
+    let mut guard = StagingCleanup {
+        path: tmp_path.to_path_buf(),
+        active: true,
+    };
+
+    let Ok(mut tmp_file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(tmp_path)
+    else {
+        return CowCloneStatus::Fallback;
+    };
+    let Ok(tmp_meta) = tmp_file.metadata() else {
+        return CowCloneStatus::Fallback;
+    };
+    // Refuse shared inode identity or read-only cloned blobs when default writable mode is expected.
+    if !tmp_meta.file_type().is_file()
+        || (tmp_meta.dev() == src_meta.dev() && tmp_meta.ino() == src_meta.ino())
+        || tmp_meta.len() != expected.byte_len
+        || (unix_mode.is_none() && tmp_meta.permissions().readonly())
+    {
+        return CowCloneStatus::Fallback;
+    }
+    if !verify_reader_matches_digest(&mut tmp_file, expected) {
+        return CowCloneStatus::Fallback;
+    }
+    drop(tmp_file);
+
+    if let Some(mode) = unix_mode
+        && fs::set_permissions(tmp_path, fs::Permissions::from_mode(mode)).is_err()
+    {
+        return CowCloneStatus::Fallback;
+    }
+    guard.active = false;
+    CowCloneStatus::Cloned
+}
+
+#[cfg(target_os = "linux")]
+fn try_cow_clone_to_temp(
+    src_path: &Path,
+    tmp_path: &Path,
+    expected: &PayloadDigest,
+    unix_mode: Option<u32>,
+) -> CowCloneStatus {
+    use std::io::{Seek, SeekFrom};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    use std::os::unix::io::AsRawFd;
+
+    // `_IOW(0x94, 9, int)` from `<linux/fs.h>`.
+    const FICLONE: u32 = 0x4004_9409;
+
+    let Ok(src_file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(src_path)
+    else {
+        return CowCloneStatus::Fallback;
+    };
+    let Ok(src_meta) = src_file.metadata() else {
+        return CowCloneStatus::Fallback;
+    };
+    if !src_meta.file_type().is_file() || src_meta.len() != expected.byte_len {
+        return CowCloneStatus::Fallback;
+    }
+
+    let mut tmp_file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(tmp_path)
+    {
+        Ok(file) => file,
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => return CowCloneStatus::RetryName,
+        Err(_) => return CowCloneStatus::Fallback,
+    };
+    let mut guard = StagingCleanup {
+        path: tmp_path.to_path_buf(),
+        active: true,
+    };
+
+    // SAFETY: Both `tmp_file` and `src_file` are open regular file descriptors owned by this
+    // function; `FICLONE` takes `src_fd` by value as its single argument.
+    #[allow(clippy::cast_possible_wrap)]
+    // WHY: musl defines `libc::Ioctl` as `c_int`, glibc as `c_ulong`.
+    let rc = unsafe {
+        libc::ioctl(
+            tmp_file.as_raw_fd(),
+            FICLONE as libc::Ioctl,
+            src_file.as_raw_fd(),
+        )
+    };
+    if rc != 0 {
+        return CowCloneStatus::Fallback;
+    }
+
+    let Ok(tmp_meta) = tmp_file.metadata() else {
+        return CowCloneStatus::Fallback;
+    };
+    if !tmp_meta.file_type().is_file()
+        || (tmp_meta.dev() == src_meta.dev() && tmp_meta.ino() == src_meta.ino())
+        || tmp_meta.len() != expected.byte_len
+        || (unix_mode.is_none() && tmp_meta.permissions().readonly())
+    {
+        return CowCloneStatus::Fallback;
+    }
+    if tmp_file.seek(SeekFrom::Start(0)).is_err()
+        || !verify_reader_matches_digest(&mut tmp_file, expected)
+    {
+        return CowCloneStatus::Fallback;
+    }
+    if let Some(mode) = unix_mode
+        && tmp_file
+            .set_permissions(fs::Permissions::from_mode(mode))
+            .is_err()
+    {
+        return CowCloneStatus::Fallback;
+    }
+    drop(tmp_file);
+    guard.active = false;
+    CowCloneStatus::Cloned
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn try_cow_clone_to_temp(
+    _src_path: &Path,
+    _tmp_path: &Path,
+    _expected: &PayloadDigest,
+    _unix_mode: Option<u32>,
+) -> CowCloneStatus {
+    CowCloneStatus::Fallback
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn verify_reader_matches_digest(reader: &mut impl Read, expected: &PayloadDigest) -> bool {
+    let mut hasher = handroll::Sha256::new();
+    let mut buf = [0u8; HASH_READ_BUFFER_LEN];
+    let mut total = 0u64;
+    loop {
+        let Ok(read) = reader.read(&mut buf) else {
+            return false;
+        };
+        if read == 0 {
+            break;
+        }
+        total = total.saturating_add(read as u64);
+        if total > expected.byte_len {
+            return false;
+        }
+        hasher.update(&buf[..read]);
+    }
+    total == expected.byte_len && hasher.finalize_hex() == expected.sha256.as_str()
+}
+
+fn materialize_file_atomically(
+    dest: &Path,
+    cow_source: Option<(&Path, &PayloadDigest)>,
+    bytes: &[u8],
+    unix_mode: Option<u32>,
+) -> Result<(), Failure> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::CANT_CREATE,
+            format!("cannot create `{}`: {error}", parent.display()),
+        )
+    })?;
+
+    if let Some((src_path, expected)) = cow_source {
+        let pid = std::process::id();
+        for _ in 0..MAX_TEMP_CREATE_ATTEMPTS {
+            let seq = INDEX_STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
+            let candidate = parent.join(format!(".faber-emit-{pid}-{seq}.tmp"));
+            match try_cow_clone_to_temp(src_path, &candidate, expected, unix_mode) {
+                CowCloneStatus::Cloned => {
+                    let mut guard = StagingCleanup {
+                        path: candidate.clone(),
+                        active: true,
+                    };
+                    fs::rename(&candidate, dest).map_err(|error| {
+                        Failure::new(
+                            faber_cli::exit_status::CANT_CREATE,
+                            format!("cannot publish `{}`: {error}", dest.display()),
+                        )
+                    })?;
+                    guard.active = false;
+                    phase_counts::record_persisted_write();
+                    return Ok(());
+                }
+                CowCloneStatus::RetryName => continue,
+                CowCloneStatus::Fallback => break,
+            }
+        }
+    }
+
+    write_file_atomically(dest, bytes, unix_mode)
 }
 
 fn write_file_atomically(dest: &Path, bytes: &[u8], unix_mode: Option<u32>) -> Result<(), Failure> {
@@ -1286,22 +1566,12 @@ fn write_index_atomically(
     tmp_file
         .flush()
         .map_err(|err| format!("flush staging index: {err}"))?;
-    tmp_file
-        .sync_all()
-        .map_err(|err| format!("sync staging index: {err}"))?;
     drop(tmp_file);
 
     ensure_contained_dir(outputs_root, &canonical_root, OUTPUT_INDEX_DIR_NAME)?;
     fs::rename(&tmp_path, &final_path).map_err(|err| format!("publish output index: {err}"))?;
     guard.active = false;
-    sync_dir_best_effort(&index_dir);
     Ok(())
-}
-
-fn sync_dir_best_effort(dir: &Path) {
-    if let Ok(handle) = File::open(dir) {
-        drop(handle.sync_all());
-    }
 }
 
 fn hash_len_prefixed_str(hasher: &mut handroll::Sha256, value: &str) {

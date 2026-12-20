@@ -16,12 +16,13 @@ use super::{
     clean_legacy_v1_store, inspect_legacy_v1_store,
 };
 use crate::ir_cache::{
-    BlobReadOutcome, COMMIT_LOCK_FILE_NAME, CommitOutcome, DerivationKey, EntryMetadata,
-    GenerationManifest, GenerationStore, HeadPointer, HirInitMode, LogicalModuleId,
-    MaintenanceError, MergeConflictPolicy, ModuleArtifactRecord, PINS_DIR_NAME, PackageInstanceId,
-    PackageLinkRecord, PayloadEncoding, ProviderCarriageMode, STORE_RELATIVE_ROOT,
-    STORE_SCHEMA_VERSION, Sha256Hex, StorageBudget, StoreContractError, TierPolicy, TierProfile,
-    budget_overshoot_limit,
+    BlobDurability, BlobReadOutcome, BlobStore, BlobStoreError, COMMIT_LOCK_FILE_NAME,
+    CommitOutcome, DerivationKey, EntryMetadata, GENERATIONS_DIR_NAME, GenerationManifest,
+    GenerationStore, HeadPointer, HirInitMode, LogicalModuleId, MaintenanceError,
+    MergeConflictPolicy, ModuleArtifactRecord, PINS_DIR_NAME, PackageInstanceId, PackageLinkRecord,
+    PayloadDigest, PayloadEncoding, ProviderCarriageMode, STORE_RELATIVE_ROOT,
+    STORE_SCHEMA_VERSION, Sha256Hex, StorageBudget, StoreContractError, TMP_DIR_NAME, TierPolicy,
+    TierProfile, budget_overshoot_limit,
 };
 
 fn make_v2_store() -> (TempDir, V2Store) {
@@ -1073,9 +1074,9 @@ fn atomic_budget_admission_prevents_double_claim_and_skips_oversize() {
     ));
     assert!(store.head_path_for(&V2HeadRoute::wasm_build()).is_file());
 
-    // Concurrent writers racing for 700 bytes each inside a 1500-byte budget (with existing
-    // metadata bytes): at most 1 or 2 may succeed, and the sum of admitted bytes + baseline
-    // never exceeds `max_bytes`.
+    // Concurrent writers racing for 700 bytes each inside a 1200-byte headroom budget:
+    // keep admitted reservations alive until all racers have completed their attempt so we
+    // assert true simultaneous admission rather than relying on a fixed sleep window.
     let base_bytes = store.measure_bytes_if_exists().expect("base bytes");
     let race_max = base_bytes + 1200;
     let race_budget = StorageBudget::new(race_max, Duration::ZERO);
@@ -1318,6 +1319,235 @@ fn gc_and_clean_reap_orphaned_wasm_fragment_stage_dirs_safely() {
     assert_eq!(clean_report.tmp_files_removed, 1);
     assert!(!stage_for_clean.exists());
     assert!(outside_file.is_file());
+}
+
+fn strip_line_comments(source: &str) -> String {
+    source
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") {
+                ""
+            } else {
+                line.split("//").next().unwrap_or(line)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn v2_disposable_paths_have_zero_sync_calls_while_exports_retain_sync_all() {
+    let (_dir, store) = make_v2_store();
+    assert_eq!(store.blobs().durability(), BlobDurability::DisposableCache);
+
+    let legacy_blobs = BlobStore::new(store.root().join("legacy-check"));
+    assert_eq!(legacy_blobs.durability(), BlobDurability::Durable);
+
+    let store_v2_code = strip_line_comments(include_str!("store_v2.rs"));
+    let store_v2_budget_code = strip_line_comments(include_str!("store_v2_budget.rs"));
+    for (name, code) in [
+        ("store_v2.rs", &store_v2_code),
+        ("store_v2_budget.rs", &store_v2_budget_code),
+    ] {
+        assert!(
+            !code.contains("sync_all("),
+            "{name} must not call sync_all() on disposable v2 cache writes"
+        );
+        assert!(
+            !code.contains("sync_data("),
+            "{name} must not call sync_data() on disposable v2 cache writes"
+        );
+        assert!(
+            !code.contains("sync_dir_best_effort("),
+            "{name} must not call sync_dir_best_effort() on disposable v2 cache writes"
+        );
+    }
+
+    let blob_store_code = strip_line_comments(include_str!("blob_store.rs"));
+    assert!(
+        blob_store_code.contains("BlobDurability::Durable"),
+        "blob_store.rs must gate sync calls behind BlobDurability::Durable"
+    );
+
+    let dual_export_code = strip_line_comments(include_str!("dual_export.rs"));
+    let standalone_export_code = strip_line_comments(include_str!("standalone_export.rs"));
+    assert!(
+        dual_export_code.contains("sync_all("),
+        "dual_export.rs must retain sync_all() for user-facing exports"
+    );
+    assert!(
+        standalone_export_code.contains("sync_all("),
+        "standalone_export.rs must retain sync_all() for user-facing exports"
+    );
+}
+
+#[test]
+fn v2_crash_states_and_reordered_persistence_fail_closed_to_miss() {
+    let (_dir, store) = make_v2_store();
+    let pkg = app_package();
+    let route = V2HeadRoute::wasm_build();
+    let art = make_artifact_v2(
+        &store,
+        &pkg,
+        "src/main.fab",
+        hir_profile(),
+        b"q4-crash-deriv",
+        b"q4-crash-payload-bytes",
+    );
+    let manifest = build_manifest(&pkg, b"q4-crash-inputs", vec![art.clone()], vec![]);
+    let commit = store
+        .commit_generation_for(&route, &manifest)
+        .expect("commit baseline generation");
+
+    let head_path = store.heads_dir().join(route.file_name());
+    let manifest_path = store
+        .generations_dir()
+        .join(format!("{}.json", commit.generation_id.as_str()));
+    let blob_path = store
+        .blobs()
+        .blob_path(&art.payload_digest.sha256)
+        .expect("blob path");
+
+    let orig_head = fs::read(&head_path).expect("read head");
+    let orig_manifest = fs::read(&manifest_path).expect("read manifest");
+    let orig_blob = fs::read(&blob_path).expect("read blob");
+
+    // Baseline warm read succeeds.
+    assert!(matches!(
+        store.open_snapshot_for(&route).expect("baseline open"),
+        V2OpenOutcome::Hit(_)
+    ));
+
+    // 1. Zero-byte and truncated head pointer.
+    for broken in [&b""[..], &orig_head[..orig_head.len() / 2]] {
+        fs::write(&head_path, broken).expect("corrupt head");
+        assert!(matches!(
+            store.open_snapshot_for(&route).expect("open broken head"),
+            V2OpenOutcome::Miss(V2MissReason::InvalidHead { .. })
+        ));
+    }
+    fs::write(&head_path, &orig_head).expect("restore head");
+
+    // 2. Reordered persistence: head present, manifest missing / zero-byte / truncated.
+    fs::remove_file(&manifest_path).expect("remove manifest");
+    assert!(matches!(
+        store
+            .open_snapshot_for(&route)
+            .expect("open missing manifest"),
+        V2OpenOutcome::Miss(V2MissReason::MissingManifest { .. })
+    ));
+    for broken in [&b""[..], &orig_manifest[..orig_manifest.len() / 2]] {
+        fs::write(&manifest_path, broken).expect("corrupt manifest");
+        assert!(matches!(
+            store
+                .open_snapshot_for(&route)
+                .expect("open broken manifest"),
+            V2OpenOutcome::Miss(V2MissReason::InvalidManifest { .. })
+        ));
+    }
+    fs::write(&manifest_path, &orig_manifest).expect("restore manifest");
+
+    // 3. Reordered persistence: head + manifest present, blob missing / zero-byte / truncated / bit-flipped.
+    fs::remove_file(&blob_path).expect("remove blob");
+    assert!(matches!(
+        store.open_snapshot_for(&route).expect("open missing blob"),
+        V2OpenOutcome::Miss(V2MissReason::InvalidBlob { .. })
+    ));
+    let mut flipped = orig_blob.clone();
+    flipped[0] ^= 0xff;
+    for broken in [&b""[..], &orig_blob[..orig_blob.len() / 2], &flipped[..]] {
+        fs::write(&blob_path, broken).expect("corrupt blob");
+        assert!(matches!(
+            store.open_snapshot_for(&route).expect("open broken blob"),
+            V2OpenOutcome::Miss(V2MissReason::InvalidBlob { .. })
+        ));
+    }
+    fs::write(&blob_path, &orig_blob).expect("restore blob");
+
+    // Clean restoration returns a hit again.
+    assert!(matches!(
+        store.open_snapshot_for(&route).expect("restored open"),
+        V2OpenOutcome::Hit(_)
+    ));
+}
+
+#[test]
+fn v2_disposable_blob_publish_rejects_short_or_corrupt_bytes_without_partial_target() {
+    let (_dir, store) = make_v2_store();
+    let good = b"good-v2-blob-payload";
+    let expected = PayloadDigest::compute(good, PayloadEncoding::Text);
+    let truncated = &good[..good.len() / 2];
+
+    let err = store
+        .publish_blob(&expected, truncated)
+        .expect_err("truncated payload must be rejected");
+    assert!(matches!(
+        err,
+        V2StoreError::BlobStore(BlobStoreError::LengthMismatch { .. })
+    ));
+    let blob_path = store
+        .blobs()
+        .blob_path(&expected.sha256)
+        .expect("blob path");
+    assert!(!blob_path.exists());
+    assert_eq!(count_files_with_ext(&store.blobs().tmp_dir(), "tmp"), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn v2_staging_failure_leaves_existing_head_intact_and_no_partial_target() {
+    let (_dir, store) = make_v2_store();
+    let pkg = app_package();
+    let route = V2HeadRoute::wasm_build();
+    let art1 = make_artifact_v2(
+        &store,
+        &pkg,
+        "src/main.fab",
+        hir_profile(),
+        b"q4-ro-v1",
+        b"q4-ro-payload-v1",
+    );
+    let manifest1 = build_manifest(&pkg, b"q4-ro-inputs-v1", vec![art1], vec![]);
+    let commit1 = store
+        .commit_generation_for(&route, &manifest1)
+        .expect("commit v1");
+    let head_path = store.heads_dir().join(route.file_name());
+    let orig_head = fs::read(&head_path).expect("read original head");
+
+    // Simulate staging failure (read-only tmp dir and generations dir) while committing v2.
+    let tmp_dir = store.root().join(TMP_DIR_NAME);
+    let gens_dir = store.root().join(GENERATIONS_DIR_NAME);
+    set_mode(&tmp_dir, 0o555);
+    set_mode(&gens_dir, 0o555);
+
+    let result = store.publish_blob_bytes(b"q4-ro-payload-v2", PayloadEncoding::Text);
+    if result.is_err() {
+        assert_eq!(count_files_with_ext(&tmp_dir, "tmp"), 0);
+    }
+
+    let art2 = make_artifact_v2(
+        &V2Store::new(store.root().join("other-scratch")),
+        &pkg,
+        "src/second.fab",
+        hir_profile(),
+        b"q4-ro-v2",
+        b"q4-ro-payload-v2",
+    );
+    let manifest2 = build_manifest(&pkg, b"q4-ro-inputs-v2", vec![art2], vec![]);
+    let commit2 = store.commit_generation_for(&route, &manifest2);
+    restore_tree_writable(store.root());
+
+    // Either running as root bypassed chmod, or commit failed cleanly without corrupting head1.
+    if commit2.is_err() {
+        assert_eq!(fs::read(&head_path).expect("head after failure"), orig_head);
+        assert_eq!(count_files_with_ext(&tmp_dir, "tmp"), 0);
+        let reopened = store.open_snapshot_for(&route).expect("reopen v1");
+        assert!(matches!(
+            reopened,
+            V2OpenOutcome::Hit(snap) if snap.manifest().generation_id == commit1.generation_id
+        ));
+    }
 }
 
 fn count_files_with_ext(root: &Path, ext: &str) -> usize {
