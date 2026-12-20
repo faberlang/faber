@@ -11,6 +11,7 @@
 
 use std::fmt;
 
+mod blob_envelope;
 mod blob_store;
 mod combined_invalidation;
 mod comptime_reads;
@@ -52,9 +53,17 @@ mod transport_reuse;
 #[cfg(feature = "hir-fhir")]
 mod unit_reconstruct;
 
+pub use blob_envelope::{
+    BlobCodec, BlobEnvelopeError, BlobEnvelopeHeader, BlobEnvelopeLimits, BlobStorageFormat,
+    DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UNCOMPRESSED_BYTES, ENVELOPE_FLAGS_NONE,
+    ENVELOPE_HEADER_LEN, ENVELOPE_MAGIC, ENVELOPE_SCHEMA_VERSION, MAX_ZSTD_WINDOW_LOG,
+    MIN_COMPRESS_INPUT_BYTES, PreparedV2Blob, ZSTD_COMPRESSION_LEVEL, decode_v2_header,
+    decode_v2_to_vec, encode_v2_envelope, inspect_v2_envelope_file, stream_decode_v2_reader,
+    validate_v2_header_bounds,
+};
 pub use blob_store::{
-    BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
-    BlobStoreError, BlobVerifyOutcome, TMP_DIR_NAME,
+    BLOB_EXTENSION, BLOBS_DIR_NAME, BlobDurability, BlobMissReason, BlobPublishOutcome,
+    BlobReadOutcome, BlobStore, BlobStoreError, BlobVerifyOutcome, TMP_DIR_NAME,
 };
 pub use combined_invalidation::{
     ALLOWLIST_SCHEMA_VERSION, AllowlistEntry, AllowlistLayer, ColdPathExclusion,
@@ -302,8 +311,8 @@ pub use store_v2::{
     ROUTE_RUN, ROUTE_TEST, ROUTE_WASM_BUILD, ROUTE_WASM_EMIT, STORE_V2_RELATIVE_ROOT,
     STORE_V2_SCHEMA_VERSION, V2CleanOutcome, V2CleanReport, V2GcOutcome, V2GcReport, V2HeadRoute,
     V2LockContentionStatus, V2LockProbe, V2MissReason, V2OpenOutcome, V2Snapshot,
-    V2SnapshotOutcome, V2SnapshotView, V2Store, V2StoreError, WASM_FRAGMENTS_DIR_NAME,
-    clean_legacy_v1_store, inspect_legacy_v1_store,
+    V2SnapshotOutcome, V2SnapshotView, V2Store, V2StoreError, WASM_FRAG_STAGE_DIR_PREFIX,
+    WASM_FRAGMENTS_DIR_NAME, clean_legacy_v1_store, inspect_legacy_v1_store,
 };
 pub use store_v2_budget::{
     ACCOUNTING_REFRESH_INTERVAL, MAX_TEMP_OVERSHOOT_BYTES_CAP, MAX_TEMP_OVERSHOOT_FRACTION_DENOM,

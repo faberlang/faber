@@ -113,6 +113,11 @@ mod ir_cache_transport;
 #[cfg(test)]
 #[path = "ir_cache_transport_test.rs"]
 mod ir_cache_transport_test;
+#[cfg(feature = "hir-fhir")]
+mod ir_cache_wasm_fragments;
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "ir_cache_wasm_fragments_test.rs"]
+mod ir_cache_wasm_fragments_test;
 mod ir_export;
 pub(crate) mod ir_view;
 pub(crate) mod library_links;

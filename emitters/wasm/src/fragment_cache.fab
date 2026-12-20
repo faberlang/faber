@@ -2,8 +2,13 @@
 locale = "en"
 
 +++ faber
-# Opt-in per-module lowered Wasm IR fragment cache (IR cache L3, #608).
-# Zero I/O when `FABER_WASM_FRAGMENT_CACHE_DIR` is unset or empty.
+# Opt-in per-module lowered Wasm IR fragment cache (IR cache L3, #608, #730).
+# Zero I/O when both `FABER_WASM_FRAGMENT_CACHE_DIR` and
+# `FABER_WASM_FRAGMENT_STAGE_DIR` are unset or empty.
+# `FABER_WASM_FRAGMENT_CACHE_DIR` is strictly read-only; newly lowered `.fwlf`
+# fragments are written solely to the private per-invocation
+# `FABER_WASM_FRAGMENT_STAGE_DIR` (capped by `FABER_WASM_FRAGMENT_MAX_STAGE_BYTES`
+# when set) for parent-owned validation and publication.
 # Keyed on `module_digest`, `canonical_key`, `sym_ctx_digest`, and format/HIR
 # schema versions; verified with a 128-bit trailer checksum, exact EOF, and
 # strict string-relocation bounds. Any mismatch or corruption fails closed.
@@ -90,6 +95,9 @@ class CacheStats {
 class FragmentCache {
     let bool enabled
     let string cache_dir
+    let string stage_dir
+    let int max_stage_bytes
+    mut int staged_bytes
     let string stats_file
     mut CacheStats stats
 }
@@ -643,15 +651,44 @@ fn empty_stats(bool enabled) → CacheStats {
 @ public
 fn open_fragment_cache() → FragmentCache {
     let string ∪ none dir_opt ← process.read_env("FABER_WASM_FRAGMENT_CACHE_DIR")
+    let string ∪ none stage_opt ← process.read_env("FABER_WASM_FRAGMENT_STAGE_DIR")
 
-    if dir_opt ⊨ none {
-        return FragmentCache { enabled ← false, cache_dir ← "", stats_file ← "", stats ← empty_stats(false) }
+    mut string cache_dir ← ""
+
+    if dir_opt ⊭ none {
+        let string dir ↤ dir_opt
+        cache_dir ← dir
     }
 
-    let string dir ↤ dir_opt
+    mut string stage_dir ← ""
 
-    if dir.length() ≡ 0 {
-        return FragmentCache { enabled ← false, cache_dir ← "", stats_file ← "", stats ← empty_stats(false) }
+    if stage_opt ⊭ none {
+        let string sd ↤ stage_opt
+        stage_dir ← sd
+    }
+
+    if cache_dir.length() ≡ 0 and stage_dir.length() ≡ 0 {
+        return FragmentCache {
+            enabled ← false,
+            cache_dir ← "",
+            stage_dir ← "",
+            max_stage_bytes ← 0,
+            staged_bytes ← 0,
+            stats_file ← "",
+            stats ← empty_stats(false)
+        }
+    }
+
+    mut int max_stage_bytes ← 0
+    let string ∪ none cap_opt ← process.read_env("FABER_WASM_FRAGMENT_MAX_STAGE_BYTES")
+
+    if cap_opt ⊭ none {
+        let string raw_cap ↤ cap_opt
+        let int parsed ↤ raw_cap ⊥ 0
+
+        if parsed ≻ 0 {
+            max_stage_bytes ← parsed
+        }
     }
 
     mut string stats_file ← ""
@@ -662,7 +699,15 @@ fn open_fragment_cache() → FragmentCache {
         stats_file ← sf
     }
 
-    return FragmentCache { enabled ← true, cache_dir ← dir, stats_file ← stats_file, stats ← empty_stats(true) }
+    return FragmentCache {
+        enabled ← true,
+        cache_dir ← cache_dir,
+        stage_dir ← stage_dir,
+        max_stage_bytes ← max_stage_bytes,
+        staged_bytes ← 0,
+        stats_file ← stats_file,
+        stats ← empty_stats(true)
+    }
 }
 
 fn fragment_path(string cache_dir, string module_digest) → string {
@@ -828,6 +873,11 @@ fn try_load_module_fragment(
 ) → ModuleFragment ∪ none {
     if ¬cache.enabled or ¬pkg.is_sha256_hex(module_digest) then return null
 
+    if cache.cache_dir.length() ≡ 0 {
+        cache.stats.misses ← cache.stats.misses + 1
+        return null
+    }
+
     let string path ← fragment_path(cache.cache_dir, module_digest)
 
     if ¬fs.exists(path) {
@@ -897,18 +947,25 @@ fn replay_fn_body(CachedFnBody fb, mb.WasmModule mod) → list<int> {
 
 @ public
 fn save_module_fragment(mut FragmentCache cache, ModuleFragment frag) → void {
-    if ¬cache.enabled or ¬pkg.is_sha256_hex(frag.module_digest) then return
-
-    if ¬ensure_dir_recursive(cache.cache_dir) then return
+    # Child processes never write directly into the shared read-only `cache_dir`;
+    # newly lowered fragments go solely into the private `stage_dir` (#730).
+    if ¬cache.enabled or cache.stage_dir.length() ≡ 0 or ¬pkg.is_sha256_hex(frag.module_digest) then return
 
     let list<int> encoded ← encode_fragment(frag)
+    let int byte_len ← encoded.length()
+
+    if cache.max_stage_bytes ≻ 0 and cache.staged_bytes + byte_len ≻ cache.max_stage_bytes then return
+
+    if ¬ensure_dir_recursive(cache.stage_dir) then return
+
     let list<b8> raw ← binary.to_b8_list(encoded)
-    let string dst ← fragment_path(cache.cache_dir, frag.module_digest)
+    let string dst ← fragment_path(cache.stage_dir, frag.module_digest)
     let string tmp ← «§.tmp-§»(dst, process.pid())
 
     do {
         fs.write_bytes(tmp, raw)
         fs.rename(tmp, dst)
+        cache.staged_bytes ← cache.staged_bytes + byte_len
         cache.stats.stored_modules ← cache.stats.stored_modules + 1
     }
     catch err {

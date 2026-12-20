@@ -2855,6 +2855,18 @@ functio copy_four(tensor<f32, [4]> input, varia tensor<u32, [4]> output) → vac
 
     let artifact = crate::hir::serialize::from_analyzed(&unit, "kernel-requirements", "kernel-requirements.fab");
     let text = serialize_text(&artifact);
+    let section_start = text
+        .find("kernel-requirements")
+        .and_then(|pos| text[..pos].rfind('('))
+        .expect("kernel-requirements section present");
+    let section_end = text[section_start..]
+        .find("(discard-exprs")
+        .expect("discard-exprs follows kernel-requirements");
+    let kernel_section = &text[section_start..section_start + section_end];
+    assert!(
+        !kernel_section.contains("mir-amd") && !kernel_section.contains("mir-metal"),
+        "canonical HIR kernel-requirements must omit hardcoded targets: {kernel_section}"
+    );
     let loaded = load_text(&text).expect("validate and load kernel requirements");
     assert_eq!(loaded.kernel_requirements, original);
 }
@@ -2897,7 +2909,10 @@ functio copy_four(tensor<f32, [4]> input, varia tensor<u32, [4]> output) → vac
     let mut condition = unit.kernel_requirements.kernels[0].target_reports[position].extent_conditions[0].clone();
     condition.range.minimum = KernelRangeExpr::Parameter(DefId(7));
     condition.range.maximum = KernelRangeExpr::Parameter(DefId(7));
-    unit.kernel_requirements.kernels[0].target_reports[position].extent_conditions = vec![condition];
+    // Extent conditions are target-neutral facts shared across every device row.
+    for report in &mut unit.kernel_requirements.kernels[0].target_reports {
+        report.extent_conditions = vec![condition.clone()];
+    }
     let original = unit.kernel_requirements.clone();
 
     let artifact = crate::hir::serialize::from_analyzed(&unit, "kernel-parameter", "kernel-parameter.fab");

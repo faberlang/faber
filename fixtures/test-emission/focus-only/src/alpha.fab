@@ -1,0 +1,10 @@
++++ faber test
+describe "alpha" {
+    test "focused case in alpha" only {
+        assert 1 + 1 ≡ 2
+    }
+
+    test "unfocused case in alpha must not run" {
+        assert false
+    }
+}

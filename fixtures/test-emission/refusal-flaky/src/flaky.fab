@@ -1,0 +1,6 @@
++++ faber test
+describe "refusal flaky" {
+    test "flaky retries are refused by name" flaky 2 {
+        assert true
+    }
+}

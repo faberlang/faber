@@ -338,9 +338,9 @@ fn map_cli_program(wire: CliProgramWire) -> crate::cli::CliProgram {
 /// type snapshot in the unit or a nested provider. No partially reconstructed module is returned
 /// on any error.
 pub fn load_hir_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
-    let artifact = radix_hir_fhir::decode_sexp(text)?;
+    let (artifact, neutral_facts) = radix_hir_fhir::decode_sexp_with_kernel_facts(text)?;
     portable_validity::check(&artifact)?;
-    reconstruct_unit(artifact)
+    reconstruct_unit_with_kernel_facts(artifact, &neutral_facts)
 }
 
 /// Decode and reconstruct a package unit from its S-expression payload.
@@ -348,8 +348,8 @@ pub fn load_hir_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
 /// # Errors
 /// Returns an error for invalid unit data or arena reconstruction.
 pub fn load_package_unit_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
-    let artifact = radix_hir_fhir::decode_sexp(text)?;
-    reconstruct_unit(artifact)
+    let (artifact, neutral_facts) = radix_hir_fhir::decode_sexp_with_kernel_facts(text)?;
+    reconstruct_unit_with_kernel_facts(artifact, &neutral_facts)
 }
 
 /// Decode and reconstruct a package unit against verified package-scoped external definitions.
@@ -367,9 +367,10 @@ pub fn load_package_unit_sexp_with_external_defs(
     text: &str,
     external_defs: &radix_hir_fhir::ExternalDefinitionMap,
 ) -> Result<AnalyzedModule, HirArtifactError> {
-    let artifact = radix_hir_fhir::decode_sexp_with_external_defs(text, external_defs)?;
+    let (artifact, neutral_facts) =
+        radix_hir_fhir::decode_sexp_with_external_defs_and_kernel_facts(text, external_defs)?;
     portable_validity::check(&artifact)?;
-    reconstruct_unit(artifact)
+    reconstruct_unit_with_kernel_facts(artifact, &neutral_facts)
 }
 
 /// Validate and reconstruct an in-memory package unit against verified external definitions.
@@ -403,6 +404,13 @@ pub fn reconstruct_package_unit_with_external_defs(
 /// Returns `HirArtifactError::MalformedSnapshot` if a unit or provider type snapshot cannot be
 /// rebuilt. Other integrity failures must have been caught by the caller's decode step.
 pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<AnalyzedModule, HirArtifactError> {
+    reconstruct_unit_with_kernel_facts(artifact, &[])
+}
+
+pub(crate) fn reconstruct_unit_with_kernel_facts(
+    artifact: radix_hir_fhir::HirArtifact,
+    neutral_facts: &[radix_hir_fhir::KernelNeutralFactsWire],
+) -> Result<AnalyzedModule, HirArtifactError> {
     let radix_hir_fhir::loaded::LoadedUnit {
         artifact,
         types,
@@ -483,7 +491,11 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     unit.discard_binding_exprs = artifact.discard_binding_exprs;
     unit.deprecations = artifact.deprecations;
     unit.shape_obligations = shape_obligations;
-    unit.kernel_requirements = map_kernel_requirements(artifact.kernel_requirements);
+    unit.kernel_requirements = if neutral_facts.is_empty() {
+        map_kernel_requirements(artifact.kernel_requirements)
+    } else {
+        derive_kernel_requirements_from_neutral(neutral_facts)
+    };
     unit.kernel_requirements.apply_tiers(&kernel_tiers);
     #[cfg(feature = "mir-core")]
     {
@@ -502,9 +514,112 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     Ok(unit)
 }
 
-/// Restore serialized per-kernel target reports; region reports are not carried and remain empty.
-/// Tiers start at `Default` here and are restored from HIR annotations by the reconstruction
-/// caller.
+fn map_kernel_width_requirement(
+    width: radix_hir_fhir::KernelWidthRequirementWire,
+) -> crate::semantic::passes::kernel_requirements::KernelWidthRequirement {
+    use crate::semantic::passes::kernel_requirements as live;
+
+    live::KernelWidthRequirement {
+        span: width.span,
+        primitive: match width.primitive {
+            radix_hir_fhir::KernelPrimitiveWire::Numerus => crate::semantic::Primitive::Int,
+            radix_hir_fhir::KernelPrimitiveWire::Fractus => crate::semantic::Primitive::Float,
+        },
+        width: width.width,
+        policy: match width.policy {
+            radix_hir_fhir::KernelNumericPolicyWire::Exact => live::KernelNumericPolicy::Exact,
+            radix_hir_fhir::KernelNumericPolicyWire::Wrapping => live::KernelNumericPolicy::Wrapping,
+            radix_hir_fhir::KernelNumericPolicyWire::Saturating => live::KernelNumericPolicy::Saturating,
+            radix_hir_fhir::KernelNumericPolicyWire::SaturatingRanged => live::KernelNumericPolicy::SaturatingRanged,
+            radix_hir_fhir::KernelNumericPolicyWire::PolicyFloat => live::KernelNumericPolicy::PolicyFloat,
+        },
+    }
+}
+
+fn map_kernel_extent_condition(
+    condition: radix_hir_fhir::KernelExtentConditionWire,
+) -> crate::semantic::passes::kernel_requirements::KernelExtentCondition {
+    crate::semantic::passes::kernel_requirements::KernelExtentCondition {
+        span: condition.span,
+        range: map_kernel_value_range(condition.range),
+        minimum: condition.minimum,
+        maximum: condition.maximum,
+    }
+}
+
+/// Derive per-target kernel admission reports post-decode from target-neutral
+/// kernel facts carried by canonical `(facts ...)` wire nodes.
+fn derive_kernel_requirements_from_neutral(
+    neutral_wire: &[radix_hir_fhir::KernelNeutralFactsWire],
+) -> crate::semantic::passes::kernel_requirements::KernelRequirementsReport {
+    use crate::semantic::passes::kernel_requirements as live;
+
+    let live_facts: Vec<(crate::hir::DefId, live::KernelNeutralFacts)> = neutral_wire
+        .iter()
+        .map(|entry| {
+            let facts = live::KernelNeutralFacts {
+                recursive: entry.recursive,
+                callees: entry.callees.clone(),
+                widths: entry
+                    .widths
+                    .iter()
+                    .cloned()
+                    .map(map_kernel_width_requirement)
+                    .collect(),
+                extent_conditions: entry
+                    .extent_conditions
+                    .iter()
+                    .cloned()
+                    .map(map_kernel_extent_condition)
+                    .collect(),
+                trapping_stores: entry
+                    .trapping_stores
+                    .iter()
+                    .map(|store| live::KernelTrappingStore { span: store.span, width: store.width })
+                    .collect(),
+                failures: entry
+                    .failures
+                    .iter()
+                    .cloned()
+                    .map(map_kernel_requirement_failure)
+                    .collect(),
+                wide_intermediates: entry
+                    .wide_intermediates
+                    .iter()
+                    .map(|wide| live::KernelWideIntermediate {
+                        span: wide.span,
+                        width: wide.width,
+                        native: wide.native,
+                    })
+                    .collect(),
+            };
+            (entry.def_id, facts)
+        })
+        .collect();
+    let refs: Vec<(crate::hir::DefId, &live::KernelNeutralFacts)> = live_facts
+        .iter()
+        .map(|(def_id, facts)| (*def_id, facts))
+        .collect();
+    let mut derived = live::derive_module_device_target_reports(&refs);
+    live::KernelRequirementsReport {
+        kernels: neutral_wire
+            .iter()
+            .map(|entry| live::KernelRequirement {
+                def_id: entry.def_id,
+                name: entry.name.clone(),
+                tier: radix_hir::KernelTier::Default,
+                carried_intermediates: entry.carried_intermediates.clone(),
+                narrowing_guards: Vec::new(),
+                target_reports: derived.remove(&entry.def_id).unwrap_or_default(),
+            })
+            .collect(),
+        regions: Vec::new(),
+    }
+}
+
+/// Restore serialized per-kernel target reports from legacy schema-169 rows;
+/// region reports are not carried and remain empty. Tiers start at `Default`
+/// here and are restored from HIR annotations by the reconstruction caller.
 fn map_kernel_requirements(
     wire: radix_hir_fhir::KernelRequirementsWire,
 ) -> crate::semantic::passes::kernel_requirements::KernelRequirementsReport {
@@ -534,39 +649,12 @@ fn map_kernel_requirements(
                         widths: report
                             .widths
                             .into_iter()
-                            .map(|width| live::KernelWidthRequirement {
-                                span: width.span,
-                                primitive: match width.primitive {
-                                    radix_hir_fhir::KernelPrimitiveWire::Numerus => crate::semantic::Primitive::Int,
-                                    radix_hir_fhir::KernelPrimitiveWire::Fractus => crate::semantic::Primitive::Float,
-                                },
-                                width: width.width,
-                                policy: match width.policy {
-                                    radix_hir_fhir::KernelNumericPolicyWire::Exact => live::KernelNumericPolicy::Exact,
-                                    radix_hir_fhir::KernelNumericPolicyWire::Wrapping => {
-                                        live::KernelNumericPolicy::Wrapping
-                                    }
-                                    radix_hir_fhir::KernelNumericPolicyWire::Saturating => {
-                                        live::KernelNumericPolicy::Saturating
-                                    }
-                                    radix_hir_fhir::KernelNumericPolicyWire::SaturatingRanged => {
-                                        live::KernelNumericPolicy::SaturatingRanged
-                                    }
-                                    radix_hir_fhir::KernelNumericPolicyWire::PolicyFloat => {
-                                        live::KernelNumericPolicy::PolicyFloat
-                                    }
-                                },
-                            })
+                            .map(map_kernel_width_requirement)
                             .collect(),
                         extent_conditions: report
                             .extent_conditions
                             .into_iter()
-                            .map(|condition| live::KernelExtentCondition {
-                                span: condition.span,
-                                range: map_kernel_value_range(condition.range),
-                                minimum: condition.minimum,
-                                maximum: condition.maximum,
-                            })
+                            .map(map_kernel_extent_condition)
                             .collect(),
                         trapping_stores: report
                             .trapping_stores

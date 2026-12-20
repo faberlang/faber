@@ -1,0 +1,13 @@
++++ faber
+@ public
+fn inline_double(int n) → int {
+    return n * 2
+}
+
+# Ordinary +++ faber module carrying an inline test case (guards flag-off
+# compatibility and single-inventory accounting under --with-tests).
+describe "inline module test" {
+    test "runs inline test in ordinary module" {
+        assert inline_double(5) ≡ 10
+    }
+}

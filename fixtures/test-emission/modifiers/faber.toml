@@ -1,0 +1,17 @@
+[package]
+name = "test-emission-modifiers"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "test_emission_modifiers"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[locale]
+locale = "en"

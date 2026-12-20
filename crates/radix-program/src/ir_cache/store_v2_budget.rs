@@ -18,9 +18,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::blob_envelope::{BlobEnvelopeLimits, decode_v2_to_vec};
 use super::generation_store::{
     ReadFileState, StagingGuard, create_staging_file, read_contained_regular_utf8,
-    sync_dir_best_effort, verify_staged_descriptor,
+    verify_staged_descriptor,
 };
 use super::maintenance::{
     BlobFileEntry, FileEntry, GenerationFileEntry, check_contained_dir,
@@ -30,7 +31,7 @@ use super::maintenance::{
 use super::store_v2::{
     BUDGET_STATE_FILE_NAME, HEAD_EXTENSION, HEADS_DIR_NAME, HeadPointerV2, LIFETIME_LOCK_FILE_NAME,
     OUTPUTS_DIR_NAME, STORE_V2_SCHEMA_VERSION, V2HeadRoute, V2Store, V2StoreError,
-    WASM_FRAGMENTS_DIR_NAME,
+    WASM_FRAG_STAGE_DIR_PREFIX, WASM_FRAGMENTS_DIR_NAME,
 };
 use super::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, COMMIT_LOCK_FILE_NAME, PayloadDigest, PayloadEncoding,
@@ -308,11 +309,17 @@ pub(super) struct OutputIndexFileEntry {
     pub(super) referenced_digests: BTreeSet<String>,
 }
 
+pub(super) struct StageDirEntry {
+    pub(super) path: PathBuf,
+    pub(super) byte_len: u64,
+}
+
 pub(super) struct V2StoreSnapshot {
     pub(super) heads: Vec<HeadFileEntry>,
     pub(super) generations: Vec<GenerationFileEntry>,
     pub(super) blobs: Vec<BlobFileEntry>,
     pub(super) tmp_files: Vec<FileEntry>,
+    pub(super) stage_dirs: Vec<StageDirEntry>,
     pub(super) output_indexes: Vec<OutputIndexFileEntry>,
     pub(super) output_blobs: Vec<BlobFileEntry>,
     pub(super) output_tmp_files: Vec<FileEntry>,
@@ -397,9 +404,6 @@ pub(super) fn write_budget_state_file(
     tmp_file
         .flush()
         .map_err(|error| V2StoreError::io(&tmp_path, "flush staging budget state", &error))?;
-    tmp_file
-        .sync_all()
-        .map_err(|error| V2StoreError::io(&tmp_path, "sync staging budget state", &error))?;
     verify_staged_descriptor(&mut tmp_file, &tmp_path, &expected_digest)
         .map_err(V2StoreError::from_generation_error)?;
     drop(tmp_file);
@@ -407,7 +411,6 @@ pub(super) fn write_budget_state_file(
     fs::rename(&tmp_path, &target_path)
         .map_err(|error| V2StoreError::io(&target_path, "rename staging budget state", &error))?;
     guard.disarm();
-    sync_dir_best_effort(root);
     Ok(())
 }
 
@@ -469,6 +472,11 @@ pub(super) fn scan_v2_store_entries(
         total_bytes = total_bytes.saturating_add(entry.byte_len);
     }
 
+    let stage_dirs = scan_wasm_frag_stage_dirs(root, canonical_root)?;
+    for entry in &stage_dirs {
+        total_bytes = total_bytes.saturating_add(entry.byte_len);
+    }
+
     let (output_indexes, output_blobs, output_tmp_files, output_shard_dirs, output_dirs) =
         scan_outputs_subtree(root, canonical_root)?;
     for entry in &output_indexes {
@@ -492,6 +500,7 @@ pub(super) fn scan_v2_store_entries(
         generations,
         blobs,
         tmp_files,
+        stage_dirs,
         output_indexes,
         output_blobs,
         output_tmp_files,
@@ -734,7 +743,18 @@ fn collect_output_index_references(
     else {
         return refs;
     };
-    let Ok(record_raw) = fs::read(&record_blob_path) else {
+    let Ok(mut record_file) = fs::File::open(&record_blob_path) else {
+        return refs;
+    };
+    let Ok(record_meta) = record_file.metadata() else {
+        return refs;
+    };
+    let Ok((_header, record_raw)) = decode_v2_to_vec(
+        &mut record_file,
+        record_meta.len(),
+        BlobEnvelopeLimits::default(),
+        None,
+    ) else {
         return refs;
     };
     let Ok(record_val) = serde_json::from_slice::<serde_json::Value>(&record_raw) else {
@@ -860,6 +880,206 @@ pub(super) fn remove_dir_if_empty(dir: &Path) {
 
 pub(super) fn remove_file_checked(path: &Path) -> Result<bool, V2StoreError> {
     remove_regular_file_if_present(path).map_err(V2StoreError::from_maintenance_error)
+}
+
+fn scan_wasm_frag_stage_dirs(
+    root: &Path,
+    canonical_root: &Path,
+) -> Result<Vec<StageDirEntry>, V2StoreError> {
+    let tmp_dir = root.join(TMP_DIR_NAME);
+    let expected_tmp = canonical_root.join(TMP_DIR_NAME);
+    if !check_contained_dir(&tmp_dir, canonical_root, &expected_tmp)
+        .map_err(V2StoreError::from_maintenance_error)?
+    {
+        return Ok(Vec::new());
+    }
+    let mut result = Vec::new();
+    let entries = fs::read_dir(&tmp_dir)
+        .map_err(|error| V2StoreError::io(&tmp_dir, "read v2 tmp directory", &error))?;
+    for entry_res in entries {
+        let entry = match entry_res {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(V2StoreError::io(
+                    &tmp_dir,
+                    "iterate v2 tmp directory",
+                    &error,
+                ));
+            }
+        };
+        let file_name = entry.file_name();
+        let Some(name_str) = file_name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with(WASM_FRAG_STAGE_DIR_PREFIX) {
+            continue;
+        }
+        let path = tmp_dir.join(&file_name);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            continue;
+        }
+        let expected_path = expected_tmp.join(&file_name);
+        let Ok(canonical) = fs::canonicalize(&path) else {
+            continue;
+        };
+        if canonical != expected_path || !canonical.starts_with(canonical_root) {
+            continue;
+        }
+        let byte_len = measure_stage_dir_bytes(&path, canonical_root, &expected_path);
+        result.push(StageDirEntry { path, byte_len });
+    }
+    result.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(result)
+}
+
+fn measure_stage_dir_bytes(dir: &Path, canonical_root: &Path, expected_dir: &Path) -> u64 {
+    let mut total: u64 = 0;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    for entry_res in entries {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        let file_name = entry.file_name();
+        let path = dir.join(&file_name);
+        let expected_path = expected_dir.join(&file_name);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.file_type().is_file() {
+            let Ok(canonical) = fs::canonicalize(&path) else {
+                continue;
+            };
+            if canonical == expected_path && canonical.starts_with(canonical_root) {
+                total = total.saturating_add(meta.len());
+            }
+        } else if meta.file_type().is_dir() {
+            let Ok(canonical) = fs::canonicalize(&path) else {
+                continue;
+            };
+            if canonical == expected_path && canonical.starts_with(canonical_root) {
+                total = total.saturating_add(measure_stage_dir_bytes(
+                    &path,
+                    canonical_root,
+                    &expected_path,
+                ));
+            }
+        }
+    }
+    total
+}
+
+/// Safely remove an orphaned `tmp/wasm-frag-stage-*` directory without following or unlinking
+/// symlinks. Returns `(removed_entries, removed_bytes)` where `removed_entries` includes the
+/// removed stage directory itself when empty.
+pub(super) fn remove_stage_dir_safe(
+    stage_dir: &Path,
+    canonical_root: &Path,
+) -> Result<(usize, u64), V2StoreError> {
+    let Ok(meta) = fs::symlink_metadata(stage_dir) else {
+        return Ok((0, 0));
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return Ok((0, 0));
+    }
+    let Some(name) = stage_dir.file_name() else {
+        return Ok((0, 0));
+    };
+    let expected_stage = canonical_root.join(TMP_DIR_NAME).join(name);
+    let canonical = match fs::canonicalize(stage_dir) {
+        Ok(path) => path,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok((0, 0)),
+        Err(error) => {
+            return Err(V2StoreError::io(
+                stage_dir,
+                "canonicalize wasm fragment stage dir",
+                &error,
+            ));
+        }
+    };
+    if canonical != expected_stage || !canonical.starts_with(canonical_root) {
+        return Err(V2StoreError::UnsafePath {
+            path: stage_dir.to_path_buf(),
+            detail: "wasm fragment stage dir escapes canonical store root".to_owned(),
+        });
+    }
+    let (mut files_removed, bytes_removed) =
+        remove_stage_dir_contents(stage_dir, canonical_root, &expected_stage)?;
+    remove_dir_if_empty(stage_dir);
+    if !stage_dir.exists() && files_removed == 0 {
+        files_removed = 1;
+    }
+    Ok((files_removed, bytes_removed))
+}
+
+fn remove_stage_dir_contents(
+    dir: &Path,
+    canonical_root: &Path,
+    expected_dir: &Path,
+) -> Result<(usize, u64), V2StoreError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok((0, 0)),
+        Err(error) => {
+            return Err(V2StoreError::io(
+                dir,
+                "read wasm fragment stage dir",
+                &error,
+            ));
+        }
+    };
+    let mut removed_count = 0usize;
+    let mut removed_bytes = 0u64;
+    for entry_res in entries {
+        let entry = match entry_res {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(V2StoreError::io(
+                    dir,
+                    "iterate wasm fragment stage dir",
+                    &error,
+                ));
+            }
+        };
+        let file_name = entry.file_name();
+        let path = dir.join(&file_name);
+        let expected_path = expected_dir.join(&file_name);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(canonical) = fs::canonicalize(&path) else {
+            continue;
+        };
+        if canonical != expected_path || !canonical.starts_with(canonical_root) {
+            continue;
+        }
+        if meta.file_type().is_file() {
+            let len = meta.len();
+            if remove_file_checked(&path)? {
+                removed_count = removed_count.saturating_add(1);
+                removed_bytes = removed_bytes.saturating_add(len);
+            }
+        } else if meta.file_type().is_dir() {
+            let (sub_count, sub_bytes) =
+                remove_stage_dir_contents(&path, canonical_root, &expected_path)?;
+            removed_count = removed_count.saturating_add(sub_count);
+            removed_bytes = removed_bytes.saturating_add(sub_bytes);
+            remove_dir_if_empty(&path);
+        }
+    }
+    Ok((removed_count, removed_bytes))
 }
 
 pub(super) fn head_route_sort_key(

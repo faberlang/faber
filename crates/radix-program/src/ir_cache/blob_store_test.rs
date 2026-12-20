@@ -570,3 +570,152 @@ fn interrupted_write_in_tmp_is_a_miss_and_unrelated_files_survive() {
         b"keep-me"
     );
 }
+
+#[test]
+fn v2_store_compresses_hir_text_and_passes_through_incompressible_bytes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = BlobStore::new_v2(dir.path());
+
+    let mut hir_text = String::from("+++ toml\nlocale = \"en\"\n\n+++ sexp hir\n(\n");
+    for i in 0..250 {
+        hir_text.push_str(&format!(
+            "  (node (id {i}) (kind call) (callee \"helper\") (arg (var x)) (arg (lit int 1)))\n"
+        ));
+    }
+    hir_text.push_str(")\n");
+    let hir_bytes = hir_text.as_bytes();
+
+    let (hir_digest, hir_outcome) = store
+        .publish_bytes(hir_bytes, PayloadEncoding::Text)
+        .expect("publish compressed hir");
+    assert!(matches!(hir_outcome, BlobPublishOutcome::Published { .. }));
+    assert_eq!(hir_digest.byte_len, hir_bytes.len() as u64);
+
+    let on_disk_len = fs::metadata(hir_outcome.path()).expect("stat").len();
+    let ratio = hir_bytes.len() as f64 / on_disk_len as f64;
+    assert!(
+        ratio >= 5.0,
+        "expected >=5x on-disk compression, got {ratio:.2}x ({} -> {on_disk_len})",
+        hir_bytes.len()
+    );
+    let header = crate::ir_cache::inspect_v2_envelope_file(hir_outcome.path()).expect("header");
+    assert_eq!(header.codec, crate::ir_cache::BlobCodec::Zstd);
+    assert_eq!(header.uncompressed_len, hir_bytes.len() as u64);
+
+    assert_eq!(
+        store.read_verified(&hir_digest).expect("read v2 hir"),
+        BlobReadOutcome::Hit(hir_bytes.to_vec())
+    );
+    assert!(store.has_verified(&hir_digest).expect("verify v2 hir"));
+
+    // Tiny bytes use raw passthrough automatically.
+    let tiny = b"small";
+    let (tiny_digest, tiny_outcome) = store
+        .publish_bytes(tiny, PayloadEncoding::Text)
+        .expect("publish tiny");
+    let tiny_header =
+        crate::ir_cache::inspect_v2_envelope_file(tiny_outcome.path()).expect("tiny header");
+    assert_eq!(tiny_header.codec, crate::ir_cache::BlobCodec::Raw);
+    assert_eq!(
+        store.read_verified(&tiny_digest).expect("read tiny"),
+        BlobReadOutcome::Hit(tiny.to_vec())
+    );
+
+    // Idempotent republish returns AlreadyPresent.
+    assert!(matches!(
+        store
+            .publish(&hir_digest, hir_bytes)
+            .expect("republish idempotent"),
+        BlobPublishOutcome::AlreadyPresent { .. }
+    ));
+}
+
+#[test]
+fn v2_store_fails_closed_on_envelope_and_digest_corruption_and_heals_on_republish() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = BlobStore::new_v2(dir.path());
+
+    let mut payload = String::new();
+    for i in 0..120 {
+        payload.push_str(&format!("(stmt {i} (assign x (+ x 1)))\n"));
+    }
+    let bytes = payload.as_bytes();
+    let (digest, outcome) = store
+        .publish_bytes(bytes, PayloadEncoding::Text)
+        .expect("publish v2");
+    let blob_path = outcome.path().to_path_buf();
+    let valid_env = fs::read(&blob_path).expect("read valid envelope");
+
+    // 1. Bad magic
+    let mut bad_magic = valid_env.clone();
+    bad_magic[0..4].copy_from_slice(b"NOPE");
+    fs::write(&blob_path, &bad_magic).expect("write bad magic");
+    assert!(matches!(
+        store.read_verified(&digest).expect("read bad magic"),
+        BlobReadOutcome::Miss(BlobMissReason::InvalidEnvelope { .. })
+    ));
+
+    // 2. Unsupported envelope version
+    let mut bad_ver = valid_env.clone();
+    bad_ver[4..6].copy_from_slice(&7_u16.to_le_bytes());
+    fs::write(&blob_path, &bad_ver).expect("write bad version");
+    assert!(matches!(
+        store.read_verified(&digest).expect("read bad version"),
+        BlobReadOutcome::Miss(BlobMissReason::InvalidEnvelope { .. })
+    ));
+
+    // 3. Unknown codec tag
+    let mut bad_codec = valid_env.clone();
+    bad_codec[6] = 9;
+    fs::write(&blob_path, &bad_codec).expect("write bad codec");
+    assert!(matches!(
+        store.read_verified(&digest).expect("read bad codec"),
+        BlobReadOutcome::Miss(BlobMissReason::InvalidEnvelope { .. })
+    ));
+
+    // 4. Oversized declared uncompressed length (fails before allocating)
+    let mut huge = valid_env.clone();
+    huge[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
+    fs::write(&blob_path, &huge).expect("write huge header");
+    assert!(matches!(
+        store.read_verified(&digest).expect("read huge header"),
+        BlobReadOutcome::Miss(BlobMissReason::InvalidEnvelope { .. })
+    ));
+
+    // 5. Truncated compressed stream
+    let trunc = &valid_env[..valid_env.len() - 4];
+    fs::write(&blob_path, trunc).expect("write truncated");
+    assert!(matches!(
+        store.read_verified(&digest).expect("read truncated"),
+        BlobReadOutcome::Miss(BlobMissReason::InvalidEnvelope { .. })
+    ));
+
+    // 6. Trailing garbage bytes
+    let mut trailing = valid_env.clone();
+    trailing.push(0xFF);
+    fs::write(&blob_path, &trailing).expect("write trailing");
+    assert!(matches!(
+        store.read_verified(&digest).expect("read trailing"),
+        BlobReadOutcome::Miss(BlobMissReason::InvalidEnvelope { .. })
+    ));
+
+    // 7. Valid envelope containing different bytes of the exact same uncompressed length (SHA-256 mismatch)
+    let mut altered = bytes.to_vec();
+    altered[0] = b'[';
+    let altered_env = crate::ir_cache::encode_v2_envelope(&altered)
+        .expect("encode altered")
+        .bytes;
+    fs::write(&blob_path, &altered_env).expect("write altered");
+    assert!(matches!(
+        store.read_verified(&digest).expect("read altered"),
+        BlobReadOutcome::Miss(BlobMissReason::DigestMismatch { .. })
+    ));
+
+    // Republish heals the corrupt v2 blob atomically.
+    let healed = store.publish(&digest, bytes).expect("republish heal");
+    assert!(matches!(healed, BlobPublishOutcome::ReplacedCorrupt { .. }));
+    assert_eq!(
+        store.read_verified(&digest).expect("read healed"),
+        BlobReadOutcome::Hit(bytes.to_vec())
+    );
+}

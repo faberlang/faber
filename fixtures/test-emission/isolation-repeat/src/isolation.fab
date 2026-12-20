@@ -1,0 +1,42 @@
+import from "norma:console"
+
+@ public
+fn assert_positive(int value) → void {
+    assert value ≻ 0
+}
+
+@ public
+fn emit_marker(string label) → void {
+    console.out ⇇ "§\n"(label)
+}
+
++++ faber test
+describe "isolation and helpers" {
+    test "fails inside called helper" {
+        assert_positive(-1)
+    }
+
+    test "sibling passes after helper failure" {
+        assert_positive(5)
+    }
+}
+
+describe "repeat" {
+    test "mutable state starts fresh on every attempt" repeat 3 {
+        mut int counter ← 0
+        counter ← counter + 1
+        emit_marker("repeat:fresh")
+        assert counter ≡ 1
+    }
+
+    test "stops on first failure" repeat 3 {
+        emit_marker("repeat:stop_on_fail")
+        assert 1 ≡ 2
+    }
+}
+
+describe "expected failure" {
+    test "failing as expected passes" expect_failure {
+        assert 2 + 2 ≡ 5
+    }
+}
