@@ -89,6 +89,7 @@ mod run_host_tensor_jit_test;
 mod run_target_test;
 mod runtime_size_witness_test;
 mod shell_cli_test;
+mod signed_input_cli_test;
 mod sigpipe_test;
 mod target_gate_message_test;
 mod tensor_lift_jit_test;

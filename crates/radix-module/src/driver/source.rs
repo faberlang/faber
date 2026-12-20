@@ -21,7 +21,7 @@
 use super::file_frontmatter::{FileFrontmatter, parse_file_frontmatter};
 use super::frontmatter::{
     DocumentSection, ExplainSection, FrontmatterError, IrSection, LeanSection, LicenseSection, SectionFormat,
-    SectionStream, SectionWarning, SexpIrKind, StreamSection, TestSection, split_frontmatter,
+    SectionStream, SectionWarning, SexpIrKind, SignatureSection, StreamSection, TestSection, split_frontmatter,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticPhase};
 use std::path::PathBuf;
@@ -119,6 +119,14 @@ impl<'a> PeeledSource<'a> {
     #[must_use]
     pub fn explain_section(&self) -> Option<ExplainSection<'a>> {
         self.sections.iter().find_map(DocumentSection::as_explain)
+    }
+    /// Typed terminal signature sections in document order.
+    #[must_use]
+    pub fn signature_sections(&self) -> Vec<SignatureSection<'a>> {
+        self.sections
+            .iter()
+            .filter_map(DocumentSection::as_signature)
+            .collect()
     }
 }
 
@@ -220,6 +228,8 @@ fn frontmatter_error_diagnostic_id(error: &FrontmatterError) -> crate::diagnosti
         FrontmatterError::Base64HashMissing { .. } => DiagnosticId::Base64HashMissing,
         FrontmatterError::Base64HashMismatch { .. } => DiagnosticId::Base64HashMismatch,
         FrontmatterError::InvalidBase64 { .. } => DiagnosticId::InvalidBase64,
+        FrontmatterError::SectionAfterSignature { .. } => DiagnosticId::SectionAfterSignature,
+        FrontmatterError::SignedDocumentImmutable { .. } => DiagnosticId::SignedDocumentImmutable,
     }
 }
 

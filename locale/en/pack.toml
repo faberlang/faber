@@ -9000,3 +9000,11 @@ help = "move the `thread` loop outside the `{arena}` function or remove `{arena}
 [diagnostics.E1976]
 message = "`do device` is not allowed inside an `{arena}` body"
 help = "move the `do device` block outside the `{arena}` function or remove `{arena}`"
+
+[diagnostics.E1977]
+message = "section `{section}` cannot follow a `+++ signature` trailer"
+help = "keep `+++ signature` trailers terminal so only additional `+++ signature` sections follow"
+
+[diagnostics.E1978]
+message = "cannot mutate a document carrying a `+++ signature` trailer"
+help = "strip signatures explicitly or write an unsigned out-of-place copy before modifying sections"
