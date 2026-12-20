@@ -2378,6 +2378,20 @@ fn decode_switch_stmt(int sid, value sw_node) → IrStmt {
 }
 
 @ public
+fn is_overflow_store_assert(value ck_v) → bool {
+    let value ck ← unwrap_node(ck_v)
+
+    if ck ⊭ map<string, value> then return false
+
+    let list<value> ovf ← as_list(unwrap_node(value.get(ck, "Overflow")))
+
+    if ovf.length() ≡ 0 then return false
+
+    let value op ← unwrap_node(ovf[0])
+    let string tag ← when op ⊨ string then (op ↦ string ⊥ "") else (first_key(op) ⁇ "")
+    return tag ≡ "Add" or tag ≡ "Sub" or tag ≡ "Mul"
+}
+
 fn decode_stmt(value snode) → IrStmt {
     let value u ← unwrap_node(snode)
     let int sid ← as_int(value.get(u, "id"), -1)
@@ -2445,15 +2459,21 @@ fn decode_stmt(value snode) → IrStmt {
     let value assert_v ← unwrap_node(value.get(kind, "Assert"))
 
     if assert_v ⊨ map<string, value> {
-        let value cond_v ← value.get(assert_v, "cond")
+        let value inner_v ← unwrap_node(value.get(assert_v, "assert"))
+        let value obj_v ← when inner_v ⊨ map<string, value> then inner_v else assert_v
+        let value cond_v ← value.get(obj_v, "cond")
 
         if cond_v ⊭ none {
+            # Preserve legacy/structured arithmetic-overflow checks handled by typed trapping<W> stores.
+            if is_overflow_store_assert(value.get(obj_v, "check_kind")) {
+                return empty_stmt(sid, "assert_check", "Assert")
+            }
+
             let IrOperand cond ← decode_operand(cond_v)
-            let bool exp ← as_bool(value.get(assert_v, "expected"), true)
+            let bool exp ← as_bool(value.get(obj_v, "expected"), true)
             return IrStmt { id ← sid, kind ← "assert", lhs ← null, rhs ← null, call ← null, cond ← cond, expected_bool ← exp, switch_place ← null, branches ← [], fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Assert" }
         }
 
-        # Charon 0.1.343 structured Assert wrapper (`{ assert: { check_kind, ... } }`) — overflow checks are enforced at store sites.
         return empty_stmt(sid, "assert_check", "Assert")
     }
 

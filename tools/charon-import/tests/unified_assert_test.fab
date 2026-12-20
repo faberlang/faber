@@ -1,0 +1,198 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end CLI verification for non-overflow `Assert` statement lowering (Issue #1063).
+# Uses the native CLIF `charon-import` binary (overridable via `CHARON_IMPORT_BIN`)
+# to verify through the live CLI entry point that:
+#   - Charon 0.1.343 structured `Assert` with `check_kind: null` and `expected: true`
+#     (`assert!(x > 0)`) returns the expected value when satisfied and traps with
+#     non-zero exit when violated (matching `rustc`).
+#   - Charon 0.1.343 structured `Assert` with `check_kind: null` and `expected: false`
+#     (`assert!(!flag)`) returns the expected value when satisfied and traps with
+#     non-zero exit when violated (matching `rustc`).
+#   - Legacy flat `Assert` (`{ cond, expected }`) continues to trap on violation.
+#   - Structured `Assert` with `check_kind: { Overflow: [{ Add: "Wrap" }, ...] }`
+#     remains elided as `assert_check` (handled by typed `trapping<W>` stores).
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 }) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command: §"(argv.join(" "))
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn require_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        throw "failed to write §: §"(path, err)
+    }
+}
+
+fn cleanup_temp(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn resolve_binary(string tmp_dir) → string ⇥ string {
+    let string env_bin ← process.read_env("CHARON_IMPORT_BIN") ⁇ ""
+
+    if env_bin.length() ≻ 0 and fs.exists(env_bin) {
+        return env_bin
+    }
+
+    let string out_dir ← fs.join([tmp_dir, "bin"])
+
+    do {
+        fs.create_dir(out_dir)
+    }
+    catch err {
+        throw "failed to create build dir: §"(err)
+    }
+
+    let RunResult build ← run_cmd(["faber", "build", "--target", "clif", "--out-dir", out_dir, "tools/charon-import/src/main.fab"])
+
+    if build.status ≢ 0 {
+        throw "failed to build native CLIF charon-import: §"(build.stderr)
+    }
+
+    return fs.join([out_dir, "charon-import"])
+}
+
+fn build_assert_llbc_json() → string {
+    let string ty_i32 ← «{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}»
+    let string ty_bool ← «{"Untagged":{"Scalar":"Bool"}}»
+    let string meta_prefix ← «"is_local":true,"opacity":"Transparent","lang_item":null,"span":{"data":{"file_id":0,"beg":{"line":1,"col":0},"end":{"line":1,"col":1}},"generated_from_span":null}»
+    let string fn_true ← «{"Ok":{"def_id":0,"item_meta":{§,"name":{"Untagged":{"elem":{"Ident":["require_pos",0]},"parent":{"Untagged":{"elem":{"Ident":["assert_probe",0]},"parent":null}}}}},"signature":{"generics":{"regions":[],"types":[],"const_generics":[],"trait_refs":[]},"inputs":[§],"output":§},"body":{"Structured":{"locals":{"arg_count":1,"locals":[{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§},{"index":2,"name":null,"ty":§}]},"body":{"id":0,"statements":[{"id":1,"kind":{"Assign":[{"kind":{"Local":2},"ty":§},{"BinaryOp":["Gt",{"Copy":{"kind":{"Local":1},"ty":§}},{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["I32","0"]}},"ty":§}}}]}]}},{"id":2,"kind":{"Assert":{"assert":{"cond":{"Move":{"kind":{"Local":2},"ty":§}},"expected":true,"check_kind":null},"on_failure":"Panic","on_unwind":{"id":1,"statements":[{"id":3,"kind":"UnwindResume"}]}}}},{"id":4,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"Use":[{"Copy":{"kind":{"Local":1},"ty":§}},"Yes"]}]}},{"id":5,"kind":"Return"}]}}}}}»(meta_prefix, ty_i32, ty_i32, ty_i32, ty_i32, ty_bool, ty_bool, ty_i32, ty_i32, ty_bool, ty_i32, ty_i32)
+    let string fn_false ← «{"Ok":{"def_id":1,"item_meta":{§,"name":{"Untagged":{"elem":{"Ident":["require_false",0]},"parent":{"Untagged":{"elem":{"Ident":["assert_probe",0]},"parent":null}}}}},"signature":{"generics":{"regions":[],"types":[],"const_generics":[],"trait_refs":[]},"inputs":[§],"output":§},"body":{"Structured":{"locals":{"arg_count":1,"locals":[{"index":0,"name":null,"ty":§},{"index":1,"name":"flag","ty":§},{"index":2,"name":null,"ty":§}]},"body":{"id":0,"statements":[{"id":1,"kind":{"Assign":[{"kind":{"Local":2},"ty":§},{"Use":[{"Copy":{"kind":{"Local":1},"ty":§}},"Yes"]}]}},{"id":2,"kind":{"Assert":{"assert":{"cond":{"Move":{"kind":{"Local":2},"ty":§}},"expected":false,"check_kind":null},"on_failure":"Panic","on_unwind":{"id":1,"statements":[{"id":3,"kind":"UnwindResume"}]}}}},{"id":4,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"Use":[{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["I32","1"]}},"ty":§}}},"Yes"]}]}},{"id":5,"kind":"Return"}]}}}}}»(meta_prefix, ty_bool, ty_i32, ty_i32, ty_bool, ty_bool, ty_bool, ty_bool, ty_bool, ty_i32, ty_i32)
+    let string fn_flat ← «{"Ok":{"def_id":2,"item_meta":{§,"name":{"Untagged":{"elem":{"Ident":["require_flat",0]},"parent":{"Untagged":{"elem":{"Ident":["assert_probe",0]},"parent":null}}}}},"signature":{"generics":{"regions":[],"types":[],"const_generics":[],"trait_refs":[]},"inputs":[§],"output":§},"body":{"Structured":{"locals":{"arg_count":1,"locals":[{"index":0,"name":null,"ty":§},{"index":1,"name":"ok","ty":§}]},"body":{"id":0,"statements":[{"id":1,"kind":{"Assert":{"cond":{"Copy":{"kind":{"Local":1},"ty":§}},"expected":true}}},{"id":2,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"Use":[{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["I32","42"]}},"ty":§}}},"Yes"]}]}},{"id":3,"kind":"Return"}]}}}}}»(meta_prefix, ty_bool, ty_i32, ty_i32, ty_bool, ty_bool, ty_i32, ty_i32)
+    let string fn_ovf ← «{"Ok":{"def_id":3,"item_meta":{§,"name":{"Untagged":{"elem":{"Ident":["ovf_ignored",0]},"parent":{"Untagged":{"elem":{"Ident":["assert_probe",0]},"parent":null}}}}},"signature":{"generics":{"regions":[],"types":[],"const_generics":[],"trait_refs":[]},"inputs":[§],"output":§},"body":{"Structured":{"locals":{"arg_count":1,"locals":[{"index":0,"name":null,"ty":§},{"index":1,"name":"flag","ty":§}]},"body":{"id":0,"statements":[{"id":1,"kind":{"Assert":{"assert":{"cond":{"Copy":{"kind":{"Local":1},"ty":§}},"expected":false,"check_kind":{"Overflow":[{"Add":"Wrap"},{"Copy":{"kind":{"Local":1},"ty":§}},{"Copy":{"kind":{"Local":1},"ty":§}}]}},"on_failure":"Panic","on_unwind":{"id":1,"statements":[{"id":2,"kind":"UnwindResume"}]}}}},{"id":3,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"Use":[{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["I32","7"]}},"ty":§}}},"Yes"]}]}},{"id":4,"kind":"Return"}]}}}}}»(meta_prefix, ty_bool, ty_i32, ty_i32, ty_bool, ty_bool, ty_bool, ty_bool, ty_i32, ty_i32)
+    return «{"charon_version":"0.1.343","has_errors":false,"translated":{"crate_name":"assert_probe","target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8,"is_little_endian":true}}],"runtime_checks":{"overflow_checks":true},"files":[{"name":{"Local":"src/lib.rs"}}],"type_decls":[],"global_decls":[],"trait_decls":[],"trait_impls":[],"fun_decls":[§,§,§,§]}}»(fn_true, fn_false, fn_flat, fn_ovf)
+}
+
+fn build_rust_ref(string tmp_dir) → string ⇥ string {
+    let string rs_path ← fs.join([tmp_dir, "ref.rs"])
+    let string bin_path ← fs.join([tmp_dir, "ref_bin"])
+    let string src ← «fn require_pos(x: i32) -> i32 {↵    assert!(x > 0);↵    x↵}↵fn require_false(flag: bool) -> i32 {↵    assert!(!flag);↵    1↵}↵fn require_flat(ok: bool) -> i32 {↵    assert!(ok);↵    42↵}↵fn main() {↵    let mode = std::env::args().nth(1).unwrap_or_default();↵    match mode.as_str() {↵        "pos_ok" => println!("{}", require_pos(9)),↵        "pos_fail" => println!("{}", require_pos(0)),↵        "false_ok" => println!("{}", require_false(false)),↵        "false_fail" => println!("{}", require_false(true)),↵        "flat_ok" => println!("{}", require_flat(true)),↵        "flat_fail" => println!("{}", require_flat(false)),↵        _ => panic!("unknown mode"),↵    }↵}↵»
+    write_text(rs_path, src)
+    let RunResult rc ← run_cmd(["rustc", "--edition=2021", "-C", "overflow-checks=yes", rs_path, "-o", bin_path])
+
+    if rc.status ≢ 0 {
+        throw "rustc reference compile failed: §"(rc.stderr)
+    }
+
+    return bin_path
+}
+
+fn build_faber_driver(string tmp_dir, string pkg_dir) → string ⇥ string {
+    let string drv_path ← fs.join([tmp_dir, "drv.fab"])
+    let string bin_dir ← fs.join([tmp_dir, "drv_bin"])
+    let string src ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵↵import from "norma:process"↵↵import from "./assert_pkg/src/generated" let p↵↵main {↵    let string mode ← process.read_env("ASSERT_MODE") ⁇ ""↵↵    if mode ≡ "pos_ok" {↵        console.out ⇇ "§\n"(p.require_pos(9))↵    }↵    elif mode ≡ "pos_fail" {↵        console.out ⇇ "§\n"(p.require_pos(0))↵    }↵    elif mode ≡ "false_ok" {↵        console.out ⇇ "§\n"(p.require_false(false))↵    }↵    elif mode ≡ "false_fail" {↵        console.out ⇇ "§\n"(p.require_false(true))↵    }↵    elif mode ≡ "flat_ok" {↵        console.out ⇇ "§\n"(p.require_flat(true))↵    }↵    elif mode ≡ "flat_fail" {↵        console.out ⇇ "§\n"(p.require_flat(false))↵    }↵    elif mode ≡ "ovf_ignored" {↵        console.out ⇇ "§\n"(p.ovf_ignored(true))↵    }↵    else {↵        panic "unknown mode"↵    }↵}↵»
+    let _ ? ← pkg_dir
+    write_text(drv_path, src)
+    let RunResult build ← run_cmd(["faber", "build", "--target", "clif", "--out-dir", bin_dir, drv_path])
+
+    if build.status ≢ 0 {
+        throw "faber driver build failed: §"(build.stderr)
+    }
+
+    return fs.join([bin_dir, "drv"])
+}
+
+fn check_pass_case(string rust_bin, string faber_bin, string mode, string want) → void ⇥ string {
+    let RunResult rr ← run_cmd([rust_bin, mode])
+    let RunResult fr ← run_cmd(["env", "ASSERT_MODE=" + mode, faber_bin])
+    require_true(rr.status ≡ 0, mode + " rust exit 0")
+    require_true(fr.status ≡ 0, mode + " faber exit 0")
+    require_true(rr.stdout.trim() ≡ want, mode + " rust stdout")
+    require_true(fr.stdout.trim() ≡ want, mode + " faber stdout")
+}
+
+fn check_trap_case(string rust_bin, string faber_bin, string mode) → void ⇥ string {
+    let RunResult rr ← run_cmd([rust_bin, mode])
+    let RunResult fr ← run_cmd(["env", "ASSERT_MODE=" + mode, faber_bin])
+    require_true(rr.status ≢ 0, mode + " rust traps non-zero")
+    require_true(fr.status ≢ 0, mode + " faber traps non-zero")
+    require_true(fr.stdout.trim().length() ≡ 0, mode + " faber emits no stdout before trap")
+}
+
+main {
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-unified-assert-§"(process.pid())])
+    mut int exit_code ← 0
+
+    do {
+        fs.create_dir(tmp_dir)
+        let string bin ← resolve_binary(tmp_dir)
+        let string llbc_path ← fs.join([tmp_dir, "assert_probe.llbc.json"])
+        write_text(llbc_path, build_assert_llbc_json())
+        let string pkg_dir ← fs.join([tmp_dir, "assert_pkg"])
+        let RunResult tr ← run_cmd([bin, "translate", "--input", llbc_path, "--package-name", "assert-probe", "--profile", "unified", "--root", "assert_probe::require_pos", "--root", "assert_probe::require_false", "--root", "assert_probe::require_flat", "--root", "assert_probe::ovf_ignored", "--dest", pkg_dir])
+
+        if tr.status ≢ 0 {
+            throw "translate failed (exit §):\nstdout: §\nstderr: §"(tr.status, tr.stdout, tr.stderr)
+        }
+
+        let json doc ← json_codec.parse(tr.stdout.trim())
+        let value obj ← doc ↦ value
+        require_true(value.get(obj, "ok") ↦ bool ⊥ false, "translate ok")
+        require_true(value.get(obj, "verified") ↦ bool ⊥ false, "translate verified")
+
+        let RunResult fmt ← run_cmd(["faber", "format", "--check", pkg_dir])
+        require_true(fmt.status ≡ 0, "format --check exit 0")
+
+        let string rust_bin ← build_rust_ref(tmp_dir)
+        let string faber_bin ← build_faber_driver(tmp_dir, pkg_dir)
+        check_pass_case(rust_bin, faber_bin, "pos_ok", "9")
+        check_trap_case(rust_bin, faber_bin, "pos_fail")
+        check_pass_case(rust_bin, faber_bin, "false_ok", "1")
+        check_trap_case(rust_bin, faber_bin, "false_fail")
+        check_pass_case(rust_bin, faber_bin, "flat_ok", "42")
+        check_trap_case(rust_bin, faber_bin, "flat_fail")
+
+        let RunResult ovf_r ← run_cmd(["env", "ASSERT_MODE=ovf_ignored", faber_bin])
+        require_true(ovf_r.status ≡ 0 and ovf_r.stdout.trim() ≡ "7", "overflow check_kind stays assert_check")
+
+        console.write_line("unified_assert_test: PASS (7/7: structured true/false pass+trap, legacy flat pass+trap, overflow assert_check)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}
