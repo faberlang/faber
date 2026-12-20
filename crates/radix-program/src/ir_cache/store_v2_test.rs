@@ -1343,6 +1343,8 @@ fn v2_disposable_paths_have_zero_sync_calls_while_exports_retain_sync_all() {
 
     let legacy_blobs = BlobStore::new(store.root().join("legacy-check"));
     assert_eq!(legacy_blobs.durability(), BlobDurability::Durable);
+    let v2_blobs = BlobStore::new_v2(store.root().join("v2-check"));
+    assert_eq!(v2_blobs.durability(), BlobDurability::DisposableCache);
 
     let store_v2_code = strip_line_comments(include_str!("store_v2.rs"));
     let store_v2_budget_code = strip_line_comments(include_str!("store_v2_budget.rs"));

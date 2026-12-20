@@ -631,7 +631,20 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     assert!(!output_blobs.is_empty());
     let target_blob = output_blobs
         .iter()
-        .find(|p| std::fs::read(p).is_ok_and(|b| b.starts_with(b"\0asm")))
+        .find(|p| {
+            let Ok(raw) = std::fs::read(p) else {
+                return false;
+            };
+            let len = raw.len() as u64;
+            let mut cursor = std::io::Cursor::new(raw);
+            radix::program::ir_cache::decode_v2_to_vec(
+                &mut cursor,
+                len,
+                radix::program::ir_cache::BlobEnvelopeLimits::default(),
+                None,
+            )
+            .is_ok_and(|(_, payload)| payload.starts_with(b"\0asm"))
+        })
         .expect("wasm blob")
         .clone();
     std::fs::write(&target_blob, b"\0asmCORRUPT").unwrap();
@@ -835,7 +848,7 @@ fn output_cache_crash_states_and_reordered_persistence_fail_closed() {
     let index_path = outputs_root
         .join(OUTPUT_INDEX_DIR_NAME)
         .join(format!("{}.json", key.digest.as_str()));
-    let blob_store = radix::program::ir_cache::BlobStore::new(&outputs_root);
+    let blob_store = radix::program::ir_cache::BlobStore::new_v2(&outputs_root);
     let artifact_blob_path = blob_store
         .blob_path(&record.files[0].digest.sha256)
         .expect("artifact blob path");
@@ -921,11 +934,12 @@ fn materialized_output_mutation_and_chmod_leave_cached_blob_intact() {
     )
     .expect("publish output");
 
-    let blob_store = radix::program::ir_cache::BlobStore::new(outputs_store_root(&cache_root));
+    let blob_store = radix::program::ir_cache::BlobStore::new_v2(outputs_store_root(&cache_root));
     let blob_path = blob_store
         .blob_path(&record.files[0].digest.sha256)
         .expect("blob path");
     let blob_meta_before = std::fs::metadata(&blob_path).expect("blob metadata before");
+    let blob_bytes_before = std::fs::read(&blob_path).expect("blob bytes before");
 
     let out_dir1 = dir.path().join("out1");
     let loaded1 = try_load_verified_output(&cache_root, &key)
@@ -953,7 +967,10 @@ fn materialized_output_mutation_and_chmod_leave_cached_blob_intact() {
         blob_meta_after.permissions().mode() & 0o777,
         blob_meta_before.permissions().mode() & 0o777
     );
-    assert_eq!(std::fs::read(&blob_path).expect("read blob after"), payload);
+    assert_eq!(
+        std::fs::read(&blob_path).expect("read blob after"),
+        blob_bytes_before
+    );
 
     // Subsequent cache hit and materialization yields clean unmutated bytes.
     let out_dir2 = dir.path().join("out2");
