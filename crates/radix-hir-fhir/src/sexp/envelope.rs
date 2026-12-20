@@ -55,6 +55,7 @@ mod cli;
 use cli::*;
 mod kernel;
 use kernel::*;
+pub use kernel::{KernelNeutralFactsWire, KernelWideIntermediateWire};
 mod carriage;
 use carriage::*;
 mod conversion_policy;
@@ -121,6 +122,14 @@ fn read_artifact(
     v: &Sexp,
     external_defs: Option<&crate::ExternalDefinitionMap>,
 ) -> Result<HirArtifact, HirArtifactError> {
+    let (artifact, _) = read_artifact_with_kernel_facts(v, external_defs)?;
+    Ok(artifact)
+}
+
+fn read_artifact_with_kernel_facts(
+    v: &Sexp,
+    external_defs: Option<&crate::ExternalDefinitionMap>,
+) -> Result<(HirArtifact, Vec<KernelNeutralFactsWire>), HirArtifactError> {
     let (tag, args) = index_tag(v)?;
     let ("artifact", Some(first)) = (tag, args.first()) else {
         return Err(invalid("expected artifact header"));
@@ -164,7 +173,7 @@ fn read_artifact(
     let tensor_edge_policies = decode_tensor_edge_policies(&args[5])?;
     let shape_obligations = decode_shape_obligations(&args[6])?;
     let capability_provenance = decode_provenance(&args[7])?;
-    let kernel_requirements = read_kernel_requirements(&args[8])?;
+    let (kernel_requirements, neutral_kernel_facts) = read_kernel_requirements(&args[8])?;
     let discard_binding_exprs = {
         let (tag, rest) = index_tag(&args[9])?;
         if tag != "discard-exprs" {
@@ -245,20 +254,16 @@ fn read_artifact(
     // Validate all references before returning the artifact.
     let type_count = artifact.types.type_count();
     let interner_len = artifact.interner.len();
-    match external_defs {
-        Some(defs) => crate::validate::validate_referential_integrity_with_external_defs(
-            &artifact,
-            type_count,
-            interner_len,
-            defs,
-        )?,
-        None => {
-            crate::validate::validate_referential_integrity(&artifact, type_count, interner_len)?;
-        }
-    }
+    crate::validate::validate_referential_integrity_with_kernel_facts(
+        &artifact,
+        type_count,
+        interner_len,
+        external_defs,
+        &neutral_kernel_facts,
+    )?;
     // A serialized step fact is not a proof; derive it again.
     crate::step_fact::normalize_range_step_facts(&mut artifact);
-    Ok(artifact)
+    Ok((artifact, neutral_kernel_facts))
 }
 
 fn build_artifact_sexp(artifact: &HirArtifact) -> Result<Sexp, HirArtifactError> {
@@ -337,6 +342,19 @@ pub fn decode_sexp(text: &str) -> Result<HirArtifact, HirArtifactError> {
     read_artifact(&document, None)
 }
 
+/// Decode one S-expression document and retain target-neutral kernel requirement
+/// facts decoded from canonical `(facts ...)` kernel nodes.
+///
+/// # Errors
+/// Returns [`HirArtifactError`] for header mismatches, malformed sections, or
+/// referential-integrity failures.
+pub fn decode_sexp_with_kernel_facts(
+    text: &str,
+) -> Result<(HirArtifact, Vec<KernelNeutralFactsWire>), HirArtifactError> {
+    let document = parse_text(text)?;
+    read_artifact_with_kernel_facts(&document, None)
+}
+
 /// Decode one S-expression document for a package-scoped unit using an explicit
 /// [`crate::ExternalDefinitionMap`].
 ///
@@ -357,6 +375,20 @@ pub fn decode_sexp_with_external_defs(
     external_defs.validate()?;
     let document = parse_text(text)?;
     read_artifact(&document, Some(external_defs))
+}
+
+/// Package-scoped counterpart to [`decode_sexp_with_kernel_facts`].
+///
+/// # Errors
+/// Returns [`HirArtifactError`] for header mismatches, invalid external-definition entries,
+/// wrong-kind or colliding external references, malformed sections, or unrecorded dangling IDs.
+pub fn decode_sexp_with_external_defs_and_kernel_facts(
+    text: &str,
+    external_defs: &crate::ExternalDefinitionMap,
+) -> Result<(HirArtifact, Vec<KernelNeutralFactsWire>), HirArtifactError> {
+    external_defs.validate()?;
+    let document = parse_text(text)?;
+    read_artifact_with_kernel_facts(&document, Some(external_defs))
 }
 
 #[cfg(test)]
