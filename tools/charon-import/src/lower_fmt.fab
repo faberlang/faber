@@ -1,0 +1,2205 @@
++++ toml
+locale = "en"
+
++++ faber
+# Lowering for Rust `core::fmt`, `format!`, `write!`, and `writeln!` chains (Issue #667).
+# Recognizes Charon 0.1.343 LLBC expansions for:
+#   - `core::fmt::rt::Argument::new_display` / `new_debug` / `new_lower_hex` / `new_upper_hex`
+#   - `core::fmt::Arguments::new` (bytecode template format in rustc nightly 2026-11-25)
+#   - `core::fmt::Arguments::new_v1` / `new_v1_formatted` / `new_const` / `from_str`
+#   - `alloc::fmt::format`
+#   - `core::fmt::Write::write_fmt`
+#
+# Lowers recognized calls to idiomatic Faber string templates (`"mov.u32 %r§, §;"(arg0, arg1)`),
+# `fmt_hex_lower` / `fmt_hex_upper` / `fmt_zero_pad` / `fmt_debug_str` / `fmt_debug_char`,
+# and `IndentWriter.raw(...)` (matching `tools/emitter-shared/src/writer.fab` conventions),
+# while preserving exact left-to-right argument evaluation order.
+#
+# Supports both `--no-dedup-serialized-ast` (`Untagged`) and deduplicated (`Value`/`Deduplicated`)
+# Charon 0.1.343 JSON ASTs. Fails closed with structured stage `"lower"` diagnostics on:
+#   - `unsupported_custom_formatter` (non-primitive/string Display/Debug/Hex target)
+#   - `unsupported_format_spec` (unrecognized alignment, precision, sign, alternate, fill, mode)
+#   - `unsupported_fmt_target` (`write_fmt` target other than `&mut String` / `&mut Formatter`)
+
+import from "norma:json" let json_codec
+
+import from "./diagnostic"
+
+@ public
+const string STAGE_LOWER_FMT = "lower"
+
+@ public
+const string REASON_UNSUPPORTED_CUSTOM_FORMATTER = "unsupported_custom_formatter"
+
+@ public
+const string REASON_UNSUPPORTED_FORMAT_SPEC = "unsupported_format_spec"
+
+@ public
+const string REASON_UNSUPPORTED_FMT_TARGET = "unsupported_fmt_target"
+
+@ public
+const string REASON_UNSUPPORTED_FMT_CONSTRUCT = "unsupported_fmt_construct"
+
+@ public
+const string REASON_MALFORMED_FMT_TEMPLATE = "malformed_fmt_template"
+
+const int FMT_FLAG_SIGN_PLUS = 2097152
+
+const int FMT_FLAG_SIGN_MINUS = 4194304
+
+const int FMT_FLAG_ALTERNATE = 8388608
+
+const int FMT_FLAG_ZERO_PAD = 16777216
+
+const int FMT_FLAG_DEBUG_LOWER_HEX = 33554432
+
+const int FMT_FLAG_DEBUG_UPPER_HEX = 67108864
+
+const int FMT_FLAG_WIDTH = 134217728
+
+const int FMT_FLAG_PRECISION = 268435456
+
+const int FMT_ALIGN_UNKNOWN = 1610612736
+
+const int FMT_ALIGN_MASK = 1610612736
+
+const int FMT_FILL_MASK = 2097151
+
+@ public
+class FmtSpec {
+    let string kind
+    let int arg_index
+    let int zero_pad_width
+    let int raw_flags
+    let int width
+    let int precision
+    let string arg_type
+}
+
+@ public
+class FmtPiece {
+    let bool is_literal
+    let string text
+    let FmtSpec ∪ none spec
+}
+
+@ public
+class FmtTemplateResult {
+    let bool ok
+    let list<FmtPiece> pieces
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class FmtCallIr {
+    let string kind
+    let string ∪ none target_buf
+    let list<FmtPiece> pieces
+    let list<string> arg_exprs
+    let list<string> arg_types
+    let list<string> eval_order_stmts
+    let int ∪ none dest_local_id
+}
+
+@ public
+class FmtParamIr {
+    let int local_id
+    let string name
+    let string rust_type
+    let string faber_type
+    let bool is_mut_buf
+}
+
+@ public
+class FmtLoweredFn {
+    let string rust_name
+    let string faber_name
+    let bool is_public
+    let list<FmtParamIr> params
+    let string return_ty
+    let list<FmtCallIr> fmt_calls
+    let string faber_source
+}
+
+@ public
+class FmtLowerResult {
+    let bool ok
+    let string module_source
+    let list<FmtLoweredFn> lowered_fns
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+class FmtDedupTables {
+    mut map<string, value> names = empty
+    mut map<string, value> tys = empty
+    mut map<string, value> consts = empty
+}
+
+class FmtArgBuild {
+    let string mode
+    let string rust_type
+    let string expr
+    let string ∪ none pre_stmt
+    let bool is_custom_type
+}
+
+class FmtLocalState {
+    mut map<string, string> exprs = empty
+    mut map<string, string> types = empty
+    mut map<string, string> pre_stmts = empty
+    mut map<string, bool> ref_is_mut_buf = empty
+    mut map<string, string> ref_target = empty
+    mut map<string, FmtArgBuild> arg_builds = empty
+    mut map<string, list<FmtArgBuild>> arg_arrays = empty
+    mut map<string, list<int>> template_bytes = empty
+    mut map<string, string> str_lits = empty
+    mut map<string, list<FmtPiece>> fmt_args_pieces = empty
+    mut map<string, list<FmtArgBuild>> fmt_args_items = empty
+    mut map<string, bool> fmt_args_ok = empty
+    mut map<string, string> tuple_fields_0 = empty
+    mut map<string, list<string>> tuple_fields = empty
+    mut map<string, string> temp_decls = empty
+    mut int next_tmp = 0
+}
+
+class FmtFnInfo {
+    let int id
+    let string path
+    let string short_name
+    let bool is_local
+    let value raw_decl
+}
+
+class FmtTypeInfo {
+    let int id
+    let string path
+}
+
+class FmtContext {
+    let FmtDedupTables tables
+    let map<string, FmtFnInfo> fns
+    let map<string, FmtTypeInfo> types
+    let map<string, string> global_strs
+}
+
+class FmtLowerFnOutcome {
+    let FmtLoweredFn ∪ none lowered
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+class FmtEvalOrderArg {
+    let string arg_expr
+    let string mode
+    let string rust_type
+    let string ∪ none stmt
+}
+
+class FmtStmtResult {
+    let bool ok
+    let list<string> emitted
+    let list<FmtCallIr> fmt_calls
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+# =============================================================================
+# LOW-LEVEL JSON & BYTE HELPERS
+# =============================================================================
+fn fmt_str_or_empty(value v) → string {
+    if v ⊨ string then return v ↦ string ⊥ ""
+
+    return ""
+}
+
+fn fmt_int_or(value v, int fallback) → int {
+    if v ⊨ int then return v ↦ int ⊥ fallback
+
+    if v ⊨ string {
+        let string s ← v ↦ string ⊥ ""
+        return s ↦ int ⊥ fallback
+    }
+
+    return fallback
+}
+
+fn fmt_bool_or(value v, bool fallback) → bool {
+    if v ⊨ bool then return v ↦ bool ⊥ fallback
+
+    return fallback
+}
+
+fn fmt_list_of(value v) → list<value> {
+    if v ⊭ list<value> then return []
+
+    return v ↦ list<value> ⊥ []
+}
+
+fn fmt_map_of(value v) → map<string, value> {
+    if v ⊭ map<string, value> then return empty
+
+    return v ↦ map<string, value> ⊥ empty
+}
+
+fn fmt_is_dict(value v) → bool {
+    return v ⊨ map<string, value>
+}
+
+fn fmt_has_key(value obj, string key) → bool {
+    if ¬ fmt_is_dict(obj) then return false
+
+    let map<string, value> m ← fmt_map_of(obj)
+    return m.has(key)
+}
+
+fn fmt_get(value obj, string key) → value {
+    if ¬ fmt_is_dict(obj) then return null
+
+    let map<string, value> m ← fmt_map_of(obj)
+
+    if ¬ m.has(key) then return null
+
+    return m[key]
+}
+
+fn fmt_id_key(int id) → string {
+    return "§"(id)
+}
+
+fn fmt_escape_faber_str(string raw) → string {
+    let list<b8> bytes ↤ raw
+    mut list<string> parts ← empty
+    mut int start ← 0
+
+    for from bytes at [i] let elem {
+        let int b ↤ elem ↦ u8
+
+        if b ≡ 10 or b ≡ 13 or b ≡ 9 or b ≡ 34 or b ≡ 92 or b ≡ 0 or b ≡ 167 {
+            if i ≻ start {
+                parts.append(bytes[start ‥ i] ↦ string ⊥ "")
+            }
+
+            switch b {
+                case 0 {
+                    parts.append("\\0")
+                }
+                case 9 {
+                    parts.append("\\t")
+                }
+                case 10 {
+                    parts.append("\\n")
+                }
+                case 13 {
+                    parts.append("\\r")
+                }
+                case 34 {
+                    parts.append("\\\"")
+                }
+                case 92 {
+                    parts.append("\\\\")
+                }
+                default {
+                    parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "")
+                }
+            }
+
+            start ← i + 1
+        }
+    }
+
+    if start ≺ bytes.length() {
+        parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "")
+    }
+
+    return parts.join("")
+}
+
+fn fmt_escape_template_text(string raw) → string {
+    mut list<string> parts ← empty
+    let list<b8> bytes ↤ raw
+    mut int i ← 0
+    let int n ← bytes.length()
+
+    for ∞ while i ≺ n {
+        let int b ↤ bytes[i] ↦ u8
+
+        if b ≡ 10 {
+            parts.append("\\n")
+            i ← i + 1
+        }
+        elif b ≡ 13 {
+            parts.append("\\r")
+            i ← i + 1
+        }
+        elif b ≡ 9 {
+            parts.append("\\t")
+            i ← i + 1
+        }
+        elif b ≡ 34 {
+            parts.append("\\\"")
+            i ← i + 1
+        }
+        elif b ≡ 92 {
+            parts.append("\\\\")
+            i ← i + 1
+        }
+        elif b ≡ 0 {
+            parts.append("\\0")
+            i ← i + 1
+        }
+        else {
+            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "")
+            i ← i + 1
+        }
+    }
+
+    return parts.join("")
+}
+
+fn fmt_bytes_to_utf8(list<int> raw_bytes, int start, int len) → string {
+    if len ≼ 0 then return ""
+
+    mut list<b8> buf ← empty
+
+    for exclusive len let offset {
+        let int b ← raw_bytes[start + offset]
+        buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+    }
+
+    return buf ↦ string ⊥ ""
+}
+
+fn fmt_read_u16_le(list<int> bs, int pos) → int {
+    return bs[pos] + bs[pos + 1] * 256
+}
+
+fn fmt_read_u32_le(list<int> bs, int pos) → int {
+    return bs[pos] + bs[pos + 1] * 256 + bs[pos + 2] * 65536 + bs[pos + 3] * 16777216
+}
+
+# =============================================================================
+# SCOPED CHARON DEDUP & UNTAGGED NODE RESOLUTION
+# =============================================================================
+fn fmt_register_value(mut FmtDedupTables tables, string ns, int id, value inner) → void {
+    let string key ← fmt_id_key(id)
+
+    if ns ≡ "name" {
+        tables.names[key] ← inner
+    }
+    elif ns ≡ "ty" {
+        tables.tys[key] ← inner
+    }
+    elif ns ≡ "const" {
+        tables.consts[key] ← inner
+    }
+}
+
+fn fmt_resolve_node(FmtDedupTables tables, value node, string ns) → value {
+    if ¬ fmt_is_dict(node) then return node
+
+    if fmt_has_key(node, "Untagged") {
+        return fmt_get(node, "Untagged")
+    }
+
+    if fmt_has_key(node, "Value") {
+        let list<value> pair ← fmt_list_of(fmt_get(node, "Value"))
+
+        if pair.length() ≡ 2 then return pair[1]
+    }
+
+    if fmt_has_key(node, "Deduplicated") {
+        let int id ← fmt_int_or(fmt_get(node, "Deduplicated"), -1)
+        let string key ← fmt_id_key(id)
+
+        if ns ≡ "name" and tables.names.has(key) then return tables.names[key]
+
+        if ns ≡ "ty" and tables.tys.has(key) then return tables.tys[key]
+
+        if ns ≡ "const" and tables.consts.has(key) then return tables.consts[key]
+
+        return null
+    }
+
+    return node
+}
+
+fn fmt_walk_dedup(mut FmtDedupTables tables, value node, string ns) → void {
+    if node ⊨ list<value> {
+        let list<value> items ← fmt_list_of(node)
+
+        for from items let item {
+            fmt_walk_dedup(mut tables, item, ns)
+        }
+
+        return
+    }
+
+    if ¬ fmt_is_dict(node) then return
+
+    if fmt_has_key(node, "Value") {
+        let list<value> pair ← fmt_list_of(fmt_get(node, "Value"))
+
+        if pair.length() ≡ 2 {
+            let int vid ← fmt_int_or(pair[0], -1)
+            let value inner ← pair[1]
+
+            if vid ≽ 0 and ns ≢ "" {
+                fmt_register_value(mut tables, ns, vid, inner)
+            }
+
+            fmt_walk_dedup(mut tables, inner, ns)
+            return
+        }
+    }
+
+    let map<string, value> m ← fmt_map_of(node)
+    let list<string> keys ← m.keys()
+
+    for from keys let key {
+        let value child ← m[key]
+
+        if key ≡ "name" or key ≡ "parent" {
+            fmt_walk_dedup(mut tables, child, "name")
+        }
+        elif key ≡ "ty" or key ≡ "inputs" or key ≡ "output" or key ≡ "types" {
+            fmt_walk_dedup(mut tables, child, "ty")
+        }
+        elif key ≡ "Const" or key ≡ "Constant" or key ≡ "const_generics" {
+            fmt_walk_dedup(mut tables, child, "const")
+        }
+        elif key ≡ "Ref" and child ⊨ list<value> {
+            let list<value> parts ← fmt_list_of(child)
+
+            if parts.length() ≽ 3 {
+                fmt_walk_dedup(mut tables, parts[0], ns)
+                fmt_walk_dedup(mut tables, parts[1], "ty")
+                fmt_walk_dedup(mut tables, parts[2], ns)
+            }
+        }
+        elif key ≡ "Array" and child ⊨ list<value> {
+            let list<value> parts ← fmt_list_of(child)
+
+            if parts.length() ≽ 2 {
+                fmt_walk_dedup(mut tables, parts[0], "ty")
+                fmt_walk_dedup(mut tables, parts[1], "const")
+            }
+        }
+        elif key ≡ "Slice" {
+            fmt_walk_dedup(mut tables, child, "ty")
+        }
+        elif key ≡ "value" and fmt_is_dict(child) {
+            let value inner ← fmt_resolve_node(tables, child, "")
+
+            if fmt_has_key(inner, "elem") {
+                fmt_walk_dedup(mut tables, child, "name")
+            }
+            elif fmt_has_key(inner, "kind") and fmt_has_key(inner, "ty") {
+                fmt_walk_dedup(mut tables, child, "const")
+            }
+            else {
+                fmt_walk_dedup(mut tables, child, ns)
+            }
+        }
+        else {
+            fmt_walk_dedup(mut tables, child, ns)
+        }
+    }
+}
+
+fn fmt_resolve_name_parts(FmtDedupTables tables, value node) → list<string> {
+    mut list<string> rev ← empty
+    mut value cur ← node
+    mut int guard_count ← 0
+
+    for ∞ while cur ⊭ none and guard_count ≺ 64 {
+        guard_count ↑
+        let value resolved ← fmt_resolve_node(tables, cur, "name")
+
+        if ¬ fmt_is_dict(resolved) then break
+
+        let value elem ← fmt_get(resolved, "elem")
+
+        if fmt_has_key(elem, "Ident") {
+            let list<value> id_pair ← fmt_list_of(fmt_get(elem, "Ident"))
+
+            if id_pair.length() ≻ 0 {
+                rev.append(fmt_str_or_empty(id_pair[0]))
+            }
+        }
+        elif fmt_has_key(elem, "Impl") {
+            rev.append("<impl>")
+        }
+        elif fmt_has_key(elem, "Instantiated") {
+            rev.append("<inst>")
+        }
+        elif fmt_has_key(elem, "Builtin") {
+            let list<value> bp ← fmt_list_of(fmt_get(elem, "Builtin"))
+
+            if bp.length() ≻ 0 {
+                rev.append(fmt_str_or_empty(bp[0]))
+            }
+        }
+        else {
+            rev.append("<elem>")
+        }
+
+        cur ← fmt_get(resolved, "parent")
+    }
+
+    mut list<string> out ← empty
+    let int n ← rev.length()
+
+    for exclusive n let i {
+        out.append(rev[n - 1 - i])
+    }
+
+    return out
+}
+
+fn fmt_resolve_name_path(FmtDedupTables tables, value node) → string {
+    return fmt_resolve_name_parts(tables, node).join("::")
+}
+
+fn fmt_resolve_short_name(FmtDedupTables tables, value node) → string {
+    let list<string> parts ← fmt_resolve_name_parts(tables, node)
+    let int n ← parts.length()
+
+    if n ≡ 0 then return ""
+
+    if parts[n - 1] ≡ "<inst>" and n ≽ 2 then return parts[n - 2]
+
+    return parts[n - 1]
+}
+
+fn fmt_decode_source_loc(value item_meta, list<string> file_names) → diagnostic.SourceLocation ∪ none {
+    let value span_node ← fmt_get(item_meta, "span")
+    let value span ← when fmt_has_key(span_node, "Untagged") then fmt_get(span_node, "Untagged") else span_node
+
+    if ¬ fmt_is_dict(span) then return null
+
+    let value data ← fmt_get(span, "data")
+
+    if ¬ fmt_is_dict(data) then return null
+
+    let int file_id ← fmt_int_or(fmt_get(data, "file_id"), -1)
+    mut string file_name ← "<unknown>"
+
+    if file_id ≽ 0 and file_id ≺ file_names.length() {
+        file_name ← file_names[file_id]
+    }
+
+    let value beg ← fmt_get(data, "beg")
+    let int line ← fmt_int_or(fmt_get(beg, "line"), 0)
+    let int col ← fmt_int_or(fmt_get(beg, "col"), 0)
+    return diagnostic.source_location(file_name, line, col)
+}
+
+fn fmt_describe_ty(FmtDedupTables tables, map<string, FmtTypeInfo> types, value ty_node) → string {
+    let value ty ← fmt_resolve_node(tables, ty_node, "ty")
+
+    if ty ⊨ string then return ty ↦ string ⊥ "unknown"
+
+    if ¬ fmt_is_dict(ty) then return "unknown"
+
+    if fmt_has_key(ty, "Scalar") {
+        let value sc ← fmt_get(ty, "Scalar")
+
+        if sc ⊨ string {
+            let string s ← sc ↦ string ⊥ ""
+
+            if s ≡ "Bool" then return "bool"
+
+            if s ≡ "Char" then return "char"
+
+            return s.lowercase()
+        }
+
+        if fmt_has_key(sc, "Integer") {
+            let value ik ← fmt_get(sc, "Integer")
+
+            if fmt_has_key(ik, "Unsigned") {
+                return fmt_str_or_empty(fmt_get(ik, "Unsigned")).lowercase()
+            }
+
+            if fmt_has_key(ik, "Signed") {
+                return fmt_str_or_empty(fmt_get(ik, "Signed")).lowercase()
+            }
+        }
+
+        if fmt_has_key(sc, "Float") {
+            return fmt_str_or_empty(fmt_get(sc, "Float")).lowercase()
+        }
+
+        return "scalar"
+    }
+
+    if fmt_has_key(ty, "Ref") {
+        let list<value> parts ← fmt_list_of(fmt_get(ty, "Ref"))
+
+        if parts.length() ≽ 3 {
+            let string inner ← fmt_describe_ty(tables, types, parts[1])
+            let string rkind ← fmt_str_or_empty(parts[2])
+
+            if rkind ≡ "Mut" then return "&mut §"(inner)
+
+            return "&§"(inner)
+        }
+    }
+
+    if fmt_has_key(ty, "Adt") {
+        let value adt ← fmt_get(ty, "Adt")
+        let value builtin ← fmt_get(adt, "builtin")
+
+        if builtin ⊨ string {
+            let string bn ← builtin ↦ string ⊥ ""
+
+            if bn ≡ "Str" then return "str"
+
+            if bn ≡ "Tuple" then return "tuple"
+
+            if bn ≡ "String" then return "alloc::string::String"
+        }
+
+        let int id ← fmt_int_or(fmt_get(adt, "id"), -1)
+        let string key ← fmt_id_key(id)
+
+        if types.has(key) then return types[key].path
+
+        return "adt:§"(id)
+    }
+
+    if fmt_has_key(ty, "Array") {
+        return "array"
+    }
+
+    if fmt_has_key(ty, "Slice") {
+        return "slice"
+    }
+
+    return "unknown"
+}
+
+fn fmt_unwrap_ref_ty(string ty) → string {
+    if ty.starts_with("&mut ") then return ty.slice(5, ty.length()) ⊥ ty
+
+    if ty.starts_with("&") then return ty.slice(1, ty.length()) ⊥ ty
+
+    return ty
+}
+
+fn fmt_is_int_ty(string raw_ty) → bool {
+    let string ty ← fmt_unwrap_ref_ty(raw_ty)
+    return ty ≡ "u8" or ty ≡ "u16" or ty ≡ "u32" or ty ≡ "u64" or ty ≡ "usize" or ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "isize"
+}
+
+fn fmt_is_string_ty(string raw_ty) → bool {
+    let string ty ← fmt_unwrap_ref_ty(raw_ty)
+    return ty ≡ "str" or ty ≡ "string" or ty ≡ "alloc::string::String"
+}
+
+fn fmt_is_reviewed_display_ty(string raw_ty) → bool {
+    let string ty ← fmt_unwrap_ref_ty(raw_ty)
+    return fmt_is_int_ty(ty) or fmt_is_string_ty(ty) or ty ≡ "bool" or ty ≡ "char"
+}
+
+fn fmt_is_reviewed_debug_ty(string raw_ty) → bool {
+    let string ty ← fmt_unwrap_ref_ty(raw_ty)
+    return fmt_is_int_ty(ty) or fmt_is_string_ty(ty) or ty ≡ "bool" or ty ≡ "char"
+}
+
+fn fmt_rust_ty_to_faber(string raw_ty) → string {
+    let string ty ← fmt_unwrap_ref_ty(raw_ty)
+
+    if ty ≡ "u8" or ty ≡ "u16" or ty ≡ "u32" or ty ≡ "u64" or ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "bool" {
+        return ty
+    }
+
+    if ty ≡ "usize" then return "u64"
+
+    if ty ≡ "isize" then return "i64"
+
+    if ty ≡ "char" then return "u32"
+
+    if ty ≡ "str" or ty ≡ "string" or ty ≡ "alloc::string::String" {
+        if raw_ty.starts_with("&mut ") then return "mut IndentWriter"
+
+        return "string"
+    }
+
+    if ty ≡ "tuple" or ty ≡ "()" or ty ≡ "void" then return "void"
+
+    return "string"
+}
+
+fn fmt_decode_const_int(FmtDedupTables tables, value cnode) → int ∪ none {
+    let value c ← fmt_resolve_node(tables, cnode, "const")
+
+    if ¬ fmt_is_dict(c) then return null
+
+    let value kind ← fmt_get(c, "kind")
+
+    if fmt_has_key(kind, "Integer") {
+        let value ik ← fmt_get(kind, "Integer")
+
+        if fmt_has_key(ik, "Unsigned") {
+            let list<value> pair ← fmt_list_of(fmt_get(ik, "Unsigned"))
+
+            if pair.length() ≽ 2 then return fmt_int_or(pair[1], 0)
+        }
+
+        if fmt_has_key(ik, "Signed") {
+            let list<value> pair ← fmt_list_of(fmt_get(ik, "Signed"))
+
+            if pair.length() ≽ 2 then return fmt_int_or(pair[1], 0)
+        }
+    }
+
+    return null
+}
+
+fn fmt_decode_const_str(FmtDedupTables tables, value cnode) → string ∪ none {
+    let value c ← fmt_resolve_node(tables, cnode, "const")
+
+    if ¬ fmt_is_dict(c) then return null
+
+    let value kind ← fmt_get(c, "kind")
+
+    if fmt_has_key(kind, "Str") then return fmt_str_or_empty(fmt_get(kind, "Str"))
+
+    return null
+}
+
+# =============================================================================
+# RUST `core::fmt::Arguments::new` BYTECODE TEMPLATE DECODER
+# =============================================================================
+fn fmt_validate_placeholder(string fmt_mode, string raw_type, int raw_flags, int width, int precision, bool has_flags, bool has_width, bool has_precision, bool has_dyn_width, bool has_dyn_precision, int arg_index, string ∪ none item_name, diagnostic.SourceLocation ∪ none source) → FmtTemplateResult {
+    let string base_ty ← fmt_unwrap_ref_ty(raw_type)
+
+    # Check formatter mode first: only display / debug / lower_hex / upper_hex admitted.
+    if fmt_mode ≢ "display" and fmt_mode ≢ "debug" and fmt_mode ≢ "lower_hex" and fmt_mode ≢ "upper_hex" {
+        return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_FORMAT_SPEC, item_name, source, "unsupported format mode `§` on argument §"(fmt_mode, arg_index)) }
+    }
+
+    # Reject dynamic width/precision, any precision specifier, or unsupported flags BEFORE custom-type checks
+    # so e.g. `{:.3}` on `f64` accurately reports `unsupported_format_spec`.
+    if has_dyn_width or has_dyn_precision or has_precision {
+        return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_FORMAT_SPEC, item_name, source, "unsupported precision or dynamic width specifier on argument § (type `§`, width=§, precision=§)"(arg_index, base_ty, width, precision)) }
+    }
+
+    if has_flags {
+        let int fill ← raw_flags ∧ FMT_FILL_MASK
+        let int align ← raw_flags ∧ FMT_ALIGN_MASK
+        let bool sign_plus ← raw_flags ∧ FMT_FLAG_SIGN_PLUS ≢ 0
+        let bool sign_minus ← raw_flags ∧ FMT_FLAG_SIGN_MINUS ≢ 0
+        let bool alternate ← raw_flags ∧ FMT_FLAG_ALTERNATE ≢ 0
+        let bool dbg_lhex ← raw_flags ∧ FMT_FLAG_DEBUG_LOWER_HEX ≢ 0
+        let bool dbg_uhex ← raw_flags ∧ FMT_FLAG_DEBUG_UPPER_HEX ≢ 0
+        let bool flag_prec ← raw_flags ∧ FMT_FLAG_PRECISION ≢ 0
+
+        if fill ≢ 32 or align ≢ FMT_ALIGN_UNKNOWN or sign_plus or sign_minus or alternate or dbg_lhex or dbg_uhex or flag_prec {
+            return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_FORMAT_SPEC, item_name, source, "unsupported format flags 0x§ on argument § (type `§`)"(raw_flags, arg_index, base_ty)) }
+        }
+    }
+
+    # Fail closed on custom formatters (user structs/enums outside reviewed primitives/strings).
+    if fmt_mode ≡ "display" and ¬ fmt_is_reviewed_display_ty(base_ty) {
+        return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_CUSTOM_FORMATTER, item_name, source, "unsupported custom Display formatter for type `§`"(base_ty)) }
+    }
+
+    if fmt_mode ≡ "debug" and ¬ fmt_is_reviewed_debug_ty(base_ty) {
+        return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_CUSTOM_FORMATTER, item_name, source, "unsupported custom Debug formatter for type `§`"(base_ty)) }
+    }
+
+    if (fmt_mode ≡ "lower_hex" or fmt_mode ≡ "upper_hex") and ¬ fmt_is_int_ty(base_ty) {
+        return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_CUSTOM_FORMATTER, item_name, source, "unsupported custom hex formatter for type `§`"(base_ty)) }
+    }
+
+    # Plain `{}` / `{:?}` / `{:x}` / `{:X}` with no flags/width/precision.
+    if ¬ has_flags and ¬ has_width {
+        let FmtSpec spec ← FmtSpec { kind ← fmt_mode, arg_index ← arg_index, zero_pad_width ← 0, raw_flags ← 0, width ← 0, precision ← 0, arg_type ← base_ty }
+        return FmtTemplateResult { ok ← true, pieces ← [FmtPiece { is_literal ← false, text ← "", spec ← spec }], error ← null }
+    }
+
+    # Admitted flagged subset: `{:0Nx}`, `{:0NX}`, and `{:0N}` on integer types.
+    let bool zero_pad ← raw_flags ∧ FMT_FLAG_ZERO_PAD ≢ 0
+    let bool flag_width ← raw_flags ∧ FMT_FLAG_WIDTH ≢ 0
+
+    if zero_pad and flag_width and has_width and width ≻ 0 and fmt_is_int_ty(base_ty) {
+        if fmt_mode ≡ "lower_hex" or fmt_mode ≡ "upper_hex" or fmt_mode ≡ "display" {
+            let string spec_kind ← when fmt_mode ≡ "display" then "decimal" else fmt_mode
+            let FmtSpec spec ← FmtSpec { kind ← spec_kind, arg_index ← arg_index, zero_pad_width ← width, raw_flags ← raw_flags, width ← width, precision ← 0, arg_type ← base_ty }
+            return FmtTemplateResult { ok ← true, pieces ← [FmtPiece { is_literal ← false, text ← "", spec ← spec }], error ← null }
+        }
+    }
+
+    return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_FORMAT_SPEC, item_name, source, "unsupported format specifier (mode=`§`, flags=§, width=§, type=`§`)"(fmt_mode, raw_flags, width, base_ty)) }
+}
+
+@ public
+fn decode_fmt_template(list<int> raw_bytes, list<string> arg_modes, list<string> arg_types, string ∪ none item_name, diagnostic.SourceLocation ∪ none source) → FmtTemplateResult {
+    let int n ← raw_bytes.length()
+
+    if n ≡ 0 {
+        return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "empty core::fmt template bytecode") }
+    }
+
+    mut list<FmtPiece> pieces ← empty
+    mut int pos ← 0
+    mut int arg_index ← 0
+
+    for ∞ while pos ≺ n {
+        let int b ← raw_bytes[pos]
+        pos ← pos + 1
+
+        if b ≡ 0 {
+            return FmtTemplateResult { ok ← true, pieces ← pieces, error ← null }
+        }
+
+        if b ≺ 128 {
+            if pos + b ≻ n {
+                return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "truncated literal piece in core::fmt template") }
+            }
+
+            let string lit ← fmt_bytes_to_utf8(raw_bytes, pos, b)
+            pos ← pos + b
+            pieces.append(FmtPiece { is_literal ← true, text ← lit, spec ← null })
+        }
+        elif b ≡ 128 {
+            if pos + 2 ≻ n {
+                return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "truncated u16 literal length in core::fmt template") }
+            }
+
+            let int lit_len ← fmt_read_u16_le(raw_bytes, pos)
+            pos ← pos + 2
+
+            if pos + lit_len ≻ n {
+                return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "truncated u16 literal piece in core::fmt template") }
+            }
+
+            let string lit ← fmt_bytes_to_utf8(raw_bytes, pos, lit_len)
+            pos ← pos + lit_len
+            pieces.append(FmtPiece { is_literal ← true, text ← lit, spec ← null })
+        }
+        elif b ≡ 192 {
+            if arg_index ≺ 0 or arg_index ≽ arg_modes.length() or arg_index ≽ arg_types.length() {
+                return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "template placeholder references missing argument index §"(arg_index)) }
+            }
+
+            let FmtTemplateResult chk ← fmt_validate_placeholder(arg_modes[arg_index], arg_types[arg_index], 0, 0, 0, false, false, false, false, false, arg_index, item_name, source)
+
+            if ¬ chk.ok then return chk
+
+            for from chk.pieces let p {
+                pieces.append(p)
+            }
+
+            arg_index ← arg_index + 1
+        }
+        elif b ≻ 192 {
+            mut int raw_flags ← 0
+            mut int width ← 0
+            mut int precision ← 0
+            let bool has_flags ← b ∧ 1 ≢ 0
+            let bool has_width ← b ∧ 2 ≢ 0
+            let bool has_precision ← b ∧ 4 ≢ 0
+            let bool has_index ← b ∧ 8 ≢ 0
+            let bool has_dyn_width ← b ∧ 16 ≢ 0
+            let bool has_dyn_precision ← b ∧ 32 ≢ 0
+
+            if has_flags {
+                if pos + 4 ≻ n {
+                    return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "truncated flags in core::fmt template") }
+                }
+
+                raw_flags ← fmt_read_u32_le(raw_bytes, pos)
+                pos ← pos + 4
+            }
+
+            if has_width {
+                if pos + 2 ≻ n {
+                    return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "truncated width in core::fmt template") }
+                }
+
+                width ← fmt_read_u16_le(raw_bytes, pos)
+                pos ← pos + 2
+            }
+
+            if has_precision {
+                if pos + 2 ≻ n {
+                    return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "truncated precision in core::fmt template") }
+                }
+
+                precision ← fmt_read_u16_le(raw_bytes, pos)
+                pos ← pos + 2
+            }
+
+            if has_index {
+                if pos + 2 ≻ n {
+                    return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "truncated arg_index in core::fmt template") }
+                }
+
+                arg_index ← fmt_read_u16_le(raw_bytes, pos)
+                pos ← pos + 2
+            }
+
+            if arg_index ≺ 0 or arg_index ≽ arg_modes.length() or arg_index ≽ arg_types.length() {
+                return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "template placeholder references missing argument index §"(arg_index)) }
+            }
+
+            let FmtTemplateResult chk ← fmt_validate_placeholder(arg_modes[arg_index], arg_types[arg_index], raw_flags, width, precision, has_flags, has_width, has_precision, has_dyn_width, has_dyn_precision, arg_index, item_name, source)
+
+            if ¬ chk.ok then return chk
+
+            for from chk.pieces let p {
+                pieces.append(p)
+            }
+
+            arg_index ← arg_index + 1
+        }
+        else {
+            return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "invalid opcode § in core::fmt template"(b)) }
+        }
+    }
+
+    return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "unterminated core::fmt template bytecode") }
+}
+
+# =============================================================================
+# RUNTIME HELPERS EMITTER (mirroring `tools/emitter-shared/src/writer.fab`)
+# =============================================================================
+@ public
+fn emit_fmt_runtime_helpers() → string {
+    return «# Runtime formatting helpers mirroring tools/emitter-shared/src/writer.fab↵↵fn normalize_newlines(string text) → string {↵    if ¬ text.contains("\r") {↵        return text↵    }↵↵    return text.replace("\r\n", "\n").replace("\r", "\n")↵}↵↵fn hex_nibble(int v) → string {↵    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]↵    let int idx ← v % 16↵    return digits[idx]↵}↵↵fn hex_byte(int b) → string {↵    let int masked ← b % 256↵    return "§{hi}§{lo}"(hi: hex_nibble(masked / 16), lo: hex_nibble(masked % 16))↵}↵↵fn hex_int(int v) → string {↵    if v ≡ 0 {↵        return "0"↵    }↵↵    mut bool neg ← false↵    mut int n ← v↵↵    if n ≺ 0 {↵        neg ← true↵        n ← 0 - n↵    }↵↵    mut list<string> digits ← empty↵↵    for ∞ while n ≻ 0 {↵        digits.append(hex_nibble(n % 16))↵        n ← n / 16↵    }↵↵    mut list<string> ordered ← empty↵    let int count ← digits.length()↵↵    for exclusive count let i {↵        ordered.append(digits[count - 1 - i])↵    }↵↵    let string body ← ordered.join("")↵↵    if neg {↵        return "-§"(body)↵    }↵↵    return body↵}↵↵fn fmt_hex_lower(int v) → string {↵    return hex_int(v)↵}↵↵fn fmt_hex_upper(int v) → string {↵    return hex_int(v).uppercase()↵}↵↵fn fmt_zero_pad(string text, int width) → string {↵    let int cur ← text.length()↵↵    if cur ≽ width {↵        return text↵    }↵↵    mut list<string> parts ← empty↵    let int pad ← width - cur↵↵    for exclusive pad {↵        parts.append("0")↵    }↵↵    parts.append(text)↵    return parts.join("")↵}↵↵fn fmt_escape_rust_char(int b, bool is_char) → string {↵    switch b {↵        case 0 {↵            return "\\0"↵        }↵        case 9 {↵            return "\\t"↵        }↵        case 10 {↵            return "\\n"↵        }↵        case 13 {↵            return "\\r"↵        }↵        case 34 {↵            if is_char {↵                return «"»↵            }↵↵            return "\\\""↵        }↵        case 39 {↵            if is_char {↵                return "\\'"↵            }↵↵            return "'"↵        }↵        case 92 {↵            return "\\\\"↵        }↵        default {↵            return "\\x§"(hex_byte(b))↵        }↵    }↵}↵↵fn fmt_debug_str(string raw) → string {↵    mut list<string> parts ← empty↵    parts.append(«"»)↵    let list<b8> bytes ↤ raw↵    mut int start ← 0↵↵    for from bytes at [i] let elem {↵        let int b ↤ elem ↦ u8↵↵        if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≡ 127 {↵            if i ≻ start {↵                parts.append(bytes[start ‥ i] ↦ string ⊥ "")↵            }↵↵            parts.append(fmt_escape_rust_char(b, false))↵            start ← i + 1↵        }↵    }↵↵    if start ≺ bytes.length() {↵        parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "")↵    }↵↵    parts.append(«"»)↵    return parts.join("")↵}↵↵fn fmt_char_display(u32 cp) → string {↵    do {↵        let char ch ← cp ↦ char via code↵        return ch ↦ string↵    }↵    catch err {↵        let _ ? ← err↵        panic "invalid Unicode scalar"↵    }↵}↵↵fn fmt_debug_char(u32 cp) → string {↵    let int v ↤ cp↵↵    if v ≡ 39 or v ≡ 92 or v ≺ 32 or v ≡ 127 {↵        return "'§'"(fmt_escape_rust_char(v, true))↵    }↵↵    return "'§'"(fmt_char_display(cp))↵}↵↵@ public↵class IndentWriter {↵    mut list<string> chunks = empty↵    mut string indent_unit = "    "↵    mut int depth = 0↵    mut bool at_line_start = true↵↵    fn raw(string text) → void {↵        if text ≡ "" {↵            return↵        }↵↵        let string normalized ← normalize_newlines(text)↵        self.chunks.append(normalized)↵        self.at_line_start ← normalized.ends_with("\n")↵    }↵↵    fn finish() → string {↵        return self.chunks.join("")↵    }↵}↵↵@ public↵fn new_writer() → IndentWriter {↵    return IndentWriter {}↵}»
+}
+
+# =============================================================================
+# TEMPLATE TO FABER EXPRESSION RENDERING
+# =============================================================================
+fn fmt_render_arg_expr(FmtSpec spec, string raw_expr) → string {
+    let string base_ty ← spec.arg_type
+
+    if spec.kind ≡ "lower_hex" {
+        let string hex_expr ← "fmt_hex_lower(§ ↦ int)"(raw_expr)
+
+        if spec.zero_pad_width ≻ 0 {
+            return "fmt_zero_pad(§, §)"(hex_expr, spec.zero_pad_width)
+        }
+
+        return hex_expr
+    }
+
+    if spec.kind ≡ "upper_hex" {
+        let string hex_expr ← "fmt_hex_upper(§ ↦ int)"(raw_expr)
+
+        if spec.zero_pad_width ≻ 0 {
+            return "fmt_zero_pad(§, §)"(hex_expr, spec.zero_pad_width)
+        }
+
+        return hex_expr
+    }
+
+    if spec.kind ≡ "decimal" {
+        let string dec_expr ← «"§"(§)»("§", raw_expr)
+
+        if spec.zero_pad_width ≻ 0 {
+            return "fmt_zero_pad(§, §)"(dec_expr, spec.zero_pad_width)
+        }
+
+        return dec_expr
+    }
+
+    if spec.kind ≡ "debug" {
+        if fmt_is_string_ty(base_ty) {
+            return "fmt_debug_str(§)"(raw_expr)
+        }
+
+        if base_ty ≡ "char" {
+            return "fmt_debug_char(§)"(raw_expr)
+        }
+
+        return raw_expr
+    }
+
+    # Display
+    if base_ty ≡ "char" {
+        return "fmt_char_display(§)"(raw_expr)
+    }
+
+    return raw_expr
+}
+
+fn fmt_render_template_expr(list<FmtPiece> pieces, list<string> arg_exprs) → string {
+    if pieces.length() ≡ 0 {
+        return «""»
+    }
+
+    mut list<string> tmpl_parts ← empty
+    mut list<string> call_args ← empty
+
+    for from pieces let piece {
+        if piece.is_literal {
+            tmpl_parts.append(fmt_escape_template_text(piece.text))
+        }
+        else {
+            let FmtSpec ∪ none maybe_spec ← piece.spec
+
+            if maybe_spec ≢ null {
+                let int idx ← maybe_spec.arg_index
+                let string raw_expr ← arg_exprs[idx]
+                tmpl_parts.append("§")
+                call_args.append(fmt_render_arg_expr(maybe_spec, raw_expr))
+            }
+        }
+    }
+
+    let string tmpl ← "\"§\""(tmpl_parts.join(""))
+
+    if call_args.length() ≡ 0 {
+        return tmpl
+    }
+
+    # Simplify single bare Display placeholder `"§"(expr)` when expr is already a string.
+    if pieces.length() ≡ 1 and ¬ pieces[0].is_literal {
+        let FmtSpec ∪ none maybe_spec ← pieces[0].spec
+
+        if maybe_spec ≢ null {
+            if maybe_spec.kind ≡ "debug" and (fmt_is_string_ty(maybe_spec.arg_type) or maybe_spec.arg_type ≡ "char") {
+                return call_args[0]
+            }
+
+            if maybe_spec.kind ≡ "lower_hex" or maybe_spec.kind ≡ "upper_hex" {
+                return call_args[0]
+            }
+        }
+    }
+
+    return "§(§)"(tmpl, call_args.join(", "))
+}
+
+# =============================================================================
+# LLBC CONTEXT BUILDING
+# =============================================================================
+fn fmt_build_context(value doc) → FmtContext {
+    mut FmtDedupTables tables ← FmtDedupTables {}
+    fmt_walk_dedup(mut tables, doc, "")
+    let value translated ← fmt_get(doc, "translated")
+    mut map<string, FmtTypeInfo> types ← empty
+    let list<value> raw_types ← fmt_list_of(fmt_get(translated, "type_decls"))
+
+    for from raw_types at [i] let wrap {
+        let value td ← fmt_get(wrap, "Ok")
+
+        if fmt_is_dict(td) {
+            let int tid ← fmt_int_or(fmt_get(td, "def_id"), i)
+            let string tpath ← fmt_resolve_name_path(tables, fmt_get(fmt_get(td, "item_meta"), "name"))
+            types[fmt_id_key(tid)] ← FmtTypeInfo { id ← tid, path ← tpath }
+        }
+    }
+
+    mut map<string, FmtFnInfo> fns ← empty
+    let list<value> raw_fns ← fmt_list_of(fmt_get(translated, "fun_decls"))
+
+    for from raw_fns at [i] let wrap {
+        let value fd ← fmt_get(wrap, "Ok")
+
+        if fmt_is_dict(fd) {
+            let int fid ← fmt_int_or(fmt_get(fd, "def_id"), i)
+            let value meta ← fmt_get(fd, "item_meta")
+            let value name_node ← fmt_get(meta, "name")
+            let string fpath ← fmt_resolve_name_path(tables, name_node)
+            let string short_n ← fmt_resolve_short_name(tables, name_node)
+            let bool is_local ← fmt_bool_or(fmt_get(meta, "is_local"), false)
+            fns[fmt_id_key(fid)] ← FmtFnInfo { id ← fid, path ← fpath, short_name ← short_n, is_local ← is_local, raw_decl ← fd }
+        }
+    }
+
+    mut map<string, string> global_strs ← empty
+    let list<value> raw_globals ← fmt_list_of(fmt_get(translated, "global_decls"))
+
+    for from raw_globals at [i] let wrap {
+        let value gd ← fmt_get(wrap, "Ok")
+
+        if fmt_is_dict(gd) {
+            let int gid ← fmt_int_or(fmt_get(gd, "def_id"), i)
+            let string ∪ none maybe_s ← fmt_decode_const_str(tables, fmt_get(gd, "value"))
+
+            if maybe_s ≢ null {
+                global_strs[fmt_id_key(gid)] ← maybe_s
+            }
+        }
+    }
+
+    return FmtContext { tables ← tables, fns ← fns, types ← types, global_strs ← global_strs }
+}
+
+fn fmt_file_names(value doc) → list<string> {
+    let value translated ← fmt_get(doc, "translated")
+    let list<value> files ← fmt_list_of(fmt_get(translated, "files"))
+    mut list<string> out ← empty
+
+    for from files let fl {
+        let value name_node ← fmt_get(fl, "name")
+
+        if fmt_has_key(name_node, "Local") {
+            out.append(fmt_str_or_empty(fmt_get(name_node, "Local")))
+        }
+        elif fmt_has_key(name_node, "Virtual") {
+            out.append(fmt_str_or_empty(fmt_get(name_node, "Virtual")))
+        }
+        else {
+            out.append("<unknown>")
+        }
+    }
+
+    return out
+}
+
+# =============================================================================
+# PLACE / OPERAND / CALL DECODING
+# =============================================================================
+fn fmt_place_local_id(value place) → int {
+    let value kind ← fmt_get(place, "kind")
+
+    if fmt_has_key(kind, "Local") {
+        return fmt_int_or(fmt_get(kind, "Local"), -1)
+    }
+
+    return -1
+}
+
+fn fmt_place_root_local(value place) → int {
+    let value kind ← fmt_get(place, "kind")
+
+    if fmt_has_key(kind, "Local") {
+        return fmt_int_or(fmt_get(kind, "Local"), -1)
+    }
+
+    if fmt_has_key(kind, "Projection") {
+        let list<value> pair ← fmt_list_of(fmt_get(kind, "Projection"))
+
+        if pair.length() ≽ 1 then return fmt_place_root_local(pair[0])
+    }
+
+    return -1
+}
+
+fn fmt_place_field_path(value place) → list<int> {
+    let value kind ← fmt_get(place, "kind")
+
+    if fmt_has_key(kind, "Projection") {
+        let list<value> pair ← fmt_list_of(fmt_get(kind, "Projection"))
+
+        if pair.length() ≽ 2 {
+            mut list<int> prefix ← fmt_place_field_path(pair[0])
+            let value proj ← pair[1]
+
+            if fmt_has_key(proj, "Field") {
+                let list<value> fparts ← fmt_list_of(fmt_get(proj, "Field"))
+
+                if fparts.length() ≽ 2 {
+                    prefix.append(fmt_int_or(fparts[1], -1))
+                }
+            }
+
+            return prefix
+        }
+    }
+
+    return []
+}
+
+fn fmt_op_place(value op) → value {
+    if fmt_has_key(op, "Copy") {
+        let value c ← fmt_get(op, "Copy")
+
+        if c ⊨ list<value> {
+            let list<value> pair ← fmt_list_of(c)
+
+            if pair.length() ≽ 1 then return pair[0]
+        }
+
+        return c
+    }
+
+    if fmt_has_key(op, "Move") {
+        return fmt_get(op, "Move")
+    }
+
+    return null
+}
+
+fn fmt_resolve_op_expr(FmtContext ctx, FmtLocalState state, value op) → string {
+    if fmt_has_key(op, "Const") {
+        let value cnode ← fmt_get(op, "Const")
+        let string ∪ none maybe_s ← fmt_decode_const_str(ctx.tables, cnode)
+
+        if maybe_s ≢ null {
+            return "\"§\""(fmt_escape_faber_str(maybe_s))
+        }
+
+        let int ∪ none maybe_i ← fmt_decode_const_int(ctx.tables, cnode)
+
+        if maybe_i ≢ null {
+            return "§"(maybe_i)
+        }
+
+        let value c ← fmt_resolve_node(ctx.tables, cnode, "const")
+        let value kind ← fmt_get(c, "kind")
+
+        if fmt_has_key(kind, "Bool") {
+            return when fmt_bool_or(fmt_get(kind, "Bool"), false) then "true" else "false"
+        }
+
+        if fmt_has_key(kind, "Char") {
+            return fmt_str_or_empty(fmt_get(kind, "Char"))
+        }
+
+        return "0"
+    }
+
+    let value pl ← fmt_op_place(op)
+
+    if pl ⊭ none {
+        let int lid ← fmt_place_local_id(pl)
+
+        if lid ≽ 0 {
+            let string key ← fmt_id_key(lid)
+
+            if state.str_lits.has(key) {
+                return "\"§\""(fmt_escape_faber_str(state.str_lits[key]))
+            }
+
+            if state.exprs.has(key) {
+                return state.exprs[key]
+            }
+
+            return "l_§"(lid)
+        }
+
+        let int root_id ← fmt_place_root_local(pl)
+        let list<int> fpath ← fmt_place_field_path(pl)
+
+        if root_id ≽ 0 and fpath.length() ≡ 1 {
+            let string tkey ← "§.§"(root_id, fpath[0])
+
+            if state.exprs.has(tkey) {
+                return state.exprs[tkey]
+            }
+        }
+    }
+
+    return "0"
+}
+
+fn fmt_resolve_op_ty(FmtContext ctx, FmtLocalState state, value op) → string {
+    let value pl ← fmt_op_place(op)
+
+    if pl ⊭ none {
+        let int lid ← fmt_place_local_id(pl)
+
+        if lid ≽ 0 {
+            let string key ← fmt_id_key(lid)
+
+            if state.types.has(key) then return state.types[key]
+        }
+
+        let int root_id ← fmt_place_root_local(pl)
+        let list<int> fpath ← fmt_place_field_path(pl)
+
+        if root_id ≽ 0 and fpath.length() ≡ 1 {
+            let string tkey ← "§.§"(root_id, fpath[0])
+
+            if state.types.has(tkey) then return state.types[tkey]
+        }
+
+        return fmt_describe_ty(ctx.tables, ctx.types, fmt_get(pl, "ty"))
+    }
+
+    if fmt_has_key(op, "Const") {
+        let value c ← fmt_resolve_node(ctx.tables, fmt_get(op, "Const"), "const")
+        return fmt_describe_ty(ctx.tables, ctx.types, fmt_get(c, "ty"))
+    }
+
+    return "unknown"
+}
+
+fn fmt_classify_rt_arg_fn(string fpath) → string {
+    if ¬ fpath.starts_with("core::fmt::rt::") then return ""
+
+    if fpath.contains("::new_display") then return "display"
+
+    if fpath.contains("::new_debug") then return "debug"
+
+    if fpath.contains("::new_lower_hex") then return "lower_hex"
+
+    if fpath.contains("::new_upper_hex") then return "upper_hex"
+
+    if fpath.contains("::new_octal") then return "octal"
+
+    if fpath.contains("::new_binary") then return "binary"
+
+    if fpath.contains("::new_pointer") then return "pointer"
+
+    if fpath.contains("::new_lower_exp") then return "lower_exp"
+
+    if fpath.contains("::new_upper_exp") then return "upper_exp"
+
+    return ""
+}
+
+fn fmt_is_arguments_new_fn(string fpath) → bool {
+    return fpath.starts_with("core::fmt::") and (fpath.contains("::new::") or fpath.ends_with("::new") or fpath.contains("::new_v1") or fpath.contains("::new_const"))
+}
+
+fn fmt_is_arguments_from_str_fn(string fpath) → bool {
+    return fpath.starts_with("core::fmt::") and fpath.contains("::from_str")
+}
+
+fn fmt_is_format_fn(string fpath) → bool {
+    return fpath ≡ "alloc::fmt::format" or fpath.starts_with("alloc::fmt::format::")
+}
+
+fn fmt_is_write_fmt_fn(string fpath) → bool {
+    return fpath.starts_with("core::fmt::Write::write_fmt")
+}
+
+fn fmt_is_must_use_fn(string fpath) → bool {
+    return fpath.starts_with("core::hint::must_use")
+}
+
+fn fmt_is_add_with_overflow_fn(string fpath) → bool {
+    return fpath.starts_with("core::intrinsics::add_with_overflow")
+}
+
+fn fmt_fn_info_for_call(FmtContext ctx, value call_obj) → FmtFnInfo ∪ none {
+    let value fn_op ← fmt_get(call_obj, "func")
+    let value reg ← fmt_get(fn_op, "Regular")
+    let value kind ← fmt_get(reg, "kind")
+
+    if fmt_has_key(kind, "Fun") {
+        let int fid ← fmt_int_or(fmt_get(kind, "Fun"), -1)
+        let string key ← fmt_id_key(fid)
+
+        if ctx.fns.has(key) then return ctx.fns[key]
+    }
+
+    return null
+}
+
+fn fmt_is_reviewed_write_target_ty(string raw_ty) → bool {
+    let string base ← fmt_unwrap_ref_ty(raw_ty)
+    return base ≡ "alloc::string::String" or base ≡ "core::fmt::Formatter"
+}
+
+fn fmt_build_local_state(FmtContext ctx, value fd) → FmtLocalState {
+    mut FmtLocalState state ← FmtLocalState {}
+    let value body ← fmt_get(fd, "body")
+    let value structured ← fmt_get(body, "Structured")
+    let value locals_obj ← fmt_get(structured, "locals")
+    let list<value> locals ← fmt_list_of(fmt_get(locals_obj, "locals"))
+    let int arg_count ← fmt_int_or(fmt_get(locals_obj, "arg_count"), 0)
+
+    for from locals at [i] let loc {
+        let int lid ← fmt_int_or(fmt_get(loc, "index"), i)
+        let string key ← fmt_id_key(lid)
+        let string ty_s ← fmt_describe_ty(ctx.tables, ctx.types, fmt_get(loc, "ty"))
+        state.types[key] ← ty_s
+        let value raw_name ← fmt_get(loc, "name")
+
+        if lid ≽ 1 and lid ≼ arg_count {
+            mut string pname ← fmt_str_or_empty(raw_name)
+
+            if pname ≡ "" {
+                pname ← "arg§"(lid)
+            }
+
+            state.exprs[key] ← "p_§"(pname)
+
+            if ty_s ≡ "&mut alloc::string::String" {
+                state.ref_is_mut_buf[key] ← true
+                state.ref_target[key] ← "p_§"(pname)
+            }
+        }
+        elif raw_name ⊨ string {
+            let string lname ← raw_name ↦ string ⊥ ""
+
+            if lname ≢ "" {
+                state.exprs[key] ← "l_§"(lname)
+            }
+        }
+    }
+
+    return state
+}
+
+# =============================================================================
+# STATEMENT LOWERING
+# =============================================================================
+fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stmts, string fn_path, diagnostic.SourceLocation ∪ none source, string ret_ty) → FmtStmtResult {
+    mut list<string> emitted ← empty
+    mut list<FmtCallIr> fmt_calls ← empty
+    mut list<diagnostic.Diagnostic> diags ← empty
+
+    for from stmts let stmt {
+        let value kind ← fmt_get(stmt, "kind")
+
+        if kind ⊨ string {
+            let string ks ← kind ↦ string ⊥ ""
+
+            if ks ≡ "Return" or ks ≡ "Nop" {
+                continue
+            }
+
+            if ks ≡ "Break" {
+                continue
+            }
+
+            continue
+        }
+
+        if fmt_has_key(kind, "StorageLive") or fmt_has_key(kind, "StorageDead") or fmt_has_key(kind, "Drop") or fmt_has_key(kind, "Assert") or fmt_has_key(kind, "Break") {
+            continue
+        }
+
+        if fmt_has_key(kind, "Loop") {
+            let list<value> inner ← fmt_list_of(fmt_get(fmt_get(kind, "Loop"), "statements"))
+            let FmtStmtResult sub ← fmt_lower_statements(ctx, mut state, inner, fn_path, source, ret_ty)
+
+            for from sub.emitted let line {
+                emitted.append(line)
+            }
+
+            for from sub.fmt_calls let fc {
+                fmt_calls.append(fc)
+            }
+
+            for from sub.diagnostics let d {
+                diags.append(d)
+            }
+
+            if ¬ sub.ok {
+                return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+            }
+
+            continue
+        }
+
+        if fmt_has_key(kind, "Assign") {
+            let list<value> pair ← fmt_list_of(fmt_get(kind, "Assign"))
+
+            if pair.length() ≺ 2 then continue
+
+            let value dest_place ← pair[0]
+            let value rval ← pair[1]
+            let int dest_id ← fmt_place_local_id(dest_place)
+
+            if dest_id ≺ 0 then continue
+
+            let string dkey ← fmt_id_key(dest_id)
+
+            if fmt_has_key(rval, "Ref") {
+                let value ref_obj ← fmt_get(rval, "Ref")
+                let value ref_place ← fmt_get(ref_obj, "place")
+                let value rp_kind ← fmt_get(ref_place, "kind")
+                let string rkind ← fmt_str_or_empty(fmt_get(ref_obj, "kind"))
+
+                # Global string constant reference (used by `core::fmt::Arguments::from_str`)
+                if fmt_has_key(rp_kind, "Global") {
+                    let int gid ← fmt_int_or(fmt_get(fmt_get(rp_kind, "Global"), "id"), -1)
+                    let string gkey ← fmt_id_key(gid)
+
+                    if ctx.global_strs.has(gkey) {
+                        state.str_lits[dkey] ← ctx.global_strs[gkey]
+                        state.exprs[dkey] ← "\"§\""(fmt_escape_faber_str(ctx.global_strs[gkey]))
+                        state.types[dkey] ← "&str"
+                    }
+
+                    continue
+                }
+
+                # Local or deref-local reference
+                let int src_id ← fmt_place_root_local(ref_place)
+                let list<int> fpath ← fmt_place_field_path(ref_place)
+
+                if src_id ≽ 0 and fpath.length() ≡ 0 {
+                    let string skey ← fmt_id_key(src_id)
+
+                    if state.ref_is_mut_buf.has(skey) {
+                        state.ref_is_mut_buf[dkey] ← true
+                        state.ref_target[dkey] ← state.ref_target[skey]
+                        state.exprs[dkey] ← state.ref_target[skey]
+                    }
+                    elif rkind ≡ "TwoPhaseMut" or rkind ≡ "Mut" {
+                        if state.types.has(skey) and fmt_unwrap_ref_ty(state.types[skey]) ≡ "alloc::string::String" {
+                            state.ref_is_mut_buf[dkey] ← true
+                            state.ref_target[dkey] ← when state.exprs.has(skey) then state.exprs[skey] else "l_§"(src_id)
+                        }
+                    }
+
+                    if state.str_lits.has(skey) {
+                        state.str_lits[dkey] ← state.str_lits[skey]
+                    }
+
+                    if state.exprs.has(skey) {
+                        state.exprs[dkey] ← state.exprs[skey]
+                    }
+
+                    if state.types.has(skey) {
+                        state.types[dkey] ← state.types[skey]
+                    }
+
+                    if state.arg_arrays.has(skey) {
+                        state.arg_arrays[dkey] ← state.arg_arrays[skey]
+                    }
+
+                    if state.template_bytes.has(skey) {
+                        state.template_bytes[dkey] ← state.template_bytes[skey]
+                    }
+                }
+                elif src_id ≽ 0 and fpath.length() ≡ 1 {
+                    let string tkey ← "§.§"(src_id, fpath[0])
+
+                    if state.exprs.has(tkey) {
+                        state.exprs[dkey] ← state.exprs[tkey]
+                    }
+
+                    if state.types.has(tkey) {
+                        state.types[dkey] ← state.types[tkey]
+                    }
+                }
+
+                continue
+            }
+
+            if fmt_has_key(rval, "Use") {
+                let list<value> ops ← fmt_list_of(fmt_get(rval, "Use"))
+
+                if ops.length() ≽ 1 {
+                    let value op ← ops[0]
+                    let value pl ← fmt_op_place(op)
+
+                    if dest_id ≡ 0 and ret_ty ≢ "void" {
+                        # Return value assignment
+                        if pl ⊭ none {
+                            let int src_id ← fmt_place_local_id(pl)
+
+                            if src_id ≽ 0 {
+                                let string skey ← fmt_id_key(src_id)
+
+                                if state.exprs.has(skey) {
+                                    emitted.append("return §"(state.exprs[skey]))
+                                }
+                                else {
+                                    emitted.append("return l_§"(src_id))
+                                }
+                            }
+                            else {
+                                let int root_id ← fmt_place_root_local(pl)
+                                let list<int> fpath ← fmt_place_field_path(pl)
+
+                                if root_id ≽ 0 and fpath.length() ≡ 1 {
+                                    let string tkey ← "§.§"(root_id, fpath[0])
+
+                                    if state.exprs.has(tkey) {
+                                        emitted.append("return §"(state.exprs[tkey]))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    elif pl ⊭ none {
+                        let int src_id ← fmt_place_local_id(pl)
+
+                        if src_id ≽ 0 {
+                            let string skey ← fmt_id_key(src_id)
+
+                            if state.exprs.has(skey) {
+                                state.exprs[dkey] ← state.exprs[skey]
+                            }
+
+                            if state.types.has(skey) {
+                                state.types[dkey] ← state.types[skey]
+                            }
+
+                            if state.str_lits.has(skey) {
+                                state.str_lits[dkey] ← state.str_lits[skey]
+                            }
+                        }
+                    }
+                }
+
+                continue
+            }
+
+            if fmt_has_key(rval, "Aggregate") {
+                let list<value> apair ← fmt_list_of(fmt_get(rval, "Aggregate"))
+
+                if apair.length() ≺ 2 then continue
+
+                let value ag_kind ← apair[0]
+                let list<value> ops ← fmt_list_of(apair[1])
+
+                # Byte template array `[u8; N]` or Argument array `[rt::Argument; M]`
+                if fmt_has_key(ag_kind, "Array") {
+                    if ops.length() ≻ 0 and fmt_has_key(ops[0], "Const") {
+                        mut list<int> bs ← empty
+
+                        for from ops let op {
+                            let int ∪ none maybe_b ← fmt_decode_const_int(ctx.tables, fmt_get(op, "Const"))
+
+                            if maybe_b ≢ null {
+                                bs.append(maybe_b)
+                            }
+                        }
+
+                        if bs.length() ≡ ops.length() {
+                            state.template_bytes[dkey] ← bs
+                        }
+                    }
+                    else {
+                        mut list<FmtArgBuild> builds ← empty
+
+                        for from ops let op {
+                            let value pl ← fmt_op_place(op)
+
+                            if pl ⊭ none {
+                                let int lid ← fmt_place_local_id(pl)
+                                let string key ← fmt_id_key(lid)
+
+                                if state.arg_builds.has(key) {
+                                    builds.append(state.arg_builds[key])
+                                }
+                            }
+                        }
+
+                        state.arg_arrays[dkey] ← builds
+                    }
+
+                    continue
+                }
+
+                # Tuple of argument references `(&arg0, &arg1, ...)`
+                if fmt_has_key(ag_kind, "Adt") {
+                    for from ops at [fi] let op {
+                        let string tkey ← "§.§"(dest_id, fi)
+                        state.exprs[tkey] ← fmt_resolve_op_expr(ctx, state, op)
+                        state.types[tkey] ← fmt_resolve_op_ty(ctx, state, op)
+                    }
+                }
+
+                continue
+            }
+
+            continue
+        }
+
+        if fmt_has_key(kind, "Call") {
+            let value call_wrap ← fmt_get(kind, "Call")
+            let value call_obj ← fmt_get(call_wrap, "call")
+            let value dest_place ← fmt_get(call_wrap, "dest")
+            let int dest_id ← fmt_place_local_id(dest_place)
+            let string dkey ← fmt_id_key(dest_id)
+            let list<value> args ← fmt_list_of(fmt_get(call_obj, "args"))
+            let FmtFnInfo ∪ none maybe_fn ← fmt_fn_info_for_call(ctx, call_obj)
+
+            if maybe_fn ⊨ none {
+                diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_FMT_CONSTRUCT, fn_path, source, "unrecognized call target in format lowering"))
+                return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+            }
+
+            let string fpath ← maybe_fn.path
+
+            # 1. `core::fmt::rt::Argument::new_*`
+            let string rt_mode ← fmt_classify_rt_arg_fn(fpath)
+
+            if rt_mode ≢ "" {
+                if args.length() ≺ 1 {
+                    diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, fn_path, source, "missing argument for §"(fpath)))
+                    return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+                }
+
+                let string a_expr ← fmt_resolve_op_expr(ctx, state, args[0])
+                let string a_ty ← fmt_resolve_op_ty(ctx, state, args[0])
+                let string base_ty ← fmt_unwrap_ref_ty(a_ty)
+                let bool is_custom ← ¬ fmt_is_reviewed_display_ty(base_ty)
+                state.arg_builds[dkey] ← FmtArgBuild { mode ← rt_mode, rust_type ← base_ty, expr ← a_expr, pre_stmt ← null, is_custom_type ← is_custom }
+                continue
+            }
+
+            # 2. `core::fmt::Arguments::new(template, args)`
+            if fmt_is_arguments_new_fn(fpath) {
+                if args.length() ≺ 2 {
+                    diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, fn_path, source, "Arguments::new expected 2 args"))
+                    return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+                }
+
+                let int tmpl_lid ← fmt_place_root_local(fmt_op_place(args[0]))
+                let int arr_lid ← fmt_place_root_local(fmt_op_place(args[1]))
+                let string tmpl_key ← fmt_id_key(tmpl_lid)
+                let string arr_key ← fmt_id_key(arr_lid)
+
+                if ¬ state.template_bytes.has(tmpl_key) {
+                    diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, fn_path, source, "unable to resolve template byte array for §"(fpath)))
+                    return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+                }
+
+                let list<int> tmpl_bytes ← state.template_bytes[tmpl_key]
+                mut list<FmtArgBuild> items ← []
+
+                if state.arg_arrays.has(arr_key) {
+                    items ← state.arg_arrays[arr_key]
+                }
+
+                mut list<string> arg_modes ← empty
+                mut list<string> arg_types ← empty
+
+                for from items let it {
+                    arg_modes.append(it.mode)
+                    arg_types.append(it.rust_type)
+                }
+
+                let FmtTemplateResult dec ← decode_fmt_template(tmpl_bytes, arg_modes, arg_types, fn_path, source)
+
+                if ¬ dec.ok {
+                    if dec.error ≢ null {
+                        diags.append(dec.error)
+                    }
+
+                    return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+                }
+
+                state.fmt_args_pieces[dkey] ← dec.pieces
+                state.fmt_args_items[dkey] ← items
+                state.fmt_args_ok[dkey] ← true
+                continue
+            }
+
+            # 3. `core::fmt::Arguments::from_str(lit)`
+            if fmt_is_arguments_from_str_fn(fpath) {
+                if args.length() ≺ 1 {
+                    diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, fn_path, source, "Arguments::from_str expected 1 arg"))
+                    return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+                }
+
+                let value a0_pl ← fmt_op_place(args[0])
+                mut string lit_text ← ""
+
+                if a0_pl ⊭ none {
+                    let int a0_id ← fmt_place_local_id(a0_pl)
+                    let string a0_key ← fmt_id_key(a0_id)
+
+                    if state.str_lits.has(a0_key) {
+                        lit_text ← state.str_lits[a0_key]
+                    }
+                }
+                elif fmt_has_key(args[0], "Const") {
+                    let string ∪ none maybe_s ← fmt_decode_const_str(ctx.tables, fmt_get(args[0], "Const"))
+
+                    if maybe_s ≢ null {
+                        lit_text ← maybe_s
+                    }
+                }
+
+                let list<FmtPiece> pieces ← [FmtPiece { is_literal ← true, text ← lit_text, spec ← null }]
+                state.fmt_args_pieces[dkey] ← pieces
+                state.fmt_args_items[dkey] ← []
+                state.fmt_args_ok[dkey] ← true
+                continue
+            }
+
+            # 4. `alloc::fmt::format(args)`
+            if fmt_is_format_fn(fpath) {
+                if args.length() ≺ 1 {
+                    diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, fn_path, source, "alloc::fmt::format expected 1 arg"))
+                    return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+                }
+
+                let int arg_lid ← fmt_place_root_local(fmt_op_place(args[0]))
+                let string akey ← fmt_id_key(arg_lid)
+
+                if ¬ state.fmt_args_ok.has(akey) {
+                    diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, fn_path, source, "alloc::fmt::format argument was not built by Arguments::new or from_str"))
+                    return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+                }
+
+                let list<FmtPiece> pieces ← state.fmt_args_pieces[akey]
+                let list<FmtArgBuild> items ← state.fmt_args_items[akey]
+                mut list<string> arg_exprs ← empty
+                mut list<string> arg_types ← empty
+
+                for from items let it {
+                    arg_exprs.append(it.expr)
+                    arg_types.append(it.rust_type)
+                }
+
+                let string rendered ← fmt_render_template_expr(pieces, arg_exprs)
+                let FmtCallIr ir ← FmtCallIr { kind ← "format", target_buf ← null, pieces ← pieces, arg_exprs ← arg_exprs, arg_types ← arg_types, eval_order_stmts ← [], dest_local_id ← dest_id }
+                fmt_calls.append(ir)
+
+                if state.exprs.has(dkey) and state.exprs[dkey].starts_with("l_") {
+                    emitted.append("let string § ← §"(state.exprs[dkey], rendered))
+                }
+                else {
+                    state.exprs[dkey] ← rendered
+                }
+
+                state.types[dkey] ← "string"
+                continue
+            }
+
+            # 5. `core::fmt::Write::write_fmt(target, args)`
+            if fmt_is_write_fmt_fn(fpath) {
+                if args.length() ≺ 2 {
+                    diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, fn_path, source, "write_fmt expected 2 args"))
+                    return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+                }
+
+                let string target_ty ← fmt_resolve_op_ty(ctx, state, args[0])
+
+                if ¬ fmt_is_reviewed_write_target_ty(target_ty) {
+                    diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_FMT_TARGET, fn_path, source, "unsupported Write target type `§`"(target_ty)))
+                    return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+                }
+
+                let int buf_lid ← fmt_place_root_local(fmt_op_place(args[0]))
+                let string bkey ← fmt_id_key(buf_lid)
+                mut string buf_name ← "buf"
+
+                if state.ref_target.has(bkey) {
+                    buf_name ← state.ref_target[bkey]
+                }
+                elif state.exprs.has(bkey) {
+                    buf_name ← state.exprs[bkey]
+                }
+
+                let int arg_lid ← fmt_place_root_local(fmt_op_place(args[1]))
+                let string akey ← fmt_id_key(arg_lid)
+
+                if ¬ state.fmt_args_ok.has(akey) {
+                    diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, fn_path, source, "write_fmt argument was not built by Arguments::new or from_str"))
+                    return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+                }
+
+                let list<FmtPiece> pieces ← state.fmt_args_pieces[akey]
+                let list<FmtArgBuild> items ← state.fmt_args_items[akey]
+                mut list<string> arg_exprs ← empty
+                mut list<string> arg_types ← empty
+
+                for from items let it {
+                    arg_exprs.append(it.expr)
+                    arg_types.append(it.rust_type)
+                }
+
+                let string rendered ← fmt_render_template_expr(pieces, arg_exprs)
+                let FmtCallIr ir ← FmtCallIr { kind ← "write", target_buf ← buf_name, pieces ← pieces, arg_exprs ← arg_exprs, arg_types ← arg_types, eval_order_stmts ← [], dest_local_id ← dest_id }
+                fmt_calls.append(ir)
+                emitted.append("§.raw(§)"(buf_name, rendered))
+                continue
+            }
+
+            # 6. `core::hint::must_use(x)` (pass-through)
+            if fmt_is_must_use_fn(fpath) and args.length() ≽ 1 {
+                let string val_expr ← fmt_resolve_op_expr(ctx, state, args[0])
+                let string val_ty ← fmt_resolve_op_ty(ctx, state, args[0])
+
+                if dest_id ≡ 0 and ret_ty ≢ "void" {
+                    emitted.append("return §"(val_expr))
+                }
+                else {
+                    state.exprs[dkey] ← val_expr
+                    state.types[dkey] ← val_ty
+                }
+
+                continue
+            }
+
+            # 7. `core::intrinsics::add_with_overflow(a, b)`
+            if fmt_is_add_with_overflow_fn(fpath) and args.length() ≽ 2 {
+                let string a_expr ← fmt_resolve_op_expr(ctx, state, args[0])
+                let string b_expr ← fmt_resolve_op_expr(ctx, state, args[1])
+                let string a_ty ← fmt_resolve_op_ty(ctx, state, args[0])
+                let string fab_ty ← fmt_rust_ty_to_faber(a_ty)
+                let string tmp ← "l_add_§"(state.next_tmp)
+                state.next_tmp ↑
+                emitted.append("let § § ← § + §"(fab_ty, tmp, a_expr, b_expr))
+                state.exprs["§.0"(dest_id)] ← tmp
+                state.types["§.0"(dest_id)] ← a_ty
+                continue
+            }
+
+            # 8. Local helper call (evaluated eagerly in exact source order!)
+            if maybe_fn.is_local {
+                let list<value> callee_inputs ← fmt_list_of(fmt_get(fmt_get(maybe_fn.raw_decl, "signature"), "inputs"))
+                mut list<string> call_args ← empty
+
+                for from args at [ai] let arg {
+                    let string a_expr ← fmt_resolve_op_expr(ctx, state, arg)
+                    mut bool needs_mut ← false
+
+                    if ai ≺ callee_inputs.length() {
+                        let string pty ← fmt_describe_ty(ctx.tables, ctx.types, callee_inputs[ai])
+
+                        if pty ≡ "&mut alloc::string::String" {
+                            needs_mut ← true
+                        }
+                    }
+
+                    if needs_mut {
+                        call_args.append("mut §"(a_expr))
+                    }
+                    else {
+                        call_args.append(a_expr)
+                    }
+                }
+
+                let value out_ty_node ← fmt_get(fmt_get(maybe_fn.raw_decl, "signature"), "output")
+                let string out_rust_ty ← fmt_describe_ty(ctx.tables, ctx.types, out_ty_node)
+                let string out_fab_ty ← fmt_rust_ty_to_faber(out_rust_ty)
+                let string tmp ← "l_arg_§"(state.next_tmp)
+                state.next_tmp ↑
+                emitted.append("let § § ← §(§)"(out_fab_ty, tmp, maybe_fn.short_name, call_args.join(", ")))
+                state.exprs[dkey] ← tmp
+                state.types[dkey] ← out_rust_ty
+                continue
+            }
+
+            diags.append(diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_FMT_CONSTRUCT, fn_path, source, "unsupported call `§` inside format function"(fpath)))
+            return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+        }
+    }
+
+    return FmtStmtResult { ok ← true, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
+}
+
+fn fmt_lower_one_fn(FmtContext ctx, FmtFnInfo info, list<string> file_names) → FmtLowerFnOutcome {
+    let value meta ← fmt_get(info.raw_decl, "item_meta")
+    let diagnostic.SourceLocation ∪ none source ← fmt_decode_source_loc(meta, file_names)
+    let value body ← fmt_get(info.raw_decl, "body")
+
+    if ¬ fmt_has_key(body, "Structured") {
+        let diagnostic.Diagnostic d ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_FMT_CONSTRUCT, info.path, source, "function `§` does not have a Structured LLBC body"(info.path))
+        return FmtLowerFnOutcome { lowered ← null, diagnostics ← [d] }
+    }
+
+    let value structured ← fmt_get(body, "Structured")
+    let value locals_obj ← fmt_get(structured, "locals")
+    let list<value> locals ← fmt_list_of(fmt_get(locals_obj, "locals"))
+    let int arg_count ← fmt_int_or(fmt_get(locals_obj, "arg_count"), 0)
+    mut list<FmtParamIr> params ← empty
+    mut list<string> param_sigs ← empty
+
+    for exclusive arg_count let idx {
+        let int loc_idx ← idx + 1
+
+        if loc_idx ≺ locals.length() {
+            let value loc ← locals[loc_idx]
+            let string rust_ty ← fmt_describe_ty(ctx.tables, ctx.types, fmt_get(loc, "ty"))
+            let string fab_ty ← fmt_rust_ty_to_faber(rust_ty)
+            let bool is_mut_buf ← rust_ty ≡ "&mut alloc::string::String"
+            mut string pname ← fmt_str_or_empty(fmt_get(loc, "name"))
+
+            if pname ≡ "" {
+                pname ← "arg§"(loc_idx)
+            }
+
+            params.append(FmtParamIr { local_id ← loc_idx, name ← pname, rust_type ← rust_ty, faber_type ← fab_ty, is_mut_buf ← is_mut_buf })
+
+            if is_mut_buf {
+                param_sigs.append("mut IndentWriter p_§"(pname))
+            }
+            else {
+                param_sigs.append("§ p_§"(fab_ty, pname))
+            }
+        }
+    }
+
+    let value sig ← fmt_get(info.raw_decl, "signature")
+    let string ret_rust_ty ← fmt_describe_ty(ctx.tables, ctx.types, fmt_get(sig, "output"))
+    let string ret_fab_ty ← fmt_rust_ty_to_faber(ret_rust_ty)
+    mut FmtLocalState state ← fmt_build_local_state(ctx, info.raw_decl)
+    let list<value> stmts ← fmt_list_of(fmt_get(fmt_get(structured, "body"), "statements"))
+    let FmtStmtResult stmt_res ← fmt_lower_statements(ctx, mut state, stmts, info.path, source, ret_fab_ty)
+
+    if ¬ stmt_res.ok {
+        return FmtLowerFnOutcome { lowered ← null, diagnostics ← stmt_res.diagnostics }
+    }
+
+    mut list<string> lines ← []
+    lines.append("@ public")
+    lines.append("fn §(§) → § {"(info.short_name, param_sigs.join(", "), ret_fab_ty))
+
+    for from stmt_res.emitted let line {
+        lines.append("    §"(line))
+    }
+
+    lines.append("}")
+    let FmtLoweredFn lowered ← FmtLoweredFn { rust_name ← info.path, faber_name ← info.short_name, is_public ← true, params ← params, return_ty ← ret_fab_ty, fmt_calls ← stmt_res.fmt_calls, faber_source ← lines.join("\n") }
+    return FmtLowerFnOutcome { lowered ← lowered, diagnostics ← [] }
+}
+
+# =============================================================================
+# PUBLIC ENTRY POINTS
+# =============================================================================
+fn fmt_lower_selected(string json_text, list<string> selected_names, bool filter_names) → FmtLowerResult {
+    mut value doc ← null
+
+    do {
+        let json parsed ← json_codec.parse(json_text)
+        doc ← parsed ↦ value
+    }
+    catch err {
+        let _ ? ← err
+        let diagnostic.Diagnostic d ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, null, null, "failed to parse LLBC JSON")
+        return FmtLowerResult { ok ← false, module_source ← "", lowered_fns ← [], diagnostics ← [d] }
+    }
+
+    let FmtContext ctx ← fmt_build_context(doc)
+    let list<string> file_names ← fmt_file_names(doc)
+    let list<value> raw_fns ← fmt_list_of(fmt_get(fmt_get(doc, "translated"), "fun_decls"))
+    mut list<FmtLoweredFn> lowered_fns ← empty
+    mut list<diagnostic.Diagnostic> diags ← empty
+
+    for from raw_fns at [i] let wrap {
+        let value fd ← fmt_get(wrap, "Ok")
+
+        if ¬ fmt_is_dict(fd) then continue
+
+        let int fid ← fmt_int_or(fmt_get(fd, "def_id"), i)
+        let string fkey ← fmt_id_key(fid)
+
+        if ¬ ctx.fns.has(fkey) then continue
+
+        let FmtFnInfo info ← ctx.fns[fkey]
+
+        if ¬ info.is_local then continue
+
+        if filter_names {
+            mut bool wanted ← false
+
+            for from selected_names let sn {
+                if sn ≡ info.short_name or sn ≡ info.path {
+                    wanted ← true
+                }
+            }
+
+            if ¬ wanted then continue
+        }
+
+        let FmtLowerFnOutcome outcome ← fmt_lower_one_fn(ctx, info, file_names)
+
+        if outcome.lowered ≢ null {
+            lowered_fns.append(outcome.lowered)
+        }
+
+        for from outcome.diagnostics let d {
+            diags.append(d)
+        }
+    }
+
+    if diags.length() ≻ 0 {
+        return FmtLowerResult { ok ← false, module_source ← "", lowered_fns ← lowered_fns, diagnostics ← diags }
+    }
+
+    mut list<string> mod_parts ← []
+    mod_parts.append("+++ toml")
+    mod_parts.append(«locale = "en"»)
+    mod_parts.append("")
+    mod_parts.append("+++ faber")
+    mod_parts.append("# Generated by tools/charon-import/src/lower_fmt.fab (Issue #667).")
+    mod_parts.append("")
+    mod_parts.append(emit_fmt_runtime_helpers())
+
+    for from lowered_fns let lf {
+        mod_parts.append("")
+        mod_parts.append(lf.faber_source)
+    }
+
+    return FmtLowerResult { ok ← true, module_source ← mod_parts.join("\n") + "\n", lowered_fns ← lowered_fns, diagnostics ← [] }
+}
+
+@ public
+fn lower_fmt_llbc_json(string json_text) → FmtLowerResult {
+    return fmt_lower_selected(json_text, [], false)
+}
+
+@ public
+fn lower_fmt_function_from_llbc(string json_text, string fn_name) → FmtLowerResult {
+    return fmt_lower_selected(json_text, [fn_name], true)
+}
+
+@ public
+fn lower_fmt_positive_module_from_llbc(string json_text, list<string> fn_names) → FmtLowerResult {
+    return fmt_lower_selected(json_text, fn_names, true)
+}
+
++++ faber test
+import from "./lower_fmt" let lf
+
+describe "decode_fmt_template" {
+    test "decodes mov.u32 template with two display args" {
+        let list<int> bs ← [10, 109, 111, 118, 46, 117, 51, 50, 32, 37, 114, 192, 2, 44, 32, 192, 1, 59, 0]
+        let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["display", "display"], ["u32", "i64"], "fmt_mov", null)
+        assert res.ok
+        assert res.pieces.length() ≡ 5
+        assert res.pieces[0].is_literal
+        assert res.pieces[0].text ≡ "mov.u32 %r"
+        assert ¬ res.pieces[1].is_literal
+        assert res.pieces[2].text ≡ ", "
+        assert res.pieces[4].text ≡ ";"
+    }
+
+    test "decodes zero-padded lower hex {:08x}" {
+        let list<int> bs ← [2, 48, 120, 195, 32, 0, 0, 105, 8, 0, 0]
+        let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["lower_hex"], ["u32"], "write_hex_padded", null)
+        assert res.ok
+        assert res.pieces.length() ≡ 2
+        assert res.pieces[0].text ≡ "0x"
+        let lf.FmtSpec ∪ none s ← res.pieces[1].spec
+        assert s ≢ null
+        assert s!kind ≡ "lower_hex"
+        assert s!zero_pad_width ≡ 8
+    }
+
+    test "decodes zero-padded decimal {:04}" {
+        let list<int> bs ← [195, 32, 0, 0, 105, 4, 0, 0]
+        let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["display"], ["u32"], "fmt_dec_pad", null)
+        assert res.ok
+        let lf.FmtSpec ∪ none s ← res.pieces[0].spec
+        assert s ≢ null
+        assert s!kind ≡ "decimal"
+        assert s!zero_pad_width ≡ 4
+    }
+
+    test "fails closed on custom Display formatter" {
+        let list<int> bs ← [192, 0]
+        let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["display"], ["my_crate::CustomThing"], "bad_custom", null)
+        assert ¬ res.ok
+        assert res.error ≢ null
+        assert res.error!stage ≡ lf.STAGE_LOWER_FMT
+        assert res.error!reason ≡ lf.REASON_UNSUPPORTED_CUSTOM_FORMATTER
+    }
+
+    test "fails closed on center alignment {:^10}" {
+        let list<int> bs ← [195, 32, 0, 0, 72, 10, 0, 0]
+        let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["display"], ["str"], "bad_center", null)
+        assert ¬ res.ok
+        assert res.error ≢ null
+        assert res.error!stage ≡ lf.STAGE_LOWER_FMT
+        assert res.error!reason ≡ lf.REASON_UNSUPPORTED_FORMAT_SPEC
+    }
+
+    test "fails closed on float precision {:.3}" {
+        let list<int> bs ← [197, 32, 0, 0, 112, 3, 0, 0]
+        let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["display"], ["f64"], "bad_prec", null)
+        assert ¬ res.ok
+        assert res.error ≢ null
+        assert res.error!stage ≡ lf.STAGE_LOWER_FMT
+        assert res.error!reason ≡ lf.REASON_UNSUPPORTED_FORMAT_SPEC
+    }
+
+    test "fails closed on unsupported octal/binary modes" {
+        let list<int> bs ← [192, 0]
+        let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["octal"], ["u32"], "bad_octal", null)
+        assert ¬ res.ok
+        assert res.error ≢ null
+        assert res.error!reason ≡ lf.REASON_UNSUPPORTED_FORMAT_SPEC
+    }
+}
