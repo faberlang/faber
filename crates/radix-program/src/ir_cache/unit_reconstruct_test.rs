@@ -273,6 +273,7 @@ fn persist_package(
                 providers: Vec::new(),
                 transport_reuse: None,
                 frontend_skip: None,
+                comptime_reads: None,
             },
             ValidatedModuleDocument {
                 source_path: "src/main.fab".to_owned(),
@@ -284,6 +285,7 @@ fn persist_package(
                 providers: Vec::new(),
                 transport_reuse: None,
                 frontend_skip: None,
+                comptime_reads: None,
             },
         ],
         links: Vec::new(),

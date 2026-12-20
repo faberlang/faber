@@ -1037,6 +1037,7 @@ fn publish_check_cold(
             providers: persisted_providers,
             transport_reuse,
             frontend_skip,
+            comptime_reads: None,
         });
     }
 
@@ -1207,6 +1208,7 @@ fn publish_check_incremental_inner(
                     providers: persisted_providers,
                     transport_reuse: Some(skipped.transport_reuse.clone()),
                     frontend_skip: Some(skipped.evidence.clone()),
+                    comptime_reads: None,
                 });
             }
             IncrementalPackageNode::Analyzed(analyzed) => {
@@ -1264,6 +1266,7 @@ fn publish_check_incremental_inner(
                     providers: persisted_providers,
                     transport_reuse,
                     frontend_skip: incremental.fresh_evidence.get(&analyzed.path).cloned(),
+                    comptime_reads: None,
                 });
             }
         }

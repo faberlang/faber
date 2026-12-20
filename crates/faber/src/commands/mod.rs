@@ -101,6 +101,8 @@ pub(crate) mod init;
 #[cfg(test)]
 #[path = "init_test.rs"]
 mod init_test;
+#[cfg(feature = "hir-fhir")]
+mod ir_cache_comptime;
 mod ir_cache_driver;
 #[cfg(feature = "hir-fhir")]
 mod ir_cache_output;

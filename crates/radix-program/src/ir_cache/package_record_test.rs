@@ -270,6 +270,7 @@ impl Fixture {
                     providers: Vec::new(),
                     transport_reuse: None,
                     frontend_skip: None,
+                    comptime_reads: None,
                 },
                 ValidatedModuleDocument {
                     source_path: "src/main.fab".to_owned(),
@@ -287,6 +288,7 @@ impl Fixture {
                     }],
                     transport_reuse: None,
                     frontend_skip: None,
+                    comptime_reads: None,
                 },
             ],
             links: vec![
@@ -1155,6 +1157,7 @@ fn entryless_library_and_user_file_named_like_admission_record_do_not_collide() 
             providers: Vec::new(),
             transport_reuse: None,
             frontend_skip: None,
+            comptime_reads: None,
         }],
         links: Vec::new(),
         admission: PreflightAdmissionFacts {

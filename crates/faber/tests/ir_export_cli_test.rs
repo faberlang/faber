@@ -287,6 +287,7 @@ fn publish_reduced_nested_package(pkg_root: &Path, smuggle_local_provider: bool)
             providers: Vec::new(),
             transport_reuse: None,
             frontend_skip: None,
+            comptime_reads: None,
         });
     }
 
