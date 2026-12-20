@@ -1067,6 +1067,10 @@ impl FnLowerer<'_> {
             .ok_or_else(|| refuse("indirect-call-unknown-type", &self.name))?;
         let peeled = peel_aliases(self.mir_ctx, ty_id)
             .ok_or_else(|| refuse("recursive-type-alias", &self.name))?;
+        let peeled = match self.types.get(peeled) {
+            Type::Ref(_, inner) => peel_aliases(self.mir_ctx, *inner).unwrap_or(*inner),
+            _ => peeled,
+        };
         let Type::Func(func_sig) = self.types.get(peeled).clone() else {
             return Err(refuse("indirect-call-non-function", &self.name));
         };
@@ -1496,7 +1500,7 @@ impl FnLowerer<'_> {
                     completed,
                 )
             }
-            _ => Ok(()),
+            _ => Err(refuse("call-result-repr-mismatch", &self.name)),
         }
     }
 }
