@@ -139,9 +139,11 @@ class ItemContext {
     let list<string> dependency_path
     let AdmissionPolicy policy
     let index.DeclIndex decl_index
+    let map<string, value> raw_by_id
     let map<string, string> files
     let map<string, value> locals
     mut map<string, bool> mut_borrows = empty
+    mut map<string, bool> shared_borrows = empty
     mut map<string, bool> ref_locals = empty
     mut map<string, bool> seen_refusals = empty
     mut list<AdmissionRefusal> refusals = []
@@ -344,7 +346,7 @@ fn is_unsafe_intrinsic_path(string path) → bool {
 }
 
 fn type_contains_ref(value ty_val, int depth) → bool {
-    if depth ≻ 32 then return false
+    if depth ≻ 32 then return true
 
     let value raw ← unwrap_untagged(ty_val)
 
@@ -389,17 +391,132 @@ fn type_is_raw_ptr(value ty_val) → bool {
     return value.get(raw, "RawPtr") ⊭ none
 }
 
-fn type_is_mut_ref(value ty_val) → bool {
+fn count_mut_refs_in_fields(value fields_val, map<string, value> raw_by_id, int depth, mut map<string, bool> visited) → int {
+    if fields_val ⊭ list<value> then return 0
+
+    let list<value> fields ↤ fields_val ⊥ []
+    mut int total ← 0
+
+    for from fields let f {
+        if f ⊨ map<string, value> {
+            total ← total + count_mut_refs(value.get(f, "ty"), raw_by_id, depth + 1, mut visited)
+        }
+    }
+
+    return total
+}
+
+fn count_mut_refs_in_type_decl(string tid, map<string, value> raw_by_id, int depth, mut map<string, bool> visited) → int {
+    if visited.has(tid) or ¬ raw_by_id.has(tid) then return 0
+
+    visited[tid] ← true
+    let value kind_val ← value.get(raw_by_id[tid], "kind")
+
+    if kind_val ⊭ map<string, value> then return 0
+
+    if value.get(kind_val, "Struct") ⊭ none then return count_mut_refs_in_fields(value.get(kind_val, "Struct"), raw_by_id, depth + 1, mut visited)
+
+    if value.get(kind_val, "Union") ⊭ none then return count_mut_refs_in_fields(value.get(kind_val, "Union"), raw_by_id, depth + 1, mut visited)
+
+    if value.get(kind_val, "Alias") ⊭ none then return count_mut_refs(value.get(kind_val, "Alias"), raw_by_id, depth + 1, mut visited)
+
+    let value enum_val ← value.get(kind_val, "Enum")
+
+    if enum_val ⊨ list<value> {
+        let list<value> variants ↤ enum_val ⊥ []
+        mut int best ← 0
+
+        for from variants let var_obj {
+            if var_obj ⊨ map<string, value> {
+                let int vc ← count_mut_refs_in_fields(value.get(var_obj, "fields"), raw_by_id, depth + 1, mut visited)
+
+                if vc ≻ best {
+                    best ← vc
+                }
+            }
+        }
+
+        return best
+    }
+
+    return 0
+}
+
+fn count_mut_refs(value ty_val, map<string, value> raw_by_id, int depth, mut map<string, bool> visited) → int {
+    if depth ≻ 32 then return 2
+
     let value raw ← unwrap_untagged(ty_val)
 
-    if raw ⊭ map<string, value> then return false
+    if raw ⊭ map<string, value> then return 0
 
     let value ref_val ← value.get(raw, "Ref")
 
-    if ref_val ⊭ list<value> then return false
+    if ref_val ⊨ list<value> {
+        let list<value> parts ↤ ref_val ⊥ []
+        mut int c ← 0
 
-    let list<value> parts ↤ ref_val ⊥ []
-    return parts.length() ≽ 3 and parts[2] ⊨ string and parts[2] ↦ string ⊥ "" ≡ "Mut"
+        if parts.length() ≽ 3 and parts[2] ⊨ string {
+            let string rk ← parts[2] ↦ string ⊥ ""
+
+            if rk ≡ "Mut" or rk ≡ "TwoPhaseMut" {
+                c ← 1
+            }
+        }
+
+        if parts.length() ≽ 2 {
+            c ← c + count_mut_refs(parts[1], raw_by_id, depth + 1, mut visited)
+        }
+
+        return c
+    }
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        mut int total ← 0
+        let value types_val ← value.get(value.get(adt_val, "generics"), "types")
+
+        if types_val ⊨ list<value> {
+            let list<value> items ↤ types_val ⊥ []
+
+            for from items let t {
+                total ← total + count_mut_refs(t, raw_by_id, depth + 1, mut visited)
+            }
+        }
+
+        let value id_val ← value.get(adt_val, "id")
+
+        if id_val ⊨ int {
+            let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+            total ← total + count_mut_refs_in_type_decl(tid, raw_by_id, depth + 1, mut visited)
+        }
+
+        return total
+    }
+
+    let value arr_val ← value.get(raw, "Array")
+
+    if arr_val ⊨ list<value> {
+        let list<value> items ↤ arr_val ⊥ []
+
+        if items.length() ≽ 1 {
+            let int ec ← count_mut_refs(items[0], raw_by_id, depth + 1, mut visited)
+
+            if ec ≻ 0 then return 2
+        }
+
+        return 0
+    }
+
+    let value sl_val ← value.get(raw, "Slice")
+
+    if sl_val ⊭ none {
+        let int sc ← count_mut_refs(sl_val, raw_by_id, depth + 1, mut visited)
+
+        if sc ≻ 0 then return 2
+    }
+
+    return 0
 }
 
 fn is_pure_scalar_type(value ty_val, int depth) → bool {
@@ -552,7 +669,12 @@ fn check_type_map_variant(string key, value raw, mut ItemContext ctx, string con
         return
     }
 
-    if key ≡ "TypeVar" or key ≡ "Literal" then return
+    if key ≡ "Literal" then return
+
+    if key ≡ "TypeVar" {
+        record_refusal(mut ctx, "type:TypeVar", REASON_UNSUPPORTED_TYPE, "unresolved generic type variable `TypeVar` is not admitted in §"(context_op), source)
+        return
+    }
 
     if key ≡ "Slice" {
         check_type(value.get(raw, "Slice"), mut ctx, context_op, source)
@@ -963,8 +1085,9 @@ fn check_aggregate_rval(value agg_val, mut ItemContext ctx, string context_op, d
     let value agg_kind ← parts[0]
     let bool is_closure ← agg_kind ⊨ map<string, value> and value.get(agg_kind, "Closure") ⊭ none
     mut int op_count ← 0
+    let bool has_op_list ← parts[1] ⊨ list<value>
 
-    if parts[1] ⊨ list<value> {
+    if has_op_list {
         let list<value> ops ↤ parts[1] ⊥ []
         op_count ← ops.length()
 
@@ -978,7 +1101,10 @@ fn check_aggregate_rval(value agg_val, mut ItemContext ctx, string context_op, d
     }
 
     if is_closure {
-        if op_count ≻ 0 {
+        if ¬ has_op_list {
+            record_refusal(mut ctx, "rval:Closure(invalid)", REASON_ESCAPING_BORROW, "closure aggregate missing capture operand list in §"(context_op), source)
+        }
+        elif op_count ≻ 0 {
             record_refusal(mut ctx, "rval:Closure(capturing)", REASON_ESCAPING_BORROW, "capturing closure construction is not admitted in §"(context_op), source)
         }
         elif ¬ ctx.policy.allow_noncapturing_closures {
@@ -997,7 +1123,20 @@ fn check_ref_rval(value ref_val, value lhs_place, mut ItemContext ctx, diagnosti
     let value borrowed_place ← value.get(ref_val, "place")
     check_place(borrowed_place, mut ctx, "rval:Ref", source)
     let value kind_val ← value.get(ref_val, "kind")
-    let bool is_mut ← kind_val ⊨ string and kind_val ↦ string ⊥ "" ≡ "Mut"
+
+    if kind_val ⊭ string {
+        record_refusal(mut ctx, "rval:Ref", REASON_UNKNOWN_RVALUE, "missing or invalid borrow kind in `Ref` rvalue", source)
+        return
+    }
+
+    let string ref_kind ← kind_val ↦ string ⊥ ""
+
+    if ref_kind ≢ "Shared" and ref_kind ≢ "Mut" and ref_kind ≢ "TwoPhaseMut" {
+        record_refusal(mut ctx, "rval:Ref:§"(ref_kind), REASON_UNKNOWN_RVALUE, "unrecognized borrow kind `§` in `Ref` rvalue"(ref_kind), source)
+        return
+    }
+
+    let bool is_mut ← ref_kind ≡ "Mut" or ref_kind ≡ "TwoPhaseMut"
 
     if is_direct_return_local(lhs_place) {
         record_refusal(mut ctx, "assign:return_borrow", REASON_ESCAPING_BORROW, "returning a borrowed reference from a function is not admitted", source)
@@ -1010,16 +1149,21 @@ fn check_ref_rval(value ref_val, value lhs_place, mut ItemContext ctx, diagnosti
     }
 
     let string ∪ none src_key ← root_local_key(borrowed_place)
+    let string track_key ← when src_key ≢ null then src_key else "unknown"
 
     if is_mut {
-        let string track_key ← when src_key ≢ null then src_key else "unknown"
-
-        if ctx.mut_borrows.has(track_key) {
+        if ctx.mut_borrows.has(track_key) or ctx.shared_borrows.has(track_key) {
             record_refusal(mut ctx, "borrow:mut_alias", REASON_SHARED_MUTATION, "overlapping mutable borrow on local `§` is not admitted"(track_key), source)
         }
         else {
             ctx.mut_borrows[track_key] ← true
         }
+    }
+    elif ctx.mut_borrows.has(track_key) {
+        record_refusal(mut ctx, "borrow:shared_while_mut", REASON_SHARED_MUTATION, "shared borrow on local `§` conflicts with mutable borrow"(track_key), source)
+    }
+    else {
+        ctx.shared_borrows[track_key] ← true
     }
 
     let string ∪ none dst_key ← root_local_key(lhs_place)
@@ -1133,7 +1277,10 @@ fn check_rvalue(value rval, value lhs_place, mut ItemContext ctx, diagnostic.Sou
         return
     }
 
-    if k ≡ "NullaryOp" or k ≡ "Global" or k ≡ "GlobalRef" then return
+    if k ≡ "NullaryOp" or k ≡ "Global" or k ≡ "GlobalRef" {
+        record_refusal(mut ctx, "rval:§"(k), REASON_UNKNOWN_RVALUE, "rvalue variant `§` is not admitted"(k), source)
+        return
+    }
 
     if k ≡ "ShallowInitBox" {
         record_refusal(mut ctx, "rval:ShallowInitBox", REASON_NONTRIVIAL_DROP, "heap box initialization `ShallowInitBox` is not admitted", source)
@@ -1162,6 +1309,12 @@ fn check_assign_stmt(value assign_val, mut ItemContext ctx, diagnostic.SourceLoc
 
     if is_global_place(lhs) {
         record_refusal(mut ctx, "assign:global_write", REASON_SHARED_MUTATION, "write to static/global place is not admitted", source)
+    }
+
+    let string ∪ none lhs_key ← root_local_key(lhs)
+
+    if lhs_key ≢ null and (ctx.mut_borrows.has(lhs_key) or ctx.shared_borrows.has(lhs_key)) {
+        record_refusal(mut ctx, "assign:borrowed_write", REASON_SHARED_MUTATION, "write to borrowed local `§` is not admitted"(lhs_key), source)
     }
 
     check_rvalue(rhs, lhs, mut ctx, source)
@@ -1209,7 +1362,10 @@ fn check_unwind_block(value unwind_val, mut ItemContext ctx, string context_op, 
 
     let value stmts_val ← value.get(unwind_val, "statements")
 
-    if stmts_val ⊭ list<value> then return
+    if stmts_val ⊭ list<value> {
+        record_refusal(mut ctx, "on_unwind:invalid", REASON_NONTRIVIAL_UNWIND, "malformed `on_unwind` block missing `statements` list in §"(context_op), fallback_source)
+        return
+    }
 
     let list<value> stmts ↤ stmts_val ⊥ []
 
@@ -1254,6 +1410,128 @@ fn check_unwind_block(value unwind_val, mut ItemContext ctx, string context_op, 
     }
 }
 
+fn closure_type_is_empty_env(value type_decl) → bool {
+    if type_decl ⊭ map<string, value> then return false
+
+    let value kind_val ← value.get(type_decl, "kind")
+
+    if kind_val ⊭ map<string, value> then return false
+
+    let value fields_val ← value.get(kind_val, "Struct")
+
+    if fields_val ⊭ list<value> then return false
+
+    let list<value> fields ↤ fields_val ⊥ []
+    return fields.length() ≡ 0
+}
+
+fn closure_fun_has_empty_env(value fun_decl, map<string, value> raw_by_id) → bool {
+    if fun_decl ⊭ map<string, value> then return false
+
+    let value inputs_val ← value.get(value.get(fun_decl, "signature"), "inputs")
+
+    if inputs_val ⊭ list<value> then return false
+
+    let list<value> inputs ↤ inputs_val ⊥ []
+
+    if inputs.length() ≺ 1 then return false
+
+    mut value self_ty ← unwrap_untagged(inputs[0])
+
+    if self_ty ⊨ map<string, value> {
+        let value ref_val ← value.get(self_ty, "Ref")
+
+        if ref_val ⊨ list<value> {
+            let list<value> parts ↤ ref_val ⊥ []
+
+            if parts.length() ≽ 2 {
+                self_ty ← unwrap_untagged(parts[1])
+            }
+        }
+    }
+
+    let value adt_val ← value.get(self_ty, "Adt")
+
+    if adt_val ⊭ map<string, value> then return false
+
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊭ int then return false
+
+    let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+
+    if ¬ raw_by_id.has(tid) then return false
+
+    return closure_type_is_empty_env(raw_by_id[tid])
+}
+
+fn closure_payload_verified_noncapturing(value closure_val, map<string, value> raw_by_id) → bool {
+    if closure_val ⊭ map<string, value> then return false
+
+    let value env_val ← value.get(closure_val, "env")
+
+    if env_val ⊨ list<value> {
+        let list<value> env_items ↤ env_val ⊥ []
+
+        if env_items.length() ≻ 0 then return false
+    }
+    elif env_val ⊭ none {
+        return false
+    }
+
+    let value cap_val ← value.get(closure_val, "captures")
+
+    if cap_val ⊨ list<value> {
+        let list<value> cap_items ↤ cap_val ⊥ []
+
+        if cap_items.length() ≻ 0 then return false
+    }
+    elif cap_val ⊭ none {
+        return false
+    }
+
+    let value tid_val ← value.get(closure_val, "type_id")
+
+    if tid_val ⊨ int {
+        let string tid ← index.format_typed_id(index.KIND_TYPE, tid_val ↦ int ⊥ -1)
+        return raw_by_id.has(tid) and closure_type_is_empty_env(raw_by_id[tid])
+    }
+
+    let value id_val ← value.get(closure_val, "id")
+
+    if id_val ⊨ int {
+        let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+        let string fid ← index.format_typed_id(index.KIND_FUN, id_val ↦ int ⊥ -1)
+
+        if raw_by_id.has(tid) then return closure_type_is_empty_env(raw_by_id[tid])
+
+        if raw_by_id.has(fid) then return closure_fun_has_empty_env(raw_by_id[fid], raw_by_id)
+
+        return false
+    }
+
+    let value fun_val ← value.get(closure_val, "fun")
+
+    if fun_val ⊨ int {
+        let string fid ← index.format_typed_id(index.KIND_FUN, fun_val ↦ int ⊥ -1)
+        return raw_by_id.has(fid) and closure_fun_has_empty_env(raw_by_id[fid], raw_by_id)
+    }
+
+    return false
+}
+
+fn check_call_generics(value reg_val, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    let value types_val ← value.get(value.get(reg_val, "generics"), "types")
+
+    if types_val ⊭ list<value> then return
+
+    let list<value> items ↤ types_val ⊥ []
+
+    for from items let t {
+        check_type(t, mut ctx, "call.generics.type", source)
+    }
+}
+
 fn check_call_func(value raw_func, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
     let value func ← unwrap_untagged(raw_func)
 
@@ -1266,23 +1544,25 @@ fn check_call_func(value raw_func, mut ItemContext ctx, diagnostic.SourceLocatio
     let value reg_val ← value.get(func, "Regular")
 
     if reg_val ⊨ map<string, value> {
+        check_call_generics(reg_val, mut ctx, source)
         let value kind_val ← value.get(reg_val, "kind")
 
-        if kind_val ⊨ map<string, value> {
-            if value.get(kind_val, "Fun") ⊭ none or value.get(kind_val, "Builtin") ⊭ none then return
-
-            if value.get(kind_val, "TraitMethod") ⊭ none {
-                let string pname ← ctx.policy.name
-                record_refusal(mut ctx, "call:TraitMethod", REASON_UNSUPPORTED_CALL, "trait method call `TraitMethod` is not admitted under policy `§`"(pname), source)
-                return
-            }
-
-            let string ∪ none k ← map_first_key(kind_val)
-            let string label ← when k ≢ null then k else "Regular.kind"
-            record_refusal(mut ctx, "call:§"(label), REASON_UNKNOWN_OPERATION, "unrecognized regular callable kind `§`"(label), source)
+        if kind_val ⊭ map<string, value> {
+            record_refusal(mut ctx, "call:Regular.kind", REASON_UNKNOWN_OPERATION, "missing or invalid `Regular.kind` in callable", source)
             return
         }
 
+        if value.get(kind_val, "Fun") ⊭ none or value.get(kind_val, "Builtin") ⊭ none then return
+
+        if value.get(kind_val, "TraitMethod") ⊭ none {
+            let string pname ← ctx.policy.name
+            record_refusal(mut ctx, "call:TraitMethod", REASON_UNSUPPORTED_CALL, "trait method call `TraitMethod` is not admitted under policy `§`"(pname), source)
+            return
+        }
+
+        let string ∪ none k ← map_first_key(kind_val)
+        let string label ← when k ≢ null then k else "Regular.kind"
+        record_refusal(mut ctx, "call:§"(label), REASON_UNKNOWN_OPERATION, "unrecognized regular callable kind `§`"(label), source)
         return
     }
 
@@ -1302,6 +1582,9 @@ fn check_call_func(value raw_func, mut ItemContext ctx, diagnostic.SourceLocatio
         if ¬ ctx.policy.allow_noncapturing_closures {
             let string pname ← ctx.policy.name
             record_refusal(mut ctx, "call:Closure", REASON_UNSUPPORTED_CALL, "closure call `Closure` is not admitted under policy `§`"(pname), source)
+        }
+        elif ¬ closure_payload_verified_noncapturing(value.get(func, "Closure"), ctx.raw_by_id) {
+            record_refusal(mut ctx, "call:Closure(capturing)", REASON_ESCAPING_BORROW, "closure call lacks verified zero-capture environment", source)
         }
 
         return
@@ -1369,6 +1652,7 @@ fn check_switch_stmt(value switch_payload, mut ItemContext ctx, diagnostic.Sourc
         return
     }
 
+    mut bool matched_arm ← false
     let value data_val ← value.get(switch_payload, "data")
 
     if data_val ⊨ map<string, value> {
@@ -1395,6 +1679,10 @@ fn check_switch_stmt(value switch_payload, mut ItemContext ctx, diagnostic.Sourc
     if branches_val ⊨ list<value> {
         let list<value> branches ↤ branches_val ⊥ []
 
+        if branches.length() ≻ 0 {
+            matched_arm ← true
+        }
+
         for from branches let branch {
             check_block(branch, mut ctx)
         }
@@ -1406,6 +1694,7 @@ fn check_switch_stmt(value switch_payload, mut ItemContext ctx, diagnostic.Sourc
         let list<value> parts ↤ if_val ⊥ []
 
         if parts.length() ≽ 3 {
+            matched_arm ← true
             check_operand(parts[0], mut ctx, "switch.if", source)
             check_block(parts[1], mut ctx)
             check_block(parts[2], mut ctx)
@@ -1418,6 +1707,7 @@ fn check_switch_stmt(value switch_payload, mut ItemContext ctx, diagnostic.Sourc
         let list<value> parts ↤ si_val ⊥ []
 
         if parts.length() ≽ 4 {
+            matched_arm ← true
             check_operand(parts[0], mut ctx, "switch.int", source)
 
             if parts[2] ⊨ list<value> {
@@ -1444,6 +1734,7 @@ fn check_switch_stmt(value switch_payload, mut ItemContext ctx, diagnostic.Sourc
         let list<value> parts ↤ match_val ⊥ []
 
         if parts.length() ≽ 3 {
+            matched_arm ← true
             check_place(parts[0], mut ctx, "switch.match", source)
 
             if parts[1] ⊨ list<value> {
@@ -1462,6 +1753,10 @@ fn check_switch_stmt(value switch_payload, mut ItemContext ctx, diagnostic.Sourc
 
             check_block(parts[2], mut ctx)
         }
+    }
+
+    if ¬ matched_arm {
+        record_refusal(mut ctx, "stmt:Switch", REASON_UNKNOWN_STATEMENT, "empty or malformed `Switch` statement with no branches", source)
     }
 }
 
@@ -1558,12 +1853,29 @@ fn check_stmt_map(string k, value kind_val, mut ItemContext ctx, diagnostic.Sour
     if k ≡ "SetDiscriminant" {
         let value sd_val ← value.get(kind_val, "SetDiscriminant")
 
-        if sd_val ⊨ list<value> {
-            let list<value> parts ↤ sd_val ⊥ []
+        if sd_val ⊭ list<value> {
+            record_refusal(mut ctx, "stmt:SetDiscriminant", REASON_UNKNOWN_STATEMENT, "invalid `SetDiscriminant` statement encoding", source)
+            return
+        }
 
-            if parts.length() ≽ 1 {
-                check_place(parts[0], mut ctx, "stmt:SetDiscriminant", source)
-            }
+        let list<value> parts ↤ sd_val ⊥ []
+
+        if parts.length() ≺ 1 {
+            record_refusal(mut ctx, "stmt:SetDiscriminant", REASON_UNKNOWN_STATEMENT, "empty `SetDiscriminant` statement encoding", source)
+            return
+        }
+
+        let value target ← parts[0]
+        check_place(target, mut ctx, "stmt:SetDiscriminant", source)
+
+        if is_global_place(target) {
+            record_refusal(mut ctx, "stmt:SetDiscriminant", REASON_SHARED_MUTATION, "discriminant write to static/global place is not admitted", source)
+        }
+
+        let string ∪ none target_key ← root_local_key(target)
+
+        if target_key ≢ null and (ctx.mut_borrows.has(target_key) or ctx.shared_borrows.has(target_key)) {
+            record_refusal(mut ctx, "stmt:SetDiscriminant", REASON_SHARED_MUTATION, "discriminant write to borrowed local `§` is not admitted"(target_key), source)
         }
 
         return
@@ -1663,11 +1975,16 @@ fn check_fun_signature(value ok_val, mut ItemContext ctx) → void {
 
     if abi_val ⊨ string {
         let string abi ← abi_val ↦ string ⊥ ""
-        let bool closure_abi_ok ← ctx.policy.allow_noncapturing_closures and abi ≡ "RustCall"
+        let bool closure_abi_ok ← ctx.policy.allow_noncapturing_closures and abi ≡ "RustCall" and closure_fun_has_empty_env(ok_val, ctx.raw_by_id)
 
         if abi.length() ≻ 0 and abi ≢ "Rust" and ¬ closure_abi_ok {
             record_refusal(mut ctx, "signature.abi:§"(abi), REASON_FOREIGN_ABI, "foreign ABI `§` on function `§` is not admitted"(abi, path), null)
         }
+    }
+    elif abi_val ⊭ none {
+        let string ∪ none k ← map_first_key(abi_val)
+        let string label ← when k ≢ null then k else "non-string"
+        record_refusal(mut ctx, "signature.abi:§"(label), REASON_FOREIGN_ABI, "foreign ABI `§` on function `§` is not admitted"(label, path), null)
     }
 
     mut int mut_ref_inputs ← 0
@@ -1678,10 +1995,8 @@ fn check_fun_signature(value ok_val, mut ItemContext ctx) → void {
 
         for from inputs let inp {
             check_type(inp, mut ctx, "signature.input", null)
-
-            if type_is_mut_ref(inp) {
-                mut_ref_inputs ↑
-            }
+            mut map<string, bool> visited ← empty
+            mut_ref_inputs ← mut_ref_inputs + count_mut_refs(inp, ctx.raw_by_id, 0, mut visited)
         }
     }
 
@@ -1837,6 +2152,30 @@ fn check_global_decl(value ok_val, mut ItemContext ctx) → void {
     }
 }
 
+fn indirect_node_verified_noncapturing(reach.ReachNode node, map<string, value> raw_by_id) → bool {
+    if node.kind ≡ index.KIND_TYPE and raw_by_id.has(node.typed_id) {
+        return closure_type_is_empty_env(raw_by_id[node.typed_id])
+    }
+
+    if node.kind ≡ index.KIND_FUN and raw_by_id.has(node.typed_id) {
+        return closure_fun_has_empty_env(raw_by_id[node.typed_id], raw_by_id)
+    }
+
+    if node.typed_id.starts_with("indirect:") {
+        let list<string> parts ← node.typed_id.split("#")
+
+        if parts.length() ≽ 1 {
+            let string from_id ← parts[0].replace("indirect:", "")
+
+            if raw_by_id.has(from_id) {
+                return closure_fun_has_empty_env(raw_by_id[from_id], raw_by_id)
+            }
+        }
+    }
+
+    return false
+}
+
 fn check_reach_node_category(reach.ReachNode node, mut ItemContext ctx) → bool {
     if node.category ≡ reach.CATEGORY_EXTERNAL_OBLIGATION {
         if policy_admits_adapter(ctx.policy, node.typed_id, node.path) then return true
@@ -1855,7 +2194,7 @@ fn check_reach_node_category(reach.ReachNode node, mut ItemContext ctx) → bool
     if node.category ≡ reach.CATEGORY_UNSUPPORTED_REFERENCE {
         let string detail ← node.blocker_reason ⁇ node.path
 
-        if ctx.policy.allow_noncapturing_closures and detail ≡ "indirect_closure_call" then return true
+        if ctx.policy.allow_noncapturing_closures and detail ≡ "indirect_closure_call" and indirect_node_verified_noncapturing(node, ctx.raw_by_id) then return true
 
         record_refusal(mut ctx, "ref:§"(detail), REASON_UNSUPPORTED_REFERENCE, "unsupported indirect reference `§` (§)"(node.path, detail), null)
         return false
@@ -1903,7 +2242,7 @@ fn admit_reachable(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph
             }
         }
 
-        mut ItemContext ctx ← ItemContext { item_id ← node.typed_id, item_path ← item_path, item_source ← item_source, dependency_path ← node.root_path, policy ← policy, decl_index ← decl_index, files ← files, locals ← locals }
+        mut ItemContext ctx ← ItemContext { item_id ← node.typed_id, item_path ← item_path, item_source ← item_source, dependency_path ← node.root_path, policy ← policy, decl_index ← decl_index, raw_by_id ← raw_by_id, files ← files, locals ← locals }
         let bool keep_checking ← check_reach_node_category(node, mut ctx)
 
         if keep_checking and raw_by_id.has(node.typed_id) {

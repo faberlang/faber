@@ -21,10 +21,11 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr};
 use radix_hir::{
-    DefId, HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
-    HirModule, HirParamMode, HirReceiver,
+    DefId, HirArgMarker, HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirFunction,
+    HirItemKind, HirModule, HirNonNullKind, HirOptionalChainKind, HirParamMode, HirReceiver,
+    HirStatement, HirStatementKind,
 };
-use radix_lexer::{Interner, Span};
+use radix_lexer::{Interner, Span, Symbol};
 use radix_types::{AppliedArg, SemanticMutability};
 
 use super::method_receiver_mutation;
@@ -288,6 +289,10 @@ fn is_error_type(types: &TypeTable, mut ty: TypeId) -> bool {
     }
 }
 
+fn is_mutable_arena_param(types: &TypeTable, mode: HirParamMode, ty: TypeId) -> bool {
+    matches!(mode, HirParamMode::Mut | HirParamMode::From) || types.is_mut_or_own_view(ty)
+}
+
 fn is_borrowed_view_payload(types: &TypeTable, mut ty: TypeId) -> bool {
     let mut visiting = FxHashSet::default();
     loop {
@@ -296,7 +301,9 @@ fn is_borrowed_view_payload(types: &TypeTable, mut ty: TypeId) -> bool {
         }
         match types.get(ty) {
             Type::Alias(_, inner) => ty = *inner,
-            Type::Array(element) | Type::BoundedArray { element, .. } => {
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. } => {
                 return matches!(types.get(*element), Type::Bits(radix_types::BitsWidth::B8));
             }
             Type::Primitive(Primitive::Bytes | Primitive::String | Primitive::Ascii)
@@ -430,15 +437,15 @@ fn classify_promotable(
         | Type::SymbolicBits { .. }
         | Type::SymbolicDecimal { .. } => Promotability::Promotable,
         Type::Alias(_, inner) => classify_promotable(types, *inner, ctx, visiting),
-        Type::Ref(mutability, inner) => {
-            if *mutability == SemanticMutability::Immutable
-                && is_borrowed_view_payload(types, *inner)
-            {
+        Type::Ref(mutability, inner) => match mutability {
+            SemanticMutability::Mutable => Promotability::Forbidden("mutable reference"),
+            SemanticMutability::Immutable if is_borrowed_view_payload(types, *inner) => {
                 Promotability::Forbidden("borrowed view")
-            } else {
+            }
+            SemanticMutability::Immutable | SemanticMutability::Own | SemanticMutability::Copy => {
                 classify_promotable(types, *inner, ctx, visiting)
             }
-        }
+        },
         Type::Struct(def_id) => {
             let Some(ctx) = ctx else {
                 return Promotability::Forbidden("nominal struct");
@@ -649,13 +656,52 @@ pub(crate) fn check(
     }
 
     let ctx = ArenaTypeContext::from_module(hir, resolver);
-    let mutating_methods = method_receiver_mutation::collect(hir, types, interner);
+    // Seed the fixed point with imported receiver-write summaries, treating
+    // unknown imported methods (`None`) as mutating (fail closed). Only
+    // methods explicitly proven non-mutating (`Some(false)`) may be called on
+    // `self` or its fields inside an `arena` method.
+    let mut imported_mutating = FxHashSet::default();
+    let mut proven_non_mutating_imported = FxHashSet::default();
+    for (def, _fields, methods, _) in resolver.imported_file_structs() {
+        for method in methods {
+            match method.mutates_receiver {
+                Some(false) => {
+                    proven_non_mutating_imported.insert((def, method.name));
+                    proven_non_mutating_imported.insert((def, method.surface_name));
+                }
+                Some(true) | None => {
+                    imported_mutating.insert((def, method.name));
+                    imported_mutating.insert((def, method.surface_name));
+                }
+            }
+        }
+    }
+    let mutating_methods =
+        method_receiver_mutation::collect_with_seed(hir, types, interner, &imported_mutating);
+    let mut local_methods = FxHashMap::default();
+    for item in &hir.items {
+        if let HirItemKind::Struct(struct_item) = &item.kind {
+            for method in &struct_item.methods {
+                local_methods.insert(
+                    (item.def_id, method.func.name),
+                    (&method.func, method.receiver),
+                );
+            }
+        }
+    }
+    let receiver_ctx = ReceiverSafetyCtx {
+        types,
+        interner,
+        mutating_methods: &mutating_methods,
+        proven_non_mutating_imported: &proven_non_mutating_imported,
+        local_methods,
+    };
     let mut checker = ArenaChecker {
         resolver,
         types,
         interner,
         ctx,
-        mutating_methods,
+        receiver_ctx,
         diagnostics: Vec::new(),
     };
 
@@ -699,7 +745,7 @@ struct ArenaChecker<'a> {
     types: &'a TypeTable,
     interner: &'a Interner,
     ctx: ArenaTypeContext,
-    mutating_methods: FxHashSet<(DefId, radix_lexer::Symbol)>,
+    receiver_ctx: ReceiverSafetyCtx<'a>,
     diagnostics: Vec<SemanticError>,
 }
 
@@ -742,9 +788,19 @@ impl ArenaChecker<'_> {
         }
 
         if let Some((struct_def, recv_mode)) = receiver {
-            if recv_mode == HirReceiver::MutRef
-                || self.mutating_methods.contains(&(struct_def, func.name))
-            {
+            let mut active_methods = FxHashSet::default();
+            let receiver_unsafe = recv_mode == HirReceiver::MutRef
+                || self
+                    .receiver_ctx
+                    .mutating_methods
+                    .contains(&(struct_def, func.name))
+                || !self.receiver_ctx.verify_method_body(
+                    struct_def,
+                    func.name,
+                    func,
+                    &mut active_methods,
+                );
+            if receiver_unsafe {
                 self.diagnostics.push(
                     SemanticError::from_id(
                         DiagnosticId::ArenaMutReceiverForbidden,
@@ -782,7 +838,9 @@ impl ArenaChecker<'_> {
                 continue;
             }
             let param_name = self.interner.resolve(param.name).to_owned();
-            if param.mode == HirParamMode::Mut && !is_arena_boundary_scalar(self.types, param.ty) {
+            if is_mutable_arena_param(self.types, param.mode, param.ty)
+                && !is_arena_boundary_scalar(self.types, param.ty)
+            {
                 let rendered = self.format_type(param.ty);
                 self.diagnostics.push(
                     SemanticError::from_id(
@@ -888,5 +946,371 @@ impl HirVisitor for ArenaBodyChecker<'_> {
             _ => {}
         }
         walk_expr(self, expr);
+    }
+}
+
+struct ReceiverSafetyCtx<'a> {
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    mutating_methods: &'a FxHashSet<(DefId, Symbol)>,
+    proven_non_mutating_imported: &'a FxHashSet<(DefId, Symbol)>,
+    local_methods: FxHashMap<(DefId, Symbol), (&'a HirFunction, HirReceiver)>,
+}
+
+impl ReceiverSafetyCtx<'_> {
+    /// Fail-closed check proving `func` neither mutates `self` (directly or
+    /// through an imported/unverified method) nor escapes a non-scalar
+    /// `self`-rooted reference where aliasing could hide mutation.
+    fn verify_method_body(
+        &self,
+        struct_def: DefId,
+        method_name: Symbol,
+        func: &HirFunction,
+        active_methods: &mut FxHashSet<(DefId, Symbol)>,
+    ) -> bool {
+        if self.mutating_methods.contains(&(struct_def, method_name)) {
+            return false;
+        }
+        if method_receiver_mutation::proves_no_receiver_mutation(func) {
+            return true;
+        }
+        if func.body.is_none() {
+            return false;
+        }
+        let key = (struct_def, method_name);
+        if !active_methods.insert(key) {
+            return false;
+        }
+        let mut scan = ReceiverEscapeScan {
+            ctx: self,
+            self_def: struct_def,
+            active_methods,
+            allow_self_read: false,
+            in_closure: false,
+            unsafe_found: false,
+        };
+        scan.visit_function(func);
+        let safe = !scan.unsafe_found;
+        scan.active_methods.remove(&key);
+        safe
+    }
+}
+
+fn is_self_rooted(expr: &HirExpression, self_def: DefId) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Path(def) => *def == self_def,
+        HirExpressionKind::Field(object, _)
+        | HirExpressionKind::Index(object, _)
+        | HirExpressionKind::Deref(object) => is_self_rooted(object, self_def),
+        HirExpressionKind::NonNull(inner, kind) => match kind {
+            HirNonNullKind::Value | HirNonNullKind::Member(_) | HirNonNullKind::Index(_) => {
+                is_self_rooted(inner, self_def)
+            }
+            HirNonNullKind::Call(_) => false,
+        },
+        HirExpressionKind::OptionalChain(inner, kind) => match kind {
+            HirOptionalChainKind::Member(_) | HirOptionalChainKind::Index(_) => {
+                is_self_rooted(inner, self_def)
+            }
+            HirOptionalChainKind::Call(_) => false,
+        },
+        _ => false,
+    }
+}
+
+struct ReceiverEscapeScan<'a, 'b> {
+    ctx: &'a ReceiverSafetyCtx<'b>,
+    self_def: DefId,
+    active_methods: &'a mut FxHashSet<(DefId, Symbol)>,
+    allow_self_read: bool,
+    in_closure: bool,
+    unsafe_found: bool,
+}
+
+impl ReceiverEscapeScan<'_, '_> {
+    fn is_scalar_expr(&self, expr: &HirExpression) -> bool {
+        expr.ty
+            .is_some_and(|ty| is_arena_boundary_scalar(self.ctx.types, ty))
+    }
+
+    fn visit_expr_with_read(&mut self, expr: &HirExpression, allow_self_read: bool) {
+        if self.unsafe_found {
+            return;
+        }
+        let prev = self.allow_self_read;
+        self.allow_self_read = allow_self_read;
+        self.visit_expr(expr);
+        self.allow_self_read = prev;
+    }
+
+    fn arg_mutates_self(&self, arg: &radix_hir::HirCallArg) -> bool {
+        if arg.marker != Some(HirArgMarker::Mut) {
+            return false;
+        }
+        let target = super::tensor_window::writable_window_receiver(
+            &arg.expr,
+            self.ctx.types,
+            self.ctx.interner,
+        )
+        .unwrap_or(&arg.expr);
+        is_self_rooted(target, self.self_def)
+    }
+
+    fn is_proven_non_mutating_method(
+        &mut self,
+        receiver: &HirExpression,
+        name: Symbol,
+        arg_count: usize,
+    ) -> bool {
+        let Some(ty) = receiver.ty else {
+            return false;
+        };
+        if let Some(def) = method_receiver_mutation::class_def(self.ctx.types, ty) {
+            if self.ctx.mutating_methods.contains(&(def, name)) {
+                return false;
+            }
+            if self.ctx.proven_non_mutating_imported.contains(&(def, name)) {
+                return true;
+            }
+            if let Some(&(callee, recv_mode)) = self.ctx.local_methods.get(&(def, name)) {
+                if recv_mode == HirReceiver::MutRef {
+                    return false;
+                }
+                return self
+                    .ctx
+                    .verify_method_body(def, name, callee, self.active_methods);
+            }
+            // Imported or external method without an explicit `Some(false)` proof: fail closed.
+            return false;
+        }
+        radix_intrinsics::lookup_method_for_type_id(
+            ty,
+            self.ctx.types,
+            self.ctx.interner.resolve(name),
+            arg_count,
+        )
+        .is_some_and(|info| !radix_intrinsics::is_mutating_receiver(info))
+    }
+}
+
+impl HirVisitor for ReceiverEscapeScan<'_, '_> {
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if self.unsafe_found {
+            return;
+        }
+        match &stmt.kind {
+            HirStatementKind::IncDec(inc_dec) => {
+                if is_self_rooted(&inc_dec.target, self.self_def) {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(&inc_dec.target, false);
+            }
+            HirStatementKind::Return(Some(value)) => {
+                let allow = !self.in_closure && is_self_rooted(value, self.self_def);
+                self.visit_expr_with_read(value, allow);
+            }
+            _ => {
+                let prev = self.allow_self_read;
+                self.allow_self_read = false;
+                radix_hir::visit::walk_stmt(self, stmt);
+                self.allow_self_read = prev;
+            }
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if self.unsafe_found {
+            return;
+        }
+        match &expr.kind {
+            HirExpressionKind::Assign(target, value) => {
+                if is_self_rooted(target, self.self_def) {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(target, false);
+                self.visit_expr_with_read(value, false);
+            }
+            HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            } => {
+                if is_self_rooted(target, self.self_def) {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(target, false);
+                self.visit_expr_with_read(source, false);
+                if let Some(recovery) = recovery {
+                    self.visit_expr_with_read(recovery, false);
+                }
+            }
+            HirExpressionKind::CopyInto { target, value, .. } => {
+                let receiver = super::tensor_window::writable_window_receiver(
+                    target,
+                    self.ctx.types,
+                    self.ctx.interner,
+                );
+                if is_self_rooted(receiver.unwrap_or(target), self.self_def) {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(target, false);
+                self.visit_expr_with_read(value, false);
+            }
+            HirExpressionKind::SinkInto { sink, item, .. } => {
+                if is_self_rooted(sink, self.self_def) {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(sink, false);
+                self.visit_expr_with_read(item, false);
+            }
+            HirExpressionKind::Field(object, _) | HirExpressionKind::Deref(object) => {
+                if !self.allow_self_read
+                    && is_self_rooted(expr, self.self_def)
+                    && !self.is_scalar_expr(expr)
+                {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(object, is_self_rooted(object, self.self_def));
+            }
+            HirExpressionKind::Index(object, index) => {
+                if !self.allow_self_read
+                    && is_self_rooted(expr, self.self_def)
+                    && !self.is_scalar_expr(expr)
+                {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(object, is_self_rooted(object, self.self_def));
+                self.visit_expr_with_read(index, false);
+            }
+            HirExpressionKind::NonNull(inner, kind) => match kind {
+                HirNonNullKind::Value | HirNonNullKind::Member(_) => {
+                    if !self.allow_self_read
+                        && is_self_rooted(expr, self.self_def)
+                        && !self.is_scalar_expr(expr)
+                    {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(inner, is_self_rooted(inner, self.self_def));
+                }
+                HirNonNullKind::Index(index) => {
+                    if !self.allow_self_read
+                        && is_self_rooted(expr, self.self_def)
+                        && !self.is_scalar_expr(expr)
+                    {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(inner, is_self_rooted(inner, self.self_def));
+                    self.visit_expr_with_read(index, false);
+                }
+                HirNonNullKind::Call(args) => {
+                    for arg in args {
+                        if self.arg_mutates_self(arg) {
+                            self.unsafe_found = true;
+                            return;
+                        }
+                        self.visit_expr_with_read(&arg.expr, false);
+                    }
+                    self.visit_expr_with_read(inner, false);
+                }
+            },
+            HirExpressionKind::OptionalChain(inner, kind) => match kind {
+                HirOptionalChainKind::Member(_) => {
+                    if !self.allow_self_read
+                        && is_self_rooted(expr, self.self_def)
+                        && !self.is_scalar_expr(expr)
+                    {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(inner, is_self_rooted(inner, self.self_def));
+                }
+                HirOptionalChainKind::Index(index) => {
+                    if !self.allow_self_read
+                        && is_self_rooted(expr, self.self_def)
+                        && !self.is_scalar_expr(expr)
+                    {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(inner, is_self_rooted(inner, self.self_def));
+                    self.visit_expr_with_read(index, false);
+                }
+                HirOptionalChainKind::Call(args) => {
+                    for arg in args {
+                        if self.arg_mutates_self(arg) {
+                            self.unsafe_found = true;
+                            return;
+                        }
+                        self.visit_expr_with_read(&arg.expr, false);
+                    }
+                    self.visit_expr_with_read(inner, false);
+                }
+            },
+            HirExpressionKind::Binary(_, lhs, rhs) => {
+                self.visit_expr_with_read(lhs, is_self_rooted(lhs, self.self_def));
+                self.visit_expr_with_read(rhs, is_self_rooted(rhs, self.self_def));
+            }
+            HirExpressionKind::Unary(_, operand) => {
+                self.visit_expr_with_read(operand, is_self_rooted(operand, self.self_def));
+            }
+            HirExpressionKind::MethodCall(receiver, name, _, args, _) => {
+                for arg in args {
+                    if self.arg_mutates_self(arg) {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(&arg.expr, false);
+                }
+                if is_self_rooted(receiver, self.self_def) {
+                    if !self.is_proven_non_mutating_method(receiver, *name, args.len()) {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(receiver, true);
+                } else {
+                    self.visit_expr_with_read(receiver, false);
+                }
+            }
+            HirExpressionKind::Call(callee, _, args, _) => {
+                for arg in args {
+                    if self.arg_mutates_self(arg) {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(&arg.expr, false);
+                }
+                self.visit_expr_with_read(callee, false);
+            }
+            HirExpressionKind::Path(def) if *def == self.self_def => {
+                if !self.allow_self_read && !self.is_scalar_expr(expr) {
+                    self.unsafe_found = true;
+                }
+            }
+            HirExpressionKind::Closure(..) => {
+                let prev_closure = self.in_closure;
+                let prev_read = self.allow_self_read;
+                self.in_closure = true;
+                self.allow_self_read = false;
+                walk_expr(self, expr);
+                self.in_closure = prev_closure;
+                self.allow_self_read = prev_read;
+            }
+            _ => {
+                let prev = self.allow_self_read;
+                self.allow_self_read = false;
+                walk_expr(self, expr);
+                self.allow_self_read = prev;
+            }
+        }
     }
 }

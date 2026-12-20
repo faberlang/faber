@@ -22,6 +22,16 @@ fn scalar_range(width: NumericWidth) -> Option<(i128, i128)> {
     }
 }
 
+/// The mathematical interval of a canonical fixed integer type of at most 64 bits.
+/// Non-canonical `UnsignedBits(64)` is rejected because `scalar_wide` only zero-extends `U64`.
+fn scalar_type_range(ty: &Type) -> Option<(i128, i128)> {
+    match ty {
+        Type::SizedNumeric(Primitive::Int, NumericWidth::UnsignedBits(64)) => None,
+        Type::SizedNumeric(Primitive::Int, width) => scalar_range(*width),
+        _ => None,
+    }
+}
+
 /// Prove that every possible result fits the destination's declared width.
 /// The input bounds are at most 64 bits, so the intermediate bounds fit i128.
 fn result_fits(op: MirBinOp, a: (i128, i128), b: (i128, i128), width: NumericWidth) -> bool {
@@ -104,16 +114,16 @@ impl FunctionLower<'_, '_> {
         {
             return false;
         }
-        let Some(a) = self.scalar_fixed_range(lhs, *op == MirBinOp::Mul) else {
+        let Some(a) = self.scalar_fixed_range(lhs) else {
             return false;
         };
-        let Some(b) = self.scalar_fixed_range(rhs, *op == MirBinOp::Mul) else {
+        let Some(b) = self.scalar_fixed_range(rhs) else {
             return false;
         };
         result_fits(*op, a, b, width)
     }
 
-    fn scalar_fixed_range(&self, operand: &MirOperand, product: bool) -> Option<(i128, i128)> {
+    fn scalar_fixed_range(&self, operand: &MirOperand) -> Option<(i128, i128)> {
         // A wide carrier can retain an exact intermediate beyond its semantic
         // slot width. Only ordinary stored scalar slots establish these bounds.
         let slot = match operand {
@@ -121,16 +131,11 @@ impl FunctionLower<'_, '_> {
             MirOperand::Temp(temp) => super::Slot::Temp(*temp),
             _ => return None,
         };
-        if self.int_carriers.is_wide_slot(slot) {
+        if self.int_carriers.is_wide_slot(slot) || self.slot(slot).ok()?.1 != Rep::Int {
             return None;
         }
         let ty = self.operand_type(operand).ok()?;
-        match resolve(self.state.input.types, ty.semantic_id()) {
-            // The full unsigned 64-bit carrier must be zero-extended by scalar_wide.
-            Type::SizedNumeric(Primitive::Int, NumericWidth::UnsignedBits(64)) if !product => None,
-            Type::SizedNumeric(Primitive::Int, width) => scalar_range(*width),
-            _ => None,
-        }
+        scalar_type_range(resolve(self.state.input.types, ty.semantic_id()))
     }
 
     /// Compute in the native I128 carrier and write directly into the required
@@ -143,8 +148,11 @@ impl FunctionLower<'_, '_> {
         rhs: &MirOperand,
         width: NumericWidth,
     ) -> Lowered<Value> {
-        let (a, _) = self.scalar_wide(lhs)?;
-        let (b, _) = self.scalar_wide(rhs)?;
+        let (a, a_rep) = self.scalar_wide(lhs)?;
+        let (b, b_rep) = self.scalar_wide(rhs)?;
+        if a_rep != Rep::Int || b_rep != Rep::Int {
+            return Err(super::Decline::new("scalar wide operand representation"));
+        }
         let a = self.widen(a);
         let b = self.widen(b);
         let value = match op {
