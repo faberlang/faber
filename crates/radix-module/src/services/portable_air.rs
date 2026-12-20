@@ -60,6 +60,11 @@ pub struct StandaloneAirEmission {
     pub imported_interface_digests: Option<Vec<String>>,
     /// Soft diagnostics retained from analysis.
     pub diagnostics: Vec<crate::diagnostics::Diagnostic>,
+    /// True when the module passes strict standalone admission (`check_source` and at least one
+    /// concrete function).
+    pub strict_module_admitted: bool,
+    /// True when the module passes standalone library admission (at least one concrete function).
+    pub library_admitted: bool,
 }
 
 /// Ordered transform names applied by canonical portable AIR emission.
@@ -163,6 +168,8 @@ struct EncodedAirPayload {
     imported_interface_digests: Option<Vec<String>>,
     /// Soft diagnostics retained from analysis.
     diagnostics: Vec<crate::diagnostics::Diagnostic>,
+    /// Whether the encoded document contains at least one concrete function.
+    has_concrete_function: bool,
 }
 
 /// Freshness stamp for `+++ sexp air sha256:<hex>` under default transform flags.
@@ -219,6 +226,21 @@ pub fn emit_portable_air_document(
     config: Config,
 ) -> Result<PortableAirOutput, Vec<String>> {
     emit_document(name, raw_source, config, false, false)
+}
+
+/// Analyze source and emit a canonical schema-1 AIR document, retaining freshness
+/// and standalone-admission evidence for profile-keyed caching.
+///
+/// # Errors
+///
+/// Returns human-readable lines for preparation, lowering, companion, type
+/// projection, validation, or encode failures.
+pub fn emit_portable_air_document_with_evidence(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+) -> Result<StandaloneAirEmission, Vec<String>> {
+    emit_document_with_evidence(name, raw_source, config, false, false)
 }
 
 /// Emit a closed AIR module for plugins requiring all functions and no host entry.
@@ -297,7 +319,7 @@ fn try_reuse_fresh_air_section<'a>(
     split: &'a SplitFrontmatter<'a>,
     profile: &PortableAirProfile,
     imported_interface_digests: Option<&[String]>,
-) -> Option<&'a str> {
+) -> Option<(&'a str, bool)> {
     let section = split.air_section()?;
     let stamp = section.digest?;
     let digests = imported_interface_digests?;
@@ -305,9 +327,9 @@ fn try_reuse_fresh_air_section<'a>(
         return None;
     }
     let mut interner = radix_lexer::Interner::new();
-    decode_document_validated(section.content, &mut interner).ok()?;
+    let doc = decode_document_validated(section.content, &mut interner).ok()?;
     AIR_SECTION_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
-    Some(section.content)
+    Some((section.content, !doc.program.functions.is_empty()))
 }
 
 fn emit_document_with_evidence(
@@ -318,10 +340,11 @@ fn emit_document_with_evidence(
     library: bool,
 ) -> Result<StandaloneAirEmission, Vec<String>> {
     let analyzed = analyze_for_portable_air(name, raw_source, config, standalone, library)?;
+    let strict_source_admitted = analyzed.strict_source_admitted;
     if !standalone
         && let Ok(split) = split_frontmatter(raw_source)
         && split.has_program
-        && let Some(cached_payload) =
+        && let Some((cached_payload, has_concrete_function)) =
             try_reuse_fresh_air_section(&split, &analyzed.profile, analyzed.imported_interface_digests.as_deref())
     {
         let mut payload = cached_payload.to_owned();
@@ -339,6 +362,8 @@ fn emit_document_with_evidence(
             schema_version: crate::services::air_validation::SCHEMA,
             imported_interface_digests,
             diagnostics: analyzed.analysis.diagnostics,
+            strict_module_admitted: strict_source_admitted && has_concrete_function,
+            library_admitted: has_concrete_function,
         });
     }
     let encoded = lower_and_encode_air(analyzed, standalone)?;
@@ -357,6 +382,8 @@ fn emit_document_with_evidence(
         schema_version: crate::services::air_validation::SCHEMA,
         imported_interface_digests,
         diagnostics: encoded.diagnostics,
+        strict_module_admitted: strict_source_admitted && encoded.has_concrete_function,
+        library_admitted: encoded.has_concrete_function,
     })
 }
 
@@ -416,6 +443,7 @@ struct AnalyzedForAir {
     analysis: AnalyzedModule,
     profile: PortableAirProfile,
     imported_interface_digests: Option<Vec<String>>,
+    strict_source_admitted: bool,
 }
 
 fn analyze_for_portable_air(
@@ -455,16 +483,19 @@ fn analyze_for_portable_air(
         Err(diagnostics) => return Err(format_mir_frontend_diagnostics(&source_file, diagnostics)),
     };
 
-    if standalone && !library {
+    let strict_source_admitted = if standalone && !library {
         standalone_air::check_source(&analysis)
             .map_err(|diagnostics| format_mir_frontend_diagnostics(&source_file, diagnostics))?;
-    }
+        true
+    } else {
+        standalone_air::check_source(&analysis).is_ok()
+    };
     // Read freshness digests from the analyzed import graph before the AIR
     // transforms below mutate the analysis.
     let imported_interface_digests =
         portable_hir_imported_interface_digests(&analysis.hir, &analysis.interner, &prepared.contract);
 
-    Ok(AnalyzedForAir { source_file, analysis, profile, imported_interface_digests })
+    Ok(AnalyzedForAir { source_file, analysis, profile, imported_interface_digests, strict_source_admitted })
 }
 
 fn lower_and_encode_air(analyzed: AnalyzedForAir, standalone: bool) -> Result<EncodedAirPayload, Vec<String>> {
@@ -480,7 +511,8 @@ fn lower_and_encode_air(analyzed: AnalyzedForAir, standalone: bool) -> Result<En
 
     let mut program = prepared_air.merged_program();
     let companions = prepared_air.companion_links;
-    if standalone && program.functions.is_empty() {
+    let has_concrete_function = !program.functions.is_empty();
+    if standalone && !has_concrete_function {
         return Err(vec!["error: standalone AIR requires a concrete function".to_owned()]);
     }
     let dense_ids = collect_dense_type_ids(&program, &analysis.types);
@@ -511,6 +543,7 @@ fn lower_and_encode_air(analyzed: AnalyzedForAir, standalone: bool) -> Result<En
         payload: encoded.to_string_pretty(),
         imported_interface_digests: analyzed.imported_interface_digests,
         diagnostics: analysis.diagnostics,
+        has_concrete_function,
     })
 }
 

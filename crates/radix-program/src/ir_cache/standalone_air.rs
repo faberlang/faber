@@ -1,25 +1,29 @@
-//! Profile-keyed caching for standalone schema-1 AIR projections.
+//! Profile-keyed caching for canonical transformed schema-1 AIR graphs.
 //!
 //! Reuses [`GenerationStore`], [`BlobStore`], [`EffectivePolicyFingerprint`], and
-//! [`DerivationKey`] to cache one standalone AIR document under an explicit
-//! [`StandaloneAirTransformProfile`], keeping transformed standalone graphs strictly distinct from
-//! authored mathematical input ([`AirMathPolicy::AuthoredExact`]).
+//! [`DerivationKey`] to cache one canonical AIR document (`faber emit --target air` and standalone
+//! consumers such as `stablehlo` / `--internal-standalone-air`) under an explicit
+//! [`StandaloneAirTransformProfile`] bound to [`AirMathPolicy::AuthoredExact`] and
+//! [`radix_module::services::AIR_TRANSFORM_SEQUENCE`].
 //!
 //! Every cache operation is strictly fail-closed:
 //!
 //! - Package AIR routes ([`StandaloneAirRoute::Package`]) are refused without enabling package AIR
 //!   or consulting the store.
-//! - Authored mathematical profiles ([`AirMathPolicy::AuthoredExact`]) are refused by standalone
-//!   cache validation so transformed record-to-tuple graphs never alias exact authored AIR.
+//! - Legacy pre-unification projected profiles ([`AirMathPolicy::MaterializedExecutable`]) are
+//!   refused by canonical AIR cache validation so consumer-projected graphs can never alias
+//!   canonical authored/transformed AIR.
 //! - Missing or unproven dependency evidence, unknown producer build identities, or unavailable
 //!   AIR codecs bypass the cache and lower normally without publishing.
 //! - Reads open a [`PinnedGeneration`], verify blob and metadata digests, verify the exact
-//!   single `+++ sexp air` section framing, and validate the selected S-expression through
-//!   [`radix_module::services::air_validation::validate`]. Any corruption, mismatch, or invalid
+//!   single `+++ sexp air` section framing, verify route-specific admission facts
+//!   (`standalone_boundary_checked` and `has_concrete_function`), and validate the selected
+//!   S-expression through [`radix_module::services::air_validation::validate`]
+//!   (`decode_document_validated`). Any corruption, mismatch, incomplete admission, or invalid
 //!   section is rejected and falls back cleanly to fresh lowering.
-//! - Fresh emission runs the ordinary standalone AIR pipeline and admission checks intact, and
-//!   refuses to publish when fresh dependency evidence is incomplete or disagrees with the
-//!   caller-supplied digest map.
+//! - Fresh emission runs the ordinary AIR pipeline and admission checks intact, and refuses to
+//!   publish when fresh dependency evidence is incomplete or disagrees with the caller-supplied
+//!   digest map.
 //! - Companion [`StandaloneAirCacheRecord`] metadata persists alongside the AIR payload inside the
 //!   same [`GenerationManifest`] so GC preserves both blobs together and hits retain canonical
 //!   diagnostic identities matching fresh evaluation.
@@ -41,10 +45,10 @@ use super::{
 };
 
 /// Schema version of [`StandaloneAirCacheRecord`] and [`StandaloneAirTransformProfile`].
-pub const STANDALONE_AIR_CACHE_SCHEMA_VERSION: u32 = 1;
+pub const STANDALONE_AIR_CACHE_SCHEMA_VERSION: u32 = 2;
 
 /// Prefix for canonical [`TierPolicy::Air::transform_profile`] keys produced by this module.
-pub const STANDALONE_AIR_PROFILE_PREFIX: &str = "standalone-air-v1:";
+pub const STANDALONE_AIR_PROFILE_PREFIX: &str = "canonical-air-v2:";
 
 /// Reserved source path inside the synthetic metadata package instance for cache metadata blobs.
 pub const STANDALONE_AIR_METADATA_SOURCE_PATH: &str = "standalone-air-record.json";
@@ -53,8 +57,8 @@ pub const STANDALONE_AIR_METADATA_SOURCE_PATH: &str = "standalone-air-record.jso
 pub const STANDALONE_AIR_METADATA_DISPLAY_NAME: &str = "__faber_standalone_air_record_v1__";
 
 const STANDALONE_AIR_META_SOURCE_ID_PREFIX: &str = "faber-ir-cache-meta:standalone-air:";
-const TRANSFORM_PROFILE_DOMAIN_V1: &[u8] = b"faber.ir-cache.standalone-air.profile.v1\0";
-const CACHE_RECORD_DOMAIN_V1: &[u8] = b"faber.ir-cache.standalone-air.record.v1\0";
+const TRANSFORM_PROFILE_DOMAIN_V1: &[u8] = b"faber.ir-cache.canonical-air.profile.v2\0";
+const CACHE_RECORD_DOMAIN_V1: &[u8] = b"faber.ir-cache.canonical-air.record.v2\0";
 
 /// Requested AIR emission route evaluated for standalone caching eligibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -66,15 +70,21 @@ pub enum StandaloneAirRoute {
     Package,
 }
 
-/// Standalone AIR admission and selection mode.
+/// AIR emission admission mode applied when serving or lowering a canonical AIR document.
+///
+/// All three modes share the exact same canonical AIR transform profile and derivation key; the
+/// mode governs which admission checks must be proven before a cached entry may be served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StandaloneAirMode {
+    /// Canonical portable AIR emission (`faber emit --target air`).
+    /// Admits modules with host entries or zero concrete functions.
+    Canonical,
     /// Closed standalone module (`emit_standalone_air_document`).
-    /// Rejects host entries and non-AIR functions.
+    /// Rejects host entries, non-AIR functions, and empty modules.
     StrictModule,
     /// Standalone library projection (`emit_standalone_air_library_document`).
-    /// Selects AIR-lane functions only; still rejects host helper dependencies.
+    /// Requires at least one concrete function; still rejects host helper dependencies.
     Library,
 }
 
@@ -83,35 +93,26 @@ impl StandaloneAirMode {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Canonical => "canonical",
             Self::StrictModule => "strict_module",
             Self::Library => "library",
         }
     }
-
-    const fn is_library(self) -> bool {
-        matches!(self, Self::Library)
-    }
-
-    const fn tag_byte(self) -> u8 {
-        match self {
-            Self::StrictModule => 1,
-            Self::Library => 2,
-        }
-    }
 }
 
-/// Mathematical representation policy distinguishing authored exact AIR from standalone graphs.
+/// Mathematical representation policy distinguishing canonical authored/transformed AIR from
+/// legacy consumer-materialized graphs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AirMathPolicy {
-    /// Materialized machine numeric types matching executable lowering
+    /// Materialized machine numeric types matching legacy pre-unification standalone lowering
     /// (`keep_authored_constants = false`, no `AirType::Exact` value tagging).
-    MaterializedExecutable,
-    /// Authored exact mathematical expressions preserved
-    /// (`keep_authored_constants = true`, `AirType::Exact` value tagging).
     ///
-    /// Refused by standalone AIR cache validation so transformed standalone graphs can never alias
-    /// authored mathematical input.
+    /// Refused by canonical AIR cache validation so legacy projected graphs can never alias
+    /// canonical transformed AIR.
+    MaterializedExecutable,
+    /// Canonical authored exact mathematical expressions preserved with AD/unroll/lift transforms
+    /// (`keep_authored_constants = true`, `AirType::Exact` value tagging).
     AuthoredExact,
 }
 
@@ -133,7 +134,7 @@ impl AirMathPolicy {
     }
 }
 
-/// Explicit, versioned transform profile identifying one standalone AIR projection.
+/// Explicit, versioned transform profile identifying one canonical transformed AIR graph.
 #[allow(clippy::struct_excessive_bools)] // WHY: each boolean is an independent transform choice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -143,15 +144,14 @@ pub struct StandaloneAirTransformProfile {
     pub profile_schema_version: u32,
     /// AIR codec schema version (`radix_module::services::air_validation::SCHEMA`).
     pub air_schema_version: u32,
-    /// Standalone selection/admission mode (`StrictModule` or `Library`).
-    pub mode: StandaloneAirMode,
-    /// Mathematical representation policy (must be [`AirMathPolicy::MaterializedExecutable`]).
+    /// Mathematical representation policy (must be [`AirMathPolicy::AuthoredExact`]).
     pub math_policy: AirMathPolicy,
-    /// Whether structural records are projected to ascending UTF-8 field-order tuples.
+    /// Whether structural records are projected to ascending UTF-8 field-order tuples (`false`
+    /// for canonical AIR; consumers project at their own boundary).
     pub record_to_tuple_projection: bool,
     /// Whether dense type-ID remapping is applied before S-expression encoding.
     pub dense_type_id_remap: bool,
-    /// Whether `AirType::Exact` value tagging is applied (`false` for standalone AIR).
+    /// Whether `AirType::Exact` value tagging is applied (`true` for canonical AIR).
     pub tag_exact_values: bool,
     /// Whether AIR operator fusion is disabled (`--no-fuse`).
     pub no_fuse: bool,
@@ -167,27 +167,21 @@ pub struct StandaloneAirTransformProfile {
 }
 
 impl StandaloneAirTransformProfile {
-    /// Build the canonical standalone AIR transform profile for `mode` and driver `config`.
+    /// Build the canonical transformed AIR profile for driver `config`.
     #[cfg(feature = "device")]
     #[must_use]
-    pub fn for_config(
-        mode: StandaloneAirMode,
-        config: &radix_module::driver::Config,
-        air_schema_version: u32,
-    ) -> Self {
-        let transform_sequence =
-            radix_module::services::standalone_air_transform_sequence(mode.is_library())
-                .iter()
-                .map(|step| (*step).to_owned())
-                .collect();
+    pub fn for_config(config: &radix_module::driver::Config, air_schema_version: u32) -> Self {
+        let transform_sequence = radix_module::services::AIR_TRANSFORM_SEQUENCE
+            .iter()
+            .map(|step| (*step).to_owned())
+            .collect();
         Self {
             profile_schema_version: STANDALONE_AIR_CACHE_SCHEMA_VERSION,
             air_schema_version,
-            mode,
-            math_policy: AirMathPolicy::MaterializedExecutable,
-            record_to_tuple_projection: true,
+            math_policy: AirMathPolicy::AuthoredExact,
+            record_to_tuple_projection: false,
             dense_type_id_remap: true,
-            tag_exact_values: false,
+            tag_exact_values: true,
             no_fuse: config.no_fuse,
             deterministic_kernels: config.deterministic_kernels,
             deny_kernel_tiers: config.deny_kernel_tiers,
@@ -196,21 +190,20 @@ impl StandaloneAirTransformProfile {
         }
     }
 
-    /// Build the default canonical standalone AIR transform profile without reading a driver config.
+    /// Build the default canonical transformed AIR profile without reading a driver config.
     #[must_use]
-    pub fn canonical(mode: StandaloneAirMode, air_schema_version: u32) -> Self {
-        let transform_sequence = default_transform_sequence(mode)
+    pub fn canonical(air_schema_version: u32) -> Self {
+        let transform_sequence = default_transform_sequence()
             .iter()
             .map(|step| (*step).to_owned())
             .collect();
         Self {
             profile_schema_version: STANDALONE_AIR_CACHE_SCHEMA_VERSION,
             air_schema_version,
-            mode,
-            math_policy: AirMathPolicy::MaterializedExecutable,
-            record_to_tuple_projection: true,
+            math_policy: AirMathPolicy::AuthoredExact,
+            record_to_tuple_projection: false,
             dense_type_id_remap: true,
-            tag_exact_values: false,
+            tag_exact_values: true,
             no_fuse: false,
             deterministic_kernels: false,
             deny_kernel_tiers: false,
@@ -219,17 +212,17 @@ impl StandaloneAirTransformProfile {
         }
     }
 
-    /// Validate that this profile describes a coherent standalone materialized AIR projection.
+    /// Validate that this profile describes a coherent canonical transformed AIR graph.
     ///
     /// # Errors
     ///
     /// Returns [`StandaloneAirCacheError::InvalidProfile`] when schema version, math policy,
-    /// transform flags, transform sequence, or extra options violate standalone AIR rules.
+    /// transform flags, transform sequence, or extra options violate canonical AIR rules.
     pub fn validate(&self) -> Result<(), StandaloneAirCacheError> {
         if self.profile_schema_version != STANDALONE_AIR_CACHE_SCHEMA_VERSION {
             return Err(StandaloneAirCacheError::InvalidProfile {
                 detail: format!(
-                    "unsupported standalone AIR profile schema version {} (expected {STANDALONE_AIR_CACHE_SCHEMA_VERSION})",
+                    "unsupported canonical AIR profile schema version {} (expected {STANDALONE_AIR_CACHE_SCHEMA_VERSION})",
                     self.profile_schema_version
                 ),
             });
@@ -239,30 +232,28 @@ impl StandaloneAirTransformProfile {
                 detail: "air_schema_version must be >= 1".to_owned(),
             });
         }
-        if self.math_policy != AirMathPolicy::MaterializedExecutable {
+        if self.math_policy != AirMathPolicy::AuthoredExact {
             return Err(StandaloneAirCacheError::InvalidProfile {
                 detail: format!(
-                    "standalone AIR cache refuses math policy `{}` (expected `{}`)",
+                    "canonical AIR cache refuses math policy `{}` (expected `{}`)",
                     self.math_policy.as_str(),
-                    AirMathPolicy::MaterializedExecutable.as_str()
+                    AirMathPolicy::AuthoredExact.as_str()
                 ),
             });
         }
-        if self.tag_exact_values {
+        if !self.tag_exact_values {
             return Err(StandaloneAirCacheError::InvalidProfile {
-                detail: "standalone AIR materialized profile cannot enable tag_exact_values"
-                    .to_owned(),
+                detail: "canonical AIR profile requires tag_exact_values = true".to_owned(),
             });
         }
-        if !self.record_to_tuple_projection {
+        if self.record_to_tuple_projection {
             return Err(StandaloneAirCacheError::InvalidProfile {
-                detail: "standalone AIR profile requires record_to_tuple_projection = true"
-                    .to_owned(),
+                detail: "canonical AIR profile cannot enable record_to_tuple_projection (projection belongs to consumers)".to_owned(),
             });
         }
         if !self.dense_type_id_remap {
             return Err(StandaloneAirCacheError::InvalidProfile {
-                detail: "standalone AIR profile requires dense_type_id_remap = true".to_owned(),
+                detail: "canonical AIR profile requires dense_type_id_remap = true".to_owned(),
             });
         }
         if self.transform_sequence.is_empty() {
@@ -286,8 +277,9 @@ impl StandaloneAirTransformProfile {
 
     /// Compute the domain-separated SHA-256 digest over every field of this transform profile.
     ///
-    /// Unlike [`Self::validate`], this hashes [`AirMathPolicy::AuthoredExact`] as well so callers
-    /// and tests can directly verify domain separation between authored and standalone profiles.
+    /// Unlike [`Self::validate`], this hashes [`AirMathPolicy::MaterializedExecutable`] as well
+    /// so callers and tests can directly verify domain separation between canonical and legacy
+    /// projected profiles.
     #[must_use]
     pub fn digest(&self) -> Sha256Hex {
         let mut hasher = handroll::Sha256::new();
@@ -295,7 +287,6 @@ impl StandaloneAirTransformProfile {
         hasher.update(&self.profile_schema_version.to_be_bytes());
         hasher.update(&self.air_schema_version.to_be_bytes());
         hasher.update(&[
-            self.mode.tag_byte(),
             self.math_policy.tag_byte(),
             u8::from(self.record_to_tuple_projection),
             u8::from(self.dense_type_id_remap),
@@ -344,31 +335,17 @@ impl StandaloneAirTransformProfile {
     }
 }
 
-fn default_transform_sequence(mode: StandaloneAirMode) -> &'static [&'static str] {
-    if mode.is_library() {
-        &[
-            "lower_air_with_origins",
-            "validate_primal_air",
-            "synthesize_backward_companions",
-            "validate_companion_air",
-            "standalone_record_to_tuple_projection",
-            "dense_type_id_remap",
-            "project_air_types",
-            "assemble_validate_sexp_document",
-        ]
-    } else {
-        &[
-            "standalone_source_boundary_check",
-            "lower_air_with_origins",
-            "validate_primal_air",
-            "synthesize_backward_companions",
-            "validate_companion_air",
-            "standalone_record_to_tuple_projection",
-            "dense_type_id_remap",
-            "project_air_types",
-            "assemble_validate_sexp_document",
-        ]
-    }
+fn default_transform_sequence() -> &'static [&'static str] {
+    &[
+        "lower_air_with_origins",
+        "validate_primal_air",
+        "synthesize_backward_companions",
+        "validate_companion_air",
+        "dense_type_id_remap",
+        "project_air_types",
+        "project_exact_values",
+        "assemble_validate_sexp_document",
+    ]
 }
 
 /// Caller-supplied dependency evidence for a standalone AIR lookup/publish attempt.
@@ -493,37 +470,51 @@ impl CachedDiagnosticIdentity {
     }
 }
 
-/// Admission checks recorded alongside a cached standalone AIR payload.
+/// Admission checks recorded alongside a cached canonical AIR payload.
 #[allow(clippy::struct_excessive_bools)] // WHY: each boolean records an independent admission gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StandaloneAirAdmissionFacts {
     /// AIR codec was compiled in and available during emission.
     pub air_codec_available: bool,
-    /// Whole-module standalone boundary check ran (`true` for `StrictModule`, `false` for
-    /// `Library` where AIR-lane functions are selected directly).
+    /// Whole-module standalone boundary check (`standalone_air::check_source`) passed and the
+    /// module contains at least one concrete function.
     pub standalone_boundary_checked: bool,
+    /// Encoded document contains at least one concrete function (required for `Library` and
+    /// `StrictModule`).
+    pub has_concrete_function: bool,
     /// Structural document validation passed before encoding.
     pub document_validated: bool,
-    /// Decoded `+++ sexp air` section passed `air_validation::validate`.
+    /// Decoded `+++ sexp air` section passed `air_validation::validate`
+    /// (`decode_document_validated`).
     pub section_validated: bool,
 }
 
 impl StandaloneAirAdmissionFacts {
+    /// Return `true` when base canonical AIR integrity checks are recorded.
+    #[must_use]
+    pub const fn is_valid_canonical(self) -> bool {
+        self.air_codec_available && self.document_validated && self.section_validated
+    }
+
     /// Return `true` when all admission checks required for `mode` are recorded.
     #[must_use]
     pub const fn is_complete_for(self, mode: StandaloneAirMode) -> bool {
-        let boundary_ok = match mode {
-            StandaloneAirMode::StrictModule => self.standalone_boundary_checked,
-            StandaloneAirMode::Library => true,
+        let mode_ok = match mode {
+            StandaloneAirMode::Canonical => true,
+            StandaloneAirMode::Library => self.has_concrete_function,
+            StandaloneAirMode::StrictModule => {
+                self.standalone_boundary_checked && self.has_concrete_function
+            }
         };
-        self.air_codec_available && boundary_ok && self.document_validated && self.section_validated
+        self.is_valid_canonical() && mode_ok
     }
 
     fn hash_into(self, hasher: &mut handroll::Sha256) {
         hasher.update(&[
             u8::from(self.air_codec_available),
             u8::from(self.standalone_boundary_checked),
+            u8::from(self.has_concrete_function),
             u8::from(self.document_validated),
             u8::from(self.section_validated),
         ]);
@@ -623,9 +614,9 @@ impl StandaloneAirCacheRecord {
             validate_non_empty_field("standalone_air.record.dependency_digests.key", key)?;
             digest.validate("standalone_air.record.dependency_digests.value")?;
         }
-        if !self.admission.is_complete_for(self.transform_profile.mode) {
+        if !self.admission.is_valid_canonical() {
             return Err(StandaloneAirCacheError::InvalidProfile {
-                detail: "standalone AIR cache record has incomplete admission facts".to_owned(),
+                detail: "canonical AIR cache record has incomplete admission facts".to_owned(),
             });
         }
         Ok(())
@@ -668,7 +659,7 @@ pub enum StandaloneAirMissReason {
     Bypassed,
     /// Package AIR is not enabled and remains fail-closed.
     UnsupportedPackageAir,
-    /// Caller supplied a non-standalone mathematical policy (such as `AuthoredExact`).
+    /// Caller supplied a legacy/unsupported mathematical policy (such as `MaterializedExecutable`).
     UnsupportedMathPolicy {
         /// Rejected mathematical policy.
         found: AirMathPolicy,
@@ -821,10 +812,13 @@ impl From<GenerationStoreError> for StandaloneAirCacheError {
     }
 }
 
-/// Complete request describing one standalone AIR cache lookup-or-emit call.
+/// Complete request describing one canonical AIR cache lookup-or-emit call.
 pub struct StandaloneAirCacheRequest<'a> {
     /// Requested route; [`StandaloneAirRoute::Package`] always stays disabled and fail-closed.
     pub route: StandaloneAirRoute,
+    /// Admission mode enforced on cache hits and fresh lowering (`Canonical`, `StrictModule`, or
+    /// `Library`). Does not alter the canonical derivation key.
+    pub mode: StandaloneAirMode,
     /// Canonical logical module identity.
     pub module: LogicalModuleId,
     /// Optional human-readable module display name (metadata only).
@@ -907,10 +901,6 @@ pub fn derive_standalone_air_key(
     semantic_options.insert(
         "producer_build_identity".to_owned(),
         producer_build_identity.to_owned(),
-    );
-    semantic_options.insert(
-        "standalone_mode".to_owned(),
-        transform_profile.mode.as_str().to_owned(),
     );
     semantic_options.insert(
         "transform_profile_digest".to_owned(),
@@ -1018,13 +1008,22 @@ struct FreshStandaloneAir {
     schema_version: u32,
     imported_interface_digests: Option<Vec<String>>,
     diagnostics: Vec<CachedDiagnosticIdentity>,
+    strict_module_admitted: bool,
+    library_admitted: bool,
 }
 
 #[cfg(feature = "device")]
 fn emit_fresh_standalone_air(
     request: &StandaloneAirCacheRequest<'_>,
 ) -> Result<FreshStandaloneAir, StandaloneAirCacheError> {
-    let emitted = match request.transform_profile.mode {
+    let emitted = match request.mode {
+        StandaloneAirMode::Canonical => {
+            radix_module::services::emit_portable_air_document_with_evidence(
+                request.source_name,
+                request.raw_source,
+                request.config.clone(),
+            )
+        }
         StandaloneAirMode::StrictModule => {
             radix_module::services::emit_standalone_air_document_with_evidence(
                 request.source_name,
@@ -1052,6 +1051,8 @@ fn emit_fresh_standalone_air(
             .iter()
             .map(CachedDiagnosticIdentity::from_diagnostic)
             .collect(),
+        strict_module_admitted: emitted.strict_module_admitted,
+        library_admitted: emitted.library_admitted,
     })
 }
 
@@ -1062,6 +1063,8 @@ struct FreshStandaloneAir {
     schema_version: u32,
     imported_interface_digests: Option<Vec<String>>,
     diagnostics: Vec<CachedDiagnosticIdentity>,
+    strict_module_admitted: bool,
+    library_admitted: bool,
 }
 
 #[cfg(not(feature = "device"))]
@@ -1092,13 +1095,13 @@ where
         });
     }
 
-    // Refuse authored exact math profiles so standalone graphs never alias authored math input.
-    if request.transform_profile.math_policy != AirMathPolicy::MaterializedExecutable {
+    // Refuse legacy projected math policies so consumer-projected graphs never alias canonical AIR.
+    if request.transform_profile.math_policy != AirMathPolicy::AuthoredExact {
         return Err(StandaloneAirCacheError::InvalidProfile {
             detail: format!(
-                "standalone AIR cache refuses math policy `{}` (expected `{}`)",
+                "canonical AIR cache refuses math policy `{}` (expected `{}`)",
                 request.transform_profile.math_policy.as_str(),
-                AirMathPolicy::MaterializedExecutable.as_str()
+                AirMathPolicy::AuthoredExact.as_str()
             ),
         });
     }
@@ -1611,10 +1614,7 @@ fn verify_metadata_record(
     artifact: &ModuleArtifactRecord,
     check: &ReadCheck<'_>,
 ) -> Option<StandaloneAirMissReason> {
-    if !record
-        .admission
-        .is_complete_for(check.request.transform_profile.mode)
-    {
+    if !record.admission.is_complete_for(check.request.mode) {
         return Some(StandaloneAirMissReason::IncompleteAdmission);
     }
     if &record.derivation_key != check.expected_key {
@@ -1684,10 +1684,8 @@ fn publish_standalone_air(
         payload_digest: payload_digest.clone(),
         admission: StandaloneAirAdmissionFacts {
             air_codec_available: radix_module::services::air_validation::AVAILABLE,
-            standalone_boundary_checked: matches!(
-                request.transform_profile.mode,
-                StandaloneAirMode::StrictModule
-            ),
+            standalone_boundary_checked: fresh.strict_module_admitted,
+            has_concrete_function: fresh.library_admitted,
             document_validated: true,
             section_validated: true,
         },
