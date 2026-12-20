@@ -1,0 +1,613 @@
++++ toml
+locale = "en"
+
++++ faber
+# Command-line parser and budget validation for `charon-extract`.
+
+@ public
+const int DEFAULT_POLL_INTERVAL_MS = 50
+
+const int MIN_POLL_INTERVAL_MS = 10
+
+const int MAX_POLL_INTERVAL_MS = 5000
+
+const int BYTES_PER_MIB = 1048576
+
+@ public
+class CliOptions {
+    let string mode
+    let string out_path
+    let string ∪ none staging_path
+    let string ∪ none report_path
+    let string ∪ none cancel_file
+    let string ∪ none cwd
+    let int ∪ none max_wall_ms
+    let int ∪ none max_rss_bytes
+    let int ∪ none max_output_bytes
+    let int poll_interval_ms
+    let list<string> command
+}
+
+@ public
+class ParseResult {
+    let CliOptions ∪ none options
+    let string ∪ none error_message
+}
+
+class ArgBuilder {
+    mut string out_path = ""
+    mut bool has_out = false
+    mut string ∪ none staging_path = null
+    mut bool has_staging = false
+    mut string ∪ none report_path = null
+    mut bool has_report = false
+    mut string ∪ none cancel_file = null
+    mut bool has_cancel_file = false
+    mut string ∪ none cwd = null
+    mut bool has_cwd = false
+    mut int ∪ none max_wall_ms = null
+    mut bool has_timeout_ms = false
+    mut bool has_max_seconds = false
+    mut int ∪ none max_rss_bytes = null
+    mut bool has_max_rss_bytes = false
+    mut bool has_max_rss_mib = false
+    mut int ∪ none max_output_bytes = null
+    mut bool has_max_output_bytes = false
+    mut int poll_interval_ms = DEFAULT_POLL_INTERVAL_MS
+    mut bool has_poll_interval = false
+    mut string ∪ none exec_cmd = null
+    mut bool has_exec = false
+    mut list<string> exec_args = []
+    mut list<string> tail_command = []
+    mut bool wants_help = false
+    mut string ∪ none error_message = null
+}
+
+@ public
+fn usage_text() → string {
+    return "usage: charon-extract [run] --out <path> [--report <json>] [--staging <path>] [--cwd <dir>] [--cancel-file <path>] [--timeout-ms <ms> | --max-seconds <s>] [--max-rss-bytes <bytes> | --max-rss-mib <mib>] [--max-output-bytes <bytes>] [--poll-interval-ms <ms>] (--exec <cmd> [--arg <val>...] | -- <cmd> [args...])"
+}
+
+fn is_blank(string s) → bool {
+    return s.trim().length() ≡ 0
+}
+
+fn fail_msg(string message) → ParseResult {
+    return ParseResult { options ← null, error_message ← message }
+}
+
+fn help_result() → ParseResult {
+    let CliOptions opts ← CliOptions { mode ← "help", out_path ← "", staging_path ← null, report_path ← null, cancel_file ← null, cwd ← null, max_wall_ms ← null, max_rss_bytes ← null, max_output_bytes ← null, poll_interval_ms ← DEFAULT_POLL_INTERVAL_MS, command ← [] }
+    return ParseResult { options ← opts, error_message ← null }
+}
+
+fn set_error(mut ArgBuilder b, string message) → void {
+    b.error_message ← message
+}
+
+fn parse_positive_int(string raw, string flag) → int ∪ none {
+    if is_blank(raw) then return null
+
+    do {
+        let int val ↤ raw.trim()
+
+        if val ≼ 0 then return null
+
+        return val
+    }
+    catch err {
+        let _ ? ← err
+        let _ ? ← flag
+        return null
+    }
+}
+
+fn take_next_value(mut ArgBuilder b, list<string> args, int next_idx, string flag) → string ∪ none {
+    if next_idx ≽ args.length() {
+        set_error(mut b, "`§` requires a value"(flag))
+        return null
+    }
+
+    return args[next_idx]
+}
+
+fn apply_out(mut ArgBuilder b, string val) → void {
+    if b.has_out {
+        set_error(mut b, "duplicate `--out` flag")
+        return
+    }
+
+    if is_blank(val) {
+        set_error(mut b, "`--out` value must not be empty")
+        return
+    }
+
+    b.out_path ← val
+    b.has_out ← true
+}
+
+fn apply_staging(mut ArgBuilder b, string val) → void {
+    if b.has_staging {
+        set_error(mut b, "duplicate `--staging` flag")
+        return
+    }
+
+    if is_blank(val) {
+        set_error(mut b, "`--staging` value must not be empty")
+        return
+    }
+
+    b.staging_path ← val
+    b.has_staging ← true
+}
+
+fn apply_report(mut ArgBuilder b, string val) → void {
+    if b.has_report {
+        set_error(mut b, "duplicate `--report` flag")
+        return
+    }
+
+    if is_blank(val) {
+        set_error(mut b, "`--report` value must not be empty")
+        return
+    }
+
+    b.report_path ← val
+    b.has_report ← true
+}
+
+fn apply_cancel_file(mut ArgBuilder b, string val) → void {
+    if b.has_cancel_file {
+        set_error(mut b, "duplicate `--cancel-file` flag")
+        return
+    }
+
+    if is_blank(val) {
+        set_error(mut b, "`--cancel-file` value must not be empty")
+        return
+    }
+
+    b.cancel_file ← val
+    b.has_cancel_file ← true
+}
+
+fn apply_cwd(mut ArgBuilder b, string val) → void {
+    if b.has_cwd {
+        set_error(mut b, "duplicate `--cwd` flag")
+        return
+    }
+
+    if is_blank(val) {
+        set_error(mut b, "`--cwd` value must not be empty")
+        return
+    }
+
+    b.cwd ← val
+    b.has_cwd ← true
+}
+
+fn apply_timeout_ms(mut ArgBuilder b, string val) → void {
+    if b.has_timeout_ms {
+        set_error(mut b, "duplicate `--timeout-ms` flag")
+        return
+    }
+
+    if b.has_max_seconds {
+        set_error(mut b, "cannot combine `--timeout-ms` and `--max-seconds`")
+        return
+    }
+
+    let int ∪ none parsed ← parse_positive_int(val, "--timeout-ms")
+
+    if parsed ≡ null {
+        set_error(mut b, "`--timeout-ms` must be a positive integer")
+        return
+    }
+
+    b.max_wall_ms ← parsed
+    b.has_timeout_ms ← true
+}
+
+fn apply_max_seconds(mut ArgBuilder b, string val) → void {
+    if b.has_max_seconds {
+        set_error(mut b, "duplicate `--max-seconds` flag")
+        return
+    }
+
+    if b.has_timeout_ms {
+        set_error(mut b, "cannot combine `--timeout-ms` and `--max-seconds`")
+        return
+    }
+
+    let int ∪ none parsed ← parse_positive_int(val, "--max-seconds")
+
+    if parsed ≡ null {
+        set_error(mut b, "`--max-seconds` must be a positive integer")
+        return
+    }
+
+    b.max_wall_ms ← parsed * 1000
+    b.has_max_seconds ← true
+}
+
+fn apply_max_rss_bytes(mut ArgBuilder b, string val) → void {
+    if b.has_max_rss_bytes {
+        set_error(mut b, "duplicate `--max-rss-bytes` flag")
+        return
+    }
+
+    if b.has_max_rss_mib {
+        set_error(mut b, "cannot combine `--max-rss-bytes` and `--max-rss-mib`")
+        return
+    }
+
+    let int ∪ none parsed ← parse_positive_int(val, "--max-rss-bytes")
+
+    if parsed ≡ null {
+        set_error(mut b, "`--max-rss-bytes` must be a positive integer")
+        return
+    }
+
+    b.max_rss_bytes ← parsed
+    b.has_max_rss_bytes ← true
+}
+
+fn apply_max_rss_mib(mut ArgBuilder b, string val) → void {
+    if b.has_max_rss_mib {
+        set_error(mut b, "duplicate `--max-rss-mib` flag")
+        return
+    }
+
+    if b.has_max_rss_bytes {
+        set_error(mut b, "cannot combine `--max-rss-bytes` and `--max-rss-mib`")
+        return
+    }
+
+    let int ∪ none parsed ← parse_positive_int(val, "--max-rss-mib")
+
+    if parsed ≡ null {
+        set_error(mut b, "`--max-rss-mib` must be a positive integer")
+        return
+    }
+
+    b.max_rss_bytes ← parsed * BYTES_PER_MIB
+    b.has_max_rss_mib ← true
+}
+
+fn apply_max_output_bytes(mut ArgBuilder b, string val) → void {
+    if b.has_max_output_bytes {
+        set_error(mut b, "duplicate `--max-output-bytes` flag")
+        return
+    }
+
+    let int ∪ none parsed ← parse_positive_int(val, "--max-output-bytes")
+
+    if parsed ≡ null {
+        set_error(mut b, "`--max-output-bytes` must be a positive integer")
+        return
+    }
+
+    b.max_output_bytes ← parsed
+    b.has_max_output_bytes ← true
+}
+
+fn apply_poll_interval(mut ArgBuilder b, string val) → void {
+    if b.has_poll_interval {
+        set_error(mut b, "duplicate `--poll-interval-ms` flag")
+        return
+    }
+
+    let int ∪ none parsed ← parse_positive_int(val, "--poll-interval-ms")
+
+    if parsed ≡ null or parsed ≺ MIN_POLL_INTERVAL_MS or parsed ≻ MAX_POLL_INTERVAL_MS {
+        set_error(mut b, "`--poll-interval-ms` must be an integer between § and §"(MIN_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS))
+        return
+    }
+
+    b.poll_interval_ms ← parsed
+    b.has_poll_interval ← true
+}
+
+fn apply_exec(mut ArgBuilder b, string val) → void {
+    if b.has_exec {
+        set_error(mut b, "duplicate `--exec` flag")
+        return
+    }
+
+    if is_blank(val) {
+        set_error(mut b, "`--exec` value must not be empty")
+        return
+    }
+
+    b.exec_cmd ← val
+    b.has_exec ← true
+}
+
+fn apply_path_flag(mut ArgBuilder b, string flag, string val) → bool {
+    if flag ≡ "--out" {
+        apply_out(mut b, val)
+        return true
+    }
+
+    if flag ≡ "--staging" {
+        apply_staging(mut b, val)
+        return true
+    }
+
+    if flag ≡ "--report" {
+        apply_report(mut b, val)
+        return true
+    }
+
+    if flag ≡ "--cancel-file" {
+        apply_cancel_file(mut b, val)
+        return true
+    }
+
+    if flag ≡ "--cwd" {
+        apply_cwd(mut b, val)
+        return true
+    }
+
+    return false
+}
+
+fn apply_budget_flag(mut ArgBuilder b, string flag, string val) → bool {
+    if flag ≡ "--timeout-ms" {
+        apply_timeout_ms(mut b, val)
+        return true
+    }
+
+    if flag ≡ "--max-seconds" {
+        apply_max_seconds(mut b, val)
+        return true
+    }
+
+    if flag ≡ "--max-rss-bytes" {
+        apply_max_rss_bytes(mut b, val)
+        return true
+    }
+
+    if flag ≡ "--max-rss-mib" {
+        apply_max_rss_mib(mut b, val)
+        return true
+    }
+
+    if flag ≡ "--max-output-bytes" {
+        apply_max_output_bytes(mut b, val)
+        return true
+    }
+
+    if flag ≡ "--poll-interval-ms" {
+        apply_poll_interval(mut b, val)
+        return true
+    }
+
+    return false
+}
+
+fn apply_flag_value(mut ArgBuilder b, string flag, string val) → void {
+    if apply_path_flag(mut b, flag, val) then return
+
+    if apply_budget_flag(mut b, flag, val) then return
+
+    if flag ≡ "--exec" {
+        apply_exec(mut b, val)
+        return
+    }
+
+    b.exec_args.append(val)
+}
+
+fn is_value_flag(string arg) → bool {
+    let list<string> flags ← ["--out", "--staging", "--report", "--cancel-file", "--cwd", "--timeout-ms", "--max-seconds", "--max-rss-bytes", "--max-rss-mib", "--max-output-bytes", "--poll-interval-ms", "--exec", "--arg"]
+
+    for from flags let flag {
+        if arg ≡ flag then return true
+    }
+
+    return false
+}
+
+fn split_inline_flag(string arg) → list<string> ∪ none {
+    let list<string> prefixes ← ["--out=", "--staging=", "--report=", "--cancel-file=", "--cwd=", "--timeout-ms=", "--max-seconds=", "--max-rss-bytes=", "--max-rss-mib=", "--max-output-bytes=", "--poll-interval-ms=", "--exec=", "--arg="]
+
+    for from prefixes let prefix {
+        if arg.starts_with(prefix) {
+            let string flag ← prefix.slice(0, prefix.length() - 1) ⊥ ""
+            let string val ← arg.slice(prefix.length(), arg.length()) ⊥ ""
+            return [flag, val]
+        }
+    }
+
+    return null
+}
+
+fn step_arg(mut ArgBuilder b, list<string> args, int idx) → int {
+    let string arg ← args[idx]
+
+    if arg ≡ "--help" or arg ≡ "-h" {
+        b.wants_help ← true
+        return idx + 1
+    }
+
+    if arg ≡ "--" {
+        for range idx + 1 ‥ args.length() let j {
+            b.tail_command.append(args[j])
+        }
+
+        return args.length()
+    }
+
+    if is_value_flag(arg) {
+        let string ∪ none next_val ← take_next_value(mut b, args, idx + 1, arg)
+
+        if next_val ≢ null {
+            apply_flag_value(mut b, arg, next_val)
+            return idx + 2
+        }
+
+        return args.length()
+    }
+
+    let list<string> ∪ none pair ← split_inline_flag(arg)
+
+    if pair ≢ null {
+        apply_flag_value(mut b, pair[0], pair[1])
+        return idx + 1
+    }
+
+    if arg.starts_with("-") {
+        set_error(mut b, "unknown flag: " + arg)
+        return args.length()
+    }
+
+    set_error(mut b, "unexpected positional argument: " + arg)
+    return args.length()
+}
+
+class CommandBuild {
+    let list<string> command
+    let string ∪ none error_message
+}
+
+fn build_command_vector(ArgBuilder b) → CommandBuild {
+    mut list<string> cmd ← []
+    let string ∪ none exec_cmd ← b.exec_cmd
+
+    if b.has_exec and exec_cmd ≢ null {
+        if b.tail_command.length() ≻ 0 {
+            return CommandBuild { command ← [], error_message ← "cannot combine `--exec` with `-- <cmd>`" }
+        }
+
+        cmd.append(exec_cmd)
+
+        for from b.exec_args let a {
+            cmd.append(a)
+        }
+    }
+    elif b.exec_args.length() ≻ 0 {
+        return CommandBuild { command ← [], error_message ← "`--arg` requires `--exec`" }
+    }
+    else {
+        for from b.tail_command let a {
+            cmd.append(a)
+        }
+    }
+
+    if cmd.length() ≡ 0 or is_blank(cmd[0]) {
+        return CommandBuild { command ← [], error_message ← "missing command to execute; pass `-- <cmd> [args...]` or `--exec <cmd>`" }
+    }
+
+    return CommandBuild { command ← cmd, error_message ← null }
+}
+
+fn finalize_builder(ArgBuilder b) → ParseResult {
+    if b.error_message ≢ null {
+        return fail_msg(b.error_message)
+    }
+
+    if b.wants_help {
+        return help_result()
+    }
+
+    if ¬ b.has_out or is_blank(b.out_path) {
+        return fail_msg("missing required `--out` path")
+    }
+
+    let CommandBuild built ← build_command_vector(b)
+
+    if built.error_message ≢ null {
+        return fail_msg(built.error_message)
+    }
+
+    let CliOptions opts ← CliOptions { mode ← "run", out_path ← b.out_path, staging_path ← b.staging_path, report_path ← b.report_path, cancel_file ← b.cancel_file, cwd ← b.cwd, max_wall_ms ← b.max_wall_ms, max_rss_bytes ← b.max_rss_bytes, max_output_bytes ← b.max_output_bytes, poll_interval_ms ← b.poll_interval_ms, command ← built.command }
+    return ParseResult { options ← opts, error_message ← null }
+}
+
+@ public
+fn parse_args(list<string> args) → ParseResult {
+    if args.length() ≡ 0 {
+        return fail_msg("missing arguments; " + usage_text())
+    }
+
+    let string first ← args[0]
+
+    if first ≡ "help" or first ≡ "--help" or first ≡ "-h" {
+        return help_result()
+    }
+
+    mut int start_idx ← 0
+
+    if first ≡ "run" {
+        start_idx ← 1
+    }
+
+    mut ArgBuilder b ← ArgBuilder {}
+    mut int i ← start_idx
+
+    for ∞ while i ≺ args.length() and b.error_message ⊨ none and ¬ b.wants_help {
+        i ← step_arg(mut b, args, i)
+    }
+
+    return finalize_builder(b)
+}
+
++++ faber test
+describe "charon-extract CLI parsing" {
+    test "parses run with budget flags and tail command" {
+        let ParseResult res ← parse_args(["run", "--out", "a.json", "--max-seconds", "10", "--max-rss-mib", "64", "--max-output-bytes=4096", "--poll-interval-ms", "25", "--report", "r.json", "--", "/usr/bin/python3", "p.py", "{out}"])
+        assert res.error_message ⊨ none
+        let CliOptions ∪ none opts ← res.options
+        assert opts ≢ null
+
+        if opts ≢ null {
+            assert opts.mode ≡ "run"
+            assert opts.out_path ≡ "a.json"
+            assert (opts.max_wall_ms ⁇ 0) ≡ 10000
+            assert (opts.max_rss_bytes ⁇ 0) ≡ 67108864
+            assert (opts.max_output_bytes ⁇ 0) ≡ 4096
+            assert opts.poll_interval_ms ≡ 25
+            assert opts.command.length() ≡ 3
+            assert opts.command[0] ≡ "/usr/bin/python3"
+            assert opts.command[2] ≡ "{out}"
+        }
+    }
+
+    test "parses --exec and repeatable --arg without run keyword" {
+        let ParseResult res ← parse_args(["--out=out.llbc", "--timeout-ms=500", "--max-rss-bytes=8192", "--exec", "charon", "--arg", "--dest-file", "--arg={out}"])
+        assert res.error_message ⊨ none
+        let CliOptions ∪ none opts ← res.options
+        assert opts ≢ null
+
+        if opts ≢ null {
+            assert opts.out_path ≡ "out.llbc"
+            assert (opts.max_wall_ms ⁇ 0) ≡ 500
+            assert (opts.max_rss_bytes ⁇ 0) ≡ 8192
+            assert opts.command.length() ≡ 3
+            assert opts.command[0] ≡ "charon"
+            assert opts.command[1] ≡ "--dest-file"
+            assert opts.command[2] ≡ "{out}"
+        }
+    }
+
+    test "rejects conflicting budget aliases and non-positive values" {
+        let ParseResult conflict_time ← parse_args(["--out", "a", "--timeout-ms", "100", "--max-seconds", "1", "--", "true"])
+        assert conflict_time.error_message ≢ null
+        let ParseResult conflict_rss ← parse_args(["--out", "a", "--max-rss-bytes", "1024", "--max-rss-mib", "1", "--", "true"])
+        assert conflict_rss.error_message ≢ null
+        let ParseResult zero_out ← parse_args(["--out", "a", "--max-output-bytes", "0", "--", "true"])
+        assert zero_out.error_message ≢ null
+        let ParseResult bad_poll ← parse_args(["--out", "a", "--poll-interval-ms", "1", "--", "true"])
+        assert bad_poll.error_message ≢ null
+    }
+
+    test "rejects missing out path or empty command" {
+        let ParseResult missing_out ← parse_args(["--", "true"])
+        assert missing_out.error_message ≢ null
+        let ParseResult missing_cmd ← parse_args(["--out", "a"])
+        assert missing_cmd.error_message ≢ null
+        let ParseResult arg_without_exec ← parse_args(["--out", "a", "--arg", "x"])
+        assert arg_without_exec.error_message ≢ null
+    }
+}
