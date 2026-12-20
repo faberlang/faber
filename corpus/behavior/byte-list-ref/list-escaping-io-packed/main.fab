@@ -16,18 +16,22 @@ class Packet {
 
 fn make_all_bytes() → list<b8> {
     mut list<b8> buf ← []
+
     for exclusive 256 let i {
         let u8 u ← i ↦ u8 ⊥ 0
         buf.append(u ↦ b8)
     }
+
     return buf
 }
 
 fn checksum_owned(list<b8> data) → int {
     mut int sum ← 0
+
     for exclusive data.length() let i {
         sum ← sum + (data[i] ↦ u8)
     }
+
     return sum
 }
 
@@ -45,14 +49,17 @@ fn maybe_wrap(bool present, list<b8> data) → list<b8> ∪ none {
     if present {
         return data
     }
+
     return null
 }
 
 fn promote_bytes_from_arena(list<b8> src) arena → list<b8> {
     mut list<b8> scratch ← []
+
     for exclusive src.length() let i {
         scratch.append(src[i])
     }
+
     scratch.append((0 ↦ u8) ↦ b8)
     scratch.append((255 ↦ u8) ↦ b8)
     return scratch
@@ -78,6 +85,7 @@ main {
     let list<b8> ∪ none some_bytes ← maybe_wrap(true, pkt.payload)
     let list<b8> ∪ none no_bytes ← maybe_wrap(false, pkt.payload)
     assert no_bytes ⊨ none
+
     if some_bytes ≢ null {
         console.out ⇇ "opt_len=§ opt_first=§ opt_last=§\n"(
             some_bytes.length(),
