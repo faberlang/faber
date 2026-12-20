@@ -795,7 +795,9 @@ fn fmt_validate_placeholder(string fmt_mode, string raw_type, int raw_flags, int
         let bool dbg_uhex ← raw_flags ∧ FMT_FLAG_DEBUG_UPPER_HEX ≢ 0
         let bool flag_prec ← raw_flags ∧ FMT_FLAG_PRECISION ≢ 0
 
-        if fill ≢ 32 or align ≢ FMT_ALIGN_UNKNOWN or sign_plus or sign_minus or alternate or dbg_lhex or dbg_uhex or flag_prec {
+        let bool bad_alt ← alternate and fmt_mode ≢ "lower_hex" and fmt_mode ≢ "upper_hex"
+
+        if fill ≢ 32 or align ≢ FMT_ALIGN_UNKNOWN or sign_plus or sign_minus or bad_alt or dbg_lhex or dbg_uhex or flag_prec {
             return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_UNSUPPORTED_FORMAT_SPEC, item_name, source, "unsupported format flags 0x§ on argument § (type `§`)"(raw_flags, arg_index, base_ty)) }
         }
     }
@@ -819,9 +821,25 @@ fn fmt_validate_placeholder(string fmt_mode, string raw_type, int raw_flags, int
         return FmtTemplateResult { ok ← true, pieces ← [FmtPiece { is_literal ← false, text ← "", spec ← spec }], error ← null }
     }
 
-    # Admitted flagged subset: `{:0Nx}`, `{:0NX}`, and `{:0N}` on integer types.
+    # Admitted flagged subset: `{:0Nx}`, `{:0NX}`, `{:#x}`, `{:#X}`, `{:#0Nx}`, `{:#0NX}`, and `{:0N}` on integer types.
+    let bool is_alt ← has_flags and raw_flags ∧ FMT_FLAG_ALTERNATE ≢ 0
     let bool zero_pad ← raw_flags ∧ FMT_FLAG_ZERO_PAD ≢ 0
     let bool flag_width ← raw_flags ∧ FMT_FLAG_WIDTH ≢ 0
+
+    if is_alt and fmt_is_int_ty(base_ty) and (fmt_mode ≡ "lower_hex" or fmt_mode ≡ "upper_hex") {
+        let string spec_kind ← when fmt_mode ≡ "lower_hex" then "alt_lower_hex" else "alt_upper_hex"
+
+        if zero_pad and flag_width and has_width and width ≻ 0 {
+            let int pad_w ← when width ≻ 2 then width - 2 else 0
+            let FmtSpec spec ← FmtSpec { kind ← spec_kind, arg_index ← arg_index, zero_pad_width ← pad_w, raw_flags ← raw_flags, width ← width, precision ← 0, arg_type ← base_ty }
+            return FmtTemplateResult { ok ← true, pieces ← [FmtPiece { is_literal ← false, text ← "", spec ← spec }], error ← null }
+        }
+
+        if ¬ has_width {
+            let FmtSpec spec ← FmtSpec { kind ← spec_kind, arg_index ← arg_index, zero_pad_width ← 0, raw_flags ← raw_flags, width ← 0, precision ← 0, arg_type ← base_ty }
+            return FmtTemplateResult { ok ← true, pieces ← [FmtPiece { is_literal ← false, text ← "", spec ← spec }], error ← null }
+        }
+    }
 
     if zero_pad and flag_width and has_width and width ≻ 0 and fmt_is_int_ty(base_ty) {
         if fmt_mode ≡ "lower_hex" or fmt_mode ≡ "upper_hex" or fmt_mode ≡ "display" {
@@ -987,6 +1005,18 @@ fn fmt_render_arg_expr(FmtSpec spec, string raw_expr) → string {
         return hex_expr
     }
 
+    if spec.kind ≡ "alt_lower_hex" {
+        let string hex_expr ← when base_ty ≡ "u64" then "ci_hex_u64(§)"(raw_expr) else "fmt_hex_lower(§ ↦ int)"(raw_expr)
+        let string body_expr ← when spec.zero_pad_width ≻ 0 then "fmt_zero_pad(§, §)"(hex_expr, spec.zero_pad_width) else hex_expr
+        return "(\"0x\" + §)"(body_expr)
+    }
+
+    if spec.kind ≡ "alt_upper_hex" {
+        let string hex_expr ← when base_ty ≡ "u64" then "ci_hex_u64(§).uppercase()"(raw_expr) else "fmt_hex_upper(§ ↦ int)"(raw_expr)
+        let string body_expr ← when spec.zero_pad_width ≻ 0 then "fmt_zero_pad(§, §)"(hex_expr, spec.zero_pad_width) else hex_expr
+        return "(\"0X\" + §)"(body_expr)
+    }
+
     if spec.kind ≡ "upper_hex" {
         let string hex_expr ← when base_ty ≡ "u64" then "ci_hex_u64(§).uppercase()"(raw_expr) else "fmt_hex_upper(§ ↦ int)"(raw_expr)
 
@@ -1067,7 +1097,7 @@ fn fmt_render_template_expr(list<FmtPiece> pieces, list<string> arg_exprs) → s
                 return call_args[0]
             }
 
-            if maybe_spec.kind ≡ "lower_hex" or maybe_spec.kind ≡ "upper_hex" {
+            if maybe_spec.kind ≡ "lower_hex" or maybe_spec.kind ≡ "upper_hex" or maybe_spec.kind ≡ "alt_lower_hex" or maybe_spec.kind ≡ "alt_upper_hex" {
                 return call_args[0]
             }
         }

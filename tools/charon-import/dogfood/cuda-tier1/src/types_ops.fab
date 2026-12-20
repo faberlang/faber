@@ -1,0 +1,780 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./types"
+
+fn ci_hex_u32_raw(int v) → string {
+    if v ≡ 0 then return "0"
+
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    mut int n ← v
+    mut list<string> digits_out ← []
+
+    for ∞ while n ≻ 0 {
+        digits_out.append(digits[n % 16])
+        n ← n / 16
+    }
+
+    mut list<string> rev ← []
+    let int cnt ← digits_out.length()
+
+    for exclusive cnt let i { rev.append(digits_out[cnt - 1 - i]) }
+
+    return rev.join("")
+}
+
+fn fmt_zero_pad(string text, int width) → string {
+    if text.length() ≽ width then return text
+
+    mut list<string> p ← []
+
+    for exclusive (width - text.length()) { p.append("0") }
+
+    p.append(text)
+    return p.join("")
+}
+
+fn ci_hex_i64(int v) → string {
+    let i64 w ← v ↦ wrapping<i64>
+    let int vi ← w ↦ int
+
+    if vi ≽ 0 then return ci_hex_u32_raw(vi)
+
+    let int lo ← vi % 4294967296
+    let int hi ← ((vi - lo) / 4294967296) + 4294967296
+    return ci_hex_u32_raw(hi) + fmt_zero_pad(ci_hex_u32_raw(lo), 8)
+}
+
+fn ci_hex_u64(u64 v) → string {
+    let i64 s ← v ↦ wrapping<i64>
+    return ci_hex_i64(s ↦ int)
+}
+
+fn fmt_hex_lower(int v) → string { return ci_hex_i64(v) }
+
+fn fmt_hex_upper(int v) → string { return ci_hex_i64(v).uppercase() }
+
+fn ci_char_to_string(u32 cp) → string {
+    do {
+        let char ch ← cp ↦ char via code
+        return ch ↦ string
+    }
+    catch err {
+        let _ ? ← err
+        panic "invalid Unicode scalar"
+    }
+}
+
+fn fmt_char_display(u32 cp) → string { return ci_char_to_string(cp) }
+
+fn fmt_debug_str(string raw) → string {
+    mut list<string> parts ← [«"»]
+    let list<b8> bs ↤ raw
+    mut int start ← 0
+
+    for from bs at [i] let elem {
+        let int b ↤ elem ↦ u8
+
+        if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≡ 127 {
+            if i ≻ start { parts.append(bs[start ‥ i] ↦ string ⊥ "") }
+
+            if b ≡ 9 { parts.append("\\t") } elif b ≡ 10 { parts.append("\\n") } elif b ≡ 13 { parts.append("\\r") } elif b ≡ 34 { parts.append("\\\"") } elif b ≡ 92 { parts.append("\\\\") } else { parts.append("\\x" + fmt_zero_pad(ci_hex_u32_raw(b), 2)) }
+
+            start ← i + 1
+        }
+    }
+
+    if start ≺ bs.length() { parts.append(bs[start ‥ bs.length()] ↦ string ⊥ "") }
+
+    parts.append(«"»)
+    return parts.join("")
+}
+
+fn fmt_debug_char(u32 cp) → string {
+    let int v ↤ cp
+
+    if v ≡ 39 { return "'\\''" } elif v ≡ 92 { return "'\\\\'" } elif v ≡ 10 { return "'\\n'" } elif v ≡ 13 { return "'\\r'" } elif v ≡ 9 { return "'\\t'" }
+
+    return "'§'"(ci_char_to_string(cp))
+}
+
+fn ci_f32_to_le_bytes(f32 x) → list<u8> {
+    let u32 bits ← (x ↦ b32) ↦ u32
+    return [(bits % 256) ↦ u8, ((bits / 256) % 256) ↦ u8, ((bits / 65536) % 256) ↦ u8, ((bits / 16777216) % 256) ↦ u8]
+}
+
+fn ci_f32_to_be_bytes(f32 x) → list<u8> {
+    let list<u8> b ← ci_f32_to_le_bytes(x)
+    return [b[3], b[2], b[1], b[0]]
+}
+
+fn ci_f64_to_bits(f64 x) → u64 {
+    let b64 w ← x ↦ b64
+    let list<b8> bs ← w ↦ list<b8> via le
+    mut u64 bits ← 0
+    mut int i ← 7
+
+    for ∞ while i ≽ 0 {
+        let u64 byte_v ← (bs[i] ↦ u8) ↦ u64
+        bits ← (bits * 256) + byte_v
+        i ↓
+    }
+
+    return bits
+}
+
+fn ci_f64_to_le_bytes(f64 x) → list<u8> {
+    let b64 w ← x ↦ b64
+    let list<b8> bs ← w ↦ list<b8> via le
+    return [bs[0] ↦ u8, bs[1] ↦ u8, bs[2] ↦ u8, bs[3] ↦ u8, bs[4] ↦ u8, bs[5] ↦ u8, bs[6] ↦ u8, bs[7] ↦ u8]
+}
+
+fn ci_f64_to_be_bytes(f64 x) → list<u8> {
+    let list<u8> b ← ci_f64_to_le_bytes(x)
+    return [b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]]
+}
+
+fn ci_f32_copysign(f32 mag, f32 sgn) → f32 {
+    let b32 m ← (mag ↦ b32) ∧ ((0x7fff_ffff ↦ u32) ↦ b32)
+    let b32 s ← (sgn ↦ b32) ∧ ((0x8000_0000 ↦ u32) ↦ b32)
+    return (m ∨ s) ↦ f32
+}
+
+fn ci_f64_copysign(f64 mag, f64 sgn) → f64 {
+    let b64 m ← (mag ↦ b64) ∧ ((0x7fff_ffff_ffff_ffff ↦ u64) ↦ b64)
+    let b64 s ← (sgn ↦ b64) ∧ ((0x8000_0000_0000_0000 ↦ u64) ↦ b64)
+    return (m ∨ s) ↦ f64
+}
+
+fn ci_pow_u128(u128 base, u32 exp) → u128 {
+    mut u128 acc ← 1
+    mut u128 b ← base
+    mut u32 e ← exp
+
+    for ∞ while e ≻ 0 {
+        if e % 2 ≡ 1 {
+            acc ← (acc * b) ↦ wrapping<u128>
+        }
+
+        e ← e / 2
+
+        if e ≻ 0 {
+            b ← (b * b) ↦ wrapping<u128>
+        }
+    }
+
+    return acc
+}
+
+fn ci_pow_i128(i128 base, u32 exp) → i128 {
+    mut i128 acc ← 1
+    mut i128 b ← base
+    mut u32 e ← exp
+
+    for ∞ while e ≻ 0 {
+        if e % 2 ≡ 1 {
+            acc ← (acc * b) ↦ wrapping<i128>
+        }
+
+        e ← e / 2
+
+        if e ≻ 0 {
+            b ← (b * b) ↦ wrapping<i128>
+        }
+    }
+
+    return acc
+}
+
+@ public
+fn float_literal(f32 l_value) → string {
+    mut string t0 ← ""
+    mut string t2 ← ""
+    mut u32 t6 ← 0
+    mut f32 t7 ← 0.0
+    t7 ← l_value
+    t6 ← ((t7) ↦ b32) ↦ u32
+    t2 ← "0f§"(fmt_zero_pad(fmt_hex_upper(t6 ↦ int), 8))
+    t0 ← t2
+    return t0
+}
+
+@ public
+fn double_literal(f64 l_value) → string {
+    mut string t0 ← ""
+    mut string t2 ← ""
+    mut u64 t6 ← 0
+    mut f64 t7 ← 0.0
+    t7 ← l_value
+    t6 ← ci_f64_to_bits(t7)
+    t2 ← "0d§"(fmt_zero_pad(ci_hex_u64(t6).uppercase(), 16))
+    t0 ← t2
+    return t0
+}
+
+@ public
+fn suffix(types.Ty l_self) → string {
+    mut string t0 ← ""
+
+    for ∞ {
+        match l_self {
+            case types.Ty.F32 {
+            }
+            case types.Ty.F64 {
+                t0 ← "f64"
+                break
+            }
+            case types.Ty.F16 {
+                t0 ← "b16"
+                break
+            }
+            case types.Ty.Bf16 {
+                t0 ← "b16"
+                break
+            }
+            case types.Ty.I8 {
+                t0 ← "s8"
+                break
+            }
+            case types.Ty.U8 {
+                t0 ← "u8"
+                break
+            }
+            case types.Ty.I16 {
+                t0 ← "s16"
+                break
+            }
+            case types.Ty.U16 {
+                t0 ← "u16"
+                break
+            }
+            case types.Ty.I32 {
+                t0 ← "s32"
+                break
+            }
+            case types.Ty.U32 {
+                t0 ← "u32"
+                break
+            }
+            case types.Ty.I64 {
+                t0 ← "s64"
+                break
+            }
+            case types.Ty.U64 {
+                t0 ← "u64"
+                break
+            }
+            case types.Ty.Bool {
+                t0 ← "pred"
+                break
+            }
+            case types.Ty.Decimal {
+                t0 ← "b64"
+                break
+            }
+        }
+
+        t0 ← "f32"
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn is_float(types.Ty l_self) → bool {
+    mut bool t0 ← false
+
+    for ∞ {
+        match l_self {
+            case types.Ty.F32 {
+            }
+            case types.Ty.F64 {
+            }
+            default {
+                t0 ← false
+                break
+            }
+        }
+
+        t0 ← true
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn fn_class(types.Ty l_self) → types.Class {
+    mut types.Class t0
+
+    for ∞ {
+        match l_self {
+            case types.Ty.F32 {
+            }
+            case types.Ty.F64 {
+                t0 ← types.mk_Class_Wide()
+                break
+            }
+            case types.Ty.F16 {
+                t0 ← types.mk_Class_Half()
+                break
+            }
+            case types.Ty.Bf16 {
+                t0 ← types.mk_Class_Half()
+                break
+            }
+            case types.Ty.I8 {
+                t0 ← types.mk_Class_Word()
+                break
+            }
+            case types.Ty.U8 {
+                t0 ← types.mk_Class_Word()
+                break
+            }
+            case types.Ty.I16 {
+                t0 ← types.mk_Class_Word()
+                break
+            }
+            case types.Ty.U16 {
+                t0 ← types.mk_Class_Word()
+                break
+            }
+            case types.Ty.I32 {
+                t0 ← types.mk_Class_Word()
+                break
+            }
+            case types.Ty.U32 {
+                t0 ← types.mk_Class_Word()
+                break
+            }
+            case types.Ty.I64 {
+                t0 ← types.mk_Class_Double()
+                break
+            }
+            case types.Ty.U64 {
+                t0 ← types.mk_Class_Double()
+                break
+            }
+            case types.Ty.Decimal {
+                t0 ← types.mk_Class_Double()
+                break
+            }
+            case types.Ty.Bool {
+                t0 ← types.mk_Class_Pred()
+                break
+            }
+        }
+
+        t0 ← types.mk_Class_Float()
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn is_double_word(types.Ty l_self) → bool {
+    mut bool t0 ← false
+
+    for ∞ {
+        match l_self {
+            case types.Ty.I64 {
+            }
+            case types.Ty.U64 {
+            }
+            default {
+                t0 ← false
+                break
+            }
+        }
+
+        t0 ← true
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn fn_name(types.Ty l_self) → string {
+    mut string t0 ← ""
+
+    for ∞ {
+        match l_self {
+            case types.Ty.F32 {
+            }
+            case types.Ty.F64 {
+                t0 ← "f64"
+                break
+            }
+            case types.Ty.F16 {
+                t0 ← "f16"
+                break
+            }
+            case types.Ty.Bf16 {
+                t0 ← "bf16"
+                break
+            }
+            case types.Ty.I8 {
+                t0 ← "i8"
+                break
+            }
+            case types.Ty.U8 {
+                t0 ← "u8"
+                break
+            }
+            case types.Ty.I16 {
+                t0 ← "i16"
+                break
+            }
+            case types.Ty.U16 {
+                t0 ← "u16"
+                break
+            }
+            case types.Ty.I32 {
+                t0 ← "i32"
+                break
+            }
+            case types.Ty.U32 {
+                t0 ← "u32"
+                break
+            }
+            case types.Ty.I64 {
+                t0 ← "i64"
+                break
+            }
+            case types.Ty.U64 {
+                t0 ← "u64"
+                break
+            }
+            case types.Ty.Bool {
+                t0 ← "bool"
+                break
+            }
+            case types.Ty.Decimal {
+                t0 ← "decimal128"
+                break
+            }
+        }
+
+        t0 ← "f32"
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn index(types.Class l_self) → u64 {
+    mut u64 t0 ← 0
+
+    for ∞ {
+        match l_self {
+            case types.Class.Pred {
+            }
+            case types.Class.Half {
+                t0 ← 1
+                break
+            }
+            case types.Class.Word {
+                t0 ← 2
+                break
+            }
+            case types.Class.Float {
+                t0 ← 3
+                break
+            }
+            case types.Class.Double {
+                t0 ← 4
+                break
+            }
+            case types.Class.Wide {
+                t0 ← 5
+                break
+            }
+        }
+
+        t0 ← 0
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn prefix(types.Class l_self) → string {
+    mut string t0 ← ""
+
+    for ∞ {
+        match l_self {
+            case types.Class.Pred {
+            }
+            case types.Class.Half {
+                t0 ← "%h"
+                break
+            }
+            case types.Class.Word {
+                t0 ← "%r"
+                break
+            }
+            case types.Class.Float {
+                t0 ← "%f"
+                break
+            }
+            case types.Class.Double {
+                t0 ← "%rd"
+                break
+            }
+            case types.Class.Wide {
+                t0 ← "%fd"
+                break
+            }
+        }
+
+        t0 ← "%p"
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn declared(types.Class l_self) → string {
+    mut string t0 ← ""
+
+    for ∞ {
+        match l_self {
+            case types.Class.Pred {
+            }
+            case types.Class.Half {
+                t0 ← ".b16"
+                break
+            }
+            case types.Class.Word {
+                t0 ← ".b32"
+                break
+            }
+            case types.Class.Float {
+                t0 ← ".f32"
+                break
+            }
+            case types.Class.Double {
+                t0 ← ".b64"
+                break
+            }
+            case types.Class.Wide {
+                t0 ← ".f64"
+                break
+            }
+        }
+
+        t0 ← ".pred"
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn is_narrow(types.Ty l_self) → bool {
+    mut bool t0 ← false
+
+    for ∞ {
+        match l_self {
+            case types.Ty.I8 {
+            }
+            case types.Ty.U8 {
+            }
+            case types.Ty.I16 {
+            }
+            case types.Ty.U16 {
+            }
+            default {
+                t0 ← false
+                break
+            }
+        }
+
+        t0 ← true
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn bytes(types.Ty l_self) → u32 {
+    mut u32 t0 ← 0
+
+    for ∞ {
+        match l_self {
+            case types.Ty.F32 {
+            }
+            case types.Ty.I32 {
+            }
+            case types.Ty.U32 {
+            }
+            case types.Ty.F64 {
+                t0 ← 8
+                break
+            }
+            case types.Ty.I64 {
+                t0 ← 8
+                break
+            }
+            case types.Ty.U64 {
+                t0 ← 8
+                break
+            }
+            case types.Ty.F16 {
+                t0 ← 2
+                break
+            }
+            case types.Ty.Bf16 {
+                t0 ← 2
+                break
+            }
+            case types.Ty.I16 {
+                t0 ← 2
+                break
+            }
+            case types.Ty.U16 {
+                t0 ← 2
+                break
+            }
+            case types.Ty.I8 {
+                t0 ← 1
+                break
+            }
+            case types.Ty.U8 {
+                t0 ← 1
+                break
+            }
+            case types.Ty.Bool {
+                t0 ← 1
+                break
+            }
+            case types.Ty.Decimal {
+                t0 ← 24
+                break
+            }
+        }
+
+        t0 ← 4
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn is_integer(types.Ty l_self) → bool {
+    mut bool t0 ← false
+
+    for ∞ {
+        match l_self {
+            case types.Ty.I8 {
+            }
+            case types.Ty.U8 {
+            }
+            case types.Ty.I16 {
+            }
+            case types.Ty.U16 {
+            }
+            case types.Ty.I32 {
+            }
+            case types.Ty.U32 {
+            }
+            case types.Ty.I64 {
+            }
+            case types.Ty.U64 {
+            }
+            default {
+                t0 ← false
+                break
+            }
+        }
+
+        t0 ← true
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn is_number(types.Ty l_self) → bool {
+    mut bool t0 ← false
+    mut bool t2 ← false
+
+    match l_self {
+        case types.Ty.Bool {
+            t2 ← true
+        }
+        case types.Ty.Decimal {
+            t2 ← true
+        }
+        default {
+            t2 ← false
+        }
+    }
+
+    t0 ← ¬ (t2)
+    return t0
+}
+
+@ public
+fn is_word(types.Ty l_self) → bool {
+    mut bool t0 ← false
+
+    for ∞ {
+        match l_self {
+            case types.Ty.I32 {
+            }
+            case types.Ty.U32 {
+            }
+            default {
+                t0 ← false
+                break
+            }
+        }
+
+        t0 ← true
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn types_new__String(string reg, types.Ty ty) → types.Value {
+    mut types.Value t0
+    mut string t3 ← ""
+    mut string t4 ← ""
+    mut types.Ty t5
+    t4 ← reg
+    t3 ← t4
+    t5 ← ty
+    t0 ← types.Value { reg ← t3, ty ← t5 }
+    return t0
+}
+
+@ public
+fn ty_clone(types.Ty l_self) → types.Ty {
+    mut types.Ty t0
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn value_clone(types.Value l_self) → types.Value {
+    mut types.Value t0
+    mut string t2 ← ""
+    mut types.Ty t5
+    t2 ← l_self.reg
+    t5 ← ty_clone(l_self.ty)
+    t0 ← types.Value { reg ← t2, ty ← t5 }
+    return t0
+}

@@ -1,0 +1,105 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "radix-kir-math:circular" let radix_kir_math_circular
+
+import from "radix-kir-math:f32" let radix_kir_math_f32
+
+import from "radix-kir-math:lib" let radix_kir_math_lib
+
+import from "radix-kir-math:types" let radix_kir_math_types
+
+import from "./decimal_asm"
+
+import from "./expand"
+
+import from "./fmod"
+
+import from "./types_ops"
+
+fn fmt_ty(radix_kir_math_types.Ty t) → string {
+    match t {
+        case radix_kir_math_types.Ty.F32 { return "F32" }
+        case radix_kir_math_types.Ty.F64 { return "F64" }
+        case radix_kir_math_types.Ty.U32 { return "U32" }
+        case radix_kir_math_types.Ty.I32 { return "I32" }
+        case radix_kir_math_types.Ty.U64 { return "U64" }
+        case radix_kir_math_types.Ty.Bool { return "Bool" }
+    }
+}
+
+fn dump_expand(string label, radix_kir_math_types.Prog prog) → void {
+    let _ res ← expand.lines(prog)
+    console.write_line("=== EXPAND § ==="(label)) ⊥ pass
+
+    for from res.f0 let line {
+        console.write_line(line) ⊥ pass
+    }
+
+    mut list<string> outs ← []
+
+    for from res.f1 let pair {
+        outs.append("§:§"(pair.f0, fmt_ty(pair.f1)))
+    }
+
+    console.write_line("OUTS §"(outs.join(","))) ⊥ pass
+}
+
+fn fn_name(radix_kir_math_types.Function f) → string {
+    match f {
+        case radix_kir_math_types.Function.Exp { return "exp" }
+        case radix_kir_math_types.Function.Exp2 { return "exp2" }
+        case radix_kir_math_types.Function.Log { return "log" }
+        case radix_kir_math_types.Function.Log2 { return "log2" }
+        case radix_kir_math_types.Function.Sin { return "sin" }
+        case radix_kir_math_types.Function.Cos { return "cos" }
+        case radix_kir_math_types.Function.Tanh { return "tanh" }
+        case radix_kir_math_types.Function.Erf { return "erf" }
+        case radix_kir_math_types.Function.Pow { return "pow" }
+        case radix_kir_math_types.Function.Rsqrt { return "rsqrt" }
+        case radix_kir_math_types.Function.Atan2 { return "atan2" }
+    }
+}
+
+main {
+    console.write_line("=== FLOAT_LITERAL ===") ⊥ pass
+    let list<f32> f32s ← [0.0 ↦ f32, -0.0 ↦ f32, 1.0 ↦ f32, -1.0 ↦ f32, ∞ ↦ f32, -∞ ↦ f32, (0.0 ÷ 0.0) ↦ f32, (1.17549435e-38) ↦ f32, (1.0e-40) ↦ f32, π ↦ f32]
+
+    for from f32s let x {
+        console.write_line(types_ops.float_literal(x)) ⊥ pass
+    }
+
+    console.write_line("=== DOUBLE_LITERAL ===") ⊥ pass
+    let list<f64> f64s ← [0.0, -0.0, 1.0, -1.0, ∞, -∞, 0.0 ÷ 0.0, 2.2250738585072014e-308, 1.0e-310, π]
+
+    for from f64s let x {
+        console.write_line(types_ops.double_literal(x)) ⊥ pass
+    }
+
+    console.write_line("=== FMOD_F32 ===") ⊥ pass
+    console.write_partial(fmod.library_f32()) ⊥ pass
+    console.write_line("=== FMOD_F64 ===") ⊥ pass
+    console.write_partial(fmod.library()) ⊥ pass
+    console.write_line("=== DECIMAL_ASM ===") ⊥ pass
+    console.write_partial(decimal_asm.decimal_asm_library()) ⊥ pass
+
+    let list<radix_kir_math_types.Function> all_fns ← [variant radix_kir_math_types.Function.Exp, variant radix_kir_math_types.Function.Exp2, variant radix_kir_math_types.Function.Log, variant radix_kir_math_types.Function.Log2, variant radix_kir_math_types.Function.Sin, variant radix_kir_math_types.Function.Cos, variant radix_kir_math_types.Function.Tanh, variant radix_kir_math_types.Function.Erf, variant radix_kir_math_types.Function.Pow, variant radix_kir_math_types.Function.Rsqrt, variant radix_kir_math_types.Function.Atan2]
+
+    for from all_fns let f {
+        dump_expand("f32::§"(fn_name(f)), radix_kir_math_lib.expand_f32(f))
+    }
+
+    for from all_fns let f {
+        let radix_kir_math_types.Prog ∪ none p ← radix_kir_math_lib.expand_f64(f)
+
+        if p ≢ null {
+            dump_expand("f64::§"(fn_name(f)), p)
+        }
+    }
+
+    dump_expand("f32::sincos", radix_kir_math_f32.sincos())
+    dump_expand("circular::sincos", radix_kir_math_circular.circular_sincos())
+}

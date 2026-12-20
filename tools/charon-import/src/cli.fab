@@ -20,6 +20,7 @@ class CliOptions {
     let list<string> exports
     let list<string> boundaries = []
     let string ∪ none library_home = null
+    let string ∪ none library_provider = null
     let string dest
     let string ∪ none record
     let string ∪ none package_name
@@ -54,6 +55,8 @@ class ArgBuilder {
     mut list<string> boundaries = []
     mut string ∪ none library_home = null
     mut bool has_library_home = false
+    mut string ∪ none library_provider = null
+    mut bool has_library_provider = false
     mut string dest = ""
     mut bool has_dest = false
     mut string ∪ none record = null
@@ -88,7 +91,7 @@ class ArgBuilder {
 
 @ public
 fn usage_text() → string {
-    return "usage: charon-import <inspect|reach|admit|translate|import> --input <llbc-json> --root <item> [--root <item>...] [--export <item>...] [--boundary <file.json>...] [--library-home <dir>] --dest <dir> [--record <provenance-json>] [--package-name <name>] [--profile <scalar|calendar|lexer|alignment|hamming|closure|unified>] [--mode <strict|checked>] [--adapter-map <registry-json>] [--notice <path>] [--iter-borrow] [--elide-temps] [--inventory] [--allow-update] [--max-bytes <bytes>] [--max-depth <depth>] | charon-import diff --previous <dir> --candidate <dir> [--format <json|markdown>]"
+    return "usage: charon-import <inspect|reach|admit|translate|import> --input <llbc-json> --root <item> [--root <item>...] [--export <item>...] [--boundary <file.json>...] [--library-home <dir>] [--library-provider <name>] --dest <dir> [--record <provenance-json>] [--package-name <name>] [--profile <scalar|calendar|lexer|alignment|hamming|closure|unified>] [--mode <strict|checked>] [--adapter-map <registry-json>] [--notice <path>] [--iter-borrow] [--elide-temps] [--inventory] [--allow-update] [--max-bytes <bytes>] [--max-depth <depth>] | charon-import diff --previous <dir> --candidate <dir> [--format <json|markdown>]"
 }
 
 fn is_blank(string s) → bool {
@@ -214,6 +217,21 @@ fn apply_library_home(mut ArgBuilder b, string value_text) → void {
 
     b.library_home ← value_text
     b.has_library_home ← true
+}
+
+fn apply_library_provider(mut ArgBuilder b, string value_text) → void {
+    if b.has_library_provider {
+        set_error(mut b, "invalid_arguments", null, "duplicate `--library-provider` flag")
+        return
+    }
+
+    if is_blank(value_text) {
+        set_error(mut b, "invalid_arguments", null, "`--library-provider` value must not be empty")
+        return
+    }
+
+    b.library_provider ← value_text
+    b.has_library_provider ← true
 }
 
 fn apply_profile(mut ArgBuilder b, string value_text) → void {
@@ -401,6 +419,11 @@ fn apply_flag_value(mut ArgBuilder b, string flag, string value_text) → void {
         return
     }
 
+    if flag ≡ "--library-provider" {
+        apply_library_provider(mut b, value_text)
+        return
+    }
+
     if flag ≡ "--dest" {
         apply_dest(mut b, value_text)
         return
@@ -460,11 +483,11 @@ fn apply_flag_value(mut ArgBuilder b, string flag, string value_text) → void {
 }
 
 fn is_value_flag(string arg) → bool {
-    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--export" or arg ≡ "--boundary" or arg ≡ "--library-home" or arg ≡ "--dest" or arg ≡ "--record" or arg ≡ "--package-name" or arg ≡ "--profile" or arg ≡ "--mode" or arg ≡ "--adapter-map" or arg ≡ "--notice" or arg ≡ "--previous" or arg ≡ "--candidate" or arg ≡ "--format" or arg ≡ "--max-bytes" or arg ≡ "--max-depth"
+    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--export" or arg ≡ "--boundary" or arg ≡ "--library-home" or arg ≡ "--library-provider" or arg ≡ "--dest" or arg ≡ "--record" or arg ≡ "--package-name" or arg ≡ "--profile" or arg ≡ "--mode" or arg ≡ "--adapter-map" or arg ≡ "--notice" or arg ≡ "--previous" or arg ≡ "--candidate" or arg ≡ "--format" or arg ≡ "--max-bytes" or arg ≡ "--max-depth"
 }
 
 fn split_inline_flag(string arg) → list<string> ∪ none {
-    let list<string> flags ← ["--input", "--root", "--export", "--boundary", "--library-home", "--dest", "--record", "--package-name", "--profile", "--mode", "--adapter-map", "--notice", "--previous", "--candidate", "--format", "--max-bytes", "--max-depth"]
+    let list<string> flags ← ["--input", "--root", "--export", "--boundary", "--library-home", "--library-provider", "--dest", "--record", "--package-name", "--profile", "--mode", "--adapter-map", "--notice", "--previous", "--candidate", "--format", "--max-bytes", "--max-depth"]
 
     for from flags let flag {
         let string prefix ← flag + "="
@@ -571,7 +594,7 @@ fn finalize_builder(ArgBuilder b) → ParseResult {
         return fail_cli("invalid_arguments", null, "missing required `--dest` path")
     }
 
-    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, exports ← b.exports, boundaries ← b.boundaries, library_home ← b.library_home, dest ← b.dest, record ← b.record, package_name ← b.package_name, profile ← b.profile, mode ← b.mode, adapter_map ← b.adapter_map, notice ← b.notice, previous ← b.previous, candidate ← b.candidate, format ← b.format, elide_temps ← b.elide_temps, iter_borrow ← b.iter_borrow, allow_update ← b.allow_update, write_inventory ← b.write_inventory, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
+    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, exports ← b.exports, boundaries ← b.boundaries, library_home ← b.library_home, library_provider ← b.library_provider, dest ← b.dest, record ← b.record, package_name ← b.package_name, profile ← b.profile, mode ← b.mode, adapter_map ← b.adapter_map, notice ← b.notice, previous ← b.previous, candidate ← b.candidate, format ← b.format, elide_temps ← b.elide_temps, iter_borrow ← b.iter_borrow, allow_update ← b.allow_update, write_inventory ← b.write_inventory, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
     return ParseResult { options ← opts, error ← null }
 }
 
@@ -795,5 +818,24 @@ describe "CLI argument parsing" {
         assert admit_ok.error ⊨ none
         let ParseResult blank_bnd ← parse_args(["reach", "--input", "a.json", "--root", "crate_b::f", "--boundary", "   "])
         assert blank_bnd.error ⊭ none
+    }
+
+    test "parses --library-provider and rejects blank or duplicate values" {
+        let ParseResult ok ← parse_args(["translate", "--input", "a.json", "--root", "pkg::f", "--library-provider", "my-lib", "--dest", "out"])
+        assert ok.error ⊨ none
+        assert ok.options ≢ null
+
+        if ok.options ≢ null {
+            assert (ok.options.library_provider ⁇ "") ≡ "my-lib"
+        }
+
+        let ParseResult inline_ok ← parse_args(["translate", "--input", "a.json", "--root", "pkg::f", "--library-provider=my-lib", "--dest", "out"])
+        assert inline_ok.error ⊨ none
+
+        let ParseResult blank ← parse_args(["translate", "--input", "a.json", "--root", "pkg::f", "--library-provider", "  ", "--dest", "out"])
+        assert blank.error ⊭ none
+
+        let ParseResult dup ← parse_args(["translate", "--input", "a.json", "--root", "pkg::f", "--library-provider", "a", "--library-provider", "b", "--dest", "out"])
+        assert dup.error ⊭ none
     }
 }

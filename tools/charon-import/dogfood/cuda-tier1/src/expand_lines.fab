@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./types"
+
+import from "./types_ops"
+
+@ public
+fn lines_call_mut(mut types.expand_lines_Builtin p1, types.Tuple1_Ty tupled_args) → types.Value {
+    mut types.Value t0
+    mut types.Ty l_ty
+    mut types.Class l_class
+    mut types.Ty t5
+    mut u64 t6 ← 0
+    mut types.Class t7
+    mut u32 t8 ← 0
+    mut string t9 ← ""
+    mut string t10 ← ""
+    mut string t14 ← ""
+    mut types.Class t15
+    mut u64 t17 ← 0
+    mut types.Class t18
+    mut types.Ty t28
+    l_ty ← tupled_args.f0
+    t5 ← l_ty
+    l_class ← types_ops.fn_class(t5)
+    t7 ← l_class
+    t6 ← types_ops.index(t7)
+    t8 ← ((p1.f0[t6]) + (1))
+    p1.f0[t6] ← t8
+    t15 ← l_class
+    t14 ← types_ops.prefix(t15)
+    t18 ← l_class
+    t17 ← types_ops.index(t18)
+    t10 ← "§§"(t14, p1.f0[t17])
+    t9 ← t10
+    t28 ← l_ty
+    t0 ← types_ops.types_new__String(t9, t28)
+    return t0
+}

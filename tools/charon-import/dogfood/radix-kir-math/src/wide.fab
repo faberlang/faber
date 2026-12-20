@@ -2,14 +2,14 @@
 locale = "en"
 
 +++ faber
-import from "./types"
+import from "radix-kir-math:types" let radix_kir_math_types
 
-import from "./ir"
+import from "radix-kir-math:ir" let radix_kir_math_ir
 
 @ public
-fn wide_horner(mut types.Builder b, types.V x, list<f64> coeffs) → types.V {
-    mut types.V t0
-    mut types.V acc
+fn wide_horner(mut radix_kir_math_types.Builder b, radix_kir_math_types.V x, list<f64> coeffs) → radix_kir_math_types.V {
+    mut radix_kir_math_types.V t0
+    mut radix_kir_math_types.V acc
     mut f64 t6 ← 0.0
     mut u64 t7 ← 0
     mut u64 t8 ← 0
@@ -20,17 +20,17 @@ fn wide_horner(mut types.Builder b, types.V x, list<f64> coeffs) → types.V {
     mut u64 t21 ← 0
     mut f64 ∪ none t23 ← null
     mut f64 c ← 0.0
-    mut types.V c_2
+    mut radix_kir_math_types.V c_2
     mut f64 t29 ← 0.0
-    mut types.V t30
-    mut types.V t32
-    mut types.V t33
-    mut types.V t34
+    mut radix_kir_math_types.V t30
+    mut radix_kir_math_types.V t32
+    mut radix_kir_math_types.V t33
+    mut radix_kir_math_types.V t34
     t8 ← coeffs.length() ↦ wrapping<u64>
     t10 ← t8 - 1
     t7 ← t10
     t6 ← coeffs[t7]
-    acc ← ir.fn_f64(mut b, t6)
+    acc ← radix_kir_math_ir.fn_f64(mut b, t6)
     t19 ← coeffs.length() ↦ wrapping<u64>
     t21 ← t19 - 1
     t18 ← t21
@@ -52,11 +52,11 @@ fn wide_horner(mut types.Builder b, types.V x, list<f64> coeffs) → types.V {
 
         c ← t23
         t29 ← c
-        c_2 ← ir.fn_f64(mut b, t29)
+        c_2 ← radix_kir_math_ir.fn_f64(mut b, t29)
         t32 ← acc
         t33 ← x
         t34 ← c_2
-        t30 ← ir.fma(mut b, t32, t33, t34)
+        t30 ← radix_kir_math_ir.fma(mut b, t32, t33, t34)
         acc ← t30
         continue
     }

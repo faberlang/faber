@@ -223,7 +223,7 @@ fn parse_decl_into(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, strin
         if ¬ decl_table.locate_decl_ok_slice(mut tbl, typed_id) then return -1
 
         json_tape.set_cont_bytes(mut t, tbl.cached_cont_bytes)
-        return json_tape.parse_range_into(mut t, full, tbl.tmp_off, tbl.tmp_len, true)
+        return json_tape.parse_range_into_ascii(mut t, full, tbl.tmp_off, tbl.tmp_len, true, tbl.cached_cont_bytes.length() ≡ 0)
     }
 
     let string ∪ none slice ← decl_table.read_decl_ok_slice_text(mut tbl, typed_id)
@@ -241,7 +241,7 @@ fn parse_dedup_into(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, int 
         if ¬ decl_table.locate_dedup_slice(mut tbl, ns_id, did) then return -1
 
         json_tape.set_cont_bytes(mut t, tbl.cached_cont_bytes)
-        return json_tape.parse_range_into(mut t, full, tbl.tmp_off, tbl.tmp_len, true)
+        return json_tape.parse_range_into_ascii(mut t, full, tbl.tmp_off, tbl.tmp_len, true, tbl.cached_cont_bytes.length() ≡ 0)
     }
 
     let string ∪ none slice ← decl_table.read_dedup_slice_text(mut tbl, ns_id, did)
@@ -861,6 +861,38 @@ fn decode_const_inner(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, j
     let int raw_mem ← json_tape.obj_get(t, kind, "RawMemory")
 
     if raw_mem ≽ 0 {
+        let int rm_arr ← unwrap_node(t, raw_mem)
+
+        if json_tape.is_arr(t, rm_arr) and json_tape.arr_len(t, rm_arr) ≡ 16 {
+            let int b0 ← unwrap_node(t, json_tape.arr_get(t, rm_arr, 0))
+            let int prov_n ← unwrap_node(t, json_tape.obj_get(t, b0, "Provenance"))
+
+            if prov_n ≽ 0 and json_tape.is_obj(t, prov_n) {
+                let int inner_p ← unwrap_node(t, json_tape.obj_get(t, prov_n, "provenance"))
+                let int gp ← unwrap_node(t, json_tape.obj_get(t, inner_p, "Global"))
+                let int gid ← when gp ≽ 0 and json_tape.is_obj(t, gp) then json_tape.as_int(t, json_tape.obj_get(t, gp, "id"), -1) else -1
+
+                if gid ≽ 0 {
+                    mut bool tail_vals ← true
+                    mut int ti ← 8
+
+                    for ∞ while ti ≺ 16 {
+                        let int bt ← unwrap_node(t, json_tape.arr_get(t, rm_arr, ti))
+
+                        if json_tape.obj_get(t, bt, "Value") ≺ 0 {
+                            tail_vals ← false
+                        }
+
+                        ti ↑
+                    }
+
+                    if tail_vals {
+                        return ir_decode.IrConstExpr { kind ← "global", lit ← null, global_def_id ← gid, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "RawMemoryPtr" }
+                    }
+                }
+            }
+        }
+
         return ir_decode.IrConstExpr { kind ← "raw_memory", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "RawMemory" }
     }
 
@@ -1266,7 +1298,7 @@ fn decode_rvalue_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
     if ref_n ≽ 0 and json_tape.is_obj(t, ref_n) {
         let ir_decode.IrPlace p ← decode_place_t(mut cache, mut tbl, t, json_tape.obj_get(t, ref_n, "place"))
         let string rk ← json_tape.as_str(t, json_tape.obj_get(t, ref_n, "kind"), "Shared")
-        return ir_decode.IrRvalue { kind ← "ref", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← p, is_mut_ref ← rk ≡ "Mut", ref_kind ← rk, repeat_len ← null, result_ty ← p.ty }
+        return ir_decode.IrRvalue { kind ← "ref", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← p, is_mut_ref ← (rk ≡ "Mut" or rk ≡ "TwoPhaseMut"), ref_kind ← rk, repeat_len ← null, result_ty ← p.ty }
     }
 
     let int rp_n ← unwrap_node(t, json_tape.obj_get(t, u, "RawPtr"))
@@ -1274,7 +1306,7 @@ fn decode_rvalue_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
     if rp_n ≽ 0 and json_tape.is_obj(t, rp_n) {
         let ir_decode.IrPlace p ← decode_place_t(mut cache, mut tbl, t, json_tape.obj_get(t, rp_n, "place"))
         let string pk ← json_tape.as_str(t, json_tape.obj_get(t, rp_n, "kind"), "Shared")
-        return ir_decode.IrRvalue { kind ← "raw_ptr", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← p, is_mut_ref ← pk ≡ "Mut", ref_kind ← pk, repeat_len ← null, result_ty ← p.ty }
+        return ir_decode.IrRvalue { kind ← "raw_ptr", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← p, is_mut_ref ← (pk ≡ "Mut" or pk ≡ "TwoPhaseMut"), ref_kind ← pk, repeat_len ← null, result_ty ← p.ty }
     }
 
     let int disc_n ← json_tape.obj_get(t, u, "Discriminant")
@@ -1287,10 +1319,23 @@ fn decode_rvalue_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
 
     let int rep_n ← unwrap_node(t, json_tape.obj_get(t, u, "Repeat"))
 
-    if rep_n ≽ 0 and json_tape.is_arr(t, rep_n) and json_tape.arr_len(t, rep_n) ≽ 2 {
-        let ir_decode.IrOperand elem ← decode_operand_t(mut cache, mut tbl, t, json_tape.arr_get(t, rep_n, 0))
-        let ir_decode.IrConstExpr len_ce ← decode_const_expr_t(mut cache, mut tbl, t, json_tape.arr_get(t, rep_n, 1))
-        return ir_decode.IrRvalue { kind ← "repeat", op1 ← elem, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← len_ce, result_ty ← null }
+    if rep_n ≽ 0 {
+        if json_tape.is_arr(t, rep_n) and json_tape.arr_len(t, rep_n) ≽ 2 {
+            let ir_decode.IrOperand elem ← decode_operand_t(mut cache, mut tbl, t, json_tape.arr_get(t, rep_n, 0))
+            let ir_decode.IrConstExpr len_ce ← decode_const_expr_t(mut cache, mut tbl, t, json_tape.arr_get(t, rep_n, 1))
+            return ir_decode.IrRvalue { kind ← "repeat", op1 ← elem, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← len_ce, result_ty ← null }
+        }
+
+        if json_tape.is_obj(t, rep_n) {
+            let int op_n ← json_tape.obj_get(t, rep_n, "operand")
+            let int cnt_n ← json_tape.obj_get(t, rep_n, "count")
+
+            if op_n ≽ 0 and cnt_n ≽ 0 {
+                let ir_decode.IrOperand elem ← decode_operand_t(mut cache, mut tbl, t, op_n)
+                let ir_decode.IrConstExpr len_ce ← decode_const_expr_t(mut cache, mut tbl, t, cnt_n)
+                return ir_decode.IrRvalue { kind ← "repeat", op1 ← elem, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← len_ce, result_ty ← null }
+            }
+        }
     }
 
     if rep_n ≽ 0 and json_tape.is_obj(t, rep_n) {
