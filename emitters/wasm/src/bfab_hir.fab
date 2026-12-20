@@ -1,0 +1,821 @@
++++ toml
+locale = "en"
+
++++ faber
+# Single-pass streaming BFAB v1 HIR decoder into `sexp.Tree`.
+#
+# Decodes directly from the packed `list<b8>` token stream into `sexp.Tree`
+# without boxed `bfab.BfabAtom` / `bfab.BfabNode` unions, `bfab.SkipState`,
+# or `UlebResult` / `SlebResult` wrappers, preserving all BFAB v1 invariants
+# (`ITEM_INDEX`, `max_nodes`, `max_depth`, `max_list_arity`, `pending_children`,
+# canonical varints, string-table bounds, `trailing_bytes`, `Float64` reject).
+
+import from "norma:sexp"
+
+import from "./bfab"
+
+const int OP_LIST_SMALL_MAX = 0x1F
+const int OP_UINT_SMALL_BASE = 0x20
+const int OP_UINT_SMALL_MAX = 0x2F
+const int OP_UINT14_BASE = 0x30
+const int OP_UINT14_MAX = 0x6F
+const int OP_SYM_INLINE_BASE = 0x70
+const int OP_SYM_INLINE_MAX = 0xEF
+const int OP_LIST_VARINT = 0xF0
+const int OP_SYM_VARINT = 0xF1
+const int OP_QUOTED_SYM = 0xF2
+const int OP_STR = 0xF3
+const int OP_UINT_VARINT = 0xF4
+const int OP_INT_VARINT = 0xF5
+const int OP_FLOAT64 = 0xF6
+const int OP_BOOL_FALSE = 0xF7
+const int OP_BOOL_TRUE = 0xF8
+const int OP_SHORT_BOOL_FALSE = 0xF9
+const int OP_SHORT_BOOL_TRUE = 0xFA
+const int OP_NIL = 0xFB
+
+const int UINT_CACHE_SIZE = 256
+
+class CursorState {
+    mut int pos = 0
+    mut int node_count = 0
+    mut int obs_idx = 0
+    mut wrapping<u64> uval = 0
+    mut i128 ival = 0
+    mut list<int> skip_stack = []
+}
+
+fn make_small_uints() → list<string> {
+    return ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]
+}
+
+fn byte_at(list<b8> data, int pos) → int {
+    return (data[pos] ↦ u8) ↦ int
+}
+
+fn read_u32_le(list<b8> data, int pos) → int {
+    let int b0 ← byte_at(data, pos)
+    let int b1 ← byte_at(data, pos + 1)
+    let int b2 ← byte_at(data, pos + 2)
+    let int b3 ← byte_at(data, pos + 3)
+    return b0 ∨ (b1 ⇐ 8) ∨ (b2 ⇐ 16) ∨ (b3 ⇐ 24)
+}
+
+fn check_item_index(list<b8> data, int stream_pos, int item_index_pos, int item_index_count, int obs_idx, int pos) → void ⇥ string {
+    if obs_idx ≽ item_index_count then throw "invalid BFAB hir section (invalid_item_index): item_index missing depth-1/depth-2 entry"
+
+    let int expected_rel ← read_u32_le(data, item_index_pos + obs_idx * 4)
+
+    if pos - stream_pos ≢ expected_rel then throw "invalid BFAB hir section (invalid_item_index): item_index offset mismatch at §"(obs_idx)
+}
+
+fn read_uleb128_slow(list<b8> data, int start_pos, int stream_end, mut CursorState cur) → void ⇥ string {
+    mut wrapping<u64> result ← 0
+    mut int shift ← 0
+    mut int pos ← start_pos
+
+    for range 1 … 10 let index {
+        if pos ≽ stream_end then throw "invalid BFAB hir section (truncated_input): EOF inside ULEB128"
+
+        let int b ← byte_at(data, pos)
+        pos ↑
+
+        if index ≡ 10 {
+            if b ≡ 1 {
+                let wrapping<u64> hi ← 1
+                cur.uval ← result ∨ (hi ⇐ 63)
+                cur.pos ← pos
+                return
+            }
+
+            if b ≡ 0 then throw "invalid BFAB hir section (non_canonical_varint): overlong 10-byte ULEB128"
+
+            throw "invalid BFAB hir section (integer_overflow): ULEB128 overflows u64"
+        }
+
+        let wrapping<u64> chunk ↤ b ∧ 0x7F
+        result ← result ∨ (chunk ⇐ shift)
+
+        if b ∧ 0x80 ≡ 0 {
+            if index ≻ 1 and b ≡ 0 {
+                throw "invalid BFAB hir section (non_canonical_varint): redundant trailing zero in ULEB128"
+            }
+
+            cur.uval ← result
+            cur.pos ← pos
+            return
+        }
+
+        shift ← shift + 7
+    }
+
+    throw "invalid BFAB hir section (integer_overflow): ULEB128 overflows u64"
+}
+
+fn read_uleb128(list<b8> data, int start_pos, int stream_end, mut CursorState cur) → void ⇥ string {
+    if start_pos ≺ stream_end {
+        let int b0 ← byte_at(data, start_pos)
+
+        if b0 ∧ 0x80 ≡ 0 {
+            cur.uval ↤ b0
+            cur.pos ← start_pos + 1
+            return
+        }
+
+        if start_pos + 1 ≺ stream_end {
+            let int b1 ← byte_at(data, start_pos + 1)
+
+            if b1 ∧ 0x80 ≡ 0 and b1 ≢ 0 {
+                let int v ← (b0 ∧ 0x7F) ∨ (b1 ⇐ 7)
+                cur.uval ↤ v
+                cur.pos ← start_pos + 2
+                return
+            }
+        }
+    }
+
+    read_uleb128_slow(data, start_pos, stream_end, mut cur)
+}
+
+fn read_sleb128(list<b8> data, int start_pos, int stream_end, mut CursorState cur) → void ⇥ string {
+    mut b128 result ← 0
+    mut int shift ← 0
+    mut int prev ← 0
+    mut int pos ← start_pos
+
+    for range 1 … 19 let index {
+        if pos ≽ stream_end then throw "invalid BFAB hir section (truncated_input): EOF inside SLEB128"
+
+        let int b ← byte_at(data, pos)
+        pos ↑
+
+        if index ≡ 19 {
+            if b ≢ 0x00 and b ≢ 0x01 and b ≢ 0x7E and b ≢ 0x7F {
+                throw "invalid BFAB hir section (integer_overflow): SLEB128 overflows i128"
+            }
+
+            if (b ≡ 0x00 and prev ∧ 0x40 ≡ 0) or (b ≡ 0x7F and prev ∧ 0x40 ≢ 0) {
+                throw "invalid BFAB hir section (non_canonical_varint): redundant sign extension in SLEB128"
+            }
+
+            let u128 top_u ↤ b ∧ 0x7F ⊥ 0
+            let b128 top ↤ top_u
+            result ← result ∨ (top ⇐ 126)
+            cur.ival ↤ result
+            cur.pos ← pos
+            return
+        }
+
+        let u128 chunk_u ↤ b ∧ 0x7F ⊥ 0
+        let b128 chunk ↤ chunk_u
+        result ← result ∨ (chunk ⇐ shift)
+        shift ← shift + 7
+
+        if b ∧ 0x80 ≡ 0 {
+            if index ≻ 1 {
+                if (b ≡ 0x00 and prev ∧ 0x40 ≡ 0) or (b ≡ 0x7F and prev ∧ 0x40 ≢ 0) {
+                    throw "invalid BFAB hir section (non_canonical_varint): redundant sign extension in SLEB128"
+                }
+            }
+
+            if b ∧ 0x40 ≢ 0 {
+                let b128 zero ← 0
+                let b128 ones ← ∼ zero
+                result ← result ∨ (ones ⇐ shift)
+            }
+
+            cur.ival ↤ result
+            cur.pos ← pos
+            return
+        }
+
+        prev ← b
+    }
+
+    throw "invalid BFAB hir section (integer_overflow): SLEB128 overflows i128"
+}
+
+fn check_str_id(wrapping<u64> raw_sid, int string_count) → int ⇥ string {
+    if raw_sid ≻ 0xFFFFFFFF then throw "invalid BFAB hir section (integer_overflow): string index overflows u32"
+
+    let wrapping<u64> sc_u64 ↤ string_count
+
+    if raw_sid ≽ sc_u64 then throw "invalid BFAB hir section (string_index_out_of_bounds): string index out of bounds"
+
+    return raw_sid ↦ int ⊥ 0
+}
+
+fn decode_str_at(list<b8> data, int str_offsets_pos, int str_data_pos, int str_id) → string ⇥ string {
+    let int off_start ← read_u32_le(data, str_offsets_pos + str_id * 4)
+    let int off_end ← read_u32_le(data, str_offsets_pos + (str_id + 1) * 4)
+    let int len ← off_end - off_start
+
+    if len ≼ 0 then return ""
+
+    let int base ← str_data_pos + off_start
+    let int end ← base + len
+
+    if base ≺ 0 or end ≻ data.length() {
+        throw "invalid BFAB hir section (string_index_out_of_bounds): string slice out of bounds"
+    }
+
+    let list<b8> seg ← data[base ‥ end]
+    return seg ↦ string ⊥ ""
+}
+
+fn is_span_str_bytes(list<b8> data, int str_offsets_pos, int str_data_pos, int str_id) → bool {
+    let int off_start ← read_u32_le(data, str_offsets_pos + str_id * 4)
+    let int off_end ← read_u32_le(data, str_offsets_pos + (str_id + 1) * 4)
+
+    if off_end - off_start ≢ 4 then return false
+
+    let int base ← str_data_pos + off_start
+    return byte_at(data, base) ≡ 115 and byte_at(data, base + 1) ≡ 112 and byte_at(data, base + 2) ≡ 97 and byte_at(data, base + 3) ≡ 110
+}
+
+# Returns >= 0 byte offset immediately after the `span` symbol if child 0
+# is a valid symbol matching `"span"`, or -1 otherwise.
+fn match_span_sym(list<b8> data, int pos, int stream_end, int string_count, int str_offsets_pos, int str_data_pos, int span_str_id) → int {
+    let int op0 ← byte_at(data, pos)
+
+    if op0 ≽ OP_SYM_INLINE_BASE and op0 ≼ OP_SYM_INLINE_MAX {
+        let int sid ← op0 - OP_SYM_INLINE_BASE
+
+        if sid ≽ string_count then return -1
+
+        if sid ≡ span_str_id then return pos + 1
+
+        if is_span_str_bytes(data, str_offsets_pos, str_data_pos, sid) then return pos + 1
+
+        return -1
+    }
+
+    if op0 ≡ OP_SYM_VARINT and pos + 1 ≺ stream_end {
+        let int b0 ← byte_at(data, pos + 1)
+
+        if b0 ∧ 0x80 ≡ 0 {
+            if b0 ≽ string_count then return -1
+
+            if b0 ≡ span_str_id or is_span_str_bytes(data, str_offsets_pos, str_data_pos, b0) {
+                return pos + 2
+            }
+
+            return -1
+        }
+
+        if pos + 2 ≺ stream_end {
+            let int b1 ← byte_at(data, pos + 2)
+
+            if b1 ∧ 0x80 ≡ 0 and b1 ≢ 0 {
+                let int sid ← (b0 ∧ 0x7F) ∨ (b1 ⇐ 7)
+
+                if sid ≽ string_count then return -1
+
+                if sid ≡ span_str_id or is_span_str_bytes(data, str_offsets_pos, str_data_pos, sid) {
+                    return pos + 3
+                }
+
+                return -1
+            }
+        }
+    }
+
+    return -1
+}
+
+# Returns the next byte offset if a valid uint token sits at `pos`, or -1.
+fn skip_fast_uint(list<b8> data, int pos, int stream_end) → int {
+    if pos ≽ stream_end then return -1
+
+    let int op ← byte_at(data, pos)
+
+    if op ≽ OP_UINT14_BASE and op ≼ OP_UINT14_MAX {
+        if pos + 2 ≼ stream_end then return pos + 2
+
+        return -1
+    }
+
+    if op ≽ OP_UINT_SMALL_BASE and op ≼ OP_UINT_SMALL_MAX {
+        return pos + 1
+    }
+
+    if op ≡ OP_UINT_VARINT and pos + 1 ≺ stream_end {
+        let int b0 ← byte_at(data, pos + 1)
+
+        if b0 ∧ 0x80 ≡ 0 then return pos + 2
+
+        if pos + 2 ≺ stream_end {
+            let int b1 ← byte_at(data, pos + 2)
+
+            if b1 ∧ 0x80 ≡ 0 and b1 ≢ 0 {
+                return pos + 3
+            }
+
+            if pos + 3 ≺ stream_end {
+                let int b2 ← byte_at(data, pos + 3)
+
+                if b2 ∧ 0x80 ≡ 0 and b2 ≢ 0 {
+                    return pos + 4
+                }
+            }
+        }
+    }
+
+    return -1
+}
+
+fn finish_skip_frame(mut list<int> stack) → void {
+    for ∞ while stack.length() ≻ 0 {
+        let int top ← stack.length() - 1
+        let int rem ← stack[top] - 1
+
+        if rem ≻ 0 {
+            stack[top] ← rem
+            return
+        }
+
+        let _ ? ← stack.remove_last()
+    }
+}
+
+fn skip_span_children(list<b8> data, bfab.BfabSection sec, int child_count, int base_depth, int pending_outer, bool has_index, bfab.BfabLimits limits, mut CursorState cur) → void ⇥ string {
+    for ∞ while cur.skip_stack.length() ≻ 0 {
+        let _ ? ← cur.skip_stack.remove_last()
+    }
+
+    let int stream_pos ← sec.stream_pos
+    let int stream_end ← stream_pos + sec.stream_len
+    let int item_index_pos ← sec.item_index_pos
+    let int item_index_count ← sec.item_index_count
+    let int string_count ← sec.string_count
+    let int max_nodes ← limits.max_nodes
+    let int max_depth ← limits.max_depth
+    let wrapping<u64> max_arity_u64 ↤ limits.max_list_arity
+    mut int pos ← cur.pos
+    mut int nodes ← cur.node_count
+    mut int obs_idx ← cur.obs_idx
+    mut int pending_children ← pending_outer + child_count
+    cur.skip_stack.append(child_count)
+
+    for ∞ while cur.skip_stack.length() ≻ 0 {
+        if pos ≺ stream_pos or pos ≽ stream_end {
+            throw "invalid BFAB hir section (truncated_input): EOF before node token"
+        }
+
+        let int depth ← base_depth + cur.skip_stack.length() - 1
+
+        if has_index and (depth ≡ 1 or depth ≡ 2) {
+            check_item_index(data, stream_pos, item_index_pos, item_index_count, obs_idx, pos)
+            obs_idx ↑
+        }
+
+        nodes ↑
+
+        if nodes ≻ max_nodes then throw "invalid BFAB hir section (limit_exceeded): decoded node count exceeds max_nodes"
+
+        let int opcode ← byte_at(data, pos)
+        pos ↑
+        pending_children ↓
+        mut bool completed ← true
+
+        if opcode ≼ OP_LIST_SMALL_MAX or opcode ≡ OP_LIST_VARINT {
+            mut wrapping<u64> arity_u64 ↤ opcode
+
+            if opcode ≡ OP_LIST_VARINT {
+                read_uleb128(data, pos, stream_end, mut cur)
+                arity_u64 ← cur.uval
+                pos ← cur.pos
+            }
+
+            if arity_u64 ≻ max_arity_u64 then throw "invalid BFAB hir section (limit_exceeded): list arity exceeds max_list_arity"
+
+            if depth ≽ max_depth then throw "invalid BFAB hir section (excessive_depth): nesting exceeds max_depth"
+
+            let int remaining ← stream_end - pos
+            let int arity ↤ arity_u64 ⊥ 0
+
+            if arity ≻ remaining - pending_children then throw "invalid BFAB hir section (child_bounds_exceeded): pending children exceed remaining bytes"
+
+            if arity ≻ 0 {
+                pending_children ← pending_children + arity
+                cur.skip_stack.append(arity)
+                completed ← false
+            }
+        }
+        elif opcode ≽ OP_UINT_SMALL_BASE and opcode ≼ OP_UINT_SMALL_MAX {
+            completed ← true
+        }
+        elif opcode ≽ OP_UINT14_BASE and opcode ≼ OP_UINT14_MAX {
+            if pos ≽ stream_end then throw "invalid BFAB hir section (truncated_input): EOF inside Uint14 operand"
+
+            pos ↑
+        }
+        elif opcode ≽ OP_SYM_INLINE_BASE and opcode ≼ OP_SYM_INLINE_MAX {
+            let int sid ← opcode - OP_SYM_INLINE_BASE
+
+            if sid ≽ string_count then throw "invalid BFAB hir section (string_index_out_of_bounds): SymInline index out of bounds"
+        }
+        elif opcode ≡ OP_SYM_VARINT or opcode ≡ OP_QUOTED_SYM or opcode ≡ OP_STR {
+            read_uleb128(data, pos, stream_end, mut cur)
+            let int ? ← check_str_id(cur.uval, string_count)
+            pos ← cur.pos
+        }
+        elif opcode ≡ OP_UINT_VARINT {
+            read_uleb128(data, pos, stream_end, mut cur)
+            pos ← cur.pos
+        }
+        elif opcode ≡ OP_INT_VARINT {
+            read_sleb128(data, pos, stream_end, mut cur)
+            pos ← cur.pos
+        }
+        elif opcode ≡ OP_FLOAT64 {
+            if stream_end - pos ≺ 8 then throw "invalid BFAB hir section (truncated_input): EOF inside Float64 operand"
+
+            pos ← pos + 8
+        }
+        elif opcode ≽ OP_BOOL_FALSE and opcode ≼ OP_NIL {
+            completed ← true
+        }
+        else {
+            throw "invalid BFAB hir section (invalid_opcode): reserved opcode §"(opcode)
+        }
+
+        if completed {
+            finish_skip_frame(mut cur.skip_stack)
+        }
+    }
+
+    cur.pos ← pos
+    cur.node_count ← nodes
+    cur.obs_idx ← obs_idx
+}
+
+@ public
+fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) → sexp.Tree ⇥ string {
+    let int stream_pos ← sec.stream_pos
+    let int stream_end ← stream_pos + sec.stream_len
+    let int str_offsets_pos ← sec.str_offsets_pos
+    let int str_data_pos ← sec.str_data_pos
+    let int string_count ← sec.string_count
+    let int item_index_pos ← sec.item_index_pos
+    let int item_index_count ← sec.item_index_count
+    let bool has_index ← bfab.has_item_index(sec)
+    let int max_nodes ← limits.max_nodes
+    let int max_depth ← limits.max_depth
+    let wrapping<u64> max_arity_u64 ↤ limits.max_list_arity
+    mut list<sexp.SexpNode> nodes ← []
+    mut list<int> kids ← []
+    mut map<int, bool> quoted_symbols ← empty
+    mut list<string> str_cache ← []
+    mut list<bool> str_loaded ← []
+
+    for exclusive string_count {
+        str_cache.append("")
+        str_loaded.append(false)
+    }
+
+    mut list<string> uint_cache ← []
+    mut list<bool> uint_loaded ← []
+
+    for exclusive UINT_CACHE_SIZE {
+        uint_cache.append("")
+        uint_loaded.append(false)
+    }
+
+    let list<string> small_uints ← make_small_uints()
+    mut int span_node_id ← -1
+    mut int span_str_id ← -1
+    mut int span_op ← -1
+    mut CursorState cur ← CursorState {}
+    mut int pos ← stream_pos
+    mut int node_count ← 0
+    mut int pending_children ← 0
+    mut int obs_idx ← 0
+    mut int depth ← 0
+    mut list<int> stack_first ← []
+    mut list<int> stack_count ← []
+    mut list<int> stack_rem ← []
+
+    for ∞ {
+        if pos ≽ stream_end then throw "invalid BFAB hir section (truncated_input): EOF before completing S-expression"
+
+        if has_index and (depth ≡ 1 or depth ≡ 2) {
+            check_item_index(data, stream_pos, item_index_pos, item_index_count, obs_idx, pos)
+            obs_idx ↑
+        }
+
+        node_count ↑
+
+        if node_count ≻ max_nodes then throw "invalid BFAB hir section (limit_exceeded): decoded node count exceeds max_nodes"
+
+        let int opcode ← byte_at(data, pos)
+        pos ↑
+
+        if depth ≻ 0 {
+            pending_children ↓
+        }
+
+        mut int ready_id ← -1
+
+        if opcode ≽ OP_SYM_INLINE_BASE and opcode ≼ OP_SYM_INLINE_MAX {
+            let int sid ← opcode - OP_SYM_INLINE_BASE
+
+            if sid ≽ string_count then throw "invalid BFAB hir section (string_index_out_of_bounds): SymInline index out of bounds"
+
+            mut string text ← ""
+
+            if str_loaded[sid] {
+                text ← str_cache[sid]
+            }
+            else {
+                text ← decode_str_at(data, str_offsets_pos, str_data_pos, sid)
+                str_cache[sid] ← text
+                str_loaded[sid] ← true
+            }
+
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+        }
+        elif opcode ≼ OP_LIST_SMALL_MAX or opcode ≡ OP_LIST_VARINT {
+            mut wrapping<u64> arity_u64 ↤ opcode
+
+            if opcode ≡ OP_LIST_VARINT {
+                read_uleb128(data, pos, stream_end, mut cur)
+                arity_u64 ← cur.uval
+                pos ← cur.pos
+            }
+
+            if arity_u64 ≻ max_arity_u64 then throw "invalid BFAB hir section (limit_exceeded): list arity exceeds max_list_arity"
+
+            if depth ≽ max_depth then throw "invalid BFAB hir section (excessive_depth): nesting exceeds max_depth"
+
+            let int remaining ← stream_end - pos
+            let int count ↤ arity_u64 ⊥ 0
+
+            if count ≻ remaining - pending_children then throw "invalid BFAB hir section (child_bounds_exceeded): pending children exceed remaining bytes"
+
+            if count ≡ 0 {
+                ready_id ← nodes.length()
+                nodes.append(variant sexp.SexpNode.List { first ← kids.length(), count ← 0 })
+            }
+            else {
+                mut int span_c1 ← -1
+
+                if depth ≻ 0 {
+                    if span_op ≽ 0 and byte_at(data, pos) ≡ span_op {
+                        span_c1 ← pos + 1
+                    }
+                    else {
+                        span_c1 ← match_span_sym(data, pos, stream_end, string_count, str_offsets_pos, str_data_pos, span_str_id)
+                    }
+                }
+
+                if span_c1 ≽ 0 {
+                    if span_str_id ≺ 0 {
+                        let int op_span ← byte_at(data, pos)
+
+                        if op_span ≽ OP_SYM_INLINE_BASE and op_span ≼ OP_SYM_INLINE_MAX {
+                            span_str_id ← op_span - OP_SYM_INLINE_BASE
+                            span_op ← op_span
+                        }
+                    }
+
+                    mut bool fast_done ← false
+
+                    if count ≡ 3 and ¬ has_index and node_count + 3 ≼ max_nodes {
+                        let int span_c2 ← skip_fast_uint(data, span_c1, stream_end)
+
+                        if span_c2 ≽ 0 {
+                            let int span_end ← skip_fast_uint(data, span_c2, stream_end)
+
+                            if span_end ≽ 0 {
+                                pos ← span_end
+                                node_count ← node_count + 3
+                                fast_done ← true
+                            }
+                        }
+                    }
+
+                    if ¬ fast_done {
+                        cur.pos ← pos
+                        cur.node_count ← node_count
+                        cur.obs_idx ← obs_idx
+                        skip_span_children(data, sec, count, depth + 1, pending_children, has_index, limits, mut cur)
+                        pos ← cur.pos
+                        node_count ← cur.node_count
+                        obs_idx ← cur.obs_idx
+                    }
+
+                    if span_node_id ≺ 0 {
+                        let int sym_id ← nodes.length()
+                        nodes.append(variant sexp.SexpNode.Symbol { text ← "span" })
+                        let int first ← kids.length()
+                        kids.append(sym_id)
+                        span_node_id ← nodes.length()
+                        nodes.append(variant sexp.SexpNode.List { first ← first, count ← 1 })
+                    }
+
+                    ready_id ← span_node_id
+                }
+                else {
+                    let int kid_base ← kids.length()
+
+                    for exclusive count {
+                        kids.append(0)
+                    }
+
+                    pending_children ← pending_children + count
+                    stack_first.append(kid_base)
+                    stack_count.append(count)
+                    stack_rem.append(count)
+                    depth ↑
+                    continue
+                }
+            }
+        }
+        elif opcode ≽ OP_UINT_SMALL_BASE and opcode ≼ OP_UINT_SMALL_MAX {
+            let int v ← opcode - OP_UINT_SMALL_BASE
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← small_uints[v] })
+        }
+        elif opcode ≽ OP_UINT14_BASE and opcode ≼ OP_UINT14_MAX {
+            if pos ≽ stream_end then throw "invalid BFAB hir section (truncated_input): EOF inside Uint14 operand"
+
+            let int lo ← byte_at(data, pos)
+            pos ↑
+            let int v ← ((opcode - OP_UINT14_BASE) ⇐ 8) ∨ lo
+            mut string text ← ""
+
+            if v ≺ 16 {
+                text ← small_uints[v]
+            }
+            elif v ≺ UINT_CACHE_SIZE {
+                if uint_loaded[v] {
+                    text ← uint_cache[v]
+                }
+                else {
+                    text ← "§"(v)
+                    uint_cache[v] ← text
+                    uint_loaded[v] ← true
+                }
+            }
+            else {
+                text ← "§"(v)
+            }
+
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+        }
+        elif opcode ≡ OP_SYM_VARINT {
+            read_uleb128(data, pos, stream_end, mut cur)
+            let int sid ← check_str_id(cur.uval, string_count)
+            pos ← cur.pos
+            mut string text ← ""
+
+            if str_loaded[sid] {
+                text ← str_cache[sid]
+            }
+            else {
+                text ← decode_str_at(data, str_offsets_pos, str_data_pos, sid)
+                str_cache[sid] ← text
+                str_loaded[sid] ← true
+            }
+
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+        }
+        elif opcode ≡ OP_QUOTED_SYM {
+            read_uleb128(data, pos, stream_end, mut cur)
+            let int sid ← check_str_id(cur.uval, string_count)
+            pos ← cur.pos
+            mut string text ← ""
+
+            if str_loaded[sid] {
+                text ← str_cache[sid]
+            }
+            else {
+                text ← decode_str_at(data, str_offsets_pos, str_data_pos, sid)
+                str_cache[sid] ← text
+                str_loaded[sid] ← true
+            }
+
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+            quoted_symbols[ready_id] ← true
+        }
+        elif opcode ≡ OP_STR {
+            read_uleb128(data, pos, stream_end, mut cur)
+            let int sid ← check_str_id(cur.uval, string_count)
+            pos ← cur.pos
+            mut string text ← ""
+
+            if str_loaded[sid] {
+                text ← str_cache[sid]
+            }
+            else {
+                text ← decode_str_at(data, str_offsets_pos, str_data_pos, sid)
+                str_cache[sid] ← text
+                str_loaded[sid] ← true
+            }
+
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Str { text ← text })
+        }
+        elif opcode ≡ OP_UINT_VARINT {
+            read_uleb128(data, pos, stream_end, mut cur)
+            let wrapping<u64> uval ← cur.uval
+            pos ← cur.pos
+            mut string text ← ""
+
+            if uval ≺ 16 {
+                text ← small_uints[uval ↦ int ⊥ 0]
+            }
+            else {
+                text ← "§"(uval)
+            }
+
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+        }
+        elif opcode ≡ OP_INT_VARINT {
+            read_sleb128(data, pos, stream_end, mut cur)
+            let i128 ival ← cur.ival
+            pos ← cur.pos
+            let string text ← when ival ≽ 0 then "+§"(ival) else "§"(ival)
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← text })
+        }
+        elif opcode ≡ OP_FLOAT64 {
+            if stream_end - pos ≺ 8 then throw "invalid BFAB hir section (truncated_input): EOF inside Float64 operand"
+
+            throw "unexpected Float64 atom in HIR BFAB section"
+        }
+        elif opcode ≡ OP_BOOL_FALSE {
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← "#false" })
+        }
+        elif opcode ≡ OP_BOOL_TRUE {
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← "#true" })
+        }
+        elif opcode ≡ OP_SHORT_BOOL_FALSE {
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← "#f" })
+        }
+        elif opcode ≡ OP_SHORT_BOOL_TRUE {
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← "#t" })
+        }
+        elif opcode ≡ OP_NIL {
+            ready_id ← nodes.length()
+            nodes.append(variant sexp.SexpNode.Symbol { text ← "#nil" })
+        }
+        else {
+            throw "invalid BFAB hir section (invalid_opcode): reserved opcode §"(opcode)
+        }
+
+        mut int attached ← ready_id
+
+        if depth ≡ 0 {
+            if pos ≺ stream_end then throw "invalid BFAB hir section (trailing_bytes): trailing bytes after root S-expression"
+
+            if has_index and obs_idx ≢ item_index_count {
+                throw "invalid BFAB hir section (invalid_item_index): item_index has extra entries"
+            }
+
+            return sexp.Tree { nodes ← nodes, kids ← kids, root ← attached, quoted_symbols ← quoted_symbols }
+        }
+
+        for ∞ while depth ≻ 0 {
+            let int top ← depth - 1
+            let int first ← stack_first[top]
+            let int count ← stack_count[top]
+            let int rem ← stack_rem[top]
+            kids[first + (count - rem)] ← attached
+
+            if rem ≻ 1 {
+                stack_rem[top] ← rem - 1
+                break
+            }
+
+            let _ ? ← stack_first.remove_last()
+            let _ ? ← stack_count.remove_last()
+            let _ ? ← stack_rem.remove_last()
+            depth ↓
+            attached ← nodes.length()
+            nodes.append(variant sexp.SexpNode.List { first ← first, count ← count })
+
+            if depth ≡ 0 {
+                if pos ≺ stream_end then throw "invalid BFAB hir section (trailing_bytes): trailing bytes after root S-expression"
+
+                if has_index and obs_idx ≢ item_index_count {
+                    throw "invalid BFAB hir section (invalid_item_index): item_index has extra entries"
+                }
+
+                return sexp.Tree { nodes ← nodes, kids ← kids, root ← attached, quoted_symbols ← quoted_symbols }
+            }
+        }
+    }
+
+    throw "invalid BFAB hir section (truncated_input): EOF before completing S-expression"
+}
