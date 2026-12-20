@@ -1673,3 +1673,60 @@ fn v2_status_is_read_only_and_clean_all_sweeps_unexpected_entries_preserving_loc
     assert_eq!(after.heads_count, 0);
     assert_eq!(after.other_entries_count, 0);
 }
+
+#[test]
+fn reserve_budget_evicts_unreferenced_generation_to_admit_incoming_headroom() {
+    let (_dir, store) = make_v2_store();
+    let pkg = app_package();
+    let route = V2HeadRoute::wasm_build();
+
+    let payload_old = vec![b'a'; 800];
+    let art_old = make_artifact_v2(
+        &store,
+        &pkg,
+        "src/old.fab",
+        hir_profile(),
+        b"old-gen",
+        &payload_old,
+    );
+    let manifest_old = build_manifest(&pkg, b"in-old", vec![art_old], Vec::new());
+    let old_gen_id = store
+        .commit_generation_for(&route, &manifest_old)
+        .expect("commit old")
+        .generation_id;
+
+    let art_new = make_artifact_v2(
+        &store,
+        &pkg,
+        "src/new.fab",
+        hir_profile(),
+        b"new-gen",
+        b"tiny",
+    );
+    let manifest_new = build_manifest(&pkg, b"in-new", vec![art_new], Vec::new());
+    store
+        .commit_generation_for(&route, &manifest_new)
+        .expect("commit new");
+
+    let current_bytes = store.measure_bytes_if_exists().expect("measure");
+    let incoming_bytes = 600u64;
+    // Budget fits current_bytes on its own, but requires evicting the unreferenced old generation
+    // to admit `incoming_bytes`.
+    let budget = StorageBudget::new(current_bytes + 200, Duration::ZERO);
+    assert!(current_bytes <= budget.max_bytes);
+    assert!(current_bytes + incoming_bytes > budget.max_bytes);
+
+    let reservation = store
+        .reserve_budget(budget, incoming_bytes, &[route])
+        .expect("reserve_budget must evict unreferenced entries to fit incoming_bytes");
+    assert_eq!(reservation.reserved_bytes(), incoming_bytes);
+    reservation.release();
+
+    assert!(
+        !store
+            .generation_path(&old_gen_id)
+            .expect("gen path")
+            .exists(),
+        "unreferenced generation manifest should have been evicted to make headroom"
+    );
+}
