@@ -26,6 +26,8 @@ pub(super) struct AnalysisCounts {
     pub(super) modules_analyzed: u64,
     /// Local package modules satisfied by a pre-decoded portable HIR unit.
     pub(super) modules_reused_portable: u64,
+    /// Local package modules skipped without running frontend semantic analysis (`#339`).
+    pub(super) modules_skipped_frontend: u64,
     /// Distinct provider-carriage entries minted through `provider_unit_for_*`.
     pub(super) provider_units_minted: u64,
     /// Library module interfaces analyzed from source on a library-cache miss.
@@ -38,6 +40,7 @@ impl AnalysisCounts {
     fn absorb(&mut self, observed: radix::program::analyze::phase_counts::AnalysisPhaseCounts) {
         self.modules_analyzed += observed.modules_analyzed;
         self.modules_reused_portable += observed.modules_reused_portable;
+        self.modules_skipped_frontend += observed.modules_skipped_frontend;
         self.provider_units_minted += observed.provider_units_minted;
         self.library_interfaces_analyzed += observed.library_interfaces_analyzed;
         self.library_interfaces_reused_portable += observed.library_interfaces_reused_portable;
@@ -53,6 +56,8 @@ pub(super) struct PrepareCounts {
     pub(super) modules_analyzed: u64,
     /// Local package modules satisfied by a pre-decoded portable HIR unit during preparation.
     pub(super) modules_reused_portable: u64,
+    /// Local package modules skipped without running frontend semantic analysis (`#339`).
+    pub(super) modules_skipped_frontend: u64,
     /// Distinct provider-carriage entries minted during preparation.
     pub(super) provider_units_minted: u64,
     /// Library module interfaces analyzed from source during preparation.
@@ -73,6 +78,7 @@ impl PrepareCounts {
     fn absorb(&mut self, observed: radix::program::analyze::phase_counts::AnalysisPhaseCounts) {
         self.modules_analyzed += observed.modules_analyzed;
         self.modules_reused_portable += observed.modules_reused_portable;
+        self.modules_skipped_frontend += observed.modules_skipped_frontend;
         self.provider_units_minted += observed.provider_units_minted;
         self.library_interfaces_analyzed += observed.library_interfaces_analyzed;
         self.library_interfaces_reused_portable += observed.library_interfaces_reused_portable;
@@ -132,6 +138,10 @@ pub(super) struct IrCacheCounts {
     /// Number of individual module transport documents reused directly from a pinned cache
     /// generation after fresh package analysis (`#338`).
     pub(super) transport_modules_reused: u64,
+    /// Number of frontend-skip attempts that fell back conservatively to full analysis (`#339`).
+    pub(super) frontend_skip_fallbacks: u64,
+    /// Last structured frontend-skip fallback reason observed, if any (`#339`).
+    pub(super) last_frontend_skip_reason: Option<String>,
     /// Number of validated whole-package generations newly committed on a cold miss.
     pub(super) generations_published: u64,
     /// Cache payload and admission blobs newly written or replaced atomically.
@@ -259,6 +269,16 @@ fn update(f: impl FnOnce(&mut PhaseCountsReport)) {
 
 pub(super) fn set_package_mode(package_mode: bool) {
     update(|report| report.package_mode = Some(package_mode));
+}
+
+#[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
+pub(super) fn absorb_preflight(
+    observed: radix::program::analyze::phase_counts::AnalysisPhaseCounts,
+) {
+    update(|report| {
+        report.preflight.analyses += 1;
+        report.preflight.absorb(observed);
+    });
 }
 
 pub(super) fn measure_preflight<T>(f: impl FnOnce() -> T) -> T {
@@ -396,6 +416,15 @@ pub(super) fn record_ir_cache_miss(reason: impl Into<String>) {
 #[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
 pub(super) fn record_ir_cache_transport_reused() {
     update(|report| report.ir_cache.transport_modules_reused += 1);
+}
+
+#[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
+pub(super) fn record_ir_cache_frontend_skip_fallback(reason: impl Into<String>) {
+    let reason = reason.into();
+    update(|report| {
+        report.ir_cache.frontend_skip_fallbacks += 1;
+        report.ir_cache.last_frontend_skip_reason = Some(reason);
+    });
 }
 
 #[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]

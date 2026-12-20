@@ -18,6 +18,7 @@ fn disabled_collector_records_nothing_and_leaves_status_untouched() {
     record_ir_cache_hit();
     record_ir_cache_miss("cold");
     record_ir_cache_transport_reused();
+    record_ir_cache_frontend_skip_fallback("source changed");
     record_ir_cache_published();
     record_ir_cache_blobs(2, 1, 0);
     assert_eq!(finish_if_active(0), 0);
@@ -44,6 +45,7 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
         set_ir_cache_enabled(true);
         record_ir_cache_miss("no cached generation");
         record_ir_cache_transport_reused();
+        record_ir_cache_frontend_skip_fallback("fallback test");
         record_ir_cache_published();
         record_ir_cache_blobs(3, 1, 1);
         preflight_val + prepare_val
@@ -75,6 +77,11 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     assert_eq!(report.ir_cache.exact_hits, 0);
     assert_eq!(report.ir_cache.exact_misses, 1);
     assert_eq!(report.ir_cache.transport_modules_reused, 1);
+    assert_eq!(report.ir_cache.frontend_skip_fallbacks, 1);
+    assert_eq!(
+        report.ir_cache.last_frontend_skip_reason.as_deref(),
+        Some("fallback test")
+    );
     assert_eq!(report.ir_cache.generations_published, 1);
     assert_eq!(report.ir_cache.blobs_written, 3);
     assert_eq!(report.ir_cache.blobs_deduped, 1);
@@ -96,7 +103,14 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     assert_eq!(json["ir_cache"]["exact_hits"], 0);
     assert_eq!(json["ir_cache"]["exact_misses"], 1);
     assert_eq!(json["ir_cache"]["transport_modules_reused"], 1);
+    assert_eq!(json["ir_cache"]["frontend_skip_fallbacks"], 1);
+    assert_eq!(
+        json["ir_cache"]["last_frontend_skip_reason"],
+        "fallback test"
+    );
     assert_eq!(json["ir_cache"]["generations_published"], 1);
+    assert_eq!(json["preflight"]["modules_skipped_frontend"], 0);
+    assert_eq!(json["prepare"]["modules_skipped_frontend"], 0);
     assert_eq!(json["ir_cache"]["blobs_written"], 3);
     assert_eq!(json["ir_cache"]["blobs_deduped"], 1);
     assert_eq!(json["ir_cache"]["blobs_replaced_corrupt"], 1);

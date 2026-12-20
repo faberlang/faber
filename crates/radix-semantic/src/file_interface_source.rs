@@ -48,6 +48,12 @@ impl DeviceSourceBodies {
         self.helpers.is_empty() && self.kernels.is_empty()
     }
 
+    /// Returns `true` when any `@ nucleum` kernel source body was attested.
+    #[must_use]
+    pub fn has_kernels(&self) -> bool {
+        !self.kernels.is_empty()
+    }
+
     /// Bind evidence to a freshly extracted interface and its actual source-link candidate.
     /// Call only on the producer's own analyzed module and with an authoritative link edge;
     /// do not use consumer-side signature stubs, facades, or a detached snapshot as a provider.
