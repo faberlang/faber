@@ -1,0 +1,5 @@
+Fixture: charon_alignment_fixture
+Origin: First-party synthetic test fixture in faberlang/faber (fixtures/charon/alignment).
+Upstream dependencies: none (zero external crates.io dependencies).
+License: Dual-licensed under Apache-2.0 OR MIT, matching the repository license.
+Toolchain reference: Charon 0.1.343 (nightly-2026.12.19), rustc nightly-2026-11-25.

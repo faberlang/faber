@@ -1,0 +1,507 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end validation harness for Issue #453 (Epic #430 Wave 8):
+# "Charon — Validate translated Mach-O alignment inside a disposable emitter"
+#
+# Runs completely outside the real `emitters/isa/` package:
+# 1. Stages `tools/charon-import/src/*.fab` into a temp directory and executes
+#    `alignment_import.import_alignment_package` over the pinned Charon 0.1.343
+#    `fixtures/charon/alignment/` fixture to emit a verified standalone
+#    `build.kind = "lib"` Faber package (`charon-align-lib`).
+# 2. Compiles BOTH a live `rustc -C overflow-checks=yes` binary against
+#    `fixtures/charon/alignment/src/lib.rs` AND a native `faber build --target clif`
+#    driver importing `charon-align-lib:generated`:
+#    - Differential validation across 65,538 valid cases:
+#      0..=1023 offsets x 1..=32 alignments x 2 widths (65,536) + 2 near-limit
+#      cases (`u32`: 4294967264, 32; `u64`: 18446744073709551584, 32), compared
+#      against both Rust and an independent round-up calculation.
+#    - Four separate trap controls (u32/u64 zero divisor + u32/u64 overflow),
+#      proving both Rust and native Faber CLIF trap with `execution_failure`.
+# 3. Verifies a checked width adapter for `align_up(int v, int align) -> int`
+#    rejects negative offset, negative alignment, zero alignment, and > u32::MAX.
+# 4. Copies `emitters/isa/` into two disposable temp directories (original and
+#    modified, where only the disposable `src/macho.fab` calls the imported
+#    `align_up_u32` library behind the checked width adapter). Builds both
+#    binaries via `faber build --target clif` and compares ARM64 Mach-O bytes
+#    for 4 object pairs:
+#    - `add-checked.lir` (`--opt none`, `--opt basic`)
+#    - `multi_arith.lir` multi-function LIR with internal call (`--opt none`, `--opt basic`)
+# 5. Runs `emitters/isa/tests/verify.py` with `ISA=<modified disposable binary>`.
+# 6. Links and executes the emitted ARM64 `multi_arith.o` on this macOS ARM64
+#    host (or explicitly skips if not running on darwin/arm64).
+# 7. Writes a structured JSON evidence receipt and cleans up temp staging dirs.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+const string FAILURE_CLASS_EXECUTION = "execution_failure"
+
+const string PKG_NAME = "charon-align-lib"
+
+const int EXPECTED_VALID_CASES = 65538
+
+const int EXPECTED_OBJECT_PAIRS = 4
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+class ByteCompare {
+    let string fixture_name
+    let string opt_mode
+    let int orig_bytes
+    let int mod_bytes
+    let int first_diff_offset
+    let bool identical
+}
+
+fn require_true(bool cond, string label) → void {
+    if ¬ cond then panic "ASSERTION FAILED: §"(label)
+}
+
+fn require_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected §, got §)"(label, expected, actual)
+}
+
+fn require_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected `§`, got `§`)"(label, expected, actual)
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        panic "failed to read `§`: §"(path, err)
+    }
+}
+
+fn write_text(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        panic "failed to write `§`: §"(path, err)
+    }
+}
+
+fn write_bytes(string path, lb8 data) → void {
+    do {
+        fs.write_bytes(path, data)
+    }
+    catch err {
+        panic "failed to write bytes `§`: §"(path, err)
+    }
+}
+
+fn make_dir(string path) → void {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        panic "failed to create dir `§`: §"(path, err)
+    }
+}
+
+fn copy_file(string src_path, string dst_path) → void {
+    do {
+        fs.copy(src_path, dst_path)
+    }
+    catch err {
+        panic "failed to copy `§` -> `§`: §"(src_path, dst_path, err)
+    }
+}
+
+fn run_cmd(list<string> argv, string ∪ none cwd_dir) → RunResult {
+    do {
+        mut value raw ← null
+
+        if cwd_dir ≢ null {
+            raw ← process.capture_with(argv, process.CaptureOptions { cwd ← cwd_dir, timeout_ms ← 180000 })
+        }
+        else {
+            raw ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 180000 })
+        }
+
+        return RunResult { status ← value.get(raw, "status") ↦ int ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
+    }
+    catch err {
+        panic "command failed to spawn (`§`): §"(argv.join(" "), err)
+    }
+}
+
+fn run_cmd_env(list<string> argv, string cwd_dir, map<string, string> extra_env) → RunResult {
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { cwd ← cwd_dir, env ← extra_env, timeout_ms ← 180000 })
+        return RunResult { status ← value.get(raw, "status") ↦ int ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
+    }
+    catch err {
+        panic "command failed to spawn (`§`): §"(argv.join(" "), err)
+    }
+}
+
+fn run_cmd_stdin_bytes(list<string> argv, string input_text, string out_path) → lb8 {
+    let string in_tmp ← "§.stdin.tmp"(out_path)
+    write_text(in_tmp, input_text)
+    let string sh_cmd ← "\"$@\" < \"§\" > \"§\""(in_tmp, out_path)
+    mut list<string> full_argv ← ["/bin/sh", "-c", sh_cmd, "sh"]
+
+    for from argv let a {
+        full_argv.append(a)
+    }
+
+    let RunResult res ← run_cmd(full_argv, null)
+    let void ? ← fs.delete(in_tmp) ⊥ pass
+
+    if res.status ≢ 0 {
+        panic "ISA emit failed (status §): §"(res.status, res.stderr)
+    }
+
+    do {
+        return fs.read_bytes(out_path)
+    }
+    catch err {
+        panic "failed to read emitted object `§`: §"(out_path, err)
+    }
+}
+
+fn find_binary(string tool) → string {
+    let RunResult res ← run_cmd(["/usr/bin/env", "which", tool], null)
+    let string out ← res.stdout.trim()
+    require_true(res.status ≡ 0 and out.length() ≻ 0, "locate binary `§`"(tool))
+    return out
+}
+
+fn copy_dir_flat(string src_dir, string dst_dir) → void {
+    make_dir(dst_dir)
+
+    do {
+        let list<string> entries ← fs.list_dir(src_dir)
+
+        for from entries let name {
+            let string s ← fs.join([src_dir, name])
+            let string d ← fs.join([dst_dir, name])
+
+            if fs.is_directory(s) {
+                copy_dir_flat(s, d)
+            }
+            else {
+                copy_file(s, d)
+            }
+        }
+    }
+    catch err {
+        panic "failed to copy dir `§` -> `§`: §"(src_dir, dst_dir, err)
+    }
+}
+
+fn find_first_diff(lb8 a, lb8 b) → int {
+    let int min_len ← a.length() ⊓ b.length()
+
+    for exclusive min_len let i {
+        if a[i] ≢ b[i] then return i
+    }
+
+    if a.length() ≢ b.length() then return min_len
+
+    return -1
+}
+
+fn stage_and_import_alignment(string repo_root, string work_dir, string faber_bin) → map<string, value> {
+    let string import_stage ← fs.join([work_dir, "import-stage"])
+    let string stage_src ← fs.join([import_stage, "src"])
+    make_dir(import_stage)
+    make_dir(stage_src)
+    copy_dir_flat(fs.join([repo_root, "tools", "charon-import", "src"]), stage_src)
+    write_text(fs.join([import_stage, "faber.toml"]), «[package]↵name = "align-import-runner"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "runner.fab"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»)
+    let string llbc_path ← fs.join([repo_root, "fixtures", "charon", "alignment", "alignment.llbc.json"])
+    let string rec_path ← fs.join([repo_root, "fixtures", "charon", "alignment", "provenance.json"])
+    let string pkg_dest ← fs.join([work_dir, PKG_NAME])
+    let string report_out ← fs.join([work_dir, "alignment-import-summary.json"])
+    let string runner_code ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:fs"↵import from "norma:json"↵import from "norma:value"↵import from "./alignment_import"↵import from "./package_emit"↵↵main {↵    let alignment_import.AlignmentImportRequest req ← alignment_import.AlignmentImportRequest { package_name ← "» + PKG_NAME + «", dest ← "» + pkg_dest + «", input_path ← "» + llbc_path + «", record_path ← "» + rec_path + «", roots ← ["charon_alignment_fixture::align_up_u32", "charon_alignment_fixture::align_up_u64"], locale ← "en", max_bytes ← 67108864, max_depth ← 256, faber_bin ← "» + faber_bin + «" }↵    let alignment_import.AlignmentImportResult res ← alignment_import.import_alignment_package(req)↵    if ¬ res.ok {↵        let string msg ← when res.error ≢ null then res.error.message else "unknown import error"↵        panic "alignment import failed: §"(msg)↵    }↵    mut list<value> discharged ← []↵    for from res.discharged_panic_helpers let h {↵        discharged.append(h ↦ value)↵    }↵    mut list<value> root_ids ← []↵    for from res.resolved_root_ids let r {↵        root_ids.append(r ↦ value)↵    }↵    mut map<string, value> doc ← empty↵    doc["ok"] ← true ↦ value↵    doc["package_name"] ← "» + PKG_NAME + «" ↦ value↵    doc["dest"] ← "» + pkg_dest + «" ↦ value↵    doc["raw_blocker_count"] ← res.raw_blocker_count ↦ value↵    doc["discharged_panic_helpers"] ← discharged ↦ value↵    doc["admission_refusal_count"] ← res.admission_refusal_count ↦ value↵    doc["admission_admitted"] ← res.admission_admitted ↦ value↵    doc["resolved_root_ids"] ← root_ids ↦ value↵    if res.emitted ≢ null {↵        let package_emit.EmitResult em ← res.emitted↵        doc["report_sha256"] ← em.report_sha256 ↦ value↵    }↵    do {↵        fs.write_file("» + report_out + «", json.stringify(doc ↦ json))↵    }↵    catch err {↵        panic "failed to write import summary: §"(err)↵    }↵}↵»
+    write_text(fs.join([stage_src, "runner.fab"]), runner_code)
+    let RunResult run_res ← run_cmd(["fsh", fs.join([stage_src, "runner.fab"])], import_stage)
+
+    if run_res.status ≢ 0 {
+        panic "alignment_import runner failed (status §):\nstdout: §\nstderr: §"(run_res.status, run_res.stdout, run_res.stderr)
+    }
+
+    require_true(fs.exists(fs.join([pkg_dest, "faber.toml"])), "emitted package faber.toml exists")
+    require_true(fs.exists(fs.join([pkg_dest, "src", "generated.fab"])), "emitted package src/generated.fab exists")
+    require_true(fs.exists(fs.join([pkg_dest, "import-report.json"])), "emitted package import-report.json exists")
+    let string manifest_text ← read_text(fs.join([pkg_dest, "faber.toml"]))
+    require_true(manifest_text.contains("kind = \"lib\""), "emitted package has build.kind = \"lib\"")
+    let string gen_text ← read_text(fs.join([pkg_dest, "src", "generated.fab"]))
+    require_true(gen_text.contains("trapping<u32>"), "generated code uses trapping<u32>")
+    require_true(gen_text.contains("trapping<u64>"), "generated code uses trapping<u64>")
+    require_true(gen_text.contains("remainder by zero"), "generated code has remainder by zero guard")
+    let string sum_raw ← read_text(report_out)
+
+    do {
+        let json sum_doc ← json.parse(sum_raw)
+        let value sum_val ← sum_doc ↦ value
+        mut map<string, value> out ← empty
+        out["pkg_dest"] ← pkg_dest ↦ value
+        out["raw_blocker_count"] ← value.get(sum_val, "raw_blocker_count")
+        out["admission_refusal_count"] ← value.get(sum_val, "admission_refusal_count")
+        out["admission_admitted"] ← value.get(sum_val, "admission_admitted")
+        out["report_sha256"] ← value.get(sum_val, "report_sha256")
+        out["resolved_root_ids"] ← value.get(sum_val, "resolved_root_ids")
+        out["discharged_panic_helpers"] ← value.get(sum_val, "discharged_panic_helpers")
+        return out
+    }
+    catch err {
+        panic "failed to parse import summary JSON: §"(err)
+    }
+}
+
+fn build_rust_diff_driver(string repo_root, string work_dir, string rustc_bin) → string {
+    let string rust_dir ← fs.join([work_dir, "rust-diff"])
+    make_dir(rust_dir)
+    let string lib_rs ← read_text(fs.join([repo_root, "fixtures", "charon", "alignment", "src", "lib.rs"]))
+    let string main_rs ← «§↵fn ref_align_u32(offset: u32, align: u32) -> u32 {↵    let rem = offset % align;↵    if rem == 0 { offset } else { offset + (align - rem) }↵}↵fn ref_align_u64(offset: u64, align: u64) -> u64 {↵    let rem = offset % align;↵    if rem == 0 { offset } else { offset + (align - rem) }↵}↵fn main() {↵    let args: Vec<String> = std::env::args().collect();↵    let mode = args.get(1).map(|s| s.as_str()).unwrap_or("valid");↵    match mode {↵        "valid" => {↵            let mut count: u64 = 0;↵            let mut checksum: u64 = 0;↵            for off in 0u32..=1023u32 {↵                for al in 1u32..=32u32 {↵                    let got = align_up_u32(off, al);↵                    let exp = ref_align_u32(off, al);↵                    assert_eq!(got, exp, "u32 mismatch at ({}, {})", off, al);↵                    checksum = checksum.wrapping_mul(1315423911).wrapping_add(got as u64);↵                    count += 1;↵                }↵            }↵            for off in 0u64..=1023u64 {↵                for al in 1u64..=32u64 {↵                    let got = align_up_u64(off, al);↵                    let exp = ref_align_u64(off, al);↵                    assert_eq!(got, exp, "u64 mismatch at ({}, {})", off, al);↵                    checksum = checksum.wrapping_mul(1315423911).wrapping_add(got);↵                    count += 1;↵                }↵            }↵            let near32 = align_up_u32(4294967264u32, 32u32);↵            assert_eq!(near32, 4294967264u32);↵            checksum = checksum.wrapping_mul(1315423911).wrapping_add(near32 as u64);↵            count += 1;↵            let near64 = align_up_u64(18446744073709551584u64, 32u64);↵            assert_eq!(near64, 18446744073709551584u64);↵            checksum = checksum.wrapping_mul(1315423911).wrapping_add(near64);↵            count += 1;↵            println!("count={} checksum={} near32={} near64={}", count, checksum, near32, near64);↵        }↵        "u32_div0" => { println!("{}", align_up_u32(10, 0)); }↵        "u64_div0" => { println!("{}", align_up_u64(10, 0)); }↵        "u32_ovf" => { println!("{}", align_up_u32(4294967295u32, 16u32)); }↵        "u64_ovf" => { println!("{}", align_up_u64(18446744073709551615u64, 16u64)); }↵        _ => { std::process::exit(64); }↵    }↵}↵»(lib_rs)
+    let string src_path ← fs.join([rust_dir, "main.rs"])
+    let string bin_path ← fs.join([rust_dir, "rust_align_driver"])
+    write_text(src_path, main_rs)
+    let RunResult build ← run_cmd([rustc_bin, "--edition", "2021", "-C", "overflow-checks=yes", src_path, "-o", bin_path], rust_dir)
+
+    if build.status ≢ 0 {
+        panic "rustc build failed (status §): §"(build.status, build.stderr)
+    }
+
+    return bin_path
+}
+
+fn build_faber_diff_driver(string pkg_dest, string work_dir, string faber_bin) → string {
+    let string drv_dir ← fs.join([work_dir, "faber-diff"])
+    let string drv_src ← fs.join([drv_dir, "src"])
+    let string libhome ← fs.join([drv_dir, "libhome"])
+    let string pkg_dst ← fs.join([libhome, PKG_NAME])
+    make_dir(drv_dir)
+    make_dir(drv_src)
+    make_dir(libhome)
+    copy_dir_flat(pkg_dest, pkg_dst)
+    write_text(fs.join([drv_dir, "faber.toml"]), «[package]↵name = "faber-align-driver"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»)
+    let string main_fab ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:process"↵import from "» + PKG_NAME + «:generated" let align_lib↵↵fn ref_align_u32(u32 offset, u32 align) → u32 {↵    let u32 rem ← offset % align↵    if rem ≡ 0 then return offset↵    return offset + (align - rem)↵}↵↵fn ref_align_u64(u64 offset, u64 align) → u64 {↵    let u64 rem ← offset % align↵    if rem ≡ 0 then return offset↵    return offset + (align - rem)↵}↵↵fn adapter_align_up_u32(int v, int align) → int {↵    if v ≺ 0 or v ≻ 4294967295 then panic "align_up offset out of u32 range"↵    if align ≼ 0 or align ≻ 4294967295 then panic "align_up align out of u32 range"↵    let u32 ov ↤ v ⊥ 0↵    let u32 av ↤ align ⊥ 0↵    let u32 res ← align_lib.align_up_u32(ov, av)↵    let int out ↤ res ⊥ 0↵    return out↵}↵↵main {↵    let list<string> args ← process.argv()↵    let string mode ← when args.length() ≻ 0 then args[0] else "valid"↵    if mode ≡ "valid" {↵        mut u64 count ← 0↵        mut wrapping<u64> checksum ← 0↵        for range 0 … 1023 let off_i {↵            let u32 off ↤ off_i ⊥ 0↵            for range 1 … 32 let al_i {↵                let u32 al ↤ al_i ⊥ 0↵                let u32 got ← align_lib.align_up_u32(off, al)↵                let u32 exp ← ref_align_u32(off, al)↵                if got ≢ exp then panic "u32 mismatch"↵                let u64 g64 ↤ got ⊥ 0↵                checksum ← checksum * 1315423911 + g64↵                count ← count + 1↵            }↵        }↵        for range 0 … 1023 let off_i {↵            let u64 off ↤ off_i ⊥ 0↵            for range 1 … 32 let al_i {↵                let u64 al ↤ al_i ⊥ 0↵                let u64 got ← align_lib.align_up_u64(off, al)↵                let u64 exp ← ref_align_u64(off, al)↵                if got ≢ exp then panic "u64 mismatch"↵                checksum ← checksum * 1315423911 + got↵                count ← count + 1↵            }↵        }↵        let u32 near32_off ← 4294967264↵        let u32 near32_al ← 32↵        let u32 near32 ← align_lib.align_up_u32(near32_off, near32_al)↵        if near32 ≢ 4294967264 then panic "near32 mismatch"↵        let u64 n32_64 ↤ near32 ⊥ 0↵        checksum ← checksum * 1315423911 + n32_64↵        count ← count + 1↵        let u64 near64_off ← 18446744073709551584↵        let u64 near64_al ← 32↵        let u64 near64 ← align_lib.align_up_u64(near64_off, near64_al)↵        if near64 ≢ 18446744073709551584 then panic "near64 mismatch"↵        checksum ← checksum * 1315423911 + near64↵        count ← count + 1↵        let void ? ← console.write_line("count=§ checksum=§ near32=§ near64=§"(count, checksum, near32, near64)) ⊥ pass↵    }↵    elif mode ≡ "u32_div0" {↵        let u32 z ← 0↵        let u32 v ← 10↵        let void ? ← console.write_line("§"(align_lib.align_up_u32(v, z))) ⊥ pass↵    }↵    elif mode ≡ "u64_div0" {↵        let u64 z ← 0↵        let u64 v ← 10↵        let void ? ← console.write_line("§"(align_lib.align_up_u64(v, z))) ⊥ pass↵    }↵    elif mode ≡ "u32_ovf" {↵        let u32 v ← 4294967295↵        let u32 a ← 16↵        let void ? ← console.write_line("§"(align_lib.align_up_u32(v, a))) ⊥ pass↵    }↵    elif mode ≡ "u64_ovf" {↵        let u64 v ← 18446744073709551615↵        let u64 a ← 16↵        let void ? ← console.write_line("§"(align_lib.align_up_u64(v, a))) ⊥ pass↵    }↵    elif mode ≡ "adapter_neg_v" {↵        let void ? ← console.write_line("§"(adapter_align_up_u32(-1, 8))) ⊥ pass↵    }↵    elif mode ≡ "adapter_neg_a" {↵        let void ? ← console.write_line("§"(adapter_align_up_u32(8, -4))) ⊥ pass↵    }↵    elif mode ≡ "adapter_zero_a" {↵        let void ? ← console.write_line("§"(adapter_align_up_u32(8, 0))) ⊥ pass↵    }↵    elif mode ≡ "adapter_oob_v" {↵        let void ? ← console.write_line("§"(adapter_align_up_u32(4294967296, 8))) ⊥ pass↵    }↵    else {↵        process.exit_process(64)↵    }↵}↵»
+    write_text(fs.join([drv_src, "main.fab"]), main_fab)
+    let string out_dir ← fs.join([work_dir, "faber-diff-out"])
+    let RunResult build ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", out_dir, drv_dir], work_dir)
+
+    if build.status ≢ 0 {
+        panic "faber diff driver build failed (status §):\nstdout: §\nstderr: §"(build.status, build.stdout, build.stderr)
+    }
+
+    return fs.join([out_dir, "faber-align-driver"])
+}
+
+fn build_disposable_isa_emitters(string repo_root, string pkg_dest, string work_dir, string faber_bin) → list<string> {
+    let string isa_src_repo ← fs.join([repo_root, "emitters", "isa"])
+    let string orig_dir ← fs.join([work_dir, "isa-orig"])
+    let string mod_dir ← fs.join([work_dir, "isa-mod"])
+    copy_dir_flat(isa_src_repo, orig_dir)
+    copy_dir_flat(isa_src_repo, mod_dir)
+    let string libhome ← fs.join([mod_dir, "libhome"])
+    make_dir(libhome)
+    copy_dir_flat(pkg_dest, fs.join([libhome, PKG_NAME]))
+    let string orig_toml ← read_text(fs.join([mod_dir, "faber.toml"]))
+    let string mod_toml ← orig_toml.replace("entry = \"main.fab\"", "entry = \"main.fab\"\nlibrary_home = \"libhome\"")
+    require_true(mod_toml ≢ orig_toml, "patched disposable isa-mod faber.toml with library_home")
+    write_text(fs.join([mod_dir, "faber.toml"]), mod_toml)
+    let string macho_path ← fs.join([mod_dir, "src", "macho.fab"])
+    let string orig_macho ← read_text(macho_path)
+    let string with_import ← orig_macho.replace("const int MH_MAGIC_64 = 0xfeedfacf", "import from \"§:generated\" let align_lib\n\nconst int MH_MAGIC_64 = 0xfeedfacf"(PKG_NAME))
+    let string old_align ← "fn align_up(int v, int align) → int {\n    let int rem ← v % align\n\n    if rem ≡ 0 ∴ v\n\n    return v + (align - rem)\n}"
+    let string new_align ← "fn align_up(int v, int align) → int {\n    if v ≺ 0 or v ≻ 4294967295 then panic \"macho align_up offset out of u32 range\"\n\n    if align ≼ 0 or align ≻ 4294967295 then panic \"macho align_up align out of u32 range\"\n\n    let u32 ov ↤ v ⊥ 0\n    let u32 av ↤ align ⊥ 0\n    let u32 res ← align_lib.align_up_u32(ov, av)\n    let int out ↤ res ⊥ 0\n    return out\n}"
+    let string mod_macho ← with_import.replace(old_align, new_align)
+    require_true(mod_macho ≢ with_import and mod_macho.contains("align_lib.align_up_u32"), "patched disposable isa-mod src/macho.fab")
+    write_text(macho_path, mod_macho)
+    let string orig_out ← fs.join([work_dir, "isa-orig-out"])
+    let string mod_out ← fs.join([work_dir, "isa-mod-out"])
+    let RunResult b_orig ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", orig_out, orig_dir], work_dir)
+
+    if b_orig.status ≢ 0 {
+        panic "isa-orig build failed (status §):\n§\n§"(b_orig.status, b_orig.stdout, b_orig.stderr)
+    }
+
+    let RunResult b_mod ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", mod_out, mod_dir], work_dir)
+
+    if b_mod.status ≢ 0 {
+        panic "isa-mod build failed (status §):\n§\n§"(b_mod.status, b_mod.stdout, b_mod.stderr)
+    }
+
+    return [fs.join([orig_out, "faber-emit-isa"]), fs.join([mod_out, "faber-emit-isa"])]
+}
+
+fn verify_executed_macho(lb8 multi_obj, string work_dir) → map<string, value> {
+    mut map<string, value> info ← empty
+    let RunResult uname_s ← run_cmd(["uname", "-s"], null)
+    let RunResult uname_m ← run_cmd(["uname", "-m"], null)
+    let string os_name ← uname_s.stdout.trim()
+    let string arch_name ← uname_m.stdout.trim()
+    info["os"] ← os_name ↦ value
+    info["arch"] ← arch_name ↦ value
+
+    if os_name ≢ "Darwin" or arch_name ≢ "arm64" {
+        info["executed"] ← false ↦ value
+        info["skip_reason"] ← "host is §/§; execution requires Darwin/arm64"(os_name, arch_name) ↦ value
+        return info
+    }
+
+    let string exec_dir ← fs.join([work_dir, "exec-macho"])
+    make_dir(exec_dir)
+    let string obj_path ← fs.join([exec_dir, "multi_arith.o"])
+    let string harness_c ← fs.join([exec_dir, "harness.c"])
+    let string exe_path ← fs.join([exec_dir, "harness"])
+    write_bytes(obj_path, multi_obj)
+    write_text(harness_c, "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\nvoid faber_rt_v1_trap(int64_t code, int64_t site) { fprintf(stderr, \"trap %lld at %lld\\n\", (long long)code, (long long)site); abort(); }\nextern int64_t double_and_add(int64_t a, int64_t b);\nint main(void) { printf(\"%lld\\n\", (long long)double_and_add(19, 4)); return 0; }\n")
+    let RunResult cc_res ← run_cmd(["cc", harness_c, obj_path, "-o", exe_path], exec_dir)
+
+    if cc_res.status ≢ 0 {
+        panic "failed to link emitted ARM64 Mach-O object (status §): §"(cc_res.status, cc_res.stderr)
+    }
+
+    let RunResult run_res ← run_cmd([exe_path], exec_dir)
+    require_eq_int(run_res.status, 0, "executed ARM64 Mach-O harness exit status")
+    require_eq_str(run_res.stdout.trim(), "42", "executed ARM64 Mach-O double_and_add(19, 4)")
+    info["executed"] ← true ↦ value
+    info["symbol"] ← "double_and_add" ↦ value
+    info["inputs"] ← [19 ↦ value, 4 ↦ value] ↦ value
+    info["result"] ← 42 ↦ value
+    return info
+}
+
+fn build_trap_report_entry(string case_name, RunResult rust_r, RunResult faber_r) → value {
+    let string r_cls ← when rust_r.status ≡ 0 then "ok" else FAILURE_CLASS_EXECUTION
+    let string f_cls ← when faber_r.status ≡ 0 then "ok" else FAILURE_CLASS_EXECUTION
+    require_eq_str(r_cls, FAILURE_CLASS_EXECUTION, "rust trap §"(case_name))
+    require_eq_str(f_cls, FAILURE_CLASS_EXECUTION, "faber trap §"(case_name))
+    mut map<string, value> entry ← empty
+    entry["case"] ← case_name ↦ value
+    entry["rust_status"] ← rust_r.status ↦ value
+    entry["rust_classification"] ← r_cls ↦ value
+    entry["faber_status"] ← faber_r.status ↦ value
+    entry["faber_classification"] ← f_cls ↦ value
+    entry["match"] ← (r_cls ≡ f_cls) ↦ value
+    return entry ↦ value
+}
+
+main {
+    let string repo_root ← fs.resolve(".")
+    let string faber_bin ← find_binary("faber")
+    let string rustc_bin ← find_binary("rustc")
+    let string python_bin ← find_binary("python3")
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-macho-align-§-§"(process.pid(), time.monotonic())])
+    make_dir(work_dir)
+    let map<string, value> import_info ← stage_and_import_alignment(repo_root, work_dir, faber_bin)
+    let string pkg_dest ← import_info["pkg_dest"] ↦ string ⊥ ""
+    let void ? ← console.write_line("ok 1/6 imported standalone lib package (raw_blockers=§, admission_refusals=§)"(import_info["raw_blocker_count"] ↦ int ⊥ -1, import_info["admission_refusal_count"] ↦ int ⊥ -1)) ⊥ pass
+
+    let string rust_bin ← build_rust_diff_driver(repo_root, work_dir, rustc_bin)
+    let string faber_drv ← build_faber_diff_driver(pkg_dest, work_dir, faber_bin)
+    let RunResult rust_valid ← run_cmd([rust_bin, "valid"], work_dir)
+    let RunResult faber_valid ← run_cmd([faber_drv, "valid"], work_dir)
+    require_eq_int(rust_valid.status, 0, "rust valid sweep exit status")
+    require_eq_int(faber_valid.status, 0, "faber valid sweep exit status")
+    require_eq_str(faber_valid.stdout.trim(), rust_valid.stdout.trim(), "65,538 valid differential results match Rust + independent calc")
+    require_true(faber_valid.stdout.contains("count=§"(EXPECTED_VALID_CASES)), "exact valid count 65538")
+    let void ? ← console.write_line("ok 2/6 differential valid sweep: §"(faber_valid.stdout.trim())) ⊥ pass
+
+    let list<string> trap_cases ← ["u32_div0", "u64_div0", "u32_ovf", "u64_ovf"]
+    mut list<value> trap_entries ← []
+
+    for from trap_cases let tcase {
+        let RunResult rr ← run_cmd([rust_bin, tcase], work_dir)
+        let RunResult fr ← run_cmd([faber_drv, tcase], work_dir)
+        trap_entries.append(build_trap_report_entry(tcase, rr, fr))
+    }
+
+    let list<string> adapter_cases ← ["adapter_neg_v", "adapter_neg_a", "adapter_zero_a", "adapter_oob_v"]
+
+    for from adapter_cases let acase {
+        let RunResult ar ← run_cmd([faber_drv, acase], work_dir)
+        require_true(ar.status ≢ 0, "checked width adapter rejects §"(acase))
+    }
+
+    let void ? ← console.write_line("ok 3/6 trap controls (4/4 Rust+Faber execution_failure) + adapter guards (4/4 rejected)") ⊥ pass
+
+    let list<string> isa_bins ← build_disposable_isa_emitters(repo_root, pkg_dest, work_dir, faber_bin)
+    let string orig_isa ← isa_bins[0]
+    let string mod_isa ← isa_bins[1]
+    let string add_checked_lir ← read_text(fs.join([repo_root, "emitters", "isa", "tests", "fixtures", "add-checked.lir"]))
+    let string multi_arith_lir ← "+++ sexp lir\n(\n  lir\n  (schema 1)\n  (name \"multi_arith\")\n  (entries (entry export \"double_and_add\" fn1))\n  (\n    functions\n    (\n      fn\n      fn0\n      \"double_val\"\n      (sig (cc fast) (params i64) (rets i64))\n      (\n        block\n        bb0\n        (params (v0 i64))\n        (inst (res (v1 i64)) (int add v0 v0))\n        (ret v1)\n      )\n    )\n    (\n      fn\n      fn1\n      \"double_and_add\"\n      (sig (cc fast) (params i64 i64) (rets i64))\n      (\n        block\n        bb0\n        (params (v0 i64) (v1 i64))\n        (inst (res (v2 i64)) (call fn0 v0))\n        (inst (res (v3 i64)) (int add v2 v1))\n        (ret v3)\n      )\n    )\n  )\n)\n"
+    let list<string> fix_names ← ["add-checked.lir", "multi_arith.lir"]
+    let list<string> fix_texts ← [add_checked_lir, multi_arith_lir]
+    let list<string> opt_modes ← ["none", "basic"]
+    mut list<value> pair_entries ← []
+    mut lb8 exec_obj ← []
+
+    for exclusive fix_names.length() let fi {
+        let string fname ← fix_names[fi]
+        let string ftext ← fix_texts[fi]
+
+        for from opt_modes let omode {
+            let string orig_obj_path ← fs.join([work_dir, "orig-§-§.o"(fi, omode)])
+            let string mod_obj_path ← fs.join([work_dir, "mod-§-§.o"(fi, omode)])
+            let lb8 orig_bytes ← run_cmd_stdin_bytes([orig_isa, "emit", "--arch", "aarch64-apple-darwin", "--opt", omode], ftext, orig_obj_path)
+            let lb8 mod_bytes ← run_cmd_stdin_bytes([mod_isa, "emit", "--arch", "aarch64-apple-darwin", "--opt", omode], ftext, mod_obj_path)
+            let int diff_off ← find_first_diff(orig_bytes, mod_bytes)
+            require_true(orig_bytes.length() ≻ 0, "non-empty orig object §/§"(fname, omode))
+            require_eq_int(diff_off, -1, "byte-identical ARM64 Mach-O for § (--opt §)"(fname, omode))
+
+            if fi ≡ 1 and omode ≡ "basic" {
+                exec_obj ← mod_bytes
+            }
+
+            mut map<string, value> pe ← empty
+            pe["fixture"] ← fname ↦ value
+            pe["opt"] ← omode ↦ value
+            pe["orig_bytes"] ← orig_bytes.length() ↦ value
+            pe["mod_bytes"] ← mod_bytes.length() ↦ value
+            pe["first_diff_offset"] ← diff_off ↦ value
+            pe["identical"] ← (diff_off ≡ -1) ↦ value
+            pair_entries.append(pe ↦ value)
+        }
+    }
+
+    require_eq_int(pair_entries.length(), EXPECTED_OBJECT_PAIRS, "compared 4 object pairs")
+    let void ? ← console.write_line("ok 4/6 byte-for-byte ARM64 Mach-O match across 4/4 object pairs") ⊥ pass
+
+    mut map<string, string> isa_env ← empty
+    isa_env.put("ISA", mod_isa)
+    let RunResult verify_res ← run_cmd_env([python_bin, fs.join([repo_root, "emitters", "isa", "tests", "verify.py"])], repo_root, isa_env)
+    require_eq_int(verify_res.status, 0, "emitters/isa/tests/verify.py with modified disposable ISA")
+    let void ? ← console.write_line("ok 5/6 verify.py: §"(verify_res.stdout.trim())) ⊥ pass
+
+    let map<string, value> exec_info ← verify_executed_macho(exec_obj, work_dir)
+    let void ? ← console.write_line("ok 6/6 host ARM64 Mach-O execution verified (executed=§)"(exec_info["executed"] ↦ bool ⊥ false)) ⊥ pass
+
+    mut map<string, value> receipt ← empty
+    receipt["issue"] ← 453 ↦ value
+    receipt["valid_cases"] ← EXPECTED_VALID_CASES ↦ value
+    receipt["valid_summary"] ← faber_valid.stdout.trim() ↦ value
+    receipt["trap_controls"] ← trap_entries ↦ value
+    receipt["object_pairs"] ← pair_entries ↦ value
+    receipt["verify_py_status"] ← verify_res.status ↦ value
+    receipt["verify_py_output"] ← verify_res.stdout.trim() ↦ value
+    receipt["execution"] ← exec_info ↦ value
+    receipt["import_raw_blocker_count"] ← import_info["raw_blocker_count"]
+    receipt["import_admission_refusal_count"] ← import_info["admission_refusal_count"]
+    receipt["import_report_sha256"] ← import_info["report_sha256"]
+    let string receipt_json ← json.stringify(receipt ↦ json)
+    let void ? ← console.write_line("RECEIPT §"(receipt_json)) ⊥ pass
+    let void ? ← fs.remove_tree(work_dir) ⊥ pass
+}
