@@ -1,10 +1,11 @@
-//! Native executable linking for the Cranelift object-output route.
+//! Native executable linking for relocatable host object routes (`clif` and `isa`).
 //!
-//! The compiler lowers analyzed HIR through validated MIR and emits a relocatable
-//! host object. This module accepts those bytes, writes an object file, selects a
-//! matching runtime archive, and invokes the system C linker driver. It does not
-//! lower MIR or validate object contents. `cmd` chooses paths, reports returned
-//! diagnostics, and decides whether to run the resulting executable.
+//! The compiler (or an object-only external plugin such as `faber-emit-isa`) produces
+//! relocatable host object bytes. This module writes the object file, optionally
+//! validates its header/architecture and supplies a minimal C startup trampoline for
+//! `faber-rt-v1` entry adapters, selects a matching runtime archive, and invokes the
+//! system C linker driver. `cmd` and `emitter_plugin` choose paths, report returned
+//! diagnostics, and decide whether to run the resulting executable.
 //!
 //! Only a matching embedded archive is staged before linking; this route never
 //! consults a checkout or launches Cargo. Archives are copied into a triple-and-
@@ -201,6 +202,38 @@ pub(super) fn compile_package_clif(
     result
 }
 
+/// Minimal C startup trampoline linking process `main` to a `faber-rt-v1`
+/// object-only emitter's `__faber_program_entry_v1` entry adapter.
+pub const ISA_ENTRY_TRAMPOLINE_C: &str = r#"#include <stdint.h>
+
+extern int32_t __faber_program_entry_v1(void *arena);
+extern int32_t __faber_rt_v1_main(
+    int32_t argc,
+    char **argv,
+    int32_t (*incipit)(void *arena));
+
+int main(int argc, char **argv) {
+    return __faber_rt_v1_main((int32_t)argc, argv, __faber_program_entry_v1);
+}
+"#;
+
+/// Parameters for linking a relocatable native object against `runtime/clif`.
+#[derive(Debug, Clone, Copy)]
+pub struct NativeLinkRequest<'a> {
+    pub object: &'a [u8],
+    pub out_dir: &'a Path,
+    pub stem: &'a str,
+    pub target_triple: &'a str,
+    /// Validate object magic, class/endianness, filetype, and CPU architecture
+    /// before touching disk or spawning the linker.
+    pub validate_object: bool,
+    /// Optional C startup trampoline source compiled alongside `object`.
+    pub entry_trampoline_c: Option<&'a str>,
+    /// Optional runtime archive path override (used by tests when the binary is
+    /// built without `prebuilt-clif-runtime`). Production passes `None`.
+    pub runtime_archive_override: Option<&'a Path>,
+}
+
 /// System C driver used on Unix hosts for linking the object and Rust runtime archive.
 /// Resolved by process `PATH` at launch; there is no compiler fallback or probe.
 const UNIX_LINKER: &str = "cc";
@@ -295,9 +328,11 @@ fn select_linker(triple: &str) -> OsString {
     OsString::from(UNIX_LINKER)
 }
 
-/// Build the platform linker argument list for `triple`.
-fn link_args_for_triple(
+/// Build the platform linker argument list for `triple`, optionally prepending a C
+/// startup trampoline source file before `object_path`.
+fn link_args_for_triple_with_trampoline(
     triple: &str,
+    trampoline_path: Option<&Path>,
     object_path: &Path,
     archive_path: &Path,
     executable_path: &Path,
@@ -311,16 +346,21 @@ fn link_args_for_triple(
             OsString::from("/SUBSYSTEM:CONSOLE"),
             OsString::from("/STACK:16777216"),
             out_flag,
-            object_path.as_os_str().to_owned(),
-            archive_path.as_os_str().to_owned(),
         ];
+        if let Some(trampoline) = trampoline_path {
+            args.push(trampoline.as_os_str().to_owned());
+        }
+        args.push(object_path.as_os_str().to_owned());
+        args.push(archive_path.as_os_str().to_owned());
         args.extend(WINDOWS_MSVC_LINK_LIBS.iter().map(OsString::from));
         return args;
     }
-    let mut args = vec![
-        object_path.as_os_str().to_owned(),
-        archive_path.as_os_str().to_owned(),
-    ];
+    let mut args = Vec::new();
+    if let Some(trampoline) = trampoline_path {
+        args.push(trampoline.as_os_str().to_owned());
+    }
+    args.push(object_path.as_os_str().to_owned());
+    args.push(archive_path.as_os_str().to_owned());
     if triple.contains("-apple-darwin") {
         args.extend(
             [
@@ -343,6 +383,178 @@ fn link_args_for_triple(
     args.push(OsString::from("-o"));
     args.push(executable_path.as_os_str().to_owned());
     args
+}
+
+/// Build the platform linker argument list for `triple`.
+fn link_args_for_triple(
+    triple: &str,
+    object_path: &Path,
+    archive_path: &Path,
+    executable_path: &Path,
+) -> Vec<OsString> {
+    link_args_for_triple_with_trampoline(triple, None, object_path, archive_path, executable_path)
+}
+
+/// Map a host `(arch, os)` pair to an ISA-supported target triple (`aarch64-apple-darwin`
+/// or `x86_64-unknown-linux-gnu`), failing closed on unsupported hosts.
+///
+/// # Errors
+///
+/// Returns `isa_unsupported_host_triple` when `(arch, os)` is not supported by the ISA backend.
+pub fn isa_target_triple_for_host(arch: &str, os: &str) -> Result<String, Diagnostic> {
+    match (arch, os) {
+        ("aarch64", "macos") => Ok("aarch64-apple-darwin".to_owned()),
+        ("x86_64", "linux") => Ok("x86_64-unknown-linux-gnu".to_owned()),
+        _ => Err(issue(
+            format!(
+                "isa does not support host {arch}-{os}; supported: aarch64-apple-darwin and x86_64-unknown-linux-gnu"
+            ),
+            "isa_unsupported_host_triple",
+        )),
+    }
+}
+
+/// Return the explicit ISA target triple for the current host process.
+///
+/// # Errors
+///
+/// Returns `isa_unsupported_host_triple` when the current host is unsupported.
+pub fn host_isa_target_triple() -> Result<String, Diagnostic> {
+    isa_target_triple_for_host(std::env::consts::ARCH, std::env::consts::OS)
+}
+
+fn read_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice = bytes.get(offset..offset.checked_add(2)?)?;
+    Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset.checked_add(4)?)?;
+    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn object_arch_error(message: impl Into<String>, reason: &str) -> Diagnostic {
+    issue(message, "isa_object_arch_mismatch").with_arg("reason", reason)
+}
+
+/// Validate a relocatable object's container magic, endianness, file type, and CPU
+/// architecture against `triple` before invoking the host linker.
+///
+/// # Errors
+///
+/// Returns `isa_unsupported_host_triple` for unsupported triples or
+/// `isa_object_arch_mismatch` (with `reason`) when the object header does not match `triple`.
+pub fn validate_object_for_triple(object: &[u8], triple: &str) -> Result<(), Diagnostic> {
+    const MH_MAGIC_64: u32 = 0xfeed_facf;
+    const CPU_TYPE_ARM64: u32 = 0x0100_000c;
+    const MH_OBJECT: u32 = 1;
+    const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
+    const ELFCLASS64: u8 = 2;
+    const ELFDATA2LSB: u8 = 1;
+    const ET_REL: u16 = 1;
+    const EM_X86_64: u16 = 62;
+
+    match triple {
+        "aarch64-apple-darwin" => {
+            if object.len() >= 4 && read_u32_le(object, 0) != Some(MH_MAGIC_64) {
+                let magic = read_u32_le(object, 0).unwrap_or(0);
+                let got = if object.get(0..4) == Some(ELF_MAGIC.as_slice()) {
+                    "ELF"
+                } else {
+                    "non-Mach-O"
+                };
+                return Err(object_arch_error(
+                    format!(
+                        "expected Mach-O 64-bit object (MH_MAGIC_64) for {triple}, got {got} (magic 0x{magic:08x})"
+                    ),
+                    "magic_mismatch",
+                ));
+            }
+            if object.len() < 32 {
+                return Err(object_arch_error(
+                    format!(
+                        "expected 64-bit Mach-O object header (at least 32 bytes) for {triple}, got {} bytes",
+                        object.len()
+                    ),
+                    "truncated",
+                ));
+            }
+            let cputype = read_u32_le(object, 4).unwrap_or(0);
+            if cputype != CPU_TYPE_ARM64 {
+                return Err(object_arch_error(
+                    format!(
+                        "expected ARM64 Mach-O object (CPU_TYPE_ARM64) for {triple}, got cputype 0x{cputype:08x}"
+                    ),
+                    "cpu_mismatch",
+                ));
+            }
+            let filetype = read_u32_le(object, 12).unwrap_or(0);
+            if filetype != MH_OBJECT {
+                return Err(object_arch_error(
+                    format!(
+                        "expected relocatable Mach-O object (MH_OBJECT) for {triple}, got filetype {filetype}"
+                    ),
+                    "filetype_mismatch",
+                ));
+            }
+            Ok(())
+        }
+        "x86_64-unknown-linux-gnu" => {
+            if object.len() >= 4 && object.get(0..4) != Some(ELF_MAGIC.as_slice()) {
+                let got = if read_u32_le(object, 0) == Some(MH_MAGIC_64) {
+                    "Mach-O"
+                } else {
+                    "non-ELF"
+                };
+                return Err(object_arch_error(
+                    format!("expected ELF64 object for {triple}, got {got}"),
+                    "magic_mismatch",
+                ));
+            }
+            if object.len() < 64 {
+                return Err(object_arch_error(
+                    format!(
+                        "expected ELF64 object header (at least 64 bytes) for {triple}, got {} bytes",
+                        object.len()
+                    ),
+                    "truncated",
+                ));
+            }
+            if object.get(4).copied() != Some(ELFCLASS64)
+                || object.get(5).copied() != Some(ELFDATA2LSB)
+            {
+                return Err(object_arch_error(
+                    format!("expected little-endian ELF64 object for {triple}"),
+                    "class_mismatch",
+                ));
+            }
+            let e_type = read_u16_le(object, 16).unwrap_or(0);
+            if e_type != ET_REL {
+                return Err(object_arch_error(
+                    format!(
+                        "expected relocatable ELF64 object (ET_REL) for {triple}, got e_type {e_type}"
+                    ),
+                    "filetype_mismatch",
+                ));
+            }
+            let e_machine = read_u16_le(object, 18).unwrap_or(0);
+            if e_machine != EM_X86_64 {
+                return Err(object_arch_error(
+                    format!(
+                        "expected x86-64 ELF64 object (EM_X86_64) for {triple}, got e_machine {e_machine}"
+                    ),
+                    "cpu_mismatch",
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(issue(
+            format!(
+                "isa does not support host triple {triple}; supported: aarch64-apple-darwin and x86_64-unknown-linux-gnu"
+            ),
+            "isa_unsupported_host_triple",
+        )),
+    }
 }
 
 /// The canonical host triple for the native `clif` route, or a structured
@@ -541,6 +753,143 @@ fn ensure_runtime_archive() -> Result<PathBuf, Diagnostic> {
     stage_runtime_archive(&super::embedded_runtime::cache_dir(), triple, bytes)
 }
 
+/// Write a relocatable native object under `req.out_dir` and link it into an
+/// executable named `req.stem` against the matching `runtime/clif` archive.
+///
+/// When `req.validate_object` is true, object magic, class/endianness, file type,
+/// and CPU architecture are validated against `req.target_triple` before creating
+/// any files or spawning the linker. When `req.entry_trampoline_c` is set, a
+/// temporary C source file is compiled alongside the object and cleaned up on return.
+///
+/// # Errors
+///
+/// Returns `isa_unsupported_host_triple` or `isa_object_arch_mismatch` on validation
+/// failure; `clif_runtime_archive_unavailable` when no matching runtime archive is
+/// available; and `clif_link_failed` for output creation, linker spawn, or link failure.
+pub fn link_native_object(req: &NativeLinkRequest<'_>) -> Result<PathBuf, Diagnostic> {
+    if req.validate_object {
+        validate_object_for_triple(req.object, req.target_triple)?;
+    }
+    fs::create_dir_all(req.out_dir).map_err(|error| {
+        issue(
+            format!("failed to create '{}': {error}", req.out_dir.display()),
+            "clif_link_failed",
+        )
+        .with_arg(
+            crate::exit_status::CLASS_ARG,
+            crate::exit_status::CLASS_CANT_CREATE,
+        )
+    })?;
+    let executable = req
+        .out_dir
+        .join(executable_file_name(req.target_triple, req.stem));
+    if executable.is_dir() {
+        return Err(issue(
+            format!(
+                "cannot write the linked executable '{}': that path is a directory; choose another destination with `--out-dir`",
+                executable.display()
+            ),
+            "clif_link_failed",
+        )
+        .with_arg("reason", "output_path_is_directory")
+        .with_arg(
+            crate::exit_status::CLASS_ARG,
+            crate::exit_status::CLASS_CANT_CREATE,
+        ));
+    }
+    let archive = match req.runtime_archive_override {
+        Some(path) if path.is_file() => path.to_path_buf(),
+        Some(path) => {
+            return Err(issue(
+                format!("runtime archive '{}' is missing", path.display()),
+                "clif_runtime_archive_unavailable",
+            ));
+        }
+        None => {
+            let (triple, bytes) =
+                embedded_runtime_for_host(PREBUILT_CLIF_RUNTIME, req.target_triple)?;
+            stage_runtime_archive(&super::embedded_runtime::cache_dir(), triple, bytes)?
+        }
+    };
+    let object_path = req
+        .out_dir
+        .join(object_file_name(req.target_triple, req.stem));
+    fs::write(&object_path, req.object).map_err(|error| {
+        issue(
+            format!("failed to write '{}': {error}", object_path.display()),
+            "clif_link_failed",
+        )
+        .with_arg(
+            crate::exit_status::CLASS_ARG,
+            crate::exit_status::CLASS_CANT_CREATE,
+        )
+    })?;
+    let trampoline_file = if let Some(source) = req.entry_trampoline_c {
+        let mut file = tempfile::Builder::new()
+            .prefix(".faber-entry-")
+            .suffix(".c")
+            .tempfile_in(req.out_dir)
+            .map_err(|error| {
+                issue(
+                    format!(
+                        "failed to create startup trampoline in '{}': {error}",
+                        req.out_dir.display()
+                    ),
+                    "clif_link_failed",
+                )
+                .with_arg(
+                    crate::exit_status::CLASS_ARG,
+                    crate::exit_status::CLASS_CANT_CREATE,
+                )
+            })?;
+        use std::io::Write as _;
+        file.write_all(source.as_bytes()).map_err(|error| {
+            issue(
+                format!(
+                    "failed to write startup trampoline '{}': {error}",
+                    file.path().display()
+                ),
+                "clif_link_failed",
+            )
+            .with_arg(
+                crate::exit_status::CLASS_ARG,
+                crate::exit_status::CLASS_CANT_CREATE,
+            )
+        })?;
+        Some(file)
+    } else {
+        None
+    };
+    let linker = select_linker(req.target_triple);
+    let linker_display = linker.to_string_lossy().into_owned();
+    let link_args = link_args_for_triple_with_trampoline(
+        req.target_triple,
+        trampoline_file.as_ref().map(tempfile::NamedTempFile::path),
+        &object_path,
+        &archive,
+        &executable,
+    );
+    let output = Command::new(&linker)
+        .args(&link_args)
+        .output()
+        .map_err(|error| {
+            issue(
+                format!("cannot run the linker '{linker_display}': {error}"),
+                "clif_link_failed",
+            )
+        })?;
+    if !output.status.success() {
+        return Err(issue(
+            format!(
+                "linking with '{linker_display}' failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ),
+            "clif_link_failed",
+        ));
+    }
+    Ok(executable)
+}
+
 /// Write a host object under `out_dir` and link an executable named `stem`.
 ///
 /// `object` must be compiler-produced relocatable bytes for this host and its
@@ -562,16 +911,6 @@ fn ensure_runtime_archive() -> Result<PathBuf, Diagnostic> {
 /// unsuccessful linking. Output-creation errors additionally carry the shared
 /// cannot-create exit classification.
 pub fn link_executable(object: &[u8], out_dir: &Path, stem: &str) -> Result<PathBuf, Diagnostic> {
-    fs::create_dir_all(out_dir).map_err(|error| {
-        issue(
-            format!("failed to create '{}': {error}", out_dir.display()),
-            "clif_link_failed",
-        )
-        .with_arg(
-            crate::exit_status::CLASS_ARG,
-            crate::exit_status::CLASS_CANT_CREATE,
-        )
-    })?;
     let host_triple = host_clif_target_triple().unwrap_or_else(|_| {
         if cfg!(windows) {
             "x86_64-pc-windows-msvc".to_owned()
@@ -579,55 +918,71 @@ pub fn link_executable(object: &[u8], out_dir: &Path, stem: &str) -> Result<Path
             String::new()
         }
     });
-    let executable = out_dir.join(executable_file_name(&host_triple, stem));
-    if executable.is_dir() {
-        return Err(issue(
-            format!(
-                "cannot write the linked executable '{}': that path is a directory; choose another destination with `--out-dir`",
-                executable.display()
-            ),
-            "clif_link_failed",
-        )
-        .with_arg("reason", "output_path_is_directory")
-        .with_arg(
-            crate::exit_status::CLASS_ARG,
-            crate::exit_status::CLASS_CANT_CREATE,
-        ));
-    }
-    let object_path = out_dir.join(object_file_name(&host_triple, stem));
-    fs::write(&object_path, object).map_err(|error| {
-        issue(
-            format!("failed to write '{}': {error}", object_path.display()),
-            "clif_link_failed",
-        )
-        .with_arg(
-            crate::exit_status::CLASS_ARG,
-            crate::exit_status::CLASS_CANT_CREATE,
-        )
-    })?;
-    let archive = ensure_runtime_archive()?;
-    let linker = select_linker(&host_triple);
-    let linker_display = linker.to_string_lossy().into_owned();
-    let link_args = link_args_for_triple(&host_triple, &object_path, &archive, &executable);
-    let output = Command::new(&linker)
-        .args(&link_args)
-        .output()
-        .map_err(|error| {
+    // Preserve clif's pre-existing diagnostic order: unsupported host errors surface via
+    // `ensure_runtime_archive` after the output-path-is-directory check.
+    let req = NativeLinkRequest {
+        object,
+        out_dir,
+        stem,
+        target_triple: &host_triple,
+        validate_object: false,
+        entry_trampoline_c: None,
+        runtime_archive_override: None,
+    };
+    if host_clif_target_triple().is_err() {
+        fs::create_dir_all(out_dir).map_err(|error| {
             issue(
-                format!("cannot run the linker '{linker_display}': {error}"),
+                format!("failed to create '{}': {error}", out_dir.display()),
                 "clif_link_failed",
             )
+            .with_arg(
+                crate::exit_status::CLASS_ARG,
+                crate::exit_status::CLASS_CANT_CREATE,
+            )
         })?;
-    if !output.status.success() {
-        return Err(issue(
-            format!(
-                "linking with '{linker_display}' failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ),
-            "clif_link_failed",
-        ));
+        let executable = out_dir.join(executable_file_name(&host_triple, stem));
+        if executable.is_dir() {
+            return Err(issue(
+                format!(
+                    "cannot write the linked executable '{}': that path is a directory; choose another destination with `--out-dir`",
+                    executable.display()
+                ),
+                "clif_link_failed",
+            )
+            .with_arg("reason", "output_path_is_directory")
+            .with_arg(
+                crate::exit_status::CLASS_ARG,
+                crate::exit_status::CLASS_CANT_CREATE,
+            ));
+        }
+        ensure_runtime_archive()?;
     }
-    Ok(executable)
+    link_native_object(&req)
+}
+
+/// Validate a relocatable `.o` produced by an object-only ISA emitter plugin and
+/// link it against the matching embedded `runtime/clif` archive using the
+/// host-owned `faber-rt-v1` startup trampoline.
+///
+/// # Errors
+///
+/// Returns `isa_unsupported_host_triple`, `isa_object_arch_mismatch`,
+/// `clif_runtime_archive_unavailable`, or `clif_link_failed`.
+pub fn link_isa_executable(
+    object: &[u8],
+    out_dir: &Path,
+    stem: &str,
+    target_triple: &str,
+) -> Result<PathBuf, Diagnostic> {
+    link_native_object(&NativeLinkRequest {
+        object,
+        out_dir,
+        stem,
+        target_triple,
+        validate_object: true,
+        entry_trampoline_c: Some(ISA_ENTRY_TRAMPOLINE_C),
+        runtime_archive_override: None,
+    })
 }
 
 /// Materialize a runtime archive under `cache`, content addressed by its

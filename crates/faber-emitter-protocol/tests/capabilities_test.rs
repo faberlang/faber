@@ -614,3 +614,40 @@ fn legacy_mir_edge_guard_omission_is_refused_fail_closed() {
         "{err}"
     );
 }
+
+#[test]
+fn host_linked_object_emitter_admits_object_only_lir_build_and_run() {
+    use faber_emitter_protocol::{LIR_SCHEMA, Tier};
+
+    let isa_json = format!(
+        r#"{{"protocol_version":1,"target":"isa","output_extension":"o","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["lir"],"schema_versions":{{"lir":{LIR_SCHEMA}}}}}"#
+    );
+    let isa: Capabilities = serde_json::from_str(&isa_json).expect("isa descriptor parses");
+    assert!(isa.is_host_linked_object_emitter());
+    let ext = isa
+        .check_dispatch(false, true, |tier| tier == Tier::Lir)
+        .expect("object-only lir emitter must allow host-owned build");
+    assert_eq!(ext, Some("o"));
+    isa.check_host_run(false, |tier| tier == Tier::Lir)
+        .expect("object-only lir emitter must allow host-owned run");
+
+    for non_host_linked in [
+        format!(
+            r#"{{"protocol_version":1,"target":"isa","output_extension":"o","supports_package":false,"supports_build":true,"supports_run":false,"input_tiers":["lir"],"schema_versions":{{"lir":{LIR_SCHEMA}}}}}"#
+        ),
+        format!(
+            r#"{{"protocol_version":1,"target":"isa","output_extension":"o","supports_package":false,"supports_build":false,"distinct_build_verb":true,"supports_run":false,"input_tiers":["lir"],"schema_versions":{{"lir":{LIR_SCHEMA}}}}}"#
+        ),
+        format!(
+            r#"{{"protocol_version":1,"target":"isa","output_extension":"s","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["lir"],"schema_versions":{{"lir":{LIR_SCHEMA}}}}}"#
+        ),
+        r#"{"protocol_version":1,"target":"obj","output_extension":"o","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["hir"],"schema_versions":{"hir":1}}"#.to_owned(),
+    ] {
+        let caps: Capabilities =
+            serde_json::from_str(&non_host_linked).expect("descriptor parses");
+        assert!(
+            !caps.is_host_linked_object_emitter(),
+            "should not classify as host-linked object emitter: {non_host_linked}"
+        );
+    }
+}

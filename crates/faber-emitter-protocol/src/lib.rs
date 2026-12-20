@@ -1206,6 +1206,16 @@ impl Capabilities {
             .is_ok()
     }
 
+    /// Whether this plugin emits relocatable native objects (`.o`) over `lir`
+    /// for host-owned linking via `faber build --target <name>` and `faber run --target <name>`.
+    #[must_use]
+    pub fn is_host_linked_object_emitter(&self) -> bool {
+        self.output_extension == "o"
+            && !self.supports_build
+            && !self.distinct_build_verb
+            && self.input_tiers.iter().any(|req| req.tier == Tier::Lir)
+    }
+
     pub fn supports_build_dispatch(&self) -> bool {
         [false, true].into_iter().any(|package| {
             self.check_dispatch(package, true, Tier::preparation_available)
@@ -1219,6 +1229,9 @@ impl Capabilities {
         tier_available: fn(Tier) -> bool,
     ) -> Result<(), Failure> {
         self.check_dispatch(package, true, tier_available)?;
+        if self.is_host_linked_object_emitter() {
+            return Ok(());
+        }
         if !matches!(self.target.as_str(), "go" | "swift" | "python") {
             return Err(Failure::new(
                 crate::exit_status::UNAVAILABLE,
@@ -1328,7 +1341,7 @@ impl Capabilities {
         if !build {
             return Ok((None, negotiated));
         }
-        if !self.supports_build {
+        if !self.supports_build && !self.is_host_linked_object_emitter() {
             return Err(Failure::new(
                 UNAVAILABLE,
                 format!("plugin `{}` does not support build", self.target),
