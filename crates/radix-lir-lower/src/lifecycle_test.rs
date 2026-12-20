@@ -1407,3 +1407,127 @@ fn child_arena_promotes_physical_record_with_text_field_before_release() {
         "expected in-place PROMOTE_KIND_TEXT for record field"
     );
 }
+
+#[test]
+fn child_arena_promotes_option_text_and_refuses_closure_return() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let str_id = types.primitive(Primitive::String);
+    let opt_str_t = MirType::semantic(types.option(str_id));
+
+    let opt_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            name: None,
+            local: MirLocalId(0),
+            mode: MirParamMode::Owned,
+            ty: opt_str_t,
+            span: sp(),
+        }],
+        locals: vec![loc(0, opt_str_t)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(0),
+                )))),
+                span: sp(),
+            },
+            span: sp(),
+        }],
+        return_ty: opt_str_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: true,
+        shader_stage: None,
+        span: sp(),
+    };
+    let lir = lower_ok(
+        &types,
+        &interner,
+        MirProgram {
+            functions: vec![opt_fn],
+        },
+    );
+    let has_text_promote = lir.functions[0].blocks.iter().flat_map(|b| &b.insts).any(
+        |inst| matches!(inst.op, Op::Const(radix_lir::Constant::I32(k)) if k == PROMOTE_KIND_TEXT),
+    );
+    assert!(
+        has_text_promote,
+        "expected conditional in-place PROMOTE_KIND_TEXT for Option<string> arena return"
+    );
+
+    // Non-promotable handle return (`Closure`) must refuse explicitly rather than dangle.
+    let i64_id = types.primitive(Primitive::Int);
+    let fn_ty = types.function(radix_types::FuncSig {
+        type_params: vec![],
+        params: vec![],
+        ret: i64_id,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: true,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    });
+    let fn_t = MirType::semantic(fn_ty);
+    let closure_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            name: None,
+            local: MirLocalId(0),
+            mode: MirParamMode::Owned,
+            ty: fn_t,
+            span: sp(),
+        }],
+        locals: vec![loc(0, fn_t)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(0),
+                )))),
+                span: sp(),
+            },
+            span: sp(),
+        }],
+        return_ty: fn_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: true,
+        shader_stage: None,
+        span: sp(),
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(
+        MirProgram {
+            functions: vec![closure_fn],
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+    let err = lower_program_with_config(&validated, LowerConfig::canonical())
+        .expect_err("arena closure return must refuse");
+    assert!(
+        matches!(
+            err,
+            crate::LowerError::Unsupported {
+                feature: "arena-non-promotable-return",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}
