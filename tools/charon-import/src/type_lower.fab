@@ -917,6 +917,10 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
             return lower_type(mut env, mut reg, eff_targs[0], allow_raw_ptr, item_ctx)
         }
 
+        if tpath ≡ "alloc::collections::btree::map::entry::Entry" or tpath ≡ "std::collections::btree_map::Entry" {
+            return TypeLowerResult { ty ← make_scalar_type("map_entry", "value", tpath, false, false, false, false, false, reg.pointer_width), error ← null }
+        }
+
         if tpath ≡ "core::option::Iter" or tpath ≡ "core::option::IntoIter" {
             mut FaberType elem_t ← make_scalar_type("scalar", "u64", "usize", true, false, false, false, false, reg.pointer_width)
 

@@ -256,7 +256,7 @@ fn is_option_or_result_method(string p) → bool {
     }
 
     let string m ← method_tail_of(p)
-    return m ≡ "is_some" or m ≡ "is_some_and" or m ≡ "is_none" or m ≡ "is_ok" or m ≡ "is_err" or m ≡ "unwrap" or m ≡ "unwrap_or" or m ≡ "unwrap_or_else" or m ≡ "unwrap_or_default" or m ≡ "expect" or m ≡ "ok" or m ≡ "err" or m ≡ "ok_or" or m ≡ "ok_or_else" or m ≡ "map" or m ≡ "map_or" or m ≡ "map_err" or m ≡ "and_then" or m ≡ "filter" or m ≡ "cloned" or m ≡ "copied" or m ≡ "as_ref" or m ≡ "as_deref" or m ≡ "clone"
+    return m ≡ "is_some" or m ≡ "is_some_and" or m ≡ "is_none" or m ≡ "is_ok" or m ≡ "is_err" or m ≡ "unwrap" or m ≡ "unwrap_or" or m ≡ "unwrap_or_else" or m ≡ "unwrap_or_default" or m ≡ "expect" or m ≡ "ok" or m ≡ "err" or m ≡ "ok_or" or m ≡ "ok_or_else" or m ≡ "map" or m ≡ "map_or" or m ≡ "map_err" or m ≡ "and_then" or m ≡ "filter" or m ≡ "cloned" or m ≡ "copied" or m ≡ "as_ref" or m ≡ "as_deref" or m ≡ "clone" or m ≡ "iter"
 }
 
 fn is_string_or_str_path(string p) → bool {

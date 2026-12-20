@@ -814,6 +814,14 @@ fn decode_const_inner(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, j
         }
     }
 
+    let int fn_def_n ← unwrap_node(t, json_tape.obj_get(t, kind, "FnDef"))
+
+    if fn_def_n ≽ 0 and json_tape.is_obj(t, fn_def_n) {
+        let int fkind ← unwrap_node(t, json_tape.obj_get(t, fn_def_n, "kind"))
+        let int fid ← when fkind ≽ 0 and json_tape.is_obj(t, fkind) then json_tape.as_int(t, json_tape.obj_get(t, fkind, "Fun"), -1) else -1
+        return ir_decode.IrConstExpr { kind ← "fn_def", lit ← null, global_def_id ← -1, fun_def_id ← fid, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "FnDef" }
+    }
+
     let int adt_n ← unwrap_node(t, json_tape.obj_get(t, kind, "Adt"))
 
     if adt_n ≽ 0 and json_tape.is_arr(t, adt_n) {
