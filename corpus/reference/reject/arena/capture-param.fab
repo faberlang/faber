@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "func_modifier"]
+category = "function"
+canonical = false
+summary = "An arena function rejects inputs that transitively carry a non-pure capturing closure, interface, dynamic value, or conversation handle."
+syntax = "fn with_capture((int) capture → int f) arena → int"
+related = ["captura", "purus"]
+no_expected = "rejects"
+diagnostics = ["E1973"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn with_capture((int) capture → int f) arena → int {
+    return f(1)
+}
+
+main {}

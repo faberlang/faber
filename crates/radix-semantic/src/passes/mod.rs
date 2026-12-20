@@ -61,6 +61,11 @@ pub mod air_specialize;
 pub mod air_tensor_intrinsics;
 /// Expand eligible bounded AIR iterations while updating presentation and lane facts.
 pub mod air_unroll;
+/// Enforce Phase 1 boundary and body soundness for `arena` functions and methods.
+pub mod arena;
+#[cfg(test)]
+#[path = "arena_test.rs"]
+mod arena_test;
 /// Warn when a batch block reads a tensor an earlier launch wrote.
 mod batch_sync;
 /// Check declared access modes, ownership transfers, and approximate storage borrows.

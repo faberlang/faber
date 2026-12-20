@@ -315,19 +315,21 @@ class Worker {
 }
 ",
     );
-    assert!(
-        fixture.errors().is_empty(),
-        "unexpected errors: {:?}",
-        fixture.errors()
-    );
-    let hir = fixture.hir();
+    let errors: Vec<_> = fixture
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    let hir = fixture.result.hir.as_ref().expect("expected HIR");
     let mut found_scratch = false;
     let mut found_combo = false;
     let mut found_run = false;
     for item in &hir.items {
         match &item.kind {
             radix_hir::HirItemKind::Function(func) => {
-                let name = fixture.interner().resolve(func.name);
+                let name = fixture.interner.resolve(func.name);
                 if name == "scratch" {
                     assert!(func.is_arena);
                     assert!(!func.is_pure);
@@ -340,7 +342,7 @@ class Worker {
             }
             radix_hir::HirItemKind::Struct(strukt) => {
                 for method in &strukt.methods {
-                    let name = fixture.interner().resolve(method.func.name);
+                    let name = fixture.interner.resolve(method.func.name);
                     if name == "run" {
                         assert!(method.func.is_arena);
                         found_run = true;
