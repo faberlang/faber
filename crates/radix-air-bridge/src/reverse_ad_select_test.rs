@@ -118,6 +118,7 @@ fn make_select_primal(t: &SelectTypes) -> AirFunction {
         ),
         return_ty: t.scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -161,6 +162,7 @@ fn make_select_peer_primal(t: &SelectTypes) -> AirFunction {
         ),
         return_ty: t.scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -411,6 +413,7 @@ fn aliased_branches_sum_to_the_upstream_cotangent() {
         ),
         return_ty: t.scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let companion = transform(&t, &primal, DefId(313), Symbol(93));
@@ -485,6 +488,7 @@ fn comparison_mask_feeds_select_and_receives_no_cotangent() {
         ),
         return_ty: t.scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let companion = transform(&t, &primal, DefId(314), Symbol(94));
@@ -654,6 +658,7 @@ fn primitive_scalar_branch_vjp_values() {
             body: AirBlock::new(bindings, Some(output), make_span()),
             return_ty: tuple_ty,
             span: make_span(),
+            device: false,
             role: AirOriginRole::Primal,
         };
         for dy in [2.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {

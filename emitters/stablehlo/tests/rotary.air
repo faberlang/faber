@@ -3,7 +3,7 @@
  (types (t0 (f32)) (t1 (tensor f32 (2 1 6))) (t2 (tensor f32 (2 2 3))))
  (origins (o0 (def 4096) (span 0 1) (role primal)))
  (functions
-  (fn f0 (name "rotate") (source (def 4096)) (origin o0) (span 0 1)
+  (fn f0 (name "rotate") (source (def 4096)) (origin o0) (span 0 1) (device false)
    (params (param v0 (source (def 1000000)) (name "x") (ty t1) (mode owned) (span 0 1))
            (param v1 (source (def 1000001)) (name "table") (ty t2) (mode owned) (span 0 1)))
    (ret t1)

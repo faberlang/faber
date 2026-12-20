@@ -74,6 +74,7 @@ fn check_composition(use_transpose: bool) {
         ),
         return_ty: output_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut malformed = primal.clone();

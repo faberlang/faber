@@ -86,6 +86,7 @@ fn test_sqrt_numeric_fd_companion() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -215,6 +216,7 @@ fn test_gelu_numeric_fd_companion() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -349,6 +351,7 @@ fn test_layer_norm_numeric_fd_companion() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -487,6 +490,7 @@ fn test_gelu_vjp_boundary_numeric() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -635,6 +639,7 @@ fn test_layernorm_vjp_single_element_numeric() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -754,6 +759,7 @@ fn test_layernorm_vjp_constant_input_numeric() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -852,6 +858,7 @@ fn test_layernorm_vjp_fails_closed_when_affine_operand_missing() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -958,6 +965,7 @@ fn test_layernorm_vjp_epsilon_constant_matches_node_field() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

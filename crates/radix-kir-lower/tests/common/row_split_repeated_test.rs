@@ -72,6 +72,7 @@ fn run_generated_unequal(looped: bool) {
         ),
         return_ty: scalar,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let companion = radix_air::reverse_ad::transform_reverse_ad(

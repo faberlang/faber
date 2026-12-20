@@ -158,6 +158,7 @@ fn multi_scrutinee_match_selects_arm_matching_all_scrutinees() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -277,6 +278,7 @@ fn call_vjp_routes_gradients_to_tensor_args_not_positions() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -339,6 +341,7 @@ fn call_vjp_routes_gradients_to_tensor_args_not_positions() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -540,6 +543,7 @@ fn nested_replay_remaps_outer_non_param_values() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -656,6 +660,7 @@ fn zero_arm_match_rejected_at_validation() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -727,6 +732,7 @@ fn softmax_vjp_sumaxis_uses_reduced_type() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -835,6 +841,7 @@ fn missing_gradient_tuple_type_fails_closed() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -919,6 +926,7 @@ fn gradient_tuple_type_contract_succeeds_when_interned() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1079,6 +1087,7 @@ fn bugfix_control_flow_companions_relower_to_mir() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

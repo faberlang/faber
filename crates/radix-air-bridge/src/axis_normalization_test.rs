@@ -82,6 +82,7 @@ fn normalization(types: &mut TypeTable, dims: &[usize], axis: usize) -> AirFunct
         body: AirBlock::new(bindings, Some(result), make_span()),
         return_ty: input_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

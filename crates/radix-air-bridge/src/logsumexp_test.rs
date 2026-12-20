@@ -57,6 +57,7 @@ fn logsumexp_reverse_ad_relowers_original_input_and_reduced_upstream() {
         ),
         return_ty: reduced_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     };
     let companion = transform_reverse_ad(

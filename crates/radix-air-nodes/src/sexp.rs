@@ -40,7 +40,7 @@ pub use origins::{
 };
 pub use types::{
     AirType, FloatEndpoint, MaterializedTypes, TypeCodecError, TypeElement, decode_types,
-    encode_types, materialize_types, project_types,
+    encode_types, materialize_types, project_types, project_types_with_names,
 };
 
 /// Version of the AIR S-expression envelope understood by this crate.

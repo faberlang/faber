@@ -75,6 +75,7 @@ fn concat_primal(repeat_first: bool, types: &mut TypeTable) -> AirFunction {
         ),
         return_ty: out_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

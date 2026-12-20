@@ -107,6 +107,7 @@ fn attention_fixture_with_scale(
         body: AirBlock::new(bindings, Some(AirValueId(4)), span),
         return_ty: out_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     };
     (

@@ -59,6 +59,12 @@ pub struct AirFunction {
     /// level; VJP cotangent bindings inside the body carry
     /// [`AirOriginRole::Vjp`].
     pub role: AirOriginRole,
+    /// Rounding / execution posture (`numeric-model.md`, AIR wire v1 §4).
+    ///
+    /// `true` for kernel / device functions (per-operation rounding at the
+    /// declared width); `false` for host functions (exact / `f64` intermediates
+    /// rounded once at the store).
+    pub device: bool,
 }
 
 /// Parameter already bound as an AIR value.

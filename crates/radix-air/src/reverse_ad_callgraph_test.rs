@@ -31,6 +31,7 @@ fn function(source: DefId, body: AirBlock) -> AirFunction {
         body,
         return_ty: TypeId(0),
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -237,6 +238,7 @@ fn single_record_gradient_slot_is_generated_in_declaration_order() {
         ),
         return_ty: scalar_ty,
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -302,6 +304,7 @@ fn multiple_record_gradient_slots_are_refused_by_name() {
         body: AirBlock::new(vec![], Some(AirValueId(0)), Span::default()),
         return_ty: scalar_ty,
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -465,6 +468,7 @@ fn bottom_up_generation_refuses_tied_record_argument_end_to_end() {
         ),
         return_ty: tensor_ty,
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -526,6 +530,7 @@ fn bottom_up_generation_refuses_tied_record_argument_end_to_end() {
         ),
         return_ty: scalar_ty,
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -603,6 +608,7 @@ fn bottom_up_generation_avoids_colliding_preexisting_companion_name() {
         ),
         return_ty: tensor_ty,
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -615,6 +621,7 @@ fn bottom_up_generation_avoids_colliding_preexisting_companion_name() {
         body: AirBlock::new(vec![], None, Span::default()),
         return_ty: scalar_ty,
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -668,6 +675,7 @@ fn bottom_up_generation_avoids_colliding_preexisting_companion_name() {
         ),
         return_ty: scalar_ty,
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -817,6 +825,7 @@ fn bottom_up_explicit_nested_record_selection_generates_frozen_slot() {
         ),
         return_ty: scalar,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     };
     let program = AirProgram {

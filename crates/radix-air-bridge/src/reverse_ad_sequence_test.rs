@@ -58,6 +58,7 @@ fn make_scan_combine(scalar_ty: TypeId, mul: bool) -> AirFunction {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -104,6 +105,7 @@ fn make_scan_primal(tensor_ty: TypeId, scalar_ty: TypeId, init: f64) -> AirFunct
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -366,6 +368,7 @@ fn make_reduce_primal(
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -594,6 +597,7 @@ fn reduce_maskless_softmax_mse_driver_reaches_reverse_ad() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -737,6 +741,7 @@ fn reduce_result_must_read_a_scan() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

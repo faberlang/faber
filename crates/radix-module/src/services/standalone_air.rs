@@ -2,12 +2,17 @@
 //! Resolve names against original types before rewriting any handles. Constructors,
 //! projections, arguments and results must all use the same positional layout.
 
+#[cfg(test)]
 use super::{AirBlock, AirExpr, AirProgram, AirValueId, FxHashMap, Type, TypeId, remap_function_types};
+#[cfg(test)]
 use crate::air::AirFieldKey;
 use crate::diagnostics::Diagnostic;
 use crate::driver::AnalyzedModule;
+#[cfg(test)]
 use crate::lexer::{Interner, Symbol};
-use crate::semantic::{RadixLane, TypeTable};
+use crate::semantic::RadixLane;
+#[cfg(test)]
+use crate::semantic::TypeTable;
 
 fn unsupported(message: &str, issue: &'static str) -> Vec<Diagnostic> {
     let error = crate::codegen::not_yet(message, issue);
@@ -33,6 +38,7 @@ pub(super) fn check_source(analysis: &AnalyzedModule) -> Result<(), Vec<Diagnost
     Ok(())
 }
 
+#[cfg(test)]
 struct Layout<'a> {
     types: &'a mut TypeTable,
     names: &'a Interner,
@@ -40,6 +46,7 @@ struct Layout<'a> {
     fields: FxHashMap<TypeId, Vec<Symbol>>,
 }
 
+#[cfg(test)]
 impl Layout<'_> {
     fn project_type(&mut self, id: TypeId) -> Result<TypeId, String> {
         if let Some(&ty) = self.mapped.get(&id) {
@@ -130,6 +137,7 @@ impl Layout<'_> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn project(program: &mut AirProgram, types: &mut TypeTable, names: &Interner) -> Result<(), String> {
     if program.functions.is_empty() {
         return Err("standalone AIR requires a concrete function".into());

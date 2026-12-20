@@ -59,6 +59,7 @@ fn make_simple_callee(def_id: DefId, tensor_ty: TypeId) -> AirFunction {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -103,6 +104,7 @@ fn make_two_param_callee(def_id: DefId, tensor_ty: TypeId) -> AirFunction {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -137,6 +139,7 @@ fn make_chained_callee(def_id: DefId, callee_def_id: DefId, tensor_ty: TypeId) -
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -206,6 +209,7 @@ fn call_graph_construction_simple() {
         body: caller_body,
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -258,6 +262,7 @@ fn call_graph_chain() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -335,6 +340,7 @@ fn call_graph_diamond() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -386,6 +392,7 @@ fn call_graph_cycle_detection() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -417,6 +424,7 @@ fn call_graph_cycle_detection() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -470,6 +478,7 @@ fn call_graph_self_cycle() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -516,6 +525,7 @@ fn call_graph_cross_package_rejected() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -598,6 +608,7 @@ fn simple_call_vjp() {
         body: f_body,
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -737,6 +748,7 @@ fn dead_call_skipped() {
         body: f_body,
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -837,6 +849,7 @@ fn cycle_diagnostic_actionable() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -868,6 +881,7 @@ fn cycle_diagnostic_actionable() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1038,6 +1052,7 @@ fn simple_call_oracle() {
         body: f_body,
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1187,6 +1202,7 @@ fn chained_call_oracle() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1364,6 +1380,7 @@ fn shared_callee_oracle() {
         body: f_body,
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1558,6 +1575,7 @@ fn diagnostic_ln_sub_mul_mean_gradient_nonzero() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1694,6 +1712,7 @@ fn crux_entropia_vjp_matches_forward_finite_differences() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1842,6 +1861,7 @@ fn crux_entropia_vjp_rank_one_matches_forward_finite_differences() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

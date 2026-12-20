@@ -551,6 +551,7 @@ main {
             ),
             return_ty: result,
             span,
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };

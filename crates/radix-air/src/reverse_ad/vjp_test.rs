@@ -1095,6 +1095,7 @@ fn assert_scalar_float_bindings_carry_element_types(op: AirTensorOp, expected_li
         ),
         return_ty: scalar_ty,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     crate::reverse_ad::ensure_relu_mask_types(&primal, &mut types.table);
@@ -1178,6 +1179,7 @@ fn relu_vjp_emits_gt_and_select_with_bool_mask_and_fails_closed_without_mask_typ
         ),
         return_ty: scalar_ty,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1340,6 +1342,7 @@ fn crux_entropia_vjp_binds_its_batch_divisor_literal_as_a_scalar() {
         ),
         return_ty: scalar_ty,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut names = AirNameAllocator::new();

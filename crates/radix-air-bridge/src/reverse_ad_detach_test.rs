@@ -59,6 +59,7 @@ fn primal(bindings: Vec<AirBinding>, tensor_ty: TypeId) -> AirFunction {
         body: AirBlock::new(bindings, Some(result), make_span()),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

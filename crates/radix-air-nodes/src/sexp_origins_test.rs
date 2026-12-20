@@ -61,6 +61,7 @@ fn sample_program() -> AirProgram {
         ),
         return_ty: TypeId(1),
         span: span(1, 60),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let backward = AirFunction {
@@ -84,6 +85,7 @@ fn sample_program() -> AirProgram {
         ),
         return_ty: TypeId(1),
         span: span(80, 140),
+        device: false,
         role: AirOriginRole::Primal,
     };
     AirProgram {

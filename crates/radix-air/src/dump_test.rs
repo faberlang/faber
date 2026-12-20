@@ -37,6 +37,7 @@ fn air_dump_is_deterministic() {
             ),
             return_ty: TypeId(3),
             span: Span::default(),
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };
@@ -64,6 +65,7 @@ fn air_dump_function_with_no_bindings() {
             body: AirBlock::new(vec![], None, Span::default()),
             return_ty: TypeId(3),
             span: Span::default(),
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };
@@ -118,6 +120,7 @@ fn air_inspection_dump_renders_named_primals_and_companions() {
         ),
         return_ty: TypeId(4),
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -156,6 +159,7 @@ fn air_inspection_dump_renders_named_primals_and_companions() {
         ),
         return_ty: TypeId(4),
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -210,6 +214,7 @@ fn air_inspection_dump_tensor_static_attributes() {
         ),
         return_ty: TypeId(42),
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let render = |op| {
@@ -391,6 +396,7 @@ fn air_inspection_dump_match_patterns_follow_arms() {
         ),
         return_ty: TypeId(3),
         span: Span::default(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let render = |function: &AirFunction| {

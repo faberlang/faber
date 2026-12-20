@@ -56,6 +56,7 @@ fn test_validate_rejects_if() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let result = validate_primal(&primal, &types, None, true);
@@ -98,6 +99,7 @@ fn test_validate_rejects_match() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let result = validate_primal(&primal, &types, None, true);
@@ -140,6 +142,7 @@ fn test_validate_rejects_block() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let result = validate_primal(&primal, &types, None, true);
@@ -180,6 +183,7 @@ fn test_validate_rejects_call() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let result = validate_primal(&primal, &types, None, true);
@@ -220,6 +224,7 @@ fn test_validate_rejects_unsupported_op() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let result = validate_primal(&primal, &types, None, true);
@@ -324,6 +329,7 @@ fn primal_around_container(
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -566,6 +572,7 @@ fn indexed_op_primal(
         body: AirBlock::new(bindings, Some(AirValueId(11)), make_span()),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal)
@@ -814,6 +821,7 @@ fn indexed_axis_primal(
         body: AirBlock::new(op_body, Some(AirValueId(10)), make_span()),
         return_ty: result_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal)
@@ -1342,6 +1350,7 @@ fn cumulata_combine_vjp_origins_resolve_against_combine_function() {
         ),
         return_ty: f32_id,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let combine_binding_ids: handroll::FxHashSet<AirValueId> =
@@ -1395,6 +1404,7 @@ fn cumulata_combine_vjp_origins_resolve_against_combine_function() {
         ),
         return_ty: loss_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let primal_binding_ids: handroll::FxHashSet<AirValueId> =
@@ -1548,6 +1558,7 @@ fn mixed_primal_companion_forwards_every_primal_param() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1618,6 +1629,7 @@ fn test_transform_rejects_call_in_primal() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut names = AirNameAllocator::new();
@@ -1702,6 +1714,7 @@ fn test_validate_rejects_call_in_branch_body() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1771,6 +1784,7 @@ fn test_disconnected_input_zero() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1879,6 +1893,7 @@ fn test_rejects_empty_body() {
         body: AirBlock::new(vec![], None, make_span()),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let result = validate_primal(&primal, &types, None, true);
@@ -1926,6 +1941,7 @@ fn test_validate_rejects_non_tensorop_result() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let result = validate_primal(&primal, &types, None, true);
@@ -1964,6 +1980,7 @@ fn test_validate_rejects_primal_undefined_result() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let result = validate_primal(&primal, &types, None, true);
@@ -2125,6 +2142,7 @@ fn test_validate_rejects_match_too_many_arms() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let result = validate_primal(&primal, &types, None, true);
@@ -2206,6 +2224,7 @@ fn symbolic_layernorm_primal(
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -2317,6 +2336,7 @@ fn test_crux_entropia_vjp_rejects_missing_targets_operand() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2578,6 +2598,7 @@ fn record_parameter_probe_records_field_vjp_refusal() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut names = AirNameAllocator::new();
@@ -2705,6 +2726,7 @@ fn selected_record_field_vjp_keeps_frozen_chain_value_and_record_slot_shape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut names = AirNameAllocator::new();
@@ -3023,6 +3045,7 @@ fn selected_record_field_vjp_stamps_repeated_field_disconnected_and_nested_origi
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -3051,6 +3074,7 @@ fn selected_record_field_vjp_stamps_repeated_field_disconnected_and_nested_origi
         body: AirBlock::new(Vec::new(), None, make_span()),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let program = crate::AirProgram {
@@ -3498,6 +3522,7 @@ fn two_tensor_param_primal(tensor_ty: TypeId, scalar_ty: TypeId) -> AirFunction 
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -3698,6 +3723,7 @@ fn transform_selected_record_refuses_non_field_use_of_root() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -3799,6 +3825,7 @@ fn transform_selected_record_refuses_direct_return_of_root() {
         ),
         return_ty: record_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -3860,6 +3887,7 @@ fn transform_selected_record_refuses_call_use_of_root() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -4208,6 +4236,7 @@ fn nested_type_alias_records_transform_in_reverse_ad() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -4338,6 +4367,7 @@ fn nested_type_alias_records_transform_in_reverse_ad() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

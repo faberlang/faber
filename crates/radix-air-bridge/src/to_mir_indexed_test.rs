@@ -85,6 +85,7 @@ fn gather_primal() -> (TypeTable, AirFunction) {
         ),
         return_ty: gather_ty,
         span: crate::test_support::make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal)
@@ -155,6 +156,7 @@ fn scatter_add_primal() -> (TypeTable, AirFunction, TypeId) {
         ),
         return_ty: destination_ty,
         span: crate::test_support::make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal, updates_ty)
@@ -621,6 +623,7 @@ fn signed_ids_gather_primal() -> (TypeTable, AirFunction) {
         ),
         return_ty: gather_ty,
         span: crate::test_support::make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal)
@@ -678,6 +681,7 @@ fn signed_ids_scatter_add_primal() -> (TypeTable, AirFunction) {
         ),
         return_ty: destination_ty,
         span: crate::test_support::make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal)

@@ -66,9 +66,25 @@ fi
             assert!(output.status.success());
             assert_eq!(output.stdout, reference.stdout);
         }
+        let air = run("air", path);
+        assert!(
+            air.status.success(),
+            "{}",
+            String::from_utf8_lossy(&air.stderr)
+        );
         let doc = String::from_utf8(reference.stdout).unwrap();
+        let bundled_air = doc
+            .find("+++ sexp air\n")
+            .map(|start| &doc[start..])
+            .expect("bundled document must contain +++ sexp air section");
+        assert_eq!(
+            String::from_utf8(air.stdout).unwrap(),
+            bundled_air,
+            "emit --target air and emit --target stablehlo must produce byte-identical canonical AIR"
+        );
         assert_eq!(doc.matches("+++ sexp air").count(), 1);
         assert!(doc.contains("(schema 1)"));
+        assert!(doc.contains("(device false)"));
         if index == 2 {
             assert!(doc.contains("loss_backward"));
         }

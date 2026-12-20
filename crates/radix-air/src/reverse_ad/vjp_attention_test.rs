@@ -455,6 +455,7 @@ fn build_attention_primal(
         ),
         return_ty: out_ty,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal)
