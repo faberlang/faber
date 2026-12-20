@@ -715,8 +715,9 @@ fn parse_toc_entries(list<b8> data, int section_count) → list<TocEntry> ⇥ Bf
 fn open_container(list<b8> data, BfabLimits limits) → BfabContainer ⇥ BfabError {
     let int section_count ← check_header(data, limits)
     let int toc_bytes_len ← section_count * TOC_ENTRY_SIZE
+    let list<b8> hdr_toc ← data[0 ‥ HEADER_SIZE + toc_bytes_len]
 
-    if ¬ sha256_matches_two_ranges(data, 0, 24, HEADER_SIZE, toc_bytes_len, 24) {
+    if ¬ sha256_matches_two_ranges(hdr_toc, 0, 24, HEADER_SIZE, toc_bytes_len, 24) {
         throw make_err("checksum_mismatch", "header_toc_sha256 mismatch")
     }
 
