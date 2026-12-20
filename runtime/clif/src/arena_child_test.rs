@@ -421,3 +421,117 @@ fn child_pool_is_capped_and_drops_excess_children() {
     assert_eq!(root.alloc_stats().child_arena_pool_hits, CHILD_POOL_CAP);
     assert!(drops.borrow().is_empty());
 }
+
+#[test]
+fn arena_drop_reclaims_un_detached_active_children_and_runs_drop_nodes_lifo() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let sermo_handle = Rc::new(RefCell::new(0_i64));
+    let route = b"tempus:nunc";
+
+    let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let root = Arena::new();
+        let root_ptr = &raw const root;
+
+        root.put_drop(DropRecorder {
+            id: 1,
+            log: Rc::clone(&log),
+        });
+
+        // First active child arena (outer), never detached before unwind.
+        let _prev1 = arena_enter_child(root_ptr);
+        root.put_drop(DropRecorder {
+            id: 2,
+            log: Rc::clone(&log),
+        });
+        let h = unsafe {
+            crate::sermo::__faber_clif_v1_sermo_open(root_ptr, route.as_ptr(), route.len() as i64)
+        };
+        assert!(h > 0);
+        *sermo_handle.borrow_mut() = h;
+
+        // Second active child arena (inner), never detached before unwind.
+        let _prev2 = arena_enter_child(root_ptr);
+        root.put_drop(DropRecorder {
+            id: 3,
+            log: Rc::clone(&log),
+        });
+
+        // Third child arena detached for promotion, never released before unwind.
+        let prev3 = arena_enter_child(root_ptr);
+        root.put_drop(DropRecorder {
+            id: 4,
+            log: Rc::clone(&log),
+        });
+        let _detached = arena_detach_active(root_ptr, prev3);
+
+        // Simulate a panic unwinding out of the active scope before detach/release.
+        panic!("simulated unwind across active child arenas");
+    }));
+    assert!(unwind.is_err());
+
+    // Dropping root during unwind must reclaim every active/detached child LIFO
+    // (4 -> 3 -> 2 -> sermo tombstone -> 1).
+    assert_eq!(*log.borrow(), vec![4, 3, 2, 1]);
+    let check_root = Arena::new();
+    let h = *sermo_handle.borrow();
+    assert!(h > 0);
+    assert_eq!(
+        crate::sermo::__faber_clif_v1_sermo_failed(&raw const check_root, h),
+        1
+    );
+}
+
+#[test]
+fn disqualify_list_buf_removes_parent_and_outer_child_buffers_while_child_is_active() {
+    let root = Arena::new();
+    let root_ptr = &raw const root;
+
+    // Allocate a recyclable list buffer on root.
+    let (root_buf, _) = root.alloc_list_buf_slot(4);
+    root.register_list_buf(root_buf.cast(), 4);
+    assert_eq!(root.list_buf_live.borrow().len(), 1);
+
+    // Enter outer child and register a recyclable list buffer there.
+    let prev1 = arena_enter_child(root_ptr);
+    let outer_child_ptr = root.active.get();
+    let outer_child = unsafe { &*outer_child_ptr };
+    let (outer_buf, _) = root.alloc_list_buf_slot(4);
+    root.register_list_buf(outer_buf.cast(), 4);
+    assert_eq!(outer_child.list_buf_live.borrow().len(), 1);
+
+    // Enter inner child and register a recyclable list buffer there.
+    let prev2 = arena_enter_child(root_ptr);
+    let inner_child_ptr = root.active.get();
+    let inner_child = unsafe { &*inner_child_ptr };
+    let (inner_buf, _) = root.alloc_list_buf_slot(4);
+    root.register_list_buf(inner_buf.cast(), 4);
+    assert_eq!(inner_child.list_buf_live.borrow().len(), 1);
+
+    // Null and untracked pointers remain safe no-ops.
+    let stack_byte = 0_u8;
+    root.disqualify_list_buf(std::ptr::null_mut());
+    root.disqualify_list_buf((&raw const stack_byte).cast_mut());
+    assert_eq!(root.list_buf_live.borrow().len(), 1);
+    assert_eq!(outer_child.list_buf_live.borrow().len(), 1);
+    assert_eq!(inner_child.list_buf_live.borrow().len(), 1);
+
+    // Disqualifying root-owned buffer while inner child is active removes it from root.
+    root.disqualify_list_buf(root_buf.cast());
+    assert!(root.list_buf_live.borrow().is_empty());
+    assert_eq!(outer_child.list_buf_live.borrow().len(), 1);
+    assert_eq!(inner_child.list_buf_live.borrow().len(), 1);
+
+    // Disqualifying outer-child buffer while inner child is active removes it from outer child.
+    root.disqualify_list_buf(outer_buf.cast());
+    assert!(outer_child.list_buf_live.borrow().is_empty());
+    assert_eq!(inner_child.list_buf_live.borrow().len(), 1);
+
+    // Disqualifying inner-child buffer removes it from inner child.
+    root.disqualify_list_buf(inner_buf.cast());
+    assert!(inner_child.list_buf_live.borrow().is_empty());
+
+    let detached2 = arena_detach_active(root_ptr, prev2);
+    arena_release_child(root_ptr, detached2);
+    let detached1 = arena_detach_active(root_ptr, prev1);
+    arena_release_child(root_ptr, detached1);
+}
