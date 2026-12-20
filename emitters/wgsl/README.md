@@ -1,6 +1,6 @@
 # `faber-emit-wgsl`
 
-Pure-Faber external emitter plugin for [Faber](https://github.com/faberlang/faber) that consumes canonical `+++ sexp hir` (schema `168`) documents and emits standards-compliant WebGPU Shading Language (`.wgsl`) modules.
+Pure-Faber external emitter plugin for [Faber](https://github.com/faberlang/faber) that consumes canonical `+++ sexp hir` (schema `169`) documents and emits standards-compliant WebGPU Shading Language (`.wgsl`) modules.
 
 ## Building
 

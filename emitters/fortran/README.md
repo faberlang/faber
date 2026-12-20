@@ -1,6 +1,6 @@
 # `faber-emit-fortran`
 
-Pure-Faber external emitter plugin targeting Modern Fortran (`.f90`, `iso_fortran_env`) over canonical HIR 168 (`+++ sexp hir`). Stale or future HIR headers are refused with a structured schema diagnostic.
+Pure-Faber external emitter plugin targeting Modern Fortran (`.f90`, `iso_fortran_env`) over canonical HIR 169 (`+++ sexp hir`). Stale or future HIR headers are refused with a structured schema diagnostic.
 
 ## Usage
 

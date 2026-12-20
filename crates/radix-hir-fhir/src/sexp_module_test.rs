@@ -499,3 +499,53 @@ fn sexp_module_aggregate_nested_references() {
         })
     ));
 }
+
+#[test]
+fn sexp_function_is_arena_roundtrips_and_rejects_short_flags() {
+    let (module, mut symbols) = sexp_module_fixture();
+    let types = TypeTable::new();
+    for is_arena in [false, true] {
+        let mut module = module.clone();
+        if let HirItemKind::Function(ref mut func) = module.items[0].kind {
+            func.is_arena = is_arena;
+        }
+        let wire = encode_hir_module(&module, &symbols).expect("encode module");
+        let decoded = decode_hir_module(&wire, &mut symbols, &types, &ModuleSideTables::default())
+            .expect("decode module");
+        let HirItemKind::Function(func) = &decoded.items[0].kind else {
+            panic!("expected function item");
+        };
+        assert_eq!(func.is_arena, is_arena);
+        assert!(func.is_async);
+        assert!(func.is_generator);
+        assert!(!func.is_capturing);
+        assert!(func.is_pure);
+        assert!(func.is_readonly);
+        assert!(!func.is_static);
+        assert!(func.is_kernel);
+        assert!(func.field_walk_template);
+        assert!(!func.field_walk_instance);
+    }
+
+    let mut short_wire = encode_hir_module(&module, &symbols).expect("encode module");
+    fn truncate_first_flags(v: &mut Sexp) -> bool {
+        let Sexp::List(items) = v else {
+            return false;
+        };
+        if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "flags") && items.len() == 11 {
+            items.pop();
+            return true;
+        }
+        items.iter_mut().any(truncate_first_flags)
+    }
+    assert!(truncate_first_flags(&mut short_wire));
+    assert!(matches!(
+        decode_hir_module(
+            &short_wire,
+            &mut symbols,
+            &types,
+            &ModuleSideTables::default()
+        ),
+        Err(HirArtifactError::MalformedSnapshot { kind: "sexp", .. })
+    ));
+}

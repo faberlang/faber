@@ -2,7 +2,7 @@
 
 Pure-Faber Shanghai EVM bytecode emitter plugin for the [Faber](https://github.com/faberlang/faber) compiler (`faber emit --target evm`).
 
-- **IR tiers:** `+++ sexp hir` (HIR 168 type table, interner, `@ contract { target = "evm" }` class/method metadata) + `+++ sexp mir` (serialized MIR program, schema 2), parsed via `norma:sexp` and `norma:emitter`
+- **IR tiers:** `+++ sexp hir` (HIR 169 type table, interner, `@ contract { target = "evm" }` class/method metadata) + `+++ sexp mir` (serialized MIR program, schema 2), parsed via `norma:sexp` and `norma:emitter`
 - **Dependencies:** Zero Rust crates; pure Faber targeting Cranelift (`clif` / `fsh`), including pure-Faber Keccak-256 ABI selector hashing
 - **Output:** Raw Shanghai EVM deployment bytecode (`init` + appended `runtime`) written directly to stdout, supporting both raw-word `evm_entry` units and field-free `@ contract { target = "evm" }` classes with strict static ABI selector dispatch and nonpayable guards
 

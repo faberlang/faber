@@ -336,6 +336,8 @@ class GraphBuilder {
         }
 
         let string name ← hir.atom_text(self.htree, ks[1])
+        # Function flags in ks[9] include `is_arena` (index 10 / Rust flags[9]);
+        # managed Wasm targets accept `arena` as a verified scoping no-op.
         let string disc ← hir.atom_text(self.htree, ks[8])
 
         if disc.starts_with("async") {
@@ -666,6 +668,8 @@ class GraphBuilder {
             return
         }
 
+        # Function flags in ks[9] include `is_arena` (index 10 / Rust flags[9]);
+        # managed Wasm targets accept `arena` as a verified scoping no-op.
         let string disc ← hir.atom_text(self.htree, ks[8])
 
         if disc.starts_with("async") {
