@@ -470,8 +470,10 @@ pub enum Op {
     },
     /// Address of a function-local stack slot (`-> Ptr`).
     StackAddr(SlotId),
-    /// Address of a program-level read-only data object (`-> Ptr`).
+    /// Address of a program-level static data object (`-> Ptr`).
     DataAddr(DataId),
+    /// Address of an internal LIR function (`-> Ptr`).
+    FuncAddr(FuncId),
     /// Byte pointer arithmetic `base + byte_offset` (`-> Ptr`).
     PtrAdd {
         base: ValId,

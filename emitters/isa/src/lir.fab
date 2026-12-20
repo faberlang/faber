@@ -651,6 +651,7 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
             inst.a ← slot_name(slot)
         }
         case DataAddr let ? then throw "unsupported LIR op in pure-Faber ISA emitter: data.addr"
+        case FuncAddr let ? then throw "unsupported LIR op in pure-Faber ISA emitter: func.addr"
         case PtrAdd let ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: ptr.add"
         case ir.Op.Load let addr, offset, ty, flags {
             inst.op ← "load"

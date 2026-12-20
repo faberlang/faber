@@ -988,3 +988,189 @@ fn abi_conformance_fixtures_decode_validate_and_run_in_oracle() {
     let c_interop_prog = sexp::decode(c_interop).expect("decode abi-c-interop.lir");
     assert!(validate(&c_interop_prog).is_ok());
 }
+
+#[test]
+fn func_addr_globals_and_i128_fixtures_roundtrip_and_run_in_oracle() {
+    fn strip_lir_header(src: &str) -> &str {
+        src.strip_prefix("+++ sexp lir\n").unwrap_or(src)
+    }
+
+    let fa_src = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/func-addr-globals.lir"
+    ));
+    let fa_prog = sexp::decode(fa_src).expect("decode func-addr-globals.lir");
+    assert_eq!(
+        sexp::decode(&sexp::to_string_pretty(&fa_prog)).expect("re-decode func-addr-globals.lir"),
+        fa_prog
+    );
+    let fa_valid = validate(&fa_prog).expect("validate func-addr-globals.lir");
+    let mut host = NoopHost;
+    // rw_counter starts at 7, += 5 -> 12; add_bias(12) -> 22; double_val(22) -> 44; bss_accum += 44 -> 44; +(v5!=v6 && v5==v5) = 45
+    assert_eq!(
+        run(&fa_valid, FuncId(2), &[Scalar::I64(5)], &mut host).expect("run func_addr_globals"),
+        Outcome::Returned(vec![Scalar::I64(45)])
+    );
+
+    let i128_src = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/i128-ops.lir"
+    ));
+    let i128_prog = sexp::decode(i128_src).expect("decode i128-ops.lir");
+    assert_eq!(
+        sexp::decode(&sexp::to_string_pretty(&i128_prog)).expect("re-decode i128-ops.lir"),
+        i128_prog
+    );
+    let i128_valid = validate(&i128_prog).expect("validate i128-ops.lir");
+    let a = 0x0123_4567_89ab_cdef_1122_3344_5566_7788i128;
+    let b = -0x0000_0001_0000_0002_0000_0003_0000_0004i128;
+    assert!(matches!(
+        run(
+            &i128_valid,
+            FuncId(0),
+            &[Scalar::I128(a), Scalar::I128(b)],
+            &mut host
+        ),
+        Ok(Outcome::Returned(_))
+    ));
+    assert!(matches!(
+        run(
+            &i128_valid,
+            FuncId(1),
+            &[Scalar::I128(i128::MAX - 5), Scalar::I128(10)],
+            &mut host
+        ),
+        Ok(Outcome::Returned(_))
+    ));
+    assert!(matches!(
+        run(
+            &i128_valid,
+            FuncId(2),
+            &[Scalar::I128(a), Scalar::I128(b)],
+            &mut host
+        ),
+        Ok(Outcome::Returned(_))
+    ));
+}
+
+#[test]
+fn call_indirect_rejects_bad_callee_and_sig_mismatch() {
+    let prog = Program {
+        name: "bad_indirect".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![
+            Function {
+                id: FuncId(0),
+                name: "callee".to_owned(),
+                sig: Sig {
+                    params: vec![Ty::I64],
+                    rets: vec![Ty::I64],
+                    cc: CallConv::FaberFast,
+                },
+                section: None,
+                slots: vec![],
+                blocks: vec![Block {
+                    id: BlockId(0),
+                    hint: BlockHint::Normal,
+                    params: vec![(ValId(0), Ty::I64)],
+                    insts: vec![],
+                    term: Term::Return {
+                        vals: vec![ValId(0)],
+                    },
+                }],
+            },
+            Function {
+                id: FuncId(1),
+                name: "bad_sig_call".to_owned(),
+                sig: Sig {
+                    params: vec![],
+                    rets: vec![Ty::I32],
+                    cc: CallConv::FaberFast,
+                },
+                section: None,
+                slots: vec![],
+                blocks: vec![Block {
+                    id: BlockId(0),
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: vec![
+                        Inst {
+                            results: vec![(ValId(0), Ty::Ptr)],
+                            op: Op::FuncAddr(FuncId(0)),
+                        },
+                        Inst {
+                            results: vec![(ValId(1), Ty::I32)],
+                            op: Op::Const(Constant::I32(1)),
+                        },
+                        Inst {
+                            results: vec![(ValId(2), Ty::I32)],
+                            op: Op::CallIndirect {
+                                callee: ValId(0),
+                                sig: Sig {
+                                    params: vec![Ty::I32],
+                                    rets: vec![Ty::I32],
+                                    cc: CallConv::FaberFast,
+                                },
+                                args: vec![ValId(1)],
+                            },
+                        },
+                    ],
+                    term: Term::Return {
+                        vals: vec![ValId(2)],
+                    },
+                }],
+            },
+            Function {
+                id: FuncId(2),
+                name: "null_call".to_owned(),
+                sig: Sig {
+                    params: vec![],
+                    rets: vec![Ty::I64],
+                    cc: CallConv::FaberFast,
+                },
+                section: None,
+                slots: vec![],
+                blocks: vec![Block {
+                    id: BlockId(0),
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: vec![
+                        Inst {
+                            results: vec![(ValId(0), Ty::Ptr)],
+                            op: Op::Const(Constant::NullPtr),
+                        },
+                        Inst {
+                            results: vec![(ValId(1), Ty::I64)],
+                            op: Op::Const(Constant::I64(1)),
+                        },
+                        Inst {
+                            results: vec![(ValId(2), Ty::I64)],
+                            op: Op::CallIndirect {
+                                callee: ValId(0),
+                                sig: Sig {
+                                    params: vec![Ty::I64],
+                                    rets: vec![Ty::I64],
+                                    cc: CallConv::FaberFast,
+                                },
+                                args: vec![ValId(1)],
+                            },
+                        },
+                    ],
+                    term: Term::Return {
+                        vals: vec![ValId(2)],
+                    },
+                }],
+            },
+        ],
+    };
+    let valid = validate(&prog).expect("validate");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(&valid, FuncId(1), &[], &mut host),
+        Err(OracleError::TypeMismatch)
+    );
+    assert_eq!(
+        run(&valid, FuncId(2), &[], &mut host),
+        Err(OracleError::InvalidMemoryAccess { addr: 0, len: 0 })
+    );
+}
