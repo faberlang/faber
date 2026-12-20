@@ -1,0 +1,5357 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:lir/ir" let ir
+
+import from "norma:lir/program" let program
+
+import from "norma:lir/types" let types
+
+import from "./local_types"
+
+import from "./part_1"
+
+import from "./part_2"
+
+import from "./part_5"
+
+import from "./part_7"
+
+@ public
+fn cbz_label__String_2(mut local_types.Emitter l_self, local_types.Width width, u8 rt, string label) → void {
+    mut string label_2 ← ""
+    mut string t6 ← ""
+    mut u64 word_idx ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut local_types.Width t15 ← variant local_types.Width.W32
+    mut u32 t16 ← 0
+    mut u8 t17 ← 0
+    mut string t18 ← ""
+    mut string t19 ← ""
+    mut string t23 ← ""
+    mut local_types.Width t24 ← variant local_types.Width.W32
+    mut u8 t25 ← 0
+    mut local_types.LocalFixup t38 ← variant local_types.LocalFixup.B26 { word_idx ← 0, label ← "" }
+    mut u64 t39 ← 0
+    mut local_types.Width t40 ← variant local_types.Width.W32
+    mut u8 t41 ← 0
+    mut string t42 ← ""
+    mut bool t43 ← false
+    t43 ← false
+    t6 ← label
+    label_2 ← t6
+    t43 ← true
+    word_idx ← l_self.f_words.length() ↦ wrapping<u64>
+    t15 ← width
+    t14 ← part_1.sf(t15)
+    t13 ← (((t14) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t12 ← (((((872415232) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t17 ← rt
+    t16 ← (t17) ↦ u32
+    t11 ← (((((t12) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t24 ← width
+    t25 ← rt
+    t23 ← part_1.reg_name(t24, t25)
+    t19 ← "cbz §, §"(t23, label_2)
+    t18 ← t19
+    part_1.push(mut l_self, t11, t18)
+    t39 ← word_idx
+    t40 ← width
+    t41 ← rt
+    t43 ← false
+    t42 ← label_2
+    t38 ← local_types.mk_LocalFixup_Cbz19(t39, t40, t41, t42)
+    l_self.fixups.append(t38)
+    t43 ← false
+    return
+
+    if ¬ (t43) {
+    }
+    else {
+    }
+}
+
+@ public
+fn cbnz_label__String_2(mut local_types.Emitter l_self, local_types.Width width, u8 rt, string label) → void {
+    mut string label_2 ← ""
+    mut string t6 ← ""
+    mut u64 word_idx ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut local_types.Width t15 ← variant local_types.Width.W32
+    mut u32 t16 ← 0
+    mut u8 t17 ← 0
+    mut string t18 ← ""
+    mut string t19 ← ""
+    mut string t23 ← ""
+    mut local_types.Width t24 ← variant local_types.Width.W32
+    mut u8 t25 ← 0
+    mut local_types.LocalFixup t38 ← variant local_types.LocalFixup.B26 { word_idx ← 0, label ← "" }
+    mut u64 t39 ← 0
+    mut local_types.Width t40 ← variant local_types.Width.W32
+    mut u8 t41 ← 0
+    mut string t42 ← ""
+    mut bool t43 ← false
+    t43 ← false
+    t6 ← label
+    label_2 ← t6
+    t43 ← true
+    word_idx ← l_self.f_words.length() ↦ wrapping<u64>
+    t15 ← width
+    t14 ← part_1.sf(t15)
+    t13 ← (((t14) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t12 ← (((((889192448) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t17 ← rt
+    t16 ← (t17) ↦ u32
+    t11 ← (((((t12) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t24 ← width
+    t25 ← rt
+    t23 ← part_1.reg_name(t24, t25)
+    t19 ← "cbnz §, §"(t23, label_2)
+    t18 ← t19
+    part_1.push(mut l_self, t11, t18)
+    t39 ← word_idx
+    t40 ← width
+    t41 ← rt
+    t43 ← false
+    t42 ← label_2
+    t38 ← local_types.mk_LocalFixup_Cbnz19(t39, t40, t41, t42)
+    l_self.fixups.append(t38)
+    t43 ← false
+    return
+
+    if ¬ (t43) {
+    }
+    else {
+    }
+}
+
+@ public
+fn sxtb(mut local_types.Emitter l_self, u8 rd, u8 rn) → void {
+    mut u32 w ← 0
+    mut u32 t5 ← 0
+    mut u32 t6 ← 0
+    mut u32 t7 ← 0
+    mut u8 t8 ← 0
+    mut u32 t9 ← 0
+    mut u8 t10 ← 0
+    mut u32 t13 ← 0
+    mut string t14 ← ""
+    mut string t15 ← ""
+    t8 ← rn
+    t7 ← (t8) ↦ u32
+    t6 ← (((t7) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t5 ← (((((2470452224) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t6) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t10 ← rd
+    t9 ← (t10) ↦ u32
+    w ← (((((t5) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t13 ← w
+    t15 ← "sxtb x§, w§"(rd, rn)
+    t14 ← t15
+    part_1.push(mut l_self, t13, t14)
+    return
+}
+
+@ public
+fn sxth(mut local_types.Emitter l_self, u8 rd, u8 rn) → void {
+    mut u32 w ← 0
+    mut u32 t5 ← 0
+    mut u32 t6 ← 0
+    mut u32 t7 ← 0
+    mut u8 t8 ← 0
+    mut u32 t9 ← 0
+    mut u8 t10 ← 0
+    mut u32 t13 ← 0
+    mut string t14 ← ""
+    mut string t15 ← ""
+    t8 ← rn
+    t7 ← (t8) ↦ u32
+    t6 ← (((t7) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t5 ← (((((2470460416) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t6) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t10 ← rd
+    t9 ← (t10) ↦ u32
+    w ← (((((t5) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t13 ← w
+    t15 ← "sxth x§, w§"(rd, rn)
+    t14 ← t15
+    part_1.push(mut l_self, t13, t14)
+    return
+}
+
+@ public
+fn sign_extend_to_64(mut local_types.Emitter e, types.Ty ty, u8 r) → void {
+    mut u8 t5 ← 0
+    mut u8 t6 ← 0
+    mut u8 t8 ← 0
+    mut u8 t9 ← 0
+    mut u8 t11 ← 0
+    mut u8 t12 ← 0
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+                t5 ← r
+                t6 ← r
+                sxtb(mut e, t5, t6)
+                break
+            }
+            case types.Ty.I16 {
+                t8 ← r
+                t9 ← r
+                sxth(mut e, t8, t9)
+                break
+            }
+            case types.Ty.I32 {
+                t11 ← r
+                t12 ← r
+                part_1.sxtw(mut e, t11, t12)
+                break
+            }
+            default {
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn subs_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((1795162112) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "subs §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn cmp_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rn, u8 rm) → void {
+    mut local_types.Width t7 ← variant local_types.Width.W32
+    mut u8 t8 ← 0
+    mut u8 t9 ← 0
+    t7 ← width
+    t8 ← rn
+    t9 ← rm
+    subs_reg(mut l_self, t7, local_types.XZR, t8, t9)
+    return
+}
+
+@ public
+fn fp_width(types.Ty ty) → local_types.FpWidth ∪ none {
+    mut local_types.FpWidth ∪ none t0 ← null
+    mut local_types.FpWidth t2 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t3 ← variant local_types.FpWidth.F32
+
+    for ∞ {
+        match ty {
+            case types.Ty.F32 {
+                t2 ← local_types.mk_FpWidth_F32()
+                t0 ← t2
+                break
+            }
+            case types.Ty.F64 {
+                t3 ← local_types.mk_FpWidth_F64()
+                t0 ← t3
+                break
+            }
+            default {
+                t0 ← null
+                break
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn stack_off(local_types.AllocPlan plan, int val) → u32 {
+    mut u32 t0 ← 0
+    mut local_types.ValLoc t3 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u32 off ← 0
+    mut u8 r ← 0
+    t3 ← plan.val_locs[val]
+
+    match t3 {
+        case local_types.ValLoc.Reg let v1_0_0 {
+            r ← v1_0_0
+            panic "runtime panic"
+        }
+        case local_types.ValLoc.Stack let v1_1_0 {
+            off ← v1_1_0
+            t0 ← off
+            return t0
+        }
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn load_i128_pair(mut local_types.Emitter e, local_types.AllocPlan plan, int val, u8 lo, u8 hi) → void {
+    mut u32 off ← 0
+    mut int t8 ← 0
+    mut u8 t11 ← 0
+    mut u32 t12 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u32 t18 ← 0
+    t8 ← val
+    off ← stack_off(plan, t8)
+    t11 ← lo
+    t12 ← off
+    part_7.load_frame_u64(mut e, t11, t12)
+    t15 ← hi
+    t17 ← off
+    t18 ← ((t17) + (8))
+    t16 ← t18
+    part_7.load_frame_u64(mut e, t15, t16)
+    return
+}
+
+@ public
+fn val_in_reg(mut local_types.Emitter e, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, int val, u8 scratch) → u8 {
+    mut u8 t0 ← 0
+    mut u8 ∪ none t6 ← null
+    mut u8 sreg ← 0
+    mut local_types.ValLoc t11 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 r ← 0
+    mut u32 off ← 0
+    mut u8 t19 ← 0
+    mut u32 t20 ← 0
+    t6 ← (folds.slot_load_alias).get(val)
+
+    for ∞ {
+        if (t6) ≡ null {
+            t11 ← plan.val_locs[val]
+
+            match t11 {
+                case local_types.ValLoc.Reg let v3_0_0 {
+                    r ← v3_0_0
+                    t0 ← r
+                }
+                case local_types.ValLoc.Stack let v3_1_0 {
+                    off ← v3_1_0
+                    t19 ← scratch
+                    t20 ← off
+                    part_7.load_frame_u64(mut e, t19, t20)
+                    t0 ← scratch
+                }
+            }
+
+            break
+        }
+
+        sreg ← t6
+        t0 ← sreg
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn enc_reg_name(local_types.FpWidth l_self, u8 r) → string {
+    mut string t0 ← ""
+    mut string t3 ← ""
+    mut string t14 ← ""
+
+    for ∞ {
+        match l_self {
+            case local_types.FpWidth.F32 {
+                t3 ← "s§"(r)
+                t0 ← t3
+                break
+            }
+            case local_types.FpWidth.F64 {
+                t14 ← "d§"(r)
+                t0 ← t14
+                break
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn fmov_from_gpr(mut local_types.Emitter l_self, local_types.FpWidth fp, u8 fd, u8 rn) → void {
+    mut u32 base ← 0
+    mut string gpr ← ""
+    mut local_types.Tuple2_u32_string t7 ← local_types.Tuple2_u32_string { f0 ← 0, f1 ← "" }
+    mut string t8 ← ""
+    mut local_types.Width t9 ← variant local_types.Width.W32
+    mut u8 t10 ← 0
+    mut string t11 ← ""
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u8 t13 ← 0
+    mut u32 w ← 0
+    mut u32 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u32 t18 ← 0
+    mut u8 t19 ← 0
+    mut u32 t20 ← 0
+    mut u8 t21 ← 0
+    mut u32 t24 ← 0
+    mut string t25 ← ""
+    mut string t26 ← ""
+    mut string t30 ← ""
+    mut local_types.FpWidth t31 ← variant local_types.FpWidth.F32
+    mut u8 t32 ← 0
+
+    match fp {
+        case local_types.FpWidth.F32 {
+            t9 ← local_types.mk_Width_W32()
+            t10 ← rn
+            t8 ← part_1.reg_name(t9, t10)
+            t7 ← local_types.Tuple2_u32_string { f0 ← 505872384, f1 ← t8 }
+        }
+        case local_types.FpWidth.F64 {
+            t12 ← local_types.mk_Width_X64()
+            t13 ← rn
+            t11 ← part_1.reg_name(t12, t13)
+            t7 ← local_types.Tuple2_u32_string { f0 ← 2657550336, f1 ← t11 }
+        }
+    }
+
+    base ← t7.f0
+    gpr ← t7.f1
+    t16 ← base
+    t19 ← rn
+    t18 ← (t19) ↦ u32
+    t17 ← (((t18) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t15 ← (((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t17) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t21 ← fd
+    t20 ← (t21) ↦ u32
+    w ← (((((t15) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t20) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t24 ← w
+    t31 ← fp
+    t32 ← fd
+    t30 ← enc_reg_name(t31, t32)
+    t26 ← "fmov §, §"(t30, gpr)
+    t25 ← t26
+    part_1.push(mut l_self, t24, t25)
+    return
+}
+
+@ public
+fn add_sp(mut local_types.Emitter l_self, u32 bytes, u8 scratch) → void {
+    mut bool t4 ← false
+    mut u32 t5 ← 0
+    mut u32 t8 ← 0
+    mut u8 t9 ← 0
+
+    for ∞ {
+        t5 ← bytes
+        t4 ← ((t5) ≡ (0))
+
+        if ¬ (t4) {
+            t8 ← bytes
+            t9 ← scratch
+            part_7.add_offset(mut l_self, local_types.SP, local_types.SP, t8, t9)
+            break
+        }
+
+        break
+    }
+
+    return
+}
+
+@ public
+fn emit_restore_callee_saved(mut local_types.Emitter e, list<u8> regs) → void {
+    mut u64 pairs ← 0
+    mut u64 t4 ← 0
+    mut bool t6 ← false
+    mut u64 t7 ← 0
+    mut u64 t8 ← 0
+    mut u8 last ← 0
+    mut u64 t11 ← 0
+    mut u64 t12 ← 0
+    mut u64 t14 ← 0
+    mut local_types.MemSize t17 ← variant local_types.MemSize.B1
+    mut u8 t18 ← 0
+    mut list<u64> t23
+    mut u64 t24 ← 0
+    mut u64 ∪ none t26 ← null
+    mut u64 p ← 0
+    mut u8 t32 ← 0
+    mut u64 t33 ← 0
+    mut u64 t34 ← 0
+    mut u64 t35 ← 0
+    mut u8 t36 ← 0
+    mut u64 t37 ← 0
+    mut u64 t38 ← 0
+    mut u64 t39 ← 0
+    mut u64 t40 ← 0
+    mut u64 t41 ← 0
+    t4 ← regs.length() ↦ wrapping<u64>
+    pairs ← ((t4) / (2))
+    t8 ← regs.length() ↦ wrapping<u64>
+    t7 ← ((t8) % (2))
+    t6 ← ((t7) ≡ (1))
+
+    if ¬ (t6) {
+    }
+    else {
+        t12 ← regs.length() ↦ wrapping<u64>
+        t14 ← ((t12) - (1))
+        t11 ← t14
+        last ← regs[t11]
+        t17 ← local_types.mk_MemSize_B8()
+        t18 ← last
+        part_7.ldr_uoff(mut e, t17, t18, local_types.SP, 0)
+        part_1.add_imm(mut e, local_types.SP, local_types.SP, 16)
+    }
+
+    t24 ← pairs
+    mut int __it_rev_1 ← (t24) ↦ int ⊥ 0
+    mut int __it_cur_2 ← (t24) ↦ int ⊥ 0
+    let int __it_end_2 ← (t24) ↦ int ⊥ 0
+
+    for ∞ {
+        if __it_cur_2 ≻ (0) ↦ int ⊥ 0 {
+            __it_cur_2 ↓
+            t26 ← __it_cur_2
+        } else {
+            t26 ← null
+        }
+
+        if (t26) ≡ null {
+            break
+        }
+
+        p ← t26
+        t34 ← p
+        t35 ← ((t34) * (2))
+        t33 ← t35
+        t32 ← regs[t33]
+        t39 ← p
+        t40 ← ((t39) * (2))
+        t38 ← t40
+        t41 ← ((t38) + (1))
+        t37 ← t41
+        t36 ← regs[t37]
+        part_1.ldp_post(mut e, t32, t36, local_types.SP, 16)
+        continue
+    }
+
+    return
+}
+
+@ public
+fn trap_kind_code(types.TrapKind kind) → u32 {
+    mut u32 t0 ← 0
+
+    for ∞ {
+        match kind {
+            case types.TrapKind.ProgramLogic {
+                t0 ← 0
+                break
+            }
+            case types.TrapKind.StoreOverflow {
+                t0 ← 0
+                break
+            }
+            case types.TrapKind.DivisionByZero {
+                t0 ← 0
+                break
+            }
+            case types.TrapKind.IndexOutOfBounds {
+                t0 ← 0
+                break
+            }
+            case types.TrapKind.UnhandledError {
+                t0 ← 0
+                break
+            }
+            case types.TrapKind.ConversionFailed {
+                t0 ← 1
+                break
+            }
+            default {
+                panic "unhandled boundary enum variant"
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn emit_trap_call(mut local_types.Emitter e, types.TrapKind kind, u32 site) → void {
+    mut u64 t8 ← 0
+    mut u32 t9 ← 0
+    mut types.TrapKind t10
+    mut u64 t13 ← 0
+    mut u32 t14 ← 0
+    part_1.mov_imm64(mut e, 0, 0)
+    t10 ← kind
+    t9 ← trap_kind_code(t10)
+    t8 ← (t9) ↦ u64
+    part_1.mov_imm64(mut e, 1, t8)
+    t14 ← site
+    t13 ← (t14) ↦ u64
+    part_1.mov_imm64(mut e, 2, t13)
+    part_1.bl_symbol__str_2(mut e, local_types.TRAP_KIND_SITE_SYM)
+    part_1.brk(mut e, 1)
+    return
+}
+
+@ public
+fn lower_term(mut local_types.Emitter e, program.Function func, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, local_types.OptLevel opt, int ∪ none next_bb, mut u32 label_seq, ir.Term term) → local_types.Result_void_LowerError {
+    mut local_types.Result_void_LowerError t0 ← variant local_types.Result_void_LowerError.Ok
+    mut int l_target ← 0
+    mut list<int> l_args ← []
+    mut bool t11 ← false
+    mut int resolved ← 0
+    mut local_types.OptLevel t15 ← variant local_types.OptLevel.None
+    mut int t16 ← 0
+    mut bool t17 ← false
+    mut bool t20 ← false
+    mut int ∪ none t22 ← null
+    mut int t23 ← 0
+    mut string t27 ← ""
+    mut int t28 ← 0
+    mut int t34 ← 0
+    mut bool t38 ← false
+    mut bool t41 ← false
+    mut int ∪ none t43 ← null
+    mut int t44 ← 0
+    mut string t48 ← ""
+    mut int t49 ← 0
+    mut int cond ← 0
+    mut int then_bb ← 0
+    mut list<int> then_args ← []
+    mut int else_bb ← 0
+    mut list<int> else_args ← []
+    mut int t59 ← 0
+    mut bool t62 ← false
+    mut bool t64 ← false
+    mut int then_bb_2 ← 0
+    mut local_types.OptLevel t68 ← variant local_types.OptLevel.None
+    mut int t69 ← 0
+    mut int else_bb_2 ← 0
+    mut local_types.OptLevel t72 ← variant local_types.OptLevel.None
+    mut int t73 ← 0
+    mut bool t74 ← false
+    mut bool t77 ← false
+    mut int ∪ none t79 ← null
+    mut int t80 ← 0
+    mut bool t82 ← false
+    mut int ∪ none t84 ← null
+    mut int t85 ← 0
+    mut local_types.Width t89 ← variant local_types.Width.W32
+    mut string t90 ← ""
+    mut int t91 ← 0
+    mut local_types.Width t94 ← variant local_types.Width.W32
+    mut string t95 ← ""
+    mut int t96 ← 0
+    mut bool t97 ← false
+    mut bool t100 ← false
+    mut int ∪ none t102 ← null
+    mut int t103 ← 0
+    mut string t107 ← ""
+    mut int t108 ← 0
+    mut string edge_then ← ""
+    mut string t111 ← ""
+    mut string t112 ← ""
+    mut local_types.Width t115 ← variant local_types.Width.W32
+    mut string t116 ← ""
+    mut string t117 ← ""
+    mut int t123 ← 0
+    mut int else_resolved ← 0
+    mut bool t128 ← false
+    mut local_types.OptLevel t131 ← variant local_types.OptLevel.None
+    mut int t132 ← 0
+    mut string t135 ← ""
+    mut int t136 ← 0
+    mut string t139 ← ""
+    mut int t145 ← 0
+    mut int then_resolved ← 0
+    mut bool t150 ← false
+    mut local_types.OptLevel t153 ← variant local_types.OptLevel.None
+    mut int t154 ← 0
+    mut bool t155 ← false
+    mut bool t158 ← false
+    mut int ∪ none t160 ← null
+    mut int t161 ← 0
+    mut string t165 ← ""
+    mut int t166 ← 0
+    mut int val ← 0
+    mut list<ir.SwitchCase> cases ← []
+    mut int default_bb ← 0
+    mut list<int> default_args ← []
+    mut types.Ty l_ty
+    mut types.Ty t172
+    mut int t179 ← 0
+    mut types.Ty t182
+    mut list<string> case_labels ← []
+    mut u64 t184 ← 0
+    mut list<ir.SwitchCase> t187 ← []
+    mut ir.SwitchCase ∪ none t189 ← null
+    mut ir.SwitchCase l_case
+    mut string lbl ← ""
+    mut string t195 ← ""
+    mut string t196 ← ""
+    mut local_types.Imm12 ∪ none t197 ← null
+    mut i64 t198 ← 0
+    mut local_types.Imm12 imm ← local_types.Imm12 { imm ← 0, shift12 ← false, neg ← false }
+    mut bool t200 ← false
+    mut local_types.Width t203 ← variant local_types.Width.W32
+    mut u16 t204 ← 0
+    mut bool t205 ← false
+    mut u64 t208 ← 0
+    mut i64 t209 ← 0
+    mut local_types.Width t212 ← variant local_types.Width.W32
+    mut local_types.Cond t215 ← variant local_types.Cond.Eq
+    mut string t216 ← ""
+    mut string t217 ← ""
+    mut string t220 ← ""
+    mut int t226 ← 0
+    mut string t232 ← ""
+    mut int t233 ← 0
+    mut list<string> t241 ← []
+    mut local_types.Tuple2_ir_SwitchCase_string ∪ none t243 ← null
+    mut ir.SwitchCase l_case_2
+    mut string lbl_2 ← ""
+    mut string t250 ← ""
+    mut int t256 ← 0
+    mut string t263 ← ""
+    mut int t264 ← 0
+    mut list<int> vals ← []
+    mut u8 next_gpr ← 0
+    mut u8 next_fp ← 0
+    mut list<int> t269 ← []
+    mut int ∪ none t271 ← null
+    mut int val_2 ← 0
+    mut types.Ty l_ty_2
+    mut types.Ty t276
+    mut bool t279 ← false
+    mut u32 off ← 0
+    mut local_types.ValLoc t282 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 t287 ← 0
+    mut u32 t288 ← 0
+    mut u8 t289 ← 0
+    mut local_types.FpWidth ∪ none t290 ← null
+    mut types.Ty t291
+    mut local_types.FpWidth fp ← variant local_types.FpWidth.F32
+    mut u8 r ← 0
+    mut int t297 ← 0
+    mut local_types.FpWidth t300 ← variant local_types.FpWidth.F32
+    mut u8 t301 ← 0
+    mut u8 t302 ← 0
+    mut u8 t303 ← 0
+    mut bool t304 ← false
+    mut bool t307 ← false
+    mut u8 t308 ← 0
+    mut u8 t309 ← 0
+    mut u8 t310 ← 0
+    mut int t314 ← 0
+    mut u8 t315 ← 0
+    mut u8 t316 ← 0
+    mut u8 t317 ← 0
+    mut u8 t318 ← 0
+    mut u8 t319 ← 0
+    mut int t324 ← 0
+    mut u8 t325 ← 0
+    mut u8 t326 ← 0
+    mut u32 t329 ← 0
+    mut types.TrapKind kind
+    mut u32 site ← 0
+    mut types.TrapKind t344
+    mut u32 t345 ← 0
+    mut types.Ty t349
+    mut local_types.OptLevel t350 ← variant local_types.OptLevel.None
+    mut local_types.OptLevel t351 ← variant local_types.OptLevel.None
+    mut local_types.OptLevel t352 ← variant local_types.OptLevel.None
+    mut local_types.OptLevel t353 ← variant local_types.OptLevel.None
+    mut local_types.OptLevel t354 ← variant local_types.OptLevel.None
+    mut bool t355 ← false
+    mut bool t356 ← false
+    mut bool t357 ← false
+    mut string t364 ← ""
+    mut int __sm_f_1_0 ← 0
+    mut list<int> __sm_f_1_1 ← []
+    mut int __sm_f_2_0 ← 0
+    mut int __sm_f_2_1 ← 0
+    mut list<int> __sm_f_2_2 ← []
+    mut int __sm_f_2_3 ← 0
+    mut list<int> __sm_f_2_4 ← []
+    mut int __sm_f_3_0 ← 0
+    mut list<ir.SwitchCase> __sm_f_3_1 ← []
+    mut int __sm_f_3_2 ← 0
+    mut list<int> __sm_f_3_3 ← []
+    mut list<int> __sm_f_4_0 ← []
+    mut list<types.TrapKind> __sm_f_5_0 ← []
+    mut u32 __sm_f_5_1 ← 0
+    mut list<types.LaneTy> __sm_f_7_0 ← []
+    mut u32 __sm_f_8_0 ← 0
+    mut u8 __sm_f_9_0 ← 0
+    mut list<int> __its_6 ← []
+    mut int __it_idx_6 ← 0
+    mut list<ir.SwitchCase> __its_1 ← []
+    mut int __it_idx_1 ← 0
+    mut list<ir.SwitchCase> __its_3 ← []
+    mut int __it_idx_3 ← 0
+    mut list<string> __its_4 ← []
+    mut int __it_idx_4 ← 0
+    mut int __pc ← 0
+
+    for ∞ {
+        switch __pc {
+            case 0 {
+            __pc ← 1
+            continue
+            }
+            case 1 {
+            __pc ← 3
+            continue
+            }
+            case 2 {
+            t0 ← local_types.mk_Result_void_LowerError_Ok()
+            return t0
+            }
+            case 3 {
+            t357 ← false
+            t356 ← false
+            t355 ← false
+
+            match term {
+                case ir.Term.Jump let sv1_0_0, sv1_0_1 {
+                    __sm_f_1_0 ← sv1_0_0
+                    __sm_f_1_1 ← sv1_0_1
+                    __pc ← 5
+                    continue
+                }
+                case ir.Term.Branch let sv2_1_0, sv2_1_1, sv2_1_2, sv2_1_3, sv2_1_4 {
+                    __sm_f_2_0 ← sv2_1_0
+                    __sm_f_2_1 ← sv2_1_1
+                    __sm_f_2_2 ← sv2_1_2
+                    __sm_f_2_3 ← sv2_1_3
+                    __sm_f_2_4 ← sv2_1_4
+                    __pc ← 6
+                    continue
+                }
+                case ir.Term.Switch let sv3_2_0, sv3_2_1, sv3_2_2, sv3_2_3 {
+                    __sm_f_3_0 ← sv3_2_0
+                    __sm_f_3_1 ← sv3_2_1
+                    __sm_f_3_2 ← sv3_2_2
+                    __sm_f_3_3 ← sv3_2_3
+                    __pc ← 7
+                    continue
+                }
+                case ir.Term.Return let sv4_3_0 {
+                    __sm_f_4_0 ← sv4_3_0
+                    __pc ← 8
+                    continue
+                }
+                case ir.Term.Trap let sv5_4_0, sv5_4_1 {
+                    __sm_f_5_0 ← [sv5_4_0]
+                    __sm_f_5_1 ← sv5_4_1
+                    __pc ← 9
+                    continue
+                }
+                case ir.Term.Unreachable {
+                    __pc ← 10
+                    continue
+                }
+                default {
+                    panic "unhandled boundary enum variant"
+                }
+            }
+            }
+            case 4 {
+            __pc ← 2
+            continue
+            }
+            case 5 {
+            l_target ← __sm_f_1_0
+            l_args ← __sm_f_1_1
+            t11 ← (l_args.length() ≡ 0)
+
+            if ¬ (t11) {
+                __pc ← 12
+                continue
+            } else {
+                __pc ← 13
+                continue
+            }
+            }
+            case 6 {
+            cond ← __sm_f_2_0
+            then_bb ← __sm_f_2_1
+            then_args ← __sm_f_2_2
+            else_bb ← __sm_f_2_3
+            else_args ← __sm_f_2_4
+            t59 ← cond
+            part_7.load_val(mut e, plan, folds, t59, local_types.SCRATCH0)
+            part_7.uxtb(mut e, local_types.SCRATCH0, local_types.SCRATCH0)
+            t62 ← (then_args.length() ≡ 0)
+            __pc ← 26
+            continue
+            }
+            case 7 {
+            val ← __sm_f_3_0
+            cases ← __sm_f_3_1
+            default_bb ← __sm_f_3_2
+            default_args ← __sm_f_3_3
+            t172 ← plan.val_types[val]
+            l_ty ← t172
+            t179 ← val
+            part_7.load_val(mut e, plan, folds, t179, local_types.SCRATCH0)
+            t182 ← l_ty
+            sign_extend_to_64(mut e, t182, local_types.SCRATCH0)
+            t184 ← cases.length() ↦ wrapping<u64>
+            t356 ← true
+            case_labels ← []
+            __pc ← 62
+            continue
+            }
+            case 8 {
+            vals ← __sm_f_4_0
+            next_gpr ← 0
+            next_fp ← 0
+            t269 ← vals
+            __its_6 ← copy t269
+            __it_idx_6 ← 0
+            __pc ← 88
+            continue
+            }
+            case 9 {
+            kind ← __sm_f_5_0[0]
+            site ← __sm_f_5_1
+            t344 ← kind
+            t345 ← site
+            emit_trap_call(mut e, t344, t345)
+            __pc ← 2
+            continue
+            }
+            case 10 {
+            part_1.brk(mut e, 2)
+            __pc ← 2
+            continue
+            }
+            case 11 {
+            __pc ← 2
+            continue
+            }
+            case 12 {
+            t34 ← l_target
+            part_7.emit_block_arg_copies(mut e, func, plan, folds, t34, l_args)
+            t354 ← local_types.lower_lower_term_Builtin()
+            t38 ← ((opt) ≢ (t354))
+            __pc ← 14
+            continue
+            }
+            case 13 {
+            t15 ← opt
+            t16 ← l_target
+            resolved ← part_7.resolve_jump_target(func, t15, mut t16)
+            t353 ← local_types.Builtin_148()
+            t17 ← ((opt) ≢ (t353))
+            __pc ← 20
+            continue
+            }
+            case 14 {
+            if ¬ (t38) {
+                __pc ← 16
+                continue
+            } else {
+                __pc ← 17
+                continue
+            }
+            }
+            case 15 {
+            t49 ← l_target
+            t48 ← part_7.bb_label(t49)
+            part_7.b_label__String_2(mut e, t48)
+            __pc ← 11
+            continue
+            }
+            case 16 {
+            t44 ← l_target
+            t43 ← t44
+            t41 ← ((t43) ≢ (next_bb))
+
+            if ¬ (t41) {
+                __pc ← 18
+                continue
+            } else {
+                __pc ← 19
+                continue
+            }
+            }
+            case 17 {
+            __pc ← 15
+            continue
+            }
+            case 18 {
+            __pc ← 11
+            continue
+            }
+            case 19 {
+            __pc ← 15
+            continue
+            }
+            case 20 {
+            if ¬ (t17) {
+                __pc ← 22
+                continue
+            } else {
+                __pc ← 23
+                continue
+            }
+            }
+            case 21 {
+            t28 ← resolved
+            t27 ← part_7.bb_label(t28)
+            part_7.b_label__String_2(mut e, t27)
+            __pc ← 11
+            continue
+            }
+            case 22 {
+            t23 ← resolved
+            t22 ← t23
+            t20 ← ((t22) ≢ (next_bb))
+
+            if ¬ (t20) {
+                __pc ← 24
+                continue
+            } else {
+                __pc ← 25
+                continue
+            }
+            }
+            case 23 {
+            __pc ← 21
+            continue
+            }
+            case 24 {
+            __pc ← 11
+            continue
+            }
+            case 25 {
+            __pc ← 21
+            continue
+            }
+            case 26 {
+            if ¬ (t62) {
+                __pc ← 29
+                continue
+            } else {
+                __pc ← 30
+                continue
+            }
+            }
+            case 27 {
+            __pc ← 2
+            continue
+            }
+            case 28 {
+            t112 ← "Lbr_then"
+            t111 ← t112
+            t357 ← true
+            edge_then ← part_7.fresh_label(mut label_seq, t111)
+            t115 ← local_types.mk_Width_W32()
+            t117 ← edge_then
+            t116 ← t117
+            cbnz_label__String_2(mut e, t115, local_types.SCRATCH0, t116)
+            t123 ← else_bb
+            part_7.emit_block_arg_copies(mut e, func, plan, folds, t123, else_args)
+            t128 ← (else_args.length() ≡ 0)
+
+            if ¬ (t128) {
+                __pc ← 50
+                continue
+            } else {
+                __pc ← 51
+                continue
+            }
+            }
+            case 29 {
+            __pc ← 28
+            continue
+            }
+            case 30 {
+            t64 ← (else_args.length() ≡ 0)
+
+            if ¬ (t64) {
+                __pc ← 31
+                continue
+            } else {
+                __pc ← 32
+                continue
+            }
+            }
+            case 31 {
+            __pc ← 28
+            continue
+            }
+            case 32 {
+            t68 ← opt
+            t69 ← then_bb
+            then_bb_2 ← part_7.resolve_jump_target(func, t68, mut t69)
+            t72 ← opt
+            t73 ← else_bb
+            else_bb_2 ← part_7.resolve_jump_target(func, t72, mut t73)
+            t351 ← local_types.Builtin_149()
+            t74 ← ((opt) ≡ (t351))
+            __pc ← 33
+            continue
+            }
+            case 33 {
+            if ¬ (t74) {
+                __pc ← 36
+                continue
+            } else {
+                __pc ← 37
+                continue
+            }
+            }
+            case 34 {
+            __pc ← 27
+            continue
+            }
+            case 35 {
+            t94 ← local_types.mk_Width_W32()
+            t96 ← then_bb_2
+            t95 ← part_7.bb_label(t96)
+            cbnz_label__String_2(mut e, t94, local_types.SCRATCH0, t95)
+            t350 ← local_types.Builtin_150()
+            t97 ← ((opt) ≢ (t350))
+            __pc ← 42
+            continue
+            }
+            case 36 {
+            __pc ← 35
+            continue
+            }
+            case 37 {
+            t80 ← then_bb_2
+            t79 ← t80
+            t77 ← ((t79) ≡ (next_bb))
+
+            if ¬ (t77) {
+                __pc ← 38
+                continue
+            } else {
+                __pc ← 39
+                continue
+            }
+            }
+            case 38 {
+            __pc ← 35
+            continue
+            }
+            case 39 {
+            t85 ← else_bb_2
+            t84 ← t85
+            t82 ← ((t84) ≢ (next_bb))
+
+            if ¬ (t82) {
+                __pc ← 40
+                continue
+            } else {
+                __pc ← 41
+                continue
+            }
+            }
+            case 40 {
+            __pc ← 35
+            continue
+            }
+            case 41 {
+            t89 ← local_types.mk_Width_W32()
+            t91 ← else_bb_2
+            t90 ← part_7.bb_label(t91)
+            cbz_label__String_2(mut e, t89, local_types.SCRATCH0, t90)
+            __pc ← 34
+            continue
+            }
+            case 42 {
+            if ¬ (t97) {
+                __pc ← 45
+                continue
+            } else {
+                __pc ← 46
+                continue
+            }
+            }
+            case 43 {
+            __pc ← 34
+            continue
+            }
+            case 44 {
+            t108 ← else_bb_2
+            t107 ← part_7.bb_label(t108)
+            part_7.b_label__String_2(mut e, t107)
+            __pc ← 43
+            continue
+            }
+            case 45 {
+            t103 ← else_bb_2
+            t102 ← t103
+            t100 ← ((t102) ≢ (next_bb))
+
+            if ¬ (t100) {
+                __pc ← 47
+                continue
+            } else {
+                __pc ← 48
+                continue
+            }
+            }
+            case 46 {
+            __pc ← 44
+            continue
+            }
+            case 47 {
+            __pc ← 43
+            continue
+            }
+            case 48 {
+            __pc ← 44
+            continue
+            }
+            case 49 {
+            t136 ← else_resolved
+            t135 ← part_7.bb_label(t136)
+            part_7.b_label__String_2(mut e, t135)
+            t357 ← false
+            t139 ← edge_then
+            part_1.bind_label__String_2(mut e, t139)
+            t145 ← then_bb
+            part_7.emit_block_arg_copies(mut e, func, plan, folds, t145, then_args)
+            t150 ← (then_args.length() ≡ 0)
+
+            if ¬ (t150) {
+                __pc ← 53
+                continue
+            } else {
+                __pc ← 54
+                continue
+            }
+            }
+            case 50 {
+            else_resolved ← else_bb
+            __pc ← 49
+            continue
+            }
+            case 51 {
+            t131 ← opt
+            t132 ← else_bb
+            else_resolved ← part_7.resolve_jump_target(func, t131, mut t132)
+            __pc ← 49
+            continue
+            }
+            case 52 {
+            t352 ← local_types.Builtin_152()
+            t155 ← ((opt) ≢ (t352))
+            __pc ← 55
+            continue
+            }
+            case 53 {
+            then_resolved ← then_bb
+            __pc ← 52
+            continue
+            }
+            case 54 {
+            t153 ← opt
+            t154 ← then_bb
+            then_resolved ← part_7.resolve_jump_target(func, t153, mut t154)
+            __pc ← 52
+            continue
+            }
+            case 55 {
+            if ¬ (t155) {
+                __pc ← 58
+                continue
+            } else {
+                __pc ← 59
+                continue
+            }
+            }
+            case 56 {
+            t357 ← false
+            __pc ← 27
+            continue
+            }
+            case 57 {
+            t166 ← then_resolved
+            t165 ← part_7.bb_label(t166)
+            part_7.b_label__String_2(mut e, t165)
+            __pc ← 56
+            continue
+            }
+            case 58 {
+            t161 ← then_resolved
+            t160 ← t161
+            t158 ← ((t160) ≢ (next_bb))
+
+            if ¬ (t158) {
+                __pc ← 60
+                continue
+            } else {
+                __pc ← 61
+                continue
+            }
+            }
+            case 59 {
+            __pc ← 57
+            continue
+            }
+            case 60 {
+            __pc ← 56
+            continue
+            }
+            case 61 {
+            __pc ← 57
+            continue
+            }
+            case 62 {
+            t187 ← cases
+            __its_1 ← copy t187
+            __it_idx_1 ← 0
+            __pc ← 64
+            continue
+            }
+            case 63 {
+            if ¬ (t356) {
+                __pc ← 86
+                continue
+            } else {
+                __pc ← 87
+                continue
+            }
+            }
+            case 64 {
+            if __it_idx_1 ≺ (__its_1).length() {
+                t189 ← (__its_1)[__it_idx_1]
+                __it_idx_1 ↑
+            } else {
+                t189 ← null
+            }
+
+            if (t189) ≡ null {
+                __pc ← 67
+                continue
+            } else {
+                __pc ← 68
+                continue
+            }
+            }
+            case 65 {
+            t226 ← default_bb
+            part_7.emit_block_arg_copies(mut e, func, plan, folds, t226, default_args)
+            t233 ← default_bb
+            t232 ← part_7.bb_label(t233)
+            part_7.b_label__String_2(mut e, t232)
+            __its_3 ← copy cases
+            __it_idx_3 ← 0
+            t356 ← false
+            t241 ← case_labels
+            __its_4 ← copy t241
+            __it_idx_4 ← 0
+            __pc ← 76
+            continue
+            }
+            case 66 {
+            __pc ← 64
+            continue
+            }
+            case 67 {
+            __pc ← 65
+            continue
+            }
+            case 68 {
+            if (t189) ≡ null { panic "unreachable none" }
+
+            l_case ← t189
+            t196 ← "Lsw_case"
+            t195 ← t196
+            lbl ← part_7.fresh_label(mut label_seq, t195)
+            t355 ← true
+            t198 ← l_case.value
+            t197 ← part_5.encode_imm12_signed(t198)
+            __pc ← 69
+            continue
+            }
+            case 69 {
+            if (t197) ≡ null {
+                __pc ← 72
+                continue
+            } else {
+                __pc ← 73
+                continue
+            }
+            }
+            case 70 {
+            t215 ← local_types.mk_Cond_Eq()
+            t217 ← lbl
+            t216 ← t217
+            part_1.b_cond_label__String_2(mut e, t215, t216)
+            t355 ← false
+            t220 ← lbl
+            case_labels.append(t220)
+            t355 ← false
+            __pc ← 64
+            continue
+            }
+            case 71 {
+            t209 ← l_case.value
+            t208 ← (t209) ↦ wrapping<u64>
+            part_1.mov_imm64(mut e, local_types.SCRATCH1, t208)
+            t212 ← local_types.mk_Width_X64()
+            cmp_reg(mut e, t212, local_types.SCRATCH0, local_types.SCRATCH1)
+            __pc ← 70
+            continue
+            }
+            case 72 {
+            __pc ← 71
+            continue
+            }
+            case 73 {
+            if (t197) ≡ null { panic "unreachable none" }
+
+            imm ← t197
+            t200 ← imm.neg
+
+            if ¬ (t200) {
+                __pc ← 74
+                continue
+            } else {
+                __pc ← 75
+                continue
+            }
+            }
+            case 74 {
+            t203 ← local_types.mk_Width_X64()
+            t204 ← imm.imm
+            t205 ← imm.shift12
+            part_1.cmp_imm(mut e, t203, local_types.SCRATCH0, t204, t205)
+            __pc ← 70
+            continue
+            }
+            case 75 {
+            __pc ← 71
+            continue
+            }
+            case 76 {
+            __pc ← 78
+            continue
+            }
+            case 77 {
+            t356 ← false
+            __pc ← 2
+            continue
+            }
+            case 78 {
+            if __it_idx_3 ≺ (__its_3).length() and __it_idx_3 ≺ (__its_4).length() {
+                let _ __it_el_5 ← (__its_3)[__it_idx_3]
+                let _ __it_zel_5_0 ← (__its_4)[__it_idx_3]
+                t243 ← local_types.Tuple2_ir_SwitchCase_string { f0 ← __it_el_5, f1 ← __it_zel_5_0 }
+                __it_idx_3 ↑
+            } else {
+                t243 ← null
+            }
+
+            if (t243) ≡ null {
+                __pc ← 80
+                continue
+            } else {
+                __pc ← 81
+                continue
+            }
+            }
+            case 79 {
+            __pc ← 63
+            continue
+            }
+            case 80 {
+            __pc ← 77
+            continue
+            }
+            case 81 {
+            if (t243) ≡ null { panic "unreachable none" }
+
+            l_case_2 ← t243!f0
+            lbl_2 ← t243!f1
+            t250 ← lbl_2
+            part_1.bind_label__String_2(mut e, t250)
+            t256 ← l_case_2.target
+            part_7.emit_block_arg_copies(mut e, func, plan, folds, t256, l_case_2.args)
+            t264 ← l_case_2.target
+            t263 ← part_7.bb_label(t264)
+            part_7.b_label__String_2(mut e, t263)
+
+            if (t243) ≡ null {
+                __pc ← 83
+                continue
+            } else {
+                __pc ← 84
+                continue
+            }
+            }
+            case 82 {
+            __pc ← 76
+            continue
+            }
+            case 83 {
+            __pc ← 82
+            continue
+            }
+            case 84 {
+            if (t243) ≡ null { panic "unreachable none" }
+
+            __pc ← 82
+            continue
+            }
+            case 85 {
+            __pc ← 4
+            continue
+            }
+            case 86 {
+            __pc ← 85
+            continue
+            }
+            case 87 {
+            __pc ← 85
+            continue
+            }
+            case 88 {
+            if __it_idx_6 ≺ (__its_6).length() {
+                t271 ← (__its_6)[__it_idx_6]
+                __it_idx_6 ↑
+            } else {
+                t271 ← null
+            }
+
+            if (t271) ≡ null {
+                __pc ← 90
+                continue
+            } else {
+                __pc ← 91
+                continue
+            }
+            }
+            case 89 {
+            t329 ← plan.frame_size
+            add_sp(mut e, t329, local_types.ADDR_SCRATCH0)
+            emit_restore_callee_saved(mut e, plan.used_callee_saved)
+            part_1.ldp_post(mut e, local_types.FP, local_types.LR, local_types.SP, 16)
+            part_1.ret(mut e)
+            __pc ← 2
+            continue
+            }
+            case 90 {
+            __pc ← 89
+            continue
+            }
+            case 91 {
+            if (t271) ≡ null { panic "unreachable none" }
+
+            val_2 ← t271
+            t276 ← plan.val_types[val_2]
+            l_ty_2 ← t276
+
+            match l_ty_2 {
+                case types.Ty.V128 let sv7_8_0 {
+                    __sm_f_7_0 ← [sv7_8_0]
+                    __pc ← 93
+                    continue
+                }
+                default {
+                    __pc ← 94
+                    continue
+                }
+            }
+            }
+            case 92 {
+            if ¬ (t279) {
+                __pc ← 96
+                continue
+            } else {
+                __pc ← 97
+                continue
+            }
+            }
+            case 93 {
+            t279 ← true
+            __pc ← 92
+            continue
+            }
+            case 94 {
+            t279 ← false
+            __pc ← 92
+            continue
+            }
+            case 95 {
+            __pc ← 88
+            continue
+            }
+            case 96 {
+            t291 ← l_ty_2
+            t290 ← fp_width(t291)
+
+            if (t290) ≡ null {
+                __pc ← 98
+                continue
+            } else {
+                __pc ← 99
+                continue
+            }
+            }
+            case 97 {
+            t282 ← plan.val_locs[val_2]
+
+            match t282 {
+                case local_types.ValLoc.Stack let sv8_1_0 {
+                    __sm_f_8_0 ← sv8_1_0
+                    __pc ← 105
+                    continue
+                }
+                case local_types.ValLoc.Reg let sv9_0_0 {
+                    __sm_f_9_0 ← sv9_0_0
+                    __pc ← 106
+                    continue
+                }
+            }
+            }
+            case 98 {
+            t349 ← local_types.Builtin_154()
+            t304 ← ((l_ty_2) ≡ (t349))
+
+            if ¬ (t304) {
+                __pc ← 100
+                continue
+            } else {
+                __pc ← 101
+                continue
+            }
+            }
+            case 99 {
+            if (t290) ≡ null { panic "unreachable none" }
+
+            fp ← t290
+            t297 ← val_2
+            r ← val_in_reg(mut e, plan, folds, t297, local_types.SCRATCH0)
+            t300 ← fp
+            t301 ← next_fp
+            t302 ← r
+            fmov_from_gpr(mut e, t300, t301, t302)
+            t303 ← ((next_fp) + (1))
+            next_fp ← t303
+            __pc ← 95
+            continue
+            }
+            case 100 {
+            t324 ← val_2
+            t325 ← next_gpr
+            part_7.load_val(mut e, plan, folds, t324, t325)
+            t326 ← ((next_gpr) + (1))
+            next_gpr ← t326
+            __pc ← 95
+            continue
+            }
+            case 101 {
+            t309 ← next_gpr
+            t308 ← ((t309) % (2))
+            t307 ← ((t308) ≢ (0))
+
+            if ¬ (t307) {
+                __pc ← 103
+                continue
+            } else {
+                __pc ← 104
+                continue
+            }
+            }
+            case 102 {
+            t314 ← val_2
+            t315 ← next_gpr
+            t317 ← next_gpr
+            t318 ← ((t317) + (1))
+            t316 ← t318
+            load_i128_pair(mut e, plan, t314, t315, t316)
+            t319 ← ((next_gpr) + (2))
+            next_gpr ← t319
+            __pc ← 95
+            continue
+            }
+            case 103 {
+            __pc ← 102
+            continue
+            }
+            case 104 {
+            t310 ← ((next_gpr) + (1))
+            next_gpr ← t310
+            __pc ← 102
+            continue
+            }
+            case 105 {
+            off ← __sm_f_8_0
+            t287 ← next_fp
+            t288 ← off
+            part_7.load_frame_q(mut e, t287, t288)
+            t289 ← ((next_fp) + (1))
+            next_fp ← t289
+            __pc ← 95
+            continue
+            }
+            case 106 {
+            t364 ← "internal error: entered unreachable code: v128 values always have 16-byte aligned stack homes"
+            panic "runtime panic"
+            }
+            default {
+                panic "unreachable"
+            }
+        }
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn int_width(types.Ty ty) → local_types.Result_Width_LowerError {
+    mut local_types.Result_Width_LowerError t0 ← variant local_types.Result_Width_LowerError.Ok { f0 ← variant local_types.Width.W32 }
+    mut local_types.Width t2 ← variant local_types.Width.W32
+    mut local_types.Width t3 ← variant local_types.Width.W32
+    mut types.Ty other
+    mut local_types.LowerError t5 ← local_types.LowerError { feature ← "", message ← "" }
+    mut string t6 ← ""
+    mut string t7 ← ""
+    mut string t20 ← ""
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+            }
+            case types.Ty.I16 {
+            }
+            case types.Ty.I32 {
+            }
+            case types.Ty.I64 {
+                t3 ← local_types.mk_Width_X64()
+                t0 ← local_types.mk_Result_Width_LowerError_Ok(t3)
+                break
+            }
+            case types.Ty.Ptr {
+                t3 ← local_types.mk_Width_X64()
+                t0 ← local_types.mk_Result_Width_LowerError_Ok(t3)
+                break
+            }
+            default {
+                other ← ty
+                t7 ← "non-integer type `§`"("radix_lir::types::Ty")
+                t6 ← t7
+                t20 ← "int-width"
+                t5 ← part_1.unsupported__String_2(t20, t6)
+                t0 ← local_types.mk_Result_Width_LowerError_Err(t5)
+                break
+            }
+        }
+
+        t2 ← local_types.mk_Width_W32()
+        t0 ← local_types.mk_Result_Width_LowerError_Ok(t2)
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn dest_reg_or(local_types.AllocPlan plan, int val, u8 scratch) → u8 {
+    mut u8 t0 ← 0
+    mut local_types.ValLoc t4 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 r ← 0
+    t4 ← plan.val_locs[val]
+
+    for ∞ {
+        match t4 {
+            case local_types.ValLoc.Reg let v2_0_0 {
+                r ← v2_0_0
+                t0 ← r
+                break
+            }
+            case local_types.ValLoc.Stack let v2_1_0 {
+                t0 ← scratch
+                break
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn adds_imm_w(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u16 imm12, bool shift12) → void {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut bool t7 ← false
+    mut bool t8 ← false
+    mut u16 t9 ← 0
+    mut bool t10 ← false
+    mut u8 t11 ← 0
+    mut u32 sh ← 0
+    mut bool t13 ← false
+    mut u32 w ← 0
+    mut u32 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u32 t18 ← 0
+    mut u32 t19 ← 0
+    mut u32 t20 ← 0
+    mut local_types.Width t21 ← variant local_types.Width.W32
+    mut u32 t22 ← 0
+    mut u32 t23 ← 0
+    mut u32 t24 ← 0
+    mut u32 t25 ← 0
+    mut u16 t26 ← 0
+    mut u32 t27 ← 0
+    mut u32 t28 ← 0
+    mut u8 t29 ← 0
+    mut u32 t30 ← 0
+    mut u8 t31 ← 0
+    mut string suffix ← ""
+    mut bool t33 ← false
+    mut string t34 ← ""
+    mut u32 t37 ← 0
+    mut string t38 ← ""
+    mut string t39 ← ""
+    mut string t43 ← ""
+    mut local_types.Width t44 ← variant local_types.Width.W32
+    mut u8 t45 ← 0
+    mut string t47 ← ""
+    mut local_types.Width t48 ← variant local_types.Width.W32
+    mut u8 t49 ← 0
+    mut string t71 ← ""
+
+    for ∞ {
+        t7 ← true
+
+        if t7 {
+            for ∞ {
+                t9 ← imm12
+                t8 ← ((t9) ≺ (4096))
+
+                if t8 {
+                    t11 ← rn
+                    t10 ← ((t11) ≢ (31))
+
+                    if ¬ (t10) {
+                        break
+                    }
+
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+
+                break
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            t71 ← "assertion failed: imm12 < 4096 && rn != 31"
+            panic "runtime panic"
+        }
+
+        break
+    }
+
+    t13 ← shift12
+    sh ← when (t13) then 1 else 0
+    t21 ← width
+    t20 ← part_1.sf(t21)
+    t19 ← (((t20) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t18 ← (((((822083584) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← sh
+    t22 ← (((t23) ⇐ ((22) % 32)) ↦ wrapping<u32>)
+    t17 ← (((((t18) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t22) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t26 ← imm12
+    t25 ← (t26) ↦ u32
+    t24 ← (((t25) ⇐ ((10) % 32)) ↦ wrapping<u32>)
+    t16 ← (((((t17) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t24) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t29 ← rn
+    t28 ← (t29) ↦ u32
+    t27 ← (((t28) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t15 ← (((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t27) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t31 ← rd
+    t30 ← (t31) ↦ u32
+    w ← (((((t15) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t30) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t33 ← shift12
+
+    if ¬ (t33) {
+        t34 ← ""
+        suffix ← t34
+    }
+    else {
+        suffix ← ", lsl #12"
+    }
+
+    t37 ← w
+    t44 ← width
+    t45 ← rd
+    t43 ← part_1.reg_name(t44, t45)
+    t48 ← width
+    t49 ← rn
+    t47 ← part_1.reg_name(t48, t49)
+    t39 ← "adds §, §, #§§"(t43, t47, imm12, suffix)
+    t38 ← t39
+    part_1.push(mut l_self, t37, t38)
+    return
+}
+
+@ public
+fn adds_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((721420288) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "adds §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn invert(local_types.Cond l_self) → local_types.Cond {
+    mut local_types.Cond t0 ← variant local_types.Cond.Eq
+
+    for ∞ {
+        match l_self {
+            case local_types.Cond.Eq {
+                t0 ← local_types.mk_Cond_Ne()
+                break
+            }
+            case local_types.Cond.Ne {
+                t0 ← local_types.mk_Cond_Eq()
+                break
+            }
+            case local_types.Cond.Cs {
+                t0 ← local_types.mk_Cond_Cc()
+                break
+            }
+            case local_types.Cond.Cc {
+                t0 ← local_types.mk_Cond_Cs()
+                break
+            }
+            case local_types.Cond.Mi {
+                t0 ← local_types.mk_Cond_Pl()
+                break
+            }
+            case local_types.Cond.Pl {
+                t0 ← local_types.mk_Cond_Mi()
+                break
+            }
+            case local_types.Cond.Vs {
+                t0 ← local_types.mk_Cond_Vc()
+                break
+            }
+            case local_types.Cond.Vc {
+                t0 ← local_types.mk_Cond_Vs()
+                break
+            }
+            case local_types.Cond.Hi {
+                t0 ← local_types.mk_Cond_Ls()
+                break
+            }
+            case local_types.Cond.Ls {
+                t0 ← local_types.mk_Cond_Hi()
+                break
+            }
+            case local_types.Cond.Ge {
+                t0 ← local_types.mk_Cond_Lt()
+                break
+            }
+            case local_types.Cond.Lt {
+                t0 ← local_types.mk_Cond_Ge()
+                break
+            }
+            case local_types.Cond.Gt {
+                t0 ← local_types.mk_Cond_Le()
+                break
+            }
+            case local_types.Cond.Le {
+                t0 ← local_types.mk_Cond_Gt()
+                break
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn emit_cond_branch_with_fallthrough(mut local_types.Emitter e, local_types.Cond cond, int then_bb, int else_bb, int ∪ none next_bb) → void {
+    mut bool t6 ← false
+    mut int ∪ none t8 ← null
+    mut int t9 ← 0
+    mut bool t11 ← false
+    mut int ∪ none t13 ← null
+    mut int t14 ← 0
+    mut local_types.Cond t18 ← variant local_types.Cond.Eq
+    mut local_types.Cond t19 ← variant local_types.Cond.Eq
+    mut string t20 ← ""
+    mut int t21 ← 0
+    mut local_types.Cond t24 ← variant local_types.Cond.Eq
+    mut string t25 ← ""
+    mut int t26 ← 0
+    mut bool t27 ← false
+    mut int ∪ none t29 ← null
+    mut int t30 ← 0
+    mut string t34 ← ""
+    mut int t35 ← 0
+    t9 ← then_bb
+    t8 ← t9
+    t6 ← ((t8) ≡ (next_bb))
+
+    for ∞ {
+        if ¬ (t6) {
+        }
+        else {
+            t14 ← else_bb
+            t13 ← t14
+            t11 ← ((t13) ≢ (next_bb))
+
+            if t11 {
+                t19 ← cond
+                t18 ← invert(t19)
+                t21 ← else_bb
+                t20 ← part_7.bb_label(t21)
+                part_1.b_cond_label__String_2(mut e, t18, t20)
+                break
+            }
+        }
+
+        t24 ← cond
+        t26 ← then_bb
+        t25 ← part_7.bb_label(t26)
+        part_1.b_cond_label__String_2(mut e, t24, t25)
+        t30 ← else_bb
+        t29 ← t30
+        t27 ← ((t29) ≢ (next_bb))
+
+        if ¬ (t27) {
+        }
+        else {
+            t35 ← else_bb
+            t34 ← part_7.bb_label(t35)
+            part_7.b_label__String_2(mut e, t34)
+        }
+
+        break
+    }
+
+    return
+}
+
+@ public
+fn int_cmp_cond(ir.CmpOp op) → local_types.Tuple2_bool_Cond {
+    mut local_types.Tuple2_bool_Cond t0 ← local_types.Tuple2_bool_Cond { f0 ← false, f1 ← variant local_types.Cond.Eq }
+    mut local_types.Cond t2 ← variant local_types.Cond.Eq
+    mut local_types.Cond t3 ← variant local_types.Cond.Eq
+    mut local_types.Cond t4 ← variant local_types.Cond.Eq
+    mut local_types.Cond t5 ← variant local_types.Cond.Eq
+    mut local_types.Cond t6 ← variant local_types.Cond.Eq
+    mut local_types.Cond t7 ← variant local_types.Cond.Eq
+    mut local_types.Cond t8 ← variant local_types.Cond.Eq
+    mut local_types.Cond t9 ← variant local_types.Cond.Eq
+    mut local_types.Cond t10 ← variant local_types.Cond.Eq
+    mut local_types.Cond t11 ← variant local_types.Cond.Eq
+
+    for ∞ {
+        match op {
+            case ir.CmpOp.Eq {
+                t2 ← local_types.mk_Cond_Eq()
+                t0 ← local_types.Tuple2_bool_Cond { f0 ← false, f1 ← t2 }
+                break
+            }
+            case ir.CmpOp.Ne {
+                t3 ← local_types.mk_Cond_Ne()
+                t0 ← local_types.Tuple2_bool_Cond { f0 ← false, f1 ← t3 }
+                break
+            }
+            case ir.CmpOp.SLt {
+                t4 ← local_types.mk_Cond_Lt()
+                t0 ← local_types.Tuple2_bool_Cond { f0 ← true, f1 ← t4 }
+                break
+            }
+            case ir.CmpOp.SLe {
+                t5 ← local_types.mk_Cond_Le()
+                t0 ← local_types.Tuple2_bool_Cond { f0 ← true, f1 ← t5 }
+                break
+            }
+            case ir.CmpOp.SGt {
+                t6 ← local_types.mk_Cond_Gt()
+                t0 ← local_types.Tuple2_bool_Cond { f0 ← true, f1 ← t6 }
+                break
+            }
+            case ir.CmpOp.SGe {
+                t7 ← local_types.mk_Cond_Ge()
+                t0 ← local_types.Tuple2_bool_Cond { f0 ← true, f1 ← t7 }
+                break
+            }
+            case ir.CmpOp.ULt {
+                t8 ← local_types.mk_Cond_Cc()
+                t0 ← local_types.Tuple2_bool_Cond { f0 ← false, f1 ← t8 }
+                break
+            }
+            case ir.CmpOp.ULe {
+                t9 ← local_types.mk_Cond_Ls()
+                t0 ← local_types.Tuple2_bool_Cond { f0 ← false, f1 ← t9 }
+                break
+            }
+            case ir.CmpOp.UGt {
+                t10 ← local_types.mk_Cond_Hi()
+                t0 ← local_types.Tuple2_bool_Cond { f0 ← false, f1 ← t10 }
+                break
+            }
+            case ir.CmpOp.UGe {
+                t11 ← local_types.mk_Cond_Cs()
+                t0 ← local_types.Tuple2_bool_Cond { f0 ← false, f1 ← t11 }
+                break
+            }
+            default {
+                panic "runtime panic"
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn uxth(mut local_types.Emitter l_self, u8 rd, u8 rn) → void {
+    mut u32 w ← 0
+    mut u32 t5 ← 0
+    mut u32 t6 ← 0
+    mut u32 t7 ← 0
+    mut u8 t8 ← 0
+    mut u32 t9 ← 0
+    mut u8 t10 ← 0
+    mut u32 t13 ← 0
+    mut string t14 ← ""
+    mut string t15 ← ""
+    t8 ← rn
+    t7 ← (t8) ↦ u32
+    t6 ← (((t7) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t5 ← (((((1392524288) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t6) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t10 ← rd
+    t9 ← (t10) ↦ u32
+    w ← (((((t5) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t13 ← w
+    t15 ← "uxth w§, w§"(rd, rn)
+    t14 ← t15
+    part_1.push(mut l_self, t13, t14)
+    return
+}
+
+@ public
+fn zero_extend_narrow(mut local_types.Emitter e, types.Ty ty, u8 r) → void {
+    mut u8 t5 ← 0
+    mut u8 t6 ← 0
+    mut u8 t8 ← 0
+    mut u8 t9 ← 0
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+                t5 ← r
+                t6 ← r
+                part_7.uxtb(mut e, t5, t6)
+                break
+            }
+            case types.Ty.I16 {
+                t8 ← r
+                t9 ← r
+                uxth(mut e, t8, t9)
+                break
+            }
+            default {
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn sign_extend_narrow(mut local_types.Emitter e, types.Ty ty, u8 r) → void {
+    mut u8 t5 ← 0
+    mut u8 t6 ← 0
+    mut u8 t8 ← 0
+    mut u8 t9 ← 0
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+                t5 ← r
+                t6 ← r
+                sxtb(mut e, t5, t6)
+                break
+            }
+            case types.Ty.I16 {
+                t8 ← r
+                t9 ← r
+                sxth(mut e, t8, t9)
+                break
+            }
+            default {
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn emit_int_cmp(mut local_types.Emitter e, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, ir.CmpOp op, int lhs, int rhs) → local_types.Result_Cond_LowerError {
+    mut local_types.Result_Cond_LowerError t0 ← variant local_types.Result_Cond_LowerError.Ok { f0 ← variant local_types.Cond.Eq }
+    mut types.Ty l_ty
+    mut types.Ty t8
+    mut local_types.Width w ← variant local_types.Width.W32
+    mut local_types.ControlFlow_Result_Never_LowerError_Width t13 ← variant local_types.ControlFlow_Result_Never_LowerError_Width.Continue { f0 ← variant local_types.Width.W32 }
+    mut local_types.Result_Width_LowerError t14 ← variant local_types.Result_Width_LowerError.Ok { f0 ← variant local_types.Width.W32 }
+    mut types.Ty t15
+    mut local_types.Result_Never_LowerError residual ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t17 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Width val ← variant local_types.Width.W32
+    mut bool l_signed ← false
+    mut local_types.Cond cond ← variant local_types.Cond.Eq
+    mut local_types.Tuple2_bool_Cond t21 ← local_types.Tuple2_bool_Cond { f0 ← false, f1 ← variant local_types.Cond.Eq }
+    mut ir.CmpOp t22
+    mut bool t23 ← false
+    mut int t28 ← 0
+    mut int t33 ← 0
+    mut bool t34 ← false
+    mut types.Ty t37
+    mut types.Ty t40
+    mut types.Ty t43
+    mut types.Ty t46
+    mut local_types.Width t49 ← variant local_types.Width.W32
+    mut u8 r_lhs ← 0
+    mut int t54 ← 0
+    mut local_types.Imm12 ∪ none t55 ← null
+    mut local_types.Imm12 imm ← local_types.Imm12 { imm ← 0, shift12 ← false, neg ← false }
+    mut bool t60 ← false
+    mut local_types.Width t63 ← variant local_types.Width.W32
+    mut u8 t64 ← 0
+    mut u16 t65 ← 0
+    mut bool t66 ← false
+    mut u8 r_rhs ← 0
+    mut int t71 ← 0
+    mut local_types.Width t74 ← variant local_types.Width.W32
+    mut u8 t75 ← 0
+    mut u8 t76 ← 0
+    mut local_types.Cond t77 ← variant local_types.Cond.Eq
+    t8 ← plan.val_types[lhs]
+    l_ty ← t8
+    t15 ← l_ty
+    t14 ← int_width(t15)
+    let _ __try_1 ← t14
+
+    match __try_1 {
+        case local_types.Result_Width_LowerError.Ok let __tv { t13 ← local_types.mk_ControlFlow_Result_Never_LowerError_Width_Continue(__tv) }
+        case local_types.Result_Width_LowerError.Err let __te { t13 ← local_types.mk_ControlFlow_Result_Never_LowerError_Width_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+    }
+
+    for ∞ {
+        match t13 {
+            case local_types.ControlFlow_Result_Never_LowerError_Width.Continue let v2_0_0 {
+                val ← v2_0_0
+                w ← val
+                t22 ← op
+                t21 ← int_cmp_cond(t22)
+                l_signed ← t21.f0
+                cond ← t21.f1
+
+                match l_ty {
+                    case types.Ty.I8 {
+                        t23 ← true
+                    }
+                    case types.Ty.I16 {
+                        t23 ← true
+                    }
+                    default {
+                        t23 ← false
+                    }
+                }
+
+                if ¬ (t23) {
+                    t54 ← lhs
+                    r_lhs ← val_in_reg(mut e, plan, folds, t54, local_types.SCRATCH0)
+                    t55 ← (folds.imm_consts).get(rhs)
+
+                    for ∞ {
+                        if (t55) ≡ null {
+                        }
+                        else {
+                            imm ← t55
+                            t60 ← imm.neg
+
+                            if ¬ (t60) {
+                                t63 ← w
+                                t64 ← r_lhs
+                                t65 ← imm.imm
+                                t66 ← imm.shift12
+                                part_1.cmp_imm(mut e, t63, t64, t65, t66)
+                                break
+                            }
+                        }
+
+                        t71 ← rhs
+                        r_rhs ← val_in_reg(mut e, plan, folds, t71, local_types.SCRATCH1)
+                        t74 ← w
+                        t75 ← r_lhs
+                        t76 ← r_rhs
+                        cmp_reg(mut e, t74, t75, t76)
+                        break
+                    }
+                }
+                else {
+                    t28 ← lhs
+                    part_7.load_val(mut e, plan, folds, t28, local_types.SCRATCH0)
+                    t33 ← rhs
+                    part_7.load_val(mut e, plan, folds, t33, local_types.SCRATCH1)
+                    t34 ← l_signed
+
+                    if ¬ (t34) {
+                        t43 ← l_ty
+                        zero_extend_narrow(mut e, t43, local_types.SCRATCH0)
+                        t46 ← l_ty
+                        zero_extend_narrow(mut e, t46, local_types.SCRATCH1)
+                    }
+                    else {
+                        t37 ← l_ty
+                        sign_extend_narrow(mut e, t37, local_types.SCRATCH0)
+                        t40 ← l_ty
+                        sign_extend_narrow(mut e, t40, local_types.SCRATCH1)
+                    }
+
+                    t49 ← w
+                    cmp_reg(mut e, t49, local_types.SCRATCH0, local_types.SCRATCH1)
+                }
+
+                t77 ← cond
+                t0 ← local_types.mk_Result_Cond_LowerError_Ok(t77)
+                break
+            }
+            case local_types.ControlFlow_Result_Never_LowerError_Width.Break let v2_1_0 {
+                residual ← v2_1_0
+                t17 ← residual
+                let _ __try_2 ← t17
+
+                match __try_2 {
+                    case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_Cond_LowerError_Err(__re) }
+                    default { panic "unreachable residual Ok" }
+                }
+
+                break
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn emit_fused_branch(mut local_types.Emitter e, program.Function func, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, local_types.OptLevel opt, local_types.FusedBranch fused, int ∪ none next_bb) → local_types.Result_void_LowerError {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut local_types.Result_void_LowerError t0 ← variant local_types.Result_void_LowerError.Ok
+    mut ir.Inst inst
+    mut local_types.Cond cond ← variant local_types.Cond.Eq
+    mut int then_bb ← 0
+    mut int else_bb ← 0
+    mut ir.IntOvfOp op
+    mut int lhs ← 0
+    mut int rhs ← 0
+    mut int res_val ← 0
+    mut types.Ty l_ty
+    mut ir.ValBinding t18
+    mut local_types.Width w ← variant local_types.Width.W32
+    mut local_types.ControlFlow_Result_Never_LowerError_Width t21 ← variant local_types.ControlFlow_Result_Never_LowerError_Width.Continue { f0 ← variant local_types.Width.W32 }
+    mut local_types.Result_Width_LowerError t22 ← variant local_types.Result_Width_LowerError.Ok { f0 ← variant local_types.Width.W32 }
+    mut types.Ty t23
+    mut local_types.Result_Never_LowerError residual ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t25 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Width val ← variant local_types.Width.W32
+    mut u8 r_lhs ← 0
+    mut int t31 ← 0
+    mut u8 r_dst ← 0
+    mut int t34 ← 0
+    mut local_types.Imm12 ∪ none t36 ← null
+    mut local_types.Imm12 imm ← local_types.Imm12 { imm ← 0, shift12 ← false, neg ← false }
+    mut bool t40 ← false
+    mut local_types.Width t43 ← variant local_types.Width.W32
+    mut u8 t44 ← 0
+    mut u8 t45 ← 0
+    mut u16 t46 ← 0
+    mut bool t47 ← false
+    mut local_types.Width t50 ← variant local_types.Width.W32
+    mut u8 t51 ← 0
+    mut u8 t52 ← 0
+    mut u16 t53 ← 0
+    mut bool t54 ← false
+    mut u8 r_rhs ← 0
+    mut int t59 ← 0
+    mut local_types.Width t61 ← variant local_types.Width.W32
+    mut u8 t62 ← 0
+    mut u8 t63 ← 0
+    mut u8 t64 ← 0
+    mut local_types.Width t66 ← variant local_types.Width.W32
+    mut u8 t67 ← 0
+    mut u8 t68 ← 0
+    mut u8 t69 ← 0
+    mut local_types.ValLoc t70 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u32 off ← 0
+    mut u8 t77 ← 0
+    mut u32 t78 ← 0
+    mut int then_bb_2 ← 0
+    mut local_types.OptLevel t81 ← variant local_types.OptLevel.None
+    mut int t82 ← 0
+    mut int else_bb_2 ← 0
+    mut local_types.OptLevel t85 ← variant local_types.OptLevel.None
+    mut int t86 ← 0
+    mut local_types.Cond t89 ← variant local_types.Cond.Eq
+    mut int t90 ← 0
+    mut int t91 ← 0
+    mut int ∪ none t92 ← null
+    mut ir.CmpOp op_2
+    mut int lhs_2 ← 0
+    mut int rhs_2 ← 0
+    mut int then_bb_3 ← 0
+    mut int else_bb_3 ← 0
+    mut local_types.Cond cond_2 ← variant local_types.Cond.Eq
+    mut local_types.ControlFlow_Result_Never_LowerError_Cond t99 ← variant local_types.ControlFlow_Result_Never_LowerError_Cond.Continue { f0 ← variant local_types.Cond.Eq }
+    mut local_types.Result_Cond_LowerError t100 ← variant local_types.Result_Cond_LowerError.Ok { f0 ← variant local_types.Cond.Eq }
+    mut ir.CmpOp t104
+    mut int t105 ← 0
+    mut int t106 ← 0
+    mut local_types.Result_Never_LowerError residual_2 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t108 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Cond val_2 ← variant local_types.Cond.Eq
+    mut int then_bb_4 ← 0
+    mut local_types.OptLevel t112 ← variant local_types.OptLevel.None
+    mut int t113 ← 0
+    mut int else_bb_4 ← 0
+    mut local_types.OptLevel t116 ← variant local_types.OptLevel.None
+    mut int t117 ← 0
+    mut local_types.Cond t120 ← variant local_types.Cond.Eq
+    mut int t121 ← 0
+    mut int t122 ← 0
+    mut int ∪ none t123 ← null
+
+    for ∞ {
+        for ∞ {
+            match fused {
+                case local_types.FusedBranch.IntOvf let v3_0_0, v3_0_1, v3_0_2, v3_0_3 {
+                    inst ← v3_0_0
+                    cond ← v3_0_1
+                    then_bb ← v3_0_2
+                    else_bb ← v3_0_3
+
+                    match inst.op {
+                        case ir.Op.IntBinOvf let v5_2_0, v5_2_1, v5_2_2 {
+                            op ← v5_2_0
+                            lhs ← v5_2_1
+                            rhs ← v5_2_2
+                            t18 ← inst.results[(0) ↦ int ⊥ 0]
+                            res_val ← t18.val
+                            l_ty ← t18.ty
+                            t23 ← l_ty
+                            t22 ← int_width(t23)
+                            let _ __try_1 ← t22
+
+                            match __try_1 {
+                                case local_types.Result_Width_LowerError.Ok let __tv { t21 ← local_types.mk_ControlFlow_Result_Never_LowerError_Width_Continue(__tv) }
+                                case local_types.Result_Width_LowerError.Err let __te { t21 ← local_types.mk_ControlFlow_Result_Never_LowerError_Width_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+                            }
+
+                            match t21 {
+                                case local_types.ControlFlow_Result_Never_LowerError_Width.Continue let v7_0_0 {
+                                    val ← v7_0_0
+                                    w ← val
+                                    t31 ← lhs
+                                    r_lhs ← val_in_reg(mut e, plan, folds, t31, local_types.SCRATCH0)
+                                    t34 ← res_val
+                                    r_dst ← dest_reg_or(plan, t34, local_types.SCRATCH2)
+                                    t36 ← (folds.imm_consts).get(rhs)
+
+                                    for ∞ {
+                                        if (t36) ≡ null {
+                                        }
+                                        else {
+                                            imm ← t36
+                                            t40 ← imm.neg
+
+                                            if ¬ (t40) {
+                                                match op {
+                                                    case ir.IntOvfOp.SAddOvf {
+                                                        t43 ← w
+                                                        t44 ← r_dst
+                                                        t45 ← r_lhs
+                                                        t46 ← imm.imm
+                                                        t47 ← imm.shift12
+                                                        adds_imm_w(mut e, t43, t44, t45, t46, t47)
+                                                    }
+                                                    case ir.IntOvfOp.UAddOvf {
+                                                        t43 ← w
+                                                        t44 ← r_dst
+                                                        t45 ← r_lhs
+                                                        t46 ← imm.imm
+                                                        t47 ← imm.shift12
+                                                        adds_imm_w(mut e, t43, t44, t45, t46, t47)
+                                                    }
+                                                    case ir.IntOvfOp.SSubOvf {
+                                                        t50 ← w
+                                                        t51 ← r_dst
+                                                        t52 ← r_lhs
+                                                        t53 ← imm.imm
+                                                        t54 ← imm.shift12
+                                                        part_1.subs_imm_w(mut e, t50, t51, t52, t53, t54)
+                                                    }
+                                                    case ir.IntOvfOp.USubOvf {
+                                                        t50 ← w
+                                                        t51 ← r_dst
+                                                        t52 ← r_lhs
+                                                        t53 ← imm.imm
+                                                        t54 ← imm.shift12
+                                                        part_1.subs_imm_w(mut e, t50, t51, t52, t53, t54)
+                                                    }
+                                                    default {
+                                                        panic "runtime panic"
+                                                    }
+                                                }
+
+                                                break
+                                            }
+                                        }
+
+                                        t59 ← rhs
+                                        r_rhs ← val_in_reg(mut e, plan, folds, t59, local_types.SCRATCH1)
+
+                                        match op {
+                                            case ir.IntOvfOp.SAddOvf {
+                                                t61 ← w
+                                                t62 ← r_dst
+                                                t63 ← r_lhs
+                                                t64 ← r_rhs
+                                                adds_reg(mut e, t61, t62, t63, t64)
+                                            }
+                                            case ir.IntOvfOp.UAddOvf {
+                                                t61 ← w
+                                                t62 ← r_dst
+                                                t63 ← r_lhs
+                                                t64 ← r_rhs
+                                                adds_reg(mut e, t61, t62, t63, t64)
+                                            }
+                                            case ir.IntOvfOp.SSubOvf {
+                                                t66 ← w
+                                                t67 ← r_dst
+                                                t68 ← r_lhs
+                                                t69 ← r_rhs
+                                                subs_reg(mut e, t66, t67, t68, t69)
+                                            }
+                                            case ir.IntOvfOp.USubOvf {
+                                                t66 ← w
+                                                t67 ← r_dst
+                                                t68 ← r_lhs
+                                                t69 ← r_rhs
+                                                subs_reg(mut e, t66, t67, t68, t69)
+                                            }
+                                            default {
+                                                panic "runtime panic"
+                                            }
+                                        }
+
+                                        break
+                                    }
+
+                                    t70 ← plan.val_locs[res_val]
+
+                                    match t70 {
+                                        case local_types.ValLoc.Stack let v9_1_0 {
+                                            off ← v9_1_0
+                                            t77 ← r_dst
+                                            t78 ← off
+                                            part_7.store_frame_u64(mut e, t77, t78)
+                                        }
+                                        case local_types.ValLoc.Reg let v9_0_0 {
+                                        }
+                                    }
+
+                                    t81 ← opt
+                                    t82 ← then_bb
+                                    then_bb_2 ← part_7.resolve_jump_target(func, t81, mut t82)
+                                    t85 ← opt
+                                    t86 ← else_bb
+                                    else_bb_2 ← part_7.resolve_jump_target(func, t85, mut t86)
+                                    t89 ← cond
+                                    t90 ← then_bb_2
+                                    t91 ← else_bb_2
+                                    t92 ← next_bb
+                                    emit_cond_branch_with_fallthrough(mut e, t89, t90, t91, t92)
+                                    break
+                                }
+                                case local_types.ControlFlow_Result_Never_LowerError_Width.Break let v7_1_0 {
+                                    residual ← v7_1_0
+                                    t25 ← residual
+                                    let _ __try_2 ← t25
+
+                                    match __try_2 {
+                                        case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                                        default { panic "unreachable residual Ok" }
+                                    }
+
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+                            }
+                        }
+                        default {
+                            panic "runtime panic"
+                        }
+                    }
+                }
+                case local_types.FusedBranch.IntCmp let v3_1_0, v3_1_1, v3_1_2, v3_1_3, v3_1_4 {
+                    op_2 ← v3_1_0
+                    lhs_2 ← v3_1_1
+                    rhs_2 ← v3_1_2
+                    then_bb_3 ← v3_1_3
+                    else_bb_3 ← v3_1_4
+                    t104 ← op_2
+                    t105 ← lhs_2
+                    t106 ← rhs_2
+                    t100 ← emit_int_cmp(mut e, plan, folds, t104, t105, t106)
+                    let _ __try_3 ← t100
+
+                    match __try_3 {
+                        case local_types.Result_Cond_LowerError.Ok let __tv { t99 ← local_types.mk_ControlFlow_Result_Never_LowerError_Cond_Continue(__tv) }
+                        case local_types.Result_Cond_LowerError.Err let __te { t99 ← local_types.mk_ControlFlow_Result_Never_LowerError_Cond_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+                    }
+
+                    match t99 {
+                        case local_types.ControlFlow_Result_Never_LowerError_Cond.Continue let v5_0_0 {
+                            val_2 ← v5_0_0
+                            cond_2 ← val_2
+                            t112 ← opt
+                            t113 ← then_bb_3
+                            then_bb_4 ← part_7.resolve_jump_target(func, t112, mut t113)
+                            t116 ← opt
+                            t117 ← else_bb_3
+                            else_bb_4 ← part_7.resolve_jump_target(func, t116, mut t117)
+                            t120 ← cond_2
+                            t121 ← then_bb_4
+                            t122 ← else_bb_4
+                            t123 ← next_bb
+                            emit_cond_branch_with_fallthrough(mut e, t120, t121, t122, t123)
+                            break
+                        }
+                        case local_types.ControlFlow_Result_Never_LowerError_Cond.Break let v5_1_0 {
+                            residual_2 ← v5_1_0
+                            t108 ← residual_2
+                            let _ __try_4 ← t108
+
+                            match __try_4 {
+                                case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                                default { panic "unreachable residual Ok" }
+                            }
+
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        t0 ← local_types.mk_Result_void_LowerError_Ok()
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn coalesced_promoted_store_dst(list<ir.Inst> insts, u64 store_idx, u64 inst_count, int val_id, local_types.AllocPlan plan) → u8 ∪ none {
+    mut u8 ∪ none t0 ← null
+    mut bool t6 ← false
+    mut u64 t7 ← 0
+    mut u64 t8 ← 0
+    mut bool t9 ← false
+    mut u64 t10 ← 0
+    mut u64 ∪ none t12 ← null
+    mut u64 t17 ← 0
+    mut int addr ← 0
+    mut int val ← 0
+    mut types.MemFlags flags
+    mut bool t21 ← false
+    mut bool t22 ← false
+    mut int ∪ none t25 ← null
+    mut int slot_id ← 0
+    mut local_types.SlotLoc ∪ none t29 ← null
+    mut u8 sreg ← 0
+    mut u8 t34 ← 0
+    mut int __sm_f_1_0 ← 0
+    mut i32 __sm_f_1_1 ← 0
+    mut int __sm_f_1_2 ← 0
+    mut list<types.MemFlags> __sm_f_1_3 ← []
+    mut u8 __sm_f_2_0 ← 0
+    mut u32 __sm_f_3_0 ← 0
+    mut int __pc ← 0
+
+    for ∞ {
+        switch __pc {
+            case 0 {
+            __pc ← 1
+            continue
+            }
+            case 1 {
+            t7 ← store_idx
+            t8 ← inst_count
+            t6 ← ((t7) ≺ (t8))
+
+            if ¬ (t6) {
+                __pc ← 4
+                continue
+            } else {
+                __pc ← 5
+                continue
+            }
+            }
+            case 2 {
+            return t0
+            }
+            case 3 {
+            t0 ← null
+            __pc ← 2
+            continue
+            }
+            case 4 {
+            __pc ← 3
+            continue
+            }
+            case 5 {
+            t12 ← (plan.val_use_counts).get(val_id)
+            t10 ← ((t12) ⁇ (0))
+            t9 ← ((t10) ≡ (1))
+
+            if ¬ (t9) {
+                __pc ← 6
+                continue
+            } else {
+                __pc ← 7
+                continue
+            }
+            }
+            case 6 {
+            __pc ← 3
+            continue
+            }
+            case 7 {
+            t17 ← store_idx
+            let _ __sw_1 ← insts[t17].op
+
+            match __sw_1 {
+                case ir.Op.Store let sv1_16_0, sv1_16_1, sv1_16_2, sv1_16_3 {
+                    __sm_f_1_0 ← sv1_16_0
+                    __sm_f_1_1 ← sv1_16_1
+                    __sm_f_1_2 ← sv1_16_2
+                    __sm_f_1_3 ← [sv1_16_3]
+                    __pc ← 8
+                    continue
+                }
+                default {
+                    __pc ← 9
+                    continue
+                }
+            }
+            }
+            case 8 {
+            switch __sm_f_1_1 {
+                case 0 {
+                    __pc ← 10
+                    continue
+                }
+                default {
+                    __pc ← 11
+                    continue
+                }
+            }
+            }
+            case 9 {
+            __pc ← 3
+            continue
+            }
+            case 10 {
+            addr ← __sm_f_1_0
+            val ← __sm_f_1_2
+            flags ← __sm_f_1_3[0]
+            t21 ← flags.volatile
+
+            if ¬ (t21) {
+                __pc ← 12
+                continue
+            } else {
+                __pc ← 13
+                continue
+            }
+            }
+            case 11 {
+            __pc ← 3
+            continue
+            }
+            case 12 {
+            t22 ← ((val) ≡ (val_id))
+
+            if ¬ (t22) {
+                __pc ← 14
+                continue
+            } else {
+                __pc ← 15
+                continue
+            }
+            }
+            case 13 {
+            __pc ← 3
+            continue
+            }
+            case 14 {
+            __pc ← 3
+            continue
+            }
+            case 15 {
+            t25 ← (plan.promoted_addr_of).get(addr)
+
+            if (t25) ≡ null {
+                __pc ← 16
+                continue
+            } else {
+                __pc ← 17
+                continue
+            }
+            }
+            case 16 {
+            __pc ← 3
+            continue
+            }
+            case 17 {
+            if (t25) ≡ null { panic "unreachable none" }
+
+            slot_id ← t25
+            t29 ← (plan.slot_locs).get(slot_id)
+
+            if (t29) ≡ null {
+                __pc ← 18
+                continue
+            } else {
+                __pc ← 19
+                continue
+            }
+            }
+            case 18 {
+            __pc ← 3
+            continue
+            }
+            case 19 {
+            if (t29) ≡ null { panic "unreachable none" }
+
+            match t29 {
+                case local_types.SlotLoc.PromotedReg let sv2_0_0 {
+                    __sm_f_2_0 ← sv2_0_0
+                    __pc ← 20
+                    continue
+                }
+                case local_types.SlotLoc.Stack let sv3_1_0 {
+                    __sm_f_3_0 ← sv3_1_0
+                    __pc ← 21
+                    continue
+                }
+            }
+            }
+            case 20 {
+            sreg ← __sm_f_2_0
+            t34 ← sreg
+            t0 ← t34
+            __pc ← 2
+            continue
+            }
+            case 21 {
+            __pc ← 3
+            continue
+            }
+            default {
+                panic "unreachable"
+            }
+        }
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn cl_107_p0_fn657(local_types.AllocPlan cb0_c0, int cb0_c1) → u8 {
+    mut u8 t0 ← 0
+    mut int t4 ← 0
+    t4 ← cb0_c1
+    t0 ← dest_reg_or(cb0_c0, t4, local_types.SCRATCH2)
+    return t0
+}
+
+@ public
+fn csel(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm, local_types.Cond cond) → void {
+    mut u32 w ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u32 t13 ← 0
+    mut local_types.Width t14 ← variant local_types.Width.W32
+    mut u32 t15 ← 0
+    mut u32 t16 ← 0
+    mut u8 t17 ← 0
+    mut u32 t18 ← 0
+    mut u32 t19 ← 0
+    mut local_types.Cond t20 ← variant local_types.Cond.Eq
+    mut u32 t22 ← 0
+    mut u32 t23 ← 0
+    mut u8 t24 ← 0
+    mut u32 t25 ← 0
+    mut u8 t26 ← 0
+    mut u32 t29 ← 0
+    mut string t30 ← ""
+    mut string t31 ← ""
+    mut string t35 ← ""
+    mut local_types.Width t36 ← variant local_types.Width.W32
+    mut u8 t37 ← 0
+    mut string t39 ← ""
+    mut local_types.Width t40 ← variant local_types.Width.W32
+    mut u8 t41 ← 0
+    mut string t43 ← ""
+    mut local_types.Width t44 ← variant local_types.Width.W32
+    mut u8 t45 ← 0
+    mut string t47 ← ""
+    mut local_types.Cond t48 ← variant local_types.Cond.Eq
+    t14 ← width
+    t13 ← part_1.sf(t14)
+    t12 ← (((t13) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t11 ← (((((444596224) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t12) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t17 ← rm
+    t16 ← (t17) ↦ u32
+    t15 ← (((t16) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t10 ← (((((t11) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t15) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← cond
+
+    match t20 {
+        case local_types.Cond.Eq { t19 ← (0) ↦ wrapping<u32> }
+        case local_types.Cond.Ne { t19 ← (1) ↦ wrapping<u32> }
+        case local_types.Cond.Cs { t19 ← (2) ↦ wrapping<u32> }
+        case local_types.Cond.Cc { t19 ← (3) ↦ wrapping<u32> }
+        case local_types.Cond.Mi { t19 ← (4) ↦ wrapping<u32> }
+        case local_types.Cond.Pl { t19 ← (5) ↦ wrapping<u32> }
+        case local_types.Cond.Vs { t19 ← (6) ↦ wrapping<u32> }
+        case local_types.Cond.Vc { t19 ← (7) ↦ wrapping<u32> }
+        case local_types.Cond.Hi { t19 ← (8) ↦ wrapping<u32> }
+        case local_types.Cond.Ls { t19 ← (9) ↦ wrapping<u32> }
+        case local_types.Cond.Ge { t19 ← (10) ↦ wrapping<u32> }
+        case local_types.Cond.Lt { t19 ← (11) ↦ wrapping<u32> }
+        case local_types.Cond.Gt { t19 ← (12) ↦ wrapping<u32> }
+        case local_types.Cond.Le { t19 ← (13) ↦ wrapping<u32> }
+    }
+
+    t18 ← (((t19) ⇐ ((12) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t18) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t24 ← rn
+    t23 ← (t24) ↦ u32
+    t22 ← (((t23) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t22) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t26 ← rd
+    t25 ← (t26) ↦ u32
+    w ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t25) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t29 ← w
+    t36 ← width
+    t37 ← rd
+    t35 ← part_1.reg_name(t36, t37)
+    t40 ← width
+    t41 ← rn
+    t39 ← part_1.reg_name(t40, t41)
+    t44 ← width
+    t45 ← rm
+    t43 ← part_1.reg_name(t44, t45)
+    t48 ← cond
+    t47 ← part_1.fn_name(t48)
+    t31 ← "csel §, §, §, §"(t35, t39, t43, t47)
+    t30 ← t31
+    part_1.push(mut l_self, t29, t30)
+    return
+}
+
+@ public
+fn store_if_spilled(mut local_types.Emitter e, local_types.AllocPlan plan, int val, u8 reg) → void {
+    mut local_types.ValLoc t5 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u32 off ← 0
+    mut u8 t12 ← 0
+    mut u32 t13 ← 0
+    t5 ← plan.val_locs[val]
+
+    for ∞ {
+        match t5 {
+            case local_types.ValLoc.Stack let v2_1_0 {
+                off ← v2_1_0
+                t12 ← reg
+                t13 ← off
+                part_7.store_frame_u64(mut e, t12, t13)
+                break
+            }
+            case local_types.ValLoc.Reg let v2_0_0 {
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn emit_fused_bin_select(mut local_types.Emitter e, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, ir.IntOvfOp op, int lhs, int rhs, int res_val, local_types.Cond flag_cond, ir.ValBinding select_result, int when_true, int when_false, u8 ∪ none coalesced_dst) → local_types.Result_void_LowerError {
+    mut local_types.Result_void_LowerError t0 ← variant local_types.Result_void_LowerError.Ok
+    mut int sel_val ← 0
+    mut types.Ty l_ty
+    mut local_types.ControlFlow_Result_Never_LowerError_void t15 ← variant local_types.ControlFlow_Result_Never_LowerError_void.Continue
+    mut local_types.Result_void_LowerError t16 ← variant local_types.Result_void_LowerError.Ok
+    mut types.Ty t17
+    mut local_types.Result_Never_LowerError residual ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t19 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Width w ← variant local_types.Width.W32
+    mut local_types.ControlFlow_Result_Never_LowerError_Width t22 ← variant local_types.ControlFlow_Result_Never_LowerError_Width.Continue { f0 ← variant local_types.Width.W32 }
+    mut local_types.Result_Width_LowerError t23 ← variant local_types.Result_Width_LowerError.Ok { f0 ← variant local_types.Width.W32 }
+    mut types.Ty t24
+    mut local_types.Result_Never_LowerError residual_2 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t26 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Width val_2 ← variant local_types.Width.W32
+    mut int other_val ← 0
+    mut bool t29 ← false
+    mut u8 r_lhs ← 0
+    mut int t36 ← 0
+    mut u8 r_other ← 0
+    mut int t41 ← 0
+    mut local_types.Imm12 ∪ none t43 ← null
+    mut local_types.Imm12 imm ← local_types.Imm12 { imm ← 0, shift12 ← false, neg ← false }
+    mut bool t48 ← false
+    mut local_types.Width t51 ← variant local_types.Width.W32
+    mut u8 t52 ← 0
+    mut u16 t53 ← 0
+    mut bool t54 ← false
+    mut local_types.Width t57 ← variant local_types.Width.W32
+    mut u8 t58 ← 0
+    mut u16 t59 ← 0
+    mut bool t60 ← false
+    mut u8 r_rhs ← 0
+    mut int t65 ← 0
+    mut local_types.Width t67 ← variant local_types.Width.W32
+    mut u8 t68 ← 0
+    mut u8 t69 ← 0
+    mut local_types.Width t71 ← variant local_types.Width.W32
+    mut u8 t72 ← 0
+    mut u8 t73 ← 0
+    mut u8 r_out ← 0
+    mut u8 ∪ none t75 ← null
+    mut bool t79 ← false
+    mut local_types.Width t84 ← variant local_types.Width.W32
+    mut u8 t85 ← 0
+    mut u8 t86 ← 0
+    mut local_types.Cond t87 ← variant local_types.Cond.Eq
+    mut local_types.Width t90 ← variant local_types.Width.W32
+    mut u8 t91 ← 0
+    mut u8 t92 ← 0
+    mut local_types.Cond t93 ← variant local_types.Cond.Eq
+    mut bool t94 ← false
+    mut int t99 ← 0
+    mut u8 t100 ← 0
+    sel_val ← select_result.val
+    l_ty ← select_result.ty
+    t17 ← l_ty
+    t16 ← part_2.check_supported_ty(t17)
+    let _ __try_1 ← t16
+
+    match __try_1 {
+        case local_types.Result_void_LowerError.Ok { t15 ← local_types.mk_ControlFlow_Result_Never_LowerError_void_Continue() }
+        case local_types.Result_void_LowerError.Err let __te { t15 ← local_types.mk_ControlFlow_Result_Never_LowerError_void_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+    }
+
+    for ∞ {
+        match t15 {
+            case local_types.ControlFlow_Result_Never_LowerError_void.Continue {
+                t24 ← l_ty
+                t23 ← int_width(t24)
+                let _ __try_2 ← t23
+
+                match __try_2 {
+                    case local_types.Result_Width_LowerError.Ok let __tv { t22 ← local_types.mk_ControlFlow_Result_Never_LowerError_Width_Continue(__tv) }
+                    case local_types.Result_Width_LowerError.Err let __te { t22 ← local_types.mk_ControlFlow_Result_Never_LowerError_Width_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+                }
+
+                match t22 {
+                    case local_types.ControlFlow_Result_Never_LowerError_Width.Continue let v4_0_0 {
+                        val_2 ← v4_0_0
+                        w ← val_2
+                        t29 ← ((when_true) ≡ (res_val))
+
+                        if ¬ (t29) {
+                            other_val ← when_true
+                        }
+                        else {
+                            other_val ← when_false
+                        }
+
+                        t36 ← lhs
+                        r_lhs ← val_in_reg(mut e, plan, folds, t36, local_types.SCRATCH0)
+                        t41 ← other_val
+                        r_other ← val_in_reg(mut e, plan, folds, t41, local_types.SCRATCH3)
+                        t43 ← (folds.imm_consts).get(rhs)
+
+                        for ∞ {
+                            if (t43) ≡ null {
+                            }
+                            else {
+                                imm ← t43
+                                t48 ← imm.neg
+
+                                if ¬ (t48) {
+                                    match op {
+                                        case ir.IntOvfOp.SAddOvf {
+                                            t51 ← w
+                                            t52 ← r_lhs
+                                            t53 ← imm.imm
+                                            t54 ← imm.shift12
+                                            adds_imm_w(mut e, t51, local_types.SCRATCH2, t52, t53, t54)
+                                        }
+                                        case ir.IntOvfOp.UAddOvf {
+                                            t51 ← w
+                                            t52 ← r_lhs
+                                            t53 ← imm.imm
+                                            t54 ← imm.shift12
+                                            adds_imm_w(mut e, t51, local_types.SCRATCH2, t52, t53, t54)
+                                        }
+                                        case ir.IntOvfOp.SSubOvf {
+                                            t57 ← w
+                                            t58 ← r_lhs
+                                            t59 ← imm.imm
+                                            t60 ← imm.shift12
+                                            part_1.subs_imm_w(mut e, t57, local_types.SCRATCH2, t58, t59, t60)
+                                        }
+                                        case ir.IntOvfOp.USubOvf {
+                                            t57 ← w
+                                            t58 ← r_lhs
+                                            t59 ← imm.imm
+                                            t60 ← imm.shift12
+                                            part_1.subs_imm_w(mut e, t57, local_types.SCRATCH2, t58, t59, t60)
+                                        }
+                                        default {
+                                            panic "runtime panic"
+                                        }
+                                    }
+
+                                    break
+                                }
+                            }
+
+                            t65 ← rhs
+                            r_rhs ← val_in_reg(mut e, plan, folds, t65, local_types.SCRATCH1)
+
+                            match op {
+                                case ir.IntOvfOp.SAddOvf {
+                                    t67 ← w
+                                    t68 ← r_lhs
+                                    t69 ← r_rhs
+                                    adds_reg(mut e, t67, local_types.SCRATCH2, t68, t69)
+                                }
+                                case ir.IntOvfOp.UAddOvf {
+                                    t67 ← w
+                                    t68 ← r_lhs
+                                    t69 ← r_rhs
+                                    adds_reg(mut e, t67, local_types.SCRATCH2, t68, t69)
+                                }
+                                case ir.IntOvfOp.SSubOvf {
+                                    t71 ← w
+                                    t72 ← r_lhs
+                                    t73 ← r_rhs
+                                    subs_reg(mut e, t71, local_types.SCRATCH2, t72, t73)
+                                }
+                                case ir.IntOvfOp.USubOvf {
+                                    t71 ← w
+                                    t72 ← r_lhs
+                                    t73 ← r_rhs
+                                    subs_reg(mut e, t71, local_types.SCRATCH2, t72, t73)
+                                }
+                                default {
+                                    panic "runtime panic"
+                                }
+                            }
+
+                            break
+                        }
+
+                        t75 ← coalesced_dst
+                        let _ __oev_3 ← t75
+
+                        if __oev_3 ≢ null {
+                            r_out ← __oev_3
+                        } else {
+                            r_out ← cl_107_p0_fn657(plan, sel_val)
+                        }
+
+                        t79 ← ((when_true) ≡ (res_val))
+
+                        if ¬ (t79) {
+                            t90 ← w
+                            t91 ← r_out
+                            t92 ← r_other
+                            t93 ← flag_cond
+                            csel(mut e, t90, t91, t92, local_types.SCRATCH2, t93)
+                        }
+                        else {
+                            t84 ← w
+                            t85 ← r_out
+                            t86 ← r_other
+                            t87 ← flag_cond
+                            csel(mut e, t84, t85, local_types.SCRATCH2, t86, t87)
+                        }
+
+                        t94 ← ((coalesced_dst) ≡ null)
+
+                        if ¬ (t94) {
+                        }
+                        else {
+                            t99 ← sel_val
+                            t100 ← r_out
+                            store_if_spilled(mut e, plan, t99, t100)
+                        }
+
+                        t0 ← local_types.mk_Result_void_LowerError_Ok()
+                        break
+                    }
+                    case local_types.ControlFlow_Result_Never_LowerError_Width.Break let v4_1_0 {
+                        residual_2 ← v4_1_0
+                        t26 ← residual_2
+                        let _ __try_4 ← t26
+
+                        match __try_4 {
+                            case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                            default { panic "unreachable residual Ok" }
+                        }
+                    }
+                }
+            }
+            case local_types.ControlFlow_Result_Never_LowerError_void.Break let v2_1_0 {
+                residual ← v2_1_0
+                t19 ← residual
+                let _ __try_5 ← t19
+
+                match __try_5 {
+                    case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                    default { panic "unreachable residual Ok" }
+                }
+            }
+        }
+
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_108_p0_fn658(local_types.AllocPlan cb0_c0, int cb0_c1) → u8 {
+    mut u8 t0 ← 0
+    mut int t4 ← 0
+    t4 ← cb0_c1
+    t0 ← dest_reg_or(cb0_c0, t4, local_types.SCRATCH0)
+    return t0
+}
+
+@ public
+fn emit_fused_cmp_select(mut local_types.Emitter e, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, ir.CmpOp cmp_op, int lhs, int rhs, ir.ValBinding result, int when_true, int when_false, u8 ∪ none coalesced_dst) → local_types.Result_void_LowerError {
+    mut local_types.Result_void_LowerError t0 ← variant local_types.Result_void_LowerError.Ok
+    mut int sel_val ← 0
+    mut types.Ty l_ty
+    mut local_types.ControlFlow_Result_Never_LowerError_void t13 ← variant local_types.ControlFlow_Result_Never_LowerError_void.Continue
+    mut local_types.Result_void_LowerError t14 ← variant local_types.Result_void_LowerError.Ok
+    mut types.Ty t15
+    mut local_types.Result_Never_LowerError residual ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t17 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Width w ← variant local_types.Width.W32
+    mut bool t20 ← false
+    mut local_types.Cond cond ← variant local_types.Cond.Eq
+    mut local_types.ControlFlow_Result_Never_LowerError_Cond t22 ← variant local_types.ControlFlow_Result_Never_LowerError_Cond.Continue { f0 ← variant local_types.Cond.Eq }
+    mut local_types.Result_Cond_LowerError t23 ← variant local_types.Result_Cond_LowerError.Ok { f0 ← variant local_types.Cond.Eq }
+    mut ir.CmpOp t27
+    mut int t28 ← 0
+    mut int t29 ← 0
+    mut local_types.Result_Never_LowerError residual_2 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t31 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Cond val_2 ← variant local_types.Cond.Eq
+    mut u8 r_true ← 0
+    mut int t37 ← 0
+    mut u8 r_false ← 0
+    mut int t42 ← 0
+    mut u8 r_out ← 0
+    mut u8 ∪ none t44 ← null
+    mut local_types.Width t50 ← variant local_types.Width.W32
+    mut u8 t51 ← 0
+    mut u8 t52 ← 0
+    mut u8 t53 ← 0
+    mut local_types.Cond t54 ← variant local_types.Cond.Eq
+    mut bool t55 ← false
+    mut int t60 ← 0
+    mut u8 t61 ← 0
+    sel_val ← result.val
+    l_ty ← result.ty
+    t15 ← l_ty
+    t14 ← part_2.check_supported_ty(t15)
+    let _ __try_1 ← t14
+
+    match __try_1 {
+        case local_types.Result_void_LowerError.Ok { t13 ← local_types.mk_ControlFlow_Result_Never_LowerError_void_Continue() }
+        case local_types.Result_void_LowerError.Err let __te { t13 ← local_types.mk_ControlFlow_Result_Never_LowerError_void_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+    }
+
+    for ∞ {
+        match t13 {
+            case local_types.ControlFlow_Result_Never_LowerError_void.Continue {
+                match l_ty {
+                    case types.Ty.I8 {
+                        t20 ← true
+                    }
+                    case types.Ty.I16 {
+                        t20 ← true
+                    }
+                    case types.Ty.I32 {
+                        t20 ← true
+                    }
+                    case types.Ty.F32 {
+                        t20 ← true
+                    }
+                    default {
+                        t20 ← false
+                    }
+                }
+
+                if ¬ (t20) {
+                    w ← local_types.mk_Width_X64()
+                }
+                else {
+                    w ← local_types.mk_Width_W32()
+                }
+
+                t27 ← cmp_op
+                t28 ← lhs
+                t29 ← rhs
+                t23 ← emit_int_cmp(mut e, plan, folds, t27, t28, t29)
+                let _ __try_2 ← t23
+
+                match __try_2 {
+                    case local_types.Result_Cond_LowerError.Ok let __tv { t22 ← local_types.mk_ControlFlow_Result_Never_LowerError_Cond_Continue(__tv) }
+                    case local_types.Result_Cond_LowerError.Err let __te { t22 ← local_types.mk_ControlFlow_Result_Never_LowerError_Cond_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+                }
+
+                match t22 {
+                    case local_types.ControlFlow_Result_Never_LowerError_Cond.Continue let v4_0_0 {
+                        val_2 ← v4_0_0
+                        cond ← val_2
+                        t37 ← when_true
+                        r_true ← val_in_reg(mut e, plan, folds, t37, local_types.SCRATCH2)
+                        t42 ← when_false
+                        r_false ← val_in_reg(mut e, plan, folds, t42, local_types.SCRATCH3)
+                        t44 ← coalesced_dst
+                        let _ __oev_3 ← t44
+
+                        if __oev_3 ≢ null {
+                            r_out ← __oev_3
+                        } else {
+                            r_out ← cl_108_p0_fn658(plan, sel_val)
+                        }
+
+                        t50 ← w
+                        t51 ← r_out
+                        t52 ← r_true
+                        t53 ← r_false
+                        t54 ← cond
+                        csel(mut e, t50, t51, t52, t53, t54)
+                        t55 ← ((coalesced_dst) ≡ null)
+
+                        if ¬ (t55) {
+                        }
+                        else {
+                            t60 ← sel_val
+                            t61 ← r_out
+                            store_if_spilled(mut e, plan, t60, t61)
+                        }
+
+                        t0 ← local_types.mk_Result_void_LowerError_Ok()
+                        break
+                    }
+                    case local_types.ControlFlow_Result_Never_LowerError_Cond.Break let v4_1_0 {
+                        residual_2 ← v4_1_0
+                        t31 ← residual_2
+                        let _ __try_4 ← t31
+
+                        match __try_4 {
+                            case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                            default { panic "unreachable residual Ok" }
+                        }
+                    }
+                }
+            }
+            case local_types.ControlFlow_Result_Never_LowerError_void.Break let v2_1_0 {
+                residual ← v2_1_0
+                t17 ← residual
+                let _ __try_5 ← t17
+
+                match __try_5 {
+                    case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                    default { panic "unreachable residual Ok" }
+                }
+            }
+        }
+
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn add_imm_w(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u16 imm12, bool shift12) → void {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut bool t7 ← false
+    mut bool t8 ← false
+    mut u16 t9 ← 0
+    mut bool t10 ← false
+    mut u8 t11 ← 0
+    mut bool t12 ← false
+    mut u8 t13 ← 0
+    mut u32 sh ← 0
+    mut bool t15 ← false
+    mut u32 w ← 0
+    mut u32 t17 ← 0
+    mut u32 t18 ← 0
+    mut u32 t19 ← 0
+    mut u32 t20 ← 0
+    mut u32 t21 ← 0
+    mut u32 t22 ← 0
+    mut local_types.Width t23 ← variant local_types.Width.W32
+    mut u32 t24 ← 0
+    mut u32 t25 ← 0
+    mut u32 t26 ← 0
+    mut u32 t27 ← 0
+    mut u16 t28 ← 0
+    mut u32 t29 ← 0
+    mut u32 t30 ← 0
+    mut u8 t31 ← 0
+    mut u32 t32 ← 0
+    mut u8 t33 ← 0
+    mut string suffix ← ""
+    mut bool t35 ← false
+    mut string t36 ← ""
+    mut u32 t39 ← 0
+    mut string t40 ← ""
+    mut string t41 ← ""
+    mut string t45 ← ""
+    mut local_types.Width t46 ← variant local_types.Width.W32
+    mut u8 t47 ← 0
+    mut string t49 ← ""
+    mut local_types.Width t50 ← variant local_types.Width.W32
+    mut u8 t51 ← 0
+    mut string t73 ← ""
+
+    for ∞ {
+        t7 ← true
+
+        if t7 {
+            for ∞ {
+                t9 ← imm12
+                t8 ← ((t9) ≺ (4096))
+
+                if ¬ (t8) {
+                }
+                else {
+                    t11 ← rd
+                    t10 ← ((t11) ≢ (31))
+
+                    if t10 {
+                        t13 ← rn
+                        t12 ← ((t13) ≢ (31))
+
+                        if ¬ (t12) {
+                            break
+                        }
+
+                        __cf_brk ← true
+                        __cf_lvl ← 0
+                        break
+                    }
+                }
+
+                break
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            t73 ← "assertion failed: imm12 < 4096 && rd != 31 && rn != 31"
+            panic "runtime panic"
+        }
+
+        break
+    }
+
+    t15 ← shift12
+    sh ← when (t15) then 1 else 0
+    t23 ← width
+    t22 ← part_1.sf(t23)
+    t21 ← (((t22) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t20 ← (((((285212672) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t21) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t25 ← sh
+    t24 ← (((t25) ⇐ ((22) % 32)) ↦ wrapping<u32>)
+    t19 ← (((((t20) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t24) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t28 ← imm12
+    t27 ← (t28) ↦ u32
+    t26 ← (((t27) ⇐ ((10) % 32)) ↦ wrapping<u32>)
+    t18 ← (((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t26) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t31 ← rn
+    t30 ← (t31) ↦ u32
+    t29 ← (((t30) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t17 ← (((((t18) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t29) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t33 ← rd
+    t32 ← (t33) ↦ u32
+    w ← (((((t17) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t32) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t35 ← shift12
+
+    if ¬ (t35) {
+        t36 ← ""
+        suffix ← t36
+    }
+    else {
+        suffix ← ", lsl #12"
+    }
+
+    t39 ← w
+    t46 ← width
+    t47 ← rd
+    t45 ← part_1.reg_name(t46, t47)
+    t50 ← width
+    t51 ← rn
+    t49 ← part_1.reg_name(t50, t51)
+    t41 ← "add §, §, #§§"(t45, t49, imm12, suffix)
+    t40 ← t41
+    part_1.push(mut l_self, t39, t40)
+    return
+}
+
+@ public
+fn sub_imm_w(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u16 imm12, bool shift12) → void {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut bool t7 ← false
+    mut bool t8 ← false
+    mut u16 t9 ← 0
+    mut bool t10 ← false
+    mut u8 t11 ← 0
+    mut bool t12 ← false
+    mut u8 t13 ← 0
+    mut u32 sh ← 0
+    mut bool t15 ← false
+    mut u32 w ← 0
+    mut u32 t17 ← 0
+    mut u32 t18 ← 0
+    mut u32 t19 ← 0
+    mut u32 t20 ← 0
+    mut u32 t21 ← 0
+    mut u32 t22 ← 0
+    mut local_types.Width t23 ← variant local_types.Width.W32
+    mut u32 t24 ← 0
+    mut u32 t25 ← 0
+    mut u32 t26 ← 0
+    mut u32 t27 ← 0
+    mut u16 t28 ← 0
+    mut u32 t29 ← 0
+    mut u32 t30 ← 0
+    mut u8 t31 ← 0
+    mut u32 t32 ← 0
+    mut u8 t33 ← 0
+    mut string suffix ← ""
+    mut bool t35 ← false
+    mut string t36 ← ""
+    mut u32 t39 ← 0
+    mut string t40 ← ""
+    mut string t41 ← ""
+    mut string t45 ← ""
+    mut local_types.Width t46 ← variant local_types.Width.W32
+    mut u8 t47 ← 0
+    mut string t49 ← ""
+    mut local_types.Width t50 ← variant local_types.Width.W32
+    mut u8 t51 ← 0
+    mut string t73 ← ""
+
+    for ∞ {
+        t7 ← true
+
+        if t7 {
+            for ∞ {
+                t9 ← imm12
+                t8 ← ((t9) ≺ (4096))
+
+                if ¬ (t8) {
+                }
+                else {
+                    t11 ← rd
+                    t10 ← ((t11) ≢ (31))
+
+                    if t10 {
+                        t13 ← rn
+                        t12 ← ((t13) ≢ (31))
+
+                        if ¬ (t12) {
+                            break
+                        }
+
+                        __cf_brk ← true
+                        __cf_lvl ← 0
+                        break
+                    }
+                }
+
+                break
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            t73 ← "assertion failed: imm12 < 4096 && rd != 31 && rn != 31"
+            panic "runtime panic"
+        }
+
+        break
+    }
+
+    t15 ← shift12
+    sh ← when (t15) then 1 else 0
+    t23 ← width
+    t22 ← part_1.sf(t23)
+    t21 ← (((t22) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t20 ← (((((1358954496) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t21) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t25 ← sh
+    t24 ← (((t25) ⇐ ((22) % 32)) ↦ wrapping<u32>)
+    t19 ← (((((t20) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t24) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t28 ← imm12
+    t27 ← (t28) ↦ u32
+    t26 ← (((t27) ⇐ ((10) % 32)) ↦ wrapping<u32>)
+    t18 ← (((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t26) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t31 ← rn
+    t30 ← (t31) ↦ u32
+    t29 ← (((t30) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t17 ← (((((t18) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t29) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t33 ← rd
+    t32 ← (t33) ↦ u32
+    w ← (((((t17) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t32) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t35 ← shift12
+
+    if ¬ (t35) {
+        t36 ← ""
+        suffix ← t36
+    }
+    else {
+        suffix ← ", lsl #12"
+    }
+
+    t39 ← w
+    t46 ← width
+    t47 ← rd
+    t45 ← part_1.reg_name(t46, t47)
+    t50 ← width
+    t51 ← rn
+    t49 ← part_1.reg_name(t50, t51)
+    t41 ← "sub §, §, #§§"(t45, t49, imm12, suffix)
+    t40 ← t41
+    part_1.push(mut l_self, t39, t40)
+    return
+}
+
+@ public
+fn add_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((184549376) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "add §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn sub_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((1258291200) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "sub §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn mul_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((453016576) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "mul §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn emit_int_add_sub_mul(mut local_types.Emitter e, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, ir.IntBinOp op, types.Ty ty, int lhs, int rhs, u8 dst) → local_types.Result_void_LowerError {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut local_types.Result_void_LowerError t0 ← variant local_types.Result_void_LowerError.Ok
+    mut local_types.Width w ← variant local_types.Width.W32
+    mut local_types.ControlFlow_Result_Never_LowerError_Width t10 ← variant local_types.ControlFlow_Result_Never_LowerError_Width.Continue { f0 ← variant local_types.Width.W32 }
+    mut local_types.Result_Width_LowerError t11 ← variant local_types.Result_Width_LowerError.Ok { f0 ← variant local_types.Width.W32 }
+    mut types.Ty t12
+    mut local_types.Result_Never_LowerError residual ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t14 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Width val ← variant local_types.Width.W32
+    mut u8 r_lhs ← 0
+    mut int t20 ← 0
+    mut bool t21 ← false
+    mut local_types.Imm12 ∪ none t22 ← null
+    mut local_types.Imm12 imm ← local_types.Imm12 { imm ← 0, shift12 ← false, neg ← false }
+    mut bool do_sub ← false
+    mut bool t28 ← false
+    mut bool t31 ← false
+    mut bool t32 ← false
+    mut local_types.Width t35 ← variant local_types.Width.W32
+    mut u8 t36 ← 0
+    mut u8 t37 ← 0
+    mut u16 t38 ← 0
+    mut bool t39 ← false
+    mut local_types.Width t42 ← variant local_types.Width.W32
+    mut u8 t43 ← 0
+    mut u8 t44 ← 0
+    mut u16 t45 ← 0
+    mut bool t46 ← false
+    mut u8 r_rhs ← 0
+    mut int t52 ← 0
+    mut local_types.Width t55 ← variant local_types.Width.W32
+    mut u8 t56 ← 0
+    mut u8 t57 ← 0
+    mut u8 t58 ← 0
+    mut local_types.Width t60 ← variant local_types.Width.W32
+    mut u8 t61 ← 0
+    mut u8 t62 ← 0
+    mut u8 t63 ← 0
+    mut local_types.Width t65 ← variant local_types.Width.W32
+    mut u8 t66 ← 0
+    mut u8 t67 ← 0
+    mut u8 t68 ← 0
+    mut ir.IntBinOp t70
+    t12 ← ty
+    t11 ← int_width(t12)
+    let _ __try_1 ← t11
+
+    match __try_1 {
+        case local_types.Result_Width_LowerError.Ok let __tv { t10 ← local_types.mk_ControlFlow_Result_Never_LowerError_Width_Continue(__tv) }
+        case local_types.Result_Width_LowerError.Err let __te { t10 ← local_types.mk_ControlFlow_Result_Never_LowerError_Width_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+    }
+
+    for ∞ {
+        for ∞ {
+            match t10 {
+                case local_types.ControlFlow_Result_Never_LowerError_Width.Continue let v3_0_0 {
+                    val ← v3_0_0
+                    w ← val
+                    t20 ← lhs
+                    r_lhs ← val_in_reg(mut e, plan, folds, t20, local_types.SCRATCH0)
+
+                    match op {
+                        case ir.IntBinOp.Add {
+                            t21 ← true
+                        }
+                        case ir.IntBinOp.Sub {
+                            t21 ← true
+                        }
+                        default {
+                            t21 ← false
+                        }
+                    }
+
+                    for ∞ {
+                        if t21 {
+                            t22 ← (folds.imm_consts).get(rhs)
+
+                            if (t22) ≡ null {
+                                break
+                            }
+
+                            imm ← t22
+                            t70 ← local_types.lower_emit_int_add_sub_mul_Builtin()
+                            t28 ← ((op) ≡ (t70))
+                            t31 ← imm.neg
+                            do_sub ← ((t28) ≢ (t31))
+                            t32 ← do_sub
+
+                            if ¬ (t32) {
+                                t42 ← w
+                                t43 ← dst
+                                t44 ← r_lhs
+                                t45 ← imm.imm
+                                t46 ← imm.shift12
+                                add_imm_w(mut e, t42, t43, t44, t45, t46)
+                            }
+                            else {
+                                t35 ← w
+                                t36 ← dst
+                                t37 ← r_lhs
+                                t38 ← imm.imm
+                                t39 ← imm.shift12
+                                sub_imm_w(mut e, t35, t36, t37, t38, t39)
+                            }
+
+                            t0 ← local_types.mk_Result_void_LowerError_Ok()
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+
+                        break
+                    }
+
+                    if __cf_brk {
+                        if __cf_lvl ≡ 0 {
+                            __cf_brk ← false
+                            break
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if __cf_cont {
+                        if __cf_lvl ≡ 0 {
+                            __cf_cont ← false
+                            continue
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    t52 ← rhs
+                    r_rhs ← val_in_reg(mut e, plan, folds, t52, local_types.SCRATCH1)
+
+                    match op {
+                        case ir.IntBinOp.Add {
+                            t55 ← w
+                            t56 ← dst
+                            t57 ← r_lhs
+                            t58 ← r_rhs
+                            add_reg(mut e, t55, t56, t57, t58)
+                        }
+                        case ir.IntBinOp.Sub {
+                            t60 ← w
+                            t61 ← dst
+                            t62 ← r_lhs
+                            t63 ← r_rhs
+                            sub_reg(mut e, t60, t61, t62, t63)
+                        }
+                        case ir.IntBinOp.Mul {
+                            t65 ← w
+                            t66 ← dst
+                            t67 ← r_lhs
+                            t68 ← r_rhs
+                            mul_reg(mut e, t65, t66, t67, t68)
+                        }
+                        default {
+                            panic "runtime panic"
+                        }
+                    }
+
+                    t0 ← local_types.mk_Result_void_LowerError_Ok()
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case local_types.ControlFlow_Result_Never_LowerError_Width.Break let v3_1_0 {
+                    residual ← v3_1_0
+                    t14 ← residual
+                    let _ __try_2 ← t14
+
+                    match __try_2 {
+                        case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                        default { panic "unreachable residual Ok" }
+                    }
+
+                    break
+                }
+            }
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn store_i128_pair(mut local_types.Emitter e, local_types.AllocPlan plan, int val, u8 lo, u8 hi) → void {
+    mut u32 off ← 0
+    mut int t8 ← 0
+    mut u8 t11 ← 0
+    mut u32 t12 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u32 t18 ← 0
+    t8 ← val
+    off ← stack_off(plan, t8)
+    t11 ← lo
+    t12 ← off
+    part_7.store_frame_u64(mut e, t11, t12)
+    t15 ← hi
+    t17 ← off
+    t18 ← ((t17) + (8))
+    t16 ← t18
+    part_7.store_frame_u64(mut e, t15, t16)
+    return
+}
+
+@ public
+fn lower_i128_const(mut local_types.Emitter e, local_types.AllocPlan plan, int dst, i128 l_value) → void {
+    mut u128 l_bits ← 0
+    mut i128 t6 ← 0
+    mut u64 lo ← 0
+    mut u128 t8 ← 0
+    mut u64 hi ← 0
+    mut u128 t10 ← 0
+    mut u128 t11 ← 0
+    mut u64 t14 ← 0
+    mut u64 t17 ← 0
+    mut int t21 ← 0
+    t6 ← l_value
+    l_bits ← (t6) ↦ wrapping<u128>
+    t8 ← l_bits
+    lo ← (t8) ↦ wrapping<u64>
+    t11 ← l_bits
+    t10 ← ((t11) ⇒ ((64) % 128))
+    hi ← (t10) ↦ wrapping<u64>
+    t14 ← lo
+    part_1.mov_imm64(mut e, local_types.T0, t14)
+    t17 ← hi
+    part_1.mov_imm64(mut e, local_types.T1, t17)
+    t21 ← dst
+    store_i128_pair(mut e, plan, t21, local_types.T0, local_types.T1)
+    return
+}
+
+@ public
+fn mask_narrow(mut local_types.Emitter e, types.Ty ty, u8 r) → void {
+    mut u8 t5 ← 0
+    mut u8 t6 ← 0
+    mut u8 t8 ← 0
+    mut u8 t9 ← 0
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+                t5 ← r
+                t6 ← r
+                part_7.uxtb(mut e, t5, t6)
+                break
+            }
+            case types.Ty.I16 {
+                t8 ← r
+                t9 ← r
+                uxth(mut e, t8, t9)
+                break
+            }
+            default {
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn sdiv(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((448793600) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "sdiv §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn msub(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm, u8 ra) → void {
+    mut u32 w ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u32 t13 ← 0
+    mut local_types.Width t14 ← variant local_types.Width.W32
+    mut u32 t15 ← 0
+    mut u32 t16 ← 0
+    mut u8 t17 ← 0
+    mut u32 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t21 ← 0
+    mut u32 t22 ← 0
+    mut u8 t23 ← 0
+    mut u32 t24 ← 0
+    mut u8 t25 ← 0
+    mut u32 t28 ← 0
+    mut string t29 ← ""
+    mut string t30 ← ""
+    mut string t34 ← ""
+    mut local_types.Width t35 ← variant local_types.Width.W32
+    mut u8 t36 ← 0
+    mut string t38 ← ""
+    mut local_types.Width t39 ← variant local_types.Width.W32
+    mut u8 t40 ← 0
+    mut string t42 ← ""
+    mut local_types.Width t43 ← variant local_types.Width.W32
+    mut u8 t44 ← 0
+    mut string t46 ← ""
+    mut local_types.Width t47 ← variant local_types.Width.W32
+    mut u8 t48 ← 0
+    t14 ← width
+    t13 ← part_1.sf(t14)
+    t12 ← (((t13) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t11 ← (((((453017600) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t12) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t17 ← rm
+    t16 ← (t17) ↦ u32
+    t15 ← (((t16) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t10 ← (((((t11) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t15) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← ra
+    t19 ← (t20) ↦ u32
+    t18 ← (((t19) ⇐ ((10) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t18) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← rn
+    t22 ← (t23) ↦ u32
+    t21 ← (((t22) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t21) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t25 ← rd
+    t24 ← (t25) ↦ u32
+    w ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t24) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t28 ← w
+    t35 ← width
+    t36 ← rd
+    t34 ← part_1.reg_name(t35, t36)
+    t39 ← width
+    t40 ← rn
+    t38 ← part_1.reg_name(t39, t40)
+    t43 ← width
+    t44 ← rm
+    t42 ← part_1.reg_name(t43, t44)
+    t47 ← width
+    t48 ← ra
+    t46 ← part_1.reg_name(t47, t48)
+    t30 ← "msub §, §, §, §"(t34, t38, t42, t46)
+    t29 ← t30
+    part_1.push(mut l_self, t28, t29)
+    return
+}
+
+@ public
+fn eor_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((1241513984) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "eor §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn cset(mut local_types.Emitter l_self, u8 rd, local_types.Cond cond) → void {
+    mut u32 inv ← 0
+    mut u32 t5 ← 0
+    mut local_types.Cond t6 ← variant local_types.Cond.Eq
+    mut u32 w ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u8 t13 ← 0
+    mut u32 t16 ← 0
+    mut string t17 ← ""
+    mut string t18 ← ""
+    mut string t22 ← ""
+    mut local_types.Cond t23 ← variant local_types.Cond.Eq
+    t6 ← cond
+
+    match t6 {
+        case local_types.Cond.Eq { t5 ← (0) ↦ wrapping<u32> }
+        case local_types.Cond.Ne { t5 ← (1) ↦ wrapping<u32> }
+        case local_types.Cond.Cs { t5 ← (2) ↦ wrapping<u32> }
+        case local_types.Cond.Cc { t5 ← (3) ↦ wrapping<u32> }
+        case local_types.Cond.Mi { t5 ← (4) ↦ wrapping<u32> }
+        case local_types.Cond.Pl { t5 ← (5) ↦ wrapping<u32> }
+        case local_types.Cond.Vs { t5 ← (6) ↦ wrapping<u32> }
+        case local_types.Cond.Vc { t5 ← (7) ↦ wrapping<u32> }
+        case local_types.Cond.Hi { t5 ← (8) ↦ wrapping<u32> }
+        case local_types.Cond.Ls { t5 ← (9) ↦ wrapping<u32> }
+        case local_types.Cond.Ge { t5 ← (10) ↦ wrapping<u32> }
+        case local_types.Cond.Lt { t5 ← (11) ↦ wrapping<u32> }
+        case local_types.Cond.Gt { t5 ← (12) ↦ wrapping<u32> }
+        case local_types.Cond.Le { t5 ← (13) ↦ wrapping<u32> }
+    }
+
+    inv ← (((((t5) ↦ wrapping<u32>) ↦ u32) ↦ b32) ⊻ ((((1) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t11 ← inv
+    t10 ← (((t11) ⇐ ((12) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((446629856) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t13 ← rd
+    t12 ← (t13) ↦ u32
+    w ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t12) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t16 ← w
+    t23 ← cond
+    t22 ← part_1.fn_name(t23)
+    t18 ← "cset w§, §"(rd, t22)
+    t17 ← t18
+    part_1.push(mut l_self, t16, t17)
+    return
+}
+
+@ public
+fn and_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((167772160) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "and §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn store_val(mut local_types.Emitter e, local_types.AllocPlan plan, int val, u8 rt) → void {
+    mut local_types.ValLoc t5 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 rd ← 0
+    mut bool t10 ← false
+    mut u8 t11 ← 0
+    mut u8 t12 ← 0
+    mut local_types.Width t15 ← variant local_types.Width.W32
+    mut u8 t16 ← 0
+    mut u8 t17 ← 0
+    mut u32 off ← 0
+    mut u8 t20 ← 0
+    mut u32 t21 ← 0
+    t5 ← plan.val_locs[val]
+
+    for ∞ {
+        match t5 {
+            case local_types.ValLoc.Reg let v2_0_0 {
+                rd ← v2_0_0
+                t11 ← rd
+                t12 ← rt
+                t10 ← ((t11) ≢ (t12))
+
+                if ¬ (t10) {
+                }
+                else {
+                    t15 ← local_types.mk_Width_X64()
+                    t16 ← rd
+                    t17 ← rt
+                    part_1.mov_reg(mut e, t15, t16, t17)
+                }
+
+                break
+            }
+            case local_types.ValLoc.Stack let v2_1_0 {
+                off ← v2_1_0
+                t20 ← rt
+                t21 ← off
+                part_7.store_frame_u64(mut e, t20, t21)
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn udiv(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((448792576) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "udiv §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn adc_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((436207616) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "adc §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn sbc_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((1509949440) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "sbc §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn umulh(mut local_types.Emitter l_self, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t6 ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u8 t10 ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u8 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t18 ← 0
+    mut string t19 ← ""
+    mut string t20 ← ""
+    t10 ← rm
+    t9 ← (t10) ↦ u32
+    t8 ← (((t9) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((2613083136) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t13 ← rn
+    t12 ← (t13) ↦ u32
+    t11 ← (((t12) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t6 ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t11) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rd
+    t14 ← (t15) ↦ u32
+    w ← (((((t6) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t14) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← w
+    t20 ← "umulh x§, x§, x§"(rd, rn, rm)
+    t19 ← t20
+    part_1.push(mut l_self, t18, t19)
+    return
+}
+
+@ public
+fn orr_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((704643072) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "orr §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn neg128_inplace(mut local_types.Emitter e, u8 lo, u8 hi) → void {
+    mut local_types.Width t6 ← variant local_types.Width.W32
+    mut u8 t7 ← 0
+    mut u8 t8 ← 0
+    mut local_types.Width t11 ← variant local_types.Width.W32
+    mut u8 t12 ← 0
+    mut u8 t13 ← 0
+    t6 ← local_types.mk_Width_X64()
+    t7 ← lo
+    t8 ← lo
+    subs_reg(mut e, t6, t7, local_types.XZR, t8)
+    t11 ← local_types.mk_Width_X64()
+    t12 ← hi
+    t13 ← hi
+    sbc_reg(mut e, t11, t12, local_types.XZR, t13)
+    return
+}
+
+@ public
+fn lsr_imm64(mut local_types.Emitter l_self, u8 rd, u8 rn, u8 shift) → void {
+    mut bool t5 ← false
+    mut bool t6 ← false
+    mut u8 t7 ← 0
+    mut u32 w ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u8 t13 ← 0
+    mut u32 t14 ← 0
+    mut u32 t15 ← 0
+    mut u8 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t21 ← 0
+    mut string t22 ← ""
+    mut string t23 ← ""
+    mut string t42 ← ""
+    t5 ← true
+
+    if ¬ (t5) {
+    }
+    else {
+        t7 ← shift
+        t6 ← ((t7) ≺ (64))
+        t42 ← "assertion failed: shift < 64"
+    }
+
+    t13 ← shift
+    t12 ← (t13) ↦ u32
+    t11 ← (((t12) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t10 ← (((((3544251392) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t11) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t16 ← rn
+    t15 ← (t16) ↦ u32
+    t14 ← (((t15) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t14) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rd
+    t17 ← (t18) ↦ u32
+    w ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t17) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t21 ← w
+    t23 ← "lsr x§, x§, #§"(rd, rn, shift)
+    t22 ← t23
+    part_1.push(mut l_self, t21, t22)
+    return
+}
+
+@ public
+fn lsl_imm64(mut local_types.Emitter l_self, u8 rd, u8 rn, u8 shift) → void {
+    mut bool t5 ← false
+    mut bool t6 ← false
+    mut u8 t7 ← 0
+    mut bool t8 ← false
+    mut u8 t9 ← 0
+    mut bool t10 ← false
+    mut u8 t11 ← 0
+    mut u8 t12 ← 0
+    mut local_types.Width t15 ← variant local_types.Width.W32
+    mut u8 t16 ← 0
+    mut u8 t17 ← 0
+    mut u32 immr ← 0
+    mut u8 t19 ← 0
+    mut u8 t20 ← 0
+    mut u8 t21 ← 0
+    mut u32 imms ← 0
+    mut u8 t23 ← 0
+    mut u8 t24 ← 0
+    mut u8 t25 ← 0
+    mut u32 w ← 0
+    mut u32 t27 ← 0
+    mut u32 t28 ← 0
+    mut u32 t29 ← 0
+    mut u32 t30 ← 0
+    mut u32 t31 ← 0
+    mut u32 t32 ← 0
+    mut u32 t33 ← 0
+    mut u32 t34 ← 0
+    mut u32 t35 ← 0
+    mut u8 t36 ← 0
+    mut u32 t37 ← 0
+    mut u8 t38 ← 0
+    mut u32 t41 ← 0
+    mut string t42 ← ""
+    mut string t43 ← ""
+    mut string t62 ← ""
+    t5 ← true
+
+    if ¬ (t5) {
+    }
+    else {
+        t7 ← shift
+        t6 ← ((t7) ≺ (64))
+        t62 ← "assertion failed: shift < 64"
+    }
+
+    for ∞ {
+        t9 ← shift
+        t8 ← ((t9) ≡ (0))
+
+        if ¬ (t8) {
+            t20 ← shift
+            t21 ← ((64) - (t20))
+            t19 ← t21
+            immr ← (t19) ↦ u32
+            t24 ← shift
+            t25 ← ((63) - (t24))
+            t23 ← t25
+            imms ← (t23) ↦ u32
+            t31 ← immr
+            t30 ← (((t31) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+            t29 ← (((((3544186880) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t30) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+            t33 ← imms
+            t32 ← (((t33) ⇐ ((10) % 32)) ↦ wrapping<u32>)
+            t28 ← (((((t29) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t32) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+            t36 ← rn
+            t35 ← (t36) ↦ u32
+            t34 ← (((t35) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+            t27 ← (((((t28) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t34) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+            t38 ← rd
+            t37 ← (t38) ↦ u32
+            w ← (((((t27) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t37) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+            t41 ← w
+            t43 ← "lsl x§, x§, #§"(rd, rn, shift)
+            t42 ← t43
+            part_1.push(mut l_self, t41, t42)
+            break
+        }
+        else {
+        }
+
+        t11 ← rd
+        t12 ← rn
+        t10 ← ((t11) ≢ (t12))
+
+        if ¬ (t10) {
+        }
+        else {
+            t15 ← local_types.mk_Width_X64()
+            t16 ← rd
+            t17 ← rn
+            part_1.mov_reg(mut l_self, t15, t16, t17)
+        }
+
+        break
+    }
+
+    return
+}
+
+@ public
+fn sbcs_reg(mut local_types.Emitter l_self, local_types.Width width, u8 rd, u8 rn, u8 rm) → void {
+    mut u32 w ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut local_types.Width t12 ← variant local_types.Width.W32
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u8 t20 ← 0
+    mut u32 t23 ← 0
+    mut string t24 ← ""
+    mut string t25 ← ""
+    mut string t29 ← ""
+    mut local_types.Width t30 ← variant local_types.Width.W32
+    mut u8 t31 ← 0
+    mut string t33 ← ""
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut u8 t35 ← 0
+    mut string t37 ← ""
+    mut local_types.Width t38 ← variant local_types.Width.W32
+    mut u8 t39 ← 0
+    t12 ← width
+    t11 ← part_1.sf(t12)
+    t10 ← (((t11) ⇐ ((31) % 32)) ↦ wrapping<u32>)
+    t9 ← (((((2046820352) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t10) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t15 ← rm
+    t14 ← (t15) ↦ u32
+    t13 ← (((t14) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t8 ← (((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t18 ← rn
+    t17 ← (t18) ↦ u32
+    t16 ← (((t17) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t7 ← (((((t8) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t16) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t20 ← rd
+    t19 ← (t20) ↦ u32
+    w ← (((((t7) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t19) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t23 ← w
+    t30 ← width
+    t31 ← rd
+    t29 ← part_1.reg_name(t30, t31)
+    t34 ← width
+    t35 ← rn
+    t33 ← part_1.reg_name(t34, t35)
+    t38 ← width
+    t39 ← rm
+    t37 ← part_1.reg_name(t38, t39)
+    t25 ← "sbcs §, §, §"(t29, t33, t37)
+    t24 ← t25
+    part_1.push(mut l_self, t23, t24)
+    return
+}
+
+@ public
+fn emit_udivmod128(mut local_types.Emitter e, mut u32 label_seq) → void {
+    mut string l_loop ← ""
+    mut string l_sub ← ""
+    mut string l_next ← ""
+    mut local_types.MemSize t19 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t22 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t25 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t28 ← variant local_types.MemSize.B1
+    mut local_types.Width t31 ← variant local_types.Width.W32
+    mut local_types.Width t34 ← variant local_types.Width.W32
+    mut string t39 ← ""
+    mut local_types.Width t49 ← variant local_types.Width.W32
+    mut local_types.Width t60 ← variant local_types.Width.W32
+    mut local_types.Width t65 ← variant local_types.Width.W32
+    mut local_types.MemSize t68 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t71 ← variant local_types.MemSize.B1
+    mut local_types.Width t78 ← variant local_types.Width.W32
+    mut local_types.MemSize t83 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t86 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t89 ← variant local_types.MemSize.B1
+    mut local_types.Width t92 ← variant local_types.Width.W32
+    mut local_types.MemSize t95 ← variant local_types.MemSize.B1
+    mut local_types.Width t98 ← variant local_types.Width.W32
+    mut local_types.Cond t101 ← variant local_types.Cond.Eq
+    mut string t102 ← ""
+    mut local_types.Width t106 ← variant local_types.Width.W32
+    mut string t107 ← ""
+    mut string t111 ← ""
+    mut local_types.Width t114 ← variant local_types.Width.W32
+    mut local_types.Width t117 ← variant local_types.Width.W32
+    mut local_types.MemSize t120 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t125 ← variant local_types.MemSize.B1
+    mut string t128 ← ""
+    mut local_types.Width t131 ← variant local_types.Width.W32
+    mut local_types.Cond t134 ← variant local_types.Cond.Eq
+    mut string t135 ← ""
+    mut local_types.MemSize t138 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t141 ← variant local_types.MemSize.B1
+    mut bool t144 ← false
+    mut bool t145 ← false
+    mut bool t146 ← false
+    t146 ← false
+    t145 ← false
+    t144 ← false
+    t146 ← true
+    l_loop ← part_7.fresh_label(mut label_seq, "Ludiv128_loop")
+    l_sub ← part_7.fresh_label(mut label_seq, "Ludiv128_sub")
+    t145 ← true
+    l_next ← part_7.fresh_label(mut label_seq, "Ludiv128_next")
+    t144 ← true
+    part_1.sub_imm(mut e, local_types.SP, local_types.SP, 32)
+    t19 ← local_types.mk_MemSize_B8()
+    part_1.str_uoff(mut e, t19, local_types.T2, local_types.SP, 0)
+    t22 ← local_types.mk_MemSize_B8()
+    part_1.str_uoff(mut e, t22, local_types.T3, local_types.SP, 8)
+    t25 ← local_types.mk_MemSize_B8()
+    part_1.str_uoff(mut e, t25, local_types.XZR, local_types.SP, 16)
+    t28 ← local_types.mk_MemSize_B8()
+    part_1.str_uoff(mut e, t28, local_types.XZR, local_types.SP, 24)
+    t31 ← local_types.mk_Width_X64()
+    part_1.mov_reg(mut e, t31, local_types.T2, local_types.XZR)
+    t34 ← local_types.mk_Width_X64()
+    part_1.mov_reg(mut e, t34, local_types.T3, local_types.XZR)
+    part_1.mov_imm64(mut e, local_types.T4, 128)
+    t39 ← l_loop
+    part_1.bind_label__String_2(mut e, t39)
+    lsr_imm64(mut e, local_types.T5, local_types.T1, 63)
+    lsr_imm64(mut e, local_types.T6, local_types.T0, 63)
+    lsl_imm64(mut e, local_types.T1, local_types.T1, 1)
+    t49 ← local_types.mk_Width_X64()
+    orr_reg(mut e, t49, local_types.T1, local_types.T1, local_types.T6)
+    lsl_imm64(mut e, local_types.T0, local_types.T0, 1)
+    lsr_imm64(mut e, local_types.T7, local_types.T3, 63)
+    lsr_imm64(mut e, local_types.T6, local_types.T2, 63)
+    lsl_imm64(mut e, local_types.T3, local_types.T3, 1)
+    t60 ← local_types.mk_Width_X64()
+    orr_reg(mut e, t60, local_types.T3, local_types.T3, local_types.T6)
+    lsl_imm64(mut e, local_types.T2, local_types.T2, 1)
+    t65 ← local_types.mk_Width_X64()
+    orr_reg(mut e, t65, local_types.T2, local_types.T2, local_types.T5)
+    t68 ← local_types.mk_MemSize_B8()
+    part_7.ldr_uoff(mut e, t68, local_types.T5, local_types.SP, 16)
+    t71 ← local_types.mk_MemSize_B8()
+    part_7.ldr_uoff(mut e, t71, local_types.T6, local_types.SP, 24)
+    lsr_imm64(mut e, local_types.T8, local_types.T5, 63)
+    lsl_imm64(mut e, local_types.T6, local_types.T6, 1)
+    t78 ← local_types.mk_Width_X64()
+    orr_reg(mut e, t78, local_types.T6, local_types.T6, local_types.T8)
+    lsl_imm64(mut e, local_types.T5, local_types.T5, 1)
+    t83 ← local_types.mk_MemSize_B8()
+    part_1.str_uoff(mut e, t83, local_types.T5, local_types.SP, 16)
+    t86 ← local_types.mk_MemSize_B8()
+    part_1.str_uoff(mut e, t86, local_types.T6, local_types.SP, 24)
+    t89 ← local_types.mk_MemSize_B8()
+    part_7.ldr_uoff(mut e, t89, local_types.T8, local_types.SP, 0)
+    t92 ← local_types.mk_Width_X64()
+    subs_reg(mut e, t92, local_types.T5, local_types.T2, local_types.T8)
+    t95 ← local_types.mk_MemSize_B8()
+    part_7.ldr_uoff(mut e, t95, local_types.T8, local_types.SP, 8)
+    t98 ← local_types.mk_Width_X64()
+    sbcs_reg(mut e, t98, local_types.T6, local_types.T3, local_types.T8)
+    t101 ← local_types.mk_Cond_Cs()
+    t102 ← l_sub
+    part_1.b_cond_label__String_2(mut e, t101, t102)
+    t106 ← local_types.mk_Width_X64()
+    t107 ← l_next
+    cbz_label__String_2(mut e, t106, local_types.T7, t107)
+    t145 ← false
+    t111 ← l_sub
+    part_1.bind_label__String_2(mut e, t111)
+    t114 ← local_types.mk_Width_X64()
+    part_1.mov_reg(mut e, t114, local_types.T2, local_types.T5)
+    t117 ← local_types.mk_Width_X64()
+    part_1.mov_reg(mut e, t117, local_types.T3, local_types.T6)
+    t120 ← local_types.mk_MemSize_B8()
+    part_7.ldr_uoff(mut e, t120, local_types.T8, local_types.SP, 16)
+    part_1.add_imm(mut e, local_types.T8, local_types.T8, 1)
+    t125 ← local_types.mk_MemSize_B8()
+    part_1.str_uoff(mut e, t125, local_types.T8, local_types.SP, 16)
+    t144 ← false
+    t128 ← l_next
+    part_1.bind_label__String_2(mut e, t128)
+    t131 ← local_types.mk_Width_X64()
+    part_1.subs_imm_w(mut e, t131, local_types.T4, local_types.T4, 1, false)
+    t134 ← local_types.mk_Cond_Ne()
+    t146 ← false
+    t135 ← l_loop
+    part_1.b_cond_label__String_2(mut e, t134, t135)
+    t138 ← local_types.mk_MemSize_B8()
+    part_7.ldr_uoff(mut e, t138, local_types.T0, local_types.SP, 16)
+    t141 ← local_types.mk_MemSize_B8()
+    part_7.ldr_uoff(mut e, t141, local_types.T1, local_types.SP, 24)
+    part_1.add_imm(mut e, local_types.SP, local_types.SP, 32)
+    t144 ← false
+    t145 ← false
+    t146 ← false
+    return
+
+    if ¬ (t144) {
+    }
+    else {
+    }
+
+    if ¬ (t145) {
+    }
+    else {
+    }
+
+    if ¬ (t146) {
+    }
+    else {
+    }
+}

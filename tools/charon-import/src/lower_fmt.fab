@@ -703,7 +703,7 @@ fn fmt_is_reviewed_display_ty(string raw_ty) → bool {
 
 fn fmt_is_reviewed_debug_ty(string raw_ty) → bool {
     let string ty ← fmt_unwrap_ref_ty(raw_ty)
-    return fmt_is_int_ty(ty) or fmt_is_string_ty(ty) or ty ≡ "bool" or ty ≡ "char"
+    return fmt_is_int_ty(ty) or fmt_is_string_ty(ty) or ty ≡ "bool" or ty ≡ "char" or ty.starts_with("radix_lir::")
 }
 
 fn fmt_rust_ty_to_faber(string raw_ty) → string {
@@ -1044,6 +1044,10 @@ fn fmt_render_arg_expr(FmtSpec spec, string raw_expr) → string {
 
         if base_ty ≡ "char" {
             return "fmt_debug_char(§)"(raw_expr)
+        }
+
+        if base_ty.starts_with("radix_lir::") {
+            return «"§"»(base_ty)
         }
 
         return raw_expr

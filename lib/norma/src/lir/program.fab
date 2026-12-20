@@ -45,8 +45,8 @@ class Function {
     let string name
     let types.Sig sig
     let string ∪ none section
-    let list<StackSlot> slots
-    let list<ir.Block> blocks
+    mut list<StackSlot> slots
+    mut list<ir.Block> blocks
 }
 
 @ public

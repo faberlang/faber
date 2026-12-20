@@ -52,8 +52,50 @@ fn format_lex_lt_expr(string a, string b, type_lower.FaberType ty) → string {
 }
 
 @ public
+fn ir_block_max_depth(ir_decode.IrBlock blk) → int {
+    mut int best ← 0
+
+    for from blk.stmts let st {
+        if st.kind ≡ "loop" and st.loop_body ≢ null {
+            let int d ← 1 + ir_block_max_depth(st.loop_body)
+
+            if d ≻ best {
+                best ← d
+            }
+        }
+        elif st.kind ≡ "switch" {
+            mut int bmax ← 0
+
+            for from st.branches let br {
+                let int bd ← ir_block_max_depth(br.block)
+
+                if bd ≻ bmax {
+                    bmax ← bd
+                }
+            }
+
+            if st.fallback ≢ null {
+                let int fd ← ir_block_max_depth(st.fallback)
+
+                if fd ≻ bmax {
+                    bmax ← fd
+                }
+            }
+
+            let int d ← 2 + bmax
+
+            if d ≻ best {
+                best ← d
+            }
+        }
+    }
+
+    return best
+}
+
+@ public
 fn block_always_exits(ir_decode.IrBlock blk, int guard_depth) → bool {
-    if guard_depth ≻ 8 then return false
+    if guard_depth ≻ 32 then return false
 
     mut int i ← blk.stmts.length() - 1
 
@@ -201,6 +243,48 @@ fn block_assigns_variant_ref(ir_decode.IrBlock blk) → bool {
 }
 
 @ public
+fn block_assigns_mut_variant_ref(ir_decode.IrBlock blk) → bool {
+    for from blk.stmts let st {
+        if st.kind ≡ "assign" and st.rhs ≢ null and st.rhs.kind ≡ "ref" and st.rhs.is_mut_ref and st.rhs.place ≢ null {
+            for from st.rhs.place.projs let pr {
+                if pr.is_variant_field then return true
+            }
+        }
+    }
+
+    return false
+}
+
+@ public
+fn block_mutates_local_place(ir_decode.IrBlock blk, int local_id) → bool {
+    for from blk.stmts let st {
+        if st.kind ≡ "assign" and st.lhs ≢ null and st.lhs.kind ≡ "local" and st.lhs.local_id ≡ local_id and st.lhs.projs.length() ≻ 0 {
+            return true
+        }
+
+        if st.kind ≡ "assign" and st.rhs ≢ null and st.rhs.kind ≡ "ref" and st.rhs.is_mut_ref and st.rhs.place ≢ null and st.rhs.place.kind ≡ "local" and st.rhs.place.local_id ≡ local_id {
+            return true
+        }
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null {
+            if block_mutates_local_place(st.loop_body, local_id) then return true
+        }
+
+        if st.kind ≡ "switch" {
+            for from st.branches let br {
+                if block_mutates_local_place(br.block, local_id) then return true
+            }
+
+            if st.fallback ≢ null {
+                if block_mutates_local_place(st.fallback, local_id) then return true
+            }
+        }
+    }
+
+    return false
+}
+
+@ public
 fn switch_has_variant_ref_fallthrough(ir_decode.IrStmt st) → bool {
     if st.kind ≢ "switch" or st.branches.length() ≡ 0 then return false
 
@@ -252,6 +336,48 @@ fn append_lines_before_exit(mut list<string> out_lines, list<string> tlines, lis
             out_lines.append(tl)
         }
 
+        return
+    }
+
+    if tlines.length() ≡ 0 {
+        mut int tail_at ← out_lines.length()
+
+        for ∞ while tail_at ≻ 0 {
+            let string tr ← out_lines[tail_at - 1].trim()
+
+            if tr ≡ "break" or tr ≡ "continue" or tr ≡ "return" or tr.starts_with("return ") {
+                tail_at ↓
+                continue
+            }
+
+            break
+        }
+
+        mut list<string> saved_tail ← []
+        mut int ti ← tail_at
+
+        for ∞ while ti ≺ out_lines.length() {
+            saved_tail.append(out_lines[ti])
+            ti ↑
+        }
+
+        mut list<string> trimmed ← []
+        mut int ki ← 0
+
+        for ∞ while ki ≺ tail_at {
+            trimmed.append(out_lines[ki])
+            ki ↑
+        }
+
+        for from wb_lines let wl {
+            trimmed.append(wl)
+        }
+
+        for from saved_tail let sl {
+            trimmed.append(sl)
+        }
+
+        out_lines ← trimmed
         return
     }
 

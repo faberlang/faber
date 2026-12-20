@@ -693,7 +693,7 @@ fn ensure_global_lowered(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry ty
 
     let string mod_key ← type_lower.module_key_from_segments(gd.meta.module_segments)
     let string fname ← alloc_global_name(mut reg, mut types, gd.meta.short_name, mod_key, def_id)
-    let bool is_scalar_const ← (fty.kind ≡ "scalar" and ¬ fty.is_float) or fty.is_bool or fty.is_char or fty.is_str or (fty.kind ≡ "array" and fty.elem_type ≢ null and ((fty.elem_type.kind ≡ "scalar" and ¬ fty.elem_type.is_float) or fty.elem_type.is_bool or fty.elem_type.is_char or fty.elem_type.is_str))
+    let bool is_scalar_const ← (fty.kind ≡ "scalar" and ¬ fty.is_float and fty.bit_width ≢ 128) or fty.is_bool or fty.is_char or fty.is_str or (fty.kind ≡ "array" and fty.elem_type ≢ null and ((fty.elem_type.kind ≡ "scalar" and ¬ fty.elem_type.is_float and fty.elem_type.bit_width ≢ 128) or fty.elem_type.is_bool or fty.elem_type.is_char or fty.elem_type.is_str))
     let LoweredGlobal lowered ← LoweredGlobal { def_id ← def_id, typed_id ← gd.meta.typed_id, rust_path ← rpath, faber_name ← fname, module_key ← mod_key, global_kind ← gd.global_kind, ty ← fty, val ← ev, is_public ← gd.meta.is_public, emit_as_const ← is_scalar_const, deps ← er.deps }
     reg.visit_state[gkey] ← 2
     reg.by_def_id[gkey] ← lowered
@@ -726,11 +726,39 @@ fn render_enum_discriminant(int disc, type_lower.FaberType expected_ty, type_low
 
     let type_lower.LoweredAdt adt ← adt_opt
 
+    mut type_lower.LoweredVariant ∪ none last_v ← null
+    mut int last_vd ← -1
+
     for from adt.variants let v {
-        let int vd ← v.discriminant ↦ int ⊥ -2
+        let int vd ← v.discriminant ↦ int ⊥ v.variant_id
+
+        if vd ≽ last_vd {
+            last_vd ← vd
+            last_v ← v
+        }
 
         if vd ≡ disc or v.variant_id ≡ disc {
-            return "variant §.§"(qname, v.faber_name)
+            if v.fields.length() ≡ 0 {
+                return "variant §.§"(qname, v.faber_name)
+            }
+
+            if v.fields.length() ≡ 1 and v.fields[0].ty.kind ≡ "enum" {
+                let string ∪ none sub ← render_enum_discriminant(0, v.fields[0].ty, types, qualifier_by_def_id)
+
+                if sub ≢ null {
+                    return "variant §.§ { § ← § }"(qname, v.faber_name, v.fields[0].faber_name, sub)
+                }
+            }
+
+            return null
+        }
+    }
+
+    if last_v ≢ null and disc ≻ last_vd and last_v.fields.length() ≡ 1 and last_v.fields[0].ty.kind ≡ "enum" {
+        let string ∪ none sub ← render_enum_discriminant(disc - last_vd, last_v.fields[0].ty, types, qualifier_by_def_id)
+
+        if sub ≢ null {
+            return "variant §.§ { § ← § }"(qname, last_v.faber_name, last_v.fields[0].faber_name, sub)
         }
     }
 
@@ -888,6 +916,10 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
             if ev ≢ null then return ev
         }
 
+        if val.text ≡ "-170141183460469231731687303715884105728" {
+            return "(-170141183460469231731687303715884105727) - 1"
+        }
+
         if val.text.length() ≻ 0 then return val.text
 
         return "0"
@@ -918,6 +950,98 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
     }
 
     if val.kind ≡ "array" {
+        if expected_ty ≢ null and expected_ty.kind ≡ "option" and expected_ty.elem_type ≢ null {
+            return render_const_val(val, expected_ty.elem_type, types, qualifier_by_def_id)
+        }
+
+        if expected_ty ≢ null and expected_ty.is_str and is_raw_byte_elems(val.elems) {
+            mut list<b8> sbytes ← []
+
+            for from val.elems let el {
+                let int bv ← byte_elem_val(el)
+                let u8 ub ← bv ↦ wrapping<u8>
+                sbytes.append(ub ↦ b8)
+            }
+
+            return format_faber_string(sbytes ↦ string ⊥ "")
+        }
+
+        if expected_ty ≢ null and expected_ty.kind ≡ "scalar" and ¬ expected_ty.is_float and is_raw_byte_elems(val.elems) and (val.elems.length() ≡ 1 or val.elems.length() ≡ 2 or val.elems.length() ≡ 4 or val.elems.length() ≡ 8) {
+            let u64 bits ← read_le_u64(val.elems, 0, val.elems.length())
+            return "§"(bits)
+        }
+
+        if expected_ty ≢ null and expected_ty.kind ≡ "struct" and is_raw_byte_elems(val.elems) {
+            let string sakey ← "§"(expected_ty.def_id)
+            mut type_lower.LoweredAdt ∪ none sadt_opt ← when types.by_def_id.has(sakey) then types.by_def_id[sakey] else null
+
+            if sadt_opt ≡ null and types.foreign_adts.has(sakey) {
+                sadt_opt ← types.foreign_adts[sakey]
+            }
+
+            if sadt_opt ≢ null {
+                let type_lower.LoweredAdt sadt ← sadt_opt
+
+                if sadt.fields.length() ≡ 1 {
+                    let type_lower.LoweredField f0 ← sadt.fields[0]
+                    let int fsz ← const_byte_size(f0.ty)
+
+                    if fsz ≡ val.elems.length() {
+                        let string ∪ none fv ← render_le_bytes_as_type(val.elems, 0, f0.ty, types, qualifier_by_def_id)
+
+                        if fv ≢ null {
+                            let string falias ← types.foreign_module_aliases.get(sakey) ⁇ ""
+                            mut string sqname ← sadt.faber_name
+
+                            if falias.length() ≻ 0 {
+                                sqname ← "§.§"(falias, sadt.faber_name)
+                            }
+                            elif qualifier_by_def_id.has(sakey) and qualifier_by_def_id[sakey].length() ≻ 0 {
+                                sqname ← "§.§"(qualifier_by_def_id[sakey], sadt.faber_name)
+                            }
+                            return "§ { § ← § }"(sqname, f0.faber_name, fv)
+                        }
+                    }
+                }
+            }
+        }
+
+        if expected_ty ≢ null and expected_ty.kind ≡ "enum" and is_raw_byte_elems(val.elems) and val.elems.length() ≡ 2 {
+            let int tag ← byte_elem_val(val.elems[0])
+            let int pay ← byte_elem_val(val.elems[1])
+            let string eakey ← "§"(expected_ty.def_id)
+            mut type_lower.LoweredAdt ∪ none eadt_opt ← when types.by_def_id.has(eakey) then types.by_def_id[eakey] else null
+
+            if eadt_opt ≡ null and types.foreign_adts.has(eakey) {
+                eadt_opt ← types.foreign_adts[eakey]
+            }
+
+            if eadt_opt ≢ null {
+                let type_lower.LoweredAdt eadt ← eadt_opt
+                let string falias ← types.foreign_module_aliases.get(eakey) ⁇ ""
+                mut string eqname ← eadt.faber_name
+
+                if falias.length() ≻ 0 {
+                    eqname ← "§.§"(falias, eadt.faber_name)
+                }
+                elif qualifier_by_def_id.has(eakey) and qualifier_by_def_id[eakey].length() ≻ 0 {
+                    eqname ← "§.§"(qualifier_by_def_id[eakey], eadt.faber_name)
+                }
+
+                for from eadt.variants let ev {
+                    let int evd ← ev.discriminant ↦ int ⊥ ev.variant_id
+
+                    if (evd ≡ tag or ev.variant_id ≡ tag) and ev.fields.length() ≡ 1 and ev.fields[0].ty.kind ≡ "enum" {
+                        let string ∪ none sub ← render_enum_discriminant(pay, ev.fields[0].ty, types, qualifier_by_def_id)
+
+                        if sub ≢ null {
+                            return "variant §.§ { § ← § }"(eqname, ev.faber_name, ev.fields[0].faber_name, sub)
+                        }
+                    }
+                }
+            }
+        }
+
         if expected_ty ≢ null and expected_ty.kind ≡ "enum" and val.elems.length() ≡ 1 {
             return render_const_val(val.elems[0], expected_ty, types, qualifier_by_def_id)
         }
@@ -931,7 +1055,7 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
 
         if elem_ty ≢ null and is_raw_byte_elems(val.elems) {
             let int esz ← const_byte_size(elem_ty)
-            let bool want_unpack ← elem_ty.is_float or elem_ty.kind ≡ "tuple" or (expected_ty ≢ null and expected_ty.array_len ≽ 0 and esz ≻ 1 and val.elems.length() ≡ expected_ty.array_len * esz)
+            let bool want_unpack ← elem_ty.is_float or elem_ty.kind ≡ "tuple" or (esz ≻ 1 and val.elems.length() % esz ≡ 0 and (expected_ty ≡ null or expected_ty.array_len ≼ 0 or val.elems.length() ≡ expected_ty.array_len * esz))
 
             if want_unpack and esz ≻ 1 and val.elems.length() % esz ≡ 0 {
                 mut list<string> unpacked ← []

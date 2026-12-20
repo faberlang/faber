@@ -16,6 +16,9 @@ class ValidatedLir {
 }
 
 @ public
+fn validated_program(ValidatedLir v) → program.Program ∴ v.program
+
+@ public
 union ValidationError {
     DuplicateFunction {
         int id

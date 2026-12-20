@@ -259,6 +259,10 @@ fn is_option_or_result_method(string p) → bool {
     return m ≡ "is_some" or m ≡ "is_none" or m ≡ "is_ok" or m ≡ "is_err" or m ≡ "unwrap" or m ≡ "unwrap_or" or m ≡ "unwrap_or_else" or m ≡ "unwrap_or_default" or m ≡ "expect" or m ≡ "ok" or m ≡ "err" or m ≡ "ok_or" or m ≡ "ok_or_else" or m ≡ "or_else" or m ≡ "map" or m ≡ "map_or" or m ≡ "map_err" or m ≡ "and_then" or m ≡ "filter" or m ≡ "cloned" or m ≡ "copied" or m ≡ "as_ref" or m ≡ "as_deref" or m ≡ "clone" or m ≡ "iter" or m ≡ "into_iter" or m ≡ "flatten"
 }
 
+fn is_char_method_path(string p) → bool {
+    return p.contains("core::char::methods::")
+}
+
 fn is_string_or_str_path(string p) → bool {
     return p.contains("alloc::string::") or p.contains("std::string::") or p.contains("core::str::") or p.contains("alloc::str::") or p.contains("alloc::borrow::ToOwned") or p.contains("ToString::to_string")
 }
@@ -316,7 +320,7 @@ fn is_int_intrinsic_op(string p) → string ∪ none {
 
     if m ≡ "saturating_add" or m ≡ "saturating_sub" or m ≡ "saturating_mul" then return m
 
-    if m ≡ "cast_signed" or m ≡ "cast_unsigned" or m ≡ "leading_zeros" or m ≡ "trailing_zeros" or m ≡ "count_ones" or m ≡ "swap_bytes" or m ≡ "pow" then return m
+    if m ≡ "cast_signed" or m ≡ "cast_unsigned" or m ≡ "leading_zeros" or m ≡ "trailing_zeros" or m ≡ "count_ones" or m ≡ "swap_bytes" or m ≡ "pow" or m ≡ "next_power_of_two" or m ≡ "is_power_of_two" or m ≡ "checked_neg" then return m
 
     return null
 }
@@ -403,6 +407,11 @@ fn classify_external_call(string raw_path, string fn_kind) → CallPlan {
         return CallPlan { category ← "iter", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
     }
 
+    if is_char_method_path(p) {
+        let string m ← method_tail_of(p)
+        return CallPlan { category ← "char", op ← m, is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
     if is_string_or_str_path(p) {
         return CallPlan { category ← "string", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
     }
@@ -463,7 +472,8 @@ fn dispatch_trait_or_clause_call(CallRequest req) → CallOutcome {
     }
 
     if (p.contains("Clone") or m ≡ "clone") and args.length() ≽ 1 {
-        return assign_or_ignore(req, args[0], [], false)
+        let bool needs_copy ← req.dest_ty ≢ null and (req.dest_ty.kind ≡ "struct" or req.dest_ty.kind ≡ "list" or req.dest_ty.kind ≡ "map" or req.dest_ty.kind ≡ "set")
+        return assign_or_ignore(req, when needs_copy then "copy §"(args[0]) else args[0], [], false)
     }
 
     if (p.contains("PartialEq") or m ≡ "eq") and m ≡ "eq" and args.length() ≽ 2 {
@@ -650,6 +660,45 @@ fn lower_int_op(CallRequest req, string op) → CallOutcome {
 
         if op ≡ "swap_bytes" {
             return assign_or_ignore(req, "ci_swap_bytes((§) ↦ u64, §) ↦ wrapping<§>"(args[0], bw, dty), ["int_bits"], false)
+        }
+
+        if op ≡ "next_power_of_two" {
+            return assign_or_ignore(req, "ci_next_power_of_two((§) ↦ u64, §) ↦ wrapping<§>"(args[0], bw, dty), ["int_bits"], false)
+        }
+
+        if op ≡ "is_power_of_two" {
+            return assign_or_ignore(req, "(ci_count_ones((§) ↦ u64, §) ≡ 1)"(args[0], bw), ["int_bits"], false)
+        }
+
+        if op ≡ "checked_neg" {
+            mut string ety ← "i64"
+            mut string min_s ← "-9223372036854775808"
+
+            if req.dest_ty ≢ null and req.dest_ty.elem_type ≢ null {
+                ety ← req.dest_ty.elem_type.faber_type
+            }
+            elif req.arg_tys.length() ≽ 1 {
+                ety ← req.arg_tys[0].faber_type
+            }
+
+            if ety ≡ "i8" {
+                min_s ← "-128"
+            }
+            elif ety ≡ "i16" {
+                min_s ← "-32768"
+            }
+            elif ety ≡ "i32" {
+                min_s ← "-2147483648"
+            }
+            elif ety ≡ "i128" {
+                min_s ← "-170141183460469231731687303715884105728"
+            }
+
+            if req.dest_expr ≢ null {
+                return ok_lines_outcome(["§if (§) ≡ (§) {"(sp, args[0], min_s), "§    § ← null"(sp, req.dest_expr), "§} else {"(sp), "§    § ← -((§))"(sp, req.dest_expr, args[0]), "§}"(sp)], [], false)
+            }
+
+            return assign_or_ignore(req, "null", [], false)
         }
     }
 
@@ -903,6 +952,44 @@ fn lower_mem_op(CallRequest req, string op) → CallOutcome {
     return unhandled_outcome()
 }
 
+fn lower_char_op(CallRequest req, string op) → CallOutcome {
+    let list<string> args ← req.arg_exprs
+
+    if args.length() ≺ 1 then return unhandled_outcome()
+
+    let string cp ← "((§) ↦ int ⊥ 0)"(args[0])
+
+    if op ≡ "is_ascii_alphanumeric" {
+        return assign_or_ignore(req, "((§ ≽ 48 and § ≼ 57) or (§ ≽ 65 and § ≼ 90) or (§ ≽ 97 and § ≼ 122))"(cp, cp, cp, cp, cp, cp), [], false)
+    }
+
+    if op ≡ "is_ascii_alphabetic" {
+        return assign_or_ignore(req, "((§ ≽ 65 and § ≼ 90) or (§ ≽ 97 and § ≼ 122))"(cp, cp, cp, cp), [], false)
+    }
+
+    if op ≡ "is_ascii_digit" {
+        return assign_or_ignore(req, "(§ ≽ 48 and § ≼ 57)"(cp, cp), [], false)
+    }
+
+    if op ≡ "is_ascii_uppercase" {
+        return assign_or_ignore(req, "(§ ≽ 65 and § ≼ 90)"(cp, cp), [], false)
+    }
+
+    if op ≡ "is_ascii_lowercase" {
+        return assign_or_ignore(req, "(§ ≽ 97 and § ≼ 122)"(cp, cp), [], false)
+    }
+
+    if op ≡ "is_ascii_whitespace" {
+        return assign_or_ignore(req, "(§ ≡ 9 or § ≡ 10 or § ≡ 12 or § ≡ 13 or § ≡ 32)"(cp, cp, cp, cp, cp), [], false)
+    }
+
+    if op ≡ "is_ascii" {
+        return assign_or_ignore(req, "(§ ≼ 127)"(cp), [], false)
+    }
+
+    return unhandled_outcome()
+}
+
 fn lower_string_op(CallRequest req, string op) → CallOutcome {
     let list<string> args ← req.arg_exprs
     let string sp ← req.indent
@@ -974,7 +1061,7 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
     let list<string> args ← req.arg_exprs
     let string sp ← req.indent
 
-    if op ≡ "new" or op ≡ "with_capacity" then return assign_or_ignore(req, "[]", [], false)
+    if op ≡ "new" or op ≡ "with_capacity" or op ≡ "default" then return assign_or_ignore(req, "[]", [], false)
 
     if (op ≡ "from_elem" or op ≡ "from_elem_global") and args.length() ≽ 2 {
         let string ∪ none dst_e ← req.dest_expr
@@ -983,7 +1070,8 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
 
         let string ov ← "fe_out_§"(req.dest_local_id)
         let string iv ← "fe_i_§"(req.dest_local_id)
-        return ok_lines_outcome(["§mut _ § ← []"(sp, ov), "§mut int § ← 0"(sp, iv), "§for ∞ while § ≺ ((§) ↦ int ⊥ 0) {"(sp, iv, args[1]), "§    §.append(§)"(sp, ov, args[0]), "§    § ↑"(sp, iv), "§}"(sp), "§§ ← §"(sp, dst_e, ov)], [], false)
+        let string ov_ty ← when req.dest_ty ≢ null and req.dest_ty.faber_type.length() ≻ 0 then req.dest_ty.faber_type else "list<int>"
+        return ok_lines_outcome(["§mut § § ← []"(sp, ov_ty, ov), "§mut int § ← 0"(sp, iv), "§for ∞ while § ≺ ((§) ↦ int ⊥ 0) {"(sp, iv, args[1]), "§    §.append(§)"(sp, ov, args[0]), "§    § ↑"(sp, iv), "§}"(sp), "§§ ← §"(sp, dst_e, ov)], [], false)
     }
 
     if op ≡ "push" and args.length() ≽ 2 {
@@ -1098,7 +1186,7 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
         return assign_or_ignore(req, "[§]"(args[0]), [], false)
     }
 
-    if op ≡ "iter" or op ≡ "into_iter" {
+    if op ≡ "iter" or op ≡ "iter_mut" or op ≡ "into_iter" {
         if args.length() ≽ 1 then return ok_alias_outcome(args[0])
     }
 
@@ -1117,7 +1205,7 @@ fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
     let list<string> args ← req.arg_exprs
     let string sp ← req.indent
 
-    if op ≡ "new" then return assign_or_ignore(req, "empty", [], false)
+    if op ≡ "new" or op ≡ "default" then return assign_or_ignore(req, "empty", [], false)
 
     if op ≡ "from" and args.length() ≽ 1 {
         let string ∪ none dst_e ← req.dest_expr
@@ -1228,7 +1316,7 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
     let list<string> args ← req.arg_exprs
     let string sp ← req.indent
 
-    if op ≡ "new" then return assign_or_ignore(req, "empty", [], false)
+    if op ≡ "new" or op ≡ "default" then return assign_or_ignore(req, "empty", [], false)
 
     if op ≡ "from" and args.length() ≽ 1 {
         let string ∪ none dst_e ← req.dest_expr
@@ -1286,9 +1374,17 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
         let string sname ← "bs_items_§"(sid)
         let string idxname ← "bs_idx_§"(sid)
         mut string sort_expr ← "sort via asc from §"(args[0])
+        mut string list_ty ← "_"
 
         if req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 {
             let type_lower.FaberType ety ← req.arg_tys[0].tuple_elems[0]
+
+            if ety.faber_type.length() ≻ 0 {
+                let string qpfx ← req.type_qual_prefix
+                let bool is_prim ← ety.faber_type ≡ "int" or ety.faber_type ≡ "bool" or ety.faber_type ≡ "string" or ety.faber_type ≡ "i8" or ety.faber_type ≡ "i16" or ety.faber_type ≡ "i32" or ety.faber_type ≡ "i64" or ety.faber_type ≡ "u8" or ety.faber_type ≡ "u16" or ety.faber_type ≡ "u32" or ety.faber_type ≡ "u64" or ety.faber_type ≡ "f32" or ety.faber_type ≡ "f64"
+                let string qety ← when ¬ is_prim and ety.def_id ≽ 0 and qpfx.length() ≻ 0 and ¬ ety.faber_type.contains(".") then "§.§"(qpfx, ety.faber_type) else ety.faber_type
+                list_ty ← "list<§>"(qety)
+            }
 
             if ety.tuple_elems.length() ≽ 2 {
                 mut list<string> kparts ← []
@@ -1303,7 +1399,7 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
             }
         }
 
-        return CallOutcome { handled ← true, ok ← true, lines ← ["§let _ § ← §"(sp, sname, sort_expr), "§mut int § ← 0"(sp, idxname)], helpers_needed ← [], set_alias ← true, alias_expr ← sname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null, set_iter ← true, iter_list_expr ← sname, iter_idx_expr ← idxname }
+        return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← §"(sp, list_ty, sname, sort_expr), "§mut int § ← 0"(sp, idxname)], helpers_needed ← [], set_alias ← true, alias_expr ← sname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null, set_iter ← true, iter_list_expr ← sname, iter_idx_expr ← idxname }
     }
 
     return unhandled_outcome()
@@ -1425,6 +1521,10 @@ fn lower_common_trait_op(CallRequest req, string op) → CallOutcome {
             let bool src_num ← src_t.kind ≡ "scalar" or src_t.is_float
             let bool dst_num ← dst_t.kind ≡ "scalar" or dst_t.is_float
 
+            if src_t.is_bool and dst_num {
+                return assign_or_ignore(req, "when (§) then 1 else 0"(args[0]), [], false)
+            }
+
             if src_num and dst_num and src_t.faber_type ≢ dst_t.faber_type {
                 return assign_or_ignore(req, "(§) ↦ §"(args[0], dst_t.faber_type), [], false)
             }
@@ -1433,7 +1533,12 @@ fn lower_common_trait_op(CallRequest req, string op) → CallOutcome {
         return assign_or_ignore(req, args[0], [], false)
     }
 
-    if op ≡ "clone" or op ≡ "deref" or op ≡ "deref_mut" or op ≡ "as_ref" {
+    if op ≡ "clone" {
+        let bool needs_copy ← req.dest_ty ≢ null and (req.dest_ty.kind ≡ "struct" or req.dest_ty.kind ≡ "list" or req.dest_ty.kind ≡ "map" or req.dest_ty.kind ≡ "set")
+        return assign_or_ignore(req, when needs_copy then "copy §"(args[0]) else args[0], [], false)
+    }
+
+    if op ≡ "deref" or op ≡ "deref_mut" or op ≡ "as_ref" {
         return assign_or_ignore(req, args[0], [], false)
     }
 
@@ -1518,6 +1623,10 @@ fn lower_external_call(CallRequest req) → CallOutcome {
 
     if plan.category ≡ "mem" {
         return lower_mem_op(req, plan.op)
+    }
+
+    if plan.category ≡ "char" {
+        return lower_char_op(req, plan.op)
     }
 
     if plan.category ≡ "string" {
@@ -1697,6 +1806,13 @@ fn emit_needed_runtime_helpers(map<string, bool> needed) → list<string> {
         out.append("        src ← src / 256")
         out.append("    }")
         out.append("    return res")
+        out.append("}")
+        out.append("fn ci_next_power_of_two(u64 v, int bits) → u64 {")
+        out.append("    if v ≼ 1 then return 1")
+        out.append("    let int lz ← ci_leading_zeros(v - 1, bits) ↦ int ⊥ 0")
+        out.append("    let int shift ← bits - lz")
+        out.append("    if shift ≽ bits then return 0")
+        out.append("    return (1 ↦ u64) ⇐ shift")
         out.append("}")
     }
 

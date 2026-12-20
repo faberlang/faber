@@ -1,0 +1,4939 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:lir/ir" let ir
+
+import from "norma:lir/program" let program
+
+import from "norma:lir/types" let types
+
+import from "./local_types"
+
+import from "./part_12"
+
+import from "./part_13"
+
+@ public
+fn lower_lower_term(mut local_types.enc_Emitter e, program.Function func, local_types.AllocPlan plan, local_types.lower_LocalFoldInfo folds, local_types.lower_OptLevel opt, u32 stack_alloc, int ∪ none next_bb, mut u32 label_seq, ir.Term term) → local_types.Result_void_lower_LowerError {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut local_types.Result_void_lower_LowerError t0 ← variant local_types.Result_void_lower_LowerError.Ok
+    mut int l_target ← 0
+    mut list<int> l_args ← []
+    mut int t17 ← 0
+    mut bool t21 ← false
+    mut int ∪ none t23 ← null
+    mut int t24 ← 0
+    mut string t28 ← ""
+    mut int t29 ← 0
+    mut int cond ← 0
+    mut int then_bb ← 0
+    mut list<int> then_args ← []
+    mut int else_bb ← 0
+    mut list<int> else_args ← []
+    mut int t39 ← 0
+    mut local_types.enc_Width t44 ← variant local_types.enc_Width.W32
+    mut bool t45 ← false
+    mut bool t47 ← false
+    mut bool t49 ← false
+    mut local_types.enc_Cond t54 ← variant local_types.enc_Cond.O
+    mut int t55 ← 0
+    mut int t56 ← 0
+    mut int ∪ none t57 ← null
+    mut local_types.enc_Cond t60 ← variant local_types.enc_Cond.O
+    mut string t61 ← ""
+    mut int t62 ← 0
+    mut bool t63 ← false
+    mut int ∪ none t65 ← null
+    mut int t66 ← 0
+    mut string t70 ← ""
+    mut int t71 ← 0
+    mut string edge_then ← ""
+    mut string t74 ← ""
+    mut string t75 ← ""
+    mut local_types.enc_Cond t78 ← variant local_types.enc_Cond.O
+    mut string t79 ← ""
+    mut string t80 ← ""
+    mut int t86 ← 0
+    mut string t92 ← ""
+    mut int t93 ← 0
+    mut string t96 ← ""
+    mut int t102 ← 0
+    mut bool t106 ← false
+    mut int ∪ none t108 ← null
+    mut int t109 ← 0
+    mut string t113 ← ""
+    mut int t114 ← 0
+    mut int val ← 0
+    mut list<ir.SwitchCase> cases ← []
+    mut int default_bb ← 0
+    mut list<int> default_args ← []
+    mut types.Ty l_ty
+    mut types.Ty t120
+    mut int t127 ← 0
+    mut types.Ty t130
+    mut list<string> case_labels ← []
+    mut u64 t132 ← 0
+    mut list<ir.SwitchCase> t135 ← []
+    mut ir.SwitchCase ∪ none t137 ← null
+    mut ir.SwitchCase l_case
+    mut string lbl ← ""
+    mut string t143 ← ""
+    mut string t144 ← ""
+    mut u64 t147 ← 0
+    mut i64 t148 ← 0
+    mut local_types.enc_Width t151 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t154 ← variant local_types.enc_Cond.O
+    mut string t155 ← ""
+    mut string t156 ← ""
+    mut string t159 ← ""
+    mut int t165 ← 0
+    mut string t171 ← ""
+    mut int t172 ← 0
+    mut list<string> t179 ← []
+    mut local_types.Tuple2_ir_SwitchCase_string ∪ none t181 ← null
+    mut ir.SwitchCase l_case_2
+    mut string lbl_2 ← ""
+    mut string t188 ← ""
+    mut int t194 ← 0
+    mut string t201 ← ""
+    mut int t202 ← 0
+    mut list<int> vals ← []
+    mut u64 next_gpr ← 0
+    mut u8 next_fp ← 0
+    mut list<int> t207 ← []
+    mut int ∪ none t209 ← null
+    mut int val_2 ← 0
+    mut types.Ty l_ty_2
+    mut types.Ty t214
+    mut bool t217 ← false
+    mut u32 off ← 0
+    mut local_types.ValLoc t220 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 t225 ← 0
+    mut i32 t226 ← 0
+    mut u32 t227 ← 0
+    mut u8 t228 ← 0
+    mut local_types.enc_FpWidth ∪ none t229 ← null
+    mut types.Ty t230
+    mut local_types.enc_FpWidth fp ← variant local_types.enc_FpWidth.F32
+    mut u8 r ← 0
+    mut int t236 ← 0
+    mut local_types.enc_FpWidth t239 ← variant local_types.enc_FpWidth.F32
+    mut u8 t240 ← 0
+    mut u8 t241 ← 0
+    mut u8 t242 ← 0
+    mut bool t243 ← false
+    mut int t249 ← 0
+    mut u8 t250 ← 0
+    mut list<u8> t251 ← []
+    mut u64 t252 ← 0
+    mut u8 t253 ← 0
+    mut list<u8> t254 ← []
+    mut u64 t255 ← 0
+    mut u64 t256 ← 0
+    mut u64 t257 ← 0
+    mut u64 t258 ← 0
+    mut int t263 ← 0
+    mut u8 t264 ← 0
+    mut list<u8> t265 ← []
+    mut u64 t266 ← 0
+    mut u64 t267 ← 0
+    mut u32 t270 ← 0
+    mut u8 ∪ none t278 ← null
+    mut u8 r_2 ← 0
+    mut u8 t284 ← 0
+    mut types.TrapKind kind
+    mut u32 site ← 0
+    mut types.TrapKind t293
+    mut u32 t294 ← 0
+    mut types.Ty t298
+    mut local_types.lower_OptLevel t299 ← variant local_types.lower_OptLevel.None
+    mut bool t300 ← false
+    mut bool t301 ← false
+    mut bool t302 ← false
+    mut string t309 ← ""
+
+    for ∞ {
+        for ∞ {
+            t302 ← false
+            t301 ← false
+            t300 ← false
+
+            match term {
+                case ir.Term.Jump let v3_0_0, v3_0_1 {
+                    l_target ← v3_0_0
+                    l_args ← v3_0_1
+                    t17 ← l_target
+                    part_13.lower_emit_block_arg_copies(mut e, func, plan, folds, t17, l_args)
+                    t24 ← l_target
+                    t23 ← t24
+                    t21 ← ((t23) ≢ (next_bb))
+
+                    if ¬ (t21) {
+                    }
+                    else {
+                        t29 ← l_target
+                        t28 ← part_13.lower_bb_label(t29)
+                        part_13.jmp_label__String_2(mut e, t28)
+                    }
+
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.Term.Branch let v3_1_0, v3_1_1, v3_1_2, v3_1_3, v3_1_4 {
+                    cond ← v3_1_0
+                    then_bb ← v3_1_1
+                    then_args ← v3_1_2
+                    else_bb ← v3_1_3
+                    else_args ← v3_1_4
+                    t39 ← cond
+                    part_13.lower_load_val(mut e, plan, folds, t39, local_types.lower_SCRATCH0)
+                    part_13.movzx_b(mut e, local_types.lower_SCRATCH0, local_types.lower_SCRATCH0)
+                    t44 ← local_types.mk_enc_Width_W32()
+                    part_13.test_reg(mut e, t44, local_types.lower_SCRATCH0, local_types.lower_SCRATCH0)
+                    t45 ← (then_args.length() ≡ 0)
+
+                    for ∞ {
+                        if ¬ (t45) {
+                        }
+                        else {
+                            t47 ← (else_args.length() ≡ 0)
+
+                            if t47 {
+                                t299 ← local_types.Builtin_438()
+                                t49 ← ((opt) ≡ (t299))
+
+                                if ¬ (t49) {
+                                    t60 ← local_types.mk_enc_Cond_Ne()
+                                    t62 ← then_bb
+                                    t61 ← part_13.lower_bb_label(t62)
+                                    part_13.jcc_label__String_2(mut e, t60, t61)
+                                    t66 ← else_bb
+                                    t65 ← t66
+                                    t63 ← ((t65) ≢ (next_bb))
+
+                                    if ¬ (t63) {
+                                    }
+                                    else {
+                                        t71 ← else_bb
+                                        t70 ← part_13.lower_bb_label(t71)
+                                        part_13.jmp_label__String_2(mut e, t70)
+                                    }
+                                }
+                                else {
+                                    t54 ← local_types.mk_enc_Cond_Ne()
+                                    t55 ← then_bb
+                                    t56 ← else_bb
+                                    t57 ← next_bb
+                                    part_13.lower_emit_cond_branch_with_fallthrough(mut e, t54, t55, t56, t57)
+                                }
+
+                                break
+                            }
+                        }
+
+                        t75 ← ".Lbr_then"
+                        t74 ← t75
+                        t302 ← true
+                        edge_then ← part_13.lower_fresh_label(mut label_seq, t74)
+                        t78 ← local_types.mk_enc_Cond_Ne()
+                        t80 ← edge_then
+                        t79 ← t80
+                        part_13.jcc_label__String_2(mut e, t78, t79)
+                        t86 ← else_bb
+                        part_13.lower_emit_block_arg_copies(mut e, func, plan, folds, t86, else_args)
+                        t93 ← else_bb
+                        t92 ← part_13.lower_bb_label(t93)
+                        part_13.jmp_label__String_2(mut e, t92)
+                        t302 ← false
+                        t96 ← edge_then
+                        part_12.enc_bind_label__String_2(mut e, t96)
+                        t102 ← then_bb
+                        part_13.lower_emit_block_arg_copies(mut e, func, plan, folds, t102, then_args)
+                        t109 ← then_bb
+                        t108 ← t109
+                        t106 ← ((t108) ≢ (next_bb))
+
+                        if ¬ (t106) {
+                        }
+                        else {
+                            t114 ← then_bb
+                            t113 ← part_13.lower_bb_label(t114)
+                            part_13.jmp_label__String_2(mut e, t113)
+                        }
+
+                        t302 ← false
+                        break
+
+                        if ¬ (t302) {
+                        }
+                        else {
+                        }
+
+                        __cf_brk ← true
+                        __cf_lvl ← 0
+                        break
+                        break
+                    }
+
+                    if __cf_brk {
+                        if __cf_lvl ≡ 0 {
+                            __cf_brk ← false
+                            break
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if __cf_cont {
+                        if __cf_lvl ≡ 0 {
+                            __cf_cont ← false
+                            continue
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.Term.Switch let v3_2_0, v3_2_1, v3_2_2, v3_2_3 {
+                    val ← v3_2_0
+                    cases ← v3_2_1
+                    default_bb ← v3_2_2
+                    default_args ← v3_2_3
+                    t120 ← plan.val_types[val]
+                    l_ty ← t120
+                    t127 ← val
+                    part_13.lower_load_val(mut e, plan, folds, t127, local_types.lower_SCRATCH0)
+                    t130 ← l_ty
+                    part_13.lower_sign_extend_to_64(mut e, t130, local_types.lower_SCRATCH0)
+                    t132 ← cases.length() ↦ wrapping<u64>
+                    t301 ← true
+                    case_labels ← []
+
+                    for ∞ {
+                        t135 ← cases
+                        let list<ir.SwitchCase> __its_1 ← copy t135
+                        mut int __it_idx_1 ← 0
+
+                        for ∞ {
+                            if __it_idx_1 ≺ (__its_1).length() {
+                                t137 ← (__its_1)[__it_idx_1]
+                                __it_idx_1 ↑
+                            } else {
+                                t137 ← null
+                            }
+
+                            if (t137) ≡ null {
+                                break
+                            }
+
+                            l_case ← t137
+                            t144 ← ".Lsw_case"
+                            t143 ← t144
+                            lbl ← part_13.lower_fresh_label(mut label_seq, t143)
+                            t300 ← true
+                            t148 ← l_case.value
+                            t147 ← (t148) ↦ wrapping<u64>
+                            part_12.enc_mov_imm64(mut e, local_types.lower_SCRATCH1, t147)
+                            t151 ← local_types.mk_enc_Width_W64()
+                            part_13.enc_cmp_reg(mut e, t151, local_types.lower_SCRATCH0, local_types.lower_SCRATCH1)
+                            t154 ← local_types.mk_enc_Cond_E()
+                            t156 ← lbl
+                            t155 ← t156
+                            part_13.jcc_label__String_2(mut e, t154, t155)
+                            t300 ← false
+                            t159 ← lbl
+                            case_labels.append(t159)
+                            t300 ← false
+                            continue
+
+                            if ¬ (t300) {
+                            }
+                            else {
+                            }
+
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                            continue
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        t165 ← default_bb
+                        part_13.lower_emit_block_arg_copies(mut e, func, plan, folds, t165, default_args)
+                        t172 ← default_bb
+                        t171 ← part_13.lower_bb_label(t172)
+                        part_13.jmp_label__String_2(mut e, t171)
+                        let list<ir.SwitchCase> __its_3 ← copy cases
+                        mut int __it_idx_3 ← 0
+                        t301 ← false
+                        t179 ← case_labels
+
+                        for ∞ {
+                            if __it_idx_3 ≺ (__its_3).length() and __it_idx_3 ≺ (t179).length() {
+                                let _ __it_el_4 ← (__its_3)[__it_idx_3]
+                                let _ __it_zel_4_0 ← (t179)[__it_idx_3]
+                                t181 ← local_types.Tuple2_ir_SwitchCase_string { f0 ← __it_el_4, f1 ← __it_zel_4_0 }
+                                __it_idx_3 ↑
+                            } else {
+                                t181 ← null
+                            }
+
+                            if (t181) ≡ null {
+                                break
+                            }
+
+                            l_case_2 ← t181!f0
+                            lbl_2 ← t181!f1
+                            t188 ← lbl_2
+                            part_12.enc_bind_label__String_2(mut e, t188)
+                            t194 ← l_case_2.target
+                            part_13.lower_emit_block_arg_copies(mut e, func, plan, folds, t194, l_case_2.args)
+                            t202 ← l_case_2.target
+                            t201 ← part_13.lower_bb_label(t202)
+                            part_13.jmp_label__String_2(mut e, t201)
+
+                            if (t181) ≡ null {
+                            }
+
+                            continue
+
+                            if (t181) ≡ null {
+                            }
+
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                            continue
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        t301 ← false
+                        __cf_brk ← true
+                        __cf_lvl ← 1
+                        break
+                        break
+                    }
+
+                    if __cf_brk {
+                        if __cf_lvl ≡ 0 {
+                            __cf_brk ← false
+                            break
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if __cf_cont {
+                        if __cf_lvl ≡ 0 {
+                            __cf_cont ← false
+                            continue
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if ¬ (t301) {
+                    }
+                    else {
+                    }
+
+                    break
+                }
+                case ir.Term.Return let v3_3_0 {
+                    vals ← v3_3_0
+                    next_gpr ← 0
+                    next_fp ← 0
+                    t207 ← vals
+                    let list<int> __its_5 ← copy t207
+                    mut int __it_idx_5 ← 0
+
+                    for ∞ {
+                        if __it_idx_5 ≺ (__its_5).length() {
+                            t209 ← (__its_5)[__it_idx_5]
+                            __it_idx_5 ↑
+                        } else {
+                            t209 ← null
+                        }
+
+                        if (t209) ≡ null {
+                            break
+                        }
+
+                        val_2 ← t209
+                        t214 ← plan.val_types[val_2]
+                        l_ty_2 ← t214
+
+                        match l_ty_2 {
+                            case types.Ty.V128 let v6_8_0 {
+                                t217 ← true
+                            }
+                            default {
+                                t217 ← false
+                            }
+                        }
+
+                        if ¬ (t217) {
+                            t230 ← l_ty_2
+                            t229 ← part_13.lower_fp_width(t230)
+
+                            if (t229) ≡ null {
+                                t298 ← local_types.Builtin_443()
+                                t243 ← ((l_ty_2) ≡ (t298))
+
+                                if ¬ (t243) {
+                                    t263 ← val_2
+                                    t265 ← local_types.RET_GPRS
+                                    t266 ← next_gpr
+                                    t264 ← t265[t266]
+                                    part_13.lower_load_val(mut e, plan, folds, t263, t264)
+                                    t267 ← ((next_gpr) + (1))
+                                    next_gpr ← t267
+                                }
+                                else {
+                                    t249 ← val_2
+                                    t251 ← local_types.RET_GPRS
+                                    t252 ← next_gpr
+                                    t250 ← t251[t252]
+                                    t254 ← local_types.RET_GPRS
+                                    t256 ← next_gpr
+                                    t257 ← ((t256) + (1))
+                                    t255 ← t257
+                                    t253 ← t254[t255]
+                                    part_13.i128_lower_load_i128_pair(mut e, plan, t249, t250, t253)
+                                    t258 ← ((next_gpr) + (2))
+                                    next_gpr ← t258
+                                }
+                            }
+                            else {
+                                fp ← t229
+                                t236 ← val_2
+                                r ← part_13.lower_val_in_reg(mut e, plan, folds, t236, local_types.lower_SCRATCH1)
+                                t239 ← fp
+                                t240 ← next_fp
+                                t241 ← r
+                                part_13.mov_gpr_to_xmm(mut e, t239, t240, t241)
+                                t242 ← ((next_fp) + (1))
+                                next_fp ← t242
+                            }
+                        }
+                        else {
+                            t220 ← plan.val_locs[val_2]
+
+                            match t220 {
+                                case local_types.ValLoc.Stack let v7_1_0 {
+                                    off ← v7_1_0
+                                    t225 ← next_fp
+                                    t227 ← off
+                                    t226 ← (t227) ↦ wrapping<i32>
+                                    part_13.movdqu_load(mut e, t225, local_types.RSP, t226)
+                                    t228 ← ((next_fp) + (1))
+                                    next_fp ← t228
+                                }
+                                case local_types.ValLoc.Reg let v7_0_0 {
+                                    t309 ← "internal error: entered unreachable code: v128 values always have 16-byte aligned stack homes"
+                                    panic "runtime panic"
+                                }
+                            }
+                        }
+
+                        continue
+                    }
+
+                    t270 ← stack_alloc
+                    part_13.add_rsp_imm(mut e, t270)
+                    let list<u8> __its_7 ← copy plan.used_callee_saved
+                    mut int __it_idx_7 ← 0
+                    mut int __it_rev_8 ← (__its_7).length()
+
+                    for ∞ {
+                        if __it_rev_8 ≻ 0 {
+                            __it_rev_8 ↓
+                            t278 ← (__its_7)[__it_rev_8]
+                        } else {
+                            t278 ← null
+                        }
+
+                        if (t278) ≡ null {
+                            break
+                        }
+
+                        r_2 ← t278
+                        t284 ← r_2
+                        part_13.pop(mut e, t284)
+                        continue
+                    }
+
+                    part_13.pop(mut e, local_types.RBP)
+                    part_13.enc_ret(mut e)
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.Term.Trap let v3_4_0, v3_4_1 {
+                    kind ← v3_4_0
+                    site ← v3_4_1
+                    t293 ← kind
+                    t294 ← site
+                    part_13.lower_emit_trap_call(mut e, t293, t294)
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.Term.Unreachable {
+                    part_13.ud2(mut e)
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                default {
+                    panic "unhandled boundary enum variant"
+                }
+            }
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        break
+    }
+
+    t0 ← local_types.mk_Result_void_lower_LowerError_Ok()
+    return t0
+}
+
+@ public
+fn lower_int_width(types.Ty ty) → local_types.Result_enc_Width_lower_LowerError {
+    mut local_types.Result_enc_Width_lower_LowerError t0 ← variant local_types.Result_enc_Width_lower_LowerError.Ok { f0 ← variant local_types.enc_Width.W32 }
+    mut local_types.enc_Width t2 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t3 ← variant local_types.enc_Width.W32
+    mut types.Ty other
+    mut local_types.lower_LowerError t5 ← local_types.lower_LowerError { feature ← "", message ← "" }
+    mut string t6 ← ""
+    mut string t7 ← ""
+    mut string t20 ← ""
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+            }
+            case types.Ty.I16 {
+            }
+            case types.Ty.I32 {
+            }
+            case types.Ty.I64 {
+                t3 ← local_types.mk_enc_Width_W64()
+                t0 ← local_types.mk_Result_enc_Width_lower_LowerError_Ok(t3)
+                break
+            }
+            case types.Ty.Ptr {
+                t3 ← local_types.mk_enc_Width_W64()
+                t0 ← local_types.mk_Result_enc_Width_lower_LowerError_Ok(t3)
+                break
+            }
+            default {
+                other ← ty
+                t7 ← "non-integer type `§`"("radix_lir::types::Ty")
+                t6 ← t7
+                t20 ← "int-width"
+                t5 ← part_12.lower_unsupported__String_2(t20, t6)
+                t0 ← local_types.mk_Result_enc_Width_lower_LowerError_Err(t5)
+                break
+            }
+        }
+
+        t2 ← local_types.mk_enc_Width_W32()
+        t0 ← local_types.mk_Result_enc_Width_lower_LowerError_Ok(t2)
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn lower_dest_reg_or(local_types.AllocPlan plan, int val, u8 scratch) → u8 {
+    mut u8 t0 ← 0
+    mut local_types.ValLoc t4 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 r ← 0
+    t4 ← plan.val_locs[val]
+
+    for ∞ {
+        match t4 {
+            case local_types.ValLoc.Reg let v2_0_0 {
+                r ← v2_0_0
+                t0 ← r
+                break
+            }
+            case local_types.ValLoc.Stack let v2_1_0 {
+                t0 ← scratch
+                break
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn lower_store_if_spilled(mut local_types.enc_Emitter e, local_types.AllocPlan plan, int val, u8 reg) → void {
+    mut local_types.ValLoc t5 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u32 off ← 0
+    mut local_types.enc_MemSize t12 ← variant local_types.enc_MemSize.B1
+    mut i32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u8 t15 ← 0
+    t5 ← plan.val_locs[val]
+
+    for ∞ {
+        match t5 {
+            case local_types.ValLoc.Stack let v2_1_0 {
+                off ← v2_1_0
+                t12 ← local_types.mk_enc_MemSize_B8()
+                t14 ← off
+                t13 ← (t14) ↦ wrapping<i32>
+                t15 ← reg
+                part_12.store_mem(mut e, t12, local_types.RSP, t13, t15)
+                break
+            }
+            case local_types.ValLoc.Reg let v2_0_0 {
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn enc_add_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 src) → void {
+    mut local_types.enc_Width t9 ← variant local_types.enc_Width.W32
+    mut u8 t10 ← 0
+    mut u8 t11 ← 0
+    t9 ← w
+    t10 ← dst
+    t11 ← src
+    part_12.emit_alu_rr(mut l_self, 1, "add", t9, t10, t11)
+    return
+}
+
+@ public
+fn enc_sub_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 src) → void {
+    mut local_types.enc_Width t9 ← variant local_types.enc_Width.W32
+    mut u8 t10 ← 0
+    mut u8 t11 ← 0
+    t9 ← w
+    t10 ← dst
+    t11 ← src
+    part_12.emit_alu_rr(mut l_self, 41, "sub", t9, t10, t11)
+    return
+}
+
+@ public
+fn imul_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 src) → void {
+    mut bool t7 ← false
+    mut u8 t10 ← 0
+    mut u8 t11 ← 0
+    mut list<u8> t14 ← []
+    mut u8 t19 ← 0
+    mut u8 t20 ← 0
+    mut string t23 ← ""
+    mut string t24 ← ""
+    mut string t28 ← ""
+    mut local_types.enc_Width t29 ← variant local_types.enc_Width.W32
+    mut u8 t30 ← 0
+    mut string t32 ← ""
+    mut local_types.enc_Width t33 ← variant local_types.enc_Width.W32
+    mut u8 t34 ← 0
+    mut list<u8> t44 ← []
+    mut local_types.enc_Width t45 ← variant local_types.enc_Width.W32
+    t45 ← local_types.enc_imul_reg_Builtin()
+    t7 ← ((w) ≡ (t45))
+    t10 ← dst
+    t11 ← src
+    part_12.emit_rex(mut l_self, t7, t10, 0, t11, false)
+    t44 ← local_types.Builtin_451
+    t14 ← t44
+
+    for from t14 let xe {
+        l_self.bytes.append(xe)
+    }
+
+    t19 ← dst
+    t20 ← src
+    part_12.emit_modrm_reg(mut l_self, t19, t20)
+    t29 ← w
+    t30 ← dst
+    t28 ← part_12.reg_name_2(t29, t30)
+    t33 ← w
+    t34 ← src
+    t32 ← part_12.reg_name_2(t33, t34)
+    t24 ← "    imul §, §"(t28, t32)
+    t23 ← t24
+    l_self.asm.append(t23)
+    return
+}
+
+@ public
+fn lower_store_val(mut local_types.enc_Emitter e, local_types.AllocPlan plan, int val, u8 src) → void {
+    mut local_types.ValLoc t5 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 rd ← 0
+    mut bool t10 ← false
+    mut u8 t11 ← 0
+    mut u8 t12 ← 0
+    mut local_types.enc_Width t15 ← variant local_types.enc_Width.W32
+    mut u8 t16 ← 0
+    mut u8 t17 ← 0
+    mut u32 off ← 0
+    mut local_types.enc_MemSize t20 ← variant local_types.enc_MemSize.B1
+    mut i32 t21 ← 0
+    mut u32 t22 ← 0
+    mut u8 t23 ← 0
+    t5 ← plan.val_locs[val]
+
+    for ∞ {
+        match t5 {
+            case local_types.ValLoc.Reg let v2_0_0 {
+                rd ← v2_0_0
+                t11 ← rd
+                t12 ← src
+                t10 ← ((t11) ≢ (t12))
+
+                if ¬ (t10) {
+                }
+                else {
+                    t15 ← local_types.mk_enc_Width_W64()
+                    t16 ← rd
+                    t17 ← src
+                    part_12.enc_mov_reg(mut e, t15, t16, t17)
+                }
+
+                break
+            }
+            case local_types.ValLoc.Stack let v2_1_0 {
+                off ← v2_1_0
+                t20 ← local_types.mk_enc_MemSize_B8()
+                t22 ← off
+                t21 ← (t22) ↦ wrapping<i32>
+                t23 ← src
+                part_12.store_mem(mut e, t20, local_types.RSP, t21, t23)
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn lower_int_cmp_cond(ir.CmpOp op) → local_types.Tuple2_bool_enc_Cond {
+    mut local_types.Tuple2_bool_enc_Cond t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← false, f1 ← variant local_types.enc_Cond.O }
+    mut local_types.enc_Cond t2 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t3 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t4 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t5 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t6 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t7 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t8 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t9 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t10 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t11 ← variant local_types.enc_Cond.O
+
+    for ∞ {
+        match op {
+            case ir.CmpOp.Eq {
+                t2 ← local_types.mk_enc_Cond_E()
+                t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← false, f1 ← t2 }
+                break
+            }
+            case ir.CmpOp.Ne {
+                t3 ← local_types.mk_enc_Cond_Ne()
+                t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← false, f1 ← t3 }
+                break
+            }
+            case ir.CmpOp.SLt {
+                t4 ← local_types.mk_enc_Cond_L()
+                t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← true, f1 ← t4 }
+                break
+            }
+            case ir.CmpOp.SLe {
+                t5 ← local_types.mk_enc_Cond_Le()
+                t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← true, f1 ← t5 }
+                break
+            }
+            case ir.CmpOp.SGt {
+                t6 ← local_types.mk_enc_Cond_G()
+                t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← true, f1 ← t6 }
+                break
+            }
+            case ir.CmpOp.SGe {
+                t7 ← local_types.mk_enc_Cond_Ge()
+                t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← true, f1 ← t7 }
+                break
+            }
+            case ir.CmpOp.ULt {
+                t8 ← local_types.mk_enc_Cond_B()
+                t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← false, f1 ← t8 }
+                break
+            }
+            case ir.CmpOp.ULe {
+                t9 ← local_types.mk_enc_Cond_Be()
+                t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← false, f1 ← t9 }
+                break
+            }
+            case ir.CmpOp.UGt {
+                t10 ← local_types.mk_enc_Cond_A()
+                t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← false, f1 ← t10 }
+                break
+            }
+            case ir.CmpOp.UGe {
+                t11 ← local_types.mk_enc_Cond_Ae()
+                t0 ← local_types.Tuple2_bool_enc_Cond { f0 ← false, f1 ← t11 }
+                break
+            }
+            default {
+                panic "runtime panic"
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn movzx_w(mut local_types.enc_Emitter l_self, u8 dst, u8 src) → void {
+    mut u8 t6 ← 0
+    mut u8 t7 ← 0
+    mut list<u8> t10 ← []
+    mut u8 t15 ← 0
+    mut u8 t16 ← 0
+    mut string t19 ← ""
+    mut string t20 ← ""
+    mut string t24 ← ""
+    mut u8 t25 ← 0
+    mut string t27 ← ""
+    mut u8 t28 ← 0
+    mut list<u8> t38 ← []
+    t6 ← dst
+    t7 ← src
+    part_12.emit_rex(mut l_self, false, t6, 0, t7, false)
+    t38 ← local_types.enc_movzx_w_Builtin
+    t10 ← t38
+
+    for from t10 let xe {
+        l_self.bytes.append(xe)
+    }
+
+    t15 ← dst
+    t16 ← src
+    part_12.emit_modrm_reg(mut l_self, t15, t16)
+    t25 ← dst
+    t24 ← part_12.reg32_name(t25)
+    t28 ← src
+    t27 ← part_12.reg16_name(t28)
+    t20 ← "    movzx §, §"(t24, t27)
+    t19 ← t20
+    l_self.asm.append(t19)
+    return
+}
+
+@ public
+fn lower_zero_extend_narrow(mut local_types.enc_Emitter e, types.Ty ty, u8 r) → void {
+    mut u8 t5 ← 0
+    mut u8 t6 ← 0
+    mut u8 t8 ← 0
+    mut u8 t9 ← 0
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+                t5 ← r
+                t6 ← r
+                part_13.movzx_b(mut e, t5, t6)
+                break
+            }
+            case types.Ty.I16 {
+                t8 ← r
+                t9 ← r
+                movzx_w(mut e, t8, t9)
+                break
+            }
+            default {
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn lower_sign_extend_narrow(mut local_types.enc_Emitter e, types.Ty ty, u8 r) → void {
+    mut u8 t5 ← 0
+    mut u8 t6 ← 0
+    mut u8 t8 ← 0
+    mut u8 t9 ← 0
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+                t5 ← r
+                t6 ← r
+                part_13.movsx_b(mut e, t5, t6)
+                break
+            }
+            case types.Ty.I16 {
+                t8 ← r
+                t9 ← r
+                part_13.movsx_w(mut e, t8, t9)
+                break
+            }
+            default {
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn lower_emit_int_cmp(mut local_types.enc_Emitter e, local_types.AllocPlan plan, local_types.lower_LocalFoldInfo folds, ir.CmpOp op, int lhs, int rhs) → local_types.Result_enc_Cond_lower_LowerError {
+    mut local_types.Result_enc_Cond_lower_LowerError t0 ← variant local_types.Result_enc_Cond_lower_LowerError.Ok { f0 ← variant local_types.enc_Cond.O }
+    mut types.Ty l_ty
+    mut types.Ty t8
+    mut local_types.enc_Width w ← variant local_types.enc_Width.W32
+    mut local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width t13 ← variant local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Continue { f0 ← variant local_types.enc_Width.W32 }
+    mut local_types.Result_enc_Width_lower_LowerError t14 ← variant local_types.Result_enc_Width_lower_LowerError.Ok { f0 ← variant local_types.enc_Width.W32 }
+    mut types.Ty t15
+    mut local_types.Result_Never_lower_LowerError residual ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.Result_Never_lower_LowerError t17 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.enc_Width val ← variant local_types.enc_Width.W32
+    mut bool l_signed ← false
+    mut local_types.enc_Cond cond ← variant local_types.enc_Cond.O
+    mut local_types.Tuple2_bool_enc_Cond t21 ← local_types.Tuple2_bool_enc_Cond { f0 ← false, f1 ← variant local_types.enc_Cond.O }
+    mut ir.CmpOp t22
+    mut bool t23 ← false
+    mut i32 ∪ none t24 ← null
+    mut i32 imm ← 0
+    mut u8 r_lhs ← 0
+    mut int t33 ← 0
+    mut local_types.enc_Width t36 ← variant local_types.enc_Width.W32
+    mut u8 t37 ← 0
+    mut i32 t38 ← 0
+    mut u8 r_lhs_2 ← 0
+    mut bool t40 ← false
+    mut int t45 ← 0
+    mut bool t46 ← false
+    mut types.Ty t49
+    mut types.Ty t52
+    mut int t56 ← 0
+    mut u8 r_rhs ← 0
+    mut bool t58 ← false
+    mut int t63 ← 0
+    mut bool t64 ← false
+    mut types.Ty t67
+    mut types.Ty t70
+    mut int t74 ← 0
+    mut local_types.enc_Width t77 ← variant local_types.enc_Width.W32
+    mut u8 t78 ← 0
+    mut u8 t79 ← 0
+    mut local_types.enc_Cond t80 ← variant local_types.enc_Cond.O
+    t8 ← plan.val_types[lhs]
+    l_ty ← t8
+    t15 ← l_ty
+    t14 ← lower_int_width(t15)
+    let _ __try_1 ← t14
+
+    match __try_1 {
+        case local_types.Result_enc_Width_lower_LowerError.Ok let __tv { t13 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Width_Continue(__tv) }
+        case local_types.Result_enc_Width_lower_LowerError.Err let __te { t13 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Width_Break(local_types.mk_Result_Never_lower_LowerError_Err(__te)) }
+    }
+
+    for ∞ {
+        match t13 {
+            case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Continue let v2_0_0 {
+                val ← v2_0_0
+                w ← val
+                t22 ← op
+                t21 ← lower_int_cmp_cond(t22)
+                l_signed ← t21.f0
+                cond ← t21.f1
+
+                match l_ty {
+                    case types.Ty.I32 {
+                        t23 ← true
+                    }
+                    case types.Ty.I64 {
+                        t23 ← true
+                    }
+                    default {
+                        t23 ← false
+                    }
+                }
+
+                for ∞ {
+                    if ¬ (t23) {
+                    }
+                    else {
+                        t24 ← (folds.imm_consts).get(rhs)
+
+                        if (t24) ≢ null {
+                            imm ← t24
+                            t33 ← lhs
+                            r_lhs ← part_13.lower_val_in_reg(mut e, plan, folds, t33, local_types.lower_SCRATCH0)
+                            t36 ← w
+                            t37 ← r_lhs
+                            t38 ← imm
+                            part_12.enc_cmp_imm(mut e, t36, t37, t38)
+                            break
+                        }
+                    }
+
+                    match l_ty {
+                        case types.Ty.I8 {
+                            t40 ← true
+                        }
+                        case types.Ty.I16 {
+                            t40 ← true
+                        }
+                        default {
+                            t40 ← false
+                        }
+                    }
+
+                    if ¬ (t40) {
+                        t56 ← lhs
+                        r_lhs_2 ← part_13.lower_val_in_reg(mut e, plan, folds, t56, local_types.lower_SCRATCH0)
+                    }
+                    else {
+                        t45 ← lhs
+                        part_13.lower_load_val(mut e, plan, folds, t45, local_types.lower_SCRATCH0)
+                        t46 ← l_signed
+
+                        if ¬ (t46) {
+                            t52 ← l_ty
+                            lower_zero_extend_narrow(mut e, t52, local_types.lower_SCRATCH0)
+                        }
+                        else {
+                            t49 ← l_ty
+                            lower_sign_extend_narrow(mut e, t49, local_types.lower_SCRATCH0)
+                        }
+
+                        r_lhs_2 ← local_types.lower_SCRATCH0
+                    }
+
+                    match l_ty {
+                        case types.Ty.I8 {
+                            t58 ← true
+                        }
+                        case types.Ty.I16 {
+                            t58 ← true
+                        }
+                        default {
+                            t58 ← false
+                        }
+                    }
+
+                    if ¬ (t58) {
+                        t74 ← rhs
+                        r_rhs ← part_13.lower_val_in_reg(mut e, plan, folds, t74, local_types.lower_SCRATCH1)
+                    }
+                    else {
+                        t63 ← rhs
+                        part_13.lower_load_val(mut e, plan, folds, t63, local_types.lower_SCRATCH1)
+                        t64 ← l_signed
+
+                        if ¬ (t64) {
+                            t70 ← l_ty
+                            lower_zero_extend_narrow(mut e, t70, local_types.lower_SCRATCH1)
+                        }
+                        else {
+                            t67 ← l_ty
+                            lower_sign_extend_narrow(mut e, t67, local_types.lower_SCRATCH1)
+                        }
+
+                        r_rhs ← local_types.lower_SCRATCH1
+                    }
+
+                    t77 ← w
+                    t78 ← r_lhs_2
+                    t79 ← r_rhs
+                    part_13.enc_cmp_reg(mut e, t77, t78, t79)
+                    break
+                }
+
+                t80 ← cond
+                t0 ← local_types.mk_Result_enc_Cond_lower_LowerError_Ok(t80)
+                break
+            }
+            case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Break let v2_1_0 {
+                residual ← v2_1_0
+                t17 ← residual
+                let _ __try_2 ← t17
+
+                match __try_2 {
+                    case local_types.Result_Never_lower_LowerError.Err let __re { t0 ← local_types.mk_Result_enc_Cond_lower_LowerError_Err(__re) }
+                    default { panic "unreachable residual Ok" }
+                }
+
+                break
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn lower_emit_fused_branch(mut local_types.enc_Emitter e, local_types.AllocPlan plan, local_types.lower_LocalFoldInfo folds, local_types.lower_FusedBranch fused, int ∪ none next_bb) → local_types.Result_void_lower_LowerError {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut local_types.Result_void_lower_LowerError t0 ← variant local_types.Result_void_lower_LowerError.Ok
+    mut ir.Inst inst
+    mut local_types.enc_Cond cond ← variant local_types.enc_Cond.O
+    mut int then_bb ← 0
+    mut int else_bb ← 0
+    mut ir.IntOvfOp op
+    mut int lhs ← 0
+    mut int rhs ← 0
+    mut int res_val ← 0
+    mut types.Ty l_ty
+    mut ir.ValBinding t16
+    mut local_types.enc_Width w ← variant local_types.enc_Width.W32
+    mut local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width t19 ← variant local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Continue { f0 ← variant local_types.enc_Width.W32 }
+    mut local_types.Result_enc_Width_lower_LowerError t20 ← variant local_types.Result_enc_Width_lower_LowerError.Ok { f0 ← variant local_types.enc_Width.W32 }
+    mut types.Ty t21
+    mut local_types.Result_Never_lower_LowerError residual ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.Result_Never_lower_LowerError t23 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.enc_Width val ← variant local_types.enc_Width.W32
+    mut bool t25 ← false
+    mut i32 ∪ none t26 ← null
+    mut i32 imm ← 0
+    mut u8 r_dst ← 0
+    mut int t32 ← 0
+    mut int t37 ← 0
+    mut u8 t38 ← 0
+    mut local_types.enc_Width t41 ← variant local_types.enc_Width.W32
+    mut u8 t42 ← 0
+    mut i32 t43 ← 0
+    mut local_types.enc_Width t45 ← variant local_types.enc_Width.W32
+    mut u8 t46 ← 0
+    mut i32 t47 ← 0
+    mut int t51 ← 0
+    mut u8 t52 ← 0
+    mut u8 r_rhs ← 0
+    mut int t57 ← 0
+    mut u8 r_dst_2 ← 0
+    mut local_types.ValLoc t59 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 rd ← 0
+    mut u8 rd_2 ← 0
+    mut bool t65 ← false
+    mut u8 t66 ← 0
+    mut u8 t67 ← 0
+    mut int t72 ← 0
+    mut u8 t73 ← 0
+    mut local_types.enc_Width t76 ← variant local_types.enc_Width.W32
+    mut u8 t77 ← 0
+    mut u8 t78 ← 0
+    mut local_types.enc_Width t80 ← variant local_types.enc_Width.W32
+    mut u8 t81 ← 0
+    mut u8 t82 ← 0
+    mut local_types.enc_Width t84 ← variant local_types.enc_Width.W32
+    mut u8 t85 ← 0
+    mut u8 t86 ← 0
+    mut int t90 ← 0
+    mut u8 t91 ← 0
+    mut local_types.enc_Cond t94 ← variant local_types.enc_Cond.O
+    mut int t95 ← 0
+    mut int t96 ← 0
+    mut int ∪ none t97 ← null
+    mut ir.CmpOp op_2
+    mut int lhs_2 ← 0
+    mut int rhs_2 ← 0
+    mut int then_bb_2 ← 0
+    mut int else_bb_2 ← 0
+    mut local_types.enc_Cond cond_2 ← variant local_types.enc_Cond.O
+    mut local_types.ControlFlow_Result_Never_lower_LowerError_enc_Cond t104 ← variant local_types.ControlFlow_Result_Never_lower_LowerError_enc_Cond.Continue { f0 ← variant local_types.enc_Cond.O }
+    mut local_types.Result_enc_Cond_lower_LowerError t105 ← variant local_types.Result_enc_Cond_lower_LowerError.Ok { f0 ← variant local_types.enc_Cond.O }
+    mut ir.CmpOp t109
+    mut int t110 ← 0
+    mut int t111 ← 0
+    mut local_types.Result_Never_lower_LowerError residual_2 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.Result_Never_lower_LowerError t113 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.enc_Cond val_2 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t117 ← variant local_types.enc_Cond.O
+    mut int t118 ← 0
+    mut int t119 ← 0
+    mut int ∪ none t120 ← null
+
+    for ∞ {
+        for ∞ {
+            match fused {
+                case local_types.lower_FusedBranch.IntOvf let v3_0_0, v3_0_1, v3_0_2, v3_0_3 {
+                    inst ← v3_0_0
+                    cond ← v3_0_1
+                    then_bb ← v3_0_2
+                    else_bb ← v3_0_3
+
+                    match inst.op {
+                        case ir.Op.IntBinOvf let v5_2_0, v5_2_1, v5_2_2 {
+                            op ← v5_2_0
+                            lhs ← v5_2_1
+                            rhs ← v5_2_2
+                            t16 ← inst.results[(0) ↦ int ⊥ 0]
+                            res_val ← t16.val
+                            l_ty ← t16.ty
+                            t21 ← l_ty
+                            t20 ← lower_int_width(t21)
+                            let _ __try_1 ← t20
+
+                            match __try_1 {
+                                case local_types.Result_enc_Width_lower_LowerError.Ok let __tv { t19 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Width_Continue(__tv) }
+                                case local_types.Result_enc_Width_lower_LowerError.Err let __te { t19 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Width_Break(local_types.mk_Result_Never_lower_LowerError_Err(__te)) }
+                            }
+
+                            match t19 {
+                                case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Continue let v7_0_0 {
+                                    val ← v7_0_0
+                                    w ← val
+
+                                    match op {
+                                        case ir.IntOvfOp.SAddOvf {
+                                            t25 ← true
+                                        }
+                                        case ir.IntOvfOp.SSubOvf {
+                                            t25 ← true
+                                        }
+                                        case ir.IntOvfOp.UAddOvf {
+                                            t25 ← true
+                                        }
+                                        case ir.IntOvfOp.USubOvf {
+                                            t25 ← true
+                                        }
+                                        default {
+                                            t25 ← false
+                                        }
+                                    }
+
+                                    for ∞ {
+                                        if ¬ (t25) {
+                                        }
+                                        else {
+                                            t26 ← (folds.imm_consts).get(rhs)
+
+                                            if (t26) ≢ null {
+                                                imm ← t26
+                                                t32 ← res_val
+                                                r_dst ← lower_dest_reg_or(plan, t32, local_types.lower_SCRATCH0)
+                                                t37 ← lhs
+                                                t38 ← r_dst
+                                                part_13.lower_load_val(mut e, plan, folds, t37, t38)
+
+                                                match op {
+                                                    case ir.IntOvfOp.SAddOvf {
+                                                        t41 ← w
+                                                        t42 ← r_dst
+                                                        t43 ← imm
+                                                        part_13.enc_add_imm(mut e, t41, t42, t43)
+                                                    }
+                                                    case ir.IntOvfOp.UAddOvf {
+                                                        t41 ← w
+                                                        t42 ← r_dst
+                                                        t43 ← imm
+                                                        part_13.enc_add_imm(mut e, t41, t42, t43)
+                                                    }
+                                                    case ir.IntOvfOp.SSubOvf {
+                                                        t45 ← w
+                                                        t46 ← r_dst
+                                                        t47 ← imm
+                                                        part_13.enc_sub_imm(mut e, t45, t46, t47)
+                                                    }
+                                                    case ir.IntOvfOp.USubOvf {
+                                                        t45 ← w
+                                                        t46 ← r_dst
+                                                        t47 ← imm
+                                                        part_13.enc_sub_imm(mut e, t45, t46, t47)
+                                                    }
+                                                    default {
+                                                        panic "runtime panic"
+                                                    }
+                                                }
+
+                                                t51 ← res_val
+                                                t52 ← r_dst
+                                                lower_store_if_spilled(mut e, plan, t51, t52)
+                                                break
+                                            }
+                                        }
+
+                                        t57 ← rhs
+                                        r_rhs ← part_13.lower_val_in_reg(mut e, plan, folds, t57, local_types.lower_SCRATCH1)
+                                        t59 ← plan.val_locs[res_val]
+
+                                        for ∞ {
+                                            match t59 {
+                                                case local_types.ValLoc.Reg let v11_0_0 {
+                                                    rd_2 ← v11_0_0
+                                                    t66 ← rd_2
+                                                    t67 ← r_rhs
+                                                    t65 ← ((t66) ≢ (t67))
+
+                                                    if t65 {
+                                                        rd ← v11_0_0
+                                                        r_dst_2 ← rd
+                                                        break
+                                                    }
+                                                }
+                                                case local_types.ValLoc.Stack let v11_1_0 {
+                                                }
+                                            }
+
+                                            r_dst_2 ← local_types.lower_SCRATCH0
+                                            break
+                                        }
+
+                                        t72 ← lhs
+                                        t73 ← r_dst_2
+                                        part_13.lower_load_val(mut e, plan, folds, t72, t73)
+
+                                        match op {
+                                            case ir.IntOvfOp.SAddOvf {
+                                                t76 ← w
+                                                t77 ← r_dst_2
+                                                t78 ← r_rhs
+                                                enc_add_reg(mut e, t76, t77, t78)
+                                            }
+                                            case ir.IntOvfOp.UAddOvf {
+                                                t76 ← w
+                                                t77 ← r_dst_2
+                                                t78 ← r_rhs
+                                                enc_add_reg(mut e, t76, t77, t78)
+                                            }
+                                            case ir.IntOvfOp.SSubOvf {
+                                                t80 ← w
+                                                t81 ← r_dst_2
+                                                t82 ← r_rhs
+                                                enc_sub_reg(mut e, t80, t81, t82)
+                                            }
+                                            case ir.IntOvfOp.USubOvf {
+                                                t80 ← w
+                                                t81 ← r_dst_2
+                                                t82 ← r_rhs
+                                                enc_sub_reg(mut e, t80, t81, t82)
+                                            }
+                                            case ir.IntOvfOp.SMulOvf {
+                                                t84 ← w
+                                                t85 ← r_dst_2
+                                                t86 ← r_rhs
+                                                imul_reg(mut e, t84, t85, t86)
+                                            }
+                                            case ir.IntOvfOp.UMulOvf {
+                                                panic "runtime panic"
+                                            }
+                                            default {
+                                                panic "unhandled boundary enum variant"
+                                            }
+                                        }
+
+                                        t90 ← res_val
+                                        t91 ← r_dst_2
+                                        lower_store_val(mut e, plan, t90, t91)
+                                        break
+                                    }
+
+                                    t94 ← cond
+                                    t95 ← then_bb
+                                    t96 ← else_bb
+                                    t97 ← next_bb
+                                    part_13.lower_emit_cond_branch_with_fallthrough(mut e, t94, t95, t96, t97)
+                                    break
+                                }
+                                case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Break let v7_1_0 {
+                                    residual ← v7_1_0
+                                    t23 ← residual
+                                    let _ __try_2 ← t23
+
+                                    match __try_2 {
+                                        case local_types.Result_Never_lower_LowerError.Err let __re { t0 ← local_types.mk_Result_void_lower_LowerError_Err(__re) }
+                                        default { panic "unreachable residual Ok" }
+                                    }
+
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+                            }
+                        }
+                        default {
+                            panic "runtime panic"
+                        }
+                    }
+                }
+                case local_types.lower_FusedBranch.IntCmp let v3_1_0, v3_1_1, v3_1_2, v3_1_3, v3_1_4 {
+                    op_2 ← v3_1_0
+                    lhs_2 ← v3_1_1
+                    rhs_2 ← v3_1_2
+                    then_bb_2 ← v3_1_3
+                    else_bb_2 ← v3_1_4
+                    t109 ← op_2
+                    t110 ← lhs_2
+                    t111 ← rhs_2
+                    t105 ← lower_emit_int_cmp(mut e, plan, folds, t109, t110, t111)
+                    let _ __try_3 ← t105
+
+                    match __try_3 {
+                        case local_types.Result_enc_Cond_lower_LowerError.Ok let __tv { t104 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Cond_Continue(__tv) }
+                        case local_types.Result_enc_Cond_lower_LowerError.Err let __te { t104 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Cond_Break(local_types.mk_Result_Never_lower_LowerError_Err(__te)) }
+                    }
+
+                    match t104 {
+                        case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Cond.Continue let v5_0_0 {
+                            val_2 ← v5_0_0
+                            cond_2 ← val_2
+                            t117 ← cond_2
+                            t118 ← then_bb_2
+                            t119 ← else_bb_2
+                            t120 ← next_bb
+                            part_13.lower_emit_cond_branch_with_fallthrough(mut e, t117, t118, t119, t120)
+                            break
+                        }
+                        case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Cond.Break let v5_1_0 {
+                            residual_2 ← v5_1_0
+                            t113 ← residual_2
+                            let _ __try_4 ← t113
+
+                            match __try_4 {
+                                case local_types.Result_Never_lower_LowerError.Err let __re { t0 ← local_types.mk_Result_void_lower_LowerError_Err(__re) }
+                                default { panic "unreachable residual Ok" }
+                            }
+
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        t0 ← local_types.mk_Result_void_lower_LowerError_Ok()
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_680_p0_fn2902(local_types.AllocPlan cb0_c0, int cb0_c1) → u8 ∪ none {
+    mut u8 ∪ none t0 ← null
+    mut local_types.ValLoc t3 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 rd ← 0
+    mut u8 t8 ← 0
+    t3 ← cb0_c0.val_locs[cb0_c1]
+
+    for ∞ {
+        match t3 {
+            case local_types.ValLoc.Reg let v2_0_0 {
+                rd ← v2_0_0
+                t8 ← rd
+                t0 ← t8
+                break
+            }
+            case local_types.ValLoc.Stack let v2_1_0 {
+                t0 ← null
+                break
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn cmovcc(mut local_types.enc_Emitter l_self, local_types.enc_Width w, local_types.enc_Cond cond, u8 dst, u8 src) → void {
+    mut bool t8 ← false
+    mut u8 t11 ← 0
+    mut u8 t12 ← 0
+    mut list<u8> t15 ← []
+    mut list<u8> t18 ← []
+    mut u8 t19 ← 0
+    mut u8 t20 ← 0
+    mut local_types.enc_Cond t21 ← variant local_types.enc_Cond.O
+    mut u8 t23 ← 0
+    mut u8 t26 ← 0
+    mut u8 t27 ← 0
+    mut string t30 ← ""
+    mut string t31 ← ""
+    mut string t35 ← ""
+    mut local_types.enc_Cond t36 ← variant local_types.enc_Cond.O
+    mut string t38 ← ""
+    mut local_types.enc_Width t39 ← variant local_types.enc_Width.W32
+    mut u8 t40 ← 0
+    mut string t42 ← ""
+    mut local_types.enc_Width t43 ← variant local_types.enc_Width.W32
+    mut u8 t44 ← 0
+    mut local_types.enc_Width t56 ← variant local_types.enc_Width.W32
+    t56 ← local_types.enc_cmovcc_Builtin()
+    t8 ← ((w) ≡ (t56))
+    t11 ← dst
+    t12 ← src
+    part_12.emit_rex(mut l_self, t8, t11, 0, t12, false)
+    t21 ← cond
+
+    match t21 {
+        case local_types.enc_Cond.O { t20 ← (0) ↦ wrapping<u8> }
+        case local_types.enc_Cond.No { t20 ← (1) ↦ wrapping<u8> }
+        case local_types.enc_Cond.B { t20 ← (2) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Ae { t20 ← (3) ↦ wrapping<u8> }
+        case local_types.enc_Cond.E { t20 ← (4) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Ne { t20 ← (5) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Be { t20 ← (6) ↦ wrapping<u8> }
+        case local_types.enc_Cond.A { t20 ← (7) ↦ wrapping<u8> }
+        case local_types.enc_Cond.S { t20 ← (8) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Ns { t20 ← (9) ↦ wrapping<u8> }
+        case local_types.enc_Cond.P { t20 ← (10) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Np { t20 ← (11) ↦ wrapping<u8> }
+        case local_types.enc_Cond.L { t20 ← (12) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Ge { t20 ← (13) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Le { t20 ← (14) ↦ wrapping<u8> }
+        case local_types.enc_Cond.G { t20 ← (15) ↦ wrapping<u8> }
+    }
+
+    t23 ← ((64) + (t20))
+    t19 ← t23
+    t18 ← [15, t19]
+    t15 ← t18
+
+    for from t15 let xe {
+        l_self.bytes.append(xe)
+    }
+
+    t26 ← dst
+    t27 ← src
+    part_12.emit_modrm_reg(mut l_self, t26, t27)
+    t36 ← cond
+    t35 ← part_13.asm_suffix(t36)
+    t39 ← w
+    t40 ← dst
+    t38 ← part_12.reg_name_2(t39, t40)
+    t43 ← w
+    t44 ← src
+    t42 ← part_12.reg_name_2(t43, t44)
+    t31 ← "    cmov§ §, §"(t35, t38, t42)
+    t30 ← t31
+    l_self.asm.append(t30)
+    return
+}
+
+@ public
+fn lower_emit_fused_bin_select(mut local_types.enc_Emitter e, local_types.AllocPlan plan, local_types.lower_LocalFoldInfo folds, ir.IntOvfOp op, int lhs, int rhs, int res_val, local_types.enc_Cond flag_cond, ir.ValBinding select_result, int when_true, int when_false, u8 ∪ none coalesced_dst) → local_types.Result_void_lower_LowerError {
+    mut local_types.Result_void_lower_LowerError t0 ← variant local_types.Result_void_lower_LowerError.Ok
+    mut int sel_val ← 0
+    mut types.Ty l_ty
+    mut local_types.ControlFlow_Result_Never_lower_LowerError_void t15 ← variant local_types.ControlFlow_Result_Never_lower_LowerError_void.Continue
+    mut local_types.Result_void_lower_LowerError t16 ← variant local_types.Result_void_lower_LowerError.Ok
+    mut types.Ty t17
+    mut local_types.Result_Never_lower_LowerError residual ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.Result_Never_lower_LowerError t19 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.enc_Width w ← variant local_types.enc_Width.W32
+    mut local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width t22 ← variant local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Continue { f0 ← variant local_types.enc_Width.W32 }
+    mut local_types.Result_enc_Width_lower_LowerError t23 ← variant local_types.Result_enc_Width_lower_LowerError.Ok { f0 ← variant local_types.enc_Width.W32 }
+    mut types.Ty t24
+    mut local_types.Result_Never_lower_LowerError residual_2 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.Result_Never_lower_LowerError t26 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.enc_Width val_2 ← variant local_types.enc_Width.W32
+    mut int other_val ← 0
+    mut local_types.enc_Cond move_other_cond ← variant local_types.enc_Cond.O
+    mut local_types.Tuple2_int_enc_Cond t30 ← local_types.Tuple2_int_enc_Cond { f0 ← 0, f1 ← variant local_types.enc_Cond.O }
+    mut bool t31 ← false
+    mut int t34 ← 0
+    mut local_types.enc_Cond t35 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t36 ← variant local_types.enc_Cond.O
+    mut int t37 ← 0
+    mut local_types.enc_Cond t38 ← variant local_types.enc_Cond.O
+    mut u8 ∪ none pref_dst ← null
+    mut u8 ∪ none t40 ← null
+    mut u8 r_other ← 0
+    mut int t48 ← 0
+    mut u8 r_dst ← 0
+    mut i32 ∪ none t50 ← null
+    mut i32 imm ← 0
+    mut u8 r_dst_2 ← 0
+    mut u8 rd ← 0
+    mut u8 rd_2 ← 0
+    mut bool t58 ← false
+    mut u8 t59 ← 0
+    mut u8 t60 ← 0
+    mut int t65 ← 0
+    mut u8 t66 ← 0
+    mut local_types.enc_Width t69 ← variant local_types.enc_Width.W32
+    mut u8 t70 ← 0
+    mut i32 t71 ← 0
+    mut local_types.enc_Width t73 ← variant local_types.enc_Width.W32
+    mut u8 t74 ← 0
+    mut i32 t75 ← 0
+    mut u8 r_rhs ← 0
+    mut int t80 ← 0
+    mut bool is_add ← false
+    mut bool t82 ← false
+    mut u8 rd_3 ← 0
+    mut u8 rd_4 ← 0
+    mut bool t85 ← false
+    mut u8 t86 ← 0
+    mut u8 t87 ← 0
+    mut bool t88 ← false
+    mut u8 t89 ← 0
+    mut u8 t90 ← 0
+    mut u8 r_lhs ← 0
+    mut int t95 ← 0
+    mut local_types.enc_Width t98 ← variant local_types.enc_Width.W32
+    mut u8 t99 ← 0
+    mut u8 t100 ← 0
+    mut u8 rd_5 ← 0
+    mut u8 rd_6 ← 0
+    mut bool t103 ← false
+    mut u8 t104 ← 0
+    mut u8 t105 ← 0
+    mut int t110 ← 0
+    mut u8 t111 ← 0
+    mut local_types.enc_Width t114 ← variant local_types.enc_Width.W32
+    mut u8 t115 ← 0
+    mut u8 t116 ← 0
+    mut int t121 ← 0
+    mut local_types.enc_Width t124 ← variant local_types.enc_Width.W32
+    mut u8 t125 ← 0
+    mut u8 r_dst_3 ← 0
+    mut u8 rd_7 ← 0
+    mut u8 rd_8 ← 0
+    mut bool t129 ← false
+    mut u8 t130 ← 0
+    mut u8 t131 ← 0
+    mut bool t132 ← false
+    mut u8 t133 ← 0
+    mut u8 t134 ← 0
+    mut int t139 ← 0
+    mut u8 t140 ← 0
+    mut local_types.enc_Width t143 ← variant local_types.enc_Width.W32
+    mut u8 t144 ← 0
+    mut u8 t145 ← 0
+    mut local_types.enc_Width t148 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t149 ← variant local_types.enc_Cond.O
+    mut u8 t150 ← 0
+    mut u8 t151 ← 0
+    mut u8 sreg ← 0
+    mut bool t153 ← false
+    mut u8 t154 ← 0
+    mut u8 t155 ← 0
+    mut local_types.enc_Width t158 ← variant local_types.enc_Width.W32
+    mut u8 t159 ← 0
+    mut u8 t160 ← 0
+    mut int t164 ← 0
+    mut u8 t165 ← 0
+    mut local_types.Result_Never_lower_LowerError __sm_f_2_0 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.enc_Width __sm_f_3_0 ← variant local_types.enc_Width.W32
+    mut local_types.Result_Never_lower_LowerError __sm_f_4_0 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut int __pc ← 0
+
+    for ∞ {
+        switch __pc {
+            case 0 {
+            sel_val ← select_result.val
+            l_ty ← select_result.ty
+            t17 ← l_ty
+            t16 ← part_13.lower_check_supported_ty(t17)
+            let _ __try_1 ← t16
+
+            match __try_1 {
+                case local_types.Result_void_lower_LowerError.Ok { t15 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_void_Continue() }
+                case local_types.Result_void_lower_LowerError.Err let __te { t15 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_void_Break(local_types.mk_Result_Never_lower_LowerError_Err(__te)) }
+            }
+
+            __pc ← 1
+            continue
+            }
+            case 1 {
+            match t15 {
+                case local_types.ControlFlow_Result_Never_lower_LowerError_void.Continue {
+                    __pc ← 4
+                    continue
+                }
+                case local_types.ControlFlow_Result_Never_lower_LowerError_void.Break let sv2_1_0 {
+                    __sm_f_2_0 ← sv2_1_0
+                    __pc ← 5
+                    continue
+                }
+            }
+            }
+            case 2 {
+            return t0
+            }
+            case 3 {
+            __pc ← 2
+            continue
+            }
+            case 4 {
+            t24 ← l_ty
+            t23 ← lower_int_width(t24)
+            let _ __try_2 ← t23
+
+            match __try_2 {
+                case local_types.Result_enc_Width_lower_LowerError.Ok let __tv { t22 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Width_Continue(__tv) }
+                case local_types.Result_enc_Width_lower_LowerError.Err let __te { t22 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Width_Break(local_types.mk_Result_Never_lower_LowerError_Err(__te)) }
+            }
+
+            match t22 {
+                case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Continue let sv3_0_0 {
+                    __sm_f_3_0 ← sv3_0_0
+                    __pc ← 6
+                    continue
+                }
+                case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Break let sv4_1_0 {
+                    __sm_f_4_0 ← sv4_1_0
+                    __pc ← 7
+                    continue
+                }
+            }
+            }
+            case 5 {
+            residual ← __sm_f_2_0
+            t19 ← residual
+            let _ __try_5 ← t19
+
+            match __try_5 {
+                case local_types.Result_Never_lower_LowerError.Err let __re { t0 ← local_types.mk_Result_void_lower_LowerError_Err(__re) }
+                default { panic "unreachable residual Ok" }
+            }
+
+            __pc ← 3
+            continue
+            }
+            case 6 {
+            val_2 ← __sm_f_3_0
+            w ← val_2
+            t31 ← ((when_true) ≡ (res_val))
+
+            if ¬ (t31) {
+                __pc ← 9
+                continue
+            } else {
+                __pc ← 10
+                continue
+            }
+            }
+            case 7 {
+            residual_2 ← __sm_f_4_0
+            t26 ← residual_2
+            let _ __try_4 ← t26
+
+            match __try_4 {
+                case local_types.Result_Never_lower_LowerError.Err let __re { t0 ← local_types.mk_Result_void_lower_LowerError_Err(__re) }
+                default { panic "unreachable residual Ok" }
+            }
+
+            __pc ← 3
+            continue
+            }
+            case 8 {
+            other_val ← t30.f0
+            move_other_cond ← t30.f1
+            t40 ← coalesced_dst
+            let _ __oev_3 ← t40
+
+            if __oev_3 ≢ null {
+                pref_dst ← __oev_3
+            } else {
+                pref_dst ← cl_680_p0_fn2902(plan, sel_val)
+            }
+
+            t48 ← other_val
+            r_other ← part_13.lower_val_in_reg(mut e, plan, folds, t48, local_types.lower_SCRATCH2)
+            t50 ← (folds.imm_consts).get(rhs)
+
+            if (t50) ≡ null {
+                __pc ← 12
+                continue
+            } else {
+                __pc ← 13
+                continue
+            }
+            }
+            case 9 {
+            t37 ← when_true
+            t38 ← flag_cond
+            t30 ← local_types.Tuple2_int_enc_Cond { f0 ← t37, f1 ← t38 }
+            __pc ← 8
+            continue
+            }
+            case 10 {
+            t34 ← when_false
+            t36 ← flag_cond
+            t35 ← part_13.enc_invert(t36)
+            t30 ← local_types.Tuple2_int_enc_Cond { f0 ← t34, f1 ← t35 }
+            __pc ← 8
+            continue
+            }
+            case 11 {
+            t148 ← w
+            t149 ← move_other_cond
+            t150 ← r_dst
+            t151 ← r_other
+            cmovcc(mut e, t148, t149, t150, t151)
+
+            if (coalesced_dst) ≡ null {
+                __pc ← 52
+                continue
+            } else {
+                __pc ← 53
+                continue
+            }
+            }
+            case 12 {
+            t80 ← rhs
+            r_rhs ← part_13.lower_val_in_reg(mut e, plan, folds, t80, local_types.lower_SCRATCH1)
+
+            match op {
+                case ir.IntOvfOp.SAddOvf {
+                    __pc ← 15
+                    continue
+                }
+                case ir.IntOvfOp.UAddOvf {
+                    __pc ← 15
+                    continue
+                }
+                default {
+                    __pc ← 16
+                    continue
+                }
+            }
+            }
+            case 13 {
+            if (t50) ≡ null { panic "unreachable none" }
+
+            __pc ← 40
+            continue
+            }
+            case 14 {
+            __pc ← 17
+            continue
+            }
+            case 15 {
+            is_add ← true
+            __pc ← 14
+            continue
+            }
+            case 16 {
+            is_add ← false
+            __pc ← 14
+            continue
+            }
+            case 17 {
+            t82 ← is_add
+
+            if ¬ (t82) {
+                __pc ← 19
+                continue
+            } else {
+                __pc ← 20
+                continue
+            }
+            }
+            case 18 {
+            __pc ← 11
+            continue
+            }
+            case 19 {
+            __pc ← 21
+            continue
+            }
+            case 20 {
+            if (pref_dst) ≡ null {
+                __pc ← 31
+                continue
+            } else {
+                __pc ← 32
+                continue
+            }
+            }
+            case 21 {
+            if (pref_dst) ≡ null {
+                __pc ← 24
+                continue
+            } else {
+                __pc ← 25
+                continue
+            }
+            }
+            case 22 {
+            t139 ← lhs
+            t140 ← r_dst_3
+            part_13.lower_load_val(mut e, plan, folds, t139, t140)
+            t143 ← w
+            t144 ← r_dst_3
+            t145 ← r_rhs
+            enc_sub_reg(mut e, t143, t144, t145)
+            r_dst ← r_dst_3
+            __pc ← 18
+            continue
+            }
+            case 23 {
+            r_dst_3 ← local_types.lower_SCRATCH0
+            __pc ← 22
+            continue
+            }
+            case 24 {
+            __pc ← 23
+            continue
+            }
+            case 25 {
+            if (pref_dst) ≡ null { panic "unreachable none" }
+
+            rd_8 ← pref_dst
+            t130 ← rd_8
+            t131 ← r_other
+            t129 ← ((t130) ≢ (t131))
+
+            if ¬ (t129) {
+                __pc ← 26
+                continue
+            } else {
+                __pc ← 27
+                continue
+            }
+            }
+            case 26 {
+            __pc ← 23
+            continue
+            }
+            case 27 {
+            t133 ← rd_8
+            t134 ← r_rhs
+            t132 ← ((t133) ≢ (t134))
+
+            if ¬ (t132) {
+                __pc ← 28
+                continue
+            } else {
+                __pc ← 29
+                continue
+            }
+            }
+            case 28 {
+            __pc ← 23
+            continue
+            }
+            case 29 {
+            rd_7 ← pref_dst
+            r_dst_3 ← rd_7
+            __pc ← 22
+            continue
+            }
+            case 30 {
+            t121 ← lhs
+            part_13.lower_load_val(mut e, plan, folds, t121, local_types.lower_SCRATCH0)
+            t124 ← w
+            t125 ← r_rhs
+            enc_add_reg(mut e, t124, local_types.lower_SCRATCH0, t125)
+            r_dst ← local_types.lower_SCRATCH0
+            __pc ← 18
+            continue
+            }
+            case 31 {
+            __pc ← 30
+            continue
+            }
+            case 32 {
+            if (pref_dst) ≡ null { panic "unreachable none" }
+
+            rd_4 ← pref_dst
+            t86 ← rd_4
+            t87 ← r_other
+            t85 ← ((t86) ≢ (t87))
+
+            if ¬ (t85) {
+                __pc ← 34
+                continue
+            } else {
+                __pc ← 35
+                continue
+            }
+            }
+            case 33 {
+            rd_6 ← pref_dst
+            t104 ← rd_6
+            t105 ← r_other
+            t103 ← ((t104) ≢ (t105))
+
+            if ¬ (t103) {
+                __pc ← 38
+                continue
+            } else {
+                __pc ← 39
+                continue
+            }
+            }
+            case 34 {
+            __pc ← 33
+            continue
+            }
+            case 35 {
+            t89 ← rd_4
+            t90 ← r_rhs
+            t88 ← ((t89) ≡ (t90))
+
+            if ¬ (t88) {
+                __pc ← 36
+                continue
+            } else {
+                __pc ← 37
+                continue
+            }
+            }
+            case 36 {
+            __pc ← 33
+            continue
+            }
+            case 37 {
+            rd_3 ← pref_dst
+            t95 ← lhs
+            r_lhs ← part_13.lower_val_in_reg(mut e, plan, folds, t95, local_types.lower_SCRATCH0)
+            t98 ← w
+            t99 ← rd_3
+            t100 ← r_lhs
+            enc_add_reg(mut e, t98, t99, t100)
+            r_dst ← rd_3
+            __pc ← 11
+            continue
+            }
+            case 38 {
+            __pc ← 30
+            continue
+            }
+            case 39 {
+            rd_5 ← pref_dst
+            t110 ← lhs
+            t111 ← rd_5
+            part_13.lower_load_val(mut e, plan, folds, t110, t111)
+            t114 ← w
+            t115 ← rd_5
+            t116 ← r_rhs
+            enc_add_reg(mut e, t114, t115, t116)
+            r_dst ← rd_5
+            __pc ← 11
+            continue
+            }
+            case 40 {
+            imm ← t50
+
+            if (pref_dst) ≡ null {
+                __pc ← 43
+                continue
+            } else {
+                __pc ← 44
+                continue
+            }
+            }
+            case 41 {
+            t65 ← lhs
+            t66 ← r_dst_2
+            part_13.lower_load_val(mut e, plan, folds, t65, t66)
+
+            match op {
+                case ir.IntOvfOp.SAddOvf {
+                    __pc ← 48
+                    continue
+                }
+                case ir.IntOvfOp.UAddOvf {
+                    __pc ← 48
+                    continue
+                }
+                case ir.IntOvfOp.SSubOvf {
+                    __pc ← 49
+                    continue
+                }
+                case ir.IntOvfOp.USubOvf {
+                    __pc ← 49
+                    continue
+                }
+                default {
+                    __pc ← 50
+                    continue
+                }
+            }
+            }
+            case 42 {
+            r_dst_2 ← local_types.lower_SCRATCH0
+            __pc ← 41
+            continue
+            }
+            case 43 {
+            __pc ← 42
+            continue
+            }
+            case 44 {
+            if (pref_dst) ≡ null { panic "unreachable none" }
+
+            rd_2 ← pref_dst
+            t59 ← rd_2
+            t60 ← r_other
+            t58 ← ((t59) ≢ (t60))
+
+            if ¬ (t58) {
+                __pc ← 45
+                continue
+            } else {
+                __pc ← 46
+                continue
+            }
+            }
+            case 45 {
+            __pc ← 42
+            continue
+            }
+            case 46 {
+            rd ← pref_dst
+            r_dst_2 ← rd
+            __pc ← 41
+            continue
+            }
+            case 47 {
+            r_dst ← r_dst_2
+            __pc ← 11
+            continue
+            }
+            case 48 {
+            t69 ← w
+            t70 ← r_dst_2
+            t71 ← imm
+            part_13.enc_add_imm(mut e, t69, t70, t71)
+            __pc ← 47
+            continue
+            }
+            case 49 {
+            t73 ← w
+            t74 ← r_dst_2
+            t75 ← imm
+            part_13.enc_sub_imm(mut e, t73, t74, t75)
+            __pc ← 47
+            continue
+            }
+            case 50 {
+            panic "runtime panic"
+            }
+            case 51 {
+            t0 ← local_types.mk_Result_void_lower_LowerError_Ok()
+            __pc ← 2
+            continue
+            }
+            case 52 {
+            t164 ← sel_val
+            t165 ← r_dst
+            lower_store_val(mut e, plan, t164, t165)
+            __pc ← 51
+            continue
+            }
+            case 53 {
+            if (coalesced_dst) ≡ null { panic "unreachable none" }
+
+            sreg ← coalesced_dst
+            t154 ← r_dst
+            t155 ← sreg
+            t153 ← ((t154) ≢ (t155))
+
+            if ¬ (t153) {
+                __pc ← 54
+                continue
+            } else {
+                __pc ← 55
+                continue
+            }
+            }
+            case 54 {
+            __pc ← 51
+            continue
+            }
+            case 55 {
+            t158 ← w
+            t159 ← sreg
+            t160 ← r_dst
+            part_12.enc_mov_reg(mut e, t158, t159, t160)
+            __pc ← 51
+            continue
+            }
+            default {
+                panic "unreachable"
+            }
+        }
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn lower_emit_fused_cmp_select(mut local_types.enc_Emitter e, local_types.AllocPlan plan, local_types.lower_LocalFoldInfo folds, ir.CmpOp cmp_op, int lhs, int rhs, ir.ValBinding result, int when_true, int when_false) → local_types.Result_void_lower_LowerError {
+    mut local_types.Result_void_lower_LowerError t0 ← variant local_types.Result_void_lower_LowerError.Ok
+    mut int res_val ← 0
+    mut types.Ty l_ty
+    mut local_types.ControlFlow_Result_Never_lower_LowerError_void t12 ← variant local_types.ControlFlow_Result_Never_lower_LowerError_void.Continue
+    mut local_types.Result_void_lower_LowerError t13 ← variant local_types.Result_void_lower_LowerError.Ok
+    mut types.Ty t14
+    mut local_types.Result_Never_lower_LowerError residual ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.Result_Never_lower_LowerError t16 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.enc_Width w ← variant local_types.enc_Width.W32
+    mut bool t19 ← false
+    mut local_types.enc_Cond cond ← variant local_types.enc_Cond.O
+    mut local_types.ControlFlow_Result_Never_lower_LowerError_enc_Cond t21 ← variant local_types.ControlFlow_Result_Never_lower_LowerError_enc_Cond.Continue { f0 ← variant local_types.enc_Cond.O }
+    mut local_types.Result_enc_Cond_lower_LowerError t22 ← variant local_types.Result_enc_Cond_lower_LowerError.Ok { f0 ← variant local_types.enc_Cond.O }
+    mut ir.CmpOp t26
+    mut int t27 ← 0
+    mut int t28 ← 0
+    mut local_types.Result_Never_lower_LowerError residual_2 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.Result_Never_lower_LowerError t30 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.enc_Cond val_2 ← variant local_types.enc_Cond.O
+    mut u8 r_true ← 0
+    mut int t36 ← 0
+    mut local_types.ValLoc t37 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 rd ← 0
+    mut u8 rd_2 ← 0
+    mut bool t43 ← false
+    mut u8 t44 ← 0
+    mut u8 t45 ← 0
+    mut int t50 ← 0
+    mut u8 t51 ← 0
+    mut local_types.enc_Width t54 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t55 ← variant local_types.enc_Cond.O
+    mut u8 t56 ← 0
+    mut u8 t57 ← 0
+    mut u8 rd_3 ← 0
+    mut u8 r_false ← 0
+    mut int t63 ← 0
+    mut local_types.enc_Width t66 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t67 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Cond t68 ← variant local_types.enc_Cond.O
+    mut u8 t69 ← 0
+    mut u8 t70 ← 0
+    mut int t75 ← 0
+    mut local_types.enc_Width t78 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t79 ← variant local_types.enc_Cond.O
+    mut u8 t80 ← 0
+    mut int t84 ← 0
+    res_val ← result.val
+    l_ty ← result.ty
+    t14 ← l_ty
+    t13 ← part_13.lower_check_supported_ty(t14)
+    let _ __try_1 ← t13
+
+    match __try_1 {
+        case local_types.Result_void_lower_LowerError.Ok { t12 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_void_Continue() }
+        case local_types.Result_void_lower_LowerError.Err let __te { t12 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_void_Break(local_types.mk_Result_Never_lower_LowerError_Err(__te)) }
+    }
+
+    for ∞ {
+        match t12 {
+            case local_types.ControlFlow_Result_Never_lower_LowerError_void.Continue {
+                match l_ty {
+                    case types.Ty.I8 {
+                        t19 ← true
+                    }
+                    case types.Ty.I16 {
+                        t19 ← true
+                    }
+                    case types.Ty.I32 {
+                        t19 ← true
+                    }
+                    case types.Ty.F32 {
+                        t19 ← true
+                    }
+                    default {
+                        t19 ← false
+                    }
+                }
+
+                if ¬ (t19) {
+                    w ← local_types.mk_enc_Width_W64()
+                }
+                else {
+                    w ← local_types.mk_enc_Width_W32()
+                }
+
+                t26 ← cmp_op
+                t27 ← lhs
+                t28 ← rhs
+                t22 ← lower_emit_int_cmp(mut e, plan, folds, t26, t27, t28)
+                let _ __try_2 ← t22
+
+                match __try_2 {
+                    case local_types.Result_enc_Cond_lower_LowerError.Ok let __tv { t21 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Cond_Continue(__tv) }
+                    case local_types.Result_enc_Cond_lower_LowerError.Err let __te { t21 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Cond_Break(local_types.mk_Result_Never_lower_LowerError_Err(__te)) }
+                }
+
+                match t21 {
+                    case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Cond.Continue let v4_0_0 {
+                        val_2 ← v4_0_0
+                        cond ← val_2
+                        t36 ← when_true
+                        r_true ← part_13.lower_val_in_reg(mut e, plan, folds, t36, local_types.lower_SCRATCH1)
+                        t37 ← plan.val_locs[res_val]
+
+                        match t37 {
+                            case local_types.ValLoc.Reg let v6_0_0 {
+                                rd_2 ← v6_0_0
+                                t44 ← rd_2
+                                t45 ← r_true
+                                t43 ← ((t44) ≢ (t45))
+
+                                if ¬ (t43) {
+                                    rd_3 ← v6_0_0
+                                    t63 ← when_false
+                                    r_false ← part_13.lower_val_in_reg(mut e, plan, folds, t63, local_types.lower_SCRATCH1)
+                                    t66 ← w
+                                    t68 ← cond
+                                    t67 ← part_13.enc_invert(t68)
+                                    t69 ← rd_3
+                                    t70 ← r_false
+                                    cmovcc(mut e, t66, t67, t69, t70)
+                                }
+                                else {
+                                    rd ← v6_0_0
+                                    t50 ← when_false
+                                    t51 ← rd
+                                    part_13.lower_load_val(mut e, plan, folds, t50, t51)
+                                    t54 ← w
+                                    t55 ← cond
+                                    t56 ← rd
+                                    t57 ← r_true
+                                    cmovcc(mut e, t54, t55, t56, t57)
+                                }
+
+                                t0 ← local_types.mk_Result_void_lower_LowerError_Ok()
+                                break
+                            }
+                            case local_types.ValLoc.Stack let v6_1_0 {
+                                t75 ← when_false
+                                part_13.lower_load_val(mut e, plan, folds, t75, local_types.lower_SCRATCH0)
+                                t78 ← w
+                                t79 ← cond
+                                t80 ← r_true
+                                cmovcc(mut e, t78, t79, local_types.lower_SCRATCH0, t80)
+                                t84 ← res_val
+                                lower_store_if_spilled(mut e, plan, t84, local_types.lower_SCRATCH0)
+                                t0 ← local_types.mk_Result_void_lower_LowerError_Ok()
+                                break
+                            }
+                        }
+                    }
+                    case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Cond.Break let v4_1_0 {
+                        residual_2 ← v4_1_0
+                        t30 ← residual_2
+                        let _ __try_3 ← t30
+
+                        match __try_3 {
+                            case local_types.Result_Never_lower_LowerError.Err let __re { t0 ← local_types.mk_Result_void_lower_LowerError_Err(__re) }
+                            default { panic "unreachable residual Ok" }
+                        }
+                    }
+                }
+            }
+            case local_types.ControlFlow_Result_Never_lower_LowerError_void.Break let v2_1_0 {
+                residual ← v2_1_0
+                t16 ← residual
+                let _ __try_4 ← t16
+
+                match __try_4 {
+                    case local_types.Result_Never_lower_LowerError.Err let __re { t0 ← local_types.mk_Result_void_lower_LowerError_Err(__re) }
+                    default { panic "unreachable residual Ok" }
+                }
+            }
+        }
+
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn lea_add_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 base, u8 index) → void {
+    mut bool t6 ← false
+    mut u8 t7 ← 0
+    mut bool t13 ← false
+    mut u8 left_val ← 0
+    mut u8 right_val ← 0
+    mut bool t19 ← false
+    mut u8 t20 ← 0
+    mut u8 t21 ← 0
+    mut local_types.AssertKind kind ← variant local_types.AssertKind.Eq
+    mut local_types.AssertKind t23 ← variant local_types.AssertKind.Eq
+    mut string ∪ none t28 ← null
+    mut bool t30 ← false
+    mut u8 t31 ← 0
+    mut u8 t32 ← 0
+    mut bool t33 ← false
+    mut u8 t34 ← 0
+    mut u8 t35 ← 0
+    mut bool t43 ← false
+    mut u8 t46 ← 0
+    mut u8 t47 ← 0
+    mut u8 t48 ← 0
+    mut bool t51 ← false
+    mut u8 t52 ← 0
+    mut u8 t53 ← 0
+    mut u8 t56 ← 0
+    mut u8 t57 ← 0
+    mut u8 t58 ← 0
+    mut u8 t59 ← 0
+    mut u8 t60 ← 0
+    mut u8 t63 ← 0
+    mut u8 t64 ← 0
+    mut u8 t65 ← 0
+    mut u8 t66 ← 0
+    mut u8 t67 ← 0
+    mut u8 t68 ← 0
+    mut u8 t73 ← 0
+    mut u8 t74 ← 0
+    mut u8 t75 ← 0
+    mut u8 t76 ← 0
+    mut u8 t79 ← 0
+    mut u8 t80 ← 0
+    mut u8 t81 ← 0
+    mut u8 t82 ← 0
+    mut u8 t83 ← 0
+    mut u8 t84 ← 0
+    mut string t87 ← ""
+    mut string t88 ← ""
+    mut string t92 ← ""
+    mut local_types.enc_Width t93 ← variant local_types.enc_Width.W32
+    mut u8 t94 ← 0
+    mut string t96 ← ""
+    mut u8 t97 ← 0
+    mut string t99 ← ""
+    mut u8 t100 ← 0
+    mut local_types.enc_Width t112 ← variant local_types.enc_Width.W32
+    mut u8 t113 ← 0
+    mut string t116 ← ""
+    t7 ← index
+    t6 ← ((t7) ≡ (local_types.RSP))
+
+    if ¬ (t6) {
+    }
+    else {
+        let _ swp8 ← base
+        base ← index
+        index ← swp8
+    }
+
+    t13 ← true
+
+    if ¬ (t13) {
+    }
+    else {
+        t113 ← local_types.enc_lea_add_reg_Builtin
+        left_val ← index
+        right_val ← t113
+        t20 ← left_val
+        t21 ← right_val
+        t19 ← ((t20) ≡ (t21))
+
+        if t19 {
+            kind ← local_types.mk_AssertKind_Ne()
+            t23 ← kind
+            t116 ← "RSP cannot be encoded as SIB index"
+            t28 ← t116
+            panic "runtime panic"
+        }
+    }
+
+    t32 ← base
+    t31 ← (((((t32) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∧ ((((7) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+    t30 ← ((t31) ≡ (5))
+
+    if ¬ (t30) {
+    }
+    else {
+        t35 ← index
+        t34 ← (((((t35) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∧ ((((7) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        t33 ← ((t34) ≢ (5))
+
+        if ¬ (t33) {
+        }
+        else {
+            let _ swp36 ← base
+            base ← index
+            index ← swp36
+        }
+    }
+
+    t112 ← local_types.Builtin_458()
+    t43 ← ((w) ≡ (t112))
+    t46 ← dst
+    t47 ← index
+    t48 ← base
+    part_12.emit_rex(mut l_self, t43, t46, t47, t48, false)
+    l_self.bytes.append(141)
+    t53 ← base
+    t52 ← (((((t53) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∧ ((((7) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+    t51 ← ((t52) ≡ (5))
+
+    if ¬ (t51) {
+        t76 ← dst
+        t75 ← (((((t76) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∧ ((((7) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        t74 ← (((t75) ⇐ ((3) % 8)) ↦ wrapping<u8>)
+        t73 ← (((((t74) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∨ ((((4) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        l_self.bytes.append(t73)
+        t82 ← index
+        t81 ← (((((t82) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∧ ((((7) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        t80 ← (((t81) ⇐ ((3) % 8)) ↦ wrapping<u8>)
+        t84 ← base
+        t83 ← (((((t84) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∧ ((((7) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        t79 ← (((((t80) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∨ ((((t83) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        l_self.bytes.append(t79)
+    }
+    else {
+        t60 ← dst
+        t59 ← (((((t60) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∧ ((((7) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        t58 ← (((t59) ⇐ ((3) % 8)) ↦ wrapping<u8>)
+        t57 ← (((((64) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∨ ((((t58) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        t56 ← (((((t57) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∨ ((((4) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        l_self.bytes.append(t56)
+        t66 ← index
+        t65 ← (((((t66) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∧ ((((7) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        t64 ← (((t65) ⇐ ((3) % 8)) ↦ wrapping<u8>)
+        t68 ← base
+        t67 ← (((((t68) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∧ ((((7) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        t63 ← (((((t64) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∨ ((((t67) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+        l_self.bytes.append(t63)
+        l_self.bytes.append(0)
+    }
+
+    t93 ← w
+    t94 ← dst
+    t92 ← part_12.reg_name_2(t93, t94)
+    t97 ← base
+    t96 ← part_12.reg64_name(t97)
+    t100 ← index
+    t99 ← part_12.reg64_name(t100)
+    t88 ← "    lea §, [§ + §]"(t92, t96, t99)
+    t87 ← t88
+    l_self.asm.append(t87)
+    return
+}
+
+@ public
+fn lea_add_imm(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 base, i32 disp) → void {
+    mut bool t8 ← false
+    mut u8 t11 ← 0
+    mut u8 t12 ← 0
+    mut u8 t17 ← 0
+    mut u8 t18 ← 0
+    mut i32 t19 ← 0
+    mut string t22 ← ""
+    mut string t23 ← ""
+    mut string t27 ← ""
+    mut local_types.enc_Width t28 ← variant local_types.enc_Width.W32
+    mut u8 t29 ← 0
+    mut string t31 ← ""
+    mut u8 t32 ← 0
+    mut local_types.enc_Width t45 ← variant local_types.enc_Width.W32
+    t45 ← local_types.enc_lea_add_imm_Builtin()
+    t8 ← ((w) ≡ (t45))
+    t11 ← dst
+    t12 ← base
+    part_12.emit_rex(mut l_self, t8, t11, 0, t12, false)
+    l_self.bytes.append(141)
+    t17 ← dst
+    t18 ← base
+    t19 ← disp
+    part_12.emit_modrm_mem(mut l_self, t17, t18, t19)
+    t28 ← w
+    t29 ← dst
+    t27 ← part_12.reg_name_2(t28, t29)
+    t32 ← base
+    t31 ← part_12.reg64_name(t32)
+    t23 ← "    lea §, [§ + §]"(t27, t31, disp)
+    t22 ← t23
+    l_self.asm.append(t22)
+    return
+}
+
+@ public
+fn try_emit_coalesced_int_bin_to_reg(mut local_types.enc_Emitter e, local_types.AllocPlan plan, local_types.lower_LocalFoldInfo folds, ir.IntBinOp op, types.Ty ty, int lhs, int rhs, u8 dst) → local_types.Result_bool_lower_LowerError {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut local_types.Result_bool_lower_LowerError t0 ← variant local_types.Result_bool_lower_LowerError.Ok { f0 ← false }
+    mut local_types.enc_Width w ← variant local_types.enc_Width.W32
+    mut local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width t10 ← variant local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Continue { f0 ← variant local_types.enc_Width.W32 }
+    mut local_types.Result_enc_Width_lower_LowerError t11 ← variant local_types.Result_enc_Width_lower_LowerError.Ok { f0 ← variant local_types.enc_Width.W32 }
+    mut types.Ty t12
+    mut local_types.Result_Never_lower_LowerError residual ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.Result_Never_lower_LowerError t14 ← variant local_types.Result_Never_lower_LowerError.Ok
+    mut local_types.enc_Width val ← variant local_types.enc_Width.W32
+    mut i32 ∪ none t16 ← null
+    mut i32 imm ← 0
+    mut u8 r_lhs ← 0
+    mut int t25 ← 0
+    mut bool t27 ← false
+    mut u8 t28 ← 0
+    mut u8 t29 ← 0
+    mut local_types.enc_Width t31 ← variant local_types.enc_Width.W32
+    mut u8 t32 ← 0
+    mut i32 t33 ← 0
+    mut local_types.enc_Width t35 ← variant local_types.enc_Width.W32
+    mut u8 t36 ← 0
+    mut i32 t37 ← 0
+    mut local_types.enc_Width t39 ← variant local_types.enc_Width.W32
+    mut u8 t40 ← 0
+    mut u8 t41 ← 0
+    mut i32 t42 ← 0
+    mut i32 ∪ none t43 ← null
+    mut i32 t44 ← 0
+    mut i32 neg ← 0
+    mut local_types.enc_Width t48 ← variant local_types.enc_Width.W32
+    mut u8 t49 ← 0
+    mut u8 t50 ← 0
+    mut i32 t51 ← 0
+    mut int t56 ← 0
+    mut u8 t57 ← 0
+    mut local_types.enc_Width t60 ← variant local_types.enc_Width.W32
+    mut u8 t61 ← 0
+    mut i32 t62 ← 0
+    mut u8 r_rhs ← 0
+    mut int t67 ← 0
+    mut u8 r_lhs_2 ← 0
+    mut int t72 ← 0
+    mut bool t73 ← false
+    mut u8 t74 ← 0
+    mut u8 t75 ← 0
+    mut local_types.enc_Width t78 ← variant local_types.enc_Width.W32
+    mut u8 t79 ← 0
+    mut u8 t80 ← 0
+    mut bool t81 ← false
+    mut u8 t82 ← 0
+    mut u8 t83 ← 0
+    mut local_types.enc_Width t86 ← variant local_types.enc_Width.W32
+    mut u8 t87 ← 0
+    mut u8 t88 ← 0
+    mut local_types.enc_Width t91 ← variant local_types.enc_Width.W32
+    mut u8 t92 ← 0
+    mut u8 t93 ← 0
+    mut u8 t94 ← 0
+    mut bool t95 ← false
+    mut u8 t96 ← 0
+    mut u8 t97 ← 0
+    mut int t102 ← 0
+    mut u8 t103 ← 0
+    mut local_types.enc_Width t106 ← variant local_types.enc_Width.W32
+    mut u8 t107 ← 0
+    mut u8 t108 ← 0
+    t12 ← ty
+    t11 ← lower_int_width(t12)
+    let _ __try_1 ← t11
+
+    match __try_1 {
+        case local_types.Result_enc_Width_lower_LowerError.Ok let __tv { t10 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Width_Continue(__tv) }
+        case local_types.Result_enc_Width_lower_LowerError.Err let __te { t10 ← local_types.mk_ControlFlow_Result_Never_lower_LowerError_enc_Width_Break(local_types.mk_Result_Never_lower_LowerError_Err(__te)) }
+    }
+
+    for ∞ {
+        for ∞ {
+            match t10 {
+                case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Continue let v3_0_0 {
+                    val ← v3_0_0
+                    w ← val
+                    t16 ← (folds.imm_consts).get(rhs)
+
+                    if (t16) ≡ null {
+                        t67 ← rhs
+                        r_rhs ← part_13.lower_val_in_reg(mut e, plan, folds, t67, local_types.lower_SCRATCH1)
+
+                        for ∞ {
+                            match op {
+                                case ir.IntBinOp.Add {
+                                    t72 ← lhs
+                                    r_lhs_2 ← part_13.lower_val_in_reg(mut e, plan, folds, t72, local_types.lower_SCRATCH0)
+                                    t74 ← dst
+                                    t75 ← r_lhs_2
+                                    t73 ← ((t74) ≡ (t75))
+
+                                    if ¬ (t73) {
+                                        t82 ← dst
+                                        t83 ← r_rhs
+                                        t81 ← ((t82) ≡ (t83))
+
+                                        if ¬ (t81) {
+                                            t91 ← w
+                                            t92 ← dst
+                                            t93 ← r_lhs_2
+                                            t94 ← r_rhs
+                                            lea_add_reg(mut e, t91, t92, t93, t94)
+                                        }
+                                        else {
+                                            t86 ← w
+                                            t87 ← dst
+                                            t88 ← r_lhs_2
+                                            enc_add_reg(mut e, t86, t87, t88)
+                                        }
+                                    }
+                                    else {
+                                        t78 ← w
+                                        t79 ← dst
+                                        t80 ← r_rhs
+                                        enc_add_reg(mut e, t78, t79, t80)
+                                    }
+
+                                    t0 ← local_types.mk_Result_bool_lower_LowerError_Ok(true)
+                                }
+                                case ir.IntBinOp.Sub {
+                                    t96 ← dst
+                                    t97 ← r_rhs
+                                    t95 ← ((t96) ≡ (t97))
+
+                                    if ¬ (t95) {
+                                        t102 ← lhs
+                                        t103 ← dst
+                                        part_13.lower_load_val(mut e, plan, folds, t102, t103)
+                                        t106 ← w
+                                        t107 ← dst
+                                        t108 ← r_rhs
+                                        enc_sub_reg(mut e, t106, t107, t108)
+                                        t0 ← local_types.mk_Result_bool_lower_LowerError_Ok(true)
+                                        break
+                                    }
+
+                                    t0 ← local_types.mk_Result_bool_lower_LowerError_Ok(false)
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+                                default {
+                                    t0 ← local_types.mk_Result_bool_lower_LowerError_Ok(false)
+                                }
+                            }
+
+                            break
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        __cf_brk ← true
+                        __cf_lvl ← 0
+                        break
+                    }
+
+                    imm ← t16
+                    t25 ← lhs
+                    r_lhs ← part_13.lower_val_in_reg(mut e, plan, folds, t25, local_types.lower_SCRATCH0)
+                    t28 ← r_lhs
+                    t29 ← dst
+                    t27 ← ((t28) ≡ (t29))
+
+                    if ¬ (t27) {
+                        match op {
+                            case ir.IntBinOp.Add {
+                                t39 ← w
+                                t40 ← dst
+                                t41 ← r_lhs
+                                t42 ← imm
+                                lea_add_imm(mut e, t39, t40, t41, t42)
+                            }
+                            case ir.IntBinOp.Sub {
+                                t44 ← imm
+                                t43 ← when ((t44) ≡ (-2147483648)) then null else (-(t44)) ↦ i32 ⊥ null
+
+                                if (t43) ≡ null {
+                                    t56 ← lhs
+                                    t57 ← dst
+                                    part_13.lower_load_val(mut e, plan, folds, t56, t57)
+                                    t60 ← w
+                                    t61 ← dst
+                                    t62 ← imm
+                                    part_13.enc_sub_imm(mut e, t60, t61, t62)
+                                }
+                                else {
+                                    neg ← t43
+                                    t48 ← w
+                                    t49 ← dst
+                                    t50 ← r_lhs
+                                    t51 ← neg
+                                    lea_add_imm(mut e, t48, t49, t50, t51)
+                                }
+                            }
+                            default {
+                                panic "runtime panic"
+                            }
+                        }
+                    }
+                    else {
+                        match op {
+                            case ir.IntBinOp.Add {
+                                t31 ← w
+                                t32 ← dst
+                                t33 ← imm
+                                part_13.enc_add_imm(mut e, t31, t32, t33)
+                            }
+                            case ir.IntBinOp.Sub {
+                                t35 ← w
+                                t36 ← dst
+                                t37 ← imm
+                                part_13.enc_sub_imm(mut e, t35, t36, t37)
+                            }
+                            default {
+                                panic "runtime panic"
+                            }
+                        }
+                    }
+
+                    t0 ← local_types.mk_Result_bool_lower_LowerError_Ok(true)
+                }
+                case local_types.ControlFlow_Result_Never_lower_LowerError_enc_Width.Break let v3_1_0 {
+                    residual ← v3_1_0
+                    t14 ← residual
+                    let _ __try_2 ← t14
+
+                    match __try_2 {
+                        case local_types.Result_Never_lower_LowerError.Err let __re { t0 ← local_types.mk_Result_bool_lower_LowerError_Err(__re) }
+                        default { panic "unreachable residual Ok" }
+                    }
+                }
+            }
+
+            break
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn store_pair_delta(mut local_types.enc_Emitter e, local_types.AllocPlan plan, int val, u32 delta, u8 lo, u8 hi) → void {
+    mut u32 off ← 0
+    mut u32 t8 ← 0
+    mut int t10 ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut local_types.enc_MemSize t15 ← variant local_types.enc_MemSize.B1
+    mut i32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u8 t18 ← 0
+    mut local_types.enc_MemSize t21 ← variant local_types.enc_MemSize.B1
+    mut i32 t22 ← 0
+    mut u32 t23 ← 0
+    mut u32 t24 ← 0
+    mut u32 t25 ← 0
+    mut u8 t26 ← 0
+    t10 ← val
+    t8 ← part_13.i128_lower_stack_off(plan, t10)
+    t11 ← delta
+    t12 ← ((t8) + (t11))
+    off ← t12
+    t15 ← local_types.mk_enc_MemSize_B8()
+    t17 ← off
+    t16 ← (t17) ↦ wrapping<i32>
+    t18 ← lo
+    part_12.store_mem(mut e, t15, local_types.RSP, t16, t18)
+    t21 ← local_types.mk_enc_MemSize_B8()
+    t24 ← off
+    t25 ← ((t24) + (8))
+    t23 ← t25
+    t22 ← (t23) ↦ wrapping<i32>
+    t26 ← hi
+    part_12.store_mem(mut e, t21, local_types.RSP, t22, t26)
+    return
+}
+
+@ public
+fn i128_lower_store_i128_pair(mut local_types.enc_Emitter e, local_types.AllocPlan plan, int val, u8 lo, u8 hi) → void {
+    mut int t9 ← 0
+    mut u8 t10 ← 0
+    mut u8 t11 ← 0
+    t9 ← val
+    t10 ← lo
+    t11 ← hi
+    store_pair_delta(mut e, plan, t9, 0, t10, t11)
+    return
+}
+
+@ public
+fn i128_lower_lower_i128_const(mut local_types.enc_Emitter e, local_types.AllocPlan plan, int dst, i128 l_value) → void {
+    mut u128 l_bits ← 0
+    mut i128 t6 ← 0
+    mut u64 t9 ← 0
+    mut u128 t10 ← 0
+    mut u64 t13 ← 0
+    mut u128 t14 ← 0
+    mut u128 t15 ← 0
+    mut int t19 ← 0
+    t6 ← l_value
+    l_bits ← (t6) ↦ wrapping<u128>
+    t10 ← l_bits
+    t9 ← (t10) ↦ wrapping<u64>
+    part_12.enc_mov_imm64(mut e, local_types.lower_SCRATCH0, t9)
+    t15 ← l_bits
+    t14 ← ((t15) ⇒ ((64) % 128))
+    t13 ← (t14) ↦ wrapping<u64>
+    part_12.enc_mov_imm64(mut e, local_types.lower_SCRATCH1, t13)
+    t19 ← dst
+    i128_lower_store_i128_pair(mut e, plan, t19, local_types.lower_SCRATCH0, local_types.lower_SCRATCH1)
+    return
+}
+
+@ public
+fn cdq(mut local_types.enc_Emitter l_self) → void {
+    mut string t6 ← ""
+    l_self.bytes.append(153)
+    t6 ← "    cdq"
+    l_self.asm.append(t6)
+    return
+}
+
+@ public
+fn cqo(mut local_types.enc_Emitter l_self) → void {
+    mut list<u8> t4 ← []
+    mut string t9 ← ""
+    mut list<u8> t12 ← []
+    t12 ← local_types.enc_cqo_Builtin
+    t4 ← t12
+
+    for from t4 let xe {
+        l_self.bytes.append(xe)
+    }
+
+    t9 ← "    cqo"
+    l_self.asm.append(t9)
+    return
+}
+
+@ public
+fn idiv_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 src) → void {
+    mut bool t6 ← false
+    mut u8 t9 ← 0
+    mut u8 t14 ← 0
+    mut string t17 ← ""
+    mut string t18 ← ""
+    mut string t22 ← ""
+    mut local_types.enc_Width t23 ← variant local_types.enc_Width.W32
+    mut u8 t24 ← 0
+    mut local_types.enc_Width t32 ← variant local_types.enc_Width.W32
+    t32 ← local_types.enc_idiv_reg_Builtin()
+    t6 ← ((w) ≡ (t32))
+    t9 ← src
+    part_12.emit_rex(mut l_self, t6, 0, 0, t9, false)
+    l_self.bytes.append(247)
+    t14 ← src
+    part_12.emit_modrm_reg(mut l_self, 7, t14)
+    t23 ← w
+    t24 ← src
+    t22 ← part_12.reg_name_2(t23, t24)
+    t18 ← "    idiv §"(t22)
+    t17 ← t18
+    l_self.asm.append(t17)
+    return
+}
+
+@ public
+fn setcc(mut local_types.enc_Emitter l_self, local_types.enc_Cond cond, u8 dst) → void {
+    mut u8 t6 ← 0
+    mut bool t7 ← false
+    mut u8 t8 ← 0
+    mut list<u8> t11 ← []
+    mut list<u8> t14 ← []
+    mut u8 t15 ← 0
+    mut u8 t16 ← 0
+    mut local_types.enc_Cond t17 ← variant local_types.enc_Cond.O
+    mut u8 t19 ← 0
+    mut u8 t22 ← 0
+    mut string t25 ← ""
+    mut string t26 ← ""
+    mut string t30 ← ""
+    mut local_types.enc_Cond t31 ← variant local_types.enc_Cond.O
+    mut string t33 ← ""
+    mut u8 t34 ← 0
+    t6 ← dst
+    t8 ← dst
+    t7 ← ((t8) ≽ (4))
+    part_12.emit_rex(mut l_self, false, 0, 0, t6, t7)
+    t17 ← cond
+
+    match t17 {
+        case local_types.enc_Cond.O { t16 ← (0) ↦ wrapping<u8> }
+        case local_types.enc_Cond.No { t16 ← (1) ↦ wrapping<u8> }
+        case local_types.enc_Cond.B { t16 ← (2) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Ae { t16 ← (3) ↦ wrapping<u8> }
+        case local_types.enc_Cond.E { t16 ← (4) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Ne { t16 ← (5) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Be { t16 ← (6) ↦ wrapping<u8> }
+        case local_types.enc_Cond.A { t16 ← (7) ↦ wrapping<u8> }
+        case local_types.enc_Cond.S { t16 ← (8) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Ns { t16 ← (9) ↦ wrapping<u8> }
+        case local_types.enc_Cond.P { t16 ← (10) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Np { t16 ← (11) ↦ wrapping<u8> }
+        case local_types.enc_Cond.L { t16 ← (12) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Ge { t16 ← (13) ↦ wrapping<u8> }
+        case local_types.enc_Cond.Le { t16 ← (14) ↦ wrapping<u8> }
+        case local_types.enc_Cond.G { t16 ← (15) ↦ wrapping<u8> }
+    }
+
+    t19 ← ((144) + (t16))
+    t15 ← t19
+    t14 ← [15, t15]
+    t11 ← t14
+
+    for from t11 let xe {
+        l_self.bytes.append(xe)
+    }
+
+    t22 ← dst
+    part_12.emit_modrm_reg(mut l_self, 0, t22)
+    t31 ← cond
+    t30 ← part_13.asm_suffix(t31)
+    t34 ← dst
+    t33 ← part_12.reg8_name(t34)
+    t26 ← "    set§ §"(t30, t33)
+    t25 ← t26
+    l_self.asm.append(t25)
+    return
+}
+
+@ public
+fn enc_and_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 src) → void {
+    mut local_types.enc_Width t9 ← variant local_types.enc_Width.W32
+    mut u8 t10 ← 0
+    mut u8 t11 ← 0
+    t9 ← w
+    t10 ← dst
+    t11 ← src
+    part_12.emit_alu_rr(mut l_self, 33, "and", t9, t10, t11)
+    return
+}
+
+@ public
+fn add_imm8(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, i8 imm) → void {
+    mut local_types.enc_Width t9 ← variant local_types.enc_Width.W32
+    mut u8 t10 ← 0
+    mut i32 t11 ← 0
+    mut i8 t12 ← 0
+    t9 ← w
+    t10 ← dst
+    t12 ← imm
+    t11 ← (t12) ↦ i32
+    part_12.emit_alu_ri(mut l_self, 0, "add", t9, t10, t11)
+    return
+}
+
+@ public
+fn lower_mask_narrow(mut local_types.enc_Emitter e, types.Ty ty, u8 r) → void {
+    mut u8 t5 ← 0
+    mut u8 t6 ← 0
+    mut u8 t8 ← 0
+    mut u8 t9 ← 0
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+                t5 ← r
+                t6 ← r
+                part_13.movzx_b(mut e, t5, t6)
+                break
+            }
+            case types.Ty.I16 {
+                t8 ← r
+                t9 ← r
+                movzx_w(mut e, t8, t9)
+                break
+            }
+            default {
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn div_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 src) → void {
+    mut bool t6 ← false
+    mut u8 t9 ← 0
+    mut u8 t14 ← 0
+    mut string t17 ← ""
+    mut string t18 ← ""
+    mut string t22 ← ""
+    mut local_types.enc_Width t23 ← variant local_types.enc_Width.W32
+    mut u8 t24 ← 0
+    mut local_types.enc_Width t32 ← variant local_types.enc_Width.W32
+    t32 ← local_types.enc_div_reg_Builtin()
+    t6 ← ((w) ≡ (t32))
+    t9 ← src
+    part_12.emit_rex(mut l_self, t6, 0, 0, t9, false)
+    l_self.bytes.append(247)
+    t14 ← src
+    part_12.emit_modrm_reg(mut l_self, 6, t14)
+    t23 ← w
+    t24 ← src
+    t22 ← part_12.reg_name_2(t23, t24)
+    t18 ← "    div §"(t22)
+    t17 ← t18
+    l_self.asm.append(t17)
+    return
+}
+
+@ public
+fn enc_adc_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 src) → void {
+    mut local_types.enc_Width t9 ← variant local_types.enc_Width.W32
+    mut u8 t10 ← 0
+    mut u8 t11 ← 0
+    t9 ← w
+    t10 ← dst
+    t11 ← src
+    part_12.emit_alu_rr(mut l_self, 17, "adc", t9, t10, t11)
+    return
+}
+
+@ public
+fn sbb_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 src) → void {
+    mut local_types.enc_Width t9 ← variant local_types.enc_Width.W32
+    mut u8 t10 ← 0
+    mut u8 t11 ← 0
+    t9 ← w
+    t10 ← dst
+    t11 ← src
+    part_12.emit_alu_rr(mut l_self, 25, "sbb", t9, t10, t11)
+    return
+}
+
+@ public
+fn push_regs(mut local_types.enc_Emitter e, list<u8> regs) → u32 {
+    mut u32 t0 ← 0
+    mut bool t3 ← false
+    mut u64 t6 ← 0
+    mut u64 t7 ← 0
+    mut u64 left_val ← 0
+    mut u64 right_val ← 0
+    mut bool t12 ← false
+    mut u64 t13 ← 0
+    mut u64 t14 ← 0
+    mut local_types.AssertKind kind ← variant local_types.AssertKind.Eq
+    mut local_types.AssertKind t16 ← variant local_types.AssertKind.Eq
+    mut string ∪ none t21 ← null
+    mut list<u8> t24 ← []
+    mut u8 ∪ none t26 ← null
+    mut u8 r ← 0
+    mut u8 t32 ← 0
+    mut u32 t33 ← 0
+    mut u64 t34 ← 0
+    mut u32 t36 ← 0
+    mut u64 t37 ← 0
+    mut string t40 ← ""
+    t3 ← true
+
+    if ¬ (t3) {
+    }
+    else {
+        t7 ← regs.length() ↦ wrapping<u64>
+        t6 ← ((t7) % (2))
+        t37 ← local_types.i128_lower_push_regs_Builtin
+        left_val ← t6
+        right_val ← t37
+        t13 ← left_val
+        t14 ← right_val
+        t12 ← ((t13) ≡ (t14))
+
+        if ¬ (t12) {
+            kind ← local_types.mk_AssertKind_Eq()
+            t16 ← kind
+            t40 ← "keep RSP 16-byte aligned"
+            t21 ← t40
+            panic "runtime panic"
+        }
+    }
+
+    t24 ← regs
+    let list<u8> __its_1 ← copy t24
+    mut int __it_idx_1 ← 0
+
+    for ∞ {
+        if __it_idx_1 ≺ (__its_1).length() {
+            t26 ← (__its_1)[__it_idx_1]
+            __it_idx_1 ↑
+        } else {
+            t26 ← null
+        }
+
+        if (t26) ≡ null {
+            break
+        }
+
+        r ← t26
+        t32 ← r
+        part_12.enc_push(mut e, t32)
+        continue
+    }
+
+    t34 ← regs.length() ↦ wrapping<u64>
+    t33 ← (t34) ↦ wrapping<u32>
+    t36 ← ((t33) * (8))
+    t0 ← t36
+    return t0
+}
+
+@ public
+fn enc_mul_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 src) → void {
+    mut bool t6 ← false
+    mut u8 t9 ← 0
+    mut u8 t14 ← 0
+    mut string t17 ← ""
+    mut string t18 ← ""
+    mut string t22 ← ""
+    mut local_types.enc_Width t23 ← variant local_types.enc_Width.W32
+    mut u8 t24 ← 0
+    mut local_types.enc_Width t32 ← variant local_types.enc_Width.W32
+    t32 ← local_types.enc_mul_reg_Builtin()
+    t6 ← ((w) ≡ (t32))
+    t9 ← src
+    part_12.emit_rex(mut l_self, t6, 0, 0, t9, false)
+    l_self.bytes.append(247)
+    t14 ← src
+    part_12.emit_modrm_reg(mut l_self, 4, t14)
+    t23 ← w
+    t24 ← src
+    t22 ← part_12.reg_name_2(t23, t24)
+    t18 ← "    mul §"(t22)
+    t17 ← t18
+    l_self.asm.append(t17)
+    return
+}
+
+@ public
+fn emit_umul256_in_regs(mut local_types.enc_Emitter e, local_types.AllocPlan plan, u32 delta, int lhs, int rhs) → void {
+    mut i32 l_off ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut int t10 ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut i32 r_off ← 0
+    mut u32 t14 ← 0
+    mut u32 t15 ← 0
+    mut int t17 ← 0
+    mut u32 t18 ← 0
+    mut u32 t19 ← 0
+    mut local_types.enc_MemSize t22 ← variant local_types.enc_MemSize.B1
+    mut i32 t23 ← 0
+    mut local_types.enc_MemSize t26 ← variant local_types.enc_MemSize.B1
+    mut i32 t27 ← 0
+    mut local_types.enc_Width t30 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t33 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t36 ← variant local_types.enc_Width.W32
+    mut local_types.enc_MemSize t39 ← variant local_types.enc_MemSize.B1
+    mut i32 t40 ← 0
+    mut local_types.enc_MemSize t43 ← variant local_types.enc_MemSize.B1
+    mut i32 t44 ← 0
+    mut i32 t45 ← 0
+    mut i32 t46 ← 0
+    mut local_types.enc_Width t49 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t52 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t55 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t58 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t61 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t64 ← variant local_types.enc_Cond.O
+    mut local_types.enc_Width t69 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t72 ← variant local_types.enc_Width.W32
+    mut local_types.enc_MemSize t75 ← variant local_types.enc_MemSize.B1
+    mut i32 t76 ← 0
+    mut i32 t77 ← 0
+    mut i32 t78 ← 0
+    mut local_types.enc_MemSize t81 ← variant local_types.enc_MemSize.B1
+    mut i32 t82 ← 0
+    mut local_types.enc_Width t85 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t88 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t91 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t96 ← variant local_types.enc_Width.W32
+    mut local_types.enc_MemSize t99 ← variant local_types.enc_MemSize.B1
+    mut i32 t100 ← 0
+    mut i32 t101 ← 0
+    mut i32 t102 ← 0
+    mut local_types.enc_MemSize t105 ← variant local_types.enc_MemSize.B1
+    mut i32 t106 ← 0
+    mut i32 t107 ← 0
+    mut i32 t108 ← 0
+    mut local_types.enc_Width t111 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t114 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t117 ← variant local_types.enc_Width.W32
+    t10 ← lhs
+    t8 ← part_13.i128_lower_stack_off(plan, t10)
+    t11 ← delta
+    t12 ← ((t8) + (t11))
+    t7 ← t12
+    l_off ← (t7) ↦ wrapping<i32>
+    t17 ← rhs
+    t15 ← part_13.i128_lower_stack_off(plan, t17)
+    t18 ← delta
+    t19 ← ((t15) + (t18))
+    t14 ← t19
+    r_off ← (t14) ↦ wrapping<i32>
+    t22 ← local_types.mk_enc_MemSize_B8()
+    t23 ← l_off
+    part_13.load_mem(mut e, t22, local_types.RAX, local_types.RSP, t23)
+    t26 ← local_types.mk_enc_MemSize_B8()
+    t27 ← r_off
+    part_13.load_mem(mut e, t26, local_types.R10, local_types.RSP, t27)
+    t30 ← local_types.mk_enc_Width_W64()
+    enc_mul_reg(mut e, t30, local_types.R10)
+    t33 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t33, local_types.RBX, local_types.RAX)
+    t36 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t36, local_types.R12, local_types.RDX)
+    t39 ← local_types.mk_enc_MemSize_B8()
+    t40 ← l_off
+    part_13.load_mem(mut e, t39, local_types.RAX, local_types.RSP, t40)
+    t43 ← local_types.mk_enc_MemSize_B8()
+    t45 ← r_off
+    t46 ← ((t45) + (8))
+    t44 ← t46
+    part_13.load_mem(mut e, t43, local_types.R10, local_types.RSP, t44)
+    t49 ← local_types.mk_enc_Width_W64()
+    enc_mul_reg(mut e, t49, local_types.R10)
+    t52 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t52, local_types.RCX, local_types.RAX)
+    t55 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t55, local_types.R13, local_types.RDX)
+    t58 ← local_types.mk_enc_Width_W32()
+    part_12.xor_reg(mut e, t58, local_types.R14, local_types.R14)
+    t61 ← local_types.mk_enc_Width_W64()
+    enc_add_reg(mut e, t61, local_types.R12, local_types.RCX)
+    t64 ← local_types.mk_enc_Cond_B()
+    setcc(mut e, t64, local_types.R11)
+    part_13.movzx_b(mut e, local_types.R11, local_types.R11)
+    t69 ← local_types.mk_enc_Width_W64()
+    enc_add_reg(mut e, t69, local_types.R13, local_types.R11)
+    t72 ← local_types.mk_enc_Width_W64()
+    enc_adc_reg(mut e, t72, local_types.R14, local_types.R14)
+    t75 ← local_types.mk_enc_MemSize_B8()
+    t77 ← l_off
+    t78 ← ((t77) + (8))
+    t76 ← t78
+    part_13.load_mem(mut e, t75, local_types.RAX, local_types.RSP, t76)
+    t81 ← local_types.mk_enc_MemSize_B8()
+    t82 ← r_off
+    part_13.load_mem(mut e, t81, local_types.R10, local_types.RSP, t82)
+    t85 ← local_types.mk_enc_Width_W64()
+    enc_mul_reg(mut e, t85, local_types.R10)
+    t88 ← local_types.mk_enc_Width_W64()
+    enc_add_reg(mut e, t88, local_types.R12, local_types.RAX)
+    t91 ← local_types.mk_enc_Width_W64()
+    enc_adc_reg(mut e, t91, local_types.R13, local_types.RDX)
+    part_12.enc_mov_imm64(mut e, local_types.R11, 0)
+    t96 ← local_types.mk_enc_Width_W64()
+    enc_adc_reg(mut e, t96, local_types.R14, local_types.R11)
+    t99 ← local_types.mk_enc_MemSize_B8()
+    t101 ← l_off
+    t102 ← ((t101) + (8))
+    t100 ← t102
+    part_13.load_mem(mut e, t99, local_types.RAX, local_types.RSP, t100)
+    t105 ← local_types.mk_enc_MemSize_B8()
+    t107 ← r_off
+    t108 ← ((t107) + (8))
+    t106 ← t108
+    part_13.load_mem(mut e, t105, local_types.R10, local_types.RSP, t106)
+    t111 ← local_types.mk_enc_Width_W64()
+    enc_mul_reg(mut e, t111, local_types.R10)
+    t114 ← local_types.mk_enc_Width_W64()
+    enc_add_reg(mut e, t114, local_types.R13, local_types.RAX)
+    t117 ← local_types.mk_enc_Width_W64()
+    enc_adc_reg(mut e, t117, local_types.R14, local_types.RDX)
+    return
+}
+
+@ public
+fn pop_regs(mut local_types.enc_Emitter e, list<u8> regs) → void {
+    mut u8 ∪ none t8 ← null
+    mut u8 r ← 0
+    mut u8 t14 ← 0
+    let list<u8> __its_1 ← copy regs
+    mut int __it_idx_1 ← 0
+    mut int __it_rev_2 ← (__its_1).length()
+
+    for ∞ {
+        if __it_rev_2 ≻ 0 {
+            __it_rev_2 ↓
+            t8 ← (__its_1)[__it_rev_2]
+        } else {
+            t8 ← null
+        }
+
+        if (t8) ≡ null {
+            break
+        }
+
+        r ← t8
+        t14 ← r
+        part_13.pop(mut e, t14)
+        continue
+    }
+
+    return
+}
+
+@ public
+fn or_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 src) → void {
+    mut local_types.enc_Width t9 ← variant local_types.enc_Width.W32
+    mut u8 t10 ← 0
+    mut u8 t11 ← 0
+    t9 ← w
+    t10 ← dst
+    t11 ← src
+    part_12.emit_alu_rr(mut l_self, 9, "or", t9, t10, t11)
+    return
+}
+
+@ public
+fn not_reg(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst) → void {
+    mut bool t6 ← false
+    mut u8 t9 ← 0
+    mut u8 t14 ← 0
+    mut string t17 ← ""
+    mut string t18 ← ""
+    mut string t22 ← ""
+    mut local_types.enc_Width t23 ← variant local_types.enc_Width.W32
+    mut u8 t24 ← 0
+    mut local_types.enc_Width t32 ← variant local_types.enc_Width.W32
+    t32 ← local_types.enc_not_reg_Builtin()
+    t6 ← ((w) ≡ (t32))
+    t9 ← dst
+    part_12.emit_rex(mut l_self, t6, 0, 0, t9, false)
+    l_self.bytes.append(247)
+    t14 ← dst
+    part_12.emit_modrm_reg(mut l_self, 2, t14)
+    t23 ← w
+    t24 ← dst
+    t22 ← part_12.reg_name_2(t23, t24)
+    t18 ← "    not §"(t22)
+    t17 ← t18
+    l_self.asm.append(t17)
+    return
+}
+
+@ public
+fn neg128_with_zero(mut local_types.enc_Emitter e, u8 lo, u8 hi, u8 zero) → void {
+    mut local_types.enc_Width t7 ← variant local_types.enc_Width.W32
+    mut u8 t8 ← 0
+    mut local_types.enc_Width t11 ← variant local_types.enc_Width.W32
+    mut u8 t12 ← 0
+    mut local_types.enc_Width t15 ← variant local_types.enc_Width.W32
+    mut u8 t16 ← 0
+    mut local_types.enc_Width t19 ← variant local_types.enc_Width.W32
+    mut u8 t20 ← 0
+    mut u8 t21 ← 0
+    t7 ← local_types.mk_enc_Width_W64()
+    t8 ← lo
+    not_reg(mut e, t7, t8)
+    t11 ← local_types.mk_enc_Width_W64()
+    t12 ← hi
+    not_reg(mut e, t11, t12)
+    t15 ← local_types.mk_enc_Width_W64()
+    t16 ← lo
+    part_13.enc_add_imm(mut e, t15, t16, 1)
+    t19 ← local_types.mk_enc_Width_W64()
+    t20 ← hi
+    t21 ← zero
+    enc_adc_reg(mut e, t19, t20, t21)
+    return
+}
+
+@ public
+fn shr_imm(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 imm) → void {
+    mut bool t7 ← false
+    mut u8 t10 ← 0
+    mut u8 t15 ← 0
+    mut u8 t18 ← 0
+    mut string t21 ← ""
+    mut string t22 ← ""
+    mut string t26 ← ""
+    mut local_types.enc_Width t27 ← variant local_types.enc_Width.W32
+    mut u8 t28 ← 0
+    mut local_types.enc_Width t39 ← variant local_types.enc_Width.W32
+    t39 ← local_types.enc_shr_imm_Builtin()
+    t7 ← ((w) ≡ (t39))
+    t10 ← dst
+    part_12.emit_rex(mut l_self, t7, 0, 0, t10, false)
+    l_self.bytes.append(193)
+    t15 ← dst
+    part_12.emit_modrm_reg(mut l_self, 5, t15)
+    t18 ← imm
+    l_self.bytes.append(t18)
+    t27 ← w
+    t28 ← dst
+    t26 ← part_12.reg_name_2(t27, t28)
+    t22 ← "    shr §, §"(t26, imm)
+    t21 ← t22
+    l_self.asm.append(t21)
+    return
+}
+
+@ public
+fn shl_imm(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 imm) → void {
+    mut bool t7 ← false
+    mut u8 t10 ← 0
+    mut u8 t15 ← 0
+    mut u8 t18 ← 0
+    mut string t21 ← ""
+    mut string t22 ← ""
+    mut string t26 ← ""
+    mut local_types.enc_Width t27 ← variant local_types.enc_Width.W32
+    mut u8 t28 ← 0
+    mut local_types.enc_Width t39 ← variant local_types.enc_Width.W32
+    t39 ← local_types.enc_shl_imm_Builtin()
+    t7 ← ((w) ≡ (t39))
+    t10 ← dst
+    part_12.emit_rex(mut l_self, t7, 0, 0, t10, false)
+    l_self.bytes.append(193)
+    t15 ← dst
+    part_12.emit_modrm_reg(mut l_self, 4, t15)
+    t18 ← imm
+    l_self.bytes.append(t18)
+    t27 ← w
+    t28 ← dst
+    t26 ← part_12.reg_name_2(t27, t28)
+    t22 ← "    shl §, §"(t26, imm)
+    t21 ← t22
+    l_self.asm.append(t21)
+    return
+}
+
+@ public
+fn emit_udivmod128_in_regs(mut local_types.enc_Emitter e, mut u32 label_seq) → void {
+    mut string l_loop ← ""
+    mut string l_sub ← ""
+    mut string l_next ← ""
+    mut local_types.enc_Width t17 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t20 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t23 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t26 ← variant local_types.enc_Width.W32
+    mut string t31 ← ""
+    mut local_types.enc_Width t35 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t38 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t41 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t44 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t47 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t50 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t53 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t56 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t59 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t62 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t65 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t68 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t71 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t74 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t77 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t80 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t83 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t86 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t89 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t92 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t95 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t98 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t101 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t104 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t107 ← variant local_types.enc_Cond.O
+    mut string t108 ← ""
+    mut local_types.enc_Width t112 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t115 ← variant local_types.enc_Cond.O
+    mut string t116 ← ""
+    mut string t120 ← ""
+    mut local_types.enc_Width t123 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t126 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t129 ← variant local_types.enc_Width.W32
+    mut string t132 ← ""
+    mut local_types.enc_Width t135 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t138 ← variant local_types.enc_Cond.O
+    mut string t139 ← ""
+    mut bool t140 ← false
+    mut bool t141 ← false
+    mut bool t142 ← false
+    t142 ← false
+    t141 ← false
+    t140 ← false
+    t142 ← true
+    l_loop ← part_13.lower_fresh_label(mut label_seq, ".Ludiv128_loop")
+    l_sub ← part_13.lower_fresh_label(mut label_seq, ".Ludiv128_sub")
+    t141 ← true
+    l_next ← part_13.lower_fresh_label(mut label_seq, ".Ludiv128_next")
+    t140 ← true
+    t17 ← local_types.mk_enc_Width_W32()
+    part_12.xor_reg(mut e, t17, local_types.RBX, local_types.RBX)
+    t20 ← local_types.mk_enc_Width_W32()
+    part_12.xor_reg(mut e, t20, local_types.R12, local_types.R12)
+    t23 ← local_types.mk_enc_Width_W32()
+    part_12.xor_reg(mut e, t23, local_types.R13, local_types.R13)
+    t26 ← local_types.mk_enc_Width_W32()
+    part_12.xor_reg(mut e, t26, local_types.R14, local_types.R14)
+    part_12.enc_mov_imm64(mut e, local_types.RCX, 128)
+    t31 ← l_loop
+    part_12.enc_bind_label__String_2(mut e, t31)
+    t35 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t35, local_types.RAX, local_types.R9)
+    t38 ← local_types.mk_enc_Width_W64()
+    shr_imm(mut e, t38, local_types.RAX, 63)
+    t41 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t41, local_types.R10, local_types.R8)
+    t44 ← local_types.mk_enc_Width_W64()
+    shr_imm(mut e, t44, local_types.R10, 63)
+    t47 ← local_types.mk_enc_Width_W64()
+    shl_imm(mut e, t47, local_types.R9, 1)
+    t50 ← local_types.mk_enc_Width_W64()
+    or_reg(mut e, t50, local_types.R9, local_types.R10)
+    t53 ← local_types.mk_enc_Width_W64()
+    shl_imm(mut e, t53, local_types.R8, 1)
+    t56 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t56, local_types.R15, local_types.R14)
+    t59 ← local_types.mk_enc_Width_W64()
+    shr_imm(mut e, t59, local_types.R15, 63)
+    t62 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t62, local_types.R10, local_types.R13)
+    t65 ← local_types.mk_enc_Width_W64()
+    shr_imm(mut e, t65, local_types.R10, 63)
+    t68 ← local_types.mk_enc_Width_W64()
+    shl_imm(mut e, t68, local_types.R14, 1)
+    t71 ← local_types.mk_enc_Width_W64()
+    or_reg(mut e, t71, local_types.R14, local_types.R10)
+    t74 ← local_types.mk_enc_Width_W64()
+    shl_imm(mut e, t74, local_types.R13, 1)
+    t77 ← local_types.mk_enc_Width_W64()
+    or_reg(mut e, t77, local_types.R13, local_types.RAX)
+    t80 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t80, local_types.R10, local_types.RBX)
+    t83 ← local_types.mk_enc_Width_W64()
+    shr_imm(mut e, t83, local_types.R10, 63)
+    t86 ← local_types.mk_enc_Width_W64()
+    shl_imm(mut e, t86, local_types.R12, 1)
+    t89 ← local_types.mk_enc_Width_W64()
+    or_reg(mut e, t89, local_types.R12, local_types.R10)
+    t92 ← local_types.mk_enc_Width_W64()
+    shl_imm(mut e, t92, local_types.RBX, 1)
+    t95 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t95, local_types.R10, local_types.R13)
+    t98 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t98, local_types.R11, local_types.R14)
+    t101 ← local_types.mk_enc_Width_W64()
+    enc_sub_reg(mut e, t101, local_types.R10, local_types.RDI)
+    t104 ← local_types.mk_enc_Width_W64()
+    sbb_reg(mut e, t104, local_types.R11, local_types.RSI)
+    t107 ← local_types.mk_enc_Cond_Ae()
+    t108 ← l_sub
+    part_13.jcc_label__String_2(mut e, t107, t108)
+    t112 ← local_types.mk_enc_Width_W64()
+    part_13.test_reg(mut e, t112, local_types.R15, local_types.R15)
+    t115 ← local_types.mk_enc_Cond_E()
+    t116 ← l_next
+    part_13.jcc_label__String_2(mut e, t115, t116)
+    t141 ← false
+    t120 ← l_sub
+    part_12.enc_bind_label__String_2(mut e, t120)
+    t123 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t123, local_types.R13, local_types.R10)
+    t126 ← local_types.mk_enc_Width_W64()
+    part_12.enc_mov_reg(mut e, t126, local_types.R14, local_types.R11)
+    t129 ← local_types.mk_enc_Width_W64()
+    part_13.enc_add_imm(mut e, t129, local_types.RBX, 1)
+    t140 ← false
+    t132 ← l_next
+    part_12.enc_bind_label__String_2(mut e, t132)
+    t135 ← local_types.mk_enc_Width_W64()
+    part_13.enc_sub_imm(mut e, t135, local_types.RCX, 1)
+    t138 ← local_types.mk_enc_Cond_Ne()
+    t142 ← false
+    t139 ← l_loop
+    part_13.jcc_label__String_2(mut e, t138, t139)
+    t140 ← false
+    t141 ← false
+    t142 ← false
+    return
+
+    if ¬ (t140) {
+    }
+    else {
+    }
+
+    if ¬ (t141) {
+    }
+    else {
+    }
+
+    if ¬ (t142) {
+    }
+    else {
+    }
+}
+
+@ public
+fn i128_lower_lower_i128_int_bin(mut local_types.enc_Emitter e, local_types.AllocPlan plan, mut u32 label_seq, ir.IntBinOp op, int dst, int lhs, int rhs) → void {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut int t11 ← 0
+    mut i32 r_off ← 0
+    mut u32 t13 ← 0
+    mut int t15 ← 0
+    mut local_types.enc_MemSize t18 ← variant local_types.enc_MemSize.B1
+    mut i32 t19 ← 0
+    mut local_types.enc_Width t22 ← variant local_types.enc_Width.W32
+    mut local_types.enc_MemSize t25 ← variant local_types.enc_MemSize.B1
+    mut i32 t26 ← 0
+    mut i32 t27 ← 0
+    mut i32 t28 ← 0
+    mut local_types.enc_Width t31 ← variant local_types.enc_Width.W32
+    mut int t35 ← 0
+    mut int t39 ← 0
+    mut i32 r_off_2 ← 0
+    mut u32 t41 ← 0
+    mut int t43 ← 0
+    mut local_types.enc_MemSize t46 ← variant local_types.enc_MemSize.B1
+    mut i32 t47 ← 0
+    mut local_types.enc_Width t50 ← variant local_types.enc_Width.W32
+    mut local_types.enc_MemSize t53 ← variant local_types.enc_MemSize.B1
+    mut i32 t54 ← 0
+    mut i32 t55 ← 0
+    mut i32 t56 ← 0
+    mut local_types.enc_Width t59 ← variant local_types.enc_Width.W32
+    mut int t63 ← 0
+    mut list<u8> saved ← []
+    mut u32 delta ← 0
+    mut list<u8> t67 ← []
+    mut u32 t73 ← 0
+    mut int t74 ← 0
+    mut int t75 ← 0
+    mut int t79 ← 0
+    mut u32 t80 ← 0
+    mut list<u8> t83 ← []
+    mut list<u8> saved_2 ← []
+    mut u32 delta_2 ← 0
+    mut list<u8> t89 ← []
+    mut string l_nz ← ""
+    mut string t94 ← ""
+    mut string t95 ← ""
+    mut int t99 ← 0
+    mut u32 t100 ← 0
+    mut local_types.enc_Width t103 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t106 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t109 ← variant local_types.enc_Cond.O
+    mut string t110 ← ""
+    mut string t111 ← ""
+    mut types.TrapKind t114
+    mut string t117 ← ""
+    mut int t121 ← 0
+    mut u32 t122 ← 0
+    mut bool t126 ← false
+    mut int t132 ← 0
+    mut u32 t133 ← 0
+    mut int t137 ← 0
+    mut u32 t138 ← 0
+    mut list<u8> t141 ← []
+    mut list<u8> saved_3 ← []
+    mut u32 delta_3 ← 0
+    mut list<u8> t147 ← []
+    mut string l_nz_2 ← ""
+    mut string t152 ← ""
+    mut string t153 ← ""
+    mut string l_no_ovf ← ""
+    mut string t156 ← ""
+    mut string t157 ← ""
+    mut string l_a_pos ← ""
+    mut string t160 ← ""
+    mut string t161 ← ""
+    mut string l_b_pos ← ""
+    mut string t164 ← ""
+    mut string t165 ← ""
+    mut string l_no_neg_q ← ""
+    mut string t168 ← ""
+    mut string t169 ← ""
+    mut string l_no_neg_r ← ""
+    mut string t172 ← ""
+    mut string t173 ← ""
+    mut string l_no_adj ← ""
+    mut string t176 ← ""
+    mut string t177 ← ""
+    mut string l_done ← ""
+    mut string t180 ← ""
+    mut string t181 ← ""
+    mut int t185 ← 0
+    mut u32 t186 ← 0
+    mut local_types.enc_Width t189 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t192 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t195 ← variant local_types.enc_Cond.O
+    mut string t196 ← ""
+    mut string t197 ← ""
+    mut types.TrapKind t200
+    mut string t203 ← ""
+    mut int t207 ← 0
+    mut u32 t208 ← 0
+    mut u64 t211 ← 0
+    mut u128 t212 ← 0
+    mut u128 t213 ← 0
+    mut local_types.enc_Width t216 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t219 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t222 ← variant local_types.enc_Cond.O
+    mut string t223 ← ""
+    mut string t224 ← ""
+    mut local_types.enc_Width t227 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t230 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t233 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t236 ← variant local_types.enc_Cond.O
+    mut string t237 ← ""
+    mut string t238 ← ""
+    mut bool t239 ← false
+    mut types.TrapKind t244
+    mut local_types.enc_Width t247 ← variant local_types.enc_Width.W32
+    mut int t251 ← 0
+    mut u32 t252 ← 0
+    mut string t255 ← ""
+    mut string t256 ← ""
+    mut string t259 ← ""
+    mut local_types.enc_Width t262 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t265 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t268 ← variant local_types.enc_Cond.O
+    mut string t269 ← ""
+    mut string t270 ← ""
+    mut string t275 ← ""
+    mut local_types.enc_Width t278 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t281 ← variant local_types.enc_Cond.O
+    mut string t282 ← ""
+    mut string t283 ← ""
+    mut string t288 ← ""
+    mut i32 l_off ← 0
+    mut u32 t293 ← 0
+    mut u32 t294 ← 0
+    mut int t296 ← 0
+    mut u32 t297 ← 0
+    mut u32 t298 ← 0
+    mut i32 r_off_3 ← 0
+    mut u32 t300 ← 0
+    mut u32 t301 ← 0
+    mut int t303 ← 0
+    mut u32 t304 ← 0
+    mut u32 t305 ← 0
+    mut local_types.enc_MemSize t308 ← variant local_types.enc_MemSize.B1
+    mut i32 t309 ← 0
+    mut i32 t310 ← 0
+    mut i32 t311 ← 0
+    mut local_types.enc_MemSize t314 ← variant local_types.enc_MemSize.B1
+    mut i32 t315 ← 0
+    mut local_types.enc_MemSize t318 ← variant local_types.enc_MemSize.B1
+    mut i32 t319 ← 0
+    mut i32 t320 ← 0
+    mut i32 t321 ← 0
+    mut local_types.enc_Width t324 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t327 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t330 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t333 ← variant local_types.enc_Cond.O
+    mut string t334 ← ""
+    mut string t335 ← ""
+    mut string t340 ← ""
+    mut local_types.enc_Width t343 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t346 ← variant local_types.enc_Cond.O
+    mut string t347 ← ""
+    mut string t348 ← ""
+    mut string t353 ← ""
+    mut local_types.enc_Width t356 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t359 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t362 ← variant local_types.enc_Cond.O
+    mut string t363 ← ""
+    mut string t364 ← ""
+    mut local_types.enc_Width t367 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t370 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Cond t373 ← variant local_types.enc_Cond.O
+    mut string t374 ← ""
+    mut string t375 ← ""
+    mut bool t376 ← false
+    mut local_types.enc_Width t381 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t384 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t387 ← variant local_types.enc_Width.W32
+    mut local_types.enc_Width t390 ← variant local_types.enc_Width.W32
+    mut string t393 ← ""
+    mut bool t394 ← false
+    mut int t400 ← 0
+    mut u32 t401 ← 0
+    mut int t405 ← 0
+    mut u32 t406 ← 0
+    mut string t409 ← ""
+    mut list<u8> t412 ← []
+    mut ir.IntBinOp t415
+    mut ir.IntBinOp t416
+    mut ir.IntBinOp t417
+    mut ir.IntBinOp t418
+    mut bool t419 ← false
+    mut bool t420 ← false
+    mut bool t421 ← false
+    mut bool t422 ← false
+    mut bool t423 ← false
+    mut bool t424 ← false
+    mut bool t425 ← false
+    mut bool t426 ← false
+    mut bool t427 ← false
+
+    for ∞ {
+        for ∞ {
+            t427 ← false
+            t426 ← false
+            t425 ← false
+            t424 ← false
+            t423 ← false
+            t422 ← false
+            t421 ← false
+            t420 ← false
+            t419 ← false
+
+            match op {
+                case ir.IntBinOp.Add {
+                    t11 ← lhs
+                    part_13.i128_lower_load_i128_pair(mut e, plan, t11, local_types.lower_SCRATCH0, local_types.lower_SCRATCH1)
+                    t15 ← rhs
+                    t13 ← part_13.i128_lower_stack_off(plan, t15)
+                    r_off ← (t13) ↦ wrapping<i32>
+                    t18 ← local_types.mk_enc_MemSize_B8()
+                    t19 ← r_off
+                    part_13.load_mem(mut e, t18, local_types.lower_SCRATCH2, local_types.RSP, t19)
+                    t22 ← local_types.mk_enc_Width_W64()
+                    enc_add_reg(mut e, t22, local_types.lower_SCRATCH0, local_types.lower_SCRATCH2)
+                    t25 ← local_types.mk_enc_MemSize_B8()
+                    t27 ← r_off
+                    t28 ← ((t27) + (8))
+                    t26 ← t28
+                    part_13.load_mem(mut e, t25, local_types.lower_SCRATCH2, local_types.RSP, t26)
+                    t31 ← local_types.mk_enc_Width_W64()
+                    enc_adc_reg(mut e, t31, local_types.lower_SCRATCH1, local_types.lower_SCRATCH2)
+                    t35 ← dst
+                    i128_lower_store_i128_pair(mut e, plan, t35, local_types.lower_SCRATCH0, local_types.lower_SCRATCH1)
+                    break
+                }
+                case ir.IntBinOp.Sub {
+                    t39 ← lhs
+                    part_13.i128_lower_load_i128_pair(mut e, plan, t39, local_types.lower_SCRATCH0, local_types.lower_SCRATCH1)
+                    t43 ← rhs
+                    t41 ← part_13.i128_lower_stack_off(plan, t43)
+                    r_off_2 ← (t41) ↦ wrapping<i32>
+                    t46 ← local_types.mk_enc_MemSize_B8()
+                    t47 ← r_off_2
+                    part_13.load_mem(mut e, t46, local_types.lower_SCRATCH2, local_types.RSP, t47)
+                    t50 ← local_types.mk_enc_Width_W64()
+                    enc_sub_reg(mut e, t50, local_types.lower_SCRATCH0, local_types.lower_SCRATCH2)
+                    t53 ← local_types.mk_enc_MemSize_B8()
+                    t55 ← r_off_2
+                    t56 ← ((t55) + (8))
+                    t54 ← t56
+                    part_13.load_mem(mut e, t53, local_types.lower_SCRATCH2, local_types.RSP, t54)
+                    t59 ← local_types.mk_enc_Width_W64()
+                    sbb_reg(mut e, t59, local_types.lower_SCRATCH1, local_types.lower_SCRATCH2)
+                    t63 ← dst
+                    i128_lower_store_i128_pair(mut e, plan, t63, local_types.lower_SCRATCH0, local_types.lower_SCRATCH1)
+                    break
+                }
+                case ir.IntBinOp.Mul {
+                    saved ← [local_types.RBX, local_types.R12, local_types.R13, local_types.R14, local_types.RDX, local_types.RCX]
+                    t67 ← saved
+                    delta ← push_regs(mut e, t67)
+                    t73 ← delta
+                    t74 ← lhs
+                    t75 ← rhs
+                    emit_umul256_in_regs(mut e, plan, t73, t74, t75)
+                    t79 ← dst
+                    t80 ← delta
+                    store_pair_delta(mut e, plan, t79, t80, local_types.RBX, local_types.R12)
+                    t83 ← saved
+                    pop_regs(mut e, t83)
+                    break
+                }
+                case ir.IntBinOp.SDivFloor {
+                    saved_3 ← [local_types.RBX, local_types.R12, local_types.R13, local_types.R14, local_types.R15, local_types.RDI, local_types.RSI, local_types.RDX, local_types.RCX, local_types.R8, local_types.R9, local_types.RAX]
+                    t147 ← saved_3
+                    delta_3 ← push_regs(mut e, t147)
+                    t153 ← ".Lsdiv128_nz"
+                    t152 ← t153
+                    t426 ← true
+                    l_nz_2 ← part_13.lower_fresh_label(mut label_seq, t152)
+                    t157 ← ".Lsdiv128_noovf"
+                    t156 ← t157
+                    l_no_ovf ← part_13.lower_fresh_label(mut label_seq, t156)
+                    t425 ← true
+                    t161 ← ".Lsdiv128_apos"
+                    t160 ← t161
+                    l_a_pos ← part_13.lower_fresh_label(mut label_seq, t160)
+                    t424 ← true
+                    t165 ← ".Lsdiv128_bpos"
+                    t164 ← t165
+                    l_b_pos ← part_13.lower_fresh_label(mut label_seq, t164)
+                    t423 ← true
+                    t169 ← ".Lsdiv128_nonegq"
+                    t168 ← t169
+                    l_no_neg_q ← part_13.lower_fresh_label(mut label_seq, t168)
+                    t422 ← true
+                    t173 ← ".Lsdiv128_nonegr"
+                    t172 ← t173
+                    l_no_neg_r ← part_13.lower_fresh_label(mut label_seq, t172)
+                    t421 ← true
+                    t177 ← ".Lsdiv128_noadj"
+                    t176 ← t177
+                    l_no_adj ← part_13.lower_fresh_label(mut label_seq, t176)
+                    t420 ← true
+                    t181 ← ".Lsdiv128_done"
+                    t180 ← t181
+                    l_done ← part_13.lower_fresh_label(mut label_seq, t180)
+                    t419 ← true
+                    t185 ← rhs
+                    t186 ← delta_3
+                    part_13.load_pair_delta(mut e, plan, t185, t186, local_types.RDI, local_types.RSI)
+                    t189 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t189, local_types.RAX, local_types.RDI)
+                    t192 ← local_types.mk_enc_Width_W64()
+                    or_reg(mut e, t192, local_types.RAX, local_types.RSI)
+                    t195 ← local_types.mk_enc_Cond_Ne()
+                    t197 ← l_nz_2
+                    t196 ← t197
+                    part_13.jcc_label__String_2(mut e, t195, t196)
+                    t200 ← types.TrapKind.DivisionByZero
+                    part_13.lower_emit_trap_call(mut e, t200, 0)
+                    t426 ← false
+                    t203 ← l_nz_2
+                    part_12.enc_bind_label__String_2(mut e, t203)
+                    t207 ← lhs
+                    t208 ← delta_3
+                    part_13.load_pair_delta(mut e, plan, t207, t208, local_types.R8, local_types.R9)
+                    t213 ← (local_types.MIN_4()) ↦ wrapping<u128>
+                    t212 ← ((t213) ⇒ ((64) % 128))
+                    t211 ← (t212) ↦ wrapping<u64>
+                    part_12.enc_mov_imm64(mut e, local_types.RAX, t211)
+                    t216 ← local_types.mk_enc_Width_W64()
+                    part_12.xor_reg(mut e, t216, local_types.RAX, local_types.R9)
+                    t219 ← local_types.mk_enc_Width_W64()
+                    or_reg(mut e, t219, local_types.RAX, local_types.R8)
+                    t222 ← local_types.mk_enc_Cond_Ne()
+                    t224 ← l_no_ovf
+                    t223 ← t224
+                    part_13.jcc_label__String_2(mut e, t222, t223)
+                    t227 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t227, local_types.RAX, local_types.RDI)
+                    t230 ← local_types.mk_enc_Width_W64()
+                    enc_and_reg(mut e, t230, local_types.RAX, local_types.RSI)
+                    t233 ← local_types.mk_enc_Width_W64()
+                    part_13.enc_add_imm(mut e, t233, local_types.RAX, 1)
+                    t236 ← local_types.mk_enc_Cond_Ne()
+                    t238 ← l_no_ovf
+                    t237 ← t238
+                    part_13.jcc_label__String_2(mut e, t236, t237)
+                    t417 ← local_types.Builtin_486()
+                    t239 ← ((op) ≡ (t417))
+
+                    if ¬ (t239) {
+                        t247 ← local_types.mk_enc_Width_W32()
+                        part_12.xor_reg(mut e, t247, local_types.RAX, local_types.RAX)
+                        t251 ← dst
+                        t252 ← delta_3
+                        store_pair_delta(mut e, plan, t251, t252, local_types.RAX, local_types.RAX)
+                        t256 ← l_done
+                        t255 ← t256
+                        part_13.jmp_label__String_2(mut e, t255)
+                    }
+                    else {
+                        t244 ← types.TrapKind.StoreOverflow
+                        part_13.lower_emit_trap_call(mut e, t244, 0)
+                    }
+
+                    t425 ← false
+                    t259 ← l_no_ovf
+                    part_12.enc_bind_label__String_2(mut e, t259)
+                    t262 ← local_types.mk_enc_Width_W32()
+                    part_12.xor_reg(mut e, t262, local_types.R15, local_types.R15)
+                    t265 ← local_types.mk_enc_Width_W64()
+                    part_13.test_reg(mut e, t265, local_types.R9, local_types.R9)
+                    t268 ← local_types.mk_enc_Cond_Ns()
+                    t270 ← l_a_pos
+                    t269 ← t270
+                    part_13.jcc_label__String_2(mut e, t268, t269)
+                    neg128_with_zero(mut e, local_types.R8, local_types.R9, local_types.R15)
+                    t424 ← false
+                    t275 ← l_a_pos
+                    part_12.enc_bind_label__String_2(mut e, t275)
+                    t278 ← local_types.mk_enc_Width_W64()
+                    part_13.test_reg(mut e, t278, local_types.RSI, local_types.RSI)
+                    t281 ← local_types.mk_enc_Cond_Ns()
+                    t283 ← l_b_pos
+                    t282 ← t283
+                    part_13.jcc_label__String_2(mut e, t281, t282)
+                    neg128_with_zero(mut e, local_types.RDI, local_types.RSI, local_types.R15)
+                    t423 ← false
+                    t288 ← l_b_pos
+                    part_12.enc_bind_label__String_2(mut e, t288)
+                    emit_udivmod128_in_regs(mut e, mut label_seq)
+                    t296 ← lhs
+                    t294 ← part_13.i128_lower_stack_off(plan, t296)
+                    t297 ← delta_3
+                    t298 ← ((t294) + (t297))
+                    t293 ← t298
+                    l_off ← (t293) ↦ wrapping<i32>
+                    t303 ← rhs
+                    t301 ← part_13.i128_lower_stack_off(plan, t303)
+                    t304 ← delta_3
+                    t305 ← ((t301) + (t304))
+                    t300 ← t305
+                    r_off_3 ← (t300) ↦ wrapping<i32>
+                    t308 ← local_types.mk_enc_MemSize_B8()
+                    t310 ← l_off
+                    t311 ← ((t310) + (8))
+                    t309 ← t311
+                    part_13.load_mem(mut e, t308, local_types.R8, local_types.RSP, t309)
+                    t314 ← local_types.mk_enc_MemSize_B8()
+                    t315 ← r_off_3
+                    part_13.load_mem(mut e, t314, local_types.RDI, local_types.RSP, t315)
+                    t318 ← local_types.mk_enc_MemSize_B8()
+                    t320 ← r_off_3
+                    t321 ← ((t320) + (8))
+                    t319 ← t321
+                    part_13.load_mem(mut e, t318, local_types.RSI, local_types.RSP, t319)
+                    t324 ← local_types.mk_enc_Width_W32()
+                    part_12.xor_reg(mut e, t324, local_types.R15, local_types.R15)
+                    t327 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t327, local_types.RAX, local_types.R8)
+                    t330 ← local_types.mk_enc_Width_W64()
+                    part_12.xor_reg(mut e, t330, local_types.RAX, local_types.RSI)
+                    t333 ← local_types.mk_enc_Cond_Ns()
+                    t335 ← l_no_neg_q
+                    t334 ← t335
+                    part_13.jcc_label__String_2(mut e, t333, t334)
+                    neg128_with_zero(mut e, local_types.RBX, local_types.R12, local_types.R15)
+                    t422 ← false
+                    t340 ← l_no_neg_q
+                    part_12.enc_bind_label__String_2(mut e, t340)
+                    t343 ← local_types.mk_enc_Width_W64()
+                    part_13.test_reg(mut e, t343, local_types.R8, local_types.R8)
+                    t346 ← local_types.mk_enc_Cond_Ns()
+                    t348 ← l_no_neg_r
+                    t347 ← t348
+                    part_13.jcc_label__String_2(mut e, t346, t347)
+                    neg128_with_zero(mut e, local_types.R13, local_types.R14, local_types.R15)
+                    t421 ← false
+                    t353 ← l_no_neg_r
+                    part_12.enc_bind_label__String_2(mut e, t353)
+                    t356 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t356, local_types.RAX, local_types.R13)
+                    t359 ← local_types.mk_enc_Width_W64()
+                    or_reg(mut e, t359, local_types.RAX, local_types.R14)
+                    t362 ← local_types.mk_enc_Cond_E()
+                    t364 ← l_no_adj
+                    t363 ← t364
+                    part_13.jcc_label__String_2(mut e, t362, t363)
+                    t367 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t367, local_types.RAX, local_types.R14)
+                    t370 ← local_types.mk_enc_Width_W64()
+                    part_12.xor_reg(mut e, t370, local_types.RAX, local_types.RSI)
+                    t373 ← local_types.mk_enc_Cond_Ns()
+                    t375 ← l_no_adj
+                    t374 ← t375
+                    part_13.jcc_label__String_2(mut e, t373, t374)
+                    t416 ← local_types.Builtin_490()
+                    t376 ← ((op) ≡ (t416))
+
+                    if ¬ (t376) {
+                        t387 ← local_types.mk_enc_Width_W64()
+                        enc_add_reg(mut e, t387, local_types.R13, local_types.RDI)
+                        t390 ← local_types.mk_enc_Width_W64()
+                        enc_adc_reg(mut e, t390, local_types.R14, local_types.RSI)
+                    }
+                    else {
+                        t381 ← local_types.mk_enc_Width_W64()
+                        part_13.enc_sub_imm(mut e, t381, local_types.RBX, 1)
+                        t384 ← local_types.mk_enc_Width_W64()
+                        sbb_reg(mut e, t384, local_types.R12, local_types.R15)
+                    }
+
+                    t420 ← false
+                    t393 ← l_no_adj
+                    part_12.enc_bind_label__String_2(mut e, t393)
+                    t415 ← local_types.Builtin_491()
+                    t394 ← ((op) ≡ (t415))
+
+                    if ¬ (t394) {
+                        t405 ← dst
+                        t406 ← delta_3
+                        store_pair_delta(mut e, plan, t405, t406, local_types.R13, local_types.R14)
+                    }
+                    else {
+                        t400 ← dst
+                        t401 ← delta_3
+                        store_pair_delta(mut e, plan, t400, t401, local_types.RBX, local_types.R12)
+                    }
+
+                    t419 ← false
+                    t409 ← l_done
+                    part_12.enc_bind_label__String_2(mut e, t409)
+                    t412 ← saved_3
+                    pop_regs(mut e, t412)
+                    t419 ← false
+                    t420 ← false
+                    t421 ← false
+                    t422 ← false
+                    t423 ← false
+                    t424 ← false
+                    t425 ← false
+                    t426 ← false
+                    break
+
+                    if ¬ (t419) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t420) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t421) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t422) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t423) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t424) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t425) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t426) {
+                    }
+                    else {
+                    }
+
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.IntBinOp.SRemFloor {
+                    saved_3 ← [local_types.RBX, local_types.R12, local_types.R13, local_types.R14, local_types.R15, local_types.RDI, local_types.RSI, local_types.RDX, local_types.RCX, local_types.R8, local_types.R9, local_types.RAX]
+                    t147 ← saved_3
+                    delta_3 ← push_regs(mut e, t147)
+                    t153 ← ".Lsdiv128_nz"
+                    t152 ← t153
+                    t426 ← true
+                    l_nz_2 ← part_13.lower_fresh_label(mut label_seq, t152)
+                    t157 ← ".Lsdiv128_noovf"
+                    t156 ← t157
+                    l_no_ovf ← part_13.lower_fresh_label(mut label_seq, t156)
+                    t425 ← true
+                    t161 ← ".Lsdiv128_apos"
+                    t160 ← t161
+                    l_a_pos ← part_13.lower_fresh_label(mut label_seq, t160)
+                    t424 ← true
+                    t165 ← ".Lsdiv128_bpos"
+                    t164 ← t165
+                    l_b_pos ← part_13.lower_fresh_label(mut label_seq, t164)
+                    t423 ← true
+                    t169 ← ".Lsdiv128_nonegq"
+                    t168 ← t169
+                    l_no_neg_q ← part_13.lower_fresh_label(mut label_seq, t168)
+                    t422 ← true
+                    t173 ← ".Lsdiv128_nonegr"
+                    t172 ← t173
+                    l_no_neg_r ← part_13.lower_fresh_label(mut label_seq, t172)
+                    t421 ← true
+                    t177 ← ".Lsdiv128_noadj"
+                    t176 ← t177
+                    l_no_adj ← part_13.lower_fresh_label(mut label_seq, t176)
+                    t420 ← true
+                    t181 ← ".Lsdiv128_done"
+                    t180 ← t181
+                    l_done ← part_13.lower_fresh_label(mut label_seq, t180)
+                    t419 ← true
+                    t185 ← rhs
+                    t186 ← delta_3
+                    part_13.load_pair_delta(mut e, plan, t185, t186, local_types.RDI, local_types.RSI)
+                    t189 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t189, local_types.RAX, local_types.RDI)
+                    t192 ← local_types.mk_enc_Width_W64()
+                    or_reg(mut e, t192, local_types.RAX, local_types.RSI)
+                    t195 ← local_types.mk_enc_Cond_Ne()
+                    t197 ← l_nz_2
+                    t196 ← t197
+                    part_13.jcc_label__String_2(mut e, t195, t196)
+                    t200 ← types.TrapKind.DivisionByZero
+                    part_13.lower_emit_trap_call(mut e, t200, 0)
+                    t426 ← false
+                    t203 ← l_nz_2
+                    part_12.enc_bind_label__String_2(mut e, t203)
+                    t207 ← lhs
+                    t208 ← delta_3
+                    part_13.load_pair_delta(mut e, plan, t207, t208, local_types.R8, local_types.R9)
+                    t213 ← (local_types.MIN_4()) ↦ wrapping<u128>
+                    t212 ← ((t213) ⇒ ((64) % 128))
+                    t211 ← (t212) ↦ wrapping<u64>
+                    part_12.enc_mov_imm64(mut e, local_types.RAX, t211)
+                    t216 ← local_types.mk_enc_Width_W64()
+                    part_12.xor_reg(mut e, t216, local_types.RAX, local_types.R9)
+                    t219 ← local_types.mk_enc_Width_W64()
+                    or_reg(mut e, t219, local_types.RAX, local_types.R8)
+                    t222 ← local_types.mk_enc_Cond_Ne()
+                    t224 ← l_no_ovf
+                    t223 ← t224
+                    part_13.jcc_label__String_2(mut e, t222, t223)
+                    t227 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t227, local_types.RAX, local_types.RDI)
+                    t230 ← local_types.mk_enc_Width_W64()
+                    enc_and_reg(mut e, t230, local_types.RAX, local_types.RSI)
+                    t233 ← local_types.mk_enc_Width_W64()
+                    part_13.enc_add_imm(mut e, t233, local_types.RAX, 1)
+                    t236 ← local_types.mk_enc_Cond_Ne()
+                    t238 ← l_no_ovf
+                    t237 ← t238
+                    part_13.jcc_label__String_2(mut e, t236, t237)
+                    t417 ← local_types.Builtin_486()
+                    t239 ← ((op) ≡ (t417))
+
+                    if ¬ (t239) {
+                        t247 ← local_types.mk_enc_Width_W32()
+                        part_12.xor_reg(mut e, t247, local_types.RAX, local_types.RAX)
+                        t251 ← dst
+                        t252 ← delta_3
+                        store_pair_delta(mut e, plan, t251, t252, local_types.RAX, local_types.RAX)
+                        t256 ← l_done
+                        t255 ← t256
+                        part_13.jmp_label__String_2(mut e, t255)
+                    }
+                    else {
+                        t244 ← types.TrapKind.StoreOverflow
+                        part_13.lower_emit_trap_call(mut e, t244, 0)
+                    }
+
+                    t425 ← false
+                    t259 ← l_no_ovf
+                    part_12.enc_bind_label__String_2(mut e, t259)
+                    t262 ← local_types.mk_enc_Width_W32()
+                    part_12.xor_reg(mut e, t262, local_types.R15, local_types.R15)
+                    t265 ← local_types.mk_enc_Width_W64()
+                    part_13.test_reg(mut e, t265, local_types.R9, local_types.R9)
+                    t268 ← local_types.mk_enc_Cond_Ns()
+                    t270 ← l_a_pos
+                    t269 ← t270
+                    part_13.jcc_label__String_2(mut e, t268, t269)
+                    neg128_with_zero(mut e, local_types.R8, local_types.R9, local_types.R15)
+                    t424 ← false
+                    t275 ← l_a_pos
+                    part_12.enc_bind_label__String_2(mut e, t275)
+                    t278 ← local_types.mk_enc_Width_W64()
+                    part_13.test_reg(mut e, t278, local_types.RSI, local_types.RSI)
+                    t281 ← local_types.mk_enc_Cond_Ns()
+                    t283 ← l_b_pos
+                    t282 ← t283
+                    part_13.jcc_label__String_2(mut e, t281, t282)
+                    neg128_with_zero(mut e, local_types.RDI, local_types.RSI, local_types.R15)
+                    t423 ← false
+                    t288 ← l_b_pos
+                    part_12.enc_bind_label__String_2(mut e, t288)
+                    emit_udivmod128_in_regs(mut e, mut label_seq)
+                    t296 ← lhs
+                    t294 ← part_13.i128_lower_stack_off(plan, t296)
+                    t297 ← delta_3
+                    t298 ← ((t294) + (t297))
+                    t293 ← t298
+                    l_off ← (t293) ↦ wrapping<i32>
+                    t303 ← rhs
+                    t301 ← part_13.i128_lower_stack_off(plan, t303)
+                    t304 ← delta_3
+                    t305 ← ((t301) + (t304))
+                    t300 ← t305
+                    r_off_3 ← (t300) ↦ wrapping<i32>
+                    t308 ← local_types.mk_enc_MemSize_B8()
+                    t310 ← l_off
+                    t311 ← ((t310) + (8))
+                    t309 ← t311
+                    part_13.load_mem(mut e, t308, local_types.R8, local_types.RSP, t309)
+                    t314 ← local_types.mk_enc_MemSize_B8()
+                    t315 ← r_off_3
+                    part_13.load_mem(mut e, t314, local_types.RDI, local_types.RSP, t315)
+                    t318 ← local_types.mk_enc_MemSize_B8()
+                    t320 ← r_off_3
+                    t321 ← ((t320) + (8))
+                    t319 ← t321
+                    part_13.load_mem(mut e, t318, local_types.RSI, local_types.RSP, t319)
+                    t324 ← local_types.mk_enc_Width_W32()
+                    part_12.xor_reg(mut e, t324, local_types.R15, local_types.R15)
+                    t327 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t327, local_types.RAX, local_types.R8)
+                    t330 ← local_types.mk_enc_Width_W64()
+                    part_12.xor_reg(mut e, t330, local_types.RAX, local_types.RSI)
+                    t333 ← local_types.mk_enc_Cond_Ns()
+                    t335 ← l_no_neg_q
+                    t334 ← t335
+                    part_13.jcc_label__String_2(mut e, t333, t334)
+                    neg128_with_zero(mut e, local_types.RBX, local_types.R12, local_types.R15)
+                    t422 ← false
+                    t340 ← l_no_neg_q
+                    part_12.enc_bind_label__String_2(mut e, t340)
+                    t343 ← local_types.mk_enc_Width_W64()
+                    part_13.test_reg(mut e, t343, local_types.R8, local_types.R8)
+                    t346 ← local_types.mk_enc_Cond_Ns()
+                    t348 ← l_no_neg_r
+                    t347 ← t348
+                    part_13.jcc_label__String_2(mut e, t346, t347)
+                    neg128_with_zero(mut e, local_types.R13, local_types.R14, local_types.R15)
+                    t421 ← false
+                    t353 ← l_no_neg_r
+                    part_12.enc_bind_label__String_2(mut e, t353)
+                    t356 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t356, local_types.RAX, local_types.R13)
+                    t359 ← local_types.mk_enc_Width_W64()
+                    or_reg(mut e, t359, local_types.RAX, local_types.R14)
+                    t362 ← local_types.mk_enc_Cond_E()
+                    t364 ← l_no_adj
+                    t363 ← t364
+                    part_13.jcc_label__String_2(mut e, t362, t363)
+                    t367 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t367, local_types.RAX, local_types.R14)
+                    t370 ← local_types.mk_enc_Width_W64()
+                    part_12.xor_reg(mut e, t370, local_types.RAX, local_types.RSI)
+                    t373 ← local_types.mk_enc_Cond_Ns()
+                    t375 ← l_no_adj
+                    t374 ← t375
+                    part_13.jcc_label__String_2(mut e, t373, t374)
+                    t416 ← local_types.Builtin_490()
+                    t376 ← ((op) ≡ (t416))
+
+                    if ¬ (t376) {
+                        t387 ← local_types.mk_enc_Width_W64()
+                        enc_add_reg(mut e, t387, local_types.R13, local_types.RDI)
+                        t390 ← local_types.mk_enc_Width_W64()
+                        enc_adc_reg(mut e, t390, local_types.R14, local_types.RSI)
+                    }
+                    else {
+                        t381 ← local_types.mk_enc_Width_W64()
+                        part_13.enc_sub_imm(mut e, t381, local_types.RBX, 1)
+                        t384 ← local_types.mk_enc_Width_W64()
+                        sbb_reg(mut e, t384, local_types.R12, local_types.R15)
+                    }
+
+                    t420 ← false
+                    t393 ← l_no_adj
+                    part_12.enc_bind_label__String_2(mut e, t393)
+                    t415 ← local_types.Builtin_491()
+                    t394 ← ((op) ≡ (t415))
+
+                    if ¬ (t394) {
+                        t405 ← dst
+                        t406 ← delta_3
+                        store_pair_delta(mut e, plan, t405, t406, local_types.R13, local_types.R14)
+                    }
+                    else {
+                        t400 ← dst
+                        t401 ← delta_3
+                        store_pair_delta(mut e, plan, t400, t401, local_types.RBX, local_types.R12)
+                    }
+
+                    t419 ← false
+                    t409 ← l_done
+                    part_12.enc_bind_label__String_2(mut e, t409)
+                    t412 ← saved_3
+                    pop_regs(mut e, t412)
+                    t419 ← false
+                    t420 ← false
+                    t421 ← false
+                    t422 ← false
+                    t423 ← false
+                    t424 ← false
+                    t425 ← false
+                    t426 ← false
+                    break
+
+                    if ¬ (t419) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t420) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t421) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t422) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t423) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t424) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t425) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t426) {
+                    }
+                    else {
+                    }
+
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.IntBinOp.UDiv {
+                    saved_2 ← [local_types.RBX, local_types.R12, local_types.R13, local_types.R14, local_types.R15, local_types.RDI, local_types.RSI, local_types.RDX, local_types.RCX, local_types.R8, local_types.R9, local_types.RAX]
+                    t89 ← saved_2
+                    delta_2 ← push_regs(mut e, t89)
+                    t95 ← ".Ludiv128_nz"
+                    t94 ← t95
+                    t427 ← true
+                    l_nz ← part_13.lower_fresh_label(mut label_seq, t94)
+                    t99 ← rhs
+                    t100 ← delta_2
+                    part_13.load_pair_delta(mut e, plan, t99, t100, local_types.RDI, local_types.RSI)
+                    t103 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t103, local_types.RAX, local_types.RDI)
+                    t106 ← local_types.mk_enc_Width_W64()
+                    or_reg(mut e, t106, local_types.RAX, local_types.RSI)
+                    t109 ← local_types.mk_enc_Cond_Ne()
+                    t111 ← l_nz
+                    t110 ← t111
+                    part_13.jcc_label__String_2(mut e, t109, t110)
+                    t114 ← types.TrapKind.DivisionByZero
+                    part_13.lower_emit_trap_call(mut e, t114, 0)
+                    t427 ← false
+                    t117 ← l_nz
+                    part_12.enc_bind_label__String_2(mut e, t117)
+                    t121 ← lhs
+                    t122 ← delta_2
+                    part_13.load_pair_delta(mut e, plan, t121, t122, local_types.R8, local_types.R9)
+                    emit_udivmod128_in_regs(mut e, mut label_seq)
+                    t418 ← local_types.Builtin_494()
+                    t126 ← ((op) ≡ (t418))
+
+                    if ¬ (t126) {
+                        t137 ← dst
+                        t138 ← delta_2
+                        store_pair_delta(mut e, plan, t137, t138, local_types.R13, local_types.R14)
+                    }
+                    else {
+                        t132 ← dst
+                        t133 ← delta_2
+                        store_pair_delta(mut e, plan, t132, t133, local_types.RBX, local_types.R12)
+                    }
+
+                    t141 ← saved_2
+                    pop_regs(mut e, t141)
+                    t427 ← false
+                    break
+
+                    if ¬ (t427) {
+                        __cf_brk ← true
+                        __cf_lvl ← 0
+                        break
+                    }
+
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.IntBinOp.URem {
+                    saved_2 ← [local_types.RBX, local_types.R12, local_types.R13, local_types.R14, local_types.R15, local_types.RDI, local_types.RSI, local_types.RDX, local_types.RCX, local_types.R8, local_types.R9, local_types.RAX]
+                    t89 ← saved_2
+                    delta_2 ← push_regs(mut e, t89)
+                    t95 ← ".Ludiv128_nz"
+                    t94 ← t95
+                    t427 ← true
+                    l_nz ← part_13.lower_fresh_label(mut label_seq, t94)
+                    t99 ← rhs
+                    t100 ← delta_2
+                    part_13.load_pair_delta(mut e, plan, t99, t100, local_types.RDI, local_types.RSI)
+                    t103 ← local_types.mk_enc_Width_W64()
+                    part_12.enc_mov_reg(mut e, t103, local_types.RAX, local_types.RDI)
+                    t106 ← local_types.mk_enc_Width_W64()
+                    or_reg(mut e, t106, local_types.RAX, local_types.RSI)
+                    t109 ← local_types.mk_enc_Cond_Ne()
+                    t111 ← l_nz
+                    t110 ← t111
+                    part_13.jcc_label__String_2(mut e, t109, t110)
+                    t114 ← types.TrapKind.DivisionByZero
+                    part_13.lower_emit_trap_call(mut e, t114, 0)
+                    t427 ← false
+                    t117 ← l_nz
+                    part_12.enc_bind_label__String_2(mut e, t117)
+                    t121 ← lhs
+                    t122 ← delta_2
+                    part_13.load_pair_delta(mut e, plan, t121, t122, local_types.R8, local_types.R9)
+                    emit_udivmod128_in_regs(mut e, mut label_seq)
+                    t418 ← local_types.Builtin_494()
+                    t126 ← ((op) ≡ (t418))
+
+                    if ¬ (t126) {
+                        t137 ← dst
+                        t138 ← delta_2
+                        store_pair_delta(mut e, plan, t137, t138, local_types.R13, local_types.R14)
+                    }
+                    else {
+                        t132 ← dst
+                        t133 ← delta_2
+                        store_pair_delta(mut e, plan, t132, t133, local_types.RBX, local_types.R12)
+                    }
+
+                    t141 ← saved_2
+                    pop_regs(mut e, t141)
+                    t427 ← false
+                    break
+
+                    if ¬ (t427) {
+                        __cf_brk ← true
+                        __cf_lvl ← 0
+                        break
+                    }
+
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                default {
+                    panic "unhandled boundary enum variant"
+                }
+            }
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        return
+        break
+    }
+}
+
+@ public
+fn lower_zero_extend_to_64(mut local_types.enc_Emitter e, types.Ty ty, u8 r) → void {
+    mut u8 t5 ← 0
+    mut u8 t6 ← 0
+    mut u8 t8 ← 0
+    mut u8 t9 ← 0
+    mut local_types.enc_Width t11 ← variant local_types.enc_Width.W32
+    mut u8 t12 ← 0
+    mut u8 t13 ← 0
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+                t5 ← r
+                t6 ← r
+                part_13.movzx_b(mut e, t5, t6)
+                break
+            }
+            case types.Ty.I16 {
+                t8 ← r
+                t9 ← r
+                movzx_w(mut e, t8, t9)
+                break
+            }
+            case types.Ty.I32 {
+                t11 ← local_types.mk_enc_Width_W32()
+                t12 ← r
+                t13 ← r
+                part_12.enc_mov_reg(mut e, t11, t12, t13)
+                break
+            }
+            default {
+                break
+            }
+        }
+    }
+
+    return
+}
+
+@ public
+fn sar_imm(mut local_types.enc_Emitter l_self, local_types.enc_Width w, u8 dst, u8 imm) → void {
+    mut bool t7 ← false
+    mut u8 t10 ← 0
+    mut u8 t15 ← 0
+    mut u8 t18 ← 0
+    mut string t21 ← ""
+    mut string t22 ← ""
+    mut string t26 ← ""
+    mut local_types.enc_Width t27 ← variant local_types.enc_Width.W32
+    mut u8 t28 ← 0
+    mut local_types.enc_Width t39 ← variant local_types.enc_Width.W32
+    t39 ← local_types.enc_sar_imm_Builtin()
+    t7 ← ((w) ≡ (t39))
+    t10 ← dst
+    part_12.emit_rex(mut l_self, t7, 0, 0, t10, false)
+    l_self.bytes.append(193)
+    t15 ← dst
+    part_12.emit_modrm_reg(mut l_self, 7, t15)
+    t18 ← imm
+    l_self.bytes.append(t18)
+    t27 ← w
+    t28 ← dst
+    t26 ← part_12.reg_name_2(t27, t28)
+    t22 ← "    sar §, §"(t26, imm)
+    t21 ← t22
+    l_self.asm.append(t21)
+    return
+}

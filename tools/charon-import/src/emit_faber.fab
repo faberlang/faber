@@ -265,33 +265,294 @@ fn is_ident_char_or_dot(string ch) → bool {
     return (s ≽ "0" and s ≼ "9") or (s ≽ "A" and s ≼ "Z") or (s ≽ "a" and s ≼ "z")
 }
 
+fn is_ident_byte_or_dot(int b) → bool {
+    return b ≡ 46 or b ≡ 95 or (b ≽ 48 and b ≼ 57) or (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
+}
+
+const int MAX_MODULE_BYTES = 200000
+
+class FnTarjanState {
+    mut int next_index = 0
+    mut list<int> index = []
+    mut list<int> lowlink = []
+    mut list<bool> on_stack = []
+    mut list<int> stack = []
+    mut list<list<int>> sccs = []
+}
+
+fn fn_tarjan_visit(mut FnTarjanState ts, list<list<int>> adj, int v) → void {
+    ts.index[v] ← ts.next_index
+    ts.lowlink[v] ← ts.next_index
+    ts.next_index ↑
+    ts.stack.append(v)
+    ts.on_stack[v] ← true
+
+    for from adj[v] let w {
+        if ts.index[w] ≡ -1 {
+            fn_tarjan_visit(mut ts, adj, w)
+
+            if ts.lowlink[w] ≺ ts.lowlink[v] {
+                ts.lowlink[v] ← ts.lowlink[w]
+            }
+        }
+        elif ts.on_stack[w] and ts.index[w] ≺ ts.lowlink[v] {
+            ts.lowlink[v] ← ts.index[w]
+        }
+    }
+
+    if ts.lowlink[v] ≡ ts.index[v] {
+        mut list<int> scc ← []
+
+        for ∞ {
+            let int top_idx ← ts.stack.length() - 1
+            let int w ← ts.stack[top_idx]
+            mut list<int> popped ← []
+
+            for exclusive top_idx let si {
+                popped.append(ts.stack[si])
+            }
+
+            ts.stack ← popped
+            ts.on_stack[w] ← false
+            scc.append(w)
+
+            if w ≡ v then break
+        }
+
+        ts.sccs.append(scc)
+    }
+}
+
+fn is_ident_byte(int b) → bool {
+    return b ≡ 95 or (b ≽ 48 and b ≼ 57) or (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
+}
+
+fn text_has_callee_token(string text, string needle) → bool {
+    if ¬ text.contains(needle) then return false
+
+    let list<string> parts ← text.split(needle)
+    mut int pi ← 0
+
+    for ∞ while pi + 1 ≺ parts.length() {
+        ref list<b8> bb ← parts[pi].bytes()
+
+        if bb.length() ≡ 0 then return true
+
+        let int bi ← bb.length() - 1
+        let int last_b ← (bb[bi] ↦ u8) ↦ int
+
+        if ¬ is_ident_byte(last_b) then return true
+
+        pi ↑
+    }
+
+    return false
+}
+
+fn compute_module_part_assignments(body_lower.CoreLowerEnv cenv, list<string> mod_keys, string alias_prefix) → map<string, string> {
+    mut map<string, string> split_map ← empty
+    let map<string, string> empty_quals ← empty
+    let _ ? ← alias_prefix
+
+    mut list<body_lower.LoweredFn> all_funcs ← []
+    mut list<string> all_texts ← []
+    mut list<int> all_sizes ← []
+    mut map<string, int> mod_totals ← empty
+    mut bool needs_split ← false
+
+    for from cenv.fun_order let f {
+        let string fmk ← when f.module_key.length() ≻ 0 then f.module_key else "lib"
+        let string ft ← render_fn_decl(f, empty_quals).join("\n")
+        let int sz ← ft.length() + 2
+        all_funcs.append(f)
+        all_texts.append(ft)
+        all_sizes.append(sz)
+        let int prev_tot ← mod_totals.get(fmk) ⁇ 2048
+        let int next_tot ← prev_tot + sz
+        mod_totals[fmk] ← next_tot
+
+        if next_tot ≻ MAX_MODULE_BYTES {
+            needs_split ← true
+        }
+    }
+
+    let int n ← all_funcs.length()
+
+    if n ≼ 1 then return split_map
+
+    # Check if any module exceeds budget or cross-module calls form a cycle;
+    # if neither holds, preserve Rust-submodule-per-file layout unchanged.
+    if ¬ needs_split {
+        let int mk_n ← mod_keys.length()
+
+        if mk_n ≼ 1 then return split_map
+
+        mut map<string, int> mod_idx ← empty
+        mut int mi ← 0
+
+        for from mod_keys let mk {
+            mod_idx[mk] ← mi
+            mi ↑
+        }
+
+        mut list<list<int>> madj ← []
+
+        for exclusive mk_n let ? {
+            madj.append([])
+        }
+
+        mut int fi ← 0
+
+        for ∞ while fi ≺ n {
+            let string umk ← when all_funcs[fi].module_key.length() ≻ 0 then all_funcs[fi].module_key else "lib"
+            let int um ← mod_idx.get(umk) ⁇ -1
+
+            if um ≽ 0 {
+                let string utext ← all_texts[fi]
+                mut int gj ← 0
+
+                for ∞ while gj ≺ n {
+                    let string vmk ← when all_funcs[gj].module_key.length() ≻ 0 then all_funcs[gj].module_key else "lib"
+
+                    if vmk ≢ umk {
+                        let int vm ← mod_idx.get(vmk) ⁇ -1
+
+                        if vm ≽ 0 and text_has_callee_token(utext, "§("(all_funcs[gj].faber_name)) {
+                            madj[um].append(vm)
+                        }
+                    }
+
+                    gj ↑
+                }
+            }
+
+            fi ↑
+        }
+
+        mut FnTarjanState mts ← FnTarjanState {}
+
+        for exclusive mk_n let ? {
+            mts.index.append(-1)
+            mts.lowlink.append(0)
+            mts.on_stack.append(false)
+        }
+
+        mut int rmi ← 0
+
+        for ∞ while rmi ≺ mk_n {
+            if mts.index[rmi] ≡ -1 {
+                fn_tarjan_visit(mut mts, madj, rmi)
+            }
+
+            rmi ↑
+        }
+
+        mut bool has_mod_cycle ← false
+
+        for from mts.sccs let scc {
+            if scc.length() ≻ 1 {
+                has_mod_cycle ← true
+                break
+            }
+        }
+
+        if ¬ has_mod_cycle then return split_map
+    }
+
+    # Global reverse-topological Tarjan SCC packing into acyclic `<part_k>` files (`<= MAX_MODULE_BYTES` each).
+    mut list<string> call_needles ← []
+
+    for from all_funcs let f {
+        call_needles.append("§("(f.faber_name))
+    }
+
+    mut list<list<int>> adj ← []
+    mut int ui ← 0
+
+    for ∞ while ui ≺ n {
+        mut list<int> edges ← []
+        let string utext ← all_texts[ui]
+        mut int vi ← 0
+
+        for ∞ while vi ≺ n {
+            if vi ≢ ui and (all_funcs[vi].def_id ≡ all_funcs[ui].def_id or text_has_callee_token(utext, call_needles[vi])) {
+                edges.append(vi)
+            }
+
+            vi ↑
+        }
+
+        adj.append(edges)
+        ui ↑
+    }
+
+    mut FnTarjanState ts ← FnTarjanState {}
+
+    for exclusive n let ? {
+        ts.index.append(-1)
+        ts.lowlink.append(0)
+        ts.on_stack.append(false)
+    }
+
+    mut int ri ← 0
+
+    for ∞ while ri ≺ n {
+        if ts.index[ri] ≡ -1 {
+            fn_tarjan_visit(mut ts, adj, ri)
+        }
+
+        ri ↑
+    }
+
+    mut int part_idx ← 1
+    mut int cur_bytes ← 2048
+    mut int cur_count ← 0
+
+    for from ts.sccs let scc {
+        mut int scc_bytes ← 0
+
+        for from scc let idx {
+            scc_bytes ← scc_bytes + all_sizes[idx]
+        }
+
+        if cur_count ≻ 0 and cur_bytes + scc_bytes ≻ MAX_MODULE_BYTES {
+            part_idx ↑
+            cur_bytes ← 2048
+            cur_count ← 0
+        }
+
+        let string part_name ← "part_§"(part_idx)
+
+        for from scc let idx {
+            split_map["§"(all_funcs[idx].def_id)] ← part_name
+            cur_count ↑
+        }
+
+        cur_bytes ← cur_bytes + scc_bytes
+    }
+
+    return split_map
+}
+
 fn has_module_qualifier(string text, string mod_name) → bool {
     let string needle ← "§."(mod_name)
 
     if ¬ text.contains(needle) then return false
 
-    let int nlen ← needle.length()
-    let int tlen ← text.length()
-    mut int pos ← 0
+    let list<string> parts ← text.split(needle)
+    mut int pi ← 0
 
-    for ∞ while pos + nlen ≼ tlen {
-        let string seg ← text.slice(pos, pos + nlen) ⊥ ""
+    for ∞ while pi + 1 ≺ parts.length() {
+        ref list<b8> bb ← parts[pi].bytes()
 
-        if seg ≡ needle {
-            mut bool boundary_ok ← true
+        if bb.length() ≡ 0 then return true
 
-            if pos ≻ 0 {
-                let string prev ← text.slice(pos - 1, pos) ⊥ ""
+        let int bi ← bb.length() - 1
+        let int last_b ← (bb[bi] ↦ u8) ↦ int
 
-                if is_ident_char_or_dot(prev) {
-                    boundary_ok ← false
-                }
-            }
+        if ¬ is_ident_byte_or_dot(last_b) then return true
 
-            if boundary_ok then return true
-        }
-
-        pos ↑
+        pi ↑
     }
 
     return false
@@ -700,56 +961,69 @@ fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<int> r
     let list<string> mod_keys ← collect_module_keys(cenv, adts)
     let list<string> sorted_exports ← sort via asc from exported
 
-    if prefer_multi_module and mod_keys.length() ≻ 1 {
-        if prequalified {
-            return emit_multi_module(cenv, adts, mod_keys, sorted_exports, library_provider)
-        }
+    if prefer_multi_module {
+        let map<string, string> split_map ← compute_module_part_assignments(cenv, mod_keys, alias_prefix)
 
-        # Re-lower functions with `types.` (or `<provider>_types.`) qualification populated for every ADT, tuple class,
-        # and global placed in `src/types.fab` so all body references resolve cleanly.
-        mut map<string, string> t_quals ← empty
-        mut map<string, string> g_quals ← empty
-        mut map<string, string> f_quals ← empty
-        let string st_mod ← shared_types_mod_name(cenv)
-        let string eff_ta ← when use_prov then (alias_prefix + st_mod) else st_mod
-        t_quals["__tuple__"] ← eff_ta
-
-        if use_prov {
-            f_quals["__prefix__"] ← alias_prefix
-        }
-
-        for from adts let adt {
-            t_quals["§"(adt.def_id)] ← eff_ta
-        }
-
-        for from cenv.globals.globals let g {
-            g_quals["§"(g.def_id)] ← eff_ta
-        }
-
-        for from cenv.fun_order let fn_item {
-            let string fmk ← when fn_item.module_key.length() ≻ 0 then fn_item.module_key else "lib"
-            let string safe_fmk ← when fmk ≡ "types" then "types_ops" else fmk
-            f_quals["§"(fn_item.def_id)] ← alias_prefix + safe_fmk
-        }
-
-        cenv.type_qualifiers ← t_quals
-        cenv.global_qualifiers ← g_quals
-        cenv.fn_qualifiers ← f_quals
-        cenv.lowered_funs ← empty
-        cenv.sig_stubs ← empty
-        cenv.lowering_funs ← empty
-        cenv.fun_order ← []
-
-        for from root_fun_ids let fid {
-            let body_lower.FnLowerResult qres ← body_lower.ensure_fun_lowered(mut cenv, fid)
-
-            if qres.error ≢ null or qres.func ≡ null {
-                let diagnostic.Diagnostic diag ← qres.error ⁇ ir_decode.lower_diag("lowering_failed", "fun:§"(fid), null, "failed to re-lower qualified fun:§"(fid))
-                return EmitUnitResult { ok ← false, modules ← [], exported_names ← [], is_multi_module ← false, primary_source ← "", diagnostics ← [diag] }
+        if split_map.length() ≻ 0 or mod_keys.length() ≻ 1 {
+            if prequalified and split_map.length() ≡ 0 {
+                return emit_multi_module(cenv, adts, mod_keys, sorted_exports, library_provider)
             }
-        }
 
-        return emit_multi_module(cenv, adts, mod_keys, sorted_exports, library_provider)
+            # Re-lower functions with shared-types qualification and acyclic Tarjan-SCC split part keys
+            # so every generated file stays below `MAX_MODULE_BYTES` and imports form a strict DAG.
+            mut map<string, string> t_quals ← empty
+            mut map<string, string> g_quals ← empty
+            mut map<string, string> f_quals ← empty
+            let string st_mod ← shared_types_mod_name(cenv)
+            let string eff_ta ← when use_prov then (alias_prefix + st_mod) else st_mod
+            t_quals["__tuple__"] ← eff_ta
+
+            if use_prov {
+                f_quals["__prefix__"] ← alias_prefix
+            }
+
+            for from adts let adt {
+                t_quals["§"(adt.def_id)] ← eff_ta
+            }
+
+            for from cenv.globals.globals let g {
+                g_quals["§"(g.def_id)] ← eff_ta
+            }
+
+            for from cenv.fun_order let fn_item {
+                let string did_k ← "§"(fn_item.def_id)
+
+                if split_map.has(did_k) {
+                    f_quals[did_k] ← alias_prefix + split_map[did_k]
+                }
+                else {
+                    let string fmk ← when fn_item.module_key.length() ≻ 0 then fn_item.module_key else "lib"
+                    let string safe_fmk ← when fmk ≡ "types" then "types_ops" else fmk
+                    f_quals[did_k] ← alias_prefix + safe_fmk
+                }
+            }
+
+            cenv.type_qualifiers ← t_quals
+            cenv.global_qualifiers ← g_quals
+            cenv.fn_qualifiers ← f_quals
+            cenv.lowered_funs ← empty
+            cenv.sig_stubs ← empty
+            cenv.lowering_funs ← empty
+            cenv.fun_order ← []
+
+            for from root_fun_ids let fid {
+                let body_lower.FnLowerResult qres ← body_lower.ensure_fun_lowered(mut cenv, fid)
+
+                if qres.error ≢ null or qres.func ≡ null {
+                    let diagnostic.Diagnostic diag ← qres.error ⁇ ir_decode.lower_diag("lowering_failed", "fun:§"(fid), null, "failed to re-lower qualified fun:§"(fid))
+                    return EmitUnitResult { ok ← false, modules ← [], exported_names ← [], is_multi_module ← false, primary_source ← "", diagnostics ← [diag] }
+                }
+            }
+
+            let list<type_lower.LoweredAdt> split_adts ← collect_ordered_adts(cenv.types)
+            let list<string> split_keys ← collect_module_keys(cenv, split_adts)
+            return emit_multi_module(cenv, split_adts, split_keys, sorted_exports, library_provider)
+        }
     }
 
     return emit_single_module(cenv, adts, sorted_exports)

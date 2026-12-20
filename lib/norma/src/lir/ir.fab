@@ -262,15 +262,15 @@ union Op {
 
 @ public
 class Inst {
-    let list<ValBinding> results
-    let Op op
+    mut list<ValBinding> results
+    mut Op op
 }
 
 @ public
 class SwitchCase {
     let int value
-    let int target
-    let list<int> args
+    mut int target
+    mut list<int> args
 }
 
 @ public
@@ -306,9 +306,9 @@ union Term {
 class Block {
     let int id
     let BlockHint hint
-    let list<ValBinding> params
-    let list<Inst> insts
-    let Term term
+    mut list<ValBinding> params
+    mut list<Inst> insts
+    mut Term term
 }
 
 @ public

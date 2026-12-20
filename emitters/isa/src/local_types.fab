@@ -1,0 +1,5585 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:lir/ir" let ir
+
+import from "norma:lir/program" let program
+
+import from "norma:lir/types" let types
+
+@ public
+const list<u8> Builtin = [1]
+
+@ public
+const list<u8> Builtin_2 = [2]
+
+@ public
+const list<u8> Builtin_4 = [3]
+
+@ public
+const list<u8> Builtin_6 = [99, 111, 110, 115, 116, 32, 115, 101, 99, 116, 105, 111, 110, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const list<u8> Builtin_7 = [100, 97, 116, 97, 32, 115, 101, 99, 116, 105, 111, 110, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const list<u8> Builtin_8 = [98, 115, 115, 32, 115, 101, 99, 116, 105, 111, 110, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const u8 N_SECT = 14
+
+@ public
+const u8 N_EXT = 1
+
+@ public
+const u8 N_UNDF = 0
+
+@ public
+const u32 MH_MAGIC_64 = 4277009103
+
+@ public
+const u32 CPU_TYPE_ARM64 = 16777228
+
+@ public
+const u32 CPU_SUBTYPE_ARM64_ALL = 0
+
+@ public
+const u32 MH_OBJECT = 1
+
+@ public
+const u32 LC_SEGMENT_64 = 25
+
+@ public
+const list<u8> Builtin_9 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+@ public
+const list<u8> emit_arm64_object_Builtin = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+@ public
+const u32 VM_PROT_ALL = 7
+
+@ public
+const list<u8> Builtin_10 = [95, 95, 116, 101, 120, 116]
+
+@ public
+const list<u8> Builtin_11 = [95, 95, 84, 69, 88, 84]
+
+@ public
+const u32 S_ATTR_PURE_INSTRUCTIONS = 2147483648
+
+@ public
+const u32 S_ATTR_SOME_INSTRUCTIONS = 1024
+
+@ public
+const list<u8> Builtin_12 = [95, 95, 99, 111, 110, 115, 116]
+
+@ public
+const list<u8> Builtin_13 = [95, 95, 100, 97, 116, 97]
+
+@ public
+const list<u8> Builtin_14 = [95, 95, 68, 65, 84, 65]
+
+@ public
+const list<u8> Builtin_15 = [95, 95, 98, 115, 115]
+
+@ public
+const u32 S_ZEROFILL = 1
+
+@ public
+const u32 LC_BUILD_VERSION = 50
+
+@ public
+const u32 PLATFORM_MACOS = 1
+
+@ public
+const u32 MACOS_14_0 = 917504
+
+@ public
+const u32 LC_SYMTAB = 2
+
+@ public
+const list<u8> Builtin_16 = [111, 117, 116, 112, 117, 116, 32, 101, 120, 99, 101, 101, 100, 101, 100, 32, 112, 108, 97, 110, 110, 101, 100, 32, 111, 102, 102, 115, 101, 116]
+
+@ public
+const list<u8> Builtin_17 = [1]
+
+@ public
+const list<u8> Builtin_18 = [2]
+
+@ public
+const list<u8> Builtin_20 = [3]
+
+@ public
+const u16 SHN_UNDEF = 0
+
+@ public
+const u8 STT_FUNC = 2
+
+@ public
+const list<u8> Builtin_22 = [114, 111, 100, 97, 116, 97, 32, 115, 101, 99, 116, 105, 111, 110, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const u8 STT_OBJECT = 1
+
+@ public
+const list<u8> Builtin_23 = [100, 97, 116, 97, 32, 115, 101, 99, 116, 105, 111, 110, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const list<u8> Builtin_24 = [98, 115, 115, 32, 115, 101, 99, 116, 105, 111, 110, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const u8 STB_LOCAL = 0
+
+@ public
+const u8 STB_GLOBAL = 1
+
+@ public
+const u8 STT_NOTYPE = 0
+
+@ public
+const u32 R_X86_64_64 = 1
+
+@ public
+const u32 R_X86_64_PC32 = 2
+
+@ public
+const u32 R_X86_64_PLT32 = 4
+
+@ public
+const u64 SHF_ALLOC = 2
+
+@ public
+const u64 SHF_EXECINSTR = 4
+
+@ public
+const list<u8> Builtin_25 = [46, 116, 101, 120, 116]
+
+@ public
+const u32 SHT_PROGBITS = 1
+
+@ public
+const list<u8> Builtin_26 = [46, 114, 111, 100, 97, 116, 97]
+
+@ public
+const u64 SHF_WRITE = 1
+
+@ public
+const list<u8> Builtin_27 = [46, 100, 97, 116, 97]
+
+@ public
+const list<u8> Builtin_28 = [46, 98, 115, 115]
+
+@ public
+const u32 SHT_NOBITS = 8
+
+@ public
+const list<u8> Builtin_29 = [46, 114, 101, 108, 97, 46, 116, 101, 120, 116]
+
+@ public
+const u32 SHT_RELA = 4
+
+@ public
+const u64 SHF_INFO_LINK = 64
+
+@ public
+const list<u8> Builtin_30 = [46, 114, 101, 108, 97, 46, 100, 97, 116, 97]
+
+@ public
+const list<u8> Builtin_31 = [46, 110, 111, 116, 101, 46, 71, 78, 85, 45, 115, 116, 97, 99, 107]
+
+@ public
+const list<u8> Builtin_32 = [46, 115, 121, 109, 116, 97, 98]
+
+@ public
+const u32 SHT_SYMTAB = 2
+
+@ public
+const list<u8> Builtin_33 = [46, 115, 116, 114, 116, 97, 98]
+
+@ public
+const u32 SHT_STRTAB = 3
+
+@ public
+const list<u8> Builtin_34 = [46, 115, 104, 115, 116, 114, 116, 97, 98, 0]
+
+@ public
+const list<u8> Builtin_35 = [46, 115, 104, 115, 116, 114, 116, 97, 98]
+
+@ public
+const list<u8> Builtin_36 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+@ public
+const list<u8> emit_x86_64_object_Builtin = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+@ public
+const list<u8> Builtin_37 = [127, 69, 76, 70]
+
+@ public
+const list<u8> Builtin_38 = [127, 69, 76, 70]
+
+@ public
+const u8 ELFCLASS64 = 2
+
+@ public
+const u8 ELFDATA2LSB = 1
+
+@ public
+const u8 EV_CURRENT_U8 = 1
+
+@ public
+const u8 ELFOSABI_NONE = 0
+
+@ public
+const list<u8> Builtin_39 = [0, 0, 0, 0, 0, 0, 0, 0]
+
+@ public
+const list<u8> Builtin_40 = [0, 0, 0, 0, 0, 0, 0, 0]
+
+@ public
+const u16 ET_REL = 1
+
+@ public
+const u16 EM_X86_64 = 62
+
+@ public
+const u32 EV_CURRENT_U32 = 1
+
+@ public
+const u64 Builtin_41 = 64
+
+@ public
+const u64 Builtin_42 = 64
+
+@ public
+const list<u8> Builtin_43 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 109, 97, 105, 110, 32, 102, 117, 110, 99]
+
+@ public
+const list<u8> Builtin_44 = [13]
+
+@ public
+const list<u8> Builtin_45 = [109, 97, 105, 110, 45, 101, 110, 116, 114, 121]
+
+@ public
+const list<u8> Builtin_46 = [117, 110, 115, 117, 112, 112, 111, 114, 116, 101, 100, 32, 109, 97, 105, 110, 32, 101, 110, 116, 114, 121, 32, 114, 101, 116, 117, 114, 110, 32, 116, 121, 112, 101]
+
+@ public
+const list<u8> Builtin_47 = [117, 110, 115, 117, 112, 112, 111, 114, 116, 101, 100, 32, 109, 97, 105, 110, 32, 101, 110, 116, 114, 121, 32, 112, 97, 114, 97, 109, 101, 116, 101, 114, 32, 115, 105, 103, 110, 97, 116, 117, 114, 101]
+
+@ public
+const string lower_is_reserved_entry_symbol_Builtin = "main"
+
+@ public
+const string Builtin_48 = "__faber_program_entry_v1"
+
+@ public
+const string Builtin_49 = "__faber_entry_body"
+
+@ public
+const string Builtin_50 = "__faber_clif_v1_set_display_tokens"
+
+@ public
+const string Builtin_51 = "__faber_clif_v1_trap"
+
+@ public
+const string Builtin_52 = "__faber_rt_v1_trap_kind_site"
+
+@ public
+const list<u8> Builtin_53 = [95, 95, 95, 102, 97, 98, 101, 114, 95, 101, 110, 116, 114, 121, 95, 98, 111, 100, 121]
+
+@ public
+const string PRIVATE_ENTRY_BODY_SYM = "___faber_entry_body"
+
+@ public
+const list<u8> Builtin_54 = [0]
+
+@ public
+const list<u8> Builtin_56 = [76, 102, 97, 98, 101, 114, 95, 116, 111, 107, 95, 116, 114, 117, 101]
+
+@ public
+const list<u8> Builtin_57 = [116, 114, 117, 101]
+
+@ public
+const list<u8> Builtin_58 = [76, 102, 97, 98, 101, 114, 95, 116, 111, 107, 95, 102, 97, 108, 115, 101]
+
+@ public
+const list<u8> Builtin_59 = [102, 97, 108, 115, 101]
+
+@ public
+const list<u8> Builtin_60 = [76, 102, 97, 98, 101, 114, 95, 116, 111, 107, 95, 110, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_61 = [110, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_62 = [76, 102, 97, 98, 101, 114, 95, 116, 111, 107, 95, 116, 117, 112, 108, 101]
+
+@ public
+const list<u8> Builtin_63 = [116, 117, 112, 108, 101]
+
+@ public
+const list<u8> Builtin_64 = [76, 102, 97, 98, 101, 114, 95, 109, 97, 105, 110, 95, 101, 120, 105, 116, 95, 116, 114, 97, 112, 95, 109, 115, 103]
+
+@ public
+const list<u8> Builtin_65 = [109, 97, 105, 110, 32, 101, 120, 105, 116, 32, 99, 111, 100, 101, 32, 111, 117, 116, 115, 105, 100, 101, 32, 48, 46, 46, 50, 53, 53]
+
+@ public
+const list<u8> Builtin_66 = [95, 95, 95, 102, 97, 98, 101, 114, 95, 112, 114, 111, 103, 114, 97, 109, 95, 101, 110, 116, 114, 121, 95, 118, 49]
+
+@ public
+const string PROGRAM_ENTRY_SYM = "___faber_program_entry_v1"
+
+@ public
+const list<u8> Builtin_67 = [97, 115, 115, 101, 114, 116, 105, 111, 110, 32, 102, 97, 105, 108, 101, 100, 58, 32, 105, 109, 109, 95, 98, 121, 116, 101, 115, 32, 37, 32, 56, 32, 61, 61, 32, 48]
+
+@ public
+const u8 SP = 31
+
+@ public
+const list<u8> Builtin_68 = [115, 112]
+
+@ public
+const u8 FP = 29
+
+@ public
+const u8 LR = 30
+
+@ public
+const list<u8> Builtin_69 = [97, 115, 115, 101, 114, 116, 105, 111, 110, 32, 102, 97, 105, 108, 101, 100, 58, 32, 105, 109, 109, 49, 50, 32, 60, 32, 52, 48, 57, 54]
+
+@ public
+const u8 XZR = 31
+
+@ public
+const list<u8> Builtin_70 = [119, 122, 114]
+
+@ public
+const list<u8> Builtin_71 = [120, 122, 114]
+
+@ public
+const u8 SCRATCH0 = 9
+
+@ public
+const list<u8> Builtin_72 = [115, 116, 114, 98]
+
+@ public
+const list<u8> Builtin_73 = [115, 116, 114, 104]
+
+@ public
+const list<u8> Builtin_74 = [115, 116, 114]
+
+@ public
+const list<u8> Builtin_75 = [97, 115, 115, 101, 114, 116, 105, 111, 110, 32, 102, 97, 105, 108, 101, 100, 58, 32, 98, 121, 116, 101, 95, 111, 102, 102, 115, 101, 116, 32, 37, 32, 115, 99, 97, 108, 101, 32, 61, 61, 32, 48]
+
+@ public
+const list<u8> Builtin_76 = [95, 95, 95, 102, 97, 98, 101, 114, 95, 99, 108, 105, 102, 95, 118, 49, 95, 115, 101, 116, 95, 100, 105, 115, 112, 108, 97, 121, 95, 116, 111, 107, 101, 110, 115]
+
+@ public
+const string SET_DISPLAY_TOKENS_SYM = "___faber_clif_v1_set_display_tokens"
+
+@ public
+const list<u8> Builtin_77 = [97, 115, 115, 101, 114, 116, 105, 111, 110, 32, 102, 97, 105, 108, 101, 100, 58, 32, 105, 109, 109, 49, 50, 32, 60, 32, 52, 48, 57, 54, 32, 38, 38, 32, 114, 110, 32, 33, 61, 32, 51, 49]
+
+@ public
+const list<u8> Builtin_78 = []
+
+@ public
+const list<u8> Builtin_79 = [44, 32, 108, 115, 108, 32, 35, 49, 50]
+
+@ public
+const list<u8> Builtin_80 = [76, 101, 110, 116, 114, 121, 95, 111, 107]
+
+@ public
+const list<u8> Builtin_81 = [101, 113]
+
+@ public
+const list<u8> Builtin_82 = [110, 101]
+
+@ public
+const list<u8> Builtin_83 = [104, 115]
+
+@ public
+const list<u8> Builtin_84 = [108, 111]
+
+@ public
+const list<u8> Builtin_85 = [109, 105]
+
+@ public
+const list<u8> Builtin_86 = [112, 108]
+
+@ public
+const list<u8> Builtin_87 = [118, 115]
+
+@ public
+const list<u8> Builtin_88 = [118, 99]
+
+@ public
+const list<u8> Builtin_89 = [104, 105]
+
+@ public
+const list<u8> Builtin_90 = [108, 115]
+
+@ public
+const list<u8> Builtin_91 = [103, 101]
+
+@ public
+const list<u8> Builtin_92 = [108, 116]
+
+@ public
+const list<u8> Builtin_93 = [103, 116]
+
+@ public
+const list<u8> Builtin_94 = [108, 101]
+
+@ public
+const list<u8> Builtin_95 = [95, 95, 95, 102, 97, 98, 101, 114, 95, 99, 108, 105, 102, 95, 118, 49, 95, 116, 114, 97, 112]
+
+@ public
+const string RUNTIME_TRAP_SYM = "___faber_clif_v1_trap"
+
+@ public
+const list<u8> Builtin_96 = [114, 101, 116]
+
+@ public
+const list<u8> Builtin_97 = [10]
+
+@ public
+const list<u8> Builtin_98 = [108, 97, 98, 101, 108, 45, 102, 105, 120, 117, 112]
+
+@ public
+const list<u8> Builtin_99 = [10, 10]
+
+@ public
+const list<u8> Builtin_100 = [1]
+
+@ public
+const list<u8> Builtin_101 = [0, 0, 0, 0]
+
+@ public
+const int regalloc_propagate_single_init_entry_slots_builtin_Builtin = 0
+
+@ public
+const list<u8> Builtin_102 = [0]
+
+@ public
+const int regalloc_propagate_single_init_entry_slots_Builtin = 0
+
+@ public
+const int Builtin_103 = 0
+
+@ public
+const list<u8> Builtin_104 = [8]
+
+@ public
+const list<u8> Builtin_107 = [9]
+
+@ public
+const int regalloc_thread_empty_jumps_Builtin = 0
+
+@ public
+const int regalloc_analyze_pure_arm_Builtin = 0
+
+@ public
+const u64 MAX_IF_CONVERT_ARM_INSTS = 12
+
+@ public
+const list<u8> Builtin_109 = [116, 104, 101, 110, 32, 115, 116, 111, 114, 101]
+
+@ public
+const list<u8> Builtin_110 = [101, 108, 115, 101, 32, 115, 116, 111, 114, 101]
+
+@ public
+const int regalloc_merge_single_pred_blocks_Builtin = 0
+
+@ public
+const int regalloc_rotate_simple_loops_Builtin = 0
+
+@ public
+const u64 MAX_HDR_INSTS = 8
+
+@ public
+const int regalloc_rotate_simple_loops_builtin_Builtin = 0
+
+@ public
+const int regalloc_unroll_small_counted_loops_Builtin = 0
+
+@ public
+const u64 MAX_LOOP_INSTS = 24
+
+@ public
+const list<u8> Builtin_113 = [1, 0, 0, 0]
+
+@ public
+const u64 UNROLL_FACTOR = 4
+
+@ public
+const int regalloc_rewrite_bounded_mod_add_loops_Builtin = 0
+
+@ public
+const list<u8> Builtin_120 = [110, 111, 110, 45, 101, 109, 112, 116, 121]
+
+@ public
+const list<u8> Builtin_121 = [112, 114, 101]
+
+@ public
+const list<u8> Builtin_122 = [0, 0, 0, 0]
+
+@ public
+const int lower_cse_non_imm12_consts_builtin_Builtin = 0
+
+@ public
+const int Builtin_123 = 0
+
+@ public
+const int order_blocks_Builtin = 0
+
+@ public
+const list<u8> Builtin_125 = [1]
+
+@ public
+const list<u8> Builtin_128 = [98, 108, 111, 99, 107, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const list<u8> Builtin_129 = [108, 97, 115, 116, 95, 117, 115, 101, 32, 101, 110, 116, 114, 121]
+
+@ public
+const list<u8> Builtin_130 = [10]
+
+@ public
+const list<u8> Builtin_131 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 99, 97, 108, 108, 101, 101, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const list<u8> Builtin_132 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 105, 109, 112, 111, 114, 116, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const u8 ADDR_SCRATCH0 = 14
+
+@ public
+const list<u8> Builtin_133 = [76, 122, 101, 114, 111, 95, 115, 108, 111, 116, 115]
+
+@ public
+const u8 ADDR_SCRATCH1 = 15
+
+@ public
+const list<u8> Builtin_134 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 102, 117, 110, 99, 116, 105, 111, 110, 32, 104, 97, 115, 32, 98, 98, 48]
+
+@ public
+const list<u8> Builtin_136 = [98, 108, 111, 99, 107, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const list<u8> Builtin_137 = [97, 115, 115, 101, 114, 116, 105, 111, 110, 32, 102, 97, 105, 108, 101, 100, 58, 32, 97, 108, 105, 103, 110, 95, 98, 121, 116, 101, 115, 46, 105, 115, 95, 112, 111, 119, 101, 114, 95, 111, 102, 95, 116, 119, 111, 40, 41, 32, 38, 38, 32, 97, 108, 105, 103, 110, 95, 98, 121, 116, 101, 115, 32, 62, 61, 32, 52]
+
+@ public
+const list<u8> Builtin_138 = [110, 111, 112]
+
+@ public
+const list<u8> Builtin_140 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 116, 97, 114, 103, 101, 116, 32, 98, 108, 111, 99, 107, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const u32 STACK_LOC_TAG = 1024
+
+@ public
+const list<u8> Builtin_141 = [105, 49, 50, 56, 32, 98, 108, 111, 99, 107, 32, 97, 114, 103, 32, 109, 117, 115, 116, 32, 98, 101, 32, 115, 116, 97, 99, 107, 45, 97, 108, 108, 111, 99, 97, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_142 = [105, 110, 116, 101, 114, 110, 97, 108, 32, 101, 114, 114, 111, 114, 58, 32, 101, 110, 116, 101, 114, 101, 100, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101, 32, 99, 111, 100, 101, 58, 32, 118, 49, 50, 56, 32, 118, 97, 108, 117, 101, 115, 32, 97, 108, 119, 97, 121, 115, 32, 104, 97, 118, 101, 32, 49, 54, 45, 98, 121, 116, 101, 32, 97, 108, 105, 103, 110, 101, 100, 32, 115, 116, 97, 99, 107, 32, 104, 111, 109, 101, 115]
+
+@ public
+const list<u8> Builtin_143 = [99, 121, 99, 108, 101, 32, 109, 117, 115, 116, 32, 99, 108, 111, 115, 101]
+
+@ public
+const list<u8> Builtin_144 = [108, 100, 114, 98]
+
+@ public
+const list<u8> Builtin_145 = [108, 100, 114, 104]
+
+@ public
+const list<u8> Builtin_146 = [108, 100, 114]
+
+@ public
+const u8 SCRATCH1 = 10
+
+@ public
+const u8 SCRATCH2 = 11
+
+@ public
+const list<u8> Builtin_147 = [97, 115, 115, 101, 114, 116, 105, 111, 110, 32, 102, 97, 105, 108, 101, 100, 58, 32, 98, 121, 116, 101, 95, 111, 102, 102, 115, 101, 116, 32, 37, 32, 49, 54, 32, 61, 61, 32, 48, 32, 38, 38, 32, 98, 121, 116, 101, 95, 111, 102, 102, 115, 101, 116, 32, 47, 32, 49, 54, 32, 60, 32, 52, 48, 57, 54]
+
+@ public
+const u8 VEC_SCRATCH0 = 16
+
+@ public
+const u8 VEC_SCRATCH1 = 17
+
+@ public
+const list<u8> Builtin_151 = [76, 98, 114, 95, 116, 104, 101, 110]
+
+@ public
+const list<u8> Builtin_153 = [76, 115, 119, 95, 99, 97, 115, 101]
+
+@ public
+const list<u8> Builtin_155 = [95, 95, 95, 102, 97, 98, 101, 114, 95, 114, 116, 95, 118, 49, 95, 116, 114, 97, 112, 95, 107, 105, 110, 100, 95, 115, 105, 116, 101]
+
+@ public
+const string TRAP_KIND_SITE_SYM = "___faber_rt_v1_trap_kind_site"
+
+@ public
+const list<u8> Builtin_156 = [105, 110, 116, 45, 119, 105, 100, 116, 104]
+
+@ public
+const list<u8> Builtin_158 = [6]
+
+@ public
+const u8 SCRATCH3 = 12
+
+@ public
+const list<u8> Builtin_161 = [97, 115, 115, 101, 114, 116, 105, 111, 110, 32, 102, 97, 105, 108, 101, 100, 58, 32, 105, 109, 109, 49, 50, 32, 60, 32, 52, 48, 57, 54, 32, 38, 38, 32, 114, 100, 32, 33, 61, 32, 51, 49, 32, 38, 38, 32, 114, 110, 32, 33, 61, 32, 51, 49]
+
+@ public
+const list<u8> Builtin_162 = [99, 111, 110, 115, 116]
+
+@ public
+const u8 T0 = 9
+
+@ public
+const u8 T1 = 10
+
+@ public
+const list<u8> Builtin_163 = [76, 115, 100, 105, 118, 95, 110, 122]
+
+@ public
+const list<u8> Builtin_164 = [3]
+
+@ public
+const list<u8> Builtin_166 = [76, 115, 100, 105, 118, 95, 110, 111, 114, 109]
+
+@ public
+const i8 MIN = -128
+
+@ public
+const i16 num_MIN = -32768
+
+@ public
+const i32 MIN_2 = -2147483648
+
+@ public
+const i64 MIN_3 = -9223372036854775808
+
+@ public
+const u8 SCRATCH4 = 13
+
+@ public
+const list<u8> Builtin_168 = [76, 117, 100, 105, 118, 95, 111, 107]
+
+@ public
+const list<u8> Builtin_169 = [5]
+
+@ public
+const u8 T2 = 11
+
+@ public
+const u8 T3 = 12
+
+@ public
+const u8 T4 = 13
+
+@ public
+const u8 T5 = 14
+
+@ public
+const u8 T6 = 15
+
+@ public
+const u8 T7 = 16
+
+@ public
+const list<u8> Builtin_171 = [76, 115, 100, 105, 118, 49, 50, 56, 95, 110, 122]
+
+@ public
+const list<u8> Builtin_172 = [76, 115, 100, 105, 118, 49, 50, 56, 95, 110, 111, 111, 118, 102]
+
+@ public
+const list<u8> Builtin_173 = [76, 115, 100, 105, 118, 49, 50, 56, 95, 97, 112, 111, 115]
+
+@ public
+const list<u8> Builtin_174 = [76, 115, 100, 105, 118, 49, 50, 56, 95, 98, 112, 111, 115]
+
+@ public
+const list<u8> Builtin_175 = [76, 115, 100, 105, 118, 49, 50, 56, 95, 110, 111, 95, 110, 101, 103, 113]
+
+@ public
+const list<u8> Builtin_176 = [76, 115, 100, 105, 118, 49, 50, 56, 95, 110, 111, 95, 110, 101, 103, 114]
+
+@ public
+const list<u8> Builtin_177 = [76, 115, 100, 105, 118, 49, 50, 56, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_178 = [76, 117, 100, 105, 118, 49, 50, 56, 95, 108, 111, 111, 112]
+
+@ public
+const list<u8> Builtin_179 = [76, 117, 100, 105, 118, 49, 50, 56, 95, 115, 117, 98]
+
+@ public
+const list<u8> Builtin_180 = [76, 117, 100, 105, 118, 49, 50, 56, 95, 110, 101, 120, 116]
+
+@ public
+const list<u8> Builtin_181 = [97, 115, 115, 101, 114, 116, 105, 111, 110, 32, 102, 97, 105, 108, 101, 100, 58, 32, 115, 104, 105, 102, 116, 32, 60, 32, 54, 52]
+
+@ public
+const u8 T8 = 17
+
+@ public
+const list<u8> Builtin_182 = [76, 115, 100, 105, 118, 49, 50, 56, 95, 110, 111, 97, 100, 106]
+
+@ public
+const list<u8> Builtin_185 = [76, 117, 100, 105, 118, 49, 50, 56, 95, 110, 122]
+
+@ public
+const list<u8> Builtin_188 = [105, 110, 116, 45, 111, 118, 102]
+
+@ public
+const list<u8> Builtin_190 = [76, 115, 109, 117, 108, 49, 50, 56, 95, 97, 111, 107]
+
+@ public
+const i8 MAX = 127
+
+@ public
+const i16 num_MAX = 32767
+
+@ public
+const i32 MAX_2 = 2147483647
+
+@ public
+const list<u8> Builtin_192 = [8]
+
+@ public
+const u8 MAX_3 = 255
+
+@ public
+const u16 MAX_4 = 65535
+
+@ public
+const u32 MAX_5 = 4294967295
+
+@ public
+const i64 MAX_6 = 9223372036854775807
+
+@ public
+const u64 MAX_7 = 18446744073709551615
+
+@ public
+const list<u8> Builtin_193 = [105, 110, 116, 45, 115, 97, 116]
+
+@ public
+const list<u8> Builtin_194 = [102, 108, 111, 97, 116, 45, 98, 105, 110]
+
+@ public
+const u8 FP_SCRATCH0 = 16
+
+@ public
+const u8 FP_SCRATCH1 = 17
+
+@ public
+const u8 FP_SCRATCH2 = 18
+
+@ public
+const list<u8> Builtin_195 = [102, 109, 97]
+
+@ public
+const list<u8> Builtin_200 = [76, 115, 104, 49, 50, 56, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_201 = [76, 115, 104, 49, 50, 56, 95, 103, 101, 54, 52]
+
+@ public
+const list<u8> Builtin_204 = [102, 108, 111, 97, 116, 45, 99, 109, 112]
+
+@ public
+const list<u8> Builtin_206 = [76, 118, 115, 101, 108, 95, 102, 97, 108, 115, 101]
+
+@ public
+const list<u8> Builtin_207 = [76, 118, 115, 101, 108, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_211 = [99, 111, 110, 118, 101, 114, 116]
+
+@ public
+const list<u8> Builtin_212 = [102, 108, 111, 97, 116, 45, 116, 111, 45, 105, 110, 116]
+
+@ public
+const list<u8> Builtin_213 = [76, 102, 50, 105, 95, 111, 107, 95, 108, 111]
+
+@ public
+const list<u8> Builtin_214 = [76, 102, 50, 105, 95, 111, 107, 95, 104, 105]
+
+@ public
+const list<u8> Builtin_215 = [76, 102, 50, 105, 95, 116, 114, 97, 112]
+
+@ public
+const list<u8> Builtin_216 = [98, 105, 116, 99, 97, 115, 116]
+
+@ public
+const list<u8> Builtin_220 = [11]
+
+@ public
+const list<u8> Builtin_222 = [76, 105, 49, 50, 56, 116, 111, 102, 95, 112, 111, 115]
+
+@ public
+const list<u8> Builtin_223 = [76, 105, 49, 50, 56, 116, 111, 102, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_224 = [76, 117, 49, 50, 56, 116, 111, 102, 95, 115, 109, 97, 108, 108]
+
+@ public
+const list<u8> Builtin_225 = [76, 117, 49, 50, 56, 116, 111, 102, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_226 = [76, 117, 49, 50, 56, 116, 111, 102, 95, 115, 104]
+
+@ public
+const u8 FP_T0 = 16
+
+@ public
+const u8 FP_T1 = 17
+
+@ public
+const list<u8> Builtin_231 = [76, 102, 116, 111, 105, 49, 50, 56, 95, 116, 114, 97, 112]
+
+@ public
+const list<u8> Builtin_232 = [76, 102, 116, 111, 105, 49, 50, 56, 95, 102, 105, 110]
+
+@ public
+const list<u8> Builtin_233 = [76, 102, 116, 111, 105, 49, 50, 56, 95, 108, 111, 111, 107]
+
+@ public
+const list<u8> Builtin_234 = [76, 102, 116, 111, 105, 49, 50, 56, 95, 104, 105, 111, 107]
+
+@ public
+const list<u8> Builtin_235 = [76, 102, 116, 111, 105, 49, 50, 56, 95, 115, 109, 97, 108, 108]
+
+@ public
+const list<u8> Builtin_236 = [76, 102, 116, 111, 105, 49, 50, 56, 95, 100, 111, 110, 101]
+
+@ public
+const u8 FP_T2 = 18
+
+@ public
+const list<u8> Builtin_237 = [76, 102, 116, 111, 105, 49, 50, 56, 95, 112, 111, 115]
+
+@ public
+const list<u8> Builtin_239 = [105, 110, 116, 101, 114, 110, 97, 108, 32, 101, 114, 114, 111, 114, 58, 32, 101, 110, 116, 101, 114, 101, 100, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101, 32, 99, 111, 100, 101, 58, 32, 110, 111, 110, 45, 112, 114, 111, 109, 111, 116, 101, 100, 32, 83, 116, 97, 99, 107, 65, 100, 100, 114, 32, 109, 117, 115, 116, 32, 104, 97, 118, 101, 32, 115, 116, 97, 99, 107, 32, 111, 102, 102, 115, 101, 116]
+
+@ public
+const list<u8> Builtin_241 = [109, 101, 109, 45, 115, 105, 122, 101]
+
+@ public
+const list<u8> Builtin_243 = [100, 109, 98, 32, 105, 115, 104]
+
+@ public
+const list<u8> Builtin_244 = [76, 109, 101, 109, 99, 112, 121, 95, 108, 111, 111, 112]
+
+@ public
+const list<u8> Builtin_245 = [76, 109, 101, 109, 99, 112, 121, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_246 = [76, 109, 101, 109, 122, 101, 114, 111, 95, 108, 111, 111, 112]
+
+@ public
+const list<u8> Builtin_247 = [76, 109, 101, 109, 122, 101, 114, 111, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_248 = [102, 108, 111, 97, 116, 32, 97, 114, 103, 32, 108, 111, 99, 32, 109, 97, 116, 99, 104, 101, 115, 32, 102, 108, 111, 97, 116, 32, 116, 121]
+
+@ public
+const u8 CALL_TARGET_REG = 16
+
+@ public
+const list<u8> Builtin_251 = [98]
+
+@ public
+const list<u8> Builtin_252 = [104]
+
+@ public
+const list<u8> Builtin_253 = [97, 116, 111, 109, 105, 99, 45, 105, 49, 50, 56]
+
+@ public
+const list<u8> Builtin_254 = [105, 49, 50, 56, 32, 97, 116, 111, 109, 105, 99, 32, 108, 111, 97, 100, 32, 110, 111, 116, 32, 121, 101, 116, 32, 115, 117, 112, 112, 111, 114, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_255 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 97, 116, 111, 109, 105, 99, 32, 115, 116, 111, 114, 101, 32, 104, 97, 115, 32, 118, 97, 108]
+
+@ public
+const list<u8> Builtin_258 = [105, 49, 50, 56, 32, 97, 116, 111, 109, 105, 99, 32, 115, 116, 111, 114, 101, 32, 110, 111, 116, 32, 121, 101, 116, 32, 115, 117, 112, 112, 111, 114, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_260 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 97, 116, 111, 109, 105, 99, 32, 97, 100, 100, 32, 104, 97, 115, 32, 118, 97, 108]
+
+@ public
+const list<u8> Builtin_261 = [108]
+
+@ public
+const list<u8> Builtin_262 = [97]
+
+@ public
+const list<u8> Builtin_263 = [97, 108]
+
+@ public
+const list<u8> Builtin_264 = [105, 49, 50, 56, 32, 97, 116, 111, 109, 105, 99, 32, 97, 100, 100, 32, 110, 111, 116, 32, 121, 101, 116, 32, 115, 117, 112, 112, 111, 114, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_266 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 97, 116, 111, 109, 105, 99, 32, 120, 99, 104, 103, 32, 104, 97, 115, 32, 118, 97, 108]
+
+@ public
+const list<u8> Builtin_267 = [105, 49, 50, 56, 32, 97, 116, 111, 109, 105, 99, 32, 120, 99, 104, 103, 32, 110, 111, 116, 32, 121, 101, 116, 32, 115, 117, 112, 112, 111, 114, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_269 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 97, 116, 111, 109, 105, 99, 32, 99, 109, 112, 120, 99, 104, 103, 32, 104, 97, 115, 32, 118, 97, 108]
+
+@ public
+const list<u8> Builtin_270 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 97, 116, 111, 109, 105, 99, 32, 99, 109, 112, 120, 99, 104, 103, 32, 104, 97, 115, 32, 101, 120, 112, 101, 99, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_271 = [105, 49, 50, 56, 32, 97, 116, 111, 109, 105, 99, 32, 99, 109, 112, 120, 99, 104, 103, 32, 110, 111, 116, 32, 121, 101, 116, 32, 115, 117, 112, 112, 111, 114, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_273 = [109, 97, 110, 121, 45, 114, 101, 116, 117, 114, 110, 115]
+
+@ public
+const list<u8> Builtin_275 = [109, 117, 108, 116, 105, 112, 108, 101, 32, 109, 97, 105, 110, 32, 101, 110, 116, 114, 105, 101, 115, 32, 105, 110, 32, 76, 73, 82, 32, 112, 114, 111, 103, 114, 97, 109]
+
+@ public
+const list<u8> Builtin_276 = [115, 101, 99, 116, 105, 111, 110]
+
+@ public
+const list<u8> Builtin_277 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 109, 97, 105, 110, 32, 102, 117, 110, 99]
+
+@ public
+const list<u8> Builtin_278 = [13]
+
+@ public
+const list<u8> Builtin_280 = [109, 97, 105, 110, 45, 101, 110, 116, 114, 121]
+
+@ public
+const list<u8> Builtin_281 = [117, 110, 115, 117, 112, 112, 111, 114, 116, 101, 100, 32, 109, 97, 105, 110, 32, 101, 110, 116, 114, 121, 32, 114, 101, 116, 117, 114, 110, 32, 116, 121, 112, 101]
+
+@ public
+const list<u8> Builtin_282 = [117, 110, 115, 117, 112, 112, 111, 114, 116, 101, 100, 32, 109, 97, 105, 110, 32, 101, 110, 116, 114, 121, 32, 112, 97, 114, 97, 109, 101, 116, 101, 114, 32, 115, 105, 103, 110, 97, 116, 117, 114, 101]
+
+@ public
+const string Builtin_283 = "main"
+
+@ public
+const string Builtin_284 = "__faber_program_entry_v1"
+
+@ public
+const string Builtin_285 = "__faber_entry_body"
+
+@ public
+const string Builtin_286 = "__faber_clif_v1_set_display_tokens"
+
+@ public
+const string Builtin_287 = "__faber_clif_v1_trap"
+
+@ public
+const string Builtin_288 = "__faber_rt_v1_trap_kind_site"
+
+@ public
+const list<u8> Builtin_289 = [95, 95, 102, 97, 98, 101, 114, 95, 101, 110, 116, 114, 121, 95, 98, 111, 100, 121]
+
+@ public
+const string lower_PRIVATE_ENTRY_BODY_SYM = "__faber_entry_body"
+
+@ public
+const list<u8> Builtin_290 = [0]
+
+@ public
+const list<u8> Builtin_292 = [46, 76, 102, 97, 98, 101, 114, 95, 116, 111, 107, 95, 116, 114, 117, 101]
+
+@ public
+const list<u8> Builtin_293 = [116, 114, 117, 101]
+
+@ public
+const list<u8> Builtin_294 = [46, 76, 102, 97, 98, 101, 114, 95, 116, 111, 107, 95, 102, 97, 108, 115, 101]
+
+@ public
+const list<u8> Builtin_295 = [102, 97, 108, 115, 101]
+
+@ public
+const list<u8> Builtin_296 = [46, 76, 102, 97, 98, 101, 114, 95, 116, 111, 107, 95, 110, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_297 = [110, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_298 = [46, 76, 102, 97, 98, 101, 114, 95, 116, 111, 107, 95, 116, 117, 112, 108, 101]
+
+@ public
+const list<u8> Builtin_299 = [116, 117, 112, 108, 101]
+
+@ public
+const list<u8> Builtin_300 = [46, 76, 102, 97, 98, 101, 114, 95, 109, 97, 105, 110, 95, 101, 120, 105, 116, 95, 116, 114, 97, 112, 95, 109, 115, 103]
+
+@ public
+const list<u8> Builtin_301 = [109, 97, 105, 110, 32, 101, 120, 105, 116, 32, 99, 111, 100, 101, 32, 111, 117, 116, 115, 105, 100, 101, 32, 48, 46, 46, 50, 53, 53]
+
+@ public
+const list<u8> Builtin_302 = [95, 95, 102, 97, 98, 101, 114, 95, 112, 114, 111, 103, 114, 97, 109, 95, 101, 110, 116, 114, 121, 95, 118, 49]
+
+@ public
+const string lower_PROGRAM_ENTRY_SYM = "__faber_program_entry_v1"
+
+@ public
+const list<u8> Builtin_303 = [114, 97, 120]
+
+@ public
+const list<u8> Builtin_304 = [114, 99, 120]
+
+@ public
+const list<u8> Builtin_305 = [114, 100, 120]
+
+@ public
+const list<u8> Builtin_306 = [114, 98, 120]
+
+@ public
+const list<u8> Builtin_307 = [114, 115, 112]
+
+@ public
+const list<u8> Builtin_308 = [114, 98, 112]
+
+@ public
+const list<u8> Builtin_309 = [114, 115, 105]
+
+@ public
+const list<u8> Builtin_310 = [114, 100, 105]
+
+@ public
+const list<u8> Builtin_311 = [114, 56]
+
+@ public
+const list<u8> Builtin_312 = [114, 57]
+
+@ public
+const list<u8> Builtin_313 = [114, 49, 48]
+
+@ public
+const list<u8> Builtin_314 = [114, 49, 49]
+
+@ public
+const list<u8> Builtin_315 = [114, 49, 50]
+
+@ public
+const list<u8> Builtin_316 = [114, 49, 51]
+
+@ public
+const list<u8> Builtin_317 = [114, 49, 52]
+
+@ public
+const list<u8> Builtin_318 = [114, 49, 53]
+
+@ public
+const list<string> NAMES = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+
+@ public
+const u8 RBP = 5
+
+@ public
+const list<u8> Builtin_319 = [1]
+
+@ public
+const list<u8> Builtin_320 = [101, 97, 120]
+
+@ public
+const list<u8> Builtin_321 = [101, 99, 120]
+
+@ public
+const list<u8> Builtin_322 = [101, 100, 120]
+
+@ public
+const list<u8> Builtin_323 = [101, 98, 120]
+
+@ public
+const list<u8> Builtin_324 = [101, 115, 112]
+
+@ public
+const list<u8> Builtin_325 = [101, 98, 112]
+
+@ public
+const list<u8> Builtin_326 = [101, 115, 105]
+
+@ public
+const list<u8> Builtin_327 = [101, 100, 105]
+
+@ public
+const list<u8> Builtin_328 = [114, 56, 100]
+
+@ public
+const list<u8> Builtin_329 = [114, 57, 100]
+
+@ public
+const list<u8> Builtin_330 = [114, 49, 48, 100]
+
+@ public
+const list<u8> Builtin_331 = [114, 49, 49, 100]
+
+@ public
+const list<u8> Builtin_332 = [114, 49, 50, 100]
+
+@ public
+const list<u8> Builtin_333 = [114, 49, 51, 100]
+
+@ public
+const list<u8> Builtin_334 = [114, 49, 52, 100]
+
+@ public
+const list<u8> Builtin_335 = [114, 49, 53, 100]
+
+@ public
+const list<string> enc_reg32_name_NAMES = ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"]
+
+@ public
+const u8 RSP = 4
+
+@ public
+const u8 RBX = 3
+
+@ public
+const u8 RDI = 7
+
+@ public
+const u8 RSI = 6
+
+@ public
+const list<u8> Builtin_336 = [120, 111, 114]
+
+@ public
+const u8 RDX = 2
+
+@ public
+const u8 RCX = 1
+
+@ public
+const u8 R8 = 8
+
+@ public
+const u8 R9 = 9
+
+@ public
+const u8 RAX = 0
+
+@ public
+const list<u8> Builtin_337 = [97, 108]
+
+@ public
+const list<u8> Builtin_338 = [99, 108]
+
+@ public
+const list<u8> Builtin_339 = [100, 108]
+
+@ public
+const list<u8> Builtin_340 = [98, 108]
+
+@ public
+const list<u8> Builtin_341 = [115, 112, 108]
+
+@ public
+const list<u8> Builtin_342 = [98, 112, 108]
+
+@ public
+const list<u8> Builtin_343 = [115, 105, 108]
+
+@ public
+const list<u8> Builtin_344 = [100, 105, 108]
+
+@ public
+const list<u8> Builtin_345 = [114, 56, 98]
+
+@ public
+const list<u8> Builtin_346 = [114, 57, 98]
+
+@ public
+const list<u8> Builtin_347 = [114, 49, 48, 98]
+
+@ public
+const list<u8> Builtin_348 = [114, 49, 49, 98]
+
+@ public
+const list<u8> Builtin_349 = [114, 49, 50, 98]
+
+@ public
+const list<u8> Builtin_350 = [114, 49, 51, 98]
+
+@ public
+const list<u8> Builtin_351 = [114, 49, 52, 98]
+
+@ public
+const list<u8> Builtin_352 = [114, 49, 53, 98]
+
+@ public
+const list<string> enc_reg8_name_NAMES = ["al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b"]
+
+@ public
+const list<u8> Builtin_353 = [97, 120]
+
+@ public
+const list<u8> Builtin_354 = [99, 120]
+
+@ public
+const list<u8> Builtin_355 = [100, 120]
+
+@ public
+const list<u8> Builtin_356 = [98, 120]
+
+@ public
+const list<u8> Builtin_357 = [115, 112]
+
+@ public
+const list<u8> Builtin_358 = [98, 112]
+
+@ public
+const list<u8> Builtin_359 = [115, 105]
+
+@ public
+const list<u8> Builtin_360 = [100, 105]
+
+@ public
+const list<u8> Builtin_361 = [114, 56, 119]
+
+@ public
+const list<u8> Builtin_362 = [114, 57, 119]
+
+@ public
+const list<u8> Builtin_363 = [114, 49, 48, 119]
+
+@ public
+const list<u8> Builtin_364 = [114, 49, 49, 119]
+
+@ public
+const list<u8> Builtin_365 = [114, 49, 50, 119]
+
+@ public
+const list<u8> Builtin_366 = [114, 49, 51, 119]
+
+@ public
+const list<u8> Builtin_367 = [114, 49, 52, 119]
+
+@ public
+const list<u8> Builtin_368 = [114, 49, 53, 119]
+
+@ public
+const list<string> enc_reg16_name_NAMES = ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"]
+
+@ public
+const list<u8> Builtin_369 = [95, 95, 102, 97, 98, 101, 114, 95, 99, 108, 105, 102, 95, 118, 49, 95, 115, 101, 116, 95, 100, 105, 115, 112, 108, 97, 121, 95, 116, 111, 107, 101, 110, 115]
+
+@ public
+const string lower_SET_DISPLAY_TOKENS_SYM = "__faber_clif_v1_set_display_tokens"
+
+@ public
+const list<u8> Builtin_370 = [99, 109, 112]
+
+@ public
+const list<u8> Builtin_371 = [46, 76, 101, 110, 116, 114, 121, 95, 111, 107]
+
+@ public
+const list<u8> Builtin_372 = [111]
+
+@ public
+const list<u8> Builtin_373 = [110, 111]
+
+@ public
+const list<u8> Builtin_374 = [98]
+
+@ public
+const list<u8> Builtin_375 = [97, 101]
+
+@ public
+const list<u8> Builtin_376 = [101]
+
+@ public
+const list<u8> Builtin_377 = [110, 101]
+
+@ public
+const list<u8> Builtin_378 = [98, 101]
+
+@ public
+const list<u8> Builtin_379 = [97]
+
+@ public
+const list<u8> Builtin_380 = [115]
+
+@ public
+const list<u8> Builtin_381 = [110, 115]
+
+@ public
+const list<u8> Builtin_382 = [112]
+
+@ public
+const list<u8> Builtin_383 = [110, 112]
+
+@ public
+const list<u8> Builtin_384 = [108]
+
+@ public
+const list<u8> Builtin_385 = [103, 101]
+
+@ public
+const list<u8> Builtin_386 = [108, 101]
+
+@ public
+const list<u8> Builtin_387 = [103]
+
+@ public
+const list<u8> Builtin_388 = [95, 95, 102, 97, 98, 101, 114, 95, 99, 108, 105, 102, 95, 118, 49, 95, 116, 114, 97, 112]
+
+@ public
+const string lower_RUNTIME_TRAP_SYM = "__faber_clif_v1_trap"
+
+@ public
+const list<u8> Builtin_389 = [15, 11]
+
+@ public
+const list<u8> enc_ud2_Builtin = [15, 11]
+
+@ public
+const list<u8> Builtin_390 = [32, 32, 32, 32, 117, 100, 50]
+
+@ public
+const list<u8> Builtin_391 = [32, 32, 32, 32, 114, 101, 116]
+
+@ public
+const list<u8> Builtin_392 = [10]
+
+@ public
+const list<u8> Builtin_393 = [108, 97, 98, 101, 108, 45, 102, 105, 120, 117, 112]
+
+@ public
+const list<u8> Builtin_394 = [10, 10]
+
+@ public
+const u8 R12 = 12
+
+@ public
+const u8 R13 = 13
+
+@ public
+const u8 R14 = 14
+
+@ public
+const u8 R15 = 15
+
+@ public
+const list<u8> Builtin_400 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 99, 97, 108, 108, 101, 101, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const list<u8> Builtin_401 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 105, 109, 112, 111, 114, 116, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const u8 lower_SCRATCH0 = 0
+
+@ public
+const list<u8> Builtin_402 = [46, 76, 122, 101, 114, 111, 95, 115, 108, 111, 116, 115]
+
+@ public
+const u8 lower_SCRATCH1 = 10
+
+@ public
+const u8 lower_SCRATCH2 = 11
+
+@ public
+const list<u8> Builtin_403 = [97, 100, 100]
+
+@ public
+const list<u8> Builtin_404 = [115, 117, 98]
+
+@ public
+const list<u8> Builtin_405 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 102, 117, 110, 99, 116, 105, 111, 110, 32, 104, 97, 115, 32, 98, 98, 48]
+
+@ public
+const list<u8> Builtin_407 = [98, 108, 111, 99, 107, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const list<u8> Builtin_408 = [97, 115, 115, 101, 114, 116, 105, 111, 110, 32, 102, 97, 105, 108, 101, 100, 58, 32, 97, 108, 105, 103, 110, 46, 105, 115, 95, 112, 111, 119, 101, 114, 95, 111, 102, 95, 116, 119, 111, 40, 41]
+
+@ public
+const list<u8> Builtin_409 = [144]
+
+@ public
+const list<u8> enc_align_to_Builtin = [144]
+
+@ public
+const list<u8> Builtin_410 = [102, 144]
+
+@ public
+const list<u8> Builtin_411 = [102, 144]
+
+@ public
+const list<u8> Builtin_412 = [15, 31, 0]
+
+@ public
+const list<u8> Builtin_413 = [15, 31, 0]
+
+@ public
+const list<u8> Builtin_414 = [15, 31, 64, 0]
+
+@ public
+const list<u8> Builtin_415 = [15, 31, 64, 0]
+
+@ public
+const list<u8> Builtin_416 = [15, 31, 68, 0, 0]
+
+@ public
+const list<u8> Builtin_417 = [15, 31, 68, 0, 0]
+
+@ public
+const list<u8> Builtin_418 = [102, 15, 31, 68, 0, 0]
+
+@ public
+const list<u8> Builtin_419 = [102, 15, 31, 68, 0, 0]
+
+@ public
+const list<u8> Builtin_420 = [15, 31, 128, 0, 0, 0, 0]
+
+@ public
+const list<u8> Builtin_421 = [15, 31, 128, 0, 0, 0, 0]
+
+@ public
+const list<u8> Builtin_422 = [15, 31, 132, 0, 0, 0, 0, 0]
+
+@ public
+const list<u8> Builtin_423 = [15, 31, 132, 0, 0, 0, 0, 0]
+
+@ public
+const list<u8> Builtin_424 = [102, 15, 31, 132, 0, 0, 0, 0, 0]
+
+@ public
+const list<u8> Builtin_425 = [102, 15, 31, 132, 0, 0, 0, 0, 0]
+
+@ public
+const list<u8> Builtin_428 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 116, 97, 114, 103, 101, 116, 32, 98, 108, 111, 99, 107, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const u32 lower_STACK_LOC_TAG = 1024
+
+@ public
+const list<u8> Builtin_430 = [105, 49, 50, 56, 32, 98, 108, 111, 99, 107, 32, 97, 114, 103, 32, 109, 117, 115, 116, 32, 98, 101, 32, 115, 116, 97, 99, 107, 45, 97, 108, 108, 111, 99, 97, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_431 = [105, 110, 116, 101, 114, 110, 97, 108, 32, 101, 114, 114, 111, 114, 58, 32, 101, 110, 116, 101, 114, 101, 100, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101, 32, 99, 111, 100, 101, 58, 32, 118, 49, 50, 56, 32, 118, 97, 108, 117, 101, 115, 32, 97, 108, 119, 97, 121, 115, 32, 104, 97, 118, 101, 32, 49, 54, 45, 98, 121, 116, 101, 32, 97, 108, 105, 103, 110, 101, 100, 32, 115, 116, 97, 99, 107, 32, 104, 111, 109, 101, 115]
+
+@ public
+const list<u8> Builtin_432 = [15, 182]
+
+@ public
+const list<u8> enc_load_mem_Builtin = [15, 182]
+
+@ public
+const list<u8> Builtin_433 = [15, 183]
+
+@ public
+const list<u8> Builtin_434 = [15, 183]
+
+@ public
+const list<u8> Builtin_435 = [15, 111]
+
+@ public
+const list<u8> enc_movdqu_load_Builtin = [15, 111]
+
+@ public
+const u8 lower_VEC_SCRATCH0 = 8
+
+@ public
+const list<u8> Builtin_436 = [15, 127]
+
+@ public
+const list<u8> enc_movdqu_store_Builtin = [15, 127]
+
+@ public
+const u8 lower_VEC_SCRATCH1 = 9
+
+@ public
+const list<u8> enc_movzx_b_Builtin = [15, 182]
+
+@ public
+const list<u8> Builtin_437 = [116, 101, 115, 116]
+
+@ public
+const list<u8> Builtin_439 = [46, 76, 98, 114, 95, 116, 104, 101, 110]
+
+@ public
+const list<u8> Builtin_440 = [15, 190]
+
+@ public
+const list<u8> enc_movsx_b_Builtin = [15, 190]
+
+@ public
+const list<u8> Builtin_441 = [15, 191]
+
+@ public
+const list<u8> enc_movsx_w_Builtin = [15, 191]
+
+@ public
+const list<u8> Builtin_442 = [46, 76, 115, 119, 95, 99, 97, 115, 101]
+
+@ public
+const list<u8> RET_GPRS = [0, 2, 1]
+
+@ public
+const list<u8> Builtin_444 = [15, 110]
+
+@ public
+const list<u8> Builtin_445 = [15, 110]
+
+@ public
+const list<u8> Builtin_446 = [109, 111, 118, 100]
+
+@ public
+const list<u8> Builtin_447 = [109, 111, 118, 113]
+
+@ public
+const list<u8> Builtin_448 = [95, 95, 102, 97, 98, 101, 114, 95, 114, 116, 95, 118, 49, 95, 116, 114, 97, 112, 95, 107, 105, 110, 100, 95, 115, 105, 116, 101]
+
+@ public
+const string lower_TRAP_KIND_SITE_SYM = "__faber_rt_v1_trap_kind_site"
+
+@ public
+const list<u8> Builtin_449 = [105, 110, 116, 45, 119, 105, 100, 116, 104]
+
+@ public
+const list<u8> Builtin_450 = [15, 175]
+
+@ public
+const list<u8> Builtin_451 = [15, 175]
+
+@ public
+const list<u8> enc_movzx_w_Builtin = [15, 183]
+
+@ public
+const list<u8> Builtin_453 = [6]
+
+@ public
+const list<u8> Builtin_456 = [4]
+
+@ public
+const u8 enc_lea_add_reg_Builtin = 4
+
+@ public
+const list<u8> Builtin_457 = [82, 83, 80, 32, 99, 97, 110, 110, 111, 116, 32, 98, 101, 32, 101, 110, 99, 111, 100, 101, 100, 32, 97, 115, 32, 83, 73, 66, 32, 105, 110, 100, 101, 120]
+
+@ public
+const list<u8> Builtin_459 = [99, 111, 110, 115, 116]
+
+@ public
+const list<u8> Builtin_461 = [46, 76, 115, 100, 105, 118, 95, 110, 122]
+
+@ public
+const list<u8> Builtin_462 = [46, 76, 115, 100, 105, 118, 95, 110, 111, 114, 109]
+
+@ public
+const list<u8> Builtin_463 = [46, 76, 115, 100, 105, 118, 95, 100, 111, 110, 101]
+
+@ public
+const u8 lower_SCRATCH3 = 8
+
+@ public
+const list<u8> Builtin_464 = [3]
+
+@ public
+const list<u8> Builtin_466 = [32, 32, 32, 32, 99, 100, 113]
+
+@ public
+const list<u8> Builtin_467 = [72, 153]
+
+@ public
+const list<u8> enc_cqo_Builtin = [72, 153]
+
+@ public
+const list<u8> Builtin_468 = [32, 32, 32, 32, 99, 113, 111]
+
+@ public
+const u8 lower_SCRATCH4 = 9
+
+@ public
+const list<u8> Builtin_469 = [97, 110, 100]
+
+@ public
+const list<u8> Builtin_471 = [46, 76, 117, 100, 105, 118, 95, 111, 107]
+
+@ public
+const list<u8> Builtin_473 = [97, 100, 99]
+
+@ public
+const list<u8> Builtin_474 = [115, 98, 98]
+
+@ public
+const u64 Builtin_475 = 0
+
+@ public
+const u64 i128_lower_push_regs_Builtin = 0
+
+@ public
+const list<u8> Builtin_476 = [107, 101, 101, 112, 32, 82, 83, 80, 32, 49, 54, 45, 98, 121, 116, 101, 32, 97, 108, 105, 103, 110, 101, 100]
+
+@ public
+const u8 R10 = 10
+
+@ public
+const u8 R11 = 11
+
+@ public
+const list<u8> Builtin_477 = [46, 76, 115, 100, 105, 118, 49, 50, 56, 95, 110, 122]
+
+@ public
+const list<u8> Builtin_478 = [46, 76, 115, 100, 105, 118, 49, 50, 56, 95, 110, 111, 111, 118, 102]
+
+@ public
+const list<u8> Builtin_479 = [46, 76, 115, 100, 105, 118, 49, 50, 56, 95, 97, 112, 111, 115]
+
+@ public
+const list<u8> Builtin_480 = [46, 76, 115, 100, 105, 118, 49, 50, 56, 95, 98, 112, 111, 115]
+
+@ public
+const list<u8> Builtin_481 = [46, 76, 115, 100, 105, 118, 49, 50, 56, 95, 110, 111, 110, 101, 103, 113]
+
+@ public
+const list<u8> Builtin_482 = [46, 76, 115, 100, 105, 118, 49, 50, 56, 95, 110, 111, 110, 101, 103, 114]
+
+@ public
+const list<u8> Builtin_483 = [46, 76, 115, 100, 105, 118, 49, 50, 56, 95, 110, 111, 97, 100, 106]
+
+@ public
+const list<u8> Builtin_484 = [46, 76, 115, 100, 105, 118, 49, 50, 56, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_485 = [111, 114]
+
+@ public
+const list<u8> Builtin_487 = [46, 76, 117, 100, 105, 118, 49, 50, 56, 95, 108, 111, 111, 112]
+
+@ public
+const list<u8> Builtin_488 = [46, 76, 117, 100, 105, 118, 49, 50, 56, 95, 115, 117, 98]
+
+@ public
+const list<u8> Builtin_489 = [46, 76, 117, 100, 105, 118, 49, 50, 56, 95, 110, 101, 120, 116]
+
+@ public
+const list<u8> Builtin_492 = [46, 76, 117, 100, 105, 118, 49, 50, 56, 95, 110, 122]
+
+@ public
+const list<u8> Builtin_493 = [5]
+
+@ public
+const list<u8> Builtin_496 = [105, 110, 116, 45, 111, 118, 102]
+
+@ public
+const list<u8> Builtin_499 = [2]
+
+@ public
+const list<u8> Builtin_502 = [8]
+
+@ public
+const list<u8> Builtin_504 = [105, 110, 116, 45, 115, 97, 116]
+
+@ public
+const list<u8> Builtin_505 = [102, 108, 111, 97, 116, 45, 98, 105, 110]
+
+@ public
+const u8 lower_FP_SCRATCH0 = 8
+
+@ public
+const u8 lower_FP_SCRATCH1 = 9
+
+@ public
+const list<u8> Builtin_506 = [115, 115]
+
+@ public
+const list<u8> Builtin_507 = [115, 100]
+
+@ public
+const list<u8> Builtin_508 = [109, 117, 108]
+
+@ public
+const list<u8> Builtin_509 = [100, 105, 118]
+
+@ public
+const list<u8> Builtin_510 = [15, 126]
+
+@ public
+const list<u8> Builtin_511 = [15, 126]
+
+@ public
+const list<u8> Builtin_512 = [102, 109, 97]
+
+@ public
+const u8 lower_FP_SCRATCH2 = 10
+
+@ public
+const list<u8> Builtin_513 = [118, 102, 109, 97, 100, 100, 50, 49, 51, 115, 115]
+
+@ public
+const list<u8> Builtin_514 = [118, 102, 109, 97, 100, 100, 50, 49, 51, 115, 100]
+
+@ public
+const list<u8> Builtin_516 = [46, 76, 115, 104, 49, 50, 56, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_517 = [46, 76, 115, 104, 49, 50, 56, 95, 103, 101, 54, 52]
+
+@ public
+const list<u8> Builtin_520 = [102, 108, 111, 97, 116, 45, 99, 109, 112]
+
+@ public
+const list<u8> Builtin_521 = [15, 46]
+
+@ public
+const list<u8> Builtin_522 = [15, 46]
+
+@ public
+const list<u8> Builtin_523 = [117, 99, 111, 109, 105, 115, 115]
+
+@ public
+const list<u8> Builtin_524 = [117, 99, 111, 109, 105, 115, 100]
+
+@ public
+const list<u8> Builtin_527 = [46, 76, 118, 115, 101, 108, 95, 102, 97, 108, 115, 101]
+
+@ public
+const list<u8> Builtin_528 = [46, 76, 118, 115, 101, 108, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_533 = [99, 111, 110, 118, 101, 114, 116]
+
+@ public
+const list<u8> Builtin_534 = [99, 118, 116, 115, 105, 50, 115, 115]
+
+@ public
+const list<u8> Builtin_535 = [99, 118, 116, 115, 105, 50, 115, 100]
+
+@ public
+const list<u8> Builtin_536 = [15, 42]
+
+@ public
+const list<u8> enc_cvtsi2fp_i64_Builtin = [15, 42]
+
+@ public
+const list<u8> Builtin_537 = [9]
+
+@ public
+const list<u8> Builtin_539 = [46, 76, 117, 50, 102, 95, 104, 105, 103, 104]
+
+@ public
+const list<u8> Builtin_540 = [46, 76, 117, 50, 102, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_541 = [15, 90]
+
+@ public
+const list<u8> enc_cvtss2sd_Builtin = [15, 90]
+
+@ public
+const list<u8> Builtin_542 = [102, 108, 111, 97, 116, 45, 116, 111, 45, 105, 110, 116]
+
+@ public
+const list<u8> Builtin_543 = [15, 58, 11]
+
+@ public
+const list<u8> enc_roundsd_Builtin = [15, 58, 11]
+
+@ public
+const list<u8> Builtin_544 = [46, 76, 102, 50, 105, 95, 111, 107, 95, 108, 111]
+
+@ public
+const list<u8> Builtin_545 = [46, 76, 102, 50, 105, 95, 111, 107, 95, 104, 105]
+
+@ public
+const list<u8> Builtin_546 = [46, 76, 102, 50, 105, 95, 116, 114, 97, 112]
+
+@ public
+const list<u8> Builtin_548 = [46, 76, 102, 50, 117, 54, 52, 95, 98, 105, 103]
+
+@ public
+const list<u8> Builtin_549 = [46, 76, 102, 50, 117, 54, 52, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_550 = [15, 44]
+
+@ public
+const list<u8> enc_cvttsd2si_i64_Builtin = [15, 44]
+
+@ public
+const list<u8> enc_cvtsd2ss_Builtin = [15, 90]
+
+@ public
+const list<u8> Builtin_552 = [98, 105, 116, 99, 97, 115, 116]
+
+@ public
+const list<u8> Builtin_557 = [11]
+
+@ public
+const list<u8> Builtin_559 = [46, 76, 105, 49, 50, 56, 116, 111, 102, 95, 112, 111, 115]
+
+@ public
+const list<u8> Builtin_560 = [46, 76, 105, 49, 50, 56, 116, 111, 102, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_561 = [46, 76, 117, 49, 50, 56, 116, 111, 102, 95, 115, 109, 97, 108, 108]
+
+@ public
+const list<u8> Builtin_562 = [46, 76, 117, 49, 50, 56, 116, 111, 102, 95, 115, 104]
+
+@ public
+const list<u8> Builtin_563 = [46, 76, 117, 49, 50, 56, 116, 111, 102, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_564 = [46, 76, 117, 54, 52, 116, 111, 102, 95, 115]
+
+@ public
+const list<u8> Builtin_565 = [46, 76, 117, 54, 52, 116, 111, 102, 95, 100]
+
+@ public
+const list<u8> Builtin_571 = [46, 76, 102, 116, 111, 105, 49, 50, 56, 95, 116, 114, 97, 112]
+
+@ public
+const list<u8> Builtin_572 = [46, 76, 102, 116, 111, 105, 49, 50, 56, 95, 102, 105, 110]
+
+@ public
+const list<u8> Builtin_573 = [46, 76, 102, 116, 111, 105, 49, 50, 56, 95, 108, 111, 111, 107]
+
+@ public
+const list<u8> Builtin_574 = [46, 76, 102, 116, 111, 105, 49, 50, 56, 95, 104, 105, 111, 107]
+
+@ public
+const list<u8> Builtin_575 = [46, 76, 102, 116, 111, 105, 49, 50, 56, 95, 115, 109, 97, 108, 108]
+
+@ public
+const list<u8> Builtin_576 = [46, 76, 102, 116, 111, 105, 49, 50, 56, 95, 100, 111, 110, 101]
+
+@ public
+const list<u8> Builtin_577 = [46, 76, 102, 116, 111, 105, 49, 50, 56, 95, 112, 111, 115]
+
+@ public
+const list<u8> Builtin_579 = [46, 76, 102, 50, 117, 54, 52, 95, 115]
+
+@ public
+const list<u8> Builtin_580 = [46, 76, 102, 50, 117, 54, 52, 95, 100]
+
+@ public
+const list<u8> Builtin_582 = [105, 110, 116, 101, 114, 110, 97, 108, 32, 101, 114, 114, 111, 114, 58, 32, 101, 110, 116, 101, 114, 101, 100, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101, 32, 99, 111, 100, 101, 58, 32, 110, 111, 110, 45, 112, 114, 111, 109, 111, 116, 101, 100, 32, 83, 116, 97, 99, 107, 65, 100, 100, 114, 32, 109, 117, 115, 116, 32, 104, 97, 118, 101, 32, 115, 116, 97, 99, 107, 32, 111, 102, 102, 115, 101, 116]
+
+@ public
+const list<u8> Builtin_584 = [109, 101, 109, 45, 115, 105, 122, 101]
+
+@ public
+const list<u8> Builtin_586 = [15, 174, 240]
+
+@ public
+const list<u8> enc_mfence_Builtin = [15, 174, 240]
+
+@ public
+const list<u8> Builtin_587 = [32, 32, 32, 32, 109, 102, 101, 110, 99, 101]
+
+@ public
+const list<u8> Builtin_588 = [243, 164]
+
+@ public
+const list<u8> enc_rep_movsb_Builtin = [243, 164]
+
+@ public
+const list<u8> Builtin_589 = [32, 32, 32, 32, 114, 101, 112, 32, 109, 111, 118, 115, 98]
+
+@ public
+const list<u8> Builtin_590 = [243, 170]
+
+@ public
+const list<u8> enc_rep_stosb_Builtin = [243, 170]
+
+@ public
+const list<u8> Builtin_591 = [32, 32, 32, 32, 114, 101, 112, 32, 115, 116, 111, 115, 98]
+
+@ public
+const list<u8> Builtin_593 = [99, 97, 108, 108, 45, 97, 114, 103, 115]
+
+@ public
+const list<u8> SYSV_GPR_ARGS = [7, 6, 2, 1, 8, 9]
+
+@ public
+const list<u8> Builtin_594 = [102, 108, 111, 97, 116, 32, 97, 114, 103, 32, 108, 111, 99, 32, 109, 97, 116, 99, 104, 101, 115, 32, 102, 108, 111, 97, 116, 32, 116, 121]
+
+@ public
+const list<u8> lower_store_call_results_RET_GPRS = [0, 2, 1]
+
+@ public
+const list<u8> Builtin_597 = [97, 116, 111, 109, 105, 99, 45, 105, 49, 50, 56]
+
+@ public
+const list<u8> Builtin_598 = [105, 49, 50, 56, 32, 97, 116, 111, 109, 105, 99, 32, 108, 111, 97, 100, 32, 110, 111, 116, 32, 121, 101, 116, 32, 115, 117, 112, 112, 111, 114, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_599 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 97, 116, 111, 109, 105, 99, 32, 115, 116, 111, 114, 101, 32, 104, 97, 115, 32, 118, 97, 108]
+
+@ public
+const list<u8> Builtin_602 = [105, 49, 50, 56, 32, 97, 116, 111, 109, 105, 99, 32, 115, 116, 111, 114, 101, 32, 110, 111, 116, 32, 121, 101, 116, 32, 115, 117, 112, 112, 111, 114, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_604 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 97, 116, 111, 109, 105, 99, 32, 97, 100, 100, 32, 104, 97, 115, 32, 118, 97, 108]
+
+@ public
+const list<u8> Builtin_605 = [15, 192]
+
+@ public
+const list<u8> enc_lock_xadd_Builtin = [15, 192]
+
+@ public
+const list<u8> Builtin_606 = [102, 240]
+
+@ public
+const list<u8> Builtin_607 = [102, 240]
+
+@ public
+const list<u8> Builtin_608 = [15, 193]
+
+@ public
+const list<u8> Builtin_609 = [15, 193]
+
+@ public
+const list<u8> Builtin_610 = [15, 193]
+
+@ public
+const list<u8> Builtin_611 = [15, 193]
+
+@ public
+const list<u8> Builtin_613 = [105, 49, 50, 56, 32, 97, 116, 111, 109, 105, 99, 32, 97, 100, 100, 32, 110, 111, 116, 32, 121, 101, 116, 32, 115, 117, 112, 112, 111, 114, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_615 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 97, 116, 111, 109, 105, 99, 32, 120, 99, 104, 103, 32, 104, 97, 115, 32, 118, 97, 108]
+
+@ public
+const list<u8> Builtin_617 = [105, 49, 50, 56, 32, 97, 116, 111, 109, 105, 99, 32, 120, 99, 104, 103, 32, 110, 111, 116, 32, 121, 101, 116, 32, 115, 117, 112, 112, 111, 114, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_619 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 97, 116, 111, 109, 105, 99, 32, 99, 109, 112, 120, 99, 104, 103, 32, 104, 97, 115, 32, 118, 97, 108]
+
+@ public
+const list<u8> Builtin_620 = [118, 97, 108, 105, 100, 97, 116, 101, 100, 32, 97, 116, 111, 109, 105, 99, 32, 99, 109, 112, 120, 99, 104, 103, 32, 104, 97, 115, 32, 101, 120, 112, 101, 99, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_621 = [15, 176]
+
+@ public
+const list<u8> enc_lock_cmpxchg_Builtin = [15, 176]
+
+@ public
+const list<u8> Builtin_622 = [102, 240]
+
+@ public
+const list<u8> Builtin_623 = [15, 177]
+
+@ public
+const list<u8> Builtin_624 = [15, 177]
+
+@ public
+const list<u8> Builtin_625 = [15, 177]
+
+@ public
+const list<u8> Builtin_626 = [15, 177]
+
+@ public
+const list<u8> Builtin_628 = [105, 49, 50, 56, 32, 97, 116, 111, 109, 105, 99, 32, 99, 109, 112, 120, 99, 104, 103, 32, 110, 111, 116, 32, 121, 101, 116, 32, 115, 117, 112, 112, 111, 114, 116, 101, 100]
+
+@ public
+const list<u8> Builtin_630 = [109, 97, 110, 121, 45, 114, 101, 116, 117, 114, 110, 115]
+
+@ public
+const list<u8> Builtin_632 = [109, 117, 108, 116, 105, 112, 108, 101, 32, 109, 97, 105, 110, 32, 101, 110, 116, 114, 105, 101, 115, 32, 105, 110, 32, 76, 73, 82, 32, 112, 114, 111, 103, 114, 97, 109]
+
+@ public
+const list<u8> Builtin_633 = [115, 101, 99, 116, 105, 111, 110]
+
+@ public
+class Tuple2_u8_u64 {
+    mut u8 f0 = 0
+    mut u64 f1 = 0
+}
+
+@ public
+class Tuple1_string {
+    mut string f0 = ""
+}
+
+@ public
+class Tuple3_u32_u32_u32 {
+    mut u32 f0 = 0
+    mut u32 f1 = 0
+    mut u32 f2 = 0
+}
+
+@ public
+class Tuple2_u64_u64 {
+    mut u64 f0 = 0
+    mut u64 f1 = 0
+}
+
+@ public
+class Tuple1_DefinedSymbol {
+    mut DefinedSymbol f0
+}
+
+@ public
+class Tuple2_u16_u8 {
+    mut u16 f0 = 0
+    mut u8 f1 = 0
+}
+
+@ public
+class Tuple2_u16_u16 {
+    mut u16 f0 = 0
+    mut u16 f1 = 0
+}
+
+@ public
+class Tuple2_SectionSpec_u32 {
+    mut SectionSpec f0
+    mut u32 f1 = 0
+}
+
+@ public
+class Tuple2_Tuple2_SectionSpec_u32_u64 {
+    let Tuple2_SectionSpec_u32 f0
+    mut u64 f1 = 0
+}
+
+@ public
+class Tuple1_DefinedSymbol_2 {
+    mut DefinedSymbol_2 f0
+}
+
+@ public
+class Tuple2_u32_string {
+    mut u32 f0 = 0
+    mut string f1 = ""
+}
+
+@ public
+class Tuple1_u32 {
+    mut u32 f0 = 0
+}
+
+@ public
+class Tuple3_list_u8__list_TextReloc__string {
+    mut list<u8> f0 = []
+    mut list<TextReloc> f1 = []
+    mut string f2 = ""
+}
+
+@ public
+class Tuple1_u8 {
+    mut u8 f0 = 0
+}
+
+@ public
+class Tuple1_types_Ty {
+    mut types.Ty f0
+}
+
+@ public
+class Tuple4_string_string_string_i32 {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut string f2 = ""
+    mut i32 f3 = 0
+}
+
+@ public
+class Tuple3_string_string_u16 {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut u16 f2 = 0
+}
+
+@ public
+class Tuple2_string_string {
+    mut string f0 = ""
+    mut string f1 = ""
+}
+
+@ public
+class Tuple2_u8_string {
+    mut u8 f0 = 0
+    mut string f1 = ""
+}
+
+@ public
+class Tuple2_u8_u16 {
+    mut u8 f0 = 0
+    mut u16 f1 = 0
+}
+
+@ public
+class Tuple3_u8_u16_u8 {
+    mut u8 f0 = 0
+    mut u16 f1 = 0
+    mut u8 f2 = 0
+}
+
+@ public
+class Tuple4_u32_u32_string_string {
+    mut u32 f0 = 0
+    mut u32 f1 = 0
+    mut string f2 = ""
+    mut string f3 = ""
+}
+
+@ public
+class Tuple4_string_string_string_u32 {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut string f2 = ""
+    mut u32 f3 = 0
+}
+
+@ public
+class Tuple2_u8_u8 {
+    mut u8 f0 = 0
+    mut u8 f1 = 0
+}
+
+@ public
+class Tuple4_string_string_u16_string {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut u16 f2 = 0
+    mut string f3 = ""
+}
+
+@ public
+class Tuple1_u16 {
+    mut u16 f0 = 0
+}
+
+@ public
+class Tuple2_string_u64 {
+    mut string f0 = ""
+    mut u64 f1 = 0
+}
+
+@ public
+class Tuple2_AllocPlan_LocalFoldInfo {
+    mut AllocPlan f0
+    mut LocalFoldInfo f1
+}
+
+@ public
+class Tuple2_ir_ValBinding_ArgLoc {
+    mut ir.ValBinding f0
+    mut ArgLoc f1
+}
+
+@ public
+class Tuple2_u64_int {
+    mut u64 f0 = 0
+    mut int f1 = 0
+}
+
+@ public
+class Tuple2_set_int__map_int__int_ {
+    mut set<int> f0 = empty
+    mut map<int, int> f1 = empty
+}
+
+@ public
+class Tuple4_int_u64_int_types_Ty {
+    mut int f0 = 0
+    mut u64 f1 = 0
+    mut int f2 = 0
+    mut types.Ty f3
+}
+
+@ public
+class Tuple2_u64_ir_Inst {
+    mut u64 f0 = 0
+    mut ir.Inst f1
+}
+
+@ public
+class Tuple3_u64_int_types_Ty {
+    mut u64 f0 = 0
+    mut int f1 = 0
+    mut types.Ty f2
+}
+
+@ public
+class Tuple2_int_list_Tuple4_int_u64_int_types_Ty_ {
+    mut int f0 = 0
+    mut list<Tuple4_int_u64_int_types_Ty> f1 = []
+}
+
+@ public
+class Tuple1_ir_Block {
+    mut ir.Block f0
+}
+
+@ public
+class Tuple1_ir_SwitchCase {
+    mut ir.SwitchCase f0
+}
+
+@ public
+class Tuple1_program_StackSlot {
+    mut program.StackSlot f0
+}
+
+@ public
+class Tuple1_ir_Inst {
+    mut ir.Inst f0
+}
+
+@ public
+class Tuple1_int {
+    mut int f0 = 0
+}
+
+@ public
+class Tuple3_int_types_Ty_bool {
+    mut int f0 = 0
+    mut types.Ty f1
+    mut bool f2 = false
+}
+
+@ public
+class Tuple1_Tuple3_int_types_Ty_bool {
+    let Tuple3_int_types_Ty_bool f0
+}
+
+@ public
+class Tuple2_int_____none_i32_____none {
+    mut int ∪ none f0 = null
+    mut i32 ∪ none f1 = null
+}
+
+@ public
+class Tuple2_i32_____none_int_____none {
+    mut i32 ∪ none f0 = null
+    mut int ∪ none f1 = null
+}
+
+@ public
+class Tuple2_u64_bool {
+    mut u64 f0 = 0
+    mut bool f1 = false
+}
+
+@ public
+class Tuple1_ir_ValBinding {
+    mut ir.ValBinding f0
+}
+
+@ public
+class Tuple3_int_int_types_Ty {
+    mut int f0 = 0
+    mut int f1 = 0
+    mut types.Ty f2
+}
+
+@ public
+class Tuple2_u64_ir_Block {
+    mut u64 f0 = 0
+    mut ir.Block f1
+}
+
+@ public
+class Tuple2_Tuple3_int_int_types_Ty_____none_Tuple3_int_int_types_Ty_____none {
+    mut Tuple3_int_int_types_Ty ∪ none f0 = null
+    mut Tuple3_int_int_types_Ty ∪ none f1 = null
+}
+
+@ public
+class Tuple2_int_int {
+    mut int f0 = 0
+    mut int f1 = 0
+}
+
+@ public
+class Tuple2_Tuple2_int_int_types_Ty {
+    let Tuple2_int_int f0
+    mut types.Ty f1
+}
+
+@ public
+class Tuple2_int_u32 {
+    mut int f0 = 0
+    mut u32 f1 = 0
+}
+
+@ public
+class Tuple2_list_ir_Inst__map_int__int_ {
+    mut list<ir.Inst> f0 = []
+    mut map<int, int> f1 = empty
+}
+
+@ public
+class Tuple1_set_int_ {
+    mut set<int> f0 = empty
+}
+
+@ public
+class Tuple3_u32_types_Ty_map_int__types_Ty_ {
+    mut u32 f0 = 0
+    mut types.Ty f1
+    mut map<int, types.Ty> f2 = empty
+}
+
+@ public
+class Tuple1_Tuple2_u64_ir_Inst {
+    let Tuple2_u64_ir_Inst f0
+}
+
+@ public
+class Tuple1_u64 {
+    mut u64 f0 = 0
+}
+
+@ public
+class Tuple2_int_i32 {
+    mut int f0 = 0
+    mut i32 f1 = 0
+}
+
+@ public
+class Tuple3_int_int_u32 {
+    mut int f0 = 0
+    mut int f1 = 0
+    mut u32 f2 = 0
+}
+
+@ public
+class Tuple6_int_int_u32_int_int_int {
+    mut int f0 = 0
+    mut int f1 = 0
+    mut u32 f2 = 0
+    mut int f3 = 0
+    mut int f4 = 0
+    mut int f5 = 0
+}
+
+@ public
+class Tuple2_int_Tuple6_int_int_u32_int_int_int {
+    mut int f0 = 0
+    let Tuple6_int_int_u32_int_int_int f1
+}
+
+@ public
+class Tuple7_u64_int_int_int_int_int_int {
+    mut u64 f0 = 0
+    mut int f1 = 0
+    mut int f2 = 0
+    mut int f3 = 0
+    mut int f4 = 0
+    mut int f5 = 0
+    mut int f6 = 0
+}
+
+@ public
+class Tuple2_u64_Tuple7_u64_int_int_int_int_int_int {
+    mut u64 f0 = 0
+    let Tuple7_u64_int_int_int_int_int_int f1
+}
+
+@ public
+class Tuple4_int_int_int_int {
+    mut int f0 = 0
+    mut int f1 = 0
+    mut int f2 = 0
+    mut int f3 = 0
+}
+
+@ public
+class Tuple2_int_____none_int_____none {
+    mut int ∪ none f0 = null
+    mut int ∪ none f1 = null
+}
+
+@ public
+class Tuple3_ir_CmpOp_int_i32 {
+    mut ir.CmpOp f0
+    mut int f1 = 0
+    mut i32 f2 = 0
+}
+
+@ public
+class Tuple1_Tuple7_u64_int_int_int_int_int_int {
+    let Tuple7_u64_int_int_int_int_int_int f0
+}
+
+@ public
+class Tuple1_Tuple2_int_int {
+    let Tuple2_int_int f0
+}
+
+@ public
+class Tuple2_types_Ty_u64 {
+    mut types.Ty f0
+    mut u64 f1 = 0
+}
+
+@ public
+class Tuple2_ir_Op_types_Ty {
+    mut ir.Op f0
+    mut types.Ty f1
+}
+
+@ public
+class Tuple2_int_types_Ty {
+    mut int f0 = 0
+    mut types.Ty f1
+}
+
+@ public
+class Tuple2_int_SlotLoc {
+    mut int f0 = 0
+    mut SlotLoc f1
+}
+
+@ public
+class Tuple1_Tuple2_int_u32 {
+    let Tuple2_int_u32 f0
+}
+
+@ public
+class Tuple2_int_ValLoc {
+    mut int f0 = 0
+    mut ValLoc f1
+}
+
+@ public
+class Tuple2_int_Imm12 {
+    mut int f0 = 0
+    mut Imm12 f1
+}
+
+@ public
+class Tuple1_Tuple2_int_Imm12 {
+    let Tuple2_int_Imm12 f0
+}
+
+@ public
+class Tuple2_Tuple2_u64_int_u8 {
+    let Tuple2_u64_int f0
+    mut u8 f1 = 0
+}
+
+@ public
+class Tuple4_int_u64_map_int__u64__map_int__u64_ {
+    mut int f0 = 0
+    mut u64 f1 = 0
+    mut map<int, u64> f2 = empty
+    mut map<int, u64> f3 = empty
+}
+
+@ public
+class Tuple2_int_u64 {
+    mut int f0 = 0
+    mut u64 f1 = 0
+}
+
+@ public
+class Tuple3_u64_u64_int {
+    mut u64 f0 = 0
+    mut u64 f1 = 0
+    mut int f2 = 0
+}
+
+@ public
+class Tuple3_u64_u8_int {
+    mut u64 f0 = 0
+    mut u8 f1 = 0
+    mut int f2 = 0
+}
+
+@ public
+class Tuple2_Tuple2_u64_int_Tuple2_u64_int {
+    let Tuple2_u64_int f0
+    let Tuple2_u64_int f1
+}
+
+@ public
+class Tuple1_list_u64_ {
+    mut list<u64> f0 = []
+}
+
+@ public
+class Tuple1_Tuple2_int_u64 {
+    let Tuple2_int_u64 f0
+}
+
+@ public
+class Tuple1_Tuple3_u64_u64_int {
+    let Tuple3_u64_u64_int f0
+}
+
+@ public
+class Tuple2_string_u32 {
+    mut string f0 = ""
+    mut u32 f1 = 0
+}
+
+@ public
+class Tuple3_string_string_u8 {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut u8 f2 = 0
+}
+
+@ public
+class Tuple1_Tuple2_u64_int {
+    let Tuple2_u64_int f0
+}
+
+@ public
+class Tuple2_ir_SwitchCase_string {
+    mut ir.SwitchCase f0
+    mut string f1 = ""
+}
+
+@ public
+class Tuple2_u32_u32 {
+    mut u32 f0 = 0
+    mut u32 f1 = 0
+}
+
+@ public
+class Tuple2_int_ir_ValBinding {
+    mut int f0 = 0
+    mut ir.ValBinding f1
+}
+
+@ public
+class Tuple2_ValLoc_ValLoc {
+    mut ValLoc f0
+    mut ValLoc f1
+}
+
+@ public
+class Tuple1_Tuple2_u32_u32 {
+    let Tuple2_u32_u32 f0
+}
+
+@ public
+class Tuple3_u8_string_u32 {
+    mut u8 f0 = 0
+    mut string f1 = ""
+    mut u32 f2 = 0
+}
+
+@ public
+class Tuple3_string_string_string {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut string f2 = ""
+}
+
+@ public
+class Tuple2_int_u8 {
+    mut int f0 = 0
+    mut u8 f1 = 0
+}
+
+@ public
+class Tuple2_bool_Cond {
+    mut bool f0 = false
+    mut Cond f1
+}
+
+@ public
+class Tuple4_string_string_string_string {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut string f2 = ""
+    mut string f3 = ""
+}
+
+@ public
+class Tuple1_ir_Constant {
+    mut ir.Constant f0
+}
+
+@ public
+class Tuple2_ir_IntOvfOp_types_Ty {
+    mut ir.IntOvfOp f0
+    mut types.Ty f1
+}
+
+@ public
+class Tuple2_bool_bool {
+    mut bool f0 = false
+    mut bool f1 = false
+}
+
+@ public
+class Tuple2_string_u8 {
+    mut string f0 = ""
+    mut u8 f1 = 0
+}
+
+@ public
+class Tuple3_u8_u8_u8 {
+    mut u8 f0 = 0
+    mut u8 f1 = 0
+    mut u8 f2 = 0
+}
+
+@ public
+class Tuple2_ir_IntSatOp_types_Ty {
+    mut ir.IntSatOp f0
+    mut types.Ty f1
+}
+
+@ public
+class Tuple2_i64_i64 {
+    mut i64 f0 = 0
+    mut i64 f1 = 0
+}
+
+@ public
+class Tuple2_Cond_Cond {
+    mut Cond f0
+    mut Cond f1
+}
+
+@ public
+class Tuple2_types_Ty_types_Ty {
+    mut types.Ty f0
+    mut types.Ty f1
+}
+
+@ public
+class Tuple3_f64_f64_bool {
+    mut f64 f0 = 0.0
+    mut f64 f1 = 0.0
+    mut bool f2 = false
+}
+
+@ public
+class Tuple3_ir_ConvertOp_types_Ty_types_Ty {
+    mut ir.ConvertOp f0
+    mut types.Ty f1
+    mut types.Ty f2
+}
+
+@ public
+class Tuple2_int_ArgLoc {
+    mut int f0 = 0
+    mut ArgLoc f1
+}
+
+@ public
+class Tuple3_u32_string_Width {
+    mut u32 f0 = 0
+    mut string f1 = ""
+    mut Width f2
+}
+
+@ public
+class Tuple5_string_string_string_string_u8 {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut string f2 = ""
+    mut string f3 = ""
+    mut u8 f4 = 0
+}
+
+@ public
+class Tuple3_list_u8__list_TextReloc_2__string {
+    mut list<u8> f0 = []
+    mut list<TextReloc_2> f1 = []
+    mut string f2 = ""
+}
+
+@ public
+class Tuple3_string_string_i32 {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut i32 f2 = 0
+}
+
+@ public
+class Tuple2_string_i64 {
+    mut string f0 = ""
+    mut i64 f1 = 0
+}
+
+@ public
+class Tuple1_Tuple2_int_i32 {
+    let Tuple2_int_i32 f0
+}
+
+@ public
+class Tuple3_string_u8_i32 {
+    mut string f0 = ""
+    mut u8 f1 = 0
+    mut i32 f2 = 0
+}
+
+@ public
+class Tuple3_string_i32_u8 {
+    mut string f0 = ""
+    mut i32 f1 = 0
+    mut u8 f2 = 0
+}
+
+@ public
+class Tuple3_string_u8_string {
+    mut string f0 = ""
+    mut u8 f1 = 0
+    mut string f2 = ""
+}
+
+@ public
+class Tuple2_bool_enc_Cond {
+    mut bool f0 = false
+    mut enc_Cond f1
+}
+
+@ public
+class Tuple2_int_enc_Cond {
+    mut int f0 = 0
+    mut enc_Cond f1
+}
+
+@ public
+class Tuple4_string_string_u8_u8 {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut u8 f2 = 0
+    mut u8 f3 = 0
+}
+
+@ public
+class Tuple4_string_u8_u8_u8 {
+    mut string f0 = ""
+    mut u8 f1 = 0
+    mut u8 f2 = 0
+    mut u8 f3 = 0
+}
+
+@ public
+class Tuple2_string_i8 {
+    mut string f0 = ""
+    mut i8 f1 = 0
+}
+
+@ public
+class Tuple3_string_u8_u8 {
+    mut string f0 = ""
+    mut u8 f1 = 0
+    mut u8 f2 = 0
+}
+
+@ public
+class Tuple2_enc_Cond_enc_Cond {
+    mut enc_Cond f0
+    mut enc_Cond f1
+}
+
+@ public
+union Cond {
+    Eq,
+    Ne,
+    Cs,
+    Cc,
+    Mi,
+    Pl,
+    Vs,
+    Vc,
+    Hi,
+    Ls,
+    Ge,
+    Lt,
+    Gt,
+    Le
+}
+
+@ public
+fn mk_Cond_Eq() → Cond {
+    return variant Cond.Eq
+}
+
+@ public
+fn mk_Cond_Ne() → Cond {
+    return variant Cond.Ne
+}
+
+@ public
+fn mk_Cond_Cs() → Cond {
+    return variant Cond.Cs
+}
+
+@ public
+fn mk_Cond_Cc() → Cond {
+    return variant Cond.Cc
+}
+
+@ public
+fn mk_Cond_Mi() → Cond {
+    return variant Cond.Mi
+}
+
+@ public
+fn mk_Cond_Pl() → Cond {
+    return variant Cond.Pl
+}
+
+@ public
+fn mk_Cond_Vs() → Cond {
+    return variant Cond.Vs
+}
+
+@ public
+fn mk_Cond_Vc() → Cond {
+    return variant Cond.Vc
+}
+
+@ public
+fn mk_Cond_Hi() → Cond {
+    return variant Cond.Hi
+}
+
+@ public
+fn mk_Cond_Ls() → Cond {
+    return variant Cond.Ls
+}
+
+@ public
+fn mk_Cond_Ge() → Cond {
+    return variant Cond.Ge
+}
+
+@ public
+fn mk_Cond_Lt() → Cond {
+    return variant Cond.Lt
+}
+
+@ public
+fn mk_Cond_Gt() → Cond {
+    return variant Cond.Gt
+}
+
+@ public
+fn mk_Cond_Le() → Cond {
+    return variant Cond.Le
+}
+
+@ public
+union FpWidth {
+    F32,
+    F64
+}
+
+@ public
+fn mk_FpWidth_F32() → FpWidth {
+    return variant FpWidth.F32
+}
+
+@ public
+fn mk_FpWidth_F64() → FpWidth {
+    return variant FpWidth.F64
+}
+
+@ public
+union Width {
+    W32,
+    X64
+}
+
+@ public
+fn mk_Width_W32() → Width {
+    return variant Width.W32
+}
+
+@ public
+fn mk_Width_X64() → Width {
+    return variant Width.X64
+}
+
+@ public
+union MemSize {
+    B1,
+    B2,
+    B4,
+    B8
+}
+
+@ public
+fn mk_MemSize_B1() → MemSize {
+    return variant MemSize.B1
+}
+
+@ public
+fn mk_MemSize_B2() → MemSize {
+    return variant MemSize.B2
+}
+
+@ public
+fn mk_MemSize_B4() → MemSize {
+    return variant MemSize.B4
+}
+
+@ public
+fn mk_MemSize_B8() → MemSize {
+    return variant MemSize.B8
+}
+
+@ public
+union LocalFixup {
+    B26 {
+        u64 word_idx
+        string label
+    },
+    BCond19 {
+        u64 word_idx
+        Cond cond
+        string label
+    },
+    Cbz19 {
+        u64 word_idx
+        Width width
+        u8 rt
+        string label
+    },
+    Cbnz19 {
+        u64 word_idx
+        Width width
+        u8 rt
+        string label
+    }
+}
+
+@ public
+fn mk_LocalFixup_B26(u64 word_idx, string label) → LocalFixup {
+    return variant LocalFixup.B26 { word_idx ← word_idx, label ← label }
+}
+
+@ public
+fn mk_LocalFixup_BCond19(u64 word_idx, Cond cond, string label) → LocalFixup {
+    return variant LocalFixup.BCond19 { word_idx ← word_idx, cond ← cond, label ← label }
+}
+
+@ public
+fn mk_LocalFixup_Cbz19(u64 word_idx, Width width, u8 rt, string label) → LocalFixup {
+    return variant LocalFixup.Cbz19 { word_idx ← word_idx, width ← width, rt ← rt, label ← label }
+}
+
+@ public
+fn mk_LocalFixup_Cbnz19(u64 word_idx, Width width, u8 rt, string label) → LocalFixup {
+    return variant LocalFixup.Cbnz19 { word_idx ← word_idx, width ← width, rt ← rt, label ← label }
+}
+
+@ public
+union Arm64RelocKind {
+    Unsigned64,
+    Branch26,
+    Page21,
+    PageOff12
+}
+
+@ public
+fn mk_Arm64RelocKind_Unsigned64() → Arm64RelocKind {
+    return variant Arm64RelocKind.Unsigned64
+}
+
+@ public
+fn mk_Arm64RelocKind_Branch26() → Arm64RelocKind {
+    return variant Arm64RelocKind.Branch26
+}
+
+@ public
+fn mk_Arm64RelocKind_Page21() → Arm64RelocKind {
+    return variant Arm64RelocKind.Page21
+}
+
+@ public
+fn mk_Arm64RelocKind_PageOff12() → Arm64RelocKind {
+    return variant Arm64RelocKind.PageOff12
+}
+
+@ public
+class TextReloc {
+    mut u32 offset = 0
+    mut string symbol = ""
+    mut Arm64RelocKind kind
+}
+
+@ public
+class Emitter {
+    mut list<u32> f_words = []
+    mut list<string> asm = []
+    mut map<string, u64> labels = empty
+    mut list<LocalFixup> fixups = []
+    mut list<TextReloc> relocs = []
+}
+
+@ public
+union OptLevel {
+    None,
+    Basic
+}
+
+@ public
+fn mk_OptLevel_None() → OptLevel {
+    return variant OptLevel.None
+}
+
+@ public
+fn mk_OptLevel_Basic() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+union SectionKind {
+    Text,
+    Const,
+    Data,
+    Bss
+}
+
+@ public
+fn mk_SectionKind_Text() → SectionKind {
+    return variant SectionKind.Text
+}
+
+@ public
+fn mk_SectionKind_Const() → SectionKind {
+    return variant SectionKind.Const
+}
+
+@ public
+fn mk_SectionKind_Data() → SectionKind {
+    return variant SectionKind.Data
+}
+
+@ public
+fn mk_SectionKind_Bss() → SectionKind {
+    return variant SectionKind.Bss
+}
+
+@ public
+class DefinedSymbol {
+    mut string f_name = ""
+    mut SectionKind section
+    mut u64 offset = 0
+    mut bool f_global = false
+}
+
+@ public
+class DataReloc {
+    mut u32 offset = 0
+    mut string symbol = ""
+}
+
+@ public
+class MachOInput {
+    mut list<u8> text = []
+    mut list<u8> const_data = []
+    mut list<u8> data = []
+    mut u32 data_align = 0
+    mut u64 bss_size = 0
+    mut u32 bss_align = 0
+    mut list<DefinedSymbol> symbols = []
+    mut list<TextReloc> text_relocs = []
+    mut list<DataReloc> data_relocs = []
+}
+
+@ public
+class CompiledProgram {
+    mut MachOInput macho
+    mut string asm = ""
+    mut map<int, string> func_symbols = empty
+}
+
+@ public
+class LowerError {
+    mut string feature = ""
+    mut string message = ""
+}
+
+@ public
+class Imm12 {
+    mut u16 imm = 0
+    mut bool shift12 = false
+    mut bool neg = false
+}
+
+@ public
+class LocalFoldInfo {
+    mut map<int, Imm12> imm_consts = empty
+    mut map<int, u8> slot_load_alias = empty
+}
+
+@ public
+union FusedBranch {
+    IntOvf {
+        ir.Inst inst
+        Cond cond
+        int then_bb
+        int else_bb
+    },
+    IntCmp {
+        ir.CmpOp op
+        int lhs
+        int rhs
+        int then_bb
+        int else_bb
+    }
+}
+
+@ public
+fn mk_FusedBranch_IntOvf(ir.Inst inst, Cond cond, int then_bb, int else_bb) → FusedBranch {
+    return variant FusedBranch.IntOvf { inst ← inst, cond ← cond, then_bb ← then_bb, else_bb ← else_bb }
+}
+
+@ public
+fn mk_FusedBranch_IntCmp(ir.CmpOp op, int lhs, int rhs, int then_bb, int else_bb) → FusedBranch {
+    return variant FusedBranch.IntCmp { op ← op, lhs ← lhs, rhs ← rhs, then_bb ← then_bb, else_bb ← else_bb }
+}
+
+@ public
+class lower_LowerError {
+    mut string feature = ""
+    mut string message = ""
+}
+
+@ public
+union Result_CompiledProgram_LowerError {
+    Ok {
+        CompiledProgram f0
+    },
+    Err {
+        LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_CompiledProgram_LowerError_Ok(CompiledProgram f0) → Result_CompiledProgram_LowerError {
+    return variant Result_CompiledProgram_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_CompiledProgram_LowerError_Err(LowerError f0) → Result_CompiledProgram_LowerError {
+    return variant Result_CompiledProgram_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_LowerError_Tuple3_list_u8__list_TextReloc__string {
+    Continue {
+        Tuple3_list_u8__list_TextReloc__string f0
+    },
+    Break {
+        Result_Never_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_Tuple3_list_u8__list_TextReloc__string_Continue(Tuple3_list_u8__list_TextReloc__string f0) → ControlFlow_Result_Never_LowerError_Tuple3_list_u8__list_TextReloc__string {
+    return variant ControlFlow_Result_Never_LowerError_Tuple3_list_u8__list_TextReloc__string.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_Tuple3_list_u8__list_TextReloc__string_Break(Result_Never_LowerError f0) → ControlFlow_Result_Never_LowerError_Tuple3_list_u8__list_TextReloc__string {
+    return variant ControlFlow_Result_Never_LowerError_Tuple3_list_u8__list_TextReloc__string.Break { f0 ← f0 }
+}
+
+@ public
+class lower_cse_non_imm12_consts_Builtin {
+}
+
+@ public
+class Builtin_124 {
+    mut map<int, int> f0 = empty
+}
+
+@ public
+class FrameLayout {
+    mut map<int, u32> slot_offsets = empty
+    mut map<int, u32> val_offsets = empty
+    mut map<int, types.Ty> val_types = empty
+    mut u32 slots_region_bytes = 0
+    mut u32 frame_size = 0
+}
+
+@ public
+union CopyStep {
+    Move {
+        u32 src
+        u32 dst
+    },
+    SaveToScratch {
+        u32 src
+    },
+    RestoreFromScratch {
+        u32 dst
+    }
+}
+
+@ public
+fn mk_CopyStep_Move(u32 src, u32 dst) → CopyStep {
+    return variant CopyStep.Move { src ← src, dst ← dst }
+}
+
+@ public
+fn mk_CopyStep_SaveToScratch(u32 src) → CopyStep {
+    return variant CopyStep.SaveToScratch { src ← src }
+}
+
+@ public
+fn mk_CopyStep_RestoreFromScratch(u32 dst) → CopyStep {
+    return variant CopyStep.RestoreFromScratch { dst ← dst }
+}
+
+@ public
+union ArgLoc {
+    GprReg {
+        u8 f0
+    },
+    GprPair {
+        u8 lo
+        u8 hi
+    },
+    FpReg {
+        u8 f0
+    },
+    Stack {
+        u32 offset
+        types.Ty ty
+    }
+}
+
+@ public
+fn mk_ArgLoc_GprReg(u8 f0) → ArgLoc {
+    return variant ArgLoc.GprReg { f0 ← f0 }
+}
+
+@ public
+fn mk_ArgLoc_GprPair(u8 lo, u8 hi) → ArgLoc {
+    return variant ArgLoc.GprPair { lo ← lo, hi ← hi }
+}
+
+@ public
+fn mk_ArgLoc_FpReg(u8 f0) → ArgLoc {
+    return variant ArgLoc.FpReg { f0 ← f0 }
+}
+
+@ public
+fn mk_ArgLoc_Stack(u32 offset, types.Ty ty) → ArgLoc {
+    return variant ArgLoc.Stack { offset ← offset, ty ← ty }
+}
+
+@ public
+class CallAbiLayout {
+    mut list<ArgLoc> f_args = []
+    mut u8 fp_reg_count = 0
+    mut u32 stack_bytes = 0
+    mut u32 aligned_stack_bytes = 0
+}
+
+@ public
+class RegAllocConfig {
+    mut list<u8> reg_pool = []
+    mut set<u8> callee_saved = empty
+    mut u64 min_ssa_regs = 0
+    mut set<int> elided_vals = empty
+    mut bool alias_promoted_loads = false
+}
+
+@ public
+union ValLoc {
+    Reg {
+        u8 f0
+    },
+    Stack {
+        u32 f0
+    }
+}
+
+@ public
+fn mk_ValLoc_Reg(u8 f0) → ValLoc {
+    return variant ValLoc.Reg { f0 ← f0 }
+}
+
+@ public
+fn mk_ValLoc_Stack(u32 f0) → ValLoc {
+    return variant ValLoc.Stack { f0 ← f0 }
+}
+
+@ public
+union SlotLoc {
+    PromotedReg {
+        u8 f0
+    },
+    Stack {
+        u32 f0
+    }
+}
+
+@ public
+fn mk_SlotLoc_PromotedReg(u8 f0) → SlotLoc {
+    return variant SlotLoc.PromotedReg { f0 ← f0 }
+}
+
+@ public
+fn mk_SlotLoc_Stack(u32 f0) → SlotLoc {
+    return variant SlotLoc.Stack { f0 ← f0 }
+}
+
+@ public
+class AllocPlan {
+    mut map<int, SlotLoc> slot_locs = empty
+    mut map<int, ValLoc> val_locs = empty
+    mut map<int, types.Ty> val_types = empty
+    mut map<int, int> promoted_addr_of = empty
+    mut map<int, u8> slot_load_alias = empty
+    mut list<u8> used_callee_saved = []
+    mut map<int, u64> val_use_counts = empty
+    mut u32 slots_region_bytes = 0
+    mut u32 frame_size = 0
+}
+
+@ public
+class PureArm {
+    mut int join_bb
+    mut list<int> jump_args = []
+    mut Tuple3_int_int_types_Ty ∪ none store
+    mut list<ir.Inst> pure_insts = []
+}
+
+@ public
+union Conversion {
+    OneSided {
+        u64 pred_idx
+        int arm_id
+        int join_bb
+        int cond
+        bool arm_is_then
+        PureArm arm
+    },
+    TwoSidedSlot {
+        u64 pred_idx
+        int then_id
+        int else_id
+        int join_bb
+        int cond
+        PureArm then_arm
+        PureArm else_arm
+    },
+    TwoSidedArgs {
+        u64 pred_idx
+        int then_id
+        int else_id
+        int join_bb
+        int cond
+        list<types.Ty> param_tys
+        PureArm then_arm
+        PureArm else_arm
+    }
+}
+
+@ public
+fn mk_Conversion_OneSided(u64 pred_idx, int arm_id, int join_bb, int cond, bool arm_is_then, PureArm arm) → Conversion {
+    return variant Conversion.OneSided { pred_idx ← pred_idx, arm_id ← arm_id, join_bb ← join_bb, cond ← cond, arm_is_then ← arm_is_then, arm ← arm }
+}
+
+@ public
+fn mk_Conversion_TwoSidedSlot(u64 pred_idx, int then_id, int else_id, int join_bb, int cond, PureArm then_arm, PureArm else_arm) → Conversion {
+    return variant Conversion.TwoSidedSlot { pred_idx ← pred_idx, then_id ← then_id, else_id ← else_id, join_bb ← join_bb, cond ← cond, then_arm ← then_arm, else_arm ← else_arm }
+}
+
+@ public
+fn mk_Conversion_TwoSidedArgs(u64 pred_idx, int then_id, int else_id, int join_bb, int cond, list<types.Ty> param_tys, PureArm then_arm, PureArm else_arm) → Conversion {
+    return variant Conversion.TwoSidedArgs { pred_idx ← pred_idx, then_id ← then_id, else_id ← else_id, join_bb ← join_bb, cond ← cond, param_tys ← param_tys, then_arm ← then_arm, else_arm ← else_arm }
+}
+
+@ public
+class Rotation {
+    mut u64 hdr_idx = 0
+    mut u64 body_idx = 0
+    mut int cond
+    mut int then_bb
+    mut int else_bb
+}
+
+@ public
+class UnrollPlan {
+    mut int body_id
+    mut int exit_bb
+    mut int iv_slot
+    mut int iv_next_val
+    mut int bound_val
+    mut u64 cmp_inst_idx = 0
+}
+
+@ public
+union X86_64RelocKind {
+    Abs64,
+    Pc32,
+    Plt32
+}
+
+@ public
+fn mk_X86_64RelocKind_Abs64() → X86_64RelocKind {
+    return variant X86_64RelocKind.Abs64
+}
+
+@ public
+fn mk_X86_64RelocKind_Pc32() → X86_64RelocKind {
+    return variant X86_64RelocKind.Pc32
+}
+
+@ public
+fn mk_X86_64RelocKind_Plt32() → X86_64RelocKind {
+    return variant X86_64RelocKind.Plt32
+}
+
+@ public
+union SectionKind_2 {
+    Text,
+    Rodata,
+    Data,
+    Bss
+}
+
+@ public
+fn mk_SectionKind_2_Text() → SectionKind_2 {
+    return variant SectionKind_2.Text
+}
+
+@ public
+fn mk_SectionKind_2_Rodata() → SectionKind_2 {
+    return variant SectionKind_2.Rodata
+}
+
+@ public
+fn mk_SectionKind_2_Data() → SectionKind_2 {
+    return variant SectionKind_2.Data
+}
+
+@ public
+fn mk_SectionKind_2_Bss() → SectionKind_2 {
+    return variant SectionKind_2.Bss
+}
+
+@ public
+class DefinedSymbol_2 {
+    mut string f_name = ""
+    mut SectionKind_2 section
+    mut u64 offset = 0
+    mut u64 f_size = 0
+    mut bool f_global = false
+}
+
+@ public
+class TextReloc_2 {
+    mut u64 offset = 0
+    mut string symbol = ""
+    mut X86_64RelocKind kind
+    mut i64 addend = 0
+}
+
+@ public
+class ElfInput {
+    mut list<u8> text = []
+    mut list<u8> rodata = []
+    mut u64 rodata_align = 0
+    mut list<u8> data = []
+    mut u64 data_align = 0
+    mut u64 bss_size = 0
+    mut u64 bss_align = 0
+    mut list<DefinedSymbol_2> symbols = []
+    mut list<TextReloc_2> text_relocs = []
+    mut list<TextReloc_2> data_relocs = []
+}
+
+@ public
+class SectionSpec {
+    mut string f_name = ""
+    mut u32 sh_type = 0
+    mut u64 sh_flags = 0
+    mut u32 sh_link = 0
+    mut u32 sh_info = 0
+    mut u64 sh_addralign = 0
+    mut u64 sh_entsize = 0
+    mut u64 ∪ none sh_size_override
+    mut list<u8> data = []
+}
+
+@ public
+class ElfSym {
+    mut u32 st_name = 0
+    mut u8 st_info = 0
+    mut u8 st_other = 0
+    mut u16 st_shndx = 0
+    mut u64 st_value = 0
+    mut u64 st_size = 0
+}
+
+@ public
+union AssertKind {
+    Eq,
+    Ne,
+    Match
+}
+
+@ public
+fn mk_AssertKind_Eq() → AssertKind {
+    return variant AssertKind.Eq
+}
+
+@ public
+fn mk_AssertKind_Ne() → AssertKind {
+    return variant AssertKind.Ne
+}
+
+@ public
+fn mk_AssertKind_Match() → AssertKind {
+    return variant AssertKind.Match
+}
+
+@ public
+class NListEntry {
+    mut u32 strx = 0
+    mut u8 n_type = 0
+    mut u8 n_sect = 0
+    mut u16 n_desc = 0
+    mut u64 n_value = 0
+}
+
+@ public
+union enc_Width {
+    W32,
+    W64
+}
+
+@ public
+fn mk_enc_Width_W32() → enc_Width {
+    return variant enc_Width.W32
+}
+
+@ public
+fn mk_enc_Width_W64() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+union enc_FpWidth {
+    F32,
+    F64
+}
+
+@ public
+fn mk_enc_FpWidth_F32() → enc_FpWidth {
+    return variant enc_FpWidth.F32
+}
+
+@ public
+fn mk_enc_FpWidth_F64() → enc_FpWidth {
+    return variant enc_FpWidth.F64
+}
+
+@ public
+union enc_MemSize {
+    B1,
+    B2,
+    B4,
+    B8
+}
+
+@ public
+fn mk_enc_MemSize_B1() → enc_MemSize {
+    return variant enc_MemSize.B1
+}
+
+@ public
+fn mk_enc_MemSize_B2() → enc_MemSize {
+    return variant enc_MemSize.B2
+}
+
+@ public
+fn mk_enc_MemSize_B4() → enc_MemSize {
+    return variant enc_MemSize.B4
+}
+
+@ public
+fn mk_enc_MemSize_B8() → enc_MemSize {
+    return variant enc_MemSize.B8
+}
+
+@ public
+union enc_Cond {
+    O,
+    No,
+    B,
+    Ae,
+    E,
+    Ne,
+    Be,
+    A,
+    S,
+    Ns,
+    P,
+    Np,
+    L,
+    Ge,
+    Le,
+    G
+}
+
+@ public
+fn mk_enc_Cond_O() → enc_Cond {
+    return variant enc_Cond.O
+}
+
+@ public
+fn mk_enc_Cond_No() → enc_Cond {
+    return variant enc_Cond.No
+}
+
+@ public
+fn mk_enc_Cond_B() → enc_Cond {
+    return variant enc_Cond.B
+}
+
+@ public
+fn mk_enc_Cond_Ae() → enc_Cond {
+    return variant enc_Cond.Ae
+}
+
+@ public
+fn mk_enc_Cond_E() → enc_Cond {
+    return variant enc_Cond.E
+}
+
+@ public
+fn mk_enc_Cond_Ne() → enc_Cond {
+    return variant enc_Cond.Ne
+}
+
+@ public
+fn mk_enc_Cond_Be() → enc_Cond {
+    return variant enc_Cond.Be
+}
+
+@ public
+fn mk_enc_Cond_A() → enc_Cond {
+    return variant enc_Cond.A
+}
+
+@ public
+fn mk_enc_Cond_S() → enc_Cond {
+    return variant enc_Cond.S
+}
+
+@ public
+fn mk_enc_Cond_Ns() → enc_Cond {
+    return variant enc_Cond.Ns
+}
+
+@ public
+fn mk_enc_Cond_P() → enc_Cond {
+    return variant enc_Cond.P
+}
+
+@ public
+fn mk_enc_Cond_Np() → enc_Cond {
+    return variant enc_Cond.Np
+}
+
+@ public
+fn mk_enc_Cond_L() → enc_Cond {
+    return variant enc_Cond.L
+}
+
+@ public
+fn mk_enc_Cond_Ge() → enc_Cond {
+    return variant enc_Cond.Ge
+}
+
+@ public
+fn mk_enc_Cond_Le() → enc_Cond {
+    return variant enc_Cond.Le
+}
+
+@ public
+fn mk_enc_Cond_G() → enc_Cond {
+    return variant enc_Cond.G
+}
+
+@ public
+union RoundImm {
+    NearestEven,
+    Floor,
+    Ceil,
+    Trunc
+}
+
+@ public
+fn mk_RoundImm_NearestEven() → RoundImm {
+    return variant RoundImm.NearestEven
+}
+
+@ public
+fn mk_RoundImm_Floor() → RoundImm {
+    return variant RoundImm.Floor
+}
+
+@ public
+fn mk_RoundImm_Ceil() → RoundImm {
+    return variant RoundImm.Ceil
+}
+
+@ public
+fn mk_RoundImm_Trunc() → RoundImm {
+    return variant RoundImm.Trunc
+}
+
+@ public
+class BranchFixup {
+    mut u64 patch_offset = 0
+    mut string target_label = ""
+}
+
+@ public
+class enc_Emitter {
+    mut list<u8> bytes = []
+    mut list<string> asm = []
+    mut map<string, u64> labels = empty
+    mut list<BranchFixup> fixups = []
+    mut list<TextReloc_2> relocs = []
+}
+
+@ public
+union lower_OptLevel {
+    None,
+    Basic
+}
+
+@ public
+fn mk_lower_OptLevel_None() → lower_OptLevel {
+    return variant lower_OptLevel.None
+}
+
+@ public
+fn mk_lower_OptLevel_Basic() → lower_OptLevel {
+    return variant lower_OptLevel.Basic
+}
+
+@ public
+class lower_CompiledProgram {
+    mut ElfInput elf
+    mut string asm = ""
+    mut map<int, string> func_symbols = empty
+}
+
+@ public
+class lower_LocalFoldInfo {
+    mut map<int, i32> imm_consts = empty
+    mut map<int, u8> slot_load_alias = empty
+}
+
+@ public
+union lower_FusedBranch {
+    IntOvf {
+        ir.Inst inst
+        enc_Cond cond
+        int then_bb
+        int else_bb
+    },
+    IntCmp {
+        ir.CmpOp op
+        int lhs
+        int rhs
+        int then_bb
+        int else_bb
+    }
+}
+
+@ public
+fn mk_lower_FusedBranch_IntOvf(ir.Inst inst, enc_Cond cond, int then_bb, int else_bb) → lower_FusedBranch {
+    return variant lower_FusedBranch.IntOvf { inst ← inst, cond ← cond, then_bb ← then_bb, else_bb ← else_bb }
+}
+
+@ public
+fn mk_lower_FusedBranch_IntCmp(ir.CmpOp op, int lhs, int rhs, int then_bb, int else_bb) → lower_FusedBranch {
+    return variant lower_FusedBranch.IntCmp { op ← op, lhs ← lhs, rhs ← rhs, then_bb ← then_bb, else_bb ← else_bb }
+}
+
+@ public
+union Result_Never_LowerError {
+    Ok,
+    Err {
+        LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_Never_LowerError_Ok() → Result_Never_LowerError {
+    return variant Result_Never_LowerError.Ok
+}
+
+@ public
+fn mk_Result_Never_LowerError_Err(LowerError f0) → Result_Never_LowerError {
+    return variant Result_Never_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union Result_Tuple3_list_u8__list_TextReloc__string_LowerError {
+    Ok {
+        Tuple3_list_u8__list_TextReloc__string f0
+    },
+    Err {
+        LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_Tuple3_list_u8__list_TextReloc__string_LowerError_Ok(Tuple3_list_u8__list_TextReloc__string f0) → Result_Tuple3_list_u8__list_TextReloc__string_LowerError {
+    return variant Result_Tuple3_list_u8__list_TextReloc__string_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_Tuple3_list_u8__list_TextReloc__string_LowerError_Err(LowerError f0) → Result_Tuple3_list_u8__list_TextReloc__string_LowerError {
+    return variant Result_Tuple3_list_u8__list_TextReloc__string_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union Result_Tuple3_list_u8__list_TextReloc__string_string {
+    Ok {
+        Tuple3_list_u8__list_TextReloc__string f0
+    },
+    Err {
+        string f0
+    }
+}
+
+@ public
+fn mk_Result_Tuple3_list_u8__list_TextReloc__string_string_Ok(Tuple3_list_u8__list_TextReloc__string f0) → Result_Tuple3_list_u8__list_TextReloc__string_string {
+    return variant Result_Tuple3_list_u8__list_TextReloc__string_string.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_Tuple3_list_u8__list_TextReloc__string_string_Err(string f0) → Result_Tuple3_list_u8__list_TextReloc__string_string {
+    return variant Result_Tuple3_list_u8__list_TextReloc__string_string.Err { f0 ← f0 }
+}
+
+@ public
+union Result_Never_string {
+    Ok,
+    Err {
+        string f0
+    }
+}
+
+@ public
+fn mk_Result_Never_string_Ok() → Result_Never_string {
+    return variant Result_Never_string.Ok
+}
+
+@ public
+fn mk_Result_Never_string_Err(string f0) → Result_Never_string {
+    return variant Result_Never_string.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_string_u64 {
+    Continue {
+        u64 f0
+    },
+    Break {
+        Result_Never_string f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_string_u64_Continue(u64 f0) → ControlFlow_Result_Never_string_u64 {
+    return variant ControlFlow_Result_Never_string_u64.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_string_u64_Break(Result_Never_string f0) → ControlFlow_Result_Never_string_u64 {
+    return variant ControlFlow_Result_Never_string_u64.Break { f0 ← f0 }
+}
+
+@ public
+union Result_u64_string {
+    Ok {
+        u64 f0
+    },
+    Err {
+        string f0
+    }
+}
+
+@ public
+fn mk_Result_u64_string_Ok(u64 f0) → Result_u64_string {
+    return variant Result_u64_string.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_u64_string_Err(string f0) → Result_u64_string {
+    return variant Result_u64_string.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_LowerError_void {
+    Continue,
+    Break {
+        Result_Never_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_void_Continue() → ControlFlow_Result_Never_LowerError_void {
+    return variant ControlFlow_Result_Never_LowerError_void.Continue
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_void_Break(Result_Never_LowerError f0) → ControlFlow_Result_Never_LowerError_void {
+    return variant ControlFlow_Result_Never_LowerError_void.Break { f0 ← f0 }
+}
+
+@ public
+union Result_void_LowerError {
+    Ok,
+    Err {
+        LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_void_LowerError_Ok() → Result_void_LowerError {
+    return variant Result_void_LowerError.Ok
+}
+
+@ public
+fn mk_Result_void_LowerError_Err(LowerError f0) → Result_void_LowerError {
+    return variant Result_void_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_LowerError_MemSize {
+    Continue {
+        MemSize f0
+    },
+    Break {
+        Result_Never_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_MemSize_Continue(MemSize f0) → ControlFlow_Result_Never_LowerError_MemSize {
+    return variant ControlFlow_Result_Never_LowerError_MemSize.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_MemSize_Break(Result_Never_LowerError f0) → ControlFlow_Result_Never_LowerError_MemSize {
+    return variant ControlFlow_Result_Never_LowerError_MemSize.Break { f0 ← f0 }
+}
+
+@ public
+union Result_MemSize_LowerError {
+    Ok {
+        MemSize f0
+    },
+    Err {
+        LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_MemSize_LowerError_Ok(MemSize f0) → Result_MemSize_LowerError {
+    return variant Result_MemSize_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_MemSize_LowerError_Err(LowerError f0) → Result_MemSize_LowerError {
+    return variant Result_MemSize_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union Result_i32_string {
+    Ok {
+        i32 f0
+    },
+    Err {
+        string f0
+    }
+}
+
+@ public
+fn mk_Result_i32_string_Ok(i32 f0) → Result_i32_string {
+    return variant Result_i32_string.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_i32_string_Err(string f0) → Result_i32_string {
+    return variant Result_i32_string.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_never_____none_int {
+    Continue {
+        int f0
+    },
+    Break {
+        never ∪ none f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_never_____none_int_Continue(int f0) → ControlFlow_never_____none_int {
+    return variant ControlFlow_never_____none_int.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_never_____none_int_Break(never ∪ none f0) → ControlFlow_never_____none_int {
+    return variant ControlFlow_never_____none_int.Break { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_never_____none_types_Ty {
+    Continue {
+        types.Ty f0
+    },
+    Break {
+        never ∪ none f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_never_____none_types_Ty_Continue(types.Ty f0) → ControlFlow_never_____none_types_Ty {
+    return variant ControlFlow_never_____none_types_Ty.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_never_____none_types_Ty_Break(never ∪ none f0) → ControlFlow_never_____none_types_Ty {
+    return variant ControlFlow_never_____none_types_Ty.Break { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_never_____none_ir_Inst {
+    Continue {
+        ir.Inst f0
+    },
+    Break {
+        never ∪ none f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_never_____none_ir_Inst_Continue(ir.Inst f0) → ControlFlow_never_____none_ir_Inst {
+    return variant ControlFlow_never_____none_ir_Inst.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_never_____none_ir_Inst_Break(never ∪ none f0) → ControlFlow_never_____none_ir_Inst {
+    return variant ControlFlow_never_____none_ir_Inst.Break { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_LowerError_Width {
+    Continue {
+        Width f0
+    },
+    Break {
+        Result_Never_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_Width_Continue(Width f0) → ControlFlow_Result_Never_LowerError_Width {
+    return variant ControlFlow_Result_Never_LowerError_Width.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_Width_Break(Result_Never_LowerError f0) → ControlFlow_Result_Never_LowerError_Width {
+    return variant ControlFlow_Result_Never_LowerError_Width.Break { f0 ← f0 }
+}
+
+@ public
+union Result_Width_LowerError {
+    Ok {
+        Width f0
+    },
+    Err {
+        LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_Width_LowerError_Ok(Width f0) → Result_Width_LowerError {
+    return variant Result_Width_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_Width_LowerError_Err(LowerError f0) → Result_Width_LowerError {
+    return variant Result_Width_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_LowerError_Cond {
+    Continue {
+        Cond f0
+    },
+    Break {
+        Result_Never_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_Cond_Continue(Cond f0) → ControlFlow_Result_Never_LowerError_Cond {
+    return variant ControlFlow_Result_Never_LowerError_Cond.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_Cond_Break(Result_Never_LowerError f0) → ControlFlow_Result_Never_LowerError_Cond {
+    return variant ControlFlow_Result_Never_LowerError_Cond.Break { f0 ← f0 }
+}
+
+@ public
+union Result_Cond_LowerError {
+    Ok {
+        Cond f0
+    },
+    Err {
+        LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_Cond_LowerError_Ok(Cond f0) → Result_Cond_LowerError {
+    return variant Result_Cond_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_Cond_LowerError_Err(LowerError f0) → Result_Cond_LowerError {
+    return variant Result_Cond_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_LowerError_FpWidth {
+    Continue {
+        FpWidth f0
+    },
+    Break {
+        Result_Never_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_FpWidth_Continue(FpWidth f0) → ControlFlow_Result_Never_LowerError_FpWidth {
+    return variant ControlFlow_Result_Never_LowerError_FpWidth.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_LowerError_FpWidth_Break(Result_Never_LowerError f0) → ControlFlow_Result_Never_LowerError_FpWidth {
+    return variant ControlFlow_Result_Never_LowerError_FpWidth.Break { f0 ← f0 }
+}
+
+@ public
+union Result_FpWidth_LowerError {
+    Ok {
+        FpWidth f0
+    },
+    Err {
+        LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_FpWidth_LowerError_Ok(FpWidth f0) → Result_FpWidth_LowerError {
+    return variant Result_FpWidth_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_FpWidth_LowerError_Err(LowerError f0) → Result_FpWidth_LowerError {
+    return variant Result_FpWidth_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union Result_lower_CompiledProgram_lower_LowerError {
+    Ok {
+        lower_CompiledProgram f0
+    },
+    Err {
+        lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_lower_CompiledProgram_lower_LowerError_Ok(lower_CompiledProgram f0) → Result_lower_CompiledProgram_lower_LowerError {
+    return variant Result_lower_CompiledProgram_lower_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_lower_CompiledProgram_lower_LowerError_Err(lower_LowerError f0) → Result_lower_CompiledProgram_lower_LowerError {
+    return variant Result_lower_CompiledProgram_lower_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union Result_Never_lower_LowerError {
+    Ok,
+    Err {
+        lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_Never_lower_LowerError_Ok() → Result_Never_lower_LowerError {
+    return variant Result_Never_lower_LowerError.Ok
+}
+
+@ public
+fn mk_Result_Never_lower_LowerError_Err(lower_LowerError f0) → Result_Never_lower_LowerError {
+    return variant Result_Never_lower_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_lower_LowerError_Tuple3_list_u8__list_TextReloc_2__string {
+    Continue {
+        Tuple3_list_u8__list_TextReloc_2__string f0
+    },
+    Break {
+        Result_Never_lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_Tuple3_list_u8__list_TextReloc_2__string_Continue(Tuple3_list_u8__list_TextReloc_2__string f0) → ControlFlow_Result_Never_lower_LowerError_Tuple3_list_u8__list_TextReloc_2__string {
+    return variant ControlFlow_Result_Never_lower_LowerError_Tuple3_list_u8__list_TextReloc_2__string.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_Tuple3_list_u8__list_TextReloc_2__string_Break(Result_Never_lower_LowerError f0) → ControlFlow_Result_Never_lower_LowerError_Tuple3_list_u8__list_TextReloc_2__string {
+    return variant ControlFlow_Result_Never_lower_LowerError_Tuple3_list_u8__list_TextReloc_2__string.Break { f0 ← f0 }
+}
+
+@ public
+union Result_Tuple3_list_u8__list_TextReloc_2__string_lower_LowerError {
+    Ok {
+        Tuple3_list_u8__list_TextReloc_2__string f0
+    },
+    Err {
+        lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_Tuple3_list_u8__list_TextReloc_2__string_lower_LowerError_Ok(Tuple3_list_u8__list_TextReloc_2__string f0) → Result_Tuple3_list_u8__list_TextReloc_2__string_lower_LowerError {
+    return variant Result_Tuple3_list_u8__list_TextReloc_2__string_lower_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_Tuple3_list_u8__list_TextReloc_2__string_lower_LowerError_Err(lower_LowerError f0) → Result_Tuple3_list_u8__list_TextReloc_2__string_lower_LowerError {
+    return variant Result_Tuple3_list_u8__list_TextReloc_2__string_lower_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union Result_Tuple3_list_u8__list_TextReloc_2__string_string {
+    Ok {
+        Tuple3_list_u8__list_TextReloc_2__string f0
+    },
+    Err {
+        string f0
+    }
+}
+
+@ public
+fn mk_Result_Tuple3_list_u8__list_TextReloc_2__string_string_Ok(Tuple3_list_u8__list_TextReloc_2__string f0) → Result_Tuple3_list_u8__list_TextReloc_2__string_string {
+    return variant Result_Tuple3_list_u8__list_TextReloc_2__string_string.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_Tuple3_list_u8__list_TextReloc_2__string_string_Err(string f0) → Result_Tuple3_list_u8__list_TextReloc_2__string_string {
+    return variant Result_Tuple3_list_u8__list_TextReloc_2__string_string.Err { f0 ← f0 }
+}
+
+@ public
+union Result_i8_string {
+    Ok {
+        i8 f0
+    },
+    Err {
+        string f0
+    }
+}
+
+@ public
+fn mk_Result_i8_string_Ok(i8 f0) → Result_i8_string {
+    return variant Result_i8_string.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_i8_string_Err(string f0) → Result_i8_string {
+    return variant Result_i8_string.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_string_i32 {
+    Continue {
+        i32 f0
+    },
+    Break {
+        Result_Never_string f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_string_i32_Continue(i32 f0) → ControlFlow_Result_Never_string_i32 {
+    return variant ControlFlow_Result_Never_string_i32.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_string_i32_Break(Result_Never_string f0) → ControlFlow_Result_Never_string_i32 {
+    return variant ControlFlow_Result_Never_string_i32.Break { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_lower_LowerError_void {
+    Continue,
+    Break {
+        Result_Never_lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_void_Continue() → ControlFlow_Result_Never_lower_LowerError_void {
+    return variant ControlFlow_Result_Never_lower_LowerError_void.Continue
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_void_Break(Result_Never_lower_LowerError f0) → ControlFlow_Result_Never_lower_LowerError_void {
+    return variant ControlFlow_Result_Never_lower_LowerError_void.Break { f0 ← f0 }
+}
+
+@ public
+union Result_void_lower_LowerError {
+    Ok,
+    Err {
+        lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_void_lower_LowerError_Ok() → Result_void_lower_LowerError {
+    return variant Result_void_lower_LowerError.Ok
+}
+
+@ public
+fn mk_Result_void_lower_LowerError_Err(lower_LowerError f0) → Result_void_lower_LowerError {
+    return variant Result_void_lower_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_lower_LowerError_enc_MemSize {
+    Continue {
+        enc_MemSize f0
+    },
+    Break {
+        Result_Never_lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_enc_MemSize_Continue(enc_MemSize f0) → ControlFlow_Result_Never_lower_LowerError_enc_MemSize {
+    return variant ControlFlow_Result_Never_lower_LowerError_enc_MemSize.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_enc_MemSize_Break(Result_Never_lower_LowerError f0) → ControlFlow_Result_Never_lower_LowerError_enc_MemSize {
+    return variant ControlFlow_Result_Never_lower_LowerError_enc_MemSize.Break { f0 ← f0 }
+}
+
+@ public
+union Result_enc_MemSize_lower_LowerError {
+    Ok {
+        enc_MemSize f0
+    },
+    Err {
+        lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_enc_MemSize_lower_LowerError_Ok(enc_MemSize f0) → Result_enc_MemSize_lower_LowerError {
+    return variant Result_enc_MemSize_lower_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_enc_MemSize_lower_LowerError_Err(lower_LowerError f0) → Result_enc_MemSize_lower_LowerError {
+    return variant Result_enc_MemSize_lower_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_lower_LowerError_bool {
+    Continue {
+        bool f0
+    },
+    Break {
+        Result_Never_lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_bool_Continue(bool f0) → ControlFlow_Result_Never_lower_LowerError_bool {
+    return variant ControlFlow_Result_Never_lower_LowerError_bool.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_bool_Break(Result_Never_lower_LowerError f0) → ControlFlow_Result_Never_lower_LowerError_bool {
+    return variant ControlFlow_Result_Never_lower_LowerError_bool.Break { f0 ← f0 }
+}
+
+@ public
+union Result_bool_lower_LowerError {
+    Ok {
+        bool f0
+    },
+    Err {
+        lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_bool_lower_LowerError_Ok(bool f0) → Result_bool_lower_LowerError {
+    return variant Result_bool_lower_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_bool_lower_LowerError_Err(lower_LowerError f0) → Result_bool_lower_LowerError {
+    return variant Result_bool_lower_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_lower_LowerError_enc_Width {
+    Continue {
+        enc_Width f0
+    },
+    Break {
+        Result_Never_lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_enc_Width_Continue(enc_Width f0) → ControlFlow_Result_Never_lower_LowerError_enc_Width {
+    return variant ControlFlow_Result_Never_lower_LowerError_enc_Width.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_enc_Width_Break(Result_Never_lower_LowerError f0) → ControlFlow_Result_Never_lower_LowerError_enc_Width {
+    return variant ControlFlow_Result_Never_lower_LowerError_enc_Width.Break { f0 ← f0 }
+}
+
+@ public
+union Result_enc_Width_lower_LowerError {
+    Ok {
+        enc_Width f0
+    },
+    Err {
+        lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_enc_Width_lower_LowerError_Ok(enc_Width f0) → Result_enc_Width_lower_LowerError {
+    return variant Result_enc_Width_lower_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_enc_Width_lower_LowerError_Err(lower_LowerError f0) → Result_enc_Width_lower_LowerError {
+    return variant Result_enc_Width_lower_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_lower_LowerError_enc_Cond {
+    Continue {
+        enc_Cond f0
+    },
+    Break {
+        Result_Never_lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_enc_Cond_Continue(enc_Cond f0) → ControlFlow_Result_Never_lower_LowerError_enc_Cond {
+    return variant ControlFlow_Result_Never_lower_LowerError_enc_Cond.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_enc_Cond_Break(Result_Never_lower_LowerError f0) → ControlFlow_Result_Never_lower_LowerError_enc_Cond {
+    return variant ControlFlow_Result_Never_lower_LowerError_enc_Cond.Break { f0 ← f0 }
+}
+
+@ public
+union Result_enc_Cond_lower_LowerError {
+    Ok {
+        enc_Cond f0
+    },
+    Err {
+        lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_enc_Cond_lower_LowerError_Ok(enc_Cond f0) → Result_enc_Cond_lower_LowerError {
+    return variant Result_enc_Cond_lower_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_enc_Cond_lower_LowerError_Err(lower_LowerError f0) → Result_enc_Cond_lower_LowerError {
+    return variant Result_enc_Cond_lower_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_lower_LowerError_enc_FpWidth {
+    Continue {
+        enc_FpWidth f0
+    },
+    Break {
+        Result_Never_lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_enc_FpWidth_Continue(enc_FpWidth f0) → ControlFlow_Result_Never_lower_LowerError_enc_FpWidth {
+    return variant ControlFlow_Result_Never_lower_LowerError_enc_FpWidth.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_enc_FpWidth_Break(Result_Never_lower_LowerError f0) → ControlFlow_Result_Never_lower_LowerError_enc_FpWidth {
+    return variant ControlFlow_Result_Never_lower_LowerError_enc_FpWidth.Break { f0 ← f0 }
+}
+
+@ public
+union Result_enc_FpWidth_lower_LowerError {
+    Ok {
+        enc_FpWidth f0
+    },
+    Err {
+        lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_enc_FpWidth_lower_LowerError_Ok(enc_FpWidth f0) → Result_enc_FpWidth_lower_LowerError {
+    return variant Result_enc_FpWidth_lower_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_enc_FpWidth_lower_LowerError_Err(lower_LowerError f0) → Result_enc_FpWidth_lower_LowerError {
+    return variant Result_enc_FpWidth_lower_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+union ControlFlow_Result_Never_lower_LowerError_u8 {
+    Continue {
+        u8 f0
+    },
+    Break {
+        Result_Never_lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_u8_Continue(u8 f0) → ControlFlow_Result_Never_lower_LowerError_u8 {
+    return variant ControlFlow_Result_Never_lower_LowerError_u8.Continue { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlFlow_Result_Never_lower_LowerError_u8_Break(Result_Never_lower_LowerError f0) → ControlFlow_Result_Never_lower_LowerError_u8 {
+    return variant ControlFlow_Result_Never_lower_LowerError_u8.Break { f0 ← f0 }
+}
+
+@ public
+union Result_u8_lower_LowerError {
+    Ok {
+        u8 f0
+    },
+    Err {
+        lower_LowerError f0
+    }
+}
+
+@ public
+fn mk_Result_u8_lower_LowerError_Ok(u8 f0) → Result_u8_lower_LowerError {
+    return variant Result_u8_lower_LowerError.Ok { f0 ← f0 }
+}
+
+@ public
+fn mk_Result_u8_lower_LowerError_Err(lower_LowerError f0) → Result_u8_lower_LowerError {
+    return variant Result_u8_lower_LowerError.Err { f0 ← f0 }
+}
+
+@ public
+fn emit_arm64_object_builtin_Builtin() → SectionKind {
+    return variant SectionKind.Const
+}
+
+@ public
+fn Builtin_3() → SectionKind {
+    return variant SectionKind.Data
+}
+
+@ public
+fn Builtin_5() → SectionKind {
+    return variant SectionKind.Bss
+}
+
+@ public
+fn emit_x86_64_object_builtin_Builtin() → SectionKind_2 {
+    return variant SectionKind_2.Rodata
+}
+
+@ public
+fn Builtin_19() → SectionKind_2 {
+    return variant SectionKind_2.Data
+}
+
+@ public
+fn Builtin_21() → SectionKind_2 {
+    return variant SectionKind_2.Bss
+}
+
+@ public
+fn lower_compile_program_with_opt_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.F64 }
+}
+
+@ public
+fn Builtin_55() → program.EntryKind {
+    return variant program.EntryKind.Main
+}
+
+@ public
+fn MAIN_EXIT_TRAP_MSG() → list<u8> {
+    return [109, 97, 105, 110, 32, 101, 120, 105, 116, 32, 99, 111, 100, 101, 32, 111, 117, 116, 115, 105, 100, 101, 32, 48, 46, 46, 50, 53, 53]
+}
+
+@ public
+fn lower_lower_function_Builtin() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+fn regalloc_find_promotable_slots_builtin_Builtin() → program.SlotKind {
+    return variant program.SlotKind.Local
+}
+
+@ public
+fn regalloc_forward_intrablock_slots_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_105() → types.Ty ∪ none {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_106() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_108() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I16 }
+}
+
+@ public
+fn regalloc_narrow_sext_const_cmps_Builtin() → types.Ty ∪ none {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_111() → types.Ty ∪ none {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_112() → types.Ty ∪ none {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_114() → i32 ∪ none {
+    return 1
+}
+
+@ public
+fn Builtin_115() → i32 ∪ none {
+    return 1
+}
+
+@ public
+fn regalloc_fold_chained_const_adds_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn regalloc_detect_mod_adds_in_block_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_116() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_117() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_118() → ir.CmpOp {
+    return variant ir.CmpOp.UGe
+}
+
+@ public
+fn Builtin_119() → types.Ty ∪ none {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_126() → ir.BlockHint {
+    return variant ir.BlockHint.Cold
+}
+
+@ public
+fn lower_compute_fused_elided_vals_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_127() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn regalloc_optimized_with_config_builtin_Builtin() → program.SlotKind {
+    return variant program.SlotKind.Local
+}
+
+@ public
+fn regalloc_optimized_with_config_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn compute_darwin_aapcs64_args_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_135() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+fn Builtin_139() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+fn lower_try_match_fused_branch_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn lower_emit_block_arg_copies_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn lower_lower_term_Builtin() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+fn lower_resolve_jump_target_Builtin() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+fn Builtin_148() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+fn Builtin_149() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+fn Builtin_150() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+fn Builtin_152() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+fn Builtin_154() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_157() → OptLevel {
+    return variant OptLevel.Basic
+}
+
+@ public
+fn Builtin_159() → ir.CmpOp {
+    return variant ir.CmpOp.ULt
+}
+
+@ public
+fn Builtin_160() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn lower_emit_int_add_sub_mul_Builtin() → ir.IntBinOp {
+    return variant ir.IntBinOp.Sub
+}
+
+@ public
+fn lower_lower_inst_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_165() → ir.IntBinOp {
+    return variant ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn Builtin_167() → ir.IntBinOp {
+    return variant ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn Builtin_170() → ir.IntBinOp {
+    return variant ir.IntBinOp.UDiv
+}
+
+@ public
+fn MIN_4() → i128 {
+    return (-170141183460469231731687303715884105727) - 1
+}
+
+@ public
+fn i128_lower_lower_i128_int_bin_Builtin() → ir.IntBinOp {
+    return variant ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn Builtin_183() → ir.IntBinOp {
+    return variant ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn Builtin_184() → ir.IntBinOp {
+    return variant ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn Builtin_186() → ir.IntBinOp {
+    return variant ir.IntBinOp.UDiv
+}
+
+@ public
+fn Builtin_187() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn i128_lower_lower_i128_int_ovf_Builtin() → ir.IntOvfOp {
+    return variant ir.IntOvfOp.SAddOvf
+}
+
+@ public
+fn Builtin_189() → ir.IntOvfOp {
+    return variant ir.IntOvfOp.SSubOvf
+}
+
+@ public
+fn Builtin_191() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn lower_lower_int_sat_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_196() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_197() → types.Ty {
+    return variant types.Ty.F64
+}
+
+@ public
+fn Builtin_198() → types.Ty {
+    return variant types.Ty.F64
+}
+
+@ public
+fn Builtin_199() → types.Ty {
+    return variant types.Ty.F64
+}
+
+@ public
+fn Builtin_202() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_203() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn i128_lower_lower_i128_cmp_Builtin() → ir.CmpOp {
+    return variant ir.CmpOp.Eq
+}
+
+@ public
+fn Builtin_205() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_208() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_209() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn lower_lower_convert_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_210() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn lower_lower_float_to_int_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn i128_lower_lower_i128_convert_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_217() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_218() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_219() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_221() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I64 }
+}
+
+@ public
+fn i128_lower_emit_u128_to_fp_Builtin() → FpWidth {
+    return variant FpWidth.F32
+}
+
+@ public
+fn Builtin_227() → FpWidth {
+    return variant FpWidth.F32
+}
+
+@ public
+fn Builtin_228() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_229() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I64 }
+}
+
+@ public
+fn Builtin_230() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn i128_lower_emit_fp_to_i128_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I64 }
+}
+
+@ public
+fn Builtin_238() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_240() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_242() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn lower_load_call_args_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn lower_store_call_results_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_249() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_250() → ir.Ordering {
+    return variant ir.Ordering.Relaxed
+}
+
+@ public
+fn Builtin_256() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_257() → ir.Ordering {
+    return variant ir.Ordering.Relaxed
+}
+
+@ public
+fn Builtin_259() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_265() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_268() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_272() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_274() → program.EntryKind {
+    return variant program.EntryKind.Main
+}
+
+@ public
+fn Builtin_279() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.F64 }
+}
+
+@ public
+fn Builtin_291() → program.EntryKind {
+    return variant program.EntryKind.Main
+}
+
+@ public
+fn lower_MAIN_EXIT_TRAP_MSG() → list<u8> {
+    return [109, 97, 105, 110, 32, 101, 120, 105, 116, 32, 99, 111, 100, 101, 32, 111, 117, 116, 115, 105, 100, 101, 32, 48, 46, 46, 50, 53, 53]
+}
+
+@ public
+fn enc_mov_reg_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn enc_emit_alu_rr_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn enc_emit_alu_ri_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn Builtin_395() → lower_OptLevel {
+    return variant lower_OptLevel.Basic
+}
+
+@ public
+fn Builtin_396() → lower_OptLevel {
+    return variant lower_OptLevel.Basic
+}
+
+@ public
+fn Builtin_397() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_398() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_399() → lower_OptLevel {
+    return variant lower_OptLevel.Basic
+}
+
+@ public
+fn compute_sysv_amd64_args_Builtin() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_406() → lower_OptLevel {
+    return variant lower_OptLevel.Basic
+}
+
+@ public
+fn Builtin_426() → lower_OptLevel {
+    return variant lower_OptLevel.Basic
+}
+
+@ public
+fn Builtin_427() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_429() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_438() → lower_OptLevel {
+    return variant lower_OptLevel.Basic
+}
+
+@ public
+fn Builtin_443() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn enc_mov_gpr_to_xmm_Builtin() → enc_FpWidth {
+    return variant enc_FpWidth.F64
+}
+
+@ public
+fn enc_imul_reg_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn Builtin_452() → lower_OptLevel {
+    return variant lower_OptLevel.Basic
+}
+
+@ public
+fn Builtin_454() → ir.CmpOp {
+    return variant ir.CmpOp.ULt
+}
+
+@ public
+fn enc_cmovcc_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn Builtin_455() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_458() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn enc_lea_add_imm_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn Builtin_460() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_465() → ir.IntBinOp {
+    return variant ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn enc_idiv_reg_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn Builtin_470() → ir.IntBinOp {
+    return variant ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn enc_div_reg_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn Builtin_472() → ir.IntBinOp {
+    return variant ir.IntBinOp.URem
+}
+
+@ public
+fn enc_mul_reg_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn Builtin_486() → ir.IntBinOp {
+    return variant ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn enc_not_reg_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn enc_shr_imm_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn enc_shl_imm_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn Builtin_490() → ir.IntBinOp {
+    return variant ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn Builtin_491() → ir.IntBinOp {
+    return variant ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn Builtin_494() → ir.IntBinOp {
+    return variant ir.IntBinOp.UDiv
+}
+
+@ public
+fn Builtin_495() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_497() → ir.IntOvfOp {
+    return variant ir.IntOvfOp.SAddOvf
+}
+
+@ public
+fn Builtin_498() → ir.IntOvfOp {
+    return variant ir.IntOvfOp.SSubOvf
+}
+
+@ public
+fn Builtin_500() → ir.IntOvfOp {
+    return variant ir.IntOvfOp.SMulOvf
+}
+
+@ public
+fn enc_sar_imm_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn Builtin_501() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_503() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn i128_lower_lower_i128_int_sat_Builtin() → ir.IntSatOp {
+    return variant ir.IntSatOp.SAddSat
+}
+
+@ public
+fn enc_mov_xmm_to_gpr_Builtin() → enc_FpWidth {
+    return variant enc_FpWidth.F64
+}
+
+@ public
+fn enc_vfmadd213_Builtin() → enc_FpWidth {
+    return variant enc_FpWidth.F64
+}
+
+@ public
+fn Builtin_515() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn enc_and_imm8_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn enc_shl_cl_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn enc_shr_cl_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn enc_sar_cl_Builtin() → enc_Width {
+    return variant enc_Width.W64
+}
+
+@ public
+fn i128_lower_lower_i128_bit_Builtin() → ir.BitOp {
+    return variant ir.BitOp.LShr
+}
+
+@ public
+fn Builtin_518() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_519() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn enc_ucomi_Builtin() → enc_FpWidth {
+    return variant enc_FpWidth.F64
+}
+
+@ public
+fn Builtin_525() → ir.CmpOp {
+    return variant ir.CmpOp.Eq
+}
+
+@ public
+fn Builtin_526() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_529() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_530() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_531() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_532() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_538() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I16 }
+}
+
+@ public
+fn Builtin_547() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I16 }
+}
+
+@ public
+fn Builtin_551() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_553() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_554() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_555() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_556() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_558() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I64 }
+}
+
+@ public
+fn Builtin_566() → enc_FpWidth {
+    return variant enc_FpWidth.F32
+}
+
+@ public
+fn Builtin_567() → enc_FpWidth {
+    return variant enc_FpWidth.F32
+}
+
+@ public
+fn Builtin_568() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_569() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I64 }
+}
+
+@ public
+fn Builtin_570() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_578() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I64 }
+}
+
+@ public
+fn Builtin_581() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_583() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_585() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_592() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_595() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_596() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_600() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_601() → ir.Ordering {
+    return variant ir.Ordering.SeqCst
+}
+
+@ public
+fn Builtin_603() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_612() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_614() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_616() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_618() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_627() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I8 }
+}
+
+@ public
+fn Builtin_629() → types.Ty {
+    return variant types.Ty.V128 { lane ← variant types.LaneTy.I32 }
+}
+
+@ public
+fn Builtin_631() → program.EntryKind {
+    return variant program.EntryKind.Main
+}

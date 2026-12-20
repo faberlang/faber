@@ -61,6 +61,7 @@ class BoundaryFieldSpec {
     let string name
     let string ∪ none ty
     let bool is_positional
+    let string ∪ none faber_name = null
 }
 
 @ public
@@ -463,8 +464,9 @@ fn parse_field_spec_list(value raw, string item_label, string field_key) → Bou
 
             let string fname ← nres.items[0]
             let string ∪ none fty ← read_opt_string(v, "type")
+            let string ∪ none fab_name ← read_opt_string(v, "faber_name")
             let bool pos ← read_opt_bool(v, "positional") or is_digits_only(fname)
-            out.append(BoundaryFieldSpec { name ← fname, ty ← fty, is_positional ← pos })
+            out.append(BoundaryFieldSpec { name ← fname, ty ← fty, is_positional ← pos, faber_name ← fab_name })
         }
         else {
             return BoundFieldListResult { fields ← [], present ← true, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary field `§[§]` must be a string or object"(field_key, idx)) }

@@ -78,7 +78,16 @@
         "F32",
         "F64",
         "Ptr",
-        "V128"
+        {
+          "name": "V128",
+          "kind": "tuple",
+          "fields": [
+            {
+              "name": "lane",
+              "type": "radix_lir::types::LaneTy"
+            }
+          ]
+        }
       ],
       "norma_backing": "norma:lir/types",
       "status": "bound"
@@ -363,6 +372,16 @@
         "F64",
         "NullPtr"
       ],
+      "variant_specs": [
+        { "name": "I8", "kind": "tuple", "fields": [{ "name": "value", "positional": true }] },
+        { "name": "I16", "kind": "tuple", "fields": [{ "name": "value", "positional": true }] },
+        { "name": "I32", "kind": "tuple", "fields": [{ "name": "value", "positional": true }] },
+        { "name": "I64", "kind": "tuple", "fields": [{ "name": "value", "positional": true }] },
+        { "name": "I128", "kind": "tuple", "fields": [{ "name": "value", "positional": true }] },
+        { "name": "F32", "kind": "tuple", "fields": [{ "name": "raw", "positional": true }] },
+        { "name": "F64", "kind": "tuple", "fields": [{ "name": "raw", "positional": true }] },
+        { "name": "NullPtr", "kind": "unit" }
+      ],
       "norma_backing": "norma:lir/ir",
       "status": "bound"
     },
@@ -454,6 +473,100 @@
       "faber_module": "norma:lir/ir",
       "faber_symbol": "Op",
       "norma_backing": "norma:lir/ir",
+      "variant_specs": [
+        {
+          "name": "Const",
+          "kind": "tuple",
+          "fields": [
+            { "name": "value", "positional": true }
+          ]
+        },
+        { "name": "IntBin" },
+        { "name": "IntBinOvf" },
+        { "name": "IntBinSat" },
+        { "name": "FloatBin" },
+        { "name": "Fma" },
+        { "name": "Bit" },
+        {
+          "name": "BitNot",
+          "kind": "tuple",
+          "fields": [
+            { "name": "val", "positional": true }
+          ]
+        },
+        { "name": "Cmp" },
+        { "name": "Select" },
+        { "name": "Convert" },
+        {
+          "name": "StackAddr",
+          "kind": "tuple",
+          "fields": [
+            { "name": "slot", "positional": true }
+          ]
+        },
+        {
+          "name": "DataAddr",
+          "kind": "tuple",
+          "fields": [
+            { "name": "data", "positional": true }
+          ]
+        },
+        {
+          "name": "FuncAddr",
+          "kind": "tuple",
+          "fields": [
+            { "name": "func", "positional": true }
+          ]
+        },
+        { "name": "PtrAdd" },
+        { "name": "Load" },
+        { "name": "Store" },
+        {
+          "name": "Fence",
+          "kind": "tuple",
+          "fields": [
+            { "name": "ordering", "positional": true }
+          ]
+        },
+        { "name": "MemCopy" },
+        { "name": "MemZero" },
+        {
+          "name": "Call",
+          "kind": "struct",
+          "fields": [
+            { "name": "func" },
+            { "name": "args" }
+          ]
+        },
+        {
+          "name": "CallImport",
+          "kind": "struct",
+          "fields": [
+            { "name": "import", "faber_name": "import_id" },
+            { "name": "args" }
+          ]
+        },
+        {
+          "name": "CallIndirect",
+          "kind": "struct",
+          "fields": [
+            { "name": "callee" },
+            { "name": "sig" },
+            { "name": "args" }
+          ]
+        },
+        {
+          "name": "Atomic",
+          "kind": "struct",
+          "fields": [
+            { "name": "op" },
+            { "name": "addr" },
+            { "name": "val" },
+            { "name": "expected" },
+            { "name": "ordering" }
+          ]
+        }
+      ],
       "status": "bound"
     },
     {
@@ -481,6 +594,21 @@
       "faber_module": "norma:lir/ir",
       "faber_symbol": "Term",
       "norma_backing": "norma:lir/ir",
+      "variant_specs": [
+        {
+          "name": "Jump",
+          "kind": "struct",
+          "fields": [
+            { "name": "target" },
+            { "name": "args" }
+          ]
+        },
+        { "name": "Branch" },
+        { "name": "Switch" },
+        { "name": "Return" },
+        { "name": "Trap" },
+        { "name": "Unreachable" }
+      ],
       "status": "bound"
     },
     {
@@ -651,6 +779,15 @@
       "kind": "struct",
       "faber_module": "norma:lir/validate",
       "faber_symbol": "ValidatedLir",
+      "norma_backing": "norma:lir/validate",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::validate::ValidatedLir::program",
+      "kind": "fn",
+      "faber_module": "norma:lir/validate",
+      "faber_symbol": "validated_program",
       "norma_backing": "norma:lir/validate",
       "status": "bound"
     },

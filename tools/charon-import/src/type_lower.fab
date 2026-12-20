@@ -1267,7 +1267,18 @@ fn ensure_foreign_adt_bound(mut ir_decode.IrEnv env, mut TypeRegistry reg, int d
                     fty ← fr.ty
                 }
 
-                vfields.append(LoweredField { index ← f.index, rust_name ← f.rust_name, faber_name ← safe_field_name(f.rust_name, f.index, f.is_positional), ty ← fty, is_positional ← f.is_positional })
+                mut string vfname ← safe_field_name(f.rust_name, f.index, f.is_positional)
+
+                if b.has_variant_specs {
+                    for from b.variant_specs let vs {
+                        if vs.name ≡ v.rust_name and vs.has_fields and f.index ≺ vs.fields.length() and vs.fields[f.index].name.length() ≻ 0 {
+                            let string ∪ none fn_ovr ← vs.fields[f.index].faber_name
+                            vfname ← when fn_ovr ≢ null and fn_ovr.length() ≻ 0 then fn_ovr else vs.fields[f.index].name
+                        }
+                    }
+                }
+
+                vfields.append(LoweredField { index ← f.index, rust_name ← f.rust_name, faber_name ← vfname, ty ← fty, is_positional ← f.is_positional })
             }
 
             lvars.append(LoweredVariant { variant_id ← v.variant_id, discriminant ← v.discriminant, rust_name ← v.rust_name, faber_name ← safe_variant_name(v.rust_name, vi), kind ← vkind, fields ← vfields })

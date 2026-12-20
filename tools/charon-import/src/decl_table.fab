@@ -1021,11 +1021,11 @@ fn resolve_inherent_impl_type_id(mut DeclTable tbl, int slot_index) → int ∪ 
 
 @ public
 fn resolve_inherent_impl_alias(mut DeclTable tbl, int slot_index, string path, map<string, string> type_short) → string ∪ none {
-    if ¬ path.contains("::<impl>::") then return null
+    if ¬ path.contains("::<impl") then return null
 
     let list<string> segs ← path.split("::")
 
-    if segs.length() ≺ 2 or segs[segs.length() - 2] ≢ "<impl>" then return null
+    if segs.length() ≺ 2 or ¬ segs[segs.length() - 2].starts_with("<impl") then return null
 
     let int ∪ none impl_tid ← resolve_inherent_impl_type_id(mut tbl, slot_index)
 

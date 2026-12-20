@@ -1,0 +1,2948 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:lir/ir" let ir
+
+import from "norma:lir/types" let types
+
+import from "./local_types"
+
+import from "./part_1"
+
+import from "./part_7"
+
+import from "./part_8"
+
+import from "./part_9"
+
+fn ci_hex_u32_raw(int v) → string {
+    if v ≡ 0 then return "0"
+
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    mut int n ← v
+    mut list<string> digits_out ← []
+
+    for ∞ while n ≻ 0 {
+        digits_out.append(digits[n % 16])
+        n ← n / 16
+    }
+
+    mut list<string> rev ← []
+    let int cnt ← digits_out.length()
+
+    for exclusive cnt let i { rev.append(digits_out[cnt - 1 - i]) }
+
+    return rev.join("")
+}
+
+fn fmt_zero_pad(string text, int width) → string {
+    if text.length() ≽ width then return text
+
+    mut list<string> p ← []
+
+    for exclusive (width - text.length()) { p.append("0") }
+
+    p.append(text)
+    return p.join("")
+}
+
+fn ci_hex_i64(int v) → string {
+    let i64 w ← v ↦ wrapping<i64>
+    let int vi ← w ↦ int
+
+    if vi ≽ 0 then return ci_hex_u32_raw(vi)
+
+    let int lo ← vi % 4294967296
+    let int hi ← ((vi - lo) / 4294967296) + 4294967296
+    return ci_hex_u32_raw(hi) + fmt_zero_pad(ci_hex_u32_raw(lo), 8)
+}
+
+fn ci_hex_u64(u64 v) → string {
+    let i64 s ← v ↦ wrapping<i64>
+    return ci_hex_i64(s ↦ int)
+}
+
+fn fmt_hex_lower(int v) → string { return ci_hex_i64(v) }
+
+fn fmt_hex_upper(int v) → string { return ci_hex_i64(v).uppercase() }
+
+fn ci_char_to_string(u32 cp) → string {
+    do {
+        let char ch ← cp ↦ char via code
+        return ch ↦ string
+    }
+    catch err {
+        let _ ? ← err
+        panic "invalid Unicode scalar"
+    }
+}
+
+fn fmt_char_display(u32 cp) → string { return ci_char_to_string(cp) }
+
+fn fmt_debug_str(string raw) → string {
+    mut list<string> parts ← [«"»]
+    let list<b8> bs ↤ raw
+    mut int start ← 0
+
+    for from bs at [i] let elem {
+        let int b ↤ elem ↦ u8
+
+        if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≡ 127 {
+            if i ≻ start { parts.append(bs[start ‥ i] ↦ string ⊥ "") }
+
+            if b ≡ 9 { parts.append("\\t") } elif b ≡ 10 { parts.append("\\n") } elif b ≡ 13 { parts.append("\\r") } elif b ≡ 34 { parts.append("\\\"") } elif b ≡ 92 { parts.append("\\\\") } else { parts.append("\\x" + fmt_zero_pad(ci_hex_u32_raw(b), 2)) }
+
+            start ← i + 1
+        }
+    }
+
+    if start ≺ bs.length() { parts.append(bs[start ‥ bs.length()] ↦ string ⊥ "") }
+
+    parts.append(«"»)
+    return parts.join("")
+}
+
+fn fmt_debug_char(u32 cp) → string {
+    let int v ↤ cp
+
+    if v ≡ 39 { return "'\\''" } elif v ≡ 92 { return "'\\\\'" } elif v ≡ 10 { return "'\\n'" } elif v ≡ 13 { return "'\\r'" } elif v ≡ 9 { return "'\\t'" }
+
+    return "'§'"(ci_char_to_string(cp))
+}
+
+fn ci_leading_zeros(u64 v, int bits) → u32 {
+    if v ≡ 0 then return bits ↦ u32 ⊥ 0
+
+    mut u64 n ← v
+    mut int cnt ← 0
+
+    for ∞ while n ≻ 0 {
+        cnt ↑
+        n ← n / 2
+    }
+
+    return (bits - cnt) ↦ u32 ⊥ 0
+}
+
+fn ci_trailing_zeros(u64 v, int bits) → u32 {
+    if v ≡ 0 then return bits ↦ u32 ⊥ 0
+
+    mut u64 n ← v
+    mut int tz ← 0
+
+    for ∞ while (n % 2) ≡ 0 {
+        tz ↑
+        n ← n / 2
+    }
+
+    return tz ↦ u32 ⊥ 0
+}
+
+fn ci_count_ones(u64 v, int bits) → u32 {
+    mut u64 n ← v
+    mut int ones ← 0
+    mut int i ← 0
+
+    for ∞ while i ≺ bits and n ≻ 0 {
+        if (n % 2) ≡ 1 { ones ↑ }
+
+        n ← n / 2
+        i ↑
+    }
+
+    return ones ↦ u32 ⊥ 0
+}
+
+fn ci_swap_bytes(u64 v, int bits) → u64 {
+    let int nbytes ← bits / 8
+    mut u64 res ← 0
+    mut u64 src ← v
+
+    for exclusive nbytes {
+        res ← (res * 256) + (src % 256)
+        src ← src / 256
+    }
+
+    return res
+}
+
+fn ci_next_power_of_two(u64 v, int bits) → u64 {
+    if v ≼ 1 then return 1
+
+    let int lz ← ci_leading_zeros(v - 1, bits) ↦ int ⊥ 0
+    let int shift ← bits - lz
+
+    if shift ≽ bits then return 0
+
+    return (1 ↦ u64) ⇐ shift
+}
+
+fn ci_int_to_le_bytes(u64 x, int n) → list<u8> {
+    mut list<u8> out ← []
+    mut u64 v ← x
+
+    for exclusive n {
+        out.append((v % 256) ↦ wrapping<u8>)
+        v ← v / 256
+    }
+
+    return out
+}
+
+fn ci_int_to_be_bytes(u64 x, int n) → list<u8> {
+    let list<u8> le ← ci_int_to_le_bytes(x, n)
+    mut list<u8> out ← []
+    mut int i ← n - 1
+
+    for ∞ while i ≽ 0 {
+        out.append(le[i])
+        i ↓
+    }
+
+    return out
+}
+
+fn ci_f32_to_le_bytes(f32 x) → list<u8> {
+    let u32 bits ← (x ↦ b32) ↦ u32
+    return [(bits % 256) ↦ u8, ((bits / 256) % 256) ↦ u8, ((bits / 65536) % 256) ↦ u8, ((bits / 16777216) % 256) ↦ u8]
+}
+
+fn ci_f32_to_be_bytes(f32 x) → list<u8> {
+    let list<u8> b ← ci_f32_to_le_bytes(x)
+    return [b[3], b[2], b[1], b[0]]
+}
+
+fn ci_f64_to_bits(f64 x) → u64 {
+    let b64 w ← x ↦ b64
+    let list<b8> bs ← w ↦ list<b8> via le
+    mut u64 bits ← 0
+    mut int i ← 7
+
+    for ∞ while i ≽ 0 {
+        let u64 byte_v ← (bs[i] ↦ u8) ↦ u64
+        bits ← (bits * 256) + byte_v
+        i ↓
+    }
+
+    return bits
+}
+
+fn ci_f64_to_le_bytes(f64 x) → list<u8> {
+    let b64 w ← x ↦ b64
+    let list<b8> bs ← w ↦ list<b8> via le
+    return [bs[0] ↦ u8, bs[1] ↦ u8, bs[2] ↦ u8, bs[3] ↦ u8, bs[4] ↦ u8, bs[5] ↦ u8, bs[6] ↦ u8, bs[7] ↦ u8]
+}
+
+fn ci_f64_to_be_bytes(f64 x) → list<u8> {
+    let list<u8> b ← ci_f64_to_le_bytes(x)
+    return [b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]]
+}
+
+fn ci_f32_copysign(f32 mag, f32 sgn) → f32 {
+    let b32 m ← (mag ↦ b32) ∧ ((0x7fff_ffff ↦ u32) ↦ b32)
+    let b32 s ← (sgn ↦ b32) ∧ ((0x8000_0000 ↦ u32) ↦ b32)
+    return (m ∨ s) ↦ f32
+}
+
+fn ci_f64_copysign(f64 mag, f64 sgn) → f64 {
+    let b64 m ← (mag ↦ b64) ∧ ((0x7fff_ffff_ffff_ffff ↦ u64) ↦ b64)
+    let b64 s ← (sgn ↦ b64) ∧ ((0x8000_0000_0000_0000 ↦ u64) ↦ b64)
+    return (m ∨ s) ↦ f64
+}
+
+fn ci_str_bytes(string s) → list<u8> {
+    let list<b8> bs ↤ s
+    mut list<u8> out ← []
+
+    for from bs let elem {
+        out.append(elem ↦ u8)
+    }
+
+    return out
+}
+
+fn ci_str_chars(string s) → list<u32> {
+    let list<b8> bs ↤ s
+    let int n ← bs.length()
+    mut list<u32> out ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int b0 ↤ bs[i] ↦ u8
+
+        if b0 ≺ 0x80 {
+            out.append(b0 ↦ wrapping<u32>)
+            i ← i + 1
+        }
+        elif b0 ≺ 0xe0 and i + 1 ≺ n {
+            let int b1 ↤ bs[i + 1] ↦ u8
+            out.append(((b0 % 32) * 64 + (b1 % 64)) ↦ wrapping<u32>)
+            i ← i + 2
+        }
+        elif b0 ≺ 0xf0 and i + 2 ≺ n {
+            let int b1 ↤ bs[i + 1] ↦ u8
+            let int b2 ↤ bs[i + 2] ↦ u8
+            out.append(((b0 % 16) * 4096 + (b1 % 64) * 64 + (b2 % 64)) ↦ wrapping<u32>)
+            i ← i + 3
+        }
+        elif i + 3 ≺ n {
+            let int b1 ↤ bs[i + 1] ↦ u8
+            let int b2 ↤ bs[i + 2] ↦ u8
+            let int b3 ↤ bs[i + 3] ↦ u8
+            out.append(((b0 % 8) * 262144 + (b1 % 64) * 4096 + (b2 % 64) * 64 + (b3 % 64)) ↦ wrapping<u32>)
+            i ← i + 4
+        }
+        else {
+            i ← i + 1
+        }
+    }
+
+    return out
+}
+
+@ public
+fn cl_116_p0_fn675(types.Ty cb0_c0) → local_types.LowerError {
+    mut local_types.LowerError t0 ← local_types.LowerError { feature ← "", message ← "" }
+    mut string t3 ← ""
+    mut string t4 ← ""
+    t4 ← "SIntToFloat dst §"("radix_lir::types::Ty")
+    t3 ← t4
+    t0 ← part_1.unsupported__String_2("convert", t3)
+    return t0
+}
+
+@ public
+fn cl_117_p0_fn676(types.Ty cb0_c0) → local_types.LowerError {
+    mut local_types.LowerError t0 ← local_types.LowerError { feature ← "", message ← "" }
+    mut string t3 ← ""
+    mut string t4 ← ""
+    t4 ← "UIntToFloat dst §"("radix_lir::types::Ty")
+    t3 ← t4
+    t0 ← part_1.unsupported__String_2("convert", t3)
+    return t0
+}
+
+@ public
+fn lower_convert(mut local_types.Emitter e, mut u32 label_seq, ir.ConvertOp op, types.Ty src_ty, types.Ty dst) → local_types.Result_void_LowerError {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut local_types.Result_void_LowerError t0 ← variant local_types.Result_void_LowerError.Ok
+    mut types.Ty t8
+    mut types.Ty t11
+    mut bool t12 ← false
+    mut local_types.Width t17 ← variant local_types.Width.W32
+    mut types.Ty t20
+    mut types.Ty t23
+    mut bool t24 ← false
+    mut local_types.Width t29 ← variant local_types.Width.W32
+    mut local_types.FpWidth fp ← variant local_types.FpWidth.F32
+    mut local_types.ControlFlow_Result_Never_LowerError_FpWidth t31 ← variant local_types.ControlFlow_Result_Never_LowerError_FpWidth.Continue { f0 ← variant local_types.FpWidth.F32 }
+    mut local_types.Result_FpWidth_LowerError t32 ← variant local_types.Result_FpWidth_LowerError.Ok { f0 ← variant local_types.FpWidth.F32 }
+    mut local_types.FpWidth ∪ none t33 ← null
+    mut types.Ty t34
+    mut local_types.Result_Never_LowerError residual ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t38 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.FpWidth val ← variant local_types.FpWidth.F32
+    mut types.Ty t42
+    mut local_types.FpWidth t45 ← variant local_types.FpWidth.F32
+    mut local_types.Width t46 ← variant local_types.Width.W32
+    mut local_types.FpWidth t49 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth fp_2 ← variant local_types.FpWidth.F32
+    mut local_types.ControlFlow_Result_Never_LowerError_FpWidth t51 ← variant local_types.ControlFlow_Result_Never_LowerError_FpWidth.Continue { f0 ← variant local_types.FpWidth.F32 }
+    mut local_types.Result_FpWidth_LowerError t52 ← variant local_types.Result_FpWidth_LowerError.Ok { f0 ← variant local_types.FpWidth.F32 }
+    mut local_types.FpWidth ∪ none t53 ← null
+    mut types.Ty t54
+    mut local_types.Result_Never_LowerError residual_2 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t58 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.FpWidth val_2 ← variant local_types.FpWidth.F32
+    mut types.Ty t62
+    mut local_types.FpWidth t65 ← variant local_types.FpWidth.F32
+    mut local_types.Width t66 ← variant local_types.Width.W32
+    mut local_types.FpWidth t69 ← variant local_types.FpWidth.F32
+    mut types.RoundingMode mode
+    mut local_types.ControlFlow_Result_Never_LowerError_void t71 ← variant local_types.ControlFlow_Result_Never_LowerError_void.Continue
+    mut local_types.Result_void_LowerError t72 ← variant local_types.Result_void_LowerError.Ok
+    mut types.Ty t75
+    mut types.Ty t76
+    mut types.RoundingMode t77
+    mut local_types.Result_Never_LowerError residual_3 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t79 ← variant local_types.Result_Never_LowerError.Ok
+    mut types.RoundingMode mode_2
+    mut local_types.ControlFlow_Result_Never_LowerError_void t82 ← variant local_types.ControlFlow_Result_Never_LowerError_void.Continue
+    mut local_types.Result_void_LowerError t83 ← variant local_types.Result_void_LowerError.Ok
+    mut types.Ty t86
+    mut types.Ty t87
+    mut types.RoundingMode t88
+    mut local_types.Result_Never_LowerError residual_4 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t90 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.FpWidth t94 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t99 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t102 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t107 ← variant local_types.FpWidth.F32
+    mut local_types.Tuple2_types_Ty_types_Ty t108
+    mut types.Ty t109
+    mut types.Ty t110
+    mut local_types.Width t113 ← variant local_types.Width.W32
+    mut local_types.LowerError t114 ← local_types.LowerError { feature ← "", message ← "" }
+    mut string t115 ← ""
+    mut string t116 ← ""
+    mut types.Ty t131
+    mut types.Ty t132
+    mut string t135 ← ""
+
+    for ∞ {
+        for ∞ {
+            match op {
+                case ir.ConvertOp.SExt {
+                    t8 ← src_ty
+                    part_8.sign_extend_to_64(mut e, t8, local_types.SCRATCH0)
+                    t11 ← dst
+                    part_8.mask_narrow(mut e, t11, local_types.SCRATCH0)
+                    t132 ← local_types.lower_lower_convert_Builtin()
+                    t12 ← ((dst) ≡ (t132))
+
+                    if ¬ (t12) {
+                    }
+                    else {
+                        t17 ← local_types.mk_Width_W32()
+                        part_1.mov_reg(mut e, t17, local_types.SCRATCH0, local_types.SCRATCH0)
+                    }
+                }
+                case ir.ConvertOp.ZExt {
+                    t20 ← src_ty
+                    part_9.zero_extend_to_64(mut e, t20, local_types.SCRATCH0)
+                }
+                case ir.ConvertOp.Trunc {
+                    t23 ← dst
+                    part_8.mask_narrow(mut e, t23, local_types.SCRATCH0)
+                    t131 ← local_types.Builtin_210()
+                    t24 ← ((dst) ≡ (t131))
+
+                    if ¬ (t24) {
+                    }
+                    else {
+                        t29 ← local_types.mk_Width_W32()
+                        part_1.mov_reg(mut e, t29, local_types.SCRATCH0, local_types.SCRATCH0)
+                    }
+                }
+                case ir.ConvertOp.SIntToFloat {
+                    t34 ← dst
+                    t33 ← part_8.fp_width(t34)
+                    let _ __okv_1 ← t33
+
+                    if __okv_1 ≢ null {
+                        t32 ← local_types.mk_Result_FpWidth_LowerError_Ok(__okv_1)
+                    } else {
+                        t32 ← local_types.mk_Result_FpWidth_LowerError_Err(cl_116_p0_fn675(dst))
+                    }
+
+                    let _ __try_2 ← t32
+
+                    match __try_2 {
+                        case local_types.Result_FpWidth_LowerError.Ok let __tv { t31 ← local_types.mk_ControlFlow_Result_Never_LowerError_FpWidth_Continue(__tv) }
+                        case local_types.Result_FpWidth_LowerError.Err let __te { t31 ← local_types.mk_ControlFlow_Result_Never_LowerError_FpWidth_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+                    }
+
+                    match t31 {
+                        case local_types.ControlFlow_Result_Never_LowerError_FpWidth.Continue let v5_0_0 {
+                            val ← v5_0_0
+                            fp ← val
+                            t42 ← src_ty
+                            part_8.sign_extend_to_64(mut e, t42, local_types.SCRATCH0)
+                            t45 ← fp
+                            t46 ← local_types.mk_Width_X64()
+                            part_9.scvtf(mut e, t45, t46, local_types.FP_SCRATCH0, local_types.SCRATCH0)
+                            t49 ← fp
+                            part_9.fmov_to_gpr(mut e, t49, local_types.SCRATCH0, local_types.FP_SCRATCH0)
+                        }
+                        case local_types.ControlFlow_Result_Never_LowerError_FpWidth.Break let v5_1_0 {
+                            residual ← v5_1_0
+                            t38 ← residual
+                            let _ __try_3 ← t38
+
+                            match __try_3 {
+                                case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                                default { panic "unreachable residual Ok" }
+                            }
+
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                    }
+                }
+                case ir.ConvertOp.UIntToFloat {
+                    t54 ← dst
+                    t53 ← part_8.fp_width(t54)
+                    let _ __okv_4 ← t53
+
+                    if __okv_4 ≢ null {
+                        t52 ← local_types.mk_Result_FpWidth_LowerError_Ok(__okv_4)
+                    } else {
+                        t52 ← local_types.mk_Result_FpWidth_LowerError_Err(cl_117_p0_fn676(dst))
+                    }
+
+                    let _ __try_5 ← t52
+
+                    match __try_5 {
+                        case local_types.Result_FpWidth_LowerError.Ok let __tv { t51 ← local_types.mk_ControlFlow_Result_Never_LowerError_FpWidth_Continue(__tv) }
+                        case local_types.Result_FpWidth_LowerError.Err let __te { t51 ← local_types.mk_ControlFlow_Result_Never_LowerError_FpWidth_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+                    }
+
+                    match t51 {
+                        case local_types.ControlFlow_Result_Never_LowerError_FpWidth.Continue let v5_0_0 {
+                            val_2 ← v5_0_0
+                            fp_2 ← val_2
+                            t62 ← src_ty
+                            part_9.zero_extend_to_64(mut e, t62, local_types.SCRATCH0)
+                            t65 ← fp_2
+                            t66 ← local_types.mk_Width_X64()
+                            part_9.ucvtf(mut e, t65, t66, local_types.FP_SCRATCH0, local_types.SCRATCH0)
+                            t69 ← fp_2
+                            part_9.fmov_to_gpr(mut e, t69, local_types.SCRATCH0, local_types.FP_SCRATCH0)
+                        }
+                        case local_types.ControlFlow_Result_Never_LowerError_FpWidth.Break let v5_1_0 {
+                            residual_2 ← v5_1_0
+                            t58 ← residual_2
+                            let _ __try_6 ← t58
+
+                            match __try_6 {
+                                case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                                default { panic "unreachable residual Ok" }
+                            }
+
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                    }
+                }
+                case ir.ConvertOp.FloatToSInt let v3_5_0 {
+                    mode ← v3_5_0
+                    t75 ← src_ty
+                    t76 ← dst
+                    t77 ← mode
+                    t72 ← part_9.lower_float_to_int(mut e, mut label_seq, t75, t76, t77, true)
+                    let _ __try_7 ← t72
+
+                    match __try_7 {
+                        case local_types.Result_void_LowerError.Ok { t71 ← local_types.mk_ControlFlow_Result_Never_LowerError_void_Continue() }
+                        case local_types.Result_void_LowerError.Err let __te { t71 ← local_types.mk_ControlFlow_Result_Never_LowerError_void_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+                    }
+
+                    match t71 {
+                        case local_types.ControlFlow_Result_Never_LowerError_void.Continue {
+                        }
+                        case local_types.ControlFlow_Result_Never_LowerError_void.Break let v5_1_0 {
+                            residual_3 ← v5_1_0
+                            t79 ← residual_3
+                            let _ __try_8 ← t79
+
+                            match __try_8 {
+                                case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                                default { panic "unreachable residual Ok" }
+                            }
+
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                    }
+                }
+                case ir.ConvertOp.FloatToUInt let v3_6_0 {
+                    mode_2 ← v3_6_0
+                    t86 ← src_ty
+                    t87 ← dst
+                    t88 ← mode_2
+                    t83 ← part_9.lower_float_to_int(mut e, mut label_seq, t86, t87, t88, false)
+                    let _ __try_9 ← t83
+
+                    match __try_9 {
+                        case local_types.Result_void_LowerError.Ok { t82 ← local_types.mk_ControlFlow_Result_Never_LowerError_void_Continue() }
+                        case local_types.Result_void_LowerError.Err let __te { t82 ← local_types.mk_ControlFlow_Result_Never_LowerError_void_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+                    }
+
+                    match t82 {
+                        case local_types.ControlFlow_Result_Never_LowerError_void.Continue {
+                        }
+                        case local_types.ControlFlow_Result_Never_LowerError_void.Break let v5_1_0 {
+                            residual_4 ← v5_1_0
+                            t90 ← residual_4
+                            let _ __try_10 ← t90
+
+                            match __try_10 {
+                                case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                                default { panic "unreachable residual Ok" }
+                            }
+
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                    }
+                }
+                case ir.ConvertOp.FloatPromote {
+                    t94 ← local_types.mk_FpWidth_F32()
+                    part_8.fmov_from_gpr(mut e, t94, local_types.FP_SCRATCH0, local_types.SCRATCH0)
+                    part_9.fcvt_s_to_d(mut e, local_types.FP_SCRATCH0, local_types.FP_SCRATCH0)
+                    t99 ← local_types.mk_FpWidth_F64()
+                    part_9.fmov_to_gpr(mut e, t99, local_types.SCRATCH0, local_types.FP_SCRATCH0)
+                }
+                case ir.ConvertOp.FloatDemote {
+                    t102 ← local_types.mk_FpWidth_F64()
+                    part_8.fmov_from_gpr(mut e, t102, local_types.FP_SCRATCH0, local_types.SCRATCH0)
+                    part_9.fcvt_d_to_s(mut e, local_types.FP_SCRATCH0, local_types.FP_SCRATCH0)
+                    t107 ← local_types.mk_FpWidth_F32()
+                    part_9.fmov_to_gpr(mut e, t107, local_types.SCRATCH0, local_types.FP_SCRATCH0)
+                }
+                case ir.ConvertOp.Bitcast {
+                    for ∞ {
+                        for ∞ {
+                            t109 ← src_ty
+                            t110 ← dst
+                            t108 ← local_types.Tuple2_types_Ty_types_Ty { f0 ← t109, f1 ← t110 }
+
+                            match t108.f0 {
+                                case types.Ty.I32 {
+                                    mut bool __hm_ok_11 ← false
+
+                                    match t108.f1 {
+                                        case types.Ty.F32 {
+                                            __hm_ok_11 ← true
+                                        }
+                                        default {
+                                        }
+                                    }
+
+                                    if ¬ __hm_ok_11 {
+                                        __cf_brk ← true
+                                        __cf_lvl ← 0
+                                        break
+                                    }
+                                }
+                                case types.Ty.I64 {
+                                    match t108.f1 {
+                                        case types.Ty.F64 {
+                                        }
+                                        case types.Ty.Ptr {
+                                        }
+                                        default {
+                                            __cf_brk ← true
+                                            __cf_lvl ← 0
+                                            break
+                                        }
+                                    }
+                                }
+                                case types.Ty.F32 {
+                                    mut bool __hm_ok_12 ← false
+
+                                    match t108.f1 {
+                                        case types.Ty.I32 {
+                                            __hm_ok_12 ← true
+                                        }
+                                        default {
+                                        }
+                                    }
+
+                                    if ¬ __hm_ok_12 {
+                                        __cf_brk ← true
+                                        __cf_lvl ← 0
+                                        break
+                                    }
+                                }
+                                case types.Ty.F64 {
+                                    mut bool __hm_ok_13 ← false
+
+                                    match t108.f1 {
+                                        case types.Ty.I64 {
+                                            __hm_ok_13 ← true
+                                        }
+                                        default {
+                                        }
+                                    }
+
+                                    if ¬ __hm_ok_13 {
+                                        __cf_brk ← true
+                                        __cf_lvl ← 0
+                                        break
+                                    }
+
+                                    break
+                                }
+                                case types.Ty.Ptr {
+                                    mut bool __hm_ok_14 ← false
+
+                                    match t108.f1 {
+                                        case types.Ty.I64 {
+                                            __hm_ok_14 ← true
+                                        }
+                                        default {
+                                        }
+                                    }
+
+                                    if ¬ __hm_ok_14 {
+                                        __cf_brk ← true
+                                        __cf_lvl ← 0
+                                        break
+                                    }
+
+                                    break
+                                }
+                                default {
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+                            }
+
+                            t113 ← local_types.mk_Width_W32()
+                            part_1.mov_reg(mut e, t113, local_types.SCRATCH0, local_types.SCRATCH0)
+                            break
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        __cf_brk ← true
+                        __cf_lvl ← 0
+                        break
+                        break
+                    }
+
+                    if __cf_brk {
+                        if __cf_lvl ≡ 0 {
+                            __cf_brk ← false
+                            break
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if __cf_cont {
+                        if __cf_lvl ≡ 0 {
+                            __cf_cont ← false
+                            continue
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    t116 ← "bitcast § -> § not supported"("radix_lir::types::Ty", "radix_lir::types::Ty")
+                    t115 ← t116
+                    t135 ← "bitcast"
+                    t114 ← part_1.unsupported__String_2(t135, t115)
+                    t0 ← local_types.mk_Result_void_LowerError_Err(t114)
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                default {
+                    panic "unhandled boundary enum variant"
+                }
+            }
+
+            break
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        t0 ← local_types.mk_Result_void_LowerError_Ok()
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn emit_u128_to_fp(mut local_types.Emitter e, mut u32 label_seq, local_types.FpWidth fp) → void {
+    mut string l_small ← ""
+    mut string l_done ← ""
+    mut local_types.Width t14 ← variant local_types.Width.W32
+    mut string t15 ← ""
+    mut string l_shift_loop ← ""
+    mut local_types.Width t23 ← variant local_types.Width.W32
+    mut string t26 ← ""
+    mut local_types.Width t32 ← variant local_types.Width.W32
+    mut local_types.Width t39 ← variant local_types.Width.W32
+    mut local_types.Width t42 ← variant local_types.Width.W32
+    mut local_types.Width t49 ← variant local_types.Width.W32
+    mut string t50 ← ""
+    mut local_types.FpWidth t53 ← variant local_types.FpWidth.F32
+    mut local_types.Width t54 ← variant local_types.Width.W32
+    mut bool t55 ← false
+    mut local_types.FpWidth t64 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t71 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t74 ← variant local_types.FpWidth.F32
+    mut string t77 ← ""
+    mut string t81 ← ""
+    mut local_types.FpWidth t84 ← variant local_types.FpWidth.F32
+    mut local_types.Width t85 ← variant local_types.Width.W32
+    mut string t88 ← ""
+    mut local_types.FpWidth t89 ← variant local_types.FpWidth.F32
+    mut bool t90 ← false
+    mut bool t91 ← false
+    mut bool t92 ← false
+    t92 ← false
+    t91 ← false
+    t90 ← false
+    t92 ← true
+    l_small ← part_7.fresh_label(mut label_seq, "Lu128tof_small")
+    l_done ← part_7.fresh_label(mut label_seq, "Lu128tof_done")
+    t91 ← true
+    t14 ← local_types.mk_Width_X64()
+    t15 ← l_small
+    part_8.cbz_label__String_2(mut e, t14, local_types.T1, t15)
+    l_shift_loop ← part_7.fresh_label(mut label_seq, "Lu128tof_sh")
+    t90 ← true
+    t23 ← local_types.mk_Width_X64()
+    part_1.mov_reg(mut e, t23, local_types.T2, local_types.XZR)
+    t26 ← l_shift_loop
+    part_1.bind_label__String_2(mut e, t26)
+    part_1.mov_imm64(mut e, local_types.T3, 1)
+    t32 ← local_types.mk_Width_X64()
+    part_8.and_reg(mut e, t32, local_types.T3, local_types.T0, local_types.T3)
+    part_8.lsr_imm64(mut e, local_types.T0, local_types.T0, 1)
+    part_8.lsl_imm64(mut e, local_types.T4, local_types.T1, 63)
+    t39 ← local_types.mk_Width_X64()
+    part_8.orr_reg(mut e, t39, local_types.T0, local_types.T0, local_types.T4)
+    t42 ← local_types.mk_Width_X64()
+    part_8.orr_reg(mut e, t42, local_types.T0, local_types.T0, local_types.T3)
+    part_8.lsr_imm64(mut e, local_types.T1, local_types.T1, 1)
+    part_1.add_imm(mut e, local_types.T2, local_types.T2, 1)
+    t49 ← local_types.mk_Width_X64()
+    t90 ← false
+    t50 ← l_shift_loop
+    part_8.cbnz_label__String_2(mut e, t49, local_types.T1, t50)
+    t53 ← fp
+    t54 ← local_types.mk_Width_X64()
+    part_9.ucvtf(mut e, t53, t54, local_types.FP_T0, local_types.T0)
+    t89 ← local_types.i128_lower_emit_u128_to_fp_Builtin()
+    t55 ← ((fp) ≡ (t89))
+
+    if ¬ (t55) {
+        part_1.add_imm(mut e, local_types.T2, local_types.T2, 1023)
+        part_8.lsl_imm64(mut e, local_types.T2, local_types.T2, 52)
+        t71 ← local_types.mk_FpWidth_F64()
+        part_8.fmov_from_gpr(mut e, t71, local_types.FP_T1, local_types.T2)
+    }
+    else {
+        part_1.add_imm(mut e, local_types.T2, local_types.T2, 127)
+        part_8.lsl_imm64(mut e, local_types.T2, local_types.T2, 23)
+        t64 ← local_types.mk_FpWidth_F32()
+        part_8.fmov_from_gpr(mut e, t64, local_types.FP_T1, local_types.T2)
+    }
+
+    t74 ← fp
+    part_9.fmul(mut e, t74, local_types.FP_T0, local_types.FP_T0, local_types.FP_T1)
+    t77 ← l_done
+    part_7.b_label__String_2(mut e, t77)
+    t92 ← false
+    t81 ← l_small
+    part_1.bind_label__String_2(mut e, t81)
+    t84 ← fp
+    t85 ← local_types.mk_Width_X64()
+    part_9.ucvtf(mut e, t84, t85, local_types.FP_T0, local_types.T0)
+    t91 ← false
+    t88 ← l_done
+    part_1.bind_label__String_2(mut e, t88)
+    t90 ← false
+    t91 ← false
+    t92 ← false
+    return
+
+    if ¬ (t90) {
+    }
+    else {
+    }
+
+    if ¬ (t91) {
+    }
+    else {
+    }
+
+    if ¬ (t92) {
+    }
+    else {
+    }
+}
+
+@ public
+fn emit_fp_to_i128(mut local_types.Emitter e, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, mut u32 label_seq, types.Ty src_ty, int src, int dst, types.RoundingMode mode, bool l_signed) → void {
+    mut string l_trap ← ""
+    mut string l_ok_finite ← ""
+    mut string l_lo_ok ← ""
+    mut string l_hi_ok ← ""
+    mut string l_small ← ""
+    mut string l_done ← ""
+    mut u8 r_src ← 0
+    mut int t38 ← 0
+    mut bool t39 ← false
+    mut local_types.FpWidth t44 ← variant local_types.FpWidth.F32
+    mut u8 t45 ← 0
+    mut local_types.FpWidth t50 ← variant local_types.FpWidth.F32
+    mut u8 t51 ← 0
+    mut local_types.FpWidth t54 ← variant local_types.FpWidth.F32
+    mut local_types.Width t59 ← variant local_types.Width.W32
+    mut local_types.Width t62 ← variant local_types.Width.W32
+    mut local_types.Cond t65 ← variant local_types.Cond.Eq
+    mut string t66 ← ""
+    mut string t70 ← ""
+    mut types.TrapKind t74
+    mut string t77 ← ""
+    mut local_types.FpWidth t80 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t82 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t84 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t86 ← variant local_types.FpWidth.F32
+    mut bool t87 ← false
+    mut u64 min_f ← 0
+    mut u64 max_excl ← 0
+    mut u64 t92 ← 0
+    mut local_types.FpWidth t95 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t98 ← variant local_types.FpWidth.F32
+    mut local_types.Cond t101 ← variant local_types.Cond.Eq
+    mut string t102 ← ""
+    mut string t103 ← ""
+    mut string t106 ← ""
+    mut string t107 ← ""
+    mut string t110 ← ""
+    mut u64 t113 ← 0
+    mut local_types.FpWidth t116 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t119 ← variant local_types.FpWidth.F32
+    mut local_types.Cond t122 ← variant local_types.Cond.Eq
+    mut string t123 ← ""
+    mut string t124 ← ""
+    mut string t127 ← ""
+    mut local_types.FpWidth t132 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t135 ← variant local_types.FpWidth.F32
+    mut local_types.Cond t138 ← variant local_types.Cond.Eq
+    mut string t139 ← ""
+    mut string t140 ← ""
+    mut string t143 ← ""
+    mut string t144 ← ""
+    mut string t147 ← ""
+    mut u64 max_excl_2 ← 0
+    mut u64 t151 ← 0
+    mut local_types.FpWidth t154 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t157 ← variant local_types.FpWidth.F32
+    mut local_types.Cond t160 ← variant local_types.Cond.Eq
+    mut string t161 ← ""
+    mut string t162 ← ""
+    mut string t165 ← ""
+    mut string t168 ← ""
+    mut local_types.FpWidth t171 ← variant local_types.FpWidth.F32
+    mut bool t172 ← false
+    mut local_types.Width t177 ← variant local_types.Width.W32
+    mut local_types.FpWidth t180 ← variant local_types.FpWidth.F32
+    mut local_types.Width t185 ← variant local_types.Width.W32
+    mut u64 two_64 ← 0
+    mut u64 inv_two_64 ← 0
+    mut u64 t190 ← 0
+    mut local_types.FpWidth t193 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t196 ← variant local_types.FpWidth.F32
+    mut local_types.Cond t199 ← variant local_types.Cond.Eq
+    mut string t200 ← ""
+    mut u64 t204 ← 0
+    mut local_types.FpWidth t207 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t210 ← variant local_types.FpWidth.F32
+    mut local_types.Width t213 ← variant local_types.Width.W32
+    mut local_types.FpWidth t214 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t217 ← variant local_types.FpWidth.F32
+    mut local_types.Width t218 ← variant local_types.Width.W32
+    mut local_types.FpWidth t221 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t224 ← variant local_types.FpWidth.F32
+    mut local_types.Width t227 ← variant local_types.Width.W32
+    mut local_types.FpWidth t228 ← variant local_types.FpWidth.F32
+    mut string t231 ← ""
+    mut string t235 ← ""
+    mut local_types.Width t238 ← variant local_types.Width.W32
+    mut local_types.FpWidth t239 ← variant local_types.FpWidth.F32
+    mut local_types.Width t242 ← variant local_types.Width.W32
+    mut string t245 ← ""
+    mut string l_pos_out ← ""
+    mut local_types.Width t252 ← variant local_types.Width.W32
+    mut string t253 ← ""
+    mut string t259 ← ""
+    mut int t263 ← 0
+    mut types.Ty t264
+    mut bool t265 ← false
+    mut bool t266 ← false
+    mut bool t267 ← false
+    mut bool t268 ← false
+    mut bool t269 ← false
+    mut bool t270 ← false
+    mut bool t271 ← false
+    t271 ← false
+    t270 ← false
+    t269 ← false
+    t268 ← false
+    t267 ← false
+    t266 ← false
+    t265 ← false
+    t271 ← true
+    l_trap ← part_7.fresh_label(mut label_seq, "Lftoi128_trap")
+    l_ok_finite ← part_7.fresh_label(mut label_seq, "Lftoi128_fin")
+    t270 ← true
+    l_lo_ok ← part_7.fresh_label(mut label_seq, "Lftoi128_look")
+    t269 ← true
+    l_hi_ok ← part_7.fresh_label(mut label_seq, "Lftoi128_hiok")
+    t268 ← true
+    l_small ← part_7.fresh_label(mut label_seq, "Lftoi128_small")
+    t267 ← true
+    l_done ← part_7.fresh_label(mut label_seq, "Lftoi128_done")
+    t266 ← true
+    t38 ← src
+    r_src ← part_8.val_in_reg(mut e, plan, folds, t38, local_types.T0)
+    t264 ← local_types.i128_lower_emit_fp_to_i128_Builtin()
+    t39 ← ((src_ty) ≡ (t264))
+
+    if ¬ (t39) {
+        t50 ← local_types.mk_FpWidth_F64()
+        t51 ← r_src
+        part_8.fmov_from_gpr(mut e, t50, local_types.FP_T0, t51)
+    }
+    else {
+        t44 ← local_types.mk_FpWidth_F32()
+        t45 ← r_src
+        part_8.fmov_from_gpr(mut e, t44, local_types.FP_T0, t45)
+        part_9.fcvt_s_to_d(mut e, local_types.FP_T0, local_types.FP_T0)
+    }
+
+    t54 ← local_types.mk_FpWidth_F64()
+    part_9.fmov_to_gpr(mut e, t54, local_types.T0, local_types.FP_T0)
+    part_1.mov_imm64(mut e, local_types.T1, 9218868437227405312)
+    t59 ← local_types.mk_Width_X64()
+    part_8.and_reg(mut e, t59, local_types.T2, local_types.T0, local_types.T1)
+    t62 ← local_types.mk_Width_X64()
+    part_8.cmp_reg(mut e, t62, local_types.T2, local_types.T1)
+    t65 ← local_types.mk_Cond_Ne()
+    t66 ← l_ok_finite
+    part_1.b_cond_label__String_2(mut e, t65, t66)
+    t70 ← l_trap
+    part_1.bind_label__String_2(mut e, t70)
+    t74 ← types.TrapKind.ConversionFailed
+    part_8.emit_trap_call(mut e, t74, 0)
+    t270 ← false
+    t77 ← l_ok_finite
+    part_1.bind_label__String_2(mut e, t77)
+
+    match mode {
+        case types.RoundingMode.HalfEven {
+            t80 ← local_types.mk_FpWidth_F64()
+            part_9.frintn(mut e, t80, local_types.FP_T0, local_types.FP_T0)
+        }
+        case types.RoundingMode.Floor {
+            t82 ← local_types.mk_FpWidth_F64()
+            part_9.frintm(mut e, t82, local_types.FP_T0, local_types.FP_T0)
+        }
+        case types.RoundingMode.Ceil {
+            t84 ← local_types.mk_FpWidth_F64()
+            part_9.frintp(mut e, t84, local_types.FP_T0, local_types.FP_T0)
+        }
+        case types.RoundingMode.Trunc {
+            t86 ← local_types.mk_FpWidth_F64()
+            part_9.frintz(mut e, t86, local_types.FP_T0, local_types.FP_T0)
+        }
+        default {
+            panic "unhandled boundary enum variant"
+        }
+    }
+
+    t87 ← l_signed
+
+    if ¬ (t87) {
+        part_1.mov_imm64(mut e, local_types.T1, 0)
+        t132 ← local_types.mk_FpWidth_F64()
+        part_8.fmov_from_gpr(mut e, t132, local_types.FP_T1, local_types.T1)
+        t135 ← local_types.mk_FpWidth_F64()
+        part_9.fcmp(mut e, t135, local_types.FP_T0, local_types.FP_T1)
+        t138 ← local_types.mk_Cond_Ge()
+        t140 ← l_lo_ok
+        t139 ← t140
+        part_1.b_cond_label__String_2(mut e, t138, t139)
+        t144 ← l_trap
+        t143 ← t144
+        part_7.b_label__String_2(mut e, t143)
+        t269 ← false
+        t147 ← l_lo_ok
+        part_1.bind_label__String_2(mut e, t147)
+        max_excl_2 ← ci_f64_to_bits(((5183643171103440896 ↦ u64) ↦ b64) ↦ f64)
+        t151 ← max_excl_2
+        part_1.mov_imm64(mut e, local_types.T1, t151)
+        t154 ← local_types.mk_FpWidth_F64()
+        part_8.fmov_from_gpr(mut e, t154, local_types.FP_T1, local_types.T1)
+        t157 ← local_types.mk_FpWidth_F64()
+        part_9.fcmp(mut e, t157, local_types.FP_T0, local_types.FP_T1)
+        t160 ← local_types.mk_Cond_Mi()
+        t162 ← l_hi_ok
+        t161 ← t162
+        part_1.b_cond_label__String_2(mut e, t160, t161)
+        t271 ← false
+        t165 ← l_trap
+        part_7.b_label__String_2(mut e, t165)
+    }
+    else {
+        min_f ← ci_f64_to_bits(((14402511608330846208 ↦ u64) ↦ b64) ↦ f64)
+        max_excl ← ci_f64_to_bits(((5179139571476070400 ↦ u64) ↦ b64) ↦ f64)
+        t92 ← min_f
+        part_1.mov_imm64(mut e, local_types.T1, t92)
+        t95 ← local_types.mk_FpWidth_F64()
+        part_8.fmov_from_gpr(mut e, t95, local_types.FP_T1, local_types.T1)
+        t98 ← local_types.mk_FpWidth_F64()
+        part_9.fcmp(mut e, t98, local_types.FP_T0, local_types.FP_T1)
+        t101 ← local_types.mk_Cond_Ge()
+        t103 ← l_lo_ok
+        t102 ← t103
+        part_1.b_cond_label__String_2(mut e, t101, t102)
+        t107 ← l_trap
+        t106 ← t107
+        part_7.b_label__String_2(mut e, t106)
+        t269 ← false
+        t110 ← l_lo_ok
+        part_1.bind_label__String_2(mut e, t110)
+        t113 ← max_excl
+        part_1.mov_imm64(mut e, local_types.T1, t113)
+        t116 ← local_types.mk_FpWidth_F64()
+        part_8.fmov_from_gpr(mut e, t116, local_types.FP_T1, local_types.T1)
+        t119 ← local_types.mk_FpWidth_F64()
+        part_9.fcmp(mut e, t119, local_types.FP_T0, local_types.FP_T1)
+        t122 ← local_types.mk_Cond_Mi()
+        t124 ← l_hi_ok
+        t123 ← t124
+        part_1.b_cond_label__String_2(mut e, t122, t123)
+        t271 ← false
+        t127 ← l_trap
+        part_7.b_label__String_2(mut e, t127)
+    }
+
+    t268 ← false
+    t168 ← l_hi_ok
+    part_1.bind_label__String_2(mut e, t168)
+    t171 ← local_types.mk_FpWidth_F64()
+    part_9.fmov_to_gpr(mut e, t171, local_types.T4, local_types.FP_T0)
+    t172 ← l_signed
+
+    if ¬ (t172) {
+        t185 ← local_types.mk_Width_X64()
+        part_1.mov_reg(mut e, t185, local_types.T4, local_types.XZR)
+    }
+    else {
+        part_1.mov_imm64(mut e, local_types.T5, 9223372036854775807)
+        t177 ← local_types.mk_Width_X64()
+        part_8.and_reg(mut e, t177, local_types.T5, local_types.T4, local_types.T5)
+        t180 ← local_types.mk_FpWidth_F64()
+        part_8.fmov_from_gpr(mut e, t180, local_types.FP_T0, local_types.T5)
+        part_8.lsr_imm64(mut e, local_types.T4, local_types.T4, 63)
+    }
+
+    two_64 ← ci_f64_to_bits(((4895412794951729152 ↦ u64) ↦ b64) ↦ f64)
+    inv_two_64 ← ci_f64_to_bits(((4318952042648305664 ↦ u64) ↦ b64) ↦ f64)
+    t190 ← two_64
+    part_1.mov_imm64(mut e, local_types.T1, t190)
+    t193 ← local_types.mk_FpWidth_F64()
+    part_8.fmov_from_gpr(mut e, t193, local_types.FP_T1, local_types.T1)
+    t196 ← local_types.mk_FpWidth_F64()
+    part_9.fcmp(mut e, t196, local_types.FP_T0, local_types.FP_T1)
+    t199 ← local_types.mk_Cond_Mi()
+    t200 ← l_small
+    part_1.b_cond_label__String_2(mut e, t199, t200)
+    t204 ← inv_two_64
+    part_1.mov_imm64(mut e, local_types.T2, t204)
+    t207 ← local_types.mk_FpWidth_F64()
+    part_8.fmov_from_gpr(mut e, t207, local_types.FP_T2, local_types.T2)
+    t210 ← local_types.mk_FpWidth_F64()
+    part_9.fmul(mut e, t210, local_types.FP_T2, local_types.FP_T0, local_types.FP_T2)
+    t213 ← local_types.mk_Width_X64()
+    t214 ← local_types.mk_FpWidth_F64()
+    part_9.fcvtzu(mut e, t213, t214, local_types.T1, local_types.FP_T2)
+    t217 ← local_types.mk_FpWidth_F64()
+    t218 ← local_types.mk_Width_X64()
+    part_9.ucvtf(mut e, t217, t218, local_types.FP_T2, local_types.T1)
+    t221 ← local_types.mk_FpWidth_F64()
+    part_9.fmul(mut e, t221, local_types.FP_T2, local_types.FP_T2, local_types.FP_T1)
+    t224 ← local_types.mk_FpWidth_F64()
+    part_9.fsub(mut e, t224, local_types.FP_T0, local_types.FP_T0, local_types.FP_T2)
+    t227 ← local_types.mk_Width_X64()
+    t228 ← local_types.mk_FpWidth_F64()
+    part_9.fcvtzu(mut e, t227, t228, local_types.T0, local_types.FP_T0)
+    t231 ← l_done
+    part_7.b_label__String_2(mut e, t231)
+    t267 ← false
+    t235 ← l_small
+    part_1.bind_label__String_2(mut e, t235)
+    t238 ← local_types.mk_Width_X64()
+    t239 ← local_types.mk_FpWidth_F64()
+    part_9.fcvtzu(mut e, t238, t239, local_types.T0, local_types.FP_T0)
+    t242 ← local_types.mk_Width_X64()
+    part_1.mov_reg(mut e, t242, local_types.T1, local_types.XZR)
+    t266 ← false
+    t245 ← l_done
+    part_1.bind_label__String_2(mut e, t245)
+    l_pos_out ← part_7.fresh_label(mut label_seq, "Lftoi128_pos")
+    t265 ← true
+    t252 ← local_types.mk_Width_X64()
+    t253 ← l_pos_out
+    part_8.cbz_label__String_2(mut e, t252, local_types.T4, t253)
+    part_8.neg128_inplace(mut e, local_types.T0, local_types.T1)
+    t265 ← false
+    t259 ← l_pos_out
+    part_1.bind_label__String_2(mut e, t259)
+    t263 ← dst
+    part_8.store_i128_pair(mut e, plan, t263, local_types.T0, local_types.T1)
+    t265 ← false
+    t266 ← false
+    t267 ← false
+    t268 ← false
+    t269 ← false
+    t270 ← false
+    t271 ← false
+    return
+
+    if ¬ (t265) {
+    }
+    else {
+    }
+
+    if ¬ (t266) {
+    }
+    else {
+    }
+
+    if ¬ (t267) {
+    }
+    else {
+    }
+
+    if ¬ (t268) {
+    }
+    else {
+    }
+
+    if ¬ (t269) {
+    }
+    else {
+    }
+
+    if ¬ (t270) {
+    }
+    else {
+    }
+
+    if ¬ (t271) {
+    }
+    else {
+    }
+}
+
+@ public
+fn lower_i128_convert(mut local_types.Emitter e, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, mut u32 label_seq, ir.ConvertOp op, int src, int dst, types.Ty dst_ty) → local_types.Result_void_LowerError {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut local_types.Result_void_LowerError t0 ← variant local_types.Result_void_LowerError.Ok
+    mut types.Ty src_ty
+    mut types.Ty t10
+    mut bool t14 ← false
+    mut int t21 ← 0
+    mut types.Ty t24
+    mut int t30 ← 0
+    mut bool t31 ← false
+    mut int t38 ← 0
+    mut types.Ty t41
+    mut local_types.Width t44 ← variant local_types.Width.W32
+    mut int t48 ← 0
+    mut bool t49 ← false
+    mut u32 off ← 0
+    mut int t54 ← 0
+    mut u32 t57 ← 0
+    mut local_types.Width t62 ← variant local_types.Width.W32
+    mut types.Ty other
+    mut local_types.LowerError t64 ← local_types.LowerError { feature ← "", message ← "" }
+    mut string t65 ← ""
+    mut string t66 ← ""
+    mut int t80 ← 0
+    mut bool t81 ← false
+    mut local_types.FpWidth fp ← variant local_types.FpWidth.F32
+    mut bool t85 ← false
+    mut int t91 ← 0
+    mut local_types.FpWidth t95 ← variant local_types.FpWidth.F32
+    mut u8 r_dst ← 0
+    mut int t98 ← 0
+    mut local_types.FpWidth t101 ← variant local_types.FpWidth.F32
+    mut u8 t102 ← 0
+    mut int t106 ← 0
+    mut u8 t107 ← 0
+    mut bool t108 ← false
+    mut local_types.FpWidth fp_2 ← variant local_types.FpWidth.F32
+    mut bool t112 ← false
+    mut string l_pos ← ""
+    mut string t117 ← ""
+    mut string t118 ← ""
+    mut string l_done ← ""
+    mut string t121 ← ""
+    mut string t122 ← ""
+    mut int t126 ← 0
+    mut local_types.Width t129 ← variant local_types.Width.W32
+    mut local_types.Cond t132 ← variant local_types.Cond.Eq
+    mut string t133 ← ""
+    mut string t134 ← ""
+    mut local_types.FpWidth t140 ← variant local_types.FpWidth.F32
+    mut bool t141 ← false
+    mut local_types.FpWidth t146 ← variant local_types.FpWidth.F32
+    mut local_types.Width t151 ← variant local_types.Width.W32
+    mut local_types.FpWidth t154 ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth t157 ← variant local_types.FpWidth.F32
+    mut local_types.Width t162 ← variant local_types.Width.W32
+    mut local_types.FpWidth t165 ← variant local_types.FpWidth.F32
+    mut string t168 ← ""
+    mut string t169 ← ""
+    mut string t172 ← ""
+    mut local_types.FpWidth t176 ← variant local_types.FpWidth.F32
+    mut string t179 ← ""
+    mut u8 r_dst_2 ← 0
+    mut int t182 ← 0
+    mut local_types.FpWidth t185 ← variant local_types.FpWidth.F32
+    mut u8 t186 ← 0
+    mut int t190 ← 0
+    mut u8 t191 ← 0
+    mut types.RoundingMode mode
+    mut types.RoundingMode mode_2
+    mut bool t194 ← false
+    mut types.Ty t202
+    mut int t203 ← 0
+    mut int t204 ← 0
+    mut types.RoundingMode t205
+    mut types.RoundingMode mode_3
+    mut types.RoundingMode mode_4
+    mut bool t208 ← false
+    mut types.Ty t216
+    mut int t217 ← 0
+    mut int t218 ← 0
+    mut types.RoundingMode t219
+    mut local_types.LowerError t220 ← local_types.LowerError { feature ← "", message ← "" }
+    mut string t221 ← ""
+    mut string t222 ← ""
+    mut types.Ty t240
+    mut types.Ty t241
+    mut local_types.FpWidth t242 ← variant local_types.FpWidth.F32
+    mut types.Ty t243
+    mut types.Ty t244
+    mut types.Ty t245
+    mut types.Ty t246
+    mut types.Ty t247
+    mut types.Ty t248
+    mut types.Ty t249
+    mut bool t250 ← false
+    mut bool t251 ← false
+    mut string t261 ← ""
+    t251 ← false
+    t250 ← false
+    t10 ← plan.val_types[src]
+
+    for ∞ {
+        for ∞ {
+            for ∞ {
+                for ∞ {
+                    for ∞ {
+                        src_ty ← t10
+
+                        match op {
+                            case ir.ConvertOp.SExt {
+                                t249 ← local_types.i128_lower_lower_i128_convert_Builtin()
+                                t14 ← ((dst_ty) ≡ (t249))
+
+                                if ¬ (t14) {
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+
+                                t21 ← src
+                                part_7.load_val(mut e, plan, folds, t21, local_types.T0)
+                                t24 ← src_ty
+                                part_8.sign_extend_to_64(mut e, t24, local_types.T0)
+                                part_9.asr_imm64(mut e, local_types.T1, local_types.T0, 63)
+                                t30 ← dst
+                                part_8.store_i128_pair(mut e, plan, t30, local_types.T0, local_types.T1)
+                                break
+                            }
+                            case ir.ConvertOp.ZExt {
+                                t248 ← local_types.Builtin_217()
+                                t31 ← ((dst_ty) ≡ (t248))
+
+                                if ¬ (t31) {
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+
+                                t38 ← src
+                                part_7.load_val(mut e, plan, folds, t38, local_types.T0)
+                                t41 ← src_ty
+                                part_9.zero_extend_to_64(mut e, t41, local_types.T0)
+                                t44 ← local_types.mk_Width_X64()
+                                part_1.mov_reg(mut e, t44, local_types.T1, local_types.XZR)
+                                t48 ← dst
+                                part_8.store_i128_pair(mut e, plan, t48, local_types.T0, local_types.T1)
+                                break
+                            }
+                            case ir.ConvertOp.Trunc {
+                                t247 ← local_types.Builtin_218()
+                                t49 ← ((src_ty) ≡ (t247))
+
+                                if ¬ (t49) {
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+
+                                t54 ← src
+                                off ← part_8.stack_off(plan, t54)
+                                t57 ← off
+                                part_7.load_frame_u64(mut e, local_types.T0, t57)
+
+                                match dst_ty {
+                                    case types.Ty.I8 {
+                                        part_7.uxtb(mut e, local_types.T0, local_types.T0)
+                                    }
+                                    case types.Ty.I16 {
+                                        part_8.uxth(mut e, local_types.T0, local_types.T0)
+                                    }
+                                    case types.Ty.I32 {
+                                        t62 ← local_types.mk_Width_W32()
+                                        part_1.mov_reg(mut e, t62, local_types.T0, local_types.T0)
+                                    }
+                                    case types.Ty.I64 {
+                                    }
+                                    default {
+                                        other ← dst_ty
+                                        t66 ← "invalid i128 trunc target `§`"("radix_lir::types::Ty")
+                                        t65 ← t66
+                                        t261 ← "convert"
+                                        t64 ← part_1.unsupported__String_2(t261, t65)
+                                        t0 ← local_types.mk_Result_void_LowerError_Err(t64)
+                                        __cf_brk ← true
+                                        __cf_lvl ← 1
+                                        break
+                                    }
+                                }
+
+                                t80 ← dst
+                                part_8.store_val(mut e, plan, t80, local_types.T0)
+                                break
+                            }
+                            case ir.ConvertOp.SIntToFloat {
+                                t244 ← local_types.Builtin_219()
+                                t108 ← ((src_ty) ≡ (t244))
+
+                                if ¬ (t108) {
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+
+                                t243 ← local_types.Builtin_221()
+                                t112 ← ((dst_ty) ≡ (t243))
+
+                                if ¬ (t112) {
+                                    fp_2 ← local_types.mk_FpWidth_F64()
+                                }
+                                else {
+                                    fp_2 ← local_types.mk_FpWidth_F32()
+                                }
+
+                                t118 ← "Li128tof_pos"
+                                t117 ← t118
+                                t251 ← true
+                                l_pos ← part_7.fresh_label(mut label_seq, t117)
+                                t122 ← "Li128tof_done"
+                                t121 ← t122
+                                l_done ← part_7.fresh_label(mut label_seq, t121)
+                                t250 ← true
+                                t126 ← src
+                                part_8.load_i128_pair(mut e, plan, t126, local_types.T0, local_types.T1)
+                                t129 ← local_types.mk_Width_X64()
+                                part_8.cmp_reg(mut e, t129, local_types.T1, local_types.XZR)
+                                t132 ← local_types.mk_Cond_Ge()
+                                t134 ← l_pos
+                                t133 ← t134
+                                part_1.b_cond_label__String_2(mut e, t132, t133)
+                                part_8.neg128_inplace(mut e, local_types.T0, local_types.T1)
+                                t140 ← fp_2
+                                emit_u128_to_fp(mut e, mut label_seq, t140)
+                                t242 ← local_types.Builtin_227()
+                                t141 ← ((fp_2) ≡ (t242))
+
+                                if ¬ (t141) {
+                                    t157 ← local_types.mk_FpWidth_F64()
+                                    part_9.fmov_to_gpr(mut e, t157, local_types.T0, local_types.FP_T0)
+                                    part_1.mov_imm64(mut e, local_types.T1, 9223372036854775808)
+                                    t162 ← local_types.mk_Width_X64()
+                                    part_8.eor_reg(mut e, t162, local_types.T0, local_types.T0, local_types.T1)
+                                    t165 ← local_types.mk_FpWidth_F64()
+                                    part_8.fmov_from_gpr(mut e, t165, local_types.FP_T0, local_types.T0)
+                                }
+                                else {
+                                    t146 ← local_types.mk_FpWidth_F32()
+                                    part_9.fmov_to_gpr(mut e, t146, local_types.T0, local_types.FP_T0)
+                                    part_1.mov_imm64(mut e, local_types.T1, 2147483648)
+                                    t151 ← local_types.mk_Width_W32()
+                                    part_8.eor_reg(mut e, t151, local_types.T0, local_types.T0, local_types.T1)
+                                    t154 ← local_types.mk_FpWidth_F32()
+                                    part_8.fmov_from_gpr(mut e, t154, local_types.FP_T0, local_types.T0)
+                                }
+
+                                t169 ← l_done
+                                t168 ← t169
+                                part_7.b_label__String_2(mut e, t168)
+                                t251 ← false
+                                t172 ← l_pos
+                                part_1.bind_label__String_2(mut e, t172)
+                                t176 ← fp_2
+                                emit_u128_to_fp(mut e, mut label_seq, t176)
+                                t250 ← false
+                                t179 ← l_done
+                                part_1.bind_label__String_2(mut e, t179)
+                                t182 ← dst
+                                r_dst_2 ← part_8.dest_reg_or(plan, t182, local_types.T0)
+                                t185 ← fp_2
+                                t186 ← r_dst_2
+                                part_9.fmov_to_gpr(mut e, t185, t186, local_types.FP_T0)
+                                t190 ← dst
+                                t191 ← r_dst_2
+                                part_8.store_if_spilled(mut e, plan, t190, t191)
+                                t250 ← false
+                                t251 ← false
+                                break
+
+                                if ¬ (t250) {
+                                }
+                                else {
+                                }
+
+                                if ¬ (t251) {
+                                }
+                                else {
+                                }
+
+                                __cf_brk ← true
+                                __cf_lvl ← 3
+                                break
+                            }
+                            case ir.ConvertOp.UIntToFloat {
+                                t246 ← local_types.Builtin_228()
+                                t81 ← ((src_ty) ≡ (t246))
+
+                                if ¬ (t81) {
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+
+                                t245 ← local_types.Builtin_229()
+                                t85 ← ((dst_ty) ≡ (t245))
+
+                                if ¬ (t85) {
+                                    fp ← local_types.mk_FpWidth_F64()
+                                }
+                                else {
+                                    fp ← local_types.mk_FpWidth_F32()
+                                }
+
+                                t91 ← src
+                                part_8.load_i128_pair(mut e, plan, t91, local_types.T0, local_types.T1)
+                                t95 ← fp
+                                emit_u128_to_fp(mut e, mut label_seq, t95)
+                                t98 ← dst
+                                r_dst ← part_8.dest_reg_or(plan, t98, local_types.T0)
+                                t101 ← fp
+                                t102 ← r_dst
+                                part_9.fmov_to_gpr(mut e, t101, t102, local_types.FP_T0)
+                                t106 ← dst
+                                t107 ← r_dst
+                                part_8.store_if_spilled(mut e, plan, t106, t107)
+                                break
+                            }
+                            case ir.ConvertOp.FloatToSInt let v6_5_0 {
+                                mode_4 ← v6_5_0
+                                t240 ← local_types.Builtin_230()
+                                t208 ← ((dst_ty) ≡ (t240))
+
+                                if ¬ (t208) {
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+
+                                mode_3 ← v6_5_0
+                                t216 ← src_ty
+                                t217 ← src
+                                t218 ← dst
+                                t219 ← mode_3
+                                emit_fp_to_i128(mut e, plan, folds, mut label_seq, t216, t217, t218, t219, true)
+                                break
+                            }
+                            case ir.ConvertOp.FloatToUInt let v6_6_0 {
+                                mode_2 ← v6_6_0
+                                t241 ← local_types.Builtin_238()
+                                t194 ← ((dst_ty) ≡ (t241))
+
+                                if ¬ (t194) {
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+
+                                mode ← v6_6_0
+                                t202 ← src_ty
+                                t203 ← src
+                                t204 ← dst
+                                t205 ← mode
+                                emit_fp_to_i128(mut e, plan, folds, mut label_seq, t202, t203, t204, t205, false)
+                                break
+                            }
+                            default {
+                                __cf_brk ← true
+                                __cf_lvl ← 0
+                                break
+                            }
+                        }
+                    }
+
+                    if __cf_brk {
+                        if __cf_lvl ≡ 0 {
+                            __cf_brk ← false
+                            break
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if __cf_cont {
+                        if __cf_lvl ≡ 0 {
+                            __cf_cont ← false
+                            continue
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    t0 ← local_types.mk_Result_void_LowerError_Ok()
+                    __cf_brk ← true
+                    __cf_lvl ← 1
+                    break
+                    break
+                }
+
+                if __cf_brk {
+                    if __cf_lvl ≡ 0 {
+                        __cf_brk ← false
+                        break
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if __cf_cont {
+                    if __cf_lvl ≡ 0 {
+                        __cf_cont ← false
+                        continue
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                t222 ← "unsupported i128 conversion `§` from § to §"("radix_lir::ir::ConvertOp", "radix_lir::types::Ty", "radix_lir::types::Ty")
+                t221 ← t222
+                t220 ← part_1.unsupported__String_2("convert", t221)
+                t0 ← local_types.mk_Result_void_LowerError_Err(t220)
+                break
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            break
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        return t0
+        break
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn ty_mem_size(types.Ty ty) → local_types.Result_MemSize_LowerError {
+    mut local_types.Result_MemSize_LowerError t0 ← variant local_types.Result_MemSize_LowerError.Ok { f0 ← variant local_types.MemSize.B1 }
+    mut local_types.MemSize t2 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t3 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t4 ← variant local_types.MemSize.B1
+    mut local_types.MemSize t5 ← variant local_types.MemSize.B1
+    mut types.Ty other
+    mut local_types.LowerError t7 ← local_types.LowerError { feature ← "", message ← "" }
+    mut string t8 ← ""
+    mut string t9 ← ""
+    mut string t22 ← ""
+
+    for ∞ {
+        match ty {
+            case types.Ty.I8 {
+            }
+            case types.Ty.I16 {
+                t3 ← local_types.mk_MemSize_B2()
+                t0 ← local_types.mk_Result_MemSize_LowerError_Ok(t3)
+                break
+            }
+            case types.Ty.I32 {
+                t4 ← local_types.mk_MemSize_B4()
+                t0 ← local_types.mk_Result_MemSize_LowerError_Ok(t4)
+                break
+            }
+            case types.Ty.F32 {
+                t4 ← local_types.mk_MemSize_B4()
+                t0 ← local_types.mk_Result_MemSize_LowerError_Ok(t4)
+                break
+            }
+            case types.Ty.I64 {
+                t5 ← local_types.mk_MemSize_B8()
+                t0 ← local_types.mk_Result_MemSize_LowerError_Ok(t5)
+                break
+            }
+            case types.Ty.F64 {
+                t5 ← local_types.mk_MemSize_B8()
+                t0 ← local_types.mk_Result_MemSize_LowerError_Ok(t5)
+                break
+            }
+            case types.Ty.Ptr {
+                t5 ← local_types.mk_MemSize_B8()
+                t0 ← local_types.mk_Result_MemSize_LowerError_Ok(t5)
+                break
+            }
+            default {
+                other ← ty
+                t9 ← "unsupported memory type `§`"("radix_lir::types::Ty")
+                t8 ← t9
+                t22 ← "mem-size"
+                t7 ← part_1.unsupported__String_2(t22, t8)
+                t0 ← local_types.mk_Result_MemSize_LowerError_Err(t7)
+                break
+            }
+        }
+
+        t2 ← local_types.mk_MemSize_B1()
+        t0 ← local_types.mk_Result_MemSize_LowerError_Ok(t2)
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn apply_signed_offset(mut local_types.Emitter e, u8 base, i32 offset, u8 scratch) → u8 {
+    mut u8 t0 ← 0
+    mut bool t5 ← false
+    mut i32 t6 ← 0
+    mut u8 t9 ← 0
+    mut u64 t10 ← 0
+    mut i64 t11 ← 0
+    mut i32 t12 ← 0
+    mut local_types.Width t15 ← variant local_types.Width.W32
+    mut u8 t16 ← 0
+    mut u8 t17 ← 0
+    mut u8 t18 ← 0
+
+    for ∞ {
+        t6 ← offset
+        t5 ← ((t6) ≡ (0))
+
+        if ¬ (t5) {
+            t9 ← scratch
+            t12 ← offset
+            t11 ← (t12) ↦ wrapping<i64>
+            t10 ← (t11) ↦ wrapping<u64>
+            part_1.mov_imm64(mut e, t9, t10)
+            t15 ← local_types.mk_Width_X64()
+            t16 ← scratch
+            t17 ← base
+            t18 ← scratch
+            part_8.add_reg(mut e, t15, t16, t17, t18)
+            t0 ← scratch
+            break
+        }
+
+        t0 ← base
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn lower_i128_load(mut local_types.Emitter e, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, int dst, int addr, i32 offset) → void {
+    mut u8 r_addr ← 0
+    mut int t11 ← 0
+    mut u8 base_reg ← 0
+    mut u8 t14 ← 0
+    mut i32 t15 ← 0
+    mut local_types.MemSize t18 ← variant local_types.MemSize.B1
+    mut u8 t19 ← 0
+    mut local_types.MemSize t22 ← variant local_types.MemSize.B1
+    mut u8 t23 ← 0
+    mut int t27 ← 0
+    t11 ← addr
+    r_addr ← part_8.val_in_reg(mut e, plan, folds, t11, local_types.T0)
+    t14 ← r_addr
+    t15 ← offset
+    base_reg ← apply_signed_offset(mut e, t14, t15, local_types.T1)
+    t18 ← local_types.mk_MemSize_B8()
+    t19 ← base_reg
+    part_7.ldr_uoff(mut e, t18, local_types.T2, t19, 0)
+    t22 ← local_types.mk_MemSize_B8()
+    t23 ← base_reg
+    part_7.ldr_uoff(mut e, t22, local_types.T3, t23, 8)
+    t27 ← dst
+    part_8.store_i128_pair(mut e, plan, t27, local_types.T2, local_types.T3)
+    return
+}
+
+@ public
+fn lower_i128_store(mut local_types.Emitter e, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, int addr, i32 offset, int val) → void {
+    mut int t10 ← 0
+    mut u8 r_addr ← 0
+    mut int t15 ← 0
+    mut u8 base_reg ← 0
+    mut u8 t18 ← 0
+    mut i32 t19 ← 0
+    mut local_types.MemSize t22 ← variant local_types.MemSize.B1
+    mut u8 t23 ← 0
+    mut local_types.MemSize t26 ← variant local_types.MemSize.B1
+    mut u8 t27 ← 0
+    t10 ← val
+    part_8.load_i128_pair(mut e, plan, t10, local_types.T2, local_types.T3)
+    t15 ← addr
+    r_addr ← part_8.val_in_reg(mut e, plan, folds, t15, local_types.T0)
+    t18 ← r_addr
+    t19 ← offset
+    base_reg ← apply_signed_offset(mut e, t18, t19, local_types.T1)
+    t22 ← local_types.mk_MemSize_B8()
+    t23 ← base_reg
+    part_1.str_uoff(mut e, t22, local_types.T2, t23, 0)
+    t26 ← local_types.mk_MemSize_B8()
+    t27 ← base_reg
+    part_1.str_uoff(mut e, t26, local_types.T3, t27, 8)
+    return
+}
+
+@ public
+fn dmb_ish(mut local_types.Emitter l_self) → void {
+    mut string t4 ← ""
+    t4 ← "dmb ish"
+    part_1.push(mut l_self, 3573758911, t4)
+    return
+}
+
+@ public
+fn ldrb_post1(mut local_types.Emitter l_self, u8 rt, u8 rn) → void {
+    mut u32 w ← 0
+    mut u32 t5 ← 0
+    mut u32 t6 ← 0
+    mut u32 t7 ← 0
+    mut u8 t8 ← 0
+    mut u32 t9 ← 0
+    mut u8 t10 ← 0
+    mut u32 t13 ← 0
+    mut string t14 ← ""
+    mut string t15 ← ""
+    t8 ← rn
+    t7 ← (t8) ↦ u32
+    t6 ← (((t7) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t5 ← (((((943723520) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t6) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t10 ← rt
+    t9 ← (t10) ↦ u32
+    w ← (((((t5) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t13 ← w
+    t15 ← "ldrb w§, [x§], #1"(rt, rn)
+    t14 ← t15
+    part_1.push(mut l_self, t13, t14)
+    return
+}
+
+@ public
+fn strb_post1(mut local_types.Emitter l_self, u8 rt, u8 rn) → void {
+    mut u32 w ← 0
+    mut u32 t5 ← 0
+    mut u32 t6 ← 0
+    mut u32 t7 ← 0
+    mut u8 t8 ← 0
+    mut u32 t9 ← 0
+    mut u8 t10 ← 0
+    mut u32 t13 ← 0
+    mut string t14 ← ""
+    mut string t15 ← ""
+    mut string t19 ← ""
+    mut local_types.Width t20 ← variant local_types.Width.W32
+    mut u8 t21 ← 0
+    t8 ← rn
+    t7 ← (t8) ↦ u32
+    t6 ← (((t7) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t5 ← (((((939529216) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t6) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t10 ← rt
+    t9 ← (t10) ↦ u32
+    w ← (((((t5) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t9) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t13 ← w
+    t20 ← local_types.mk_Width_W32()
+    t21 ← rt
+    t19 ← part_1.reg_name(t20, t21)
+    t15 ← "strb §, [x§], #1"(t19, rn)
+    t14 ← t15
+    part_1.push(mut l_self, t13, t14)
+    return
+}
+
+@ public
+fn store_i128_to_base(mut local_types.Emitter e, local_types.AllocPlan plan, int val, u8 base, u32 offset) → void {
+    mut int t9 ← 0
+    mut local_types.MemSize t12 ← variant local_types.MemSize.B1
+    mut u8 t13 ← 0
+    mut u32 t14 ← 0
+    mut local_types.MemSize t17 ← variant local_types.MemSize.B1
+    mut u8 t18 ← 0
+    mut u32 t19 ← 0
+    mut u32 t20 ← 0
+    mut u32 t21 ← 0
+    t9 ← val
+    part_8.load_i128_pair(mut e, plan, t9, local_types.T0, local_types.T1)
+    t12 ← local_types.mk_MemSize_B8()
+    t13 ← base
+    t14 ← offset
+    part_7.store_base_uoff_any(mut e, t12, local_types.T0, t13, t14)
+    t17 ← local_types.mk_MemSize_B8()
+    t18 ← base
+    t20 ← offset
+    t21 ← ((t20) + (8))
+    t19 ← t21
+    part_7.store_base_uoff_any(mut e, t17, local_types.T1, t18, t19)
+    return
+}
+
+@ public
+fn load_call_args(mut local_types.Emitter e, local_types.AllocPlan plan, local_types.LocalFoldInfo folds, list<int> l_args, list<types.Ty> param_tys) → local_types.Result_void_LowerError {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut local_types.Result_void_LowerError t0 ← variant local_types.Result_void_LowerError.Ok
+    mut local_types.CallAbiLayout abi ← local_types.CallAbiLayout { f_args ← [], fp_reg_count ← 0, stack_bytes ← 0, aligned_stack_bytes ← 0 }
+    mut local_types.Tuple2_int_ArgLoc ∪ none t17 ← null
+    mut int arg ← 0
+    mut local_types.ArgLoc loc ← variant local_types.ArgLoc.GprReg { f0 ← 0 }
+    mut u32 offset ← 0
+    mut types.Ty l_ty
+    mut bool t24 ← false
+    mut u32 src_off ← 0
+    mut local_types.ValLoc t27 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u32 t33 ← 0
+    mut u32 t36 ← 0
+    mut bool t37 ← false
+    mut int t43 ← 0
+    mut u32 t44 ← 0
+    mut local_types.MemSize l_size ← variant local_types.MemSize.B1
+    mut local_types.ControlFlow_Result_Never_LowerError_MemSize t46 ← variant local_types.ControlFlow_Result_Never_LowerError_MemSize.Continue { f0 ← variant local_types.MemSize.B1 }
+    mut local_types.Result_MemSize_LowerError t47 ← variant local_types.Result_MemSize_LowerError.Ok { f0 ← variant local_types.MemSize.B1 }
+    mut types.Ty t48
+    mut local_types.Result_Never_LowerError residual ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.Result_Never_LowerError t50 ← variant local_types.Result_Never_LowerError.Ok
+    mut local_types.MemSize val ← variant local_types.MemSize.B1
+    mut u8 r ← 0
+    mut int t56 ← 0
+    mut local_types.MemSize t59 ← variant local_types.MemSize.B1
+    mut u8 t60 ← 0
+    mut u32 t61 ← 0
+    mut local_types.Tuple2_int_ArgLoc ∪ none t71 ← null
+    mut int arg_2 ← 0
+    mut local_types.ArgLoc loc_2 ← variant local_types.ArgLoc.GprReg { f0 ← 0 }
+    mut u8 fp_reg ← 0
+    mut types.Ty l_ty_2
+    mut types.Ty t78
+    mut bool t82 ← false
+    mut u32 src_off_2 ← 0
+    mut local_types.ValLoc t85 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 t91 ← 0
+    mut u32 t92 ← 0
+    mut local_types.FpWidth fp ← variant local_types.FpWidth.F32
+    mut local_types.FpWidth ∪ none t94 ← null
+    mut types.Ty t95
+    mut string t96 ← ""
+    mut string t97 ← ""
+    mut u8 r_2 ← 0
+    mut int t102 ← 0
+    mut local_types.FpWidth t105 ← variant local_types.FpWidth.F32
+    mut u8 t106 ← 0
+    mut u8 t107 ← 0
+    mut u8 gpr_reg ← 0
+    mut int t113 ← 0
+    mut u8 t114 ← 0
+    mut u8 lo ← 0
+    mut u8 hi ← 0
+    mut int t120 ← 0
+    mut u8 t121 ← 0
+    mut u8 t122 ← 0
+    mut types.Ty t124
+    mut string t129 ← ""
+    mut string t132 ← ""
+    abi ← part_7.compute_darwin_aapcs64_args(param_tys)
+    let list<int> __its_1 ← copy l_args
+    mut int __it_idx_1 ← 0
+    let list<local_types.ArgLoc> __its_2 ← copy abi.f_args
+    mut int __it_idx_2 ← 0
+
+    for ∞ {
+        if __it_idx_1 ≺ (__its_1).length() and __it_idx_1 ≺ (__its_2).length() {
+            let _ __it_el_3 ← (__its_1)[__it_idx_1]
+            let _ __it_zel_3_0 ← (__its_2)[__it_idx_1]
+            t17 ← local_types.Tuple2_int_ArgLoc { f0 ← __it_el_3, f1 ← __it_zel_3_0 }
+            __it_idx_1 ↑
+        } else {
+            t17 ← null
+        }
+
+        for ∞ {
+            if (t17) ≡ null {
+                __cf_brk ← true
+                __cf_lvl ← 0
+                break
+            }
+
+            arg ← t17!f0
+            loc ← t17!f1
+
+            match loc {
+                case local_types.ArgLoc.Stack let v3_3_0, v3_3_1 {
+                    offset ← v3_3_0
+                    l_ty ← v3_3_1
+
+                    match l_ty {
+                        case types.Ty.V128 let v5_8_0 {
+                            t24 ← true
+                        }
+                        default {
+                            t24 ← false
+                        }
+                    }
+
+                    if ¬ (t24) {
+                        t124 ← local_types.lower_load_call_args_Builtin()
+                        t37 ← ((l_ty) ≡ (t124))
+
+                        if ¬ (t37) {
+                            t48 ← l_ty
+                            t47 ← ty_mem_size(t48)
+                            let _ __try_4 ← t47
+
+                            match __try_4 {
+                                case local_types.Result_MemSize_LowerError.Ok let __tv { t46 ← local_types.mk_ControlFlow_Result_Never_LowerError_MemSize_Continue(__tv) }
+                                case local_types.Result_MemSize_LowerError.Err let __te { t46 ← local_types.mk_ControlFlow_Result_Never_LowerError_MemSize_Break(local_types.mk_Result_Never_LowerError_Err(__te)) }
+                            }
+
+                            match t46 {
+                                case local_types.ControlFlow_Result_Never_LowerError_MemSize.Continue let v7_0_0 {
+                                    val ← v7_0_0
+                                    l_size ← val
+                                    t56 ← arg
+                                    r ← part_8.val_in_reg(mut e, plan, folds, t56, local_types.SCRATCH0)
+                                    t59 ← l_size
+                                    t60 ← r
+                                    t61 ← offset
+                                    part_7.store_base_uoff_any(mut e, t59, t60, local_types.SP, t61)
+                                }
+                                case local_types.ControlFlow_Result_Never_LowerError_MemSize.Break let v7_1_0 {
+                                    residual ← v7_1_0
+                                    t50 ← residual
+                                    let _ __try_5 ← t50
+
+                                    match __try_5 {
+                                        case local_types.Result_Never_LowerError.Err let __re { t0 ← local_types.mk_Result_void_LowerError_Err(__re) }
+                                        default { panic "unreachable residual Ok" }
+                                    }
+
+                                    break
+                                }
+                            }
+                        }
+                        else {
+                            t43 ← arg
+                            t44 ← offset
+                            store_i128_to_base(mut e, plan, t43, local_types.SP, t44)
+                        }
+                    }
+                    else {
+                        t27 ← plan.val_locs[arg]
+
+                        match t27 {
+                            case local_types.ValLoc.Stack let v6_1_0 {
+                                src_off ← v6_1_0
+                                t33 ← src_off
+                                part_7.load_frame_q(mut e, local_types.VEC_SCRATCH0, t33)
+                                t36 ← offset
+                                part_7.store_base_q_any(mut e, local_types.VEC_SCRATCH0, local_types.SP, t36)
+                            }
+                            case local_types.ValLoc.Reg let v6_0_0 {
+                                t129 ← "internal error: entered unreachable code: v128 values always have 16-byte aligned stack homes"
+                                panic "runtime panic"
+                            }
+                        }
+                    }
+                }
+                default {
+                }
+            }
+
+            __cf_cont ← true
+            __cf_lvl ← 0
+            break
+            break
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        return t0
+        continue
+    }
+
+    let list<int> __its_6 ← copy l_args
+    mut int __it_idx_6 ← 0
+    let list<local_types.ArgLoc> __its_7 ← copy abi.f_args
+    mut int __it_idx_7 ← 0
+
+    for ∞ {
+        if __it_idx_6 ≺ (__its_6).length() and __it_idx_6 ≺ (__its_7).length() {
+            let _ __it_el_8 ← (__its_6)[__it_idx_6]
+            let _ __it_zel_8_0 ← (__its_7)[__it_idx_6]
+            t71 ← local_types.Tuple2_int_ArgLoc { f0 ← __it_el_8, f1 ← __it_zel_8_0 }
+            __it_idx_6 ↑
+        } else {
+            t71 ← null
+        }
+
+        if (t71) ≡ null {
+            break
+        }
+
+        arg_2 ← t71!f0
+        loc_2 ← t71!f1
+
+        match loc_2 {
+            case local_types.ArgLoc.GprReg let v2_0_0 {
+                gpr_reg ← v2_0_0
+                t113 ← arg_2
+                t114 ← gpr_reg
+                part_7.load_val(mut e, plan, folds, t113, t114)
+            }
+            case local_types.ArgLoc.GprPair let v2_1_0, v2_1_1 {
+                lo ← v2_1_0
+                hi ← v2_1_1
+                t120 ← arg_2
+                t121 ← lo
+                t122 ← hi
+                part_8.load_i128_pair(mut e, plan, t120, t121, t122)
+            }
+            case local_types.ArgLoc.FpReg let v2_2_0 {
+                fp_reg ← v2_2_0
+                t78 ← plan.val_types[arg_2]
+                l_ty_2 ← t78
+
+                match l_ty_2 {
+                    case types.Ty.V128 let v4_8_0 {
+                        t82 ← true
+                    }
+                    default {
+                        t82 ← false
+                    }
+                }
+
+                if ¬ (t82) {
+                    t95 ← l_ty_2
+                    t94 ← part_8.fp_width(t95)
+                    t97 ← "float arg loc matches float ty"
+                    t96 ← t97
+
+                    if (t94) ≡ null { panic t96 } else { fp ← t94 }
+
+                    t102 ← arg_2
+                    r_2 ← part_8.val_in_reg(mut e, plan, folds, t102, local_types.SCRATCH0)
+                    t105 ← fp
+                    t106 ← fp_reg
+                    t107 ← r_2
+                    part_8.fmov_from_gpr(mut e, t105, t106, t107)
+                }
+                else {
+                    t85 ← plan.val_locs[arg_2]
+
+                    match t85 {
+                        case local_types.ValLoc.Stack let v5_1_0 {
+                            src_off_2 ← v5_1_0
+                            t91 ← fp_reg
+                            t92 ← src_off_2
+                            part_7.load_frame_q(mut e, t91, t92)
+                        }
+                        case local_types.ValLoc.Reg let v5_0_0 {
+                            t132 ← "internal error: entered unreachable code: v128 values always have 16-byte aligned stack homes"
+                            panic "runtime panic"
+                        }
+                    }
+                }
+            }
+            case local_types.ArgLoc.Stack let v2_3_0, v2_3_1 {
+            }
+        }
+
+        continue
+    }
+
+    t0 ← local_types.mk_Result_void_LowerError_Ok()
+    return t0
+}
+
+@ public
+fn store_call_results(mut local_types.Emitter e, local_types.AllocPlan plan, list<ir.ValBinding> results) → void {
+    mut u8 next_gpr ← 0
+    mut u8 next_fp ← 0
+    mut list<ir.ValBinding> t7 ← []
+    mut ir.ValBinding ∪ none t9 ← null
+    mut int res_val ← 0
+    mut types.Ty l_ty
+    mut bool t14 ← false
+    mut u32 off ← 0
+    mut local_types.ValLoc t17 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 t23 ← 0
+    mut u32 t24 ← 0
+    mut u8 t25 ← 0
+    mut local_types.FpWidth ∪ none t26 ← null
+    mut types.Ty t27
+    mut local_types.FpWidth fp ← variant local_types.FpWidth.F32
+    mut u8 dst ← 0
+    mut int t31 ← 0
+    mut local_types.FpWidth t34 ← variant local_types.FpWidth.F32
+    mut u8 t35 ← 0
+    mut u8 t36 ← 0
+    mut int t40 ← 0
+    mut u8 t41 ← 0
+    mut u8 t42 ← 0
+    mut bool t43 ← false
+    mut bool t46 ← false
+    mut u8 t47 ← 0
+    mut u8 t48 ← 0
+    mut u8 t49 ← 0
+    mut int t53 ← 0
+    mut u8 t54 ← 0
+    mut u8 t55 ← 0
+    mut u8 t56 ← 0
+    mut u8 t57 ← 0
+    mut u8 t58 ← 0
+    mut int t62 ← 0
+    mut u8 t63 ← 0
+    mut u8 t64 ← 0
+    mut types.Ty t65
+    mut string t68 ← ""
+    next_gpr ← 0
+    next_fp ← 0
+    t7 ← results
+    let list<ir.ValBinding> __its_1 ← copy t7
+    mut int __it_idx_1 ← 0
+
+    for ∞ {
+        if __it_idx_1 ≺ (__its_1).length() {
+            t9 ← (__its_1)[__it_idx_1]
+            __it_idx_1 ↑
+        } else {
+            t9 ← null
+        }
+
+        if (t9) ≡ null {
+            break
+        }
+
+        res_val ← t9!val
+        l_ty ← t9!ty
+
+        match l_ty {
+            case types.Ty.V128 let v2_8_0 {
+                t14 ← true
+            }
+            default {
+                t14 ← false
+            }
+        }
+
+        if ¬ (t14) {
+            t27 ← l_ty
+            t26 ← part_8.fp_width(t27)
+
+            if (t26) ≡ null {
+                t65 ← local_types.lower_store_call_results_Builtin()
+                t43 ← ((l_ty) ≡ (t65))
+
+                if ¬ (t43) {
+                    t62 ← res_val
+                    t63 ← next_gpr
+                    part_8.store_val(mut e, plan, t62, t63)
+                    t64 ← ((next_gpr) + (1))
+                    next_gpr ← t64
+                }
+                else {
+                    t48 ← next_gpr
+                    t47 ← ((t48) % (2))
+                    t46 ← ((t47) ≢ (0))
+
+                    if ¬ (t46) {
+                    }
+                    else {
+                        t49 ← ((next_gpr) + (1))
+                        next_gpr ← t49
+                    }
+
+                    t53 ← res_val
+                    t54 ← next_gpr
+                    t56 ← next_gpr
+                    t57 ← ((t56) + (1))
+                    t55 ← t57
+                    part_8.store_i128_pair(mut e, plan, t53, t54, t55)
+                    t58 ← ((next_gpr) + (2))
+                    next_gpr ← t58
+                }
+            }
+            else {
+                fp ← t26
+                t31 ← res_val
+                dst ← part_8.dest_reg_or(plan, t31, local_types.SCRATCH0)
+                t34 ← fp
+                t35 ← dst
+                t36 ← next_fp
+                part_9.fmov_to_gpr(mut e, t34, t35, t36)
+                t40 ← res_val
+                t41 ← dst
+                part_8.store_if_spilled(mut e, plan, t40, t41)
+                t42 ← ((next_fp) + (1))
+                next_fp ← t42
+            }
+        }
+        else {
+            t17 ← plan.val_locs[res_val]
+
+            match t17 {
+                case local_types.ValLoc.Stack let v3_1_0 {
+                    off ← v3_1_0
+                    t23 ← next_fp
+                    t24 ← off
+                    part_7.store_frame_q(mut e, t23, t24)
+                    t25 ← ((next_fp) + (1))
+                    next_fp ← t25
+                }
+                case local_types.ValLoc.Reg let v3_0_0 {
+                    t68 ← "internal error: entered unreachable code: v128 values always have 16-byte aligned stack homes"
+                    panic "runtime panic"
+                }
+            }
+        }
+
+        continue
+    }
+
+    return
+}
+
+@ public
+fn blr(mut local_types.Emitter l_self, u8 rn) → void {
+    mut u32 w ← 0
+    mut u32 t4 ← 0
+    mut u32 t5 ← 0
+    mut u8 t6 ← 0
+    mut u32 t9 ← 0
+    mut string t10 ← ""
+    mut string t11 ← ""
+    t6 ← rn
+    t5 ← (t6) ↦ u32
+    t4 ← (((t5) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    w ← (((((3594452992) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t4) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t9 ← w
+    t11 ← "blr x§"(rn)
+    t10 ← t11
+    part_1.push(mut l_self, t9, t10)
+    return
+}
+
+@ public
+fn atomic_size_bits(local_types.MemSize l_size) → local_types.Tuple3_u32_string_Width {
+    mut local_types.Tuple3_u32_string_Width t0 ← local_types.Tuple3_u32_string_Width { f0 ← 0, f1 ← "", f2 ← variant local_types.Width.W32 }
+    mut local_types.Width t2 ← variant local_types.Width.W32
+    mut local_types.Width t3 ← variant local_types.Width.W32
+    mut local_types.Width t4 ← variant local_types.Width.W32
+    mut local_types.Width t5 ← variant local_types.Width.W32
+    mut string t8 ← ""
+    mut string t11 ← ""
+    mut string t14 ← ""
+    mut string t17 ← ""
+
+    for ∞ {
+        match l_size {
+            case local_types.MemSize.B1 {
+                t2 ← local_types.mk_Width_W32()
+                t8 ← "b"
+                t0 ← local_types.Tuple3_u32_string_Width { f0 ← 0, f1 ← t8, f2 ← t2 }
+                break
+            }
+            case local_types.MemSize.B2 {
+                t3 ← local_types.mk_Width_W32()
+                t11 ← "h"
+                t0 ← local_types.Tuple3_u32_string_Width { f0 ← 1, f1 ← t11, f2 ← t3 }
+                break
+            }
+            case local_types.MemSize.B4 {
+                t4 ← local_types.mk_Width_W32()
+                t14 ← ""
+                t0 ← local_types.Tuple3_u32_string_Width { f0 ← 2, f1 ← t14, f2 ← t4 }
+                break
+            }
+            case local_types.MemSize.B8 {
+                t5 ← local_types.mk_Width_X64()
+                t17 ← ""
+                t0 ← local_types.Tuple3_u32_string_Width { f0 ← 3, f1 ← t17, f2 ← t5 }
+                break
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn ldar(mut local_types.Emitter l_self, local_types.MemSize l_size, u8 rt, u8 rn) → void {
+    mut u32 sz ← 0
+    mut string suf ← ""
+    mut local_types.Width w_ty ← variant local_types.Width.W32
+    mut local_types.Tuple3_u32_string_Width t8 ← local_types.Tuple3_u32_string_Width { f0 ← 0, f1 ← "", f2 ← variant local_types.Width.W32 }
+    mut local_types.MemSize t9 ← variant local_types.MemSize.B1
+    mut u32 w ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u32 t15 ← 0
+    mut u32 t16 ← 0
+    mut u8 t17 ← 0
+    mut u32 t18 ← 0
+    mut u8 t19 ← 0
+    mut u32 t22 ← 0
+    mut string t23 ← ""
+    mut string t24 ← ""
+    mut string t28 ← ""
+    mut local_types.Width t29 ← variant local_types.Width.W32
+    mut u8 t30 ← 0
+    t9 ← l_size
+    t8 ← atomic_size_bits(t9)
+    sz ← t8.f0
+    suf ← t8.f1
+    w_ty ← t8.f2
+    t14 ← sz
+    t13 ← (((t14) ⇐ ((30) % 32)) ↦ wrapping<u32>)
+    t12 ← (((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((148896768) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t17 ← rn
+    t16 ← (t17) ↦ u32
+    t15 ← (((t16) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t11 ← (((((t12) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t15) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t19 ← rt
+    t18 ← (t19) ↦ u32
+    w ← (((((t11) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t18) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t22 ← w
+    t29 ← w_ty
+    t30 ← rt
+    t28 ← part_1.reg_name(t29, t30)
+    t24 ← "ldar§ §, [x§]"(suf, t28, rn)
+    t23 ← t24
+    part_1.push(mut l_self, t22, t23)
+    return
+}
+
+@ public
+fn stlr(mut local_types.Emitter l_self, local_types.MemSize l_size, u8 rt, u8 rn) → void {
+    mut u32 sz ← 0
+    mut string suf ← ""
+    mut local_types.Width w_ty ← variant local_types.Width.W32
+    mut local_types.Tuple3_u32_string_Width t8 ← local_types.Tuple3_u32_string_Width { f0 ← 0, f1 ← "", f2 ← variant local_types.Width.W32 }
+    mut local_types.MemSize t9 ← variant local_types.MemSize.B1
+    mut u32 w ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u32 t13 ← 0
+    mut u32 t14 ← 0
+    mut u32 t15 ← 0
+    mut u32 t16 ← 0
+    mut u8 t17 ← 0
+    mut u32 t18 ← 0
+    mut u8 t19 ← 0
+    mut u32 t22 ← 0
+    mut string t23 ← ""
+    mut string t24 ← ""
+    mut string t28 ← ""
+    mut local_types.Width t29 ← variant local_types.Width.W32
+    mut u8 t30 ← 0
+    t9 ← l_size
+    t8 ← atomic_size_bits(t9)
+    sz ← t8.f0
+    suf ← t8.f1
+    w_ty ← t8.f2
+    t14 ← sz
+    t13 ← (((t14) ⇐ ((30) % 32)) ↦ wrapping<u32>)
+    t12 ← (((((t13) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((144702464) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t17 ← rn
+    t16 ← (t17) ↦ u32
+    t15 ← (((t16) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t11 ← (((((t12) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t15) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t19 ← rt
+    t18 ← (t19) ↦ u32
+    w ← (((((t11) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t18) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t22 ← w
+    t29 ← w_ty
+    t30 ← rt
+    t28 ← part_1.reg_name(t29, t30)
+    t24 ← "stlr§ §, [x§]"(suf, t28, rn)
+    t23 ← t24
+    part_1.push(mut l_self, t22, t23)
+    return
+}
+
+@ public
+fn ldadd(mut local_types.Emitter l_self, local_types.MemSize l_size, bool acq, bool rel, u8 rs, u8 rt, u8 rn) → void {
+    mut u32 sz ← 0
+    mut string suf ← ""
+    mut local_types.Width w_ty ← variant local_types.Width.W32
+    mut local_types.Tuple3_u32_string_Width t11 ← local_types.Tuple3_u32_string_Width { f0 ← 0, f1 ← "", f2 ← variant local_types.Width.W32 }
+    mut local_types.MemSize t12 ← variant local_types.MemSize.B1
+    mut u32 a ← 0
+    mut u32 t14 ← 0
+    mut bool t15 ← false
+    mut u32 r ← 0
+    mut u32 t17 ← 0
+    mut bool t18 ← false
+    mut u32 w ← 0
+    mut u32 t20 ← 0
+    mut u32 t21 ← 0
+    mut u32 t22 ← 0
+    mut u32 t23 ← 0
+    mut u32 t24 ← 0
+    mut u32 t25 ← 0
+    mut u32 t26 ← 0
+    mut u32 t27 ← 0
+    mut u32 t28 ← 0
+    mut u32 t29 ← 0
+    mut u32 t30 ← 0
+    mut u8 t31 ← 0
+    mut u32 t32 ← 0
+    mut u32 t33 ← 0
+    mut u8 t34 ← 0
+    mut u32 t35 ← 0
+    mut u8 t36 ← 0
+    mut string ord ← ""
+    mut local_types.Tuple2_bool_bool t38 ← local_types.Tuple2_bool_bool { f0 ← false, f1 ← false }
+    mut bool t39 ← false
+    mut bool t40 ← false
+    mut string t41 ← ""
+    mut string t42 ← ""
+    mut string t43 ← ""
+    mut u32 t46 ← 0
+    mut string t47 ← ""
+    mut string t48 ← ""
+    mut string t52 ← ""
+    mut local_types.Width t53 ← variant local_types.Width.W32
+    mut u8 t54 ← 0
+    mut string t56 ← ""
+    mut local_types.Width t57 ← variant local_types.Width.W32
+    mut u8 t58 ← 0
+    t12 ← l_size
+    t11 ← atomic_size_bits(t12)
+    sz ← t11.f0
+    suf ← t11.f1
+    w_ty ← t11.f2
+    t15 ← acq
+    t14 ← when (t15) then 1 else 0
+    a ← (((t14) ⇐ ((23) % 32)) ↦ wrapping<u32>)
+    t18 ← rel
+    t17 ← when (t18) then 1 else 0
+    r ← (((t17) ⇐ ((22) % 32)) ↦ wrapping<u32>)
+    t26 ← sz
+    t25 ← (((t26) ⇐ ((30) % 32)) ↦ wrapping<u32>)
+    t24 ← (((((t25) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((941621248) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t27 ← a
+    t23 ← (((((t24) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t27) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t28 ← r
+    t22 ← (((((t23) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t28) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t31 ← rs
+    t30 ← (t31) ↦ u32
+    t29 ← (((t30) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t21 ← (((((t22) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t29) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t34 ← rn
+    t33 ← (t34) ↦ u32
+    t32 ← (((t33) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t20 ← (((((t21) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t32) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t36 ← rt
+    t35 ← (t36) ↦ u32
+    w ← (((((t20) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t35) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t39 ← acq
+    t40 ← rel
+    t38 ← local_types.Tuple2_bool_bool { f0 ← t39, f1 ← t40 }
+
+    if ¬ (t38.f0) {
+        if ¬ (t38.f1) {
+            ord ← ""
+        }
+        else {
+            t42 ← "l"
+            ord ← t42
+        }
+    }
+    else {
+        if ¬ (t38.f1) {
+            t41 ← "a"
+            ord ← t41
+        }
+        else {
+            t43 ← "al"
+            ord ← t43
+        }
+    }
+
+    t46 ← w
+    t53 ← w_ty
+    t54 ← rs
+    t52 ← part_1.reg_name(t53, t54)
+    t57 ← w_ty
+    t58 ← rt
+    t56 ← part_1.reg_name(t57, t58)
+    t48 ← "ldadd§§ §, §, [x§]"(ord, suf, t52, t56, rn)
+    t47 ← t48
+    part_1.push(mut l_self, t46, t47)
+    return
+}
+
+@ public
+fn swp(mut local_types.Emitter l_self, local_types.MemSize l_size, bool acq, bool rel, u8 rs, u8 rt, u8 rn) → void {
+    mut u32 sz ← 0
+    mut string suf ← ""
+    mut local_types.Width w_ty ← variant local_types.Width.W32
+    mut local_types.Tuple3_u32_string_Width t11 ← local_types.Tuple3_u32_string_Width { f0 ← 0, f1 ← "", f2 ← variant local_types.Width.W32 }
+    mut local_types.MemSize t12 ← variant local_types.MemSize.B1
+    mut u32 a ← 0
+    mut u32 t14 ← 0
+    mut bool t15 ← false
+    mut u32 r ← 0
+    mut u32 t17 ← 0
+    mut bool t18 ← false
+    mut u32 w ← 0
+    mut u32 t20 ← 0
+    mut u32 t21 ← 0
+    mut u32 t22 ← 0
+    mut u32 t23 ← 0
+    mut u32 t24 ← 0
+    mut u32 t25 ← 0
+    mut u32 t26 ← 0
+    mut u32 t27 ← 0
+    mut u32 t28 ← 0
+    mut u32 t29 ← 0
+    mut u32 t30 ← 0
+    mut u8 t31 ← 0
+    mut u32 t32 ← 0
+    mut u32 t33 ← 0
+    mut u8 t34 ← 0
+    mut u32 t35 ← 0
+    mut u8 t36 ← 0
+    mut string ord ← ""
+    mut local_types.Tuple2_bool_bool t38 ← local_types.Tuple2_bool_bool { f0 ← false, f1 ← false }
+    mut bool t39 ← false
+    mut bool t40 ← false
+    mut string t41 ← ""
+    mut string t42 ← ""
+    mut string t43 ← ""
+    mut u32 t46 ← 0
+    mut string t47 ← ""
+    mut string t48 ← ""
+    mut string t52 ← ""
+    mut local_types.Width t53 ← variant local_types.Width.W32
+    mut u8 t54 ← 0
+    mut string t56 ← ""
+    mut local_types.Width t57 ← variant local_types.Width.W32
+    mut u8 t58 ← 0
+    t12 ← l_size
+    t11 ← atomic_size_bits(t12)
+    sz ← t11.f0
+    suf ← t11.f1
+    w_ty ← t11.f2
+    t15 ← acq
+    t14 ← when (t15) then 1 else 0
+    a ← (((t14) ⇐ ((23) % 32)) ↦ wrapping<u32>)
+    t18 ← rel
+    t17 ← when (t18) then 1 else 0
+    r ← (((t17) ⇐ ((22) % 32)) ↦ wrapping<u32>)
+    t26 ← sz
+    t25 ← (((t26) ⇐ ((30) % 32)) ↦ wrapping<u32>)
+    t24 ← (((((t25) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((941654016) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t27 ← a
+    t23 ← (((((t24) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t27) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t28 ← r
+    t22 ← (((((t23) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t28) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t31 ← rs
+    t30 ← (t31) ↦ u32
+    t29 ← (((t30) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t21 ← (((((t22) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t29) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t34 ← rn
+    t33 ← (t34) ↦ u32
+    t32 ← (((t33) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t20 ← (((((t21) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t32) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t36 ← rt
+    t35 ← (t36) ↦ u32
+    w ← (((((t20) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t35) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t39 ← acq
+    t40 ← rel
+    t38 ← local_types.Tuple2_bool_bool { f0 ← t39, f1 ← t40 }
+
+    if ¬ (t38.f0) {
+        if ¬ (t38.f1) {
+            ord ← ""
+        }
+        else {
+            t42 ← "l"
+            ord ← t42
+        }
+    }
+    else {
+        if ¬ (t38.f1) {
+            t41 ← "a"
+            ord ← t41
+        }
+        else {
+            t43 ← "al"
+            ord ← t43
+        }
+    }
+
+    t46 ← w
+    t53 ← w_ty
+    t54 ← rs
+    t52 ← part_1.reg_name(t53, t54)
+    t57 ← w_ty
+    t58 ← rt
+    t56 ← part_1.reg_name(t57, t58)
+    t48 ← "swp§§ §, §, [x§]"(ord, suf, t52, t56, rn)
+    t47 ← t48
+    part_1.push(mut l_self, t46, t47)
+    return
+}
+
+@ public
+fn cas(mut local_types.Emitter l_self, local_types.MemSize l_size, bool acq, bool rel, u8 rs, u8 rt, u8 rn) → void {
+    mut u32 sz ← 0
+    mut string suf ← ""
+    mut local_types.Width w_ty ← variant local_types.Width.W32
+    mut local_types.Tuple3_u32_string_Width t11 ← local_types.Tuple3_u32_string_Width { f0 ← 0, f1 ← "", f2 ← variant local_types.Width.W32 }
+    mut local_types.MemSize t12 ← variant local_types.MemSize.B1
+    mut u32 l ← 0
+    mut u32 t14 ← 0
+    mut bool t15 ← false
+    mut u32 o0 ← 0
+    mut u32 t17 ← 0
+    mut bool t18 ← false
+    mut u32 w ← 0
+    mut u32 t20 ← 0
+    mut u32 t21 ← 0
+    mut u32 t22 ← 0
+    mut u32 t23 ← 0
+    mut u32 t24 ← 0
+    mut u32 t25 ← 0
+    mut u32 t26 ← 0
+    mut u32 t27 ← 0
+    mut u32 t28 ← 0
+    mut u32 t29 ← 0
+    mut u32 t30 ← 0
+    mut u8 t31 ← 0
+    mut u32 t32 ← 0
+    mut u32 t33 ← 0
+    mut u8 t34 ← 0
+    mut u32 t35 ← 0
+    mut u8 t36 ← 0
+    mut string ord ← ""
+    mut local_types.Tuple2_bool_bool t38 ← local_types.Tuple2_bool_bool { f0 ← false, f1 ← false }
+    mut bool t39 ← false
+    mut bool t40 ← false
+    mut string t41 ← ""
+    mut string t42 ← ""
+    mut string t43 ← ""
+    mut u32 t46 ← 0
+    mut string t47 ← ""
+    mut string t48 ← ""
+    mut string t52 ← ""
+    mut local_types.Width t53 ← variant local_types.Width.W32
+    mut u8 t54 ← 0
+    mut string t56 ← ""
+    mut local_types.Width t57 ← variant local_types.Width.W32
+    mut u8 t58 ← 0
+    t12 ← l_size
+    t11 ← atomic_size_bits(t12)
+    sz ← t11.f0
+    suf ← t11.f1
+    w_ty ← t11.f2
+    t15 ← acq
+    t14 ← when (t15) then 1 else 0
+    l ← (((t14) ⇐ ((22) % 32)) ↦ wrapping<u32>)
+    t18 ← rel
+    t17 ← when (t18) then 1 else 0
+    o0 ← (((t17) ⇐ ((15) % 32)) ↦ wrapping<u32>)
+    t26 ← sz
+    t25 ← (((t26) ⇐ ((30) % 32)) ↦ wrapping<u32>)
+    t24 ← (((((t25) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((144735232) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t27 ← l
+    t23 ← (((((t24) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t27) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t28 ← o0
+    t22 ← (((((t23) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t28) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t31 ← rs
+    t30 ← (t31) ↦ u32
+    t29 ← (((t30) ⇐ ((16) % 32)) ↦ wrapping<u32>)
+    t21 ← (((((t22) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t29) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t34 ← rn
+    t33 ← (t34) ↦ u32
+    t32 ← (((t33) ⇐ ((5) % 32)) ↦ wrapping<u32>)
+    t20 ← (((((t21) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t32) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t36 ← rt
+    t35 ← (t36) ↦ u32
+    w ← (((((t20) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t35) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+    t39 ← acq
+    t40 ← rel
+    t38 ← local_types.Tuple2_bool_bool { f0 ← t39, f1 ← t40 }
+
+    if ¬ (t38.f0) {
+        if ¬ (t38.f1) {
+            ord ← ""
+        }
+        else {
+            t42 ← "l"
+            ord ← t42
+        }
+    }
+    else {
+        if ¬ (t38.f1) {
+            t41 ← "a"
+            ord ← t41
+        }
+        else {
+            t43 ← "al"
+            ord ← t43
+        }
+    }
+
+    t46 ← w
+    t53 ← w_ty
+    t54 ← rs
+    t52 ← part_1.reg_name(t53, t54)
+    t57 ← w_ty
+    t58 ← rt
+    t56 ← part_1.reg_name(t57, t58)
+    t48 ← "cas§§ §, §, [x§]"(ord, suf, t52, t56, rn)
+    t47 ← t48
+    part_1.push(mut l_self, t46, t47)
+    return
+}
