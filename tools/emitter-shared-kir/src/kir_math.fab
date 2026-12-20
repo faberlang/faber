@@ -1,0 +1,427 @@
++++ toml
+locale = "en"
+
++++ faber
+# Shared `radix-kir-math` classification, precision/domain metadata, and
+# backend-neutral math lowering helpers matching `crates/radix-kir-math/src/`
+# and `crates/radix-kir/src/ir.rs::MathFn`.
+#
+# Self-contained (zero relative `./` imports) so consumers can import
+# `shared_kir:kir_math` directly via `library_home`.
+
+# =============================================================================
+# TYPES
+# =============================================================================
+@ public {}
+class MathOpInfo {
+    let string name
+    let string wire_name
+    let int arity
+    let string category
+    let string domain
+    let string result_kind
+    let bool has_kir_math_expansion
+    let bool has_f32_expansion
+    let bool has_f64_expansion
+    let int f32_max_ulps
+    let int f64_max_ulps
+    let bool requires_fma
+    let bool deterministic_sw_helper
+    let bool fast_variant_available
+    let string notes
+}
+
+@ public {}
+class MathLoweringHint {
+    let string op_name
+    let string math_library
+    let string tier
+    let string determinism
+    let string strategy
+    let string symbol
+    let int max_ulps
+    let bool contract_off
+}
+
+@ public {}
+class MathIrTyInfo {
+    let string name
+    let int bits
+    let bool is_float
+    let bool is_word
+    let bool is_signed
+}
+
+@ public {}
+class MathCallCheck {
+    let bool valid
+    let string error_code
+    let string message
+}
+
+# =============================================================================
+# CATALOG: ALL 21 `radix_kir::ir::MathFn` OPS
+# =============================================================================
+fn make_info(string name, string wire_name, int arity, string category, string domain, string result_kind, bool has_exp, bool has_f32, bool has_f64, int f32_ulps, int f64_ulps, bool req_fma, bool det_sw, bool fast_avail, string notes) → MathOpInfo {
+    return MathOpInfo { name ← name, wire_name ← wire_name, arity ← arity, category ← category, domain ← domain, result_kind ← result_kind, has_kir_math_expansion ← has_exp, has_f32_expansion ← has_f32, has_f64_expansion ← has_f64, f32_max_ulps ← f32_ulps, f64_max_ulps ← f64_ulps, requires_fma ← req_fma, deterministic_sw_helper ← det_sw, fast_variant_available ← fast_avail, notes ← notes }
+}
+
+@ public {}
+fn list_math_ops() → list<MathOpInfo> {
+    return [make_info("pointwise_extremum", "PointwiseExtremum", 1, "extremum", "all_real", "scalar", false, false, false, 0, 0, false, false, true, "strict NaN/signed-zero identity; unsafe bounded may relax"), make_info("abs", "Abs", 1, "magnitude", "all_real", "scalar", false, false, false, 0, 0, false, false, false, "exact sign-bit clear"), make_info("floor", "Floor", 1, "rounding", "all_real", "scalar", false, false, false, 0, 0, false, false, false, "IEEE round toward -infinity"), make_info("ceil", "Ceil", 1, "rounding", "all_real", "scalar", false, false, false, 0, 0, false, false, false, "IEEE round toward +infinity"), make_info("trunc", "Trunc", 1, "rounding", "all_real", "scalar", false, false, false, 0, 0, false, false, false, "IEEE round toward zero"), make_info("sqrt", "Sqrt", 1, "power", "non_negative", "scalar", false, false, false, 0, 0, false, false, true, "IEEE correctly rounded sqrt; negative -> NaN"), make_info("rsqrt", "Rsqrt", 1, "power", "positive", "scalar", true, true, true, 2, 1, true, true, true, "radix-kir-math f32/f64 expansion; CUDA API 2/1 ulp"), make_info("exp", "Exp", 1, "transcendental", "all_real", "scalar", true, true, true, 2, 1, true, true, true, "radix-kir-math f32/f64 expansion; CUDA API 2/1 ulp"), make_info("exp2", "Exp2", 1, "transcendental", "all_real", "scalar", true, true, true, 2, 1, true, true, true, "radix-kir-math f32/f64 expansion; CUDA API 2/1 ulp"), make_info("log", "Log", 1, "transcendental", "positive", "scalar", true, true, true, 1, 1, true, true, true, "radix-kir-math f32/f64 expansion; CUDA API 1/1 ulp"), make_info("log2", "Log2", 1, "transcendental", "positive", "scalar", true, true, true, 1, 1, true, true, true, "radix-kir-math f32/f64 expansion; CUDA API 1/1 ulp"), make_info("sin", "Sin", 1, "trig", "all_real", "scalar", true, true, true, 2, 2, true, true, true, "radix-kir-math f32/f64 circular expansion; CUDA API 2/2 ulp"), make_info("cos", "Cos", 1, "trig", "all_real", "scalar", true, true, true, 2, 2, true, true, true, "radix-kir-math f32/f64 circular expansion; CUDA API 2/2 ulp"), make_info("tanh", "Tanh", 1, "special", "all_real", "scalar", true, true, false, 2, -1, true, true, true, "radix-kir-math f32 expansion; CUDA API 2 ulp"), make_info("erf", "Erf", 1, "special", "all_real", "scalar", true, true, false, 2, -1, true, true, false, "radix-kir-math f32 expansion; CUDA API 2 ulp"), make_info("pow", "Pow", 2, "power", "real_pair", "scalar", true, true, false, 4, -1, true, true, true, "radix-kir-math f32 expansion; CUDA API 4 ulp"), make_info("fmod", "Fmod", 2, "rounding", "real_pair", "scalar", false, false, false, 0, 0, false, false, false, "C fmod exact for finite operands"), make_info("atan2", "Atan2", 2, "trig", "real_pair", "scalar", true, true, false, 3, -1, true, true, true, "radix-kir-math f32 expansion; (y, x) order; CUDA API 3 ulp"), make_info("hypot", "Hypot", 2, "magnitude", "real_pair", "scalar", false, false, false, 1, 1, true, true, false, "(y, x) overflow-safe sqrt(y*y + x*x)"), make_info("ldexp", "Ldexp", 2, "scaling", "float_and_int", "scalar", false, false, false, 0, 0, false, false, false, "single-rounded x * 2^k"), make_info("sincos", "SinCos", 1, "trig", "all_real", "vec2", false, false, false, 2, 2, true, true, true, "shared circular reduction returning (sin, cos) vec2")]
+}
+
+@ public {}
+fn list_expansion_ops() → list<MathOpInfo> {
+    mut list<MathOpInfo> out ← empty
+
+    for from list_math_ops() let info {
+        if info.has_kir_math_expansion {
+            out.append(info)
+        }
+    }
+
+    return out
+}
+
+@ public {}
+fn lookup_math_op(string name) → MathOpInfo ∪ none {
+    let string normalized ← name.trim().lowercase()
+
+    for from list_math_ops() let info {
+        if info.name ≡ normalized or info.wire_name ≡ name {
+            return info
+        }
+    }
+
+    return null
+}
+
+@ public {}
+fn arity_of(string name) → int {
+    let MathOpInfo ∪ none info ← lookup_math_op(name)
+
+    if info ≢ null {
+        return info.arity
+    }
+
+    return -1
+}
+
+@ public {}
+fn is_unary(string name) → bool {
+    return arity_of(name) ≡ 1
+}
+
+@ public {}
+fn is_binary(string name) → bool {
+    return arity_of(name) ≡ 2
+}
+
+@ public {}
+fn is_ternary_op(string name) → bool {
+    let string norm ← name.trim().lowercase()
+    return norm ≡ "fma" or norm ≡ "select"
+}
+
+@ public {}
+fn ulp_bound(string name, string scalar_ty) → int {
+    let MathOpInfo ∪ none info ← lookup_math_op(name)
+
+    if info ≢ null {
+        let string sc ← scalar_ty.trim().lowercase()
+
+        if sc ≡ "f32" {
+            return info.f32_max_ulps
+        }
+
+        if sc ≡ "f64" {
+            return info.f64_max_ulps
+        }
+    }
+
+    return -1
+}
+
+@ public {}
+fn has_f64_expansion(string name) → bool {
+    let MathOpInfo ∪ none info ← lookup_math_op(name)
+
+    if info ≢ null {
+        return info.has_f64_expansion
+    }
+
+    return false
+}
+
+@ public {}
+fn validate_math_call(string name, int arg_count) → MathCallCheck {
+    let MathOpInfo ∪ none info ← lookup_math_op(name)
+
+    if info ≡ null {
+        return MathCallCheck { valid ← false, error_code ← "unknown_math_op", message ← "unknown KIR math op `§`"(name) }
+    }
+
+    if arg_count ≢ info.arity {
+        return MathCallCheck { valid ← false, error_code ← "math_arity_mismatch", message ← "math op `§` expects § arg(s), got §"(info.name, info.arity, arg_count) }
+    }
+
+    return MathCallCheck { valid ← true, error_code ← "", message ← "" }
+}
+
+# =============================================================================
+# `radix-kir-math::ir` METADATA
+# =============================================================================
+@ public {}
+fn math_ir_ty_info(string name) → MathIrTyInfo ∪ none {
+    switch name {
+        case "F32" {
+            return MathIrTyInfo { name ← "F32", bits ← 32, is_float ← true, is_word ← false, is_signed ← true }
+        }
+        case "F64" {
+            return MathIrTyInfo { name ← "F64", bits ← 64, is_float ← true, is_word ← false, is_signed ← true }
+        }
+        case "U32" {
+            return MathIrTyInfo { name ← "U32", bits ← 32, is_float ← false, is_word ← true, is_signed ← false }
+        }
+        case "I32" {
+            return MathIrTyInfo { name ← "I32", bits ← 32, is_float ← false, is_word ← true, is_signed ← true }
+        }
+        case "U64" {
+            return MathIrTyInfo { name ← "U64", bits ← 64, is_float ← false, is_word ← false, is_signed ← false }
+        }
+        case "Bool" {
+            return MathIrTyInfo { name ← "Bool", bits ← 1, is_float ← false, is_word ← false, is_signed ← false }
+        }
+        default {
+            return null
+        }
+    }
+}
+
+@ public {}
+fn math_ir_op_arity(string op) → int {
+    switch op {
+        case "Input" {
+            return 0
+        }
+        case "ConstFloat" {
+            return 0
+        }
+        case "ConstInt" {
+            return 0
+        }
+        case "Neg" {
+            return 1
+        }
+        case "Abs" {
+            return 1
+        }
+        case "Sqrt" {
+            return 1
+        }
+        case "RoundEven" {
+            return 1
+        }
+        case "Not" {
+            return 1
+        }
+        case "Convert" {
+            return 1
+        }
+        case "Bitcast" {
+            return 1
+        }
+        case "Guard" {
+            return 1
+        }
+        case "Add" {
+            return 2
+        }
+        case "Sub" {
+            return 2
+        }
+        case "Mul" {
+            return 2
+        }
+        case "Div" {
+            return 2
+        }
+        case "MulLo" {
+            return 2
+        }
+        case "MulHi" {
+            return 2
+        }
+        case "And" {
+            return 2
+        }
+        case "Or" {
+            return 2
+        }
+        case "Xor" {
+            return 2
+        }
+        case "Shl" {
+            return 2
+        }
+        case "Shr" {
+            return 2
+        }
+        case "Cmp" {
+            return 2
+        }
+        case "Fma" {
+            return 3
+        }
+        case "Select" {
+            return 3
+        }
+        default {
+            return -1
+        }
+    }
+}
+
+@ public {}
+fn math_ir_cmp_ptx_pred(string cmp) → string {
+    switch cmp {
+        case "Eq" {
+            return "eq"
+        }
+        case "Ne" {
+            return "neu"
+        }
+        case "Lt" {
+            return "lt"
+        }
+        case "Le" {
+            return "le"
+        }
+        case "Gt" {
+            return "gt"
+        }
+        case "Ge" {
+            return "ge"
+        }
+        default {
+            return ""
+        }
+    }
+}
+
+# =============================================================================
+# BACKEND-NEUTRAL LOWERING HINT
+# =============================================================================
+fn backend_symbol(string math_library, string op_name, bool fast) → string {
+    switch math_library {
+        case "metal-precise-fast" {
+            if fast {
+                return "fast::§"(op_name)
+            }
+
+            return "precise::§"(op_name)
+        }
+        case "libdevice" {
+            if fast {
+                return "__nv_fast_§"(op_name)
+            }
+
+            return "__nv_§"(op_name)
+        }
+        case "ocml" {
+            if fast {
+                return "native_§"(op_name)
+            }
+
+            return "__ocml_§"(op_name)
+        }
+        case "wgsl-builtins" {
+            return op_name
+        }
+        case "host-exact" {
+            return "host::§"(op_name)
+        }
+        default {
+            return "kir_math_§"(op_name)
+        }
+    }
+}
+
+@ public {}
+fn math_lowering_hint(string name, string math_library, string tier, string determinism) → MathLoweringHint ∪ none {
+    let MathOpInfo ∪ none info ← lookup_math_op(name)
+
+    if info ≡ null {
+        return null
+    }
+
+    let bool det ← determinism ≡ "Deterministic" or determinism ≡ "deterministic"
+    let bool relaxed ← tier ≡ "Relaxed" or tier ≡ "relaxed" or tier ≡ "Unsafe" or tier ≡ "unsafe"
+    let bool fast ← ¬ det and relaxed and info.fast_variant_available
+
+    if det and info.deterministic_sw_helper {
+        return MathLoweringHint { op_name ← info.name, math_library ← math_library, tier ← tier, determinism ← determinism, strategy ← "software_expansion", symbol ← "kir_math_§"(info.name), max_ulps ← info.f32_max_ulps, contract_off ← true }
+    }
+
+    let string strategy ← when fast then "fast_intrinsic" else "target_intrinsic"
+    let string sym ← backend_symbol(math_library, info.name, fast)
+    return MathLoweringHint { op_name ← info.name, math_library ← math_library, tier ← tier, determinism ← determinism, strategy ← strategy, symbol ← sym, max_ulps ← info.f32_max_ulps, contract_off ← det }
+}
+
++++ faber test
+import from "./kir_math" let km
+
+describe "kir_math catalog and ULP bounds" {
+    test "contains all 21 MathFn ops and 11 radix-kir-math expansions" {
+        assert km.list_math_ops().length() ≡ 21
+        assert km.list_expansion_ops().length() ≡ 11
+    }
+
+    test "matches exact CUDA Math API f32 and f64 ULP bounds" {
+        assert km.ulp_bound("exp", "f32") ≡ 2
+        assert km.ulp_bound("exp", "f64") ≡ 1
+        assert km.ulp_bound("log", "f32") ≡ 1
+        assert km.ulp_bound("log2", "f64") ≡ 1
+        assert km.ulp_bound("sin", "f32") ≡ 2
+        assert km.ulp_bound("cos", "f64") ≡ 2
+        assert km.ulp_bound("tanh", "f32") ≡ 2
+        assert km.ulp_bound("tanh", "f64") ≡ -1
+        assert km.ulp_bound("erf", "f32") ≡ 2
+        assert km.ulp_bound("pow", "f32") ≡ 4
+        assert km.ulp_bound("rsqrt", "f32") ≡ 2
+        assert km.ulp_bound("rsqrt", "f64") ≡ 1
+        assert km.ulp_bound("atan2", "f32") ≡ 3
+        assert km.has_f64_expansion("Exp")
+        assert ¬ km.has_f64_expansion("Pow")
+    }
+
+    test "validates math call arities and ternary ops" {
+        assert km.is_unary("Sin")
+        assert km.is_binary("Atan2")
+        assert km.is_binary("Ldexp")
+        assert km.is_ternary_op("Fma")
+        assert km.validate_math_call("atan2", 2).valid
+        assert km.validate_math_call("exp", 2).error_code ≡ "math_arity_mismatch"
+        assert km.validate_math_call("bogus_fn", 1).error_code ≡ "unknown_math_op"
+    }
+
+    test "produces backend-neutral lowering hints and PTX compare predicates" {
+        let km.MathLoweringHint ∪ none det_hint ← km.math_lowering_hint("exp", "libdevice", "Relaxed", "Deterministic")
+        assert det_hint ≢ null
+        assert det_hint!strategy ≡ "software_expansion"
+        assert det_hint!symbol ≡ "kir_math_exp"
+        assert det_hint!contract_off
+        let km.MathLoweringHint ∪ none fast_hint ← km.math_lowering_hint("exp", "metal-precise-fast", "Relaxed", "Bounded")
+        assert fast_hint ≢ null
+        assert fast_hint!strategy ≡ "fast_intrinsic"
+        assert fast_hint!symbol ≡ "fast::exp"
+        assert ¬ fast_hint!contract_off
+        let km.MathLoweringHint ∪ none ptx_hint ← km.math_lowering_hint("log", "libdevice", "Default", "Bounded")
+        assert ptx_hint ≢ null
+        assert ptx_hint!symbol ≡ "__nv_log"
+        assert km.math_ir_cmp_ptx_pred("Ne") ≡ "neu"
+        assert km.math_ir_op_arity("Fma") ≡ 3
+        assert km.math_ir_ty_info("F64")!is_float
+    }
+}
