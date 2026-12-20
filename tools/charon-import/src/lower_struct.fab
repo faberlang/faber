@@ -1,0 +1,2272 @@
++++ toml
+locale = "en"
+
++++ faber
+# Concrete monomorphic Rust struct, nested aggregate, and field projection lowering
+# for `charon-import` (Issue #659).
+# Lowers Charon 0.1.343 concrete `Struct` type declarations (named, tuple, and unit
+# structs) into topologically ordered Faber `@ public class` declarations with
+# deterministic field ordering and reserved-keyword hygiene (`naming.is_reserved_name`).
+# Lowers aggregate construction, arbitrary-depth nested field projection reads and
+# in-place writes, integer casts, value copy/move tracking, and checked overflow
+# arithmetic intrinsics on projected fields. Fails closed with structured stage
+# `"lower"` diagnostics on unions (`unsupported_union_type`), raw pointers / invalid
+# fields (`unsupported_field_type`), interior mutability (`shared_mutation`),
+# unsized tail fields (`unsized_struct_field`), non-indirected infinite value cycles
+# (`infinite_value_cycle`), out-of-bounds field projections (`invalid_field_projection`),
+# and use-after-move on non-Copy struct locals (`use_after_move`).
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string REASON_UNSUPPORTED_UNION = "unsupported_union_type"
+
+@ public
+const string REASON_UNSUPPORTED_FIELD = "unsupported_field_type"
+
+@ public
+const string REASON_SHARED_MUTATION = "shared_mutation"
+
+@ public
+const string REASON_UNSIZED_FIELD = "unsized_struct_field"
+
+@ public
+const string REASON_INVALID_FIELD_PROJECTION = "invalid_field_projection"
+
+@ public
+const string REASON_VALUE_CYCLE = "infinite_value_cycle"
+
+@ public
+const string REASON_USE_AFTER_MOVE = "use_after_move"
+
+@ public
+const string REASON_UNSUPPORTED_LAYOUT = "unsupported_struct_layout"
+
+@ public
+const string STRUCT_KIND_NAMED = "named"
+
+@ public
+const string STRUCT_KIND_TUPLE = "tuple"
+
+@ public
+const string STRUCT_KIND_UNIT = "unit"
+
+@ public
+const string AVAIL_UNINIT = "uninit"
+
+@ public
+const string AVAIL_INIT = "init"
+
+@ public
+const string AVAIL_MOVED = "moved"
+
+@ public
+const string AVAIL_DEAD = "dead"
+
+@ public
+class StructField {
+    let int index
+    let string rust_name
+    let string faber_name
+    let string rust_type
+    let string faber_type
+    let int ∪ none struct_def_id
+    let bool is_positional
+    let bool is_copy
+}
+
+@ public
+class LoweredStruct {
+    let int def_id
+    let string typed_id
+    let string rust_path
+    let string faber_name
+    let string struct_kind
+    let bool is_public
+    let list<StructField> fields
+}
+
+@ public
+class StructLoweringResult {
+    let bool ok
+    let list<LoweredStruct> structs
+    let map<string, LoweredStruct> by_def_id
+    let map<string, LoweredStruct> by_faber_name
+    let string faber_source
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+@ public
+class LoweredStructFn {
+    let bool ok
+    let int def_id
+    let string faber_name
+    let bool is_public
+    let string faber_source
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+@ public
+class StructModuleResult {
+    let bool ok
+    let list<LoweredStruct> structs
+    let list<LoweredStructFn> functions
+    let string faber_source
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+class StructTypeRef {
+    let string rust_type
+    let string faber_type
+    let int ∪ none struct_def_id
+    let bool is_copy
+}
+
+class StructTypeCheckResult {
+    let StructTypeRef ∪ none ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class StructDeclDraft {
+    let int def_id
+    let string typed_id
+    let string rust_path
+    let string base_name
+    let string struct_kind
+    let bool is_public
+    let list<StructField> fields
+}
+
+class StructDeclCtx {
+    let map<string, string> files
+    let map<string, value> type_decls
+    mut map<string, int> visit_state
+    mut map<string, StructDeclDraft> drafts
+    mut list<int> order
+    mut map<string, int> used_names
+    mut list<diagnostic.Diagnostic> diagnostics
+}
+
+class StructLocalInfo {
+    let int local_id
+    let string rust_name
+    let string faber_name
+    let string role
+    let StructTypeRef ty
+    mut string avail
+    mut bool is_read
+    mut int assign_count
+}
+
+class StructPlaceInfo {
+    let int local_id
+    let list<int> field_indices
+    let string faber_expr
+    let StructTypeRef ty
+}
+
+class StructPlaceResult {
+    let StructPlaceInfo ∪ none place
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class StructOperandInfo {
+    let string expr
+    let StructTypeRef ty
+    let bool is_move
+    let bool is_place
+    let int ∪ none source_local_id
+    let list<int> source_fields
+}
+
+class StructOperandResult {
+    let StructOperandInfo ∪ none op
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class StructFnCtx {
+    let int def_id
+    let string fn_name
+    let string rust_path
+    let int arg_count
+    let StructLoweringResult lowered_structs
+    let map<string, string> files
+    let map<string, value> fun_decls
+    let diagnostic.SourceLocation ∪ none fn_source
+    mut map<string, StructLocalInfo> locals
+    mut list<int> local_order
+    mut map<string, string> overflow_pair_expr
+    mut map<string, string> overflow_pair_type
+    mut list<string> body_lines
+    mut int temp_seq
+    mut bool returned
+    mut list<diagnostic.Diagnostic> diagnostics
+}
+
+fn struct_unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn struct_list_field(value obj, string key) → list<value> {
+    if obj ⊭ map<string, value> then return []
+
+    let value v ← value.get(obj, key)
+
+    if v ⊭ list<value> then return []
+
+    return v ↦ list<value> ⊥ []
+}
+
+fn struct_first_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn struct_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
+}
+
+fn struct_build_files(value translated) → map<string, string> {
+    mut map<string, string> files ← empty
+    let list<value> items ← struct_list_field(translated, "files")
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let value name_val ← value.get(item, "name")
+            mut string fname ← ""
+
+            if name_val ⊨ string {
+                fname ← name_val ↦ string ⊥ ""
+            }
+            elif name_val ⊨ map<string, value> {
+                let value local_val ← value.get(name_val, "Local")
+
+                if local_val ⊨ string {
+                    fname ← local_val ↦ string ⊥ ""
+                }
+                else {
+                    let value virt_val ← value.get(name_val, "Virtual")
+
+                    if virt_val ⊨ string {
+                        fname ← virt_val ↦ string ⊥ ""
+                    }
+                }
+            }
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn struct_index_ok_decls(value translated, string table_key) → map<string, value> {
+    mut map<string, value> out ← empty
+    let list<value> items ← struct_list_field(translated, table_key)
+    mut int idx ← 0
+
+    for from items let entry {
+        if entry ⊨ map<string, value> {
+            let value ok_val ← value.get(entry, "Ok")
+
+            if ok_val ⊨ map<string, value> {
+                let value id_val ← value.get(ok_val, "def_id")
+                let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+                out["§"(did)] ← ok_val
+            }
+        }
+
+        idx ↑
+    }
+
+    return out
+}
+
+fn struct_decl_source(value decl_obj, map<string, string> files) → diagnostic.SourceLocation ∪ none {
+    if decl_obj ⊭ map<string, value> then return null
+
+    let value item_meta ← value.get(decl_obj, "item_meta")
+    return lower_scalar.extract_source_location(item_meta, files)
+}
+
+fn struct_extract_path_segments(value name_node) → list<string> {
+    mut list<string> rev ← []
+    mut value cur ← struct_unwrap_untagged(name_node)
+    mut int steps ← 0
+
+    for exclusive 64 {
+        if cur ⊭ map<string, value> then break
+
+        let value elem ← value.get(cur, "elem")
+
+        if elem ⊨ map<string, value> {
+            let value ident_val ← value.get(elem, "Ident")
+
+            if ident_val ⊨ list<value> {
+                let list<value> pair ↤ ident_val ⊥ []
+
+                if pair.length() ≻ 0 and pair[0] ⊨ string {
+                    rev.append(pair[0] ↦ string ⊥ "")
+                }
+            }
+            else {
+                let value crate_val ← value.get(elem, "Crate")
+
+                if crate_val ⊨ string {
+                    rev.append(crate_val ↦ string ⊥ "")
+                }
+                else {
+                    let value builtin_val ← value.get(elem, "Builtin")
+
+                    if builtin_val ⊭ none {
+                        rev.append("<builtin>")
+                    }
+                }
+            }
+        }
+
+        let value parent_val ← value.get(cur, "parent")
+
+        if parent_val ⊨ none then break
+
+        cur ← struct_unwrap_untagged(parent_val)
+        steps ↑
+    }
+
+    mut list<string> out ← []
+    mut int idx ← rev.length() - 1
+
+    for exclusive rev.length() {
+        out.append(rev[idx])
+        idx ↓
+    }
+
+    let _ ? ← steps
+    return out
+}
+
+fn struct_decl_segments(value decl_obj) → list<string> {
+    if decl_obj ⊭ map<string, value> then return []
+
+    let value item_meta ← value.get(decl_obj, "item_meta")
+
+    if item_meta ⊭ map<string, value> then return []
+
+    return struct_extract_path_segments(value.get(item_meta, "name"))
+}
+
+fn struct_decl_rust_path(value decl_obj) → string {
+    let list<string> segs ← struct_decl_segments(decl_obj)
+
+    if segs.length() ≡ 0 then return "<unknown>"
+
+    return segs.join("::")
+}
+
+fn struct_decl_short_name(value decl_obj, int def_id) → string {
+    let list<string> segs ← struct_decl_segments(decl_obj)
+
+    if segs.length() ≻ 0 {
+        let string last ← segs[segs.length() - 1]
+
+        if last.length() ≻ 0 and last ≢ "<builtin>" then return last
+    }
+
+    return "Struct§"(def_id)
+}
+
+fn struct_is_local_decl(value decl_obj) → bool {
+    if decl_obj ⊭ map<string, value> then return false
+
+    let value item_meta ← value.get(decl_obj, "item_meta")
+
+    if item_meta ⊭ map<string, value> then return false
+
+    let value is_local ← value.get(item_meta, "is_local")
+    return is_local ⊨ bool and is_local ↦ bool ⊥ false
+}
+
+fn struct_is_public_decl(value decl_obj) → bool {
+    if decl_obj ⊭ map<string, value> then return true
+
+    let value item_meta ← value.get(decl_obj, "item_meta")
+
+    if item_meta ⊭ map<string, value> then return true
+
+    let value attr_info ← value.get(item_meta, "attr_info")
+
+    if attr_info ⊭ map<string, value> then return true
+
+    let value pub_val ← value.get(attr_info, "public")
+    return pub_val ⊨ bool and pub_val ↦ bool ⊥ false
+}
+
+fn struct_is_builtin_adt(value decl_obj) → bool {
+    let list<string> segs ← struct_decl_segments(decl_obj)
+
+    for from segs let seg {
+        if seg ≡ "<builtin>" then return true
+    }
+
+    return false
+}
+
+fn struct_is_interior_mutability_name(string name) → bool {
+    if name ≡ "Cell" or name ≡ "RefCell" or name ≡ "UnsafeCell" then return true
+
+    if name ≡ "OnceCell" or name ≡ "SyncUnsafeCell" or name ≡ "LazyCell" then return true
+
+    if name ≡ "Mutex" or name ≡ "RwLock" or name ≡ "OnceLock" or name ≡ "LazyLock" then return true
+
+    return false
+}
+
+fn struct_is_interior_mutability_decl(value decl_obj) → bool {
+    let list<string> segs ← struct_decl_segments(decl_obj)
+
+    if segs.length() ≻ 0 {
+        let string last ← segs[segs.length() - 1]
+
+        if struct_is_interior_mutability_name(last) then return true
+    }
+
+    if decl_obj ⊨ map<string, value> {
+        let value item_meta ← value.get(decl_obj, "item_meta")
+
+        if item_meta ⊨ map<string, value> {
+            let value diag_item ← value.get(item_meta, "diagnostic_item")
+
+            if diag_item ⊨ string {
+                let string di ← diag_item ↦ string ⊥ ""
+
+                if struct_is_interior_mutability_name(di) then return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn struct_sanitize_type_name(string raw, int def_id) → string {
+    let string base ← naming.sanitize_identifier(raw)
+    mut string cand ← base
+
+    if cand.length() ≡ 0 {
+        cand ← "Struct§"(def_id)
+    }
+
+    if naming.is_reserved_name(cand, naming.DEFAULT_LOCALE) {
+        cand ← "§_type"(cand)
+    }
+
+    return cand
+}
+
+fn struct_allocate_type_name(mut StructDeclCtx ctx, string base) → string {
+    if ¬ ctx.used_names.has(base) {
+        ctx.used_names[base] ← 1
+        return base
+    }
+
+    mut int suffix ← 2
+
+    for exclusive 10000 {
+        let string cand ← "§_§"(base, suffix)
+
+        if ¬ ctx.used_names.has(cand) {
+            ctx.used_names[cand] ← 1
+            return cand
+        }
+
+        suffix ↑
+    }
+
+    return "§_fallback"(base)
+}
+
+fn struct_allocate_field_name(string raw_name, int idx, bool is_positional, mut map<string, int> used_fields) → string {
+    mut string cand ← ""
+
+    if is_positional {
+        cand ← "f§"(idx)
+    }
+    else {
+        cand ← naming.sanitize_identifier(raw_name)
+
+        if cand.length() ≡ 0 {
+            cand ← "f§"(idx)
+        }
+
+        if naming.is_reserved_name(cand, naming.DEFAULT_LOCALE) {
+            cand ← "§_field"(cand)
+        }
+    }
+
+    if ¬ used_fields.has(cand) {
+        used_fields[cand] ← 1
+        return cand
+    }
+
+    mut int suffix ← 2
+
+    for exclusive 10000 {
+        let string alt ← "§_§"(cand, suffix)
+
+        if ¬ used_fields.has(alt) {
+            used_fields[alt] ← 1
+            return alt
+        }
+
+        suffix ↑
+    }
+
+    return "f§"(idx)
+}
+
+fn struct_allocate_local_name(string raw_name, int local_id, string role, mut map<string, int> used_names) → string {
+    mut string cand ← ""
+
+    if raw_name.length() ≻ 0 {
+        let string cleaned ← naming.sanitize_identifier(raw_name)
+
+        if cleaned.length() ≻ 0 {
+            if role ≡ naming.ROLE_PARAM {
+                cand ← "p_§"(cleaned)
+            }
+            else {
+                cand ← "l_§"(cleaned)
+            }
+        }
+    }
+
+    if cand.length() ≡ 0 {
+        if role ≡ naming.ROLE_RETURN {
+            cand ← "ret_§"(local_id)
+        }
+        elif role ≡ naming.ROLE_PARAM {
+            cand ← "p_§"(local_id)
+        }
+        else {
+            cand ← "tmp_§"(local_id)
+        }
+    }
+
+    if naming.is_reserved_name(cand, naming.DEFAULT_LOCALE) {
+        cand ← "§_val"(cand)
+    }
+
+    if ¬ used_names.has(cand) {
+        used_names[cand] ← 1
+        return cand
+    }
+
+    mut int suffix ← 2
+
+    for exclusive 10000 {
+        let string alt ← "§_§"(cand, suffix)
+
+        if ¬ used_names.has(alt) {
+            used_names[alt] ← 1
+            return alt
+        }
+
+        suffix ↑
+    }
+
+    return "tmp_§"(local_id)
+}
+
+fn struct_is_unit_tuple_ty(value ty_val) → bool {
+    let value u ← struct_unwrap_untagged(ty_val)
+
+    if u ⊭ map<string, value> then return false
+
+    let value adt ← value.get(u, "Adt")
+
+    if adt ⊭ map<string, value> then return false
+
+    let value builtin ← value.get(adt, "builtin")
+
+    if ¬ (builtin ⊨ string and builtin ↦ string ⊥ "" ≡ "Tuple") then return false
+
+    let value generics ← value.get(adt, "generics")
+
+    if generics ⊭ map<string, value> then return false
+
+    let list<value> types ← struct_list_field(generics, "types")
+    return types.length() ≡ 0
+}
+
+fn struct_decode_ty(value ty_val, mut StructDeclCtx ctx, string ∪ none item, diagnostic.SourceLocation ∪ none source) → StructTypeCheckResult {
+    if struct_is_unit_tuple_ty(ty_val) {
+        return StructTypeCheckResult { ty ← StructTypeRef { rust_type ← "()", faber_type ← "void", struct_def_id ← null, is_copy ← true }, error ← null }
+    }
+
+    let value u ← struct_unwrap_untagged(ty_val)
+
+    if u ⊭ map<string, value> {
+        return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported non-object field type") }
+    }
+
+    if value.get(u, "RawPtr") ⊭ none {
+        return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "raw pointer field is not supported") }
+    }
+
+    if value.get(u, "Ref") ⊭ none {
+        return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "reference field is not supported in concrete struct lowering") }
+    }
+
+    if value.get(u, "Slice") ⊭ none {
+        return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSIZED_FIELD, item, source, "unsized slice tail field is not supported") }
+    }
+
+    let value lit_val ← value.get(u, "Literal")
+
+    if lit_val ⊨ string and lit_val ↦ string ⊥ "" ≡ "Str" {
+        return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSIZED_FIELD, item, source, "unsized str tail field is not supported") }
+    }
+
+    if value.get(u, "DynTrait") ⊭ none {
+        return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSIZED_FIELD, item, source, "unsized trait object field is not supported") }
+    }
+
+    if value.get(u, "Scalar") ⊭ none {
+        let lower_scalar.ScalarTypeResult sr ← lower_scalar.decode_scalar_type(u, item, source)
+
+        if sr.ty ≢ null {
+            return StructTypeCheckResult { ty ← StructTypeRef { rust_type ← sr.ty.name, faber_type ← sr.ty.name, struct_def_id ← null, is_copy ← true }, error ← null }
+        }
+
+        return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported scalar field type") }
+    }
+
+    let value adt_val ← value.get(u, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        if value.get(adt_val, "builtin") ⊭ none {
+            return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported builtin ADT field type") }
+        }
+
+        let value id_val ← value.get(adt_val, "id")
+
+        if id_val ⊭ int {
+            return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "ADT field missing integer def_id") }
+        }
+
+        let int target_id ← id_val ↦ int ⊥ -1
+        let string tkey ← "§"(target_id)
+        let value ∪ none target_decl ← ctx.type_decls.get(tkey)
+
+        if target_decl ≡ null {
+            return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "unresolved ADT field def_id §"(target_id)) }
+        }
+
+        if struct_is_interior_mutability_decl(target_decl) {
+            return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_SHARED_MUTATION, item, source, "interior mutability field (`§`) is not supported"(struct_decl_rust_path(target_decl))) }
+        }
+
+        let value generics ← value.get(adt_val, "generics")
+
+        if generics ⊨ map<string, value> {
+            let list<value> gtypes ← struct_list_field(generics, "types")
+
+            if gtypes.length() ≻ 0 {
+                return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "generic ADT field is not supported in concrete struct lowering") }
+            }
+        }
+
+        if ¬ struct_visit_decl(mut ctx, target_id) {
+            return StructTypeCheckResult { ty ← null, error ← null }
+        }
+
+        let StructDeclDraft ∪ none draft ← ctx.drafts.get(tkey)
+
+        if draft ≡ null {
+            return StructTypeCheckResult { ty ← null, error ← null }
+        }
+
+        return StructTypeCheckResult { ty ← StructTypeRef { rust_type ← draft.rust_path, faber_type ← draft.base_name, struct_def_id ← target_id, is_copy ← false }, error ← null }
+    }
+
+    if value.get(u, "Array") ⊭ none {
+        return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "array field type is not yet supported in concrete struct lowering") }
+    }
+
+    let string ∪ none kind_key ← struct_first_key(u)
+    let string desc ← when kind_key ≢ null then kind_key else "unknown"
+    return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported field type kind: §"(desc)) }
+}
+
+fn struct_visit_decl(mut StructDeclCtx ctx, int def_id) → bool {
+    let string key ← "§"(def_id)
+    let int state ← ctx.visit_state.get(key) ⁇ 0
+
+    if state ≡ 2 then return true
+
+    let value ∪ none decl_opt ← ctx.type_decls.get(key)
+
+    if decl_opt ≡ null {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, null, null, "missing type_decl for def_id §"(def_id)))
+        return false
+    }
+
+    let string rust_path ← struct_decl_rust_path(decl_opt)
+    let diagnostic.SourceLocation ∪ none source ← struct_decl_source(decl_opt, ctx.files)
+
+    if state ≡ 1 {
+        ctx.diagnostics.append(struct_diag(REASON_VALUE_CYCLE, rust_path, source, "non-indirected infinite value cycle involving `§`"(rust_path)))
+        return false
+    }
+
+    if struct_is_interior_mutability_decl(decl_opt) {
+        ctx.diagnostics.append(struct_diag(REASON_SHARED_MUTATION, rust_path, source, "interior mutability type `§` is not supported"(rust_path)))
+        return false
+    }
+
+    let value kind_val ← value.get(decl_opt, "kind")
+
+    if kind_val ⊨ string {
+        let string ks ← kind_val ↦ string ⊥ ""
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, rust_path, source, "unsupported type declaration kind `§` for `§`"(ks, rust_path)))
+        return false
+    }
+
+    if kind_val ⊭ map<string, value> {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, rust_path, source, "malformed type declaration kind for `§`"(rust_path)))
+        return false
+    }
+
+    if value.get(kind_val, "Union") ⊭ none {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_UNION, rust_path, source, "Rust union `§` is not supported"(rust_path)))
+        return false
+    }
+
+    let value struct_val ← value.get(kind_val, "Struct")
+
+    if struct_val ⊭ list<value> {
+        let string ∪ none kname ← struct_first_key(kind_val)
+        let string desc ← when kname ≢ null then kname else "unknown"
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, rust_path, source, "unsupported ADT kind `§` for `§` in struct lowering"(desc, rust_path)))
+        return false
+    }
+
+    let value generics ← value.get(decl_opt, "generics")
+
+    if generics ⊨ map<string, value> {
+        let list<value> gtypes ← struct_list_field(generics, "types")
+
+        if gtypes.length() ≻ 0 {
+            ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, rust_path, source, "generic struct `§` is not supported in concrete struct lowering"(rust_path)))
+            return false
+        }
+    }
+
+    ctx.visit_state[key] ← 1
+    let list<value> raw_fields ↤ struct_val ⊥ []
+    mut string skind ← STRUCT_KIND_UNIT
+    mut bool any_positional ← false
+    mut bool all_positional ← raw_fields.length() ≻ 0
+
+    for from raw_fields let rf {
+        if rf ⊨ map<string, value> {
+            let value ip ← value.get(rf, "is_positional")
+            let bool is_pos ← ip ⊨ bool and ip ↦ bool ⊥ false
+
+            if is_pos {
+                any_positional ← true
+            }
+            else {
+                all_positional ← false
+            }
+        }
+    }
+
+    if raw_fields.length() ≡ 0 {
+        skind ← STRUCT_KIND_UNIT
+    }
+    elif all_positional and any_positional {
+        skind ← STRUCT_KIND_TUPLE
+    }
+    else {
+        skind ← STRUCT_KIND_NAMED
+    }
+
+    let string raw_short ← struct_decl_short_name(decl_opt, def_id)
+    let string base_name ← struct_allocate_type_name(mut ctx, struct_sanitize_type_name(raw_short, def_id))
+    mut list<StructField> lowered_fields ← []
+    mut map<string, int> used_fields ← empty
+    mut int fidx ← 0
+    mut bool ok ← true
+
+    for from raw_fields let rf {
+        if rf ⊭ map<string, value> {
+            ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, rust_path, source, "malformed field entry in `§`"(rust_path)))
+            ok ← false
+            break
+        }
+
+        let value rname_val ← value.get(rf, "name")
+        let string rname ← when rname_val ⊨ string then rname_val ↦ string ⊥ "" else "_§"(fidx)
+        let value ip_val ← value.get(rf, "is_positional")
+        let bool is_pos ← ip_val ⊨ bool and ip_val ↦ bool ⊥ false
+        let string fname ← struct_allocate_field_name(rname, fidx, skind ≡ STRUCT_KIND_TUPLE or is_pos, mut used_fields)
+        let value fty_val ← value.get(rf, "ty")
+        let int diag_before ← ctx.diagnostics.length()
+        let StructTypeCheckResult ftr ← struct_decode_ty(fty_val, mut ctx, "§.§"(rust_path, rname), source)
+
+        if ftr.error ≢ null {
+            ctx.diagnostics.append(ftr.error)
+            ok ← false
+        }
+        elif ftr.ty ≡ null {
+            if ctx.diagnostics.length() ≡ diag_before {
+                ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_FIELD, "§.§"(rust_path, rname), source, "failed to lower field type"))
+            }
+
+            ok ← false
+        }
+        else {
+            lowered_fields.append(StructField { index ← fidx, rust_name ← rname, faber_name ← fname, rust_type ← ftr.ty.rust_type, faber_type ← ftr.ty.faber_type, struct_def_id ← ftr.ty.struct_def_id, is_positional ← is_pos, is_copy ← ftr.ty.is_copy })
+        }
+
+        fidx ↑
+    }
+
+    if ¬ ok {
+        ctx.visit_state[key] ← 0
+        return false
+    }
+
+    ctx.drafts[key] ← StructDeclDraft { def_id ← def_id, typed_id ← "type:§"(def_id), rust_path ← rust_path, base_name ← base_name, struct_kind ← skind, is_public ← struct_is_public_decl(decl_opt), fields ← lowered_fields }
+    ctx.order.append(def_id)
+    ctx.visit_state[key] ← 2
+    return true
+}
+
+fn struct_render_decl(LoweredStruct st) → string {
+    mut list<string> lines ← []
+
+    if st.is_public {
+        lines.append("@ public")
+    }
+
+    if st.fields.length() ≡ 0 {
+        lines.append("class § {"(st.faber_name))
+        lines.append("}")
+        return lines.join("\n")
+    }
+
+    lines.append("class § {"(st.faber_name))
+
+    for from st.fields let field {
+        lines.append("    mut § §"(field.faber_type, field.faber_name))
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn lower_struct_decls(value llbc_root, list<int> target_def_ids) → StructLoweringResult {
+    let value translated ← value.get(llbc_root, "translated")
+
+    if translated ⊭ map<string, value> {
+        let diagnostic.Diagnostic d ← struct_diag(REASON_UNSUPPORTED_LAYOUT, null, null, "LLBC JSON missing `translated` object")
+        return StructLoweringResult { ok ← false, structs ← [], by_def_id ← empty, by_faber_name ← empty, faber_source ← "", diagnostics ← [d] }
+    }
+
+    let map<string, string> files ← struct_build_files(translated)
+    let map<string, value> type_decls ← struct_index_ok_decls(translated, "type_decls")
+    mut StructDeclCtx ctx ← StructDeclCtx { files ← files, type_decls ← type_decls, visit_state ← empty, drafts ← empty, order ← [], used_names ← empty, diagnostics ← [] }
+    mut list<int> roots ← []
+
+    if target_def_ids.length() ≻ 0 {
+        for from target_def_ids let did {
+            roots.append(did)
+        }
+    }
+    else {
+        let list<string> all_keys ← sort via asc from type_decls.keys()
+
+        for from all_keys let key {
+            let value ∪ none decl_opt ← type_decls.get(key)
+
+            if decl_opt ≢ null and decl_opt ⊨ map<string, value> {
+                if struct_is_local_decl(decl_opt) and ¬ struct_is_builtin_adt(decl_opt) {
+                    let value id_val ← value.get(decl_opt, "def_id")
+
+                    if id_val ⊨ int {
+                        roots.append(id_val ↦ int ⊥ -1)
+                    }
+                }
+            }
+        }
+    }
+
+    mut bool all_ok ← true
+
+    for from roots let root_id {
+        if ¬ struct_visit_decl(mut ctx, root_id) {
+            all_ok ← false
+        }
+    }
+
+    mut list<LoweredStruct> lowered ← []
+    mut map<string, LoweredStruct> by_def_id ← empty
+    mut map<string, LoweredStruct> by_faber_name ← empty
+    mut list<string> blocks ← []
+
+    for from ctx.order let did {
+        let string key ← "§"(did)
+        let StructDeclDraft ∪ none d ← ctx.drafts.get(key)
+
+        if d ≢ null {
+            let LoweredStruct st ← LoweredStruct { def_id ← d.def_id, typed_id ← d.typed_id, rust_path ← d.rust_path, faber_name ← d.base_name, struct_kind ← d.struct_kind, is_public ← d.is_public, fields ← d.fields }
+            lowered.append(st)
+            by_def_id[key] ← st
+            by_faber_name[st.faber_name] ← st
+            blocks.append(struct_render_decl(st))
+        }
+    }
+
+    if ctx.diagnostics.length() ≻ 0 {
+        all_ok ← false
+    }
+
+    return StructLoweringResult { ok ← all_ok, structs ← lowered, by_def_id ← by_def_id, by_faber_name ← by_faber_name, faber_source ← blocks.join("\n\n"), diagnostics ← ctx.diagnostics }
+}
+
+fn struct_resolve_fn_ty(value ty_val, StructLoweringResult lowered_structs, string ∪ none item, diagnostic.SourceLocation ∪ none source) → StructTypeCheckResult {
+    if struct_is_unit_tuple_ty(ty_val) {
+        return StructTypeCheckResult { ty ← StructTypeRef { rust_type ← "()", faber_type ← "void", struct_def_id ← null, is_copy ← true }, error ← null }
+    }
+
+    let value u ← struct_unwrap_untagged(ty_val)
+
+    if u ⊭ map<string, value> {
+        return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported non-object type in function") }
+    }
+
+    if value.get(u, "Scalar") ⊭ none {
+        let lower_scalar.ScalarTypeResult sr ← lower_scalar.decode_scalar_type(u, item, source)
+
+        if sr.ty ≢ null {
+            return StructTypeCheckResult { ty ← StructTypeRef { rust_type ← sr.ty.name, faber_type ← sr.ty.name, struct_def_id ← null, is_copy ← true }, error ← null }
+        }
+
+        return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported scalar type in function") }
+    }
+
+    let value adt_val ← value.get(u, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        let value builtin ← value.get(adt_val, "builtin")
+
+        if builtin ⊨ string and builtin ↦ string ⊥ "" ≡ "Tuple" {
+            return StructTypeCheckResult { ty ← StructTypeRef { rust_type ← "<tuple>", faber_type ← "<tuple>", struct_def_id ← null, is_copy ← true }, error ← null }
+        }
+
+        let value id_val ← value.get(adt_val, "id")
+
+        if id_val ⊨ int {
+            let int did ← id_val ↦ int ⊥ -1
+            let LoweredStruct ∪ none st ← lowered_structs.by_def_id.get("§"(did))
+
+            if st ≢ null {
+                return StructTypeCheckResult { ty ← StructTypeRef { rust_type ← st.rust_path, faber_type ← st.faber_name, struct_def_id ← st.def_id, is_copy ← false }, error ← null }
+            }
+        }
+    }
+
+    return StructTypeCheckResult { ty ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported type in struct function") }
+}
+
+fn struct_resolve_field_chain(StructLocalInfo base_local, list<int> field_indices, StructLoweringResult lowered_structs, string item, diagnostic.SourceLocation ∪ none source) → StructPlaceResult {
+    mut StructTypeRef cur_ty ← base_local.ty
+    mut string expr ← base_local.faber_name
+
+    for from field_indices let fidx {
+        let int ∪ none sdid ← cur_ty.struct_def_id
+
+        if sdid ≡ null {
+            return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, item, source, "cannot project field .§ on non-struct type `§`"(fidx, cur_ty.rust_type)) }
+        }
+
+        let LoweredStruct ∪ none st ← lowered_structs.by_def_id.get("§"(sdid))
+
+        if st ≡ null {
+            return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, item, source, "unknown struct def_id § in field projection"(sdid)) }
+        }
+
+        if fidx ≺ 0 or fidx ≽ st.fields.length() {
+            return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, item, source, "field index § out of bounds for struct `§` (§ fields)"(fidx, st.rust_path, st.fields.length())) }
+        }
+
+        let StructField fld ← st.fields[fidx]
+        expr ← "§.§"(expr, fld.faber_name)
+        cur_ty ← StructTypeRef { rust_type ← fld.rust_type, faber_type ← fld.faber_type, struct_def_id ← fld.struct_def_id, is_copy ← fld.is_copy }
+    }
+
+    return StructPlaceResult { place ← StructPlaceInfo { local_id ← base_local.local_id, field_indices ← field_indices, faber_expr ← expr, ty ← cur_ty }, error ← null }
+}
+
+fn struct_flatten_place(value place_val, StructFnCtx ctx, diagnostic.SourceLocation ∪ none source) → StructPlaceResult {
+    mut list<int> rev_fields ← []
+    mut value cur ← struct_unwrap_untagged(place_val)
+    mut int local_id ← -1
+
+    for exclusive 64 {
+        if cur ⊭ map<string, value> {
+            return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "malformed place node") }
+        }
+
+        let value kind_val ← value.get(cur, "kind")
+
+        if kind_val ⊭ map<string, value> {
+            return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "place missing kind object") }
+        }
+
+        let value loc_val ← value.get(kind_val, "Local")
+
+        if loc_val ⊨ int {
+            local_id ← loc_val ↦ int ⊥ -1
+            break
+        }
+
+        let value proj_val ← value.get(kind_val, "Projection")
+
+        if proj_val ⊨ list<value> {
+            let list<value> pair ↤ proj_val ⊥ []
+
+            if pair.length() ≢ 2 {
+                return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "malformed projection pair") }
+            }
+
+            let value pelem ← struct_unwrap_untagged(pair[1])
+
+            if pelem ⊭ map<string, value> {
+                return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "unsupported projection element") }
+            }
+
+            let value fval ← value.get(pelem, "Field")
+
+            if fval ⊭ list<value> {
+                return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "only Field projections are supported") }
+            }
+
+            let list<value> fpair ↤ fval ⊥ []
+
+            if fpair.length() ≢ 2 or fpair[1] ⊭ int {
+                return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "invalid field projection index") }
+            }
+
+            rev_fields.append(fpair[1] ↦ int ⊥ -1)
+            cur ← struct_unwrap_untagged(pair[0])
+        }
+        else {
+            return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "unsupported place kind in struct lowering") }
+        }
+    }
+
+    if local_id ≺ 0 {
+        return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "could not resolve base local for place") }
+    }
+
+    let StructLocalInfo ∪ none base_local ← ctx.locals.get("§"(local_id))
+
+    if base_local ≡ null {
+        return StructPlaceResult { place ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "unknown local id § in place"(local_id)) }
+    }
+
+    mut list<int> fields ← []
+    mut int i ← rev_fields.length() - 1
+
+    for exclusive rev_fields.length() {
+        fields.append(rev_fields[i])
+        i ↓
+    }
+
+    return struct_resolve_field_chain(base_local, fields, ctx.lowered_structs, ctx.rust_path, source)
+}
+
+fn struct_unwrap_operand_node(value raw_op) → value {
+    mut value cur ← struct_unwrap_untagged(raw_op)
+
+    if cur ⊨ list<value> {
+        let list<value> pair ↤ cur ⊥ []
+
+        if pair.length() ≻ 0 {
+            cur ← struct_unwrap_untagged(pair[0])
+        }
+    }
+
+    return cur
+}
+
+fn struct_try_overflow_pair_expr(value mplace, StructFnCtx ctx) → StructOperandInfo ∪ none {
+    if mplace ⊭ map<string, value> then return null
+
+    let value kind_val ← value.get(mplace, "kind")
+
+    if kind_val ⊭ map<string, value> then return null
+
+    let value proj_val ← value.get(kind_val, "Projection")
+
+    if proj_val ⊭ list<value> then return null
+
+    let list<value> pair ↤ proj_val ⊥ []
+
+    if pair.length() ≢ 2 then return null
+
+    let value inner_place ← struct_unwrap_untagged(pair[0])
+    let value pelem ← struct_unwrap_untagged(pair[1])
+
+    if inner_place ⊭ map<string, value> or pelem ⊭ map<string, value> then return null
+
+    let value ikind ← value.get(inner_place, "kind")
+    let value fval ← value.get(pelem, "Field")
+
+    if ikind ⊭ map<string, value> or fval ⊭ list<value> then return null
+
+    let value lid ← value.get(ikind, "Local")
+    let list<value> fpair ↤ fval ⊥ []
+
+    if lid ⊭ int or fpair.length() ≢ 2 or fpair[1] ⊭ int then return null
+
+    if fpair[1] ↦ int ⊥ -1 ≢ 0 then return null
+
+    let string lkey ← "§"(lid ↦ int ⊥ -1)
+    let string ∪ none ovf_expr ← ctx.overflow_pair_expr.get(lkey)
+
+    if ovf_expr ≡ null then return null
+
+    let string ovf_ty ← ctx.overflow_pair_type.get(lkey) ⁇ "i32"
+    return StructOperandInfo { expr ← ovf_expr, ty ← StructTypeRef { rust_type ← ovf_ty, faber_type ← ovf_ty, struct_def_id ← null, is_copy ← true }, is_move ← true, is_place ← false, source_local_id ← null, source_fields ← [] }
+}
+
+fn struct_decode_operand(value raw_op, StructFnCtx ctx, diagnostic.SourceLocation ∪ none source) → StructOperandResult {
+    let value op ← struct_unwrap_operand_node(raw_op)
+
+    if op ⊭ map<string, value> {
+        return StructOperandResult { op ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, ctx.rust_path, source, "malformed operand node") }
+    }
+
+    let value move_val ← value.get(op, "Move")
+
+    if move_val ⊭ none {
+        let StructOperandInfo ∪ none ovf_op ← struct_try_overflow_pair_expr(struct_unwrap_untagged(move_val), ctx)
+
+        if ovf_op ≢ null {
+            return StructOperandResult { op ← ovf_op, error ← null }
+        }
+
+        let StructPlaceResult pr ← struct_flatten_place(move_val, ctx, source)
+
+        if pr.error ≢ null then return StructOperandResult { op ← null, error ← pr.error }
+
+        let StructPlaceInfo ∪ none p ← pr.place
+
+        if p ≡ null then return StructOperandResult { op ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "empty place") }
+
+        return StructOperandResult { op ← StructOperandInfo { expr ← p.faber_expr, ty ← p.ty, is_move ← true, is_place ← true, source_local_id ← p.local_id, source_fields ← p.field_indices }, error ← null }
+    }
+
+    let value copy_val ← value.get(op, "Copy")
+
+    if copy_val ⊭ none {
+        let value cplace ← when copy_val ⊨ list<value> then (copy_val ↦ list<value> ⊥ [])[0] else copy_val
+        let StructPlaceResult pr ← struct_flatten_place(cplace, ctx, source)
+
+        if pr.error ≢ null then return StructOperandResult { op ← null, error ← pr.error }
+
+        let StructPlaceInfo ∪ none p ← pr.place
+
+        if p ≡ null then return StructOperandResult { op ← null, error ← struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "empty place") }
+
+        return StructOperandResult { op ← StructOperandInfo { expr ← p.faber_expr, ty ← p.ty, is_move ← false, is_place ← true, source_local_id ← p.local_id, source_fields ← p.field_indices }, error ← null }
+    }
+
+    let value const_val ← value.get(op, "Const")
+
+    if const_val ⊭ none {
+        let lower_scalar.ScalarConstResult cr ← lower_scalar.decode_scalar_constant(const_val, ctx.rust_path, source)
+
+        if cr.const_val ≢ null {
+            let string ty_name ← cr.const_val.ty.name
+            return StructOperandResult { op ← StructOperandInfo { expr ← cr.const_val.literal, ty ← StructTypeRef { rust_type ← ty_name, faber_type ← ty_name, struct_def_id ← null, is_copy ← true }, is_move ← false, is_place ← false, source_local_id ← null, source_fields ← [] }, error ← null }
+        }
+
+        return StructOperandResult { op ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, ctx.rust_path, source, "unsupported constant operand in struct function") }
+    }
+
+    return StructOperandResult { op ← null, error ← struct_diag(REASON_UNSUPPORTED_FIELD, ctx.rust_path, source, "unsupported operand kind in struct function") }
+}
+
+fn struct_check_use_avail(StructOperandInfo op, StructFnCtx ctx, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if ¬ op.is_place then return null
+
+    let int ∪ none lid ← op.source_local_id
+
+    if lid ≡ null then return null
+
+    let StructLocalInfo ∪ none info ← ctx.locals.get("§"(lid))
+
+    if info ≡ null then return null
+
+    if info.avail ≡ AVAIL_MOVED and info.ty.struct_def_id ⊭ none and op.source_fields.length() ≡ 0 {
+        return struct_diag(REASON_USE_AFTER_MOVE, ctx.rust_path, source, "use of moved struct local `§`"(info.faber_name))
+    }
+
+    if info.avail ≡ AVAIL_DEAD {
+        return struct_diag(REASON_USE_AFTER_MOVE, ctx.rust_path, source, "use of dead struct local `§`"(info.faber_name))
+    }
+
+    return null
+}
+
+fn struct_mark_operand_read(StructOperandInfo op, StructFnCtx ctx) → void {
+    if ¬ op.is_place then return
+
+    let int ∪ none lid ← op.source_local_id
+
+    if lid ≡ null then return
+
+    mut StructLocalInfo ∪ none info ← ctx.locals.get("§"(lid))
+
+    if info ≡ null then return
+
+    info.is_read ← true
+
+    if op.is_move and info.ty.struct_def_id ⊭ none and op.source_fields.length() ≡ 0 {
+        info.avail ← AVAIL_MOVED
+    }
+}
+
+fn struct_mark_local_assigned(int local_id, bool is_whole, StructFnCtx ctx) → void {
+    mut StructLocalInfo ∪ none dinfo ← ctx.locals.get("§"(local_id))
+
+    if dinfo ≡ null then return
+
+    dinfo.assign_count ↑
+
+    if is_whole {
+        dinfo.avail ← AVAIL_INIT
+    }
+}
+
+fn struct_overflow_intrinsic_op(value fun_decl) → string ∪ none {
+    let string path ← struct_decl_rust_path(fun_decl)
+
+    if path.ends_with("::add_with_overflow") then return "+"
+
+    if path.ends_with("::sub_with_overflow") then return "-"
+
+    if path.ends_with("::mul_with_overflow") then return "*"
+
+    return null
+}
+
+fn struct_binary_op_symbol(string key) → string ∪ none {
+    if key ≡ "Add" then return "+"
+
+    if key ≡ "Sub" then return "-"
+
+    if key ≡ "Mul" then return "*"
+
+    if key ≡ "Div" then return "/"
+
+    if key ≡ "Rem" then return "%"
+
+    if key ≡ "BitAnd" then return "∧"
+
+    if key ≡ "BitOr" then return "∨"
+
+    if key ≡ "BitXor" then return "⊕"
+
+    if key ≡ "Shl" then return "⇐"
+
+    if key ≡ "Shr" then return "⇒"
+
+    if key ≡ "Eq" then return "≡"
+
+    if key ≡ "Ne" then return "≢"
+
+    if key ≡ "Lt" then return "≺"
+
+    if key ≡ "Le" then return "≼"
+
+    if key ≡ "Gt" then return "≻"
+
+    if key ≡ "Ge" then return "≽"
+
+    return null
+}
+
+fn struct_needs_copy_expr(StructOperandInfo op) → string {
+    if op.ty.struct_def_id ⊭ none and ¬ op.is_move and op.is_place {
+        return "copy §"(op.expr)
+    }
+
+    return op.expr
+}
+
+fn struct_lower_call_stmt(value call_val, mut StructFnCtx ctx, diagnostic.SourceLocation ∪ none source) → bool {
+    let value call_obj ← value.get(call_val, "call")
+    let value dest_val ← value.get(call_val, "dest")
+
+    if call_obj ⊭ map<string, value> or dest_val ⊭ map<string, value> {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "malformed Call statement in struct function"))
+        return false
+    }
+
+    let value func_val ← value.get(call_obj, "func")
+    let value reg_val ← value.get(func_val, "Regular")
+    let value fkind ← when reg_val ⊨ map<string, value> then value.get(reg_val, "kind") else null
+    let value fid_val ← when fkind ⊨ map<string, value> then value.get(fkind, "Fun") else null
+
+    if fid_val ⊭ int {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "unsupported non-regular Call in struct function"))
+        return false
+    }
+
+    let int fid ← fid_val ↦ int ⊥ -1
+    let value ∪ none fdecl_opt ← ctx.fun_decls.get("§"(fid))
+
+    if fdecl_opt ≡ null {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "unresolved callee def_id §"(fid)))
+        return false
+    }
+
+    let string ∪ none ovf_op ← struct_overflow_intrinsic_op(fdecl_opt)
+
+    if ovf_op ≡ null {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "unsupported Call target `§` in struct function"(struct_decl_rust_path(fdecl_opt))))
+        return false
+    }
+
+    let list<value> args ← struct_list_field(call_obj, "args")
+
+    if args.length() ≢ 2 {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "overflow intrinsic expected 2 args, got §"(args.length())))
+        return false
+    }
+
+    let StructOperandResult lhs_r ← struct_decode_operand(args[0], ctx, source)
+
+    if lhs_r.error ≢ null {
+        ctx.diagnostics.append(lhs_r.error)
+        return false
+    }
+
+    let StructOperandResult rhs_r ← struct_decode_operand(args[1], ctx, source)
+
+    if rhs_r.error ≢ null {
+        ctx.diagnostics.append(rhs_r.error)
+        return false
+    }
+
+    let StructOperandInfo ∪ none lhs ← lhs_r.op
+    let StructOperandInfo ∪ none rhs ← rhs_r.op
+
+    if lhs ≡ null or rhs ≡ null {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "missing overflow intrinsic operand"))
+        return false
+    }
+
+    let diagnostic.Diagnostic ∪ none u0 ← struct_check_use_avail(lhs, ctx, source)
+
+    if u0 ≢ null {
+        ctx.diagnostics.append(u0)
+        return false
+    }
+
+    let diagnostic.Diagnostic ∪ none u1 ← struct_check_use_avail(rhs, ctx, source)
+
+    if u1 ≢ null {
+        ctx.diagnostics.append(u1)
+        return false
+    }
+
+    struct_mark_operand_read(lhs, ctx)
+    struct_mark_operand_read(rhs, ctx)
+    let value dkind ← value.get(dest_val, "kind")
+    let value dlid_val ← when dkind ⊨ map<string, value> then value.get(dkind, "Local") else null
+
+    if dlid_val ⊭ int {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "overflow intrinsic destination must be a local"))
+        return false
+    }
+
+    let int dlid ← dlid_val ↦ int ⊥ -1
+    let string ovf_var ← "ovf_§"(ctx.temp_seq)
+    ctx.temp_seq ↑
+    let string ty_name ← lhs.ty.faber_type
+    ctx.body_lines.append("    let § § ← § § §"(ty_name, ovf_var, lhs.expr, ovf_op, rhs.expr))
+    ctx.overflow_pair_expr["§"(dlid)] ← ovf_var
+    ctx.overflow_pair_type["§"(dlid)] ← ty_name
+    return true
+}
+
+fn struct_lower_aggregate_assign(StructPlaceInfo dst, value agg_val, mut StructFnCtx ctx, diagnostic.SourceLocation ∪ none source) → bool {
+    let list<value> apair ↤ agg_val ⊥ []
+
+    if apair.length() ≢ 2 {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "malformed Aggregate Rvalue"))
+        return false
+    }
+
+    let value akind ← struct_unwrap_untagged(apair[0])
+    let value adt_arr ← when akind ⊨ map<string, value> then value.get(akind, "Adt") else null
+
+    if adt_arr ⊭ list<value> {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "only concrete struct Aggregate construction is supported"))
+        return false
+    }
+
+    let list<value> adt_items ↤ adt_arr ⊥ []
+
+    if adt_items.length() ≺ 1 or adt_items[0] ⊭ map<string, value> {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "malformed Aggregate::Adt descriptor"))
+        return false
+    }
+
+    let value target_id_val ← value.get(adt_items[0], "id")
+
+    if target_id_val ⊭ int {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "Aggregate::Adt missing integer struct def_id"))
+        return false
+    }
+
+    let int sdid ← target_id_val ↦ int ⊥ -1
+    let LoweredStruct ∪ none st ← ctx.lowered_structs.by_def_id.get("§"(sdid))
+
+    if st ≡ null {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "Aggregate targets non-lowered struct def_id §"(sdid)))
+        return false
+    }
+
+    let list<value> raw_ops ← when apair[1] ⊨ list<value> then apair[1] ↦ list<value> ⊥ [] else []
+
+    if raw_ops.length() ≢ st.fields.length() {
+        ctx.diagnostics.append(struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "Aggregate field count mismatch for `§`: expected §, got §"(st.rust_path, st.fields.length(), raw_ops.length())))
+        return false
+    }
+
+    mut list<string> field_inits ← []
+    mut int fidx ← 0
+
+    for from raw_ops let raw_op {
+        let StructOperandResult opr ← struct_decode_operand(raw_op, ctx, source)
+
+        if opr.error ≢ null {
+            ctx.diagnostics.append(opr.error)
+            return false
+        }
+
+        let StructOperandInfo ∪ none op ← opr.op
+
+        if op ≡ null {
+            ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "missing aggregate operand"))
+            return false
+        }
+
+        let diagnostic.Diagnostic ∪ none uerr ← struct_check_use_avail(op, ctx, source)
+
+        if uerr ≢ null {
+            ctx.diagnostics.append(uerr)
+            return false
+        }
+
+        struct_mark_operand_read(op, ctx)
+        let StructField fld ← st.fields[fidx]
+        field_inits.append("§ ← §"(fld.faber_name, struct_needs_copy_expr(op)))
+        fidx ↑
+    }
+
+    mut string lit ← "§ {}"(st.faber_name)
+
+    if field_inits.length() ≻ 0 {
+        lit ← "§ { § }"(st.faber_name, field_inits.join(", "))
+    }
+
+    ctx.body_lines.append("    § ← §"(dst.faber_expr, lit))
+    struct_mark_local_assigned(dst.local_id, dst.field_indices.length() ≡ 0, ctx)
+    return true
+}
+
+fn struct_lower_unary_assign(StructPlaceInfo dst, value uop_val, mut StructFnCtx ctx, diagnostic.SourceLocation ∪ none source) → bool {
+    let list<value> upair ↤ uop_val ⊥ []
+
+    if upair.length() ≢ 2 {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "malformed UnaryOp"))
+        return false
+    }
+
+    let StructOperandResult opr ← struct_decode_operand(upair[1], ctx, source)
+
+    if opr.error ≢ null {
+        ctx.diagnostics.append(opr.error)
+        return false
+    }
+
+    let StructOperandInfo ∪ none op ← opr.op
+
+    if op ≡ null {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "missing UnaryOp operand"))
+        return false
+    }
+
+    let diagnostic.Diagnostic ∪ none uerr ← struct_check_use_avail(op, ctx, source)
+
+    if uerr ≢ null {
+        ctx.diagnostics.append(uerr)
+        return false
+    }
+
+    struct_mark_operand_read(op, ctx)
+    let value op_desc ← struct_unwrap_untagged(upair[0])
+
+    if op_desc ⊨ map<string, value> {
+        let value cast_ty_val ← value.get(op_desc, "Cast")
+
+        if cast_ty_val ⊭ none {
+            let StructTypeCheckResult tr ← struct_resolve_fn_ty(cast_ty_val, ctx.lowered_structs, ctx.rust_path, source)
+
+            if tr.error ≢ null {
+                ctx.diagnostics.append(tr.error)
+                return false
+            }
+
+            if tr.ty ≡ null {
+                ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "missing cast target type"))
+                return false
+            }
+
+            let string dst_ty ← tr.ty.faber_type
+
+            if dst_ty ≡ "i8" or dst_ty ≡ "i16" or dst_ty ≡ "i32" or dst_ty ≡ "i64" or dst_ty ≡ "u8" or dst_ty ≡ "u16" or dst_ty ≡ "u32" or dst_ty ≡ "u64" {
+                let string wtmp ← "cast_w_§"(ctx.temp_seq)
+                ctx.temp_seq ↑
+                ctx.body_lines.append("    let wrapping<§> § ← §"(dst_ty, wtmp, op.expr))
+                ctx.body_lines.append("    § ← §"(dst.faber_expr, wtmp))
+            }
+            else {
+                ctx.body_lines.append("    § ← § ↦ §"(dst.faber_expr, op.expr, dst_ty))
+            }
+
+            struct_mark_local_assigned(dst.local_id, dst.field_indices.length() ≡ 0, ctx)
+            return true
+        }
+    }
+
+    ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "unsupported UnaryOp in struct function"))
+    return false
+}
+
+fn struct_lower_binary_assign(StructPlaceInfo dst, value bop_val, mut StructFnCtx ctx, diagnostic.SourceLocation ∪ none source) → bool {
+    let list<value> bpair ↤ bop_val ⊥ []
+
+    if bpair.length() ≢ 3 {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "malformed BinaryOp"))
+        return false
+    }
+
+    let value bop_desc ← struct_unwrap_untagged(bpair[0])
+    mut string ∪ none bkey ← null
+
+    if bop_desc ⊨ string {
+        bkey ← bop_desc ↦ string ⊥ ""
+    }
+    elif bop_desc ⊨ map<string, value> {
+        bkey ← struct_first_key(bop_desc)
+    }
+
+    let string ∪ none sym ← when bkey ≢ null then struct_binary_op_symbol(bkey) else null
+
+    if sym ≡ null {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "unsupported BinaryOp in struct function"))
+        return false
+    }
+
+    let StructOperandResult lhs_r ← struct_decode_operand(bpair[1], ctx, source)
+
+    if lhs_r.error ≢ null {
+        ctx.diagnostics.append(lhs_r.error)
+        return false
+    }
+
+    let StructOperandResult rhs_r ← struct_decode_operand(bpair[2], ctx, source)
+
+    if rhs_r.error ≢ null {
+        ctx.diagnostics.append(rhs_r.error)
+        return false
+    }
+
+    let StructOperandInfo ∪ none lhs ← lhs_r.op
+    let StructOperandInfo ∪ none rhs ← rhs_r.op
+
+    if lhs ≡ null or rhs ≡ null {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "missing BinaryOp operand"))
+        return false
+    }
+
+    struct_mark_operand_read(lhs, ctx)
+    struct_mark_operand_read(rhs, ctx)
+    ctx.body_lines.append("    § ← § § §"(dst.faber_expr, lhs.expr, sym, rhs.expr))
+    struct_mark_local_assigned(dst.local_id, dst.field_indices.length() ≡ 0, ctx)
+    return true
+}
+
+fn struct_lower_assign(value assign_val, mut StructFnCtx ctx, diagnostic.SourceLocation ∪ none source) → bool {
+    let list<value> pair ↤ assign_val ⊥ []
+
+    if pair.length() ≢ 2 {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "malformed Assign statement"))
+        return false
+    }
+
+    let StructPlaceResult dst_r ← struct_flatten_place(pair[0], ctx, source)
+
+    if dst_r.error ≢ null {
+        ctx.diagnostics.append(dst_r.error)
+        return false
+    }
+
+    let StructPlaceInfo ∪ none dst ← dst_r.place
+
+    if dst ≡ null {
+        ctx.diagnostics.append(struct_diag(REASON_INVALID_FIELD_PROJECTION, ctx.rust_path, source, "empty destination place"))
+        return false
+    }
+
+    let value rval ← struct_unwrap_untagged(pair[1])
+
+    if rval ⊭ map<string, value> {
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "malformed Rvalue in Assign"))
+        return false
+    }
+
+    let value use_val ← value.get(rval, "Use")
+
+    if use_val ⊭ none {
+        let StructOperandResult opr ← struct_decode_operand(use_val, ctx, source)
+
+        if opr.error ≢ null {
+            ctx.diagnostics.append(opr.error)
+            return false
+        }
+
+        let StructOperandInfo ∪ none op ← opr.op
+
+        if op ≡ null {
+            ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "missing Use operand"))
+            return false
+        }
+
+        let diagnostic.Diagnostic ∪ none uerr ← struct_check_use_avail(op, ctx, source)
+
+        if uerr ≢ null {
+            ctx.diagnostics.append(uerr)
+            return false
+        }
+
+        struct_mark_operand_read(op, ctx)
+        ctx.body_lines.append("    § ← §"(dst.faber_expr, struct_needs_copy_expr(op)))
+        struct_mark_local_assigned(dst.local_id, dst.field_indices.length() ≡ 0, ctx)
+        return true
+    }
+
+    let value agg_val ← value.get(rval, "Aggregate")
+
+    if agg_val ⊨ list<value> then return struct_lower_aggregate_assign(dst, agg_val, mut ctx, source)
+
+    let value uop_val ← value.get(rval, "UnaryOp")
+
+    if uop_val ⊨ list<value> then return struct_lower_unary_assign(dst, uop_val, mut ctx, source)
+
+    let value bop_val ← value.get(rval, "BinaryOp")
+
+    if bop_val ⊨ list<value> then return struct_lower_binary_assign(dst, bop_val, mut ctx, source)
+
+    let string ∪ none rkey ← struct_first_key(rval)
+    let string desc ← when rkey ≢ null then rkey else "unknown"
+    ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "unsupported Rvalue kind `§` in struct function"(desc)))
+    return false
+}
+
+fn struct_lower_stmt(value stmt, mut StructFnCtx ctx) → bool {
+    if stmt ⊭ map<string, value> then return true
+
+    let diagnostic.SourceLocation ∪ none source ← lower_scalar.extract_source_location(stmt, ctx.files)
+    let value kind_val ← value.get(stmt, "kind")
+
+    if kind_val ⊨ string {
+        let string ks ← kind_val ↦ string ⊥ ""
+
+        if ks ≡ "Return" {
+            let StructLocalInfo ∪ none ret_info ← ctx.locals.get("0")
+
+            if ret_info ≢ null and ret_info.ty.faber_type ≢ "void" {
+                ctx.body_lines.append("    return §"(ret_info.faber_name))
+            }
+            else {
+                ctx.body_lines.append("    return")
+            }
+
+            ctx.returned ← true
+            return true
+        }
+
+        if ks ≡ "Nop" then return true
+
+        return true
+    }
+
+    if kind_val ⊭ map<string, value> then return true
+
+    if value.get(kind_val, "StorageLive") ⊭ none then return true
+
+    if value.get(kind_val, "Nop") ⊭ none then return true
+
+    if value.get(kind_val, "Drop") ⊭ none then return true
+
+    let value dead_val ← value.get(kind_val, "StorageDead")
+
+    if dead_val ⊨ int {
+        mut StructLocalInfo ∪ none info ← ctx.locals.get("§"(dead_val ↦ int ⊥ -1))
+
+        if info ≢ null {
+            info.avail ← AVAIL_DEAD
+        }
+
+        return true
+    }
+
+    if value.get(kind_val, "Return") ⊭ none {
+        let StructLocalInfo ∪ none ret_info ← ctx.locals.get("0")
+
+        if ret_info ≢ null and ret_info.ty.faber_type ≢ "void" {
+            ctx.body_lines.append("    return §"(ret_info.faber_name))
+        }
+        else {
+            ctx.body_lines.append("    return")
+        }
+
+        ctx.returned ← true
+        return true
+    }
+
+    let value assert_val ← value.get(kind_val, "Assert")
+
+    if assert_val ⊨ map<string, value> {
+        let value inner ← value.get(assert_val, "assert")
+
+        if inner ⊨ map<string, value> {
+            let value check_kind ← value.get(inner, "check_kind")
+
+            if check_kind ⊨ map<string, value> and value.get(check_kind, "Overflow") ⊭ none {
+                return true
+            }
+        }
+
+        ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, ctx.rust_path, source, "unsupported non-overflow Assert in struct function"))
+        return false
+    }
+
+    let value call_val ← value.get(kind_val, "Call")
+
+    if call_val ⊨ map<string, value> then return struct_lower_call_stmt(call_val, mut ctx, source)
+
+    let value assign_val ← value.get(kind_val, "Assign")
+
+    if assign_val ⊨ list<value> then return struct_lower_assign(assign_val, mut ctx, source)
+
+    return true
+}
+
+@ public
+fn lower_struct_function(value llbc_root, StructLoweringResult lowered_structs, int fun_def_id, bool is_public) → LoweredStructFn {
+    let value translated ← value.get(llbc_root, "translated")
+
+    if translated ⊭ map<string, value> {
+        let diagnostic.Diagnostic d ← struct_diag(REASON_UNSUPPORTED_LAYOUT, null, null, "LLBC JSON missing `translated` object")
+        return LoweredStructFn { ok ← false, def_id ← fun_def_id, faber_name ← "", is_public ← is_public, faber_source ← "", diagnostics ← [d] }
+    }
+
+    let map<string, string> files ← struct_build_files(translated)
+    let map<string, value> fun_decls ← struct_index_ok_decls(translated, "fun_decls")
+    let value ∪ none fdecl_opt ← fun_decls.get("§"(fun_def_id))
+
+    if fdecl_opt ≡ null {
+        let diagnostic.Diagnostic d ← struct_diag(REASON_UNSUPPORTED_LAYOUT, null, null, "missing fun_decl for def_id §"(fun_def_id))
+        return LoweredStructFn { ok ← false, def_id ← fun_def_id, faber_name ← "", is_public ← is_public, faber_source ← "", diagnostics ← [d] }
+    }
+
+    let string rust_path ← struct_decl_rust_path(fdecl_opt)
+    let diagnostic.SourceLocation ∪ none fn_source ← struct_decl_source(fdecl_opt, files)
+    mut string fn_name ← naming.sanitize_identifier(struct_decl_short_name(fdecl_opt, fun_def_id))
+
+    if naming.is_reserved_name(fn_name, naming.DEFAULT_LOCALE) {
+        fn_name ← "§_fn"(fn_name)
+    }
+
+    let value body_val ← value.get(fdecl_opt, "body")
+    let value structured ← when body_val ⊨ map<string, value> then value.get(body_val, "Structured") else null
+
+    if structured ⊭ map<string, value> {
+        let diagnostic.Diagnostic d ← struct_diag(REASON_UNSUPPORTED_LAYOUT, rust_path, fn_source, "function `§` has no Structured LLBC body"(rust_path))
+        return LoweredStructFn { ok ← false, def_id ← fun_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← "", diagnostics ← [d] }
+    }
+
+    let value locals_obj ← value.get(structured, "locals")
+    let int arg_count ← when locals_obj ⊨ map<string, value> then value.get(locals_obj, "arg_count") ↦ int ⊥ 0 else 0
+    let list<value> raw_locals ← struct_list_field(locals_obj, "locals")
+    mut StructFnCtx ctx ← StructFnCtx { def_id ← fun_def_id, fn_name ← fn_name, rust_path ← rust_path, arg_count ← arg_count, lowered_structs ← lowered_structs, files ← files, fun_decls ← fun_decls, fn_source ← fn_source, locals ← empty, local_order ← [], overflow_pair_expr ← empty, overflow_pair_type ← empty, body_lines ← [], temp_seq ← 0, returned ← false, diagnostics ← [] }
+    mut map<string, int> used_names ← empty
+
+    for from raw_locals let rl {
+        if rl ⊭ map<string, value> then continue
+
+        let value lid_val ← value.get(rl, "index")
+
+        if lid_val ⊭ int then continue
+
+        let int lid ← lid_val ↦ int ⊥ -1
+        let value rname_val ← value.get(rl, "name")
+        let string rname ← when rname_val ⊨ string then rname_val ↦ string ⊥ "" else ""
+        mut string role ← naming.ROLE_LOCAL
+
+        if lid ≡ 0 {
+            role ← naming.ROLE_RETURN
+        }
+        elif lid ≼ arg_count {
+            role ← naming.ROLE_PARAM
+        }
+
+        let StructTypeCheckResult tr ← struct_resolve_fn_ty(value.get(rl, "ty"), lowered_structs, rust_path, fn_source)
+
+        if tr.error ≢ null {
+            ctx.diagnostics.append(tr.error)
+            return LoweredStructFn { ok ← false, def_id ← fun_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← "", diagnostics ← ctx.diagnostics }
+        }
+
+        let StructTypeRef ∪ none resolved_ty ← tr.ty
+
+        if resolved_ty ≡ null {
+            ctx.diagnostics.append(struct_diag(REASON_UNSUPPORTED_LAYOUT, rust_path, fn_source, "missing local type"))
+            return LoweredStructFn { ok ← false, def_id ← fun_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← "", diagnostics ← ctx.diagnostics }
+        }
+
+        let string lname ← struct_allocate_local_name(rname, lid, role, mut used_names)
+        let string init_avail ← when lid ≻ 0 and lid ≼ arg_count then AVAIL_INIT else AVAIL_UNINIT
+        ctx.locals["§"(lid)] ← StructLocalInfo { local_id ← lid, rust_name ← rname, faber_name ← lname, role ← role, ty ← resolved_ty, avail ← init_avail, is_read ← false, assign_count ← 0 }
+        ctx.local_order.append(lid)
+    }
+
+    let value block ← value.get(structured, "body")
+    let list<value> stmts ← struct_list_field(block, "statements")
+
+    for from stmts let stmt {
+        if ¬ struct_lower_stmt(stmt, mut ctx) {
+            return LoweredStructFn { ok ← false, def_id ← fun_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← "", diagnostics ← ctx.diagnostics }
+        }
+    }
+
+    if ctx.diagnostics.length() ≻ 0 {
+        return LoweredStructFn { ok ← false, def_id ← fun_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← "", diagnostics ← ctx.diagnostics }
+    }
+
+    mut list<string> params ← []
+    mut list<string> decl_lines ← []
+    mut list<string> copy_lines ← []
+
+    for from ctx.local_order let lid {
+        let StructLocalInfo ∪ none info ← ctx.locals.get("§"(lid))
+
+        if info ≡ null or info.ty.faber_type ≡ "<tuple>" then continue
+
+        if info.role ≡ naming.ROLE_PARAM {
+            if info.ty.struct_def_id ⊭ none and info.assign_count ≻ 0 {
+                let string p_in ← "§_in"(info.faber_name)
+                params.append("§ §"(info.ty.faber_type, p_in))
+                copy_lines.append("    mut § § ← copy §"(info.ty.faber_type, info.faber_name, p_in))
+            }
+            else {
+                params.append("§ §"(info.ty.faber_type, info.faber_name))
+            }
+        }
+        else {
+            if info.ty.faber_type ≡ "void" then continue
+
+            decl_lines.append("    mut § §"(info.ty.faber_type, info.faber_name))
+        }
+    }
+
+    let StructLocalInfo ∪ none ret_info ← ctx.locals.get("0")
+    let string ret_ty ← when ret_info ≢ null then ret_info.ty.faber_type else "void"
+    mut list<string> out_lines ← []
+
+    if is_public {
+        out_lines.append("@ public")
+    }
+
+    out_lines.append("fn §(§) → § {"(fn_name, params.join(", "), ret_ty))
+
+    for from copy_lines let cl {
+        out_lines.append(cl)
+    }
+
+    for from decl_lines let dl {
+        out_lines.append(dl)
+    }
+
+    for from ctx.body_lines let bl {
+        out_lines.append(bl)
+    }
+
+    out_lines.append("}")
+    return LoweredStructFn { ok ← true, def_id ← fun_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← out_lines.join("\n"), diagnostics ← [] }
+}
+
+@ public
+fn lower_struct_module(value llbc_root, list<int> struct_def_ids, list<int> fun_def_ids, bool is_public) → StructModuleResult {
+    let StructLoweringResult sr ← lower_struct_decls(llbc_root, struct_def_ids)
+
+    if ¬ sr.ok {
+        return StructModuleResult { ok ← false, structs ← sr.structs, functions ← [], faber_source ← "", diagnostics ← sr.diagnostics }
+    }
+
+    mut list<LoweredStructFn> funcs ← []
+    mut list<diagnostic.Diagnostic> all_diags ← []
+    mut list<string> sections ← []
+    sections.append("+++ toml")
+    sections.append(«locale = "en"»)
+    sections.append("")
+    sections.append("+++ faber")
+    mut list<string> blocks ← []
+
+    if sr.faber_source.length() ≻ 0 {
+        blocks.append(sr.faber_source)
+    }
+
+    mut bool all_ok ← true
+
+    for from fun_def_ids let fid {
+        let LoweredStructFn fr ← lower_struct_function(llbc_root, sr, fid, is_public)
+        funcs.append(fr)
+
+        if ¬ fr.ok {
+            all_ok ← false
+
+            for from fr.diagnostics let d {
+                all_diags.append(d)
+            }
+        }
+        else {
+            blocks.append(fr.faber_source)
+        }
+    }
+
+    let string src ← "§\n§\n"(sections.join("\n"), blocks.join("\n\n"))
+    return StructModuleResult { ok ← all_ok, structs ← sr.structs, functions ← funcs, faber_source ← src, diagnostics ← all_diags }
+}
+
++++ faber test
+test "lower named struct with reserved keyword field hygiene" {
+    let json doc_json ← {
+        "translated": {
+            "files": [],
+            "type_decls": [
+                {
+                    "Ok": {
+                        "def_id": 1,
+                        "generics": { "types": [] },
+                        "item_meta": {
+                            "attr_info": { "public": true },
+                            "is_local": true,
+                            "name": { "Untagged": { "elem": { "Ident": ["Point", 0] }, "parent": { "Untagged": { "elem": { "Crate": "demo" }, "parent": null } } } }
+                        },
+                        "kind": {
+                            "Struct": [
+                                { "is_positional": false, "name": "x", "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } } },
+                                { "is_positional": false, "name": "from", "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } } }
+                            ]
+                        }
+                    }
+                }
+            ]
+        }
+    }
+    let value doc ← doc_json ↦ value
+    let StructLoweringResult res ← lower_struct_decls(doc, [1])
+    assert res.ok
+    assert res.structs.length() ≡ 1
+    assert res.structs[0].faber_name ≡ "Point"
+    assert res.structs[0].struct_kind ≡ STRUCT_KIND_NAMED
+    assert res.structs[0].fields[0].faber_name ≡ "x"
+    assert res.structs[0].fields[1].faber_name ≡ "from_field"
+}
+
+test "lower tuple struct, unit struct, and nested topological order" {
+    let json doc_json ← {
+        "translated": {
+            "files": [],
+            "type_decls": [
+                {
+                    "Ok": {
+                        "def_id": 1,
+                        "generics": { "types": [] },
+                        "item_meta": {
+                            "attr_info": { "public": true },
+                            "is_local": true,
+                            "name": { "Untagged": { "elem": { "Ident": ["Rect", 0] }, "parent": null } }
+                        },
+                        "kind": {
+                            "Struct": [
+                                { "is_positional": false, "name": "size", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 2 } } } }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "Ok": {
+                        "def_id": 2,
+                        "generics": { "types": [] },
+                        "item_meta": {
+                            "attr_info": { "public": true },
+                            "is_local": true,
+                            "name": { "Untagged": { "elem": { "Ident": ["Size", 0] }, "parent": null } }
+                        },
+                        "kind": {
+                            "Struct": [
+                                { "is_positional": true, "name": "_0", "ty": { "Untagged": { "Scalar": { "Integer": { "Unsigned": "U32" } } } } },
+                                { "is_positional": true, "name": "_1", "ty": { "Untagged": { "Scalar": { "Integer": { "Unsigned": "U32" } } } } }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "Ok": {
+                        "def_id": 3,
+                        "generics": { "types": [] },
+                        "item_meta": {
+                            "attr_info": { "public": true },
+                            "is_local": true,
+                            "name": { "Untagged": { "elem": { "Ident": ["Marker", 0] }, "parent": null } }
+                        },
+                        "kind": { "Struct": [] }
+                    }
+                }
+            ]
+        }
+    }
+    let value doc ← doc_json ↦ value
+    let StructLoweringResult res ← lower_struct_decls(doc, [1, 3])
+    assert res.ok
+    assert res.structs.length() ≡ 3
+    assert res.structs[0].faber_name ≡ "Size"
+    assert res.structs[0].struct_kind ≡ STRUCT_KIND_TUPLE
+    assert res.structs[0].fields[0].faber_name ≡ "f0"
+    assert res.structs[1].faber_name ≡ "Rect"
+    assert res.structs[2].faber_name ≡ "Marker"
+    assert res.structs[2].struct_kind ≡ STRUCT_KIND_UNIT
+}
+
+test "fail closed on union, raw pointer, Cell, unsized tail, and value cycle" {
+    let json union_json ← {
+        "translated": {
+            "files": [],
+            "type_decls": [
+                {
+                    "Ok": {
+                        "def_id": 1,
+                        "generics": { "types": [] },
+                        "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["RawBits", 0] }, "parent": null } } },
+                        "kind": { "Union": [] }
+                    }
+                }
+            ]
+        }
+    }
+    let value union_doc ← union_json ↦ value
+    let StructLoweringResult ures ← lower_struct_decls(union_doc, [1])
+    assert ¬ures.ok
+    assert ures.diagnostics[0].stage ≡ STAGE_LOWER
+    assert ures.diagnostics[0].reason ≡ REASON_UNSUPPORTED_UNION
+
+    let json ptr_json ← {
+        "translated": {
+            "files": [],
+            "type_decls": [
+                {
+                    "Ok": {
+                        "def_id": 2,
+                        "generics": { "types": [] },
+                        "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["WithPtr", 0] }, "parent": null } } },
+                        "kind": { "Struct": [{ "is_positional": false, "name": "p", "ty": { "Untagged": { "RawPtr": [] } } }] }
+                    }
+                }
+            ]
+        }
+    }
+    let value ptr_doc ← ptr_json ↦ value
+    let StructLoweringResult pres ← lower_struct_decls(ptr_doc, [2])
+    assert ¬pres.ok
+    assert pres.diagnostics[0].reason ≡ REASON_UNSUPPORTED_FIELD
+
+    let json cell_json ← {
+        "translated": {
+            "files": [],
+            "type_decls": [
+                {
+                    "Ok": {
+                        "def_id": 3,
+                        "generics": { "types": [] },
+                        "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["WithCell", 0] }, "parent": null } } },
+                        "kind": { "Struct": [{ "is_positional": false, "name": "c", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [{ "Untagged": { "Scalar": { "Integer": { "Unsigned": "U32" } } } }] }, "id": 9 } } } }] }
+                    }
+                },
+                {
+                    "Ok": {
+                        "def_id": 9,
+                        "generics": { "types": [] },
+                        "item_meta": { "attr_info": { "public": true }, "is_local": false, "name": { "Untagged": { "elem": { "Ident": ["Cell", 0] }, "parent": null } } },
+                        "kind": "Opaque"
+                    }
+                }
+            ]
+        }
+    }
+    let value cell_doc ← cell_json ↦ value
+    let StructLoweringResult cres ← lower_struct_decls(cell_doc, [3])
+    assert ¬cres.ok
+    assert cres.diagnostics[0].reason ≡ REASON_SHARED_MUTATION
+
+    let json dst_json ← {
+        "translated": {
+            "files": [],
+            "type_decls": [
+                {
+                    "Ok": {
+                        "def_id": 4,
+                        "generics": { "types": [] },
+                        "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["Unsized", 0] }, "parent": null } } },
+                        "kind": { "Struct": [{ "is_positional": false, "name": "tail", "ty": { "Untagged": { "Slice": [] } } }] }
+                    }
+                }
+            ]
+        }
+    }
+    let value dst_doc ← dst_json ↦ value
+    let StructLoweringResult dres ← lower_struct_decls(dst_doc, [4])
+    assert ¬dres.ok
+    assert dres.diagnostics[0].reason ≡ REASON_UNSIZED_FIELD
+
+    let json cycle_json ← {
+        "translated": {
+            "files": [],
+            "type_decls": [
+                {
+                    "Ok": {
+                        "def_id": 5,
+                        "generics": { "types": [] },
+                        "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["Loop", 0] }, "parent": null } } },
+                        "kind": { "Struct": [{ "is_positional": false, "name": "next", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 5 } } } }] }
+                    }
+                }
+            ]
+        }
+    }
+    let value cycle_doc ← cycle_json ↦ value
+    let StructLoweringResult cyres ← lower_struct_decls(cycle_doc, [5])
+    assert ¬cyres.ok
+    assert cyres.diagnostics[0].reason ≡ REASON_VALUE_CYCLE
+}
+
+test "fail closed on out-of-bounds field projection" {
+    let json doc_json ← {
+        "translated": {
+            "files": [],
+            "type_decls": [
+                {
+                    "Ok": {
+                        "def_id": 1,
+                        "generics": { "types": [] },
+                        "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["Pair", 0] }, "parent": null } } },
+                        "kind": {
+                            "Struct": [
+                                { "is_positional": true, "name": "_0", "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } } }
+                            ]
+                        }
+                    }
+                }
+            ],
+            "fun_decls": [
+                {
+                    "Ok": {
+                        "def_id": 10,
+                        "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["oob", 0] }, "parent": null } } },
+                        "body": {
+                            "Structured": {
+                                "locals": {
+                                    "arg_count": 1,
+                                    "locals": [
+                                        { "index": 0, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } } },
+                                        { "index": 1, "name": "p", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }
+                                    ]
+                                },
+                                "body": {
+                                    "statements": [
+                                        {
+                                            "kind": {
+                                                "Assign": [
+                                                    { "kind": { "Local": 0 }, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } } },
+                                                    { "Use": { "Copy": { "kind": { "Projection": [{ "kind": { "Local": 1 }, "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }, { "Field": [null, 5] }] }, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } } } } }
+                                                ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        }
+    }
+    let value doc ← doc_json ↦ value
+    let StructLoweringResult sr ← lower_struct_decls(doc, [1])
+    assert sr.ok
+    let LoweredStructFn fr ← lower_struct_function(doc, sr, 10, true)
+    assert ¬fr.ok
+    assert fr.diagnostics[0].stage ≡ STAGE_LOWER
+    assert fr.diagnostics[0].reason ≡ REASON_INVALID_FIELD_PROJECTION
+}

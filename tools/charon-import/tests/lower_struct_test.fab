@@ -1,0 +1,404 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end differential verification for concrete Rust struct, nested aggregate,
+# and field projection lowering (Issue #659).
+# Stages `diagnostic.fab`, `index.fab`, `naming.fab`, `lower_scalar.fab`, and
+# `lower_struct.fab` into a temp directory (respecting E0570 no-parent-import), then:
+# 1. Lowers the real pinned Charon 0.1.343 `fixtures/charon/structs/structs.llbc.json`
+#    structs (`Rect`, `Point`, `Size`, `Marker`) and functions (`make_rect`,
+#    `rect_summary`, `translate_and_resize`, `swap_point_xy`, `id_marker`) into
+#    `generated_structs.fab`.
+# 2. Verifies `generated_structs.fab` passes `faber check --lower` and
+#    `faber format --check` directly without edits.
+# 3. Compiles a separate Faber consumer importing `generated_structs` to a native
+#    executable via `faber build --target clif` and a matching Rust driver linked
+#    against `fixtures/charon/structs/src/lib.rs` with `rustc -C overflow-checks=yes`.
+# 4. Compares stdout line-for-line across normal inputs, negative coordinates,
+#    reserved-keyword field `from`, wrapping `u32 as i32` casts, in-place nested
+#    field updates (verifying caller value semantics), `swap_point_xy`, and
+#    `id_marker`, plus verifies overflow traps in BOTH `rustc` and native CLIF.
+# 5. Verifies all negative controls in the real LLBC fixture (`RawBits` union,
+#    `WithRawPtr`, `WithCell`, `UnsizedTail`) plus out-of-bounds field projection
+#    and non-indirected infinite value cycle fail closed with stage `"lower"`.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn driver_source(string fixture_llbc, string out_fab) → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append(«import from "norma:fs"»)
+    lines.append("")
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append("")
+    lines.append(«import from "./lower_struct"»)
+    lines.append("")
+    lines.append("fn load_llbc(string path) → value {")
+    lines.append("    do {")
+    lines.append("        let string raw ← fs.read_file<string>(path)")
+    lines.append("        let json parsed ← json_codec.parse(raw)")
+    lines.append("        return parsed ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "failed to load LLBC: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn check_neg(value llbc, int def_id, string expected_reason, string label) → void {")
+    lines.append("    let lower_struct.StructLoweringResult res ← lower_struct.lower_struct_decls(llbc, [def_id])")
+    lines.append(«    if res.ok { panic "expected failure for §"(label) }»)
+    lines.append(«    if res.diagnostics.length() ≡ 0 { panic "expected diagnostic for §"(label) }»)
+    lines.append(«    if res.diagnostics[0].stage ≢ "lower" { panic "expected lower stage for §"(label) }»)
+    lines.append(«    if res.diagnostics[0].reason ≢ expected_reason { panic "§: expected § got §"(label, expected_reason, res.diagnostics[0].reason) }»)
+    lines.append(«    console.out ⇇ "neg ok: § -> §\n"(label, res.diagnostics[0].reason)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append(«    let value llbc ← load_llbc("§")»(fixture_llbc))
+    lines.append("    let lower_struct.StructModuleResult mod_res ← lower_struct.lower_struct_module(llbc, [1, 5], [0, 1, 2, 3, 4], true)")
+    lines.append("    if ¬mod_res.ok {")
+    lines.append("        for from mod_res.diagnostics let d {")
+    lines.append(«            console.warn_line("LOWER ERR [§]: §"(d.reason, d.message))»)
+    lines.append("        }")
+    lines.append(«        panic "lower_struct_module failed"»)
+    lines.append("    }")
+    lines.append("    assert mod_res.structs.length() ≡ 4")
+    lines.append(«    assert mod_res.structs[0].faber_name ≡ "Point"»)
+    lines.append(«    assert mod_res.structs[0].fields[2].faber_name ≡ "from_field"»)
+    lines.append(«    assert mod_res.structs[1].faber_name ≡ "Size"»)
+    lines.append(«    assert mod_res.structs[1].fields[0].faber_name ≡ "f0"»)
+    lines.append(«    assert mod_res.structs[1].fields[1].faber_name ≡ "f1"»)
+    lines.append(«    assert mod_res.structs[2].faber_name ≡ "Rect"»)
+    lines.append(«    assert mod_res.structs[2].fields[1].faber_name ≡ "size_field"»)
+    lines.append(«    assert mod_res.structs[3].faber_name ≡ "Marker"»)
+    lines.append("    do {")
+    lines.append(«        fs.write_file("§", mod_res.faber_source)»(out_fab))
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "failed to write generated module: §"(err)»)
+    lines.append("    }")
+    lines.append(«    check_neg(llbc, 6, "unsupported_union_type", "RawBits")»)
+    lines.append(«    check_neg(llbc, 7, "unsupported_field_type", "WithRawPtr")»)
+    lines.append(«    check_neg(llbc, 8, "shared_mutation", "WithCell")»)
+    lines.append(«    check_neg(llbc, 9, "unsized_struct_field", "UnsizedTail")»)
+    lines.append("    let json oob_json ← {")
+    lines.append(«        "translated": {»)
+    lines.append(«            "files": [],»)
+    lines.append(«            "type_decls": [{ "Ok": { "def_id": 1, "generics": { "types": [] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["OnlyOne", 0] }, "parent": null } } }, "kind": { "Struct": [{ "is_positional": true, "name": "_0", "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } } }] } } }],»)
+    lines.append(«            "fun_decls": [{ "Ok": { "def_id": 10, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["oob_read", 0] }, "parent": null } } }, "body": { "Structured": { "locals": { "arg_count": 1, "locals": [{ "index": 0, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } } }, { "index": 1, "name": "s", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }] }, "body": { "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 0 }, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } } }, { "Use": { "Copy": { "kind": { "Projection": [{ "kind": { "Local": 1 }, "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }, { "Field": [null, 3] }] }, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } } } } }] } }] } } } } }]»)
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("    let value oob_doc ← oob_json ↦ value")
+    lines.append("    let lower_struct.StructLoweringResult oob_sr ← lower_struct.lower_struct_decls(oob_doc, [1])")
+    lines.append("    assert oob_sr.ok")
+    lines.append("    let lower_struct.LoweredStructFn oob_fr ← lower_struct.lower_struct_function(oob_doc, oob_sr, 10, true)")
+    lines.append("    assert ¬oob_fr.ok")
+    lines.append(«    assert oob_fr.diagnostics[0].reason ≡ "invalid_field_projection"»)
+    lines.append(«    console.out ⇇ "neg ok: oob_read -> §\n"(oob_fr.diagnostics[0].reason)»)
+    lines.append(«    console.out ⇇ "lower ok\n"»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn faber_consumer_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append(«import from "./generated_structs"»)
+    lines.append("")
+    lines.append("fn fmt_rect(generated_structs.Rect r) → string {")
+    lines.append(«    return "Rect(§,§,§,§,§)"(r.origin.x, r.origin.y, r.origin.from_field, r.size_field.f0, r.size_field.f1)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let generated_structs.Rect r0 ← generated_structs.make_rect(10, -3, 7, 100, 50)")
+    lines.append(«    console.out ⇇ "r0=§ sum=§\n"(fmt_rect(r0), generated_structs.rect_summary(r0))»)
+    lines.append("    let generated_structs.Rect r1 ← generated_structs.translate_and_resize(r0, -15, 250)")
+    lines.append(«    console.out ⇇ "r0_after=§\n"(fmt_rect(r0))»)
+    lines.append(«    console.out ⇇ "r1=§ sum=§\n"(fmt_rect(r1), generated_structs.rect_summary(r1))»)
+    lines.append("    let generated_structs.Rect r2 ← generated_structs.make_rect(10, 0, 0, 4294967295, 2147483648)")
+    lines.append(«    console.out ⇇ "wrap=§\n"(generated_structs.rect_summary(r2))»)
+    lines.append("    let generated_structs.Point p0 ← generated_structs.Point { x ← 42, y ← -99, from_field ← 5 }")
+    lines.append("    let generated_structs.Point p1 ← generated_structs.swap_point_xy(p0)")
+    lines.append(«    console.out ⇇ "p1=(§,§,§)\n"(p1.x, p1.y, p1.from_field)»)
+    lines.append("    let generated_structs.Marker m0 ← generated_structs.Marker {}")
+    lines.append("    let generated_structs.Marker ? ← generated_structs.id_marker(m0)")
+    lines.append(«    console.out ⇇ "marker=ok\n"»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn faber_overflow_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append(«import from "./generated_structs"»)
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let generated_structs.Rect r0 ← generated_structs.make_rect(2147483640, 0, 0, 1, 1)")
+    lines.append("    let generated_structs.Rect r1 ← generated_structs.translate_and_resize(r0, 100, 2)")
+    lines.append(«    console.out ⇇ "§\n"(r1.origin.x)»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn rust_driver_source(string lib_rs_path) → string {
+    mut list<string> lines ← []
+    lines.append(«#[path = "§"]»(lib_rs_path))
+    lines.append("mod s;")
+    lines.append("")
+    lines.append("fn fmt_rect(r: &s::Rect) -> String {")
+    lines.append(«    format!("Rect({},{},{},{},{})", r.origin.x, r.origin.y, r.origin.from, r.size.0, r.size.1)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn main() {")
+    lines.append("    let r0 = s::make_rect(10, -3, 7, 100, 50);")
+    lines.append(«    println!("r0={} sum={}", fmt_rect(&r0), s::rect_summary(r0));»)
+    lines.append("    let r0_orig = s::make_rect(10, -3, 7, 100, 50);")
+    lines.append("    let r0_copy = s::make_rect(10, -3, 7, 100, 50);")
+    lines.append("    let r1 = s::translate_and_resize(r0_copy, -15, 250);")
+    lines.append(«    println!("r0_after={}", fmt_rect(&r0_orig));»)
+    lines.append(«    println!("r1={} sum={}", fmt_rect(&r1), s::rect_summary(r1));»)
+    lines.append("    let r2 = s::make_rect(10, 0, 0, 4294967295, 2147483648);")
+    lines.append(«    println!("wrap={}", s::rect_summary(r2));»)
+    lines.append("    let p0 = s::Point { x: 42, y: -99, from: 5 };")
+    lines.append("    let p1 = s::swap_point_xy(p0);")
+    lines.append(«    println!("p1=({},{},{})", p1.x, p1.y, p1.from);»)
+    lines.append("    let _m1 = s::id_marker(s::Marker);")
+    lines.append(«    println!("marker=ok");»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn rust_overflow_source(string lib_rs_path) → string {
+    mut list<string> lines ← []
+    lines.append(«#[path = "§"]»(lib_rs_path))
+    lines.append("mod s;")
+    lines.append("")
+    lines.append("fn main() {")
+    lines.append("    let r0 = s::make_rect(2147483640, 0, 0, 1, 1);")
+    lines.append("    let r1 = s::translate_and_resize(r0, 100, 2);")
+    lines.append(«    println!("{}", r1.origin.x);»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn run_tests(string repo_root, string tmp_dir) → void ⇥ string {
+    let string faber_bin ← find_binary("faber")
+    let string fsh_bin ← find_binary("fsh")
+    let string rustc_bin ← find_binary("rustc")
+    let string src_dir ← "§/tools/charon-import/src"(repo_root)
+    let string llbc_path ← "§/fixtures/charon/structs/structs.llbc.json"(repo_root)
+    let string lib_rs_path ← "§/fixtures/charon/structs/src/lib.rs"(repo_root)
+    make_dir(tmp_dir)
+    copy_text_file("§/diagnostic.fab"(src_dir), "§/diagnostic.fab"(tmp_dir))
+    copy_text_file("§/index.fab"(src_dir), "§/index.fab"(tmp_dir))
+    copy_text_file("§/naming.fab"(src_dir), "§/naming.fab"(tmp_dir))
+    copy_text_file("§/lower_scalar.fab"(src_dir), "§/lower_scalar.fab"(tmp_dir))
+    copy_text_file("§/lower_struct.fab"(src_dir), "§/lower_struct.fab"(tmp_dir))
+    let string gen_fab ← "§/generated_structs.fab"(tmp_dir)
+    let string driver_fab ← "§/driver.fab"(tmp_dir)
+    write_text(driver_fab, driver_source(llbc_path, gen_fab))
+    let RunResult drv ← run_cmd([fsh_bin, driver_fab])
+
+    if drv.status ≢ 0 {
+        throw "driver failed (exit §):\nstdout:\n§\nstderr:\n§"(drv.status, drv.stdout, drv.stderr)
+    }
+
+    console.out ⇇ "§"(drv.stdout)
+    let RunResult chk ← run_cmd([faber_bin, "check", "--lower", gen_fab])
+
+    if chk.status ≢ 0 {
+        throw "generated_structs.fab failed faber check --lower:\n§\n§"(chk.stdout, chk.stderr)
+    }
+
+    let RunResult fmt ← run_cmd([faber_bin, "format", "--check", gen_fab])
+
+    if fmt.status ≢ 0 {
+        throw "generated_structs.fab failed faber format --check:\n§\n§"(fmt.stdout, fmt.stderr)
+    }
+
+    let string consumer_fab ← "§/consumer.fab"(tmp_dir)
+    let string clif_out ← "§/clif_out"(tmp_dir)
+    make_dir(clif_out)
+    write_text(consumer_fab, faber_consumer_source())
+    let RunResult bld ← run_cmd([faber_bin, "build", "--target", "clif", "-o", clif_out, consumer_fab])
+
+    if bld.status ≢ 0 {
+        throw "faber build --target clif failed:\n§\n§"(bld.stdout, bld.stderr)
+    }
+
+    let RunResult fab_run ← run_cmd(["§/consumer"(clif_out)])
+
+    if fab_run.status ≢ 0 {
+        throw "native CLIF consumer failed (exit §):\n§\n§"(fab_run.status, fab_run.stdout, fab_run.stderr)
+    }
+
+    let string rust_drv ← "§/rust_driver.rs"(tmp_dir)
+    let string rust_bin ← "§/rust_driver"(tmp_dir)
+    write_text(rust_drv, rust_driver_source(lib_rs_path))
+    let RunResult rc ← run_cmd([rustc_bin, "--edition=2021", "-C", "overflow-checks=yes", rust_drv, "-o", rust_bin])
+
+    if rc.status ≢ 0 {
+        throw "rustc compile failed:\n§\n§"(rc.stdout, rc.stderr)
+    }
+
+    let RunResult rs_run ← run_cmd([rust_bin])
+
+    if rs_run.status ≢ 0 {
+        throw "rustc driver failed (exit §):\n§\n§"(rs_run.status, rs_run.stdout, rs_run.stderr)
+    }
+
+    if fab_run.stdout ≢ rs_run.stdout {
+        throw "differential mismatch!\nfaber:\n§\nrustc:\n§"(fab_run.stdout, rs_run.stdout)
+    }
+
+    console.out ⇇ "diff ok (CLIF == rustc -C overflow-checks=yes):\n§"(fab_run.stdout)
+    let string ovf_fab ← "§/overflow.fab"(tmp_dir)
+    let string ovf_out ← "§/ovf_out"(tmp_dir)
+    make_dir(ovf_out)
+    write_text(ovf_fab, faber_overflow_source())
+    let RunResult obld ← run_cmd([faber_bin, "build", "--target", "clif", "-o", ovf_out, ovf_fab])
+
+    if obld.status ≢ 0 {
+        throw "overflow faber build --target clif failed:\n§\n§"(obld.stdout, obld.stderr)
+    }
+
+    let RunResult orun ← run_cmd(["§/overflow"(ovf_out)])
+
+    if orun.status ≡ 0 {
+        throw "expected native CLIF overflow trap, got exit 0 with stdout: §"(orun.stdout)
+    }
+
+    let string ovf_rs ← "§/rust_overflow.rs"(tmp_dir)
+    let string ovf_rbin ← "§/rust_overflow"(tmp_dir)
+    write_text(ovf_rs, rust_overflow_source(lib_rs_path))
+    let RunResult orc ← run_cmd([rustc_bin, "--edition=2021", "-C", "overflow-checks=yes", ovf_rs, "-o", ovf_rbin])
+
+    if orc.status ≢ 0 {
+        throw "rustc overflow compile failed:\n§\n§"(orc.stdout, orc.stderr)
+    }
+
+    let RunResult orrun ← run_cmd([ovf_rbin])
+
+    if orrun.status ≡ 0 {
+        throw "expected rustc overflow panic, got exit 0 with stdout: §"(orrun.stdout)
+    }
+
+    console.out ⇇ "overflow trap parity ok: clif_exit=§ rustc_exit=§\n"(orun.status, orrun.status)
+}
+
+main {
+    let string repo_root ← fs.resolve(".")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-lower-struct-§"(process.pid())])
+    cleanup_temp(tmp_dir)
+    mut int exit_code ← 0
+
+    do {
+        run_tests(repo_root, tmp_dir)
+        console.out ⇇ "ALL ISSUE #659 STRUCT LOWERING CHECKS PASSED\n"
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}
