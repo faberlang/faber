@@ -40,7 +40,7 @@ use radix_mir::{
 };
 #[cfg(test)]
 use radix_mir::{MirPlace, MirPlaceBase};
-use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId, TypeTable};
+use radix_types::{BitsWidth, FloatPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -243,7 +243,8 @@ pub(crate) fn classify_scalar_type(
     match types.get(ty_id) {
         Type::Primitive(Primitive::Int) => Ok(scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64)),
         Type::Primitive(Primitive::Float)
-        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => {
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64)
+        | Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F64) => {
             Ok(scalar(Ty::F64, ScalarPolicy::Float, 64))
         }
         Type::Primitive(Primitive::Bool) => Ok(scalar(Ty::I8, ScalarPolicy::Bool, 1)),
@@ -252,7 +253,8 @@ pub(crate) fn classify_scalar_type(
         }
         Type::ModularWord(width) => classify_int_width(*width, true, false, context),
         Type::SaturatingWord(width) => classify_int_width(*width, false, true, context),
-        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => {
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+        | Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32) => {
             Ok(scalar(Ty::F32, ScalarPolicy::Float, 32))
         }
         Type::Bits(width) => classify_bits(*width, context),
@@ -647,6 +649,16 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) extra_blocks: Vec<Block>,
 }
 
+/// Compiler-baked diagnostic metadata for a checked implicit store-overflow trap.
+#[derive(Debug, Clone)]
+pub(crate) struct StoreTrapInfo {
+    /// Raw UTF-8 suffix matching `radix_mir::store_trap::store_trap_suffix` (plus
+    /// `" (integer overflow)"` on integer stores).
+    pub(crate) suffix: String,
+    /// Whether the destination slot is unsigned (controls `UNSIGNED_SLOT_NEGATIVE` note).
+    pub(crate) unsigned_slot: bool,
+}
+
 impl FnLowerer<'_> {
     pub(crate) fn alloc_val(&mut self) -> ValId {
         let id = ValId(self.next_val);
@@ -787,13 +799,24 @@ impl FnLowerer<'_> {
         cond: ValId,
         kind: TrapKind,
     ) {
+        self.emit_cold_trap_branch(cursor, completed_blocks, cond, vec![], kind);
+    }
+
+    fn emit_cold_trap_branch(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+        cond: ValId,
+        trap_insts: Vec<Inst>,
+        kind: TrapKind,
+    ) {
         let trap_bb = self.alloc_block();
         let cont_bb = self.alloc_block();
         self.extra_blocks.push(Block {
             id: trap_bb,
             hint: BlockHint::Cold,
             params: vec![],
-            insts: vec![],
+            insts: trap_insts,
             term: Term::Trap { kind, site: 0 },
         });
         completed_blocks.push(Block {
@@ -810,6 +833,112 @@ impl FnLowerer<'_> {
             },
         });
         cursor.cur_bb_id = cont_bb;
+    }
+
+    /// Branch to a cold block that invokes `__faber_rt_v1_trap_store` (or `_wide`)
+    /// with the runtime value, compiler-baked suffix bytes, and unsigned-slot flag,
+    /// preserving CLIF's exact store-overflow diagnostic payload without perturbing hot code.
+    pub(crate) fn emit_store_trap_branch(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+        cond: ValId,
+        val: ValId,
+        val_info: ScalarInfo,
+        store_trap: Option<&StoreTrapInfo>,
+    ) {
+        let Some(info) = store_trap else {
+            self.emit_trap_branch(cursor, completed_blocks, cond, TrapKind::StoreOverflow);
+            return;
+        };
+        let mut trap_insts = Vec::new();
+        let suffix_id = self.data.intern_raw_utf8(&info.suffix);
+        let suffix_ptr = self.emit_data_addr(&mut trap_insts, suffix_id);
+        let suffix_len = self.emit_const(
+            &mut trap_insts,
+            Constant::I64(i64::try_from(info.suffix.len()).unwrap_or(0)),
+        );
+        let unsigned_flag =
+            self.emit_const(&mut trap_insts, Constant::I8(i8::from(info.unsigned_slot)));
+        if val_info.ty == Ty::I128 {
+            let low = self.emit_convert(&mut trap_insts, ConvertOp::Trunc, val, Ty::I64);
+            let shift = self.emit_const(&mut trap_insts, Constant::I128(64));
+            let shifted = self.emit_bit(&mut trap_insts, BitOp::AShr, Ty::I128, val, shift);
+            let high = self.emit_convert(&mut trap_insts, ConvertOp::Trunc, shifted, Ty::I64);
+            let import = self.imports.trap_store_wide();
+            self.call_rt_import_void(
+                &mut trap_insts,
+                import,
+                &[low, high, suffix_ptr, suffix_len, unsigned_flag],
+            );
+        } else if val_info.ty == Ty::I64 && val_info.is_unsigned() {
+            // Preserve unsigned values > i64::MAX without mis-rendering them as negative i64.
+            let high = self.emit_const(&mut trap_insts, Constant::I64(0));
+            let import = self.imports.trap_store_wide();
+            self.call_rt_import_void(
+                &mut trap_insts,
+                import,
+                &[val, high, suffix_ptr, suffix_len, unsigned_flag],
+            );
+        } else {
+            let val_i64 = if val_info.ty == Ty::I64 {
+                val
+            } else {
+                let op = if val_info.is_signed_int() {
+                    ConvertOp::SExt
+                } else {
+                    ConvertOp::ZExt
+                };
+                self.emit_convert(&mut trap_insts, op, val, Ty::I64)
+            };
+            let import = self.imports.trap_store();
+            self.call_rt_import_void(
+                &mut trap_insts,
+                import,
+                &[val_i64, suffix_ptr, suffix_len, unsigned_flag],
+            );
+        }
+        self.emit_cold_trap_branch(
+            cursor,
+            completed_blocks,
+            cond,
+            trap_insts,
+            TrapKind::StoreOverflow,
+        );
+    }
+
+    /// Branch to a cold block that invokes `__faber_rt_v1_trap_float_store` with the
+    /// pre-rounding `f64` value and compiler-baked suffix bytes.
+    pub(crate) fn emit_float_store_trap_branch(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+        cond: ValId,
+        raw_val: ValId,
+        raw_info: ScalarInfo,
+        suffix: &str,
+    ) {
+        let mut trap_insts = Vec::new();
+        let val_f64 = if raw_info.ty == Ty::F32 {
+            self.emit_convert(&mut trap_insts, ConvertOp::FloatPromote, raw_val, Ty::F64)
+        } else {
+            raw_val
+        };
+        let suffix_id = self.data.intern_raw_utf8(suffix);
+        let suffix_ptr = self.emit_data_addr(&mut trap_insts, suffix_id);
+        let suffix_len = self.emit_const(
+            &mut trap_insts,
+            Constant::I64(i64::try_from(suffix.len()).unwrap_or(0)),
+        );
+        let import = self.imports.trap_float_store();
+        self.call_rt_import_void(&mut trap_insts, import, &[val_f64, suffix_ptr, suffix_len]);
+        self.emit_cold_trap_branch(
+            cursor,
+            completed_blocks,
+            cond,
+            trap_insts,
+            TrapKind::StoreOverflow,
+        );
     }
 
     /// Lower a shift count: trap negative counts where MIR semantics trap,
@@ -3028,3 +3157,7 @@ mod tests;
 #[cfg(test)]
 #[path = "parity_test.rs"]
 mod parity_tests;
+
+#[cfg(test)]
+#[path = "store_trap_test.rs"]
+mod store_trap_tests;

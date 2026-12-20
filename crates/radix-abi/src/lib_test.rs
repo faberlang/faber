@@ -114,6 +114,7 @@ fn new_runtime_rows_have_their_stable_link_names() {
         SYMBOL_INF_PARSE, SYMBOL_INF_SHIFT, SYMBOL_INF_TEXT, SYMBOL_INF_TO_FLOAT, SYMBOL_INF_WIDE,
         SYMBOL_NATIVE_LANES, SYMBOL_NATIVE_TENSORS_DATA, SYMBOL_NATIVE_TENSORS_FINISH,
         SYMBOL_NATIVE_TENSORS_PREPARE, SYMBOL_SCALAR_MATH_LN, SYMBOL_SERMO_RELEASE_STORAGE,
+        SYMBOL_TRAP_FLOAT_STORE, SYMBOL_TRAP_STORE, SYMBOL_TRAP_STORE_WIDE,
     };
 
     for (name, symbol) in [
@@ -142,6 +143,9 @@ fn new_runtime_rows_have_their_stable_link_names() {
         ),
         ("SYMBOL_NATIVE_TENSORS_DATA", SYMBOL_NATIVE_TENSORS_DATA),
         ("SYMBOL_NATIVE_TENSORS_FINISH", SYMBOL_NATIVE_TENSORS_FINISH),
+        ("SYMBOL_TRAP_STORE", SYMBOL_TRAP_STORE),
+        ("SYMBOL_TRAP_STORE_WIDE", SYMBOL_TRAP_STORE_WIDE),
+        ("SYMBOL_TRAP_FLOAT_STORE", SYMBOL_TRAP_FLOAT_STORE),
     ] {
         assert!(
             all_rows().any(|(row_name, row_symbol)| *row_name == name && *row_symbol == symbol),
