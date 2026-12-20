@@ -1,0 +1,120 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+
+class Packet {
+    let int tag
+    mut list<b8> payload
+}
+
+fn make_all_bytes() → list<b8> {
+    mut list<b8> buf ← []
+    for exclusive 256 let i {
+        let u8 u ← i ↦ u8 ⊥ 0
+        buf.append(u ↦ b8)
+    }
+    return buf
+}
+
+fn checksum_owned(list<b8> data) → int {
+    mut int sum ← 0
+    for exclusive data.length() let i {
+        sum ← sum + (data[i] ↦ u8)
+    }
+    return sum
+}
+
+fn inspect_ref(ref list<b8> data) → string {
+    return "len=§ [0]=§ [127]=§ [128]=§ [255]=§"(
+        data.length(),
+        data[0] ↦ u8,
+        data[127] ↦ u8,
+        data[128] ↦ u8,
+        data[255] ↦ u8
+    )
+}
+
+fn maybe_wrap(bool present, list<b8> data) → list<b8> ∪ none {
+    if present {
+        return data
+    }
+    return null
+}
+
+fn promote_bytes_from_arena(list<b8> src) arena → list<b8> {
+    mut list<b8> scratch ← []
+    for exclusive src.length() let i {
+        scratch.append(src[i])
+    }
+    scratch.append((0 ↦ u8) ↦ b8)
+    scratch.append((255 ↦ u8) ↦ b8)
+    return scratch
+}
+
+main {
+    let string path ← fs.join([fs.temp_dir(), "packed-b8-escape-§.bin"(process.pid())])
+    let list<b8> expected ← make_all_bytes()
+    fs.write_bytes(path, expected)
+
+    let list<b8> loaded ← fs.read_bytes(path)
+    fs.delete(path)
+
+    assert loaded ≡ expected
+    console.out ⇇ "io_eq=§\n"(loaded ≡ expected)
+    console.out ⇇ "ref=§\n"(inspect_ref(loaded))
+    console.out ⇇ "owned_sum=§\n"(checksum_owned(loaded))
+
+    let Packet pkt ← Packet { tag ← 7, payload ← loaded }
+    assert pkt.payload ≡ expected
+    console.out ⇇ "struct_tag=§ struct_last=§\n"(pkt.tag, pkt.payload[255] ↦ u8)
+
+    let list<b8> ∪ none some_bytes ← maybe_wrap(true, pkt.payload)
+    let list<b8> ∪ none no_bytes ← maybe_wrap(false, pkt.payload)
+    assert no_bytes ⊨ none
+    if some_bytes ≢ null {
+        console.out ⇇ "opt_len=§ opt_first=§ opt_last=§\n"(
+            some_bytes.length(),
+            some_bytes[0] ↦ u8,
+            some_bytes[255] ↦ u8
+        )
+    }
+
+    let list<b8> slice_mid ← loaded[126 ‥ 130]
+    console.out ⇇ "slice=§\n"(slice_mid)
+
+    mut list<b8> rev ← copy slice_mid
+    rev.reverse()
+    console.out ⇇ "rev=§\n"(rev)
+    console.out ⇇ "rev_neq=§\n"(rev ≢ slice_mid)
+
+    let list<b8> srt ← sort via asc from rev let b { return b ↦ u8 }
+    console.out ⇇ "sorted_eq=§\n"(srt ≡ slice_mid)
+
+    mut list<b8> mutated ← copy slice_mid
+    mutated[0] ← (255 ↦ u8) ↦ b8
+    mutated[3] ← (0 ↦ u8) ↦ b8
+    console.out ⇇ "mut=§\n"(mutated)
+
+    let list<b8> promoted ← promote_bytes_from_arena(slice_mid)
+    console.out ⇇ "promoted=§\n"(promoted)
+}
+
++++ text stdout
+io_eq=true
+ref=len=256 [0]=0 [127]=127 [128]=128 [255]=255
+owned_sum=32640
+struct_tag=7 struct_last=255
+opt_len=256 opt_first=0 opt_last=255
+slice=[0x7e, 0x7f, 0x80, 0x81]
+rev=[0x81, 0x80, 0x7f, 0x7e]
+rev_neq=true
+sorted_eq=true
+mut=[0xff, 0x7f, 0x80, 0x00]
+promoted=[0x7e, 0x7f, 0x80, 0x81, 0x00, 0xff]
