@@ -84,7 +84,9 @@ fn norma_console_print_and_write_line_lower_to_consolum_dic_with_newline() {
     let mut interner = Interner::new();
     let mod_sym = interner.intern("norma:console");
     let print_sym = interner.intern("print");
-    let write_sym = interner.intern("write");
+    let write_partial_sym = interner.intern("write_partial");
+    let warn_line_sym = interner.intern("warn_line");
+    let debug_line_sym = interner.intern("debug_line");
     let msg_sym = interner.intern("hello");
     let fn_name = interner.intern("main_console");
 
@@ -119,7 +121,37 @@ fn norma_console_print_and_write_line_lower_to_consolum_dic_with_newline() {
                                 intrinsic: MirIntrinsic::Provider(MirProvider {
                                     kind: MirProviderKind::Package,
                                     module: vec![mod_sym],
-                                    name: write_sym,
+                                    name: write_partial_sym,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(msg_sym))],
+                                return_ty: MirType::semantic(void_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![mod_sym],
+                                    name: warn_line_sym,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(msg_sym))],
+                                return_ty: MirType::semantic(void_ty),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![mod_sym],
+                                    name: debug_line_sym,
                                 }),
                                 args: vec![MirOperand::Constant(MirConstant::String(msg_sym))],
                                 return_ty: MirType::semantic(void_ty),
@@ -141,8 +173,64 @@ fn norma_console_print_and_write_line_lower_to_consolum_dic_with_newline() {
     assert!(imports.contains(&SYMBOL_PROVIDER_CALL));
     assert!(imports.contains(&SYMBOL_TEXT_CONCAT));
     assert!(data_contains_bytes(&lir, b"consolum:dic"));
+    assert!(data_contains_bytes(&lir, b"consolum:mone"));
     assert!(data_contains_bytes(&lir, b"\n"));
     assert!(data_contains_bytes(&lir, b"hello"));
+
+    // Verify executed LIR oracle behavior: newline appended on print/warn_line/debug_line,
+    // raw text on write_partial.
+    let mut host = ProviderOracleHost::new(vec![]);
+    let checked = validate(&lir).expect("LIR validates");
+    let out = radix_lir_oracle::run(&checked, radix_lir::FuncId(0), &[Scalar::Ptr(0)], &mut host)
+        .expect("console oracle run");
+    assert!(matches!(out, radix_lir_oracle::Outcome::Returned(_)));
+    assert_eq!(host.stdout, vec!["hello\n", "hello"]);
+    assert_eq!(host.stderr, vec!["hello\n", "hello\n"]);
+
+    // Non-existent console op names must refuse explicitly.
+    for bogus in ["write", "warn", "error", "debug"] {
+        let bogus_sym = interner.intern(bogus);
+        let bogus_mir = MirProgram {
+            functions: vec![make_fn(
+                Some(fn_name),
+                void_ty,
+                vec![],
+                vec![MirBlock {
+                    id: MirBlockId(0),
+                    span: span(),
+                    statements: vec![MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Provider(MirProvider {
+                                    kind: MirProviderKind::Package,
+                                    module: vec![mod_sym],
+                                    name: bogus_sym,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::String(msg_sym))],
+                                return_ty: MirType::semantic(void_ty),
+                            },
+                        },
+                        span: span(),
+                    }],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(None),
+                        span: span(),
+                    },
+                }],
+            )],
+        };
+        let ctx = empty_ctx(&types, &interner);
+        let validated = ValidatedMir::new(bogus_mir, ctx).expect("MIR validates");
+        let err = lower_program(&validated).expect_err("non-existent console op must refuse");
+        assert!(matches!(
+            err,
+            LowerError::Unsupported {
+                feature: "runtime-call-provider",
+                ..
+            }
+        ));
+    }
 }
 
 #[test]
@@ -440,6 +528,16 @@ fn main_args_and_list_of_strings_lower_to_arguments_import() {
     let imports = import_names(&lir);
     assert!(imports.contains(&SYMBOL_ARGUMENTS));
     assert!(data_contains_bytes(&lir, b"fallback"));
+
+    // Executed LIR oracle parity: exact argv length returned.
+    let mut host = ProviderOracleHost::new(vec!["one".into(), "two".into(), "three".into()]);
+    let checked = validate(&lir).expect("LIR validates");
+    let out = radix_lir_oracle::run(&checked, radix_lir::FuncId(0), &[Scalar::Ptr(0)], &mut host)
+        .expect("argv oracle run");
+    assert_eq!(
+        out,
+        radix_lir_oracle::Outcome::Returned(vec![Scalar::I64(3)])
+    );
 }
 
 #[test]
@@ -641,6 +739,16 @@ fn cli_dispatch_entry_record_and_subcommand_record_lower_cleanly() {
     }
     assert!(data_contains_bytes(&lir, dispatch_desc.as_bytes()));
     assert!(data_contains_bytes(&lir, rec_desc.as_bytes()));
+
+    // Executed LIR oracle parity: cli:dispatch + record unpacking run cleanly.
+    let mut host = ProviderOracleHost::new(vec!["run".into(), "--count=7".into(), "hello".into()]);
+    let checked = validate(&lir).expect("LIR validates");
+    let out = radix_lir_oracle::run(&checked, radix_lir::FuncId(0), &[Scalar::Ptr(0)], &mut host)
+        .expect("cli oracle run");
+    assert_eq!(
+        out,
+        radix_lir_oracle::Outcome::Returned(vec![Scalar::I64(0)])
+    );
 }
 
 #[test]
@@ -824,4 +932,219 @@ fn panic_on_union_fault_and_bounded_string_and_channel_scalar_lower_cleanly() {
     assert!(imports.contains(&radix_abi::SYMBOL_SERMO_MATERIALIZE_VALOR));
     assert!(imports.contains(&radix_abi::SYMBOL_VALOR_GET_I1_OR));
     assert!(imports.contains(&radix_abi::SYMBOL_TRAP));
+}
+
+use radix_lir::TrapKind;
+use radix_lir::semantics::Scalar;
+use radix_lir_oracle::{OracleMemory, RuntimeHost};
+
+struct ProviderOracleHost {
+    argv: Vec<String>,
+    stdout: Vec<String>,
+    stderr: Vec<String>,
+    arrays: Vec<Vec<u64>>,
+    texts: Vec<String>,
+    fail_routes: bool,
+}
+
+impl ProviderOracleHost {
+    fn new(argv: Vec<String>) -> Self {
+        Self {
+            argv,
+            stdout: vec![],
+            stderr: vec![],
+            arrays: vec![],
+            texts: vec![],
+            fail_routes: false,
+        }
+    }
+
+    fn alloc_text(&mut self, mem: &mut OracleMemory, s: &str) -> u64 {
+        let len = i64::try_from(s.len()).unwrap_or(0);
+        let mut buf = Vec::with_capacity(8 + s.len());
+        buf.extend_from_slice(&len.to_le_bytes());
+        buf.extend_from_slice(s.as_bytes());
+        self.texts.push(s.to_owned());
+        let addr = mem.alloc_bytes(buf.len(), 8);
+        mem.write(addr, &buf).expect("write text");
+        addr
+    }
+
+    fn read_text(mem: &OracleMemory, ptr: u64) -> String {
+        let lb = mem.read(ptr, 8).expect("read text len");
+        let len = i64::from_le_bytes(lb.try_into().expect("8 bytes"));
+        if len <= 0 {
+            return String::new();
+        }
+        let raw = mem
+            .read(ptr + 8, usize::try_from(len).expect("len"))
+            .expect("read text bytes");
+        String::from_utf8(raw.to_vec()).expect("utf8")
+    }
+
+    fn as_u64(s: Scalar) -> u64 {
+        match s {
+            Scalar::Ptr(p) => p,
+            Scalar::I64(n) => n.cast_unsigned(),
+            other => panic!("unexpected scalar {other:?}"),
+        }
+    }
+}
+
+impl RuntimeHost for ProviderOracleHost {
+    fn call_import(
+        &mut self,
+        import: &radix_lir::Import,
+        args: &[Scalar],
+        mem: &mut OracleMemory,
+    ) -> Result<Option<Scalar>, TrapKind> {
+        let args = &args[1..];
+        match import.name.as_str() {
+            radix_abi::SYMBOL_ARRAY_NEW => {
+                let id = self.arrays.len() as u64 + 1;
+                self.arrays.push(vec![]);
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            radix_abi::SYMBOL_ARRAY_PUSH => {
+                let h = usize::try_from(Self::as_u64(args[0]) - 1).expect("arr id");
+                self.arrays[h].push(Self::as_u64(args[1]));
+                Ok(Some(args[0]))
+            }
+            radix_abi::SYMBOL_ARRAY_LENGTH => {
+                let h = usize::try_from(Self::as_u64(args[0]) - 1).expect("arr id");
+                Ok(Some(Scalar::I64(self.arrays[h].len() as i64)))
+            }
+            radix_abi::SYMBOL_TEXT_CONCAT => {
+                let a = Self::read_text(mem, Self::as_u64(args[0]));
+                let b = Self::read_text(mem, Self::as_u64(args[1]));
+                let p = self.alloc_text(mem, &format!("{a}{b}"));
+                Ok(Some(Scalar::Ptr(p)))
+            }
+            radix_abi::SYMBOL_VALOR_TEXT => Ok(Some(args[0])),
+            radix_abi::SYMBOL_ARGUMENTS => {
+                let mut items = vec![];
+                for arg in &self.argv.clone() {
+                    items.push(self.alloc_text(mem, arg));
+                }
+                let id = self.arrays.len() as u64 + 1;
+                self.arrays.push(items);
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            radix_abi::SYMBOL_CLI_DISPATCH => Ok(Some(Scalar::I64(0))),
+            radix_abi::SYMBOL_CLI_ENTRY_RECORD | radix_abi::SYMBOL_CLI_SUBCOMMAND_RECORD => {
+                Ok(Some(Scalar::Ptr(0x1000)))
+            }
+            radix_abi::SYMBOL_CLI_RECORD_FIELD_BITS => Ok(Some(Scalar::I64(0))),
+            radix_abi::SYMBOL_CLI_RECORD_FIELD_OPT_TAG => Ok(Some(Scalar::I32(-1))),
+            radix_abi::SYMBOL_CLI_RECORD_FIELD_OPT_BITS => Ok(Some(Scalar::I64(0))),
+            radix_abi::SYMBOL_CLI_RECORD_FIELD_BYTES => {
+                let p = self.alloc_text(mem, "ok");
+                Ok(Some(Scalar::Ptr(p)))
+            }
+            radix_abi::SYMBOL_CLI_RECORD_FIELD_ARRAY => {
+                let id = self.arrays.len() as u64 + 1;
+                self.arrays.push(vec![]);
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            radix_abi::SYMBOL_PROVIDER_CALL => {
+                if self.fail_routes {
+                    return Err(TrapKind::ProgramLogic);
+                }
+                let route = Self::read_text(mem, Self::as_u64(args[0]));
+                let h = usize::try_from(Self::as_u64(args[1]) - 1).expect("arr id");
+                let msg = self.arrays[h]
+                    .first()
+                    .map(|p| Self::read_text(mem, *p))
+                    .unwrap_or_default();
+                match route.as_str() {
+                    "consolum:dic" => self.stdout.push(msg),
+                    "consolum:mone" => self.stderr.push(msg),
+                    _ => {}
+                }
+                Ok(Some(Scalar::Ptr(0)))
+            }
+            radix_abi::SYMBOL_PROVIDER_CALL_TEXT_OR => {
+                if self.fail_routes {
+                    return Err(TrapKind::ProgramLogic);
+                }
+                let p = self.alloc_text(mem, "ok");
+                Ok(Some(Scalar::Ptr(p)))
+            }
+            radix_abi::SYMBOL_PROVIDER_CALL_I64_OR => {
+                if self.fail_routes {
+                    return Err(TrapKind::ProgramLogic);
+                }
+                Ok(Some(Scalar::I64(123)))
+            }
+            radix_abi::SYMBOL_PROVIDER_CALL_I1_OR => {
+                if self.fail_routes {
+                    return Err(TrapKind::ProgramLogic);
+                }
+                Ok(Some(Scalar::I8(1)))
+            }
+            _ => panic!("unexpected import {}", import.name),
+        }
+    }
+}
+
+#[test]
+fn provider_fault_traps_instead_of_returning_fallback() {
+    let types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let mut interner = Interner::new();
+    let time_mod = interner.intern("norma:time");
+    let mono_fn = interner.intern("monotonic");
+
+    let mir = MirProgram {
+        functions: vec![make_fn(
+            None,
+            int_ty,
+            vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: MirType::semantic(int_ty),
+                mutable: true,
+                span: span(),
+            }],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                span: span(),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Provider(MirProvider {
+                                kind: MirProviderKind::Package,
+                                module: vec![time_mod],
+                                name: mono_fn,
+                            }),
+                            args: vec![],
+                            return_ty: MirType::semantic(int_ty),
+                        },
+                    },
+                    span: span(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    )))),
+                    span: span(),
+                },
+            }],
+        )],
+    };
+
+    let lir = lower_checked(&mir, &types, &interner);
+    let mut host = ProviderOracleHost::new(vec![]);
+    host.fail_routes = true;
+    let checked = validate(&lir).expect("LIR validates");
+    let out = radix_lir_oracle::run(&checked, radix_lir::FuncId(0), &[Scalar::Ptr(0)], &mut host)
+        .expect("oracle run");
+    assert!(matches!(
+        out,
+        radix_lir_oracle::Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            ..
+        }
+    ));
 }

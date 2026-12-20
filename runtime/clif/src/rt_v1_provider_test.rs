@@ -5,9 +5,8 @@ use radix_runtime_contract::clif_cli::{Field, Kind, Source, encode_native_dispat
 use crate::arena::Arena;
 use crate::rt_v1::{
     __faber_rt_v1_array_get, __faber_rt_v1_array_length, __faber_rt_v1_array_new,
-    __faber_rt_v1_array_push, __faber_rt_v1_valor_f64, __faber_rt_v1_valor_get_i64_or,
-    __faber_rt_v1_valor_get_text_or, __faber_rt_v1_valor_i1, __faber_rt_v1_valor_i64,
-    __faber_rt_v1_valor_text,
+    __faber_rt_v1_array_push, __faber_rt_v1_valor_get_i64_or, __faber_rt_v1_valor_get_text_or,
+    __faber_rt_v1_valor_i64, __faber_rt_v1_valor_text,
 };
 use crate::rt_v1_provider::*;
 use crate::text::text_bytes;
@@ -487,28 +486,7 @@ fn rt_v1_provider_leaves_body() {
                     });
                 });
 
-                // 5. Verify float/bool/int echo fallback behavior on unknown route.
-                with_aligned_static_buf(b"unknown:route", |route| {
-                    let args = __faber_rt_v1_array_new(arena_ptr, 15);
-                    push_boxed_val(arena_ptr, args, __faber_rt_v1_valor_i64(arena_ptr, 1));
-                    push_boxed_val(arena_ptr, args, __faber_rt_v1_valor_f64(arena_ptr, 2.5));
-                    push_boxed_val(arena_ptr, args, __faber_rt_v1_valor_i1(arena_ptr, 1));
-                    assert_eq!(
-                        __faber_rt_v1_provider_call_i64_or(arena_ptr, route, args, 99),
-                        99
-                    );
-                    assert!(
-                        (__faber_rt_v1_provider_call_f64_or(arena_ptr, route, args, 3.25) - 3.25)
-                            .abs()
-                            < f64::EPSILON
-                    );
-                    assert_eq!(
-                        __faber_rt_v1_provider_call_i1_or(arena_ptr, route, args, 0),
-                        0
-                    );
-                });
-
-                // 6. Verify echo on integer survives valor unboxing.
+                // 5. Verify echo on integer survives valor unboxing.
                 with_aligned_static_buf(b"faber:echo", |route| {
                     let args = __faber_rt_v1_array_new(arena_ptr, 15);
                     push_boxed_val(arena_ptr, args, __faber_rt_v1_valor_i64(arena_ptr, 42));
@@ -518,4 +496,78 @@ fn rt_v1_provider_leaves_body() {
             },
         );
     }
+}
+
+fn run_isolated_expect_trap(test_name: &str, expected_substr: &str, body: impl FnOnce()) {
+    const ENV_KEY: &str = "FABER_RT_V1_PROVIDER_TEST_CHILD";
+    if std::env::var_os(ENV_KEY).is_some() {
+        body();
+        return;
+    }
+    let exe = std::env::current_exe().expect("current test binary");
+    let output = std::process::Command::new(exe)
+        .arg("--exact")
+        .arg(test_name)
+        .arg("--nocapture")
+        .env(ENV_KEY, "1")
+        .output()
+        .expect("spawn isolated trap test child");
+    assert!(
+        !output.status.success(),
+        "expected {test_name} to trap with nonzero exit status"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(expected_substr),
+        "expected stderr to contain {expected_substr:?}, got: {stderr:?}"
+    );
+}
+
+#[test]
+fn rt_v1_provider_unknown_route_traps_nonzero() {
+    run_isolated_expect_trap(
+        "rt_v1_provider::rt_v1_provider_test::rt_v1_provider_unknown_route_traps_nonzero",
+        "unknown provider route",
+        || unsafe {
+            with_run_arena(Vec::new(), |raw_arena| {
+                let arena_ptr = raw_arena.cast::<Arena>();
+                with_aligned_static_buf(b"unknown:route", |route| {
+                    let _ =
+                        __faber_rt_v1_provider_call_i64_or(arena_ptr, route, std::ptr::null(), 99);
+                });
+            });
+        },
+    );
+}
+
+#[test]
+fn rt_v1_provider_missing_file_traps_nonzero() {
+    run_isolated_expect_trap(
+        "rt_v1_provider::rt_v1_provider_test::rt_v1_provider_missing_file_traps_nonzero",
+        "error:",
+        || unsafe {
+            with_run_arena(Vec::new(), |raw_arena| {
+                let arena_ptr = raw_arena.cast::<Arena>();
+                with_aligned_static_buf(b"solum:lege", |route| {
+                    with_aligned_static_buf(
+                        b"/tmp/faber-rt-v1-nonexistent-file-for-trap-test.txt",
+                        |missing| {
+                            let args = __faber_rt_v1_array_new(arena_ptr, 15);
+                            push_boxed_val(
+                                arena_ptr,
+                                args,
+                                __faber_rt_v1_valor_text(arena_ptr, missing),
+                            );
+                            let _ = __faber_rt_v1_provider_call_text_or(
+                                arena_ptr,
+                                route,
+                                args,
+                                std::ptr::null(),
+                            );
+                        },
+                    );
+                });
+            });
+        },
+    );
 }

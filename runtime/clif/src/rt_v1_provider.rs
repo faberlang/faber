@@ -13,12 +13,13 @@ use crate::cli_entry::{
 use crate::list::{__faber_clif_v1_list_new, List, list_ref};
 use crate::rt_v1::{RtArray, value_kind_to_tag};
 use crate::sermo::{
-    __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_materialize_f64,
-    __faber_clif_v1_sermo_materialize_i8, __faber_clif_v1_sermo_materialize_i64,
-    __faber_clif_v1_sermo_materialize_text, __faber_clif_v1_sermo_materialize_valor,
-    __faber_clif_v1_sermo_open, __faber_clif_v1_sermo_set_opener_valor,
+    __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_close_error, __faber_clif_v1_sermo_failed,
+    __faber_clif_v1_sermo_materialize_f64, __faber_clif_v1_sermo_materialize_i8,
+    __faber_clif_v1_sermo_materialize_i64, __faber_clif_v1_sermo_materialize_text,
+    __faber_clif_v1_sermo_materialize_valor, __faber_clif_v1_sermo_open,
+    __faber_clif_v1_sermo_set_opener_valor,
 };
-use crate::text::text_bytes;
+use crate::text::{text_bytes, text_str};
 use crate::values::{Present, Record, TAG_BITS, TAG_INT, TAG_LIST, TAG_OPT, TAG_TEXT};
 use crate::{__faber_clif_v1_cli_help, __faber_clif_v1_entry_args};
 
@@ -41,24 +42,25 @@ unsafe fn record_opt_cell(record: *const Record, slot: i64) -> Option<(i32, i64)
 }
 
 /// Open a `sermo` conversation for `route_text`, attach `args` (when non-null) as a positional
-/// opener list, run `materialize`, and close the conversation slot before returning.
+/// opener list, run `materialize`, fail-closed trap on any unknown route or leaf fault, and close
+/// the conversation slot before returning.
 unsafe fn with_provider_channel<R>(
     arena: *const Arena,
     route_text: *const u8,
     args: *const RtArray,
-    fallback: R,
     materialize: impl FnOnce(*const Arena, i64) -> R,
 ) -> R {
     if route_text.is_null() {
-        return fallback;
+        crate::exact_trap("provider call missing route");
     }
     let bytes = unsafe { text_bytes(route_text) };
+    let route_label = String::from_utf8_lossy(bytes).into_owned();
     let Ok(len) = i64::try_from(bytes.len()) else {
-        return fallback;
+        crate::exact_trap("provider route length overflow");
     };
     let handle = unsafe { __faber_clif_v1_sermo_open(arena, bytes.as_ptr(), len) };
     if handle == 0 {
-        return fallback;
+        crate::exact_trap(&format!("unknown provider route {route_label:?}"));
     }
     if let Some(arr) = unsafe { args.as_ref() } {
         let list = unsafe { list_ref(arr.list) };
@@ -83,8 +85,20 @@ unsafe fn with_provider_channel<R>(
         }
     }
     let result = materialize(arena, handle);
-    if __faber_clif_v1_sermo_close(arena, handle) == 0 {
-        return result;
+    let failed = __faber_clif_v1_sermo_failed(arena, handle) != 0;
+    let _closed = __faber_clif_v1_sermo_close(arena, handle);
+    if failed {
+        let err_ptr = __faber_clif_v1_sermo_close_error(arena, handle);
+        let msg = if err_ptr.is_null() {
+            String::new()
+        } else {
+            unsafe { text_str(text_bytes(err_ptr)).into_owned() }
+        };
+        if msg.is_empty() {
+            crate::exact_trap(&format!("provider route {route_label:?} failed"));
+        } else {
+            crate::exact_trap(&msg);
+        }
     }
     result
 }
@@ -299,7 +313,7 @@ pub unsafe extern "C" fn __faber_rt_v1_provider_call(
     args: *const RtArray,
 ) -> *mut Present {
     unsafe {
-        with_provider_channel(arena, route_text, args, std::ptr::null_mut(), |a, h| {
+        with_provider_channel(arena, route_text, args, |a, h| {
             __faber_clif_v1_sermo_materialize_valor(a, h, std::ptr::null_mut())
         })
     }
@@ -319,7 +333,7 @@ pub unsafe extern "C" fn __faber_rt_v1_provider_call_text_or(
     fallback: *const u8,
 ) -> *const u8 {
     unsafe {
-        with_provider_channel(arena, route_text, args, fallback, |a, h| {
+        with_provider_channel(arena, route_text, args, |a, h| {
             __faber_clif_v1_sermo_materialize_text(a, h, fallback)
         })
     }
@@ -339,7 +353,7 @@ pub unsafe extern "C" fn __faber_rt_v1_provider_call_i64_or(
     fallback: i64,
 ) -> i64 {
     unsafe {
-        with_provider_channel(arena, route_text, args, fallback, |a, h| {
+        with_provider_channel(arena, route_text, args, |a, h| {
             __faber_clif_v1_sermo_materialize_i64(a, h, fallback)
         })
     }
@@ -359,7 +373,7 @@ pub unsafe extern "C" fn __faber_rt_v1_provider_call_f64_or(
     fallback: f64,
 ) -> f64 {
     unsafe {
-        with_provider_channel(arena, route_text, args, fallback, |a, h| {
+        with_provider_channel(arena, route_text, args, |a, h| {
             __faber_clif_v1_sermo_materialize_f64(a, h, fallback)
         })
     }
@@ -379,7 +393,7 @@ pub unsafe extern "C" fn __faber_rt_v1_provider_call_i1_or(
     fallback: i8,
 ) -> i8 {
     unsafe {
-        with_provider_channel(arena, route_text, args, fallback, |a, h| {
+        with_provider_channel(arena, route_text, args, |a, h| {
             __faber_clif_v1_sermo_materialize_i8(a, h, fallback)
         })
     }
