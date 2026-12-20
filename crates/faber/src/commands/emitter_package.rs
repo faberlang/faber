@@ -886,6 +886,8 @@ pub(super) struct AnalyzedPreflightPackage {
         allow(dead_code)
     )]
     library_cache: radix::program::library::LibraryInterfaceCache,
+    #[cfg(feature = "hir-fhir")]
+    frontend_skip_package: Option<radix::program::analyze::CapturedFrontendSkipPackage>,
 }
 
 impl AnalyzedPreflightPackage {
@@ -898,7 +900,18 @@ impl AnalyzedPreflightPackage {
             config_key,
             package,
             library_cache,
+            #[cfg(feature = "hir-fhir")]
+            frontend_skip_package: None,
         }
+    }
+
+    #[cfg(feature = "hir-fhir")]
+    pub(super) fn with_frontend_skip_package(
+        mut self,
+        captured: Option<radix::program::analyze::CapturedFrontendSkipPackage>,
+    ) -> Self {
+        self.frontend_skip_package = captured;
+        self
     }
 
     #[cfg_attr(
@@ -909,10 +922,19 @@ impl AnalyzedPreflightPackage {
         self.config_key.matches(expected)
     }
 
-    #[cfg_attr(
-        not(any(test, feature = "hir-fhir", feature = "run")),
-        allow(dead_code)
-    )]
+    #[cfg(feature = "hir-fhir")]
+    pub(super) fn into_parts_with_skip(
+        self,
+    ) -> (
+        radix::program::analyze::AnalyzedProgram,
+        radix::program::library::LibraryInterfaceCache,
+        Option<radix::program::analyze::CapturedFrontendSkipPackage>,
+    ) {
+        (self.package, self.library_cache, self.frontend_skip_package)
+    }
+
+    #[cfg(not(feature = "hir-fhir"))]
+    #[cfg_attr(not(any(test, feature = "run")), allow(dead_code))]
     pub(super) fn into_parts(
         self,
     ) -> (
@@ -1216,6 +1238,36 @@ fn prepare_with_options_inner(
             radix::module::diagnostics::render_plain(&diagnostic),
         )
     })?;
+    #[cfg(feature = "hir-fhir")]
+    let (mut package, library_cache, mut captured_frontend_skip) = match preflight_package {
+        Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts_with_skip(),
+        Some(_) | None => {
+            if cache_capture.is_some()
+                && let Some(pkg_id) = super::ir_cache_driver::package_instance_id_for_input(&input)
+            {
+                phase_counts::measure_prepare(|| {
+                    radix::program::analyze::analyze_package_capturing_frontend_skip(
+                        &config,
+                        &input,
+                        &faber_cli::package::faber_analysis_seams(),
+                        &pkg_id,
+                    )
+                })
+                .map_err(diagnostics)?
+            } else {
+                let (pkg, cache) = phase_counts::measure_prepare(|| {
+                    radix::program::analyze::analyze_package_retaining_library_cache(
+                        &config,
+                        &input,
+                        &faber_cli::package::faber_analysis_seams(),
+                    )
+                })
+                .map_err(diagnostics)?;
+                (pkg, cache, None)
+            }
+        }
+    };
+    #[cfg(not(feature = "hir-fhir"))]
     let (mut package, library_cache) = match preflight_package {
         Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
         Some(_) | None => phase_counts::measure_prepare(|| {
@@ -1526,6 +1578,9 @@ fn prepare_with_options_inner(
                 document: document.clone(),
                 providers: persisted_providers,
                 transport_reuse: module_transport_reuse,
+                frontend_skip: captured_frontend_skip
+                    .as_mut()
+                    .and_then(|pkg| pkg.modules.remove(&source)),
             });
         }
         modules.push(ModuleDocument {
@@ -1667,8 +1722,427 @@ fn prepare_with_options_inner(
         capture.modules = captured_modules;
         capture.local_links = captured_local_links;
         capture.config = config;
+        capture.frontend_skip_library_facts = captured_frontend_skip.map(|pkg| pkg.library_facts);
     }
     Ok(temp)
+}
+
+/// Stage a package transport directory from a verified [`PinnedFrontendSkip`] (`#339`).
+///
+/// Only freshly analyzed modules carry `AnalyzedModule` and undergo HIR encoding. Skipped modules
+/// forward their cryptographically verified cached `.fab` bytes directly from the pinned cache
+/// generation alongside freshly computed `package.json` metadata and links.
+#[cfg(feature = "hir-fhir")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_from_incremental_package(
+    frontend_skip: &super::ir_cache_driver::PinnedFrontendSkip,
+    host_float_widen: bool,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    hir_layout: PackageHirLayout,
+    mut cache_capture: Option<&mut super::ir_cache_driver::PreparedCacheCapture>,
+    mut transport_reuse: Option<&mut super::ir_cache_driver::TransportReuseSession>,
+) -> Result<tempfile::TempDir, Failure> {
+    use radix::program::analyze::IncrementalPackageNode;
+    use radix::program::ir_cache::read_reusable_module_blob;
+
+    let incremental = &frontend_skip.incremental;
+    let root = &incremental.spec.package_root;
+    let relative = |path: &Path| -> Result<String, Failure> { relative_package_source(root, path) };
+
+    let mut module_sources = BTreeMap::new();
+    let mut node_paths = BTreeMap::new();
+    for (id, node) in &incremental.nodes {
+        let path = match node {
+            IncrementalPackageNode::Analyzed(analyzed) => &analyzed.path,
+            IncrementalPackageNode::Skipped(skipped) => &skipped.path,
+        };
+        let source = relative(path)?;
+        module_sources.insert(id, source);
+        node_paths.insert(id, path);
+    }
+    let mut source_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for source in module_sources.values() {
+        *source_counts.entry(source.as_str()).or_default() += 1;
+    }
+
+    let entry = match incremental.entry.as_ref() {
+        Some(entry_id) => Some(
+            module_sources
+                .get(entry_id)
+                .cloned()
+                .ok_or_else(|| source_error("package entry is missing"))?,
+        ),
+        None if allow_entryless
+            && incremental.spec.manifest_backed
+            && !incremental.spec.explicit_file_input =>
+        {
+            None
+        }
+        None => return Err(source_error("package has no entry module")),
+    };
+    let manifest = if incremental.spec.manifest_backed {
+        Some(
+            std::fs::read_to_string(root.join("faber.toml"))
+                .map_err(|e| source_error(format!("cannot read package manifest: {e}")))?,
+        )
+    } else {
+        None
+    };
+
+    let temp = tempfile::tempdir().map_err(|e| transport_error("create", e))?;
+    let capture_enabled = cache_capture.is_some();
+    let mut captured_modules = Vec::with_capacity(incremental.nodes.len());
+    let mut captured_local_links = Vec::new();
+    let mut captured_observed_imports = Vec::new();
+    let mut module_records = Vec::with_capacity(incremental.nodes.len());
+    let mut pending_bytes = PendingDocumentBytes::new();
+    let disable_typed_rational =
+        internal_ablation_disabled("FABER_INTERNAL_DISABLE_TYPED_RATIONAL");
+
+    for (index, (id, node)) in incremental.nodes.iter().enumerate() {
+        let source = module_sources
+            .get(id)
+            .cloned()
+            .ok_or_else(|| source_error("package module source is missing"))?;
+        let document = format!("module-{index}.fab");
+        let mut imports = Vec::new();
+        let mut local_edges_map = BTreeMap::new();
+        let mut local_edges_ambiguous = false;
+        for (binding, target_id) in incremental.imports.local_edges(id) {
+            let target_source = module_sources
+                .get(target_id)
+                .ok_or_else(|| source_error("package import target is missing"))?
+                .clone();
+            if capture_enabled {
+                captured_local_links.push((source.clone(), binding.clone(), target_source.clone()));
+            }
+            if let Some(prev) = local_edges_map.insert(binding.clone(), target_source.clone())
+                && prev != target_source
+            {
+                local_edges_ambiguous = true;
+            }
+            imports.push(serde_json::json!({"binding": binding, "source": target_source}));
+        }
+
+        let expanded_libs = match node {
+            IncrementalPackageNode::Analyzed(analyzed) => &analyzed.expanded_library_imports,
+            IncrementalPackageNode::Skipped(skipped) => &skipped.expanded_library_imports,
+        };
+        let providers: Vec<serde_json::Value> = expanded_libs
+            .iter()
+            .map(|binding| {
+                serde_json::json!({
+                    "binding": binding.binding, "selective": binding.selective,
+                    "provider": binding.module.package, "module": binding.module.module_path,
+                    "visibility": match binding.visibility {
+                        radix::module::syntax::Visibility::Private => "private",
+                        radix::module::syntax::Visibility::Public => "public",
+                    },
+                })
+            })
+            .collect();
+        let persisted_providers: Vec<radix::program::ir_cache::PersistedProviderBinding> =
+            if capture_enabled || transport_reuse.is_some() {
+                expanded_libs
+                    .iter()
+                    .map(
+                        |binding| radix::program::ir_cache::PersistedProviderBinding {
+                            binding: binding.binding.clone(),
+                            selective: binding.selective,
+                            provider: binding.module.package.clone(),
+                            module: binding.module.module_path.clone(),
+                            visibility: match binding.visibility {
+                                radix::module::syntax::Visibility::Private => "private".to_owned(),
+                                radix::module::syntax::Visibility::Public => "public".to_owned(),
+                            },
+                        },
+                    )
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+        match node {
+            IncrementalPackageNode::Skipped(skipped) => {
+                let bytes =
+                    read_reusable_module_blob(&frontend_skip.pinned, &skipped.artifact, &source)
+                        .map_err(|err| source_error(format!("cached blob invalid: {err}")))?;
+                if bytes.len() as u64 != skipped.artifact.payload_digest.byte_len {
+                    return Err(source_error(format!(
+                        "cached blob byte length mismatch for `{source}`"
+                    )));
+                }
+                let doc_bytes = bytes.len();
+                pending_bytes.push(doc_bytes);
+                let write_result = std::fs::write(temp.path().join(&document), &bytes)
+                    .map_err(|e| transport_error("write", e));
+                pending_bytes.release(doc_bytes);
+                write_result?;
+                phase_counts::record_document_write(doc_bytes);
+                phase_counts::record_ir_cache_transport_reused();
+
+                if capture_enabled {
+                    collect_observed_imports_from_contract(
+                        &skipped.path,
+                        &skipped.evidence.import_contract,
+                        &mut captured_observed_imports,
+                    );
+                    captured_modules.push(super::ir_cache_driver::CapturedModuleDocument {
+                        source: source.clone(),
+                        segments: id.segments.clone(),
+                        document: document.clone(),
+                        providers: persisted_providers,
+                        transport_reuse: Some(skipped.transport_reuse.clone()),
+                        frontend_skip: Some(skipped.evidence.clone()),
+                    });
+                }
+            }
+            IncrementalPackageNode::Analyzed(analyzed) => {
+                let omitted = omitted_spellings_for_analyzed_node(
+                    &source,
+                    id,
+                    analyzed,
+                    &incremental.imports,
+                    &module_sources,
+                    &source_counts,
+                );
+                let mut module_transport_reuse = None;
+                if !local_edges_ambiguous && let Some(session) = transport_reuse.as_deref_mut() {
+                    module_transport_reuse = session.compute_module_evidence(
+                        &source,
+                        &analyzed.analysis,
+                        &omitted,
+                        local_edges_map,
+                        persisted_providers.clone(),
+                    );
+                }
+
+                let prepared_text = {
+                    if phase_counts::is_active() {
+                        let provider_snapshots = count_carried_provider_snapshots(
+                            &analyzed.analysis.provider_units,
+                            Some(&omitted),
+                        );
+                        phase_counts::record_hir_snapshot_encoded(
+                            provider_snapshots,
+                            omitted.len() as u64,
+                        );
+                    }
+                    let prepared = match hir_layout {
+                        PackageHirLayout::Pretty => {
+                            radix::services::prepare_portable_hir_package_document_with_omitted_providers(
+                                &source,
+                                &analyzed.analysis,
+                                &frontend_skip.config,
+                                host_float_widen,
+                                &omitted,
+                            )
+                        }
+                        PackageHirLayout::Compact => {
+                            radix::services::prepare_portable_hir_package_document_with_omitted_providers_compact(
+                                &source,
+                                &analyzed.analysis,
+                                &frontend_skip.config,
+                                host_float_widen,
+                                &omitted,
+                            )
+                        }
+                        PackageHirLayout::BfabV1 => {
+                            return Err(source_error(
+                                "BFAB v1 is unsupported with frontend skip",
+                            ));
+                        }
+                    }
+                    .map_err(diagnostics)?;
+
+                    if !supports_rational {
+                        if disable_typed_rational {
+                            emitter_plugin::reject_document_rational(
+                                Tier::Hir,
+                                &prepared.text,
+                                target,
+                            )?;
+                        } else {
+                            emitter_plugin::reject_hir_artifact_rational(
+                                &prepared.artifact,
+                                target,
+                            )?;
+                        }
+                    } else if capture_enabled {
+                        phase_counts::record_hir_artifact_validation();
+                        radix_hir_fhir::validate_hir_artifact(&prepared.artifact).map_err(
+                            |error| {
+                                Failure::new(
+                                    faber_cli::exit_status::DATA_ERROR,
+                                    format!("invalid HIR document: {error:?}"),
+                                )
+                            },
+                        )?;
+                    }
+                    prepared.text
+                };
+
+                let doc_bytes = prepared_text.len();
+                pending_bytes.push(doc_bytes);
+                let single_tier = [(Tier::Hir, prepared_text)];
+                let write_result = write_document(temp.path(), &document, &single_tier);
+                drop(single_tier);
+                pending_bytes.release(doc_bytes);
+                write_result?;
+
+                if capture_enabled {
+                    collect_observed_hir_imports(
+                        &analyzed.path,
+                        &analyzed.analysis,
+                        &mut captured_observed_imports,
+                    );
+                    captured_modules.push(super::ir_cache_driver::CapturedModuleDocument {
+                        source: source.clone(),
+                        segments: id.segments.clone(),
+                        document: document.clone(),
+                        providers: persisted_providers,
+                        transport_reuse: module_transport_reuse,
+                        frontend_skip: incremental.fresh_evidence.get(&analyzed.path).cloned(),
+                    });
+                }
+            }
+        }
+
+        module_records.push(serde_json::json!({
+            "source": source, "segments": id.segments,
+            "document": document, "imports": imports, "providers": providers,
+        }));
+    }
+
+    let metadata = serde_json::json!({
+        "version": 1,
+        "manifest": manifest,
+        "entry": entry,
+        "modules": module_records,
+        "device": serde_json::Value::Null,
+    });
+    let envelope: radix_hir_fhir::emitter_package::EmitterPackage =
+        serde_json::from_value(metadata.clone()).map_err(|e| source_error(e.to_string()))?;
+    envelope.validate().map_err(source_error)?;
+    let manifest_json = metadata.to_string();
+    std::fs::write(temp.path().join("package.json"), &manifest_json)
+        .map_err(|e| transport_error("write", e))?;
+    phase_counts::record_manifest_write(manifest_json.len());
+
+    if let Some(capture) = cache_capture.as_deref_mut() {
+        capture.spec = incremental.spec.clone();
+        capture.package_name = frontend_skip.package_name.clone();
+        capture.package_version = frontend_skip.package_version.clone();
+        capture.package_kind = frontend_skip.package_kind.clone();
+        capture.edition = frontend_skip.edition.clone();
+        capture.manifest_toml = manifest;
+        capture.entry = entry;
+        capture.error_count = 0;
+        capture.warning_count = 0;
+        capture.hir_validated = true;
+        capture.rational_checked = !supports_rational;
+        capture.observed_imports = captured_observed_imports;
+        capture.modules = captured_modules;
+        capture.local_links = captured_local_links;
+        capture.config = frontend_skip.config.clone();
+        capture.frontend_skip_library_facts = Some(incremental.library_facts.clone());
+    }
+    Ok(temp)
+}
+
+#[cfg(feature = "hir-fhir")]
+fn omitted_spellings_for_analyzed_node(
+    importer: &str,
+    id: &radix::program::analyze::ModuleId,
+    node: &radix::program::analyze::AnalyzedProgramNode,
+    imports: &radix::program::analyze::ModuleGraph,
+    module_sources: &BTreeMap<&radix::program::analyze::ModuleId, String>,
+    source_counts: &BTreeMap<&str, usize>,
+) -> BTreeSet<String> {
+    let importer_ambiguous = source_counts.get(importer).copied().unwrap_or(0) != 1;
+    let binding_targets = index_local_binding_targets(imports.local_edges(id));
+    let mut library_coords: Option<BTreeSet<(&str, String)>> = None;
+    let mut candidates: BTreeMap<&str, CandidateTarget<'_>> = BTreeMap::new();
+    for item in &node.analysis.hir.items {
+        let radix::module::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.target.is_some() {
+            continue;
+        }
+        let import_path = node.analysis.interner.resolve(import.path);
+        let candidate = if importer_ambiguous {
+            CandidateTarget::Retained(RetainedProviderReason::Ambiguous)
+        } else {
+            resolve_hir_import_candidate(
+                import,
+                &node.analysis.interner,
+                import_path,
+                &binding_targets,
+                module_sources,
+                source_counts,
+                &mut library_coords,
+                &node.expanded_library_imports,
+            )
+        };
+        match candidates.remove(import_path) {
+            Some(prev) => {
+                candidates.insert(import_path, prev.merge(candidate));
+            }
+            None => {
+                candidates.insert(import_path, candidate);
+            }
+        }
+    }
+    let mut omitted = BTreeSet::new();
+    for (import_path, candidate) in candidates {
+        if matches!(
+            node.analysis.provider_units.get(import_path),
+            Some(radix::module::driver::CarriedProviderUnit::Unit(_))
+        ) && matches!(candidate, CandidateTarget::Unique(_))
+        {
+            omitted.insert(import_path.to_owned());
+        }
+    }
+    omitted
+}
+
+#[cfg(feature = "hir-fhir")]
+fn collect_observed_imports_from_contract(
+    from_file: &Path,
+    contract: &radix::program::ir_cache::ResolvedImportContract,
+    out: &mut Vec<radix::program::ir_cache::ObservedImport>,
+) {
+    use radix::program::ir_cache::{
+        ContractEdgeOrigin, ImportBindingForm, ImportBindingKind, ObservedImport,
+    };
+    for binding in contract.namespace_bindings.values() {
+        if binding.origin != ContractEdgeOrigin::DirectImport {
+            continue;
+        }
+        if matches!(binding.binding_form, ImportBindingForm::Selective { .. }) {
+            continue;
+        }
+        out.push(ObservedImport {
+            from_file: from_file.to_path_buf(),
+            specifier: binding.specifier.clone(),
+            alias: binding.contract_key.clone(),
+            import_kind: ImportBindingKind::Named,
+        });
+    }
+    for sel in &contract.selective_imports {
+        if sel.origin != ContractEdgeOrigin::DirectImport {
+            continue;
+        }
+        out.push(ObservedImport {
+            from_file: from_file.to_path_buf(),
+            specifier: sel.specifier.clone(),
+            alias: String::new(),
+            import_kind: ImportBindingKind::Selective,
+        });
+    }
 }
 
 #[cfg(feature = "hir-fhir")]

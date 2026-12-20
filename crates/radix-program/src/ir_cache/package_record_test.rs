@@ -265,6 +265,7 @@ impl Fixture {
                     profile: profile.clone(),
                     providers: Vec::new(),
                     transport_reuse: None,
+                    frontend_skip: None,
                 },
                 ValidatedModuleDocument {
                     source_path: "src/main.fab".to_owned(),
@@ -281,6 +282,7 @@ impl Fixture {
                         visibility: "private".to_owned(),
                     }],
                     transport_reuse: None,
+                    frontend_skip: None,
                 },
             ],
             links: vec![
@@ -308,6 +310,7 @@ impl Fixture {
                 output_collision_checked: true,
                 emitted_module_digests,
             },
+            frontend_skip_library_facts: None,
         }
     }
 
@@ -1147,6 +1150,7 @@ fn entryless_library_and_user_file_named_like_admission_record_do_not_collide() 
             profile: policy.tier_lowering.profile.clone(),
             providers: Vec::new(),
             transport_reuse: None,
+            frontend_skip: None,
         }],
         links: Vec::new(),
         admission: PreflightAdmissionFacts {
@@ -1160,6 +1164,7 @@ fn entryless_library_and_user_file_named_like_admission_record_do_not_collide() 
             output_collision_checked: true,
             emitted_module_digests,
         },
+        frontend_skip_library_facts: None,
     };
 
     publish_validated_package(
