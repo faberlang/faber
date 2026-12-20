@@ -95,6 +95,7 @@ class LowerState {
     mut list<string> lines
 }
 
+@ public
 class AlignFnResult {
     let bool ok
     let string code
@@ -357,25 +358,126 @@ fn local_display_name(LowerState st, int lid) → string {
     return "v_§"(lid)
 }
 
+class LowerStateSnapshot {
+    let map<string, string> expr_of
+    let map<string, bool> zero_eq_of
+    let map<string, string> zero_eq_target
+    let map<string, bool> zero_guarded
+    let map<string, PendingCheckedCall> pending_ovf
+}
+
+fn clone_pending_ovf(map<string, PendingCheckedCall> src) → map<string, PendingCheckedCall> {
+    mut map<string, PendingCheckedCall> out ← empty
+
+    for from src.keys() let k {
+        let PendingCheckedCall pc ← src[k]
+        out[k] ← PendingCheckedCall { op_glyph ← pc.op_glyph, op_kind ← pc.op_kind, ty ← pc.ty, lhs_temp ← pc.lhs_temp, rhs_temp ← pc.rhs_temp, result_temp ← pc.result_temp, asserted ← pc.asserted }
+    }
+
+    return out
+}
+
+fn clone_str_map(map<string, string> src) → map<string, string> {
+    mut map<string, string> out ← empty
+
+    for from src.keys() let k {
+        out[k] ← src[k]
+    }
+
+    return out
+}
+
+fn clone_bool_map(map<string, bool> src) → map<string, bool> {
+    mut map<string, bool> out ← empty
+
+    for from src.keys() let k {
+        out[k] ← src[k]
+    }
+
+    return out
+}
+
+fn snapshot_state(LowerState st) → LowerStateSnapshot {
+    let map<string, string> expr_copy ← clone_str_map(st.expr_of)
+    let map<string, bool> zero_eq_copy ← clone_bool_map(st.zero_eq_of)
+    let map<string, string> zero_target_copy ← clone_str_map(st.zero_eq_target)
+    let map<string, bool> zero_guarded_copy ← clone_bool_map(st.zero_guarded)
+    let map<string, PendingCheckedCall> pending_copy ← clone_pending_ovf(st.pending_ovf)
+    return LowerStateSnapshot { expr_of ← expr_copy, zero_eq_of ← zero_eq_copy, zero_eq_target ← zero_target_copy, zero_guarded ← zero_guarded_copy, pending_ovf ← pending_copy }
+}
+
+fn restore_state(mut LowerState st, LowerStateSnapshot snap) → void {
+    st.expr_of ← clone_str_map(snap.expr_of)
+    st.zero_eq_of ← clone_bool_map(snap.zero_eq_of)
+    st.zero_eq_target ← clone_str_map(snap.zero_eq_target)
+    st.zero_guarded ← clone_bool_map(snap.zero_guarded)
+    st.pending_ovf ← clone_pending_ovf(snap.pending_ovf)
+}
+
+fn intersect_bool_map(map<string, bool> a, map<string, bool> b) → map<string, bool> {
+    mut map<string, bool> out ← empty
+
+    for from a.keys() let k {
+        if a[k] and b.has(k) and b[k] {
+            out[k] ← true
+        }
+    }
+
+    return out
+}
+
+fn intersect_pending_ovf(map<string, PendingCheckedCall> base, map<string, PendingCheckedCall> arm_a, map<string, PendingCheckedCall> arm_b) → map<string, PendingCheckedCall> {
+    mut map<string, PendingCheckedCall> out ← empty
+
+    for from base.keys() let k {
+        let PendingCheckedCall bpc ← base[k]
+        let bool both_asserted ← bpc.asserted or (arm_a.has(k) and arm_a[k].asserted and arm_b.has(k) and arm_b[k].asserted)
+        out[k] ← PendingCheckedCall { op_glyph ← bpc.op_glyph, op_kind ← bpc.op_kind, ty ← bpc.ty, lhs_temp ← bpc.lhs_temp, rhs_temp ← bpc.rhs_temp, result_temp ← bpc.result_temp, asserted ← both_asserted }
+    }
+
+    return out
+}
+
 fn check_trivial_unwind(value on_unwind_val, string typed_id, string ctx_label) → diagnostic.Diagnostic ∪ none {
-    if on_unwind_val ⊭ map<string, value> then return null
+    if on_unwind_val ⊨ none then return null
+
+    if on_unwind_val ⊭ map<string, value> {
+        return lower_diag("nontrivial_unwind", typed_id, null, "malformed `on_unwind` payload in §"(ctx_label))
+    }
 
     let value stmts_val ← value.get(on_unwind_val, "statements")
 
-    if stmts_val ⊭ list<value> then return null
+    if stmts_val ⊭ list<value> {
+        return lower_diag("nontrivial_unwind", typed_id, null, "missing or malformed `on_unwind.statements` in §"(ctx_label))
+    }
 
     let list<value> stmts ↤ stmts_val ⊥ []
 
     for from stmts let st {
+        if st ⊭ map<string, value> {
+            return lower_diag("nontrivial_unwind", typed_id, null, "malformed statement inside `on_unwind` in §"(ctx_label))
+        }
+
         let value k ← value.get(st, "kind")
 
         if k ⊨ string {
             let string ks ← k ↦ string ⊥ ""
 
-            if ks ≢ "UnwindResume" and ks ≢ "UndefinedBehavior" and ks ≢ "Abort" {
+            if ks ≢ "UnwindResume" and ks ≢ "UndefinedBehavior" and ks ≢ "Abort" and ks ≢ "Nop" {
                 return lower_diag("nontrivial_unwind", typed_id, null, "non-trivial unwind action `§` in §"(ks, ctx_label))
             }
+
+            continue
         }
+
+        if k ⊨ map<string, value> {
+            let map<string, value> kmap ↤ k ⊥ empty
+            let list<string> keys ← sort via asc from kmap.keys()
+            let string kname ← when keys.length() ≻ 0 then keys[0] else "unknown"
+            return lower_diag("nontrivial_unwind", typed_id, null, "non-trivial unwind cleanup statement `§` in §"(kname, ctx_label))
+        }
+
+        return lower_diag("nontrivial_unwind", typed_id, null, "malformed `on_unwind` statement kind in §"(ctx_label))
     }
 
     return null
@@ -732,37 +834,48 @@ fn lower_switch_statement(mut LowerState st, value sw_val, string indent) → di
     let string header ← when match_false then "§if ¬ § {"(indent, cond_expr) else "§if § {"(indent, cond_expr)
 
     if fb_stmts.length() ≡ 0 {
+        let LowerStateSnapshot base ← snapshot_state(st)
         st.lines.append(header)
         let diagnostic.Diagnostic ∪ none berr ← lower_statement_list(mut st, exp_stmts, "§    "(indent))
 
         if berr ≢ null then return berr
 
+        restore_state(mut st, base)
         st.lines.append("§}"(indent))
         return null
     }
 
     if exp_stmts.length() ≡ 0 {
+        let LowerStateSnapshot base ← snapshot_state(st)
         let string inv_header ← when match_false then "§if § {"(indent, cond_expr) else "§if ¬ § {"(indent, cond_expr)
         st.lines.append(inv_header)
         let diagnostic.Diagnostic ∪ none berr ← lower_statement_list(mut st, fb_stmts, "§    "(indent))
 
         if berr ≢ null then return berr
 
+        restore_state(mut st, base)
         st.lines.append("§}"(indent))
         return null
     }
 
+    let LowerStateSnapshot base ← snapshot_state(st)
     st.lines.append(header)
     let diagnostic.Diagnostic ∪ none eerr ← lower_statement_list(mut st, exp_stmts, "§    "(indent))
 
     if eerr ≢ null then return eerr
 
+    let LowerStateSnapshot then_snap ← snapshot_state(st)
+    restore_state(mut st, base)
     st.lines.append("§}"(indent))
     st.lines.append("§else {"(indent))
     let diagnostic.Diagnostic ∪ none ferr ← lower_statement_list(mut st, fb_stmts, "§    "(indent))
 
     if ferr ≢ null then return ferr
 
+    let LowerStateSnapshot else_snap ← snapshot_state(st)
+    restore_state(mut st, base)
+    st.zero_guarded ← intersect_bool_map(then_snap.zero_guarded, else_snap.zero_guarded)
+    st.pending_ovf ← intersect_pending_ovf(base.pending_ovf, then_snap.pending_ovf, else_snap.pending_ovf)
     st.lines.append("§}"(indent))
     return null
 }
@@ -858,6 +971,7 @@ fn decode_tuple_elem_type(value ty_val, string typed_id, diagnostic.SourceLocati
     return res.ty
 }
 
+@ public
 fn lower_alignment_function(value llbc_root, index.DeclIndex decl_index, naming.ItemNameTable item_names, string fun_typed_id, bool is_public, string locale) → AlignFnResult {
     let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fun_typed_id)
 
@@ -1007,19 +1121,22 @@ fn import_alignment_package(AlignmentImportRequest req) → AlignmentImportResul
         discharged_ids.append(blk.typed_id)
     }
 
-    let admit.AdmissionPolicy policy ← admit.AdmissionPolicy { name ← "alignment-checked-arith", allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← false, admitted_adapter_ids ← discharged_ids }
+    let admit.AdmissionPolicy policy ← admit.AdmissionPolicy { name ← "alignment-checked-arith", allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← false, admitted_adapter_ids ← discharged_ids, allow_intrinsic_ub_unwind ← true }
     let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, raw_graph, policy)
     let int refusal_count ← admission.refusals.length()
 
     if ¬ admission.admitted {
-        for from admission.refusals let ref_item {
-            let bool is_intrinsic_ub ← ref_item.reason ≡ admit.REASON_NONTRIVIAL_UNWIND and ref_item.operation ≡ "on_unwind:UndefinedBehavior" and ref_item.message ≡ "nontrivial unwind statement `UndefinedBehavior` in call is not admitted"
+        mut diagnostic.Diagnostic adiag ← lower_diag("admission_refused", null, null, "alignment admission refused")
 
-            if ¬ is_intrinsic_ub {
-                let diagnostic.Diagnostic adiag ← diagnostic.make_diagnostic("admit", ref_item.reason, ref_item.item_id, ref_item.source, ref_item.message)
-                return fail_import(adiag, diagnostic.EXIT_DATA_ERR, raw_blocker_count, discharged_ids, refusal_count, false, resolution.resolved_ids)
-            }
+        if admission.refusals.length() ≻ 0 {
+            let admit.AdmissionRefusal r ← admission.refusals[0]
+            adiag ← diagnostic.make_diagnostic("admit", r.reason, r.item_id, r.source, r.message)
         }
+        elif admission.diagnostics.length() ≻ 0 {
+            adiag ← admission.diagnostics[0]
+        }
+
+        return fail_import(adiag, diagnostic.EXIT_DATA_ERR, raw_blocker_count, discharged_ids, refusal_count, admission.admitted, resolution.resolved_ids)
     }
 
     let naming.ItemNameTable item_names ← naming.allocate_item_names(decl_index, resolution.resolved_ids, req.locale)
@@ -1029,7 +1146,7 @@ fn import_alignment_package(AlignmentImportRequest req) → AlignmentImportResul
         let AlignFnResult fres ← lower_alignment_function(llbc_tree, decl_index, item_names, root_id, true, req.locale)
 
         if ¬ fres.ok {
-            return fail_import(fres.error ⁇ lower_diag("lowering_failed", root_id, null, "failed to lower alignment root"), diagnostic.EXIT_DATA_ERR, raw_blocker_count, discharged_ids, refusal_count, true, resolution.resolved_ids)
+            return fail_import(fres.error ⁇ lower_diag("lowering_failed", root_id, null, "failed to lower alignment root"), diagnostic.EXIT_DATA_ERR, raw_blocker_count, discharged_ids, refusal_count, admission.admitted, resolution.resolved_ids)
         }
 
         fn_blocks.append(fres.code)
@@ -1038,7 +1155,6 @@ fn import_alignment_package(AlignmentImportRequest req) → AlignmentImportResul
     let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵# Generated by charon-import alignment_import from pinned Charon 0.1.343 LLBC.↵»
     let string gen_source ← "§\n§\n"(header, fn_blocks.join("\n\n"))
     let reach.ReachGraph discharged_graph ← build_discharged_reach_graph(raw_graph, discharged_ids)
-    let admit.AdmissionReport emit_admission ← admit.AdmissionReport { admitted ← true, policy_name ← admission.policy_name, checked_items ← admission.checked_items, refusals ← admission.refusals, diagnostics ← [] }
     let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, checked.record_tree)
     let package_emit.ToolSettings settings ← package_emit.default_tool_settings(req.locale, req.max_bytes, req.max_depth, policy.name)
     mut list<package_emit.RootSelection> root_sels ← []
@@ -1048,14 +1164,14 @@ fn import_alignment_package(AlignmentImportRequest req) → AlignmentImportResul
         root_sels.append(package_emit.RootSelection { requested ← req.roots[i], typed_id ← resolution.resolved_ids[i] })
     }
 
-    let package_emit.EmitRequest emit_req ← package_emit.EmitRequest { package_name ← req.package_name, dest ← req.dest, locale ← req.locale, selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← item_names, reach_graph ← discharged_graph, admission_report ← emit_admission, adapter_report ← null, generated_source ← gen_source, faber_bin ← req.faber_bin }
+    let package_emit.EmitRequest emit_req ← package_emit.EmitRequest { package_name ← req.package_name, dest ← req.dest, locale ← req.locale, selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← item_names, reach_graph ← discharged_graph, admission_report ← admission, adapter_report ← null, generated_source ← gen_source, faber_bin ← req.faber_bin }
     let package_emit.EmitResult emitted ← package_emit.emit_verified_package(emit_req)
 
     if ¬ emitted.ok {
-        return fail_import(emitted.error ⁇ diagnostic.make_diagnostic("emit", "emit_failed", req.package_name, null, "failed to emit alignment package"), emitted.exit_code, raw_blocker_count, discharged_ids, refusal_count, true, resolution.resolved_ids)
+        return fail_import(emitted.error ⁇ diagnostic.make_diagnostic("emit", "emit_failed", req.package_name, null, "failed to emit alignment package"), emitted.exit_code, raw_blocker_count, discharged_ids, refusal_count, admission.admitted, resolution.resolved_ids)
     }
 
-    return AlignmentImportResult { ok ← true, emitted ← emitted, raw_blocker_count ← raw_blocker_count, discharged_panic_helpers ← discharged_ids, admission_refusal_count ← refusal_count, admission_admitted ← true, generated_source ← gen_source, resolved_root_ids ← resolution.resolved_ids, error ← null, exit_code ← diagnostic.EXIT_OK }
+    return AlignmentImportResult { ok ← true, emitted ← emitted, raw_blocker_count ← raw_blocker_count, discharged_panic_helpers ← discharged_ids, admission_refusal_count ← refusal_count, admission_admitted ← admission.admitted, generated_source ← gen_source, resolved_root_ids ← resolution.resolved_ids, error ← null, exit_code ← diagnostic.EXIT_OK }
 }
 
 +++ faber test

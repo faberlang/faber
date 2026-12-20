@@ -274,6 +274,35 @@ def test_refusal():
             f"(exit 2, issue={refusal['issue']}, category={refusal['category']})"
         )
 
+    # Decimal types must be refused explicitly rather than lowered as binary f64 (#579).
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        for label, body in [
+            ("decimal", "main {\n    let decimal x ← 1.5\n}\n"),
+            ("d64", "main {\n    let d64 x ← 1.5\n}\n"),
+            ("decimal_bits_32_4", "main {\n    let decimal[32, 4] x ← 1.5\n}\n"),
+            ("decimal_scale_8", "main {\n    let decimal[8] x ← 1.5\n}\n"),
+            ("decimal_param", "fn f(decimal x) → int { return 0 }\nmain {\n    let int y ← 0\n}\n"),
+            ("d64_field", "class Box {\n    let d64 val\n}\nmain {\n    let int y ← 0\n}\n"),
+        ]:
+            fab = tmp_dir / f"reject_{label}.fab"
+            fab.write_text(f'+++ toml\nlocale = "en"\n\n+++ faber\n{body}', encoding="utf-8")
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True)
+            if hir.returncode != 0:
+                raise RuntimeError(f"hir failed for {label}: rc={hir.returncode}\n{hir.stderr.decode()}")
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            assert em.returncode == 2, f"expected exit 2 for {label}, got {em.returncode}"
+            refusal = json.loads(em.stderr.decode().strip().splitlines()[-1])
+            assert refusal["kind"] == "refusal", (label, refusal)
+            assert refusal["target"] == "wasm", (label, refusal)
+            assert refusal["issue"] == "wasm_unsupported_type_not_yet", (label, refusal)
+            assert refusal["category"] == "not_yet", (label, refusal)
+            check_refusal_category(refusal)
+            print(
+                f"[PASS] {label} refused cleanly "
+                f"(exit 2, issue={refusal['issue']}, category={refusal['category']})"
+            )
+
 
 def test_browser_seams_and_fail_closed():
     """GAP-HOST-2: closed seam install, content shapes, missing-provider, faber_external."""
@@ -337,6 +366,29 @@ def test_console_io():
                 check=True,
             )
 
+        def run_host_on_stdout(wasm: pathlib.Path, stdin_text: str | None = None) -> tuple[str, str]:
+            # Pipe stdin through fd 0 (not options.stdin) so withNodeDefaults
+            # exercises createNodeConsoleIO with options.onStdout and no onDiagnostic.
+            cap_file = tmp_dir / "captured_stdout.txt"
+            script = f"""
+import fs from "node:fs";
+import {{ instantiateFaber }} from {json.dumps((RUNTIME_DIR / "host.mjs").as_uri())};
+const bytes = fs.readFileSync({json.dumps(str(wasm))});
+let out = "";
+const {{ exports }} = instantiateFaber(bytes, {{ onStdout: (s) => {{ out += s; }} }});
+(exports.incipit ?? exports.main)();
+fs.writeFileSync({json.dumps(str(cap_file))}, out, "utf8");
+"""
+            r = subprocess.run(
+                [NODE, "--input-type=module", "-e", script],
+                input=stdin_text,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            return cap_file.read_text(encoding="utf-8"), r.stdout
+
         def run_browser_stdin(wasm: pathlib.Path, stdin_text: str | None) -> str:
             stdin_opt = "" if stdin_text is None else f", stdin: {json.dumps(stdin_text)}"
             script = f"""
@@ -399,6 +451,31 @@ process.stdout.write(out);
         assert bytes_host == bytes_ref, f"bytes_io host mismatch:\nGOT:{bytes_host!r}\nEXP:{bytes_ref!r}"
         assert bytes_browser == bytes_ref, f"bytes_io browser mismatch:\nGOT:{bytes_browser!r}\nEXP:{bytes_ref!r}"
 
+        # 2b. host.mjs must honor options.onStdout even without options.onDiagnostic (#579)
+        captured_bytes, leaked_bytes = run_host_on_stdout(bytes_wasm, bytes_input)
+        assert leaked_bytes == "", f"host.mjs leaked stdout when onStdout was set: {leaked_bytes!r}"
+        assert captured_bytes == bytes_ref, f"host.mjs onStdout mismatch:\nGOT:{captured_bytes!r}\nEXP:{bytes_ref!r}"
+
+        # 2c. host.mjs CLI write_partial / write_bytes / write_line ordering (#579)
+        order_fab, order_wasm = compile_src(
+            "stdout_order",
+            '+++ toml\nlocale = "en"\n\n+++ faber\nimport from "norma:console"\n\n'
+            'main {\n'
+            '    let list<b8> b_tag ← [66, 58]\n'
+            '    for exclusive 20 let i {\n'
+            '        console.write_partial("P:§|"(i))\n'
+            '        console.write_bytes(b_tag)\n'
+            '        console.write_line("§"(i))\n'
+            '    }\n'
+            '}\n',
+        )
+        order_ref = subprocess.run([FABER, "run", str(order_fab)], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        order_cli = run_cli(order_wasm, "").stdout
+        order_cap, order_leaked = run_host_on_stdout(order_wasm)
+        assert order_cli == order_ref, f"stdout_order CLI mismatch:\nGOT:{order_cli!r}\nEXP:{order_ref!r}"
+        assert order_leaked == "", f"stdout_order leaked stdout when onStdout was set: {order_leaked!r}"
+        assert order_cap == order_ref, f"stdout_order onStdout mismatch:\nGOT:{order_cap!r}\nEXP:{order_ref!r}"
+
         # 3. write_partial without trailing newline + console.err ⇇ goes to stderr
         partial_fab, partial_wasm = compile_src(
             "partial_io",
@@ -415,6 +492,9 @@ process.stdout.write(out);
         assert partial_cli.stdout == partial_ref == "alpha-beta", f"partial_io mismatch:\nGOT:{partial_cli.stdout!r}\nEXP:{partial_ref!r}"
         assert partial_cli.stderr == "warn-msg\n", f"console.err stderr mismatch: {partial_cli.stderr!r}"
         assert run_browser_stdin(partial_wasm, "") == "alpha-beta"
+        partial_cap, partial_leaked = run_host_on_stdout(partial_wasm)
+        assert partial_leaked == "", f"partial_io leaked stdout when onStdout was set: {partial_leaked!r}"
+        assert partial_cap == "alpha-beta", f"partial_io onStdout mismatch: {partial_cap!r}"
 
         # 4. TTY predicates + tty_size + tty_raw + tty_key
         tty_fab, tty_wasm = compile_src(
@@ -2288,7 +2368,7 @@ def test_extra_types_corpus():
     corpus_root = WASM_DIR.parent.parent / "corpus"
     cases = [
         ("reference/keyword/iuncta/labeled-elements.fab", "native"),
-        ("behavior/tuple-display/a-tuple-prints-with-typed-elements/main.fab", "native"),
+        ("behavior/tuple-display/a-tuple-prints-with-typed-elements/main.fab", "refuse_decimal"),
         ("reference/type/complex/complex.fab", "native"),
         ("reference/concept/queue-stack/conversio-from-list.fab", "native"),
         ("behavior/queue-stack/queue-iteration-is-fifo-and-stack-iteration-is-top-first-lifo/main.fab", "native"),
@@ -2302,6 +2382,19 @@ def test_extra_types_corpus():
             fab = corpus_root / rel_path
             hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
             em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            if mode == "refuse_decimal":
+                assert em.returncode == 2, f"expected exit 2 for {rel_path}, got {em.returncode}"
+                refusal = json.loads(em.stderr.decode().strip().splitlines()[-1])
+                assert refusal["kind"] == "refusal", (rel_path, refusal)
+                assert refusal["target"] == "wasm", (rel_path, refusal)
+                assert refusal["issue"] == "wasm_unsupported_type_not_yet", (rel_path, refusal)
+                assert refusal["category"] == "not_yet", (rel_path, refusal)
+                check_refusal_category(refusal)
+                print(
+                    f"[PASS] extra-types/{rel_path} refused cleanly "
+                    f"(exit 2, issue={refusal['issue']}, category={refusal['category']})"
+                )
+                continue
             if em.returncode != 0:
                 raise RuntimeError(f"emit failed for {rel_path}: rc={em.returncode}\n{em.stderr.decode()}")
 

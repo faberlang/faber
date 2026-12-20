@@ -249,6 +249,27 @@ fn stage_and_import_alignment(string repo_root, string work_dir, string faber_bi
     require_true(gen_text.contains("trapping<u32>"), "generated code uses trapping<u32>")
     require_true(gen_text.contains("trapping<u64>"), "generated code uses trapping<u64>")
     require_true(gen_text.contains("remainder by zero"), "generated code has remainder by zero guard")
+    let string rep_raw ← read_text(fs.join([pkg_dest, "import-report.json"]))
+
+    do {
+        let json rep_doc ← json.parse(rep_raw)
+        let value rep_val ← rep_doc ↦ value
+        let value adm_val ← value.get(rep_val, "admission")
+        require_true(value.get(adm_val, "admitted") ↦ bool ⊥ false, "import-report.json admission.admitted is true")
+    }
+    catch err {
+        panic "failed to parse import-report.json: §"(err)
+    }
+
+    let string reg_driver ← fs.join([stage_src, "regression_589.fab"])
+    let string reg_code ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:fs"↵import from "norma:json" let json_codec↵import from "norma:value"↵import from "./alignment_import"↵import from "./index"↵import from "./naming"↵↵fn parse_val(string raw) → value {↵    do {↵        let json d ← json_codec.parse(raw)↵        return d ↦ value↵    }↵    catch err {↵        panic "parse failed: §"(err)↵    }↵}↵↵fn req_true(bool c, string msg) → void {↵    if ¬ c then panic "REG589 FAIL: §"(msg)↵}↵↵fn run_align_doc(string raw) → alignment_import.AlignFnResult {↵    let value doc ← parse_val(raw)↵    let index.DeclIndex di ← index.build_index(doc)↵    let naming.ItemNameTable names ← naming.allocate_item_names(di, ["fun:0"], "en")↵    return alignment_import.lower_alignment_function(doc, di, names, "fun:0", true, "en")↵}↵↵main {↵    let string u32_ty ← «{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}»↵    let string bool_ty ← «{"Untagged":{"Scalar":"Bool"}}»↵    # 1. Object-kind on_unwind (Drop) must be refused with nontrivial_unwind↵    let string obj_unwind ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["f",0]},"parent":null}}},"signature":{"inputs":[§,§],"output":§},"generics":{},"body":{"Structured":{"locals":{"arg_count":2,"locals":[{"index":0,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§},{"index":3,"ty":§}]},"body":{"statements":[{"kind":{"Assert":{"assert":{"cond":{"Move":{"kind":{"Local":1},"ty":§}},"expected":false,"check_kind":{"RemainderByZero":{}}},"on_failure":"Panic","on_unwind":{"statements":[{"kind":{"Drop":{"kind":{"Local":1}}}}]}}}},{"kind":"Return"}]}}}}}]}}»(u32_ty, u32_ty, u32_ty, u32_ty, u32_ty, u32_ty, bool_ty, bool_ty)↵    let alignment_import.AlignFnResult r1 ← run_align_doc(obj_unwind)↵    req_true(¬ r1.ok and r1.error ≢ null and r1.error.reason ≡ "nontrivial_unwind", "object-kind on_unwind Drop refused with nontrivial_unwind")↵    # 2. Malformed on_unwind (missing statements) must be refused with nontrivial_unwind↵    let string bad_unwind ← obj_unwind.replace(«{"statements":[{"kind":{"Drop":{"kind":{"Local":1}}}}]}», «{"bad":true}»)↵    let alignment_import.AlignFnResult r2 ← run_align_doc(bad_unwind)↵    req_true(¬ r2.ok and r2.error ≢ null and r2.error.reason ≡ "nontrivial_unwind", "malformed on_unwind refused with nontrivial_unwind")↵    # 3. Branch-local RemainderByZero assert in then-arm must NOT leak to else-arm or join↵    let string leak_doc ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["f",0]},"parent":null}}},"signature":{"inputs":[§,§],"output":§},"generics":{},"body":{"Structured":{"locals":{"arg_count":2,"locals":[{"index":0,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§},{"index":3,"ty":§}]},"body":{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":§},{"BinaryOp":["Eq",{"Copy":[{"kind":{"Local":2},"ty":§},{}]},{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["U32","0"]}},"ty":§}}}]}]}},{"kind":{"Switch":{"data":{"scrutinee":{"Value":{"Copy":[{"kind":{"Local":3},"ty":§},{}]}},"branches":[[{"Untagged":{"kind":{"Bool":true},"ty":§}},0]],"fallback":1},"branches":[{"statements":[{"kind":{"Assert":{"assert":{"cond":{"Copy":[{"kind":{"Local":3},"ty":§},{}]},"expected":false,"check_kind":{"RemainderByZero":{}}},"on_failure":"Panic","on_unwind":{"statements":[{"kind":"UnwindResume"}]}}}}]},{"statements":[{"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"BinaryOp":["Rem",{"Copy":[{"kind":{"Local":1},"ty":§},{}]},{"Copy":[{"kind":{"Local":2},"ty":§},{}]}]}]}}]}]}}},{"kind":"Return"}]}}}}}]}}»(u32_ty, u32_ty, u32_ty, u32_ty, u32_ty, u32_ty, bool_ty, bool_ty, u32_ty, u32_ty, bool_ty, bool_ty, bool_ty, u32_ty, u32_ty, u32_ty)↵    let alignment_import.AlignFnResult r3 ← run_align_doc(leak_doc)↵    let string r3_reason ← when r3.error ≢ null then r3.error.reason else "OK"↵    let string r3_msg ← when r3.error ≢ null then r3.error.message else ""↵    req_true(¬ r3.ok and r3_reason ≡ "unchecked_remainder_by_zero", "then-arm zero_guarded must not leak to else-arm (got §: §)"(r3_reason, r3_msg))↵    let void ? ← console.write_line("REG589 ALIGNMENT OK") ⊥ pass↵}↵»
+    write_text(reg_driver, reg_code)
+    let RunResult reg_res ← run_cmd(["fsh", reg_driver], import_stage)
+
+    if reg_res.status ≢ 0 {
+        panic "alignment regression (#589) failed (status §):\nstdout: §\nstderr: §"(reg_res.status, reg_res.stdout, reg_res.stderr)
+    }
+
     let string sum_raw ← read_text(report_out)
 
     do {
@@ -262,6 +283,7 @@ fn stage_and_import_alignment(string repo_root, string work_dir, string faber_bi
         out["report_sha256"] ← value.get(sum_val, "report_sha256")
         out["resolved_root_ids"] ← value.get(sum_val, "resolved_root_ids")
         out["discharged_panic_helpers"] ← value.get(sum_val, "discharged_panic_helpers")
+        require_true(value.get(sum_val, "admission_admitted") ↦ bool ⊥ false, "summary admission_admitted is true")
         return out
     }
     catch err {
