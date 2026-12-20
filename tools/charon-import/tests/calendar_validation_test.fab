@@ -1,0 +1,513 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end validation test suite for the complete `time-core 0.1.9` calendar
+# slice (Issue #450):
+# 1. Runs `tools/charon-import/src/calendar_import.fab` on
+#    `fixtures/charon/calendar/expanded.llbc.json` (+ provenance) with
+#    `--root time_core::util::days_in_year --export time_core::util::is_leap_year`.
+# 2. Verifies generated package structure, callee-before-caller ordering,
+#    dependency report, admission record, and upstream NOTICE digest.
+# 3. Checks the generated library (`faber check --lower`) and builds/runs a
+#    native Faber CLIF consumer (`faber build --target clif`) with `rustc`,
+#    `cargo`, and `charon` absent from PATH.
+# 4. Differentially compares ALL 20,005 required years (-10,000..=10,000 plus
+#    i32::MIN, -2,000,000,000, 2,000,000,000, i32::MAX) between a rustc-compiled
+#    reference binary and the native Faber CLIF consumer, checks 18 century /
+#    400-year / extreme boundaries against an independent Gregorian oracle, and
+#    exercises `tools/charon-diff/src/main.fab`.
+# 5. Mutated-constant negative control: mutates one translated constant
+#    (`66571993088` -> `66571993087`) in a disposable copy of the generated
+#    package, rebuilds the native CLIF consumer, and proves the comparison
+#    detects the mismatch and reports the first differing row.
+# 6. Unexpanded negative control: runs `calendar_import.fab` on
+#    `fixtures/charon/calendar/unexpanded.llbc.json` and verifies admission
+#    refusals naming both missing `core` helpers without creating `--dest`.
+
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+const int EXPECTED_ROW_COUNT = 20005
+
+const string EXPECTED_ORDER = "fun:2,fun:3,fun:1,fun:0"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+class CompareResult {
+    let bool matched
+    let int row_count
+    let int first_diff_line
+    let string first_rust
+    let string first_faber
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv, string cwd, map<string, string> env) → RunResult ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to invoke command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn run_cmd_default(list<string> argv, string cwd) → RunResult ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to invoke command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read `§`"(path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write `§`"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir `§`"(path)
+    }
+}
+
+fn cleanup_dir(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn sha256_hex(string text) → string ⇥ string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to compute SHA-256"
+    }
+}
+
+fn parse_obj(string raw, string label) → value ⇥ string {
+    let json doc ← json_codec.parse(raw.trim())
+    let value tree ← doc ↦ value
+
+    if ¬ value.is_map(tree) {
+        throw "§: expected JSON object"(label)
+    }
+
+    return tree
+}
+
+fn require_list(value obj, string key, string label) → list<value> ⇥ string {
+    let value raw ← value.get(obj, key)
+
+    if raw ⊭ list<value> {
+        throw "§: expected array at `§`"(label, key)
+    }
+
+    let list<value> out ↤ raw ⊥ []
+    return out
+}
+
+fn expect_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected §, got §"(label, expected, actual)
+    }
+}
+
+fn expect_eq_str(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected `§`, got `§`"(label, expected, actual)
+    }
+}
+
+fn build_restricted_env(string faber_bin, string fsh_bin, string tmp_dir) → map<string, string> ⇥ string {
+    let string bin_dir ← fs.join([tmp_dir, "restricted-bin"])
+    make_dir(bin_dir)
+    let string faber_link ← fs.join([bin_dir, "faber"])
+    let string fsh_link ← fs.join([bin_dir, "fsh"])
+
+    do {
+        fs.create_link(faber_bin, faber_link)
+        fs.create_link(fsh_bin, fsh_link)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create restricted PATH symlinks"
+    }
+
+    mut map<string, string> env ← empty
+    env["PATH"] ← "§:/usr/bin:/bin"(bin_dir)
+    env["HOME"] ← tmp_dir
+
+    for from ["rustc", "cargo", "charon"] let tool {
+        let RunResult probe ← run_cmd(["/usr/bin/env", "which", tool], tmp_dir, env)
+        expect_true(probe.status ≢ 0, "tool absent from restricted PATH: " + tool)
+    }
+
+    return env
+}
+
+fn copy_generated_package(string src_pkg, string dst_pkg) → void ⇥ string {
+    make_dir(dst_pkg)
+    make_dir(fs.join([dst_pkg, "src"]))
+    make_dir(fs.join([dst_pkg, "src/adapters"]))
+    write_text(fs.join([dst_pkg, "faber.toml"]), read_text(fs.join([src_pkg, "faber.toml"])))
+    write_text(fs.join([dst_pkg, "src/generated.fab"]), read_text(fs.join([src_pkg, "src/generated.fab"])))
+    write_text(fs.join([dst_pkg, "import-report.json"]), read_text(fs.join([src_pkg, "import-report.json"])))
+}
+
+fn rust_reference_source() → string {
+    return «use std::io::{self, Write};↵↵#[inline]↵const fn is_leap_year(year: i32) -> bool {↵    let factor = if year % 25 == 0 { 15 } else { 3 };↵    year & factor == 0↵}↵↵#[inline]↵const fn days_in_year(year: i32) -> u16 {↵    if is_leap_year(year) { 366 } else { 365 }↵}↵↵fn emit_year<W: Write>(out: &mut W, year: i32) {↵    let leap = is_leap_year(year);↵    let days = days_in_year(year);↵    writeln!(out, "{}\t{}\t{}", year, leap, days).unwrap();↵}↵↵fn main() {↵    let stdout = io::stdout();↵    let mut out = io::BufWriter::new(stdout.lock());↵    for year in -10_000i32..=10_000i32 {↵        emit_year(&mut out, year);↵    }↵    for year in [i32::MIN, -2_000_000_000i32, 2_000_000_000i32, i32::MAX] {↵        emit_year(&mut out, year);↵    }↵    out.flush().unwrap();↵}↵»
+}
+
+fn faber_consumer_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "time-core-calendar:generated" let { is_leap_year, days_in_year }↵↵fn emit_year(i32 year) → void {↵    let bool leap ← is_leap_year(year)↵    let u16 days ← days_in_year(year)↵    console.out ⇇ "§\t§\t§\n"(year, leap, days)↵}↵↵main {↵    for range -10000 … 10000 let y {↵        let i32 year ↤ y↵        emit_year(year)↵    }↵    let list<i32> extremes ← [-2147483648, -2000000000, 2000000000, 2147483647]↵    for from extremes let year {↵        emit_year(year)↵    }↵}↵»
+}
+
+fn faber_consumer_manifest() → string {
+    return «[package]↵name = "calendar-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»
+}
+
+fn build_and_run_consumer(string faber_bin, string generated_pkg, string consumer_dir, string out_dir, map<string, string> restricted_env) → RunResult ⇥ string {
+    let string libhome ← fs.join([consumer_dir, "libhome"])
+    let string pkg_dst ← fs.join([libhome, "time-core-calendar"])
+    let string src_dir ← fs.join([consumer_dir, "src"])
+    make_dir(consumer_dir)
+    make_dir(libhome)
+    make_dir(src_dir)
+    copy_generated_package(generated_pkg, pkg_dst)
+    write_text(fs.join([consumer_dir, "faber.toml"]), faber_consumer_manifest())
+    write_text(fs.join([src_dir, "main.fab"]), faber_consumer_source())
+    let RunResult chk ← run_cmd([faber_bin, "check", "--lower", consumer_dir], consumer_dir, restricted_env)
+
+    if chk.status ≢ 0 {
+        throw "consumer faber check --lower failed (status §): §"(chk.status, chk.stderr + chk.stdout)
+    }
+
+    let RunResult bld ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", out_dir, consumer_dir], consumer_dir, restricted_env)
+
+    if bld.status ≢ 0 {
+        throw "consumer faber build --target clif failed (status §): §"(bld.status, bld.stderr + bld.stdout)
+    }
+
+    let string bin_path ← fs.join([out_dir, "calendar-consumer"])
+    expect_true(fs.exists(bin_path), "native CLIF consumer binary exists")
+    return run_cmd([bin_path], consumer_dir, restricted_env)
+}
+
+fn split_nonempty_lines(string text) → list<string> {
+    mut list<string> out ← []
+
+    for from text.split("\n") let line {
+        let string cleaned ← line.trim()
+
+        if cleaned.length() ≻ 0 {
+            out.append(cleaned)
+        }
+    }
+
+    return out
+}
+
+fn compare_outputs(string rust_stdout, string faber_stdout) → CompareResult {
+    let list<string> r_lines ← split_nonempty_lines(rust_stdout)
+    let list<string> f_lines ← split_nonempty_lines(faber_stdout)
+    let int limit ← r_lines.length() ⊓ f_lines.length()
+
+    for exclusive limit let i {
+        if r_lines[i] ≢ f_lines[i] {
+            return CompareResult { matched ← false, row_count ← limit, first_diff_line ← i + 1, first_rust ← r_lines[i], first_faber ← f_lines[i] }
+        }
+    }
+
+    if r_lines.length() ≢ f_lines.length() {
+        let string r_extra ← when r_lines.length() ≻ limit then r_lines[limit] else "<eof>"
+        let string f_extra ← when f_lines.length() ≻ limit then f_lines[limit] else "<eof>"
+        return CompareResult { matched ← false, row_count ← limit, first_diff_line ← limit + 1, first_rust ← r_extra, first_faber ← f_extra }
+    }
+
+    return CompareResult { matched ← true, row_count ← r_lines.length(), first_diff_line ← 0, first_rust ← "", first_faber ← "" }
+}
+
+fn independent_gregorian_leap(int year) → bool {
+    if year % 400 ≡ 0 then return true
+
+    if year % 100 ≡ 0 then return false
+
+    return year % 4 ≡ 0
+}
+
+fn verify_independent_boundaries(string faber_stdout) → int ⇥ string {
+    mut map<string, string> row_by_year ← empty
+
+    for from split_nonempty_lines(faber_stdout) let line {
+        let list<string> cols ← line.split("\t")
+
+        if cols.length() ≢ 3 {
+            throw "malformed tabular row: `§`"(line)
+        }
+
+        row_by_year[cols[0]] ← line
+    }
+
+    let list<int> boundaries ← [-2147483648, -2000000000, -2000, -1900, -400, -100, 0, 100, 400, 1600, 1700, 1800, 1900, 2000, 2100, 2400, 2000000000, 2147483647]
+
+    for from boundaries let y {
+        let string key ← "§"(y)
+        expect_true(row_by_year.has(key), "boundary year present: " + key)
+        let bool leap ← independent_gregorian_leap(y)
+        let int days ← when leap then 366 else 365
+        let string expected_row ← "§\t§\t§"(y, leap, days)
+        expect_eq_str(row_by_year[key], expected_row, "independent Gregorian oracle for year " + key)
+    }
+
+    return boundaries.length()
+}
+
+fn verify_report_and_notice(string pkg_dir, string notice_path) → void ⇥ string {
+    let string report_text ← read_text(fs.join([pkg_dir, "import-report.json"]))
+    let string gen_text ← read_text(fs.join([pkg_dir, "src/generated.fab"]))
+    let string notice_text ← read_text(notice_path)
+    let value rep ← parse_obj(report_text, "import-report.json")
+    let value adm ← value.get(rep, "admission")
+    expect_true(value.get(adm, "admitted") ↦ bool ⊥ false, "report admission.admitted")
+    let value deps ← value.get(rep, "dependencies")
+    expect_true(value.get(deps, "complete") ↦ bool ⊥ false, "report dependencies.complete")
+    let value counts ← value.get(deps, "counts")
+    expect_eq_int(value.get(counts, "body") ↦ int ⊥ -1, 4, "report dependencies.counts.body")
+    expect_eq_int(value.get(counts, "blocker") ↦ int ⊥ -1, 0, "report dependencies.counts.blocker")
+    let list<value> unresolved ← require_list(rep, "unresolved_items", "import-report.json")
+    expect_eq_int(unresolved.length(), 0, "report unresolved_items count")
+    let value src ← value.get(rep, "source")
+    expect_eq_str(value.require_string(src, "source_id"), "time_core@0.1.9", "report source.source_id")
+    expect_eq_str(value.require_string(src, "notice_file"), "NOTICE", "report source.notice_file")
+    expect_eq_str(value.require_string(src, "notice_sha256"), sha256_hex(notice_text), "report source.notice_sha256 matches NOTICE")
+    expect_true(gen_text.contains("fn unsigned_abs("), "generated contains unsigned_abs")
+    expect_true(gen_text.contains("fn wrapping_mul("), "generated contains wrapping_mul")
+    expect_true(gen_text.contains("fn is_leap_year("), "generated contains is_leap_year")
+    expect_true(gen_text.contains("fn days_in_year("), "generated contains days_in_year")
+    expect_true(¬ gen_text.contains("extern"), "generated has no extern Rust dependency")
+    expect_true(¬ gen_text.contains("cargo"), "generated has no cargo reference")
+}
+
+fn verify_charon_diff_protocol(string fsh_bin, string repo_root, string tmp_dir) → void ⇥ string {
+    let string diff_entry ← fs.join([repo_root, "tools/charon-diff/src/main.fab"])
+    let string rust_drv ← fs.join([tmp_dir, "diff-rust-driver.rs"])
+    let string faber_drv ← fs.join([tmp_dir, "diff-faber-driver.fab"])
+    let string cases_json ← fs.join([tmp_dir, "diff-cases.json"])
+    let string report_json ← fs.join([tmp_dir, "diff-report.json"])
+    write_text(rust_drv, rust_reference_source())
+    let string pkg_src ← read_text(fs.join([tmp_dir, "time-core-calendar/src/generated.fab"]))
+    let string header_marker ← "+++ faber\n"
+    let string body_with_import ← pkg_src.replace(header_marker, header_marker + «import from "norma:console"↵↵»)
+    let string driver_tail ← "\n\nfn emit_year(i32 year) → void {\n    let bool leap ← is_leap_year(year)\n    let u16 days ← days_in_year(year)\n    console.out ⇇ \"§\\t§\\t§\\n\"(year, leap, days)\n}\n\nmain {\n    for range -10000 … 10000 let y {\n        let i32 year ↤ y\n        emit_year(year)\n    }\n    let list<i32> extremes ← [-2147483648, -2000000000, 2000000000, 2147483647]\n    for from extremes let year {\n        emit_year(year)\n    }\n}\n"
+    let string driver_body ← body_with_import + driver_tail
+    write_text(faber_drv, driver_body)
+    let RunResult rust_chk ← run_cmd_default(["rustc", rust_drv, "-o", fs.join([tmp_dir, "diff-rust-bin"])], tmp_dir)
+    expect_eq_int(rust_chk.status, 0, "charon-diff rust driver compile")
+    let RunResult rust_run ← run_cmd_default([fs.join([tmp_dir, "diff-rust-bin"])], tmp_dir)
+    expect_eq_int(rust_run.status, 0, "charon-diff rust driver run")
+    mut map<string, value> case_obj ← empty
+    case_obj["case_id"] ← "calendar-20005" ↦ value
+    let list<value> empty_args ← []
+    case_obj["args"] ← empty_args ↦ value
+    case_obj["stdin"] ← "" ↦ value
+    mut map<string, value> exp_obj ← empty
+    exp_obj["kind"] ← "ok" ↦ value
+    exp_obj["value"] ← rust_run.stdout ↦ value
+    case_obj["expected"] ← exp_obj ↦ value
+    mut map<string, value> manifest ← empty
+    manifest["schema_version"] ← 1 ↦ value
+    manifest["default_timeout_ms"] ← 10000 ↦ value
+    manifest["cases"] ← [case_obj ↦ value] ↦ value
+    let value mv ← manifest ↦ value
+    let json doc ↤ mv
+    write_text(cases_json, json_codec.stringify(doc))
+    let RunResult diff_res ← run_cmd_default([fsh_bin, diff_entry, "--cases", cases_json, "--rust-driver", rust_drv, "--faber-driver", faber_drv, "--report", report_json], repo_root)
+
+    if diff_res.status ≢ 0 {
+        throw "charon-diff 20,005-row comparison failed (status §): § §"(diff_res.status, diff_res.stdout, diff_res.stderr)
+    }
+
+    expect_true(diff_res.stdout.contains("charon-diff PASS:"), "charon-diff summary PASS")
+}
+
+fn verify_mutated_constant_control(string faber_bin, string generated_pkg, string rust_stdout, string tmp_dir, map<string, string> restricted_env) → CompareResult ⇥ string {
+    let string mut_pkg ← fs.join([tmp_dir, "mutated-calendar-pkg"])
+    copy_generated_package(generated_pkg, mut_pkg)
+    let string gen_path ← fs.join([mut_pkg, "src/generated.fab"])
+    let string orig_src ← read_text(gen_path)
+    expect_true(orig_src.contains("66571993088"), "original generated source contains 66571993088")
+    let string mutated_src ← orig_src.replace("66571993088", "66571993087")
+    write_text(gen_path, mutated_src)
+    let string mut_consumer ← fs.join([tmp_dir, "mutated-consumer"])
+    let string mut_out ← fs.join([tmp_dir, "mutated-consumer-out"])
+    let RunResult mut_run ← build_and_run_consumer(faber_bin, mut_pkg, mut_consumer, mut_out, restricted_env)
+    expect_eq_int(mut_run.status, 0, "mutated consumer ran cleanly")
+    let CompareResult cmp ← compare_outputs(rust_stdout, mut_run.stdout)
+    expect_true(¬ cmp.matched, "mutated constant MUST be detected as mismatch")
+    expect_true(cmp.first_diff_line ≻ 0, "mutated constant reports first differing row")
+    return cmp
+}
+
+fn verify_unexpanded_control(string fsh_bin, string importer_entry, string unexp_llbc, string unexp_prov, string tmp_dir) → void ⇥ string {
+    let string unexp_dest ← fs.join([tmp_dir, "unexpanded-out"])
+    let RunResult res ← run_cmd_default([fsh_bin, importer_entry, "--input", unexp_llbc, "--record", unexp_prov, "--root", "time_core::util::days_in_year", "--dest", unexp_dest], tmp_dir)
+    expect_eq_int(res.status, 65, "unexpanded fixture exits 65")
+    expect_true(¬ fs.exists(unexp_dest) and ¬ fs.is_symlink(unexp_dest), "unexpanded fixture leaves no partial output package")
+    let value obj ← parse_obj(res.stderr, "unexpanded stderr JSON")
+    expect_true(¬ (value.get(obj, "ok") ↦ bool ⊥ true), "unexpanded ok is false")
+    let list<value> diags ← require_list(obj, "diagnostics", "unexpanded diagnostics")
+    expect_true(diags.length() ≽ 2, "unexpanded emits diagnostics for both missing core helpers")
+    expect_true(res.stderr.contains("core::num::Impl::unsigned_abs"), "unexpanded diagnostic names unsigned_abs")
+    expect_true(res.stderr.contains("core::num::Impl::wrapping_mul"), "unexpanded diagnostic names wrapping_mul")
+    expect_true(res.stderr.contains("opaque_foreign_call"), "unexpanded diagnostic reports opaque_foreign_call")
+}
+
+fn run_all(string repo_root) → void ⇥ string {
+    let string faber_bin ← find_binary("faber")
+    let string fsh_bin ← find_binary("fsh")
+    let string rustc_bin ← find_binary("rustc")
+    let string importer_entry ← fs.join([repo_root, "tools/charon-import/src/calendar_import.fab"])
+    let string exp_llbc ← fs.join([repo_root, "fixtures/charon/calendar/expanded.llbc.json"])
+    let string exp_prov ← fs.join([repo_root, "fixtures/charon/calendar/expanded.provenance.json"])
+    let string unexp_llbc ← fs.join([repo_root, "fixtures/charon/calendar/unexpanded.llbc.json"])
+    let string unexp_prov ← fs.join([repo_root, "fixtures/charon/calendar/unexpanded.provenance.json"])
+    let string notice_path ← fs.join([repo_root, "fixtures/charon/calendar/NOTICE"])
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-calendar-val-§"(process.pid())])
+    cleanup_dir(tmp_dir)
+    make_dir(tmp_dir)
+
+    do {
+        let map<string, string> restricted_env ← build_restricted_env(faber_bin, fsh_bin, tmp_dir)
+        let string pkg_dir ← fs.join([tmp_dir, "time-core-calendar"])
+        let RunResult imp_res ← run_cmd([fsh_bin, importer_entry, "--input", exp_llbc, "--record", exp_prov, "--root", "time_core::util::days_in_year", "--export", "time_core::util::is_leap_year", "--package-name", "time-core-calendar", "--faber-bin", faber_bin, "--dest", pkg_dir], repo_root, restricted_env)
+
+        if imp_res.status ≢ 0 {
+            throw "calendar_import expanded failed (status §): §"(imp_res.status, imp_res.stderr + imp_res.stdout)
+        }
+
+        let value imp_obj ← parse_obj(imp_res.stdout, "calendar_import stdout")
+        expect_true(value.get(imp_obj, "ok") ↦ bool ⊥ false, "calendar_import ok")
+        let list<value> order_vals ← require_list(imp_obj, "ordered_typed_ids", "ordered_typed_ids")
+        mut list<string> order_strs ← []
+
+        for from order_vals let v {
+            order_strs.append(v ↦ string ⊥ "")
+        }
+
+        expect_eq_str(order_strs.join(","), EXPECTED_ORDER, "callee-before-caller order")
+        verify_report_and_notice(pkg_dir, notice_path)
+        let string rust_src ← fs.join([tmp_dir, "rust_ref.rs"])
+        let string rust_bin ← fs.join([tmp_dir, "rust_ref"])
+        write_text(rust_src, rust_reference_source())
+        let RunResult rust_bld ← run_cmd_default([rustc_bin, rust_src, "-o", rust_bin], tmp_dir)
+        expect_eq_int(rust_bld.status, 0, "rustc compile reference binary")
+        let RunResult rust_run ← run_cmd_default([rust_bin], tmp_dir)
+        expect_eq_int(rust_run.status, 0, "run rust reference binary")
+        let string consumer_dir ← fs.join([tmp_dir, "consumer"])
+        let string consumer_out ← fs.join([tmp_dir, "consumer-out"])
+        let RunResult faber_run ← build_and_run_consumer(faber_bin, pkg_dir, consumer_dir, consumer_out, restricted_env)
+        expect_eq_int(faber_run.status, 0, "native CLIF consumer exit status")
+        let CompareResult cmp ← compare_outputs(rust_run.stdout, faber_run.stdout)
+
+        if ¬ cmp.matched {
+            throw "20,005-row mismatch at line §: rust=§ faber=§"(cmp.first_diff_line, cmp.first_rust, cmp.first_faber)
+        }
+
+        expect_eq_int(cmp.row_count, EXPECTED_ROW_COUNT, "full 20,005-row count matched")
+        let int boundary_count ← verify_independent_boundaries(faber_run.stdout)
+        verify_charon_diff_protocol(fsh_bin, repo_root, tmp_dir)
+        let CompareResult mut_cmp ← verify_mutated_constant_control(faber_bin, pkg_dir, rust_run.stdout, tmp_dir, restricted_env)
+        verify_unexpanded_control(fsh_bin, importer_entry, unexp_llbc, unexp_prov, tmp_dir)
+        console.out ⇇ "PASS calendar_validation: order=§ rows=§ boundaries=§ mutated_first_diff=line § (rust=«§» vs faber=«§») unexpanded=refused(2)\n"(EXPECTED_ORDER, cmp.row_count, boundary_count, mut_cmp.first_diff_line, mut_cmp.first_rust, mut_cmp.first_faber)
+        cleanup_dir(tmp_dir)
+    }
+    catch err {
+        cleanup_dir(tmp_dir)
+        throw err
+    }
+}
+
+main {
+    let string repo_root ← process.cwd()
+
+    do {
+        run_all(repo_root)
+    }
+    catch err {
+        let void ? ← console.warn_line("FAIL calendar_validation: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+}

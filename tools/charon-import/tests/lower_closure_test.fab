@@ -1,0 +1,234 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end verification for statically resolved noncapturing closure lowering (Issue #467).
+# Stages `tools/charon-import/src/*.fab` into a temp directory to avoid parent imports (E0570),
+# then executes a driver verifying:
+#   1. Positive noncapturing closure import -> standalone verified Faber lib -> zero runtime dispatch
+#      -> live `rustc` vs native Faber CLIF parity across [-10, 0, 1, 7, 42, 100].
+#   2. Negative escaping mutable capture fixture -> named refusal (`escaping_mutable_capture`)
+#      and ZERO partial package written to `--dest`.
+#   3. Extra-environment-field control (positive fixture with 1 captured `i32` field added)
+#      -> named refusal (`non_empty_closure_env`) and ZERO partial package written to `--dest`.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+fn die(string msg) → never {
+    do {
+        console.warn_line("FAIL lower_closure_test: §"(msg))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(1)
+}
+
+fn cleanup_dir(string dir) → void {
+    do {
+        if fs.exists(dir) then fs.remove_tree(dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn run_capture(list<string> argv, string cwd) → value {
+    do {
+        let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd }
+        return process.capture_with(argv, opts)
+    }
+    catch err {
+        die("failed to run §: §"(argv.join(" "), err))
+    }
+}
+
+fn stage_sources(string src_dir, string stage_dir) → void {
+    do {
+        fs.create_dir(stage_dir)
+        let list<string> entries ← fs.list_dir(src_dir)
+
+        for from entries let name {
+            if name.ends_with(".fab") {
+                let string src_file ← fs.join([src_dir, name])
+                let string dst_file ← fs.join([stage_dir, name])
+                let string text ← fs.read_file<string>(src_file)
+                fs.write_file(dst_file, text)
+            }
+        }
+    }
+    catch err {
+        die("failed to stage sources: §"(err))
+    }
+}
+
+fn driver_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:fs"↵import from "norma:json" let json_codec↵import from "norma:process"↵import from "norma:value"↵import from "./admit"↵import from "./diagnostic"↵import from "./index"↵import from "./lower_closure"↵import from "./reach"↵import from "./validate"↵↵fn fail(string msg) → never {↵    do {↵        console.warn_line("DRIVER FAIL: §"(msg))↵    }↵    catch err {↵        let _ ? ← err↵    }↵    process.exit_process(1)↵}↵↵fn inject_extra_env_field(string src_llbc, string dst_llbc) → void {↵    do {↵        let string raw ← fs.read_file<string>(src_llbc)↵        let json doc ← json_codec.parse(raw)↵        let value root ↤ doc↵        let value translated ← value.get(root, "translated")↵        let value type_decls ← value.get(translated, "type_decls")↵        let list<value> td_list ↤ type_decls ⊥ []↵        mut bool patched ← false↵        mut list<value> next_tds ← []↵↵        for from td_list let entry {↵            let value ok_val ← value.get(entry, "Ok")↵            if ok_val ⊨ map<string, value> {↵                let value def_id_v ← value.get(ok_val, "def_id")↵                let int did ← when def_id_v ⊨ int then def_id_v ↦ int ⊥ -1 else -1↵                if did ≡ 1 {↵                    mut map<string, value> extra_field ← empty↵                    extra_field["name"] ← "_0" ↦ value↵                    extra_field["is_positional"] ← true ↦ value↵                    mut map<string, value> signed_i32 ← empty↵                    signed_i32["Signed"] ← "I32" ↦ value↵                    mut map<string, value> int_obj ← empty↵                    int_obj["Integer"] ← signed_i32 ↦ value↵                    mut map<string, value> scalar_obj ← empty↵                    scalar_obj["Scalar"] ← int_obj ↦ value↵                    extra_field["ty"] ← scalar_obj ↦ value↵↵                    mut list<value> fields ← []↵                    fields.append(extra_field ↦ value)↵                    mut map<string, value> kind_obj ← empty↵                    kind_obj["Struct"] ← fields ↦ value↵↵                    let map<string, value> ok_map ↤ ok_val ⊥ empty↵                    mut map<string, value> next_ok ← empty↵                    for from ok_map.keys() let k {↵                        if k ≡ "kind" {↵                            next_ok["kind"] ← kind_obj ↦ value↵                        }↵                        else {↵                            next_ok[k] ← ok_map[k]↵                        }↵                    }↵↵                    mut map<string, value> wrapped ← empty↵                    wrapped["Ok"] ← next_ok ↦ value↵                    next_tds.append(wrapped ↦ value)↵                    patched ← true↵                    continue↵                }↵            }↵            next_tds.append(entry)↵        }↵↵        if ¬ patched then fail("failed to patch type:1 closure struct in synthetic control")↵↵        let map<string, value> t_map ↤ translated ⊥ empty↵        mut map<string, value> next_t ← empty↵        for from t_map.keys() let k {↵            if k ≡ "type_decls" {↵                next_t["type_decls"] ← next_tds ↦ value↵            }↵            else {↵                next_t[k] ← t_map[k]↵            }↵        }↵↵        let map<string, value> r_map ↤ root ⊥ empty↵        mut map<string, value> next_r ← empty↵        for from r_map.keys() let k {↵            if k ≡ "translated" {↵                next_r["translated"] ← next_t ↦ value↵            }↵            else {↵                next_r[k] ← r_map[k]↵            }↵        }↵↵        let json out_doc ↤ next_r ↦ value↵        fs.write_file(dst_llbc, json_codec.stringify(out_doc))↵    }↵    catch err {↵        fail("inject_extra_env_field failed: §"(err))↵    }↵}↵↵fn check_admit_report(string llbc_path, string record_path, string root_sel) → void {↵    let validate.ValidationResult checked ← validate.validate_inputs(llbc_path, record_path, [root_sel], validate.DEFAULT_MAX_BYTES, validate.DEFAULT_MAX_DEPTH)↵    if checked.llbc_tree ≡ null then fail("validate returned null tree")↵    let index.DeclIndex di ← index.build_index(checked.llbc_tree)↵    let index.RootResolution rr ← index.resolve_roots(di, [root_sel])↵    let reach.ReachGraph g ← reach.trace_reachable(checked.llbc_tree, di, rr.resolved_ids)↵    let admit.AdmissionReport rep ← admit.admit_reachable(checked.llbc_tree, di, g, lower_closure.noncapturing_closure_policy())↵    do {↵        console.write_line("ADMIT admitted=§ refusals=§"(rep.admitted, rep.refusals.length()))↵        for from rep.refusals let r {↵            console.write_line("  refusal: item=§ op=§ reason=§ msg=§"(r.item_path, r.operation, r.reason, r.message))↵        }↵    }↵    catch err {↵        let _ ? ← err↵    }↵}↵↵main {↵    let list<string> args ← process.argv()↵    if args.length() ≺ 5 then fail("driver expects: <pos_llbc> <pos_record> <neg_llbc> <work_dir>")↵    let string pos_llbc ← args[0]↵    let string pos_record ← args[1]↵    let string neg_llbc ← args[2]↵    let string work_dir ← args[3]↵    let string faber_bin ← args[4]↵↵    check_admit_report(pos_llbc, pos_record, "charon_closures_fixture::double_plus_one_twice")↵↵    # 1. Positive noncapturing closure import↵    let string pos_dest ← fs.join([work_dir, "pos-pkg"])↵    let lower_closure.ClosureImportResult pos_res ← lower_closure.import_noncapturing_closure(pos_llbc, pos_record, pos_dest, "charon-closure-demo", "charon_closures_fixture::double_plus_one_twice", faber_bin)↵    if ¬ pos_res.ok {↵        let string r ← when pos_res.error ≢ null then pos_res.error.reason else "unknown"↵        let string m ← when pos_res.error ≢ null then pos_res.error.message else ""↵        fail("positive import failed: reason=§ msg=§"(r, m))↵    }↵    if pos_res.closures.length() ≢ 1 then fail("expected 1 resolved closure, got §"(pos_res.closures.length()))↵    let lower_closure.ClosureIdentity cid ← pos_res.closures[0]↵    if ¬ cid.is_empty_env or cid.field_count ≢ 0 then fail("resolved closure was not zero-env")↵    if ¬ pos_res.faber_source.contains("double_plus_one_twice") then fail("missing exported root function")↵    let list<string> src_lines ← pos_res.faber_source.split("\n")↵    for from src_lines let sl {↵        let string trimmed ← sl.trim()↵        if trimmed.starts_with("#") then continue↵        if trimmed.contains("vtable") or trimmed.contains("dispatch") or trimmed.contains("fn_ptr") or trimmed.contains("{closure}") or trimmed.contains("call_mut") or trimmed.contains("&mut") then fail("unexpected runtime dispatch marker in generated code line: §"(trimmed))↵    }↵    do {↵        console.write_line("POSITIVE OK: closure_type=§ call_fun=§ exported=§"(cid.type_path, cid.call_path, pos_res.exported_names.join(",")))↵        console.write_line("GENERATED_PATH=§"(pos_res.generated_path))↵    }↵    catch err {↵        let _ ? ← err↵    }↵↵    # 2. Negative escaping mutable capture fixture↵    let string neg_dest ← fs.join([work_dir, "neg-escaping-pkg"])↵    let lower_closure.ClosureImportResult neg_res ← lower_closure.import_noncapturing_closure(neg_llbc, null, neg_dest, "charon-closure-neg", "charon_closures_fixture::escaping_mutable_capture", faber_bin)↵    if neg_res.ok then fail("escaping mutable capture fixture must be refused")↵    let diagnostic.Diagnostic ∪ none neg_err ← neg_res.error↵    if neg_err ≡ null then fail("escaping mutable capture refusal missing diagnostic")↵    if neg_err.reason ≢ lower_closure.REASON_ESCAPING_MUTABLE_CAPTURE then fail("expected escaping_mutable_capture, got §"(neg_err.reason))↵    if neg_res.exit_code ≢ diagnostic.EXIT_DATA_ERR then fail("expected exit code 65, got §"(neg_res.exit_code))↵    if fs.exists(neg_dest) then fail("partial package leaked to --dest on escaping capture refusal")↵    do {↵        console.write_line("NEGATIVE ESCAPING OK: reason=§ item=§ msg=§"(neg_err.reason, neg_err.item ⁇ "", neg_err.message))↵    }↵    catch err {↵        let _ ? ← err↵    }↵↵    # 3. Synthetic extra-environment-field control↵    let string extra_llbc ← fs.join([work_dir, "extra_env.llbc.json"])↵    inject_extra_env_field(pos_llbc, extra_llbc)↵    let string extra_dest ← fs.join([work_dir, "neg-extra-env-pkg"])↵    let lower_closure.ClosureImportResult extra_res ← lower_closure.import_noncapturing_closure(extra_llbc, null, extra_dest, "charon-closure-extra", "charon_closures_fixture::double_plus_one_twice", faber_bin)↵    if extra_res.ok then fail("extra-env-field control must be refused")↵    let diagnostic.Diagnostic ∪ none extra_err ← extra_res.error↵    if extra_err ≡ null then fail("extra-env-field control missing diagnostic")↵    if extra_err.reason ≢ lower_closure.REASON_NON_EMPTY_CLOSURE_ENV then fail("expected non_empty_closure_env, got §"(extra_err.reason))↵    if extra_res.exit_code ≢ diagnostic.EXIT_DATA_ERR then fail("expected exit code 65, got §"(extra_res.exit_code))↵    if fs.exists(extra_dest) then fail("partial package leaked to --dest on extra-env-field refusal")↵    do {↵        console.write_line("NEGATIVE EXTRA-ENV OK: reason=§ item=§ msg=§"(extra_err.reason, extra_err.item ⁇ "", extra_err.message))↵    }↵    catch err {↵        let _ ? ← err↵    }↵}↵»
+}
+
+fn rust_oracle_source() → string {
+    return «mod fixture;↵↵fn main() {↵    let inputs: [i32; 6] = [-10, 0, 1, 7, 42, 100];↵    for x in inputs {↵        println!("{} -> {}", x, fixture::double_plus_one_twice(x));↵    }↵}↵»
+}
+
+fn faber_consumer_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./generated"↵↵main {↵    let list<i32> inputs ← [-10, 0, 1, 7, 42, 100]↵    for from inputs let x {↵        let i32 y ← generated.double_plus_one_twice(x)↵        console.out ⇇ "§ -> §\n"(x, y)↵    }↵}↵»
+}
+
+main {
+    let string repo_root ← fs.resolve(".")
+    let string src_dir ← fs.join([repo_root, "tools/charon-import/src"])
+    let string pos_llbc ← fs.join([repo_root, "fixtures/charon/closures/noncapturing.llbc.json"])
+    let string pos_record ← fs.join([repo_root, "fixtures/charon/closures/provenance.json"])
+    let string neg_llbc ← fs.join([repo_root, "fixtures/charon/closures/escaping_capture.llbc.json"])
+    let string rust_lib ← fs.join([repo_root, "fixtures/charon/closures/src/lib.rs"])
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-closure-test-§"(process.pid())])
+    let string stage_dir ← fs.join([work_dir, "stage"])
+
+    cleanup_dir(work_dir)
+    stage_sources(src_dir, stage_dir)
+
+    let string driver_path ← fs.join([stage_dir, "driver.fab"])
+
+    do {
+        fs.write_file(driver_path, driver_source())
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to write driver: §"(err))
+    }
+
+    let value drv_res ← run_capture(["fsh", driver_path, pos_llbc, pos_record, neg_llbc, work_dir, "faber"], repo_root)
+    let int drv_status ← value.get(drv_res, "status") ↦ int ⊥ -1
+    let string drv_out ← value.get(drv_res, "stdout") ↦ string ⊥ ""
+    let string drv_err ← value.get(drv_res, "stderr") ↦ string ⊥ ""
+
+    if drv_status ≢ 0 {
+        cleanup_dir(work_dir)
+        die("driver failed (exit §):\nstdout: §\nstderr: §"(drv_status, drv_out, drv_err))
+    }
+
+    do {
+        console.write_line(drv_out.trim())
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    # Check generated standalone library with faber check --lower
+    let string pos_dest ← fs.join([work_dir, "pos-pkg"])
+    let string gen_path ← fs.join([pos_dest, "src/generated.fab"])
+    let value chk_res ← run_capture(["faber", "check", "--lower", pos_dest], repo_root)
+    let int chk_status ← value.get(chk_res, "status") ↦ int ⊥ -1
+
+    if chk_status ≢ 0 {
+        let string cerr ← value.get(chk_res, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("faber check --lower failed on generated pkg:\n§"(cerr))
+    }
+
+    # Print generated source for visibility
+    do {
+        let string gen_src ← fs.read_file<string>(gen_path)
+        console.write_line("--- GENERATED src/generated.fab ---")
+        console.write_line(gen_src.trim())
+        console.write_line("---------------------------------")
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to read generated.fab: §"(err))
+    }
+
+    # Build and run native Faber CLIF consumer against generated standalone library
+    let string clif_dir ← fs.join([work_dir, "clif-consumer"])
+    let string clif_gen ← fs.join([clif_dir, "generated.fab"])
+    let string clif_main ← fs.join([clif_dir, "main.fab"])
+    let string clif_out ← fs.join([clif_dir, "out"])
+    let string clif_bin ← fs.join([clif_out, "main"])
+
+    do {
+        fs.create_dir(clif_out)
+        fs.write_file(clif_gen, fs.read_file<string>(gen_path))
+        fs.write_file(clif_main, faber_consumer_source())
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to stage CLIF consumer: §"(err))
+    }
+
+    let value build_res ← run_capture(["faber", "build", "--target", "clif", "--out-dir", clif_out, clif_main], repo_root)
+    let int build_status ← value.get(build_res, "status") ↦ int ⊥ -1
+
+    if build_status ≢ 0 {
+        let string berr ← value.get(build_res, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("faber build --target clif failed:\n§"(berr))
+    }
+
+    let value fab_run ← run_capture([clif_bin], repo_root)
+    let int fab_status ← value.get(fab_run, "status") ↦ int ⊥ -1
+    let string fab_out ← (value.get(fab_run, "stdout") ↦ string ⊥ "").trim()
+
+    if fab_status ≢ 0 {
+        let string ferr ← value.get(fab_run, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("CLIF consumer failed:\n§"(ferr))
+    }
+
+    # Compile and run upstream Rust oracle with rustc
+    let string rs_dir ← fs.join([work_dir, "rs-oracle"])
+    let string rs_fixture ← fs.join([rs_dir, "fixture.rs"])
+    let string rs_main ← fs.join([rs_dir, "main.rs"])
+    let string rs_bin ← fs.join([rs_dir, "oracle"])
+
+    do {
+        fs.create_dir(rs_dir)
+        fs.write_file(rs_fixture, fs.read_file<string>(rust_lib))
+        fs.write_file(rs_main, rust_oracle_source())
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to stage Rust oracle: §"(err))
+    }
+
+    let value rc_res ← run_capture(["rustc", "--edition=2021", "-C", "overflow-checks=yes", rs_main, "-o", rs_bin], repo_root)
+    let int rc_status ← value.get(rc_res, "status") ↦ int ⊥ -1
+
+    if rc_status ≢ 0 {
+        let string rerr ← value.get(rc_res, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("rustc failed:\n§"(rerr))
+    }
+
+    let value rs_run ← run_capture([rs_bin], repo_root)
+    let int rs_status ← value.get(rs_run, "status") ↦ int ⊥ -1
+    let string rs_out ← (value.get(rs_run, "stdout") ↦ string ⊥ "").trim()
+
+    if rs_status ≢ 0 {
+        cleanup_dir(work_dir)
+        die("Rust oracle failed")
+    }
+
+    if fab_out ≢ rs_out {
+        cleanup_dir(work_dir)
+        die("Rust vs Faber CLIF mismatch!\nrustc:\n§\nfaber:\n§"(rs_out, fab_out))
+    }
+
+    do {
+        console.write_line("RUSTC == FABER CLIF PARITY OK:")
+        console.write_line(fab_out)
+        console.write_line("PASS: lower_closure_test")
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    cleanup_dir(work_dir)
+}

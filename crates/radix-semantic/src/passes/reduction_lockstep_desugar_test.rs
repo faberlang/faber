@@ -265,6 +265,7 @@ fn kernel_coordinates_use_i32() {
         is_pure: false,
         is_readonly: false,
         is_static: false,
+        is_arena: false,
         is_kernel: true,
         test: None,
         field_walk_template: false,

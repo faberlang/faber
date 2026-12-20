@@ -1464,8 +1464,13 @@ impl Parser {
 
     /// Parse optional `captura`/`purus`/`immutata`/`generis`
     /// (`capture`/`pure`/`readonly`/`static`) postfix modifiers in any order,
-    /// rejecting duplicates of any modifier and retired `liber`/`free`.
-    fn parse_callable_purity_modifiers(&mut self) -> Result<(bool, bool, bool, bool), ParseError> {
+    /// rejecting duplicates of any modifier, retired `liber`/`free`, and
+    /// `arena` with the caller's diagnostic (`ArenaOnClosure` or
+    /// `ArenaOnFunctionType`).
+    fn parse_callable_purity_modifiers(
+        &mut self,
+        arena_rejection: DiagnosticId,
+    ) -> Result<(bool, bool, bool, bool), ParseError> {
         let mut is_capturing = false;
         let mut is_pure = false;
         let mut is_readonly = false;
@@ -1509,6 +1514,12 @@ impl Parser {
                     ));
                 }
                 is_static = true;
+            } else if self.eat_identifier_text(KeywordId::Arena) {
+                return Err(ParseError::from_id(
+                    arena_rejection,
+                    ParseErrorKind::DeclarationInvalid,
+                    self.previous_span(),
+                ));
             } else {
                 break;
             }

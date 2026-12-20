@@ -80,6 +80,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
             is_pure: false,
             is_readonly: false,
             is_static: false,
+            is_arena: false,
         })),
         span: radix_lexer::Span::default(),
     };

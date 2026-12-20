@@ -61,7 +61,7 @@ def main() -> int:
     assert cap["protocol_version"] == 1
     assert cap["target"] == "odin"
     assert cap["input_tiers"] == ["hir"]
-    assert cap["schema_versions"] == {"hir": 168}
+    assert cap["schema_versions"] == {"hir": 169}
     print("PASS capabilities handshake")
 
     with tempfile.TemporaryDirectory() as tmp_str:

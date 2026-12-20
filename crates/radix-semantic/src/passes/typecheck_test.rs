@@ -926,6 +926,7 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
                 is_pure: false,
                 is_readonly: false,
                 is_static: false,
+                is_arena: false,
             })),
             span: test_span(),
         }],

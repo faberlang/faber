@@ -12,6 +12,7 @@
 use std::fmt;
 
 mod blob_store;
+mod comptime_reads;
 mod declaration_summary;
 mod device_demand;
 mod diagnostic_replay;
@@ -34,6 +35,7 @@ mod lazy_reload;
 mod maintenance;
 mod manifest;
 mod package_checks;
+mod package_kir;
 mod package_record;
 mod policy_fingerprint;
 mod projection;
@@ -42,6 +44,7 @@ mod semantic_digest;
 mod standalone_air;
 #[cfg(feature = "hir-fhir")]
 mod standalone_export;
+mod template_deps;
 mod transport_reuse;
 #[cfg(feature = "hir-fhir")]
 mod unit_reconstruct;
@@ -49,6 +52,14 @@ mod unit_reconstruct;
 pub use blob_store::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
     BlobStoreError, BlobVerifyOutcome, TMP_DIR_NAME,
+};
+pub use comptime_reads::{
+    COMPTIME_READS_SCHEMA_VERSION, ComptimeBodyRead, ComptimeEmbeddedInput, ComptimeReadCapture,
+    ComptimeReadKind, ComptimeReadManifest, ComptimeReadValidity, ComptimeReevaluateReason,
+    ComptimeReuseVerdict, ComptimeUnknownReadReason, DownstreamFoldVerdict,
+    DownstreamInvalidationReason, capture_comptime_reads_before_eval,
+    compute_comptime_summary_digest, decide_downstream_after_republish, evaluate_comptime_reuse,
+    evaluate_comptime_reuse_from_manifests,
 };
 pub use generation_store::{
     COMMIT_LOCK_FILE_NAME, CommitOutcome, CommitResult, GENERATION_EXTENSION, GENERATIONS_DIR_NAME,
@@ -193,6 +204,16 @@ pub use package_checks::{
     RouteDefinitionFact, RouteHandlerVisibility, RouteModuleOrigin, RouteSpan, RouteUseSiteFact,
     SummaryPackageCheckOutcome, SummaryPackageCheckResult, check_package_routes_from_summaries,
 };
+pub use package_kir::{
+    PACKAGE_KIR_CACHE_SCHEMA_VERSION, PACKAGE_KIR_DEFAULT_DEVICE_DOCUMENT,
+    PACKAGE_KIR_DISPLAY_NAME, PACKAGE_KIR_DOCUMENT_HEADER, PACKAGE_KIR_METADATA_DISPLAY_NAME,
+    PACKAGE_KIR_METADATA_SOURCE_PATH, PACKAGE_KIR_PROFILE_PREFIX, PackageKirAdmissionFacts,
+    PackageKirAssociations, PackageKirCache, PackageKirCacheError, PackageKirCacheKey,
+    PackageKirCacheKeyInputs, PackageKirCacheRecord, PackageKirCachedArtifact,
+    PackageKirComputeOutcome, PackageKirKernelGraph, PackageKirKeyError, PackageKirLookupOutcome,
+    PackageKirMissReason, PackageKirOptions, PackageKirPublishOutcome, PackageKirValidationMode,
+    SUPPORTED_KIR_PROFILES, extract_kir_document_section, is_supported_kir_profile,
+};
 pub use package_record::{
     ADMISSION_RECORD_DISPLAY_NAME, ADMISSION_RECORD_SOURCE_PATH, BlobPublishStats,
     LoadedPackageMetadata, LoadedPackageRecord, PACKAGE_JSON_VERSION,
@@ -250,6 +271,13 @@ pub use standalone_export::{
     StandaloneExportError, StandaloneExportRequest, StandaloneExportRoute, StandaloneExportSupport,
     StandaloneExportedDocument, StandaloneModuleSpec, StandaloneProviderTarget,
     export_standalone_hir_document, export_standalone_hir_to_path, standalone_export_support,
+};
+pub use template_deps::{
+    ConcreteArgWitness, ModuleTemplateDeps, PackageTemplateDeps, ProviderTemplateBodies,
+    TEMPLATE_DEPS_SCHEMA_VERSION, TemplateDepKind, TemplateDepRecord, TemplateDepsError,
+    TemplateInstantiationKey, TemplateInvalidationReason, TemplateMissReason, TemplateReuseVerdict,
+    capture_template_deps_from_analyzed_program, evaluate_module_template_reuse,
+    evaluate_package_template_reuse,
 };
 pub use transport_reuse::{
     TRANSPORT_REUSE_SCHEMA_VERSION, TransportReuseEvidence, TransportReuseKey,

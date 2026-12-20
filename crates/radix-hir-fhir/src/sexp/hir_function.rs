@@ -186,6 +186,7 @@ pub fn encode_hir_function(v: &HirFunction, i: &Interner) -> Result<Sexp, HirArt
                     Sexp::Bool(v.is_kernel),
                     Sexp::Bool(v.field_walk_template),
                     Sexp::Bool(v.field_walk_instance),
+                    Sexp::Bool(v.is_arena),
                 ],
             ),
             opt(&v.test, |t| Ok(test_metadata(t, i)))?,
@@ -202,7 +203,7 @@ pub fn decode_hir_function(
     types: &TypeTable,
 ) -> Result<HirFunction, HirArtifactError> {
     let a = children(v, "function", 10)?;
-    let flags = children(&a[8], "flags", 9)?;
+    let flags = children(&a[8], "flags", 10)?;
     let posture = match &a[7] {
         Sexp::Symbol(s) => match s.as_str() {
             "sync-finite" => CallablePosture::SyncFinite,
@@ -241,6 +242,7 @@ pub fn decode_hir_function(
         is_pure: boolean(&flags[3])?,
         is_readonly: boolean(&flags[4])?,
         is_static: boolean(&flags[5])?,
+        is_arena: boolean(&flags[9])?,
         is_kernel: boolean(&flags[6])?,
         field_walk_template: boolean(&flags[7])?,
         field_walk_instance: boolean(&flags[8])?,

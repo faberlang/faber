@@ -1179,6 +1179,10 @@
 # Carrier union fault message projection regression exercises tag dispatch.
 269550 crates/radix-mir-clif/src/lower_test.rs
 
+# Declaration parser crossed 256 KiB (+237 bytes) when adding contextual `arena`
+# modifier parsing and disallowed-surface diagnostics (#516); exact size.
+262381 crates/radix-parser/src/decl.rs
+
 # Rust intrinsic emitter includes the checked byte-view lowering and dispatches
 # saturating-word numeric methods to expr/call/saturating_word.rs.
 # Raised 2026-11-29 (+100 bytes) for explicit `HirLiteral::Infinity | HirLiteral::NaN` arms (#5470).

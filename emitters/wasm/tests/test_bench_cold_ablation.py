@@ -64,7 +64,7 @@ class BenchColdAblationTest(unittest.TestCase):
             "target": "wasm",
             "package_omit_local_providers": True,
             "package_compact_hir": True,
-            "schema_versions": {"hir": 168},
+            "schema_versions": {"hir": 169},
         }
         pretty = b6.build_plugin_caps(raw, compact_hir=False)
         self.assertTrue(pretty["package_omit_local_providers"])
@@ -74,10 +74,10 @@ class BenchColdAblationTest(unittest.TestCase):
         self.assertTrue(compact["package_omit_local_providers"])
         self.assertTrue(compact["package_compact_hir"])
         self.assertEqual(compact["schema_versions"]["hir"], 167)
-        self.assertEqual(raw["schema_versions"]["hir"], 168)
+        self.assertEqual(raw["schema_versions"]["hir"], 169)
 
         with self.assertRaises(RuntimeError):
-            b6.build_plugin_caps({"schema_versions": {"hir": 168}}, compact_hir=True)
+            b6.build_plugin_caps({"schema_versions": {"hir": 169}}, compact_hir=True)
 
     def test_make_mode_env_sets_and_clears_toggles(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -59,6 +59,7 @@ immutata = "readonly"
 interna = "internal"
 captura = "capture"
 purus = "pure"
+arena = "arena"
 magnitudo = "size"
 signatus = "signed"
 insignatus = "unsigned"
@@ -8947,3 +8948,23 @@ help = "resolve the tensor edge outside the closure or use a concrete policy ins
 [diagnostics.E1963]
 message = "cannot use `{ad}` on generator route `{route}`"
 help = "open a streaming channel handle with `{aperi} '{route}'` instead"
+
+[diagnostics.E1964]
+message = "`{arena}` is not allowed on `{implendum}` methods"
+help = "remove `{arena}` from the interface method declaration"
+
+[diagnostics.E1965]
+message = "`{arena}` is not allowed on `{nucleum}` declarations"
+help = "remove `{arena}` from the kernel declaration"
+
+[diagnostics.E1966]
+message = "`{arena}` is not allowed on `{responsum}` declarations"
+help = "remove `{arena}` from the answer declaration"
+
+[diagnostics.E1967]
+message = "`{arena}` is not allowed on closures"
+help = "remove `{arena}` from the closure signature"
+
+[diagnostics.E1968]
+message = "`{arena}` is not allowed on function types"
+help = "remove `{arena}` from the function type signature"

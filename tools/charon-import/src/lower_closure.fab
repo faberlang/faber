@@ -1,0 +1,1697 @@
++++ toml
+locale = "en"
+
++++ faber
+# Statically resolved noncapturing closure verifier and receiver-eliding lowerer (Issue #467).
+# Reuses `validate`, `index`, `reach`, `admit`, `naming`, `lower_scalar`, `lower_calls`,
+# and `package_emit` to lower monomorphized zero-environment closures to direct static calls
+# with zero runtime dispatch, while failing closed on escaping mutable captures and any
+# non-empty closure environment before any package output is written.
+
+import from "norma:fs"
+
+import from "norma:value"
+
+import from "./admit"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./lower_calls"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+import from "./package_emit"
+
+import from "./reach"
+
+import from "./validate"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string REASON_ESCAPING_MUTABLE_CAPTURE = "escaping_mutable_capture"
+
+@ public
+const string REASON_NON_EMPTY_CLOSURE_ENV = "non_empty_closure_env"
+
+@ public
+const string REASON_CAPTURING_CLOSURE = "capturing_closure"
+
+@ public
+const string REASON_UNSUPPORTED_CLOSURE_SIG = "unsupported_closure_signature"
+
+@ public
+const string REASON_INVALID_CLOSURE_DECL = "invalid_closure_decl"
+
+@ public
+const string REASON_UNRESOLVED_CLOSURE_TARGET = "unresolved_closure_target"
+
+@ public
+const string REASON_GENERIC_CALL_UNSUPPORTED = "generic_call_unsupported"
+
+@ public
+const string REASON_INDIRECT_CALL_UNSUPPORTED = "indirect_call_unsupported"
+
+@ public
+const string REASON_UNSUPPORTED_OP = "unsupported_operation"
+
+@ public
+const string REASON_UNSUPPORTED_STMT = "unsupported_statement"
+
+@ public
+const string POLICY_NONCAPTURING_CLOSURE = "noncapturing-closure"
+
+@ public
+class ClosureIdentity {
+    let int type_id
+    let string type_typed_id
+    let string type_path
+    let int call_fun_id
+    let string call_typed_id
+    let string call_path
+    let string call_kind
+    let list<lower_scalar.ScalarType> param_types
+    let lower_scalar.ScalarType return_type
+    let int field_count
+    let bool is_empty_env
+}
+
+@ public
+class ClosureVerifyResult {
+    let bool ok
+    let list<ClosureIdentity> closures
+    let map<int, ClosureIdentity> by_type_id
+    let map<int, ClosureIdentity> by_call_fun_id
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class ClosureLoweredUnit {
+    let bool ok
+    let list<string> roots
+    let list<ClosureIdentity> closures
+    let list<string> exported_names
+    let naming.ItemNameTable item_names
+    let reach.ReachGraph reach_graph
+    let string faber_source
+    let diagnostic.Diagnostic ∪ none error
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+@ public
+class ClosureImportResult {
+    let bool ok
+    let string package_name
+    let string dest
+    let string generated_path
+    let string report_path
+    let string faber_source
+    let list<string> exported_names
+    let list<ClosureIdentity> closures
+    let string report_sha256
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class TypeDeclCheck {
+    let bool ok
+    let int type_id
+    let string path
+    let int field_count
+    let bool has_mut_ref_capture
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class ScalarListResult {
+    let bool ok
+    let list<lower_scalar.ScalarType> types
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class ClosureDeclScan {
+    let bool ok
+    let map<int, TypeDeclCheck> closures
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class CallBindResult {
+    let bool ok
+    let ClosureIdentity ∪ none identity
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class LocalMeta {
+    let int local_id
+    let string faber_name
+    let string kind
+    let lower_scalar.ScalarType ∪ none scalar_ty
+    let int closure_type_id
+    let int tuple_type_id
+    let bool is_param
+    let bool is_elided
+}
+
+class TuplePack {
+    let list<string> exprs
+    let list<lower_scalar.ScalarType> types
+}
+
+class OverflowPending {
+    let string op
+    let string lhs_expr
+    let string rhs_expr
+    let lower_scalar.ScalarType ty
+    let bool checked
+}
+
+class ExprDecode {
+    let bool ok
+    let string expr
+    let lower_scalar.ScalarType ∪ none ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class RenderFnState {
+    let int fun_id
+    let string typed_id
+    let string faber_name
+    let bool is_public
+    let bool is_closure_call
+    let ClosureIdentity ∪ none closure_id
+    let list<int> param_local_ids
+    let list<string> param_decls
+    let lower_scalar.ScalarType return_ty
+    let map<int, LocalMeta> locals
+    mut map<int, TuplePack> tuple_packs = empty
+    mut map<int, OverflowPending> overflow_temps = empty
+    mut map<int, int> closure_ref_targets = empty
+    mut list<string> declared_locals = []
+    mut list<string> body_lines = []
+}
+
+class LowerCtx {
+    let value llbc_tree
+    let index.DeclIndex decl_index
+    let ClosureVerifyResult verified
+    let naming.ItemNameTable item_names
+    let map<string, string> files
+    let map<int, string> fun_faber_names
+    let map<int, list<int>> fun_kept_param_pos
+    let map<int, list<lower_scalar.ScalarType>> fun_kept_param_types
+    let map<int, lower_scalar.ScalarType> fun_return_types
+    let map<int, string> intrinsic_names
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn first_map_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    mut list<string> keys ← m.keys()
+    keys.sort()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn closure_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
+}
+
+fn pad_num(int n) → string {
+    let string raw ← "§"(n)
+
+    if raw.length() ≽ 10 then return raw
+
+    mut string zeros ← ""
+
+    for exclusive 10 - raw.length() {
+        zeros ← zeros + "0"
+    }
+
+    return zeros + raw
+}
+
+fn extract_int(value v) → int ∪ none {
+    if v ⊨ int then return v ↦ int ⊥ 0
+
+    return null
+}
+
+fn non_empty_list(value obj, string field_name) → bool {
+    let value v ← value.get(obj, field_name)
+
+    if v ⊭ list<value> then return false
+
+    let list<value> items ↤ v ⊥ []
+    return items.length() ≻ 0
+}
+
+fn has_non_region_generics(value generics_val) → bool {
+    if generics_val ⊭ map<string, value> then return false
+
+    return non_empty_list(generics_val, "types") or non_empty_list(generics_val, "const_generics") or non_empty_list(generics_val, "trait_refs") or non_empty_list(generics_val, "trait_clauses")
+}
+
+fn name_contains_closure_builtin(value name_val) → bool {
+    mut value cur ← name_val
+
+    for exclusive 64 {
+        let value node ← unwrap_untagged(cur)
+
+        if node ⊭ map<string, value> then return false
+
+        let value elem ← value.get(node, "elem")
+
+        if elem ⊨ map<string, value> {
+            let value builtin ← value.get(elem, "Builtin")
+
+            if builtin ⊨ list<value> {
+                let list<value> items ↤ builtin ⊥ []
+
+                if items.length() ≻ 0 and items[0] ⊨ string {
+                    let string tag ← items[0] ↦ string ⊥ ""
+
+                    if tag ≡ "Closure" then return true
+                }
+            }
+        }
+
+        let value parent ← value.get(node, "parent")
+
+        if parent ⊭ map<string, value> then return false
+
+        cur ← parent
+    }
+
+    return false
+}
+
+fn extract_last_ident(value name_val) → string {
+    let value node ← unwrap_untagged(name_val)
+
+    if node ⊭ map<string, value> then return ""
+
+    let value elem ← value.get(node, "elem")
+
+    if elem ⊭ map<string, value> then return ""
+
+    let value ident ← value.get(elem, "Ident")
+
+    if ident ⊭ list<value> then return ""
+
+    let list<value> items ↤ ident ⊥ []
+
+    if items.length() ≡ 0 or items[0] ⊭ string then return ""
+
+    return items[0] ↦ string ⊥ ""
+}
+
+fn lookup_decl_path(index.DeclIndex decl_index, string kind, int id, string fallback) → string {
+    let string typed_id ← index.format_typed_id(kind, id)
+    let int ∪ none slot ← decl_index.by_id.get(typed_id)
+
+    if slot ≢ null and slot ≽ 0 and slot ≺ decl_index.entries.length() {
+        return decl_index.entries[slot].path
+    }
+
+    return fallback
+}
+
+fn type_contains_mut_ref(value ty_val) → bool {
+    let value node ← unwrap_untagged(ty_val)
+
+    if node ⊭ map<string, value> then return false
+
+    let value ref_val ← value.get(node, "Ref")
+
+    if ref_val ⊨ list<value> {
+        let list<value> items ↤ ref_val ⊥ []
+
+        if items.length() ≽ 3 and items[2] ⊨ string {
+            let string mut_kind ← items[2] ↦ string ⊥ ""
+
+            if mut_kind ≡ "Mut" then return true
+        }
+
+        if items.length() ≽ 2 then return type_contains_mut_ref(items[1])
+    }
+
+    let value ptr_val ← value.get(node, "RawPtr")
+
+    if ptr_val ⊨ list<value> {
+        let list<value> items ↤ ptr_val ⊥ []
+
+        if items.length() ≽ 2 and items[1] ⊨ string {
+            let string mut_kind ← items[1] ↦ string ⊥ ""
+
+            if mut_kind ≡ "Mut" then return true
+        }
+
+        if items.length() ≽ 1 then return type_contains_mut_ref(items[0])
+    }
+
+    return false
+}
+
+fn extract_adt_id(value ty_val) → int ∪ none {
+    let value node ← unwrap_untagged(ty_val)
+
+    if node ⊭ map<string, value> then return null
+
+    let value adt_val ← value.get(node, "Adt")
+
+    if adt_val ⊭ map<string, value> then return null
+
+    return extract_int(value.get(adt_val, "id"))
+}
+
+fn is_tuple_adt(value ty_val) → bool {
+    let value node ← unwrap_untagged(ty_val)
+
+    if node ⊭ map<string, value> then return false
+
+    let value adt_val ← value.get(node, "Adt")
+
+    if adt_val ⊭ map<string, value> then return false
+
+    let value builtin ← value.get(adt_val, "builtin")
+    return builtin ⊨ string and builtin ↦ string ⊥ "" ≡ "Tuple"
+}
+
+fn extract_ref_target_adt(value ty_val) → list<value> ∪ none {
+    let value node ← unwrap_untagged(ty_val)
+
+    if node ⊭ map<string, value> then return null
+
+    let value ref_val ← value.get(node, "Ref")
+
+    if ref_val ⊭ list<value> then return null
+
+    let list<value> items ↤ ref_val ⊥ []
+
+    if items.length() ≺ 3 then return null
+
+    let int ∪ none target_id ← extract_adt_id(items[1])
+
+    if target_id ≡ null then return null
+
+    let string mut_kind ← when items[2] ⊨ string then items[2] ↦ string ⊥ "" else ""
+    mut list<value> out ← []
+    out.append(target_id ↦ value)
+    out.append(mut_kind ↦ value)
+    return out
+}
+
+fn decode_scalar_ty(value ty_val) → lower_scalar.ScalarType ∪ none {
+    let value node ← unwrap_untagged(ty_val)
+
+    if node ⊨ string {
+        let string s ← node ↦ string ⊥ ""
+
+        if s ≡ "Bool" then return lower_scalar.ScalarType { name ← lower_scalar.TY_BOOL, kind ← "bool", bits ← 1 }
+
+        return null
+    }
+
+    if node ⊭ map<string, value> then return null
+
+    let value scalar_val ← value.get(node, "Scalar")
+
+    if scalar_val ⊨ string and scalar_val ↦ string ⊥ "" ≡ "Bool" {
+        return lower_scalar.ScalarType { name ← lower_scalar.TY_BOOL, kind ← "bool", bits ← 1 }
+    }
+
+    if scalar_val ⊨ map<string, value> {
+        let value int_val ← value.get(scalar_val, "Integer")
+
+        if int_val ⊭ map<string, value> then return null
+
+        let value signed_val ← value.get(int_val, "Signed")
+
+        if signed_val ⊨ string {
+            let string w ← signed_val ↦ string ⊥ ""
+
+            if w ≡ "I8" then return lower_scalar.ScalarType { name ← lower_scalar.TY_I8, kind ← "signed", bits ← 8 }
+
+            if w ≡ "I16" then return lower_scalar.ScalarType { name ← lower_scalar.TY_I16, kind ← "signed", bits ← 16 }
+
+            if w ≡ "I32" then return lower_scalar.ScalarType { name ← lower_scalar.TY_I32, kind ← "signed", bits ← 32 }
+
+            if w ≡ "I64" then return lower_scalar.ScalarType { name ← lower_scalar.TY_I64, kind ← "signed", bits ← 64 }
+
+            return null
+        }
+
+        let value unsigned_val ← value.get(int_val, "Unsigned")
+
+        if unsigned_val ⊨ string {
+            let string w ← unsigned_val ↦ string ⊥ ""
+
+            if w ≡ "U8" then return lower_scalar.ScalarType { name ← lower_scalar.TY_U8, kind ← "unsigned", bits ← 8 }
+
+            if w ≡ "U16" then return lower_scalar.ScalarType { name ← lower_scalar.TY_U16, kind ← "unsigned", bits ← 16 }
+
+            if w ≡ "U32" then return lower_scalar.ScalarType { name ← lower_scalar.TY_U32, kind ← "unsigned", bits ← 32 }
+
+            if w ≡ "U64" then return lower_scalar.ScalarType { name ← lower_scalar.TY_U64, kind ← "unsigned", bits ← 64 }
+
+            return null
+        }
+    }
+
+    return null
+}
+
+fn find_raw_type_decl(value llbc_tree, int type_id) → value ∪ none {
+    let value translated ← value.get(llbc_tree, "translated")
+    let value decls_val ← value.get(translated, "type_decls")
+
+    if decls_val ⊭ list<value> then return null
+
+    let list<value> decls ↤ decls_val ⊥ []
+
+    for from decls let entry {
+        if entry ⊭ map<string, value> then continue
+
+        let value ok_val ← value.get(entry, "Ok")
+        let value td ← when ok_val ⊨ map<string, value> then ok_val else entry
+        let int ∪ none did ← extract_int(value.get(td, "def_id"))
+
+        if did ≢ null and did ≡ type_id then return td
+    }
+
+    return null
+}
+
+fn find_raw_fun_decl(value llbc_tree, int fun_id) → value ∪ none {
+    let value translated ← value.get(llbc_tree, "translated")
+    let value decls_val ← value.get(translated, "fun_decls")
+
+    if decls_val ⊭ list<value> then return null
+
+    let list<value> decls ↤ decls_val ⊥ []
+
+    for from decls let entry {
+        if entry ⊭ map<string, value> then continue
+
+        let value ok_val ← value.get(entry, "Ok")
+        let value fd ← when ok_val ⊨ map<string, value> then ok_val else entry
+        let int ∪ none did ← extract_int(value.get(fd, "def_id"))
+
+        if did ≢ null and did ≡ fun_id then return fd
+    }
+
+    return null
+}
+
+fn decode_tuple_field_scalars(value llbc_tree, value tuple_ty, string item_path) → ScalarListResult {
+    if ¬ is_tuple_adt(tuple_ty) {
+        return ScalarListResult { ok ← false, types ← [], error ← closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, item_path, null, "closure argument must be a tuple of admitted scalars") }
+    }
+
+    let int ∪ none tid ← extract_adt_id(tuple_ty)
+
+    if tid ≡ null {
+        return ScalarListResult { ok ← false, types ← [], error ← closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, item_path, null, "closure tuple argument missing type declaration id") }
+    }
+
+    let value ∪ none td ← find_raw_type_decl(llbc_tree, tid)
+
+    if td ≡ null {
+        return ScalarListResult { ok ← false, types ← [], error ← closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, item_path, null, "closure tuple type declaration `type:§` not found"(tid)) }
+    }
+
+    let value kind ← value.get(td, "kind")
+    let value fields_val ← value.get(kind, "Struct")
+
+    if fields_val ⊭ list<value> {
+        return ScalarListResult { ok ← false, types ← [], error ← closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, item_path, null, "closure tuple type `type:§` must be a struct"(tid)) }
+    }
+
+    let list<value> fields ↤ fields_val ⊥ []
+    mut list<lower_scalar.ScalarType> out ← []
+
+    for from fields let field {
+        let lower_scalar.ScalarType ∪ none st ← decode_scalar_ty(value.get(field, "ty"))
+
+        if st ≡ null {
+            return ScalarListResult { ok ← false, types ← [], error ← closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, item_path, null, "closure parameter type is not an admitted scalar") }
+        }
+
+        out.append(st)
+    }
+
+    return ScalarListResult { ok ← true, types ← out, error ← null }
+}
+
+fn check_one_closure_type_decl(value td, index.DeclIndex decl_index) → TypeDeclCheck {
+    let int ∪ none tid ← extract_int(value.get(td, "def_id"))
+
+    if tid ≡ null {
+        return TypeDeclCheck { ok ← false, type_id ← -1, path ← "", field_count ← 0, has_mut_ref_capture ← false, error ← closure_diag(REASON_INVALID_CLOSURE_DECL, null, null, "closure type declaration missing integer def_id") }
+    }
+
+    let string path ← lookup_decl_path(decl_index, index.KIND_TYPE, tid, "type:§"(tid))
+    let value kind ← value.get(td, "kind")
+    let value fields_val ← value.get(kind, "Struct")
+
+    if fields_val ⊭ list<value> {
+        return TypeDeclCheck { ok ← false, type_id ← tid, path ← path, field_count ← 0, has_mut_ref_capture ← false, error ← closure_diag(REASON_INVALID_CLOSURE_DECL, path, null, "closure type `§` must have a Struct kind"(path)) }
+    }
+
+    let list<value> fields ↤ fields_val ⊥ []
+    mut bool has_mut_ref ← false
+
+    for from fields let field {
+        if type_contains_mut_ref(value.get(field, "ty")) {
+            has_mut_ref ← true
+        }
+    }
+
+    if has_mut_ref {
+        return TypeDeclCheck { ok ← false, type_id ← tid, path ← path, field_count ← fields.length(), has_mut_ref_capture ← true, error ← closure_diag(REASON_ESCAPING_MUTABLE_CAPTURE, path, null, "closure `§` captures a mutable reference (&mut) in its environment (§ field(s))"(path, fields.length())) }
+    }
+
+    if fields.length() ≻ 0 {
+        return TypeDeclCheck { ok ← false, type_id ← tid, path ← path, field_count ← fields.length(), has_mut_ref_capture ← false, error ← closure_diag(REASON_NON_EMPTY_CLOSURE_ENV, path, null, "closure `§` has non-empty environment (§ captured field(s)); only zero-field noncapturing closures are admitted"(path, fields.length())) }
+    }
+
+    if has_non_region_generics(value.get(td, "generics")) {
+        return TypeDeclCheck { ok ← false, type_id ← tid, path ← path, field_count ← 0, has_mut_ref_capture ← false, error ← closure_diag(REASON_GENERIC_CALL_UNSUPPORTED, path, null, "closure `§` carries unsupported type/const/trait generics"(path)) }
+    }
+
+    return TypeDeclCheck { ok ← true, type_id ← tid, path ← path, field_count ← 0, has_mut_ref_capture ← false, error ← null }
+}
+
+fn scan_closure_type_decls(value llbc_tree, index.DeclIndex decl_index) → ClosureDeclScan {
+    let value translated ← value.get(llbc_tree, "translated")
+    let value decls_val ← value.get(translated, "type_decls")
+    mut map<int, TypeDeclCheck> closures ← empty
+
+    if decls_val ⊭ list<value> {
+        return ClosureDeclScan { ok ← true, closures ← closures, error ← null }
+    }
+
+    let list<value> decls ↤ decls_val ⊥ []
+
+    for from decls let entry {
+        if entry ⊭ map<string, value> then continue
+
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊭ map<string, value> then continue
+
+        let value meta ← value.get(ok_val, "item_meta")
+
+        if ¬ name_contains_closure_builtin(value.get(meta, "name")) then continue
+
+        let TypeDeclCheck checked ← check_one_closure_type_decl(ok_val, decl_index)
+
+        if ¬ checked.ok {
+            return ClosureDeclScan { ok ← false, closures ← closures, error ← checked.error }
+        }
+
+        closures[checked.type_id] ← checked
+    }
+
+    return ClosureDeclScan { ok ← true, closures ← closures, error ← null }
+}
+
+fn check_no_escaping_closure_output(value fd, index.DeclIndex decl_index, map<int, TypeDeclCheck> closures) → diagnostic.Diagnostic ∪ none {
+    let int ∪ none fid ← extract_int(value.get(fd, "def_id"))
+    let string fpath ← when fid ≢ null then lookup_decl_path(decl_index, index.KIND_FUN, fid, "fun:§"(fid)) else "unknown"
+    let value sig ← value.get(fd, "signature")
+    let int ∪ none out_adt ← extract_adt_id(value.get(sig, "output"))
+
+    if out_adt ≢ null and closures.has(out_adt) {
+        return closure_diag(REASON_ESCAPING_MUTABLE_CAPTURE, fpath, null, "function `§` returns closure `type:§`; escaping closures are rejected"(fpath, out_adt))
+    }
+
+    return null
+}
+
+fn bind_closure_call_method(value llbc_tree, value fd, index.DeclIndex decl_index, map<int, TypeDeclCheck> closures, map<int, ClosureIdentity> by_type_id) → CallBindResult {
+    let value src ← value.get(fd, "src")
+
+    if src ⊭ map<string, value> or value.get(src, "TraitImpl") ⊭ map<string, value> {
+        return CallBindResult { ok ← true, identity ← null, error ← null }
+    }
+
+    let value meta ← value.get(fd, "item_meta")
+    let string method_name ← extract_last_ident(value.get(meta, "name"))
+
+    if method_name ≢ "call" and method_name ≢ "call_mut" and method_name ≢ "call_once" {
+        return CallBindResult { ok ← true, identity ← null, error ← null }
+    }
+
+    let int ∪ none fid ← extract_int(value.get(fd, "def_id"))
+
+    if fid ≡ null {
+        return CallBindResult { ok ← false, identity ← null, error ← closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, null, null, "closure trait method missing integer def_id") }
+    }
+
+    let string fpath ← lookup_decl_path(decl_index, index.KIND_FUN, fid, "fun:§"(fid))
+    let value sig ← value.get(fd, "signature")
+    let value inputs_val ← value.get(sig, "inputs")
+
+    if inputs_val ⊭ list<value> {
+        return CallBindResult { ok ← true, identity ← null, error ← null }
+    }
+
+    let list<value> inputs ↤ inputs_val ⊥ []
+
+    if inputs.length() ≺ 2 then return CallBindResult { ok ← true, identity ← null, error ← null }
+
+    let list<value> ∪ none self_ref ← extract_ref_target_adt(inputs[0])
+    mut int target_tid ← -1
+    mut string self_mut ← ""
+
+    if self_ref ≢ null {
+        target_tid ← self_ref[0] ↦ int ⊥ -1
+        self_mut ← self_ref[1] ↦ string ⊥ ""
+    }
+    else {
+        let int ∪ none by_val_tid ← extract_adt_id(inputs[0])
+
+        if by_val_tid ≢ null and closures.has(by_val_tid) {
+            target_tid ← by_val_tid
+            self_mut ← "Move"
+        }
+    }
+
+    if ¬ closures.has(target_tid) then return CallBindResult { ok ← true, identity ← null, error ← null }
+
+    if method_name ≡ "call_mut" or self_mut ≡ "Mut" {
+        return CallBindResult { ok ← false, identity ← null, error ← closure_diag(REASON_ESCAPING_MUTABLE_CAPTURE, fpath, null, "mutable closure receiver `&mut` / `§` on `§` is rejected"(method_name, fpath)) }
+    }
+
+    if method_name ≡ "call_once" {
+        return CallBindResult { ok ← false, identity ← null, error ← closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, fpath, null, "only noncapturing `Fn::call(&self, ...)` closures are admitted in this slice; found `call_once`") }
+    }
+
+    if has_non_region_generics(value.get(fd, "generics")) {
+        return CallBindResult { ok ← false, identity ← null, error ← closure_diag(REASON_GENERIC_CALL_UNSUPPORTED, fpath, null, "closure call `§` has unsupported type/const/trait generics"(fpath)) }
+    }
+
+    if inputs.length() ≢ 2 {
+        return CallBindResult { ok ← false, identity ← null, error ← closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, fpath, null, "expected exactly 2 inputs (&closure, tupled_args) on `§`"(fpath)) }
+    }
+
+    if by_type_id.has(target_tid) {
+        return CallBindResult { ok ← false, identity ← null, error ← closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, fpath, null, "ambiguous duplicate `Fn::call` implementation for closure `type:§`"(target_tid)) }
+    }
+
+    let ScalarListResult params_res ← decode_tuple_field_scalars(llbc_tree, inputs[1], fpath)
+
+    if ¬ params_res.ok {
+        return CallBindResult { ok ← false, identity ← null, error ← params_res.error }
+    }
+
+    let lower_scalar.ScalarType ∪ none ret_ty ← decode_scalar_ty(value.get(sig, "output"))
+
+    if ret_ty ≡ null {
+        return CallBindResult { ok ← false, identity ← null, error ← closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, fpath, null, "closure return type on `§` is not an admitted scalar"(fpath)) }
+    }
+
+    let TypeDeclCheck tchk ← closures[target_tid]
+    let ClosureIdentity ident ← ClosureIdentity { type_id ← target_tid, type_typed_id ← index.format_typed_id(index.KIND_TYPE, target_tid), type_path ← tchk.path, call_fun_id ← fid, call_typed_id ← index.format_typed_id(index.KIND_FUN, fid), call_path ← fpath, call_kind ← method_name, param_types ← params_res.types, return_type ← ret_ty, field_count ← 0, is_empty_env ← true }
+    return CallBindResult { ok ← true, identity ← ident, error ← null }
+}
+
+@ public
+fn verify_noncapturing_closures(value llbc_tree, index.DeclIndex decl_index) → ClosureVerifyResult {
+    let ClosureDeclScan scan ← scan_closure_type_decls(llbc_tree, decl_index)
+
+    if ¬ scan.ok {
+        return ClosureVerifyResult { ok ← false, closures ← [], by_type_id ← empty, by_call_fun_id ← empty, error ← scan.error }
+    }
+
+    let value translated ← value.get(llbc_tree, "translated")
+    let value funs_val ← value.get(translated, "fun_decls")
+    mut list<ClosureIdentity> resolved ← []
+    mut map<int, ClosureIdentity> by_type_id ← empty
+    mut map<int, ClosureIdentity> by_call_fun_id ← empty
+
+    if funs_val ⊨ list<value> {
+        let list<value> funs ↤ funs_val ⊥ []
+
+        for from funs let entry {
+            if entry ⊭ map<string, value> then continue
+
+            let value ok_val ← value.get(entry, "Ok")
+
+            if ok_val ⊭ map<string, value> then continue
+
+            let diagnostic.Diagnostic ∪ none esc_err ← check_no_escaping_closure_output(ok_val, decl_index, scan.closures)
+
+            if esc_err ≢ null {
+                return ClosureVerifyResult { ok ← false, closures ← [], by_type_id ← empty, by_call_fun_id ← empty, error ← esc_err }
+            }
+
+            let CallBindResult bound ← bind_closure_call_method(llbc_tree, ok_val, decl_index, scan.closures, by_type_id)
+
+            if ¬ bound.ok {
+                return ClosureVerifyResult { ok ← false, closures ← [], by_type_id ← empty, by_call_fun_id ← empty, error ← bound.error }
+            }
+
+            if bound.identity ≢ null {
+                let ClosureIdentity cid ← bound.identity
+                resolved.append(cid)
+                by_type_id[cid.type_id] ← cid
+                by_call_fun_id[cid.call_fun_id] ← cid
+            }
+        }
+    }
+
+    for from scan.closures.keys() let tid {
+        if ¬ by_type_id.has(tid) {
+            let TypeDeclCheck tchk ← scan.closures[tid]
+            return ClosureVerifyResult { ok ← false, closures ← [], by_type_id ← empty, by_call_fun_id ← empty, error ← closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, tchk.path, null, "closure `§` has no statically resolved `Fn::call` implementation"(tchk.path)) }
+        }
+    }
+
+    return ClosureVerifyResult { ok ← true, closures ← resolved, by_type_id ← by_type_id, by_call_fun_id ← by_call_fun_id, error ← null }
+}
+
+fn collect_intrinsic_names(value llbc_tree) → map<int, string> {
+    mut map<int, string> out ← empty
+    let value translated ← value.get(llbc_tree, "translated")
+    let value funs_val ← value.get(translated, "fun_decls")
+
+    if funs_val ⊭ list<value> then return out
+
+    let list<value> funs ↤ funs_val ⊥ []
+
+    for from funs let entry {
+        if entry ⊭ map<string, value> then continue
+
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊭ map<string, value> then continue
+
+        let int ∪ none fid ← extract_int(value.get(ok_val, "def_id"))
+        let value body ← value.get(ok_val, "body")
+
+        if fid ≢ null and body ⊨ map<string, value> and value.get(body, "Intrinsic") ⊭ none {
+            let value meta ← value.get(ok_val, "item_meta")
+            let value name_node ← unwrap_untagged(value.get(meta, "name"))
+            let value parent ← value.get(name_node, "parent")
+            let string short ← extract_last_ident(name_node)
+            let string pshort ← extract_last_ident(parent)
+
+            if short.length() ≻ 0 {
+                out[fid] ← short
+            }
+            elif pshort.length() ≻ 0 {
+                out[fid] ← pshort
+            }
+        }
+    }
+
+    return out
+}
+
+fn is_structured_fun(value fd) → bool {
+    let value body ← value.get(fd, "body")
+    return body ⊨ map<string, value> and value.get(body, "Structured") ⊨ map<string, value>
+}
+
+fn make_param_name(value raw_name, int idx) → string {
+    if raw_name ⊨ string {
+        let string s ← raw_name ↦ string ⊥ ""
+
+        if s.length() ≻ 0 and s.starts_with("_") ≡ false then return s
+    }
+
+    return "arg_§"(idx)
+}
+
+fn collect_reachable_structured_funs(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph) → list<int> {
+    mut list<string> keys ← []
+    mut map<string, int> key_to_id ← empty
+
+    for from graph.nodes let node {
+        if node.kind ≢ index.KIND_FUN then continue
+
+        let int ∪ none slot ← decl_index.by_id.get(node.typed_id)
+
+        if slot ≡ null or slot ≺ 0 or slot ≽ decl_index.entries.length() then continue
+
+        let int fid ← decl_index.entries[slot].id
+        let value ∪ none fd ← find_raw_fun_decl(llbc_tree, fid)
+
+        if fd ≡ null or ¬ is_structured_fun(fd) then continue
+
+        let string k ← pad_num(fid)
+
+        if ¬ key_to_id.has(k) {
+            key_to_id[k] ← fid
+            keys.append(k)
+        }
+    }
+
+    keys.sort()
+    mut list<int> out ← []
+
+    for from keys let k {
+        out.append(key_to_id[k])
+    }
+
+    return out
+}
+
+fn build_local_map_for_fn(value fd, ClosureVerifyResult verified, bool is_closure_call) → map<int, LocalMeta> {
+    mut map<int, LocalMeta> out ← empty
+    let value body ← value.get(value.get(fd, "body"), "Structured")
+    let value locals_obj ← value.get(body, "locals")
+    let int arg_count ← extract_int(value.get(locals_obj, "arg_count")) ⁇ 0
+    let value locals_val ← value.get(locals_obj, "locals")
+
+    if locals_val ⊭ list<value> then return out
+
+    let list<value> locals ↤ locals_val ⊥ []
+
+    for from locals let loc {
+        let int lid ← extract_int(value.get(loc, "index")) ⁇ (-1)
+
+        if lid ≺ 0 then continue
+
+        let value lty ← value.get(loc, "ty")
+        let bool is_param ← lid ≽ 1 and lid ≼ arg_count
+        let lower_scalar.ScalarType ∪ none st ← decode_scalar_ty(lty)
+        let int ∪ none adt_id ← extract_adt_id(lty)
+        let list<value> ∪ none ref_info ← extract_ref_target_adt(lty)
+        let string fname ← when is_param then make_param_name(value.get(loc, "name"), lid) else "t_§"(lid)
+
+        if st ≢ null {
+            out[lid] ← LocalMeta { local_id ← lid, faber_name ← fname, kind ← "scalar", scalar_ty ← st, closure_type_id ← -1, tuple_type_id ← -1, is_param ← is_param, is_elided ← false }
+        }
+        elif adt_id ≢ null and verified.by_type_id.has(adt_id) {
+            out[lid] ← LocalMeta { local_id ← lid, faber_name ← fname, kind ← "closure", scalar_ty ← null, closure_type_id ← adt_id, tuple_type_id ← -1, is_param ← is_param, is_elided ← true }
+        }
+        elif ref_info ≢ null and verified.by_type_id.has(ref_info[0] ↦ int ⊥ -1) {
+            let int ctid ← ref_info[0] ↦ int ⊥ -1
+            out[lid] ← LocalMeta { local_id ← lid, faber_name ← fname, kind ← "closure_ref", scalar_ty ← null, closure_type_id ← ctid, tuple_type_id ← -1, is_param ← is_param, is_elided ← true }
+        }
+        elif is_tuple_adt(lty) {
+            let int tid ← adt_id ⁇ (-1)
+            out[lid] ← LocalMeta { local_id ← lid, faber_name ← fname, kind ← "tuple", scalar_ty ← null, closure_type_id ← -1, tuple_type_id ← tid, is_param ← is_param, is_elided ← (is_closure_call and lid ≡ 2) or true }
+        }
+        else {
+            out[lid] ← LocalMeta { local_id ← lid, faber_name ← fname, kind ← "other", scalar_ty ← null, closure_type_id ← -1, tuple_type_id ← -1, is_param ← is_param, is_elided ← false }
+        }
+    }
+
+    return out
+}
+
+fn decode_scalar_const_expr(value const_val) → ExprDecode {
+    let value c ← unwrap_untagged(const_val)
+    let value kind ← value.get(c, "kind")
+    let lower_scalar.ScalarType ∪ none st ← decode_scalar_ty(value.get(c, "ty"))
+
+    if st ≡ null {
+        return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, null, null, "unsupported non-scalar constant type") }
+    }
+
+    let value scalar_v ← value.get(kind, "Scalar")
+
+    if scalar_v ⊨ map<string, value> {
+        let value b ← value.get(scalar_v, "Bool")
+
+        if b ⊨ bool {
+            let bool bv ← b ↦ bool ⊥ false
+            return ExprDecode { ok ← true, expr ← when bv then "true" else "false", ty ← st, error ← null }
+        }
+    }
+
+    let value int_v ← value.get(kind, "Integer")
+
+    if int_v ⊨ map<string, value> {
+        let value sv ← value.get(int_v, "Signed")
+
+        if sv ⊨ list<value> {
+            let list<value> items ↤ sv ⊥ []
+
+            if items.length() ≽ 2 and items[1] ⊨ string {
+                return ExprDecode { ok ← true, expr ← items[1] ↦ string ⊥ "0", ty ← st, error ← null }
+            }
+        }
+
+        let value uv ← value.get(int_v, "Unsigned")
+
+        if uv ⊨ list<value> {
+            let list<value> items ↤ uv ⊥ []
+
+            if items.length() ≽ 2 and items[1] ⊨ string {
+                return ExprDecode { ok ← true, expr ← items[1] ↦ string ⊥ "0", ty ← st, error ← null }
+            }
+        }
+    }
+
+    return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, null, null, "unsupported scalar constant literal encoding") }
+}
+
+fn decode_place_projection_expr(RenderFnState st, value proj_val) → ExprDecode {
+    if proj_val ⊭ list<value> {
+        return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "malformed Projection place") }
+    }
+
+    let list<value> parts ↤ proj_val ⊥ []
+
+    if parts.length() ≢ 2 {
+        return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported nested Projection place") }
+    }
+
+    let int ∪ none base_id ← extract_int(value.get(value.get(parts[0], "kind"), "Local"))
+    let value field_val ← value.get(parts[1], "Field")
+
+    if base_id ≡ null or field_val ⊭ list<value> {
+        return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported Projection target in `§`"(st.typed_id)) }
+    }
+
+    let list<value> fitems ↤ field_val ⊥ []
+
+    if fitems.length() ≺ 2 {
+        return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "malformed Field projection") }
+    }
+
+    let int field_idx ← extract_int(fitems[1]) ⁇ (-1)
+
+    if st.is_closure_call and base_id ≡ 1 {
+        return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_CAPTURING_CLOSURE, st.typed_id, null, "closure body reads field § of closure receiver; noncapturing closures may not read receiver state"(field_idx)) }
+    }
+
+    if st.is_closure_call and base_id ≡ 2 and st.closure_id ≢ null {
+        let ClosureIdentity cid ← st.closure_id
+
+        if field_idx ≽ 0 and field_idx ≺ cid.param_types.length() {
+            return ExprDecode { ok ← true, expr ← "carg_§"(field_idx), ty ← cid.param_types[field_idx], error ← null }
+        }
+    }
+
+    if st.overflow_temps.has(base_id) and field_idx ≡ 0 {
+        let OverflowPending pend ← st.overflow_temps[base_id]
+
+        if ¬ pend.checked {
+            return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "checked arithmetic result read before matching Overflow assert") }
+        }
+
+        return ExprDecode { ok ← true, expr ← "§ § §"(pend.lhs_expr, pend.op, pend.rhs_expr), ty ← pend.ty, error ← null }
+    }
+
+    return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported field projection on local § field §"(base_id, field_idx)) }
+}
+
+fn decode_scalar_place(RenderFnState st, value place_val) → ExprDecode {
+    let value kind ← value.get(place_val, "kind")
+    let int ∪ none lid ← extract_int(value.get(kind, "Local"))
+
+    if lid ≢ null {
+        if st.is_closure_call and lid ≡ 1 {
+            return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_CAPTURING_CLOSURE, st.typed_id, null, "closure body reads closure receiver local `_1`") }
+        }
+
+        let LocalMeta ∪ none meta ← st.locals.get(lid)
+
+        if meta ≡ null or meta.kind ≢ "scalar" or meta.scalar_ty ≡ null {
+            return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "expected scalar local place for local §"(lid)) }
+        }
+
+        return ExprDecode { ok ← true, expr ← meta.faber_name, ty ← meta.scalar_ty, error ← null }
+    }
+
+    let value proj ← value.get(kind, "Projection")
+
+    if proj ⊭ none then return decode_place_projection_expr(st, proj)
+
+    return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported place kind in `§`"(st.typed_id)) }
+}
+
+fn decode_scalar_operand(RenderFnState st, value op_val) → ExprDecode {
+    let value move_val ← value.get(op_val, "Move")
+
+    if move_val ⊭ none then return decode_scalar_place(st, move_val)
+
+    let value copy_val ← value.get(op_val, "Copy")
+
+    if copy_val ⊨ list<value> {
+        let list<value> items ↤ copy_val ⊥ []
+
+        if items.length() ≻ 0 then return decode_scalar_place(st, items[0])
+    }
+
+    let value const_val ← value.get(op_val, "Const")
+
+    if const_val ⊭ none then return decode_scalar_const_expr(const_val)
+
+    return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported operand in `§`"(st.typed_id)) }
+}
+
+fn ensure_local_declared(mut RenderFnState st, LocalMeta meta) → void {
+    let lower_scalar.ScalarType ∪ none sty ← meta.scalar_ty
+
+    if meta.is_param or meta.local_id ≡ 0 or sty ≡ null then return
+
+    for from st.declared_locals let existing {
+        if existing ≡ meta.faber_name then return
+    }
+
+    st.declared_locals.append(meta.faber_name)
+    st.body_lines.append("    mut § §"(sty.name, meta.faber_name))
+}
+
+fn emit_scalar_store(mut RenderFnState st, int dst_id, string expr) → diagnostic.Diagnostic ∪ none {
+    let LocalMeta ∪ none dst_opt ← st.locals.get(dst_id)
+
+    if dst_opt ≡ null or dst_opt.scalar_ty ≡ null {
+        return closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "assignment target local § is not scalar"(dst_id))
+    }
+
+    mut LocalMeta dst ← copy dst_opt
+    ensure_local_declared(mut st, dst)
+    st.body_lines.append("    § ← §"(dst.faber_name, expr))
+    return null
+}
+
+fn lower_aggregate_assign(mut RenderFnState st, int dst_id, value agg_val) → diagnostic.Diagnostic ∪ none {
+    let LocalMeta ∪ none dst_opt ← st.locals.get(dst_id)
+
+    if dst_opt ≡ null {
+        return closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unknown aggregate destination local §"(dst_id))
+    }
+
+    if agg_val ⊭ list<value> {
+        return closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "malformed Aggregate rvalue")
+    }
+
+    let list<value> parts ↤ agg_val ⊥ []
+
+    if parts.length() ≢ 2 or parts[1] ⊭ list<value> {
+        return closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "malformed Aggregate payload")
+    }
+
+    let list<value> ops ↤ parts[1] ⊥ []
+
+    if dst_opt.kind ≡ "closure" {
+        if ops.length() ≻ 0 {
+            return closure_diag(REASON_NON_EMPTY_CLOSURE_ENV, st.typed_id, null, "closure construction passes § captured value(s); only zero-field noncapturing closures are admitted"(ops.length()))
+        }
+
+        return null
+    }
+
+    if dst_opt.kind ≡ "tuple" {
+        mut list<string> exprs ← []
+        mut list<lower_scalar.ScalarType> tys ← []
+
+        for from ops let op {
+            let ExprDecode dec ← decode_scalar_operand(st, op)
+            let lower_scalar.ScalarType ∪ none dec_ty ← dec.ty
+
+            if ¬ dec.ok or dec_ty ≡ null then return dec.error
+
+            exprs.append(dec.expr)
+            tys.append(dec_ty)
+        }
+
+        st.tuple_packs[dst_id] ← TuplePack { exprs ← exprs, types ← tys }
+        return null
+    }
+
+    return closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported Aggregate destination kind `§`"(dst_opt.kind))
+}
+
+fn lower_assign_statement(mut RenderFnState st, value assign_val) → diagnostic.Diagnostic ∪ none {
+    if assign_val ⊭ list<value> {
+        return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "malformed Assign statement")
+    }
+
+    let list<value> parts ↤ assign_val ⊥ []
+
+    if parts.length() ≢ 2 {
+        return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "Assign statement must have [lhs, rhs]")
+    }
+
+    let int ∪ none dst_id ← extract_int(value.get(value.get(parts[0], "kind"), "Local"))
+
+    if dst_id ≡ null {
+        return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "unsupported non-local assignment target in `§`"(st.typed_id))
+    }
+
+    let value rval ← parts[1]
+    let value agg_val ← value.get(rval, "Aggregate")
+
+    if agg_val ⊭ none then return lower_aggregate_assign(mut st, dst_id, agg_val)
+
+    let value ref_val ← value.get(rval, "Ref")
+
+    if ref_val ⊨ map<string, value> {
+        let string rkind ← when value.get(ref_val, "kind") ⊨ string then value.get(ref_val, "kind") ↦ string ⊥ "" else ""
+        let int ∪ none src_id ← extract_int(value.get(value.get(value.get(ref_val, "place"), "kind"), "Local"))
+
+        if src_id ≡ null {
+            return closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported Ref source place in `§`"(st.typed_id))
+        }
+
+        let LocalMeta ∪ none src_meta ← st.locals.get(src_id)
+        let LocalMeta ∪ none dst_meta ← st.locals.get(dst_id)
+
+        if src_meta ≢ null and dst_meta ≢ null and src_meta.kind ≡ "closure" and dst_meta.kind ≡ "closure_ref" {
+            if rkind ≢ "Shared" {
+                return closure_diag(REASON_ESCAPING_MUTABLE_CAPTURE, st.typed_id, null, "mutable borrow of closure local `_§` is rejected"(src_id))
+            }
+
+            st.closure_ref_targets[dst_id] ← src_meta.closure_type_id
+            return null
+        }
+
+        return closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported Ref borrow in `§`"(st.typed_id))
+    }
+
+    let value use_val ← value.get(rval, "Use")
+
+    if use_val ⊨ list<value> {
+        let list<value> uitems ↤ use_val ⊥ []
+
+        if uitems.length() ≻ 0 {
+            let ExprDecode dec ← decode_scalar_operand(st, uitems[0])
+
+            if ¬ dec.ok then return dec.error
+
+            return emit_scalar_store(mut st, dst_id, dec.expr)
+        }
+    }
+
+    return closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported rvalue `§` in `§`"(first_map_key(rval) ⁇ "unknown", st.typed_id))
+}
+
+fn overflow_op_symbol(string intr_name) → string ∪ none {
+    if intr_name ≡ "add_with_overflow" then return "+"
+
+    if intr_name ≡ "sub_with_overflow" then return "-"
+
+    if intr_name ≡ "mul_with_overflow" then return "*"
+
+    return null
+}
+
+fn is_intrinsic_unwind_ok(value on_unwind) → bool {
+    if on_unwind ⊭ map<string, value> then return true
+
+    let value stmts_val ← value.get(on_unwind, "statements")
+
+    if stmts_val ⊭ list<value> then return true
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let st {
+        if st ⊭ map<string, value> then return false
+
+        let value sk ← value.get(st, "kind")
+
+        if sk ⊭ string then return false
+
+        let string ks ← sk ↦ string ⊥ ""
+
+        if ks ≢ "UndefinedBehavior" and ks ≢ "UnwindResume" and ks ≢ "Nop" then return false
+    }
+
+    return true
+}
+
+fn lower_call_statement(LowerCtx ctx, mut RenderFnState st, value call_payload) → diagnostic.Diagnostic ∪ none {
+    let value call_obj ← value.get(call_payload, "call")
+    let value func_obj ← value.get(call_obj, "func")
+    let value reg_val ← value.get(func_obj, "Regular")
+
+    if reg_val ⊭ map<string, value> {
+        return closure_diag(REASON_INDIRECT_CALL_UNSUPPORTED, st.typed_id, null, "indirect or non-regular call target in `§` is rejected"(st.typed_id))
+    }
+
+    let int ∪ none callee_id ← extract_int(value.get(value.get(reg_val, "kind"), "Fun"))
+
+    if callee_id ≡ null {
+        return closure_diag(REASON_INDIRECT_CALL_UNSUPPORTED, st.typed_id, null, "regular call missing concrete Fun id in `§`"(st.typed_id))
+    }
+
+    let value generics ← value.get(reg_val, "generics")
+
+    if has_non_region_generics(generics) {
+        return closure_diag(REASON_GENERIC_CALL_UNSUPPORTED, st.typed_id, null, "call to `fun:§` carries unsupported type/const/trait generics"(callee_id))
+    }
+
+    let value args_val ← value.get(call_obj, "args")
+    let list<value> raw_args ↤ args_val ⊥ []
+    let value dst_kind ← value.get(value.get(call_payload, "dest"), "kind")
+    let int ∪ none dst_id ← when dst_kind ⊨ map<string, value> then extract_int(value.get(dst_kind, "Local")) else null
+
+    if dst_id ≡ null {
+        return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "call destination must be a local in `§`"(st.typed_id))
+    }
+
+    if ctx.intrinsic_names.has(callee_id) {
+        if ¬ is_intrinsic_unwind_ok(value.get(call_payload, "on_unwind")) {
+            return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "checked arithmetic intrinsic has nontrivial `on_unwind` handler")
+        }
+
+        let string intr ← ctx.intrinsic_names[callee_id]
+        let string ∪ none sym ← overflow_op_symbol(intr)
+
+        if sym ≡ null or raw_args.length() ≢ 2 {
+            return closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported intrinsic call `§` in `§`"(intr, st.typed_id))
+        }
+
+        let ExprDecode lhs ← decode_scalar_operand(st, raw_args[0])
+        let lower_scalar.ScalarType ∪ none lhs_ty ← lhs.ty
+
+        if ¬ lhs.ok or lhs_ty ≡ null then return lhs.error
+
+        let ExprDecode rhs ← decode_scalar_operand(st, raw_args[1])
+
+        if ¬ rhs.ok or rhs.ty ≡ null then return rhs.error
+
+        st.overflow_temps[dst_id] ← OverflowPending { op ← sym, lhs_expr ← lhs.expr, rhs_expr ← rhs.expr, ty ← lhs_ty, checked ← false }
+        return null
+    }
+
+    let diagnostic.Diagnostic ∪ none unw ← lower_calls.check_unwind_block(value.get(call_payload, "on_unwind"), st.typed_id, null)
+
+    if unw ≢ null then return unw
+
+    if ctx.verified.by_call_fun_id.has(callee_id) {
+        let ClosureIdentity cid ← ctx.verified.by_call_fun_id[callee_id]
+
+        if raw_args.length() ≢ 2 {
+            return closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, st.typed_id, null, "closure call expects (&closure, tupled_args)")
+        }
+
+        let int ∪ none recv_id ← extract_int(value.get(value.get(value.get(raw_args[0], "Move"), "kind"), "Local"))
+
+        if recv_id ≡ null or ¬ st.closure_ref_targets.has(recv_id) or st.closure_ref_targets[recv_id] ≢ cid.type_id {
+            return closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, st.typed_id, null, "closure call receiver does not match verified zero-env closure `§`"(cid.type_path))
+        }
+
+        let int ∪ none tup_id ← extract_int(value.get(value.get(value.get(raw_args[1], "Move"), "kind"), "Local"))
+
+        if tup_id ≡ null or ¬ st.tuple_packs.has(tup_id) {
+            return closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, st.typed_id, null, "closure call argument tuple was not statically unpacked")
+        }
+
+        let TuplePack pack ← st.tuple_packs[tup_id]
+        let string callee_name ← ctx.fun_faber_names[callee_id]
+        return emit_scalar_store(mut st, dst_id, "§(§)"(callee_name, pack.exprs.join(", ")))
+    }
+
+    if ¬ ctx.fun_faber_names.has(callee_id) {
+        return closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, st.typed_id, null, "unresolved call target `fun:§` in `§`"(callee_id, st.typed_id))
+    }
+
+    mut list<string> call_args ← []
+
+    for from raw_args let arg_op {
+        let value mv ← value.get(arg_op, "Move")
+        let int ∪ none mv_id ← when mv ⊨ map<string, value> then extract_int(value.get(value.get(mv, "kind"), "Local")) else null
+
+        if mv_id ≢ null {
+            let LocalMeta ∪ none m ← st.locals.get(mv_id)
+
+            if m ≢ null and m.kind ≡ "closure" then continue
+        }
+
+        let ExprDecode dec ← decode_scalar_operand(st, arg_op)
+
+        if ¬ dec.ok then return dec.error
+
+        call_args.append(dec.expr)
+    }
+
+    let string callee_name ← ctx.fun_faber_names[callee_id]
+    return emit_scalar_store(mut st, dst_id, "§(§)"(callee_name, call_args.join(", ")))
+}
+
+fn lower_assert_statement(mut RenderFnState st, value assert_payload) → diagnostic.Diagnostic ∪ none {
+    let value assert_obj ← value.get(assert_payload, "assert")
+    let value check_kind ← value.get(assert_obj, "check_kind")
+
+    if check_kind ⊭ map<string, value> or value.get(check_kind, "Overflow") ⊭ list<value> {
+        return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "only Overflow asserts paired with checked arithmetic intrinsics are supported")
+    }
+
+    let value cond ← value.get(assert_obj, "cond")
+    let value mv ← value.get(cond, "Move")
+    let value proj ← value.get(value.get(mv, "kind"), "Projection")
+
+    if proj ⊨ list<value> {
+        let list<value> parts ↤ proj ⊥ []
+
+        if parts.length() ≡ 2 {
+            let int ∪ none tid ← extract_int(value.get(value.get(parts[0], "kind"), "Local"))
+
+            if tid ≢ null and st.overflow_temps.has(tid) {
+                let OverflowPending old ← st.overflow_temps[tid]
+                st.overflow_temps[tid] ← OverflowPending { op ← old.op, lhs_expr ← old.lhs_expr, rhs_expr ← old.rhs_expr, ty ← old.ty, checked ← true }
+                return null
+            }
+        }
+    }
+
+    return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "Overflow assert does not match a pending checked arithmetic intrinsic")
+}
+
+fn lower_function_body(LowerCtx ctx, int fun_id, value fd, bool is_public) → string ∪ diagnostic.Diagnostic {
+    let string typed_id ← index.format_typed_id(index.KIND_FUN, fun_id)
+    let bool is_closure_call ← ctx.verified.by_call_fun_id.has(fun_id)
+    let ClosureIdentity ∪ none cid ← when is_closure_call then ctx.verified.by_call_fun_id[fun_id] else null
+    let string faber_name ← ctx.fun_faber_names[fun_id]
+    let lower_scalar.ScalarType ret_ty ← ctx.fun_return_types[fun_id]
+    let map<int, LocalMeta> locals ← build_local_map_for_fn(fd, ctx.verified, is_closure_call)
+    mut list<string> param_decls ← []
+    mut list<int> param_ids ← []
+
+    if is_closure_call and cid ≢ null {
+        mut int pidx ← 0
+
+        for from cid.param_types let pt {
+            param_decls.append("§ carg_§"(pt.name, pidx))
+            pidx ↑
+        }
+    }
+    else {
+        let value body ← value.get(value.get(fd, "body"), "Structured")
+        let int arg_count ← extract_int(value.get(value.get(body, "locals"), "arg_count")) ⁇ 0
+
+        for inclusive arg_count let i {
+            if i ≡ 0 then continue
+
+            let LocalMeta ∪ none m ← locals.get(i)
+
+            if m ≢ null and m.kind ≡ "scalar" and m.scalar_ty ≢ null {
+                param_decls.append("§ §"(m.scalar_ty.name, m.faber_name))
+                param_ids.append(i)
+            }
+        }
+    }
+
+    mut RenderFnState st ← RenderFnState { fun_id ← fun_id, typed_id ← typed_id, faber_name ← faber_name, is_public ← is_public, is_closure_call ← is_closure_call, closure_id ← cid, param_local_ids ← param_ids, param_decls ← param_decls, return_ty ← ret_ty, locals ← locals }
+    let value body_obj ← value.get(value.get(value.get(fd, "body"), "Structured"), "body")
+    let value stmts_val ← value.get(body_obj, "statements")
+
+    if stmts_val ⊭ list<value> {
+        return closure_diag(REASON_UNSUPPORTED_STMT, typed_id, null, "function body missing statements list")
+    }
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let stmt {
+        let value kind ← value.get(stmt, "kind")
+
+        if kind ⊨ string {
+            let string ks ← kind ↦ string ⊥ ""
+
+            if ks ≡ "Return" {
+                let LocalMeta ∪ none ret_meta ← st.locals.get(0)
+
+                if ret_meta ≢ null {
+                    st.body_lines.append("    return §"(ret_meta.faber_name))
+                }
+                else {
+                    return closure_diag(REASON_UNSUPPORTED_STMT, typed_id, null, "missing return slot local `_0`")
+                }
+
+                continue
+            }
+
+            return closure_diag(REASON_UNSUPPORTED_STMT, typed_id, null, "unsupported string statement `§`"(ks))
+        }
+
+        if kind ⊭ map<string, value> {
+            return closure_diag(REASON_UNSUPPORTED_STMT, typed_id, null, "malformed statement kind")
+        }
+
+        let string kname ← first_map_key(kind) ⁇ ""
+
+        if kname ≡ "StorageLive" or kname ≡ "StorageDead" {
+            continue
+        }
+        elif kname ≡ "Assign" {
+            let diagnostic.Diagnostic ∪ none err ← lower_assign_statement(mut st, value.get(kind, "Assign"))
+
+            if err ≢ null then return err
+        }
+        elif kname ≡ "Call" {
+            let diagnostic.Diagnostic ∪ none err ← lower_call_statement(ctx, mut st, value.get(kind, "Call"))
+
+            if err ≢ null then return err
+        }
+        elif kname ≡ "Assert" {
+            let diagnostic.Diagnostic ∪ none err ← lower_assert_statement(mut st, value.get(kind, "Assert"))
+
+            if err ≢ null then return err
+        }
+        else {
+            return closure_diag(REASON_UNSUPPORTED_STMT, typed_id, null, "unsupported statement `§` in `§`"(kname, typed_id))
+        }
+    }
+
+    mut list<string> lines ← []
+
+    if is_public {
+        lines.append("@ public")
+    }
+
+    lines.append("fn §(§) → § {"(faber_name, param_decls.join(", "), ret_ty.name))
+
+    if st.locals.has(0) {
+        let LocalMeta rm ← st.locals[0]
+
+        if rm.scalar_ty ≢ null {
+            lines.append("    mut § §"(rm.scalar_ty.name, rm.faber_name))
+        }
+    }
+
+    for from st.body_lines let bl {
+        lines.append(bl)
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+fn build_closure_module_fail(list<string> roots, naming.ItemNameTable item_names, reach.ReachGraph graph, diagnostic.Diagnostic diag) → ClosureLoweredUnit {
+    return ClosureLoweredUnit { ok ← false, roots ← roots, closures ← [], exported_names ← [], item_names ← item_names, reach_graph ← graph, faber_source ← "", error ← diag, diagnostics ← [diag] }
+}
+
+@ public
+fn lower_closure_unit(value llbc_tree, index.DeclIndex decl_index, list<string> selected_root_ids, reach.ReachGraph graph, naming.ItemNameTable item_names) → ClosureLoweredUnit {
+    let ClosureVerifyResult verified ← verify_noncapturing_closures(llbc_tree, decl_index)
+
+    if ¬ verified.ok and verified.error ≢ null {
+        return build_closure_module_fail(selected_root_ids, item_names, graph, verified.error)
+    }
+
+    let list<int> fun_ids ← collect_reachable_structured_funs(llbc_tree, decl_index, graph)
+
+    if fun_ids.length() ≡ 0 {
+        return build_closure_module_fail(selected_root_ids, item_names, graph, closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, null, null, "no structured functions reachable from selected roots"))
+    }
+
+    mut map<string, bool> root_set ← empty
+
+    for from selected_root_ids let rid {
+        root_set[rid] ← true
+    }
+
+    mut map<int, string> fun_faber_names ← empty
+    mut map<int, list<int>> fun_kept_param_pos ← empty
+    mut map<int, list<lower_scalar.ScalarType>> fun_kept_param_types ← empty
+    mut map<int, lower_scalar.ScalarType> fun_return_types ← empty
+    mut list<string> exported ← []
+
+    for from fun_ids let fid {
+        let string typed_id ← index.format_typed_id(index.KIND_FUN, fid)
+        let naming.ItemNameEntry ∪ none mapped ← item_names.by_typed_id.get(typed_id)
+        let string faber_name ← when mapped ≢ null then mapped.faber_name else "fn_§"(fid)
+        let value ∪ none fd ← find_raw_fun_decl(llbc_tree, fid)
+
+        if fd ≡ null {
+            return build_closure_module_fail(selected_root_ids, item_names, graph, closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, typed_id, null, "missing fun_decl for `§`"(typed_id)))
+        }
+
+        let value sig ← value.get(fd, "signature")
+        let lower_scalar.ScalarType ∪ none ret_ty ← decode_scalar_ty(value.get(sig, "output"))
+
+        if ret_ty ≡ null {
+            return build_closure_module_fail(selected_root_ids, item_names, graph, closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, typed_id, null, "function `§` has non-scalar return type"(typed_id)))
+        }
+
+        fun_faber_names[fid] ← faber_name
+        fun_return_types[fid] ← ret_ty
+        fun_kept_param_pos[fid] ← []
+        fun_kept_param_types[fid] ← []
+
+        if root_set.has(typed_id) {
+            exported.append(faber_name)
+        }
+    }
+
+    let LowerCtx ctx ← LowerCtx { llbc_tree ← llbc_tree, decl_index ← decl_index, verified ← verified, item_names ← item_names, files ← empty, fun_faber_names ← fun_faber_names, fun_kept_param_pos ← fun_kept_param_pos, fun_kept_param_types ← fun_kept_param_types, fun_return_types ← fun_return_types, intrinsic_names ← collect_intrinsic_names(llbc_tree) }
+    mut list<string> rendered_fns ← []
+
+    for from fun_ids let fid {
+        let string typed_id ← index.format_typed_id(index.KIND_FUN, fid)
+        let value ∪ none fd ← find_raw_fun_decl(llbc_tree, fid)
+
+        if fd ≡ null {
+            return build_closure_module_fail(selected_root_ids, item_names, graph, closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, typed_id, null, "missing fun_decl for `§`"(typed_id)))
+        }
+
+        let string ∪ diagnostic.Diagnostic res ← lower_function_body(ctx, fid, fd, root_set.has(typed_id))
+
+        if res ⊨ diagnostic.Diagnostic {
+            let diagnostic.Diagnostic d ← res ↦ diagnostic.Diagnostic ⊥ closure_diag(REASON_UNSUPPORTED_STMT, typed_id, null, "lowering failed")
+            return build_closure_module_fail(selected_root_ids, item_names, graph, d)
+        }
+
+        rendered_fns.append(res ↦ string ⊥ "")
+    }
+
+    let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵# Generated by charon-import (noncapturing closure receiver elision; zero runtime dispatch).↵»
+    let string source ← "§\n§\n"(header, rendered_fns.join("\n\n"))
+    return ClosureLoweredUnit { ok ← true, roots ← selected_root_ids, closures ← verified.closures, exported_names ← exported, item_names ← item_names, reach_graph ← graph, faber_source ← source, error ← null, diagnostics ← [] }
+}
+
+fn closure_import_fail(string package_name, string dest, diagnostic.Diagnostic diag, int exit_code) → ClosureImportResult {
+    return ClosureImportResult { ok ← false, package_name ← package_name, dest ← dest, generated_path ← "", report_path ← "", faber_source ← "", exported_names ← [], closures ← [], report_sha256 ← "", error ← diag, exit_code ← exit_code }
+}
+
+fn is_discharged_compiler_blocker(reach.ReachNode node, list<ClosureIdentity> closures) → bool {
+    if node.path ≡ "core::panicking::panic_const::panic_const_add_overflow" or node.path ≡ "core::panicking::panic_const::panic_const_sub_overflow" or node.path ≡ "core::panicking::panic_const::panic_const_mul_overflow" {
+        return true
+    }
+
+    let string br ← node.blocker_reason ⁇ ""
+
+    if node.path ≡ "Tuple(0)" and br ≡ "NotUsed" {
+        return true
+    }
+
+    if br ≡ "indirect_closure_call" {
+        for from closures let cid {
+            if cid.call_typed_id ≡ node.typed_id or cid.type_typed_id ≡ node.typed_id then return true
+        }
+    }
+
+    return false
+}
+
+fn discharge_lowered_blockers(reach.ReachGraph graph, list<ClosureIdentity> closures) → reach.ReachGraph {
+    mut list<reach.ReachNode> remaining ← []
+
+    for from graph.blockers let blk {
+        if ¬ is_discharged_compiler_blocker(blk, closures) {
+            remaining.append(blk)
+        }
+    }
+
+    let reach.ReachCounts c ← graph.counts
+    let reach.ReachCounts next_counts ← reach.ReachCounts { body_count ← c.body_count, external_obligation_count ← c.external_obligation_count, intrinsic_count ← c.intrinsic_count, missing_definition_count ← c.missing_definition_count, unsupported_reference_count ← c.unsupported_reference_count, blocker_count ← remaining.length(), node_count ← c.node_count, edge_count ← c.edge_count }
+    return reach.ReachGraph { roots ← graph.roots, nodes ← graph.nodes, edges ← graph.edges, bodies ← graph.bodies, blockers ← remaining, counts ← next_counts, complete ← remaining.length() ≡ 0 }
+}
+
+@ public
+fn noncapturing_closure_policy() → admit.AdmissionPolicy {
+    return admit.AdmissionPolicy { name ← POLICY_NONCAPTURING_CLOSURE, allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← true, admitted_adapter_ids ← [] }
+}
+
+@ public
+fn import_noncapturing_closure(string llbc_path, string ∪ none record_path, string dest, string package_name, string root_selector, string ∪ none faber_bin) → ClosureImportResult {
+    let list<string> roots ← [root_selector]
+    let validate.ValidationResult checked ← validate.validate_inputs(llbc_path, record_path, roots, validate.DEFAULT_MAX_BYTES, validate.DEFAULT_MAX_DEPTH)
+    let diagnostic.Diagnostic ∪ none input_err ← checked.error
+
+    if input_err ≢ null {
+        return closure_import_fail(package_name, dest, input_err, checked.exit_code)
+    }
+
+    let validate.ValidatedInput ∪ none summary ← checked.summary
+    let value ∪ none llbc_tree ← checked.llbc_tree
+
+    if summary ≡ null or llbc_tree ≡ null {
+        return closure_import_fail(package_name, dest, diagnostic.make_diagnostic("validate", "invalid_llbc_structure", root_selector, null, "validation returned no LLBC summary"), diagnostic.EXIT_DATA_ERR)
+    }
+
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let index.RootResolution resolution ← index.resolve_roots(decl_index, roots)
+    let diagnostic.Diagnostic ∪ none idx_err ← resolution.error
+
+    if idx_err ≢ null {
+        return closure_import_fail(package_name, dest, idx_err, diagnostic.EXIT_DATA_ERR)
+    }
+
+    if resolution.resolved_ids.length() ≢ 1 {
+        return closure_import_fail(package_name, dest, diagnostic.make_diagnostic("index", "unexpected_root_count", root_selector, null, "expected exactly 1 resolved root, got §"(resolution.resolved_ids.length())), diagnostic.EXIT_DATA_ERR)
+    }
+
+    let string typed_id ← resolution.resolved_ids[0]
+    let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolution.resolved_ids)
+    let naming.ItemNameTable item_names ← naming.allocate_item_names(decl_index, resolution.resolved_ids, "en")
+    let ClosureLoweredUnit lowered ← lower_closure_unit(llbc_tree, decl_index, resolution.resolved_ids, graph, item_names)
+
+    if ¬ lowered.ok {
+        let diagnostic.Diagnostic diag ← when lowered.error ≢ null then lowered.error else closure_diag(REASON_UNSUPPORTED_STMT, root_selector, null, "closure lowering failed")
+        return closure_import_fail(package_name, dest, diag, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let reach.ReachGraph emit_graph ← discharge_lowered_blockers(graph, lowered.closures)
+    let admit.AdmissionPolicy policy ← noncapturing_closure_policy()
+    let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, graph, policy)
+    let value ∪ none record_tree ← package_emit.load_record_metadata(record_path)
+    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
+    let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", validate.DEFAULT_MAX_BYTES, validate.DEFAULT_MAX_DEPTH, policy.name)
+    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← package_name, dest ← dest, locale ← "en", selected_roots ← [package_emit.RootSelection { requested ← root_selector, typed_id ← typed_id }], source_identity ← src_id, tool_settings ← settings, item_names ← item_names, reach_graph ← emit_graph, admission_report ← admission, adapter_report ← null, generated_source ← lowered.faber_source, faber_bin ← faber_bin }
+    let package_emit.EmitResult emitted ← package_emit.emit_verified_package(req)
+
+    if ¬ emitted.ok {
+        let diagnostic.Diagnostic diag ← when emitted.error ≢ null then emitted.error else diagnostic.make_diagnostic("emit", "emit_failed", package_name, null, "failed to emit verified closure library package")
+        return closure_import_fail(package_name, dest, diag, emitted.exit_code)
+    }
+
+    return ClosureImportResult { ok ← true, package_name ← emitted.package_name, dest ← emitted.dest, generated_path ← fs.join([emitted.dest, package_emit.GENERATED_REL]), report_path ← emitted.report_path, faber_source ← lowered.faber_source, exported_names ← emitted.exported_names, closures ← lowered.closures, report_sha256 ← emitted.report_sha256, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
++++ faber test
+import from "./admit"
+
+describe "noncapturing closure verification" {
+    test "enables noncapturing closure policy flag cleanly" {
+        let admit.AdmissionPolicy p ← noncapturing_closure_policy()
+        assert p.name ≡ POLICY_NONCAPTURING_CLOSURE
+        assert p.allow_noncapturing_closures
+        assert ¬ p.allow_scoped_iterator_borrows
+    }
+
+    test "exports expected named refusal reason constants" {
+        assert STAGE_LOWER ≡ "lower"
+        assert REASON_ESCAPING_MUTABLE_CAPTURE ≡ "escaping_mutable_capture"
+        assert REASON_NON_EMPTY_CLOSURE_ENV ≡ "non_empty_closure_env"
+        assert REASON_CAPTURING_CLOSURE ≡ "capturing_closure"
+        assert REASON_UNSUPPORTED_CLOSURE_SIG ≡ "unsupported_closure_signature"
+    }
+}

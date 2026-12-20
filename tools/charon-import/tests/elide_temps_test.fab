@@ -1,0 +1,528 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end verification suite for conservative single-use scalar temp elision (Issue #466):
+# 1. Generates the real `time-core 0.1.9` calendar package via `calendar_import.fab`
+#    from `fixtures/charon/calendar/expanded.llbc.json` (+ provenance).
+# 2. Stages `src/elide_temps.fab` beside a temp driver (avoiding parent-dir imports),
+#    runs the conservative elision pass on the generated calendar source with real
+#    item origin mappings from `import-report.json`, verifies:
+#    - strict reduction in redundant temporary bindings per function and overall,
+#    - preservation of `wrapping<i64>`, `wrapping<u64>` multiply, signed-to-unsigned
+#      conversion, widening casts, and literal cast operand `cal_t2 ↦ b64`,
+#    - preservation of upstream statement spans and item origin mappings,
+#    - `faber check --lower` and `faber format --check` pass on rewritten source.
+# 3. Verifies byte-identical repeated generation (SHA-256 + byte equality) across
+#    two independent output directories with the rewrite enabled.
+# 4. Compares native CLIF outputs WITH and WITHOUT the rewrite against a rustc
+#    reference binary across ALL 20,005 calendar years (-10,000..=10,000 plus
+#    i32::MIN, -2,000,000,000, 2,000,000,000, i32::MAX) with rustc/cargo/charon
+#    absent from PATH.
+# 5. Verifies unchanged negative cases (reassigned local `saved` AND anonymous
+#    `tmp_9` with intervening write, wrapping/trapping/saturating stores,
+#    multi-use temp, call reordering, cross-branch use, cast-operand literal)
+#    AND proves native Rust == unrewritten CLIF == rewritten CLIF on the
+#    reassigned-local example.
+
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+const int EXPECTED_ROW_COUNT = 20005
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+class CompareResult {
+    let bool matched
+    let int row_count
+    let int first_diff_line
+    let string first_a
+    let string first_b
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv, string cwd, map<string, string> env) → RunResult ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to invoke command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn run_cmd_default(list<string> argv, string cwd) → RunResult ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to invoke command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read `§`"(path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write `§`"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir `§`"(path)
+    }
+}
+
+fn cleanup_dir(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn sha256_hex(string text) → string ⇥ string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to compute SHA-256"
+    }
+}
+
+fn parse_obj(string raw, string label) → value ⇥ string {
+    let json doc ← json_codec.parse(raw.trim())
+    let value tree ← doc ↦ value
+
+    if ¬ value.is_map(tree) {
+        throw "§: expected JSON object"(label)
+    }
+
+    return tree
+}
+
+fn expect_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected §, got §"(label, expected, actual)
+    }
+}
+
+fn expect_eq_str(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected `§`, got `§`"(label, expected, actual)
+    }
+}
+
+fn build_restricted_env(string faber_bin, string fsh_bin, string tmp_dir) → map<string, string> ⇥ string {
+    let string bin_dir ← fs.join([tmp_dir, "restricted-bin"])
+    make_dir(bin_dir)
+
+    do {
+        fs.create_link(faber_bin, fs.join([bin_dir, "faber"]))
+        fs.create_link(fsh_bin, fs.join([bin_dir, "fsh"]))
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create restricted PATH symlinks"
+    }
+
+    mut map<string, string> env ← empty
+    env["PATH"] ← "§:/usr/bin:/bin"(bin_dir)
+    env["HOME"] ← tmp_dir
+
+    for from ["rustc", "cargo", "charon"] let tool {
+        let RunResult probe ← run_cmd(["/usr/bin/env", "which", tool], tmp_dir, env)
+        expect_true(probe.status ≢ 0, "tool absent from restricted PATH: " + tool)
+    }
+
+    return env
+}
+
+fn split_nonempty_lines(string text) → list<string> {
+    mut list<string> out ← []
+
+    for from text.split("\n") let line {
+        let string cleaned ← line.trim()
+
+        if cleaned.length() ≻ 0 {
+            out.append(cleaned)
+        }
+    }
+
+    return out
+}
+
+fn compare_outputs(string a_stdout, string b_stdout) → CompareResult {
+    let list<string> a_lines ← split_nonempty_lines(a_stdout)
+    let list<string> b_lines ← split_nonempty_lines(b_stdout)
+    let int limit ← a_lines.length() ⊓ b_lines.length()
+
+    for exclusive limit let i {
+        if a_lines[i] ≢ b_lines[i] {
+            return CompareResult { matched ← false, row_count ← limit, first_diff_line ← i + 1, first_a ← a_lines[i], first_b ← b_lines[i] }
+        }
+    }
+
+    if a_lines.length() ≢ b_lines.length() {
+        let string a_extra ← when a_lines.length() ≻ limit then a_lines[limit] else "<eof>"
+        let string b_extra ← when b_lines.length() ≻ limit then b_lines[limit] else "<eof>"
+        return CompareResult { matched ← false, row_count ← limit, first_diff_line ← limit + 1, first_a ← a_extra, first_b ← b_extra }
+    }
+
+    return CompareResult { matched ← true, row_count ← a_lines.length(), first_diff_line ← 0, first_a ← "", first_b ← "" }
+}
+
+fn copy_generated_pkg_with_source(string src_pkg, string dst_pkg, string gen_source) → void ⇥ string {
+    make_dir(dst_pkg)
+    make_dir(fs.join([dst_pkg, "src"]))
+    make_dir(fs.join([dst_pkg, "src/adapters"]))
+    write_text(fs.join([dst_pkg, "faber.toml"]), read_text(fs.join([src_pkg, "faber.toml"])))
+    write_text(fs.join([dst_pkg, "src/generated.fab"]), gen_source)
+    write_text(fs.join([dst_pkg, "import-report.json"]), read_text(fs.join([src_pkg, "import-report.json"])))
+}
+
+fn calendar_rust_source() → string {
+    return «use std::io::{self, Write};↵↵#[inline]↵const fn is_leap_year(year: i32) -> bool {↵    let factor = if year % 25 == 0 { 15 } else { 3 };↵    year & factor == 0↵}↵↵#[inline]↵const fn days_in_year(year: i32) -> u16 {↵    if is_leap_year(year) { 366 } else { 365 }↵}↵↵fn emit_year<W: Write>(out: &mut W, year: i32) {↵    let leap = is_leap_year(year);↵    let days = days_in_year(year);↵    writeln!(out, "{}\t{}\t{}", year, leap, days).unwrap();↵}↵↵fn main() {↵    let stdout = io::stdout();↵    let mut out = io::BufWriter::new(stdout.lock());↵    for year in -10_000i32..=10_000i32 {↵        emit_year(&mut out, year);↵    }↵    for year in [i32::MIN, -2_000_000_000i32, 2_000_000_000i32, i32::MAX] {↵        emit_year(&mut out, year);↵    }↵    out.flush().unwrap();↵}↵»
+}
+
+fn calendar_faber_consumer_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "time-core-calendar:generated" let { is_leap_year, days_in_year }↵↵fn emit_year(i32 year) → void {↵    let bool leap ← is_leap_year(year)↵    let u16 days ← days_in_year(year)↵    console.out ⇇ "§\t§\t§\n"(year, leap, days)↵}↵↵main {↵    for range -10000 … 10000 let y {↵        let i32 year ↤ y↵        emit_year(year)↵    }↵    let list<i32> extremes ← [-2147483648, -2000000000, 2000000000, 2147483647]↵    for from extremes let year {↵        emit_year(year)↵    }↵}↵»
+}
+
+fn calendar_consumer_manifest() → string {
+    return «[package]↵name = "calendar-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»
+}
+
+fn reassign_rust_source() → string {
+    return «fn reassign_local(x: i32) -> i32 {↵    let mut cur = x;↵    let saved = cur;↵    cur = cur + 1;↵    saved + cur↵}↵↵fn reassign_anon(x: i32) -> i32 {↵    let mut cur = x;↵    let tmp_9 = cur;↵    cur = cur + 1;↵    tmp_9 + cur↵}↵↵fn main() {↵    for x in [-100i32, -1, 0, 1, 7, 42, 1_000_000] {↵        println!("{}\t{}\t{}", x, reassign_local(x), reassign_anon(x));↵    }↵}↵»
+}
+
+fn reassign_faber_lib_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn reassign_local(i32 x) → i32 {↵    mut i32 cur ← x↵    let i32 saved ← cur↵    cur ← cur + 1↵    return saved + cur↵}↵↵@ public↵fn reassign_anon(i32 x) → i32 {↵    mut i32 cur ← x↵    let i32 tmp_9 ← cur↵    cur ← cur + 1↵    return tmp_9 + cur↵}↵»
+}
+
+fn reassign_faber_consumer_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "reassign-check:generated" let { reassign_local, reassign_anon }↵↵main {↵    let list<i32> xs ← [-100, -1, 0, 1, 7, 42, 1000000]↵    for from xs let x {↵        console.out ⇇ "§\t§\t§\n"(x, reassign_local(x), reassign_anon(x))↵    }↵}↵»
+}
+
+fn reassign_lib_manifest() → string {
+    return «[package]↵name = "reassign-check"↵version = "0.1.0"↵edition = "balbus"↵↵[library]↵provider = "reassign-check"↵↵[paths]↵source = "src"↵↵[build]↵kind = "lib"↵targets = ["clif"]↵↵[locale]↵locale = "en"↵»
+}
+
+fn reassign_consumer_manifest() → string {
+    return «[package]↵name = "reassign-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»
+}
+
+fn staged_driver_source() → string {
+    return «#!/usr/bin/env fsh↵+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:fs"↵import from "norma:json" let json_codec↵import from "norma:process"↵import from "norma:value"↵import from "./elide_temps"↵↵fn load_item_origins(string report_path) → map<string, elide_temps.ItemOriginMap> ⇥ string {↵    mut map<string, elide_temps.ItemOriginMap> out ← empty↵    let string raw ← fs.read_file<string>(report_path) ⊥ ""↵    if raw.length() ≡ 0 then return out↵    let json doc ← json_codec.parse(raw)↵    let value tree ← doc ↦ value↵    let value items_val ← value.get(value.get(value.get(tree, "mappings"), "items"), "items")↵    if items_val ⊭ list<value> then return out↵    let list<value> items ↤ items_val ⊥ []↵    for from items let entry {↵        let value fn_val ← value.get(entry, "faber_name")↵        let value tid_val ← value.get(entry, "typed_id")↵        let value op_val ← value.get(entry, "origin_path")↵        if fn_val ⊨ string and tid_val ⊨ string and op_val ⊨ string {↵            let string fname ← fn_val ↦ string ⊥ ""↵            out[fname] ← elide_temps.ItemOriginMap { faber_name ← fname, typed_id ← tid_val ↦ string ⊥ "", origin_path ← op_val ↦ string ⊥ "", fn_origin ← null }↵        }↵    }↵    return out↵}↵↵main {↵    let list<string> args ← process.argv()↵    if args.length() ≺ 4 {↵        panic "usage: driver <in.fab> <report.json|none> <out.fab> <out-report.json> [out-diff.txt]"↵    }↵    let string in_path ← args[0]↵    let string rep_path ← args[1]↵    let string out_fab ← args[2]↵    let string out_rep ← args[3]↵    let string src ← fs.read_file<string>(in_path) ⊥ ""↵    mut map<string, elide_temps.ItemOriginMap> origins ← empty↵    if rep_path ≢ "none" {↵        origins ← load_item_origins(rep_path) ⊥ empty↵    }↵    let elide_temps.ElisionResult res ← elide_temps.elide_generated_source(src, "src/generated.fab", origins)↵    if ¬ res.ok {↵        let string msg ← res.error ⁇ "elision failed"↵        panic msg↵    }↵    fs.write_file(out_fab, res.after_source) ⊥ pass↵    fs.write_file(out_rep, elide_temps.result_to_json(res)) ⊥ pass↵    if args.length() ≽ 5 {↵        fs.write_file(args[4], res.comparison_text) ⊥ pass↵    }↵}↵»
+}
+
+fn build_and_run_calendar_consumer(string faber_bin, string src_pkg, string gen_source, string consumer_dir, string out_dir, map<string, string> restricted_env) → RunResult ⇥ string {
+    let string libhome ← fs.join([consumer_dir, "libhome"])
+    let string pkg_dst ← fs.join([libhome, "time-core-calendar"])
+    let string src_dir ← fs.join([consumer_dir, "src"])
+    make_dir(consumer_dir)
+    make_dir(libhome)
+    make_dir(src_dir)
+    copy_generated_pkg_with_source(src_pkg, pkg_dst, gen_source)
+    write_text(fs.join([consumer_dir, "faber.toml"]), calendar_consumer_manifest())
+    write_text(fs.join([src_dir, "main.fab"]), calendar_faber_consumer_source())
+    let RunResult chk ← run_cmd([faber_bin, "check", "--lower", consumer_dir], consumer_dir, restricted_env)
+
+    if chk.status ≢ 0 {
+        throw "calendar consumer faber check --lower failed (status §): §"(chk.status, chk.stderr + chk.stdout)
+    }
+
+    let RunResult bld ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", out_dir, consumer_dir], consumer_dir, restricted_env)
+
+    if bld.status ≢ 0 {
+        throw "calendar consumer faber build --target clif failed (status §): §"(bld.status, bld.stderr + bld.stdout)
+    }
+
+    return run_cmd([fs.join([out_dir, "calendar-consumer"])], consumer_dir, restricted_env)
+}
+
+fn build_and_run_reassign_consumer(string faber_bin, string gen_source, string consumer_dir, string out_dir, map<string, string> restricted_env) → RunResult ⇥ string {
+    let string libhome ← fs.join([consumer_dir, "libhome"])
+    let string pkg_dst ← fs.join([libhome, "reassign-check"])
+    let string pkg_src ← fs.join([pkg_dst, "src"])
+    let string src_dir ← fs.join([consumer_dir, "src"])
+    make_dir(consumer_dir)
+    make_dir(libhome)
+    make_dir(pkg_dst)
+    make_dir(pkg_src)
+    make_dir(src_dir)
+    write_text(fs.join([pkg_dst, "faber.toml"]), reassign_lib_manifest())
+    write_text(fs.join([pkg_src, "generated.fab"]), gen_source)
+    write_text(fs.join([consumer_dir, "faber.toml"]), reassign_consumer_manifest())
+    write_text(fs.join([src_dir, "main.fab"]), reassign_faber_consumer_source())
+    let RunResult chk ← run_cmd([faber_bin, "check", "--lower", consumer_dir], consumer_dir, restricted_env)
+
+    if chk.status ≢ 0 {
+        throw "reassign consumer faber check --lower failed (status §): §"(chk.status, chk.stderr + chk.stdout)
+    }
+
+    let RunResult bld ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", out_dir, consumer_dir], consumer_dir, restricted_env)
+
+    if bld.status ≢ 0 {
+        throw "reassign consumer faber build --target clif failed (status §): §"(bld.status, bld.stderr + bld.stdout)
+    }
+
+    return run_cmd([fs.join([out_dir, "reassign-consumer"])], consumer_dir, restricted_env)
+}
+
+fn run_negative_case(string fsh_bin, string driver_path, string tmp_dir, string case_name, string source_text, string expected_skip) → void ⇥ string {
+    let string in_path ← fs.join([tmp_dir, "neg-§-in.fab"(case_name)])
+    let string out_path ← fs.join([tmp_dir, "neg-§-out.fab"(case_name)])
+    let string rep_path ← fs.join([tmp_dir, "neg-§-rep.json"(case_name)])
+    write_text(in_path, source_text)
+    let RunResult run ← run_cmd_default([fsh_bin, driver_path, in_path, "none", out_path, rep_path], tmp_dir)
+
+    if run.status ≢ 0 {
+        throw "negative case `§` failed: §"(case_name, run.stderr + run.stdout)
+    }
+
+    let value rep ← parse_obj(read_text(rep_path), "negative case " + case_name)
+    expect_true(value.get(rep, "ok") ↦ bool ⊥ false, case_name + " ok")
+    expect_true(¬ (value.get(rep, "changed") ↦ bool ⊥ true), case_name + " unchanged")
+    expect_eq_int(value.get(rep, "total_elided") ↦ int ⊥ -1, 0, case_name + " total_elided == 0")
+    expect_true(value.get(rep, "origins_preserved") ↦ bool ⊥ false, case_name + " origins_preserved")
+    expect_true(value.get(rep, "item_mappings_preserved") ↦ bool ⊥ false, case_name + " item_mappings_preserved")
+    let string rep_raw ← read_text(rep_path)
+
+    if expected_skip.length() ≻ 0 {
+        expect_true(rep_raw.contains(expected_skip), "§ reports skip reason §"(case_name, expected_skip))
+    }
+}
+
+fn run_all(string repo_root) → void ⇥ string {
+    let string faber_bin ← find_binary("faber")
+    let string fsh_bin ← find_binary("fsh")
+    let string rustc_bin ← find_binary("rustc")
+    let string importer_entry ← fs.join([repo_root, "tools/charon-import/src/calendar_import.fab"])
+    let string elide_src_path ← fs.join([repo_root, "tools/charon-import/src/elide_temps.fab"])
+    let string exp_llbc ← fs.join([repo_root, "fixtures/charon/calendar/expanded.llbc.json"])
+    let string exp_prov ← fs.join([repo_root, "fixtures/charon/calendar/expanded.provenance.json"])
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-elide-temps-§"(process.pid())])
+    cleanup_dir(tmp_dir)
+    make_dir(tmp_dir)
+
+    do {
+        let map<string, string> restricted_env ← build_restricted_env(faber_bin, fsh_bin, tmp_dir)
+
+        # Stage elide_temps.fab beside temp driver to avoid E0570 parent imports.
+        let string stage_dir ← fs.join([tmp_dir, "stage"])
+        make_dir(stage_dir)
+        write_text(fs.join([stage_dir, "elide_temps.fab"]), read_text(elide_src_path))
+        let string driver_path ← fs.join([stage_dir, "driver.fab"])
+        write_text(driver_path, staged_driver_source())
+
+        # 1. Generate calendar package twice into separate directories.
+        let string pkg_a ← fs.join([tmp_dir, "cal-pkg-a"])
+        let string pkg_b ← fs.join([tmp_dir, "cal-pkg-b"])
+        let RunResult imp_a ← run_cmd([fsh_bin, importer_entry, "--input", exp_llbc, "--record", exp_prov, "--root", "time_core::util::days_in_year", "--export", "time_core::util::is_leap_year", "--package-name", "time-core-calendar", "--faber-bin", faber_bin, "--dest", pkg_a], repo_root, restricted_env)
+        expect_eq_int(imp_a.status, 0, "calendar_import run A")
+        let RunResult imp_b ← run_cmd([fsh_bin, importer_entry, "--input", exp_llbc, "--record", exp_prov, "--root", "time_core::util::days_in_year", "--export", "time_core::util::is_leap_year", "--package-name", "time-core-calendar", "--faber-bin", faber_bin, "--dest", pkg_b], repo_root, restricted_env)
+        expect_eq_int(imp_b.status, 0, "calendar_import run B")
+
+        # 2. Run elide_temps rewrite on BOTH generated packages.
+        let string gen_a_in ← fs.join([pkg_a, "src/generated.fab"])
+        let string rep_a_in ← fs.join([pkg_a, "import-report.json"])
+        let string out_a_fab ← fs.join([tmp_dir, "cal-a-rewritten.fab"])
+        let string out_a_rep ← fs.join([tmp_dir, "cal-a-report.json"])
+        let string out_a_diff ← fs.join([tmp_dir, "cal-a-diff.txt"])
+        let RunResult el_a ← run_cmd_default([fsh_bin, driver_path, gen_a_in, rep_a_in, out_a_fab, out_a_rep, out_a_diff], tmp_dir)
+
+        if el_a.status ≢ 0 {
+            throw "elide_temps run A failed: §"(el_a.stderr + el_a.stdout)
+        }
+
+        let string gen_b_in ← fs.join([pkg_b, "src/generated.fab"])
+        let string rep_b_in ← fs.join([pkg_b, "import-report.json"])
+        let string out_b_fab ← fs.join([tmp_dir, "cal-b-rewritten.fab"])
+        let string out_b_rep ← fs.join([tmp_dir, "cal-b-report.json"])
+        let RunResult el_b ← run_cmd_default([fsh_bin, driver_path, gen_b_in, rep_b_in, out_b_fab, out_b_rep], tmp_dir)
+
+        if el_b.status ≢ 0 {
+            throw "elide_temps run B failed: §"(el_b.stderr + el_b.stdout)
+        }
+
+        # 3. Verify byte-identical repeated generation (SHA-256 + byte equality).
+        let string rew_a ← read_text(out_a_fab)
+        let string rew_b ← read_text(out_b_fab)
+        let string sha_a ← sha256_hex(rew_a)
+        let string sha_b ← sha256_hex(rew_b)
+        expect_eq_str(rew_a, rew_b, "repeated rewritten source byte equality")
+        expect_eq_str(sha_a, sha_b, "repeated rewritten source SHA-256")
+        expect_eq_str(read_text(out_a_rep), read_text(out_b_rep), "repeated elision report byte equality")
+
+        # 4. Verify binding reduction, preserved boundaries, origin mappings, check & format.
+        let value rep_a ← parse_obj(read_text(out_a_rep), "cal-a-report.json")
+        expect_true(value.get(rep_a, "ok") ↦ bool ⊥ false, "calendar elision ok")
+        expect_true(value.get(rep_a, "changed") ↦ bool ⊥ false, "calendar elision changed")
+        let int total_before ← value.get(rep_a, "total_before") ↦ int ⊥ -1
+        let int total_after ← value.get(rep_a, "total_after") ↦ int ⊥ -1
+        let int total_elided ← value.get(rep_a, "total_elided") ↦ int ⊥ -1
+        expect_true(total_elided ≻ 0 and total_after ≺ total_before, "calendar elision strictly reduces temp bindings")
+        expect_true(value.get(rep_a, "origins_preserved") ↦ bool ⊥ false, "calendar origins_preserved")
+        expect_true(value.get(rep_a, "item_mappings_preserved") ↦ bool ⊥ false, "calendar item_mappings_preserved")
+
+        # Check preserved typed boundaries and conversions in rewritten source.
+        expect_true(rew_a.contains("fn unsigned_abs(i64 p_self) → u64"), "unsigned_abs signature preserved")
+        expect_true(rew_a.contains("fn wrapping_mul(u64 p_self, u64 rhs) → u64"), "wrapping_mul signature preserved")
+        expect_true(rew_a.contains("fn is_leap_year(i32 year) → bool"), "is_leap_year signature preserved")
+        expect_true(rew_a.contains("fn days_in_year(i32 year) → u16"), "days_in_year signature preserved")
+        expect_true(rew_a.contains("let wrapping<i64> wrap_1 ← w_lhs_2 - w_rhs_3"), "wrapping<i64> sub preserved")
+        expect_true(rew_a.contains("let wrapping<u64> wrap_4 ← tmp_2"), "signed-to-unsigned wrapping<u64> conversion preserved")
+        expect_true(rew_a.contains("let wrapping<u64> wrap_1 ← w_lhs_2 * w_rhs_3"), "wrapping<u64> multiply preserved")
+        expect_true(rew_a.contains("tmp_5 ← year ↦ i64"), "widening cast preserved without redundant tmp_6")
+        expect_true(rew_a.contains("let u64 cal_t2 ← 13835058121854156815"), "literal cast operand cal_t2 preserved")
+        expect_true(¬ rew_a.contains("tmp_6"), "tmp_6 elided from is_leap_year")
+        expect_true(¬ rew_a.contains("cal_t1"), "cal_t1 elided from is_leap_year")
+        expect_true(¬ rew_a.contains("cal_t3"), "cal_t3 elided from is_leap_year")
+
+        # Rewritten Faber must pass faber check --lower and faber format --check cleanly.
+        let RunResult rew_chk ← run_cmd([faber_bin, "check", "--lower", out_a_fab], tmp_dir, restricted_env)
+        expect_eq_int(rew_chk.status, 0, "rewritten calendar faber check --lower: " + rew_chk.stderr)
+        let RunResult rew_fmt ← run_cmd([faber_bin, "format", "--check", out_a_fab], tmp_dir, restricted_env)
+        expect_eq_int(rew_fmt.status, 0, "rewritten calendar faber format --check: §§"(rew_fmt.stderr, rew_fmt.stdout))
+
+        # 5. Native CLIF 20,005-row equivalence: Rust vs unrewritten CLIF vs rewritten CLIF.
+        let string rust_cal_src ← fs.join([tmp_dir, "cal_ref.rs"])
+        let string rust_cal_bin ← fs.join([tmp_dir, "cal_ref"])
+        write_text(rust_cal_src, calendar_rust_source())
+        expect_eq_int(run_cmd_default([rustc_bin, rust_cal_src, "-o", rust_cal_bin], tmp_dir).status, 0, "compile calendar rust ref")
+        let RunResult rust_cal_run ← run_cmd_default([rust_cal_bin], tmp_dir)
+        expect_eq_int(rust_cal_run.status, 0, "run calendar rust ref")
+        let string unrew_src ← read_text(gen_a_in)
+        let RunResult clif_unrew ← build_and_run_calendar_consumer(faber_bin, pkg_a, unrew_src, fs.join([tmp_dir, "cal-cons-unrew"]), fs.join([tmp_dir, "cal-out-unrew"]), restricted_env)
+        expect_eq_int(clif_unrew.status, 0, "unrewritten calendar CLIF run")
+        let RunResult clif_rew ← build_and_run_calendar_consumer(faber_bin, pkg_a, rew_a, fs.join([tmp_dir, "cal-cons-rew"]), fs.join([tmp_dir, "cal-out-rew"]), restricted_env)
+        expect_eq_int(clif_rew.status, 0, "rewritten calendar CLIF run")
+        let CompareResult cmp_r_u ← compare_outputs(rust_cal_run.stdout, clif_unrew.stdout)
+        expect_true(cmp_r_u.matched and cmp_r_u.row_count ≡ EXPECTED_ROW_COUNT, "rust == unrewritten CLIF (20005 rows)")
+        let CompareResult cmp_u_w ← compare_outputs(clif_unrew.stdout, clif_rew.stdout)
+        expect_true(cmp_u_w.matched and cmp_u_w.row_count ≡ EXPECTED_ROW_COUNT, "unrewritten CLIF == rewritten CLIF (20005 rows)")
+
+        # 6. Reassigned-local negative control: unchanged + native Rust == unrewritten == rewritten.
+        let string re_in ← fs.join([tmp_dir, "reassign-in.fab"])
+        let string re_out ← fs.join([tmp_dir, "reassign-out.fab"])
+        let string re_rep ← fs.join([tmp_dir, "reassign-rep.json"])
+        let string re_src ← reassign_faber_lib_source()
+        write_text(re_in, re_src)
+        let RunResult re_el ← run_cmd_default([fsh_bin, driver_path, re_in, "none", re_out, re_rep], tmp_dir)
+        expect_eq_int(re_el.status, 0, "reassign elision run")
+        let string re_rew ← read_text(re_out)
+        let value re_rep_obj ← parse_obj(read_text(re_rep), "reassign-rep.json")
+        expect_true(¬ (value.get(re_rep_obj, "changed") ↦ bool ⊥ true), "reassign source unchanged")
+        expect_eq_int(value.get(re_rep_obj, "total_elided") ↦ int ⊥ -1, 0, "reassign total_elided == 0")
+        expect_true(read_text(re_rep).contains("intervening_write"), "reassign tmp_9 skipped with intervening_write")
+        expect_true(re_rew.contains("let i32 saved ← cur"), "saved binding preserved")
+        expect_true(re_rew.contains("return saved + cur"), "saved use preserved")
+        expect_true(re_rew.contains("let i32 tmp_9 ← cur"), "tmp_9 binding preserved")
+        expect_true(re_rew.contains("return tmp_9 + cur"), "tmp_9 use preserved")
+        let string rust_re_src ← fs.join([tmp_dir, "reassign_ref.rs"])
+        let string rust_re_bin ← fs.join([tmp_dir, "reassign_ref"])
+        write_text(rust_re_src, reassign_rust_source())
+        expect_eq_int(run_cmd_default([rustc_bin, rust_re_src, "-o", rust_re_bin], tmp_dir).status, 0, "compile reassign rust ref")
+        let RunResult rust_re_run ← run_cmd_default([rust_re_bin], tmp_dir)
+        expect_eq_int(rust_re_run.status, 0, "run reassign rust ref")
+        let RunResult clif_re_unrew ← build_and_run_reassign_consumer(faber_bin, re_src, fs.join([tmp_dir, "re-cons-unrew"]), fs.join([tmp_dir, "re-out-unrew"]), restricted_env)
+        expect_eq_int(clif_re_unrew.status, 0, "unrewritten reassign CLIF run")
+        let RunResult clif_re_rew ← build_and_run_reassign_consumer(faber_bin, re_rew, fs.join([tmp_dir, "re-cons-rew"]), fs.join([tmp_dir, "re-out-rew"]), restricted_env)
+        expect_eq_int(clif_re_rew.status, 0, "rewritten reassign CLIF run")
+        expect_eq_str(clif_re_unrew.stdout, rust_re_run.stdout, "reassign rust == unrewritten CLIF")
+        expect_eq_str(clif_re_rew.stdout, rust_re_run.stdout, "reassign rust == rewritten CLIF")
+
+        # 7. Additional unchanged negative controls.
+        run_negative_case(fsh_bin, driver_path, tmp_dir, "stores", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn stores(u64 a) → u64 {↵    let wrapping<u64> tmp_1 ← a↵    let trapping<u64> tmp_2 ← tmp_1↵    let saturating<u64> tmp_3 ← tmp_2↵    return tmp_3↵}↵», "wrapping_store")
+        run_negative_case(fsh_bin, driver_path, tmp_dir, "multi_use", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn multi(i32 a) → i32 {↵    let i32 tmp_1 ← a↵    return tmp_1 + tmp_1↵}↵», "multi_use")
+        run_negative_case(fsh_bin, driver_path, tmp_dir, "call_order", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn calls(i32 a) → i32 {↵    let i32 tmp_1 ← f(a)↵    let i32 tmp_2 ← g(a)↵    return tmp_1 + tmp_2↵}↵», "call_or_complex_rhs")
+        run_negative_case(fsh_bin, driver_path, tmp_dir, "cross_branch", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn branch(bool flag, i32 x) → i32 {↵    let i32 tmp_1 ← x↵    if flag {↵        return tmp_1↵    }↵    return 0↵}↵», "cross_branch")
+        run_negative_case(fsh_bin, driver_path, tmp_dir, "cast_lit", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn cast_lit(u64 x) → u64 {↵    let u64 cal_t2 ← 13835058121854156815↵    return ((x ↦ b64) ∧ (cal_t2 ↦ b64)) ↦ u64↵}↵», "cast_operand_literal")
+        console.out ⇇ "PASS elide_temps_test: bindings=§→§ (elided=§) sha256=§ calendar_rows=§ reassign=exact(7→15) negatives=5\n"(total_before, total_after, total_elided, sha_a, cmp_u_w.row_count)
+        console.out ⇇ "§\n"(read_text(out_a_diff))
+        cleanup_dir(tmp_dir)
+    }
+    catch err {
+        cleanup_dir(tmp_dir)
+        throw err
+    }
+}
+
+main {
+    let string repo_root ← process.cwd()
+
+    do {
+        run_all(repo_root)
+    }
+    catch err {
+        let void ? ← console.warn_line("FAIL elide_temps_test: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+}
