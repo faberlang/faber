@@ -1,0 +1,614 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# stage_report_test.fab — End-to-end verification for Issue #470 (Epic #430 Wave 9).
+#
+# 1. Stages `tools/charon-diff/src/stage_report.fab` (and `tools/charon-import/src/*.fab`)
+#    into a disposable temp directory (respecting E0570).
+# 2. Exercises synthetic anti-inflation & integrity controls through real JSON receipt
+#    files on disk: deliberate wrong result, extraction-only success, refused root,
+#    platform skip, helper/opaque exclusion, missing receipt detection, and duplicate
+#    case ID detection (both within and across receipts).
+# 3. Runs the four real drivers (`calendar`, `lexer`, `alignment`, `controls`) without
+#    rebuilding the Rust compiler workspace, runs the real `charon-import` probe on
+#    `controls.llbc.json`, reads the four pinned LLBC fixtures for exact helper and
+#    opaque dependency lists, emits four canonical `SuiteReceipt` JSON files, and
+#    aggregates them via `stage_report.load_and_aggregate`.
+# 4. Cross-checks every entry-point stage count, excluded helper/opaque count, and
+#    case-level behavioral count against the four real drivers.
+# 5. Reruns aggregation with reversed/shuffled input order and asserts byte-for-byte
+#    identical JSON and Markdown outputs (verified by SHA-256).
+
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+class FixtureInventory {
+    let list<string> helpers
+    let list<string> opaques
+}
+
+fn require_true(bool cond, string label) → void {
+    if ¬ cond then panic "ASSERTION FAILED: §"(label)
+}
+
+fn require_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected §, got §)"(label, expected, actual)
+}
+
+fn require_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected `§`, got `§`)"(label, expected, actual)
+}
+
+fn write_text(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        panic "failed to write `§`: §"(path, err)
+    }
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        panic "failed to read `§`: §"(path, err)
+    }
+}
+
+fn create_dir_checked(string path) → void {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        panic "failed to create dir `§`: §"(path, err)
+    }
+}
+
+fn copy_checked(string src, string dst) → void {
+    do {
+        fs.copy(src, dst)
+    }
+    catch err {
+        panic "failed to copy `§` -> `§`: §"(src, dst, err)
+    }
+}
+
+fn cleanup_dir(string path) → void {
+    do {
+        if fs.exists(path) {
+            fs.remove_tree(path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn sha256_hex(string text) → string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        panic "failed to compute SHA-256: §"(err)
+    }
+}
+
+fn parse_json_text(string raw, string label) → value {
+    do {
+        let json doc ← json.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse JSON (§): §"(label, err)
+    }
+}
+
+fn encode_json_value(value v) → string {
+    do {
+        let json doc ← v ↦ json
+        return json.stringify_pretty(doc, 2) + "\n"
+    }
+    catch err {
+        panic "failed to encode JSON: §"(err)
+    }
+}
+
+fn run_cmd(list<string> argv, string cwd, int timeout_ms) → RunResult {
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { cwd ← cwd, timeout_ms ← timeout_ms })
+        return RunResult { status ← value.get(raw, "status") ↦ int ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
+    }
+    catch err {
+        panic "failed to spawn `§`: §"(argv.join(" "), err)
+    }
+}
+
+fn get_str(value obj, string key) → string {
+    return value.get(obj, key) ↦ string ⊥ ""
+}
+
+fn get_int(value obj, string key) → int {
+    return value.get(obj, key) ↦ int ⊥ -1
+}
+
+fn get_bool(value obj, string key, bool fallback) → bool {
+    return value.get(obj, key) ↦ bool ⊥ fallback
+}
+
+fn list_contains(list<string> items, string target) → bool {
+    for from items let item {
+        if item ≡ target then return true
+    }
+
+    return false
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn make_entry_val(string item_id, string ext, string ext_r, string trn, string trn_r, string bld, string bld_r) → value {
+    mut map<string, value> obj ← empty
+    obj["item_id"] ← item_id ↦ value
+    obj["extraction"] ← ext ↦ value
+    obj["extraction_reason"] ← ext_r ↦ value
+    obj["translation"] ← trn ↦ value
+    obj["translation_reason"] ← trn_r ↦ value
+    obj["build"] ← bld ↦ value
+    obj["build_reason"] ← bld_r ↦ value
+    return obj ↦ value
+}
+
+fn make_case_val(string case_id, string path, string outcome, int count, string reason, string item) → value {
+    mut map<string, value> obj ← empty
+    obj["case_id"] ← case_id ↦ value
+    obj["path"] ← path ↦ value
+    obj["outcome"] ← outcome ↦ value
+    obj["count"] ← count ↦ value
+    obj["reason"] ← reason ↦ value
+    obj["item"] ← item ↦ value
+    return obj ↦ value
+}
+
+fn make_receipt_val(string suite_id, int issue, string fixture, string provenance, list<value> entries, list<string> helpers, list<string> opaques, list<value> cases) → value {
+    mut map<string, value> obj ← empty
+    obj["schema_version"] ← 1 ↦ value
+    obj["suite_id"] ← suite_id ↦ value
+    obj["issue"] ← issue ↦ value
+    obj["source_fixture"] ← fixture ↦ value
+    obj["source_provenance"] ← provenance ↦ value
+    obj["entry_points"] ← entries ↦ value
+    obj["included_helpers"] ← str_list_to_value(helpers)
+    obj["opaque_dependencies"] ← str_list_to_value(opaques)
+    obj["cases"] ← cases ↦ value
+    return obj ↦ value
+}
+
+fn decode_llbc_elem(value elem) → string {
+    if ¬ value.is_map(elem) then return ""
+
+    let value ident ← value.get(elem, "Ident")
+
+    if value.is_list(ident) {
+        let value first ← value.get_index(ident, 0)
+        return first ↦ string ⊥ ""
+    }
+
+    if value.get(elem, "Impl") ≢ null then return "Impl"
+
+    if value.get(elem, "Disambiguator") ≢ null {
+        return "#§"(value.get(elem, "Disambiguator") ↦ int ⊥ 0)
+    }
+
+    return ""
+}
+
+fn decode_llbc_name(value name_node) → string {
+    mut list<string> parts ← []
+    mut value cur ← name_node
+
+    for exclusive 64 {
+        if ¬ value.is_map(cur) then break
+
+        let value untagged ← value.get(cur, "Untagged")
+
+        if untagged ≢ null and value.is_map(untagged) {
+            cur ← untagged
+        }
+
+        let string seg ← decode_llbc_elem(value.get(cur, "elem"))
+
+        if seg ≢ "" {
+            parts.append(seg)
+        }
+
+        let value parent ← value.get(cur, "parent")
+
+        if parent ⊨ none or ¬ value.is_map(parent) then break
+
+        cur ← parent
+    }
+
+    mut list<string> rev ← []
+    let int total ← parts.length()
+
+    for exclusive total let i {
+        rev.append(parts[total - 1 - i])
+    }
+
+    return rev.join("::")
+}
+
+fn inspect_llbc_fixture(string llbc_path, list<string> requested_roots) → FixtureInventory {
+    let value root ← parse_json_text(read_text(llbc_path), llbc_path)
+    let value translated ← value.get(root, "translated")
+    let value raw_decls ← value.get(translated, "fun_decls")
+    let list<value> decls ↤ raw_decls ⊥ []
+    mut list<string> helpers ← []
+    mut list<string> opaques ← []
+
+    for from decls let raw {
+        let value fd ← value.get(raw, "Ok")
+
+        if fd ⊨ none or ¬ value.is_map(fd) then continue
+
+        let int def_id ← get_int(fd, "def_id")
+        let value meta ← value.get(fd, "item_meta")
+        let string opacity ← get_str(meta, "opacity")
+        let value body ← value.get(fd, "body")
+        let bool has_body ← value.is_map(body) and value.get(body, "Structured") ≢ null
+        let string item_name ← decode_llbc_name(value.get(meta, "name"))
+
+        if list_contains(requested_roots, item_name) then continue
+
+        let string tagged ← "§#§"(item_name, def_id)
+
+        if opacity ≡ "Foreign" or ¬ has_body {
+            opaques.append(tagged)
+        }
+        else {
+            helpers.append(tagged)
+        }
+    }
+
+    return FixtureInventory { helpers ← helpers, opaques ← opaques }
+}
+
+fn stage_aggregator(string repo_root, string stage_dir) → string {
+    create_dir_checked(stage_dir)
+    copy_checked(fs.join([repo_root, "tools", "charon-diff", "src", "stage_report.fab"]), fs.join([stage_dir, "stage_report.fab"]))
+    let string runner_path ← fs.join([stage_dir, "run_stage_report.fab"])
+    let string runner_src ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:fs"↵import from "norma:process"↵import from "./stage_report"↵↵main {↵    let list<string> args ← process.argv()↵    if args.length() ≺ 3 then panic "usage: run_stage_report <out_json> <out_md> <receipt...>"↵    let string out_json ← args[0]↵    let string out_md ← args[1]↵    mut list<string> paths ← []↵    for range 2 ‥ args.length() let i {↵        paths.append(args[i])↵    }↵    do {↵        let stage_report.AggregatedReport rep ← stage_report.load_and_aggregate(paths)↵        let string json_text ← stage_report.render_report_json(rep)↵        let string md_text ← stage_report.render_report_markdown(rep)↵        fs.write_file(out_json, json_text)↵        fs.write_file(out_md, md_text)↵        let int code ← stage_report.strict_exit_code(rep)↵        console.out ⇇ "exit=§\n"(code)↵        process.exit_process(code)↵    }↵    catch err {↵        panic "aggregator failed: §"(err)↵    }↵}↵»
+    write_text(runner_path, runner_src)
+    return runner_path
+}
+
+fn run_aggregator(string stage_dir, string runner_path, string out_json, string out_md, list<string> receipt_paths) → int {
+    mut list<string> argv ← ["fsh", runner_path, out_json, out_md]
+
+    for from receipt_paths let p {
+        argv.append(p)
+    }
+
+    let RunResult res ← run_cmd(argv, stage_dir, 60000)
+
+    if res.status ≢ 0 and res.status ≢ 1 {
+        panic "aggregator crashed (status §): §§"(res.status, res.stdout, res.stderr)
+    }
+
+    return res.status
+}
+
+fn run_controls_probe(string repo_root, string work_dir) → value {
+    let string import_src ← fs.join([repo_root, "tools", "charon-import", "src"])
+    let string stage_dir ← fs.join([work_dir, "import-stage"])
+    create_dir_checked(stage_dir)
+    let list<string> entries ← fs.list_dir(import_src) ⊥ []
+
+    for from entries let name {
+        if name.ends_with(".fab") {
+            copy_checked(fs.join([import_src, name]), fs.join([stage_dir, name]))
+        }
+    }
+
+    let string llbc_path ← fs.join([repo_root, "fixtures", "charon", "controls", "controls.llbc.json"])
+    let string out_path ← fs.join([work_dir, "controls_probe.json"])
+    let string probe_path ← fs.join([stage_dir, "controls_probe_runner.fab"])
+    let string tpl ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:fs"↵import from "norma:json"↵import from "./admit"↵import from "./index"↵import from "./lower_checked_arith"↵import from "./naming"↵import from "./reach"↵↵main {↵    do {↵        let string raw ← fs.read_file<string>("__LLBC__")↵        let json doc ← json.parse(raw)↵        let value tree ← doc ↦ value↵        let index.DeclIndex di ← index.build_index(tree)↵        let admit.AdmissionPolicy policy ← admit.default_scalar_policy()↵        let list<string> roots ← [↵            "charon_controls_fixture::checked_add_u32",↵            "charon_controls_fixture::wrapping_add_u32",↵            "charon_controls_fixture::shift_left_u32",↵            "charon_controls_fixture::index_array",↵            "charon_controls_fixture::mutate_before_panic",↵            "charon_controls_fixture::aliased_collection",↵            "charon_controls_fixture::observable_drop"↵        ]↵        mut list<value> out_entries ← []↵        for from roots let root {↵            let index.RootResolution rr ← index.resolve_roots(di, [root])↵            if rr.error ≢ null then panic "resolve failed: §"(root)↵            let reach.ReachGraph g ← reach.trace_reachable(tree, di, rr.resolved_ids)↵            let admit.AdmissionReport ar ← admit.admit_reachable(tree, di, g, policy)↵            mut string first_admit_reason ← ""↵            if ar.refusals.length() ≻ 0 {↵                first_admit_reason ← ar.refusals[0].reason↵            }↵            let naming.ItemNameTable names ← naming.allocate_item_names(di, rr.resolved_ids, "en")↵            let lower_checked_arith.CheckedLowerResult lr ← lower_checked_arith.lower_checked_arith_function(tree, di, names, rr.resolved_ids[0], true)↵            mut string lower_reason ← ""↵            if lr.error ≢ null {↵                lower_reason ← lr.error.reason↵            }↵            mut map<string, value> e ← empty↵            e["root"] ← root ↦ value↵            e["admitted"] ← ar.admitted ↦ value↵            e["first_admit_reason"] ← first_admit_reason ↦ value↵            e["lower_ok"] ← lr.ok ↦ value↵            e["lower_reason"] ← lower_reason ↦ value↵            out_entries.append(e ↦ value)↵        }↵        mut map<string, value> wrap ← empty↵        wrap["entries"] ← out_entries ↦ value↵        let json out_doc ← (wrap ↦ value) ↦ json↵        fs.write_file("__OUT__", json.stringify_pretty(out_doc, 2) + "\n")↵    }↵    catch err {↵        panic "probe failed: §"(err)↵    }↵}↵»
+    write_text(probe_path, tpl.replace("__LLBC__", llbc_path).replace("__OUT__", out_path))
+    let RunResult res ← run_cmd(["fsh", probe_path], stage_dir, 120000)
+    require_eq_int(res.status, 0, "controls charon-import probe exit status")
+    return parse_json_text(read_text(out_path), "controls_probe.json")
+}
+
+fn verify_synthetic_controls(string stage_dir, string runner_path, string work_dir) → void {
+    let string syn_dir ← fs.join([work_dir, "synthetic"])
+    create_dir_checked(syn_dir)
+    let string syn_a ← fs.join([syn_dir, "syn_a.json"])
+    let string syn_b ← fs.join([syn_dir, "syn_b.json"])
+    let string missing_p ← fs.join([syn_dir, "does_not_exist.json"])
+    let value rec_a ← make_receipt_val("syn_a", 470, "synthetic", "synthetic", [make_entry_val("fn_ok", "succeeded", "", "succeeded", "", "succeeded", ""), make_entry_val("fn_extract_only", "succeeded", "", "not_run", "", "not_run", ""), make_entry_val("fn_refused", "succeeded", "", "refused", "shared_mutation", "not_run", ""), make_entry_val("fn_skip_plat", "succeeded", "", "succeeded", "", "succeeded", "")], ["core::num::unsigned_abs", "core::num::wrapping_mul"], ["core::clone::impls::clone#1"], [make_case_val("case_ok", "clif", "succeeded", 1, "", "fn_ok"), make_case_val("case_wrong", "clif", "failed", 1, "wrong_output", "fn_ok"), make_case_val("case_refused", "admit", "refused", 1, "shared_mutation", "fn_refused"), make_case_val("case_skip", "macho_exec", "skipped", 1, "platform_skip:requires_darwin_arm64", "fn_skip_plat"), make_case_val("dup_case", "clif", "succeeded", 1, "", "fn_ok"), make_case_val("dup_case", "clif", "succeeded", 1, "", "fn_ok")])
+    let value rec_b ← make_receipt_val("syn_b", 470, "synthetic", "synthetic", [make_entry_val("fn_b", "succeeded", "", "succeeded", "", "succeeded", "")], [], [], [make_case_val("dup_case", "clif", "succeeded", 1, "", "fn_b")])
+    write_text(syn_a, encode_json_value(rec_a))
+    write_text(syn_b, encode_json_value(rec_b))
+    let string out_json ← fs.join([syn_dir, "report.json"])
+    let string out_md ← fs.join([syn_dir, "report.md"])
+    let int exit_code ← run_aggregator(stage_dir, runner_path, out_json, out_md, [syn_a, syn_b, missing_p])
+    require_eq_int(exit_code, 1, "synthetic integrity+failure run exits 1")
+    let value rep ← parse_json_text(read_text(out_json), "synthetic report.json")
+    require_true(¬ get_bool(rep, "all_passed", true), "synthetic all_passed is false")
+    let value integ ← value.get(rep, "integrity")
+    require_true(¬ get_bool(integ, "ok", true), "synthetic integrity.ok is false")
+    let value raw_missing ← value.get(integ, "missing_receipts")
+    let value raw_dups ← value.get(integ, "duplicate_case_ids")
+    let list<value> missing_arr ↤ raw_missing ⊥ []
+    let list<value> dup_arr ↤ raw_dups ⊥ []
+    require_eq_int(missing_arr.length(), 1, "synthetic missing_receipts length")
+    require_eq_int(dup_arr.length(), 1, "synthetic duplicate_case_ids length")
+    require_eq_int(get_int(integ, "duplicate_case_count"), 2, "synthetic duplicate_case_count")
+    require_eq_int(get_int(rep, "requested_entry_points"), 5, "synthetic requested_entry_points excludes helpers/opaques")
+    let value excl ← value.get(rep, "exclusions")
+    require_eq_int(get_int(excl, "included_helper_count"), 2, "synthetic included_helper_count")
+    require_eq_int(get_int(excl, "opaque_dependency_count"), 1, "synthetic opaque_dependency_count")
+    let value ep_stages ← value.get(rep, "entry_point_stages")
+    let value ext ← value.get(ep_stages, "extraction")
+    let value trn ← value.get(ep_stages, "translation")
+    let value bld ← value.get(ep_stages, "build")
+    require_eq_int(get_int(ext, "succeeded"), 5, "synthetic extraction succeeded")
+    require_eq_int(get_int(trn, "denominator"), 5, "synthetic translation denominator")
+    require_eq_int(get_int(trn, "attempted"), 4, "synthetic translation attempted (extract-only excluded)")
+    require_eq_int(get_int(trn, "succeeded"), 3, "synthetic translation succeeded")
+    require_eq_int(get_int(trn, "refused"), 1, "synthetic translation refused")
+    require_eq_str(get_str(trn, "first_blocking_item"), "syn_a:fn_refused", "synthetic translation first_blocking_item")
+    require_eq_int(get_int(bld, "attempted"), 3, "synthetic build attempted")
+    require_eq_int(get_int(bld, "succeeded"), 3, "synthetic build succeeded")
+    let value beh ← value.get(value.get(rep, "case_stages"), "behavior")
+    require_eq_int(get_int(beh, "denominator"), 5, "synthetic behavior denominator excludes duplicate occurrences")
+    require_eq_int(get_int(beh, "attempted"), 4, "synthetic behavior attempted")
+    require_eq_int(get_int(beh, "succeeded"), 2, "synthetic behavior succeeded (case_ok + single dup_case; zero inflation)")
+    require_eq_int(get_int(beh, "failed"), 1, "synthetic behavior failed (deliberate wrong result)")
+    require_eq_int(get_int(beh, "refused"), 1, "synthetic behavior refused (refused root)")
+    require_eq_int(get_int(beh, "skipped"), 1, "synthetic behavior skipped (platform skip)")
+    let void ? ← console.write_line("ok 1/4 synthetic controls (zero inflation, missing receipt + duplicate case_id rejected)") ⊥ pass
+}
+
+fn parse_alignment_receipt_line(string stdout_text) → value {
+    for from stdout_text.split("\n") let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.starts_with("RECEIPT ") {
+            let string raw ← trimmed.slice(8, trimmed.length()) ⊥ ""
+            return parse_json_text(raw, "macho_alignment RECEIPT")
+        }
+    }
+
+    panic "macho_alignment_test.fab did not emit a RECEIPT line"
+}
+
+fn build_real_calendar_receipt(string repo_root, string out_path) → void {
+    let RunResult res ← run_cmd(["fsh", fs.join([repo_root, "tools", "charon-import", "tests", "calendar_validation_test.fab"])], repo_root, 180000)
+    require_eq_int(res.status, 0, "calendar_validation_test.fab exit status")
+    require_true(res.stdout.contains("rows=20005"), "calendar driver confirmed rows=20005")
+    let list<string> roots ← ["time_core::util::days_in_year", "time_core::util::is_leap_year"]
+    let FixtureInventory inv ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "calendar", "expanded.llbc.json"]), roots)
+    require_eq_int(inv.helpers.length(), 2, "calendar LLBC helper count (unsigned_abs, wrapping_mul)")
+    require_eq_int(inv.opaques.length(), 3, "calendar LLBC opaque count")
+    let list<value> entries ← [make_entry_val("time_core::util::days_in_year", "succeeded", "", "succeeded", "", "succeeded", ""), make_entry_val("time_core::util::is_leap_year", "succeeded", "", "succeeded", "", "succeeded", "")]
+    let list<value> cases ← [make_case_val("calendar_rows_20005", "differential_clif_vs_rustc", "succeeded", 20005, "", "time_core::util::days_in_year")]
+    write_text(out_path, encode_json_value(make_receipt_val("calendar", 450, "fixtures/charon/calendar/expanded.llbc.json", "fixtures/charon/calendar/expanded.provenance.json", entries, inv.helpers, inv.opaques, cases)))
+}
+
+fn build_real_lexer_receipt(string repo_root, string out_path) → void {
+    let RunResult res ← run_cmd(["fsh", fs.join([repo_root, "tools", "charon-diff", "tests", "lexer_bidi_test.fab"])], repo_root, 180000)
+    require_eq_int(res.status, 0, "lexer_bidi_test.fab exit status")
+    require_true(res.stdout.contains("ok path-a-clif: checked=1112064"), "lexer path A confirmed 1112064 scalars")
+    require_true(res.stdout.contains("ok path-b-rust-bootstrap: checked=1112064"), "lexer path B confirmed 1112064 scalars")
+    let list<string> roots ← ["radix_lexer::scan::is_trojan_bidi_control"]
+    let FixtureInventory inv ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "lexer", "bidi.llbc.json"]), roots)
+    require_eq_int(inv.helpers.length(), 0, "lexer LLBC helper count")
+    require_eq_int(inv.opaques.length(), 1, "lexer LLBC opaque count")
+    let list<value> entries ← [make_entry_val("radix_lexer::scan::is_trojan_bidi_control", "succeeded", "", "succeeded", "", "succeeded", "")]
+    let list<value> cases ← [make_case_val("lexer_clif_1112064", "path_a_clif", "succeeded", 1112064, "", "radix_lexer::scan::is_trojan_bidi_control"), make_case_val("lexer_rust_bootstrap_1112064", "path_b_rust_bootstrap", "succeeded", 1112064, "", "radix_lexer::scan::is_trojan_bidi_control")]
+    write_text(out_path, encode_json_value(make_receipt_val("lexer", 452, "fixtures/charon/lexer/bidi.llbc.json", "fixtures/charon/lexer/provenance.json", entries, inv.helpers, inv.opaques, cases)))
+}
+
+fn build_real_alignment_receipt(string repo_root, string out_path) → void {
+    let RunResult res ← run_cmd(["fsh", fs.join([repo_root, "tools", "charon-diff", "tests", "macho_alignment_test.fab"])], repo_root, 180000)
+    require_eq_int(res.status, 0, "macho_alignment_test.fab exit status")
+    let value raw_rec ← parse_alignment_receipt_line(res.stdout)
+    let int valid_cases ← get_int(raw_rec, "valid_cases")
+    require_eq_int(valid_cases, 65538, "alignment driver valid_cases")
+    let value raw_traps ← value.get(raw_rec, "trap_controls")
+    let value raw_pairs ← value.get(raw_rec, "object_pairs")
+    let list<value> traps ↤ raw_traps ⊥ []
+    let list<value> pairs ↤ raw_pairs ⊥ []
+    require_eq_int(traps.length(), 4, "alignment driver trap_controls count")
+    require_eq_int(pairs.length(), 4, "alignment driver object_pairs count")
+    let list<string> roots ← ["charon_alignment_fixture::align_up_u32", "charon_alignment_fixture::align_up_u64"]
+    let FixtureInventory inv ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "alignment", "alignment.llbc.json"]), roots)
+    require_eq_int(inv.helpers.length(), 0, "alignment LLBC helper count")
+    require_eq_int(inv.opaques.length(), 7, "alignment LLBC opaque count")
+    let list<value> entries ← [make_entry_val("charon_alignment_fixture::align_up_u32", "succeeded", "", "succeeded", "", "succeeded", ""), make_entry_val("charon_alignment_fixture::align_up_u64", "succeeded", "", "succeeded", "", "succeeded", "")]
+    mut list<value> cases ← [make_case_val("alignment_valid_65538", "differential_clif_vs_rustc", "succeeded", valid_cases, "", "charon_alignment_fixture::align_up_u32")]
+
+    for from traps let t {
+        let string cname ← get_str(t, "case")
+        let bool matched ← get_bool(t, "match", false)
+        let string out_s ← when matched then "succeeded" else "failed"
+        cases.append(make_case_val("alignment_trap_§"(cname), "trap_control", out_s, 1, "", "charon_alignment_fixture::align_up_u32"))
+    }
+
+    for from pairs let p {
+        let string fix ← get_str(p, "fixture").replace(".lir", "").replace("-", "_")
+        let string opt ← get_str(p, "opt")
+        let bool ident ← get_bool(p, "identical", false)
+        let string out_s ← when ident then "succeeded" else "failed"
+        cases.append(make_case_val("alignment_macho_§_§"(fix, opt), "macho_byte_compare", out_s, 1, "", "charon_alignment_fixture::align_up_u32"))
+    }
+
+    write_text(out_path, encode_json_value(make_receipt_val("alignment", 453, "fixtures/charon/alignment/alignment.llbc.json", "fixtures/charon/alignment/provenance.json", entries, inv.helpers, inv.opaques, cases)))
+}
+
+fn build_real_controls_receipt(string repo_root, string work_dir, string out_path) → void {
+    let RunResult res ← run_cmd(["fsh", fs.join([repo_root, "tools", "charon-diff", "tests", "refusal_controls_test.fab"])], repo_root, 180000)
+    require_eq_int(res.status, 0, "refusal_controls_test.fab exit status")
+    require_true(res.stdout.contains("passed=6 failed=0 blocked=5 refused=5 total_controls=11"), "controls driver confirmed 6 passed + 5 refused/blocked")
+    let value probe ← run_controls_probe(repo_root, work_dir)
+    let value raw_probe_entries ← value.get(probe, "entries")
+    let list<value> probe_entries ↤ raw_probe_entries ⊥ []
+    require_eq_int(probe_entries.length(), 7, "controls probe entry count")
+    let list<string> roots ← ["charon_controls_fixture::checked_add_u32", "charon_controls_fixture::wrapping_add_u32", "charon_controls_fixture::shift_left_u32", "charon_controls_fixture::index_array", "charon_controls_fixture::mutate_before_panic", "charon_controls_fixture::aliased_collection", "charon_controls_fixture::observable_drop"]
+    let FixtureInventory inv ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "controls", "controls.llbc.json"]), roots)
+    require_eq_int(inv.helpers.length(), 2, "controls LLBC helper count (drop glue + Drop impl)")
+    require_eq_int(inv.opaques.length(), 12, "controls LLBC opaque count")
+    mut list<value> entries ← []
+    mut list<value> cases ← [make_case_val("diff_checked_add_valid", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::checked_add_u32"), make_case_val("diff_checked_add_zero", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::checked_add_u32"), make_case_val("diff_checked_add_max_valid", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::checked_add_u32"), make_case_val("diff_checked_add_overflow", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::checked_add_u32"), make_case_val("diff_wrapping_add_valid", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::wrapping_add_u32"), make_case_val("diff_wrapping_add_overflow", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::wrapping_add_u32")]
+    let list<string> blocked_roots ← ["charon_controls_fixture::shift_left_u32", "charon_controls_fixture::index_array", "charon_controls_fixture::mutate_before_panic", "charon_controls_fixture::aliased_collection", "charon_controls_fixture::observable_drop"]
+
+    for from probe_entries let pe {
+        let string root_name ← get_str(pe, "root")
+        let bool lower_ok ← get_bool(pe, "lower_ok", false)
+        let string lower_reason ← get_str(pe, "lower_reason")
+        let string admit_reason ← get_str(pe, "first_admit_reason")
+        mut string trn ← "refused"
+        mut string trn_r ← lower_reason
+        mut string bld ← "not_run"
+
+        if lower_ok {
+            trn ← "succeeded"
+            trn_r ← ""
+            bld ← "succeeded"
+        }
+
+        entries.append(make_entry_val(root_name, "succeeded", "", trn, trn_r, bld, ""))
+
+        if list_contains(blocked_roots, root_name) {
+            let string short_name ← root_name.replace("charon_controls_fixture::", "")
+            cases.append(make_case_val("refused_§"(short_name), "admission_refusal", "refused", 1, admit_reason, root_name))
+        }
+    }
+
+    write_text(out_path, encode_json_value(make_receipt_val("controls", 454, "fixtures/charon/controls/controls.llbc.json", "fixtures/charon/controls/provenance.json", entries, inv.helpers, inv.opaques, cases)))
+}
+
+fn verify_real_aggregation(string stage_dir, string runner_path, string repo_root, string work_dir) → void {
+    let string rec_dir ← fs.join([work_dir, "real-receipts"])
+    create_dir_checked(rec_dir)
+    let string p_cal ← fs.join([rec_dir, "calendar.receipt.json"])
+    let string p_lex ← fs.join([rec_dir, "lexer.receipt.json"])
+    let string p_aln ← fs.join([rec_dir, "alignment.receipt.json"])
+    let string p_ctl ← fs.join([rec_dir, "controls.receipt.json"])
+    build_real_calendar_receipt(repo_root, p_cal)
+    build_real_lexer_receipt(repo_root, p_lex)
+    build_real_alignment_receipt(repo_root, p_aln)
+    build_real_controls_receipt(repo_root, work_dir, p_ctl)
+    let void ? ← console.write_line("ok 2/4 collected 4 real suite receipts from live drivers + LLBC fixtures") ⊥ pass
+
+    let string json_a_path ← fs.join([work_dir, "agg_order_a.json"])
+    let string md_a_path ← fs.join([work_dir, "agg_order_a.md"])
+    let string json_b_path ← fs.join([work_dir, "agg_order_b.json"])
+    let string md_b_path ← fs.join([work_dir, "agg_order_b.md"])
+    let int exit_a ← run_aggregator(stage_dir, runner_path, json_a_path, md_a_path, [p_cal, p_lex, p_aln, p_ctl])
+    let int exit_b ← run_aggregator(stage_dir, runner_path, json_b_path, md_b_path, [p_ctl, p_aln, p_lex, p_cal])
+    require_eq_int(exit_a, 0, "order A exit code")
+    require_eq_int(exit_b, 0, "order B exit code")
+
+    let string json_a ← read_text(json_a_path)
+    let string json_b ← read_text(json_b_path)
+    let string md_a ← read_text(md_a_path)
+    let string md_b ← read_text(md_b_path)
+    require_eq_str(json_a, json_b, "shuffled input order produces byte-identical JSON")
+    require_eq_str(md_a, md_b, "shuffled input order produces byte-identical Markdown")
+    let string json_sha ← sha256_hex(json_a)
+    let string md_sha ← sha256_hex(md_a)
+    require_eq_str(json_sha, sha256_hex(json_b), "shuffled JSON SHA-256 identical")
+    require_eq_str(md_sha, sha256_hex(md_b), "shuffled Markdown SHA-256 identical")
+
+    let value rep ← parse_json_text(json_a, "agg_order_a.json")
+    require_true(get_bool(rep, "all_passed", false), "real 4-suite all_passed")
+    let value integ ← value.get(rep, "integrity")
+    require_true(get_bool(integ, "ok", false), "real 4-suite integrity.ok")
+    require_eq_int(get_int(integ, "loaded_receipt_count"), 4, "loaded 4 receipts")
+    require_eq_int(get_int(integ, "duplicate_case_count"), 0, "zero duplicate case IDs")
+    require_eq_int(get_int(rep, "requested_entry_points"), 12, "total requested public entry points (2+1+2+7)")
+    let value excl ← value.get(rep, "exclusions")
+    require_eq_int(get_int(excl, "included_helper_count"), 4, "total excluded helpers (2+0+0+2)")
+    require_eq_int(get_int(excl, "opaque_dependency_count"), 23, "total excluded opaque deps (3+1+7+12)")
+
+    let value ep_stages ← value.get(rep, "entry_point_stages")
+    let value ext ← value.get(ep_stages, "extraction")
+    let value trn ← value.get(ep_stages, "translation")
+    let value bld ← value.get(ep_stages, "build")
+    require_eq_int(get_int(ext, "denominator"), 12, "extraction denominator")
+    require_eq_int(get_int(ext, "succeeded"), 12, "extraction succeeded")
+    require_eq_int(get_int(trn, "denominator"), 12, "translation denominator")
+    require_eq_int(get_int(trn, "succeeded"), 6, "translation succeeded")
+    require_eq_int(get_int(trn, "refused"), 6, "translation refused")
+    require_eq_str(get_str(trn, "first_blocking_item"), "controls:charon_controls_fixture::aliased_collection", "translation first_blocking_item")
+    require_eq_int(get_int(bld, "denominator"), 12, "build denominator")
+    require_eq_int(get_int(bld, "attempted"), 6, "build attempted")
+    require_eq_int(get_int(bld, "succeeded"), 6, "build succeeded")
+
+    let value beh ← value.get(value.get(rep, "case_stages"), "behavior")
+    require_eq_int(get_int(beh, "denominator"), 2309690, "behavior denominator (20005 + 2224128 + 65546 + 11)")
+    require_eq_int(get_int(beh, "attempted"), 2309690, "behavior attempted")
+    require_eq_int(get_int(beh, "succeeded"), 2309685, "behavior succeeded (20005 + 2224128 + 65546 + 6)")
+    require_eq_int(get_int(beh, "refused"), 5, "behavior refused (5 controls)")
+    require_eq_int(get_int(beh, "failed"), 0, "behavior failed")
+    require_eq_int(get_int(beh, "skipped"), 0, "behavior skipped")
+    require_eq_str(get_str(beh, "first_blocking_item"), "controls:refused_aliased_collection", "behavior first_blocking_item")
+    let void ? ← console.write_line("ok 3/4 real 4-suite cross-check passed (entry_points=12 helpers_excl=4 opaque_excl=23 ext=12/12 trn=6/12+6ref bld=6/12 beh=2309685/2309690+5ref)") ⊥ pass
+    let void ? ← console.write_line("ok 4/4 shuffled-order byte-identical determinism verified (json_sha256=§ md_sha256=§)"(json_sha, md_sha)) ⊥ pass
+}
+
+main {
+    let string repo_root ← process.cwd()
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-stage-report-§-§"(process.pid(), time.monotonic())])
+    create_dir_checked(work_dir)
+
+    do {
+        let string stage_dir ← fs.join([work_dir, "stage"])
+        let string runner_path ← stage_aggregator(repo_root, stage_dir)
+        verify_synthetic_controls(stage_dir, runner_path, work_dir)
+        verify_real_aggregation(stage_dir, runner_path, repo_root, work_dir)
+        cleanup_dir(work_dir)
+        let void ? ← console.write_line("stage_report_test: PASS") ⊥ pass
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        let void ? ← console.warn_line("stage_report_test: FAIL: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+}
