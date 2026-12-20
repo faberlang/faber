@@ -281,6 +281,7 @@ fn float_scale_interface() -> FileInterface {
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 },
                 InterfaceParam {
                     ty: param_f.clone(),
@@ -288,6 +289,7 @@ fn float_scale_interface() -> FileInterface {
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 },
             ],
             ret: Box::new(param_f),

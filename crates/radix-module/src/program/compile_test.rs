@@ -318,6 +318,7 @@ fn imported_shapes() → matrix<f32, [3, 3]> {
                 optional: false,
                 sponte: false,
                 axis: false,
+                has_default: false,
             },
             InterfaceParam {
                 ty: InterfaceTypeSnapshot::Vector(
@@ -328,6 +329,7 @@ fn imported_shapes() → matrix<f32, [3, 3]> {
                 optional: false,
                 sponte: false,
                 axis: false,
+                has_default: false,
             },
         ]
     );

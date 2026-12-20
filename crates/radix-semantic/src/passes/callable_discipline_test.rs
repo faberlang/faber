@@ -501,6 +501,7 @@ fn static_rejects_interface_boxing_in_imported_method_and_namespace_arguments() 
         optional: false,
         sponte: false,
         axis: false,
+        has_default: false,
     };
     let static_taking_iface = InterfaceCallable {
         mutates_receiver: Some(false),
