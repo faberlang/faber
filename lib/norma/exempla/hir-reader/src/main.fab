@@ -2,17 +2,14 @@
 locale = "en"
 
 +++ faber
-# A non-emitter reader for the pinned schema-161 artifact fixture. Run from
-# the repository root with `faber run lib/norma/exempla/hir-reader`.
-# This deliberately retains the 161 compatibility slice: the schema-164
-# provider fixture is projected by rewriting its header and removing its
-# authored-wide-int field. The resulting bytes are not native compiler output.
-# The reader exposes local, expression and return statements; path, scalar
-# literals (including authored integer spellings), calls, output, sink writes,
-# field access, conversion, and unary/binary expression views. Local paths
-# can be looked up in a block.
-# Children and statements are in wire source order. It does not write HIR;
-# canonical schema and writer work continues in prior work–prior work.
+# A non-emitter reader for the live schema-169 provider artifact fixture. Run
+# from the repository root with `faber run lib/norma/exempla/hir-reader`.
+# The reader decodes the compiler-generated schema-169 fixture directly (without
+# header or field patching) and exposes local, expression, and return statements;
+# path, scalar literals (including authored integer spellings), calls, sink
+# writes, field access, conversion, and unary/binary expression views. Local
+# paths can be looked up in a block.
+# Children and statements are in wire source order. It does not write HIR.
 import from "norma:hir" let hir
 import from "norma:hir/envelope" let envelope
 import from "norma:hir/module" let module
@@ -36,15 +33,8 @@ fn inspect(string source) → void ⇥ envelope.HirError {
 }
 
 main {
-    # The fixture was produced with schema 164; this reader pins schema 161.
-    let string original ← fs.read_file("corpus/norma/hir/envelope/provider.fhir") ⊥ ""
-    let string f12 ← "            " + "#false\n"
-    let string f18 ← "                  " + "#false\n"
-    let string fixture ← original.replace("(header 164 17010403993399033230)", "(header 161 2274128918431553436)").replace("          (authored-wide-int " + "#nil)\n", "").replace(f12 + "          )\n          " + "#nil\n", f12 + f12 + "          )\n          " + "#nil\n").replace(f18 + "                )\n                " + "#nil\n", f18 + f18 + "                )\n                " + "#nil\n")
-
-    assert original ≢ fixture
-    assert original.replace("(header 164 17010403993399033230)", "") ≢ original
-    assert original.replace("          (authored-wide-int " + "#nil)\n", "") ≢ original
+    let string fixture ← fs.read_file("corpus/norma/hir/envelope/provider.fhir") ⊥ ""
+    assert fixture.length() ≻ 0
 
     do { inspect(fixture) }
     catch err { panic "HIR reader failed" }
