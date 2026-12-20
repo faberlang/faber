@@ -6,7 +6,8 @@ locale = "en"
 #
 # Implements `docs/design/bfab-v1-spec.md` with indexed access directly over a
 # packed `list<b8>` byte buffer without materializing a full text document.
-# Uses streaming FIPS 180-4 SHA-256 over byte ranges (O(1) extra memory),
+# Uses native `package_fs:sha256_matches` FIPS 180-4 SHA-256 over byte ranges
+# (O(1) extra memory),
 # unaligned LE table reads with strict per-entry RFC 3629 UTF-8 validation,
 # iterative token-stream validation, O(log N) section lookup, and O(1)
 # `ITEM_INDEX` seek. Preserves Symbol vs QuotedSym vs Str, u64, i128, raw
@@ -289,204 +290,19 @@ fn cmp_range_to_str(list<b8> data, int a_pos, int a_len, string target) → int 
 }
 
 # =============================================================================
-# STREAMING FIPS 180-4 SHA-256 OVER BYTE RANGES (O(1) EXTRA MEMORY)
+# FIPS 180-4 SHA-256 VERIFICATION OVER BYTE RANGES (NATIVE LEAF)
 # =============================================================================
 
-fn sha256_k() → list<wrapping<u32>> {
-    return [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
-}
-
-fn sha256_init_state() → list<wrapping<u32>> {
-    return [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-}
-
-fn sha256_compress_block(mut list<wrapping<u32>> state, mut list<wrapping<u32>> w, list<wrapping<u32>> k) → void {
-    mut int i ← 16
-
-    for ∞ while i ≺ 64 {
-        let wrapping<u32> x15 ← w[i - 15]
-        let wrapping<u32> x2 ← w[i - 2]
-        let wrapping<u32> s0 ← ((x15 ⇒ 7) ∨ (x15 ⇐ 25)) ⊻ ((x15 ⇒ 18) ∨ (x15 ⇐ 14)) ⊻ (x15 ⇒ 3)
-        let wrapping<u32> s1 ← ((x2 ⇒ 17) ∨ (x2 ⇐ 15)) ⊻ ((x2 ⇒ 19) ∨ (x2 ⇐ 13)) ⊻ (x2 ⇒ 10)
-        w[i] ← s1 + w[i - 7] + s0 + w[i - 16]
-        i ↑
-    }
-
-    mut wrapping<u32> a ← state[0]
-    mut wrapping<u32> b ← state[1]
-    mut wrapping<u32> c ← state[2]
-    mut wrapping<u32> d ← state[3]
-    mut wrapping<u32> e ← state[4]
-    mut wrapping<u32> f ← state[5]
-    mut wrapping<u32> g ← state[6]
-    mut wrapping<u32> h ← state[7]
-    i ← 0
-
-    for ∞ while i ≺ 64 {
-        let wrapping<u32> big_s1 ← ((e ⇒ 6) ∨ (e ⇐ 26)) ⊻ ((e ⇒ 11) ∨ (e ⇐ 21)) ⊻ ((e ⇒ 25) ∨ (e ⇐ 7))
-        let wrapping<u32> choose ← (e ∧ f) ⊻ (∼ e ∧ g)
-        let wrapping<u32> t1 ← h + big_s1 + choose + k[i] + w[i]
-        let wrapping<u32> big_s0 ← ((a ⇒ 2) ∨ (a ⇐ 30)) ⊻ ((a ⇒ 13) ∨ (a ⇐ 19)) ⊻ ((a ⇒ 22) ∨ (a ⇐ 10))
-        let wrapping<u32> majority ← (a ∧ b) ⊻ (a ∧ c) ⊻ (b ∧ c)
-        let wrapping<u32> t2 ← big_s0 + majority
-        h ← g
-        g ← f
-        f ← e
-        e ← d + t1
-        d ← c
-        c ← b
-        b ← a
-        a ← t1 + t2
-        i ↑
-    }
-
-    state[0] ← state[0] + a
-    state[1] ← state[1] + b
-    state[2] ← state[2] + c
-    state[3] ← state[3] + d
-    state[4] ← state[4] + e
-    state[5] ← state[5] + f
-    state[6] ← state[6] + g
-    state[7] ← state[7] + h
-}
-
-fn sha256_make_words64() → list<wrapping<u32>> {
-    mut list<wrapping<u32>> out ← []
-
-    for exclusive 64 let ? {
-        out.append(0)
-    }
-
-    return out
-}
-
-fn sha256_make_block64() → list<int> {
-    mut list<int> out ← []
-
-    for exclusive 64 let ? {
-        out.append(0)
-    }
-
-    return out
-}
-
-fn sha256_load_block_words(list<int> block, mut list<wrapping<u32>> w) → void {
-    mut int i ← 0
-
-    for ∞ while i ≺ 16 {
-        let int off ← i * 4
-        let wrapping<u32> b0 ← block[off] ↦ wrapping<u32>
-        let wrapping<u32> b1 ← block[off + 1] ↦ wrapping<u32>
-        let wrapping<u32> b2 ← block[off + 2] ↦ wrapping<u32>
-        let wrapping<u32> b3 ← block[off + 3] ↦ wrapping<u32>
-        w[i] ← (b0 ⇐ 24) ∨ (b1 ⇐ 16) ∨ (b2 ⇐ 8) ∨ b3
-        i ↑
-    }
-}
-
-fn sha256_load_data_words(list<b8> data, int base, mut list<wrapping<u32>> w) → void {
-    mut int i ← 0
-
-    for ∞ while i ≺ 16 {
-        let int off ← base + i * 4
-        let int o1 ← off + 1
-        let int o2 ← off + 2
-        let int o3 ← off + 3
-        let wrapping<u32> b0 ← byte_at(data, off) ↦ wrapping<u32>
-        let wrapping<u32> b1 ← byte_at(data, o1) ↦ wrapping<u32>
-        let wrapping<u32> b2 ← byte_at(data, o2) ↦ wrapping<u32>
-        let wrapping<u32> b3 ← byte_at(data, o3) ↦ wrapping<u32>
-        w[i] ← (b0 ⇐ 24) ∨ (b1 ⇐ 16) ∨ (b2 ⇐ 8) ∨ b3
-        i ↑
-    }
-}
-
-fn sha256_feed_byte(int b, mut list<int> block, int block_len, mut list<wrapping<u32>> state, mut list<wrapping<u32>> w, list<wrapping<u32>> k) → int {
-    block[block_len] ← b
-    let int next_len ← block_len + 1
-
-    if next_len ≡ 64 {
-        sha256_load_block_words(block, mut w)
-        sha256_compress_block(mut state, mut w, k)
-        return 0
-    }
-
-    return next_len
-}
-
 fn sha256_matches_two_ranges(list<b8> data, int start1, int len1, int start2, int len2, int expected_pos) → bool {
-    mut list<wrapping<u32>> state ← sha256_init_state()
-    mut list<wrapping<u32>> w ← sha256_make_words64()
-    let list<wrapping<u32>> k ← sha256_k()
-    mut list<int> block ← sha256_make_block64()
-    mut int block_len ← 0
-    mut int i ← 0
+    let list<value> args ← [data ↦ value, start1 ↦ value, len1 ↦ value, start2 ↦ value, len2 ↦ value, expected_pos ↦ value]
 
-    for ∞ while i + 64 ≼ len1 and block_len ≡ 0 {
-        sha256_load_data_words(data, start1 + i, mut w)
-        sha256_compress_block(mut state, mut w, k)
-        i ← i + 64
+    do {
+        return call 'package_fs:sha256_matches' (args) ↦ bool
     }
-
-    for ∞ while i ≺ len1 {
-        let int idx ← start1 + i
-        block_len ← sha256_feed_byte(byte_at(data, idx), mut block, block_len, mut state, mut w, k)
-        i ↑
+    catch err {
+        let _ ? ← err
+        return false
     }
-
-    i ← 0
-
-    for ∞ while block_len ≻ 0 and i ≺ len2 {
-        let int idx ← start2 + i
-        block_len ← sha256_feed_byte(byte_at(data, idx), mut block, block_len, mut state, mut w, k)
-        i ↑
-    }
-
-    for ∞ while i + 64 ≼ len2 {
-        sha256_load_data_words(data, start2 + i, mut w)
-        sha256_compress_block(mut state, mut w, k)
-        i ← i + 64
-    }
-
-    for ∞ while i ≺ len2 {
-        let int idx ← start2 + i
-        block_len ← sha256_feed_byte(byte_at(data, idx), mut block, block_len, mut state, mut w, k)
-        i ↑
-    }
-
-    let wrapping<u64> total_bits ← ((len1 + len2) ↦ wrapping<u64>) ⇐ 3
-    block_len ← sha256_feed_byte(0x80, mut block, block_len, mut state, mut w, k)
-
-    for ∞ while block_len ≢ 56 {
-        block_len ← sha256_feed_byte(0, mut block, block_len, mut state, mut w, k)
-    }
-
-    mut int shift ← 56
-
-    for exclusive 8 let ? {
-        let int lb ← ((total_bits ⇒ shift) ∧ 0xFF) ↦ int ⊥ 0
-        block_len ← sha256_feed_byte(lb, mut block, block_len, mut state, mut w, k)
-        shift ← shift - 8
-    }
-
-    for exclusive 8 let wi {
-        let wrapping<u32> word ← state[wi]
-        let int base ← expected_pos + wi * 4
-        let int e0 ← ((word ⇒ 24) ∧ 0xFF) ↦ int ⊥ 0
-        let int e1 ← ((word ⇒ 16) ∧ 0xFF) ↦ int ⊥ 0
-        let int e2 ← ((word ⇒ 8) ∧ 0xFF) ↦ int ⊥ 0
-        let int e3 ← (word ∧ 0xFF) ↦ int ⊥ 0
-
-        if byte_at(data, base) ≢ e0 then return false
-
-        if byte_at(data, base + 1) ≢ e1 then return false
-
-        if byte_at(data, base + 2) ≢ e2 then return false
-
-        if byte_at(data, base + 3) ≢ e3 then return false
-    }
-
-    return true
 }
 
 # =============================================================================
@@ -1444,6 +1260,156 @@ fn peek_node(list<b8> data, BfabSection sec, int pos, BfabLimits limits) → Bfa
     }
 
     throw make_err("invalid_opcode", "reserved opcode §"(opcode))
+}
+
+@ public
+class SkipState {
+    let int next_pos
+    let int node_count
+    let int obs_idx
+}
+
+@ public
+fn has_item_index(BfabSection sec) → bool {
+    return (sec.entry.encoding_flags ∧ SECTION_FLAG_ITEM_INDEX) ≢ 0
+}
+
+@ public
+fn check_item_index_at(list<b8> data, BfabSection sec, int obs_idx, int pos) → void ⇥ BfabError {
+    if obs_idx ≽ sec.item_index_count {
+        throw make_err("invalid_item_index", "item_index missing depth-1/depth-2 entry")
+    }
+
+    let int expected_rel ← read_u32_le(data, sec.item_index_pos + obs_idx * 4)
+
+    if pos - sec.stream_pos ≢ expected_rel {
+        throw make_err("invalid_item_index", "item_index offset mismatch at §"(obs_idx))
+    }
+}
+
+# Validate and skip `child_count` consecutive sibling nodes starting at
+# `first_pos` (at `base_depth`), reusing `stack` to avoid per-subtree heap
+# allocation. Enforces all `validate_section` bounds, depth, node-count,
+# opcode, varint, string-index, and `ITEM_INDEX` invariants in the same pass.
+@ public
+fn skip_children_checked(list<b8> data, BfabSection sec, int first_pos, int child_count, int base_depth, int pending_outer, int start_nodes, int start_obs_idx, BfabLimits limits, mut list<int> stack) → SkipState ⇥ BfabError {
+    for ∞ while stack.length() ≻ 0 {
+        let _ ? ← stack.remove_last()
+    }
+
+    let int stream_end ← sec.stream_pos + sec.stream_len
+    let bool has_index ← has_item_index(sec)
+    mut int pos ← first_pos
+    mut int nodes ← start_nodes
+    mut int obs_idx ← start_obs_idx
+    mut int pending_children ← pending_outer + child_count
+    stack.append(child_count)
+
+    for ∞ while stack.length() ≻ 0 {
+        if pos ≺ sec.stream_pos or pos ≽ stream_end {
+            throw make_err("truncated_input", "EOF before node token")
+        }
+
+        let int depth ← base_depth + stack.length() - 1
+
+        if has_index and (depth ≡ 1 or depth ≡ 2) {
+            check_item_index_at(data, sec, obs_idx, pos)
+            obs_idx ↑
+        }
+
+        nodes ↑
+
+        if nodes ≻ limits.max_nodes {
+            throw make_err("limit_exceeded", "decoded node count exceeds max_nodes")
+        }
+
+        let int opcode ← byte_at(data, pos)
+        pos ↑
+        pending_children ↓
+        mut bool completed ← true
+
+        if opcode ≼ OP_LIST_SMALL_MAX or opcode ≡ OP_LIST_VARINT {
+            mut wrapping<u64> arity_u64 ← opcode ↦ wrapping<u64>
+
+            if opcode ≡ OP_LIST_VARINT {
+                let UlebResult ur ← decode_uleb128(data, pos, stream_end)
+                arity_u64 ← ur.value
+                pos ← ur.next_pos
+            }
+
+            let wrapping<u64> max_arity_u64 ← limits.max_list_arity ↦ wrapping<u64>
+
+            if arity_u64 ≻ max_arity_u64 {
+                throw make_err("limit_exceeded", "list arity exceeds max_list_arity")
+            }
+
+            if depth ≽ limits.max_depth {
+                throw make_err("excessive_depth", "nesting exceeds max_depth")
+            }
+
+            let int remaining ← stream_end - pos
+            let int arity ← arity_u64 ↦ int ⊥ 0
+
+            if arity ≻ remaining - pending_children {
+                throw make_err("child_bounds_exceeded", "pending children exceed remaining bytes")
+            }
+
+            if arity ≻ 0 {
+                pending_children ← pending_children + arity
+                stack.append(arity)
+                completed ← false
+            }
+        }
+        elif opcode ≽ OP_UINT_SMALL_BASE and opcode ≼ OP_UINT_SMALL_MAX {
+            completed ← true
+        }
+        elif opcode ≽ OP_UINT14_BASE and opcode ≼ OP_UINT14_MAX {
+            if pos ≽ stream_end {
+                throw make_err("truncated_input", "EOF inside Uint14 operand")
+            }
+
+            pos ↑
+        }
+        elif opcode ≽ OP_SYM_INLINE_BASE and opcode ≼ OP_SYM_INLINE_MAX {
+            let int sid ← opcode - OP_SYM_INLINE_BASE
+
+            if sid ≽ sec.string_count {
+                throw make_err("string_index_out_of_bounds", "SymInline index out of bounds")
+            }
+        }
+        elif opcode ≡ OP_SYM_VARINT or opcode ≡ OP_QUOTED_SYM or opcode ≡ OP_STR {
+            let UlebResult ur ← decode_uleb128(data, pos, stream_end)
+            let int ? ← check_str_id(ur.value, sec.string_count)
+            pos ← ur.next_pos
+        }
+        elif opcode ≡ OP_UINT_VARINT {
+            let UlebResult ur ← decode_uleb128(data, pos, stream_end)
+            pos ← ur.next_pos
+        }
+        elif opcode ≡ OP_INT_VARINT {
+            let SlebResult sr ← decode_sleb128(data, pos, stream_end)
+            pos ← sr.next_pos
+        }
+        elif opcode ≡ OP_FLOAT64 {
+            if stream_end - pos ≺ 8 {
+                throw make_err("truncated_input", "EOF inside Float64 operand")
+            }
+
+            pos ← pos + 8
+        }
+        elif opcode ≽ OP_BOOL_FALSE and opcode ≼ OP_NIL {
+            completed ← true
+        }
+        else {
+            throw make_err("invalid_opcode", "reserved opcode §"(opcode))
+        }
+
+        if completed {
+            finish_open_frame(mut stack)
+        }
+    }
+
+    return SkipState { next_pos ← pos, node_count ← nodes, obs_idx ← obs_idx }
 }
 
 # Iteratively skip one complete node or subtree starting at `start_pos`.

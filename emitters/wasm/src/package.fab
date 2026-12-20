@@ -159,33 +159,80 @@ fn is_bfab_span_list(list<b8> data, bfab.BfabSection sec, int first_pos, int cou
 
 fn decode_bfab_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) → sexp.Tree ⇥ string {
     mut BfabHirDecoder dec ← init_bfab_hir_decoder(sec.string_count)
+    let int stream_end ← sec.stream_pos + sec.stream_len
+    let bool has_index ← bfab.has_item_index(sec)
     mut int pos ← sec.stream_pos
+    mut int node_count ← 0
+    mut int pending_children ← 0
+    mut int obs_idx ← 0
     mut list<int> stack_first ← []
     mut list<int> stack_count ← []
     mut list<int> stack_rem ← []
+    mut list<int> skip_stack ← []
 
     for ∞ {
         let int node_start ← pos
+        let int depth ← stack_rem.length()
+
+        if pos ≽ stream_end {
+            throw "invalid BFAB hir section (truncated_input): EOF before completing S-expression"
+        }
+
+        if has_index and (depth ≡ 1 or depth ≡ 2) {
+            do {
+                bfab.check_item_index_at(data, sec, obs_idx, node_start)
+            }
+            catch err {
+                throw "invalid BFAB hir section (§): §"(err.kind, err.message)
+            }
+
+            obs_idx ↑
+        }
+
+        node_count ↑
+
+        if node_count ≻ limits.max_nodes {
+            throw "invalid BFAB hir section (limit_exceeded): decoded node count exceeds max_nodes"
+        }
+
         mut bfab.BfabAtom atom ← bfab.BfabAtom { node ← variant bfab.BfabNode.Nil, next_pos ← pos }
 
         do {
             atom ← bfab.peek_node(data, sec, pos, limits)
         }
         catch err {
-            throw "invalid BFAB HIR stream (§): §"(err.kind, err.message)
+            throw "invalid BFAB hir section (§): §"(err.kind, err.message)
         }
 
         pos ← atom.next_pos
+
+        if depth ≻ 0 {
+            pending_children ↓
+        }
+
         mut int ready_id ← -1
 
         match atom.node {
             case bfab.BfabNode.List let first, count {
-                if stack_rem.length() ≻ 0 and is_bfab_span_list(data, sec, first, count, limits) {
+                if depth ≽ limits.max_depth {
+                    throw "invalid BFAB hir section (excessive_depth): nesting exceeds max_depth"
+                }
+
+                let int remaining ← stream_end - pos
+
+                if count ≻ remaining - pending_children {
+                    throw "invalid BFAB hir section (child_bounds_exceeded): pending children exceed remaining bytes"
+                }
+
+                if depth ≻ 0 and is_bfab_span_list(data, sec, first, count, limits) {
                     do {
-                        pos ← bfab.skip_node(data, sec, node_start, limits)
+                        let bfab.SkipState skipped ← bfab.skip_children_checked(data, sec, first, count, depth + 1, pending_children, node_count, obs_idx, limits, mut skip_stack)
+                        pos ← skipped.next_pos
+                        node_count ← skipped.node_count
+                        obs_idx ← skipped.obs_idx
                     }
                     catch err {
-                        throw "invalid BFAB HIR stream (§): §"(err.kind, err.message)
+                        throw "invalid BFAB hir section (§): §"(err.kind, err.message)
                     }
 
                     ready_id ← ensure_bfab_span_node(mut dec)
@@ -201,6 +248,7 @@ fn decode_bfab_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits lim
                         dec.kids.append(0)
                     }
 
+                    pending_children ← pending_children + count
                     stack_first.append(kid_base)
                     stack_count.append(count)
                     stack_rem.append(count)
@@ -254,6 +302,14 @@ fn decode_bfab_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits lim
         let int root_id ← attach_bfab_hir_node(ready_id, mut dec, mut stack_first, mut stack_count, mut stack_rem)
 
         if root_id ≽ 0 {
+            if pos ≺ stream_end {
+                throw "invalid BFAB hir section (trailing_bytes): trailing bytes after root S-expression"
+            }
+
+            if has_index and obs_idx ≢ sec.item_index_count {
+                throw "invalid BFAB hir section (invalid_item_index): item_index has extra entries"
+            }
+
             return sexp.Tree { nodes ← dec.nodes, kids ← dec.kids, root ← root_id, quoted_symbols ← dec.quoted_symbols }
         }
     }
@@ -329,7 +385,6 @@ fn parse_hir_bfab_document(list<b8> raw) → sexp.Tree ⇥ string {
 
     do {
         sec ← bfab.open_section(container, sec_idx, limits)
-        bfab.validate_section(container, sec, limits)
     }
     catch err {
         throw "invalid BFAB hir section (§): §"(err.kind, err.message)
