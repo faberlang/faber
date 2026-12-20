@@ -645,6 +645,10 @@ pub struct RunArgs {
     #[arg(long)]
     pub debug: bool,
 
+    /// Disable reading from or writing to the opt-in local IR cache for this invocation.
+    #[arg(long = "no-ir-cache")]
+    pub no_ir_cache: bool,
+
     /// Arguments passed to the interpreted program (after --)
     #[arg(allow_hyphen_values = true, last = true)]
     pub args: Vec<String>,
@@ -830,6 +834,10 @@ pub struct TestArgs {
     /// Package vs single-file routing override; neither flag keeps automatic detection.
     #[command(flatten)]
     pub routing: PackageRoutingArgs,
+
+    /// Disable reading from or writing to the opt-in local IR cache for this invocation.
+    #[arg(long = "no-ir-cache")]
+    pub no_ir_cache: bool,
 
     /// Exit 0 when no cases are discovered or matched after filtering
     #[arg(long = "allow-no-tests")]

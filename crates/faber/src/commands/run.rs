@@ -79,6 +79,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
                 | crate::cli::RunTarget::Python
         )
     );
+    #[cfg(feature = "hir-fhir")]
+    install_run_ir_cache(args);
     #[cfg(feature = "device-runtime")]
     if !external_emitter_run {
         faber_cli::device_cli::run_cmd::cmd_run(args);
@@ -729,10 +731,10 @@ fn enforce_run_diagnostic_policy(
         )
         .diagnostics
     } else {
-        radix::program::analyze::check_package(
+        package::run_package_preflight_with_hook(
             &config,
             check_path,
-            &package::faber_analysis_seams(),
+            diagnostics_locale_pack.as_ref(),
         )
     };
     diagnostics = radix::services::normalize_locale002_notes(diagnostics);
@@ -1048,6 +1050,80 @@ pub(super) fn eprint_route_diagnostics(diagnostics: &[Diagnostic]) {
             eprintln!("warning: {}", diag.message);
         }
     }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn install_run_ir_cache(args: &RunArgs) {
+    let input_path = package::absolutize_path(&args.path);
+    let Some(cache_mode) = super::check_ir_cache::run_cache_mode(args, &input_path) else {
+        return;
+    };
+    let target_spelling = match args.target {
+        Some(crate::cli::RunTarget::ClifJit) | None => "clif",
+        _ => return,
+    };
+    super::phase_counts::begin_from_env("run", target_spelling);
+    super::phase_counts::set_package_mode(true);
+    super::phase_counts::set_ir_cache_enabled(true);
+    exit_status::set_before_exit_hook(super::phase_counts::finish_if_active);
+
+    package::set_run_preflight_hook(move |config, path, locale_pack| {
+        super::check_ir_cache::try_run_package_preflight_cached(
+            cache_mode,
+            path,
+            config,
+            locale_pack,
+        )
+        .unwrap_or_else(|| {
+            super::phase_counts::measure_preflight(|| {
+                radix::program::analyze::check_package(
+                    config,
+                    path,
+                    &package::faber_analysis_seams(),
+                )
+            })
+        })
+    });
+
+    if cache_mode == radix::program::ir_cache::CacheControlMode::Bypass {
+        super::phase_counts::record_ir_cache_miss("bypassed");
+        return;
+    }
+
+    let cli_policy = args.diagnostics.diagnostic_policy();
+    let Ok(effective_policy) = package::resolve_diagnostic_policy(&cli_policy, &input_path) else {
+        return;
+    };
+    if effective_policy.may_promote_to_error() {
+        // `enforce_run_diagnostic_policy` will invoke the installed hook once.
+        return;
+    }
+    let Some(target) = radix::module::codegen::Target::from_spelling(target_spelling) else {
+        return;
+    };
+    let Ok((config, diagnostics_locale_pack)) = package::config_with_locale(
+        target,
+        &input_path,
+        args.source.locale.as_deref(),
+        args.diagnostics.diagnostics_locale.as_deref(),
+    ) else {
+        return;
+    };
+    let kernel = package::KernelPolicy {
+        device_mode: args.kernel.device_mode.to_compiler(),
+        safe: args.kernel.safe,
+        deterministic: args.kernel.deterministic,
+        providers: args.kernel.providers.map(crate::cli::Providers::choice),
+    };
+    let config = kernel
+        .apply(config, Some(&input_path))
+        .with_diagnostic_policy(effective_policy);
+    drop(super::check_ir_cache::try_run_package_preflight_cached(
+        cache_mode,
+        &input_path,
+        &config,
+        diagnostics_locale_pack.as_ref(),
+    ));
 }
 
 #[cfg(test)]

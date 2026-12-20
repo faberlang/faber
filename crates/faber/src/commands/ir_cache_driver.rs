@@ -261,6 +261,15 @@ pub(super) fn check_cache_store_root(package_root: &Path) -> PathBuf {
     cache_store_root(package_root).join("check")
 }
 
+/// Package-local v1 IR cache subtree isolated for `faber test` (`<package_root>/target/faber/ir/v1/test`).
+///
+/// Keeping `test` in its own subtree beside `check/`, `generations/`, and `outputs/` ensures
+/// test-mode fingerprints (`include_proba: true`) never clobber `check` or `build`/`emit` heads.
+#[cfg(all(feature = "hir-fhir", feature = "run"))]
+pub(super) fn test_cache_store_root(package_root: &Path) -> PathBuf {
+    cache_store_root(package_root).join("test")
+}
+
 /// Pinned baseline generation metadata backing per-module transport reuse (`#338`).
 #[cfg(feature = "hir-fhir")]
 pub(super) struct PinnedTransportReuseBaseline {

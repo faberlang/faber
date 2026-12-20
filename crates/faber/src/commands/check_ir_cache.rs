@@ -323,7 +323,167 @@ pub(super) fn try_cmd_check_package_cached(
     true
 }
 
-fn postprocess_check_diagnostics(
+/// Resolve whether package `faber run` should enter the opt-in IR cache preflight seam.
+///
+/// Returns `None` when `FABER_IR_CACHE` is disabled or when the invocation is ineligible
+/// (`--no-package`, zip archive, external emitter target, cluster placement, run stats,
+/// shuffle seed, test-only file, or standalone explicit file input).
+#[cfg(feature = "run")]
+pub(super) fn run_cache_mode(
+    args: &crate::cli::RunArgs,
+    input_path: &Path,
+) -> Option<CacheControlMode> {
+    let env_mode = active_cache_mode_from_env()?;
+    if args.routing.no_package
+        || args.cluster.is_some()
+        || args.requests_run_stats()
+        || args.shuffle_seed.is_some()
+        || matches!(
+            args.target,
+            Some(
+                crate::cli::RunTarget::Go
+                    | crate::cli::RunTarget::Swift
+                    | crate::cli::RunTarget::Python
+                    | crate::cli::RunTarget::Interpreter
+            )
+        )
+        || input_path
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|ext| ext == "zip")
+        || package::manifestless_file_is_test_only(input_path)
+    {
+        return None;
+    }
+    let spec = package::discover_package(input_path).ok()?;
+    if spec.explicit_file_input {
+        return None;
+    }
+    if args.no_ir_cache {
+        return Some(CacheControlMode::Bypass);
+    }
+    Some(env_mode)
+}
+
+/// Run package diagnostic preflight for `faber run` through `<pkg>/target/faber/ir/v1/check/`
+/// (exact hit, summary-skip + lazy reload, or cold analysis + fail-open publish).
+///
+/// Returns `None` when the input is ineligible (manifestless test-only file, explicit standalone
+/// file, or discovery failure) so the caller falls back cleanly to uncached `check_package`.
+#[cfg(feature = "run")]
+pub(super) fn try_run_package_preflight_cached(
+    cache_mode: CacheControlMode,
+    input_path: &Path,
+    config: &radix::Config,
+    locale_pack: Option<&LocalePack>,
+) -> Option<Vec<Diagnostic>> {
+    if package::manifestless_file_is_test_only(input_path) {
+        return None;
+    }
+    let spec = package::discover_package(input_path).ok()?;
+    if spec.explicit_file_input {
+        return None;
+    }
+    if cache_mode == CacheControlMode::Bypass {
+        phase_counts::record_ir_cache_miss("bypassed");
+        let diagnostics = phase_counts::measure_preflight(|| {
+            radix::program::analyze::check_package(
+                config,
+                input_path,
+                &package::faber_analysis_seams(),
+            )
+        });
+        return Some(postprocess_check_diagnostics(diagnostics, config));
+    }
+    let store_root = check_cache_store_root(&spec.package_root);
+    let caps = synthetic_check_capabilities();
+    let reuse_request = build_check_reuse_request(&caps, config);
+
+    if let Some(hit_diagnostics) =
+        try_exact_check_hit(&store_root, &spec, config, locale_pack, &reuse_request)
+    {
+        phase_counts::record_ir_cache_hit();
+        return Some(hit_diagnostics);
+    }
+
+    match try_frontend_skip_check(&store_root, &spec, input_path, config, locale_pack, &caps) {
+        CheckSkipOutcome::Hit(hit) => {
+            let diagnostics = hit.diagnostics.clone();
+            let has_errors = diagnostics.iter().any(Diagnostic::is_error);
+            if !has_errors && cache_mode.allows_write() {
+                publish_check_incremental(&store_root, &hit, config, &caps, &reuse_request);
+            }
+            drop(hit);
+            return Some(diagnostics);
+        }
+        CheckSkipOutcome::Errors(raw_diagnostics) => {
+            return Some(postprocess_check_diagnostics(raw_diagnostics, config));
+        }
+        CheckSkipOutcome::Fallback => {}
+    }
+
+    let pre_snapshot = snapshot_check_pre_prepare(&spec, config, &caps);
+    let package_id = package_identity(&spec).ok().map(|(id, _, _, _)| id);
+    let analysis_result = phase_counts::measure_preflight(|| {
+        if let Some(pkg_id) = package_id.as_ref() {
+            radix::program::analyze::analyze_package_capturing_frontend_skip(
+                config,
+                input_path,
+                &package::faber_analysis_seams(),
+                pkg_id,
+            )
+        } else {
+            radix::program::analyze::analyze_package_retaining_library_cache(
+                config,
+                input_path,
+                &package::faber_analysis_seams(),
+            )
+            .map(|(program, cache)| (program, cache, None))
+        }
+    });
+
+    match analysis_result {
+        Ok((mut analyzed, _lib_cache, captured_skip)) => {
+            analyzed.diagnostics = postprocess_check_diagnostics(analyzed.diagnostics, config);
+            let error_count = analyzed.diagnostics.iter().filter(|d| d.is_error()).count();
+            let warning_count = analyzed
+                .diagnostics
+                .iter()
+                .filter(|d| !d.is_error())
+                .count();
+            if error_count == 0 && cache_mode.allows_write() {
+                let root = &analyzed.spec.package_root;
+                let replay = if warning_count > 0 {
+                    capture_diagnostic_replay_record(&analyzed, config, |path| {
+                        relative_package_source(root, path)
+                    })
+                } else {
+                    None
+                };
+                if warning_count == 0 || replay.is_some() {
+                    if let Err(_reason) = publish_check_cold(
+                        &store_root,
+                        &analyzed,
+                        config,
+                        &caps,
+                        &reuse_request,
+                        pre_snapshot.as_ref(),
+                        captured_skip,
+                        replay,
+                        error_count,
+                        warning_count,
+                    ) {
+                        // Fail-open publication: cache errors never fail a valid preflight.
+                    }
+                }
+            }
+            Some(analyzed.diagnostics)
+        }
+        Err(raw_diagnostics) => Some(postprocess_check_diagnostics(raw_diagnostics, config)),
+    }
+}
+
+pub(super) fn postprocess_check_diagnostics(
     mut diagnostics: Vec<Diagnostic>,
     config: &radix::Config,
 ) -> Vec<Diagnostic> {
@@ -382,7 +542,7 @@ fn complete_after_verdict(
     }
 }
 
-fn synthetic_check_capabilities() -> Capabilities {
+pub(super) fn synthetic_check_capabilities() -> Capabilities {
     Capabilities {
         protocol_version: 1,
         target: WASM_TARGET_NAME.to_owned(),
@@ -412,7 +572,7 @@ fn synthetic_check_capabilities() -> Capabilities {
     }
 }
 
-fn build_check_reuse_request(
+pub(super) fn build_check_reuse_request(
     caps: &Capabilities,
     config: &radix::Config,
 ) -> WholePackageReuseRequest {
@@ -434,7 +594,7 @@ fn build_check_reuse_request(
     request
 }
 
-fn build_check_effective_policy(
+pub(super) fn build_check_effective_policy(
     caps: &Capabilities,
     config: &radix::Config,
 ) -> Result<EffectivePolicyFingerprint, String> {
@@ -908,7 +1068,7 @@ fn snapshot_check_pre_prepare(
     })
 }
 
-fn persisted_providers_for_bindings(
+pub(super) fn persisted_providers_for_bindings(
     bindings: &[radix::program::LibraryImportBinding],
 ) -> Vec<PersistedProviderBinding> {
     bindings
@@ -1324,7 +1484,7 @@ fn publish_check_incremental_inner(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn publish_validated_check_generation(
+pub(super) fn publish_validated_check_generation(
     store_root: &Path,
     package_id: &PackageInstanceId,
     package_name: &str,

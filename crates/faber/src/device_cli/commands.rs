@@ -554,6 +554,7 @@ pub fn cmd_shell_file(path: &Path, script_args: &[String], device: Option<packag
         library: Default::default(),
         shuffle_seed: None,
         debug: false,
+        no_ir_cache: false,
         stats: false,
         stats_file: None,
         device,

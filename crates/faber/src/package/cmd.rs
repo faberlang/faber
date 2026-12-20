@@ -2357,6 +2357,51 @@ fn is_permissive_check_diagnostic(diag: &radix::module::diagnostics::Diagnostic)
     )
 }
 
+/// Optional callback replacing package diagnostic preflight during `faber run` (used for opt-in
+/// `FABER_IR_CACHE=1` preflight reuse).
+pub type RunPreflightHook = dyn Fn(
+    &radix::module::Config,
+    &Path,
+    Option<&radix::module::locale::LocalePack>,
+) -> Vec<radix::module::Diagnostic>;
+
+thread_local! {
+    static RUN_PREFLIGHT_HOOK: std::cell::RefCell<Option<Box<RunPreflightHook>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Install a thread-local hook invoked by `enforce_run_diagnostic_policy` for package runs.
+pub fn set_run_preflight_hook(
+    hook: impl Fn(
+        &radix::module::Config,
+        &Path,
+        Option<&radix::module::locale::LocalePack>,
+    ) -> Vec<radix::module::Diagnostic>
+    + 'static,
+) {
+    RUN_PREFLIGHT_HOOK.with(|cell| {
+        *cell.borrow_mut() = Some(Box::new(hook));
+    });
+}
+
+/// Run package diagnostic preflight for `faber run`, delegating to the installed opt-in cache
+/// hook when present or calling `radix::program::analyze::check_package` directly otherwise.
+pub fn run_package_preflight_with_hook(
+    config: &radix::module::Config,
+    input_path: &Path,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) -> Vec<radix::module::Diagnostic> {
+    let hook = RUN_PREFLIGHT_HOOK.with(|cell| cell.borrow_mut().take());
+    if let Some(hook) = hook {
+        let diagnostics = hook(config, input_path, locale_pack);
+        RUN_PREFLIGHT_HOOK.with(|cell| {
+            *cell.borrow_mut() = Some(hook);
+        });
+        return diagnostics;
+    }
+    radix::program::analyze::check_package(config, input_path, &super::faber_analysis_seams())
+}
+
 #[cfg(test)]
 #[path = "cmd_test.rs"]
 mod tests;

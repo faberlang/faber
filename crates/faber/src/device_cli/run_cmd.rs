@@ -138,7 +138,7 @@ pub fn cmd_run(args: &RunArgs) {
                     None,
                     eprint_route_diagnostics,
                 );
-                std::process::exit(status);
+                exit_status::exit_with(status);
             }
         }
     };
@@ -474,7 +474,7 @@ pub fn cmd_run(args: &RunArgs) {
                         None,
                         eprint_route_diagnostics,
                     );
-                    std::process::exit(status);
+                    exit_status::exit_with(status);
                 }
             };
             let stats_reporter = if args.requests_run_stats() {
@@ -488,7 +488,7 @@ pub fn cmd_run(args: &RunArgs) {
                             None,
                             eprint_route_diagnostics,
                         );
-                        std::process::exit(status);
+                        exit_status::exit_with(status);
                     }
                 };
                 let stats_file = args.stats_file.clone();
@@ -602,7 +602,7 @@ pub fn cmd_run(args: &RunArgs) {
                 None,
                 eprint_route_diagnostics,
             );
-            std::process::exit(status);
+            exit_status::exit_with(status);
         }
     };
 
@@ -717,7 +717,7 @@ fn default_engine_route(
                     None,
                     eprint_route_diagnostics,
                 );
-                std::process::exit(status);
+                exit_status::exit_with(status);
             }
         };
         let config = config.with_diagnostic_policy(effective_diagnostic_policy.clone());
@@ -1127,10 +1127,10 @@ fn enforce_run_diagnostic_policy(
         )
         .diagnostics
     } else {
-        radix::program::analyze::check_package(
+        package::run_package_preflight_with_hook(
             &config,
             check_path,
-            &package::faber_analysis_seams(),
+            diagnostics_locale_pack.as_ref(),
         )
     };
     diagnostics = radix::services::normalize_locale002_notes(diagnostics);

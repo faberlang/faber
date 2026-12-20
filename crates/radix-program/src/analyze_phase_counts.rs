@@ -55,6 +55,27 @@ pub fn measure<T>(f: impl FnOnce() -> T) -> (T, AnalysisPhaseCounts) {
     (value, counts)
 }
 
+/// Whether a thread-local analysis counter scope is currently active on this thread.
+#[must_use]
+pub fn is_active() -> bool {
+    ACTIVE.get().is_some()
+}
+
+/// Merge counts captured on a worker thread into this thread's active scope, if any.
+pub fn merge(observed: AnalysisPhaseCounts) {
+    bump(|counts| {
+        counts.modules_analyzed += observed.modules_analyzed;
+        counts.modules_reused_portable += observed.modules_reused_portable;
+        counts.modules_skipped_frontend += observed.modules_skipped_frontend;
+        counts.modules_reloaded_lazy += observed.modules_reloaded_lazy;
+        counts.lazy_reload_fallbacks += observed.lazy_reload_fallbacks;
+        counts.hir_document_decodes += observed.hir_document_decodes;
+        counts.provider_units_minted += observed.provider_units_minted;
+        counts.library_interfaces_analyzed += observed.library_interfaces_analyzed;
+        counts.library_interfaces_reused_portable += observed.library_interfaces_reused_portable;
+    });
+}
+
 fn bump(update: impl FnOnce(&mut AnalysisPhaseCounts)) {
     if let Some(mut counts) = ACTIVE.get() {
         update(&mut counts);

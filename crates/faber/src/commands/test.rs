@@ -114,6 +114,8 @@ pub(super) struct RunMetadata {
 /// adapter can resume a worker panic, and device-dispatcher opening is outside proba's runner
 /// unwind catcher; this entry point does not intercept either.
 pub(super) fn cmd_test(args: &TestArgs) {
+    #[cfg(feature = "hir-fhir")]
+    install_test_ir_cache(args);
     #[cfg(feature = "device-runtime")]
     {
         faber_cli::device_cli::test_cmd::cmd_test(args);
@@ -123,6 +125,30 @@ pub(super) fn cmd_test(args: &TestArgs) {
     {
         cmd_test_host_only(args);
     }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn install_test_ir_cache(args: &TestArgs) {
+    let input_path = package::absolutize_path(&args.path);
+    let Some(cache_mode) = super::test_ir_cache::test_cache_mode(args, &input_path) else {
+        return;
+    };
+    super::phase_counts::begin_from_env("test", "clif");
+    super::phase_counts::set_package_mode(true);
+    super::phase_counts::set_ir_cache_enabled(true);
+    exit_status::set_before_exit_hook(super::phase_counts::finish_if_active);
+    package::set_test_preflight_hook(move |config, input, proba_filter, analyze| {
+        if cache_mode == radix::program::ir_cache::CacheControlMode::Bypass {
+            super::phase_counts::record_ir_cache_miss("bypassed");
+            return super::phase_counts::measure_preflight(analyze);
+        }
+        super::test_ir_cache::run_test_package_preflight_cached(
+            config,
+            input,
+            proba_filter,
+            analyze,
+        )
+    });
 }
 
 #[cfg(not(feature = "device-runtime"))]
@@ -367,7 +393,7 @@ fn cmd_test_host_only(args: &TestArgs) {
             Ok(run) => run,
             Err(failure) => {
                 eprintln!("{failure}");
-                std::process::exit(failure.status);
+                exit_status::exit_with(failure.status);
             }
         },
         package::TestInputRoute::ManifestLessDirectory => {
@@ -389,11 +415,11 @@ fn cmd_test_host_only(args: &TestArgs) {
         } else {
             eprintln!("error: {detail}");
         }
-        std::process::exit(code);
+        exit_status::exit_with(code);
     }
 
     print_report(&report, args.nocapture, args.json, &metadata, args.list);
-    std::process::exit(i32::from(!report.success()));
+    exit_status::exit_with(i32::from(!report.success()));
 }
 
 /// Refuse `--partitions` when `faber test` is not running on `--device cpu`.

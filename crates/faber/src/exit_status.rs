@@ -352,46 +352,75 @@ pub fn status_for_compile_failure(diagnostics: &[Diagnostic]) -> i32 {
     }
 }
 
+thread_local! {
+    static BEFORE_EXIT_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce(i32) -> i32>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Register a one-shot callback invoked immediately before process termination via `exit_status`
+/// or execution entry points (used to flush opt-in `FABER_PHASE_COUNTS_PATH` records).
+pub fn set_before_exit_hook(hook: impl FnOnce(i32) -> i32 + 'static) {
+    BEFORE_EXIT_HOOK.with(|cell| {
+        *cell.borrow_mut() = Some(Box::new(hook));
+    });
+}
+
+/// Invoke and clear the registered before-exit hook, if any, returning the (possibly adjusted)
+/// exit status.
+#[must_use]
+pub fn notify_before_exit(status: i32) -> i32 {
+    let hook = BEFORE_EXIT_HOOK.with(|cell| cell.borrow_mut().take());
+    match hook {
+        Some(hook) => hook(status),
+        None => status,
+    }
+}
+
+/// Terminate the process with `status` after invoking any registered before-exit hook.
+pub fn exit_with(status: i32) -> ! {
+    std::process::exit(notify_before_exit(status));
+}
+
 /// Terminate with [`status_for_compile_failure`], without printing or unwinding.
 ///
 /// The caller must have established compilation failure and already reported its diagnostics.
 pub fn exit_for_compile_failure(diagnostics: &[Diagnostic]) -> ! {
-    std::process::exit(status_for_compile_failure(diagnostics));
+    exit_with(status_for_compile_failure(diagnostics));
 }
 
 /// Terminate with [`USAGE`], without printing or unwinding.
 pub fn exit_usage() -> ! {
-    std::process::exit(USAGE);
+    exit_with(USAGE);
 }
 
 /// Terminate with [`DATA_ERROR`], without printing or unwinding.
 pub fn exit_data_error() -> ! {
-    std::process::exit(DATA_ERROR);
+    exit_with(DATA_ERROR);
 }
 
 /// Terminate with [`NO_INPUT`], without printing or unwinding.
 pub fn exit_no_input() -> ! {
-    std::process::exit(NO_INPUT);
+    exit_with(NO_INPUT);
 }
 
 /// Terminate with [`UNAVAILABLE`], without printing or unwinding.
 pub fn exit_unavailable() -> ! {
-    std::process::exit(UNAVAILABLE);
+    exit_with(UNAVAILABLE);
 }
 
 /// Terminate with [`SOFTWARE`], without printing or unwinding.
 pub fn exit_software() -> ! {
-    std::process::exit(SOFTWARE);
+    exit_with(SOFTWARE);
 }
 
 /// Terminate with [`CANT_CREATE`], without printing or unwinding.
 pub fn exit_cant_create() -> ! {
-    std::process::exit(CANT_CREATE);
+    exit_with(CANT_CREATE);
 }
 
 /// Terminate with [`CONFIG`], without printing or unwinding.
 pub fn exit_config() -> ! {
-    std::process::exit(CONFIG);
+    exit_with(CONFIG);
 }
 
 /// Terminate with the status [`status_for_diagnostic`] gives `diag`.
@@ -399,7 +428,7 @@ pub fn exit_config() -> ! {
 /// Does not filter severity, print the diagnostic, or unwind; the caller owns failure detection
 /// and reporting.
 pub fn exit_for_diagnostic(diag: &Diagnostic) -> ! {
-    std::process::exit(status_for_diagnostic(diag));
+    exit_with(status_for_diagnostic(diag));
 }
 
 /// Terminate with the status [`status_for_diagnostics`] gives `diagnostics`.
@@ -407,7 +436,7 @@ pub fn exit_for_diagnostic(diag: &Diagnostic) -> ! {
 /// Does not print or unwind. Empty input and warnings alone still terminate with [`FAILURE`],
 /// so the caller must establish failure independently.
 pub fn exit_for_diagnostics(diagnostics: &[Diagnostic]) -> ! {
-    std::process::exit(status_for_diagnostics(diagnostics));
+    exit_with(status_for_diagnostics(diagnostics));
 }
 
 /// Terminate with the status [`status_for_run_diagnostic`] gives `diag`.
@@ -415,7 +444,7 @@ pub fn exit_for_diagnostics(diagnostics: &[Diagnostic]) -> ! {
 /// Does not filter severity, print the diagnostic, or unwind; use only after detecting a failed
 /// run.
 pub fn exit_for_run_diagnostic(diag: &Diagnostic) -> ! {
-    std::process::exit(status_for_run_diagnostic(diag));
+    exit_with(status_for_run_diagnostic(diag));
 }
 
 /// Terminate with the status [`status_for_run_diagnostics`] gives `diagnostics`.
@@ -423,7 +452,7 @@ pub fn exit_for_run_diagnostic(diag: &Diagnostic) -> ! {
 /// Does not print or unwind, and an empty slice is still a failure. A successful program's return
 /// status must be handled by the execution caller rather than inferred from this diagnostic list.
 pub fn exit_for_run_diagnostics(diagnostics: &[Diagnostic]) -> ! {
-    std::process::exit(status_for_run_diagnostics(diagnostics));
+    exit_with(status_for_run_diagnostics(diagnostics));
 }
 
 /// Parse the tool's command line, exiting [`USAGE`] on a bad argument.

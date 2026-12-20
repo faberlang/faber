@@ -466,7 +466,7 @@ fn run_clif_jit_with_stats(
         wall_ms,
         status,
     ));
-    std::process::exit(status);
+    crate::exit_status::exit_with(status);
 }
 
 fn combined_preparation_timing(
@@ -981,7 +981,7 @@ fn run_image_with_entry_policy(
     // that shim alone would otherwise return zero and incorrectly make an entry-less program pass.
     if require_entry && !image.program.has_entry() {
         eprintln!("error: {}", radix_mir::names::NO_ENTRY_FUNCTION);
-        std::process::exit(crate::exit_status::SOFTWARE);
+        crate::exit_status::exit_with(crate::exit_status::SOFTWARE);
     }
     // SAFETY: `incipit` is this program's own `faber_clif_incipit`, a
     // C-ABI `(arena pointer) -> i32` function. `run_program` supplies a live
@@ -994,5 +994,5 @@ fn run_image_with_entry_policy(
     // `std::process::exit` skips thread-local destructors, so explicitly tear down the bridge
     // first to send `Message::Close` and reap any locally spawned cluster worker processes.
     super::clif_device::teardown_device_bridge();
-    std::process::exit(status);
+    crate::exit_status::exit_with(status);
 }
