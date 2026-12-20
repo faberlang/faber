@@ -11,6 +11,8 @@ import from "./binary"
 
 import from "./emit_closures" let ec
 
+import from "./emit_host_abi" let eha
+
 import from "./emit_operators" let eo
 
 import from "./emit_state" let es
@@ -20,6 +22,8 @@ import from "./emit_types" let et
 import from "./hir"
 
 import from "./module_builder" let mb
+
+import from "./units" let ug
 
 @ public
 fn emit_string_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string raw_op) → void {
@@ -1457,7 +1461,7 @@ fn emit_option_some_literal_op(
 ) → void {
     if ekind ≡ "float" {
         if lkind ≡ "float-text" and iks.length() ≽ 2 and hir.kid_count(htree, iks[1]) ≽ 2 {
-            let int bits ← hir.parse_int_atom(htree, hir.kid_at(htree, iks[1], 1))
+            let int bits ← hir.parse_u64_bits_atom(htree, hir.kid_at(htree, iks[1], 1))
             st.op(binary.OP_F64_CONST)
             binary.write_f64_bits(mut st.code, bits)
         }
@@ -1611,8 +1615,10 @@ fn build_indirect_sig_type(
 
 @ public
 fn emit_call_indirect_tail(
+    list<ug.UnitInfo> units,
+    int cur_unit,
     mut es.FnState st,
-    mb.WasmModule mod,
+    mut mb.WasmModule mod,
     int fn_loc,
     int tidx,
     bool is_failable,
@@ -1623,6 +1629,7 @@ fn emit_call_indirect_tail(
     st.op(binary.OP_CALL_INDIRECT)
     binary.write_u32(mut st.code, tidx)
     binary.write_u32(mut st.code, 0)
+    eha.emit_restore_display_tokens(units, cur_unit, mut st, mut mod, ret_wty)
 
     if is_failable {
         es.emit_post_failable_check(mut st, mod, ret_wty)

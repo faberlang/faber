@@ -164,10 +164,11 @@ main {
     # 11. float ∪ none (literals, null, coalesce, narrowing, format, console)
     let float ∪ none of_pos ← 1.5
     let float ∪ none of_neg ← -2.25
+    let float ∪ none of_negz ← -0.0
     let float ∪ none of_nil ← null
     let float ∪ none of_fn_hit ← make_fopt(true, 4.75)
     let float ∪ none of_fn_miss ← make_fopt(false, 0.0)
-    console.write_line("fopt=§,§,§,§,§"(of_pos ⁇ 0.0, of_neg ⁇ 0.0, of_nil ⁇ 9.5, of_fn_hit ⁇ -1.0, of_fn_miss ⁇ -1.0))
+    console.write_line("fopt=§,§,§,§,§,§"(of_pos ⁇ 0.0, of_neg ⁇ 0.0, of_negz ⁇ 1.0, of_nil ⁇ 9.5, of_fn_hit ⁇ -1.0, of_fn_miss ⁇ -1.0))
     console.write_line("fopt_fmt=§,§,§"(format_fopt(of_pos), format_fopt(of_nil), format_fopt(of_fn_hit)))
 
     if of_pos ≢ null {
