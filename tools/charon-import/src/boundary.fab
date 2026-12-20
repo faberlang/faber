@@ -1004,19 +1004,25 @@ describe "boundary manifest loader and validator" {
         }
     }
 
-    test "loads real tools/emitter-shared-kir/boundary.json via catalog mode" {
-        let BoundaryLoadResult res ← load_boundary_catalog("tools/emitter-shared-kir/boundary.json", 262144)
+    test "loads real tools/charon-import/boundaries/kir.json via catalog mode" {
+        let BoundaryLoadResult res ← load_boundary_catalog("tools/charon-import/boundaries/kir.json", 262144)
         assert res.error ≡ null
         assert res.manifest ≢ null
 
         if res.manifest ≢ null {
             assert res.manifest.format ≡ BOUNDARY_FORMAT_V1
-            assert (res.manifest.provider ⁇ "") ≡ "shared_kir"
+            assert (res.manifest.provider ⁇ "") ≡ "faber_kir"
             assert res.manifest.bindings.length() ≽ 30
             assert res.manifest.stop_crates.contains("radix_kir")
-            assert res.manifest.stop_crates.contains("radix_kir_math")
+            assert ¬ res.manifest.stop_crates.contains("radix_kir_math")
             assert res.manifest.sha256.length() ≡ 64
         }
+    }
+
+    test "strict mode accepts deduplicated kir.json boundary manifest" {
+        let BoundaryLoadResult res ← load_boundary_manifest("tools/charon-import/boundaries/kir.json", 262144)
+        assert res.error ≡ null
+        assert res.manifest ≢ null
     }
 
     test "matches stop crates/modules and validates LLBC signatures" {

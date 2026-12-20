@@ -147,32 +147,142 @@ fn array(value v) → list<value> ⇥ TargetError {
     return v ↦ list<value> ⊥ empty
 }
 
+@ public
+class SharedBanks {
+    let int count
+    let int width_bytes
+}
+
+@ public
+class FragShape {
+    let int m
+    let int n
+    let int k
+}
+
+@ public
+class FragmentEntry {
+    let string elem
+    let int bits
+    let string acc
+    let string tier
+    let FragShape shape
+    let string precision
+}
+
+@ public
+class RoutineEntry {
+    let string op
+    let string elem
+    let string provider
+    let inf min_work
+}
+
+@ public
+class FillRules {
+    let int grid_partial_cap
+    let int gemv_rows_per_workgroup
+}
+
+# Typed schema-1 KIR target descriptor covering all 18 wire fields.
+# `u64`-domain fields use `inf` so values above signed `int` stay exact.
+@ public
+class Target {
+    let int schema
+    let string id
+    let string kind
+    let int subgroup_width
+    let int max_workgroup
+    let list<inf> max_grid
+    let inf shared_bytes
+    let SharedBanks ∪ none shared_banks
+    let int shared_pad
+    let int vector_width_bytes
+    let string vector_align
+    let bool uniform_control_required
+    let list<FragmentEntry> fragments
+    let list<RoutineEntry> routines
+    let string math_library
+    let FillRules fill
+    let inf ∪ none max_private_bytes
+    let list<string> features
+}
+
+class DecodedTargetPair {
+    let json doc
+    let Target value
+}
+
+class LaunchLimits {
+    let int subgroup_width
+    let int max_workgroup
+    let list<inf> max_grid
+}
+
+class MemoryAndVectors {
+    let inf shared_bytes
+    let SharedBanks ∪ none shared_banks
+    let int shared_pad
+    let int vector_width_bytes
+    let string vector_align
+    let bool uniform_control_required
+}
+
+class RoutinesAndFill {
+    let list<RoutineEntry> routines
+    let string math_library
+    let FillRules fill
+    let inf ∪ none max_private_bytes
+}
+
+@ public
+fn has_feature(Target target, string feature) → bool {
+    for from target.features let item {
+        if item ≡ feature then return true
+    }
+
+    return false
+}
+
+fn to_u32_int(inf n) → int {
+    return n ↦ int ⊥ 0
+}
+
 fn scalar(value v) → string ⇥ TargetError {
     return tag(v, ["f32", "f64", "f16", "bf16", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "bool", "b8", "b16", "b32", "b64"])
 }
 
-fn validate_launch_limits(map<string, value> f) → void ⇥ TargetError {
+fn validate_launch_limits(map<string, value> f) → LaunchLimits ⇥ TargetError {
     let inf subgroup ← integer(f.get("subgroup_width"), 4294967295)
     let inf workgroup ← integer(f.get("max_workgroup"), 4294967295)
     reject subgroup ≡ 0 or subgroup ≻ workgroup throw variant Malformed { reason ← "invalid launch limits" }
     let list<value> grid ← array(f.get("max_grid"))
     require grid.length() ≡ 3 throw variant Malformed { reason ← "invalid grid" }
+    mut list<inf> max_grid ← empty
 
     for from grid let n {
-        reject integer(n, u64_max()) ≡ 0 throw variant Malformed { reason ← "invalid grid" }
+        let inf extent ← integer(n, u64_max())
+        reject extent ≡ 0 throw variant Malformed { reason ← "invalid grid" }
+        max_grid.append(extent)
     }
+
+    return LaunchLimits { subgroup_width ← to_u32_int(subgroup), max_workgroup ← to_u32_int(workgroup), max_grid ← max_grid }
 }
 
-fn validate_memory_and_vectors(map<string, value> f) → void ⇥ TargetError {
-    integer(f.get("shared_bytes"), u64_max())
+fn validate_memory_and_vectors(map<string, value> f) → MemoryAndVectors ⇥ TargetError {
+    let inf shared_bytes ← integer(f.get("shared_bytes"), u64_max())
     let value banks ← f.get("shared_banks")
+    mut SharedBanks ∪ none shared_banks ← null
 
     if banks ⊭ none {
         let map<string, value> b ← object(banks, ["count", "width_bytes"])
-        reject integer(b.get("count"), 4294967295) ≡ 0 or integer(b.get("width_bytes"), 4294967295) ≡ 0 throw variant Malformed { reason ← "invalid shared banks" }
+        let inf count ← integer(b.get("count"), 4294967295)
+        let inf width_bytes ← integer(b.get("width_bytes"), 4294967295)
+        reject count ≡ 0 or width_bytes ≡ 0 throw variant Malformed { reason ← "invalid shared banks" }
+        shared_banks ← SharedBanks { count ← to_u32_int(count), width_bytes ← to_u32_int(width_bytes) }
     }
 
-    integer(f.get("shared_pad"), 4294967295)
+    let inf shared_pad ← integer(f.get("shared_pad"), 4294967295)
     let inf width ← integer(f.get("vector_width_bytes"), 4294967295)
     reject width ≡ 0 throw variant Malformed { reason ← "invalid vector width" }
     mut inf power ← 1
@@ -182,9 +292,11 @@ fn validate_memory_and_vectors(map<string, value> f) → void ⇥ TargetError {
     }
 
     require power ≡ width throw variant Malformed { reason ← "invalid vector width" }
-    tag(f.get("vector_align"), ["element", "natural"])
+    let string vector_align ← tag(f.get("vector_align"), ["element", "natural"])
     let value uniform_ctrl ← f["uniform_control_required"]
     require uniform_ctrl ⊨ bool throw variant Malformed { reason ← "expected boolean" }
+    let bool uniform_control_required ↤ uniform_ctrl ⊥ false
+    return MemoryAndVectors { shared_bytes ← shared_bytes, shared_banks ← shared_banks, shared_pad ← to_u32_int(shared_pad), vector_width_bytes ← to_u32_int(width), vector_align ← vector_align, uniform_control_required ← uniform_control_required }
 }
 
 fn is_int_fragment_elem(string elem) → bool {
@@ -220,21 +332,23 @@ fn validate_float_fragment(string elem, inf bits, string acc, string tier, strin
     reject precision ≢ "exact" and (elem ≢ "f32" or tier ≡ "default") throw variant Malformed { reason ← "invalid fragment" }
 }
 
-fn validate_fragment(value fragment) → void ⇥ TargetError {
+fn validate_fragment(value fragment) → FragmentEntry ⇥ TargetError {
     let map<string, value> row ← object(fragment, ["elem", "bits", "acc", "tier", "shape", "precision"])
     let string elem ← text(row.get("elem"))
 
-    if elem ≢ "i4" and elem ≢ "u4" then scalar(row.get("elem"))
+    if elem ≢ "i4" and elem ≢ "u4" {
+        scalar(row.get("elem"))
+    }
 
     let inf bits ← integer(row.get("bits"), 255)
     let string acc ← scalar(row.get("acc"))
     let string tier ← tag(row.get("tier"), ["default", "relaxed", "unsafe"])
     let string precision ← tag(row.get("precision"), ["exact", "xf32", "tf32", "nvidia_tf32"])
     let map<string, value> shape ← object(row.get("shape"), ["m", "n", "k"])
-
-    for from ["m", "n", "k"] let key {
-        reject integer(shape.get(key), 255) ≡ 0 throw variant Malformed { reason ← "invalid fragment shape" }
-    }
+    let inf m ← integer(shape.get("m"), 255)
+    let inf n ← integer(shape.get("n"), 255)
+    let inf k ← integer(shape.get("k"), 255)
+    reject m ≡ 0 or n ≡ 0 or k ≡ 0 throw variant Malformed { reason ← "invalid fragment shape" }
 
     if is_int_fragment_elem(elem) {
         validate_int_fragment(elem, bits, acc, precision)
@@ -242,43 +356,52 @@ fn validate_fragment(value fragment) → void ⇥ TargetError {
     else {
         validate_float_fragment(elem, bits, acc, tier, precision)
     }
+
+    return FragmentEntry { elem ← elem, bits ← to_u32_int(bits), acc ← acc, tier ← tier, shape ← FragShape { m ← to_u32_int(m), n ← to_u32_int(n), k ← to_u32_int(k) }, precision ← precision }
 }
 
-fn validate_routines_and_fill(map<string, value> f) → void ⇥ TargetError {
+fn validate_routines_and_fill(map<string, value> f) → RoutinesAndFill ⇥ TargetError {
+    mut list<RoutineEntry> routines ← empty
+
     for from array(f.get("routines")) let routine {
         let map<string, value> row ← object(routine, ["op", "elem", "provider", "min_work"])
-        tag(row.get("op"), ["gemm"])
-        scalar(row.get("elem"))
-        tag(row.get("provider"), ["accelerate"])
-        integer(row.get("min_work"), u64_max())
+        let string op ← tag(row.get("op"), ["gemm"])
+        let string elem ← scalar(row.get("elem"))
+        let string provider ← tag(row.get("provider"), ["accelerate"])
+        let inf min_work ← integer(row.get("min_work"), u64_max())
+        routines.append(RoutineEntry { op ← op, elem ← elem, provider ← provider, min_work ← min_work })
     }
 
-    tag(f.get("math_library"), ["metal-precise-fast", "libdevice", "ocml", "wgsl-builtins", "host-exact"])
-    let map<string, value> fill ← object(f.get("fill"), ["grid_partial_cap", "gemv_rows_per_workgroup"])
-
-    for from ["grid_partial_cap", "gemv_rows_per_workgroup"] let key {
-        reject integer(fill.get(key), 4294967295) ≡ 0 throw variant Malformed { reason ← "invalid fill" }
-    }
-
+    let string math_library ← tag(f.get("math_library"), ["metal-precise-fast", "libdevice", "ocml", "wgsl-builtins", "host-exact"])
+    let map<string, value> fill_obj ← object(f.get("fill"), ["grid_partial_cap", "gemv_rows_per_workgroup"])
+    let inf grid_partial_cap ← integer(fill_obj.get("grid_partial_cap"), 4294967295)
+    let inf gemv_rows_per_workgroup ← integer(fill_obj.get("gemv_rows_per_workgroup"), 4294967295)
+    reject grid_partial_cap ≡ 0 or gemv_rows_per_workgroup ≡ 0 throw variant Malformed { reason ← "invalid fill" }
     let value private_bytes ← f.get("max_private_bytes")
+    mut inf ∪ none max_private_bytes ← null
 
-    if private_bytes ⊭ none then integer(private_bytes, u64_max())
+    if private_bytes ⊭ none {
+        max_private_bytes ← integer(private_bytes, u64_max())
+    }
+
+    return RoutinesAndFill { routines ← routines, math_library ← math_library, fill ← FillRules { grid_partial_cap ← to_u32_int(grid_partial_cap), gemv_rows_per_workgroup ← to_u32_int(gemv_rows_per_workgroup) }, max_private_bytes ← max_private_bytes }
 }
 
-fn validate_features(value raw_features) → void ⇥ TargetError {
+fn validate_features(value raw_features) → list<string> ⇥ TargetError {
     mut map<string, bool> seen ← empty
+    mut list<string> features ← empty
 
     for from array(raw_features) let feature {
         let string name ← tag(feature, ["shared-memory", "workgroup-barrier", "subgroup-fold", "subgroup-broadcast", "subgroup-shuffle", "atomic-workgroup", "atomic-device", "tile-mma", "matmul2d", "dot", "int-dot", "float-from-bits", "float-to-bits", "mul-hi", "decimal128", "packed", "float64", "int64", "wide-integer-carrier", "wide-unsigned-carrier", "scan"])
         reject seen.has(name) throw variant Malformed { reason ← "duplicate feature" }
         seen.put(name, true)
+        features.append(name)
     }
+
+    return features
 }
 
-# The original parsed value is retained: arrays preserve wire table order and
-# integer values remain exact (including u64 values above signed int range).
-@ public
-fn decode(string text_wire, int max_bytes, int max_depth) → json ⇥ TargetError {
+fn decode_pair(string text_wire, int max_bytes, int max_depth) → DecodedTargetPair ⇥ TargetError {
     let json doc ← parse_bounded(text_wire, max_bytes, max_depth)
     let value root ↤ doc
     require root ⊨ map<string, value> throw variant Malformed { reason ← "expected target object" }
@@ -286,16 +409,32 @@ fn decode(string text_wire, int max_bytes, int max_depth) → json ⇥ TargetErr
     require top.has("schema") throw variant Malformed { reason ← "missing target schema" }
     require integer(top.get("schema"), u64_max()) ≡ 1 throw variant UnsupportedSchema { reason ← "unsupported target schema" }
     let map<string, value> f ← object(root, ["schema", "id", "kind", "subgroup_width", "max_workgroup", "max_grid", "shared_bytes", "shared_banks", "shared_pad", "vector_width_bytes", "vector_align", "uniform_control_required", "fragments", "routines", "math_library", "fill", "max_private_bytes", "features"])
-    reject text(f.get("id")) ≡ "" throw variant Malformed { reason ← "empty target id" }
-    tag(f.get("kind"), ["metal", "nvptx", "amdgcn-gfx942", "wgsl", "cranelift"])
-    validate_launch_limits(f)
-    validate_memory_and_vectors(f)
+    let string id ← text(f.get("id"))
+    reject id ≡ "" throw variant Malformed { reason ← "empty target id" }
+    let string kind ← tag(f.get("kind"), ["metal", "nvptx", "amdgcn-gfx942", "wgsl", "cranelift"])
+    let LaunchLimits launch ← validate_launch_limits(f)
+    let MemoryAndVectors mem ← validate_memory_and_vectors(f)
+    mut list<FragmentEntry> fragments ← empty
 
     for from array(f.get("fragments")) let fragment {
-        validate_fragment(fragment)
+        fragments.append(validate_fragment(fragment))
     }
 
-    validate_routines_and_fill(f)
-    validate_features(f.get("features"))
-    return doc
+    let RoutinesAndFill rest ← validate_routines_and_fill(f)
+    let list<string> features ← validate_features(f.get("features"))
+    let Target typed ← Target { schema ← 1, id ← id, kind ← kind, subgroup_width ← launch.subgroup_width, max_workgroup ← launch.max_workgroup, max_grid ← launch.max_grid, shared_bytes ← mem.shared_bytes, shared_banks ← mem.shared_banks, shared_pad ← mem.shared_pad, vector_width_bytes ← mem.vector_width_bytes, vector_align ← mem.vector_align, uniform_control_required ← mem.uniform_control_required, fragments ← fragments, routines ← rest.routines, math_library ← rest.math_library, fill ← rest.fill, max_private_bytes ← rest.max_private_bytes, features ← features }
+    return DecodedTargetPair { doc ← doc, value ← typed }
+}
+
+# The original parsed value is retained: arrays preserve wire table order and
+# integer values remain exact (including u64 values above signed int range).
+@ public
+fn decode(string text_wire, int max_bytes, int max_depth) → json ⇥ TargetError {
+    return decode_pair(text_wire, max_bytes, max_depth).doc
+}
+
+# Decode a schema-1 target descriptor into the typed `Target` struct.
+@ public
+fn decode_target(string text_wire, int max_bytes, int max_depth) → Target ⇥ TargetError {
+    return decode_pair(text_wire, max_bytes, max_depth).value
 }

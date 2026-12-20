@@ -6,9 +6,10 @@ locale = "en"
 # checking, and target-neutral `DispatchRecord` JSON serialization.
 #
 # Public import: import from "norma:kir" let kir
-# Depends on: norma:kir/{target,program,body,body_decode,check,record},
+# Depends on: norma:kir/{target,types,program,body,body_decode,check,record},
 #             norma:ir/{document,wire}, norma:sexp, norma:json, norma:value
-import from "norma:kir/target"
+import from "norma:kir/target" public let target
+import from "norma:kir/types" public let types
 import from "norma:kir/program" public let program
 import from "norma:kir/body" public let body
 import from "norma:kir/body_decode"
@@ -19,6 +20,32 @@ import from "norma:ir/wire"
 import from "norma:sexp"
 import from "norma:json" let json_codec
 import from "norma:value"
+
+# Decode a schema-1 target descriptor into the typed `Target` struct.
+@ public
+fn decode_target(string text_wire, int max_bytes, int max_depth) → target.Target ⇥ target.TargetError {
+    return target.decode_target(text_wire, max_bytes, max_depth)
+}
+
+@ public
+fn scalar_size_bytes(types.ScalarType sc) → int {
+    return types.scalar_size_bytes(sc)
+}
+
+@ public
+fn kir_type_size_bytes(types.KirType ty) → int {
+    return types.kir_type_size_bytes(ty)
+}
+
+@ public
+fn kir_type_align_bytes(types.KirType ty) → int {
+    return types.kir_type_align_bytes(ty)
+}
+
+@ public
+fn fault_code_name(int code) → string {
+    return types.fault_code_name(code)
+}
 
 # Decode a body retained by the program reader.
 @ public
