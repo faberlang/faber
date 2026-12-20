@@ -84,6 +84,7 @@ use library_prune::{
 pub(crate) use package::build_local_unit_host_mir_key_inputs_for_test;
 pub(crate) use package::plain_host_library_lowering;
 use package::remap_symbol;
+pub use package::take_local_host_mir_cache_hits;
 pub use package::take_local_host_mir_lowering_calls;
 pub use package::take_mir_section_cache_hits;
 pub use package::{
