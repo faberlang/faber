@@ -290,6 +290,7 @@ fn error_name(err: &ValidationError) -> &'static str {
         ValidationError::DuplicateSlot { .. } => "duplicate-slot",
         ValidationError::InvalidSlotAlign { .. } => "invalid-slot-align",
         ValidationError::InvalidMemAlign { .. } => "invalid-mem-align",
+        ValidationError::InvalidSection { .. } => "invalid-section",
         ValidationError::DuplicateValueDef { .. } => "duplicate-value-def",
         ValidationError::UndefinedValue { .. } => "undefined-value",
         ValidationError::UnknownBlock { .. } => "unknown-block",
@@ -665,9 +666,10 @@ fn every_op_term_and_payload_roundtrips() {
         name: "bytes".to_owned(),
         align: 1,
         readonly: true,
-        section: None,
+        section: Some(".isr_vector".to_owned()),
         bytes: vec![1, 2],
     });
+    with_data.functions[0].section = Some(".ramfunc".to_owned());
     assert_valid(&roundtrip(&with_data));
     seen_ops.push("data.addr");
 

@@ -158,7 +158,7 @@ Trap `KIND` (`TrapKind`):
 
 ```lisp
 (fn fn0 "name" SIG
-  (section ".text.hot")          ; optional
+  (section ".ramfunc")           ; optional authored linker placement
   (slots (slot s0 local (size N) (align N)))
   (block bb0 (hint cold) (params (v0 i64) …) …insts… TERM))
 ```
@@ -172,6 +172,26 @@ Imports: `(import impN "faber_rt_v1_…" SIG)`.
 Entries: `(entry main|test|export "name" fnN)`.
 
 Block parameters on `bb0` must match the function parameter list in order. Edge argument counts and types must match the target block's parameters.
+
+### 6.1 Canonical boundary classification (ABI and linker hints)
+
+Canonical LIR separates **authored semantic obligations** (which consumers must honor or explicitly refuse) from **advisory / internal implementation choices** (which consumers may implement freely or ignore without altering observable semantics):
+
+| Surface | Class | Contract |
+| --- | --- | --- |
+| `CallConv::PlatformC` | Authored / semantic ABI obligation | External C/FFI boundary (`faber-rt-v1` runtime imports and `call.indirect` targeting platform C code). At most 1 return value. Consumers must honor the target platform C ABI (e.g., SysV64, AAPCS64, Win64) or explicitly refuse. |
+| `CallConv::FaberFast` | Internal convention (consumer implementation choice) | Internal LIR functions and Faber-facing entry points (`main`, `test`, `export`). Allows up to `MAX_FAST_RETURNS` (2) scalar returns for `(payload, err_tag)`. Each consumer selects its physical register/stack layout. |
+| `AlignFact` (`unaligned`, `natural`, `(bytes N)`), `StackSlot::align` | Semantic guarantee | Proven minimum byte alignment. Consumers must never assume stronger alignment than stated. `Bytes(N)` and `StackSlot::align` must be non-zero powers of two (`invalid-mem-align`, `invalid-slot-align`). |
+| `MemFlags::volatile` | Semantic obligation | MMIO or externally observed access. Consumers must not reorder, coalesce, or elide the access. |
+| `DataObject::section`, `Function::section` | Optional authored linker placement | Reserved for explicit source-authored placement (e.g., bare-metal/embedded `.isr_vector` or `.ramfunc`). Canonical lowering leaves both `None`. Compiler-injected optimization/layout sections (such as ELF `.text.hot` or `.text.unlikely`) do **not** belong in canonical LIR. When present, consumers must honor the placement or explicitly refuse if unsupported by the output format; they must not silently drop it. |
+| `BlockHint::Normal`, `BlockHint::Cold` | Advisory (consumer implementation choice) | Code-layout hint (e.g., overflow-replay or trap blocks). Consumers may ignore `cold` or reorder blocks freely without altering observable semantics. |
+
+Canonical boundary rules enforced by `validate`:
+
+- `(section "…")` on either a `DataObject` or a `Function` must be non-empty printable non-whitespace ASCII (`0x21..=0x7E`, rejecting empty strings, whitespace, NUL, control characters, and non-ASCII bytes); otherwise `validate` reports `invalid-section`. The S-expression codec accepts any UTF-8 string so validation remains the single boundary gate.
+- `CallConv::PlatformC` permits at most 1 return value on functions and `call.indirect`; `CallConv::FaberFast` permits at most 2 (`too-many-returns`).
+- `Import` permits at most 1 return value regardless of `cc` in schema 1 (`too-many-returns`). Canonical lowering always emits `CallConv::PlatformC` for `faber-rt-v1` / C-ABI imports; `EntryKind::Main`, `Test`, and `Export` may carry `CallConv::FaberFast` for Faber-facing callers (e.g., 2-value `⇥` returns).
+- `BlockHint` imposes no semantic or validation constraint on any block, including `bb0`.
 
 ## 7. Targets and capability features
 
@@ -194,6 +214,6 @@ There is no `Intrinsic` or `TargetOp` escape. Feature gaps are not validation er
 
 `ValidationError`'s display text is the diagnostic. The stable names locked by `error_name` in `crates/radix-lir/src/sexp_coverage_test.rs` are:
 
-`duplicate-function`, `duplicate-import`, `duplicate-data`, `unknown-entry-function`, `too-many-returns`, `empty-function`, `entry-block-not-zero`, `entry-params-mismatch`, `duplicate-block`, `duplicate-slot`, `invalid-slot-align`, `invalid-mem-align`, `duplicate-value-def`, `undefined-value`, `unknown-block`, `block-arg-mismatch`, `unknown-slot`, `unknown-data`, `unknown-callee`, `unknown-import`, `type-mismatch`.
+`duplicate-function`, `duplicate-import`, `duplicate-data`, `unknown-entry-function`, `too-many-returns`, `empty-function`, `entry-block-not-zero`, `entry-params-mismatch`, `duplicate-block`, `duplicate-slot`, `invalid-slot-align`, `invalid-mem-align`, `invalid-section`, `duplicate-value-def`, `undefined-value`, `unknown-block`, `block-arg-mismatch`, `unknown-slot`, `unknown-data`, `unknown-callee`, `unknown-import`, `type-mismatch`.
 
 Adding a new `ValidationError` variant fails to compile `error_name` in `crates/radix-lir/src/sexp_coverage_test.rs` until that exhaustive match is updated. Codec failures (`InvalidEnvelope`, `UnsupportedSchema`, `LegacyTargetField`, `Malformed`, `Syntax`) are not validation errors and never reach `validate`.

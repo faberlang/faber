@@ -32,7 +32,10 @@ pub struct ImportId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct DataId(pub u32);
 
-/// Code-layout hint for a basic block (e.g., cold exact-arithmetic replay blocks).
+/// Advisory code-layout hint for a basic block (e.g., cold exact-arithmetic replay blocks).
+///
+/// Consumer implementation choice: backends may ignore [`Self::Cold`] or reorder blocks
+/// freely without altering observable semantics.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
