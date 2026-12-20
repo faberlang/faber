@@ -1,0 +1,780 @@
++++ toml
+locale = "en"
+
++++ faber
+# Unified immutable `const`/`static` global lowerer (Issue #740).
+# Lowers Charon 0.1.343 scalar, float (`f32`/`f64`), `&'static str`, array, tuple,
+# struct, and enum globals / lookup tables, supporting both direct constant expressions
+# and initializer-call bodies (`Call([Fun(id), ...])` / `init: FunDeclId`), plus safe
+# `RawPtr` static array-to-slice unsizing references.
+# Fails closed with structured diagnostics on mutable statics, unsafe/thread-local
+# statics, interior mutability, opaque external globals, unsupported types, and
+# cyclic initializer dependencies.
+
+import from "./diagnostic"
+
+import from "./ir_decode"
+
+import from "./naming"
+
+import from "./type_lower"
+
+@ public
+const string STAGE_ADMIT = "admit"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string REASON_MUTABLE_STATIC = "mutable_static"
+
+@ public
+const string REASON_INTERIOR_MUTABLE_GLOBAL = "interior_mutable_global"
+
+@ public
+const string REASON_OPAQUE_EXTERNAL_GLOBAL = "opaque_external_global"
+
+@ public
+const string REASON_UNSUPPORTED_GLOBAL_TYPE = "unsupported_global_type"
+
+@ public
+const string REASON_CYCLIC_GLOBAL_INIT = "cyclic_global_init"
+
+@ public
+const string REASON_INVALID_GLOBAL_DECL = "invalid_global_decl"
+
+@ public
+const string REASON_UNKNOWN_GLOBAL_REF = "unknown_global_ref"
+
+@ public
+class GlobalConstVal {
+    let string kind
+    let string text
+    let string bits_text
+    let bool bool_val
+    let int char_code
+    let int adt_def_id
+    let int variant_id
+    let int ref_global_id
+    let list<GlobalConstVal> elems
+    let list<string> field_names
+    let type_lower.FaberType ∪ none ty
+}
+
+@ public
+class LoweredGlobal {
+    let int def_id
+    let string typed_id
+    let string rust_path
+    let string faber_name
+    let string module_key
+    let string global_kind
+    let type_lower.FaberType ty
+    let GlobalConstVal val
+    let bool is_public
+    let bool emit_as_const
+    let list<int> deps
+}
+
+@ public
+class GlobalRegistry {
+    mut list<LoweredGlobal> globals
+    mut map<string, LoweredGlobal> by_def_id
+    mut map<string, LoweredGlobal> by_faber_name
+    mut map<string, int> visit_state
+    mut map<string, bool> used_names
+    mut list<diagnostic.Diagnostic> diagnostics
+}
+
+@ public
+class GlobalLowerResult {
+    let LoweredGlobal ∪ none entry
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class EvalResult {
+    let GlobalConstVal ∪ none val
+    let list<int> deps
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+fn new_registry() → GlobalRegistry {
+    return GlobalRegistry { globals ← [], by_def_id ← empty, by_faber_name ← empty, visit_state ← empty, used_names ← empty, diagnostics ← [] }
+}
+
+@ public
+fn escape_faber_string(string s) → string {
+    mut string out ← ""
+
+    for from s let ch {
+        let string cs ← "§"(ch)
+
+        if cs ≡ "\\" {
+            out ← out + "\\\\"
+        }
+        elif cs ≡ «"» {
+            out ← out + «\"»
+        }
+        elif cs ≡ "\n" {
+            out ← out + "\\n"
+        }
+        elif cs ≡ "\r" {
+            out ← out + "\\r"
+        }
+        elif cs ≡ "\t" {
+            out ← out + "\\t"
+        }
+        else {
+            out ← out + cs
+        }
+    }
+
+    return out
+}
+
+@ public
+fn format_faber_string(string s) → string {
+    if s.contains(«"») and ¬ s.contains("«") and ¬ s.contains("»") {
+        mut string body ← ""
+
+        for from s let ch {
+            let string cs ← "§"(ch)
+
+            if cs ≡ "\n" {
+                body ← body + "↵"
+            }
+            else {
+                body ← body + cs
+            }
+        }
+
+        return "«§»"(body)
+    }
+
+    return "\"§\""(escape_faber_string(s))
+}
+
+fn alloc_global_name(mut GlobalRegistry reg, string raw_short, string module_key, int def_id) → string {
+    let string base ← type_lower.sanitize_ident(raw_short, "GLOBAL_§"(def_id))
+    mut string cand ← base
+
+    if naming.is_reserved_name(cand, "en") {
+        cand ← "G_" + cand
+    }
+
+    if ¬ reg.used_names.has(cand) {
+        reg.used_names[cand] ← true
+        return cand
+    }
+
+    if module_key.length() ≻ 0 and module_key ≢ "lib" {
+        let string scoped ← "§_§"(module_key, cand)
+
+        if ¬ reg.used_names.has(scoped) {
+            reg.used_names[scoped] ← true
+            return scoped
+        }
+    }
+
+    mut int n ← 2
+
+    for ∞ {
+        let string next ← "§_§"(cand, n)
+
+        if ¬ reg.used_names.has(next) {
+            reg.used_names[next] ← true
+            return next
+        }
+
+        n ↑
+    }
+}
+
+fn scalar_const_val(ir_decode.IrScalarLit lit, type_lower.FaberType ∪ none ty) → GlobalConstVal {
+    return GlobalConstVal { kind ← lit.kind, text ← lit.text, bits_text ← lit.bits_text, bool_val ← lit.bool_val, char_code ← lit.char_code, adt_def_id ← -1, variant_id ← -1, ref_global_id ← -1, elems ← [], field_names ← [], ty ← ty }
+}
+
+fn eval_const_expr(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry types, mut GlobalRegistry reg, ir_decode.IrConstExpr ce, string item_ctx) → EvalResult {
+    if ce.kind ≡ "literal" and ce.lit ≢ null {
+        mut type_lower.FaberType ∪ none fty ← null
+
+        if ce.ty ≢ null {
+            let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut env, mut types, ce.ty, true, item_ctx)
+
+            if tr.error ≡ null {
+                fty ← tr.ty
+            }
+        }
+
+        return EvalResult { val ← scalar_const_val(ce.lit, fty), deps ← [], error ← null }
+    }
+
+    if ce.kind ≡ "global" and ce.global_def_id ≽ 0 {
+        let GlobalLowerResult sub ← ensure_global_lowered(mut env, mut types, mut reg, ce.global_def_id)
+
+        if sub.error ≢ null or sub.entry ≡ null {
+            return EvalResult { val ← null, deps ← [], error ← sub.error }
+        }
+
+        let LoweredGlobal g ← sub.entry
+        return EvalResult { val ← g.val, deps ← [ce.global_def_id], error ← null }
+    }
+
+    if ce.kind ≡ "array" {
+        mut list<GlobalConstVal> elems ← []
+        mut list<int> deps ← []
+
+        for from ce.elements let el {
+            let EvalResult er ← eval_const_expr(mut env, mut types, mut reg, el, item_ctx)
+            let GlobalConstVal ∪ none ev ← er.val
+
+            if er.error ≢ null or ev ≡ null {
+                return er
+            }
+
+            elems.append(ev)
+
+            for from er.deps let d {
+                deps.append(d)
+            }
+        }
+
+        return EvalResult { val ← GlobalConstVal { kind ← "array", text ← "", bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← -1, variant_id ← -1, ref_global_id ← -1, elems ← elems, field_names ← [], ty ← null }, deps ← deps, error ← null }
+    }
+
+    if ce.kind ≡ "adt" {
+        mut list<GlobalConstVal> elems ← []
+        mut list<int> deps ← []
+
+        for from ce.elements let el {
+            let EvalResult er ← eval_const_expr(mut env, mut types, mut reg, el, item_ctx)
+            let GlobalConstVal ∪ none ev ← er.val
+
+            if er.error ≢ null or ev ≡ null {
+                return er
+            }
+
+            elems.append(ev)
+
+            for from er.deps let d {
+                deps.append(d)
+            }
+        }
+
+        mut int aid ← ce.adt_def_id
+
+        if aid ≺ 0 and ce.ty ≢ null and ce.ty.kind ≡ "adt" {
+            aid ← ce.ty.adt_def_id
+        }
+
+        return EvalResult { val ← GlobalConstVal { kind ← "adt", text ← "", bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← aid, variant_id ← ce.variant_id, ref_global_id ← -1, elems ← elems, field_names ← [], ty ← null }, deps ← deps, error ← null }
+    }
+
+    if ce.kind ≡ "call" and ce.fun_def_id ≽ 0 {
+        return eval_init_fun(mut env, mut types, mut reg, ce.fun_def_id, item_ctx, 0)
+    }
+
+    if ce.kind ≡ "ref" and ce.elements.length() ≡ 1 {
+        return eval_const_expr(mut env, mut types, mut reg, ce.elements[0], item_ctx)
+    }
+
+    return EvalResult { val ← null, deps ← [], error ← ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, item_ctx, null, "unsupported const initializer expression `§`"(ce.raw_kind)) }
+}
+
+fn eval_const_operand(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry types, mut GlobalRegistry reg, ir_decode.IrOperand op, map<string, GlobalConstVal> locals, string item_ctx, int depth) → EvalResult {
+    if op.kind ≡ "const" and op.const_val ≢ null {
+        return eval_const_expr(mut env, mut types, mut reg, op.const_val, item_ctx)
+    }
+
+    if (op.kind ≡ "copy" or op.kind ≡ "move") and op.place ≢ null {
+        let ir_decode.IrPlace p ← op.place
+
+        if p.kind ≡ "global" and p.global_def_id ≽ 0 {
+            let GlobalLowerResult sub ← ensure_global_lowered(mut env, mut types, mut reg, p.global_def_id)
+
+            if sub.error ≢ null or sub.entry ≡ null {
+                return EvalResult { val ← null, deps ← [], error ← sub.error }
+            }
+
+            let LoweredGlobal g ← sub.entry
+            return EvalResult { val ← GlobalConstVal { kind ← "global_ref", text ← g.faber_name, bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← g.ty.def_id, variant_id ← -1, ref_global_id ← p.global_def_id, elems ← g.val.elems, field_names ← [], ty ← g.ty }, deps ← [p.global_def_id], error ← null }
+        }
+
+        if p.kind ≡ "local" and p.local_id ≽ 0 {
+            let string lkey ← "§"(p.local_id)
+
+            if locals.has(lkey) {
+                return EvalResult { val ← locals[lkey], deps ← [], error ← null }
+            }
+        }
+    }
+
+    return EvalResult { val ← null, deps ← [], error ← ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, item_ctx, null, "unsupported const operand `§`"(op.kind)) }
+}
+
+fn eval_const_block(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry types, mut GlobalRegistry reg, ir_decode.IrBlock blk, mut map<string, GlobalConstVal> locals, mut list<int> deps, string item_ctx, int depth) → diagnostic.Diagnostic ∪ none {
+    if depth ≻ 32 {
+        return ir_decode.lower_diag(REASON_CYCLIC_GLOBAL_INIT, item_ctx, null, "const initializer recursion depth exceeded")
+    }
+
+    for from blk.stmts let st {
+        if st.kind ≡ "storage_live" or st.kind ≡ "storage_dead" or st.kind ≡ "place_mention" or st.kind ≡ "nop" or st.kind ≡ "drop" {
+            continue
+        }
+
+        if st.kind ≡ "return" {
+            return null
+        }
+
+        if st.kind ≡ "assign" and st.lhs ≢ null and st.rhs ≢ null {
+            let ir_decode.IrPlace lhs ← st.lhs
+            let ir_decode.IrRvalue rhs ← st.rhs
+            let string lkey ← "§"(lhs.local_id)
+
+            if rhs.kind ≡ "use" and rhs.op1 ≢ null {
+                let EvalResult er ← eval_const_operand(mut env, mut types, mut reg, rhs.op1, locals, item_ctx, depth + 1)
+
+                if er.error ≢ null or er.val ≡ null then return er.error
+
+                locals[lkey] ← er.val
+
+                for from er.deps let d {
+                    deps.append(d)
+                }
+
+                continue
+            }
+
+            if rhs.kind ≡ "ref" and rhs.place ≢ null {
+                let ir_decode.IrPlace rp ← rhs.place
+
+                if rp.kind ≡ "global" and rp.global_def_id ≽ 0 {
+                    let GlobalLowerResult sub ← ensure_global_lowered(mut env, mut types, mut reg, rp.global_def_id)
+
+                    if sub.error ≢ null or sub.entry ≡ null then return sub.error
+
+                    let LoweredGlobal g ← sub.entry
+                    locals[lkey] ← GlobalConstVal { kind ← "global_ref", text ← g.faber_name, bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← -1, variant_id ← -1, ref_global_id ← rp.global_def_id, elems ← g.val.elems, field_names ← [], ty ← g.ty }
+                    deps.append(rp.global_def_id)
+                    continue
+                }
+
+                if rp.kind ≡ "local" and locals.has("§"(rp.local_id)) {
+                    locals[lkey] ← locals["§"(rp.local_id)]
+                    continue
+                }
+            }
+
+            if rhs.kind ≡ "raw_ptr" and rhs.place ≢ null {
+                let ir_decode.IrPlace rp ← rhs.place
+
+                if rp.kind ≡ "global" and rp.global_def_id ≽ 0 {
+                    let GlobalLowerResult sub ← ensure_global_lowered(mut env, mut types, mut reg, rp.global_def_id)
+
+                    if sub.error ≢ null or sub.entry ≡ null then return sub.error
+
+                    let LoweredGlobal g ← sub.entry
+                    locals[lkey] ← GlobalConstVal { kind ← "global_ref", text ← g.faber_name, bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← -1, variant_id ← -1, ref_global_id ← rp.global_def_id, elems ← g.val.elems, field_names ← [], ty ← g.ty }
+                    deps.append(rp.global_def_id)
+                    continue
+                }
+            }
+
+            if rhs.kind ≡ "unary" and rhs.op1 ≢ null and rhs.unop ≡ "Cast" {
+                let EvalResult er ← eval_const_operand(mut env, mut types, mut reg, rhs.op1, locals, item_ctx, depth + 1)
+
+                if er.error ≢ null or er.val ≡ null then return er.error
+
+                locals[lkey] ← er.val
+
+                for from er.deps let d {
+                    deps.append(d)
+                }
+
+                continue
+            }
+
+            if rhs.kind ≡ "aggregate" {
+                mut list<GlobalConstVal> elems ← []
+
+                for from rhs.agg_ops let aop {
+                    let EvalResult er ← eval_const_operand(mut env, mut types, mut reg, aop, locals, item_ctx, depth + 1)
+
+                    let GlobalConstVal ∪ none ev ← er.val
+
+                    if er.error ≢ null or ev ≡ null then return er.error
+
+                    elems.append(ev)
+
+                    for from er.deps let d {
+                        deps.append(d)
+                    }
+                }
+
+                if rhs.agg_kind ≡ "array" {
+                    locals[lkey] ← GlobalConstVal { kind ← "array", text ← "", bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← -1, variant_id ← -1, ref_global_id ← -1, elems ← elems, field_names ← [], ty ← null }
+                    continue
+                }
+
+                if rhs.agg_kind ≡ "tuple" {
+                    locals[lkey] ← GlobalConstVal { kind ← "tuple", text ← "", bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← -1, variant_id ← -1, ref_global_id ← -1, elems ← elems, field_names ← [], ty ← null }
+                    continue
+                }
+
+                locals[lkey] ← GlobalConstVal { kind ← "adt", text ← "", bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← rhs.adt_def_id, variant_id ← rhs.variant_id, ref_global_id ← -1, elems ← elems, field_names ← [], ty ← null }
+                continue
+            }
+
+            if rhs.kind ≡ "repeat" and rhs.op1 ≢ null and rhs.repeat_len ≢ null {
+                let EvalResult er ← eval_const_operand(mut env, mut types, mut reg, rhs.op1, locals, item_ctx, depth + 1)
+
+                let GlobalConstVal ∪ none ev ← er.val
+
+                if er.error ≢ null or ev ≡ null then return er.error
+
+                mut int count ← 0
+
+                if rhs.repeat_len.lit ≢ null {
+                    count ← rhs.repeat_len.lit.text ↦ int ⊥ 0
+                }
+
+                mut list<GlobalConstVal> elems ← []
+
+                for exclusive count {
+                    elems.append(ev)
+                }
+
+                locals[lkey] ← GlobalConstVal { kind ← "array", text ← "", bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← -1, variant_id ← -1, ref_global_id ← -1, elems ← elems, field_names ← [], ty ← null }
+                continue
+            }
+
+            return ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, item_ctx, null, "unsupported const initializer assignment rvalue `§`"(rhs.kind))
+        }
+
+        if st.kind ≡ "call" and st.call ≢ null {
+            let ir_decode.IrCallInfo ci ← st.call
+
+            if ci.fn_kind ≡ "fun" and ci.fun_def_id ≽ 0 {
+                let ir_decode.IrFunDecl ∪ none callee ← ir_decode.get_fun_decl(mut env, ci.fun_def_id)
+
+                if callee ≢ null and callee.body ≢ null {
+                    mut map<string, GlobalConstVal> sub_locals ← empty
+                    mut int ai ← 0
+
+                    for from ci.args let arg {
+                        let EvalResult ar ← eval_const_operand(mut env, mut types, mut reg, arg, locals, item_ctx, depth + 1)
+
+                        if ar.error ≢ null or ar.val ≡ null then return ar.error
+
+                        sub_locals["§"(ai + 1)] ← ar.val
+
+                        for from ar.deps let d {
+                            deps.append(d)
+                        }
+
+                        ai ↑
+                    }
+
+                    let diagnostic.Diagnostic ∪ none sub_err ← eval_const_block(mut env, mut types, mut reg, callee.body, mut sub_locals, mut deps, callee.meta.rust_path, depth + 1)
+
+                    if sub_err ≢ null then return sub_err
+
+                    if ci.dest ≢ null and sub_locals.has("0") {
+                        locals["§"(ci.dest.local_id)] ← sub_locals["0"]
+                        continue
+                    }
+                }
+            }
+
+            return ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, item_ctx, null, "unsupported const initializer call")
+        }
+
+        return ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, item_ctx, null, "unsupported const initializer statement `§`"(st.kind))
+    }
+
+    return null
+}
+
+fn eval_init_fun(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry types, mut GlobalRegistry reg, int fun_def_id, string item_ctx, int depth) → EvalResult {
+    let ir_decode.IrFunDecl ∪ none fd ← ir_decode.get_fun_decl(mut env, fun_def_id)
+
+    if fd ≡ null {
+        return EvalResult { val ← null, deps ← [], error ← ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, item_ctx, null, "missing const initializer body for fun:§"(fun_def_id)) }
+    }
+
+    let ir_decode.IrBlock ∪ none fbody ← fd.body
+
+    if fbody ≡ null {
+        return EvalResult { val ← null, deps ← [], error ← ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, item_ctx, null, "missing const initializer body for fun:§"(fun_def_id)) }
+    }
+
+    mut map<string, GlobalConstVal> locals ← empty
+    mut list<int> deps ← []
+    let diagnostic.Diagnostic ∪ none err ← eval_const_block(mut env, mut types, mut reg, fbody, mut locals, mut deps, item_ctx, depth)
+
+    if err ≢ null {
+        return EvalResult { val ← null, deps ← [], error ← err }
+    }
+
+    if ¬ locals.has("0") {
+        return EvalResult { val ← null, deps ← [], error ← ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, item_ctx, null, "const initializer fun:§ produced no return value"(fun_def_id)) }
+    }
+
+    return EvalResult { val ← locals["0"], deps ← deps, error ← null }
+}
+
+@ public
+fn ensure_global_lowered(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry types, mut GlobalRegistry reg, int def_id) → GlobalLowerResult {
+    let string gkey ← "§"(def_id)
+
+    if reg.by_def_id.has(gkey) {
+        return GlobalLowerResult { entry ← reg.by_def_id[gkey], error ← null }
+    }
+
+    let int st ← reg.visit_state.get(gkey) ⁇ 0
+
+    if st ≡ 1 {
+        let diagnostic.Diagnostic diag ← ir_decode.lower_diag(REASON_CYCLIC_GLOBAL_INIT, "global:§"(def_id), null, "cyclic global initializer dependency involving global:§"(def_id))
+        reg.diagnostics.append(diag)
+        return GlobalLowerResult { entry ← null, error ← diag }
+    }
+
+    let ir_decode.IrGlobalDecl ∪ none gd ← ir_decode.get_global_decl(mut env, def_id)
+
+    if gd ≡ null {
+        let diagnostic.Diagnostic diag ← ir_decode.lower_diag(REASON_UNKNOWN_GLOBAL_REF, "global:§"(def_id), null, "missing global_decl for global:§"(def_id))
+        reg.diagnostics.append(diag)
+        return GlobalLowerResult { entry ← null, error ← diag }
+    }
+
+    let string rpath ← gd.meta.rust_path
+
+    if gd.is_mut {
+        let diagnostic.Diagnostic diag ← ir_decode.admit_diag(REASON_MUTABLE_STATIC, rpath, gd.meta.span, "mutable static `§` is not admitted"(rpath))
+        reg.diagnostics.append(diag)
+        return GlobalLowerResult { entry ← null, error ← diag }
+    }
+
+    if gd.is_thread_local or ¬ gd.is_safe {
+        let diagnostic.Diagnostic diag ← ir_decode.admit_diag(REASON_UNSUPPORTED_GLOBAL_TYPE, rpath, gd.meta.span, "thread-local or unsafe static `§` is not admitted"(rpath))
+        reg.diagnostics.append(diag)
+        return GlobalLowerResult { entry ← null, error ← diag }
+    }
+
+    if gd.meta.opacity ≡ "Opaque" or (gd.val ≡ null and ¬ gd.has_init_fun) {
+        let diagnostic.Diagnostic diag ← ir_decode.admit_diag(REASON_OPAQUE_EXTERNAL_GLOBAL, rpath, gd.meta.span, "opaque external global `§` is not admitted"(rpath))
+        reg.diagnostics.append(diag)
+        return GlobalLowerResult { entry ← null, error ← diag }
+    }
+
+    if gd.ty.kind ≡ "adt" {
+        let string tpath ← when env.type_paths.has("§"(gd.ty.adt_def_id)) then env.type_paths["§"(gd.ty.adt_def_id)] else ""
+
+        if type_lower.is_interior_mutable_path(tpath) {
+            let diagnostic.Diagnostic diag ← ir_decode.admit_diag(REASON_INTERIOR_MUTABLE_GLOBAL, rpath, gd.meta.span, "interior-mutable global `§` (`§`) is not admitted"(rpath, tpath))
+            reg.diagnostics.append(diag)
+            return GlobalLowerResult { entry ← null, error ← diag }
+        }
+    }
+
+    let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut env, mut types, gd.ty, false, rpath)
+    let type_lower.FaberType ∪ none fty_opt ← tr.ty
+
+    if tr.error ≢ null or fty_opt ≡ null {
+        let diagnostic.Diagnostic diag ← tr.error ⁇ ir_decode.lower_diag(REASON_UNSUPPORTED_GLOBAL_TYPE, rpath, gd.meta.span, "unsupported global type on `§`"(rpath))
+        reg.diagnostics.append(diag)
+        return GlobalLowerResult { entry ← null, error ← diag }
+    }
+
+    reg.visit_state[gkey] ← 1
+    let type_lower.FaberType fty ← fty_opt
+    mut EvalResult er ← EvalResult { val ← null, deps ← [], error ← null }
+
+    if gd.val ≢ null {
+        er ← eval_const_expr(mut env, mut types, mut reg, gd.val, rpath)
+    }
+    elif gd.has_init_fun {
+        er ← eval_init_fun(mut env, mut types, mut reg, gd.init_fun_id, rpath, 0)
+    }
+
+    let GlobalConstVal ∪ none ev ← er.val
+
+    if er.error ≢ null or ev ≡ null {
+        reg.visit_state[gkey] ← 0
+        let diagnostic.Diagnostic diag ← er.error ⁇ ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, rpath, gd.meta.span, "failed to evaluate global `§`"(rpath))
+        reg.diagnostics.append(diag)
+        return GlobalLowerResult { entry ← null, error ← diag }
+    }
+
+    let string mod_key ← type_lower.module_key_from_segments(gd.meta.module_segments)
+    let string fname ← alloc_global_name(mut reg, gd.meta.short_name, mod_key, def_id)
+    let bool is_scalar_const ← fty.kind ≡ "scalar" or fty.is_bool or fty.is_char or fty.is_float or fty.is_str or (fty.kind ≡ "array" and fty.elem_type ≢ null and (fty.elem_type.kind ≡ "scalar" or fty.elem_type.is_bool or fty.elem_type.is_char or fty.elem_type.is_float or fty.elem_type.is_str))
+    let LoweredGlobal lowered ← LoweredGlobal { def_id ← def_id, typed_id ← gd.meta.typed_id, rust_path ← rpath, faber_name ← fname, module_key ← mod_key, global_kind ← gd.global_kind, ty ← fty, val ← ev, is_public ← gd.meta.is_public, emit_as_const ← is_scalar_const, deps ← er.deps }
+    reg.visit_state[gkey] ← 2
+    reg.by_def_id[gkey] ← lowered
+    reg.by_faber_name[fname] ← lowered
+    reg.globals.append(lowered)
+    return GlobalLowerResult { entry ← lowered, error ← null }
+}
+
+@ public
+fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_ty, type_lower.TypeRegistry types, map<string, string> qualifier_by_def_id) → string {
+    if val.kind ≡ "global_ref" {
+        return val.text
+    }
+
+    if val.kind ≡ "bool" {
+        return when val.bool_val then "true" else "false"
+    }
+
+    if val.kind ≡ "char" {
+        return "§"(val.char_code)
+    }
+
+    if val.kind ≡ "str" {
+        return format_faber_string(val.text)
+    }
+
+    if val.kind ≡ "int" or val.kind ≡ "uint" {
+        if val.text.length() ≻ 0 then return val.text
+
+        return "0"
+    }
+
+    if val.kind ≡ "float" {
+        if val.bits_text.length() ≻ 0 and expected_ty ≢ null and expected_ty.is_float {
+            let string ft ← expected_ty.faber_type
+
+            if ft ≡ "f32" {
+                return "((§ ↦ u32) ↦ b32) ↦ f32"(val.bits_text)
+            }
+
+            if ft ≡ "f64" {
+                return "((§ ↦ u64) ↦ b64) ↦ f64"(val.bits_text)
+            }
+        }
+
+        if val.text.length() ≻ 0 {
+            if val.text.contains(".") or val.text.contains("e") or val.text.contains("E") {
+                return val.text
+            }
+
+            return val.text + ".0"
+        }
+
+        return "0.0"
+    }
+
+    if val.kind ≡ "array" {
+        mut list<string> parts ← []
+        let type_lower.FaberType ∪ none elem_ty ← when expected_ty ≢ null then expected_ty.elem_type else null
+
+        for from val.elems let el {
+            parts.append(render_const_val(el, elem_ty, types, qualifier_by_def_id))
+        }
+
+        return "[§]"(parts.join(", "))
+    }
+
+    if val.kind ≡ "adt" {
+        mut int aid ← val.adt_def_id
+
+        if aid ≺ 0 and expected_ty ≢ null {
+            aid ← expected_ty.def_id
+        }
+
+        let string akey ← "§"(aid)
+
+        if types.by_def_id.has(akey) {
+            let type_lower.LoweredAdt adt ← types.by_def_id[akey]
+            let string qname ← when qualifier_by_def_id.has(akey) and qualifier_by_def_id[akey].length() ≻ 0 then "§.§"(qualifier_by_def_id[akey], adt.faber_name) else adt.faber_name
+
+            if adt.adt_kind ≡ "struct" {
+                mut list<string> finits ← []
+                mut int i ← 0
+
+                for from adt.fields let f {
+                    if i ≺ val.elems.length() {
+                        finits.append("§ ← §"(f.faber_name, render_const_val(val.elems[i], f.ty, types, qualifier_by_def_id)))
+                    }
+
+                    i ↑
+                }
+
+                if finits.length() ≡ 0 then return "§ {}"(qname)
+
+                return "§ { § }"(qname, finits.join(", "))
+            }
+
+            let int vid ← when val.variant_id ≽ 0 then val.variant_id else 0
+
+            for from adt.variants let v {
+                if v.variant_id ≡ vid {
+                    if v.fields.length() ≡ 0 then return "variant §"(v.faber_name)
+
+                    mut list<string> finits ← []
+                    mut int i ← 0
+
+                    for from v.fields let f {
+                        if i ≺ val.elems.length() {
+                            finits.append("§ ← §"(f.faber_name, render_const_val(val.elems[i], f.ty, types, qualifier_by_def_id)))
+                        }
+
+                        i ↑
+                    }
+
+                    return "variant § { § }"(v.faber_name, finits.join(", "))
+                }
+            }
+        }
+    }
+
+    if val.kind ≡ "tuple" and expected_ty ≢ null and expected_ty.kind ≡ "tuple" {
+        mut list<string> finits ← []
+        mut int i ← 0
+
+        for from expected_ty.tuple_elems let et {
+            if i ≺ val.elems.length() {
+                finits.append("f§ ← §"(i, render_const_val(val.elems[i], et, types, qualifier_by_def_id)))
+            }
+
+            i ↑
+        }
+
+        let string tname ← expected_ty.faber_type
+        return "§ { § }"(tname, finits.join(", "))
+    }
+
+    return "0"
+}
+
+@ public
+fn render_global_decl(LoweredGlobal g, type_lower.TypeRegistry types, map<string, string> qualifier_by_def_id) → list<string> {
+    mut list<string> lines ← []
+    let string qtype ← type_lower.qualify_type_name(g.ty, qualifier_by_def_id)
+
+    if g.emit_as_const {
+        let string expr ← render_const_val(g.val, g.ty, types, qualifier_by_def_id)
+
+        if g.ty.is_float and expr.contains("↦") {
+            # Bit-pattern float constants use a zero-arg accessor function (compile-time const disallows bitcasts).
+            lines.append("@ public")
+            lines.append("fn §() → § {"(g.faber_name, qtype))
+            lines.append("    return §"(expr))
+            lines.append("}")
+            return lines
+        }
+
+        lines.append("@ public")
+        lines.append("const § § = §"(qtype, g.faber_name, expr))
+        return lines
+    }
+
+    let string expr ← render_const_val(g.val, g.ty, types, qualifier_by_def_id)
+    lines.append("@ public")
+    lines.append("fn §() → § {"(g.faber_name, qtype))
+    lines.append("    return §"(expr))
+    lines.append("}")
+    return lines
+}

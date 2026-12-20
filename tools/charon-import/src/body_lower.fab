@@ -1,0 +1,1991 @@
++++ toml
+locale = "en"
+
++++ faber
+# Unified statement, rvalue, and place lowerer for `charon-import` (Issue #740).
+# Lowers Charon 0.1.343 structured function bodies into canonical English-locale Faber code,
+# supporting:
+#   - `Assign`, `Ref`, `&self`/`&mut self` field projections & disjoint reborrows
+#   - `UnaryOp` / `BinaryOp` (integers, `f32`/`f64` floats, wrapping/checked/trapping, bitwise, shifts, comparisons, casts)
+#   - `Aggregate` (structs, tuples, enums, arrays), `Discriminant`, `Repeat`, `Len`
+#   - Safe `RawPtr` static array-to-slice unsizing (`&raw const GLOBAL_ARRAY` + `Unsize` + `Ref(Deref)`)
+#   - Reconstructed `Switch` (boolean `if`, integer/char `switch`, exhaustive enum `match` with guarded payload reads)
+#   - Multi-level `Loop` / `Break(n)` / `Continue(n)` via structured exit-flag propagation with definite-init tracking
+#   - `Panic` / `Assert` lowering
+#   - Verified trivial-`Drop` / `UnwindResume` / `StorageLive` / `StorageDead` / `PlaceMention` elision
+#     (FAILS CLOSED with `stage: "lower"`, `reason: "nontrivial_drop"` on custom `impl Drop` types)
+#   - Clean call-dispatch seam (`dispatch_external_call`) for `#741` (`call_lower`).
+
+import from "./diagnostic"
+
+import from "./global_lower"
+
+import from "./ir_decode"
+
+import from "./naming"
+
+import from "./type_lower"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string REASON_NONTRIVIAL_DROP = "nontrivial_drop"
+
+@ public
+const string REASON_UNSUPPORTED_STMT = "unsupported_statement"
+
+@ public
+const string REASON_UNSUPPORTED_RVALUE = "unsupported_rvalue"
+
+@ public
+const string REASON_UNSUPPORTED_OP = "unsupported_operator"
+
+@ public
+const string REASON_UNSUPPORTED_CALL = "unsupported_call"
+
+@ public
+const string REASON_LOOP_DEPTH = "loop_exit_depth_out_of_range"
+
+@ public
+const string REASON_UNGUARDED_PAYLOAD = "unguarded_payload_read"
+
+@ public
+const string REASON_UNSUPPORTED_BODY = "unsupported_function_body"
+
+@ public
+class ParamSig {
+    let string faber_name
+    let type_lower.FaberType ty
+    let bool is_mut
+}
+
+@ public
+class LoweredFn {
+    let int def_id
+    let string typed_id
+    let string rust_path
+    let string faber_name
+    let string module_key
+    let bool is_public
+    let list<ParamSig> params
+    let type_lower.FaberType return_ty
+    let list<string> body_lines
+    let list<int> called_fun_ids
+    let list<int> used_global_ids
+    let list<int> used_type_ids
+}
+
+@ public
+class CallDispatchResult {
+    let bool handled
+    let bool ok
+    let list<string> lines
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class FnLowerResult {
+    let LoweredFn ∪ none func
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class LocalSlot {
+    let int local_id
+    let string faber_name
+    let type_lower.FaberType ty
+    let bool is_param
+    mut bool is_mut
+    mut bool is_declared
+    mut string expr_alias
+    mut bool has_alias
+    mut int ref_local_id
+    mut list<ir_decode.IrProj> ref_projs
+    mut bool is_ref_alias
+    mut int global_ref_id
+    mut bool is_global_ref
+    mut int disc_local_id
+    mut int disc_enum_id
+    mut bool is_disc
+    mut bool is_box_deref
+    mut int box_src_local
+}
+
+@ public
+class VariantGuard {
+    let int enum_local_id
+    let int enum_def_id
+    let int variant_id
+    let string binder_prefix
+    let map<string, string> field_binders
+}
+
+@ public
+class FnCtx {
+    let int def_id
+    let string rust_path
+    let string faber_name
+    let string module_key
+    let type_lower.FaberType return_ty
+    let bool checked_mode
+    let bool strict_mode
+    mut map<string, LocalSlot> locals
+    mut list<int> local_order
+    mut list<string> init_decls
+    mut map<string, bool> used_local_names
+    mut list<VariantGuard> guards
+    mut int loop_depth
+    mut bool needs_cf_flags
+    mut int temp_seq
+    mut map<string, int> fun_name_ids
+    mut map<string, string> fun_names
+    mut map<string, string> fn_qualifiers
+    mut map<string, string> type_qualifiers
+    mut map<string, string> global_qualifiers
+    mut list<int> called_fun_ids
+    mut list<int> used_global_ids
+    mut list<int> used_type_ids
+    mut list<diagnostic.Diagnostic> diagnostics
+    mut bool terminated
+    mut bool saw_multilevel_jump
+    mut bool wrote_mut_ref_param
+    mut bool saw_panic_call
+}
+
+@ public
+class CoreLowerEnv {
+    let bool checked_mode
+    let bool strict_mode
+    mut ir_decode.IrEnv ir
+    mut type_lower.TypeRegistry types
+    mut global_lower.GlobalRegistry globals
+    mut map<string, string> fun_faber_names
+    mut map<string, string> fun_module_keys
+    mut map<string, bool> fun_mut_param0
+    mut map<string, LoweredFn> lowered_funs
+    mut map<string, LoweredFn> sig_stubs
+    mut map<string, bool> lowering_funs
+    mut list<LoweredFn> fun_order
+    mut map<string, bool> used_fun_names
+    mut map<string, string> type_qualifiers
+    mut map<string, string> global_qualifiers
+    mut map<string, string> fn_qualifiers
+    mut list<diagnostic.Diagnostic> diagnostics
+}
+
+@ public
+fn new_core_env(ir_decode.IrEnv ir, bool checked_mode, bool strict_mode) → CoreLowerEnv {
+    return CoreLowerEnv { checked_mode ← checked_mode, strict_mode ← strict_mode, ir ← ir, types ← type_lower.new_registry(ir.pointer_width), globals ← global_lower.new_registry(), fun_faber_names ← empty, fun_module_keys ← empty, fun_mut_param0 ← empty, lowered_funs ← empty, sig_stubs ← empty, lowering_funs ← empty, fun_order ← [], used_fun_names ← empty, type_qualifiers ← empty, global_qualifiers ← empty, fn_qualifiers ← empty, diagnostics ← [] }
+}
+
+fn indent_str(int level) → string {
+    mut string s ← ""
+
+    for exclusive level {
+        s ← s + "    "
+    }
+
+    return s
+}
+
+fn add_unique_int(mut list<int> items, int v) → void {
+    if v ≺ 0 then return
+
+    for from items let x {
+        if x ≡ v then return
+    }
+
+    items.append(v)
+}
+
+fn alloc_local_name(mut FnCtx ctx, string ∪ none rust_name, int idx, bool is_param) → string {
+    mut string base ← ""
+
+    if rust_name ≢ null and rust_name.length() ≻ 0 {
+        base ← type_lower.sanitize_ident(rust_name, "v§"(idx))
+    }
+    elif is_param {
+        base ← "p§"(idx)
+    }
+    else {
+        base ← "t§"(idx)
+    }
+
+    if naming.is_reserved_name(base, "en") {
+        base ← "l_" + base
+    }
+
+    if ¬ ctx.used_local_names.has(base) {
+        ctx.used_local_names[base] ← true
+        return base
+    }
+
+    mut int n ← 2
+
+    for ∞ {
+        let string cand ← "§_§"(base, n)
+
+        if ¬ ctx.used_local_names.has(cand) {
+            ctx.used_local_names[cand] ← true
+            return cand
+        }
+
+        n ↑
+    }
+}
+
+fn alloc_fun_name(mut CoreLowerEnv cenv, ir_decode.IrFunDecl fd, string mod_key) → string {
+    let string fkey ← "§"(fd.meta.def_id)
+
+    if cenv.fun_faber_names.has(fkey) then return cenv.fun_faber_names[fkey]
+
+    mut string base ← type_lower.sanitize_ident(fd.meta.short_name, "fn_§"(fd.meta.def_id))
+
+    if fd.meta.impl_owner_name.length() ≻ 0 {
+        let string owner_id ← fd.meta.impl_owner_name.replace("type:", "")
+
+        if cenv.types.by_def_id.has(owner_id) {
+            let type_lower.LoweredAdt owner ← cenv.types.by_def_id[owner_id]
+            base ← "§_§"(owner.faber_name.lowercase(), base)
+        }
+    }
+
+    if naming.is_reserved_name(base, "en") {
+        base ← "fn_" + base
+    }
+
+    mut string cand ← base
+
+    if cenv.used_fun_names.has(cand) {
+        if mod_key.length() ≻ 0 and mod_key ≢ "lib" {
+            let string scoped ← "§_§"(mod_key, cand)
+
+            if ¬ cenv.used_fun_names.has(scoped) {
+                cand ← scoped
+            }
+        }
+    }
+
+    if cenv.used_fun_names.has(cand) {
+        mut int n ← 2
+
+        for ∞ {
+            let string next ← "§_§"(base, n)
+
+            if ¬ cenv.used_fun_names.has(next) {
+                cand ← next
+                break
+            }
+
+            n ↑
+        }
+    }
+
+    cenv.used_fun_names[cand] ← true
+    cenv.fun_faber_names[fkey] ← cand
+    cenv.fun_module_keys[fkey] ← mod_key
+    return cand
+}
+
+fn qualify_type(FnCtx ctx, type_lower.FaberType ty) → string {
+    return type_lower.qualify_type_name(ty, ctx.type_qualifiers)
+}
+
+fn is_checked_panic_helper(string path) → bool {
+    return path.contains("core::panicking::panic") or path.contains("core::panicking::assert_failed") or path.contains("std::panicking::") or path ≡ "core::option::unwrap_failed" or path ≡ "core::result::unwrap_failed"
+}
+
+fn is_box_new(string path) → bool {
+    return path.contains("alloc::boxed::Box") and path.ends_with("::new")
+}
+
+fn is_checked_overflow_intrinsic(string path) → string ∪ none {
+    if path.contains("::add_with_overflow") then return "add"
+
+    if path.contains("::sub_with_overflow") then return "sub"
+
+    if path.contains("::mul_with_overflow") then return "mul"
+
+    return null
+}
+
+fn is_wrapping_op_name(string path) → string ∪ none {
+    if path.contains("::wrapping_add") then return "add"
+
+    if path.contains("::wrapping_sub") then return "sub"
+
+    if path.contains("::wrapping_mul") then return "mul"
+
+    if path.contains("::wrapping_neg") then return "neg"
+
+    if path.contains("::wrapping_shl") then return "shl"
+
+    if path.contains("::wrapping_shr") then return "shr"
+
+    return null
+}
+
+fn is_saturating_op_name(string path) → string ∪ none {
+    if path.contains("::saturating_add") then return "add"
+
+    if path.contains("::saturating_sub") then return "sub"
+
+    if path.contains("::saturating_mul") then return "mul"
+
+    return null
+}
+
+fn is_float_intrinsic_path(string path) → string ∪ none {
+    if path.ends_with("::to_bits") then return "to_bits"
+
+    if path.ends_with("::from_bits") then return "from_bits"
+
+    if path.ends_with("::mul_add") then return "fma"
+
+    if path.ends_with("::sqrt") then return "sqrt"
+
+    if path.ends_with("::abs") then return "abs"
+
+    if path.ends_with("::round_ties_even") then return "round_ties_even"
+
+    return null
+}
+
+fn format_lit_expr(ir_decode.IrScalarLit lit, type_lower.FaberType ∪ none expected_ty) → string {
+    if lit.kind ≡ "bool" then return when lit.bool_val then "true" else "false"
+
+    if lit.kind ≡ "char" then return "§"(lit.char_code)
+
+    if lit.kind ≡ "str" then return global_lower.format_faber_string(lit.text)
+
+    if lit.kind ≡ "int" or lit.kind ≡ "uint" {
+        let string t ← when lit.text.length() ≻ 0 then lit.text else "0"
+
+        if t.starts_with("-") {
+            return "(§)"(t)
+        }
+
+        return t
+    }
+
+    if lit.kind ≡ "float" {
+        if lit.bits_text.length() ≻ 0 and expected_ty ≢ null and expected_ty.is_float {
+            if expected_ty.faber_type ≡ "f32" {
+                return "((§ ↦ u32) ↦ b32) ↦ f32"(lit.bits_text)
+            }
+
+            if expected_ty.faber_type ≡ "f64" {
+                return "((§ ↦ u64) ↦ b64) ↦ f64"(lit.bits_text)
+            }
+        }
+
+        if lit.text.length() ≻ 0 {
+            if lit.text.contains(".") or lit.text.contains("e") or lit.text.contains("E") {
+                if lit.text.starts_with("-") then return "(§)"(lit.text)
+
+                return lit.text
+            }
+
+            let string fl ← lit.text + ".0"
+
+            if fl.starts_with("-") then return "(§)"(fl)
+
+            return fl
+        }
+
+        return "0.0"
+    }
+
+    return "0"
+}
+
+fn find_guard_binder(FnCtx ctx, int enum_local_id, int enum_def_id, int variant_id, int field_idx) → string ∪ none {
+    let string fkey ← "§"(field_idx)
+    mut int i ← ctx.guards.length() - 1
+
+    for ∞ while i ≽ 0 {
+        let VariantGuard g ← ctx.guards[i]
+
+        if g.enum_local_id ≡ enum_local_id and g.enum_def_id ≡ enum_def_id and g.variant_id ≡ variant_id {
+            if g.field_binders.has(fkey) {
+                return g.field_binders[fkey]
+            }
+        }
+
+        i ← i - 1
+    }
+
+    return null
+}
+
+fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace place, bool for_write) → string ∪ none {
+    if place.kind ≡ "global" and place.global_def_id ≽ 0 {
+        let global_lower.GlobalLowerResult gr ← global_lower.ensure_global_lowered(mut cenv.ir, mut cenv.types, mut cenv.globals, place.global_def_id)
+
+        if gr.error ≢ null or gr.entry ≡ null {
+            ctx.diagnostics.append(gr.error ⁇ ir_decode.lower_diag(REASON_UNSUPPORTED_OP, ctx.rust_path, null, "failed to lower global:§"(place.global_def_id)))
+            return null
+        }
+
+        let global_lower.LoweredGlobal g ← gr.entry
+        add_unique_int(mut ctx.used_global_ids, g.def_id)
+        mut string expr ← when g.emit_as_const then g.faber_name else "§()"(g.faber_name)
+
+        if ctx.global_qualifiers.has("§"(g.def_id)) {
+            let string q ← ctx.global_qualifiers["§"(g.def_id)]
+
+            if q.length() ≻ 0 {
+                expr ← "§.§"(q, expr)
+            }
+        }
+
+        for from place.projs let pr {
+            if pr.kind ≡ "field" {
+                expr ← "§.f§"(expr, pr.field_index)
+            }
+            elif pr.kind ≡ "index" and pr.index_op ≢ null {
+                let string ∪ none iexpr ← lower_operand_expr(mut cenv, mut ctx, pr.index_op, null)
+
+                if iexpr ≡ null then return null
+
+                expr ← "§[§]"(expr, iexpr)
+            }
+            elif pr.kind ≡ "deref" {
+                continue
+            }
+        }
+
+        return expr
+    }
+
+    if place.kind ≢ "local" or place.local_id ≺ 0 then return null
+
+    let string lkey ← "§"(place.local_id)
+
+    if ¬ ctx.locals.has(lkey) then return null
+
+    let LocalSlot slot ← ctx.locals[lkey]
+    mut int cur_local_id ← slot.local_id
+    mut string expr ← slot.faber_name
+    mut type_lower.FaberType cur_ty ← copy slot.ty
+    mut list<ir_decode.IrProj> all_projs ← []
+
+    if slot.is_global_ref and place.projs.length() ≻ 0 {
+        let global_lower.GlobalLowerResult gr ← global_lower.ensure_global_lowered(mut cenv.ir, mut cenv.types, mut cenv.globals, slot.global_ref_id)
+
+        if gr.error ≢ null or gr.entry ≡ null then return null
+
+        let global_lower.LoweredGlobal g ← gr.entry
+        add_unique_int(mut ctx.used_global_ids, g.def_id)
+        expr ← when g.emit_as_const then g.faber_name else "§()"(g.faber_name)
+
+        if ctx.global_qualifiers.has("§"(g.def_id)) {
+            let string gq ← ctx.global_qualifiers["§"(g.def_id)]
+
+            if gq.length() ≻ 0 {
+                expr ← "§.§"(gq, expr)
+            }
+        }
+
+        cur_ty ← g.ty
+    }
+    elif slot.is_ref_alias {
+        let string root_key ← "§"(slot.ref_local_id)
+
+        if ctx.locals.has(root_key) {
+            let LocalSlot root_slot ← ctx.locals[root_key]
+            cur_local_id ← root_slot.local_id
+            expr ← root_slot.faber_name
+            cur_ty ← root_slot.ty
+
+            if for_write and root_slot.is_param {
+                mut LocalSlot rs ← copy root_slot
+                rs.is_mut ← true
+                ctx.locals[root_key] ← rs
+                ctx.wrote_mut_ref_param ← true
+            }
+
+            for from slot.ref_projs let rp {
+                all_projs.append(rp)
+            }
+        }
+    }
+    elif slot.is_box_deref {
+        let string src_key ← "§"(slot.box_src_local)
+
+        if ctx.locals.has(src_key) {
+            let LocalSlot src_slot ← ctx.locals[src_key]
+            cur_local_id ← src_slot.local_id
+            expr ← src_slot.faber_name
+            cur_ty ← src_slot.ty
+        }
+    }
+    elif for_write and slot.is_param {
+        mut LocalSlot ws ← copy slot
+        ws.is_mut ← true
+        ctx.locals[lkey] ← ws
+    }
+
+    for from place.projs let pr {
+        all_projs.append(pr)
+    }
+
+    if slot.has_alias and all_projs.length() ≡ 0 and ¬ for_write {
+        return slot.expr_alias
+    }
+
+    if slot.has_alias and all_projs.length() ≡ 1 and all_projs[0].kind ≡ "field" and all_projs[0].field_index ≡ 0 and ¬ for_write {
+        return slot.expr_alias
+    }
+
+    for from all_projs let pr {
+        if pr.kind ≡ "deref" {
+            continue
+        }
+
+        if pr.kind ≡ "field" {
+            if cur_ty.is_boxed and pr.field_index ≡ 0 and ¬ pr.is_variant_field {
+                continue
+            }
+
+            if pr.is_variant_field {
+                let int eff_adt_id ← when pr.adt_def_id ≽ 0 then pr.adt_def_id else cur_ty.def_id
+                let string ∪ none binder ← find_guard_binder(ctx, cur_local_id, eff_adt_id, pr.variant_id, pr.field_index)
+
+                if binder ≢ null {
+                    expr ← binder
+                    let string akey ← "§"(eff_adt_id)
+
+                    if cenv.types.by_def_id.has(akey) {
+                        for from cenv.types.by_def_id[akey].variants let v {
+                            if v.variant_id ≡ pr.variant_id and pr.field_index ≺ v.fields.length() {
+                                cur_ty ← v.fields[pr.field_index].ty
+                            }
+                        }
+                    }
+
+                    continue
+                }
+
+                ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNGUARDED_PAYLOAD, ctx.rust_path, null, "unguarded variant payload read on enum def_id § variant § field §"(eff_adt_id, pr.variant_id, pr.field_index)))
+                return null
+            }
+
+            if cur_ty.def_id ≽ 0 and cenv.types.by_def_id.has("§"(cur_ty.def_id)) {
+                let type_lower.LoweredAdt adt ← cenv.types.by_def_id["§"(cur_ty.def_id)]
+
+                if pr.field_index ≽ 0 and pr.field_index ≺ adt.fields.length() {
+                    let type_lower.LoweredField fld ← adt.fields[pr.field_index]
+                    expr ← "§.§"(expr, fld.faber_name)
+                    cur_ty ← fld.ty
+                    continue
+                }
+            }
+
+            expr ← "§.f§"(expr, pr.field_index)
+            continue
+        }
+
+        if pr.kind ≡ "index" and pr.index_op ≢ null {
+            let string ∪ none iexpr ← lower_operand_expr(mut cenv, mut ctx, pr.index_op, null)
+
+            if iexpr ≡ null then return null
+
+            expr ← "§[§]"(expr, iexpr)
+
+            let type_lower.FaberType ∪ none et_opt ← cur_ty.elem_type
+
+            if et_opt ≢ null {
+                cur_ty ← copy et_opt
+            }
+
+            continue
+        }
+
+        ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_OP, ctx.rust_path, null, "unsupported place projection `§`"(pr.kind)))
+        return null
+    }
+
+    return expr
+}
+
+fn lower_operand_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrOperand op, type_lower.FaberType ∪ none expected_ty) → string ∪ none {
+    if op.kind ≡ "const" and op.const_val ≢ null {
+        let ir_decode.IrConstExpr ce ← op.const_val
+
+        if ce.kind ≡ "literal" and ce.lit ≢ null {
+            mut type_lower.FaberType ∪ none eff_ty ← expected_ty
+
+            if eff_ty ≡ null and ce.ty ≢ null {
+                let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, ce.ty, true, ctx.rust_path)
+
+                if tr.error ≡ null {
+                    eff_ty ← tr.ty
+                }
+            }
+
+            return format_lit_expr(ce.lit, eff_ty)
+        }
+
+        if ce.kind ≡ "global" and ce.global_def_id ≽ 0 {
+            let global_lower.GlobalLowerResult gr ← global_lower.ensure_global_lowered(mut cenv.ir, mut cenv.types, mut cenv.globals, ce.global_def_id)
+
+            if gr.error ≢ null or gr.entry ≡ null {
+                ctx.diagnostics.append(gr.error ⁇ ir_decode.lower_diag(REASON_UNSUPPORTED_OP, ctx.rust_path, null, "failed to lower global:§"(ce.global_def_id)))
+                return null
+            }
+
+            let global_lower.LoweredGlobal g ← gr.entry
+            add_unique_int(mut ctx.used_global_ids, g.def_id)
+            mut string ref ← when g.emit_as_const then g.faber_name else "§()"(g.faber_name)
+
+            if ctx.global_qualifiers.has("§"(g.def_id)) {
+                let string q ← ctx.global_qualifiers["§"(g.def_id)]
+
+                if q.length() ≻ 0 {
+                    ref ← "§.§"(q, ref)
+                }
+            }
+
+            return ref
+        }
+
+        if ce.kind ≡ "adt" and ce.elements.length() ≡ 0 and ce.ty ≢ null and ce.ty.kind ≡ "adt" {
+            let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, ce.ty, false, ctx.rust_path)
+
+            if tr.error ≡ null and tr.ty ≢ null and cenv.types.by_def_id.has("§"(tr.ty.def_id)) {
+                let type_lower.LoweredAdt adt ← cenv.types.by_def_id["§"(tr.ty.def_id)]
+                let string qname ← qualify_type(ctx, tr.ty)
+
+                if adt.adt_kind ≡ "struct" {
+                    return "§ {}"(qname)
+                }
+
+                for from adt.variants let v {
+                    if v.variant_id ≡ ce.variant_id {
+                        let string akey ← "§"(adt.def_id)
+
+                        if ctx.type_qualifiers.has(akey) and ctx.type_qualifiers[akey].length() ≻ 0 {
+                            return "§.mk_§_§()"(ctx.type_qualifiers[akey], adt.faber_name, v.faber_name)
+                        }
+
+                        return "variant §"(v.faber_name)
+                    }
+                }
+            }
+        }
+
+        ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_RVALUE, ctx.rust_path, null, "unsupported const operand `§`"(ce.raw_kind)))
+        return null
+    }
+
+    if (op.kind ≡ "copy" or op.kind ≡ "move") and op.place ≢ null {
+        return resolve_place_expr(mut cenv, mut ctx, op.place, false)
+    }
+
+    ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_RVALUE, ctx.rust_path, null, "unsupported operand kind `§`"(op.kind)))
+    return null
+}
+
+fn bits_type_for_width(int bit_width) → string {
+    if bit_width ≡ 8 then return "b8"
+
+    if bit_width ≡ 16 then return "b16"
+
+    if bit_width ≡ 32 then return "b32"
+
+    if bit_width ≡ 64 then return "b64"
+
+    if bit_width ≡ 128 then return "b128"
+
+    return "b64"
+}
+
+fn lower_binop_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrRvalue rv, type_lower.FaberType ∪ none dest_ty) → string ∪ none {
+    let ir_decode.IrOperand ∪ none op1_opt ← rv.op1
+    let ir_decode.IrOperand ∪ none op2_opt ← rv.op2
+
+    if op1_opt ≡ null or op2_opt ≡ null then return null
+
+    mut type_lower.FaberType ∪ none op_ty ← null
+
+    if op1_opt.ty ≢ null {
+        let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, op1_opt.ty, true, ctx.rust_path)
+
+        if tr.error ≡ null {
+            op_ty ← tr.ty
+        }
+    }
+
+    let string ∪ none lhs ← lower_operand_expr(mut cenv, mut ctx, op1_opt, op_ty)
+    let string ∪ none rhs ← lower_operand_expr(mut cenv, mut ctx, op2_opt, op_ty)
+
+    if lhs ≡ null or rhs ≡ null then return null
+
+    let string bo ← rv.binop
+    let bool is_flt ← op_ty ≢ null and op_ty.is_float
+    let int bw ← when op_ty ≢ null and op_ty.bit_width ≻ 0 then op_ty.bit_width else 32
+    let string bty ← bits_type_for_width(bw)
+
+    if bo ≡ "Eq" then return "((§) ≡ (§))"(lhs, rhs)
+
+    if bo ≡ "Ne" then return "((§) ≢ (§))"(lhs, rhs)
+
+    if bo ≡ "Lt" then return "((§) ≺ (§))"(lhs, rhs)
+
+    if bo ≡ "Le" then return "((§) ≼ (§))"(lhs, rhs)
+
+    if bo ≡ "Gt" then return "((§) ≻ (§))"(lhs, rhs)
+
+    if bo ≡ "Ge" then return "((§) ≽ (§))"(lhs, rhs)
+
+    if bo ≡ "Add" or bo ≡ "WrappingAdd" or bo ≡ "AddUnchecked" then return "((§) + (§))"(lhs, rhs)
+
+    if bo ≡ "Sub" or bo ≡ "WrappingSub" or bo ≡ "SubUnchecked" then return "((§) - (§))"(lhs, rhs)
+
+    if bo ≡ "Mul" or bo ≡ "WrappingMul" or bo ≡ "MulUnchecked" then return "((§) * (§))"(lhs, rhs)
+
+    if bo ≡ "Div" or bo ≡ "DivExact" {
+        if is_flt {
+            return "((§) ÷ (§))"(lhs, rhs)
+        }
+
+        return "((§) / (§))"(lhs, rhs)
+    }
+
+    if bo ≡ "Rem" then return "((§) % (§))"(lhs, rhs)
+
+    if bo ≡ "BitAnd" {
+        if op_ty ≢ null and op_ty.is_bool {
+            return "((§) and (§))"(lhs, rhs)
+        }
+
+        return "(((§) ↦ §) ∧ ((§) ↦ §)) ↦ §"(lhs, bty, rhs, bty, when op_ty ≢ null then op_ty.faber_type else "u32")
+    }
+
+    if bo ≡ "BitOr" {
+        if op_ty ≢ null and op_ty.is_bool {
+            return "((§) or (§))"(lhs, rhs)
+        }
+
+        return "(((§) ↦ §) ∨ ((§) ↦ §)) ↦ §"(lhs, bty, rhs, bty, when op_ty ≢ null then op_ty.faber_type else "u32")
+    }
+
+    if bo ≡ "BitXor" {
+        if op_ty ≢ null and op_ty.is_bool {
+            return "((§) ≢ (§))"(lhs, rhs)
+        }
+
+        return "(((§) ↦ §) ⊻ ((§) ↦ §)) ↦ §"(lhs, bty, rhs, bty, when op_ty ≢ null then op_ty.faber_type else "u32")
+    }
+
+    if bo ≡ "Shl" or bo ≡ "ShlUnchecked" {
+        if op_ty ≢ null and op_ty.is_unsigned {
+            return "(((§) ⇐ ((§) % §)) ↦ wrapping<§>)"(lhs, rhs, bw, op_ty.faber_type)
+        }
+
+        return "(((§) ↦ §) ⇐ ((§) % §)) ↦ §"(lhs, bty, rhs, bw, when op_ty ≢ null then op_ty.faber_type else "u32")
+    }
+
+    if bo ≡ "Shr" or bo ≡ "ShrUnchecked" {
+        if op_ty ≢ null and op_ty.is_unsigned {
+            return "((§) ⇒ ((§) % §))"(lhs, rhs, bw)
+        }
+
+        return "(((§) ↦ §) ⇒ ((§) % §)) ↦ §"(lhs, bty, rhs, bw, when op_ty ≢ null then op_ty.faber_type else "u32")
+    }
+
+    let string ? ← when dest_ty ≢ null then dest_ty.faber_type else ""
+    ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_OP, ctx.rust_path, null, "unsupported binary operator `§`"(bo)))
+    return null
+}
+
+fn lower_unop_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrRvalue rv, type_lower.FaberType ∪ none dest_ty) → string ∪ none {
+    let ir_decode.IrOperand ∪ none op1_opt ← rv.op1
+
+    if op1_opt ≡ null then return null
+
+    mut type_lower.FaberType ∪ none src_ty ← null
+
+    if op1_opt.ty ≢ null {
+        let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, op1_opt.ty, true, ctx.rust_path)
+
+        if tr.error ≡ null {
+            src_ty ← tr.ty
+        }
+    }
+
+    let string ∪ none operand ← lower_operand_expr(mut cenv, mut ctx, op1_opt, src_ty)
+
+    if operand ≡ null then return null
+
+    if rv.unop ≡ "Not" {
+        if src_ty ≢ null and src_ty.is_bool {
+            return "¬ (§)"(operand)
+        }
+
+        let int bw ← when src_ty ≢ null and src_ty.bit_width ≻ 0 then src_ty.bit_width else 32
+        let string bty ← bits_type_for_width(bw)
+        let string ft ← when src_ty ≢ null then src_ty.faber_type else "u32"
+        return "(∼ ((§) ↦ §)) ↦ §"(operand, bty, ft)
+    }
+
+    if rv.unop ≡ "Neg" {
+        return "-(§)"(operand)
+    }
+
+    if rv.unop ≡ "Cast" {
+        if rv.cast_kind ≡ "Unsize" {
+            return operand
+        }
+
+        mut type_lower.FaberType ∪ none target_ty ← dest_ty
+
+        if rv.cast_ty ≢ null {
+            let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, rv.cast_ty, true, ctx.rust_path)
+
+            if tr.error ≡ null {
+                target_ty ← tr.ty
+            }
+        }
+
+        if target_ty ≡ null then return operand
+
+        if target_ty.is_float and src_ty ≢ null and src_ty.is_float {
+            return "(§) ↦ §"(operand, target_ty.faber_type)
+        }
+
+        if target_ty.is_float {
+            return "(§) ↦ §"(operand, target_ty.faber_type)
+        }
+
+        if src_ty ≢ null and src_ty.is_float and target_ty.kind ≡ "scalar" {
+            return "(§) ↦ saturating<§> via trunc ⊥ 0"(operand, target_ty.faber_type)
+        }
+
+        if rv.cast_kind ≡ "Transmute" and src_ty ≢ null and src_ty.bit_width ≡ target_ty.bit_width and target_ty.bit_width ≻ 0 {
+            let string bty ← bits_type_for_width(target_ty.bit_width)
+            return "((§) ↦ §) ↦ §"(operand, bty, target_ty.faber_type)
+        }
+
+        if target_ty.kind ≡ "scalar" {
+            return "(§) ↦ wrapping<§>"(operand, target_ty.faber_type)
+        }
+
+        if target_ty.is_char {
+            return "(§) ↦ wrapping<u32>"(operand)
+        }
+
+        return operand
+    }
+
+    ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_OP, ctx.rust_path, null, "unsupported unary operator `§`"(rv.unop)))
+    return null
+}
+
+fn lower_assign_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace lhs, ir_decode.IrRvalue rhs, int depth) → list<string> {
+    let string sp ← indent_str(depth)
+    let string lkey ← "§"(lhs.local_id)
+
+    # Track Discriminant(enum_place) locals for subsequent Switch lowering.
+    if rhs.kind ≡ "discriminant" and rhs.place ≢ null and lhs.kind ≡ "local" and lhs.projs.length() ≡ 0 {
+        if ctx.locals.has(lkey) {
+            mut LocalSlot slot ← ctx.locals[lkey]
+            slot.is_disc ← true
+            slot.disc_local_id ← rhs.place.local_id
+            slot.disc_enum_id ← rhs.place.ty.adt_def_id
+            ctx.locals[lkey] ← slot
+        }
+
+        return []
+    }
+
+    # Track Ref(place) aliases and disjoint reborrows (including Box deref chains).
+    if rhs.kind ≡ "ref" and rhs.place ≢ null and lhs.kind ≡ "local" and lhs.projs.length() ≡ 0 {
+        let ir_decode.IrPlace rp ← rhs.place
+
+        if rp.kind ≡ "global" and rp.global_def_id ≽ 0 {
+            if ctx.locals.has(lkey) {
+                mut LocalSlot slot ← ctx.locals[lkey]
+                slot.is_global_ref ← true
+                slot.global_ref_id ← rp.global_def_id
+                ctx.locals[lkey] ← slot
+            }
+
+            return []
+        }
+
+        if rp.kind ≡ "local" and ctx.locals.has(lkey) and ctx.locals.has("§"(rp.local_id)) {
+            let LocalSlot target_slot ← ctx.locals["§"(rp.local_id)]
+            mut LocalSlot slot ← ctx.locals[lkey]
+            slot.is_ref_alias ← true
+            slot.ref_local_id ← when target_slot.is_ref_alias then target_slot.ref_local_id else rp.local_id
+            mut list<ir_decode.IrProj> merged ← []
+
+            if target_slot.is_ref_alias {
+                for from target_slot.ref_projs let tp {
+                    merged.append(tp)
+                }
+            }
+
+            for from rp.projs let pr {
+                merged.append(pr)
+            }
+
+            slot.ref_projs ← merged
+            ctx.locals[lkey] ← slot
+            return []
+        }
+    }
+
+    # Track safe RawPtr(Global) for const array-to-slice unsizing sequences.
+    if rhs.kind ≡ "raw_ptr" and rhs.place ≢ null and lhs.kind ≡ "local" and lhs.projs.length() ≡ 0 {
+        let ir_decode.IrPlace rp ← rhs.place
+
+        if rp.kind ≡ "global" and rp.global_def_id ≽ 0 {
+            if ctx.locals.has(lkey) {
+                mut LocalSlot slot ← ctx.locals[lkey]
+                slot.is_global_ref ← true
+                slot.global_ref_id ← rp.global_def_id
+                ctx.locals[lkey] ← slot
+            }
+
+            return []
+        }
+
+        if ¬ rhs.is_mut_ref and rp.kind ≡ "local" and ctx.locals.has(lkey) {
+            mut LocalSlot slot ← ctx.locals[lkey]
+            slot.is_ref_alias ← true
+            slot.ref_local_id ← rp.local_id
+            slot.ref_projs ← rp.projs
+            ctx.locals[lkey] ← slot
+            return []
+        }
+
+        ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_RVALUE, ctx.rust_path, null, "unsafe RawPtr rvalue is not supported"))
+        return []
+    }
+
+    mut type_lower.FaberType ∪ none lhs_ty ← null
+
+    if lhs.kind ≡ "local" and lhs.projs.length() ≡ 0 and ctx.locals.has(lkey) {
+        lhs_ty ← ctx.locals[lkey].ty
+    }
+    elif lhs.ty.kind ≢ "unknown" {
+        let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, lhs.ty, true, ctx.rust_path)
+
+        if tr.error ≡ null {
+            lhs_ty ← tr.ty
+        }
+    }
+
+    # Propagate global_ref through Cast(Unsize, Move(local)) for static array-to-slice unsizing.
+    if rhs.kind ≡ "unary" and rhs.unop ≡ "Cast" and rhs.cast_kind ≡ "Unsize" and rhs.op1 ≢ null and rhs.op1.place ≢ null and lhs.kind ≡ "local" and lhs.projs.length() ≡ 0 {
+        let string skey ← "§"(rhs.op1.place.local_id)
+
+        if ctx.locals.has(skey) and ctx.locals[skey].is_global_ref and ctx.locals.has(lkey) {
+            mut LocalSlot slot ← ctx.locals[lkey]
+            slot.is_global_ref ← true
+            slot.global_ref_id ← ctx.locals[skey].global_ref_id
+            ctx.locals[lkey] ← slot
+            return []
+        }
+    }
+
+    mut string ∪ none rhs_expr ← null
+
+    if rhs.kind ≡ "use" and rhs.op1 ≢ null {
+        rhs_expr ← lower_operand_expr(mut cenv, mut ctx, rhs.op1, lhs_ty)
+    }
+    elif rhs.kind ≡ "unary" {
+        rhs_expr ← lower_unop_expr(mut cenv, mut ctx, rhs, lhs_ty)
+    }
+    elif rhs.kind ≡ "binary" {
+        rhs_expr ← lower_binop_expr(mut cenv, mut ctx, rhs, lhs_ty)
+    }
+    elif rhs.kind ≡ "len" and rhs.place ≢ null {
+        let string ∪ none pexpr ← resolve_place_expr(mut cenv, mut ctx, rhs.place, false)
+
+        if pexpr ≢ null {
+            rhs_expr ← "(§).length() ↦ u64"(pexpr)
+        }
+    }
+    elif rhs.kind ≡ "repeat" and rhs.op1 ≢ null and rhs.repeat_len ≢ null {
+        let string ∪ none elem ← lower_operand_expr(mut cenv, mut ctx, rhs.op1, when lhs_ty ≢ null then lhs_ty.elem_type else null)
+        mut int count ← 0
+
+        if rhs.repeat_len.lit ≢ null {
+            count ← rhs.repeat_len.lit.text ↦ int ⊥ 0
+        }
+
+        if elem ≢ null {
+            mut list<string> items ← []
+
+            for exclusive count {
+                items.append(elem)
+            }
+
+            rhs_expr ← "[§]"(items.join(", "))
+        }
+    }
+    elif rhs.kind ≡ "aggregate" {
+        if rhs.agg_kind ≡ "array" {
+            mut list<string> items ← []
+
+            for from rhs.agg_ops let aop {
+                let string ∪ none e ← lower_operand_expr(mut cenv, mut ctx, aop, when lhs_ty ≢ null then lhs_ty.elem_type else null)
+
+                if e ≡ null then return []
+
+                items.append(e)
+            }
+
+            rhs_expr ← "[§]"(items.join(", "))
+        }
+        elif rhs.agg_kind ≡ "tuple" and lhs_ty ≢ null and lhs_ty.kind ≡ "tuple" {
+            mut list<string> finits ← []
+            mut int i ← 0
+
+            for from rhs.agg_ops let aop {
+                let type_lower.FaberType ∪ none et ← when i ≺ lhs_ty.tuple_elems.length() then lhs_ty.tuple_elems[i] else null
+                let string ∪ none e ← lower_operand_expr(mut cenv, mut ctx, aop, et)
+
+                if e ≡ null then return []
+
+                finits.append("f§ ← §"(i, e))
+                i ↑
+            }
+
+            rhs_expr ← "§ { § }"(qualify_type(ctx, lhs_ty), finits.join(", "))
+        }
+        elif rhs.agg_kind ≡ "adt" and rhs.adt_def_id ≽ 0 {
+            let string akey ← "§"(rhs.adt_def_id)
+            let diagnostic.Diagnostic ∪ none reg_err ← type_lower.ensure_adt_lowered(mut cenv.ir, mut cenv.types, rhs.adt_def_id)
+
+            if reg_err ≢ null {
+                ctx.diagnostics.append(reg_err)
+                return []
+            }
+
+            add_unique_int(mut ctx.used_type_ids, rhs.adt_def_id)
+
+            if cenv.types.by_def_id.has(akey) {
+                let type_lower.LoweredAdt adt ← cenv.types.by_def_id[akey]
+                let string qname ← when ctx.type_qualifiers.has(akey) and ctx.type_qualifiers[akey].length() ≻ 0 then "§.§"(ctx.type_qualifiers[akey], adt.faber_name) else adt.faber_name
+
+                if adt.adt_kind ≡ "struct" {
+                    mut list<string> finits ← []
+                    mut int i ← 0
+
+                    for from adt.fields let f {
+                        if i ≺ rhs.agg_ops.length() {
+                            let string ∪ none e ← lower_operand_expr(mut cenv, mut ctx, rhs.agg_ops[i], f.ty)
+
+                            if e ≡ null then return []
+
+                            finits.append("§ ← §"(f.faber_name, e))
+                        }
+
+                        i ↑
+                    }
+
+                    rhs_expr ← when finits.length() ≡ 0 then "§ {}"(qname) else "§ { § }"(qname, finits.join(", "))
+                }
+                else {
+                    let int vid ← when rhs.variant_id ≽ 0 then rhs.variant_id else 0
+
+                    for from adt.variants let v {
+                        if v.variant_id ≡ vid {
+                            let bool is_qualified ← ctx.type_qualifiers.has(akey) and ctx.type_qualifiers[akey].length() ≻ 0
+
+                            if v.fields.length() ≡ 0 {
+                                if is_qualified {
+                                    rhs_expr ← "§.mk_§_§()"(ctx.type_qualifiers[akey], adt.faber_name, v.faber_name)
+                                }
+                                else {
+                                    rhs_expr ← "variant §"(v.faber_name)
+                                }
+                            }
+                            else {
+                                mut list<string> finits ← []
+                                mut list<string> arg_exprs ← []
+                                mut int i ← 0
+
+                                for from v.fields let f {
+                                    if i ≺ rhs.agg_ops.length() {
+                                        let string ∪ none e ← lower_operand_expr(mut cenv, mut ctx, rhs.agg_ops[i], f.ty)
+
+                                        if e ≡ null then return []
+
+                                        finits.append("§ ← §"(f.faber_name, e))
+                                        arg_exprs.append(e)
+                                    }
+
+                                    i ↑
+                                }
+
+                                if is_qualified {
+                                    rhs_expr ← "§.mk_§_§(§)"(ctx.type_qualifiers[akey], adt.faber_name, v.faber_name, arg_exprs.join(", "))
+                                }
+                                else {
+                                    rhs_expr ← "variant § { § }"(v.faber_name, finits.join(", "))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        elif rhs.agg_kind ≡ "adt" and lhs_ty ≢ null and lhs_ty.kind ≡ "option" {
+            if rhs.variant_id ≡ 0 {
+                rhs_expr ← "null"
+            }
+            elif rhs.agg_ops.length() ≽ 1 {
+                rhs_expr ← lower_operand_expr(mut cenv, mut ctx, rhs.agg_ops[0], lhs_ty.elem_type)
+            }
+        }
+    }
+    else {
+        ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_RVALUE, ctx.rust_path, null, "unsupported rvalue `§`"(rhs.kind)))
+        return []
+    }
+
+    if rhs_expr ≡ null then return []
+
+    let string ∪ none lhs_expr ← resolve_place_expr(mut cenv, mut ctx, lhs, true)
+
+    if lhs_expr ≡ null then return []
+
+    if lhs.kind ≡ "local" and lhs.projs.length() ≡ 0 and ctx.locals.has(lkey) {
+        mut LocalSlot slot ← ctx.locals[lkey]
+
+        if ¬ slot.is_declared and ¬ slot.is_param {
+            slot.is_declared ← true
+            slot.is_mut ← true
+            ctx.locals[lkey] ← slot
+            ctx.init_decls.append("mut § § ← §"(qualify_type(ctx, slot.ty), slot.faber_name, rhs_expr))
+            return ["§§ ← §"(sp, slot.faber_name, rhs_expr)]
+        }
+    }
+
+    return ["§§ ← §"(sp, lhs_expr, rhs_expr)]
+}
+
+# CLEAN SEAM FOR #741 (`call_lower`):
+# External/core/alloc/fmt/`?` calls route through this single hook.
+# Return `CallDispatchResult { handled = true, ... }` when handled, or `handled = false`
+# to fall through to default unsupported-call refusal.
+@ public
+fn dispatch_external_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInfo ci, string callee_path, int depth) → CallDispatchResult {
+    let string sp ← indent_str(depth)
+
+    if is_checked_panic_helper(callee_path) {
+        if ctx.strict_mode {
+            return CallDispatchResult { handled ← true, ok ← false, lines ← [], error ← ir_decode.lower_diag("nontrivial_unwind", ctx.rust_path, null, "strict mode refuses panic helper `§`"(callee_path)) }
+        }
+
+        ctx.saw_panic_call ← true
+        return CallDispatchResult { handled ← true, ok ← true, lines ← ["§panic \"checked overflow or assertion failed\""(sp)], error ← null }
+    }
+
+    if is_box_new(callee_path) and ci.args.length() ≡ 1 and ci.dest ≢ null {
+        let string ∪ none arg_expr ← lower_operand_expr(mut cenv, mut ctx, ci.args[0], null)
+        let string ∪ none dst_expr ← resolve_place_expr(mut cenv, mut ctx, ci.dest, true)
+
+        if arg_expr ≢ null and dst_expr ≢ null {
+            return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← §"(sp, dst_expr, arg_expr)], error ← null }
+        }
+    }
+
+    let string ∪ none ov_op ← is_checked_overflow_intrinsic(callee_path)
+
+    if ov_op ≢ null and ci.dest ≢ null and ci.args.length() ≽ 2 {
+        let string ∪ none a0 ← lower_operand_expr(mut cenv, mut ctx, ci.args[0], null)
+        let string ∪ none a1 ← lower_operand_expr(mut cenv, mut ctx, ci.args[1], null)
+        let string ∪ none dst ← resolve_place_expr(mut cenv, mut ctx, ci.dest, true)
+        let ir_decode.IrType ∪ none a0_ir_ty ← ci.args[0].ty
+        mut string ety ← "i32"
+
+        if a0_ir_ty ≢ null {
+            let type_lower.TypeLowerResult atr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, a0_ir_ty, true, ctx.rust_path)
+
+            if atr.ty ≢ null {
+                ety ← atr.ty.faber_type
+            }
+        }
+
+        let type_lower.TypeLowerResult dtr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, ci.dest.ty, true, ctx.rust_path)
+        let type_lower.FaberType ∪ none dt_opt ← dtr.ty
+
+        if a0 ≢ null and a1 ≢ null and dst ≢ null {
+            ctx.saw_panic_call ← true
+            mut string op_sym ← "+"
+
+            if ov_op ≡ "sub" {
+                op_sym ← "-"
+            }
+            elif ov_op ≡ "mul" {
+                op_sym ← "*"
+            }
+
+            let string dest_key ← "§"(ci.dest.local_id)
+
+            if ctx.locals.has(dest_key) {
+                mut LocalSlot dslot ← copy ctx.locals[dest_key]
+                dslot.is_declared ← true
+                dslot.is_mut ← true
+                ctx.locals[dest_key] ← dslot
+            }
+
+            if dt_opt ≢ null and dt_opt.tuple_elems.length() ≽ 1 {
+                let string ov_name ← "ov§"(ci.dest.local_id)
+                let string qtuple ← qualify_type(ctx, dt_opt)
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§let trapping<§> § ← (§) § (§)"(sp, ety, ov_name, a0, op_sym, a1), "§§ ← § { f0 ← §, f1 ← false }"(sp, dst, qtuple, ov_name)], error ← null }
+            }
+
+            # Tuple-with-empty-generics fallback: store result directly via alias on `.f0`.
+            if ctx.locals.has(dest_key) {
+                mut LocalSlot dslot ← copy ctx.locals[dest_key]
+                dslot.has_alias ← true
+                dslot.expr_alias ← "ov§"(ci.dest.local_id)
+                ctx.locals[dest_key] ← dslot
+            }
+
+            return CallDispatchResult { handled ← true, ok ← true, lines ← ["§let trapping<§> ov§ ← (§) § (§)"(sp, ety, ci.dest.local_id, a0, op_sym, a1)], error ← null }
+        }
+    }
+
+    let string ∪ none wrap_op ← is_wrapping_op_name(callee_path)
+
+    if wrap_op ≢ null and ci.dest ≢ null and ci.args.length() ≽ 1 {
+        let string ∪ none a0 ← lower_operand_expr(mut cenv, mut ctx, ci.args[0], null)
+        let string ∪ none dst ← resolve_place_expr(mut cenv, mut ctx, ci.dest, true)
+        let type_lower.TypeLowerResult dtr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, ci.dest.ty, true, ctx.rust_path)
+        let string dty ← when dtr.ty ≢ null then dtr.ty.faber_type else "u32"
+
+        if a0 ≢ null and dst ≢ null {
+            if wrap_op ≡ "neg" {
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← (-(§)) ↦ wrapping<§>"(sp, dst, a0, dty)], error ← null }
+            }
+
+            if ci.args.length() ≽ 2 {
+                let string ∪ none a1 ← lower_operand_expr(mut cenv, mut ctx, ci.args[1], null)
+
+                if a1 ≢ null {
+                    if wrap_op ≡ "add" {
+                        return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← ((§) + (§)) ↦ wrapping<§>"(sp, dst, a0, a1, dty)], error ← null }
+                    }
+
+                    if wrap_op ≡ "sub" {
+                        return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← ((§) - (§)) ↦ wrapping<§>"(sp, dst, a0, a1, dty)], error ← null }
+                    }
+
+                    if wrap_op ≡ "mul" {
+                        return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← ((§) * (§)) ↦ wrapping<§>"(sp, dst, a0, a1, dty)], error ← null }
+                    }
+
+                    let int bw ← when dtr.ty ≢ null and dtr.ty.bit_width ≻ 0 then dtr.ty.bit_width else 32
+                    let string bty ← bits_type_for_width(bw)
+
+                    if wrap_op ≡ "shl" {
+                        return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← (((§) ↦ §) ⇐ ((§) % §)) ↦ §"(sp, dst, a0, bty, a1, bw, dty)], error ← null }
+                    }
+
+                    if wrap_op ≡ "shr" {
+                        return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← (((§) ↦ §) ⇒ ((§) % §)) ↦ §"(sp, dst, a0, bty, a1, bw, dty)], error ← null }
+                    }
+                }
+            }
+        }
+    }
+
+    let string ∪ none sat_op ← is_saturating_op_name(callee_path)
+
+    if sat_op ≢ null and ci.dest ≢ null and ci.args.length() ≽ 2 {
+        let string ∪ none a0 ← lower_operand_expr(mut cenv, mut ctx, ci.args[0], null)
+        let string ∪ none a1 ← lower_operand_expr(mut cenv, mut ctx, ci.args[1], null)
+        let string ∪ none dst ← resolve_place_expr(mut cenv, mut ctx, ci.dest, true)
+        let type_lower.TypeLowerResult dtr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, ci.dest.ty, true, ctx.rust_path)
+        let string dty ← when dtr.ty ≢ null then dtr.ty.faber_type else "u32"
+
+        if a0 ≢ null and a1 ≢ null and dst ≢ null {
+            if sat_op ≡ "add" {
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← ((§) + (§)) ↦ saturating<§>"(sp, dst, a0, a1, dty)], error ← null }
+            }
+
+            if sat_op ≡ "sub" {
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← ((§) - (§)) ↦ saturating<§>"(sp, dst, a0, a1, dty)], error ← null }
+            }
+
+            if sat_op ≡ "mul" {
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← ((§) * (§)) ↦ saturating<§>"(sp, dst, a0, a1, dty)], error ← null }
+            }
+        }
+    }
+
+    let string ∪ none fop ← is_float_intrinsic_path(callee_path)
+
+    if fop ≢ null and ci.dest ≢ null and ci.args.length() ≽ 1 {
+        let string ∪ none a0 ← lower_operand_expr(mut cenv, mut ctx, ci.args[0], null)
+        let string ∪ none dst ← resolve_place_expr(mut cenv, mut ctx, ci.dest, true)
+        let type_lower.TypeLowerResult dtr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, ci.dest.ty, true, ctx.rust_path)
+        let string dty ← when dtr.ty ≢ null then dtr.ty.faber_type else "f64"
+
+        if a0 ≢ null and dst ≢ null {
+            if fop ≡ "to_bits" {
+                let string bty ← when dty ≡ "u32" then "b32" else "b64"
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← ((§) ↦ §) ↦ §"(sp, dst, a0, bty, dty)], error ← null }
+            }
+
+            if fop ≡ "from_bits" {
+                let string bty ← when dty ≡ "f32" then "b32" else "b64"
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← ((§) ↦ §) ↦ §"(sp, dst, a0, bty, dty)], error ← null }
+            }
+
+            if fop ≡ "abs" {
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← abs (§)"(sp, dst, a0)], error ← null }
+            }
+
+            if fop ≡ "sqrt" {
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← √ (§)"(sp, dst, a0)], error ← null }
+            }
+
+            if fop ≡ "round_ties_even" {
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← ((§).round()) ↦ §"(sp, dst, a0, dty)], error ← null }
+            }
+
+            if fop ≡ "fma" and ci.args.length() ≽ 3 {
+                let string ∪ none a1 ← lower_operand_expr(mut cenv, mut ctx, ci.args[1], null)
+                let string ∪ none a2 ← lower_operand_expr(mut cenv, mut ctx, ci.args[2], null)
+
+                if a1 ≢ null and a2 ≢ null {
+                    return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← (§).fma(§, §)"(sp, dst, a0, a1, a2)], error ← null }
+                }
+            }
+        }
+    }
+
+    return CallDispatchResult { handled ← false, ok ← false, lines ← [], error ← null }
+}
+
+fn mark_dest_declared(mut FnCtx ctx, ir_decode.IrPlace ∪ none dest) → void {
+    if dest ≡ null then return
+
+    if dest.kind ≡ "local" and dest.projs.length() ≡ 0 {
+        let string dkey ← "§"(dest.local_id)
+
+        if ctx.locals.has(dkey) {
+            mut LocalSlot ds ← copy ctx.locals[dkey]
+
+            if ¬ ds.is_param {
+                ds.is_declared ← true
+                ds.is_mut ← true
+                ctx.locals[dkey] ← ds
+            }
+        }
+    }
+}
+
+fn lower_call_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInfo ci, int depth) → list<string> {
+    let string sp ← indent_str(depth)
+    mut string callee_path ← ci.intrinsic_name
+
+    if ci.fn_kind ≡ "fun" and ci.fun_def_id ≽ 0 {
+        callee_path ← when cenv.ir.fun_paths.has("§"(ci.fun_def_id)) then cenv.ir.fun_paths["§"(ci.fun_def_id)] else "fun:§"(ci.fun_def_id)
+    }
+
+    # Check the #741 external call dispatch seam first.
+    let CallDispatchResult hooked ← dispatch_external_call(mut cenv, mut ctx, ci, callee_path, depth)
+
+    if hooked.handled {
+        if ¬ hooked.ok and hooked.error ≢ null {
+            ctx.diagnostics.append(hooked.error)
+        }
+        elif ci.dest ≢ null {
+            mark_dest_declared(mut ctx, ci.dest)
+        }
+
+        return hooked.lines
+    }
+
+    # Local direct function / &self / &mut self method calls.
+    if ci.fn_kind ≡ "fun" and ci.fun_def_id ≽ 0 {
+        let string ckey ← "§"(ci.fun_def_id)
+        let bool is_loc ← cenv.ir.fun_is_local.get(ckey) ⁇ false
+        let bool has_b ← cenv.ir.fun_has_body.get(ckey) ⁇ false
+
+        if is_loc and has_b {
+            let FnLowerResult clr ← ensure_fun_lowered(mut cenv, ci.fun_def_id)
+
+            if clr.error ≢ null or clr.func ≡ null {
+                ctx.diagnostics.append(clr.error ⁇ ir_decode.lower_diag(REASON_UNSUPPORTED_CALL, callee_path, null, "failed to lower callee `§`"(callee_path)))
+                return []
+            }
+
+            let LoweredFn callee ← clr.func
+            add_unique_int(mut ctx.called_fun_ids, ci.fun_def_id)
+            mut list<string> arg_exprs ← []
+            mut int ai ← 0
+
+            for from ci.args let arg {
+                let string ∪ none ae ← lower_operand_expr(mut cenv, mut ctx, arg, null)
+
+                if ae ≡ null then return []
+
+                if ai ≺ callee.params.length() and callee.params[ai].is_mut {
+                    arg_exprs.append("mut §"(ae))
+                }
+                else {
+                    arg_exprs.append(ae)
+                }
+
+                ai ↑
+            }
+
+            mut string cname ← callee.faber_name
+
+            if ctx.fn_qualifiers.has(ckey) {
+                let string fq ← ctx.fn_qualifiers[ckey]
+                let string raw_cmk ← when ctx.module_key.length() ≻ 0 then ctx.module_key else "lib"
+                let string safe_cmk ← when raw_cmk ≡ "types" then "types_ops" else raw_cmk
+
+                if fq.length() ≻ 0 and fq ≢ safe_cmk {
+                    cname ← "§.§"(fq, cname)
+                }
+            }
+
+            let string call_expr ← "§(§)"(cname, arg_exprs.join(", "))
+
+            if ci.dest ≢ null and ¬ callee.return_ty.is_unit {
+                let string ∪ none dst ← resolve_place_expr(mut cenv, mut ctx, ci.dest, true)
+
+                if dst ≡ null then return []
+
+                mark_dest_declared(mut ctx, ci.dest)
+                return ["§§ ← §"(sp, dst, call_expr)]
+            }
+
+            return ["§§"(sp, call_expr)]
+        }
+    }
+
+    ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_CALL, callee_path, null, "unsupported call to `§`"(callee_path)))
+    return []
+}
+
+fn check_drop_stmt(CoreLowerEnv cenv, FnCtx ctx, ir_decode.IrStmt st) → diagnostic.Diagnostic ∪ none {
+    if st.drop_place ≢ null {
+        let ir_decode.IrType dty ← st.drop_place.ty
+
+        if dty.kind ≡ "adt" and ir_decode.has_custom_drop(cenv.ir, dty.adt_def_id) {
+            let string tpath ← when cenv.ir.type_paths.has("§"(dty.adt_def_id)) then cenv.ir.type_paths["§"(dty.adt_def_id)] else "type:§"(dty.adt_def_id)
+            return ir_decode.lower_diag(REASON_NONTRIVIAL_DROP, ctx.rust_path, null, "cannot elide Drop for type `§` which has a custom `impl Drop`"(tpath))
+        }
+
+        # Check fields recursively for custom impl Drop when type is a local concrete struct.
+        if dty.kind ≡ "adt" and cenv.ir.type_cache.has("§"(dty.adt_def_id)) {
+            let ir_decode.IrTypeDecl td ← cenv.ir.type_cache["§"(dty.adt_def_id)]
+
+            if td.has_drop_glue {
+                return ir_decode.lower_diag(REASON_NONTRIVIAL_DROP, ctx.rust_path, null, "cannot elide Drop for type `§` with drop glue"(td.meta.rust_path))
+            }
+        }
+    }
+
+    if st.has_drop_fun {
+        let string dpath ← when cenv.ir.fun_paths.has("§"(st.drop_fun_id)) then cenv.ir.fun_paths["§"(st.drop_fun_id)] else ""
+
+        if dpath.contains("DropGlue") and st.drop_place ≢ null and st.drop_place.ty.kind ≡ "adt" {
+            if ir_decode.has_custom_drop(cenv.ir, st.drop_place.ty.adt_def_id) {
+                return ir_decode.lower_diag(REASON_NONTRIVIAL_DROP, ctx.rust_path, null, "cannot elide non-trivial DropGlue `§`"(dpath))
+            }
+        }
+    }
+
+    return null
+}
+
+fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, int depth) → list<string> {
+    let string sp ← indent_str(depth)
+
+    # Case 1: Enum discriminant match (either via Scrutinee::Discriminant or tracked disc local).
+    mut int enum_local_id ← -1
+    mut int enum_def_id ← -1
+
+    if st.switch_place ≢ null and st.switch_place.ty.kind ≡ "adt" {
+        enum_local_id ← st.switch_place.local_id
+        enum_def_id ← st.switch_place.ty.adt_def_id
+    }
+    elif st.cond ≢ null and (st.cond.kind ≡ "move" or st.cond.kind ≡ "copy") and st.cond.place ≢ null {
+        let string skey ← "§"(st.cond.place.local_id)
+
+        if ctx.locals.has(skey) and ctx.locals[skey].is_disc {
+            let LocalSlot ds ← ctx.locals[skey]
+            enum_local_id ← ds.disc_local_id
+            enum_def_id ← ds.disc_enum_id
+        }
+    }
+
+    if enum_def_id ≽ 0 and cenv.types.by_def_id.has("§"(enum_def_id)) {
+        let type_lower.LoweredAdt adt ← cenv.types.by_def_id["§"(enum_def_id)]
+        let string ekey ← "§"(enum_local_id)
+
+        if adt.adt_kind ≡ "enum" and ctx.locals.has(ekey) {
+            let ir_decode.IrPlace subj_place ← ir_decode.IrPlace { kind ← "local", local_id ← enum_local_id, global_def_id ← -1, projs ← [], ty ← ir_decode.IrType { kind ← "adt", scalar_name ← "", adt_def_id ← enum_def_id, builtin ← "", type_args ← [], const_args ← [], elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "Adt", is_generic ← false }, valid ← true }
+            let string subject ← resolve_place_expr(mut cenv, mut ctx, subj_place, false) ⁇ ctx.locals[ekey].faber_name
+            mut list<string> lines ← ["§match § {"(sp, subject)]
+            mut map<string, bool> covered ← empty
+
+            for from st.branches let br {
+                mut list<type_lower.LoweredVariant> matched_vars ← []
+
+                for from br.values let lv {
+                    for from adt.variants let v {
+                        if v.discriminant ≡ lv.text or "§"(v.variant_id) ≡ lv.text {
+                            matched_vars.append(v)
+                            covered["§"(v.variant_id)] ← true
+                        }
+                    }
+                }
+
+                if matched_vars.length() ≡ 1 {
+                    let type_lower.LoweredVariant v ← matched_vars[0]
+                    mut list<string> binders ← []
+                    mut map<string, string> fbinders ← empty
+                    mut int fi ← 0
+
+                    for from v.fields let f {
+                        let string bn ← "v§_§_§"(depth, v.variant_id, fi)
+                        binders.append(bn)
+                        fbinders["§"(fi)] ← bn
+                        fi ↑
+                    }
+
+                    if binders.length() ≡ 0 {
+                        lines.append("§    case § {"(sp, v.faber_name))
+                    }
+                    else {
+                        lines.append("§    case § let § {"(sp, v.faber_name, binders.join(", ")))
+                    }
+
+                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← v.variant_id, binder_prefix ← "", field_binders ← fbinders })
+                    let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
+                    mut list<VariantGuard> popped ← []
+
+                    for exclusive ctx.guards.length() - 1 let gi {
+                        popped.append(ctx.guards[gi])
+                    }
+
+                    ctx.guards ← popped
+
+                    for from blines let bl {
+                        lines.append(bl)
+                    }
+
+                    lines.append("§    }"(sp))
+                }
+                else {
+                    for from matched_vars let v {
+                        if v.fields.length() ≻ 0 {
+                            ctx.diagnostics.append(ir_decode.lower_diag("unsupported_enum_or_pattern", ctx.rust_path, null, "multi-variant enum branch with payload fields on `§::§` is not supported"(adt.rust_path, v.rust_name)))
+                            return []
+                        }
+
+                        lines.append("§    case § {"(sp, v.faber_name))
+                        let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
+
+                        for from blines let bl {
+                            lines.append(bl)
+                        }
+
+                        lines.append("§    }"(sp))
+                    }
+                }
+            }
+
+            if st.fallback ≢ null and covered.length() ≺ adt.variants.length() {
+                lines.append("§    default {"(sp))
+                let list<string> fblines ← lower_block(mut cenv, mut ctx, st.fallback, depth + 2)
+
+                for from fblines let bl {
+                    lines.append(bl)
+                }
+
+                lines.append("§    }"(sp))
+            }
+
+            lines.append("§}"(sp))
+            return lines
+        }
+    }
+
+    if st.cond ≡ null then return []
+
+    let string ∪ none cond_expr ← lower_operand_expr(mut cenv, mut ctx, st.cond, null)
+
+    if cond_expr ≡ null then return []
+
+    # Case 2: Boolean `if` / `else`
+    if st.branches.length() ≡ 1 and st.branches[0].values.length() ≡ 1 and st.branches[0].values[0].kind ≡ "bool" {
+        let bool branch_val ← st.branches[0].values[0].bool_val
+        let string test_expr ← when branch_val then cond_expr else "¬ (§)"(cond_expr)
+        mut list<string> lines ← ["§if § {"(sp, test_expr)]
+
+        for from lower_block(mut cenv, mut ctx, st.branches[0].block, depth + 1) let bl {
+            lines.append(bl)
+        }
+
+        lines.append("§}"(sp))
+
+        if st.fallback ≢ null {
+            lines.append("§else {"(sp))
+
+            for from lower_block(mut cenv, mut ctx, st.fallback, depth + 1) let bl {
+                lines.append(bl)
+            }
+
+            lines.append("§}"(sp))
+        }
+
+        return lines
+    }
+
+    # Case 3: General integer / char `SwitchInt`
+    mut list<string> lines ← ["§switch § {"(sp, cond_expr)]
+
+    for from st.branches let br {
+        mut list<string> lits ← []
+
+        for from br.values let lv {
+            lits.append(format_lit_expr(lv, null))
+        }
+
+        lines.append("§    case § {"(sp, lits.join(", ")))
+
+        for from lower_block(mut cenv, mut ctx, br.block, depth + 2) let bl {
+            lines.append(bl)
+        }
+
+        lines.append("§    }"(sp))
+    }
+
+    if st.fallback ≢ null {
+        lines.append("§    default {"(sp))
+
+        for from lower_block(mut cenv, mut ctx, st.fallback, depth + 2) let bl {
+            lines.append(bl)
+        }
+
+        lines.append("§    }"(sp))
+    }
+
+    lines.append("§}"(sp))
+    return lines
+}
+
+fn lower_loop_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrBlock body, int depth) → list<string> {
+    let string sp ← indent_str(depth)
+    let int my_level ← ctx.loop_depth
+    ctx.loop_depth ← my_level + 1
+    let bool prev_multi ← ctx.saw_multilevel_jump
+    ctx.saw_multilevel_jump ← false
+    let list<string> inner ← lower_block(mut cenv, mut ctx, body, depth + 1)
+    let bool had_multi ← ctx.saw_multilevel_jump
+    ctx.saw_multilevel_jump ← prev_multi or had_multi
+    ctx.loop_depth ← my_level
+    mut list<string> lines ← ["§for ∞ {"(sp)]
+
+    for from inner let il {
+        lines.append(il)
+    }
+
+    lines.append("§}"(sp))
+
+    # Propagate multi-level Break/Continue flags immediately AFTER the inner loop exits
+    # (inside the enclosing loop, only when nested inside another loop).
+    if my_level ≻ 0 and had_multi {
+        lines.append("§if __cf_brk {"(sp))
+        lines.append("§    if __cf_lvl ≡ 0 {"(sp))
+        lines.append("§        __cf_brk ← false"(sp))
+        lines.append("§        break"(sp))
+        lines.append("§    }"(sp))
+        lines.append("§    __cf_lvl ← __cf_lvl - 1"(sp))
+        lines.append("§    break"(sp))
+        lines.append("§}"(sp))
+        lines.append("§if __cf_cont {"(sp))
+        lines.append("§    if __cf_lvl ≡ 0 {"(sp))
+        lines.append("§        __cf_cont ← false"(sp))
+        lines.append("§        continue"(sp))
+        lines.append("§    }"(sp))
+        lines.append("§    __cf_lvl ← __cf_lvl - 1"(sp))
+        lines.append("§    break"(sp))
+        lines.append("§}"(sp))
+    }
+
+    return lines
+}
+
+fn lower_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, int depth) → list<string> {
+    let string sp ← indent_str(depth)
+
+    if st.kind ≡ "storage_live" or st.kind ≡ "storage_dead" or st.kind ≡ "place_mention" or st.kind ≡ "nop" or st.kind ≡ "unwind_resume" or st.kind ≡ "assert_check" {
+        return []
+    }
+
+    if st.kind ≡ "drop" {
+        let diagnostic.Diagnostic ∪ none drop_err ← check_drop_stmt(cenv, ctx, st)
+
+        if drop_err ≢ null {
+            ctx.diagnostics.append(drop_err)
+        }
+
+        return []
+    }
+
+    if st.kind ≡ "assign" and st.lhs ≢ null and st.rhs ≢ null {
+        return lower_assign_stmt(mut cenv, mut ctx, st.lhs, st.rhs, depth)
+    }
+
+    if st.kind ≡ "call" and st.call ≢ null {
+        return lower_call_stmt(mut cenv, mut ctx, st.call, depth)
+    }
+
+    if st.kind ≡ "switch" {
+        return lower_switch_stmt(mut cenv, mut ctx, st, depth)
+    }
+
+    if st.kind ≡ "loop" and st.loop_body ≢ null {
+        return lower_loop_stmt(mut cenv, mut ctx, st.loop_body, depth)
+    }
+
+    if st.kind ≡ "break" {
+        if st.jump_depth ≺ 0 or st.jump_depth ≽ ctx.loop_depth {
+            ctx.diagnostics.append(ir_decode.lower_diag(REASON_LOOP_DEPTH, ctx.rust_path, null, "Break(§) exceeds enclosing loop depth §"(st.jump_depth, ctx.loop_depth)))
+            return []
+        }
+
+        if st.jump_depth ≡ 0 {
+            return ["§break"(sp)]
+        }
+
+        ctx.needs_cf_flags ← true
+        ctx.saw_multilevel_jump ← true
+        return ["§__cf_brk ← true"(sp), "§__cf_lvl ← §"(sp, st.jump_depth - 1), "§break"(sp)]
+    }
+
+    if st.kind ≡ "continue" {
+        if st.jump_depth ≺ 0 or st.jump_depth ≽ ctx.loop_depth {
+            ctx.diagnostics.append(ir_decode.lower_diag(REASON_LOOP_DEPTH, ctx.rust_path, null, "Continue(§) exceeds enclosing loop depth §"(st.jump_depth, ctx.loop_depth)))
+            return []
+        }
+
+        if st.jump_depth ≡ 0 {
+            return ["§continue"(sp)]
+        }
+
+        ctx.needs_cf_flags ← true
+        ctx.saw_multilevel_jump ← true
+        return ["§__cf_cont ← true"(sp), "§__cf_lvl ← §"(sp, st.jump_depth - 1), "§break"(sp)]
+    }
+
+    if st.kind ≡ "assert" and st.cond ≢ null {
+        let string ∪ none cexpr ← lower_operand_expr(mut cenv, mut ctx, st.cond, null)
+
+        if cexpr ≡ null then return []
+
+        let string fail_cond ← when st.expected_bool then "¬ (§)"(cexpr) else cexpr
+        return ["§if § {"(sp, fail_cond), "§    panic \"assertion failed\""(sp), "§}"(sp)]
+    }
+
+    if st.kind ≡ "panic" or st.kind ≡ "ub" {
+        return ["§panic \"runtime panic\""(sp)]
+    }
+
+    if st.kind ≡ "return" {
+        ctx.terminated ← true
+
+        if ctx.return_ty.is_unit {
+            return ["§return"(sp)]
+        }
+
+        if ctx.locals.has("0") {
+            return ["§return §"(sp, ctx.locals["0"].faber_name)]
+        }
+
+        return ["§return"(sp)]
+    }
+
+    ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_STMT, ctx.rust_path, null, "unsupported statement kind `§` (`§`)"(st.kind, st.raw_kind)))
+    return []
+}
+
+fn lower_block(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrBlock blk, int depth) → list<string> {
+    mut list<string> lines ← []
+
+    for from blk.stmts let st {
+        let list<string> sl ← lower_stmt(mut cenv, mut ctx, st, depth)
+
+        for from sl let l {
+            lines.append(l)
+        }
+    }
+
+    return lines
+}
+
+@ public
+fn ensure_fun_lowered(mut CoreLowerEnv cenv, int def_id) → FnLowerResult {
+    let string fkey ← "§"(def_id)
+
+    if cenv.lowered_funs.has(fkey) {
+        return FnLowerResult { func ← cenv.lowered_funs[fkey], error ← null }
+    }
+
+    if cenv.lowering_funs.get(fkey) ⁇ false {
+        if cenv.sig_stubs.has(fkey) {
+            return FnLowerResult { func ← cenv.sig_stubs[fkey], error ← null }
+        }
+
+        let diagnostic.Diagnostic diag ← ir_decode.lower_diag(REASON_UNSUPPORTED_BODY, "fun:§"(def_id), null, "recursive function lowering cycle on fun:§"(def_id))
+        return FnLowerResult { func ← null, error ← diag }
+    }
+
+    let ir_decode.IrFunDecl ∪ none fd ← ir_decode.get_fun_decl(mut cenv.ir, def_id)
+
+    if fd ≡ null {
+        let diagnostic.Diagnostic diag ← ir_decode.lower_diag(REASON_UNSUPPORTED_BODY, "fun:§"(def_id), null, "missing fun_decl for fun:§"(def_id))
+        return FnLowerResult { func ← null, error ← diag }
+    }
+
+    let ir_decode.IrBlock ∪ none fbody ← fd.body
+
+    if fbody ≡ null {
+        let diagnostic.Diagnostic diag ← ir_decode.lower_diag(REASON_UNSUPPORTED_BODY, fd.meta.rust_path, fd.meta.span, "function `§` has no structured body"(fd.meta.rust_path))
+        return FnLowerResult { func ← null, error ← diag }
+    }
+
+    if fd.has_generics {
+        let diagnostic.Diagnostic diag ← ir_decode.lower_diag(type_lower.REASON_GENERIC_TYPE, fd.meta.rust_path, fd.meta.span, "generic uninstantiated function `§` is not supported"(fd.meta.rust_path))
+        return FnLowerResult { func ← null, error ← diag }
+    }
+
+    let type_lower.TypeLowerResult out_res ← type_lower.lower_type(mut cenv.ir, mut cenv.types, fd.output, false, fd.meta.rust_path)
+    let type_lower.FaberType ∪ none ret_opt ← out_res.ty
+
+    if out_res.error ≢ null or ret_opt ≡ null {
+        let diagnostic.Diagnostic diag ← out_res.error ⁇ ir_decode.lower_diag(REASON_UNSUPPORTED_BODY, fd.meta.rust_path, fd.meta.span, "unsupported return type on `§`"(fd.meta.rust_path))
+        return FnLowerResult { func ← null, error ← diag }
+    }
+
+    let type_lower.FaberType ret_ty ← ret_opt
+    let string mod_key ← type_lower.module_key_from_segments(fd.meta.module_segments)
+    let string fname ← alloc_fun_name(mut cenv, fd, mod_key)
+    cenv.lowering_funs[fkey] ← true
+    let map<string, string> fq_copy ← copy cenv.fn_qualifiers
+    let map<string, string> tq_copy ← copy cenv.type_qualifiers
+    let map<string, string> gq_copy ← copy cenv.global_qualifiers
+    mut FnCtx ctx ← FnCtx { def_id ← def_id, rust_path ← fd.meta.rust_path, faber_name ← fname, module_key ← mod_key, return_ty ← ret_ty, checked_mode ← cenv.checked_mode, strict_mode ← cenv.strict_mode, locals ← empty, local_order ← [], init_decls ← [], used_local_names ← empty, guards ← [], loop_depth ← 0, needs_cf_flags ← false, temp_seq ← 0, fun_name_ids ← empty, fun_names ← empty, fn_qualifiers ← fq_copy, type_qualifiers ← tq_copy, global_qualifiers ← gq_copy, called_fun_ids ← [], used_global_ids ← [], used_type_ids ← [], diagnostics ← [], terminated ← false, saw_multilevel_jump ← false, wrote_mut_ref_param ← false, saw_panic_call ← false }
+
+    if ret_ty.def_id ≽ 0 {
+        add_unique_int(mut ctx.used_type_ids, ret_ty.def_id)
+    }
+
+    for from fd.locals let loc {
+        let type_lower.TypeLowerResult ltr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, loc.ty, true, fd.meta.rust_path)
+
+        if ltr.error ≢ null or ltr.ty ≡ null {
+            cenv.lowering_funs[fkey] ← false
+            let diagnostic.Diagnostic diag ← ltr.error ⁇ ir_decode.lower_diag(REASON_UNSUPPORTED_BODY, fd.meta.rust_path, fd.meta.span, "unsupported local type _§ in `§`"(loc.index, fd.meta.rust_path))
+            return FnLowerResult { func ← null, error ← diag }
+        }
+
+        let type_lower.FaberType lty ← ltr.ty
+        let bool is_param ← loc.index ≻ 0 and loc.index ≼ fd.arg_count
+        let string lname ← alloc_local_name(mut ctx, loc.rust_name, loc.index, is_param)
+        let bool init_mut ← is_param and loc.ty.kind ≡ "ref" and loc.ty.is_mut
+        ctx.locals["§"(loc.index)] ← LocalSlot { local_id ← loc.index, faber_name ← lname, ty ← lty, is_param ← is_param, is_mut ← init_mut, is_declared ← is_param, expr_alias ← "", has_alias ← false, ref_local_id ← -1, ref_projs ← [], is_ref_alias ← false, global_ref_id ← -1, is_global_ref ← false, disc_local_id ← -1, disc_enum_id ← -1, is_disc ← false, is_box_deref ← false, box_src_local ← -1 }
+        ctx.local_order.append(loc.index)
+
+        if lty.def_id ≽ 0 {
+            add_unique_int(mut ctx.used_type_ids, lty.def_id)
+        }
+    }
+
+    mut list<ParamSig> stub_params ← []
+    mut int spi ← 1
+
+    for ∞ while spi ≼ fd.arg_count {
+        let string pkey ← "§"(spi)
+
+        if ctx.locals.has(pkey) {
+            let LocalSlot ps ← ctx.locals[pkey]
+            stub_params.append(ParamSig { faber_name ← ps.faber_name, ty ← ps.ty, is_mut ← ps.is_mut })
+        }
+
+        spi ↑
+    }
+
+    cenv.sig_stubs[fkey] ← LoweredFn { def_id ← def_id, typed_id ← fd.meta.typed_id, rust_path ← fd.meta.rust_path, faber_name ← fname, module_key ← mod_key, is_public ← fd.meta.is_public, params ← stub_params, return_ty ← ret_ty, body_lines ← [], called_fun_ids ← [], used_global_ids ← [], used_type_ids ← [] }
+    let list<string> raw_body ← lower_block(mut cenv, mut ctx, fbody, 1)
+    cenv.lowering_funs[fkey] ← false
+
+    if ctx.diagnostics.length() ≻ 0 {
+        let diagnostic.Diagnostic first ← ctx.diagnostics[0]
+        cenv.diagnostics.append(first)
+        return FnLowerResult { func ← null, error ← first }
+    }
+
+    if ctx.wrote_mut_ref_param and ctx.saw_panic_call {
+        let diagnostic.Diagnostic diag ← ir_decode.lower_diag("mutate_before_panic", fd.meta.rust_path, fd.meta.span, "mutation through `&mut` parameter before a possible checked-overflow panic is not admitted")
+        cenv.diagnostics.append(diag)
+        return FnLowerResult { func ← null, error ← diag }
+    }
+
+    mut list<string> final_body ← []
+
+    if ctx.needs_cf_flags {
+        final_body.append("    mut bool __cf_brk ← false")
+        final_body.append("    mut bool __cf_cont ← false")
+        final_body.append("    mut int __cf_lvl ← 0")
+    }
+
+    # Pre-declare all non-parameter, non-alias locals at function head for valid join scoping.
+    for from ctx.local_order let lid {
+        let LocalSlot slot ← ctx.locals["§"(lid)]
+
+        if ¬ slot.is_param and ¬ slot.is_ref_alias and ¬ slot.is_global_ref and ¬ slot.is_disc and ¬ slot.has_alias and ¬ slot.ty.is_unit and slot.is_declared {
+            let string dv ← type_lower.default_value_expr(slot.ty)
+
+            if dv.length() ≻ 0 {
+                final_body.append("    mut § § ← §"(qualify_type(ctx, slot.ty), slot.faber_name, dv))
+            }
+            else {
+                final_body.append("    mut § §"(qualify_type(ctx, slot.ty), slot.faber_name))
+            }
+        }
+    }
+
+    for from raw_body let bl {
+        final_body.append(bl)
+    }
+
+    mut list<ParamSig> params ← []
+    mut int pi ← 1
+
+    for ∞ while pi ≼ fd.arg_count {
+        let string pkey ← "§"(pi)
+
+        if ctx.locals.has(pkey) {
+            let LocalSlot ps ← ctx.locals[pkey]
+            params.append(ParamSig { faber_name ← ps.faber_name, ty ← ps.ty, is_mut ← ps.is_mut })
+        }
+
+        pi ↑
+    }
+
+    let LoweredFn lowered ← LoweredFn { def_id ← def_id, typed_id ← fd.meta.typed_id, rust_path ← fd.meta.rust_path, faber_name ← fname, module_key ← mod_key, is_public ← fd.meta.is_public, params ← params, return_ty ← ret_ty, body_lines ← final_body, called_fun_ids ← ctx.called_fun_ids, used_global_ids ← ctx.used_global_ids, used_type_ids ← ctx.used_type_ids }
+    cenv.lowered_funs[fkey] ← lowered
+    cenv.fun_order.append(lowered)
+    return FnLowerResult { func ← lowered, error ← null }
+}
