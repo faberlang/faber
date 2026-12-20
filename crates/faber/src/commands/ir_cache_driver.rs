@@ -1248,8 +1248,8 @@ fn build_reuse_request(
     }
 }
 
-#[cfg(feature = "hir-fhir")]
-fn compiled_features() -> std::collections::BTreeSet<String> {
+#[cfg(any(feature = "hir-fhir", feature = "device"))]
+pub(super) fn compiled_features() -> std::collections::BTreeSet<String> {
     let mut features = std::collections::BTreeSet::new();
     for (enabled, name) in [
         (cfg!(feature = "hir-fhir"), "hir-fhir"),
