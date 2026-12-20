@@ -1,0 +1,6 @@
++++ faber test
+describe "beta" {
+    test "unfocused case in beta must not run" {
+        assert false
+    }
+}

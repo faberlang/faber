@@ -1,0 +1,10 @@
+# Standalone .proba suite: may access only @ public items, never @ private
+# members reserved for co-located +++ faber test sections.
+import from "./vault" let { Vault, create_vault, read_version }
+
+describe "standalone proba public API" {
+    test "calls public functions imported from vault" {
+        let Vault v ← create_vault(9)
+        assert read_version(v) ≡ 1
+    }
+}

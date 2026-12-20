@@ -1,0 +1,26 @@
++++ faber test
+describe "modifiers" {
+    test "skipped with reason" skip "waiting on runtime capability" {
+        assert false
+    }
+
+    test "todo with reason" todo "not implemented yet" {
+        assert false
+    }
+
+    test "tagged smoke case" tag "smoke" {
+        assert 1 + 2 ≡ 3
+    }
+
+    test "only in ci alias" only_in "ci" {
+        assert true
+    }
+
+    test "only in linux os" only_in "linux" {
+        assert true
+    }
+
+    test "only in macos os" only_in "macos" {
+        assert true
+    }
+}

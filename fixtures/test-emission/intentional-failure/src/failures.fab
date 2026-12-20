@@ -1,0 +1,10 @@
++++ faber test
+describe "intentional failures" {
+    test "unexpected pass on expect_failure must fail" expect_failure {
+        assert 1 + 1 ≡ 2
+    }
+
+    test "ordinary failing assertion" {
+        assert 1 + 1 ≡ 3
+    }
+}

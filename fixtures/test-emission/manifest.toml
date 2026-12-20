@@ -1,0 +1,395 @@
+# Reference fixture suite and `faber test --json` oracle manifest for issue #824.
+#
+# Classifications:
+#   pass        - completes cleanly and counts as `passed`
+#   skip        - not executed (`skip`, `todo`, or unmatched `only_in`); counts as `skipped`
+#   xfail       - `expect_failure` body failed as expected; normalized to `passed`
+#   xpass-fail  - `expect_failure` body completed cleanly; counts as `failed`
+#   fail        - body failed or assertion aborted; counts as `failed`
+#   refuse      - unsupported modifier rejected by name before execution; counts as `failed`
+#   omitted     - hidden by package-wide `only` focus (not emitted in report)
+#
+# Paths in `unit` and `path` below are relative to the package root. At runtime,
+# `faber test --json` prefixes them with the absolute package path.
+
+schema_version = 1
+oracle_command = "faber test --json"
+
+[[packages]]
+name = "core-discovery"
+path = "core-discovery"
+kind = "lib"
+check_exit = 0
+test_exit = 0
+expected_counts = { passed = 5, failed = 0, blocked = 0, skipped = 0, success = true }
+notes = "Library package covering co-located +++ faber test privacy access, zero-export paired owner (zero self-import edges), standalone *.proba public-API import, test-only .fab file, and ordinary +++ faber module with inline test."
+
+[[packages.cases]]
+unit = "src/inline_module.fab"
+suite = "inline module test"
+name = "runs inline test in ordinary module"
+classification = "pass"
+json_status = "passed"
+notes = "Ordinary +++ faber module carrying an inline test case."
+
+[[packages.cases]]
+unit = "src/no_exports.fab::test"
+suite = "zero-export owner"
+name = "runs co-located test with zero self-import edges"
+classification = "pass"
+json_status = "passed"
+notes = "Paired owner exports zero @ public top-level names."
+
+[[packages.cases]]
+unit = "src/public_api.proba"
+suite = "standalone proba public API"
+name = "calls public functions imported from vault"
+classification = "pass"
+json_status = "passed"
+notes = "Standalone *.proba file may only access @ public API; accessing Vault.secret fails with E1649."
+
+[[packages.cases]]
+unit = "src/standalone_only.fab::test"
+suite = "standalone test-only fab"
+name = "executes without a production owner"
+classification = "pass"
+json_status = "passed"
+notes = "Test-only .fab file containing only +++ faber test."
+
+[[packages.cases]]
+unit = "src/vault.fab::test"
+suite = "co-located vault privacy"
+name = "accesses public functions and private class members of its owner"
+classification = "pass"
+json_status = "passed"
+notes = "Co-located +++ faber test accesses @ public functions and @ private class members of its owner."
+
+[[packages]]
+name = "binary-only"
+path = "binary-only"
+kind = "bin"
+check_exit = 0
+test_exit = 0
+expected_counts = { passed = 2, failed = 0, blocked = 0, skipped = 0, success = true }
+notes = "Binary-only package (main { ... }, zero @ public exports) with both co-located +++ faber test and standalone *.proba."
+
+[[packages.cases]]
+unit = "src/cli_smoke.proba"
+suite = "binary-only standalone proba"
+name = "runs standalone proba test without library exports"
+classification = "pass"
+json_status = "passed"
+
+[[packages.cases]]
+unit = "src/main.fab::test"
+suite = "binary-only co-located"
+name = "runs co-located test in binary-only package"
+classification = "pass"
+json_status = "passed"
+
+[[packages]]
+name = "hooks-trace"
+path = "hooks-trace"
+kind = "lib"
+check_exit = 0
+test_exit = 1
+expected_counts = { passed = 4, failed = 1, blocked = 0, skipped = 0, success = false }
+notes = "Hook execution trace fixture. Run `faber test --nocapture -j 1` to observe exact stdout trace order. Only `all` hooks propagate into nested describe blocks; teardown runs in inherited declaration order and is skipped on failing case bodies."
+
+[[packages.cases]]
+unit = "src/lifecycle.fab::test"
+suite = "outer"
+name = "passing outer case"
+classification = "pass"
+json_status = "passed"
+stdout_trace = [
+  "outer:setup_all",
+  "outer:setup_each",
+  "outer:case_pass",
+  "outer:teardown_each",
+  "outer:teardown_all",
+]
+
+[[packages.cases]]
+unit = "src/lifecycle.fab::test"
+suite = "outer"
+name = "failing case skips teardown"
+classification = "fail"
+json_status = "failed"
+reason = "assertion failed"
+stdout_trace = [
+  "outer:setup_all",
+  "outer:setup_each",
+  "outer:case_fail_before",
+]
+
+[[packages.cases]]
+unit = "src/lifecycle.fab::test"
+suite = "outer"
+name = "sibling runs after failure"
+classification = "pass"
+json_status = "passed"
+stdout_trace = [
+  "outer:setup_all",
+  "outer:setup_each",
+  "outer:sibling",
+  "outer:teardown_each",
+  "outer:teardown_all",
+]
+
+[[packages.cases]]
+unit = "src/lifecycle.fab::test"
+suite = "outer/inner"
+name = "nested case runs full hook chain"
+classification = "pass"
+json_status = "passed"
+stdout_trace = [
+  "outer:setup_all",
+  "inner:setup_all",
+  "inner:setup_each",
+  "inner:case",
+  "outer:teardown_all",
+  "inner:teardown_each",
+  "inner:teardown_all",
+]
+
+[[packages.cases]]
+unit = "src/lifecycle.fab::test"
+suite = "outer/async inherited"
+name = "sync body inherited async hook"
+classification = "pass"
+json_status = "passed"
+notes = "Sync-authored case body promoted to HirFunction.is_async = true while HirTestMetadata.is_async stays false."
+stdout_trace = [
+  "outer:setup_all",
+  "async:setup",
+  "async:case",
+  "outer:teardown_all",
+  "async:teardown",
+]
+
+[[packages]]
+name = "isolation-repeat"
+path = "isolation-repeat"
+kind = "lib"
+check_exit = 0
+test_exit = 1
+expected_counts = { passed = 3, failed = 2, blocked = 0, skipped = 0, success = false }
+notes = "Isolation, repeat, and strict expect_failure fixture. Repeated passing cases retain only the last attempt's stdout under --nocapture; failing repeats stop on first failure."
+
+[[packages.cases]]
+unit = "src/isolation.fab::test"
+suite = "isolation and helpers"
+name = "fails inside called helper"
+classification = "fail"
+json_status = "failed"
+reason = "assertion failed"
+
+[[packages.cases]]
+unit = "src/isolation.fab::test"
+suite = "isolation and helpers"
+name = "sibling passes after helper failure"
+classification = "pass"
+json_status = "passed"
+
+[[packages.cases]]
+unit = "src/isolation.fab::test"
+suite = "repeat"
+name = "mutable state starts fresh on every attempt"
+classification = "pass"
+json_status = "passed"
+stdout_trace = ["repeat:fresh"]
+
+[[packages.cases]]
+unit = "src/isolation.fab::test"
+suite = "repeat"
+name = "stops on first failure"
+classification = "fail"
+json_status = "failed"
+reason = "assertion failed"
+stdout_trace = ["repeat:stop_on_fail"]
+
+[[packages.cases]]
+unit = "src/isolation.fab::test"
+suite = "expected failure"
+name = "failing as expected passes"
+classification = "xfail"
+json_status = "passed"
+
+[[packages]]
+name = "modifiers"
+path = "modifiers"
+kind = "lib"
+check_exit = 0
+test_exit = 0
+notes = "Modifier fixture. `only_in \"linux\"` and `only_in \"macos\"` follow host OS; default counts below are for macOS. On Linux, swap their pass/skip status (total remains 2 passed, 4 skipped by default; 3 passed, 3 skipped with `--only-in ci`)."
+
+[packages.expected_counts_macos]
+passed = 2
+failed = 0
+blocked = 0
+skipped = 4
+success = true
+
+[packages.expected_counts_linux]
+passed = 2
+failed = 0
+blocked = 0
+skipped = 4
+success = true
+
+[packages.expected_counts_only_in_ci_macos]
+passed = 3
+failed = 0
+blocked = 0
+skipped = 3
+success = true
+
+[packages.expected_counts_only_in_ci_linux]
+passed = 3
+failed = 0
+blocked = 0
+skipped = 3
+success = true
+
+[packages.expected_counts_tag_smoke]
+passed = 1
+failed = 0
+blocked = 0
+skipped = 0
+success = true
+
+[[packages.cases]]
+unit = "src/modifiers.fab::test"
+suite = "modifiers"
+name = "skipped with reason"
+classification = "skip"
+json_status = "skipped"
+reason = "faber: omitte - waiting on runtime capability"
+
+[[packages.cases]]
+unit = "src/modifiers.fab::test"
+suite = "modifiers"
+name = "todo with reason"
+classification = "skip"
+json_status = "skipped"
+reason = "faber: futurum - not implemented yet"
+
+[[packages.cases]]
+unit = "src/modifiers.fab::test"
+suite = "modifiers"
+name = "tagged smoke case"
+classification = "pass"
+json_status = "passed"
+
+[[packages.cases]]
+unit = "src/modifiers.fab::test"
+suite = "modifiers"
+name = "only in ci alias"
+classification = "skip"
+json_status = "skipped"
+reason = "faber: solum_in - only in ci"
+notes = "Becomes `pass` (`json_status = \"passed\"`) when invoked with `--only-in ci`."
+
+[[packages.cases]]
+unit = "src/modifiers.fab::test"
+suite = "modifiers"
+name = "only in linux os"
+classification = "skip"
+json_status = "skipped"
+reason = "faber: solum_in - only in linux"
+notes = "Passes on Linux; skipped on macOS."
+
+[[packages.cases]]
+unit = "src/modifiers.fab::test"
+suite = "modifiers"
+name = "only in macos os"
+classification = "pass"
+json_status = "passed"
+notes = "Passes on macOS; skipped on Linux."
+
+[[packages]]
+name = "focus-only"
+path = "focus-only"
+kind = "lib"
+check_exit = 0
+test_exit = 0
+expected_counts = { passed = 1, failed = 0, blocked = 0, skipped = 0, success = true }
+notes = "Package-wide focus (`only`) across multiple files. Without `--forbid-only`, only the focused case in alpha runs and unfocused cases in both alpha and beta are omitted. With `--forbid-only -j 1`, exit is 1 and all 3 cases fail (`focused case in alpha` with the solum-forbidden reason, plus both unfocused cases). With `--forbid-only` and `-j > 1`, `alpha.fab::test`'s unfocused sibling is currently omitted because `run_proba_cases` receives the full unit slice and checks `has_solum_cases(cases)` without `!forbid_solum()`."
+
+[[packages.cases]]
+unit = "src/alpha.fab::test"
+suite = "alpha"
+name = "focused case in alpha"
+classification = "pass"
+json_status = "passed"
+
+[[packages.cases]]
+unit = "src/alpha.fab::test"
+suite = "alpha"
+name = "unfocused case in alpha must not run"
+classification = "omitted"
+notes = "Omitted from default report due to package-wide focus."
+
+[[packages.cases]]
+unit = "src/beta.fab::test"
+suite = "beta"
+name = "unfocused case in beta must not run"
+classification = "omitted"
+notes = "Omitted from default report due to package-wide focus across files."
+
+[[packages]]
+name = "refusal-flaky"
+path = "refusal-flaky"
+kind = "lib"
+check_exit = 0
+test_exit = 1
+expected_counts = { passed = 0, failed = 1, blocked = 0, skipped = 0, success = false }
+
+[[packages.cases]]
+unit = "src/flaky.fab::test"
+suite = "refusal flaky"
+name = "flaky retries are refused by name"
+classification = "refuse"
+json_status = "failed"
+reason = "faber: fragilis is rejected — flaky retries are not executed"
+
+[[packages]]
+name = "refusal-bench"
+path = "refusal-bench"
+kind = "lib"
+check_exit = 0
+test_exit = 1
+expected_counts = { passed = 0, failed = 1, blocked = 0, skipped = 0, success = false }
+
+[[packages.cases]]
+unit = "src/bench.fab::test"
+suite = "refusal bench"
+name = "benchmarks are refused by name"
+classification = "refuse"
+json_status = "failed"
+reason = "faber: metior is rejected — benchmarks are not executed by faber test"
+
+[[packages]]
+name = "intentional-failure"
+path = "intentional-failure"
+kind = "lib"
+check_exit = 0
+test_exit = 1
+expected_counts = { passed = 0, failed = 2, blocked = 0, skipped = 0, success = false }
+
+[[packages.cases]]
+unit = "src/failures.fab::test"
+suite = "intentional failures"
+name = "unexpected pass on expect_failure must fail"
+classification = "xpass-fail"
+json_status = "failed"
+reason = "faber: erratur expected the test body to fail, but it completed cleanly"
+
+[[packages.cases]]
+unit = "src/failures.fab::test"
+suite = "intentional failures"
+name = "ordinary failing assertion"
+classification = "fail"
+json_status = "failed"
+reason = "assertion failed"

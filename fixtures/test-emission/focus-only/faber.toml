@@ -1,0 +1,17 @@
+[package]
+name = "test-emission-focus-only"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "test_emission_focus_only"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[locale]
+locale = "en"

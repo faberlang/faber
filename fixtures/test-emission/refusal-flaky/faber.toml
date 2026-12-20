@@ -1,0 +1,17 @@
+[package]
+name = "test-emission-refusal-flaky"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "test_emission_refusal_flaky"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[locale]
+locale = "en"
