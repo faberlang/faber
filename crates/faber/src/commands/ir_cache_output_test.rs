@@ -973,11 +973,8 @@ fn materialized_output_mutation_and_chmod_leave_cached_blob_intact() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn output_cache_staging_failure_leaves_no_partial_index() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let cache_root = dir.path().join("ir-v2");
     let key1 = sample_key();
@@ -996,12 +993,12 @@ fn output_cache_staging_failure_leaves_no_partial_index() {
 
     let outputs_root = outputs_store_root(&cache_root);
     let tmp_dir = outputs_root.join(super::ir_cache_output::OUTPUT_TMP_DIR_NAME);
+    let tmp_backup = outputs_root.join("tmp-backup-q4");
     let index_dir = outputs_root.join(OUTPUT_INDEX_DIR_NAME);
-    let orig_tmp_mode = std::fs::metadata(&tmp_dir).unwrap().permissions().mode();
-    let orig_idx_mode = std::fs::metadata(&index_dir).unwrap().permissions().mode();
 
-    std::fs::set_permissions(&tmp_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    std::fs::set_permissions(&index_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Block staging deterministically with a regular file (fails even when running as root).
+    std::fs::rename(&tmp_dir, &tmp_backup).unwrap();
+    std::fs::write(&tmp_dir, b"not-a-directory").unwrap();
 
     let key2 = EmittedOutputKey::compute(
         Sha256Hex::of_bytes(b"exact-package-key-ro-fail"),
@@ -1021,16 +1018,18 @@ fn output_cache_staging_failure_leaves_no_partial_index() {
         Some("sample.wasm"),
     );
 
-    std::fs::set_permissions(&tmp_dir, std::fs::Permissions::from_mode(orig_tmp_mode)).unwrap();
-    std::fs::set_permissions(&index_dir, std::fs::Permissions::from_mode(orig_idx_mode)).unwrap();
+    std::fs::remove_file(&tmp_dir).unwrap();
+    std::fs::rename(&tmp_backup, &tmp_dir).unwrap();
 
-    if res2.is_err() {
-        let key2_index = index_dir.join(format!("{}.json", key2.digest.as_str()));
-        assert!(!key2_index.exists());
-        assert!(
-            try_load_verified_output(&cache_root, &key1)
-                .expect("load key1")
-                .is_some()
-        );
-    }
+    assert!(
+        res2.is_err(),
+        "publish must fail when staging dir is blocked"
+    );
+    let key2_index = index_dir.join(format!("{}.json", key2.digest.as_str()));
+    assert!(!key2_index.exists());
+    assert!(
+        try_load_verified_output(&cache_root, &key1)
+            .expect("load key1")
+            .is_some()
+    );
 }

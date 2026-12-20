@@ -1515,19 +1515,10 @@ fn v2_staging_failure_leaves_existing_head_intact_and_no_partial_target() {
     let head_path = store.heads_dir().join(route.file_name());
     let orig_head = fs::read(&head_path).expect("read original head");
 
-    // Simulate staging failure (read-only tmp dir and generations dir) while committing v2.
-    let tmp_dir = store.root().join(TMP_DIR_NAME);
-    let gens_dir = store.root().join(GENERATIONS_DIR_NAME);
-    set_mode(&tmp_dir, 0o555);
-    set_mode(&gens_dir, 0o555);
-
-    let result = store.publish_blob_bytes(b"q4-ro-payload-v2", PayloadEncoding::Text);
-    if result.is_err() {
-        assert_eq!(count_files_with_ext(&tmp_dir, "tmp"), 0);
-    }
-
+    // Publish art2's blob while tmp/ is writable so commit_generation_for genuinely hits the
+    // read-only manifest staging boundary instead of failing early on MissingOrCorruptBlob.
     let art2 = make_artifact_v2(
-        &V2Store::new(store.root().join("other-scratch")),
+        &store,
         &pkg,
         "src/second.fab",
         hir_profile(),
@@ -1535,19 +1526,38 @@ fn v2_staging_failure_leaves_existing_head_intact_and_no_partial_target() {
         b"q4-ro-payload-v2",
     );
     let manifest2 = build_manifest(&pkg, b"q4-ro-inputs-v2", vec![art2], vec![]);
-    let commit2 = store.commit_generation_for(&route, &manifest2);
-    restore_tree_writable(store.root());
 
-    // Either running as root bypassed chmod, or commit failed cleanly without corrupting head1.
-    if commit2.is_err() {
-        assert_eq!(fs::read(&head_path).expect("head after failure"), orig_head);
-        assert_eq!(count_files_with_ext(&tmp_dir, "tmp"), 0);
-        let reopened = store.open_snapshot_for(&route).expect("reopen v1");
-        assert!(matches!(
-            reopened,
-            V2OpenOutcome::Hit(snap) if snap.manifest().generation_id == commit1.generation_id
-        ));
-    }
+    // Simulate staging failure deterministically by placing a regular file where tmp/ lives
+    // (works even when running as root) and read-only generations/ as a second guard.
+    let tmp_dir = store.root().join(TMP_DIR_NAME);
+    let tmp_backup = store.root().join("tmp-backup-q4");
+    let gens_dir = store.root().join(GENERATIONS_DIR_NAME);
+    fs::rename(&tmp_dir, &tmp_backup).expect("move tmp dir aside");
+    fs::write(&tmp_dir, b"not-a-directory").expect("block tmp dir with regular file");
+    set_mode(&gens_dir, 0o555);
+
+    let blob_result = store.publish_blob_bytes(b"q4-ro-payload-v3", PayloadEncoding::Text);
+    let commit2 = store.commit_generation_for(&route, &manifest2);
+
+    restore_tree_writable(store.root());
+    fs::remove_file(&tmp_dir).expect("remove blocking tmp file");
+    fs::rename(&tmp_backup, &tmp_dir).expect("restore tmp dir");
+
+    assert!(
+        blob_result.is_err(),
+        "blob publish must fail when tmp/ cannot stage"
+    );
+    assert!(
+        commit2.is_err(),
+        "manifest commit must fail when tmp/ cannot stage"
+    );
+    assert_eq!(fs::read(&head_path).expect("head after failure"), orig_head);
+    assert_eq!(count_files_with_ext(&tmp_dir, "tmp"), 0);
+    let reopened = store.open_snapshot_for(&route).expect("reopen v1");
+    assert!(matches!(
+        reopened,
+        V2OpenOutcome::Hit(snap) if snap.manifest().generation_id == commit1.generation_id
+    ));
 }
 
 fn count_files_with_ext(root: &Path, ext: &str) -> usize {

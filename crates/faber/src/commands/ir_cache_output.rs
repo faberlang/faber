@@ -1051,13 +1051,14 @@ fn try_cow_clone_to_temp(
     if !verify_reader_matches_digest(&mut tmp_file, expected) {
         return CowCloneStatus::Fallback;
     }
-    drop(tmp_file);
-
     if let Some(mode) = unix_mode
-        && fs::set_permissions(tmp_path, fs::Permissions::from_mode(mode)).is_err()
+        && tmp_file
+            .set_permissions(fs::Permissions::from_mode(mode))
+            .is_err()
     {
         return CowCloneStatus::Fallback;
     }
+    drop(tmp_file);
     guard.active = false;
     CowCloneStatus::Cloned
 }
