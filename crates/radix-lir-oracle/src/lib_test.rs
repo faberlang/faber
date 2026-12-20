@@ -990,11 +990,16 @@ fn abi_conformance_fixtures_decode_validate_and_run_in_oracle() {
 }
 
 #[test]
+<<<<<<< HEAD
 fn func_addr_globals_and_i128_fixtures_roundtrip_and_run_in_oracle() {
+=======
+fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
+>>>>>>> 58c6827c (test(lir): add Fma, Atomic, v128, and call.indirect conformance fixtures (#905))
     fn strip_lir_header(src: &str) -> &str {
         src.strip_prefix("+++ sexp lir\n").unwrap_or(src)
     }
 
+<<<<<<< HEAD
     let fa_src = strip_lir_header(include_str!(
         "../../../emitters/isa/tests/fixtures/func-addr-globals.lir"
     ));
@@ -1228,5 +1233,109 @@ fn call_indirect_rejects_bad_callee_and_sig_mismatch() {
     assert_eq!(
         run(&valid, FuncId(2), &[], &mut host),
         Err(OracleError::InvalidMemoryAccess { addr: 0, len: 0 })
+    );
+}
+
+#[test]
+fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
+    fn strip_lir_header(src: &str) -> &str {
+        src.strip_prefix("+++ sexp lir\n").unwrap_or(src)
+    }
+
+    let darwin = Target::aarch64_apple_darwin();
+    let linux = Target::x86_64_unknown_linux_gnu();
+    let wasm = Target::wasm32();
+    let mut host = NoopHost;
+
+    // 1. FMA: validate, round-trip, capability check, and single-rounding oracle semantics.
+    let fma_src = strip_lir_header(include_str!("../../../emitters/isa/tests/fixtures/fma.lir"));
+    let fma_prog = sexp::decode(fma_src).expect("decode fma.lir");
+    let fma_roundtrip =
+        sexp::decode(&sexp::to_string_pretty(&fma_prog)).expect("re-decode fma.lir");
+    assert_eq!(fma_prog, fma_roundtrip);
+    let fma_valid = validate(&fma_prog).expect("validate fma.lir");
+    assert!(radix_lir::capability::report(&fma_prog, &darwin).is_supported());
+    assert!(radix_lir::capability::report(&fma_prog, &linux).is_supported());
+    assert!(!radix_lir::capability::report(&fma_prog, &wasm).is_supported());
+
+    let a32 = 1.0_f32 + 2.0_f32.powi(-12);
+    let b32 = a32;
+    let c32 = -1.0_f32;
+    assert_ne!(a32.mul_add(b32, c32).to_bits(), (a32 * b32 + c32).to_bits());
+    let Outcome::Returned(r32) = run(
+        &fma_valid,
+        FuncId(0),
+        &[Scalar::F32(a32), Scalar::F32(b32), Scalar::F32(c32)],
+        &mut host,
+    )
+    .expect("oracle fma_f32") else {
+        panic!("fma_f32 trapped");
+    };
+    assert_eq!(r32, vec![Scalar::F32(a32.mul_add(b32, c32))]);
+
+    let a64 = 1.0_f64 + 2.0_f64.powi(-27);
+    let b64 = a64;
+    let c64 = -1.0_f64;
+    assert_ne!(a64.mul_add(b64, c64).to_bits(), (a64 * b64 + c64).to_bits());
+    let Outcome::Returned(r64) = run(
+        &fma_valid,
+        FuncId(1),
+        &[Scalar::F64(a64), Scalar::F64(b64), Scalar::F64(c64)],
+        &mut host,
+    )
+    .expect("oracle fma_f64") else {
+        panic!("fma_f64 trapped");
+    };
+    assert_eq!(r64, vec![Scalar::F64(a64.mul_add(b64, c64))]);
+
+    // 2. Atomic: validate, round-trip, capability check, and expected oracle refusal.
+    let atomic_src = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/atomic.lir"
+    ));
+    let atomic_prog = sexp::decode(atomic_src).expect("decode atomic.lir");
+    let atomic_roundtrip =
+        sexp::decode(&sexp::to_string_pretty(&atomic_prog)).expect("re-decode atomic.lir");
+    assert_eq!(atomic_prog, atomic_roundtrip);
+    let atomic_valid = validate(&atomic_prog).expect("validate atomic.lir");
+    assert!(radix_lir::capability::report(&atomic_prog, &darwin).is_supported());
+    assert!(radix_lir::capability::report(&atomic_prog, &linux).is_supported());
+    assert!(!radix_lir::capability::report(&atomic_prog, &wasm).is_supported());
+    assert_eq!(
+        run(&atomic_valid, FuncId(0), &[Scalar::Ptr(16)], &mut host),
+        Err(OracleError::UnsupportedOp("atomic"))
+    );
+
+    // 3. v128: validate, round-trip, and capability check across targets.
+    let v128_src = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/v128.lir"
+    ));
+    let v128_prog = sexp::decode(v128_src).expect("decode v128.lir");
+    let v128_roundtrip =
+        sexp::decode(&sexp::to_string_pretty(&v128_prog)).expect("re-decode v128.lir");
+    assert_eq!(v128_prog, v128_roundtrip);
+    assert!(validate(&v128_prog).is_ok());
+    assert!(radix_lir::capability::report(&v128_prog, &darwin).is_supported());
+    assert!(radix_lir::capability::report(&v128_prog, &linux).is_supported());
+    assert!(!radix_lir::capability::report(&v128_prog, &wasm).is_supported());
+
+    // 4. call.indirect: validate, round-trip, capability check, and oracle invalid-callee check.
+    let ind_src = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/call-indirect-matrix.lir"
+    ));
+    let ind_prog = sexp::decode(ind_src).expect("decode call-indirect-matrix.lir");
+    let ind_roundtrip = sexp::decode(&sexp::to_string_pretty(&ind_prog))
+        .expect("re-decode call-indirect-matrix.lir");
+    assert_eq!(ind_prog, ind_roundtrip);
+    let ind_valid = validate(&ind_prog).expect("validate call-indirect-matrix.lir");
+    assert!(radix_lir::capability::report(&ind_prog, &darwin).is_supported());
+    assert!(radix_lir::capability::report(&ind_prog, &linux).is_supported());
+    assert_eq!(
+        run(
+            &ind_valid,
+            FuncId(1),
+            &[Scalar::Ptr(16), Scalar::I64(1), Scalar::I32(2)],
+            &mut host
+        ),
+        Err(OracleError::InvalidMemoryAccess { addr: 16, len: 0 })
     );
 }
