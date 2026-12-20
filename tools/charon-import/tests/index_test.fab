@@ -1,0 +1,351 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end declaration indexing test suite for `charon-import` (Issue #440).
+# Exercises pinned scalar replay, duplicate names & ambiguous roots, sparse IDs,
+# nested paths & inherent methods, dangling references, duplicate identities,
+# unused skipped/error entries, and byte-identical deterministic inventory across
+# distinct input paths — offline with `cargo` and `charon` absent from PATH.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_fsh_binary() → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", "fsh"]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `fsh` binary"
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which fsh` failed"
+    }
+
+    return out
+}
+
+fn check_tool_absent(string tool, string cwd, map<string, string> env) → void ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(["/usr/bin/env", "which", tool], opts) ⊥ null
+
+    if res ⊨ none then return
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+    if status ≡ 0 {
+        throw "expected `§` to be absent from restricted PATH"(tool)
+    }
+}
+
+fn run_entry(string fsh_bin, string entry_path, list<string> cli_args, string cwd, map<string, string> env) → RunResult ⇥ string {
+    mut list<string> argv ← [fsh_bin, entry_path]
+
+    for from cli_args let arg {
+        argv.append(arg)
+    }
+
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute charon-import entry point"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn parse_object(string raw, string label) → value ⇥ string {
+    let json doc ← json_codec.parse(raw.trim())
+    let value tree ← doc ↦ value
+
+    if ¬ value.is_map(tree) {
+        throw "§: expected JSON object"(label)
+    }
+
+    return tree
+}
+
+fn stringify_value(value v) → string ⇥ string {
+    let json doc ↤ v
+    return json_codec.stringify(doc)
+}
+
+fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected §, got §"(label, expected, actual)
+    }
+}
+
+fn expect_eq_str(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected '§', got '§'"(label, expected, actual)
+    }
+}
+
+fn expect_absent(string path, string label) → void ⇥ string {
+    if fs.exists(path) or fs.is_symlink(path) {
+        throw "§: destination was unexpectedly created: §"(label, path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn as_list(value v) → list<value> {
+    let list<value> items ↤ v ⊥ []
+    return items
+}
+
+fn get_int(value obj, string key) → int {
+    return value.get(obj, key) ↦ int ⊥ -1
+}
+
+fn find_decl(value inventory, string typed_id) → value ⇥ string {
+    let list<value> decls ← as_list(value.get(inventory, "declarations"))
+
+    for from decls let d {
+        if value.require_string(d, "typed_id") ≡ typed_id {
+            return d
+        }
+    }
+
+    throw "declaration `§` not found in inventory"(typed_id)
+}
+
+fn assert_diag(RunResult res, int expected_status, string expected_stage, string expected_reason, string ∪ none expected_item, string dest_path, string label) → void ⇥ string {
+    expect_eq_int(res.status, expected_status, label + " status")
+    let value obj ← parse_object(res.stderr, label)
+    expect_eq_str(value.require_string(obj, "stage"), expected_stage, label + " stage")
+    expect_eq_str(value.require_string(obj, "reason"), expected_reason, label + " reason")
+
+    if expected_item ≢ null {
+        expect_eq_str(value.require_string(obj, "item"), expected_item, label + " item")
+    }
+
+    if value.require_string(obj, "message").length() ≡ 0 {
+        throw "§: empty diagnostic message"(label)
+    }
+
+    expect_absent(dest_path, label)
+}
+
+fn verify_scalar_decls(value inv) → void ⇥ string {
+    let value f0 ← find_decl(inv, "fun:0")
+    expect_eq_str(value.require_string(f0, "origin"), "local", "fun:0 origin")
+    expect_eq_str(value.require_string(f0, "body_status"), "structured", "fun:0 body_status")
+    expect_eq_str(value.require_string(value.get(f0, "span"), "file"), "src/lib.rs", "fun:0 span.file")
+    let list<value> f0_refs ← as_list(value.get(f0, "referenced_ids"))
+    expect_eq_int(f0_refs.length(), 3, "fun:0 refs len")
+    expect_eq_str(f0_refs[0] ↦ string ⊥ "", "fun:2", "fun:0 ref[0]")
+    expect_eq_str(f0_refs[1] ↦ string ⊥ "", "fun:3", "fun:0 ref[1]")
+    expect_eq_str(f0_refs[2] ↦ string ⊥ "", "type:1", "fun:0 ref[2]")
+    let value f2 ← find_decl(inv, "fun:2")
+    expect_eq_str(value.require_string(f2, "body_status"), "intrinsic", "fun:2 body_status")
+    let value f3 ← find_decl(inv, "fun:3")
+    expect_eq_str(value.require_string(f3, "body_status"), "opaque", "fun:3 body_status")
+    let value f4 ← find_decl(inv, "fun:4")
+    expect_eq_str(value.require_string(f4, "status"), "skipped", "fun:4 status")
+    expect_eq_str(value.require_string(f4, "error_reason"), "NotUsed", "fun:4 reason")
+    let value t2 ← find_decl(inv, "type:2")
+    expect_eq_str(value.require_string(t2, "status"), "skipped", "type:2 status")
+    let value g0 ← find_decl(inv, "global:0")
+    expect_eq_str(value.require_string(g0, "status"), "skipped", "global:0 status")
+    let value f5 ← find_decl(inv, "fun:5")
+    let value f6 ← find_decl(inv, "fun:6")
+    expect_eq_str(value.require_string(f5, "path"), "core::clone::impls::<impl Clone for i32>::clone", "fun:5 path")
+    expect_eq_str(value.require_string(f6, "path"), "core::clone::impls::<impl Clone for u8>::clone", "fun:6 path")
+}
+
+fn verify_scalar_inventory(string fsh_bin, string entry_path, string llbc_fixture, string record_fixture, string fresh_dest, string tmp_dir, map<string, string> env) → string ⇥ string {
+    let RunResult res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--dest", fresh_dest, "--record", record_fixture], tmp_dir, env)
+    expect_eq_int(res.status, 0, "scalar inspect status")
+    expect_absent(fresh_dest, "scalar inspect")
+    let value obj ← parse_object(res.stdout, "scalar inspect")
+    let list<value> resolved ← as_list(value.get(obj, "resolved_roots"))
+    expect_eq_int(resolved.length(), 2, "scalar resolved_roots len")
+    expect_eq_str(resolved[0] ↦ string ⊥ "", "fun:0", "scalar resolved_roots[0]")
+    expect_eq_str(resolved[1] ↦ string ⊥ "", "fun:1", "scalar resolved_roots[1]")
+    expect_eq_int(get_int(obj, "global_decl_count"), 1, "scalar global_decl_count")
+    let value inv ← value.get(obj, "inventory")
+    let value counts ← value.get(inv, "counts")
+    expect_eq_int(get_int(counts, "fun"), 7, "scalar counts.fun")
+    expect_eq_int(get_int(counts, "type"), 3, "scalar counts.type")
+    expect_eq_int(get_int(counts, "global"), 1, "scalar counts.global")
+    expect_eq_int(get_int(counts, "ok"), 8, "scalar counts.ok")
+    expect_eq_int(get_int(counts, "skipped"), 3, "scalar counts.skipped")
+    expect_eq_int(get_int(counts, "error"), 0, "scalar counts.error")
+    expect_eq_int(get_int(counts, "missing"), 0, "scalar counts.missing")
+    expect_eq_int(get_int(counts, "local"), 2, "scalar counts.local")
+    expect_eq_int(get_int(counts, "foreign"), 6, "scalar counts.foreign")
+    verify_scalar_decls(inv)
+    return stringify_value(inv)
+}
+
+fn verify_duplicate_and_sparse(string fsh_bin, string entry_path, string fresh_dest, string tmp_dir, map<string, string> env) → void ⇥ string {
+    let string dup_sparse_path ← fs.join([tmp_dir, "dup-sparse.llbc.json"])
+    let string payload ← «{↵  "charon_version": "0.1.343",↵  "has_errors": false,↵  "translated": {↵    "files": [{"id": 0, "name": {"Local": "src/lib.rs"}}],↵    "trait_decls": [],↵    "target_information": [{"key": "aarch64-apple-darwin", "value": {"target_pointer_size": 8}}],↵    "runtime_checks": {"overflow_checks": true},↵    "type_decls": [↵      null,↵      {"Ok": {"def_id": 10, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["Vec2", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["math", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["demo", 0]}, "parent": null}}}}}}, "span": {"Untagged": {"data": {"file_id": 0, "beg": {"line": 1, "col": 0}, "end": {"line": 4, "col": 1}}}}}, "kind": {"Struct": []}, "generics": {"types": [], "const_generics": [], "trait_clauses": []}}}↵    ],↵    "fun_decls": [↵      {"Ok": {"def_id": 2, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["norm", 0]}, "parent": {"Untagged": {"elem": {"Impl": {"Inherent": {"ty": {"Untagged": {"Adt": {"id": 10, "builtin": null}}}}}}, "parent": {"Untagged": {"elem": {"Ident": ["math", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["demo", 0]}, "parent": null}}}}}}}}, "span": {"Untagged": {"data": {"file_id": 0, "beg": {"line": 6, "col": 4}, "end": {"line": 8, "col": 5}}}}}, "signature": {"abi": "Rust", "inputs": [{"Untagged": {"Adt": {"id": 10, "builtin": null}}}], "output": {"Untagged": {"Scalar": {"Float": "F64"}}}}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {}}}}},↵      null,↵      {"Ok": {"def_id": 9, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["norm", 0]}, "parent": {"Untagged": {"elem": {"Impl": {"Inherent": {"ty": {"Untagged": {"Adt": {"id": 10, "builtin": null}}}}}}, "parent": {"Untagged": {"elem": {"Ident": ["math", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["demo", 0]}, "parent": null}}}}}}}}, "span": {"Untagged": {"data": {"file_id": 0, "beg": {"line": 11, "col": 4}, "end": {"line": 13, "col": 5}}}}}, "signature": {"abi": "Rust", "inputs": [{"Untagged": {"Adt": {"id": 10, "builtin": null}}}], "output": {"Untagged": {"Scalar": {"Float": "F32"}}}}, "generics": {}, "body": "Opaque"}},↵      {"Ok": {"def_id": 14, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["scale", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["ops", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["math", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["demo", 0]}, "parent": null}}}}}}}}, "span": null}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, "generics": {}, "body": {"Structured": {}}}}↵    ],↵    "global_decls": [↵      {"Ok": {"def_id": 5, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["SCALE", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["demo", 0]}, "parent": null}}}}, "span": null}, "ty": {"Untagged": {"Scalar": {"Float": "F64"}}}, "init": 14, "generics": {}}}↵    ]↵  }↵}»
+    write_text(dup_sparse_path, payload)
+    let RunResult ambig_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", dup_sparse_path, "--root", "demo::math::Vec2::norm", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(ambig_res, 65, "index", "ambiguous_root", "demo::math::Vec2::norm", fresh_dest, "ambiguous inherent method")
+    let RunResult by_id_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", dup_sparse_path, "--root", "fun:2", "--root", "demo::math::ops::scale", "--dest", fresh_dest], tmp_dir, env)
+    expect_eq_int(by_id_res.status, 0, "resolve by typed id and nested path status")
+    let value ok_obj ← parse_object(by_id_res.stdout, "resolve by typed id")
+    let list<value> resolved ← as_list(value.get(ok_obj, "resolved_roots"))
+    expect_eq_str(resolved[0] ↦ string ⊥ "", "fun:2", "resolved typed id")
+    expect_eq_str(resolved[1] ↦ string ⊥ "", "fun:14", "resolved nested sparse id")
+    let value inv ← value.get(ok_obj, "inventory")
+    expect_eq_str(value.require_string(find_decl(inv, "fun:1"), "status"), "missing", "sparse fun:1 missing")
+    expect_eq_str(value.require_string(find_decl(inv, "type:0"), "status"), "missing", "sparse type:0 missing")
+    expect_eq_str(value.require_string(find_decl(inv, "fun:9"), "body_status"), "opaque", "fun:9 opaque")
+}
+
+fn verify_dangling_and_duplicate_id(string fsh_bin, string entry_path, string fresh_dest, string tmp_dir, map<string, string> env) → void ⇥ string {
+    let string dangling_type_path ← fs.join([tmp_dir, "dangling-type.llbc.json"])
+    write_text(dangling_type_path, «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[],"global_decls":[],"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["f",0]},"parent":null}}},"signature":{"inputs":[{"Untagged":{"Adt":{"id":99,"builtin":null}}}],"output":null},"generics":{},"body":"Opaque"}}]}}»)
+    let RunResult dt_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", dangling_type_path, "--root", "f", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(dt_res, 65, "index", "dangling_id", "type:99", fresh_dest, "dangling type ref")
+    let string dangling_slot_path ← fs.join([tmp_dir, "dangling-slot.llbc.json"])
+    write_text(dangling_slot_path, «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[null],"global_decls":[],"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["f",0]},"parent":null}}},"signature":{"inputs":[{"Untagged":{"Adt":{"id":0,"builtin":null}}}],"output":null},"generics":{},"body":"Opaque"}}]}}»)
+    let RunResult ds_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", dangling_slot_path, "--root", "f", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(ds_res, 65, "index", "dangling_id", "type:0", fresh_dest, "dangling null slot ref")
+    let string dangling_global_init_path ← fs.join([tmp_dir, "dangling-global-init.llbc.json"])
+    write_text(dangling_global_init_path, «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[],"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["f",0]},"parent":null}}},"signature":{"inputs":[],"output":null},"generics":{},"body":"Opaque"}}],"global_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["G",0]},"parent":null}}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"init":77,"generics":{}}}]}}»)
+    let RunResult dg_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", dangling_global_init_path, "--root", "f", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(dg_res, 65, "index", "dangling_id", "fun:77", fresh_dest, "dangling global init ref")
+    let string dup_id_path ← fs.join([tmp_dir, "dup-id.llbc.json"])
+    write_text(dup_id_path, «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[],"global_decls":[],"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"fun_decls":[{"Ok":{"def_id":7,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["a",0]},"parent":null}}},"signature":{},"generics":{},"body":"Opaque"}},{"Ok":{"def_id":7,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["b",0]},"parent":null}}},"signature":{},"generics":{},"body":"Opaque"}}]}}»)
+    let RunResult dup_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", dup_id_path, "--root", "a", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(dup_res, 65, "index", "duplicate_identity", "fun:7", fresh_dest, "duplicate identity")
+}
+
+fn verify_skipped_error_isolation(string fsh_bin, string entry_path, string fresh_dest, string tmp_dir, map<string, string> env) → void ⇥ string {
+    let string err_path ← fs.join([tmp_dir, "skipped-err.llbc.json"])
+    write_text(err_path, «{"charon_version":"0.1.343","has_errors":false,"translated":{"type_decls":[],"global_decls":[],"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["valid_root",0]},"parent":null}}},"signature":{"inputs":[],"output":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},"generics":{},"body":{"Structured":{}}}},{"Err":{"name":{"Untagged":{"elem":{"Ident":["unused_skip",0]},"parent":null}},"reason":"NotUsed"}},{"Err":{"name":{"Untagged":{"elem":{"Ident":["unused_err",0]},"parent":null}},"reason":"InternalError"}}]}}»)
+    let RunResult ok_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", err_path, "--root", "valid_root", "--dest", fresh_dest], tmp_dir, env)
+    expect_eq_int(ok_res.status, 0, "unused skipped/err must not poison valid root")
+    let value inv ← value.get(parse_object(ok_res.stdout, "skipped err isolation"), "inventory")
+    let value s1 ← find_decl(inv, "fun:1")
+    expect_eq_str(value.require_string(s1, "status"), "skipped", "unused skip status")
+    expect_eq_str(value.require_string(s1, "error_reason"), "NotUsed", "unused skip reason")
+    let value e2 ← find_decl(inv, "fun:2")
+    expect_eq_str(value.require_string(e2, "status"), "error", "unused err status")
+    expect_eq_str(value.require_string(e2, "error_reason"), "InternalError", "unused err reason")
+    expect_eq_str(value.require_string(e2, "body_status"), "error", "unused err body_status")
+    let RunResult req_err_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", err_path, "--root", "unused_err", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(req_err_res, 65, "index", "unknown_root", "unused_err", fresh_dest, "requesting error root fails")
+}
+
+fn verify_path_determinism(string fsh_bin, string entry_path, string llbc_fixture, string expected_inv_json, string fresh_dest, string tmp_dir, map<string, string> env) → void ⇥ string {
+    let string dir_a ← fs.join([tmp_dir, "path-a"])
+    let string dir_b ← fs.join([tmp_dir, "path-b"])
+    let string nested_b ← fs.join([dir_b, "deep"])
+    make_dir(dir_a)
+    make_dir(dir_b)
+    make_dir(nested_b)
+    let string copy_a ← fs.join([dir_a, "alpha.llbc.json"])
+    let string copy_b ← fs.join([nested_b, "beta.llbc.json"])
+    let string content ← read_text(llbc_fixture)
+    write_text(copy_a, content)
+    write_text(copy_b, content)
+    let RunResult res_a ← run_entry(fsh_bin, entry_path, ["inspect", "--input", copy_a, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
+    let RunResult res_b ← run_entry(fsh_bin, entry_path, ["inspect", "--input", copy_b, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
+    expect_eq_int(res_a.status, 0, "copy_a status")
+    expect_eq_int(res_b.status, 0, "copy_b status")
+    let string inv_a ← stringify_value(value.get(parse_object(res_a.stdout, "copy_a"), "inventory"))
+    let string inv_b ← stringify_value(value.get(parse_object(res_b.stdout, "copy_b"), "inventory"))
+    expect_eq_str(inv_a, inv_b, "inventory identical across different input paths")
+    expect_eq_str(inv_a, expected_inv_json, "inventory matches pinned scalar replay")
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+    let string raw_entry ← "tools/charon-import/src/main.fab"
+    let string selected_entry ← when args.length() ≻ 0 then fs.resolve(args[0]) else fs.resolve(raw_entry)
+    let string llbc_fixture ← fs.resolve("fixtures/charon/scalar/scalar.llbc.json")
+    let string record_fixture ← fs.resolve("fixtures/charon/scalar/scalar.provenance.json")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-index-§"(process.pid())])
+    let string restricted_bin ← fs.join([tmp_dir, "bin"])
+    let string fresh_dest ← fs.join([tmp_dir, "fresh-dest"])
+    mut int exit_code ← 0
+
+    do {
+        let string fsh_bin ← find_fsh_binary()
+        fs.create_dir(tmp_dir)
+        fs.create_dir(restricted_bin)
+        fs.create_link(fsh_bin, fs.join([restricted_bin, "fsh"]))
+        mut map<string, string> restricted_env ← empty
+        restricted_env["PATH"] ← restricted_bin + ":/usr/bin:/bin"
+        check_tool_absent("cargo", tmp_dir, restricted_env)
+        check_tool_absent("charon", tmp_dir, restricted_env)
+        let string wrapped_fsh ← fs.join([restricted_bin, "fsh"])
+        let string scalar_inv ← verify_scalar_inventory(wrapped_fsh, selected_entry, llbc_fixture, record_fixture, fresh_dest, tmp_dir, restricted_env)
+        verify_duplicate_and_sparse(wrapped_fsh, selected_entry, fresh_dest, tmp_dir, restricted_env)
+        verify_dangling_and_duplicate_id(wrapped_fsh, selected_entry, fresh_dest, tmp_dir, restricted_env)
+        verify_skipped_error_isolation(wrapped_fsh, selected_entry, fresh_dest, tmp_dir, restricted_env)
+        verify_path_determinism(wrapped_fsh, selected_entry, llbc_fixture, scalar_inv, fresh_dest, tmp_dir, restricted_env)
+        console.write_line("ok: charon-import index tests passed (5 suites, cargo/charon absent)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

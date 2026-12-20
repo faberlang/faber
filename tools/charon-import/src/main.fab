@@ -16,6 +16,8 @@ import from "./cli"
 
 import from "./diagnostic"
 
+import from "./index"
+
 import from "./validate"
 
 fn fail_and_exit(diagnostic.Diagnostic diag, int code) → never {
@@ -66,8 +68,9 @@ main {
     }
 
     let validate.ValidatedInput ∪ none summary ← checked.summary
+    let value ∪ none llbc_tree ← checked.llbc_tree
 
-    if summary ≡ null {
+    if summary ≡ null or llbc_tree ≡ null {
         fail_and_exit(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no summary"), diagnostic.EXIT_DATA_ERR)
     }
 
@@ -77,12 +80,20 @@ main {
         fail_and_exit(dest_err, diagnostic.EXIT_USAGE)
     }
 
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
+    let diagnostic.Diagnostic ∪ none index_err ← resolution.error
+
+    if index_err ≢ null {
+        fail_and_exit(index_err, diagnostic.EXIT_DATA_ERR)
+    }
+
     if opts.command ≡ "translate" or opts.command ≡ "import" {
         let diagnostic.Diagnostic unimpl ← diagnostic.make_diagnostic("translate", "not_implemented", opts.roots[0], null, "LLBC translation is not implemented in this standalone entry point")
         fail_and_exit(unimpl, diagnostic.EXIT_NOT_IMPLEMENTED)
     }
 
-    let string envelope ← diagnostic.validated_inspection_to_json(opts.input, summary.input_kind, opts.roots, opts.dest, opts.record, summary.charon_version, summary.schema_version, summary.target, summary.pointer_width, summary.overflow_checks, summary.fun_decl_count, summary.type_decl_count, summary.byte_length, summary.max_depth_seen, summary.sha256, summary.digest_verified)
+    let string envelope ← diagnostic.indexed_inspection_to_json(opts.input, summary.input_kind, opts.roots, resolution.resolved_ids, opts.dest, opts.record, summary.charon_version, summary.schema_version, summary.target, summary.pointer_width, summary.overflow_checks, summary.fun_decl_count, summary.type_decl_count, decl_index.counts.global_count, summary.byte_length, summary.max_depth_seen, summary.sha256, summary.digest_verified, index.inventory_to_value(decl_index))
 
     do {
         console.write_line(envelope)

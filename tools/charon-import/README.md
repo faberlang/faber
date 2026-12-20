@@ -16,9 +16,11 @@ Standalone, offline pure-Faber entry point for inspecting and validating caller-
 - `src/main.fab` — executable entry point (`#!/usr/bin/env fsh`), validation wiring, and exit handling
 - `src/cli.fab` — argument parser (including `--max-bytes` and `--max-depth`), validation, and colocated unit tests
 - `src/validate.fab` — file-size guard, iterative JSON depth/truncation pre-scanner, Charon/schema version checks, dedup/ULLBC rejection, target/pointer-width/overflow/SHA-256/root cross-validation, and colocated unit tests
+- `src/index.fab` — declaration index for `fun_decls` / `type_decls` / `global_decls`, nested/inherent path resolution, reference extraction, anomaly detection (`dangling_ids`, `duplicate_ids`, `ambiguous_paths`), deterministic path-independent inventory serializer, root resolution, and colocated unit tests
 - `src/diagnostic.fab` — diagnostic/inspection JSON envelope builders (via `norma:json`) and colocated unit tests
 - `tests/smoke.fab` — offline end-to-end smoke suite using the pinned `fixtures/charon/scalar/` input with `cargo` and `charon` absent from `PATH`
 - `tests/validate_test.fab` — offline validation suite exercising all Issue #439 acceptance and rejection cases with `cargo` and `charon` absent from `PATH`
+- `tests/index_test.fab` — offline indexing suite exercising Issue #440 cases (pinned scalar replay, duplicate names/ambiguous roots, sparse IDs & inherent methods, dangling references, duplicate identities, unused skipped/error isolation, and byte-identical inventory across different input paths)
 
 ## Invocation
 
@@ -56,18 +58,21 @@ Flags:
 
 Subcommands:
 
-- `inspect` — validates flags, bounded file access, JSON nesting/syntax, pinned Charon/schema versions, structured non-dedup encoding, target/pointer-width/overflow facts, and (when `--record` is provided) SHA-256 digest and root selection; writes a deterministic JSON summary to stdout without creating `--dest`.
-- `translate` / `import` — runs the same CLI, intake, and validation checks, then fails explicitly with `stage: "translate"`, `reason: "not_implemented"`, `item: <first root>` on stderr without creating `--dest`.
+- `inspect` — validates flags, bounded file access, JSON nesting/syntax, pinned Charon/schema versions, structured non-dedup encoding, target/pointer-width/overflow facts, (when `--record` is provided) SHA-256 digest and root selection, and builds the declaration index + resolves requested roots; writes a deterministic JSON summary (including `resolved_roots`, `global_decl_count`, and path-independent `inventory`) to stdout without creating `--dest`.
+- `translate` / `import` — runs the same CLI, intake, validation, and indexing/root-resolution checks, then fails explicitly with `stage: "translate"`, `reason: "not_implemented"`, `item: <first root>` on stderr without creating `--dest`.
 - `help` / `--help` / `-h` — prints usage to stdout and exits `0`.
 
 Both `--flag value` and `--flag=value` forms are accepted.
 
 ## Output Streams & Diagnostic Envelope
 
-- **Success (`inspect`):** compact sorted-key JSON object on **stdout**:
-  ```json
-  {"byte_length":67375,"charon_version":"0.1.343","command":"inspect","dest":"out","digest_verified":true,"fun_decl_count":7,"input":"scalar.llbc.json","input_kind":"object","max_depth_seen":42,"ok":true,"overflow_checks":true,"pointer_width":64,"record":"scalar.provenance.json","roots":["charon_scalar_fixture::add_pair"],"schema_version":"1","sha256":"ffc24dcd1f8cce973a2758a7277f59058fe41e1b0f3c2089387d28465ccf144d","stage":"validate","target":"aarch64-apple-darwin","translation":"not_implemented","type_decl_count":3}
-  ```
+- **Success (`inspect`):** compact sorted-key JSON object on **stdout**, carrying the validation metadata, `global_decl_count`, `resolved_roots` (resolved typed IDs such as `["fun:0","fun:1"]`), and a path-independent deterministic `inventory`:
+  - `inventory.declarations` — sorted by `(kind_rank, id, slot_index)` where `fun < type < global`. Each entry retains `typed_id` (`"fun:<id>"`, `"type:<id>"`, `"global:<id>"`), `kind`, `id`, `slot_index`, canonical `path`, `name_segments`, `origin` (`"local"` | `"foreign"` | `"unknown"`), `opacity`, `status` (`"ok"` | `"skipped"` | `"error"` | `"missing"`), `error_reason`, `body_status` (`"structured"` | `"intrinsic"` | `"opaque"` | `"none"` | `"missing"` | `"error"`), `signature`, `span` (file name resolved from `translated.files`), and sorted `referenced_ids`.
+  - `inventory.counts` — totals for `fun`, `type`, `global`, `ok`, `skipped`, `error`, `missing`, `local`, and `foreign`.
+  - `inventory.anomalies` — sorted `dangling_ids` (references to nonexistent IDs or `null` slots) and `duplicate_ids` (colliding typed IDs across slots).
+  - `inventory.ambiguous_paths` — paths shared by multiple distinct typed IDs (kept distinct in `declarations`; failing only when requested ambiguously).
+  - Because `inventory` excludes CLI `--input`, `--dest`, and `--record` paths, its serialized JSON is byte-identical regardless of where the input file lives on disk.
+  - Unused `Err` / skipped entries (such as Charon `reason: "NotUsed"`) stay visible in `inventory.declarations` without poisoning unrelated valid roots.
 - **Failure (all errors and unimplemented translation):** compact sorted-key JSON diagnostic on **stderr**:
   ```json
   {"item":"charon_scalar_fixture::does_not_exist","message":"requested root `charon_scalar_fixture::does_not_exist` is not present in provenance `selection.start_from`","reason":"root_selection_mismatch","source":null,"stage":"validate"}
@@ -77,8 +82,8 @@ Diagnostic fields:
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `stage` | `string` | `"cli"`, `"intake"`, `"validate"`, or `"translate"` |
-| `reason` | `string` | CLI: `"invalid_arguments"`, `"empty_selection"`, `"destination_exists"`; Intake: `"missing_input"`, `"invalid_input"`, `"unreadable_input"`, `"file_too_large"`, `"nesting_depth_exceeded"`, `"invalid_json"`; Validate: `"unsupported_charon_version"`, `"unsupported_schema_version"`, `"unsupported_representation"`, `"unstructured_llbc_unsupported"`, `"unsupported_dedup_encoding"`, `"llbc_has_errors"`, `"invalid_llbc_structure"`, `"invalid_provenance_record"`, `"missing_target_info"`, `"digest_mismatch"`, `"target_mismatch"`, `"pointer_width_mismatch"`, `"overflow_mode_mismatch"`, `"runtime_checks_mismatch"`, `"root_selection_mismatch"`; Translate: `"not_implemented"` |
+| `stage` | `string` | `"cli"`, `"intake"`, `"validate"`, `"index"`, or `"translate"` |
+| `reason` | `string` | CLI: `"invalid_arguments"`, `"empty_selection"`, `"destination_exists"`; Intake: `"missing_input"`, `"invalid_input"`, `"unreadable_input"`, `"file_too_large"`, `"nesting_depth_exceeded"`, `"invalid_json"`; Validate: `"unsupported_charon_version"`, `"unsupported_schema_version"`, `"unsupported_representation"`, `"unstructured_llbc_unsupported"`, `"unsupported_dedup_encoding"`, `"llbc_has_errors"`, `"invalid_llbc_structure"`, `"invalid_provenance_record"`, `"missing_target_info"`, `"digest_mismatch"`, `"target_mismatch"`, `"pointer_width_mismatch"`, `"overflow_mode_mismatch"`, `"runtime_checks_mismatch"`, `"root_selection_mismatch"`; Index: `"unknown_root"`, `"ambiguous_root"`, `"dangling_id"`, `"duplicate_identity"`; Translate: `"not_implemented"` |
 | `item` | `string \| null` | Selected root item (or offending token) when applicable |
 | `source` | `{"file": string, "line": int, "column": int} \| null` | Optional source location (populated for `invalid_json` and `nesting_depth_exceeded`) |
 | `message` | `string` | Human-readable explanation |
@@ -104,4 +109,7 @@ fsh tools/charon-import/tests/smoke.fab
 
 # Offline validation suite (18 cases covering all Issue #439 checks)
 fsh tools/charon-import/tests/validate_test.fab
+
+# Offline declaration indexing suite (5 suites covering all Issue #440 checks)
+fsh tools/charon-import/tests/index_test.fab
 ```
