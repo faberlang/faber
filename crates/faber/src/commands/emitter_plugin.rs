@@ -372,17 +372,11 @@ pub(crate) fn emit(
     library_home: Option<&Path>,
     package: bool,
     emit_library: bool,
-    no_ir_cache: bool,
+    cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> Result<(), Failure> {
     let canonical = canonical_external_target(target);
     let air_library = emit_library && canonical == "stablehlo" && !package;
     let retain_package = package || (canonical == "sexp" && input != "-");
-    let cache_mode = if no_ir_cache {
-        super::ir_cache_driver::ir_cache_requested_from_env()
-            .then_some(radix::program::ir_cache::CacheControlMode::Bypass)
-    } else {
-        super::ir_cache_driver::active_cache_mode_from_env()
-    };
     let deferred_preflight = match cache_mode {
         Some(radix::program::ir_cache::CacheControlMode::Enabled)
             if super::ir_cache_driver::is_v1_route_candidate(
@@ -430,6 +424,7 @@ pub(crate) fn emit(
             rational: preflight.rational,
             preflight_package: preflight.package,
             deferred_preflight,
+            cache_mode,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
@@ -488,6 +483,7 @@ pub(crate) fn emit_cache(
             rational: preflight.rational,
             preflight_package: None,
             deferred_preflight: None,
+            cache_mode: None,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
@@ -515,6 +511,7 @@ pub(crate) fn emit_cache_with(
             rational: None,
             preflight_package: None,
             deferred_preflight: None,
+            cache_mode: None,
         },
         |_| true,
         prepare,
@@ -534,6 +531,7 @@ struct EmitRequest<'a> {
     rational: Option<radix_codegen_shared::CodegenError>,
     preflight_package: Option<super::emitter_package::AnalyzedPreflightPackage>,
     deferred_preflight: Option<radix::program::ir_cache::PackageRouteKind>,
+    cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 }
 
 struct PreparedCacheTarget {
@@ -769,6 +767,7 @@ fn emit_with_mode_checked(
             rational,
             preflight_package: None,
             deferred_preflight: None,
+            cache_mode: None,
         },
         tier_available,
         prepare,
@@ -1024,6 +1023,7 @@ fn emit_with_artifact(
         rational,
         preflight_package,
         deferred_preflight,
+        cache_mode,
     } = request;
     let target = canonical_external_target(target);
     let path = discover(target)
@@ -1625,7 +1625,11 @@ fn emit_with_artifact(
 
     #[cfg(feature = "hir-fhir")]
     let wasm_fragment_cache_dir = deferred_preflight
-        .filter(|_| caps.package_module_digests && input != "-")
+        .filter(|_| {
+            cache_mode == Some(radix::program::ir_cache::CacheControlMode::Enabled)
+                && caps.package_module_digests
+                && input != "-"
+        })
         .and_then(|_| output_cache_context.as_ref())
         .and_then(|(emitter_sha256, _)| {
             let input_path = faber_cli::package::absolutize_path(Path::new(input));
@@ -1643,6 +1647,11 @@ fn emit_with_artifact(
         command.env("FABER_WASM_FRAGMENT_CACHE_DIR", dir);
     } else {
         command.env_remove("FABER_WASM_FRAGMENT_CACHE_DIR");
+        command.env_remove("FABER_WASM_FRAGMENT_STATS_FILE");
+    }
+    if cache_mode == Some(radix::program::ir_cache::CacheControlMode::Bypass) {
+        command.env_remove(faber_cli::package::ir_cache_control::IR_CACHE_ENV_VAR);
+        command.env(radix::program::ir_cache::IR_CACHE_BYPASS_ENV_VAR, "1");
     }
     command.arg(verb);
     if emit_library && caps.supports_emit_library && build_dir.is_none() {
@@ -1723,14 +1732,21 @@ fn emit_with_artifact(
                 })?;
         #[cfg(feature = "hir-fhir")]
         {
-            let published_ir = if let (Some((route, capture)), Some(transport)) =
-                (cold_cache_capture.as_ref(), package_transport.as_ref())
-            {
+            let published_ir = if let (
+                Some(active_mode @ radix::program::ir_cache::CacheControlMode::Enabled),
+                Some((route, capture)),
+                Some(transport),
+            ) = (
+                cache_mode,
+                cold_cache_capture.as_ref(),
+                package_transport.as_ref(),
+            ) {
                 super::ir_cache_driver::publish_after_cold_prepare_with_key(
                     transport.dir(),
                     *route,
                     &caps,
                     capture,
+                    active_mode,
                 )
             } else {
                 l2_output_publish_target
@@ -1741,7 +1757,7 @@ fn emit_with_artifact(
                     .ok()
                     .as_ref()
                     == Some(&emitter_sha256)
-                && radix::program::ir_cache::CacheControlMode::from_env().allows_write()
+                && cache_mode.is_some_and(radix::program::ir_cache::CacheControlMode::allows_write)
                 && let Ok(output_key) = super::ir_cache_output::EmittedOutputKey::compute(
                     exact_key.derivation_digest,
                     emitter_sha256,
@@ -1831,14 +1847,21 @@ fn emit_with_artifact(
     }
     #[cfg(feature = "hir-fhir")]
     let pending_output_publish = {
-        let published_ir = if let (Some((route, capture)), Some(transport)) =
-            (cold_cache_capture.as_ref(), package_transport.as_ref())
-        {
+        let published_ir = if let (
+            Some(active_mode @ radix::program::ir_cache::CacheControlMode::Enabled),
+            Some((route, capture)),
+            Some(transport),
+        ) = (
+            cache_mode,
+            cold_cache_capture.as_ref(),
+            package_transport.as_ref(),
+        ) {
             super::ir_cache_driver::publish_after_cold_prepare_with_key(
                 transport.dir(),
                 *route,
                 &caps,
                 capture,
+                active_mode,
             )
         } else {
             l2_output_publish_target
@@ -1849,7 +1872,7 @@ fn emit_with_artifact(
                 .ok()
                 .as_ref()
                 == Some(&emitter_sha256)
-            && radix::program::ir_cache::CacheControlMode::from_env().allows_write()
+            && cache_mode.is_some_and(radix::program::ir_cache::CacheControlMode::allows_write)
             && let Ok(output_key) = super::ir_cache_output::EmittedOutputKey::compute(
                 exact_key.derivation_digest,
                 emitter_sha256,
@@ -1948,7 +1971,10 @@ fn refuse(message: &str) -> ! {
 /// request, including its failure exit. Options the external route cannot honor are refused
 /// explicitly rather than silently dropped, so a plugin request never loses policy the user
 /// asked for.
-pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
+pub(crate) fn dispatch_emit(
+    args: &crate::cli::EmitArgs,
+    cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) -> ! {
     let target = &args.target;
     phase_counts::begin_from_env(
         if args.cache { "emit-cache" } else { "emit" },
@@ -2059,7 +2085,7 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
         args.library.library_home.as_deref(),
         package,
         args.emit_library,
-        args.no_ir_cache,
+        cache_mode,
     ) {
         failure.report();
         exit_with(failure.status);
@@ -2074,7 +2100,10 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
 }
 
 /// Build a source file or package with an external emitter that advertises support.
-pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
+pub(crate) fn dispatch_build(
+    args: &crate::cli::BuildArgs,
+    cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) -> ! {
     phase_counts::begin_from_env(
         "build",
         canonical_external_target(args.target.as_deref().unwrap_or("")),
@@ -2150,7 +2179,7 @@ pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
         package,
         args.library.library_home.as_deref(),
         false,
-        args.no_ir_cache,
+        cache_mode,
     );
     match result {
         Ok(path) => {
@@ -2196,16 +2225,10 @@ pub(super) fn external_build(
     package: bool,
     library_home: Option<&Path>,
     runnable: bool,
-    no_ir_cache: bool,
+    cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> Result<PathBuf, Failure> {
     let canonical = canonical_external_target(target);
     let retain_package = package || (canonical == "sexp" && input != "-");
-    let cache_mode = if no_ir_cache {
-        super::ir_cache_driver::ir_cache_requested_from_env()
-            .then_some(radix::program::ir_cache::CacheControlMode::Bypass)
-    } else {
-        super::ir_cache_driver::active_cache_mode_from_env()
-    };
     let deferred_preflight = match cache_mode {
         Some(radix::program::ir_cache::CacheControlMode::Enabled)
             if super::ir_cache_driver::is_v1_route_candidate(
@@ -2265,6 +2288,7 @@ pub(super) fn external_build(
             rational: preflight.rational,
             preflight_package: preflight.package,
             deferred_preflight,
+            cache_mode,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
@@ -2363,7 +2387,12 @@ fn python_interpreter() -> PathBuf {
     )
 }
 
-pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, input: &Path) -> ! {
+pub(crate) fn dispatch_external_run(
+    target: &str,
+    args: &crate::cli::RunArgs,
+    input: &Path,
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) -> ! {
     phase_counts::begin_from_env("run", canonical_external_target(target));
     let label = match target {
         "go" => "Go",
@@ -2485,7 +2514,7 @@ pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, in
         package,
         args.library.library_home.as_deref(),
         true,
-        false,
+        ir_cache_mode,
     );
     let artifact = match artifact {
         Ok(artifact) => artifact,

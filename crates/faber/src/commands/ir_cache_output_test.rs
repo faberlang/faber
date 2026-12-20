@@ -10,6 +10,7 @@ use super::ir_cache_output::{
     publish_emitted_output, try_load_verified_output,
 };
 use super::{emitter_plugin, ir_cache_driver, phase_counts};
+use radix::program::ir_cache::CacheControlMode;
 
 fn base_options() -> OutputTargetOptions {
     OutputTargetOptions {
@@ -548,7 +549,7 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     // Default (FABER_IR_CACHE unset): must not create cache store.
     let out0 = dir.path().join("out0");
     let (res0, _) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out0, true, None, false, false)
+        emitter_plugin::external_build("wasm", pkg_str, &out0, true, None, false, None)
     });
     let wasm0 = std::fs::read(res0.expect("default build")).unwrap();
     assert!(!store_root.exists());
@@ -560,7 +561,15 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     // Run 1: cold cache miss -> analyzes, launches emitter once, publishes IR + output cache.
     let out1 = dir.path().join("out1");
     let (res1, rep1) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out1, true, None, false, false)
+        emitter_plugin::external_build(
+            "wasm",
+            pkg_str,
+            &out1,
+            true,
+            None,
+            false,
+            Some(CacheControlMode::Enabled),
+        )
     });
     let wasm1 = std::fs::read(res1.expect("cold cached build")).unwrap();
     assert_eq!(wasm1, wasm0);
@@ -575,7 +584,15 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     // Run 2: warm no-op to a fresh out-dir -> 0 emitter spawns, 0 analyses, 0 transport staging.
     let out2 = dir.path().join("out2");
     let (res2, rep2) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out2, true, None, false, false)
+        emitter_plugin::external_build(
+            "wasm",
+            pkg_str,
+            &out2,
+            true,
+            None,
+            false,
+            Some(CacheControlMode::Enabled),
+        )
     });
     let wasm2 = std::fs::read(res2.expect("warm cached build")).unwrap();
     assert_eq!(wasm2, wasm1);
@@ -590,7 +607,15 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     // Run 3: --no-ir-cache bypasses cache completely even with FABER_IR_CACHE=1.
     let out3 = dir.path().join("out3");
     let (res3, rep3) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out3, true, None, false, true)
+        emitter_plugin::external_build(
+            "wasm",
+            pkg_str,
+            &out3,
+            true,
+            None,
+            false,
+            Some(CacheControlMode::Bypass),
+        )
     });
     assert_eq!(
         std::fs::read(res3.expect("--no-ir-cache build")).unwrap(),
@@ -613,7 +638,15 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
 
     let out4 = dir.path().join("out4");
     let (res4, rep4) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out4, true, None, false, false)
+        emitter_plugin::external_build(
+            "wasm",
+            pkg_str,
+            &out4,
+            true,
+            None,
+            false,
+            Some(CacheControlMode::Enabled),
+        )
     });
     assert_eq!(
         std::fs::read(res4.expect("corrupt-blob recovery")).unwrap(),
@@ -625,7 +658,15 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     // Run 5: recovered cache hits again with 0 emitter launches.
     let out5 = dir.path().join("out5");
     let (res5, rep5) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out5, true, None, false, false)
+        emitter_plugin::external_build(
+            "wasm",
+            pkg_str,
+            &out5,
+            true,
+            None,
+            false,
+            Some(CacheControlMode::Enabled),
+        )
     });
     assert_eq!(
         std::fs::read(res5.expect("post-recovery warm hit")).unwrap(),
@@ -639,7 +680,15 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     std::fs::rename(&target_blob, &displaced).unwrap();
     let out6 = dir.path().join("out6");
     let (res6, rep6) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out6, true, None, false, false)
+        emitter_plugin::external_build(
+            "wasm",
+            pkg_str,
+            &out6,
+            true,
+            None,
+            false,
+            Some(CacheControlMode::Enabled),
+        )
     });
     assert_eq!(
         std::fs::read(res6.expect("missing-blob recovery")).unwrap(),
@@ -652,7 +701,15 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     write_mock_wasm_emitter(&bin_dir, &launch_log, "v2");
     let out7 = dir.path().join("out7");
     let (res7, rep7) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out7, true, None, false, false)
+        emitter_plugin::external_build(
+            "wasm",
+            pkg_str,
+            &out7,
+            true,
+            None,
+            false,
+            Some(CacheControlMode::Enabled),
+        )
     });
     let wasm_v2 = std::fs::read(res7.expect("emitter binary changed build")).unwrap();
     assert_ne!(wasm_v2, wasm1);
@@ -663,7 +720,15 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     // Run 8: warm repeat with v2 emitter hits with 0 launches and returns v2 bytes.
     let out8 = dir.path().join("out8");
     let (res8, rep8) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out8, true, None, false, false)
+        emitter_plugin::external_build(
+            "wasm",
+            pkg_str,
+            &out8,
+            true,
+            None,
+            false,
+            Some(CacheControlMode::Enabled),
+        )
     });
     assert_eq!(std::fs::read(res8.expect("v2 warm hit")).unwrap(), wasm_v2);
     assert_eq!(rep8.plugin.launches, 0);
@@ -680,7 +745,7 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
             None,
             true,
             false,
-            false,
+            Some(CacheControlMode::Enabled),
         )
     });
     assert!(res9.is_ok());
@@ -695,7 +760,15 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     .unwrap();
     let out10 = dir.path().join("out10");
     let (res10, rep10) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out10, true, None, false, false)
+        emitter_plugin::external_build(
+            "wasm",
+            pkg_str,
+            &out10,
+            true,
+            None,
+            false,
+            Some(CacheControlMode::Enabled),
+        )
     });
     assert!(res10.is_ok());
     assert_eq!(rep10.plugin.launches, 1);

@@ -89,6 +89,8 @@ pub(crate) mod embedded_runtime;
 mod fhir;
 /// GitHub source package downloads.
 pub mod github_install;
+/// Single-dispatch CLI control mode resolution for the opt-in local IR cache.
+pub mod ir_cache_control;
 #[cfg(all(feature = "run", feature = "kir"))]
 /// Compile-only KIR emission for built-in target profiles.
 pub mod kir_document;
@@ -137,6 +139,9 @@ pub use binding::{
 };
 /// Staged WebAssembly browser product builder owned by `browser_wasm`.
 pub use browser_wasm::{WasmBrowserProductBuild, build_wasm_browser_product};
+#[cfg(feature = "mir-clif")]
+#[doc(hidden)]
+pub use clif_build::take_last_host_mir_cache_hits;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 /// Forked per-case JIT execution of `faber test`, owned by `clif_cases`.
 pub use clif_cases::{

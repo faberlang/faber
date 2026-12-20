@@ -29,6 +29,7 @@ import json
 import os
 import pathlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,8 @@ CACHE_REL_ROOT = d5.CACHE_REL_ROOT
 PHASE_COUNTS_ENV = d5.PHASE_COUNTS_ENV
 IR_CACHE_ENV = d5.IR_CACHE_ENV
 IR_CACHE_BYPASS_ENV = d5.IR_CACHE_BYPASS_ENV
+INTERNAL_MAX_BYTES_ENV = "FABER_INTERNAL_TEST_IR_CACHE_MAX_BYTES"
+FRAGMENT_STATS_ENV = "FABER_WASM_FRAGMENT_STATS_FILE"
 
 SAMPLE_SIG_PAYLOAD = (
     'version = 1\nkey = "n4-gate-test-key"\nrole = "publisher"\n'
@@ -244,6 +247,39 @@ def _phase_metrics(phases: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _snapshot_output_tree(out_dir: pathlib.Path) -> dict[str, tuple[str, int]]:
+    """Capture relative path -> (sha256, POSIX permission mode) for all files under `out_dir`."""
+    snap: dict[str, tuple[str, int]] = {}
+    if not out_dir.exists():
+        return snap
+    for root, dirs, files in os.walk(out_dir):
+        dirs.sort()
+        for name in sorted(files):
+            fp = pathlib.Path(root) / name
+            rel = fp.relative_to(out_dir).as_posix()
+            mode = stat.S_IMODE(os.lstat(fp).st_mode)
+            if fp.is_symlink():
+                snap[rel] = (f"symlink:{os.readlink(fp)}", mode)
+            else:
+                snap[rel] = (_sha256_bytes(fp.read_bytes()), mode)
+    return snap
+
+
+def _ref_cache_clean(ref_pkg: pathlib.Path | None, ref_phases: dict[str, Any]) -> bool:
+    """Assert forced `--no-ir-cache` oracle performed zero cache operations and created no store."""
+    if ref_pkg is not None and (ref_pkg / CACHE_REL_ROOT).exists():
+        return False
+    m = _phase_metrics(ref_phases)
+    return (
+        m["exact_hits"] == 0
+        and m["skipped"] == 0
+        and m["reloaded"] == 0
+        and m["reused"] == 0
+        and m["generations_published"] == 0
+        and m["blobs_written"] == 0
+    )
+
+
 def _find_first_wasm(out_dir: pathlib.Path) -> pathlib.Path | None:
     if not out_dir.exists():
         return None
@@ -308,6 +344,44 @@ def _make_multi_cmd_pkg(root: pathlib.Path) -> pathlib.Path:
     return pkg
 
 
+def _make_eligible_kir_pkg(root: pathlib.Path) -> pathlib.Path:
+    """Create the eligible `repeat_hit_demo` KIR package matching `kir_document_test.rs`."""
+    pkg = root / "kir_eligible_pkg"
+    _write_text(
+        pkg / "faber.toml",
+        '[package]\nname = "repeat_hit_demo"\nversion = "0.1.0"\n'
+        '[paths]\nsource = "src"\nentry = "main.fab"\n'
+        '[locale]\nlocale = "en"\n',
+    )
+    _write_text(
+        pkg / "src" / "helpers.fab",
+        "@ public\nfn shared_scale(f32 hi) → f32 ∴ (hi * hi) / hi\n",
+    )
+    _write_text(
+        pkg / "src" / "main.fab",
+        "+++ toml\nlocale = \"en\"\n+++ faber\n\n"
+        'import from "./helpers" let helpers\n\n'
+        "@ public\n"
+        "kernel fill<size N>(mut tensor<f32, [N]> out) → void {\n"
+        "    for from out at [i] thread lane let old {\n"
+        "        out[[i]] ← ((i + 1) ↦ f32)\n"
+        "    }\n"
+        "}\n\n"
+        "main {\n"
+        "    let f32 hi ← 1.0e20\n"
+        "    let f32 ? ← helpers.shared_scale(hi)\n"
+        "    do eligible {\n"
+        "        let f32 ? ← helpers.shared_scale(hi)\n"
+        "    }\n"
+        "    let size N ← 4\n"
+        "    mut tensor<f32, [size N]> out ← tf32[size N] {}\n"
+        "    fill(mut out)\n"
+        "    let f32 ? ← out[[0]]\n"
+        "}\n",
+    )
+    return pkg
+
+
 def _make_signed_doc(unsigned: str, digest_override: str | None = None) -> str:
     digest = digest_override if digest_override is not None else _sha256_bytes(unsigned.encode("utf-8"))
     return f"{unsigned}\n+++ signature ed25519 sha256:{digest}\n{SAMPLE_SIG_PAYLOAD}"
@@ -319,6 +393,7 @@ def _run_section_opt_in_and_routes(
     tmp: pathlib.Path,
     home_dir: pathlib.Path,
     kir_fixture: pathlib.Path | None,
+    require_lir: bool,
 ) -> tuple[list[dict[str, Any]], int]:
     results: list[dict[str, Any]] = []
     false_hits = 0
@@ -368,31 +443,53 @@ def _run_section_opt_in_and_routes(
         if (ref_pkg / CACHE_REL_ROOT).exists():
             shutil.rmtree(ref_pkg / CACHE_REL_ROOT)
 
+        ref_args = args_fn(ref_vendor, ref_pkg, ref_out)
+        if "--no-ir-cache" not in ref_args:
+            ref_args = [*ref_args, "--no-ir-cache"]
         cand = _measure_cmd(
             faber_bin, args_fn(cand_vendor, cand_pkg, cand_out), cand_pkg, home_dir, env_extra, phase_cand
         )
         ref = _measure_cmd(
-            faber_bin, args_fn(ref_vendor, ref_pkg, ref_out), ref_pkg, home_dir, {}, phase_ref
+            faber_bin, ref_args, ref_pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_ref
         )
         m = _phase_metrics(cand["phases"])
+        rm = _phase_metrics(ref["phases"])
+        ref_clean = _ref_cache_clean(ref_pkg, ref["phases"])
         cand_wasm = _find_first_wasm(cand_out) if expect_wasm else None
         ref_wasm = _find_first_wasm(ref_out) if expect_wasm else None
         cand_sha = _sha256_file(cand_wasm) if cand_wasm else None
         ref_sha = _sha256_file(ref_wasm) if ref_wasm else None
+        cand_tree = _snapshot_output_tree(cand_out)
+        ref_tree = _snapshot_output_tree(ref_out)
         nc = _norm_text(cand["stderr"], [(cand_root, "<ROOT>"), (cand_out, "<OUT>")])
         nr = _norm_text(ref["stderr"], [(ref_root, "<ROOT>"), (ref_out, "<OUT>")])
+        co = _norm_text(cand["stdout"], [(cand_root, "<ROOT>"), (cand_out, "<OUT>")])
+        ro = _norm_text(ref["stdout"], [(ref_root, "<ROOT>"), (ref_out, "<OUT>")])
         exit_match = cand["exit_code"] == ref["exit_code"]
         wasm_match = (not expect_wasm) or (cand_sha is not None and cand_sha == ref_sha)
+        tree_match = (not expect_wasm) or (cand_tree == ref_tree)
+        stdout_match = co == ro
         diag_match = nc == nr
         hit_ok = expect_exact_hit is None or (m["exact_hits"] > 0) == expect_exact_hit
         plugin_ok = expect_plugin_launches is None or m["plugin_launches"] == expect_plugin_launches
         exit_ok = expect_exit is None or cand["exit_code"] == expect_exit
         fh = (m["exact_hits"] > 0 or m["skipped"] > 0 or m["reloaded"] > 0) and (
-            not exit_match or not wasm_match or not diag_match
+            not exit_match or not wasm_match or not tree_match or not stdout_match or not diag_match
         )
         if fh:
             false_hits += 1
-        ok = exit_match and wasm_match and diag_match and hit_ok and plugin_ok and exit_ok and not fh
+        ok = (
+            exit_match
+            and wasm_match
+            and tree_match
+            and stdout_match
+            and diag_match
+            and hit_ok
+            and plugin_ok
+            and exit_ok
+            and ref_clean
+            and not fh
+        )
         entry: dict[str, Any] = {
             "name": name,
             "route": route,
@@ -400,14 +497,19 @@ def _run_section_opt_in_and_routes(
             "false_hit": fh,
             "cand_exit": cand["exit_code"],
             "ref_exit": ref["exit_code"],
+            "ref_cache_clean": ref_clean,
             "wasm_match": wasm_match,
+            "tree_match": tree_match,
+            "stdout_match": stdout_match,
             "wasm_sha12": cand_sha[:12] if cand_sha else None,
+            "ref_wasm_sha12": ref_sha[:12] if ref_sha else None,
             "diag_match": diag_match,
             "elapsed_s": cand["elapsed_s"],
             "ref_elapsed_s": ref["elapsed_s"],
             "rss_mib": cand["rss_mib"],
             "ref_rss_mib": ref["rss_mib"],
             "metrics": m,
+            "ref_metrics": rm,
         }
         if not ok:
             entry["cand_stderr"] = nc
@@ -428,21 +530,41 @@ def _run_section_opt_in_and_routes(
         opt_in["ok"] = False
 
     # Wasm build matrix: cold, warm (L1 0 plugin launches), leaf, mid, root, revert, revert warm
-    run_wasm_step("wasm_build_cold", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_plugin_launches=1, expect_exit=0)
+    cold_entry = run_wasm_step("wasm_build_cold", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_plugin_launches=1, expect_exit=0)
+    baseline_sha = cold_entry["ref_wasm_sha12"]
     run_wasm_step("wasm_build_warm_noop", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
 
     leaf_orig = orig_sources[leaf_rel]
-    leaf_edit = leaf_orig.replace("return 13", "return 14", 1) if "return 13" in leaf_orig else leaf_orig + "\n# leaf edit\n"
+    if "return 13" not in leaf_orig:
+        raise RuntimeError(f"cannot apply semantic leaf edit to {leaf_rel}")
+    leaf_edit = leaf_orig.replace("return 13", "return 14", 1)
     _write_text(cand_pkg / leaf_rel, leaf_edit)
-    run_wasm_step("wasm_build_leaf_edit", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
+    leaf_entry = run_wasm_step("wasm_build_leaf_edit", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
+    leaf_sha = leaf_entry["ref_wasm_sha12"]
+    leaf_entry["oracle_output_changed"] = leaf_sha != baseline_sha
+    if not leaf_entry["oracle_output_changed"]:
+        leaf_entry["ok"] = False
 
     helper_orig = orig_sources[helper_rel]
-    _write_text(cand_pkg / helper_rel, helper_orig + "\n# mid edit\n")
-    run_wasm_step("wasm_build_mid_edit", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
+    if "helper_leaf.leaf_base(0)" not in helper_orig:
+        raise RuntimeError(f"cannot apply semantic mid edit to {helper_rel}")
+    helper_edit = helper_orig.replace("helper_leaf.leaf_base(0)", "helper_leaf.leaf_base(0) + 1", 1)
+    _write_text(cand_pkg / helper_rel, helper_edit)
+    mid_entry = run_wasm_step("wasm_build_mid_edit", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
+    mid_sha = mid_entry["ref_wasm_sha12"]
+    mid_entry["oracle_output_changed"] = mid_sha != leaf_sha
+    if not mid_entry["oracle_output_changed"]:
+        mid_entry["ok"] = False
 
     main_orig = orig_sources[main_rel]
-    _write_text(cand_pkg / main_rel, main_orig + "\n# root edit\n")
-    run_wasm_step("wasm_build_root_edit", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
+    if 'console.out ⇇ "§\\n"(total)' not in main_orig:
+        raise RuntimeError(f"cannot apply semantic root edit to {main_rel}")
+    main_edit = main_orig.replace('console.out ⇇ "§\\n"(total)', 'console.out ⇇ "§\\n"(total + 5)', 1)
+    _write_text(cand_pkg / main_rel, main_edit)
+    root_entry = run_wasm_step("wasm_build_root_edit", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
+    root_entry["oracle_output_changed"] = root_entry["ref_wasm_sha12"] != mid_sha
+    if not root_entry["oracle_output_changed"]:
+        root_entry["ok"] = False
 
     _write_text(cand_pkg / leaf_rel, leaf_orig)
     _write_text(cand_pkg / helper_rel, helper_orig)
@@ -501,7 +623,12 @@ def _run_section_opt_in_and_routes(
             shutil.rmtree(ref_pkg / CACHE_REL_ROOT)
         return ref_pkg
 
-    def run_clif_step(name: str, env_extra: dict[str, str], expected_stdout: str) -> None:
+    def run_clif_step(
+        name: str,
+        env_extra: dict[str, str],
+        expected_stdout: str,
+        expect_exact_hit: bool | None = None,
+    ) -> None:
         nonlocal false_hits
         out_c = tmp / "clif_c_out"
         out_r = tmp / "clif_r_out"
@@ -511,7 +638,7 @@ def _run_section_opt_in_and_routes(
             d.mkdir(parents=True)
         ref_pkg = sync_mc_ref()
         cand = _measure_cmd(faber_bin, ["build", "-t", "clif", "-o", str(out_c), str(mc_pkg)], mc_pkg, home_dir, env_extra, phase_cand)
-        ref = _measure_cmd(faber_bin, ["build", "-t", "clif", "-o", str(out_r), str(ref_pkg)], ref_pkg, home_dir, {}, phase_ref)
+        ref = _measure_cmd(faber_bin, ["build", "-t", "clif", "-o", str(out_r), str(ref_pkg), "--no-ir-cache"], ref_pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_ref)
         exe_c = out_c / "n4_multicmd"
         exe_r = out_r / "n4_multicmd"
         run_c = subprocess.run([str(exe_c)], capture_output=True, text=True, timeout=30) if exe_c.is_file() else None
@@ -522,45 +649,71 @@ def _run_section_opt_in_and_routes(
             and run_c.returncode == run_r.returncode == 0
             and run_c.stdout == run_r.stdout == expected_stdout
         )
+        c_tree = _snapshot_output_tree(out_c)
+        r_tree = _snapshot_output_tree(out_r)
+        tree_keys_match = sorted(c_tree.keys()) == sorted(r_tree.keys()) and all(
+            c_tree[k][1] == r_tree[k][1] for k in c_tree
+        )
+        c_err = _norm_text(cand["stderr"], [(mc_root, "<ROOT>"), (out_c, "<OUT>")])
+        r_err = _norm_text(ref["stderr"], [(mc_ref_root, "<ROOT>"), (out_r, "<OUT>")])
+        diag_match = c_err == r_err
         m = _phase_metrics(cand["phases"])
+        rm = _phase_metrics(ref["phases"])
+        ref_clean = _ref_cache_clean(ref_pkg, ref["phases"])
         exit_match = cand["exit_code"] == ref["exit_code"] == 0
-        ok = exit_match and out_match
-        if not ok and m["exact_hits"] > 0:
+        hit_ok = expect_exact_hit is None or (m["exact_hits"] > 0) == expect_exact_hit
+        fh = (m["exact_hits"] > 0 or m["skipped"] > 0 or m["reloaded"] > 0) and (
+            not exit_match or not out_match or not tree_keys_match or not diag_match
+        )
+        if fh:
             false_hits += 1
+        ok = exit_match and out_match and tree_keys_match and diag_match and hit_ok and ref_clean and not fh
         results.append({
             "name": name,
             "route": "build-clif",
             "ok": ok,
-            "false_hit": False,
+            "false_hit": fh,
             "cand_exit": cand["exit_code"],
             "ref_exit": ref["exit_code"],
+            "ref_cache_clean": ref_clean,
             "stdout_match": out_match,
+            "tree_modes_match": tree_keys_match,
+            "diag_match": diag_match,
             "elapsed_s": cand["elapsed_s"],
             "ref_elapsed_s": ref["elapsed_s"],
             "rss_mib": cand["rss_mib"],
             "ref_rss_mib": ref["rss_mib"],
             "metrics": m,
+            "ref_metrics": rm,
         })
 
     # Opt-in unset check on clif
-    run_clif_step("clif_opt_in_unset", {}, "37\n")
+    run_clif_step("clif_opt_in_unset", {}, "37\n", expect_exact_hit=False)
     clif_unset_created = (mc_pkg / CACHE_REL_ROOT).exists()
     if clif_unset_created:
         results[-1]["ok"] = False
         results[-1]["store_created"] = True
 
-    run_clif_step("clif_cold", {IR_CACHE_ENV: "1"}, "37\n")
-    run_clif_step("clif_warm_noop", {IR_CACHE_ENV: "1"}, "37\n")
+    run_clif_step("clif_cold", {IR_CACHE_ENV: "1"}, "37\n", expect_exact_hit=False)
+    run_clif_step("clif_warm_noop", {IR_CACHE_ENV: "1"}, "37\n", expect_exact_hit=True)
     _write_text(mc_pkg / "src/math.fab", mc_math_edit)
-    run_clif_step("clif_leaf_edit", {IR_CACHE_ENV: "1"}, "38\n")
+    run_clif_step("clif_leaf_edit", {IR_CACHE_ENV: "1"}, "38\n", expect_exact_hit=False)
     _write_text(mc_pkg / "src/math.fab", mc_math_orig)
-    run_clif_step("clif_revert", {IR_CACHE_ENV: "1"}, "37\n")
+    run_clif_step("clif_revert", {IR_CACHE_ENV: "1"}, "37\n", expect_exact_hit=False)
+    run_clif_step("clif_revert_warm", {IR_CACHE_ENV: "1"}, "37\n", expect_exact_hit=True)
 
-    def run_cmd_step(name: str, route: str, args_fn: Any, env_extra: dict[str, str], normalize_json: bool = False) -> dict[str, Any]:
+    def run_cmd_step(
+        name: str,
+        route: str,
+        args_fn: Any,
+        env_extra: dict[str, str],
+        normalize_json: bool = False,
+        expect_exact_hit: bool | None = None,
+    ) -> dict[str, Any]:
         nonlocal false_hits
         ref_pkg = sync_mc_ref()
         cand = _measure_cmd(faber_bin, args_fn(mc_pkg), mc_pkg, home_dir, env_extra, phase_cand)
-        ref = _measure_cmd(faber_bin, args_fn(ref_pkg), ref_pkg, home_dir, {}, phase_ref)
+        ref = _measure_cmd(faber_bin, [*args_fn(ref_pkg), "--no-ir-cache"], ref_pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_ref)
         c_out = (
             _norm_text(_norm_test_json(cand["stdout"]), [(mc_root, "<ROOT>")])
             if normalize_json
@@ -574,13 +727,16 @@ def _run_section_opt_in_and_routes(
         c_err = _norm_text(cand["stderr"], [(mc_root, "<ROOT>")])
         r_err = _norm_text(ref["stderr"], [(mc_ref_root, "<ROOT>")])
         m = _phase_metrics(cand["phases"])
+        rm = _phase_metrics(ref["phases"])
+        ref_clean = _ref_cache_clean(ref_pkg, ref["phases"])
         exit_match = cand["exit_code"] == ref["exit_code"]
         out_match = c_out == r_out
         err_match = c_err == r_err
+        hit_ok = expect_exact_hit is None or (m["exact_hits"] > 0) == expect_exact_hit
         fh = m["exact_hits"] > 0 and (not exit_match or not out_match or not err_match)
         if fh:
             false_hits += 1
-        ok = exit_match and out_match and err_match and not fh
+        ok = exit_match and out_match and err_match and hit_ok and ref_clean and not fh
         entry: dict[str, Any] = {
             "name": name,
             "route": route,
@@ -588,6 +744,7 @@ def _run_section_opt_in_and_routes(
             "false_hit": fh,
             "cand_exit": cand["exit_code"],
             "ref_exit": ref["exit_code"],
+            "ref_cache_clean": ref_clean,
             "stdout_match": out_match,
             "stderr_match": err_match,
             "elapsed_s": cand["elapsed_s"],
@@ -595,6 +752,7 @@ def _run_section_opt_in_and_routes(
             "rss_mib": cand["rss_mib"],
             "ref_rss_mib": ref["rss_mib"],
             "metrics": m,
+            "ref_metrics": rm,
         }
         if not ok:
             entry["cand_stdout"] = c_out
@@ -605,24 +763,24 @@ def _run_section_opt_in_and_routes(
         return entry
 
     # Test matrix (isolated ir/v1/test)
-    run_cmd_step("test_cold", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True)
-    run_cmd_step("test_warm_noop", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True)
+    run_cmd_step("test_cold", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True, expect_exact_hit=False)
+    run_cmd_step("test_warm_noop", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True, expect_exact_hit=True)
     _write_text(mc_pkg / "src/math.fab", mc_math_edit)
     _write_text(mc_pkg / "src/math.proba", mc_proba_edit)
-    run_cmd_step("test_source_and_proba_edit", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True)
+    run_cmd_step("test_source_and_proba_edit", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True, expect_exact_hit=False)
     _write_text(mc_pkg / "src/math.fab", mc_math_orig)
     _write_text(mc_pkg / "src/math.proba", mc_proba_orig)
-    run_cmd_step("test_revert", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True)
+    run_cmd_step("test_revert", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True, expect_exact_hit=False)
 
     # Run matrix
-    run_cmd_step("run_cold", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"})
-    run_cmd_step("run_warm_noop", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"})
+    run_cmd_step("run_cold", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"}, expect_exact_hit=False)
+    run_cmd_step("run_warm_noop", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"}, expect_exact_hit=True)
     _write_text(mc_pkg / "src/math.fab", mc_math_edit)
-    run_cmd_step("run_leaf_edit", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"})
+    run_cmd_step("run_leaf_edit", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"}, expect_exact_hit=False)
     _write_text(mc_pkg / "src/math.fab", mc_math_orig)
-    run_cmd_step("run_revert", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"})
+    run_cmd_step("run_revert", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"}, expect_exact_hit=False)
 
-    # 3. Emit AIR (standalone), LIR (standalone), KIR (package)
+    # 3. Emit AIR (authored refusal vs standalone eligible reuse), LIR (standalone), KIR (eligible + fallback)
     air_dir = tmp / "air_route"
     air_file = air_dir / "model.fab"
     _write_text(
@@ -631,83 +789,237 @@ def _run_section_opt_in_and_routes(
         "@ faber { lane = \"air\" }\n"
         "fn scale_sum(tf32[2] x) → f32 {\n    return (x + x).sum()\n}\n",
     )
-    for label, env_e in [("emit_air_cold", {IR_CACHE_ENV: "1"}), ("emit_air_warm", {IR_CACHE_ENV: "1"})]:
-        c = _measure_cmd(faber_bin, ["emit", "--target", "air", str(air_file)], air_dir, home_dir, env_e, phase_cand)
-        r = _measure_cmd(faber_bin, ["emit", "--target", "air", str(air_file)], air_dir, home_dir, {}, phase_ref)
-        ok = c["exit_code"] == r["exit_code"] == 0 and c["stdout"] == r["stdout"]
+    air_ref_dir = tmp / "air_route_ref"
+    _copy_tree(air_dir, air_ref_dir)
+    c_air_auth = _measure_cmd(faber_bin, ["emit", "--target", "air", str(air_file)], air_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_cand)
+    r_air_auth = _measure_cmd(faber_bin, ["emit", "--target", "air", "--no-ir-cache", str(air_ref_dir / "model.fab")], air_ref_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_ref)
+    m_air_auth = _phase_metrics(c_air_auth["phases"])
+    ref_clean_air_auth = _ref_cache_clean(air_ref_dir, r_air_auth["phases"])
+    parity_air_auth = (
+        c_air_auth["exit_code"] == r_air_auth["exit_code"] == 0
+        and c_air_auth["stdout"] == r_air_auth["stdout"]
+        and c_air_auth["stderr"] == r_air_auth["stderr"]
+    )
+    ok_air_auth = (
+        parity_air_auth
+        and ref_clean_air_auth
+        and m_air_auth["exact_hits"] == 0
+        and m_air_auth["last_miss_reason"] == "authored_exact"
+        and not (air_dir / CACHE_REL_ROOT).exists()
+    )
+    results.append({
+        "name": "emit_air_authored_refusal",
+        "route": "emit-air",
+        "ok": ok_air_auth,
+        "false_hit": m_air_auth["exact_hits"] > 0 and not parity_air_auth,
+        "cand_exit": c_air_auth["exit_code"],
+        "ref_exit": r_air_auth["exit_code"],
+        "ref_cache_clean": ref_clean_air_auth,
+        "stdout_match": c_air_auth["stdout"] == r_air_auth["stdout"],
+        "elapsed_s": c_air_auth["elapsed_s"],
+        "ref_elapsed_s": r_air_auth["elapsed_s"],
+        "rss_mib": c_air_auth["rss_mib"],
+        "metrics": m_air_auth,
+    })
+
+    # Eligible standalone AIR reuse (--internal-standalone-air inside a manifest-backed package)
+    air_pkg = tmp / "air_standalone_pkg"
+    _write_text(
+        air_pkg / "faber.toml",
+        '[package]\nname = "n4_air_standalone"\nversion = "0.1.0"\n'
+        '[paths]\nsource = "src"\nentry = "model.fab"\n[locale]\nlocale = "en"\n',
+    )
+    air_pkg_file = air_pkg / "src" / "model.fab"
+    _write_text(
+        air_pkg_file,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n"
+        "@ faber { lane = \"air\" }\n"
+        "fn scale_sum(tf32[2] x) → f32 {\n    return (x + x).sum()\n}\n",
+    )
+    air_pkg_ref = tmp / "air_standalone_ref"
+    for label, expect_hit in [("emit_air_standalone_cold", False), ("emit_air_standalone_warm", True)]:
+        if air_pkg_ref.exists():
+            shutil.rmtree(air_pkg_ref)
+        _copy_tree(air_pkg, air_pkg_ref)
+        if (air_pkg_ref / CACHE_REL_ROOT).exists():
+            shutil.rmtree(air_pkg_ref / CACHE_REL_ROOT)
+        c = _measure_cmd(
+            faber_bin,
+            ["emit", "--target", "air", "--internal-standalone-air", str(air_pkg_file)],
+            air_pkg,
+            home_dir,
+            {IR_CACHE_ENV: "1"},
+            phase_cand,
+        )
+        r = _measure_cmd(
+            faber_bin,
+            ["emit", "--target", "air", "--internal-standalone-air", "--no-ir-cache", str(air_pkg_ref / "src" / "model.fab")],
+            air_pkg_ref,
+            home_dir,
+            {IR_CACHE_ENV: "1"},
+            phase_ref,
+        )
+        m = _phase_metrics(c["phases"])
+        ref_clean = _ref_cache_clean(air_pkg_ref, r["phases"])
+        parity = c["exit_code"] == r["exit_code"] == 0 and c["stdout"] == r["stdout"] and c["stderr"] == r["stderr"]
+        fh = m["exact_hits"] > 0 and not parity
+        if fh:
+            false_hits += 1
+        ok = parity and ref_clean and (m["exact_hits"] > 0) == expect_hit and not fh
         results.append({
             "name": label,
-            "route": "emit-air",
+            "route": "emit-air-standalone",
             "ok": ok,
-            "false_hit": False,
+            "false_hit": fh,
             "cand_exit": c["exit_code"],
             "ref_exit": r["exit_code"],
+            "ref_cache_clean": ref_clean,
             "stdout_match": c["stdout"] == r["stdout"],
+            "store_exists": (air_pkg / CACHE_REL_ROOT).exists(),
             "elapsed_s": c["elapsed_s"],
             "ref_elapsed_s": r["elapsed_s"],
             "rss_mib": c["rss_mib"],
-            "metrics": _phase_metrics(c["phases"]),
+            "metrics": m,
         })
 
     lir_dir = tmp / "lir_route"
     lir_file = lir_dir / "main.fab"
     _write_text(lir_file, "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio saluta() {}\n")
-    for label, env_e in [("emit_lir_cold", {IR_CACHE_ENV: "1"}), ("emit_lir_warm", {IR_CACHE_ENV: "1"})]:
-        c = _measure_cmd(faber_bin, ["emit", "--target", "lir", str(lir_file)], lir_dir, home_dir, env_e, phase_cand)
-        r = _measure_cmd(faber_bin, ["emit", "--target", "lir", str(lir_file)], lir_dir, home_dir, {}, phase_ref)
-        # Allow exit 69 (EX_UNAVAILABLE) when `faber` is compiled without optional `--features lir`,
-        # requiring exact parity with the uncached reference invocation.
+    lir_ref_dir = tmp / "lir_route_ref"
+    for label, expect_hit in [("emit_lir_cold", False), ("emit_lir_warm", True)]:
+        if lir_ref_dir.exists():
+            shutil.rmtree(lir_ref_dir)
+        _copy_tree(lir_dir, lir_ref_dir)
+        if (lir_ref_dir / CACHE_REL_ROOT).exists():
+            shutil.rmtree(lir_ref_dir / CACHE_REL_ROOT)
+        c = _measure_cmd(faber_bin, ["emit", "--target", "lir", str(lir_file)], lir_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_cand)
+        r = _measure_cmd(faber_bin, ["emit", "--target", "lir", "--no-ir-cache", str(lir_ref_dir / "main.fab")], lir_ref_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_ref)
+        m = _phase_metrics(c["phases"])
+        ref_clean = _ref_cache_clean(lir_ref_dir, r["phases"])
         parity = c["exit_code"] == r["exit_code"] and c["stdout"] == r["stdout"] and c["stderr"] == r["stderr"]
-        ok = parity and c["exit_code"] in (0, 69)
+        allowed_codes = (0,) if require_lir else (0, 69)
+        hit_ok = True if c["exit_code"] == 69 else (m["exact_hits"] > 0) == expect_hit
+        fh = m["exact_hits"] > 0 and not parity
+        if fh:
+            false_hits += 1
+        ok = parity and c["exit_code"] in allowed_codes and hit_ok and ref_clean and not fh
         results.append({
             "name": label,
             "route": "emit-lir",
             "ok": ok,
-            "false_hit": False,
+            "false_hit": fh,
             "cand_exit": c["exit_code"],
             "ref_exit": r["exit_code"],
+            "ref_cache_clean": ref_clean,
             "stdout_match": c["stdout"] == r["stdout"],
             "feature_disabled": c["exit_code"] == 69,
             "elapsed_s": c["elapsed_s"],
             "ref_elapsed_s": r["elapsed_s"],
             "rss_mib": c["rss_mib"],
-            "metrics": _phase_metrics(c["phases"]),
+            "metrics": m,
         })
 
+    # Eligible KIR fixture (`repeat_hit_demo`) proving cold publish + warm hit
+    kir_elig = _make_eligible_kir_pkg(tmp)
+    kir_elig_ref = tmp / "kir_eligible_ref"
+    for label, expect_hit in [("emit_kir_eligible_cold", False), ("emit_kir_eligible_warm", True)]:
+        if kir_elig_ref.exists():
+            shutil.rmtree(kir_elig_ref)
+        _copy_tree(kir_elig, kir_elig_ref)
+        if (kir_elig_ref / CACHE_REL_ROOT).exists():
+            shutil.rmtree(kir_elig_ref / CACHE_REL_ROOT)
+        c = _measure_cmd(
+            faber_bin,
+            ["emit", "--target", "kir", "--kir-target", "cranelift", str(kir_elig)],
+            kir_elig,
+            home_dir,
+            {IR_CACHE_ENV: "1"},
+            phase_cand,
+        )
+        r = _measure_cmd(
+            faber_bin,
+            ["emit", "--target", "kir", "--kir-target", "cranelift", "--no-ir-cache", str(kir_elig_ref)],
+            kir_elig_ref,
+            home_dir,
+            {IR_CACHE_ENV: "1"},
+            phase_ref,
+        )
+        m = _phase_metrics(c["phases"])
+        ref_clean = _ref_cache_clean(kir_elig_ref, r["phases"])
+        parity = c["exit_code"] == r["exit_code"] == 0 and c["stdout"] == r["stdout"] and c["stderr"] == r["stderr"]
+        fh = m["exact_hits"] > 0 and not parity
+        if fh:
+            false_hits += 1
+        ok = (
+            parity
+            and ref_clean
+            and (m["exact_hits"] > 0) == expect_hit
+            and (kir_elig / CACHE_REL_ROOT).exists()
+            and not fh
+        )
+        results.append({
+            "name": label,
+            "route": "emit-kir-eligible",
+            "ok": ok,
+            "false_hit": fh,
+            "cand_exit": c["exit_code"],
+            "ref_exit": r["exit_code"],
+            "ref_cache_clean": ref_clean,
+            "stdout_match": c["stdout"] == r["stdout"],
+            "store_exists": (kir_elig / CACHE_REL_ROOT).exists(),
+            "elapsed_s": c["elapsed_s"],
+            "ref_elapsed_s": r["elapsed_s"],
+            "rss_mib": c["rss_mib"],
+            "metrics": m,
+        })
+
+    # Optional fallback KIR fixture (e.g., corpus/product/kernel-scale-add)
     if kir_fixture is not None and kir_fixture.exists():
         kir_copy = tmp / "kir_pkg"
+        kir_ref = tmp / "kir_pkg_ref"
         _copy_tree(kir_fixture, kir_copy)
-        for label, env_e in [("emit_kir_cold", {IR_CACHE_ENV: "1"}), ("emit_kir_warm", {IR_CACHE_ENV: "1"})]:
+        for label in ("emit_kir_fallback_cold", "emit_kir_fallback_warm"):
+            if kir_ref.exists():
+                shutil.rmtree(kir_ref)
+            _copy_tree(kir_fixture, kir_ref)
+            if (kir_ref / CACHE_REL_ROOT).exists():
+                shutil.rmtree(kir_ref / CACHE_REL_ROOT)
             c = _measure_cmd(
                 faber_bin,
                 ["emit", "--target", "kir", "--kir-target", "cranelift", str(kir_copy)],
                 kir_copy,
                 home_dir,
-                env_e,
+                {IR_CACHE_ENV: "1"},
                 phase_cand,
             )
             r = _measure_cmd(
                 faber_bin,
-                ["emit", "--target", "kir", "--kir-target", "cranelift", str(kir_fixture)],
-                kir_fixture,
+                ["emit", "--target", "kir", "--kir-target", "cranelift", "--no-ir-cache", str(kir_ref)],
+                kir_ref,
                 home_dir,
-                {},
+                {IR_CACHE_ENV: "1"},
                 phase_ref,
             )
-            ok = c["exit_code"] == r["exit_code"] == 0 and c["stdout"] == r["stdout"]
+            m = _phase_metrics(c["phases"])
+            ref_clean = _ref_cache_clean(kir_ref, r["phases"])
+            parity = c["exit_code"] == r["exit_code"] == 0 and c["stdout"] == r["stdout"] and c["stderr"] == r["stderr"]
+            fh = m["exact_hits"] > 0 and not parity
+            if fh:
+                false_hits += 1
             results.append({
                 "name": label,
-                "route": "emit-kir",
-                "ok": ok,
-                "false_hit": False,
+                "route": "emit-kir-fallback",
+                "ok": parity and ref_clean and not fh,
+                "false_hit": fh,
                 "cand_exit": c["exit_code"],
                 "ref_exit": r["exit_code"],
+                "ref_cache_clean": ref_clean,
                 "stdout_match": c["stdout"] == r["stdout"],
                 "store_exists": (kir_copy / CACHE_REL_ROOT).exists(),
                 "elapsed_s": c["elapsed_s"],
                 "ref_elapsed_s": r["elapsed_s"],
                 "rss_mib": c["rss_mib"],
-                "metrics": _phase_metrics(c["phases"]),
+                "metrics": m,
             })
 
     return results, false_hits
@@ -765,10 +1077,10 @@ def _run_section_signed_inputs(
             )
             r = _measure_cmd(
                 faber_bin,
-                ["build", "-t", "wasm", "--package", "-o", str(out_r), str(ref_pkg)],
+                ["build", "-t", "wasm", "--package", "-o", str(out_r), str(ref_pkg), "--no-ir-cache"],
                 ref_pkg,
                 home_dir,
-                {},
+                {IR_CACHE_ENV: "1"},
                 phase_r,
             )
             cw = _sha256_file(_find_first_wasm(out_c))
@@ -777,6 +1089,7 @@ def _run_section_signed_inputs(
             bytes_preserved = before_shas == after_shas
             exit_match = c["exit_code"] == r["exit_code"]
             wasm_match = cw == rw
+            ref_clean = _ref_cache_clean(ref_pkg, r["phases"])
             nc = _norm_text(c["stderr"], [(cand_pkg, "<ROOT>"), (out_c, "<OUT>")])
             nr = _norm_text(r["stderr"], [(ref_pkg, "<ROOT>"), (out_r, "<OUT>")])
             diag_match = nc == nr
@@ -786,10 +1099,11 @@ def _run_section_signed_inputs(
                 false_hits += 1
             results.append({
                 "name": f"{case_name}_{sub}",
-                "ok": exit_match and wasm_match and diag_match and bytes_preserved and not fh,
+                "ok": exit_match and wasm_match and diag_match and bytes_preserved and ref_clean and not fh,
                 "false_hit": fh,
                 "cand_exit": c["exit_code"],
                 "ref_exit": r["exit_code"],
+                "ref_cache_clean": ref_clean,
                 "wasm_match": wasm_match,
                 "diag_match": diag_match,
                 "bytes_preserved": bytes_preserved,
@@ -815,14 +1129,14 @@ def _run_section_concurrency(
     ref_out.mkdir(parents=True)
     ref_res = _measure_cmd(
         faber_bin,
-        ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(ref_out), str(pkg)],
+        ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(ref_out), str(pkg), "--no-ir-cache"],
         pkg,
         home_dir,
-        {},
+        {IR_CACHE_ENV: "1"},
         tmp / "conc_ref_phase.json",
     )
     ref_sha = _sha256_file(_find_first_wasm(ref_out))
-    assert ref_res["exit_code"] == 0 and ref_sha is not None
+    assert ref_res["exit_code"] == 0 and ref_sha is not None and _ref_cache_clean(pkg, ref_res["phases"])
 
     def worker(kind: str, idx: int, phase_tag: str) -> dict[str, Any]:
         out_d = tmp / f"conc_{phase_tag}_{kind}_{idx}_out"
@@ -893,6 +1207,7 @@ def _run_section_sustained_edits_and_clean(
     tmp: pathlib.Path,
     home_dir: pathlib.Path,
     iterations: int,
+    max_bytes_override: int = 1_500_000,
 ) -> dict[str, Any]:
     root = tmp / "gc_pkg"
     vendor, pkg, _ = base.build_diamond_fixture(
@@ -906,6 +1221,9 @@ def _run_section_sustained_edits_and_clean(
     phase_f = tmp / "gc_phase.json"
     out_d = tmp / "gc_out"
     snapshots: list[dict[str, Any]] = []
+    prev_gens: set[str] = set()
+    evicted_gens = 0
+    peak_bytes = 0
 
     for i in range(1, iterations + 1):
         if out_d.exists():
@@ -917,7 +1235,7 @@ def _run_section_sustained_edits_and_clean(
             ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(out_d), str(pkg)],
             pkg,
             home_dir,
-            {IR_CACHE_ENV: "1"},
+            {IR_CACHE_ENV: "1", INTERNAL_MAX_BYTES_ENV: str(max_bytes_override)},
             phase_f,
         )
         if res["exit_code"] != 0:
@@ -925,11 +1243,44 @@ def _run_section_sustained_edits_and_clean(
         bd = _store_breakdown(store)
         bd["iter"] = i
         bd["elapsed_s"] = res["elapsed_s"]
+        gen_dir = store / "generations"
+        current_gens = {p.name for p in gen_dir.glob("*.json")} if gen_dir.is_dir() else set()
+        evicted_now = prev_gens - current_gens
+        evicted_gens += len(evicted_now)
+        prev_gens = current_gens
+        bd["generation_count"] = len(current_gens)
+        bd["evicted_this_iter"] = len(evicted_now)
+        peak_bytes = max(peak_bytes, bd["total"])
         snapshots.append(bd)
+
+    settled_bytes = snapshots[-1]["total"] if snapshots else 0
 
     # Also populate check/ and test/ subtrees before calling clean --ir-cache
     _measure_cmd(faber_bin, ["check", "--library-home", str(vendor), str(pkg)], pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_f)
     _measure_cmd(faber_bin, ["test", "--library-home", str(vendor), str(pkg)], pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_f)
+
+    # Plant unexpected files and symlinks inside cache subtrees to verify clean safety.
+    outside_sentinel = tmp / "gc_outside_sentinel.txt"
+    outside_sentinel.write_text("must-survive-clean", encoding="utf-8")
+    frag_root = store / "wasm-fragments"
+    frag_sub = next((p for p in frag_root.iterdir() if p.is_dir()), None) if frag_root.is_dir() else None
+    unexpected_paths: list[pathlib.Path] = []
+    symlink_paths: list[pathlib.Path] = []
+    if frag_sub is not None:
+        keep_frag = frag_sub / "unexpected-keep.txt"
+        keep_frag.write_text("unexpected-frag", encoding="utf-8")
+        sym_frag = frag_sub / "external-link.fwlf"
+        sym_frag.symlink_to(outside_sentinel)
+        unexpected_paths.append(keep_frag)
+        symlink_paths.append(sym_frag)
+    out_idx = store / "outputs" / "index"
+    if out_idx.is_dir():
+        keep_out = out_idx / "unexpected-keep.txt"
+        keep_out.write_text("unexpected-out", encoding="utf-8")
+        sym_out = out_idx / "external-link.json"
+        sym_out.symlink_to(outside_sentinel)
+        unexpected_paths.append(keep_out)
+        symlink_paths.append(sym_out)
 
     # Restore original leaf so we check source preservation across clean
     _write_text(leaf_path, leaf_orig)
@@ -940,25 +1291,67 @@ def _run_section_sustained_edits_and_clean(
     after_clean = _store_breakdown(store)
     after_clean_sources = _snapshot_fab_sources(pkg)
 
+    # Measure leftover cache-owned subtrees excluding intentionally planted unexpected regular files.
+    unexpected_preserved = all(p.is_file() for p in unexpected_paths)
+    symlinks_preserved = all(p.is_symlink() for p in symlink_paths)
+    sentinel_intact = outside_sentinel.read_text(encoding="utf-8") == "must-survive-clean"
+    frag_planted = sum(p.stat().st_size for p in unexpected_paths if frag_root in p.parents and p.is_file())
+    out_planted = sum(p.stat().st_size for p in unexpected_paths if (store / "outputs") in p.parents and p.is_file())
+    leftover_subtrees: dict[str, int] = {}
+    for k, adj in [
+        ("blobs", 0),
+        ("generations", 0),
+        ("outputs", out_planted),
+        ("wasm_fragments", frag_planted),
+        ("check", 0),
+        ("test", 0),
+        ("head_json", 0),
+    ]:
+        rem = max(0, after_clean[k] - adj)
+        if rem > 0:
+            leftover_subtrees[k] = rem
+
+    # Bounded GC & clean assertions:
+    # - multiple real eviction cycles occurred (when iterations >= 6)
+    # - peak bytes stayed bounded (<= 1.5x budget to allow transient in-flight fragment/output write)
+    # - settled bytes stayed <= max_bytes_override
+    # - clean left zero cache-owned payload bytes across all subtrees
+    min_evictions = 3 if iterations >= 6 else 0
+    gc_bounded = peak_bytes <= int(max_bytes_override * 1.5) and settled_bytes <= max_bytes_override
+    ok = (
+        clean_res["exit_code"] == 0
+        and before_clean_sources == after_clean_sources == sources_before
+        and evicted_gens >= min_evictions
+        and gc_bounded
+        and len(leftover_subtrees) == 0
+        and unexpected_preserved
+        and symlinks_preserved
+        and sentinel_intact
+    )
     return {
-        "ok": clean_res["exit_code"] == 0 and before_clean_sources == after_clean_sources and sources_before == after_clean_sources,
+        "ok": ok,
         "iterations": iterations,
+        "budget_max_bytes": max_bytes_override,
+        "peak_bytes": peak_bytes,
+        "settled_bytes": settled_bytes,
+        "evicted_generations": evicted_gens,
+        "gc_bounded": gc_bounded,
         "snapshots": snapshots,
         "before_clean": before_clean,
         "after_clean": after_clean,
         "clean_exit": clean_res["exit_code"],
         "clean_stdout": clean_res["stdout"].strip(),
         "sources_untouched": before_clean_sources == after_clean_sources == sources_before,
-        "leftover_subtrees": {
-            k: after_clean[k]
-            for k in ("blobs", "generations", "outputs", "wasm_fragments", "check", "test", "head_json")
-            if after_clean[k] > 0
-        },
+        "unexpected_preserved": unexpected_preserved,
+        "symlinks_preserved": symlinks_preserved,
+        "sentinel_intact": sentinel_intact,
+        "leftover_subtrees": leftover_subtrees,
     }
 
 
 def _run_section_fault_injection(
     faber_bin: pathlib.Path,
+    plugin_bin: pathlib.Path,
     tmp: pathlib.Path,
     home_dir: pathlib.Path,
 ) -> tuple[list[dict[str, Any]], int]:
@@ -1022,25 +1415,75 @@ def _run_section_fault_injection(
             idx = sorted((store / "outputs" / "index").glob("*.json"))[0]
             idx.write_text("{corrupt-index", encoding="utf-8")
         elif fault == "corrupt_wasm_fragment":
-            frags = sorted((store / "wasm-fragments").rglob("*.fwlf"))
-            if not frags:
-                results.append({"name": fault, "ok": False, "error": "no .fwlf files found"})
-                continue
-            frags[0].write_bytes(b"CORRUPT-FWLF-DATA")
-            # Force plugin re-execution (bypass L1 outputs) by corrupting outputs index too
-            # OR editing leaf.fab so L3 fragment for an unchanged module is actually loaded.
-            leaf = next(p for p in sorted(pkg.rglob("*.fab")) if "target" not in p.parts and p.name == "leaf.fab")
-            orig = leaf.read_text(encoding="utf-8")
-            _write_text(leaf, orig + "\n# trigger L3\n")
-            # Recompute expected clean sha for the edited state
-            clean_out = tmp / f"fault_{fault}_clean_out"
-            clean_out.mkdir(parents=True)
+            # Seed through a tiny wrapper capturing package.json so we target the exact `.fwlf`
+            # digest for an unchanged module (`src/core/util.fab`).
+            capture_json = tmp / f"fault_{fault}_pkg_manifest.json"
+            wrap_dir = tmp / f"fault_{fault}_wrap_bin"
+            wrap_dir.mkdir(parents=True, exist_ok=True)
+            wrap_bin = wrap_dir / "faber-emit-wasm"
+            wrap_bin.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, shutil, subprocess, sys\n"
+                f"REAL = {json.dumps(str(plugin_bin))}\n"
+                f"OUT = {json.dumps(str(capture_json))}\n"
+                "if len(sys.argv) >= 3 and sys.argv[1] in ('emit', 'build', 'build-files') and os.path.isdir(sys.argv[2]):\n"
+                "    manifest = os.path.join(sys.argv[2], 'package.json')\n"
+                "    if os.path.isfile(manifest):\n"
+                "        shutil.copyfile(manifest, OUT)\n"
+                "sys.exit(subprocess.call([REAL, *sys.argv[1:]]))\n",
+                encoding="utf-8",
+            )
+            wrap_bin.chmod(0o755)
+            wrap_home = tmp / f"fault_{fault}_wrap_home"
+            d5._setup_plugin_home(wrap_home, wrap_bin)
+            # Rebuild a fresh store via the wrapper so the emitter SHA matches wrap_bin vs plugin_bin.
+            # Instead, read module_digest from the wrapper's package.json capture against the real store.
+            probe_root = tmp / f"fault_{fault}_probe"
+            shutil.copytree(pkg.parent, probe_root, ignore=shutil.ignore_patterns("target"))
+            probe_vendor = probe_root / vendor.relative_to(pkg.parent)
+            probe_pkg = probe_root / pkg.relative_to(pkg.parent)
+            probe_out = tmp / f"fault_{fault}_probe_out"
+            probe_out.mkdir(parents=True)
             _measure_cmd(
                 faber_bin,
-                ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(clean_out), str(pkg)],
-                pkg,
+                ["build", "-t", "wasm", "--package", "--library-home", str(probe_vendor), "-o", str(probe_out), str(probe_pkg)],
+                probe_pkg,
+                wrap_home,
+                {IR_CACHE_ENV: "1"},
+                phase_f,
+            )
+            target_digest = None
+            if capture_json.is_file():
+                pkg_doc = json.loads(capture_json.read_text(encoding="utf-8"))
+                for mod_entry in pkg_doc.get("modules", []):
+                    src_path = str(mod_entry.get("source", ""))
+                    if src_path.endswith("src/core/util.fab"):
+                        target_digest = mod_entry.get("module_digest")
+                        break
+            frags = sorted((store / "wasm-fragments").rglob("*.fwlf"))
+            target_frag = next((p for p in frags if target_digest and p.stem == target_digest), None)
+            if target_frag is None:
+                results.append({"name": fault, "ok": False, "error": f"could not locate .fwlf for unchanged src/core/util.fab (digest={target_digest}, count={len(frags)})"})
+                continue
+            target_frag.write_bytes(b"CORRUPT-FWLF-DATA")
+            # Edit leaf.fab semantically so L1 misses and L3 loads unchanged modules including src/core/util.fab.
+            leaf = next(p for p in sorted(pkg.rglob("*.fab")) if "target" not in p.parts and p.name == "leaf.fab")
+            orig = leaf.read_text(encoding="utf-8")
+            _write_text(leaf, orig.replace("return 13", "return 14", 1))
+            clean_out = tmp / f"fault_{fault}_clean_out"
+            clean_out.mkdir(parents=True)
+            ref_root = tmp / f"fault_{fault}_ref"
+            if ref_root.exists():
+                shutil.rmtree(ref_root)
+            shutil.copytree(pkg.parent, ref_root, ignore=shutil.ignore_patterns("target"))
+            ref_vendor = ref_root / vendor.relative_to(pkg.parent)
+            ref_pkg = ref_root / pkg.relative_to(pkg.parent)
+            _measure_cmd(
+                faber_bin,
+                ["build", "-t", "wasm", "--package", "--library-home", str(ref_vendor), "-o", str(clean_out), str(ref_pkg), "--no-ir-cache"],
+                ref_pkg,
                 home_dir,
-                {IR_CACHE_ENV: "1", IR_CACHE_BYPASS_ENV: "1"},
+                {IR_CACHE_ENV: "1"},
                 phase_f,
             )
             expected_sha = _sha256_file(_find_first_wasm(clean_out)) or ""
@@ -1053,15 +1496,21 @@ def _run_section_fault_injection(
                     os.chmod(p, 0o555)
             # Edit leaf so build attempts write to read-only store
             leaf = next(p for p in sorted(pkg.rglob("*.fab")) if "target" not in p.parts and p.name == "leaf.fab")
-            _write_text(leaf, leaf.read_text(encoding="utf-8") + "\n# ro edit\n")
+            _write_text(leaf, leaf.read_text(encoding="utf-8").replace("return 13", "return 14", 1))
             clean_out = tmp / f"fault_{fault}_clean_out"
             clean_out.mkdir(parents=True)
+            ref_root = tmp / f"fault_{fault}_ref"
+            if ref_root.exists():
+                shutil.rmtree(ref_root)
+            shutil.copytree(pkg.parent, ref_root, ignore=shutil.ignore_patterns("target"))
+            ref_vendor = ref_root / vendor.relative_to(pkg.parent)
+            ref_pkg = ref_root / pkg.relative_to(pkg.parent)
             _measure_cmd(
                 faber_bin,
-                ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(clean_out), str(pkg)],
-                pkg,
+                ["build", "-t", "wasm", "--package", "--library-home", str(ref_vendor), "-o", str(clean_out), str(ref_pkg), "--no-ir-cache"],
+                ref_pkg,
                 home_dir,
-                {IR_CACHE_ENV: "1", IR_CACHE_BYPASS_ENV: "1"},
+                {IR_CACHE_ENV: "1"},
                 phase_f,
             )
             expected_sha = _sha256_file(_find_first_wasm(clean_out)) or ""
@@ -1070,12 +1519,19 @@ def _run_section_fault_injection(
         try:
             out_d = tmp / f"fault_{fault}_out"
             out_d.mkdir(parents=True)
+            extra_env = {IR_CACHE_ENV: "1"}
+            frag_stats_path: pathlib.Path | None = None
+            if fault == "corrupt_wasm_fragment":
+                frag_stats_path = tmp / f"fault_{fault}_frag_stats.json"
+                if frag_stats_path.exists():
+                    frag_stats_path.unlink()
+                extra_env[FRAGMENT_STATS_ENV] = str(frag_stats_path)
             res = _measure_cmd(
                 faber_bin,
                 ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(out_d), str(pkg)],
                 pkg,
                 home_dir,
-                {IR_CACHE_ENV: "1"},
+                extra_env,
                 phase_f,
             )
             got_sha = _sha256_file(_find_first_wasm(out_d))
@@ -1085,9 +1541,19 @@ def _run_section_fault_injection(
             fh = m["exact_hits"] > 0 and (res["exit_code"] != 0 or not wasm_match)
             if fh:
                 false_hits += 1
-            results.append({
+            frag_stats: dict[str, Any] = {}
+            frag_ok = True
+            if frag_stats_path is not None:
+                if frag_stats_path.is_file():
+                    frag_stats = json.loads(frag_stats_path.read_text(encoding="utf-8"))
+                frag_ok = (
+                    int(frag_stats.get("corrupt_fallbacks", 0)) >= 1
+                    and int(frag_stats.get("hits", 0)) >= 1
+                    and int(frag_stats.get("stored_modules", 0)) >= 1
+                )
+            entry = {
                 "name": fault,
-                "ok": res["exit_code"] == 0 and wasm_match and before_sources == after_sources and not fh,
+                "ok": res["exit_code"] == 0 and wasm_match and before_sources == after_sources and frag_ok and not fh,
                 "false_hit": fh,
                 "exit_code": res["exit_code"],
                 "wasm_match": wasm_match,
@@ -1095,7 +1561,11 @@ def _run_section_fault_injection(
                 "elapsed_s": res["elapsed_s"],
                 "rss_mib": res["rss_mib"],
                 "metrics": m,
-            })
+            }
+            if frag_stats_path is not None:
+                entry["fragment_stats"] = frag_stats
+                entry["fragment_corrupt_verified"] = frag_ok
+            results.append(entry)
         finally:
             if chmod_target is not None:
                 base_dir, mode = chmod_target
@@ -1113,6 +1583,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plugin", type=pathlib.Path, required=True)
     parser.add_argument("--kir-fixture", type=pathlib.Path, default=None)
     parser.add_argument("--gc-iterations", type=int, default=20)
+    parser.add_argument("--require-lir", action="store_true")
     parser.add_argument("--json-out", type=pathlib.Path, default=None)
     args = parser.parse_args(argv)
 
@@ -1125,11 +1596,13 @@ def main(argv: list[str] | None = None) -> int:
         home_dir = tmp / "home"
         d5._setup_plugin_home(home_dir, plugin_bin)
 
-        routes, fh_routes = _run_section_opt_in_and_routes(faber_bin, plugin_bin, tmp, home_dir, kir_fixture)
+        routes, fh_routes = _run_section_opt_in_and_routes(
+            faber_bin, plugin_bin, tmp, home_dir, kir_fixture, args.require_lir
+        )
         signed, fh_signed = _run_section_signed_inputs(faber_bin, tmp, home_dir)
         concurrency = _run_section_concurrency(faber_bin, tmp, home_dir)
         sustained = _run_section_sustained_edits_and_clean(faber_bin, tmp, home_dir, args.gc_iterations)
-        faults, fh_faults = _run_section_fault_injection(faber_bin, tmp, home_dir)
+        faults, fh_faults = _run_section_fault_injection(faber_bin, plugin_bin, tmp, home_dir)
 
     total_false_hits = fh_routes + fh_signed + fh_faults
     report = {

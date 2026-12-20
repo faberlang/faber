@@ -34,6 +34,7 @@ mod imp {
         args: &crate::cli::EmitArgs,
         diagnostic_policy: &DiagnosticPolicy,
         kernel: KernelPolicy,
+        cache_mode: Option<CacheControlMode>,
     ) {
         if args.kir_target.is_some()
             || args.format
@@ -73,13 +74,14 @@ mod imp {
             cmd_refresh_portable_air_cache(args, path, diagnostic_policy, kernel);
             return;
         }
-        cmd_emit_portable_air_document(args, diagnostic_policy, kernel);
+        cmd_emit_portable_air_document(args, diagnostic_policy, kernel, cache_mode);
     }
 
     fn cmd_emit_portable_air_document(
         args: &crate::cli::EmitArgs,
         diagnostic_policy: &DiagnosticPolicy,
         kernel: KernelPolicy,
+        cache_mode: Option<CacheControlMode>,
     ) {
         phase_counts::begin_from_env("emit", "air");
         super::super::configure_embedded_library_fallback_if_needed(true);
@@ -118,7 +120,6 @@ mod imp {
             }
         }
         let config = kernel.apply(config, path);
-        let cache_mode = ir_cache_driver::active_cache_mode_from_env();
         let result = match (cache_mode, args.internal_standalone_air, path) {
             (Some(CacheControlMode::Enabled), true, Some(file_path)) => {
                 phase_counts::set_ir_cache_enabled(true);
@@ -596,6 +597,7 @@ mod imp {
         _args: &crate::cli::EmitArgs,
         _diagnostic_policy: &DiagnosticPolicy,
         _kernel: KernelPolicy,
+        _cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
     ) {
         eprintln!("error: `emit --target air` requires the `device` feature");
         exit_status::exit_unavailable();

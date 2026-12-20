@@ -339,6 +339,7 @@ fn clif_package_build_from_parent_directory_writes_inside_the_package() {
         false,
         false,
         false,
+        None,
     );
 }
 

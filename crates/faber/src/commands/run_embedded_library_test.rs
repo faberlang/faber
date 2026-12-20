@@ -13,7 +13,7 @@ fn run_installs_embedded_norma_for_single_file_console() {
         radix::program::set_norma_fallback_library_home(Some(root.join("stale")));
         let mut args = run_args(root.join("main.fab"), Some(DeviceChoice::Cpu));
         args.target = Some(crate::cli::RunTarget::ClifJit);
-        cmd_run(&args);
+        cmd_run(&args, None);
         return;
     }
     let dir = temp_dir("embedded-norma-run");
@@ -47,7 +47,7 @@ fn run_uses_in_tree_norma_with_readonly_home_and_writable_cache_override() {
         radix::program::set_norma_fallback_library_home(None);
         let mut args = run_args(root.join("hello.fab"), Some(DeviceChoice::Cpu));
         args.target = Some(crate::cli::RunTarget::ClifJit);
-        cmd_run(&args);
+        cmd_run(&args, None);
         return;
     }
 

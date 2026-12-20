@@ -51,10 +51,10 @@ use super::emitter_package::{
 };
 use super::emitter_plugin::{Capabilities, Tier, bundle};
 use super::ir_cache_driver::{
-    DEFAULT_PACKAGE_VERSION, TransportReuseSession, active_cache_mode_from_env,
-    build_reuse_request, capture_diagnostic_replay_record, check_cache_store_root,
-    compiled_features, ensure_publish_budget, observed_imports_from_fingerprint,
-    open_baseline_metadata_at, package_identity, pre_prepare_inputs_match, prescan_library_imports,
+    DEFAULT_PACKAGE_VERSION, TransportReuseSession, build_reuse_request,
+    capture_diagnostic_replay_record, check_cache_store_root, compiled_features,
+    ensure_publish_budget, observed_imports_from_fingerprint, open_baseline_metadata_at,
+    package_identity, pre_prepare_inputs_match, prescan_library_imports,
     replay_diagnostic_list_for_skipped_units, replay_diagnostic_list_from_pinned,
     resolve_norma_identity,
 };
@@ -63,15 +63,16 @@ use faber_cli::package::{self, CheckTargetRefusalStep, KernelPolicy};
 
 /// Resolve whether this `faber check` invocation should enter the opt-in IR cache seam.
 ///
-/// Returns `None` when `FABER_IR_CACHE` is disabled or when the invocation uses an excluded mode
-/// (single file, stdin, `--no-package`, `--lower`, `--air`, `--verify-hir`, `--device`,
-/// `--permissive`).
+/// Consumes the dispatch-resolved `cache_mode` and returns `None` when disabled or when the
+/// invocation uses an excluded mode (single file, stdin, `--no-package`, `--lower`, `--air`,
+/// `--verify-hir`, `--device`, `--permissive`).
 pub(super) fn check_cache_mode(
+    cache_mode: Option<CacheControlMode>,
     package_shaped: bool,
     args: &crate::cli::CheckArgs,
     stdin_input: bool,
 ) -> Option<CacheControlMode> {
-    let env_mode = active_cache_mode_from_env()?;
+    let mode = cache_mode?;
     if !package_shaped
         || args.routing.no_package
         || stdin_input
@@ -84,10 +85,7 @@ pub(super) fn check_cache_mode(
     {
         return None;
     }
-    if args.no_ir_cache {
-        return Some(CacheControlMode::Bypass);
-    }
-    Some(env_mode)
+    Some(mode)
 }
 
 /// Execute package `faber check` through the opt-in IR cache seam.
@@ -325,15 +323,16 @@ pub(super) fn try_cmd_check_package_cached(
 
 /// Resolve whether package `faber run` should enter the opt-in IR cache preflight seam.
 ///
-/// Returns `None` when `FABER_IR_CACHE` is disabled or when the invocation is ineligible
-/// (`--no-package`, zip archive, external emitter target, cluster placement, run stats,
-/// shuffle seed, test-only file, or standalone explicit file input).
+/// Consumes the dispatch-resolved `cache_mode` and returns `None` when disabled or when the
+/// invocation is ineligible (`--no-package`, zip archive, external emitter target, cluster
+/// placement, run stats, shuffle seed, test-only file, or standalone explicit file input).
 #[cfg(feature = "run")]
 pub(super) fn run_cache_mode(
+    cache_mode: Option<CacheControlMode>,
     args: &crate::cli::RunArgs,
     input_path: &Path,
 ) -> Option<CacheControlMode> {
-    let env_mode = active_cache_mode_from_env()?;
+    let mode = cache_mode?;
     if args.routing.no_package
         || args.cluster.is_some()
         || args.requests_run_stats()
@@ -359,10 +358,7 @@ pub(super) fn run_cache_mode(
     if spec.explicit_file_input {
         return None;
     }
-    if args.no_ir_cache {
-        return Some(CacheControlMode::Bypass);
-    }
-    Some(env_mode)
+    Some(mode)
 }
 
 /// Run package diagnostic preflight for `faber run` through `<pkg>/target/faber/ir/v1/check/`

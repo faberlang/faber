@@ -75,43 +75,14 @@ use super::ir_cache_transport::{
 #[cfg(feature = "hir-fhir")]
 use super::phase_counts;
 
-/// Environment variable that opts an invocation into the v1 local IR cache.
-///
-/// Accepted truthy values (trimmed, ASCII case-insensitive): `"1"`, `"true"`, `"yes"`, `"on"`.
-pub(super) const IR_CACHE_ENV_VAR: &str = "FABER_IR_CACHE";
+#[cfg(test)]
+pub(super) use faber_cli::package::ir_cache_control::IR_CACHE_ENV_VAR;
 
 /// Default package version used when a package has no `faber.toml` manifest.
 pub(super) const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
 
 /// Default Faber source edition used when a package has no `faber.toml` manifest.
 pub(super) const DEFAULT_PACKAGE_EDITION: &str = "balbus";
-
-/// Parse an optional raw `FABER_IR_CACHE` value using the same truthy set as
-/// [`CacheControlMode::from_env_value`].
-pub(super) fn ir_cache_requested_value(value: Option<&str>) -> bool {
-    matches!(
-        value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref(),
-        Some("1" | "true" | "yes" | "on")
-    )
-}
-
-/// Whether `FABER_IR_CACHE` is set to a truthy value in the current environment.
-pub(super) fn ir_cache_requested_from_env() -> bool {
-    let raw = std::env::var(IR_CACHE_ENV_VAR).ok();
-    ir_cache_requested_value(raw.as_deref())
-}
-
-/// Resolve the active cache mode from `FABER_IR_CACHE` and `FABER_IR_CACHE_BYPASS`.
-///
-/// Returns `None` when `FABER_IR_CACHE` is unset or falsy so default CLI behavior is untouched.
-/// Returns `Some(CacheControlMode::Bypass)` when opted in and `FABER_IR_CACHE_BYPASS` is set,
-/// and `Some(CacheControlMode::Enabled)` otherwise.
-pub(super) fn active_cache_mode_from_env() -> Option<CacheControlMode> {
-    if !ir_cache_requested_from_env() {
-        return None;
-    }
-    Some(CacheControlMode::from_env())
-}
 
 /// Whether request-level CLI flags match the v1 exact-hit route candidate
 /// (Wasm whole-package `build` or `emit`, without stdin, `--library`, or `--cache`).
@@ -146,6 +117,7 @@ pub(super) struct ExactHitContext<'a> {
 
 /// Verified exact whole-package hit with freshly rendered diagnostic replay output (`#600`).
 #[cfg(feature = "hir-fhir")]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct ServedExactHit {
     pub(super) view: PinnedTransportView,
     pub(super) rendered_diagnostics: Vec<String>,
@@ -768,11 +740,28 @@ pub(super) fn capture_diagnostic_replay_record(
     config: &radix::Config,
     relative_source: impl Fn(&Path) -> Result<String, Failure>,
 ) -> Option<DiagnosticReplayRecord> {
-    if package.diagnostics.is_empty() {
+    capture_diagnostic_replay_record_for_diagnostics(
+        package,
+        &package.diagnostics,
+        config,
+        relative_source,
+    )
+}
+
+/// Variant of [`capture_diagnostic_replay_record`] accepting an already-postprocessed diagnostic
+/// slice so callers that keep `package` immutable (such as `faber test`) avoid cloning the
+/// analyzed program while matching `producer_policy.resolve_severity`.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn capture_diagnostic_replay_record_for_diagnostics(
+    package: &radix::program::analyze::AnalyzedProgram,
+    diagnostics: &[radix::module::diagnostics::Diagnostic],
+    config: &radix::Config,
+    relative_source: impl Fn(&Path) -> Result<String, Failure>,
+) -> Option<DiagnosticReplayRecord> {
+    if diagnostics.is_empty() {
         return None;
     }
-    if package
-        .diagnostics
+    if diagnostics
         .iter()
         .any(|diag| diag.is_error() || !diag.fixes.is_empty())
     {
@@ -833,8 +822,8 @@ pub(super) fn capture_diagnostic_replay_record(
         );
     }
 
-    let mut facts = Vec::with_capacity(package.diagnostics.len());
-    for (idx, diag) in package.diagnostics.iter().enumerate() {
+    let mut facts = Vec::with_capacity(diagnostics.len());
+    for (idx, diag) in diagnostics.iter().enumerate() {
         let (rel_path, body_byte_offset) = path_to_rel
             .get(&diag.file)
             .or_else(|| {
@@ -1642,8 +1631,9 @@ pub(super) fn publish_after_cold_prepare_with_key(
     route: PackageRouteKind,
     caps: &Capabilities,
     capture: &PreparedCacheCapture,
+    cache_mode: CacheControlMode,
 ) -> Option<(radix::program::ir_cache::ExactPackageKey, PathBuf)> {
-    publish_after_cold_prepare_inner(transport_dir, route, caps, capture)
+    publish_after_cold_prepare_inner(transport_dir, route, caps, capture, cache_mode)
         .ok()
         .map(|(_result, key, root)| (key, root))
 }
@@ -1655,8 +1645,9 @@ fn publish_after_cold_prepare_checked(
     route: PackageRouteKind,
     caps: &Capabilities,
     capture: &PreparedCacheCapture,
+    cache_mode: CacheControlMode,
 ) -> Result<PublishPackageResult, String> {
-    publish_after_cold_prepare_inner(transport_dir, route, caps, capture)
+    publish_after_cold_prepare_inner(transport_dir, route, caps, capture, cache_mode)
         .map(|(result, _key, _root)| result)
 }
 
@@ -1666,6 +1657,7 @@ fn publish_after_cold_prepare_inner(
     route: PackageRouteKind,
     caps: &Capabilities,
     capture: &PreparedCacheCapture,
+    cache_mode: CacheControlMode,
 ) -> Result<
     (
         PublishPackageResult,
@@ -1674,7 +1666,7 @@ fn publish_after_cold_prepare_inner(
     ),
     String,
 > {
-    if !CacheControlMode::from_env().allows_write() {
+    if !cache_mode.allows_write() {
         return Err("cache write bypassed".to_owned());
     }
     if capture.error_count > 0 || !capture.hir_validated {
@@ -1844,14 +1836,52 @@ fn publish_after_cold_prepare_inner(
     };
 
     let store = GenerationStore::new(cache_store_root(&capture.spec.package_root));
-    let budget = StorageBudget::default();
-    let output_bytes = super::clean::measure_outputs_bytes_if_exists(store.root()).unwrap_or(0);
-    ensure_publish_budget(
+    let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
+    let mut output_bytes = super::clean::measure_outputs_bytes_if_exists(store.root()).unwrap_or(0);
+    let mut frag_bytes =
+        super::clean::measure_wasm_fragments_bytes_if_exists(store.root()).unwrap_or(0);
+    let mut extra_bytes = output_bytes.saturating_add(frag_bytes);
+    if ensure_publish_budget(
         &store,
         budget,
-        output_bytes,
+        extra_bytes,
         publish_input.admission.emitted_module_digests.values(),
-    )?;
+    )
+    .is_err()
+    {
+        let incoming_bytes: u64 = publish_input
+            .admission
+            .emitted_module_digests
+            .values()
+            .fold(0u64, |acc, d| acc.saturating_add(d.byte_len));
+        let ir_bytes = measure_store_bytes_if_exists(store.root()).unwrap_or(0);
+        let frag_target = budget
+            .max_bytes
+            .saturating_sub(ir_bytes)
+            .saturating_sub(output_bytes)
+            .saturating_sub(incoming_bytes);
+        if let Ok(trimmed) = super::clean::trim_wasm_fragments_to_budget(store.root(), frag_target)
+        {
+            frag_bytes = trimmed;
+        }
+        let out_target = budget
+            .max_bytes
+            .saturating_sub(ir_bytes)
+            .saturating_sub(frag_bytes)
+            .saturating_sub(incoming_bytes);
+        if let Ok(trimmed) =
+            super::ir_cache_output::trim_outputs_to_budget(store.root(), out_target)
+        {
+            output_bytes = trimmed;
+        }
+        extra_bytes = output_bytes.saturating_add(frag_bytes);
+        ensure_publish_budget(
+            &store,
+            budget,
+            extra_bytes,
+            publish_input.admission.emitted_module_digests.values(),
+        )?;
+    }
     let capture_ctx = InputCaptureContext {
         package: &package_id,
         spec: &capture.spec,
@@ -1882,7 +1912,7 @@ fn publish_after_cold_prepare_inner(
         capture.device_demand.as_ref(),
     )
     .map_err(|err| err.to_string())?;
-    drop(maybe_collect_garbage(&store, budget, output_bytes));
+    drop(maybe_collect_garbage(&store, budget, extra_bytes));
     phase_counts::record_ir_cache_published();
     let (adm_written, adm_deduped, adm_replaced) = match &result.admission_blob_outcome {
         radix::program::ir_cache::BlobPublishOutcome::Published { .. } => (1u64, 0u64, 0u64),

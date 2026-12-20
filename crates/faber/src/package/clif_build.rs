@@ -30,9 +30,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Environment variable opting `faber build --target clif` into the local plain-host MIR cache.
-const IR_CACHE_ENV_VAR: &str = "FABER_IR_CACHE";
-
 /// Default package version when a manifestless package directory is compiled.
 const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
 
@@ -49,6 +46,18 @@ struct OwnedHostMirCacheContext {
     edition: String,
 }
 
+thread_local! {
+    static LAST_HOST_MIR_CACHE_HITS: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Take the plain-host MIR cache hit count recorded by the most recent
+/// [`compile_package_clif`] call on this thread (`None` when `HostMirCache` was not active).
+#[doc(hidden)]
+pub fn take_last_host_mir_cache_hits() -> Option<u64> {
+    LAST_HOST_MIR_CACHE_HITS.with(|cell| cell.replace(None))
+}
+
 impl OwnedHostMirCacheContext {
     fn as_context(&self) -> HostMirCacheContext<'_> {
         HostMirCacheContext {
@@ -63,37 +72,6 @@ impl OwnedHostMirCacheContext {
             air_lanes_as_host: false,
         }
     }
-}
-
-/// Resolve whether the plain-host local MIR cache should be active for a CLIF object build.
-///
-/// Mirrors `commands::ir_cache_driver` and [`CacheControlMode::from_env_value`]: opted in only
-/// when `FABER_IR_CACHE` is truthy (`"1"`, `"true"`, `"yes"`, `"on"`, trimmed ASCII
-/// case-insensitive) and `FABER_IR_CACHE_BYPASS` is not truthy.
-fn resolve_ir_cache_mode(
-    cache_env: Option<&str>,
-    bypass_env: Option<&str>,
-) -> Option<CacheControlMode> {
-    let opted_in = matches!(
-        cache_env
-            .map(|raw| raw.trim().to_ascii_lowercase())
-            .as_deref(),
-        Some("1" | "true" | "yes" | "on")
-    );
-    if !opted_in {
-        return None;
-    }
-    match CacheControlMode::from_env_value(bypass_env) {
-        CacheControlMode::Enabled => Some(CacheControlMode::Enabled),
-        CacheControlMode::Bypass => None,
-    }
-}
-
-/// Resolve the active cache mode from the process environment.
-fn active_ir_cache_mode_from_env() -> Option<CacheControlMode> {
-    let cache_env = std::env::var(IR_CACHE_ENV_VAR).ok();
-    let bypass_env = std::env::var(radix::program::ir_cache::IR_CACHE_BYPASS_ENV_VAR).ok();
-    resolve_ir_cache_mode(cache_env.as_deref(), bypass_env.as_deref())
 }
 
 /// Derive a known producer build identity from an optional build commit string.
@@ -153,15 +131,16 @@ fn build_owned_host_mir_cache_context(input_path: &Path) -> Option<OwnedHostMirC
 }
 
 /// Compile a package for CLIF, opting into `<pkg>/target/faber/ir/v1` plain-host local MIR
-/// caching when `config.clif_engine` is [`radix::module::ClifEngine::Object`] and
-/// `FABER_IR_CACHE` is truthy without `FABER_IR_CACHE_BYPASS`.
+/// caching when `config.clif_engine` is [`radix::module::ClifEngine::Object`] and the
+/// dispatch-resolved `cache_mode` is `Some(CacheControlMode::Enabled)`.
 pub(super) fn compile_package_clif(
     config: &radix::module::Config,
     input_path: &Path,
     argumenta: &[String],
+    cache_mode: Option<CacheControlMode>,
 ) -> radix::module::CompileResult {
     let owned_cache = if matches!(config.clif_engine, radix::module::ClifEngine::Object)
-        && active_ir_cache_mode_from_env() == Some(CacheControlMode::Enabled)
+        && cache_mode == Some(CacheControlMode::Enabled)
     {
         build_owned_host_mir_cache_context(input_path)
     } else {
@@ -170,13 +149,23 @@ pub(super) fn compile_package_clif(
     let cache_ctx = owned_cache
         .as_ref()
         .map(OwnedHostMirCacheContext::as_context);
-    radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
+    if cache_ctx.is_some() {
+        let _previous = radix::program::mir::take_local_host_mir_cache_hits();
+    }
+    let result = radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
         config,
         input_path,
         &super::mir::faber_mir_seams(),
         argumenta,
         cache_ctx.as_ref(),
-    )
+    );
+    let recorded_hits = if cache_ctx.is_some() {
+        Some(radix::program::mir::take_local_host_mir_cache_hits() as u64)
+    } else {
+        None
+    };
+    LAST_HOST_MIR_CACHE_HITS.with(|cell| cell.set(recorded_hits));
+    result
 }
 
 /// System C driver used on Unix hosts for linking the object and Rust runtime archive.
