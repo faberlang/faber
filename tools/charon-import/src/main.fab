@@ -62,7 +62,7 @@ fn file_paths_of(list<package_emit.GeneratedFileDigest> digests) → list<string
     return paths
 }
 
-fn run_translate(cli.CliOptions opts, validate.ValidatedInput summary, value llbc_tree, index.DeclIndex decl_index, list<string> resolved_ids) → never {
+fn run_translate(cli.CliOptions opts, validate.ValidatedInput summary, value llbc_tree, value ∪ none record_tree, index.DeclIndex decl_index, list<string> resolved_ids) → never {
     let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolved_ids)
     let admit.AdmissionPolicy policy ← admit.default_scalar_policy()
     let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, graph, policy)
@@ -79,7 +79,6 @@ fn run_translate(cli.CliOptions opts, validate.ValidatedInput summary, value llb
         fail_and_exit(diag, diagnostic.EXIT_DATA_ERR)
     }
 
-    let value ∪ none record_tree ← package_emit.load_record_metadata(opts.record)
     let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
     let string pkg_name ← package_emit.derive_package_name(opts.package_name, src_id.crate_name, opts.roots)
     let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", opts.max_bytes, opts.max_depth, policy.name)
@@ -161,7 +160,7 @@ main {
     }
 
     if opts.command ≡ "translate" or opts.command ≡ "import" {
-        run_translate(opts, summary, llbc_tree, decl_index, resolution.resolved_ids)
+        run_translate(opts, summary, llbc_tree, checked.record_tree, decl_index, resolution.resolved_ids)
     }
 
     let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolution.resolved_ids)

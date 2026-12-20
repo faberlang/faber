@@ -2003,6 +2003,42 @@ pub(crate) unsafe fn host(arena: *const Arena) -> &'static mut TensorHost {
     unsafe { &mut **current }
 }
 
+/// Return shared pointer-bearing storage for a live dense tensor handle without
+/// allocating a [`TensorHost`] or holding a borrow on it across promotion.
+///
+/// Scalar-only dense tensors (no `Cells::Raw` and no `lanes`) and packed tensors
+/// return `None` in O(1) so promotion skips them with zero allocation.
+///
+/// # Safety
+///
+/// `arena` must be a live single-threaded root arena pointer.
+pub(crate) unsafe fn promotable_storage(
+    arena: *const Arena,
+    handle: i64,
+) -> Option<(
+    Rc<RefCell<Cells>>,
+    Option<Rc<RefCell<RegionVec<RegionVec<(i32, i64)>>>>>,
+)> {
+    // SAFETY: caller guarantees `arena` is live and single-threaded.
+    let host_ptr = unsafe { *(*arena).tensors.get() };
+    if host_ptr.is_null() {
+        return None;
+    }
+    let host = unsafe { &*host_ptr };
+    let index = host.live(handle)?;
+    let TensorSlot::Dense(tensor) = host.entries[index].tensor.as_deref()? else {
+        return None;
+    };
+    let has_raw_cells = matches!(&*tensor.cells.borrow(), Cells::Raw(..));
+    if !has_raw_cells && tensor.lanes.is_none() {
+        return None;
+    }
+    Some((
+        Rc::clone(&tensor.cells),
+        tensor.lanes.as_ref().map(Rc::clone),
+    ))
+}
+
 /// The explicit recyclable-region capability for this run's root arena.
 ///
 /// # Safety

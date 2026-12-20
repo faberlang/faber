@@ -758,6 +758,7 @@ functio copia<T, U>(T res, U replacement) → T {
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 },
                 InterfaceParam {
                     ty: InterfaceTypeSnapshot::Param("U".into()),
@@ -765,6 +766,7 @@ functio copia<T, U>(T res, U replacement) → T {
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 },
             ],
             ret: Box::new(InterfaceTypeSnapshot::Param("T".into())),

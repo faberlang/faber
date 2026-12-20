@@ -264,6 +264,7 @@ fn exported_signature_materializes_solved_union_param() {
             optional: false,
             sponte: false,
             axis: false,
+            has_default: false,
         }],
         "the solved union must materialize as InterfaceTypeSnapshot::Union, never fail unrepresentable"
     );
@@ -345,6 +346,7 @@ fn export_probe_fixture_materializes_solved_union_param() {
             optional: false,
             sponte: false,
             axis: false,
+            has_default: false,
         }],
         "the match-solved param hole must materialize as InterfaceTypeSnapshot::Union"
     );

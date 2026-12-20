@@ -242,6 +242,7 @@ fn text_callable() -> InterfaceCallable {
             optional: false,
             sponte: false,
             axis: false,
+            has_default: false,
         }],
         ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String)),
         err: None,

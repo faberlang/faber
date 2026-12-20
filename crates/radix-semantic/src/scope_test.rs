@@ -1881,6 +1881,7 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
         optional: false,
         sponte: false,
         axis,
+        has_default: false,
     };
     let callable = |params| InterfaceCallable {
         mutates_receiver: Some(false),
