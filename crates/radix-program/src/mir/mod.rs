@@ -718,6 +718,7 @@ pub use driver::prepare_external_mir_package;
 /// CLI-checking interpreted probe used by `faber check --lower`.
 pub use driver::with_check_lowered_package_mir;
 pub use driver::with_check_lowered_package_mir_from_graph;
+pub use driver::with_check_lowered_package_mir_qualified;
 /// Interpreted-consumer probe with linked library bodies, implemented in `driver`.
 pub use driver::with_interpreted_lowered_package_mir;
 /// [`with_interpreted_lowered_package_mir`] that also lends the entry's native `--help` text.

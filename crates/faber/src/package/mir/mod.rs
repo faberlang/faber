@@ -91,6 +91,27 @@ pub fn with_check_lowered_package_mir<R>(
     radix::program::mir::with_check_lowered_package_mir(config, input, &faber_mir_seams(), run)
 }
 
+/// Inspect interpreted package lowering from an already-analyzed and already-qualified package.
+///
+/// # Errors
+/// Returns preparation diagnostics without calling `run`.
+#[cfg(feature = "run")]
+#[doc(hidden)]
+pub fn with_check_lowered_package_mir_qualified<R>(
+    config: &Config,
+    package: radix::program::analyze::AnalyzedProgram,
+    analysis_library_cache: Option<radix::program::library::LibraryInterfaceCache>,
+    run: impl for<'a> FnOnce(&radix::module::mir::LoweredMirUnit<'a>) -> R,
+) -> Result<R, Vec<Diagnostic>> {
+    radix::program::mir::with_check_lowered_package_mir_qualified(
+        config,
+        package,
+        analysis_library_cache,
+        &faber_mir_seams(),
+        run,
+    )
+}
+
 /// Link an analyzed package's explicit test roots and lend validated MIR plus test identities.
 ///
 /// # Errors
