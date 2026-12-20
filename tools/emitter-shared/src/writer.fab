@@ -1,0 +1,371 @@
++++ toml
+locale = "en"
+
++++ faber
+# Buffered deterministic source writer and text-escaping helpers for emitters.
+#
+# Normalizes CRLF/CR line endings to LF, tracks indentation cleanly with dedent
+# clamping at zero, and provides reusable identifier-escaping, string-quoting,
+# and hexadecimal formatting helpers for all text emitters.
+#
+# Self-contained (zero imports) so consumers can import `shared:writer`
+# directly via `library_home`.
+
+# =============================================================================
+# HELPERS
+# =============================================================================
+
+@ public {}
+fn normalize_newlines(string text) → string {
+    if ¬ text.contains("\r") {
+        return text
+    }
+
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+@ public {}
+fn hex_nibble(int v) → string {
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    let int idx ← v % 16
+    return digits[idx]
+}
+
+@ public {}
+fn hex_byte(int b) → string {
+    let int masked ← b % 256
+    return "§{hi}§{lo}"(hi: hex_nibble(masked / 16), lo: hex_nibble(masked % 16))
+}
+
+@ public {}
+fn hex_int(int v) → string {
+    if v ≡ 0 {
+        return "0"
+    }
+
+    mut bool neg ← false
+    mut int n ← v
+
+    if n ≺ 0 {
+        neg ← true
+        n ← 0 - n
+    }
+
+    mut list<string> digits ← empty
+
+    for ∞ while n ≻ 0 {
+        digits.append(hex_nibble(n % 16))
+        n ← n / 16
+    }
+
+    mut list<string> ordered ← empty
+    let int count ← digits.length()
+
+    for exclusive count let i {
+        ordered.append(digits[count - 1 - i])
+    }
+
+    let string body ← ordered.join("")
+
+    if neg {
+        return "-§"(body)
+    }
+
+    return body
+}
+
+@ public {}
+fn hex_prefixed(int v) → string {
+    if v ≺ 0 {
+        return "-0x§"(hex_int(0 - v))
+    }
+
+    return "0x§"(hex_int(v))
+}
+
+fn is_ident_start(int b) → bool {
+    return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or b ≡ 95
+}
+
+fn is_ident_part(int b) → bool {
+    return is_ident_start(b) or (b ≽ 48 and b ≼ 57)
+}
+
+@ public {}
+fn sanitize_ident(string raw) → string {
+    let list<b8> bytes ↤ raw
+
+    if bytes.length() ≡ 0 {
+        return "_"
+    }
+
+    mut list<string> parts ← empty
+
+    for from bytes at [i] let elem {
+        let int b ↤ elem ↦ u8
+
+        if i ≡ 0 and b ≽ 48 and b ≼ 57 {
+            parts.append("_")
+        }
+
+        if is_ident_part(b) {
+            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "_")
+        }
+        else {
+            parts.append("_")
+        }
+    }
+
+    return parts.join("")
+}
+
+fn escape_control(int b) → string {
+    switch b {
+        case 0 {
+            return "\\0"
+        }
+        case 8 {
+            return "\\b"
+        }
+        case 9 {
+            return "\\t"
+        }
+        case 10 {
+            return "\\n"
+        }
+        case 12 {
+            return "\\f"
+        }
+        case 13 {
+            return "\\r"
+        }
+        case 34 {
+            return «\"»
+        }
+        case 92 {
+            return "\\\\"
+        }
+        default {
+            return "\\x§"(hex_byte(b))
+        }
+    }
+}
+
+@ public {}
+fn escape_string(string raw) → string {
+    mut list<string> parts ← empty
+    let list<b8> bytes ↤ raw
+    mut int start ← 0
+
+    for from bytes at [i] let elem {
+        let int b ↤ elem ↦ u8
+
+        if b ≡ 34 or b ≡ 92 or b ≺ 32 {
+            if i ≻ start {
+                parts.append(bytes[start ‥ i] ↦ string ⊥ "")
+            }
+
+            parts.append(escape_control(b))
+            start ← i + 1
+        }
+    }
+
+    if start ≺ bytes.length() {
+        parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "")
+    }
+
+    return parts.join("")
+}
+
+@ public {}
+fn quote_string(string raw) → string {
+    return «"§"»(escape_string(raw))
+}
+
+# =============================================================================
+# INDENT WRITER
+# =============================================================================
+@ public {}
+class IndentWriter {
+    mut list<string> chunks = empty
+    mut string indent_unit = "    "
+    mut int depth = 0
+    mut bool at_line_start = true
+
+    fn indent() → void {
+        self.depth ↑
+    }
+
+    fn dedent() → void {
+        if self.depth ≻ 0 {
+            self.depth ↓
+        }
+    }
+
+    fn pad() → string {
+        if self.depth ≼ 0 {
+            return ""
+        }
+
+        mut list<string> parts ← empty
+
+        for exclusive self.depth {
+            parts.append(self.indent_unit)
+        }
+
+        return parts.join("")
+    }
+
+    fn push(string text) → void {
+        if text ≡ "" {
+            return
+        }
+
+        let string normalized ← normalize_newlines(text)
+        let list<b8> bytes ↤ normalized
+        let int n ← bytes.length()
+        mut int start ← 0
+
+        for exclusive n let i {
+            if (bytes[i] ↦ u8) ↦ int ≡ 10 {
+                if i ≻ start {
+                    if self.at_line_start {
+                        self.chunks.append(self.pad())
+                        self.at_line_start ← false
+                    }
+
+                    self.chunks.append(bytes[start ‥ i] ↦ string ⊥ "")
+                }
+
+                self.chunks.append("\n")
+                self.at_line_start ← true
+                start ← i + 1
+            }
+        }
+
+        if start ≺ n {
+            if self.at_line_start {
+                self.chunks.append(self.pad())
+                self.at_line_start ← false
+            }
+
+            if start ≡ 0 {
+                self.chunks.append(normalized)
+            }
+            else {
+                self.chunks.append(bytes[start ‥ n] ↦ string ⊥ "")
+            }
+        }
+    }
+
+    fn line(string text) → void {
+        if text ≡ "" {
+            self.chunks.append("\n")
+            self.at_line_start ← true
+            return
+        }
+
+        self.push(text)
+        self.chunks.append("\n")
+        self.at_line_start ← true
+    }
+
+    fn blank() → void {
+        if ¬ self.at_line_start {
+            self.chunks.append("\n")
+        }
+
+        self.chunks.append("\n")
+        self.at_line_start ← true
+    }
+
+    fn raw(string text) → void {
+        if text ≡ "" {
+            return
+        }
+
+        let string normalized ← normalize_newlines(text)
+        self.chunks.append(normalized)
+        self.at_line_start ← normalized.ends_with("\n")
+    }
+
+    fn ensure_line_start() → void {
+        if ¬ self.at_line_start {
+            self.chunks.append("\n")
+            self.at_line_start ← true
+        }
+    }
+
+    fn is_empty() → bool {
+        return self.chunks.length() ≡ 0
+    }
+
+    fn finish() → string {
+        return self.chunks.join("")
+    }
+}
+
+@ public {}
+fn new_writer() → IndentWriter {
+    return IndentWriter {}
+}
+
+@ public {}
+fn new_writer_with(string indent_unit) → IndentWriter {
+    return IndentWriter { indent_unit ← indent_unit }
+}
+
++++ faber test
+import from "./writer" let w
+
+describe "IndentWriter" {
+    test "indents lines, clamps dedent, and normalizes newlines" {
+        mut w.IndentWriter out ← w.new_writer_with("  ")
+        out.dedent()
+        out.dedent()
+        out.line("fn main() {")
+        out.indent()
+        out.push("let x = 1;\r\nlet y = 2;\r")
+        out.line("let z = 3;")
+        out.blank()
+        out.line("return x + y + z;")
+        out.dedent()
+        out.line("}")
+        assert out.finish() ≡ "fn main() {\n  let x = 1;\n  let y = 2;\n  let z = 3;\n\n  return x + y + z;\n}\n"
+    }
+
+    test "raw bypasses indentation and normalizes CRLF" {
+        mut w.IndentWriter out ← w.new_writer()
+        out.indent()
+        out.raw("#raw\r\n")
+        out.line("body")
+        assert out.finish() ≡ "#raw\n    body\n"
+    }
+
+    test "empty line emits bare newline without trailing spaces" {
+        mut w.IndentWriter out ← w.new_writer()
+        out.indent()
+        out.line("")
+        assert out.finish() ≡ "\n"
+    }
+}
+
+describe "writer text helpers" {
+    test "sanitizes identifiers" {
+        assert w.sanitize_ident("") ≡ "_"
+        assert w.sanitize_ident("0abc") ≡ "_0abc"
+        assert w.sanitize_ident("foo.bar-baz") ≡ "foo_bar_baz"
+        assert w.sanitize_ident("valid_123") ≡ "valid_123"
+    }
+
+    test "quotes strings and formats hex" {
+        assert w.quote_string("a\nb\t\"\\") ≡ "\"a\\nb\\t\\\"\\\\\""
+        assert w.hex_byte(0) ≡ "00"
+        assert w.hex_byte(255) ≡ "ff"
+        assert w.hex_byte(15) ≡ "0f"
+        assert w.hex_int(0) ≡ "0"
+        assert w.hex_int(255) ≡ "ff"
+        assert w.hex_int(-16) ≡ "-10"
+        assert w.hex_prefixed(42) ≡ "0x2a"
+    }
+}

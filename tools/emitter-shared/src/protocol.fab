@@ -1,0 +1,454 @@
++++ toml
+locale = "en"
+
++++ faber
+# Shared external emitter plugin protocol v1 helpers.
+#
+# Mirrors `crates/faber-emitter-protocol/src/exit_status.rs` and `lib.rs` so
+# pure-Faber emitters share identical exit codes, capability descriptors, and
+# structured refusal envelopes.
+#
+# Self-contained (Norma-only imports; no relative `./` imports) so consumers
+# can import `shared:protocol` directly via `library_home`.
+
+import from "norma:console"
+import from "norma:json"
+
+# =============================================================================
+# CONSTANTS
+# =============================================================================
+@ public {}
+const int PROTOCOL_MAJOR = 1
+
+# POSIX sysexits.h-style exit codes matching `crates/faber-emitter-protocol`.
+@ public {}
+const int EXIT_OK = 0
+
+@ public {}
+const int EXIT_UNSUPPORTED = 2
+
+@ public {}
+const int EXIT_USAGE = 64
+
+@ public {}
+const int EXIT_DATA_ERROR = 65
+
+@ public {}
+const int EXIT_REFUSAL = 65
+
+@ public {}
+const int EXIT_NO_INPUT = 66
+
+@ public {}
+const int EXIT_IO_ERROR = 66
+
+@ public {}
+const int EXIT_UNAVAILABLE = 69
+
+@ public {}
+const int EXIT_SOFTWARE = 70
+
+@ public {}
+const int EXIT_CANT_CREATE = 73
+
+@ public {}
+const int EXIT_CONFIG = 78
+
+# =============================================================================
+# TYPES
+# =============================================================================
+@ public {}
+class TierRequest {
+    let string tier
+    let int schema_version
+}
+
+@ public {}
+class Capabilities {
+    let int protocol_version = 1
+    let string target
+    let string description = ""
+    let string output_extension = ""
+    let bool supports_package = false
+    let bool supports_rational = false
+    let bool supports_build = false
+    let bool distinct_build_verb = false
+    let bool package_files_v1 = false
+    let bool package_omit_local_providers = false
+    let bool package_compact_hir = false
+    let list<int> package_bfab_versions = empty
+    let bool package_module_digests = false
+    let string ∪ none library_output_extension = null
+    let bool supports_emit_library = false
+    let bool supports_run = false
+    let list<TierRequest> input_tiers = empty
+    let bool standalone_air = false
+    let bool host_float_widen = false
+    let map<string, bool> mir_settings = empty
+    let string ∪ none kir_target = null
+    let string ∪ none cache_section = null
+}
+
+@ public {}
+class Refusal {
+    let string kind = "refusal"
+    let string category
+    let string code = ""
+    let string target = ""
+    let string item = ""
+    let string message
+    let string file = ""
+    let string span_text = ""
+    let int span_start = -1
+    let int span_end = -1
+}
+
+# =============================================================================
+# VALIDATION & CONSTRUCTORS
+# =============================================================================
+@ public {}
+fn valid_tier(string tier) → bool {
+    return tier ≡ "hir" or tier ≡ "air" or tier ≡ "mir" or tier ≡ "lir" or tier ≡ "kir"
+}
+
+@ public {}
+fn valid_exit_status(int code) → bool {
+    return code ≡ EXIT_OK or code ≡ EXIT_UNSUPPORTED or code ≡ EXIT_USAGE or code ≡ EXIT_DATA_ERROR or code ≡ EXIT_NO_INPUT or code ≡ EXIT_UNAVAILABLE or code ≡ EXIT_SOFTWARE or code ≡ EXIT_CANT_CREATE or code ≡ EXIT_CONFIG
+}
+
+fn is_safe_ext_byte(int b) → bool {
+    return (b ≽ 48 and b ≼ 57) or (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or b ≡ 95 or b ≡ 45
+}
+
+@ public {}
+fn safe_extension(string ext) → bool {
+    if ext ≡ "." {
+        return false
+    }
+
+    mut string stripped ← ext
+
+    if ext.starts_with(".") {
+        stripped ← ext.slice(1, ext.length()) ⊥ ""
+    }
+
+    let list<b8> bytes ↤ stripped
+
+    for from bytes let raw {
+        let int b ↤ raw ↦ u8
+
+        if ¬ is_safe_ext_byte(b) {
+            return false
+        }
+    }
+
+    return true
+}
+
+@ public {}
+fn make_refusal(string category, string code, string message, string item coalesce "", string span_text coalesce "") → Refusal {
+    return Refusal { kind ← "refusal", category ← category, code ← code, message ← message, item ← item, span_text ← span_text }
+}
+
+@ public {}
+fn target_refusal(string target, string category, string code, string item, string message) → Refusal {
+    return Refusal { kind ← "target_refusal", category ← category, code ← code, target ← target, item ← item, message ← message }
+}
+
+@ public {}
+fn not_yet(string target, string item, string message) → Refusal {
+    return Refusal { kind ← "target_refusal", category ← "not_yet", code ← "§_unsupported"(target), target ← target, item ← item, message ← message }
+}
+
+@ public {}
+fn refusal_with_span(string category, string code, string message, string file, int span_start, int span_end, string item coalesce "") → Refusal {
+    return Refusal { kind ← "refusal", category ← category, code ← code, message ← message, item ← item, file ← file, span_start ← span_start, span_end ← span_end }
+}
+
+# =============================================================================
+# SERIALIZATION
+# =============================================================================
+fn value_map_to_json(map<string, value> doc) → string ⇥ string {
+    do {
+        let value boxed ↤ doc
+        let json encoded ↤ boxed
+        return json.stringify(encoded)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to serialize JSON object"
+    }
+}
+
+fn put_capabilities_tiers(mut map<string, value> out, list<TierRequest> input_tiers) → void ⇥ string {
+    if input_tiers.length() ≡ 0 {
+        throw "capabilities input_tiers must not be empty"
+    }
+
+    mut list<value> tiers ← empty
+    mut map<string, value> schemas ← empty
+    mut map<string, bool> seen ← empty
+
+    for from input_tiers let req {
+        if ¬ valid_tier(req.tier) {
+            throw "unknown input tier `§`"(req.tier)
+        }
+
+        if seen.has(req.tier) {
+            throw "duplicate input tier `§`"(req.tier)
+        }
+
+        seen.put(req.tier, true)
+        tiers.append(req.tier ↦ value)
+        schemas.put(req.tier, req.schema_version ↦ value)
+    }
+
+    out.put("input_tiers", tiers ↦ value)
+    out.put("schema_versions", schemas ↦ value)
+}
+
+fn put_optional_capabilities(mut map<string, value> out, Capabilities caps) → void ⇥ string {
+    if caps.package_bfab_versions.length() ≻ 0 {
+        mut list<value> versions ← empty
+
+        for from caps.package_bfab_versions let v {
+            versions.append(v ↦ value)
+        }
+
+        out.put("package_bfab_versions", versions ↦ value)
+    }
+
+    if caps.library_output_extension ≢ null {
+        let string lib_ext ↤ caps.library_output_extension
+
+        if ¬ safe_extension(lib_ext) {
+            throw "unsafe library_output_extension `§`"(lib_ext)
+        }
+
+        out.put("library_output_extension", lib_ext ↦ value)
+    }
+
+    if caps.kir_target ≢ null {
+        let string kir_profile ↤ caps.kir_target
+        out.put("kir_target", kir_profile ↦ value)
+    }
+
+    if caps.cache_section ≢ null {
+        let string section ↤ caps.cache_section
+        out.put("cache_section", section ↦ value)
+    }
+
+    if caps.mir_settings.keys().length() ≻ 0 {
+        mut map<string, value> mir_opts ← empty
+
+        for from caps.mir_settings.keys() let k {
+            let bool v ← caps.mir_settings.get(k) ⁇ false
+            mir_opts.put(k, v ↦ value)
+        }
+
+        out.put("mir_options", mir_opts ↦ value)
+    }
+}
+
+@ public {}
+fn capabilities_to_map(Capabilities caps) → map<string, value> ⇥ string {
+    if caps.protocol_version ≢ PROTOCOL_MAJOR {
+        throw "unsupported protocol_version §"(caps.protocol_version)
+    }
+
+    if caps.target ≡ "" {
+        throw "capabilities target must not be empty"
+    }
+
+    if caps.output_extension ≢ "" and ¬ safe_extension(caps.output_extension) {
+        throw "unsafe output_extension `§`"(caps.output_extension)
+    }
+
+    mut map<string, value> out ← empty
+    out.put("protocol_version", caps.protocol_version ↦ value)
+    out.put("target", caps.target ↦ value)
+    out.put("description", caps.description ↦ value)
+    out.put("output_extension", caps.output_extension ↦ value)
+    out.put("supports_package", caps.supports_package ↦ value)
+    out.put("supports_rational", caps.supports_rational ↦ value)
+    out.put("supports_build", caps.supports_build ↦ value)
+    out.put("distinct_build_verb", caps.distinct_build_verb ↦ value)
+    out.put("package_files_v1", caps.package_files_v1 ↦ value)
+    out.put("package_omit_local_providers", caps.package_omit_local_providers ↦ value)
+    out.put("package_compact_hir", caps.package_compact_hir ↦ value)
+    out.put("package_module_digests", caps.package_module_digests ↦ value)
+    out.put("supports_emit_library", caps.supports_emit_library ↦ value)
+    out.put("supports_run", caps.supports_run ↦ value)
+    out.put("standalone_air", caps.standalone_air ↦ value)
+    out.put("host_float_widen", caps.host_float_widen ↦ value)
+    put_capabilities_tiers(mut out, caps.input_tiers)
+    put_optional_capabilities(mut out, caps)
+    return out
+}
+
+@ public {}
+fn capabilities_json(Capabilities caps) → string ⇥ string {
+    let map<string, value> doc ← capabilities_to_map(caps)
+    return value_map_to_json(doc)
+}
+
+@ public {}
+fn capabilities_json_with(Capabilities caps, map<string, value> extras) → string ⇥ string {
+    mut map<string, value> doc ← capabilities_to_map(caps)
+
+    for from extras.keys() let k {
+        doc.put(k, extras.get(k))
+    }
+
+    return value_map_to_json(doc)
+}
+
+@ public {}
+fn refusal_to_map(Refusal r) → map<string, value> {
+    mut map<string, value> out ← empty
+    mut string kind ← r.kind
+
+    if kind ≡ "" {
+        kind ← "refusal"
+    }
+
+    out.put("kind", kind ↦ value)
+    out.put("category", r.category ↦ value)
+    out.put("message", r.message ↦ value)
+
+    if r.target ≢ "" {
+        out.put("target", r.target ↦ value)
+    }
+
+    if r.code ≢ "" {
+        out.put("issue", r.code ↦ value)
+    }
+
+    if r.item ≢ "" {
+        out.put("shape", r.item ↦ value)
+    }
+
+    if r.file ≢ "" {
+        out.put("file", r.file ↦ value)
+    }
+
+    if r.span_start ≽ 0 and r.span_end ≽ r.span_start {
+        mut map<string, value> span_obj ← empty
+        span_obj.put("start", r.span_start ↦ value)
+        span_obj.put("end", r.span_end ↦ value)
+        out.put("span", span_obj ↦ value)
+    }
+    elif r.span_text ≢ "" {
+        out.put("span", r.span_text ↦ value)
+    }
+
+    return out
+}
+
+@ public {}
+fn refusal_json(Refusal r) → string ⇥ string {
+    return value_map_to_json(refusal_to_map(r))
+}
+
+@ public {}
+fn write_refusal(Refusal r) → void {
+    do {
+        let string line ← refusal_json(r)
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+@ public {}
+fn write_refusal_fields(string kind, string category, string code, string target, string item, string message) → void {
+    let Refusal r ← Refusal { kind ← kind, category ← category, code ← code, target ← target, item ← item, message ← message }
+    write_refusal(r)
+}
+
+@ public {}
+fn write_capabilities(Capabilities caps) → void ⇥ string {
+    let string text ← capabilities_json(caps)
+
+    do {
+        console.write_line(text)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write capabilities to stdout"
+    }
+}
+
++++ faber test
+import from "./protocol" let proto
+
+describe "protocol constants and validation" {
+    test "exit codes match sysexits.h emitter protocol" {
+        assert proto.PROTOCOL_MAJOR ≡ 1
+        assert proto.EXIT_OK ≡ 0
+        assert proto.EXIT_UNSUPPORTED ≡ 2
+        assert proto.EXIT_USAGE ≡ 64
+        assert proto.EXIT_DATA_ERROR ≡ 65
+        assert proto.EXIT_REFUSAL ≡ 65
+        assert proto.EXIT_NO_INPUT ≡ 66
+        assert proto.EXIT_IO_ERROR ≡ 66
+        assert proto.EXIT_UNAVAILABLE ≡ 69
+        assert proto.EXIT_SOFTWARE ≡ 70
+        assert proto.EXIT_CANT_CREATE ≡ 73
+        assert proto.EXIT_CONFIG ≡ 78
+        assert proto.valid_exit_status(64)
+        assert ¬ proto.valid_exit_status(99)
+    }
+
+    test "validates tiers and safe extensions" {
+        assert proto.valid_tier("hir")
+        assert proto.valid_tier("kir")
+        assert proto.valid_tier("lir")
+        assert proto.valid_tier("mir")
+        assert proto.valid_tier("air")
+        assert ¬ proto.valid_tier("ptx")
+        assert proto.safe_extension("ptx")
+        assert proto.safe_extension(".metal")
+        assert proto.safe_extension("o")
+        assert ¬ proto.safe_extension(".")
+        assert ¬ proto.safe_extension("../bad")
+    }
+}
+
+describe "protocol JSON serialization" {
+    test "serializes deterministic capabilities JSON" {
+        let proto.TierRequest tier ← proto.TierRequest { tier ← "kir", schema_version ← 1 }
+        let proto.Capabilities caps ← proto.Capabilities { target ← "cuda", description ← "CUDA PTX emitter", output_extension ← "ptx", input_tiers ← [tier], kir_target ← "cuda" }
+        let string wire ← proto.capabilities_json(caps) ⊥ ""
+        assert wire.contains("\"protocol_version\":1")
+        assert wire.contains("\"target\":\"cuda\"")
+        assert wire.contains("\"output_extension\":\"ptx\"")
+        assert wire.contains("\"input_tiers\":[\"kir\"]")
+        assert wire.contains("\"schema_versions\":{\"kir\":1}")
+        assert wire.contains("\"kir_target\":\"cuda\"")
+        assert wire.contains("\"supports_build\":false")
+    }
+
+    test "serializes refusal JSON with item and byte span" {
+        let proto.Refusal r ← proto.refusal_with_span("schema", "bad_schema", "unsupported schema \"2\"", "in.kir", 4, 12, "header")
+        let string wire ← proto.refusal_json(r) ⊥ ""
+        assert wire.contains("\"kind\":\"refusal\"")
+        assert wire.contains("\"category\":\"schema\"")
+        assert wire.contains("\"issue\":\"bad_schema\"")
+        assert wire.contains("\"shape\":\"header\"")
+        assert wire.contains("\"file\":\"in.kir\"")
+        assert wire.contains("\"span\":{\"end\":12,\"start\":4}")
+        assert wire.contains("\"message\":\"unsupported schema \\\"2\\\"\"")
+    }
+
+    test "not_yet matches target-bound protocol-1 refusal shape" {
+        let proto.Refusal r ← proto.not_yet("metal", "Complex", "complex unsupported")
+        let string wire ← proto.refusal_json(r) ⊥ ""
+        assert wire.contains("\"kind\":\"target_refusal\"")
+        assert wire.contains("\"category\":\"not_yet\"")
+        assert wire.contains("\"target\":\"metal\"")
+        assert wire.contains("\"issue\":\"metal_unsupported\"")
+        assert wire.contains("\"shape\":\"Complex\"")
+    }
+}
