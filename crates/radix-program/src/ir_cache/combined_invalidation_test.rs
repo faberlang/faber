@@ -323,8 +323,8 @@ fn allowlist_and_cold_path_exclusions_are_complete_and_unique() {
             AllowlistLayer::LibraryVerifiedPendingDriverWiring => library_pending_count += 1,
         }
     }
-    assert_eq!(live_cli_count, 6);
-    assert_eq!(library_pending_count, 4);
+    assert_eq!(live_cli_count, 10);
+    assert_eq!(library_pending_count, 0);
     assert!(classes.contains(&EligibilityClass::ExactHitWasmPackage));
     assert!(classes.contains(&EligibilityClass::ComptimeLinkedReadClosure));
     assert!(classes.contains(&EligibilityClass::TemplateGenericAndFieldWalk));

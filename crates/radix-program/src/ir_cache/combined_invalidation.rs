@@ -217,14 +217,14 @@ const ALLOWLIST_ENTRIES: &[AllowlistEntry] = &[
     AllowlistEntry {
         class: EligibilityClass::ComptimeLinkedReadClosure,
         issue: "#345",
-        layer: AllowlistLayer::LibraryVerifiedPendingDriverWiring,
+        layer: AllowlistLayer::LiveCliAndLibrary,
         preconditions: "Complete pre-eval transitive body/const/insere read manifest with verified digest and authored-vs-shadow flag",
         fallback: "ComptimeReuseVerdict::ClosureInvalidation forces cold path",
     },
     AllowlistEntry {
         class: EligibilityClass::ComptimeFoldedRepublicationSkip,
         issue: "#345",
-        layer: AllowlistLayer::LibraryVerifiedPendingDriverWiring,
+        layer: AllowlistLayer::LiveCliAndLibrary,
         preconditions: "Both baseline and republished manifests complete with proven-equal folded const exports and semantic interface digest",
         fallback: "DownstreamFoldVerdict::MustInvalidate invalidates downstream consumers",
     },
@@ -245,14 +245,14 @@ const ALLOWLIST_ENTRIES: &[AllowlistEntry] = &[
     AllowlistEntry {
         class: EligibilityClass::DeviceDemandDualCalledHelpers,
         issue: "#347",
-        layer: AllowlistLayer::LibraryVerifiedPendingDriverWiring,
+        layer: AllowlistLayer::LiveCliAndLibrary,
         preconditions: "Complete DeviceDemandSnapshot; matching device/numerical policy profile; resolved entry graph; zero qualification refusals",
         fallback: "DeviceDemandReuseVerdict::FullFallback triggers fresh qualification",
     },
     AllowlistEntry {
         class: EligibilityClass::DiagnosticReplayWarningBearing,
         issue: "#348",
-        layer: AllowlistLayer::LibraryVerifiedPendingDriverWiring,
+        layer: AllowlistLayer::LiveCliAndLibrary,
         preconditions: "Complete suppressed facts; exact source SHA-256 and 1-based line/col coordinates; matching edition/lint/deprecation/scope policy; known arg keys; fresh LocalePack render",
         fallback: "DiagnosticReplayEligibility::Miss forces cold analysis",
     },
