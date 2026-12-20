@@ -13,6 +13,8 @@ use std::fmt;
 
 mod blob_store;
 mod declaration_summary;
+mod device_demand;
+mod diagnostic_replay;
 mod digest;
 #[cfg(feature = "hir-fhir")]
 mod dual_export;
@@ -22,6 +24,7 @@ mod generation_store;
 #[cfg(feature = "hir-fhir")]
 mod hir_validation;
 mod host_lir;
+mod host_mir;
 mod identity;
 mod import_contract;
 mod input_fingerprint;
@@ -72,7 +75,26 @@ pub use declaration_summary::{
     SummaryUnavailable, SummaryUnboundSizeParam, SummaryVisibility, SummaryWordPolicyParam,
     canonical_interface_identity_for_module, project_summaries_into_arenas,
 };
+pub use diagnostic_replay::{
+    DIAGNOSTIC_REPLAY_SCHEMA_VERSION, DiagnosticPolicyScopeMode, DiagnosticReplayArg,
+    DiagnosticReplayEligibility, DiagnosticReplayHit, DiagnosticReplayMissReason,
+    DiagnosticReplayOutcome, DiagnosticReplayPolicy, DiagnosticReplayRecord,
+    DiagnosticReplayRequest, DiagnosticStage, ModuleDiagnosticState, ProviderFailureState,
+    RecordedDeprecationState, RecordedDirectiveLevel, RecordedScopedPolicy,
+    RenderedReplayedDiagnostic, ReplayedDiagnosticFact, ReplayedSeverity, compute_line_col_1based,
+    deprecation_policy_digest, evaluate_warning_bearing_hit_eligibility,
+    load_diagnostic_replay_blob, publish_diagnostic_replay_blob,
+    render_replayed_diagnostics_with_pack, replay_diagnostics_for_hit,
+};
 
+pub use device_demand::{
+    DEVICE_DEMAND_SCHEMA_VERSION, DemandEvidenceState, DemandFallbackReason, DemandTargetExport,
+    DeviceCallRewriteRecord, DeviceCloneIdentity, DeviceDemandAudit, DeviceDemandInvalidationPlan,
+    DeviceDemandPolicyProfile, DeviceDemandReuseVerdict, DeviceDemandSnapshot, DeviceRefusalRecord,
+    ModuleDeviceDemandSummary, ProviderCloneAction, ProviderDemandDelta, RecomputedDemands,
+    capture_device_demand_snapshot, extract_module_demand_summary, plan_device_demand_invalidation,
+    recompute_effective_demands, reconcile_with_clean_qualification,
+};
 pub use digest::{
     DerivationInputs, DerivationKey, PackageDerivationInputs, PayloadDigest, PayloadEncoding,
     Sha256Hex, compute_package_derivation_inputs_digest,
@@ -110,6 +132,19 @@ pub use host_lir::{
     HostLirCacheError, HostLirCacheKey, HostLirCacheKeyError, HostLirCacheKeyInputs,
     HostLirCachedArtifact, HostLirComputeOutcome, HostLirEndian, HostLirLookupOutcome,
     HostLirLoweringSettings, HostLirMissReason, HostLirPublishOutcome,
+};
+pub use host_mir::{
+    HOST_MIR_CACHE_SCHEMA_VERSION, HOST_MIR_DISPLAY_NAME, HOST_MIR_PROFILE_PLAIN_HOST,
+    HOST_MIR_WIRE_SCHEMA_VERSION, HostMirCache, HostMirCacheContext, HostMirCacheError,
+    HostMirCacheKey, HostMirCacheKeyError, HostMirCacheKeyInputs, HostMirCachedArtifact,
+    HostMirComputeOutcome, HostMirEligibility, HostMirIneligibilityReason, HostMirLookupOutcome,
+    HostMirLoweringPolicy, HostMirMissReason, HostMirPublishOutcome, HostMirResolvedImport,
+};
+#[cfg(feature = "package-mir")]
+pub use host_mir::{
+    check_local_unit_host_mir_eligibility, compute_imported_nominal_layouts_digest,
+    compute_validated_hir_digest, reconstruct_plain_host_mir_unit, unserializable_mir_sidecar,
+    validate_self_contained_mir_bytes,
 };
 pub use identity::{
     ArtifactTier, HirInitMode, LogicalModuleId, PackageInstanceId, ProviderCarriageMode,

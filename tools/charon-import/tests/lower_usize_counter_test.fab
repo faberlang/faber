@@ -1,0 +1,532 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end checked `usize` counter lowering test suite for `charon-import` (Issue #463).
+# Stages `diagnostic.fab`, `index.fab`, `reach.fab`, `naming.fab`, `generics.fab`,
+# `adapter.fab`, `lower_scalar.fab`, and `lower_usize_counter.fab` into a temp
+# directory with a driver harness, then:
+# 1. Recognizes the real pinned `fixtures/charon/hamming/specialized.llbc.json`
+#    `fun:2` `generic_hamming` slice (`fun:7` `add_with_overflow::<usize>`,
+#    `stmt#178` Call, `stmt#186` Assert with empty-branch bool-flag Switch unwind,
+#    `stmt#183` Assign, `fun:8` `panic_const_add_overflow`).
+# 2. Lowers BOTH 32-bit (`target_pointer_size = 4` -> `u32`) and 64-bit
+#    (`target_pointer_size = 8` -> `u64`) checked counter increments and observed
+#    `(wrapped, overflow)` pairs into a real Faber module.
+# 3. Verifies generated `.fab` passes `faber check --lower` and `faber format --check`.
+# 4. Compiles and runs BOTH the generated Faber module (via `faber build --target clif`,
+#    importing `./generated` directly) AND a live `rustc -C overflow-checks=yes`
+#    reference binary, comparing exact outputs and `execution_failure` trap
+#    classifications at 0, MAX-1, MAX, and MAX+MAX boundaries for both u32 and u64.
+# 5. Verifies fail-closed stage `"lower"` refusals on flipped polarity, nontrivial
+#    `on_unwind`, observed flag when folding is required, unmapped short-name spoof,
+#    wrong panic target, and out-of-width constants.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+const string FAILURE_CLASS_EXECUTION = "execution_failure"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn classify_run(RunResult r) → string {
+    return when r.status ≡ 0 then "ok" else FAILURE_CLASS_EXECUTION
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn assert_ok_eq(string label, RunResult rust_r, RunResult faber_r, string expected) → void ⇥ string {
+    if rust_r.status ≢ 0 or rust_r.stdout.trim() ≢ expected {
+        throw "FAIL [§] rust mismatch: status=§ out=`§` err=`§` expected=`§`"(label, rust_r.status, rust_r.stdout.trim(), rust_r.stderr.trim(), expected)
+    }
+
+    if faber_r.status ≢ 0 or faber_r.stdout.trim() ≢ expected {
+        throw "FAIL [§] faber mismatch: status=§ out=`§` err=`§` expected=`§`"(label, faber_r.status, faber_r.stdout.trim(), faber_r.stderr.trim(), expected)
+    }
+}
+
+fn assert_both_trap(string label, RunResult rust_r, RunResult faber_r) → void ⇥ string {
+    let string rcls ← classify_run(rust_r)
+    let string fcls ← classify_run(faber_r)
+
+    if rcls ≢ FAILURE_CLASS_EXECUTION {
+        throw "FAIL [§] rust unexpectedly succeeded: out=`§`"(label, rust_r.stdout.trim())
+    }
+
+    if fcls ≢ FAILURE_CLASS_EXECUTION {
+        throw "FAIL [§] faber unexpectedly succeeded: out=`§`"(label, faber_r.stdout.trim())
+    }
+
+    if rust_r.stderr.trim().length() ≡ 0 {
+        throw "FAIL [§] rust trap had empty stderr (status=§)"(label, rust_r.status)
+    }
+
+    if faber_r.stderr.trim().length() ≡ 0 {
+        throw "FAIL [§] faber trap had empty stderr (status=§)"(label, faber_r.status)
+    }
+
+    console.out ⇇ "trap ok [§] class=§ rust_status=§ faber_status=§\n"(label, FAILURE_CLASS_EXECUTION, rust_r.status, faber_r.status)
+}
+
+fn harness_part1() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:fs"»)
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append(«import from "norma:process"»)
+    lines.append(«import from "./lower_scalar"»)
+    lines.append(«import from "./lower_usize_counter"»)
+    lines.append("")
+    lines.append("fn parse_json(string raw) → value {")
+    lines.append("    do {")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad json: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn read_json(string path) → value ⇥ string {")
+    lines.append("    do {")
+    lines.append("        return parse_json(fs.read_file<string>(path))")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to read §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn write_out(string path, string content) → void ⇥ string {")
+    lines.append("    do {")
+    lines.append("        fs.write_file(path, content)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to write §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ty_usize() → string {")
+    lines.append(«    return «{"Untagged":{"Scalar":{"Integer":{"Unsigned":"Usize"}}}}»»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ty_bool() → string {")
+    lines.append(«    return «{"Untagged":{"Scalar":"Bool"}}»»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ty_tup() → string {")
+    lines.append(«    return «{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":8}}}»»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn mk_path(list<string> parts) → string {")
+    lines.append(«    mut string cur ← "null"»)
+    lines.append("    for from parts let p {")
+    lines.append(«        cur ← «{"Untagged":{"elem":{"Ident":["§",0]},"parent":§}}»(p, cur)»)
+    lines.append("    }")
+    lines.append("    return cur")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn mk_doc(int ptr_size, string intr_path_json, string panic_path_json) → value {")
+    lines.append(«    let string target ← when ptr_size ≡ 4 then "wasm32-unknown-unknown" else "aarch64-apple-darwin"»)
+    lines.append(«    let string tdecl ← «{"Ok":{"def_id":8,"kind":{"Struct":[{"is_positional":true,"name":"_0","ty":§},{"is_positional":true,"name":"_1","ty":§}]}}}»(ty_usize(), ty_bool())»)
+    lines.append(«    let string idecl ← «{"Ok":{"def_id":7,"item_meta":{"name":§,"is_local":false,"opacity":"Transparent"},"signature":{"inputs":[§,§],"output":§},"body":{"Intrinsic":{"name":"add_with_overflow","arg_names":["x","y"]}}}}»(intr_path_json, ty_usize(), ty_usize(), ty_tup())»)
+    lines.append(«    let string pdecl ← «{"Ok":{"def_id":8,"item_meta":{"name":§,"is_local":false,"opacity":"Opaque"},"signature":{"inputs":[],"output":{"Untagged":"Never"}},"body":"Opaque"}}»(panic_path_json)»)
+    lines.append(«    return parse_json(«{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"§","value":{"target_pointer_size":§}}],"files":[],"type_decls":[§],"global_decls":[],"fun_decls":[§,§]}}»(target, ptr_size, tdecl, idecl, pdecl))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn mk_locals_inc() → value {")
+    lines.append(«    return parse_json(«{"arg_count":1,"locals":[{"index":0,"name":null,"ty":§},{"index":1,"name":"count","ty":§},{"index":2,"name":null,"ty":§}]}»(ty_usize(), ty_usize(), ty_tup()))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn mk_locals_pair() → value {")
+    lines.append(«    return parse_json(«{"arg_count":2,"locals":[{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§},{"index":2,"name":"y","ty":§},{"index":3,"name":null,"ty":§}]}»(ty_tup(), ty_usize(), ty_usize(), ty_tup()))»)
+    lines.append("}")
+    return lines.join("\n")
+}
+
+fn harness_part2() → string {
+    mut list<string> lines ← []
+    lines.append("fn mk_inc_stmts(string rhs_lit, bool exp_bool, string call_unwind, string asrt_unwind) → list<value> {")
+    lines.append(«    let string exp_s ← when exp_bool then "true" else "false"»)
+    lines.append(«    let value c ← parse_json(«{"id":178,"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":7},"generics":{"types":[]}}},"args":[{"Copy":[{"kind":{"Local":1},"ty":§},{}]},{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["Usize","§"]}},"ty":§}}}]},"dest":{"kind":{"Local":2},"ty":§},"on_unwind":§}}}»(ty_usize(), rhs_lit, ty_usize(), ty_tup(), call_unwind))»)
+    lines.append(«    let value a ← parse_json(«{"id":186,"kind":{"Assert":{"assert":{"call":{"func":{"Regular":{"kind":{"Fun":8},"generics":{"types":[]}}},"args":[]},"cond":{"Move":{"kind":{"Projection":[{"kind":{"Local":2},"ty":§},{"Field":[null,1]}]},"ty":§}},"expected":§,"check_kind":{"Overflow":[{"Add":"Wrap"},{"Copy":[{"kind":{"Local":1},"ty":§},{}]},{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["Usize","§"]}},"ty":§}}}]}},"on_failure":"Panic","on_unwind":§}}}»(ty_tup(), ty_bool(), exp_s, ty_usize(), rhs_lit, ty_usize(), asrt_unwind))»)
+    lines.append(«    let value s ← parse_json(«{"id":183,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":2},"ty":§},{"Field":[null,0]}]},"ty":§}},"Yes"]}]}}»(ty_usize(), ty_tup(), ty_usize()))»)
+    lines.append("    return [c, a, s]")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn mk_pair_stmts() → list<value> {")
+    lines.append(«    let string ub ← «{"statements":[{"kind":"UndefinedBehavior"}]}»»)
+    lines.append(«    let value c ← parse_json(«{"id":10,"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":7},"generics":{"types":[]}}},"args":[{"Copy":[{"kind":{"Local":1},"ty":§},{}]},{"Copy":[{"kind":{"Local":2},"ty":§},{}]}]},"dest":{"kind":{"Local":3},"ty":§},"on_unwind":§}}}»(ty_usize(), ty_usize(), ty_tup(), ub))»)
+    lines.append(«    let value r0 ← parse_json(«{"id":11,"kind":{"Assign":[{"kind":{"Local":4},"ty":§},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":3},"ty":§},{"Field":[null,0]}]},"ty":§}},"Yes"]}]}}»(ty_usize(), ty_tup(), ty_usize()))»)
+    lines.append(«    let value r1 ← parse_json(«{"id":12,"kind":{"Assign":[{"kind":{"Local":5},"ty":§},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":3},"ty":§},{"Field":[null,1]}]},"ty":§}},"Yes"]}]}}»(ty_bool(), ty_tup(), ty_bool()))»)
+    lines.append("    return [c, r0, r1]")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn expect_err(string label, lower_usize_counter.UsizeCounterLowerResult res, string want_reason) → void {")
+    lines.append("    if res.ok or res.error ≡ null {")
+    lines.append(«        panic "expected refusal [§] got ok"(label)»)
+    lines.append("    }")
+    lines.append("    if res.error.stage ≢ lower_scalar.STAGE_LOWER or res.error.reason ≢ want_reason {")
+    lines.append(«        panic "refusal [§] mismatch: got §:§ want lower:§"(label, res.error.stage, res.error.reason, want_reason)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn must_ok(string label, lower_usize_counter.UsizeCounterLowerResult res) → lower_usize_counter.LoweredUsizeCounterOp {")
+    lines.append("    if ¬ res.ok or res.op ≡ null {")
+    lines.append(«        let string msg ← when res.error ≢ null then "§:§"(res.error.reason, res.error.message) else "unknown"»)
+    lines.append(«        panic "lower failed [§]: §"(label, msg)»)
+    lines.append("    }")
+    lines.append("    return res.op")
+    lines.append("}")
+    return lines.join("\n")
+}
+
+fn harness_main() → string {
+    mut list<string> lines ← []
+    lines.append("main {")
+    lines.append("    let list<string> argv ← process.argv()")
+    lines.append("    let string hamming_path ← argv[0]")
+    lines.append("    let string gen_path ← argv[1]")
+    lines.append("    let value hamming_doc ← read_json(hamming_path)")
+    lines.append(«    let lower_usize_counter.HammingSliceMatch h ← lower_usize_counter.recognize_hamming_counter_in_function(hamming_doc, "fun:2", 64, true)»)
+    lines.append("    if ¬ h.ok or h.op ≡ null {")
+    lines.append(«        let string msg ← when h.error ≢ null then "§:§"(h.error.reason, h.error.message) else "unknown"»)
+    lines.append(«        panic "hamming slice match failed: §"(msg)»)
+    lines.append("    }")
+    lines.append(«    if h.intrinsic_typed_id ≢ "fun:7" or (h.panic_typed_id ⁇ "") ≢ "fun:8" {»)
+    lines.append(«        panic "hamming ids mismatch: intr=§ panic=§"(h.intrinsic_typed_id, h.panic_typed_id ⁇ "null")»)
+    lines.append("    }")
+    lines.append("    if h.call_stmt_id ≢ 178 or h.assert_stmt_id ≢ 186 or h.assign_stmt_id ≢ 183 or h.tuple_local_id ≢ 24 or h.counter_local_id ≢ 10 {")
+    lines.append(«        panic "hamming stmt/local ids mismatch: call=§ asrt=§ asgn=§ tup=§ cnt=§"(h.call_stmt_id, h.assert_stmt_id, h.assign_stmt_id, h.tuple_local_id, h.counter_local_id)»)
+    lines.append("    }")
+    lines.append("    let lower_usize_counter.LoweredUsizeCounterOp hop ← h.op")
+    lines.append("    if hop.mode ≢ lower_usize_counter.MODE_FOLDED or hop.failure_class ≢ lower_usize_counter.FAILURE_CLASS_EXECUTION {")
+    lines.append(«        panic "hamming mode/class mismatch: § / §"(hop.mode, hop.failure_class)»)
+    lines.append("    }")
+    lines.append(«    if (hop.panic_path ⁇ "") ≢ lower_usize_counter.PANIC_PATH_ADD_OVERFLOW {»)
+    lines.append(«        panic "hamming panic path mismatch: §"(hop.panic_path ⁇ "null")»)
+    lines.append("    }")
+    lines.append(«    let string intr_p ← mk_path(["core", "intrinsics", "add_with_overflow"])»)
+    lines.append(«    let string panic_p ← mk_path(["core", "panicking", "panic_const", "panic_const_add_overflow"])»)
+    lines.append(«    let string spoof_p ← mk_path(["other_crate", "math", "add_with_overflow"])»)
+    lines.append(«    let string wrong_panic_p ← mk_path(["core", "panicking", "panic_const", "panic_const_sub_overflow"])»)
+    lines.append(«    let string ub ← «{"statements":[{"kind":"UndefinedBehavior"}]}»»)
+    lines.append(«    let string res_u ← «{"statements":[{"kind":"UnwindResume"}]}»»)
+    lines.append(«    let string drop_u ← «{"statements":[{"kind":{"Drop":{"kind":{"Local":1}}}}]}»»)
+    lines.append("    let value doc32 ← mk_doc(4, intr_p, panic_p)")
+    lines.append("    let value doc64 ← mk_doc(8, intr_p, panic_p)")
+    lines.append(«    let lower_usize_counter.LoweredUsizeCounterOp op_inc32 ← must_ok("inc32", lower_usize_counter.lower_usize_counter_slice(doc32, "fun:2", mk_inc_stmts("1", false, ub, res_u), mk_locals_inc(), 32, true))»)
+    lines.append(«    let lower_usize_counter.LoweredUsizeCounterOp op_inc64 ← must_ok("inc64", lower_usize_counter.lower_usize_counter_slice(doc64, "fun:2", mk_inc_stmts("1", false, ub, res_u), mk_locals_inc(), 64, true))»)
+    lines.append(«    let lower_usize_counter.LoweredUsizeCounterOp op_pair32 ← must_ok("pair32", lower_usize_counter.lower_usize_counter_slice(doc32, "fun:2", mk_pair_stmts(), mk_locals_pair(), 32, false))»)
+    lines.append(«    let lower_usize_counter.LoweredUsizeCounterOp op_pair64 ← must_ok("pair64", lower_usize_counter.lower_usize_counter_slice(doc64, "fun:2", mk_pair_stmts(), mk_locals_pair(), 64, false))»)
+    lines.append(«    expect_err("obs_flag_32", lower_usize_counter.lower_usize_counter_slice(doc32, "fun:2", mk_pair_stmts(), mk_locals_pair(), 32, true), lower_usize_counter.REASON_OBSERVED_FLAG)»)
+    lines.append(«    expect_err("obs_flag_64", lower_usize_counter.lower_usize_counter_slice(doc64, "fun:2", mk_pair_stmts(), mk_locals_pair(), 64, true), lower_usize_counter.REASON_OBSERVED_FLAG)»)
+    lines.append(«    expect_err("polarity", lower_usize_counter.lower_usize_counter_slice(doc64, "fun:2", mk_inc_stmts("1", true, ub, res_u), mk_locals_inc(), 64, true), lower_usize_counter.REASON_INVALID_POLARITY)»)
+    lines.append(«    expect_err("unwind_drop", lower_usize_counter.lower_usize_counter_slice(doc64, "fun:2", mk_inc_stmts("1", false, drop_u, res_u), mk_locals_inc(), 64, true), lower_usize_counter.REASON_UNSUPPORTED_UNWIND)»)
+    lines.append(«    expect_err("spoof_intr", lower_usize_counter.lower_usize_counter_slice(mk_doc(8, spoof_p, panic_p), "fun:2", mk_inc_stmts("1", false, ub, res_u), mk_locals_inc(), 64, true), lower_usize_counter.REASON_UNMAPPED_INTRINSIC)»)
+    lines.append(«    expect_err("wrong_panic", lower_usize_counter.lower_usize_counter_slice(mk_doc(8, intr_p, wrong_panic_p), "fun:2", mk_inc_stmts("1", false, ub, res_u), mk_locals_inc(), 64, true), lower_usize_counter.REASON_UNSUPPORTED_FAILURE_HANDLER)»)
+    lines.append(«    expect_err("const_u32_ovf", lower_usize_counter.lower_usize_counter_slice(doc32, "fun:2", mk_inc_stmts("4294967296", false, ub, res_u), mk_locals_inc(), 32, true), lower_usize_counter.REASON_INVALID_CONSTANT)»)
+    lines.append(«    expect_err("const_u64_ovf", lower_usize_counter.lower_usize_counter_slice(doc64, "fun:2", mk_inc_stmts("18446744073709551616", false, ub, res_u), mk_locals_inc(), 64, true), lower_usize_counter.REASON_INVALID_CONSTANT)»)
+    lines.append(«    let string mod_src ← lower_usize_counter.render_module([lower_usize_counter.render_checked_increment_fn(op_inc32, "inc_u32", true), lower_usize_counter.render_checked_increment_fn(op_inc64, "inc_u64", true), lower_usize_counter.render_checked_increment_fn(op_pair32, "add_pair_u32", true), lower_usize_counter.render_checked_increment_fn(op_pair64, "add_pair_u64", true)])»)
+    lines.append("    write_out(gen_path, mod_src)")
+    lines.append(«    console.out ⇇ "HARNESS_OK\n"»)
+    lines.append("}")
+    return lines.join("\n")
+}
+
+fn rust_driver_source() → string {
+    mut list<string> lines ← []
+    lines.append("use std::env;")
+    lines.append("fn inc_u32(count: u32) -> u32 { count + 1 }")
+    lines.append("fn inc_u64(count: u64) -> u64 { count + 1 }")
+    lines.append("fn add_pair_u32(x: u32, y: u32) -> (u32, bool) { x.overflowing_add(y) }")
+    lines.append("fn add_pair_u64(x: u64, y: u64) -> (u64, bool) { x.overflowing_add(y) }")
+    lines.append("fn main() {")
+    lines.append("    let args: Vec<String> = env::args().collect();")
+    lines.append("    match args[1].as_str() {")
+    lines.append(«        "inc_u32" => println!("{}", inc_u32(args[2].parse().unwrap())),»)
+    lines.append(«        "inc_u64" => println!("{}", inc_u64(args[2].parse().unwrap())),»)
+    lines.append(«        "add_pair_u32" => { let (v, o) = add_pair_u32(args[2].parse().unwrap(), args[3].parse().unwrap()); println!("({},{})", v, o); }»)
+    lines.append(«        "add_pair_u64" => { let (v, o) = add_pair_u64(args[2].parse().unwrap(), args[3].parse().unwrap()); println!("({},{})", v, o); }»)
+    lines.append(«        other => panic!("unknown case {}", other),»)
+    lines.append("    }")
+    lines.append("}")
+    return lines.join("\n")
+}
+
+fn faber_driver_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:process"»)
+    lines.append(«import from "./generated"»)
+    lines.append("")
+    lines.append("fn parse_u64(string s) → u64 {")
+    lines.append("    let list<b8> raw ↤ s")
+    lines.append("    mut u64 acc ← 0")
+    lines.append("    for from raw let b {")
+    lines.append("        let u8 d ← (b ↦ u8) - 48")
+    lines.append("        let u64 du ← d")
+    lines.append("        let trapping<u64> next ← acc * 10 + du")
+    lines.append("        acc ← next")
+    lines.append("    }")
+    lines.append("    return acc")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn parse_u32(string s) → u32 {")
+    lines.append("    let list<b8> raw ↤ s")
+    lines.append("    mut u32 acc ← 0")
+    lines.append("    for from raw let b {")
+    lines.append("        let u8 d ← (b ↦ u8) - 48")
+    lines.append("        let u32 du ← d")
+    lines.append("        let trapping<u32> next ← acc * 10 + du")
+    lines.append("        acc ← next")
+    lines.append("    }")
+    lines.append("    return acc")
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let list<string> argv ← process.argv()")
+    lines.append("    let string name ← argv[0]")
+    lines.append(«    if name ≡ "inc_u32" {»)
+    lines.append("        console.out ⇇ \"§\\n\"(generated.inc_u32(parse_u32(argv[1])))")
+    lines.append("    }")
+    lines.append(«    elif name ≡ "inc_u64" {»)
+    lines.append("        console.out ⇇ \"§\\n\"(generated.inc_u64(parse_u64(argv[1])))")
+    lines.append("    }")
+    lines.append(«    elif name ≡ "add_pair_u32" {»)
+    lines.append("        let [v, o] ← generated.add_pair_u32(parse_u32(argv[1]), parse_u32(argv[2]))")
+    lines.append(«        console.out ⇇ "(§,§)\n"(v, o)»)
+    lines.append("    }")
+    lines.append(«    elif name ≡ "add_pair_u64" {»)
+    lines.append("        let [v, o] ← generated.add_pair_u64(parse_u64(argv[1]), parse_u64(argv[2]))")
+    lines.append(«        console.out ⇇ "(§,§)\n"(v, o)»)
+    lines.append("    }")
+    lines.append("    else {")
+    lines.append(«        panic "unknown case §"(name)»)
+    lines.append("    }")
+    lines.append("}")
+    return lines.join("\n")
+}
+
+fn run_ok_case(string rust_bin, string faber_bin, string label, list<string> args, string expected) → void ⇥ string {
+    mut list<string> rargv ← [rust_bin]
+    mut list<string> fargv ← [faber_bin]
+
+    for from args let a {
+        rargv.append(a)
+        fargv.append(a)
+    }
+
+    assert_ok_eq(label, run_cmd(rargv), run_cmd(fargv), expected)
+}
+
+fn run_trap_case(string rust_bin, string faber_bin, string label, list<string> args) → void ⇥ string {
+    mut list<string> rargv ← [rust_bin]
+    mut list<string> fargv ← [faber_bin]
+
+    for from args let a {
+        rargv.append(a)
+        fargv.append(a)
+    }
+
+    assert_both_trap(label, run_cmd(rargv), run_cmd(fargv))
+}
+
+fn verify_differential_cases(string rust_bin, string faber_bin) → void ⇥ string {
+    run_ok_case(rust_bin, faber_bin, "inc_u32_zero", ["inc_u32", "0"], "1")
+    run_ok_case(rust_bin, faber_bin, "inc_u32_max_minus_1", ["inc_u32", "4294967294"], "4294967295")
+    run_trap_case(rust_bin, faber_bin, "inc_u32_max_trap", ["inc_u32", "4294967295"])
+    run_ok_case(rust_bin, faber_bin, "inc_u64_zero", ["inc_u64", "0"], "1")
+    run_ok_case(rust_bin, faber_bin, "inc_u64_max_minus_1", ["inc_u64", "18446744073709551614"], "18446744073709551615")
+    run_trap_case(rust_bin, faber_bin, "inc_u64_max_trap", ["inc_u64", "18446744073709551615"])
+    run_ok_case(rust_bin, faber_bin, "pair_u32_0_1", ["add_pair_u32", "0", "1"], "(1,false)")
+    run_ok_case(rust_bin, faber_bin, "pair_u32_max_m1_1", ["add_pair_u32", "4294967294", "1"], "(4294967295,false)")
+    run_ok_case(rust_bin, faber_bin, "pair_u32_max_1", ["add_pair_u32", "4294967295", "1"], "(0,true)")
+    run_ok_case(rust_bin, faber_bin, "pair_u32_max_0", ["add_pair_u32", "4294967295", "0"], "(4294967295,false)")
+    run_ok_case(rust_bin, faber_bin, "pair_u32_max_max", ["add_pair_u32", "4294967295", "4294967295"], "(4294967294,true)")
+    run_ok_case(rust_bin, faber_bin, "pair_u64_0_1", ["add_pair_u64", "0", "1"], "(1,false)")
+    run_ok_case(rust_bin, faber_bin, "pair_u64_max_m1_1", ["add_pair_u64", "18446744073709551614", "1"], "(18446744073709551615,false)")
+    run_ok_case(rust_bin, faber_bin, "pair_u64_max_1", ["add_pair_u64", "18446744073709551615", "1"], "(0,true)")
+    run_ok_case(rust_bin, faber_bin, "pair_u64_max_0", ["add_pair_u64", "18446744073709551615", "0"], "(18446744073709551615,false)")
+    run_ok_case(rust_bin, faber_bin, "pair_u64_max_max", ["add_pair_u64", "18446744073709551615", "18446744073709551615"], "(18446744073709551614,true)")
+}
+
+fn verify_generated_source(string faber_bin, string gen_path) → void ⇥ string {
+    let RunResult chk ← run_cmd([faber_bin, "check", "--lower", gen_path])
+
+    if chk.status ≢ 0 {
+        throw "generated module failed `faber check --lower`: §"(chk.stderr)
+    }
+
+    let RunResult fmt ← run_cmd([faber_bin, "format", "--check", gen_path])
+
+    if fmt.status ≢ 0 {
+        throw "generated module failed `faber format --check`: § §"(fmt.stdout, fmt.stderr)
+    }
+
+    do {
+        let string src ← fs.read_file<string>(gen_path)
+
+        if ¬ src.contains("let trapping<u32> chk_3 ← op_lhs_1 + op_rhs_2") or ¬ src.contains("let trapping<u64> chk_3 ← op_lhs_1 + op_rhs_2") {
+            throw "generated module is missing target-width trapping counter stores"
+        }
+
+        if ¬ src.contains("let wrapping<u32> wrap_3 ← op_lhs_1 + op_rhs_2") or ¬ src.contains("let wrapping<u64> wrap_3 ← op_lhs_1 + op_rhs_2") {
+            throw "generated module is missing target-width wrapping pair stores"
+        }
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed reading generated module for inspection"
+    }
+}
+
+fn stage_sources(string src_dir, string tmp_dir) → void ⇥ string {
+    copy_text_file("§/diagnostic.fab"(src_dir), "§/diagnostic.fab"(tmp_dir))
+    copy_text_file("§/index.fab"(src_dir), "§/index.fab"(tmp_dir))
+    copy_text_file("§/reach.fab"(src_dir), "§/reach.fab"(tmp_dir))
+    copy_text_file("§/naming.fab"(src_dir), "§/naming.fab"(tmp_dir))
+    copy_text_file("§/generics.fab"(src_dir), "§/generics.fab"(tmp_dir))
+    copy_text_file("§/adapter.fab"(src_dir), "§/adapter.fab"(tmp_dir))
+    copy_text_file("§/lower_scalar.fab"(src_dir), "§/lower_scalar.fab"(tmp_dir))
+    copy_text_file("§/lower_usize_counter.fab"(src_dir), "§/lower_usize_counter.fab"(tmp_dir))
+    write_text("§/harness.fab"(tmp_dir), "§\n\n§\n\n§\n"(harness_part1(), harness_part2(), harness_main()))
+}
+
+fn compile_and_compare(string faber_bin, string rustc_bin, string tmp_dir) → void ⇥ string {
+    let string rs_path ← "§/driver.rs"(tmp_dir)
+    let string rs_bin ← "§/driver_rs"(tmp_dir)
+    write_text(rs_path, rust_driver_source())
+    let RunResult rc ← run_cmd([rustc_bin, "-C", "overflow-checks=yes", rs_path, "-o", rs_bin])
+
+    if rc.status ≢ 0 {
+        throw "rustc failed: §"(rc.stderr)
+    }
+
+    let string drv_path ← "§/driver.fab"(tmp_dir)
+    write_text(drv_path, faber_driver_source())
+    let RunResult fc ← run_cmd([faber_bin, "build", "--target", "clif", "-o", "§/fbuild"(tmp_dir), drv_path])
+
+    if fc.status ≢ 0 {
+        throw "faber build --target clif failed: §"(fc.stderr)
+    }
+
+    let string f_bin ← fc.stdout.trim()
+    verify_differential_cases(rs_bin, f_bin)
+}
+
+main {
+    let string faber_bin ← find_binary("faber")
+    let string fsh_bin ← find_binary("fsh")
+    let string rustc_bin ← find_binary("rustc")
+    let string src_dir ← "tools/charon-import/src"
+    let string hamming_fixture ← "fixtures/charon/hamming/specialized.llbc.json"
+    let string tmp_dir ← "tools/charon-import/.tmp_usize_counter_e2e"
+    cleanup_temp(tmp_dir)
+    make_dir(tmp_dir)
+
+    do {
+        stage_sources(src_dir, tmp_dir)
+        let string gen_path ← "§/generated.fab"(tmp_dir)
+        let RunResult hrun ← run_cmd([fsh_bin, "§/harness.fab"(tmp_dir), hamming_fixture, gen_path])
+
+        if hrun.status ≢ 0 {
+            throw "harness failed (status=§): § §"(hrun.status, hrun.stdout, hrun.stderr)
+        }
+
+        verify_generated_source(faber_bin, gen_path)
+        compile_and_compare(faber_bin, rustc_bin, tmp_dir)
+        cleanup_temp(tmp_dir)
+        console.out ⇇ "PASS: checked usize counter E2E (hamming slice, 32-bit & 64-bit, observed pair, rustc vs faber, refusals)\n"
+    }
+    catch err {
+        cleanup_temp(tmp_dir)
+        panic "lower_usize_counter_test failed: §"(err)
+    }
+}

@@ -295,6 +295,30 @@ pub(crate) unsafe fn num(handle: *const u8) -> Num {
     }
 }
 
+/// Clone a decimal handle into `arena`'s active arena, giving wide carriers an
+/// independent `Magnus` allocation and destructor registration.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` came from this module.
+#[allow(dead_code)] // consumed by #520 CLIF lowering via promote_to_arena
+pub(crate) unsafe fn clone_into(arena: *const super::Arena, handle: *const u8) -> *const u8 {
+    let dec = unsafe { load(handle) };
+    if dec.wide.is_null() {
+        arena.put(dec).cast::<u8>()
+    } else {
+        // SAFETY: a wide handle's pointer targets a live Magnus owned by the source arena.
+        let wide = arena.put_drop(unsafe { (*dec.wide).clone() }).cast_const();
+        arena
+            .put(Dec {
+                carrier: 0,
+                scale: dec.scale,
+                wide,
+            })
+            .cast::<u8>()
+    }
+}
+
 /// Quotient rounded half to even.
 fn round_half_even_quotient(numerator: i128, denominator: i128) -> Option<i128> {
     if denominator == 0 || (numerator == i128::MIN && denominator == -1) {

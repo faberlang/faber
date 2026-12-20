@@ -72,6 +72,7 @@ pub(crate) const TAG_TENSOR: i32 = 19;
 /// A flattened dense tensor carried by `valor`; unlike `TAG_TENSOR`, the payload is a List.
 pub(crate) const TAG_TENSOR_VALUE: i32 = 22;
 pub(crate) const TAG_UNIT: i32 = 20;
+pub(crate) const TAG_PAGES: i32 = 28;
 pub(crate) const TAG_COMPLEX: i32 = 29;
 pub(crate) const TAG_WIDE_INT: i32 = 30;
 pub(crate) const TAG_WIDE_BITS: i32 = 31;

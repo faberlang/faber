@@ -1,0 +1,2281 @@
++++ toml
+locale = "en"
+
++++ faber
+# Discriminant switch and guarded variant payload lowering for `charon-import` (Issue #459).
+# Lowers Charon 0.1.343 enum discriminant switches (`Switch` with `data.branches`/`fallback`
+# over `Assign _d = Discriminant(place)`, plus compact `Match` encodings) and proves that
+# every variant payload projection (`Projection(base, Field(variant_id, field_index))`) is
+# reachable only under its matching active variant fact. Tracks narrowed variant facts per
+# place across nested switches and fallthrough after early-returning arms (as in real
+# `generic_hamming` matching `(Option<char>, Option<char>)`), invalidates facts on place or
+# parent-tuple reassignment and `StorageDead`, and fails closed with stage "lower"
+# diagnostics on unguarded reads, wrong-variant projections, unknown variant tags, and
+# unsupported/non-admitted discriminant scrutinees.
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./lower_adt"
+
+import from "./lower_scalar"
+
+import from "./lower_tuple"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string REASON_UNGUARDED_PAYLOAD_READ = "unguarded_payload_read"
+
+@ public
+const string REASON_INVALID_VARIANT_PROJECTION = "invalid_variant_projection"
+
+@ public
+const string REASON_UNKNOWN_VARIANT_TAG = "unknown_variant_tag"
+
+@ public
+const string REASON_UNSUPPORTED_DISCRIMINANT = "unsupported_discriminant"
+
+@ public
+const string PAIR_NONE_NONE = "none_none"
+
+@ public
+const string PAIR_SOME_SOME = "some_some"
+
+@ public
+const string PAIR_SOME_NONE = "some_none"
+
+@ public
+const string PAIR_NONE_SOME = "none_some"
+
+@ public
+class DiscriminantEnv {
+    let lower_adt.AdtLoweringResult adts
+    let lower_tuple.TypeEnv tuple_env
+    let map<string, string> files
+    let map<string, int> local_adt_ids
+    let map<string, bool> local_is_tuple2
+    let map<string, int> local_tuple_f0_adt_id
+    let map<string, int> local_tuple_f1_adt_id
+}
+
+@ public
+class DiscriminantBinding {
+    let int disc_local_id
+    let string place_key
+    let int adt_def_id
+    let string adt_faber_name
+}
+
+@ public
+class VerifiedPayloadRead {
+    let string place_key
+    let string base_place_key
+    let int adt_def_id
+    let string adt_faber_name
+    let int variant_id
+    let string variant_rust_name
+    let string variant_faber_name
+    let int field_index
+    let string field_faber_name
+    let string field_faber_type
+    let bool is_unicode_scalar
+    let int ∪ none dest_local_id
+}
+
+@ public
+class VerifiedDiscriminantBranch {
+    let int branch_index
+    let bool is_fallback
+    let list<string> matched_discriminants
+    let list<int> matched_variant_ids
+    let list<string> matched_variant_names
+    let bool terminated
+}
+
+@ public
+class VerifiedDiscriminantSwitch {
+    let string scrutinee_place_key
+    let int adt_def_id
+    let string adt_faber_name
+    let list<VerifiedDiscriminantBranch> branches
+}
+
+@ public
+class DiscriminantCheckResult {
+    let bool ok
+    let list<VerifiedDiscriminantSwitch> switches
+    let list<VerifiedPayloadRead> payload_reads
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class PairCaseEntry {
+    let string case_key
+    let string left_variant_name
+    let string right_variant_name
+    let bool reads_left_payload
+    let bool reads_right_payload
+    let string outcome
+}
+
+@ public
+class PairMatchPlan {
+    let int tuple_local_id
+    let int adt_def_id
+    let string adt_faber_name
+    let int none_variant_id
+    let string none_variant_faber_name
+    let int some_variant_id
+    let string some_variant_faber_name
+    let string some_field_faber_name
+    let string some_field_faber_type
+    let bool is_unicode_scalar
+    let list<PairCaseEntry> cases
+    let list<VerifiedPayloadRead> verified_payload_reads
+    let int verified_switch_count
+}
+
+@ public
+class PairMatchPlanResult {
+    let bool ok
+    let PairMatchPlan ∪ none plan
+    let DiscriminantCheckResult check
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class LoweredMatchArm {
+    let int variant_id
+    let string variant_rust_name
+    let string variant_faber_name
+    let bool is_fallback
+    let bool is_unit
+    let string ∪ none payload_binding
+    let string ∪ none payload_faber_type
+    let string body_expr
+}
+
+@ public
+class LoweredDiscriminantSwitch {
+    let int adt_def_id
+    let string adt_faber_name
+    let string scrutinee_expr
+    let list<LoweredMatchArm> arms
+    let list<VerifiedPayloadRead> payload_reads
+    let string faber_source
+}
+
+@ public
+class SingleSwitchLowerResult {
+    let bool ok
+    let LoweredDiscriminantSwitch ∪ none lowered
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class FactState {
+    mut map<string, int> active_variants
+    mut map<string, int> adt_of_place
+    mut map<string, DiscriminantBinding> disc_locals
+    mut bool terminated
+}
+
+class PlacePath {
+    let int root_local_id
+    let bool has_tuple_field
+    let int ∪ none tuple_field_index
+    let bool has_variant_field
+    let int ∪ none variant_id
+    let int ∪ none variant_field_index
+    let int ∪ none adt_def_id
+    let int ∪ none base_adt_def_id
+    let string place_key
+    let string base_place_key
+}
+
+class PlaceDecodeResult {
+    let PlacePath ∪ none place
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class CheckCtx {
+    mut list<VerifiedDiscriminantSwitch> switches
+    mut list<VerifiedPayloadRead> payload_reads
+}
+
+class TagParseResult {
+    let string ∪ none disc_text
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class ArmEvalResult {
+    let FactState state
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class DiscSwitchInfo {
+    let bool is_discriminant_switch
+    let DiscriminantBinding ∪ none binding
+    let int ∪ none disc_local_id
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class DiscTargetSpec {
+    let int branch_index
+    let string disc_text
+    let int variant_id
+    let string variant_faber_name
+}
+
+class BranchSpecListResult {
+    let list<DiscTargetSpec> specs
+    let int ∪ none fallback_idx
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class SingleOptionNames {
+    let lower_adt.LoweredAdt adt
+    let lower_adt.AdtVariant none_var
+    let lower_adt.AdtVariant some_var
+    let lower_adt.AdtField some_field
+}
+
+class ResultNames {
+    let lower_adt.LoweredAdt adt
+    let lower_adt.AdtVariant ok_var
+    let lower_adt.AdtVariant err_var
+    let lower_adt.AdtField ok_field
+    let lower_adt.AdtField err_field
+    let lower_adt.LoweredAdt err_adt
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn first_map_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn lower_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
+}
+
+fn extract_file_name(value file_obj) → string {
+    let value name_val ← value.get(file_obj, "name")
+
+    if name_val ⊨ string then return name_val ↦ string ⊥ ""
+
+    if name_val ⊨ map<string, value> {
+        let value local_val ← value.get(name_val, "Local")
+
+        if local_val ⊨ string then return local_val ↦ string ⊥ ""
+
+        let value virt_val ← value.get(name_val, "Virtual")
+
+        if virt_val ⊨ string then return virt_val ↦ string ⊥ ""
+    }
+
+    return ""
+}
+
+fn build_file_map(value llbc_root) → map<string, string> {
+    mut map<string, string> files ← empty
+    let value translated ← value.get(llbc_root, "translated")
+
+    if translated ⊭ map<string, value> then return files
+
+    let value files_val ← value.get(translated, "files")
+
+    if files_val ⊭ list<value> then return files
+
+    let list<value> items ↤ files_val ⊥ []
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let string fname ← extract_file_name(item)
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn extract_stmt_source(value stmt_obj, map<string, string> files, diagnostic.SourceLocation ∪ none fallback) → diagnostic.SourceLocation ∪ none {
+    let value span_val ← value.get(stmt_obj, "span")
+    let value raw ← unwrap_untagged(span_val)
+    let value data_val ← value.get(raw, "data")
+
+    if data_val ⊭ map<string, value> then return fallback
+
+    let value beg_val ← value.get(data_val, "beg")
+
+    if beg_val ⊭ map<string, value> then return fallback
+
+    let int line ← value.get(beg_val, "line") ↦ int ⊥ 0
+    let int col ← value.get(beg_val, "col") ↦ int ⊥ 0
+    let value file_id_val ← value.get(data_val, "file_id")
+    mut string file_name ← "<unknown>"
+
+    if file_id_val ⊨ int {
+        let string fid ← "§"(file_id_val ↦ int ⊥ -1)
+        file_name ← when files.has(fid) then files[fid] else "file:§"(fid)
+    }
+
+    return diagnostic.source_location(file_name, line, col)
+}
+
+fn find_fun_decl_obj(value llbc_root, string fun_typed_id) → value ∪ none {
+    let index.DeclIndex decl_index ← index.build_index(llbc_root)
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fun_typed_id)
+
+    if entry ≡ null or entry.kind ≢ index.KIND_FUN or entry.status ≢ "ok" then return null
+
+    let value funs_val ← value.get(value.get(llbc_root, "translated"), "fun_decls")
+
+    if funs_val ⊭ list<value> then return null
+
+    let list<value> funs ↤ funs_val ⊥ []
+
+    if entry.slot_index ≺ 0 or entry.slot_index ≽ funs.length() then return null
+
+    let value ok_val ← value.get(funs[entry.slot_index], "Ok")
+
+    if ok_val ⊭ map<string, value> then return null
+
+    return ok_val
+}
+
+fn adt_is_copy(lower_adt.LoweredAdt adt, map<string, lower_adt.LoweredAdt> by_def_id) → bool {
+    for from adt.variants let v {
+        for from v.fields let f {
+            if f.adt_def_id ≢ null {
+                let string dkey ← "§"(f.adt_def_id)
+
+                if ¬ by_def_id.has(dkey) then return false
+
+                if f.adt_def_id ≡ adt.def_id then return false
+            }
+        }
+    }
+
+    return true
+}
+
+fn extract_adt_def_id_from_ty(value ty_val) → int ∪ none {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊭ map<string, value> then return null
+
+    if value.get(adt_val, "builtin") ⊭ none then return null
+
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊭ int then return null
+
+    return id_val ↦ int ⊥ -1
+}
+
+fn extract_tuple2_field_adt_ids(value adt_val, lower_tuple.TypeEnv tuple_env) → list<int ∪ none> ∪ none {
+    let value bval ← value.get(adt_val, "builtin")
+
+    if bval ⊭ string or bval ↦ string ⊥ "" ≢ "Tuple" then return null
+
+    let value const_gens ← value.get(value.get(adt_val, "generics"), "const_generics")
+
+    if const_gens ⊨ list<value> {
+        let list<value> cgs ↤ const_gens ⊥ []
+
+        if cgs.length() ≻ 0 then return null
+    }
+
+    let value gen_types ← value.get(value.get(adt_val, "generics"), "types")
+
+    if gen_types ⊨ list<value> {
+        let list<value> ts ↤ gen_types ⊥ []
+
+        if ts.length() ≻ 0 {
+            if ts.length() ≢ 2 then return null
+
+            return [extract_adt_def_id_from_ty(ts[0]), extract_adt_def_id_from_ty(ts[1])]
+        }
+    }
+
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊭ int then return null
+
+    let string dkey ← "§"(id_val ↦ int ⊥ -1)
+
+    if ¬ tuple_env.type_decls_by_id.has(dkey) then return null
+
+    let value decl_val ← tuple_env.type_decls_by_id[dkey]
+    let value struct_val ← value.get(value.get(decl_val, "kind"), "Struct")
+
+    if struct_val ⊭ list<value> then return null
+
+    let list<value> fields ↤ struct_val ⊥ []
+
+    if fields.length() ≢ 2 then return null
+
+    let value is_pos0 ← value.get(fields[0], "is_positional")
+    let value is_pos1 ← value.get(fields[1], "is_positional")
+
+    if (is_pos0 ⊨ bool and ¬ (is_pos0 ↦ bool ⊥ true)) or (is_pos1 ⊨ bool and ¬ (is_pos1 ↦ bool ⊥ true)) then return null
+
+    return [extract_adt_def_id_from_ty(value.get(fields[0], "ty")), extract_adt_def_id_from_ty(value.get(fields[1], "ty"))]
+}
+
+fn is_admitted_tuple2_adt(value adt_val, DiscriminantEnv env) → bool {
+    let list<int ∪ none> ∪ none fids ← extract_tuple2_field_adt_ids(adt_val, env.tuple_env)
+
+    if fids ≡ null then return false
+
+    let int ∪ none id0 ← fids[0]
+    let int ∪ none id1 ← fids[1]
+
+    if id0 ≢ null and ¬ env.adts.by_def_id.has("§"(id0)) then return false
+
+    if id1 ≢ null and ¬ env.adts.by_def_id.has("§"(id1)) then return false
+
+    return true
+}
+
+fn populate_tuple_field_adts(value locals_val, lower_tuple.TypeEnv tuple_env, lower_adt.AdtLoweringResult adts, mut map<string, int> local_adt_ids, mut map<string, bool> local_is_tuple2, mut map<string, int> local_tuple_f0_adt_id, mut map<string, int> local_tuple_f1_adt_id) → void {
+    if locals_val ⊭ map<string, value> then return
+
+    let value list_val ← value.get(locals_val, "locals")
+
+    if list_val ⊭ list<value> then return
+
+    let list<value> items ↤ list_val ⊥ []
+    mut int pos ← 0
+
+    for from items let entry {
+        if entry ⊨ map<string, value> {
+            let value idx_val ← value.get(entry, "index")
+            let int lid ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+            let string lkey ← "§"(lid)
+            let value ty_val ← value.get(entry, "ty")
+            let int ∪ none did ← extract_adt_def_id_from_ty(ty_val)
+
+            if did ≢ null {
+                let string dkey ← "§"(did)
+
+                if adts.by_def_id.has(dkey) {
+                    local_adt_ids[lkey] ← did
+                }
+            }
+            else {
+                let value raw_ty ← unwrap_untagged(ty_val)
+                let value adt_val ← value.get(raw_ty, "Adt")
+
+                if adt_val ⊨ map<string, value> {
+                    let list<int ∪ none> ∪ none fids ← extract_tuple2_field_adt_ids(adt_val, tuple_env)
+
+                    if fids ≢ null {
+                        let int ∪ none id0 ← fids[0]
+                        let int ∪ none id1 ← fids[1]
+                        let bool ok0 ← id0 ≡ null or adts.by_def_id.has("§"(id0))
+                        let bool ok1 ← id1 ≡ null or adts.by_def_id.has("§"(id1))
+
+                        if ok0 and ok1 {
+                            local_is_tuple2[lkey] ← true
+
+                            if id0 ≢ null {
+                                local_tuple_f0_adt_id[lkey] ← id0
+                            }
+
+                            if id1 ≢ null {
+                                local_tuple_f1_adt_id[lkey] ← id1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        pos ↑
+    }
+}
+
+@ public
+fn build_discriminant_env(value llbc_root, lower_adt.AdtLoweringResult adts, value ∪ none locals_val) → DiscriminantEnv {
+    mut list<lower_tuple.AdmittedTypeEntry> admitted ← []
+
+    for from adts.adts let adt {
+        admitted.append(lower_tuple.AdmittedTypeEntry { def_id ← adt.def_id, faber_name ← adt.faber_name, is_copy ← adt_is_copy(adt, adts.by_def_id) })
+    }
+
+    let bool allow_usize ← adts.target_width ≢ null and adts.target_width.pointer_width_bits ≡ 64
+    let lower_tuple.TypeEnv tuple_env ← lower_tuple.make_type_env(llbc_root, admitted, allow_usize)
+    let map<string, string> files ← build_file_map(llbc_root)
+    mut map<string, int> local_adt_ids ← empty
+    mut map<string, bool> local_is_tuple2 ← empty
+    mut map<string, int> local_tuple_f0_adt_id ← empty
+    mut map<string, int> local_tuple_f1_adt_id ← empty
+
+    if locals_val ≢ null {
+        populate_tuple_field_adts(locals_val, tuple_env, adts, mut local_adt_ids, mut local_is_tuple2, mut local_tuple_f0_adt_id, mut local_tuple_f1_adt_id)
+    }
+
+    return DiscriminantEnv { adts ← adts, tuple_env ← tuple_env, files ← files, local_adt_ids ← local_adt_ids, local_is_tuple2 ← local_is_tuple2, local_tuple_f0_adt_id ← local_tuple_f0_adt_id, local_tuple_f1_adt_id ← local_tuple_f1_adt_id }
+}
+
+fn empty_fact_state() → FactState {
+    return FactState { active_variants ← empty, adt_of_place ← empty, disc_locals ← empty, terminated ← false }
+}
+
+fn clone_int_map(map<string, int> src) → map<string, int> {
+    mut map<string, int> out ← empty
+
+    for from src.keys() let k {
+        out[k] ← src[k]
+    }
+
+    return out
+}
+
+fn clone_disc_map(map<string, DiscriminantBinding> src) → map<string, DiscriminantBinding> {
+    mut map<string, DiscriminantBinding> out ← empty
+
+    for from src.keys() let k {
+        let DiscriminantBinding b ← src[k]
+        out[k] ← DiscriminantBinding { disc_local_id ← b.disc_local_id, place_key ← b.place_key, adt_def_id ← b.adt_def_id, adt_faber_name ← b.adt_faber_name }
+    }
+
+    return out
+}
+
+fn clone_fact_state(FactState src) → FactState {
+    return FactState { active_variants ← clone_int_map(src.active_variants), adt_of_place ← clone_int_map(src.adt_of_place), disc_locals ← clone_disc_map(src.disc_locals), terminated ← src.terminated }
+}
+
+fn is_same_or_child_place(string target_key, string candidate_key) → bool {
+    if candidate_key ≡ target_key then return true
+
+    if candidate_key.starts_with(target_key + ".") then return true
+
+    if candidate_key.starts_with(target_key + "@") then return true
+
+    return false
+}
+
+fn invalidate_place_facts(mut FactState state, string target_key) → void {
+    mut list<string> drop_vars ← []
+
+    for from state.active_variants.keys() let k {
+        if is_same_or_child_place(target_key, k) {
+            drop_vars.append(k)
+        }
+    }
+
+    for from drop_vars let k {
+        let bool ? ← state.active_variants.delete(k)
+    }
+
+    mut list<string> drop_adts ← []
+
+    for from state.adt_of_place.keys() let k {
+        if is_same_or_child_place(target_key, k) {
+            drop_adts.append(k)
+        }
+    }
+
+    for from drop_adts let k {
+        let bool ? ← state.adt_of_place.delete(k)
+    }
+
+    mut list<string> drop_discs ← []
+
+    for from state.disc_locals.keys() let k {
+        let DiscriminantBinding b ← state.disc_locals[k]
+
+        if is_same_or_child_place(target_key, b.place_key) {
+            drop_discs.append(k)
+        }
+    }
+
+    for from drop_discs let k {
+        let bool ? ← state.disc_locals.delete(k)
+    }
+}
+
+fn invalidate_local_facts(mut FactState state, int lid) → void {
+    let string disc_key ← "§"(lid)
+
+    if state.disc_locals.has(disc_key) {
+        let bool ? ← state.disc_locals.delete(disc_key)
+    }
+
+    invalidate_place_facts(mut state, "_§"(lid))
+}
+
+fn intersect_fact_states(list<FactState> states) → FactState {
+    mut list<FactState> live ← []
+
+    for from states let st {
+        if ¬ st.terminated {
+            live.append(st)
+        }
+    }
+
+    if live.length() ≡ 0 {
+        mut FactState dead ← empty_fact_state()
+        dead.terminated ← true
+        return dead
+    }
+
+    if live.length() ≡ 1 then return clone_fact_state(live[0])
+
+    let FactState first ← live[0]
+    mut map<string, int> merged_vars ← empty
+
+    for from first.active_variants.keys() let k {
+        let int val ← first.active_variants[k]
+        mut bool keep ← true
+
+        for from live let st {
+            if ¬ st.active_variants.has(k) or st.active_variants[k] ≢ val {
+                keep ← false
+            }
+        }
+
+        if keep {
+            merged_vars[k] ← val
+        }
+    }
+
+    mut map<string, int> merged_adts ← empty
+
+    for from first.adt_of_place.keys() let k {
+        let int val ← first.adt_of_place[k]
+        mut bool keep ← true
+
+        for from live let st {
+            if ¬ st.adt_of_place.has(k) or st.adt_of_place[k] ≢ val {
+                keep ← false
+            }
+        }
+
+        if keep {
+            merged_adts[k] ← val
+        }
+    }
+
+    mut map<string, DiscriminantBinding> merged_discs ← empty
+
+    for from first.disc_locals.keys() let k {
+        let DiscriminantBinding b ← first.disc_locals[k]
+        mut bool keep ← true
+
+        for from live let st {
+            if ¬ st.disc_locals.has(k) {
+                keep ← false
+            }
+            else {
+                let DiscriminantBinding other ← st.disc_locals[k]
+
+                if other.place_key ≢ b.place_key or other.adt_def_id ≢ b.adt_def_id {
+                    keep ← false
+                }
+            }
+        }
+
+        if keep {
+            merged_discs[k] ← DiscriminantBinding { disc_local_id ← b.disc_local_id, place_key ← b.place_key, adt_def_id ← b.adt_def_id, adt_faber_name ← b.adt_faber_name }
+        }
+    }
+
+    return FactState { active_variants ← merged_vars, adt_of_place ← merged_adts, disc_locals ← merged_discs, terminated ← false }
+}
+
+fn lookup_adt_for_local(DiscriminantEnv env, int lid) → int ∪ none {
+    let string lkey ← "§"(lid)
+
+    if env.local_adt_ids.has(lkey) then return env.local_adt_ids[lkey]
+
+    return null
+}
+
+fn lookup_adt_for_tuple_field(DiscriminantEnv env, int lid, int fidx) → int ∪ none {
+    let string lkey ← "§"(lid)
+
+    if fidx ≡ 0 and env.local_tuple_f0_adt_id.has(lkey) then return env.local_tuple_f0_adt_id[lkey]
+
+    if fidx ≡ 1 and env.local_tuple_f1_adt_id.has(lkey) then return env.local_tuple_f1_adt_id[lkey]
+
+    return null
+}
+
+fn resolve_adt_def_id_from_place(value place_raw, DiscriminantEnv env, int lid, bool has_tf, int ∪ none tfidx) → int ∪ none {
+    let int ∪ none from_ty ← extract_adt_def_id_from_ty(value.get(place_raw, "ty"))
+
+    if from_ty ≢ null then return from_ty
+
+    if has_tf and tfidx ≢ null {
+        return lookup_adt_for_tuple_field(env, lid, tfidx)
+    }
+
+    return lookup_adt_for_local(env, lid)
+}
+
+fn validate_tuple_base_place(value base_raw, DiscriminantEnv env, string item, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value ty_val ← value.get(base_raw, "ty")
+
+    if ty_val ⊨ none {
+        let value local_val ← value.get(value.get(base_raw, "kind"), "Local")
+
+        if local_val ⊨ int {
+            let string lkey ← "§"(local_val ↦ int ⊥ -1)
+
+            if env.local_is_tuple2.has(lkey) then return null
+        }
+
+        return null
+    }
+
+    let value raw_ty ← unwrap_untagged(ty_val)
+    let value adt_val ← value.get(raw_ty, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        let value bval ← value.get(adt_val, "builtin")
+
+        if bval ⊨ string and bval ↦ string ⊥ "" ≡ "Tuple" {
+            if ¬ is_admitted_tuple2_adt(adt_val, env) {
+                return lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "tuple place in discriminant/projection is not an admitted 2-tuple")
+            }
+
+            return null
+        }
+    }
+
+    return lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "tuple field projection base is not an admitted 2-field tuple")
+}
+
+fn place_err(string reason, string item, diagnostic.SourceLocation ∪ none source, string message) → PlaceDecodeResult {
+    return PlaceDecodeResult { place ← null, error ← lower_diag(reason, item, source, message) }
+}
+
+fn decode_adt_base_place(value base_val, DiscriminantEnv env, string item, diagnostic.SourceLocation ∪ none source) → PlaceDecodeResult {
+    let value raw ← unwrap_untagged(base_val)
+
+    if raw ⊭ map<string, value> {
+        return place_err(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "place must be an object")
+    }
+
+    let value kind_val ← value.get(raw, "kind")
+
+    if kind_val ⊭ map<string, value> {
+        return place_err(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "place missing `kind` object")
+    }
+
+    let value local_val ← value.get(kind_val, "Local")
+
+    if local_val ⊨ int {
+        let int lid ← local_val ↦ int ⊥ -1
+        let int ∪ none did ← resolve_adt_def_id_from_place(raw, env, lid, false, null)
+        let string pkey ← "_§"(lid)
+        return PlaceDecodeResult { place ← PlacePath { root_local_id ← lid, has_tuple_field ← false, tuple_field_index ← null, has_variant_field ← false, variant_id ← null, variant_field_index ← null, adt_def_id ← did, base_adt_def_id ← null, place_key ← pkey, base_place_key ← pkey }, error ← null }
+    }
+
+    let value proj_val ← value.get(kind_val, "Projection")
+
+    if proj_val ⊨ list<value> {
+        let list<value> parts ↤ proj_val ⊥ []
+
+        if parts.length() ≢ 2 or parts[1] ⊭ map<string, value> {
+            return place_err(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "malformed place `Projection` encoding")
+        }
+
+        let value field_val ← value.get(parts[1], "Field")
+
+        if field_val ⊭ list<value> {
+            let string ∪ none pk ← first_map_key(parts[1])
+            return place_err(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "unsupported projection kind `§`"(pk ⁇ "unknown"))
+        }
+
+        let list<value> fparts ↤ field_val ⊥ []
+
+        if fparts.length() ≢ 2 or fparts[1] ⊭ int {
+            return place_err(REASON_INVALID_VARIANT_PROJECTION, item, source, "malformed `Field` projection tuple")
+        }
+
+        let value inner_base_raw ← unwrap_untagged(parts[0])
+        let value var_tag ← fparts[0]
+        let int fidx ← fparts[1] ↦ int ⊥ -1
+
+        if var_tag ⊨ none {
+            let value inner_local ← value.get(value.get(inner_base_raw, "kind"), "Local")
+
+            if inner_local ⊭ int {
+                return place_err(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "nested tuple projection beyond 2-field local tuple is not supported")
+            }
+
+            if fidx ≺ 0 or fidx ≻ 1 {
+                return place_err(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "tuple field index `§` out of range for 2-field tuple"(fidx))
+            }
+
+            let diagnostic.Diagnostic ∪ none terr ← validate_tuple_base_place(inner_base_raw, env, item, source)
+
+            if terr ≢ null then return PlaceDecodeResult { place ← null, error ← terr }
+
+            let int lid ← inner_local ↦ int ⊥ -1
+            let int ∪ none did ← resolve_adt_def_id_from_place(raw, env, lid, true, fidx)
+            let string pkey ← "_§.§"(lid, fidx)
+            return PlaceDecodeResult { place ← PlacePath { root_local_id ← lid, has_tuple_field ← true, tuple_field_index ← fidx, has_variant_field ← false, variant_id ← null, variant_field_index ← null, adt_def_id ← did, base_adt_def_id ← null, place_key ← pkey, base_place_key ← pkey }, error ← null }
+        }
+
+        if var_tag ⊨ int {
+            let int vid ← var_tag ↦ int ⊥ -1
+            let PlaceDecodeResult base_res ← decode_adt_base_place(inner_base_raw, env, item, source)
+
+            if base_res.error ≢ null or base_res.place ≡ null then return base_res
+
+            let PlacePath bp ← base_res.place
+
+            if bp.has_variant_field {
+                return place_err(REASON_INVALID_VARIANT_PROJECTION, item, source, "nested variant payload projection is not supported on `§`"(bp.place_key))
+            }
+
+            let string pkey ← "§@(v§).§"(bp.place_key, vid, fidx)
+            return PlaceDecodeResult { place ← PlacePath { root_local_id ← bp.root_local_id, has_tuple_field ← bp.has_tuple_field, tuple_field_index ← bp.tuple_field_index, has_variant_field ← true, variant_id ← vid, variant_field_index ← fidx, adt_def_id ← extract_adt_def_id_from_ty(value.get(raw, "ty")), base_adt_def_id ← bp.adt_def_id, place_key ← pkey, base_place_key ← bp.place_key }, error ← null }
+        }
+
+        return place_err(REASON_INVALID_VARIANT_PROJECTION, item, source, "variant tag in `Field` projection must be null or integer")
+    }
+
+    let string ∪ none pkey ← first_map_key(kind_val)
+    return place_err(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "unsupported place kind `§`"(pkey ⁇ "unknown"))
+}
+
+fn require_admitted_adt(DiscriminantEnv env, int ∪ none def_id, string place_key, string item, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ lower_adt.LoweredAdt {
+    if def_id ≡ null {
+        return lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "discriminant/projection place `§` is not an admitted concrete ADT"(place_key))
+    }
+
+    let string dkey ← "§"(def_id)
+
+    if ¬ env.adts.by_def_id.has(dkey) {
+        return lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "ADT `type:§` on place `§` is not admitted in lowered ADTs"(def_id, place_key))
+    }
+
+    return env.adts.by_def_id[dkey]
+}
+
+fn verify_variant_payload_projection(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, PlacePath pl, int ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if ¬ pl.has_variant_field or pl.variant_id ≡ null or pl.variant_field_index ≡ null then return null
+
+    let int vid ← pl.variant_id
+    let int fidx ← pl.variant_field_index
+    mut int ∪ none resolved_did ← pl.base_adt_def_id
+
+    if resolved_did ≡ null and state.adt_of_place.has(pl.base_place_key) {
+        resolved_did ← state.adt_of_place[pl.base_place_key]
+    }
+
+    let diagnostic.Diagnostic ∪ lower_adt.LoweredAdt adt_or_err ← require_admitted_adt(env, resolved_did, pl.base_place_key, item, source)
+
+    if adt_or_err ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic derr ↤ adt_or_err ⊥ lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "non-admitted ADT")
+        return derr
+    }
+
+    let lower_adt.LoweredAdt adt ← adt_or_err ↦ lower_adt.LoweredAdt ⊥ env.adts.adts[0]
+    let lower_adt.AdtVariant ∪ none target_var ← lower_adt.lookup_variant_by_id(adt, vid)
+
+    if target_var ≡ null {
+        return lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "unknown variant tag `§` in payload projection on `§` (`§`)"(vid, pl.base_place_key, adt.faber_name))
+    }
+
+    if fidx ≺ 0 or fidx ≽ target_var.fields.length() {
+        return lower_diag(REASON_INVALID_VARIANT_PROJECTION, item, source, "variant `§::§` has § field(s); cannot project field `§` on `§`"(adt.faber_name, target_var.rust_name, target_var.fields.length(), fidx, pl.base_place_key))
+    }
+
+    if ¬ state.active_variants.has(pl.base_place_key) {
+        return lower_diag(REASON_UNGUARDED_PAYLOAD_READ, item, source, "unguarded payload read of `§::§` field `§` on `§` without matching active discriminant guard"(adt.faber_name, target_var.rust_name, fidx, pl.base_place_key))
+    }
+
+    let int active_vid ← state.active_variants[pl.base_place_key]
+
+    if active_vid ≢ vid {
+        let lower_adt.AdtVariant ∪ none active_var ← lower_adt.lookup_variant_by_id(adt, active_vid)
+        let string active_name ← when active_var ≢ null then active_var.rust_name else "variant_§"(active_vid)
+        return lower_diag(REASON_INVALID_VARIANT_PROJECTION, item, source, "invalid payload projection on `§`: active variant is `§::§` (tag §), cannot project `§::§` (tag §)"(pl.base_place_key, adt.faber_name, active_name, active_vid, adt.faber_name, target_var.rust_name, vid))
+    }
+
+    let lower_adt.AdtField fld ← target_var.fields[fidx]
+    ctx.payload_reads.append(VerifiedPayloadRead { place_key ← pl.place_key, base_place_key ← pl.base_place_key, adt_def_id ← adt.def_id, adt_faber_name ← adt.faber_name, variant_id ← vid, variant_rust_name ← target_var.rust_name, variant_faber_name ← target_var.faber_name, field_index ← fidx, field_faber_name ← fld.faber_name, field_faber_type ← fld.faber_type, is_unicode_scalar ← fld.is_unicode_scalar, dest_local_id ← dest_local_id })
+    return null
+}
+
+fn place_has_variant_field_proj(value place_val) → bool {
+    mut value cur ← unwrap_untagged(place_val)
+    mut int depth ← 0
+
+    for ∞ while cur ⊨ map<string, value> and depth ≺ 16 {
+        let value kind_val ← value.get(cur, "kind")
+
+        if kind_val ⊭ map<string, value> then return false
+
+        let value proj_val ← value.get(kind_val, "Projection")
+
+        if proj_val ⊭ list<value> then return false
+
+        let list<value> parts ↤ proj_val ⊥ []
+
+        if parts.length() ≢ 2 or parts[1] ⊭ map<string, value> then return false
+
+        let value field_val ← value.get(parts[1], "Field")
+
+        if field_val ⊨ list<value> {
+            let list<value> fparts ↤ field_val ⊥ []
+
+            if fparts.length() ≽ 1 and fparts[0] ⊨ int then return true
+        }
+
+        cur ← unwrap_untagged(parts[0])
+        depth ↑
+    }
+
+    return false
+}
+
+fn check_place_value_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value place_val, int ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value raw ← unwrap_untagged(place_val)
+
+    if raw ⊭ map<string, value> then return null
+
+    if ¬ place_has_variant_field_proj(raw) then return null
+
+    let PlaceDecodeResult res ← decode_adt_base_place(raw, env, item, source)
+
+    if res.error ≢ null then return res.error
+
+    let PlacePath ∪ none pl ← res.place
+
+    if pl ≡ null then return null
+
+    if pl.has_variant_field {
+        return verify_variant_payload_projection(mut ctx, env, item, state, pl, dest_local_id, source)
+    }
+
+    return null
+}
+
+fn check_operand_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value op_val, int ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value raw ← unwrap_untagged(op_val)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value move_val ← value.get(raw, "Move")
+
+    if move_val ⊨ map<string, value> {
+        return check_place_value_for_payloads(mut ctx, env, item, state, move_val, dest_local_id, source)
+    }
+
+    let value copy_val ← value.get(raw, "Copy")
+
+    if copy_val ⊨ list<value> {
+        let list<value> parts ↤ copy_val ⊥ []
+
+        if parts.length() ≽ 1 {
+            return check_place_value_for_payloads(mut ctx, env, item, state, parts[0], dest_local_id, source)
+        }
+    }
+    elif copy_val ⊨ map<string, value> {
+        return check_place_value_for_payloads(mut ctx, env, item, state, copy_val, dest_local_id, source)
+    }
+
+    return null
+}
+
+fn check_rvalue_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value rval, int ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value raw ← unwrap_untagged(rval)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value use_val ← value.get(raw, "Use")
+
+    if use_val ⊨ list<value> {
+        let list<value> parts ↤ use_val ⊥ []
+
+        if parts.length() ≽ 1 {
+            return check_operand_for_payloads(mut ctx, env, item, state, parts[0], dest_local_id, source)
+        }
+    }
+    elif use_val ⊨ map<string, value> {
+        return check_operand_for_payloads(mut ctx, env, item, state, use_val, dest_local_id, source)
+    }
+
+    let value ref_val ← value.get(raw, "Ref")
+
+    if ref_val ⊨ map<string, value> {
+        let value place_val ← value.get(ref_val, "place")
+        return check_place_value_for_payloads(mut ctx, env, item, state, place_val, dest_local_id, source)
+    }
+
+    let value agg_val ← value.get(raw, "Aggregate")
+
+    if agg_val ⊨ list<value> {
+        let list<value> parts ↤ agg_val ⊥ []
+
+        if parts.length() ≽ 2 and parts[1] ⊨ list<value> {
+            let list<value> ops ↤ parts[1] ⊥ []
+
+            for from ops let op {
+                let diagnostic.Diagnostic ∪ none oerr ← check_operand_for_payloads(mut ctx, env, item, state, op, dest_local_id, source)
+
+                if oerr ≢ null then return oerr
+            }
+        }
+    }
+
+    let value bin_val ← value.get(raw, "BinaryOp")
+
+    if bin_val ⊨ list<value> {
+        let list<value> parts ↤ bin_val ⊥ []
+
+        if parts.length() ≽ 3 {
+            let diagnostic.Diagnostic ∪ none e1 ← check_operand_for_payloads(mut ctx, env, item, state, parts[1], dest_local_id, source)
+
+            if e1 ≢ null then return e1
+
+            return check_operand_for_payloads(mut ctx, env, item, state, parts[2], dest_local_id, source)
+        }
+    }
+
+    let value un_val ← value.get(raw, "UnaryOp")
+
+    if un_val ⊨ list<value> {
+        let list<value> parts ↤ un_val ⊥ []
+
+        if parts.length() ≽ 2 {
+            return check_operand_for_payloads(mut ctx, env, item, state, parts[1], dest_local_id, source)
+        }
+    }
+
+    let value cast_val ← value.get(raw, "Cast")
+
+    if cast_val ⊨ list<value> {
+        let list<value> parts ↤ cast_val ⊥ []
+
+        if parts.length() ≽ 2 {
+            return check_operand_for_payloads(mut ctx, env, item, state, parts[1], dest_local_id, source)
+        }
+    }
+
+    return null
+}
+
+fn parse_disc_tag_text(value tag_val, string item, diagnostic.SourceLocation ∪ none source) → TagParseResult {
+    let value raw ← unwrap_untagged(tag_val)
+
+    if raw ⊨ int {
+        let int n ← raw ↦ int ⊥ 0
+        return TagParseResult { disc_text ← "§"(n), error ← null }
+    }
+
+    if raw ⊨ map<string, value> {
+        let value kind_val ← value.get(raw, "kind")
+
+        if kind_val ⊨ map<string, value> {
+            let value int_val ← value.get(kind_val, "Integer")
+
+            if int_val ⊨ map<string, value> {
+                let value sval ← value.get(int_val, "Signed")
+
+                if sval ⊨ list<value> {
+                    let list<value> parts ↤ sval ⊥ []
+
+                    if parts.length() ≽ 2 and parts[1] ⊨ string {
+                        return TagParseResult { disc_text ← parts[1] ↦ string ⊥ "", error ← null }
+                    }
+                }
+
+                let value uval ← value.get(int_val, "Unsigned")
+
+                if uval ⊨ list<value> {
+                    let list<value> parts ↤ uval ⊥ []
+
+                    if parts.length() ≽ 2 and parts[1] ⊨ string {
+                        return TagParseResult { disc_text ← parts[1] ↦ string ⊥ "", error ← null }
+                    }
+                }
+            }
+        }
+
+        let value direct_s ← value.get(raw, "Signed")
+
+        if direct_s ⊨ list<value> {
+            let list<value> parts ↤ direct_s ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string {
+                return TagParseResult { disc_text ← parts[1] ↦ string ⊥ "", error ← null }
+            }
+        }
+
+        let value direct_u ← value.get(raw, "Unsigned")
+
+        if direct_u ⊨ list<value> {
+            let list<value> parts ↤ direct_u ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string {
+                return TagParseResult { disc_text ← parts[1] ↦ string ⊥ "", error ← null }
+            }
+        }
+    }
+
+    return TagParseResult { disc_text ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "unsupported or malformed discriminant branch tag encoding") }
+}
+
+fn find_variant_by_discriminant(lower_adt.LoweredAdt adt, string disc_text) → lower_adt.AdtVariant ∪ none {
+    for from adt.variants let v {
+        if v.discriminant ≡ disc_text then return v
+    }
+
+    return null
+}
+
+fn extract_operand_local_and_ty(value op_val) → map<string, value> ∪ none {
+    let value raw ← unwrap_untagged(op_val)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value move_val ← value.get(raw, "Move")
+
+    if move_val ⊨ map<string, value> then return move_val ↦ map<string, value> ⊥ empty
+
+    let value copy_val ← value.get(raw, "Copy")
+
+    if copy_val ⊨ list<value> {
+        let list<value> parts ↤ copy_val ⊥ []
+
+        if parts.length() ≽ 1 and parts[0] ⊨ map<string, value> then return parts[0] ↦ map<string, value> ⊥ empty
+    }
+    elif copy_val ⊨ map<string, value> {
+        return copy_val ↦ map<string, value> ⊥ empty
+    }
+
+    return null
+}
+
+fn is_bool_ty(value ty_val) → bool {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return false
+
+    let value sc ← value.get(raw, "Scalar")
+    return sc ⊨ string and sc ↦ string ⊥ "" ≡ "Bool"
+}
+
+fn classify_switch_scrutinee(value data_obj, FactState state, string item, diagnostic.SourceLocation ∪ none source) → DiscSwitchInfo {
+    let value scr_val ← value.get(data_obj, "scrutinee")
+
+    if scr_val ⊭ map<string, value> {
+        return DiscSwitchInfo { is_discriminant_switch ← false, binding ← null, disc_local_id ← null, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "switch `data` missing `scrutinee` object") }
+    }
+
+    let value op_val ← value.get(scr_val, "Value")
+
+    if op_val ⊨ none {
+        let value place_val ← value.get(scr_val, "Place")
+
+        if place_val ⊨ map<string, value> {
+            return DiscSwitchInfo { is_discriminant_switch ← false, binding ← null, disc_local_id ← null, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "unsupported `Place` switch scrutinee without explicit Discriminant binding") }
+        }
+
+        return DiscSwitchInfo { is_discriminant_switch ← false, binding ← null, disc_local_id ← null, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "unsupported switch scrutinee encoding") }
+    }
+
+    let map<string, value> ∪ none place_obj ← extract_operand_local_and_ty(op_val)
+
+    if place_obj ≡ null {
+        let value raw_op ← unwrap_untagged(op_val)
+        let value const_val ← value.get(raw_op, "Const")
+
+        if const_val ⊨ map<string, value> and is_bool_ty(value.get(const_val, "ty")) {
+            return DiscSwitchInfo { is_discriminant_switch ← false, binding ← null, disc_local_id ← null, error ← null }
+        }
+
+        return DiscSwitchInfo { is_discriminant_switch ← false, binding ← null, disc_local_id ← null, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "switch scrutinee must be a local discriminant or bool operand") }
+    }
+
+    let value place_raw ← place_obj ↦ value
+    let value lid_val ← value.get(value.get(place_raw, "kind"), "Local")
+
+    if lid_val ⊨ int {
+        let int lid ← lid_val ↦ int ⊥ -1
+        let string lkey ← "§"(lid)
+
+        if state.disc_locals.has(lkey) {
+            return DiscSwitchInfo { is_discriminant_switch ← true, binding ← state.disc_locals[lkey], disc_local_id ← lid, error ← null }
+        }
+    }
+
+    if is_bool_ty(value.get(place_raw, "ty")) {
+        return DiscSwitchInfo { is_discriminant_switch ← false, binding ← null, disc_local_id ← null, error ← null }
+    }
+
+    return DiscSwitchInfo { is_discriminant_switch ← false, binding ← null, disc_local_id ← null, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "switch scrutinee is neither a tracked enum Discriminant nor a bool") }
+}
+
+fn decode_disc_branch_specs(value data_obj, int num_branches, lower_adt.LoweredAdt adt, string item, diagnostic.SourceLocation ∪ none source) → BranchSpecListResult {
+    let value raw_branches_val ← value.get(data_obj, "branches")
+
+    if raw_branches_val ⊭ list<value> {
+        return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "discriminant switch `data` missing `branches` array") }
+    }
+
+    let list<value> raw_branches ↤ raw_branches_val ⊥ []
+    mut list<DiscTargetSpec> specs ← []
+    mut map<string, bool> seen_discs ← empty
+
+    for from raw_branches let entry {
+        if entry ⊭ list<value> {
+            return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "discriminant switch branch entry must be [tag, target_index]") }
+        }
+
+        let list<value> pair ↤ entry ⊥ []
+
+        if pair.length() ≢ 2 or pair[1] ⊭ int {
+            return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "discriminant switch branch entry missing integer target index") }
+        }
+
+        let int target_idx ← pair[1] ↦ int ⊥ -1
+
+        if target_idx ≺ 0 or target_idx ≽ num_branches {
+            return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "discriminant switch target index `§` out of bounds (0..§)"(target_idx, num_branches)) }
+        }
+
+        let TagParseResult tag_res ← parse_disc_tag_text(pair[0], item, source)
+
+        if tag_res.error ≢ null or tag_res.disc_text ≡ null {
+            return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← tag_res.error }
+        }
+
+        let string disc_text ← tag_res.disc_text
+
+        if seen_discs.has(disc_text) {
+            return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "duplicate discriminant tag `§` in switch on `§`"(disc_text, adt.faber_name)) }
+        }
+
+        let lower_adt.AdtVariant ∪ none matched_var ← find_variant_by_discriminant(adt, disc_text)
+
+        if matched_var ≡ null {
+            return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "unknown or out-of-range discriminant tag `§` for ADT `§`"(disc_text, adt.faber_name)) }
+        }
+
+        seen_discs[disc_text] ← true
+        specs.append(DiscTargetSpec { branch_index ← target_idx, disc_text ← disc_text, variant_id ← matched_var.variant_id, variant_faber_name ← matched_var.faber_name })
+    }
+
+    let value fb_val ← value.get(data_obj, "fallback")
+    mut int ∪ none fb_idx ← null
+
+    if fb_val ⊨ int {
+        let int idx ← fb_val ↦ int ⊥ -1
+
+        if idx ≺ 0 or idx ≽ num_branches {
+            return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "discriminant switch fallback target index `§` out of bounds (0..§)"(idx, num_branches)) }
+        }
+
+        fb_idx ← idx
+    }
+    elif fb_val ⊭ none {
+        return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "discriminant switch fallback must be an integer index or null") }
+    }
+
+    return BranchSpecListResult { specs ← specs, fallback_idx ← fb_idx, error ← null }
+}
+
+fn check_data_switch(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value sw_obj, diagnostic.SourceLocation ∪ none source) → ArmEvalResult {
+    let value data_val ← value.get(sw_obj, "data")
+    let value branches_val ← value.get(sw_obj, "branches")
+
+    if data_val ⊭ map<string, value> or branches_val ⊭ list<value> {
+        return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "malformed Charon `Switch` node (expected `data` and `branches`)") }
+    }
+
+    let list<value> branches ↤ branches_val ⊥ []
+    let DiscSwitchInfo sinfo ← classify_switch_scrutinee(data_val, state, item, source)
+
+    if sinfo.error ≢ null {
+        return ArmEvalResult { state ← state, error ← sinfo.error }
+    }
+
+    if ¬ sinfo.is_discriminant_switch or sinfo.binding ≡ null {
+        mut list<FactState> out_states ← []
+
+        for from branches let br {
+            let ArmEvalResult ar ← check_block(mut ctx, env, item, clone_fact_state(state), br, source)
+
+            if ar.error ≢ null then return ar
+
+            out_states.append(ar.state)
+        }
+
+        return ArmEvalResult { state ← intersect_fact_states(out_states), error ← null }
+    }
+
+    let DiscriminantBinding binding ← sinfo.binding
+    let diagnostic.Diagnostic ∪ lower_adt.LoweredAdt adt_or_err ← require_admitted_adt(env, binding.adt_def_id, binding.place_key, item, source)
+
+    if adt_or_err ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic derr ↤ adt_or_err ⊥ lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "non-admitted ADT")
+        return ArmEvalResult { state ← state, error ← derr }
+    }
+
+    let lower_adt.LoweredAdt adt ← adt_or_err ↦ lower_adt.LoweredAdt ⊥ env.adts.adts[0]
+    let BranchSpecListResult spec_res ← decode_disc_branch_specs(data_val, branches.length(), adt, item, source)
+
+    if spec_res.error ≢ null {
+        return ArmEvalResult { state ← state, error ← spec_res.error }
+    }
+
+    mut map<string, bool> covered_variants ← empty
+
+    for from spec_res.specs let sp {
+        covered_variants["§"(sp.variant_id)] ← true
+    }
+
+    mut list<lower_adt.AdtVariant> uncovered ← []
+
+    for from adt.variants let v {
+        if ¬ covered_variants.has("§"(v.variant_id)) {
+            uncovered.append(v)
+        }
+    }
+
+    mut list<FactState> out_states ← []
+    mut list<VerifiedDiscriminantBranch> rec_branches ← []
+    mut int bi ← 0
+
+    for from branches let br {
+        mut list<string> matched_discs ← []
+        mut list<int> matched_vids ← []
+        mut list<string> matched_vnames ← []
+        let bool is_fb ← spec_res.fallback_idx ≢ null and spec_res.fallback_idx ≡ bi
+
+        for from spec_res.specs let sp {
+            if sp.branch_index ≡ bi {
+                matched_discs.append(sp.disc_text)
+                matched_vids.append(sp.variant_id)
+                matched_vnames.append(sp.variant_faber_name)
+            }
+        }
+
+        mut FactState arm_state ← clone_fact_state(state)
+        arm_state.adt_of_place[binding.place_key] ← adt.def_id
+
+        if matched_vids.length() ≡ 1 and ¬ is_fb {
+            arm_state.active_variants[binding.place_key] ← matched_vids[0]
+        }
+        elif is_fb and matched_vids.length() ≡ 0 and uncovered.length() ≡ 1 {
+            arm_state.active_variants[binding.place_key] ← uncovered[0].variant_id
+            matched_vids.append(uncovered[0].variant_id)
+            matched_discs.append(uncovered[0].discriminant)
+            matched_vnames.append(uncovered[0].faber_name)
+        }
+        elif is_fb and uncovered.length() ≢ 1 {
+            let bool ? ← arm_state.active_variants.delete(binding.place_key)
+        }
+        elif matched_vids.length() ≻ 1 {
+            let bool ? ← arm_state.active_variants.delete(binding.place_key)
+        }
+
+        let ArmEvalResult ar ← check_block(mut ctx, env, item, arm_state, br, source)
+
+        if ar.error ≢ null then return ar
+
+        out_states.append(ar.state)
+        rec_branches.append(VerifiedDiscriminantBranch { branch_index ← bi, is_fallback ← is_fb, matched_discriminants ← matched_discs, matched_variant_ids ← matched_vids, matched_variant_names ← matched_vnames, terminated ← ar.state.terminated })
+        bi ↑
+    }
+
+    ctx.switches.append(VerifiedDiscriminantSwitch { scrutinee_place_key ← binding.place_key, adt_def_id ← adt.def_id, adt_faber_name ← adt.faber_name, branches ← rec_branches })
+    return ArmEvalResult { state ← intersect_fact_states(out_states), error ← null }
+}
+
+fn check_match_switch(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value match_val, diagnostic.SourceLocation ∪ none source) → ArmEvalResult {
+    if match_val ⊭ list<value> {
+        return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "compact `Match` switch must be [place, branches, otherwise]") }
+    }
+
+    let list<value> parts ↤ match_val ⊥ []
+
+    if parts.length() ≺ 2 {
+        return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "compact `Match` switch missing place or branches") }
+    }
+
+    let PlaceDecodeResult pl_res ← decode_adt_base_place(parts[0], env, item, source)
+
+    if pl_res.error ≢ null or pl_res.place ≡ null {
+        return ArmEvalResult { state ← state, error ← pl_res.error }
+    }
+
+    let PlacePath pl ← pl_res.place
+
+    if pl.has_variant_field {
+        return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "cannot match directly on a variant payload projection `§`"(pl.place_key)) }
+    }
+
+    let diagnostic.Diagnostic ∪ lower_adt.LoweredAdt adt_or_err ← require_admitted_adt(env, pl.adt_def_id, pl.place_key, item, source)
+
+    if adt_or_err ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic derr ↤ adt_or_err ⊥ lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "non-admitted ADT")
+        return ArmEvalResult { state ← state, error ← derr }
+    }
+
+    let lower_adt.LoweredAdt adt ← adt_or_err ↦ lower_adt.LoweredAdt ⊥ env.adts.adts[0]
+
+    if parts[1] ⊭ list<value> {
+        return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "compact `Match` branches must be a list") }
+    }
+
+    let list<value> raw_branches ↤ parts[1] ⊥ []
+    mut map<string, bool> covered ← empty
+    mut list<FactState> out_states ← []
+    mut list<VerifiedDiscriminantBranch> rec_branches ← []
+    mut int bi ← 0
+
+    for from raw_branches let br_entry {
+        if br_entry ⊭ list<value> {
+            return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "compact `Match` branch entry must be [variant_ids, block]") }
+        }
+
+        let list<value> bp ↤ br_entry ⊥ []
+
+        if bp.length() ≢ 2 or bp[0] ⊭ list<value> {
+            return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "malformed compact `Match` branch entry") }
+        }
+
+        let list<value> raw_vids ↤ bp[0] ⊥ []
+        mut list<int> vids ← []
+        mut list<string> discs ← []
+        mut list<string> vnames ← []
+
+        for from raw_vids let rv {
+            if rv ⊭ int {
+                return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "compact `Match` variant tag must be an integer") }
+            }
+
+            let int vid ← rv ↦ int ⊥ -1
+            let lower_adt.AdtVariant ∪ none found ← lower_adt.lookup_variant_by_id(adt, vid)
+
+            if found ≡ null {
+                return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "unknown variant tag `§` in `Match` on `§`"(vid, adt.faber_name)) }
+            }
+
+            let string vk ← "§"(vid)
+
+            if covered.has(vk) {
+                return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "duplicate variant tag `§` in `Match` on `§`"(vid, adt.faber_name)) }
+            }
+
+            covered[vk] ← true
+            vids.append(vid)
+            discs.append(found.discriminant)
+            vnames.append(found.faber_name)
+        }
+
+        mut FactState arm_state ← clone_fact_state(state)
+        arm_state.adt_of_place[pl.place_key] ← adt.def_id
+
+        if vids.length() ≡ 1 {
+            arm_state.active_variants[pl.place_key] ← vids[0]
+        }
+        else {
+            let bool ? ← arm_state.active_variants.delete(pl.place_key)
+        }
+
+        let ArmEvalResult ar ← check_block(mut ctx, env, item, arm_state, bp[1], source)
+
+        if ar.error ≢ null then return ar
+
+        out_states.append(ar.state)
+        rec_branches.append(VerifiedDiscriminantBranch { branch_index ← bi, is_fallback ← false, matched_discriminants ← discs, matched_variant_ids ← vids, matched_variant_names ← vnames, terminated ← ar.state.terminated })
+        bi ↑
+    }
+
+    if parts.length() ≽ 3 and parts[2] ⊭ none {
+        mut list<lower_adt.AdtVariant> uncovered ← []
+
+        for from adt.variants let v {
+            if ¬ covered.has("§"(v.variant_id)) {
+                uncovered.append(v)
+            }
+        }
+
+        mut FactState fb_state ← clone_fact_state(state)
+        fb_state.adt_of_place[pl.place_key] ← adt.def_id
+        mut list<int> fb_vids ← []
+        mut list<string> fb_discs ← []
+        mut list<string> fb_vnames ← []
+
+        if uncovered.length() ≡ 1 {
+            fb_state.active_variants[pl.place_key] ← uncovered[0].variant_id
+            fb_vids.append(uncovered[0].variant_id)
+            fb_discs.append(uncovered[0].discriminant)
+            fb_vnames.append(uncovered[0].faber_name)
+        }
+        else {
+            let bool ? ← fb_state.active_variants.delete(pl.place_key)
+        }
+
+        let ArmEvalResult fb_ar ← check_block(mut ctx, env, item, fb_state, parts[2], source)
+
+        if fb_ar.error ≢ null then return fb_ar
+
+        out_states.append(fb_ar.state)
+        rec_branches.append(VerifiedDiscriminantBranch { branch_index ← bi, is_fallback ← true, matched_discriminants ← fb_discs, matched_variant_ids ← fb_vids, matched_variant_names ← fb_vnames, terminated ← fb_ar.state.terminated })
+    }
+
+    ctx.switches.append(VerifiedDiscriminantSwitch { scrutinee_place_key ← pl.place_key, adt_def_id ← adt.def_id, adt_faber_name ← adt.faber_name, branches ← rec_branches })
+    return ArmEvalResult { state ← intersect_fact_states(out_states), error ← null }
+}
+
+fn check_assign_stmt(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState in_state, value assign_val, diagnostic.SourceLocation ∪ none source) → ArmEvalResult {
+    mut FactState state ← clone_fact_state(in_state)
+
+    if assign_val ⊭ list<value> {
+        return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "malformed `Assign` statement") }
+    }
+
+    let list<value> parts ↤ assign_val ⊥ []
+
+    if parts.length() ≢ 2 {
+        return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "`Assign` statement must have [lhs, rhs]") }
+    }
+
+    let value lhs_val ← unwrap_untagged(parts[0])
+    let value rhs_val ← unwrap_untagged(parts[1])
+    let value lhs_local ← value.get(value.get(lhs_val, "kind"), "Local")
+    let int ∪ none dest_lid ← when lhs_local ⊨ int then lhs_local ↦ int ⊥ -1 else null
+    let value disc_val ← value.get(rhs_val, "Discriminant")
+
+    if disc_val ⊭ none {
+        if dest_lid ≡ null {
+            return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "`Discriminant` assignment destination must be a direct local slot") }
+        }
+
+        let PlaceDecodeResult pl_res ← decode_adt_base_place(disc_val, env, item, source)
+
+        if pl_res.error ≢ null or pl_res.place ≡ null {
+            return ArmEvalResult { state ← state, error ← pl_res.error }
+        }
+
+        let PlacePath pl ← pl_res.place
+
+        if pl.has_variant_field {
+            return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "cannot compute `Discriminant` of variant payload projection `§`"(pl.place_key)) }
+        }
+
+        let diagnostic.Diagnostic ∪ lower_adt.LoweredAdt adt_or_err ← require_admitted_adt(env, pl.adt_def_id, pl.place_key, item, source)
+
+        if adt_or_err ⊨ diagnostic.Diagnostic {
+            let diagnostic.Diagnostic derr ↤ adt_or_err ⊥ lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "non-admitted ADT")
+            return ArmEvalResult { state ← state, error ← derr }
+        }
+
+        let lower_adt.LoweredAdt adt ← adt_or_err ↦ lower_adt.LoweredAdt ⊥ env.adts.adts[0]
+        invalidate_local_facts(mut state, dest_lid)
+        state.adt_of_place[pl.place_key] ← adt.def_id
+        state.disc_locals["§"(dest_lid)] ← DiscriminantBinding { disc_local_id ← dest_lid, place_key ← pl.place_key, adt_def_id ← adt.def_id, adt_faber_name ← adt.faber_name }
+        return ArmEvalResult { state ← state, error ← null }
+    }
+
+    let diagnostic.Diagnostic ∪ none rhs_err ← check_rvalue_for_payloads(mut ctx, env, item, state, rhs_val, dest_lid, source)
+
+    if rhs_err ≢ null then return ArmEvalResult { state ← state, error ← rhs_err }
+
+    if dest_lid ≢ null {
+        invalidate_local_facts(mut state, dest_lid)
+    }
+    else {
+        let PlaceDecodeResult lhs_pl ← decode_adt_base_place(lhs_val, env, item, source)
+
+        if lhs_pl.error ≡ null and lhs_pl.place ≢ null {
+            invalidate_place_facts(mut state, lhs_pl.place.place_key)
+        }
+    }
+
+    return ArmEvalResult { state ← state, error ← null }
+}
+
+fn check_call_stmt(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState in_state, value call_obj, diagnostic.SourceLocation ∪ none source) → ArmEvalResult {
+    mut FactState state ← clone_fact_state(in_state)
+    let value inner_call ← value.get(call_obj, "call")
+
+    if inner_call ⊨ map<string, value> {
+        let value args_val ← value.get(inner_call, "args")
+
+        if args_val ⊨ list<value> {
+            let list<value> args ↤ args_val ⊥ []
+
+            for from args let arg {
+                let diagnostic.Diagnostic ∪ none aerr ← check_operand_for_payloads(mut ctx, env, item, state, arg, null, source)
+
+                if aerr ≢ null then return ArmEvalResult { state ← state, error ← aerr }
+            }
+        }
+    }
+
+    let value dest_val ← value.get(call_obj, "dest")
+
+    if dest_val ⊨ map<string, value> {
+        let value raw_dest ← unwrap_untagged(dest_val)
+        let value dlid_val ← value.get(value.get(raw_dest, "kind"), "Local")
+
+        if dlid_val ⊨ int {
+            invalidate_local_facts(mut state, dlid_val ↦ int ⊥ -1)
+        }
+        else {
+            let PlaceDecodeResult dpl ← decode_adt_base_place(raw_dest, env, item, source)
+
+            if dpl.error ≡ null and dpl.place ≢ null {
+                invalidate_place_facts(mut state, dpl.place.place_key)
+            }
+        }
+    }
+
+    return ArmEvalResult { state ← state, error ← null }
+}
+
+fn check_statement(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState in_state, value stmt_val, diagnostic.SourceLocation ∪ none fallback_source) → ArmEvalResult {
+    mut FactState state ← clone_fact_state(in_state)
+
+    if stmt_val ⊭ map<string, value> then return ArmEvalResult { state ← state, error ← null }
+
+    let diagnostic.SourceLocation ∪ none source ← extract_stmt_source(stmt_val, env.files, fallback_source)
+    let value sk ← value.get(stmt_val, "kind")
+
+    if sk ⊨ string {
+        let string s ← sk ↦ string ⊥ ""
+
+        if s ≡ "Return" or s ≡ "Abort" {
+            state.terminated ← true
+        }
+
+        return ArmEvalResult { state ← state, error ← null }
+    }
+
+    if sk ⊭ map<string, value> then return ArmEvalResult { state ← state, error ← null }
+
+    let value assign_val ← value.get(sk, "Assign")
+
+    if assign_val ⊭ none {
+        return check_assign_stmt(mut ctx, env, item, state, assign_val, source)
+    }
+
+    let value sd_val ← value.get(sk, "StorageDead")
+
+    if sd_val ⊨ int {
+        invalidate_local_facts(mut state, sd_val ↦ int ⊥ -1)
+        return ArmEvalResult { state ← state, error ← null }
+    }
+
+    let value sl_val ← value.get(sk, "StorageLive")
+
+    if sl_val ⊨ int {
+        invalidate_local_facts(mut state, sl_val ↦ int ⊥ -1)
+        return ArmEvalResult { state ← state, error ← null }
+    }
+
+    let value sw_val ← value.get(sk, "Switch")
+
+    if sw_val ⊨ map<string, value> {
+        let value match_val ← value.get(sw_val, "Match")
+
+        if match_val ⊭ none {
+            return check_match_switch(mut ctx, env, item, state, match_val, source)
+        }
+
+        return check_data_switch(mut ctx, env, item, state, sw_val, source)
+    }
+
+    let value loop_val ← value.get(sk, "Loop")
+
+    if loop_val ⊭ none {
+        return check_block(mut ctx, env, item, clone_fact_state(state), loop_val, source)
+    }
+
+    let value call_val ← value.get(sk, "Call")
+
+    if call_val ⊨ map<string, value> {
+        return check_call_stmt(mut ctx, env, item, state, call_val, source)
+    }
+
+    if value.get(sk, "Break") ⊭ none or value.get(sk, "Continue") ⊭ none or value.get(sk, "Abort") ⊭ none {
+        state.terminated ← true
+    }
+
+    return ArmEvalResult { state ← state, error ← null }
+}
+
+fn check_block(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState in_state, value block_val, diagnostic.SourceLocation ∪ none fallback_source) → ArmEvalResult {
+    mut FactState state ← clone_fact_state(in_state)
+    mut list<value> stmts ← []
+
+    if block_val ⊨ list<value> {
+        stmts ← block_val ↦ list<value> ⊥ []
+    }
+    elif block_val ⊨ map<string, value> {
+        let value stmts_val ← value.get(block_val, "statements")
+
+        if stmts_val ⊨ list<value> {
+            stmts ← stmts_val ↦ list<value> ⊥ []
+        }
+    }
+
+    for from stmts let st {
+        let ArmEvalResult ar ← check_statement(mut ctx, env, item, state, st, fallback_source)
+
+        if ar.error ≢ null then return ar
+
+        state ← ar.state
+
+        if state.terminated then break
+    }
+
+    return ArmEvalResult { state ← state, error ← null }
+}
+
+fn check_block_with_fresh_ctx(DiscriminantEnv env, string item, FactState state, value blk, diagnostic.SourceLocation ∪ none src) → DiscriminantCheckResult {
+    mut CheckCtx ctx ← CheckCtx { switches ← [], payload_reads ← [] }
+    let ArmEvalResult ar ← check_block(mut ctx, env, item, state, blk, src)
+
+    if ar.error ≢ null {
+        return DiscriminantCheckResult { ok ← false, switches ← ctx.switches, payload_reads ← ctx.payload_reads, error ← ar.error }
+    }
+
+    return DiscriminantCheckResult { ok ← true, switches ← ctx.switches, payload_reads ← ctx.payload_reads, error ← null }
+}
+
+@ public
+fn verify_body_discriminants(value body_block, DiscriminantEnv env, string item, diagnostic.SourceLocation ∪ none source) → DiscriminantCheckResult {
+    let DiscriminantCheckResult res ← check_block_with_fresh_ctx(env, item, empty_fact_state(), body_block, source)
+
+    if ¬ res.ok and res.error ≢ null and res.error.source ≡ null and source ≢ null {
+        let diagnostic.Diagnostic orig ← res.error
+        return DiscriminantCheckResult { ok ← false, switches ← res.switches, payload_reads ← res.payload_reads, error ← diagnostic.make_diagnostic(orig.stage, orig.reason, orig.item, source, orig.message) }
+    }
+
+    return res
+}
+
+fn find_option_char_names(lower_adt.LoweredAdt adt) → SingleOptionNames ∪ none {
+    if adt.variants.length() ≢ 2 then return null
+
+    mut lower_adt.AdtVariant ∪ none none_var ← null
+    mut lower_adt.AdtVariant ∪ none some_var ← null
+
+    for from adt.variants let v {
+        if v.fields.length() ≡ 0 {
+            none_var ← v
+        }
+        elif v.fields.length() ≡ 1 {
+            some_var ← v
+        }
+        else {
+            return null
+        }
+    }
+
+    if none_var ≡ null or some_var ≡ null then return null
+
+    return SingleOptionNames { adt ← adt, none_var ← none_var, some_var ← some_var, some_field ← some_var.fields[0] }
+}
+
+fn find_result_names(lower_adt.AdtLoweringResult adts, int result_def_id) → ResultNames ∪ none {
+    let string rkey ← "§"(result_def_id)
+
+    if ¬ adts.by_def_id.has(rkey) then return null
+
+    let lower_adt.LoweredAdt adt ← adts.by_def_id[rkey]
+
+    if adt.variants.length() ≢ 2 then return null
+
+    mut lower_adt.AdtVariant ∪ none ok_var ← null
+    mut lower_adt.AdtVariant ∪ none err_var ← null
+
+    for from adt.variants let v {
+        if v.fields.length() ≢ 1 then return null
+
+        if v.rust_name ≡ "Ok" {
+            ok_var ← v
+        }
+        elif v.rust_name ≡ "Err" {
+            err_var ← v
+        }
+    }
+
+    if ok_var ≡ null or err_var ≡ null then return null
+
+    let lower_adt.AdtField err_f ← err_var.fields[0]
+
+    if err_f.adt_def_id ≡ null then return null
+
+    let string ekey ← "§"(err_f.adt_def_id)
+
+    if ¬ adts.by_def_id.has(ekey) then return null
+
+    let lower_adt.LoweredAdt err_adt ← adts.by_def_id[ekey]
+    return ResultNames { adt ← adt, ok_var ← ok_var, err_var ← err_var, ok_field ← ok_var.fields[0], err_field ← err_f, err_adt ← err_adt }
+}
+
+fn parse_tuple_local_from_key(string place_key) → int ∪ none {
+    if ¬ place_key.starts_with("_") then return null
+
+    if ¬ place_key.ends_with(".0") and ¬ place_key.ends_with(".1") then return null
+
+    let string trimmed ← place_key.slice(1, place_key.length() - 2) ⊥ ""
+
+    if trimmed.length() ≡ 0 then return null
+
+    let int n ← trimmed ↦ int ⊥ -1
+
+    if n ≺ 0 then return null
+
+    return n
+}
+
+@ public
+fn extract_pair_match_plan(value llbc_tree, lower_adt.AdtLoweringResult adts, string fun_typed_id) → PairMatchPlanResult {
+    let DiscriminantCheckResult empty_check ← DiscriminantCheckResult { ok ← false, switches ← [], payload_reads ← [], error ← null }
+
+    if ¬ adts.ok {
+        return PairMatchPlanResult { ok ← false, plan ← null, check ← empty_check, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, fun_typed_id, null, "ADT lowering result is not ok") }
+    }
+
+    let value ∪ none ok_val ← find_fun_decl_obj(llbc_tree, fun_typed_id)
+
+    if ok_val ≡ null {
+        return PairMatchPlanResult { ok ← false, plan ← null, check ← empty_check, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, fun_typed_id, null, "function `§` not found or unavailable in LLBC"(fun_typed_id)) }
+    }
+
+    let value structured ← value.get(value.get(ok_val, "body"), "Structured")
+
+    if structured ⊭ map<string, value> {
+        return PairMatchPlanResult { ok ← false, plan ← null, check ← empty_check, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, fun_typed_id, null, "function `§` does not have a Structured body"(fun_typed_id)) }
+    }
+
+    let DiscriminantEnv env ← build_discriminant_env(llbc_tree, adts, value.get(structured, "locals"))
+    let DiscriminantCheckResult check ← verify_body_discriminants(value.get(structured, "body"), env, fun_typed_id, null)
+
+    if ¬ check.ok {
+        return PairMatchPlanResult { ok ← false, plan ← null, check ← check, error ← check.error }
+    }
+
+    mut int ∪ none pair_local_id ← null
+    mut int ∪ none pair_adt_id ← null
+    mut bool saw_f0_switch ← false
+    mut bool saw_f1_switch ← false
+
+    for from check.switches let sw {
+        let int ∪ none tid ← parse_tuple_local_from_key(sw.scrutinee_place_key)
+
+        if tid ≢ null {
+            if sw.scrutinee_place_key.ends_with(".0") {
+                saw_f0_switch ← true
+                pair_local_id ← tid
+                pair_adt_id ← sw.adt_def_id
+            }
+            elif sw.scrutinee_place_key.ends_with(".1") {
+                if pair_local_id ≡ null or pair_local_id ≡ tid {
+                    saw_f1_switch ← true
+                    pair_local_id ← tid
+                    pair_adt_id ← sw.adt_def_id
+                }
+            }
+        }
+    }
+
+    if ¬ saw_f0_switch or ¬ saw_f1_switch or pair_local_id ≡ null or pair_adt_id ≡ null {
+        return PairMatchPlanResult { ok ← false, plan ← null, check ← check, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, fun_typed_id, null, "function `§` does not contain nested discriminant switches on a 2-option tuple"(fun_typed_id)) }
+    }
+
+    let lower_adt.LoweredAdt opt_adt ← adts.by_def_id["§"(pair_adt_id)]
+    let SingleOptionNames ∪ none opt_names ← find_option_char_names(opt_adt)
+
+    if opt_names ≡ null {
+        return PairMatchPlanResult { ok ← false, plan ← null, check ← check, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, fun_typed_id, null, "ADT `§` is not a 2-variant Option-shaped tagged union"(opt_adt.faber_name)) }
+    }
+
+    let string f0_key ← "_§.0"(pair_local_id)
+    let string f1_key ← "_§.1"(pair_local_id)
+    mut bool read_left ← false
+    mut bool read_right ← false
+
+    for from check.payload_reads let pr {
+        if pr.base_place_key ≡ f0_key and pr.variant_id ≡ opt_names.some_var.variant_id {
+            read_left ← true
+        }
+        elif pr.base_place_key ≡ f1_key and pr.variant_id ≡ opt_names.some_var.variant_id {
+            read_right ← true
+        }
+    }
+
+    if ¬ read_left or ¬ read_right {
+        return PairMatchPlanResult { ok ← false, plan ← null, check ← check, error ← lower_diag(REASON_UNGUARDED_PAYLOAD_READ, fun_typed_id, null, "expected verified guarded payload reads for both tuple fields of `_§`"(pair_local_id)) }
+    }
+
+    let list<PairCaseEntry> cases ← [PairCaseEntry { case_key ← PAIR_NONE_NONE, left_variant_name ← opt_names.none_var.faber_name, right_variant_name ← opt_names.none_var.faber_name, reads_left_payload ← false, reads_right_payload ← false, outcome ← "both_ended" }, PairCaseEntry { case_key ← PAIR_SOME_SOME, left_variant_name ← opt_names.some_var.faber_name, right_variant_name ← opt_names.some_var.faber_name, reads_left_payload ← true, reads_right_payload ← true, outcome ← "both_present" }, PairCaseEntry { case_key ← PAIR_SOME_NONE, left_variant_name ← opt_names.some_var.faber_name, right_variant_name ← opt_names.none_var.faber_name, reads_left_payload ← false, reads_right_payload ← false, outcome ← "length_mismatch_left" }, PairCaseEntry { case_key ← PAIR_NONE_SOME, left_variant_name ← opt_names.none_var.faber_name, right_variant_name ← opt_names.some_var.faber_name, reads_left_payload ← false, reads_right_payload ← false, outcome ← "length_mismatch_right" }]
+    let PairMatchPlan plan ← PairMatchPlan { tuple_local_id ← pair_local_id, adt_def_id ← opt_adt.def_id, adt_faber_name ← opt_adt.faber_name, none_variant_id ← opt_names.none_var.variant_id, none_variant_faber_name ← opt_names.none_var.faber_name, some_variant_id ← opt_names.some_var.variant_id, some_variant_faber_name ← opt_names.some_var.faber_name, some_field_faber_name ← opt_names.some_field.faber_name, some_field_faber_type ← opt_names.some_field.faber_type, is_unicode_scalar ← opt_names.some_field.is_unicode_scalar, cases ← cases, verified_payload_reads ← check.payload_reads, verified_switch_count ← check.switches.length() }
+    return PairMatchPlanResult { ok ← true, plan ← plan, check ← check, error ← null }
+}
+
+@ public
+fn render_single_switch_match(LoweredDiscriminantSwitch sw) → string {
+    mut list<string> lines ← []
+    lines.append("match § {"(sw.scrutinee_expr))
+
+    for from sw.arms let arm {
+        if arm.is_unit {
+            lines.append("    case § {"(arm.variant_faber_name))
+        }
+        else {
+            lines.append("    case § let § {"(arm.variant_faber_name, arm.payload_binding ⁇ "?"))
+        }
+
+        lines.append("        return §"(arm.body_expr))
+        lines.append("    }")
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn lower_single_adt_switch(DiscriminantEnv env, lower_adt.LoweredAdt adt, value switch_node, string scrutinee_expr, string item, diagnostic.SourceLocation ∪ none source) → SingleSwitchLowerResult {
+    let value raw ← unwrap_untagged(switch_node)
+
+    if raw ⊭ map<string, value> {
+        return SingleSwitchLowerResult { ok ← false, lowered ← null, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "single ADT switch must be an object") }
+    }
+
+    let value data_val ← value.get(raw, "data")
+    let value branches_val ← value.get(raw, "branches")
+
+    if data_val ⊭ map<string, value> or branches_val ⊭ list<value> {
+        return SingleSwitchLowerResult { ok ← false, lowered ← null, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "single ADT switch missing `data` or `branches`") }
+    }
+
+    let list<value> branches ↤ branches_val ⊥ []
+    let BranchSpecListResult spec_res ← decode_disc_branch_specs(data_val, branches.length(), adt, item, source)
+
+    if spec_res.error ≢ null {
+        return SingleSwitchLowerResult { ok ← false, lowered ← null, error ← spec_res.error }
+    }
+
+    mut map<string, bool> covered ← empty
+
+    for from spec_res.specs let sp {
+        covered["§"(sp.variant_id)] ← true
+    }
+
+    mut list<lower_adt.AdtVariant> uncovered ← []
+
+    for from adt.variants let v {
+        if ¬ covered.has("§"(v.variant_id)) {
+            uncovered.append(v)
+        }
+    }
+
+    mut list<VerifiedPayloadRead> all_reads ← []
+    mut list<LoweredMatchArm> arms ← []
+
+    for from spec_res.specs let sp {
+        let lower_adt.AdtVariant ∪ none v ← lower_adt.lookup_variant_by_id(adt, sp.variant_id)
+
+        if v ≡ null {
+            return SingleSwitchLowerResult { ok ← false, lowered ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "unknown variant tag `§` on `§`"(sp.variant_id, adt.faber_name)) }
+        }
+
+        mut FactState arm_state ← empty_fact_state()
+        arm_state.adt_of_place["_1"] ← adt.def_id
+        arm_state.active_variants["_1"] ← v.variant_id
+        let DiscriminantCheckResult ar_check ← check_block_with_fresh_ctx(env, item, arm_state, branches[sp.branch_index], source)
+
+        if ¬ ar_check.ok {
+            let diagnostic.Diagnostic ∪ none orig ← ar_check.error
+            let diagnostic.Diagnostic ∪ none with_src ← when orig ≢ null and orig.source ≡ null and source ≢ null then diagnostic.make_diagnostic(orig.stage, orig.reason, orig.item, source, orig.message) else orig
+            return SingleSwitchLowerResult { ok ← false, lowered ← null, error ← with_src }
+        }
+
+        for from ar_check.payload_reads let pr {
+            all_reads.append(pr)
+        }
+
+        let string qual_name ← when adt.faber_kind ≡ lower_adt.ADT_KIND_UNIT_ENUM then "§.§"(adt.faber_name, v.faber_name) else v.faber_name
+
+        if v.fields.length() ≡ 0 {
+            arms.append(LoweredMatchArm { variant_id ← v.variant_id, variant_rust_name ← v.rust_name, variant_faber_name ← qual_name, is_fallback ← false, is_unit ← true, payload_binding ← null, payload_faber_type ← null, body_expr ← «"» + v.rust_name + «"» })
+        }
+        else {
+            let lower_adt.AdtField fld ← v.fields[0]
+            let string bind_name ← when ar_check.payload_reads.length() ≻ 0 then "v0" else "?"
+            let string expr ← when ar_check.payload_reads.length() ≻ 0 then «"» + v.rust_name + «(§)"(» + bind_name + ")" else «"» + v.rust_name + «"»
+            arms.append(LoweredMatchArm { variant_id ← v.variant_id, variant_rust_name ← v.rust_name, variant_faber_name ← qual_name, is_fallback ← false, is_unit ← false, payload_binding ← bind_name, payload_faber_type ← fld.faber_type, body_expr ← expr })
+        }
+    }
+
+    if spec_res.fallback_idx ≢ null {
+        let int fb_idx ← spec_res.fallback_idx
+
+        for from uncovered let v {
+            mut FactState fb_state ← empty_fact_state()
+            fb_state.adt_of_place["_1"] ← adt.def_id
+
+            if uncovered.length() ≡ 1 {
+                fb_state.active_variants["_1"] ← v.variant_id
+            }
+
+            let DiscriminantCheckResult ar_check ← check_block_with_fresh_ctx(env, item, fb_state, branches[fb_idx], source)
+
+            if ¬ ar_check.ok {
+                let diagnostic.Diagnostic ∪ none orig ← ar_check.error
+                let diagnostic.Diagnostic ∪ none with_src ← when orig ≢ null and orig.source ≡ null and source ≢ null then diagnostic.make_diagnostic(orig.stage, orig.reason, orig.item, source, orig.message) else orig
+                return SingleSwitchLowerResult { ok ← false, lowered ← null, error ← with_src }
+            }
+
+            for from ar_check.payload_reads let pr {
+                all_reads.append(pr)
+            }
+
+            let string qual_name ← when adt.faber_kind ≡ lower_adt.ADT_KIND_UNIT_ENUM then "§.§"(adt.faber_name, v.faber_name) else v.faber_name
+
+            if v.fields.length() ≡ 0 {
+                arms.append(LoweredMatchArm { variant_id ← v.variant_id, variant_rust_name ← v.rust_name, variant_faber_name ← qual_name, is_fallback ← true, is_unit ← true, payload_binding ← null, payload_faber_type ← null, body_expr ← «"» + v.rust_name + «"» })
+            }
+            else {
+                let lower_adt.AdtField fld ← v.fields[0]
+                let string bind_name ← when ar_check.payload_reads.length() ≻ 0 then "v0" else "?"
+                let string expr ← when ar_check.payload_reads.length() ≻ 0 then «"» + v.rust_name + «(§)"(» + bind_name + ")" else «"» + v.rust_name + «"»
+                arms.append(LoweredMatchArm { variant_id ← v.variant_id, variant_rust_name ← v.rust_name, variant_faber_name ← qual_name, is_fallback ← true, is_unit ← false, payload_binding ← bind_name, payload_faber_type ← fld.faber_type, body_expr ← expr })
+            }
+        }
+    }
+
+    mut LoweredDiscriminantSwitch lowered ← LoweredDiscriminantSwitch { adt_def_id ← adt.def_id, adt_faber_name ← adt.faber_name, scrutinee_expr ← scrutinee_expr, arms ← arms, payload_reads ← all_reads, faber_source ← "" }
+    let string rendered ← render_single_switch_match(lowered)
+    lowered ← LoweredDiscriminantSwitch { adt_def_id ← lowered.adt_def_id, adt_faber_name ← lowered.adt_faber_name, scrutinee_expr ← lowered.scrutinee_expr, arms ← lowered.arms, payload_reads ← lowered.payload_reads, faber_source ← rendered }
+    return SingleSwitchLowerResult { ok ← true, lowered ← lowered, error ← null }
+}
+
+@ public
+fn render_discriminant_helpers_module(lower_adt.AdtLoweringResult adts, PairMatchPlan plan, string adts_alias, string adts_import_path, int ∪ none result_def_id) → string {
+    let string opt_ty ← "§.§"(adts_alias, plan.adt_faber_name)
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "§"»(adts_import_path))
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn classify_option_pair(tuple<§, §> pair) → string {"(opt_ty, opt_ty))
+    lines.append("    let [left_opt, right_opt] ← pair")
+    lines.append("")
+    lines.append("    match left_opt {")
+    lines.append("        case § {"(plan.none_variant_faber_name))
+    lines.append("            match right_opt {")
+    lines.append("                case § {"(plan.none_variant_faber_name))
+    lines.append(«                    return "none_none"»)
+    lines.append("                }")
+    lines.append("                case § let ? {"(plan.some_variant_faber_name))
+    lines.append(«                    return "none_some"»)
+    lines.append("                }")
+    lines.append("            }")
+    lines.append("        }")
+    lines.append("        case § let left_val {"(plan.some_variant_faber_name))
+    lines.append("            match right_opt {")
+    lines.append("                case § {"(plan.none_variant_faber_name))
+    lines.append(«                    return "some_none"»)
+    lines.append("                }")
+    lines.append("                case § let right_val {"(plan.some_variant_faber_name))
+    lines.append(«                    return "some_some(§,§)"(left_val, right_val)»)
+    lines.append("                }")
+    lines.append("            }")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn classify_single_option(§ opt) → string {"(opt_ty))
+    lines.append("    match opt {")
+    lines.append("        case § {"(plan.none_variant_faber_name))
+    lines.append(«            return "none"»)
+    lines.append("        }")
+    lines.append("        case § let val {"(plan.some_variant_faber_name))
+    lines.append(«            return "some(§)"(val)»)
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+
+    if result_def_id ≢ null {
+        let ResultNames ∪ none rn ← find_result_names(adts, result_def_id)
+
+        if rn ≢ null {
+            let string res_ty ← "§.§"(adts_alias, rn.adt.faber_name)
+            let string err_ty ← "§.§"(adts_alias, rn.err_adt.faber_name)
+            lines.append("")
+            lines.append("@ public")
+            lines.append("fn classify_result(§ res) → string {"(res_ty))
+            lines.append("    match res {")
+            lines.append("        case § let val {"(rn.ok_var.faber_name))
+            lines.append(«            return "ok(§)"(val)»)
+            lines.append("        }")
+            lines.append("        case § let err {"(rn.err_var.faber_name))
+            lines.append("            match err {")
+
+            for from rn.err_adt.variants let ev {
+                lines.append("                case §.§ {"(err_ty, ev.faber_name))
+                lines.append(«                    return "err(» + ev.rust_name + «)"»)
+                lines.append("                }")
+            }
+
+            lines.append("            }")
+            lines.append("        }")
+            lines.append("    }")
+            lines.append("}")
+        }
+    }
+
+    return lines.join("\n") + "\n"
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./lower_adt"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+fn minimal_option_llbc() → value {
+    return parse_doc(«{"translated":{"files":[],"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"type_decls":[{"Ok":{"def_id":7,"item_meta":{"name":{"Untagged":{"elem":{"Instantiated":{"kind":"Other","params":{"const_generics":[],"outlives":[],"regions":[],"trait_clauses":[],"trait_type_constraints":[],"types":[]},"skip_binder":{"const_generics":[],"regions":[],"trait_refs":[],"types":[{"Untagged":{"Scalar":"Char"}}]}}},"parent":{"Untagged":{"elem":{"Ident":["Option",0]},"parent":{"Untagged":{"elem":{"Ident":["option",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}},"generics":{"const_generics":[],"regions":[],"trait_clauses":[],"trait_type_constraints":[],"types":[]},"kind":{"Enum":[{"discriminant":{"Signed":["Isize","0"]},"fields":[],"id":0,"name":"None"},{"discriminant":{"Signed":["Isize","1"]},"fields":[{"is_positional":true,"name":"_0","ty":{"Untagged":{"Scalar":"Char"}}}],"id":1,"name":"Some"}]}}}],"fun_decls":[]}}»)
+}
+
+describe "discriminant fact tracking and fail-closed guards" {
+    test "allows guarded Some payload read under matching discriminant arm" {
+        let value llbc ← minimal_option_llbc()
+        let lower_adt.AdtLoweringResult adts ← lower_adt.lower_adts(llbc, [7], 64)
+        assert adts.ok
+        let DiscriminantEnv env ← build_discriminant_env(llbc, adts, null)
+        let value body ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":[]},{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0],[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","1"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},1]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)
+        let DiscriminantCheckResult res ← verify_body_discriminants(body, env, "fun:test", null)
+        assert res.ok
+        assert res.error ⊨ none
+        assert res.switches.length() ≡ 1
+        assert res.payload_reads.length() ≡ 1
+        assert res.payload_reads[0].variant_id ≡ 1
+        assert res.payload_reads[0].field_index ≡ 0
+    }
+
+    test "rejects unguarded payload read on Option<char>" {
+        let value llbc ← minimal_option_llbc()
+        let lower_adt.AdtLoweringResult adts ← lower_adt.lower_adts(llbc, [7], 64)
+        let DiscriminantEnv env ← build_discriminant_env(llbc, adts, null)
+        let value body ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]}»)
+        let DiscriminantCheckResult res ← verify_body_discriminants(body, env, "fun:unguarded", null)
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ STAGE_LOWER
+            assert res.error.reason ≡ REASON_UNGUARDED_PAYLOAD_READ
+        }
+    }
+
+    test "rejects wrong-variant payload read inside None arm" {
+        let value llbc ← minimal_option_llbc()
+        let lower_adt.AdtLoweringResult adts ← lower_adt.lower_adts(llbc, [7], 64)
+        let DiscriminantEnv env ← build_discriminant_env(llbc, adts, null)
+        let value body ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]},{"statements":[]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0],[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","1"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},1]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)
+        let DiscriminantCheckResult res ← verify_body_discriminants(body, env, "fun:wrong_arm", null)
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ STAGE_LOWER
+            assert res.error.reason ≡ REASON_INVALID_VARIANT_PROJECTION
+        }
+    }
+
+    test "invalidates narrowed variant fact after parent tuple reassignment" {
+        let value llbc ← minimal_option_llbc()
+        let lower_adt.AdtLoweringResult adts ← lower_adt.lower_adts(llbc, [7], 64)
+        let DiscriminantEnv env ← build_discriminant_env(llbc, adts, null)
+        let value body ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Projection":[{"kind":{"Local":11},"ty":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}]},"id":6}}}},{"Field":[null,0]}]},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":["Return"]},{"statements":[{"kind":{"Assign":[{"kind":{"Local":11},"ty":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}]},"id":6}}}},{"Use":[{"Move":{"kind":{"Local":12}}},"Yes"]}]}},{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Projection":[{"kind":{"Local":11},"ty":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}]},"id":6}}}},{"Field":[null,0]}]},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0],[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","1"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},1]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)
+        let DiscriminantCheckResult res ← verify_body_discriminants(body, env, "fun:stale_tuple", null)
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ STAGE_LOWER
+            assert res.error.reason ≡ REASON_UNGUARDED_PAYLOAD_READ
+        }
+    }
+
+    test "rejects unknown variant tag and unsupported non-admitted ADT" {
+        let value llbc ← minimal_option_llbc()
+        let lower_adt.AdtLoweringResult adts ← lower_adt.lower_adts(llbc, [7], 64)
+        let DiscriminantEnv env ← build_discriminant_env(llbc, adts, null)
+        let value bad_tag ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":[]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","99"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)
+        let DiscriminantCheckResult r1 ← verify_body_discriminants(bad_tag, env, "fun:bad_tag", null)
+        assert ¬ r1.ok
+        assert r1.error ≢ null
+
+        if r1.error ≢ null {
+            assert r1.error.stage ≡ STAGE_LOWER
+            assert r1.error.reason ≡ REASON_UNKNOWN_VARIANT_TAG
+        }
+
+        let value bad_adt ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":999}}}}}]}}]}»)
+        let DiscriminantCheckResult r2 ← verify_body_discriminants(bad_adt, env, "fun:bad_adt", null)
+        assert ¬ r2.ok
+        assert r2.error ≢ null
+
+        if r2.error ≢ null {
+            assert r2.error.stage ≡ STAGE_LOWER
+            assert r2.error.reason ≡ REASON_UNSUPPORTED_DISCRIMINANT
+        }
+    }
+}

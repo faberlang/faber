@@ -73,6 +73,7 @@ pub(crate) mod float_sum {
     }
 }
 mod producer;
+mod promote;
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an
 // export of its own: `-D warnings` treats an unreachable `pub` item in a
 // private module as dead code.
