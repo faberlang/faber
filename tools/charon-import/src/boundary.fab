@@ -6,7 +6,7 @@ locale = "en"
 # for `charon-import` (Issue #664).
 # Stops LLBC traversal cleanly at boundary crates/modules and binds external
 # types, enum variants, constants, and functions directly onto pre-existing
-# Faber/Norma libraries (`shared:*`, `shared_kir:*`, `norma:*`, or custom
+# Faber/Norma libraries (`shared:*`, `faber:kir/*`, `norma:*`, or custom
 # `library_home` packages) without re-translating foreign crate bodies.
 
 import from "norma:crypto"

@@ -371,7 +371,7 @@
     },
     {
       "faber_module": "faber:kir",
-      "faber_symbol": "decode_programs",
+      "faber_symbol": "decode",
       "kind": "fn",
       "norma_backing": "norma:kir",
       "rust_crate": "radix-kir",
@@ -380,7 +380,7 @@
     },
     {
       "faber_module": "faber:kir",
-      "faber_symbol": "decode",
+      "faber_symbol": "decode_programs",
       "kind": "fn",
       "norma_backing": "norma:kir",
       "rust_crate": "radix-kir",
