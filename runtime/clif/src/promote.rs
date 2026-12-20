@@ -72,7 +72,6 @@ const fn is_promotable_ptr_tag(tag: i32) -> bool {
 /// Assumes `root.active` has already been restored to the parent arena via
 /// [`crate::arena::arena_detach_active`] while `child` is still live. Fails
 /// closed via [`exact_trap`] on non-promotable or unknown tags.
-#[allow(dead_code)] // consumed by #520 CLIF lowering
 pub(crate) fn promote_to_arena(
     root: *const Arena,
     child: *const Arena,
@@ -88,7 +87,6 @@ pub(crate) fn promote_to_arena(
 
 /// Fallible core of [`promote_to_arena`], returning `Err(tag)` for any tag that
 /// must trap rather than cross an arena boundary.
-#[allow(dead_code)] // consumed by promote_to_arena (#520 CLIF lowering) and promote_test
 pub(crate) fn try_promote_to_arena(
     root: *const Arena,
     child: *const Arena,

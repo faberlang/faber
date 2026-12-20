@@ -47,10 +47,8 @@ pub(crate) const CHUNK_DATA: usize = 1 << 16;
 /// Ceiling for geometric chunk growth on allocation-heavy workloads (4 MiB).
 pub(crate) const CHUNK_DATA_MAX: usize = 4 << 20;
 /// Maximum number of reusable child arenas cached on a root arena.
-#[allow(dead_code)] // consumed by child-scope entry/release (#520/#521)
 pub(crate) const CHILD_POOL_CAP: usize = 8;
 /// Maximum retained chunk data capacity (1 MiB) per pooled child arena after reset.
-#[allow(dead_code)] // consumed by child reset (#520/#521)
 pub(crate) const CHILD_WARM_CAP_BYTES: usize = 1024 * 1024;
 
 /// Smallest recyclable integer-list backing buffer capacity (matches `ArenaBuf::grow`).
@@ -414,7 +412,6 @@ impl Arena {
     /// Runs `DropNode`s LIFO, clears all address-keyed caches and free lists,
     /// rolls up test counters into `root`, trims overflow chunks past
     /// `CHILD_WARM_CAP_BYTES`, and rewinds retained warm chunks to `used = 0`.
-    #[allow(dead_code)] // consumed by arena_release_child (#520/#521)
     fn reset_for_pool(
         &mut self,
         #[cfg_attr(not(any(test, feature = "test-counters")), allow(unused_variables))]
@@ -479,7 +476,6 @@ impl Arena {
     /// Rewind chunks from oldest to newest, keeping the oldest prefix whose
     /// total data capacity fits within `warm_cap_bytes` and freeing the rest.
     /// Returns the number of overflow chunks freed back to the OS.
-    #[allow(dead_code)] // consumed by reset_for_pool (#520/#521)
     fn reset_and_trim_chunks(&mut self, warm_cap_bytes: usize) -> usize {
         // SAFETY: exclusive ownership during child reset.
         let mut cursor = unsafe { *self.current.get() };
@@ -1412,7 +1408,6 @@ pub(crate) fn arena_ref(arena: *const Arena) -> &'static Arena {
 /// Enter a pooled child arena scope on `root`, making the child the active
 /// allocation arena. Returns the previous `root.active` pointer (null when
 /// root itself was active) to pass back to [`arena_detach_active`].
-#[allow(dead_code)] // consumed by child-scope ABI wrappers (#520/#521)
 pub(crate) fn arena_enter_child(root: *const Arena) -> *const Arena {
     let root = root_ref(root);
     let popped = root.child_pool.borrow_mut().pop();
@@ -1434,7 +1429,6 @@ pub(crate) fn arena_enter_child(root: *const Arena) -> *const Arena {
 ///
 /// Split from [`arena_release_child`] so escape promotion can allocate into
 /// `prev` while the detached child's storage remains live.
-#[allow(dead_code)] // consumed by child-scope ABI wrappers (#520/#521)
 pub(crate) fn arena_detach_active(root: *const Arena, prev: *const Arena) -> *const Arena {
     let root = root_ref(root);
     let child = root.active.replace(prev);
@@ -1448,7 +1442,6 @@ pub(crate) fn arena_detach_active(root: *const Arena, prev: *const Arena) -> *co
 /// Reset a detached child arena (LIFO drops, clear address-keyed caches and
 /// free lists, roll up test counters, trim overflow chunks past 1 MiB) and
 /// return it to `root.child_pool`, or drop it when the pool is full.
-#[allow(dead_code)] // consumed by child-scope ABI wrappers (#520/#521)
 pub(crate) fn arena_release_child(root: *const Arena, child: *const Arena) {
     let root_ptr = root;
     let root = root_ref(root);

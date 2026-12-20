@@ -468,7 +468,17 @@ impl FunctionLower<'_, '_> {
     /// Write back parameters and return failed status, inactive normal result (for non-generators),
     /// and raw 64-bit error payload.
     pub(super) fn error_return_bits(&mut self, payload: Value) -> Lowered<()> {
-        self.write_back_pointer_params()?;
+        let (child, payload) = match self.detach_arena_child()? {
+            Some(child) => {
+                let promoted = if let Some(error_rep) = self.abi.error_rep() {
+                    self.promote_error_bits_for_arena(child, payload, error_rep, self.error_ty)?
+                } else {
+                    payload
+                };
+                (Some(child), promoted)
+            }
+            None => (None, payload),
+        };
         let mut results = vec![self.builder.ins().iconst(types::I8, 1)];
         if !self.abi.is_generator()
             && self.abi.wide_sret().is_none()
@@ -480,7 +490,13 @@ impl FunctionLower<'_, '_> {
             }
         }
         results.push(payload);
-        self.leave_function_frame()?;
+        self.finish_stepped_cursors()?;
+        self.leave_tensor_roots()?;
+        self.write_back_pointer_params()?;
+        if let Some(child) = child {
+            self.release_arena_child(child)?;
+        }
+        self.leave_call_depth()?;
         self.builder.ins().return_(&results);
         Ok(())
     }

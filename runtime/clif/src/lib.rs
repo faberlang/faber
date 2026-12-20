@@ -1137,3 +1137,49 @@ pub unsafe extern "C" fn __faber_clif_v1_call_leave(arena: *const Arena) {
     let depth = unsafe { &(*arena).call_depth };
     depth.set(depth.get() - 1);
 }
+
+/// Enter a pooled child arena scope on `root`, returning the previous active pointer.
+///
+/// # Safety
+/// `root` is the current run's live root arena.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_arena_enter(root: *const Arena) -> *const Arena {
+    arena::arena_enter_child(root)
+}
+
+/// Restore `root.active` to `prev` and return the detached child arena pointer.
+///
+/// # Safety
+/// `root` is the current run's live root arena and `prev` came from the matching
+/// `__faber_clif_v1_arena_enter` call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_arena_detach(
+    root: *const Arena,
+    prev: *const Arena,
+) -> *const Arena {
+    arena::arena_detach_active(root, prev)
+}
+
+/// Promote `(tag, bits)` out of detached `child` into `root`'s active (parent) arena.
+///
+/// # Safety
+/// `root` and detached `child` are live single-threaded arenas from the matching
+/// enter/detach sequence.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_arena_promote(
+    root: *const Arena,
+    child: *const Arena,
+    tag: i32,
+    bits: i64,
+) -> i64 {
+    promote::promote_to_arena(root, child, tag, bits)
+}
+
+/// Reset detached `child` and return it to `root`'s child pool.
+///
+/// # Safety
+/// `root` is live and `child` came from the matching `__faber_clif_v1_arena_detach` call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_arena_release(root: *const Arena, child: *const Arena) {
+    arena::arena_release_child(root, child);
+}
