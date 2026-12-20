@@ -1099,6 +1099,7 @@ fn package_kir_coexists_with_host_mir_and_lir_in_shared_store() {
     ));
     let lir_inputs = crate::ir_cache::HostLirCacheKeyInputs {
         cache_schema_version: crate::ir_cache::HOST_LIR_CACHE_SCHEMA_VERSION,
+        wire_family: crate::ir_cache::HostLirWireFamily::Legacy,
         lir_schema_version: 1,
         module: LogicalModuleId::new(kir_inputs.package.clone(), "src/helpers.fab")
             .expect("lir module"),

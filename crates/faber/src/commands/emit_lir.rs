@@ -17,8 +17,9 @@ mod imp {
         CacheControlMode, GenerationStore, HOST_LIR_CACHE_SCHEMA_VERSION,
         HOST_LIR_DEFAULT_LAYOUT_VERSION, HostLirAbiProfile, HostLirCache, HostLirCacheError,
         HostLirCacheKeyInputs, HostLirComputeOutcome, HostLirEndian, HostLirLoweringSettings,
-        InputCaptureContext, LogicalModuleId, ManagedCache, PackageInputFingerprint,
-        PayloadEncoding, ReaderPackFingerprint, Sha256Hex, StorageBudget, StoreFaultPolicy,
+        HostLirWireFamily, InputCaptureContext, LogicalModuleId, ManagedCache,
+        PackageInputFingerprint, PayloadEncoding, ReaderPackFingerprint, Sha256Hex,
+        StoreFaultPolicy,
     };
 
     use super::super::{ir_cache_driver, phase_counts};
@@ -149,6 +150,12 @@ mod imp {
             .filter(|s| s.as_str() != "-")
             .map(Path::new);
         let is_package_input = is_package_lir_input(args, path);
+        let canonical = args.internal_lir_canonical;
+        let wire_family = if canonical {
+            HostLirWireFamily::Canonical
+        } else {
+            HostLirWireFamily::Legacy
+        };
         phase_counts::begin_from_env("emit", "lir");
         phase_counts::set_package_mode(is_package_input);
         exit_status::set_before_exit_hook(phase_counts::finish_if_active);
@@ -162,7 +169,7 @@ mod imp {
                 (HostLirRoute::Linked, None)
             } else {
                 let (name, source) = super::super::read_source(&args.input);
-                let route = if has_stamped_lir_cache(&source) {
+                let route = if !canonical && has_stamped_lir_cache(&source) {
                     HostLirRoute::Portable
                 } else {
                     HostLirRoute::Linked
@@ -172,25 +179,31 @@ mod imp {
             let target = radix_lir::Target::clif_host();
             let compute_config = config.clone();
             let explicit_locale = args.source.locale.as_deref();
-            emit_lir_with_host_cache(
+            emit_lir_with_host_cache_family(
                 cache_mode,
                 file_path,
                 &config,
                 route,
+                wire_family,
                 &target,
                 explicit_locale,
                 ir_cache_driver::producer_build_identity(),
                 None,
                 || match (route, name_source) {
                     (HostLirRoute::Linked, _) => {
-                        emit_linked_lir_document(file_path, compute_config)
+                        emit_linked_lir_document(file_path, compute_config, canonical)
                     }
                     (HostLirRoute::Portable, Some((name, source))) => {
-                        radix::services::emit_portable_lir_document(&name, &source, compute_config)
-                            .map(|o| o.text)
+                        radix::services::emit_portable_lir_document_with_format(
+                            &name,
+                            &source,
+                            compute_config,
+                            canonical,
+                        )
+                        .map(|o| o.text)
                     }
                     (HostLirRoute::Portable, None) => {
-                        emit_linked_lir_document(file_path, compute_config)
+                        emit_linked_lir_document(file_path, compute_config, canonical)
                     }
                 },
             )
@@ -199,7 +212,10 @@ mod imp {
             if cache_mode == Some(CacheControlMode::Bypass) {
                 phase_counts::record_ir_cache_miss("bypassed");
             }
-            radix::services::emit_portable_lir_document(&name, &source, config).map(|o| o.text)
+            radix::services::emit_portable_lir_document_with_format(
+                &name, &source, config, canonical,
+            )
+            .map(|o| o.text)
         };
         match emitted {
             Ok(text) => {
@@ -240,10 +256,14 @@ mod imp {
     fn emit_linked_lir_document(
         path: &Path,
         config: radix::module::driver::Config,
+        canonical: bool,
     ) -> Result<String, Vec<String>> {
         let abs_path = package::absolutize_path(path);
         match package::with_interpreted_lowered_package_mir(&config, &abs_path, |lowered| {
-            radix::services::lower_validated_mir_to_lir_document(&lowered.validated)
+            radix::services::lower_validated_mir_to_lir_document_with_format(
+                &lowered.validated,
+                canonical,
+            )
         }) {
             Ok(result) => result,
             Err(diagnostics) => Err(diagnostics
@@ -254,13 +274,35 @@ mod imp {
     }
 
     /// Decode and structurally validate a standalone `+++ sexp lir` payload before reuse or commit.
+    #[cfg(test)]
     pub(super) fn validate_lir_sexp_bytes(bytes: &[u8]) -> Result<(), String> {
+        validate_lir_sexp_bytes_for_family(bytes, HostLirWireFamily::Legacy)
+    }
+
+    /// Decode and structurally validate a standalone `+++ sexp lir` payload, verifying that its
+    /// envelope family (`schema 1` vs `format 1`) matches the cache key's `wire_family`.
+    pub(super) fn validate_lir_sexp_bytes_for_family(
+        bytes: &[u8],
+        expected_family: HostLirWireFamily,
+    ) -> Result<(), String> {
         let text = std::str::from_utf8(bytes).map_err(|err| format!("invalid UTF-8: {err}"))?;
         let payload = text
             .strip_prefix("+++ sexp lir\n")
             .ok_or_else(|| "missing standalone `+++ sexp lir` header".to_owned())?;
-        let program = radix_lir::sexp::decode(payload).map_err(|err| err.to_string())?;
-        radix_lir::validate(&program).map_err(|errors| {
+        let decoded =
+            radix_lir::sexp::decode_with_header(payload).map_err(|err| err.to_string())?;
+        let actual_family = match decoded.header.family {
+            radix_lir::sexp::WireFamily::Legacy => HostLirWireFamily::Legacy,
+            radix_lir::sexp::WireFamily::Canonical => HostLirWireFamily::Canonical,
+        };
+        if actual_family != expected_family {
+            return Err(format!(
+                "cached LIR wire family mismatch: expected {}, got {}",
+                expected_family.as_str(),
+                actual_family.as_str()
+            ));
+        }
+        radix_lir::validate(&decoded.program).map_err(|errors| {
             errors
                 .iter()
                 .map(ToString::to_string)
@@ -606,10 +648,31 @@ mod imp {
         imported
     }
 
+    #[cfg(test)]
     pub(super) fn capture_host_lir_key_context(
         file_path: &Path,
         config: &radix::module::driver::Config,
         route: HostLirRoute,
+        target: &radix_lir::Target,
+        explicit_locale: Option<&str>,
+        producer_build_id: Option<String>,
+    ) -> Option<(PathBuf, HostLirCacheKeyInputs)> {
+        capture_host_lir_key_context_for_family(
+            file_path,
+            config,
+            route,
+            HostLirWireFamily::Legacy,
+            target,
+            explicit_locale,
+            producer_build_id,
+        )
+    }
+
+    pub(super) fn capture_host_lir_key_context_for_family(
+        file_path: &Path,
+        config: &radix::module::driver::Config,
+        route: HostLirRoute,
+        wire_family: HostLirWireFamily,
         target: &radix_lir::Target,
         explicit_locale: Option<&str>,
         producer_build_id: Option<String>,
@@ -676,9 +739,14 @@ mod imp {
         let module = LogicalModuleId::new(package_id, module_rel).ok()?;
         let imported_interface_digests = imported_digests_from_fingerprint(&fingerprint);
         let package_transport = route == HostLirRoute::Linked && spec.manifest_backed;
+        let lir_schema_version = match wire_family {
+            HostLirWireFamily::Legacy => radix_lir::sexp::SCHEMA_VERSION,
+            HostLirWireFamily::Canonical => u64::from(radix_lir::sexp::CANONICAL_FORMAT_VERSION),
+        };
         let inputs = HostLirCacheKeyInputs {
             cache_schema_version: HOST_LIR_CACHE_SCHEMA_VERSION,
-            lir_schema_version: radix_lir::sexp::SCHEMA_VERSION,
+            wire_family,
+            lir_schema_version,
             module,
             input_ir_digest: fingerprint.digest,
             imported_interface_digests,
@@ -700,11 +768,42 @@ mod imp {
         clippy::too_many_arguments,
         reason = "internal test-injectable cache wrapper mirrors CLI inputs"
     )]
+    #[cfg(test)]
     pub(super) fn emit_lir_with_host_cache(
         cache_mode: Option<CacheControlMode>,
         file_path: &Path,
         config: &radix::module::driver::Config,
         route: HostLirRoute,
+        target: &radix_lir::Target,
+        explicit_locale: Option<&str>,
+        producer_build_id: Option<String>,
+        store_root_override: Option<&Path>,
+        compute: impl FnOnce() -> Result<String, Vec<String>>,
+    ) -> Result<String, Vec<String>> {
+        emit_lir_with_host_cache_family(
+            cache_mode,
+            file_path,
+            config,
+            route,
+            HostLirWireFamily::Legacy,
+            target,
+            explicit_locale,
+            producer_build_id,
+            store_root_override,
+            compute,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal test-injectable cache wrapper mirrors CLI inputs"
+    )]
+    pub(super) fn emit_lir_with_host_cache_family(
+        cache_mode: Option<CacheControlMode>,
+        file_path: &Path,
+        config: &radix::module::driver::Config,
+        route: HostLirRoute,
+        wire_family: HostLirWireFamily,
         target: &radix_lir::Target,
         explicit_locale: Option<&str>,
         producer_build_id: Option<String>,
@@ -721,10 +820,11 @@ mod imp {
         }
 
         phase_counts::set_ir_cache_enabled(true);
-        let Some((default_store_root, key_inputs)) = capture_host_lir_key_context(
+        let Some((default_store_root, key_inputs)) = capture_host_lir_key_context_for_family(
             file_path,
             config,
             route,
+            wire_family,
             target,
             explicit_locale,
             producer_build_id.clone(),
@@ -749,17 +849,18 @@ mod imp {
         let outcome = cache.lookup_or_compute(
             &key_inputs,
             PayloadEncoding::Text,
-            validate_lir_sexp_bytes,
+            |bytes| validate_lir_sexp_bytes_for_family(bytes, wire_family),
             || {
                 let Some(run_compute) = compute_slot.take() else {
                     return Err("compute_already_consumed".to_owned());
                 };
                 match run_compute() {
                     Ok(text) => {
-                        let unchanged = capture_host_lir_key_context(
+                        let unchanged = capture_host_lir_key_context_for_family(
                             file_path,
                             config,
                             route,
+                            wire_family,
                             target,
                             explicit_locale,
                             producer_build_id.clone(),

@@ -77,6 +77,7 @@ impl Target {
                 Feature::Atomics,
                 Feature::SaturatingArith,
                 Feature::MulOvf64,
+                Feature::FuncAddr,
             ]),
         }
     }
@@ -103,6 +104,7 @@ impl Target {
                 Feature::Atomics,
                 Feature::SaturatingArith,
                 Feature::MulOvf64,
+                Feature::FuncAddr,
             ]),
         }
     }
@@ -129,6 +131,7 @@ impl Target {
                 Feature::Atomics,
                 Feature::SaturatingArith,
                 Feature::MulOvf64,
+                Feature::FuncAddr,
             ]),
         }
     }
@@ -155,6 +158,7 @@ impl Target {
                 Feature::Atomics,
                 Feature::SaturatingArith,
                 Feature::MulOvf64,
+                Feature::FuncAddr,
             ]),
         }
     }
@@ -206,6 +210,7 @@ impl Target {
                 Feature::Atomics,
                 Feature::SaturatingArith,
                 Feature::MulOvf64,
+                Feature::FuncAddr,
             ]),
         }
     }

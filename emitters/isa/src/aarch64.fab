@@ -412,8 +412,8 @@ class FuncEmitter {
     }
 
     fn cas(int sz, bool acq, bool rel, int rs, int rt, int rn) → void {
-        // ARMv8.1-A LSE CAS: base 0x08a07c00, L=bit22 acquire, o0=bit15 release.
-        // Rs is expected input and overwritten with the old memory value (Rt is unchanged).
+        # ARMv8.1-A LSE CAS: base 0x08a07c00, L=bit22 acquire, o0=bit15 release.
+        # Rs is expected input and overwritten with the old memory value (Rt is unchanged).
         let int sb ← self.atomic_sz_bits(sz)
         let int lb ← when acq then 0x00400000 else 0
         let int ob ← when rel then 0x00008000 else 0
@@ -1696,7 +1696,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                     load_val(mut fe, plan, inst.b, SCRATCH1)
                     load_val(mut fe, plan, inst.a, SCRATCH2)
                     fe.cas(sz, acq, rel, SCRATCH0, SCRATCH1, SCRATCH2)
-                    // ARMv8.1 CAS writes the observed memory value back into Rs (SCRATCH0), not Rt.
+                    # ARMv8.1 CAS writes the observed memory value back into Rs (SCRATCH0), not Rt.
                     store_val(mut fe, plan, rv, SCRATCH0)
                 }
                 default then throw "unsupported atomic op in AArch64: " + inst.subop

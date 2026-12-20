@@ -126,6 +126,23 @@ main {
     # 7. SSA dominance: use-before-def and sibling-branch use both yield undefined-value.
     assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params i64) (rets i64)) (block bb0 (params (v0 i64)) (inst (res (v2 i64)) (int add v0 v1)) (inst (res (v1 i64)) (const (i64 +1))) (ret v2)))))», "undefined-value")
     assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params i8) (rets i64)) (block bb0 (params (v0 i8)) (br v0 (bb1) (bb2))) (block bb1 (inst (res (v1 i64)) (const (i64 +7))) (jmp (bb3))) (block bb2 (jmp (bb3))) (block bb3 (ret v1)))))», "undefined-value")
+
+    # 8. Canonical (format 1) (requires (...)) rejections and zero aliasing.
+    assert codec_err(«(lir (format 0) (requires ()) (name "n"))») ≡ "unsupported-format"
+    assert codec_err(«(lir (format 2) (requires ()) (name "n"))») ≡ "unsupported-format"
+    assert codec_err(«(lir (format 1))») ≡ "invalid-envelope"
+    assert codec_err(«(lir (format "1") (requires ()) (name "n"))») ≡ "invalid-envelope"
+    assert codec_err(«(lir (format 1) (name "n"))») ≡ "malformed"
+    assert codec_err(«(lir (format 1) (schema 1) (name "n"))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (requires ()) (name "n"))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (format 1) (name "n"))») ≡ "malformed"
+    assert codec_err(«(lir (format 1) (requires ()) (requires ()) (name "n"))») ≡ "malformed"
+    assert codec_err(«(lir (format 1) (requires ()) (schema 1) (name "n"))») ≡ "malformed"
+    assert codec_err(«(lir (format 1) (requires (simd-128-v1 fma-v1)) (name "n"))») ≡ "malformed"
+    assert codec_err(«(lir (format 1) (requires (fma-v1 fma-v1)) (name "n"))») ≡ "malformed"
+    assert codec_err(«(lir (format 1) (requires (fma)) (name "n"))») ≡ "malformed"
+    assert codec_err(«(lir (format 1) (requires (Fma-v1)) (name "n"))») ≡ "malformed"
+    assert codec_err(«(lir (format 1) (requires ()) (target "clif-host") (name "n"))») ≡ "legacy-target-field"
 }
 
 +++ text stdout

@@ -279,6 +279,44 @@ main {
     assert (program.parse_slot_kind("out-param") ⁇ program.SlotKind.Local) ≡ program.SlotKind.OutParam
     assert program.entry_kind_name(program.EntryKind.Main) ≡ "main"
     assert (program.parse_entry_kind("test") ⁇ program.EntryKind.Main) ≡ program.EntryKind.Test
+
+    # 6. Canonical (format 1) (requires (...)) roundtrip and header discrimination.
+    assert lir.CANONICAL_FORMAT_VERSION ≡ 1
+    let list<string> g_reqs ← lir.required_feature_tags(g)
+    assert g_reqs.length() ≡ 2
+    assert g_reqs[0] ≡ "int-64-v1"
+    assert g_reqs[1] ≡ "multi-return-v1"
+    let string g_canon ← lir.encode_canonical(g)
+    assert g_canon.contains("(format 1)")
+    assert g_canon.contains("(requires (int-64-v1 multi-return-v1))")
+    assert ¬ g_canon.contains("(schema 1)")
+
+    do {
+        let decoder.DecodedLir dec_c ← lir.decode_with_header(g_canon)
+        assert dec_c.header.family ≡ types.WireFamily.Canonical
+        assert dec_c.header.version ≡ 1
+        assert dec_c.header.requires.length() ≡ 2
+        assert dec_c.header.requires[0] ≡ "int-64-v1"
+        assert dec_c.header.requires[1] ≡ "multi-return-v1"
+        assert lir.encode_canonical(dec_c.prog) ≡ g_canon
+        let decoder.DecodedLir dec_cb ← lir.decode_bounded_with_header(g_canon ↦ list<b8>, lir.default_limits())
+        assert dec_cb.header.family ≡ types.WireFamily.Canonical
+        assert lir.encode_canonical(dec_cb.prog) ≡ g_canon
+        let types.LirHeader hdr_l ← lir.decode_header(golden)
+        assert hdr_l.family ≡ types.WireFamily.Legacy
+        assert hdr_l.version ≡ 1
+        assert hdr_l.requires.length() ≡ 0
+        let string plain_src ← «(lir (format 1) (requires ()) (name "plain") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (ret v0)))))»
+        let decoder.DecodedLir dec_p ← lir.decode_with_header(plain_src)
+        assert lir.required_feature_tags(dec_p.prog).length() ≡ 0
+        assert lir.encode_canonical(dec_p.prog).contains("(requires ())")
+        let string compact_c ← lir.encode_canonical_compact(g)
+        assert lir.decode_header(compact_c).family ≡ types.WireFamily.Canonical
+        assert lir.format_section_canonical(g).starts_with("+++ sexp lir\n")
+    }
+    catch err {
+        panic "canonical format 1 roundtrip failed: " + lir.format_codec_error(err)
+    }
 }
 
 +++ text stdout

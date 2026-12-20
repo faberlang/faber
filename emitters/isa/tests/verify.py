@@ -911,11 +911,30 @@ def main():
     assert caps.returncode == 0, caps.stderr.decode(errors="replace")
     descriptor = json.loads(caps.stdout)
     assert descriptor["target"] == "isa"
-    assert descriptor["input_tiers"] == ["lir"]
-    assert descriptor["schema_versions"] == {"lir": 1}
+    assert descriptor["input_tiers"] == [
+        {
+            "tier": "lir",
+            "schema_version": 1,
+            "formats": [1],
+            "features": [
+                "atomics-v1",
+                "float-32-v1",
+                "float-64-v1",
+                "fma-v1",
+                "int-64-v1",
+                "multi-return-v1",
+                "simd-128-v1",
+            ],
+        }
+    ]
 
     refusal_cases = [
         ("schema-2", FIXTURE.read_bytes().replace(b"(schema 1)", b"(schema 2)"), "expected 1"),
+        ("format-2", FIXTURE.read_bytes().replace(b"(schema 1)", b"(format 2) (requires ())"), "format version 2"),
+        ("format-missing-requires", b'(lir (format 1) (name "n"))', "expected `(requires"),
+        ("schema-with-requires", b'(lir (schema 1) (requires ()) (name "n"))', "unexpected header field `requires`"),
+        ("format-unsorted-requires", b'(lir (format 1) (requires (simd-128-v1 fma-v1)) (name "n"))', "unsorted feature tag"),
+        ("format-unsupported-feature", b'(lir (format 1) (requires (func-addr-v1)) (name "n") (functions))', "unsupported LIR required feature(s)"),
         ("legacy-target", b'(lir (schema 1) (name "n") (target "aarch64-apple-darwin"))', "legacy LIR"),
         ("validation-undef", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))', "undefined or non-dominating"),
         ("unsupported-op-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets f64)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 f64)) (float fadd v0 v1)) (ret v2)))))', "unsupported LIR op"),
@@ -967,6 +986,20 @@ def main():
             assert base_res.returncode == 0, (arch, opt_mode, base_res.stderr.decode(errors="replace"))
             assert base_res.stdout.startswith(magic), (arch, opt_mode, base_res.stdout[:16])
             assert text_marker in base_res.stdout, (arch, opt_mode, text_marker)
+
+            canon_bytes = baseline_bytes.replace(
+                b"(schema 1)",
+                b"(format 1) (requires (int-64-v1 multi-return-v1))",
+                1,
+            )
+            canon_res = subprocess.run(
+                [str(PLUGIN), "emit", "--arch", arch, "--opt", opt_mode],
+                input=canon_bytes,
+                capture_output=True,
+                timeout=30,
+            )
+            assert canon_res.returncode == 0, (arch, opt_mode, "canonical", canon_res.stderr.decode(errors="replace"))
+            assert canon_res.stdout == base_res.stdout, (arch, opt_mode, "canonical object must match legacy object")
 
             sec_res = subprocess.run(
                 [str(PLUGIN), "emit", "--arch", arch, "--opt", opt_mode],

@@ -113,6 +113,10 @@ pub struct EmitArgs {
     #[arg(long, hide = true)]
     pub internal_hir_canonical: bool,
 
+    /// Internal transport for Canonical LIR `format 1` encoding.
+    #[arg(long, hide = true)]
+    pub internal_lir_canonical: bool,
+
     /// Explicit opt-in in-place section cache refresh (`--target hir`, `--target air`, or an
     /// external plugin that declares `cache_section`). Appends or replaces the file's
     /// freshness-stamped section (`+++ sexp hir sha256:<digest>`, `+++ sexp air sha256:<digest>`,

@@ -515,8 +515,151 @@ fn encode_function(program.Function func) → Node {
     return list_node(items)
 }
 
-fn build_program_node(program.Program prog) → Node {
-    mut list<Node> top ← [sym("lir"), list_node([sym("schema"), uint_node(types.SCHEMA_VERSION)]), list_node([sym("name"), str_node(prog.name)])]
+class FeatureFlags {
+    mut bool atomics
+    mut bool f32
+    mut bool f64
+    mut bool fma
+    mut bool func_addr
+    mut bool i128
+    mut bool i64
+    mut bool int_div
+    mut bool mul_ovf_64
+    mut bool multi_return
+    mut bool sat
+    mut bool v128
+}
+
+fn note_ty_feature(types.Ty ty, mut FeatureFlags flags) → void {
+    match ty {
+        case types.Ty.I64 then flags.i64 ← true
+        case types.Ty.I128 then flags.i128 ← true
+        case types.Ty.F32 then flags.f32 ← true
+        case types.Ty.F64 then flags.f64 ← true
+        case types.Ty.V128 let ? then flags.v128 ← true
+        case _ then pass
+    }
+}
+
+@ public
+fn required_feature_tags(program.Program prog) → list<string> {
+    mut FeatureFlags flags ← FeatureFlags { atomics ← false, f32 ← false, f64 ← false, fma ← false, func_addr ← false, i128 ← false, i64 ← false, int_div ← false, mul_ovf_64 ← false, multi_return ← false, sat ← false, v128 ← false }
+
+    for from prog.imports let imp {
+        for from imp.sig.params let ty {
+            note_ty_feature(ty, mut flags)
+        }
+
+        for from imp.sig.rets let ty {
+            note_ty_feature(ty, mut flags)
+        }
+    }
+
+    for from prog.functions let func {
+        if func.sig.rets.length() ≻ 1 then flags.multi_return ← true
+
+        for from func.sig.params let ty {
+            note_ty_feature(ty, mut flags)
+        }
+
+        for from func.sig.rets let ty {
+            note_ty_feature(ty, mut flags)
+        }
+
+        for from func.blocks let block {
+            for from block.params let p {
+                note_ty_feature(p.ty, mut flags)
+            }
+
+            for from block.insts let inst {
+                for from inst.results let r {
+                    note_ty_feature(r.ty, mut flags)
+                }
+
+                match inst.op {
+                    case IntBin let op, ?, ? {
+                        match op {
+                            case SDivFloor then flags.int_div ← true
+                            case SRemFloor then flags.int_div ← true
+                            case UDiv then flags.int_div ← true
+                            case URem then flags.int_div ← true
+                            case _ then pass
+                        }
+                    }
+                    case Fma let ?, ?, ? then flags.fma ← true
+                    case IntBinOvf let op, ?, ? {
+                        let bool is_mul ← op ≡ ir.IntOvfOp.SMulOvf or op ≡ ir.IntOvfOp.UMulOvf
+
+                        if is_mul and inst.results.length() ≻ 0 {
+                            let types.Ty rty ← inst.results[0].ty
+
+                            match rty {
+                                case types.Ty.I64 then flags.mul_ovf_64 ← true
+                                case types.Ty.I128 then flags.mul_ovf_64 ← true
+                                case _ then pass
+                            }
+                        }
+                    }
+                    case IntBinSat let ?, ?, ? then flags.sat ← true
+                    case CallIndirect let ?, sig, ? {
+                        if sig.rets.length() ≻ 1 then flags.multi_return ← true
+
+                        for from sig.params let ty {
+                            note_ty_feature(ty, mut flags)
+                        }
+
+                        for from sig.rets let ty {
+                            note_ty_feature(ty, mut flags)
+                        }
+                    }
+                    case Atomic let ?, ?, ?, ?, ? then flags.atomics ← true
+                    case FuncAddr let ? then flags.func_addr ← true
+                    case ir.Op.Load let ?, ?, ty, ? then note_ty_feature(ty, mut flags)
+                    case Convert let ?, ?, dst then note_ty_feature(dst, mut flags)
+                    case _ then pass
+                }
+            }
+        }
+    }
+
+    # Emit in strictly ascending ASCII/UTF-8 byte order.
+    mut list<string> tags ← []
+
+    if flags.atomics then tags.append("atomics-v1")
+
+    if flags.f32 then tags.append("float-32-v1")
+
+    if flags.f64 then tags.append("float-64-v1")
+
+    if flags.fma then tags.append("fma-v1")
+
+    if flags.func_addr then tags.append("func-addr-v1")
+
+    if flags.i128 then tags.append("i128-arith-v1")
+
+    if flags.i64 then tags.append("int-64-v1")
+
+    if flags.int_div then tags.append("int-div-v1")
+
+    if flags.mul_ovf_64 then tags.append("mul-ovf-64-v1")
+
+    if flags.multi_return then tags.append("multi-return-v1")
+
+    if flags.sat then tags.append("saturating-arith-v1")
+
+    if flags.v128 then tags.append("simd-128-v1")
+
+    return tags
+}
+
+fn build_program_node_with_header(program.Program prog, list<Node> header) → Node {
+    mut list<Node> top ← [sym("lir")]
+
+    for from header let h {
+        top.append(h)
+    }
+
+    top.append(list_node([sym("name"), str_node(prog.name)]))
 
     if prog.data.length() ≻ 0 {
         mut list<Node> items ← [sym("data")]
@@ -570,9 +713,29 @@ fn build_program_node(program.Program prog) → Node {
     return list_node(top)
 }
 
+fn build_program_node(program.Program prog) → Node {
+    return build_program_node_with_header(prog, [list_node([sym("schema"), uint_node(types.SCHEMA_VERSION)])])
+}
+
+fn build_canonical_program_node(program.Program prog) → Node {
+    let list<string> req_tags ← required_feature_tags(prog)
+    mut list<Node> req_nodes ← []
+
+    for from req_tags let tag {
+        req_nodes.append(sym(tag))
+    }
+
+    return build_program_node_with_header(prog, [list_node([sym("format"), uint_node(types.CANONICAL_FORMAT_VERSION)]), list_node([sym("requires"), list_node(req_nodes)])])
+}
+
 @ public
 fn encode(program.Program prog) → string {
     return write_pretty(build_program_node(prog), 0)
+}
+
+@ public
+fn encode_canonical(program.Program prog) → string {
+    return write_pretty(build_canonical_program_node(prog), 0)
 }
 
 @ public
@@ -581,6 +744,16 @@ fn encode_compact(program.Program prog) → string {
 }
 
 @ public
+fn encode_canonical_compact(program.Program prog) → string {
+    return write_compact(build_canonical_program_node(prog))
+}
+
+@ public
 fn format_section(program.Program prog) → string {
     return "+++ sexp lir\n" + encode(prog) + "\n"
+}
+
+@ public
+fn format_section_canonical(program.Program prog) → string {
+    return "+++ sexp lir\n" + encode_canonical(prog) + "\n"
 }

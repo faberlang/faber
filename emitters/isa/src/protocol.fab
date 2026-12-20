@@ -8,7 +8,7 @@ locale = "en"
 import from "norma:console"
 
 @ public
-fn capabilities_json() → string ∴ «{↵  "protocol_version": 1,↵  "target": "isa",↵  "description": "Pure-Faber direct-ISA native emitter plugin over +++ sexp lir (AArch64 Mach-O & x86-64 ELF64)",↵  "output_extension": "o",↵  "supports_package": true,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["lir"],↵  "schema_versions": {↵    "lir": 1↵  }↵}»
+fn capabilities_json() → string ∴ «{↵  "protocol_version": 1,↵  "target": "isa",↵  "description": "Pure-Faber direct-ISA native emitter plugin over +++ sexp lir (AArch64 Mach-O & x86-64 ELF64)",↵  "output_extension": "o",↵  "supports_package": true,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": [↵        "atomics-v1",↵        "float-32-v1",↵        "float-64-v1",↵        "fma-v1",↵        "int-64-v1",↵        "multi-return-v1",↵        "simd-128-v1"↵      ]↵    }↵  ]↵}»
 
 @ public
 fn read_all_stdin() → string {

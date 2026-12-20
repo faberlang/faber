@@ -18,6 +18,7 @@ fn sample_module() -> LogicalModuleId {
 fn sample_inputs() -> HostLirCacheKeyInputs {
     HostLirCacheKeyInputs {
         cache_schema_version: HOST_LIR_CACHE_SCHEMA_VERSION,
+        wire_family: HostLirWireFamily::Legacy,
         lir_schema_version: 1,
         module: sample_module(),
         input_ir_digest: Sha256Hex::of_bytes(b"validated-mir-v1"),
@@ -91,6 +92,10 @@ fn host_lir_key_changes_independently_for_every_profile_abi_input_and_schema_fie
     );
 
     let mut cases: Vec<(&str, HostLirCacheKeyInputs)> = Vec::new();
+
+    let mut wire_family = base_inputs.clone();
+    wire_family.wire_family = HostLirWireFamily::Canonical;
+    cases.push(("wire_family", wire_family));
 
     let mut lir_schema = base_inputs.clone();
     lir_schema.lir_schema_version = 2;

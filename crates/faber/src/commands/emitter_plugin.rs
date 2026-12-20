@@ -134,6 +134,52 @@ fn check_canonical_hir_document_features(
         .map_err(|diag| Failure::coded(&diag))
 }
 
+#[cfg_attr(not(feature = "lir"), expect(unused_variables))]
+fn check_canonical_lir_document_features(
+    caps: &Capabilities,
+    negotiated: NegotiatedTier,
+    text: &str,
+) -> Result<(), Failure> {
+    let split = radix::module::driver::split_frontmatter(text).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("invalid prepared document: {error:?}"),
+        )
+    })?;
+    let section = split
+        .lir_section()
+        .ok_or_else(|| Failure::new(faber_cli::exit_status::DATA_ERROR, "missing LIR section"))?;
+    #[cfg(feature = "lir")]
+    {
+        let header = radix_lir::sexp::decode_header(section.content).map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                format!("invalid canonical LIR document header: {error}"),
+            )
+        })?;
+        if header.family != radix_lir::sexp::WireFamily::Canonical {
+            return Err(Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                "expected canonical LIR `(format 1) (requires (...))` header",
+            ));
+        }
+        let reqs = header
+            .requires
+            .into_iter()
+            .map(RequiredFeature::new)
+            .collect::<Vec<_>>();
+        caps.check_tier_features(negotiated, &reqs)
+            .map_err(|diag| Failure::coded(&diag))
+    }
+    #[cfg(not(feature = "lir"))]
+    {
+        Err(Failure::new(
+            faber_cli::exit_status::UNAVAILABLE,
+            "external lir tier preparation is unavailable",
+        ))
+    }
+}
+
 pub(super) fn reject_document_rational(
     tier: Tier,
     text: &str,
@@ -307,6 +353,8 @@ pub(crate) struct TierInput<'a> {
     pub host_float_widen: bool,
     /// Whether Canonical HIR `format 1` encoding was negotiated.
     pub hir_canonical: bool,
+    /// Whether Canonical LIR `format 1` encoding was negotiated.
+    pub lir_canonical: bool,
     pub mir_arena: bool,
 }
 
@@ -342,6 +390,9 @@ fn spawn_prepare(
         command.arg("--internal-hir-canonical");
     } else if tier == Tier::Hir && request.host_float_widen {
         command.arg("--internal-hir-host-float-widen");
+    }
+    if tier == Tier::Lir && request.lir_canonical {
+        command.arg("--internal-lir-canonical");
     }
     if tier == Tier::Mir && request.mir_arena {
         command.arg("--internal-mir-arena");
@@ -1475,6 +1526,17 @@ fn emit_with_artifact(
             ..
         })
     );
+    let lir_negotiated = negotiated_tiers
+        .iter()
+        .find(|entry| entry.tier == Tier::Lir)
+        .copied();
+    let lir_canonical = matches!(
+        lir_negotiated,
+        Some(NegotiatedTier {
+            family: WireFamily::Canonical,
+            ..
+        })
+    );
     let has_non_hir_tier = caps.input_tiers.iter().any(|req| req.tier != Tier::Hir);
     let hir_supports_rational = if hir_canonical {
         caps.input_tiers
@@ -1879,6 +1941,7 @@ fn emit_with_artifact(
                         stdin: None,
                         host_float_widen: false,
                         hir_canonical: false,
+                        lir_canonical: false,
                         standalone_air: false,
                         emit_library: false,
                         mir_arena: false,
@@ -2114,6 +2177,7 @@ fn emit_with_artifact(
                     && !hir_canonical
                     && caps.host_float_widen,
                 hir_canonical: request.tier == Tier::Hir && hir_canonical,
+                lir_canonical: request.tier == Tier::Lir && lir_canonical,
                 mir_arena,
                 kir_profile: if request.tier == Tier::Kir {
                     kir_profile
@@ -2127,6 +2191,11 @@ fn emit_with_artifact(
                 && let Some(negotiated) = hir_negotiated
             {
                 check_canonical_hir_document_features(&caps, negotiated, &text)?;
+            } else if request.tier == Tier::Lir
+                && lir_canonical
+                && let Some(negotiated) = lir_negotiated
+            {
+                check_canonical_lir_document_features(&caps, negotiated, &text)?;
             } else if !caps.supports_rational {
                 reject_document_rational(request.tier, &text, target)?;
                 // Schema 2 omits type and layout arenas, so its type IDs cannot
@@ -2630,6 +2699,7 @@ pub(crate) fn dispatch_emit(
         || args.internal_mir_arena
         || args.internal_hir_host_float_widen
         || args.internal_hir_canonical
+        || args.internal_lir_canonical
     {
         refuse("HIR, MIR and AIR lowering options are negotiated by the plugin descriptor");
     }
