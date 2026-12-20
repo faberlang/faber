@@ -246,6 +246,12 @@ duplicate submissions, partial failures, cleanup and cluster ownership.
 
 ### Migration and compatibility
 
+> **Versioning & capability contract:** The target design combining a rarely-bumped
+> `format` major, skippable tagged optional/advisory fields, and per-program
+> `(requires (...))` feature sets (decoupled from internal `ir_cache` keys and aligned
+> with BFAB v1) is specified in
+> [IR Versioning & Capabilities Contract](ir-versioning-and-capabilities.md).
+
 Version incompatible semantic or encoding changes explicitly. Preserve fixtures for
 old documents, including malformed and previously admitted examples. A profile-bound
 KIR document may have lost the logical choices needed to retarget it. Re-lower from
