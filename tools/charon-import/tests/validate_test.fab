@@ -1,0 +1,311 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end validation test suite for `charon-import` (Issue #439).
+# Exercises pinned fixtures, version/schema checks, target & pointer-width mismatch,
+# overflow-mode mismatch, SHA-256 digest mismatch, invalid/truncated JSON, depth limits,
+# byte-size limits, unsupported deduplication encodings, unstructured ULLBC, and
+# root selection mismatch offline with `cargo` and `charon` absent from PATH.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_fsh_binary() → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", "fsh"]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `fsh` binary"
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which fsh` failed"
+    }
+
+    return out
+}
+
+fn run_entry(string fsh_bin, string entry_path, list<string> cli_args, string cwd, map<string, string> env) → RunResult ⇥ string {
+    mut list<string> argv ← [fsh_bin, entry_path]
+
+    for from cli_args let arg {
+        argv.append(arg)
+    }
+
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute charon-import entry point"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn parse_object(string raw, string label) → value ⇥ string {
+    let json doc ← json_codec.parse(raw.trim())
+    let value tree ← doc ↦ value
+
+    if ¬ value.is_map(tree) {
+        throw "§: expected JSON object"(label)
+    }
+
+    return tree
+}
+
+fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected §, got §"(label, expected, actual)
+    }
+}
+
+fn expect_eq_str(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected '§', got '§'"(label, expected, actual)
+    }
+}
+
+fn expect_absent(string path, string label) → void ⇥ string {
+    if fs.exists(path) or fs.is_symlink(path) {
+        throw "§: destination was unexpectedly created: §"(label, path)
+    }
+}
+
+fn assert_diag(RunResult res, int expected_status, string expected_stage, string expected_reason, string ∪ none expected_item, bool expect_source, string dest_path, string label) → void ⇥ string {
+    expect_eq_int(res.status, expected_status, label + " status")
+    let value obj ← parse_object(res.stderr, label)
+    expect_eq_str(value.require_string(obj, "stage"), expected_stage, label + " stage")
+    expect_eq_str(value.require_string(obj, "reason"), expected_reason, label + " reason")
+    let string msg ← value.require_string(obj, "message")
+
+    if msg.length() ≡ 0 {
+        throw "§: empty diagnostic message"(label)
+    }
+
+    let value item_val ← value.get(obj, "item")
+
+    if expected_item ≡ null {
+        if ¬ value.is_null(item_val) {
+            throw "§: expected null item"(label)
+        }
+    }
+    else {
+        expect_eq_str(value.require_string(obj, "item"), expected_item, label + " item")
+    }
+
+    let value src_val ← value.get(obj, "source")
+
+    if expect_source {
+        if ¬ value.is_map(src_val) {
+            throw "§: expected source object"(label)
+        }
+    }
+    else {
+        if ¬ value.is_null(src_val) {
+            throw "§: expected null source"(label)
+        }
+    }
+
+    expect_absent(dest_path, label)
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read §"(path)
+    }
+}
+
+fn repeat_text(string piece, int count) → string {
+    mut list<string> parts ← []
+
+    for exclusive count {
+        parts.append(piece)
+    }
+
+    return parts.join("")
+}
+
+fn verify_all(string fsh_bin, string entry_path, string llbc_fixture, string record_fixture, string tmp_dir, map<string, string> env) → void ⇥ string {
+    let string fresh_dest ← fs.join([tmp_dir, "fresh-dest"])
+    let string llbc_text ← read_text(llbc_fixture)
+    let string record_text ← read_text(record_fixture)
+    let int llbc_len ← fs.byte_length(llbc_fixture) ⊥ 0
+
+    if llbc_len ≺ 1 {
+        throw "failed to determine pinned scalar LLBC byte length"
+    }
+
+    let RunResult ok_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--dest", fresh_dest, "--record", record_fixture, "--max-bytes", "§"(llbc_len), "--max-depth", "42"], tmp_dir, env)
+    expect_eq_int(ok_res.status, 0, "pinned scalar valid status")
+    let value ok_obj ← parse_object(ok_res.stdout, "pinned scalar valid")
+    expect_eq_str(value.require_string(ok_obj, "stage"), "validate", "pinned scalar stage")
+    expect_eq_str(value.require_string(ok_obj, "charon_version"), "0.1.343", "pinned scalar charon_version")
+    expect_eq_str(value.require_string(ok_obj, "schema_version"), "1", "pinned scalar schema_version")
+    expect_eq_str(value.require_string(ok_obj, "target"), "aarch64-apple-darwin", "pinned scalar target")
+    expect_eq_int(value.get(ok_obj, "pointer_width") ↦ int ⊥ 0, 64, "pinned scalar pointer_width")
+    expect_eq_int(value.get(ok_obj, "byte_length") ↦ int ⊥ 0, llbc_len, "pinned scalar byte_length")
+    expect_eq_int(value.get(ok_obj, "max_depth_seen") ↦ int ⊥ 0, 42, "pinned scalar max_depth_seen")
+    expect_eq_int(value.get(ok_obj, "fun_decl_count") ↦ int ⊥ 0, 7, "pinned scalar fun_decl_count")
+    expect_eq_int(value.get(ok_obj, "type_decl_count") ↦ int ⊥ 0, 3, "pinned scalar type_decl_count")
+
+    if ¬ (value.get(ok_obj, "overflow_checks") ↦ bool ⊥ false) {
+        throw "pinned scalar: expected overflow_checks=true"
+    }
+
+    if ¬ (value.get(ok_obj, "digest_verified") ↦ bool ⊥ false) {
+        throw "pinned scalar: expected digest_verified=true"
+    }
+
+    expect_absent(fresh_dest, "pinned scalar valid")
+
+    let string wrong_charon_llbc ← fs.join([tmp_dir, "wrong-charon.llbc.json"])
+    write_text(wrong_charon_llbc, llbc_text.replace(«"charon_version":"0.1.343"», «"charon_version":"0.1.342"»))
+    let RunResult wrong_ver_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", wrong_charon_llbc, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(wrong_ver_res, 65, "validate", "unsupported_charon_version", null, false, fresh_dest, "wrong charon version")
+
+    let string wrong_schema_rec ← fs.join([tmp_dir, "wrong-schema.provenance.json"])
+    write_text(wrong_schema_rec, record_text.replace(«"schema_version": "1"», «"schema_version": "2"»))
+    let RunResult wrong_schema_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", wrong_schema_rec], tmp_dir, env)
+    assert_diag(wrong_schema_res, 65, "validate", "unsupported_schema_version", null, false, fresh_dest, "wrong schema version")
+
+    let string wrong_rec_charon ← fs.join([tmp_dir, "wrong-charon.provenance.json"])
+    write_text(wrong_rec_charon, record_text.replace("0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)", "0.1.342 (deadbeef)"))
+    let RunResult wrong_rec_charon_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", wrong_rec_charon], tmp_dir, env)
+    assert_diag(wrong_rec_charon_res, 65, "validate", "unsupported_charon_version", null, false, fresh_dest, "wrong provenance charon version")
+
+    let string target_mismatch_rec ← fs.join([tmp_dir, "target-mismatch.provenance.json"])
+    write_text(target_mismatch_rec, record_text.replace(«"target": "aarch64-apple-darwin"», «"target": "x86_64-unknown-linux-gnu"»))
+    let RunResult target_mismatch_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", target_mismatch_rec], tmp_dir, env)
+    assert_diag(target_mismatch_res, 65, "validate", "target_mismatch", null, false, fresh_dest, "target mismatch")
+
+    let string ptr_mismatch_rec ← fs.join([tmp_dir, "ptr-mismatch.provenance.json"])
+    write_text(ptr_mismatch_rec, record_text.replace(«"pointer_width": 64», «"pointer_width": 32»))
+    let RunResult ptr_mismatch_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", ptr_mismatch_rec], tmp_dir, env)
+    assert_diag(ptr_mismatch_res, 65, "validate", "pointer_width_mismatch", null, false, fresh_dest, "pointer width mismatch")
+
+    let string overflow_mismatch_rec ← fs.join([tmp_dir, "overflow-mismatch.provenance.json"])
+    write_text(overflow_mismatch_rec, record_text.replace(«"overflow_checks": true», «"overflow_checks": false»))
+    let RunResult overflow_mismatch_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", overflow_mismatch_rec], tmp_dir, env)
+    assert_diag(overflow_mismatch_res, 65, "validate", "overflow_mode_mismatch", null, false, fresh_dest, "overflow mode mismatch")
+
+    let string modified_llbc ← fs.join([tmp_dir, "modified.llbc.json"])
+    write_text(modified_llbc, llbc_text + " ")
+    let RunResult digest_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", modified_llbc, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", record_fixture], tmp_dir, env)
+    assert_diag(digest_res, 65, "validate", "digest_mismatch", null, false, fresh_dest, "modified payload digest mismatch")
+
+    let string truncated_llbc ← fs.join([tmp_dir, "truncated.llbc.json"])
+    write_text(truncated_llbc, «{"charon_version":"0.1.343","translated":{"fun_decls":[»)
+    let RunResult trunc_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", truncated_llbc, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(trunc_res, 65, "intake", "invalid_json", null, true, fresh_dest, "truncated json")
+
+    let string deep_llbc ← fs.join([tmp_dir, "deep.llbc.json"])
+    write_text(deep_llbc, "§§§"(repeat_text("[", 300), "0", repeat_text("]", 300)))
+    let RunResult deep_default_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", deep_llbc, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(deep_default_res, 65, "intake", "nesting_depth_exceeded", null, true, fresh_dest, "deep json default limit")
+
+    let RunResult deep_custom_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--max-depth", "10"], tmp_dir, env)
+    assert_diag(deep_custom_res, 65, "intake", "nesting_depth_exceeded", null, true, fresh_dest, "deep json custom limit")
+
+    let int too_small_limit ← llbc_len - 1
+    let RunResult size_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--max-bytes", "§"(too_small_limit)], tmp_dir, env)
+    assert_diag(size_res, 65, "intake", "file_too_large", null, false, fresh_dest, "max-bytes one byte below file length")
+
+    let string dedup_table_llbc ← fs.join([tmp_dir, "dedup-table.llbc.json"])
+    write_text(dedup_table_llbc, llbc_text.replace(«"charon_version":"0.1.343",», «"charon_version":"0.1.343","dedup_table":[],»))
+    let RunResult dedup_table_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", dedup_table_llbc, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(dedup_table_res, 65, "validate", "unsupported_dedup_encoding", null, false, fresh_dest, "dedup table in llbc")
+
+    let string dedup_wrapper_llbc ← fs.join([tmp_dir, "dedup-wrapper.llbc.json"])
+    write_text(dedup_wrapper_llbc, «{"charon_version":"0.1.343","has_errors":false,"translated":{"fun_decls":[{"Ok":{"item_meta":{"name":{"Tagged":{"id":0}}}}}],"runtime_checks":{"overflow_checks":true},"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"type_decls":[]}}»)
+    let RunResult dedup_wrapper_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", dedup_wrapper_llbc, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(dedup_wrapper_res, 65, "validate", "unsupported_dedup_encoding", null, false, fresh_dest, "tagged dedup wrapper in llbc")
+
+    let string dedup_rec ← fs.join([tmp_dir, "dedup.provenance.json"])
+    write_text(dedup_rec, record_text.replace(«"no_dedup_serialized_ast": true», «"no_dedup_serialized_ast": false»))
+    let RunResult dedup_rec_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", dedup_rec], tmp_dir, env)
+    assert_diag(dedup_rec_res, 65, "validate", "unsupported_dedup_encoding", null, false, fresh_dest, "dedup flag false in provenance")
+
+    let string ullbc_body ← fs.join([tmp_dir, "ullbc-body.llbc.json"])
+    write_text(ullbc_body, «{"charon_version":"0.1.343","has_errors":false,"translated":{"fun_decls":[{"Ok":{"body":{"Unstructured":{"blocks":[]}},"item_meta":{"name":{"Untagged":{}}}}}],"runtime_checks":{"overflow_checks":true},"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"type_decls":[]}}»)
+    let RunResult ullbc_body_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", ullbc_body, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
+    assert_diag(ullbc_body_res, 65, "validate", "unstructured_llbc_unsupported", null, false, fresh_dest, "unstructured body in llbc")
+
+    let string ullbc_rec ← fs.join([tmp_dir, "ullbc.provenance.json"])
+    write_text(ullbc_rec, record_text.replace(«"representation": "structured_llbc"», «"representation": "ullbc"»))
+    let RunResult ullbc_rec_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", ullbc_rec], tmp_dir, env)
+    assert_diag(ullbc_rec_res, 65, "validate", "unstructured_llbc_unsupported", null, false, fresh_dest, "ullbc representation in provenance")
+
+    let RunResult root_mismatch_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::does_not_exist", "--dest", fresh_dest, "--record", record_fixture], tmp_dir, env)
+    assert_diag(root_mismatch_res, 65, "validate", "root_selection_mismatch", "charon_scalar_fixture::does_not_exist", false, fresh_dest, "root selection mismatch")
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+    let string raw_entry ← "tools/charon-import/src/main.fab"
+    let string selected_entry ← when args.length() ≻ 0 then fs.resolve(args[0]) else fs.resolve(raw_entry)
+    let string llbc_fixture ← fs.resolve("fixtures/charon/scalar/scalar.llbc.json")
+    let string record_fixture ← fs.resolve("fixtures/charon/scalar/scalar.provenance.json")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-validate-§"(process.pid())])
+    let string restricted_bin ← fs.join([tmp_dir, "bin"])
+    mut int exit_code ← 0
+
+    do {
+        let string fsh_bin ← find_fsh_binary()
+        fs.create_dir(tmp_dir)
+        fs.create_dir(restricted_bin)
+        fs.create_link(fsh_bin, fs.join([restricted_bin, "fsh"]))
+        mut map<string, string> restricted_env ← empty
+        restricted_env["PATH"] ← restricted_bin + ":/usr/bin:/bin"
+        verify_all(fs.join([restricted_bin, "fsh"]), selected_entry, llbc_fixture, record_fixture, tmp_dir, restricted_env)
+        console.write_line("ok: charon-import validation tests passed (18 cases, cargo/charon absent)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

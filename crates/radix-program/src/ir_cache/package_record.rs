@@ -26,6 +26,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::transport_reuse::TransportReuseEvidence;
 use super::{
     ArtifactTier, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, CommitResult, DerivationKey,
     EffectivePolicyFingerprint, EntryMetadata, ExactPackageKey, GenerationId, GenerationManifest,
@@ -136,6 +137,10 @@ pub struct PersistedModuleEntry {
     /// External provider coordinates recorded for this module in `package.json`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<PersistedProviderBinding>,
+    /// Optional per-module transport reuse evidence binding encoding, tier, widening,
+    /// omission set, resolved edges, own wire digest, and retained provider closure (`#338`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport_reuse: Option<TransportReuseEvidence>,
 }
 
 impl PersistedModuleEntry {
@@ -198,6 +203,9 @@ impl PersistedModuleEntry {
         for provider in &self.providers {
             provider.validate()?;
         }
+        if let Some(evidence) = &self.transport_reuse {
+            evidence.validate()?;
+        }
         Ok(())
     }
 
@@ -213,6 +221,10 @@ impl PersistedModuleEntry {
         hasher.update(&(self.providers.len() as u64).to_be_bytes());
         for provider in &self.providers {
             provider.hash_into(hasher);
+        }
+        if let Some(evidence) = &self.transport_reuse {
+            hasher.update(&[1]);
+            evidence.hash_into(hasher);
         }
     }
 }
@@ -760,6 +772,8 @@ pub struct ValidatedModuleDocument {
     pub profile: TierProfile,
     /// External provider coordinates recorded for this module in `package.json`.
     pub providers: Vec<PersistedProviderBinding>,
+    /// Optional per-module transport reuse evidence captured during preparation (`#338`).
+    pub transport_reuse: Option<TransportReuseEvidence>,
 }
 
 /// Complete validated package preparation payload handed to [`publish_validated_package`].
@@ -1235,6 +1249,13 @@ pub fn publish_validated_package(
         };
         let mut providers = module.providers.clone();
         providers.sort();
+        let transport_reuse = match &module.transport_reuse {
+            Some(evidence) => {
+                evidence.validate()?;
+                Some(evidence.clone())
+            }
+            None => None,
+        };
         module_entries.push(PersistedModuleEntry {
             source: module.source_path.clone(),
             segments: module.segments.clone(),
@@ -1242,6 +1263,7 @@ pub fn publish_validated_package(
             payload_digest: actual_digest,
             artifact,
             providers,
+            transport_reuse,
         });
     }
 
@@ -1359,20 +1381,33 @@ pub fn publish_validated_package(
     })
 }
 
-/// Load and cryptographically verify a [`PersistedPackageAdmissionRecord`] and all module blobs
-/// from a [`PinnedGeneration`].
+/// Verified package admission metadata loaded from a [`PinnedGeneration`] without eagerly
+/// reading every module blob from disk.
 ///
-/// Never returns unverified bytes. Every module's [`PayloadDigest`] is cross-checked against the
-/// admission record, `emitted_module_digests`, and pinned [`GenerationManifest`], and read strictly
-/// through `pinned.read_artifact`.
+/// Used by per-module transport reuse (`#338`) so a single corrupt or stale module blob causes
+/// only that module to miss and re-encode while unaffected verified blobs remain reusable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedPackageMetadata {
+    /// Pinned generation identifier.
+    pub generation_id: GenerationId,
+    /// Head sequence number observed when the generation was pinned.
+    pub sequence: u64,
+    /// Verified admission and package metadata record.
+    pub admission_record: PersistedPackageAdmissionRecord,
+    /// Content-addressed digest of the serialized admission record blob.
+    pub admission_record_digest: PayloadDigest,
+}
+
+/// Load and cryptographically verify a [`PersistedPackageAdmissionRecord`] and its agreement
+/// with the pinned [`GenerationManifest`] without reading module document blobs yet.
 ///
 /// # Errors
 ///
-/// Returns a typed [`PackageRecordMissReason`] if the admission record or any module artifact is
-/// missing, tampered, incomplete, mismatched, or fails blob verification.
-pub fn load_validated_package(
+/// Returns a typed [`PackageRecordMissReason`] if the admission record artifact or blob is
+/// missing, tampered, incomplete, or disagrees with the pinned generation manifest.
+pub fn load_validated_package_metadata(
     pinned: &PinnedGeneration,
-) -> Result<LoadedPackageRecord, PackageRecordMissReason> {
+) -> Result<LoadedPackageMetadata, PackageRecordMissReason> {
     let manifest = pinned.manifest();
     let admission_artifact = find_admission_artifact(manifest)?;
 
@@ -1416,8 +1451,6 @@ pub fn load_validated_package(
         }
         manifest_modules.insert(artifact.module.source_path.as_str(), artifact);
     }
-
-    let mut module_blobs = BTreeMap::new();
     for entry in &record.manifest_metadata.modules {
         let Some(manifest_artifact) = manifest_modules.remove(entry.source.as_str()) else {
             return Err(PackageRecordMissReason::ManifestMismatch {
@@ -1428,7 +1461,57 @@ pub fn load_validated_package(
             });
         };
         verify_module_artifact_matches_entry(manifest_artifact, entry, &record)?;
+    }
+    if let Some((extra_source, _)) = manifest_modules.into_iter().next() {
+        return Err(PackageRecordMissReason::ManifestMismatch {
+            detail: format!(
+                "manifest contains unexpected module artifact `{extra_source}` not listed in admission record"
+            ),
+        });
+    }
 
+    Ok(LoadedPackageMetadata {
+        generation_id: pinned.generation_id().clone(),
+        sequence: pinned.sequence(),
+        admission_record: record,
+        admission_record_digest: admission_artifact.payload_digest.clone(),
+    })
+}
+
+/// Load and cryptographically verify a [`PersistedPackageAdmissionRecord`] and all module blobs
+/// from a [`PinnedGeneration`].
+///
+/// Never returns unverified bytes. Every module's [`PayloadDigest`] is cross-checked against the
+/// admission record, `emitted_module_digests`, and pinned [`GenerationManifest`], and read strictly
+/// through `pinned.read_artifact`.
+///
+/// # Errors
+///
+/// Returns a typed [`PackageRecordMissReason`] if the admission record or any module artifact is
+/// missing, tampered, incomplete, mismatched, or fails blob verification.
+pub fn load_validated_package(
+    pinned: &PinnedGeneration,
+) -> Result<LoadedPackageRecord, PackageRecordMissReason> {
+    let metadata = load_validated_package_metadata(pinned)?;
+    let manifest = pinned.manifest();
+    let mut manifest_modules: BTreeMap<&str, &ModuleArtifactRecord> = BTreeMap::new();
+    for artifact in &manifest.artifacts {
+        if is_admission_artifact(artifact, &manifest.package) {
+            continue;
+        }
+        manifest_modules.insert(artifact.module.source_path.as_str(), artifact);
+    }
+
+    let mut module_blobs = BTreeMap::new();
+    for entry in &metadata.admission_record.manifest_metadata.modules {
+        let Some(manifest_artifact) = manifest_modules.remove(entry.source.as_str()) else {
+            return Err(PackageRecordMissReason::ManifestMismatch {
+                detail: format!(
+                    "manifest is missing artifact record for module `{}`",
+                    entry.source
+                ),
+            });
+        };
         let bytes = match pinned.read_artifact(manifest_artifact) {
             Ok(BlobReadOutcome::Hit(bytes)) => bytes,
             Ok(BlobReadOutcome::Miss(reason)) => {
@@ -1454,19 +1537,11 @@ pub fn load_validated_package(
         module_blobs.insert(entry.source.clone(), bytes);
     }
 
-    if let Some((extra_source, _)) = manifest_modules.into_iter().next() {
-        return Err(PackageRecordMissReason::ManifestMismatch {
-            detail: format!(
-                "manifest contains unexpected module artifact `{extra_source}` not listed in admission record"
-            ),
-        });
-    }
-
     Ok(LoadedPackageRecord {
-        generation_id: pinned.generation_id().clone(),
-        sequence: pinned.sequence(),
-        admission_record: record,
-        admission_record_digest: admission_artifact.payload_digest.clone(),
+        generation_id: metadata.generation_id,
+        sequence: metadata.sequence,
+        admission_record: metadata.admission_record,
+        admission_record_digest: metadata.admission_record_digest,
         module_blobs,
     })
 }

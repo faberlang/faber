@@ -191,52 +191,56 @@ fn list_entries(string path) → list<string> ⇥ string {
     }
 }
 
-fn verify_cases(string fsh_bin, string entry_path, string tmp_dir, map<string, string> env) → void ⇥ string {
-    let string valid_json ← fs.join([tmp_dir, "valid.llbc.json"])
+fn verify_cases(string fsh_bin, string entry_path, string llbc_fixture, string record_fixture, string tmp_dir, map<string, string> env) → void ⇥ string {
     let string bad_json ← fs.join([tmp_dir, "bad.llbc.json"])
     let string missing_json ← fs.join([tmp_dir, "does-not-exist.json"])
     let string existing_dest ← fs.join([tmp_dir, "existing-dest"])
     let string sentinel ← fs.join([existing_dest, "keep.txt"])
     let string fresh_dest ← fs.join([tmp_dir, "fresh-dest"])
-    let string record_path ← fs.join([tmp_dir, "provenance.json"])
-    write_text(valid_json, «{"translated_name":"demo","declarations":[]}»)
     write_text(bad_json, «{↵  "broken": ↵}»)
     make_dir(existing_dest)
     write_text(sentinel, "unchanged")
 
-    let RunResult ok_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", valid_json, "--root", "demo::a", "--root=demo::b", "--dest", fresh_dest, "--record", record_path], tmp_dir, env)
+    let RunResult ok_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--root=charon_scalar_fixture::clamp_u8", "--dest", fresh_dest, "--record", record_fixture], tmp_dir, env)
     expect_eq_int(ok_res.status, 0, "inspect valid status")
     let value ok_obj ← parse_object(ok_res.stdout, "inspect valid")
-    expect_eq_str(value.require_string(ok_obj, "stage"), "intake", "inspect valid stage")
+    expect_eq_str(value.require_string(ok_obj, "stage"), "validate", "inspect valid stage")
     expect_eq_str(value.require_string(ok_obj, "command"), "inspect", "inspect valid command")
     expect_eq_str(value.require_string(ok_obj, "input_kind"), "object", "inspect valid input_kind")
     expect_eq_str(value.require_string(ok_obj, "translation"), "not_implemented", "inspect valid translation")
-    expect_eq_str(value.require_string(ok_obj, "record"), record_path, "inspect valid record")
+    expect_eq_str(value.require_string(ok_obj, "record"), record_fixture, "inspect valid record")
+    expect_eq_str(value.require_string(ok_obj, "charon_version"), "0.1.343", "inspect valid charon_version")
+    expect_eq_str(value.require_string(ok_obj, "schema_version"), "1", "inspect valid schema_version")
+    expect_eq_str(value.require_string(ok_obj, "target"), "aarch64-apple-darwin", "inspect valid target")
+    expect_eq_int(value.get(ok_obj, "pointer_width") ↦ int ⊥ 0, 64, "inspect valid pointer_width")
 
     if ¬ (value.get(ok_obj, "ok") ↦ bool ⊥ false) {
         throw "inspect valid: expected ok=true"
     }
 
-    expect_absent(fresh_dest, "inspect valid")
-    expect_absent(record_path, "inspect valid record")
+    if ¬ (value.get(ok_obj, "digest_verified") ↦ bool ⊥ false) {
+        throw "inspect valid: expected digest_verified=true"
+    }
 
-    let RunResult miss_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", missing_json, "--root", "demo::a", "--dest", fresh_dest], tmp_dir, env)
+    expect_absent(fresh_dest, "inspect valid")
+
+    let RunResult miss_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", missing_json, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
     assert_diagnostic(miss_res, 66, "intake", "missing_input", null, false, "missing input")
     expect_absent(fresh_dest, "missing input")
 
-    let RunResult dir_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", existing_dest, "--root", "demo::a", "--dest", fresh_dest], tmp_dir, env)
+    let RunResult dir_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", existing_dest, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
     assert_diagnostic(dir_res, 66, "intake", "invalid_input", null, false, "directory input")
     expect_absent(fresh_dest, "directory input")
 
-    let RunResult bad_json_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", bad_json, "--root", "demo::a", "--dest", fresh_dest], tmp_dir, env)
+    let RunResult bad_json_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", bad_json, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest], tmp_dir, env)
     assert_diagnostic(bad_json_res, 65, "intake", "invalid_json", null, true, "invalid json")
     expect_absent(fresh_dest, "invalid json")
 
-    let RunResult no_root_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", valid_json, "--dest", fresh_dest], tmp_dir, env)
+    let RunResult no_root_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--dest", fresh_dest], tmp_dir, env)
     assert_diagnostic(no_root_res, 64, "cli", "empty_selection", null, false, "missing root")
     expect_absent(fresh_dest, "missing root")
 
-    let RunResult empty_root_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", valid_json, "--root", "", "--dest", fresh_dest], tmp_dir, env)
+    let RunResult empty_root_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "", "--dest", fresh_dest], tmp_dir, env)
     assert_diagnostic(empty_root_res, 64, "cli", "empty_selection", null, false, "empty root")
     expect_absent(fresh_dest, "empty root")
 
@@ -244,17 +248,17 @@ fn verify_cases(string fsh_bin, string entry_path, string tmp_dir, map<string, s
     assert_diagnostic(bad_arg_res, 64, "cli", "invalid_arguments", null, false, "unknown flag")
     expect_absent(fresh_dest, "unknown flag")
 
-    let RunResult occupied_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", valid_json, "--root", "demo::a", "--dest", existing_dest], tmp_dir, env)
+    let RunResult occupied_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", existing_dest], tmp_dir, env)
     assert_diagnostic(occupied_res, 64, "cli", "destination_exists", null, false, "occupied dest")
     expect_eq_str(read_text(sentinel), "unchanged", "occupied dest sentinel")
     expect_eq_int(list_entries(existing_dest).length(), 1, "occupied dest entry count")
 
-    let RunResult translate_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", valid_json, "--root", "demo::entry", "--dest", fresh_dest], tmp_dir, env)
-    assert_diagnostic(translate_res, 2, "translate", "not_implemented", "demo::entry", false, "translate unimplemented")
+    let RunResult translate_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", record_fixture], tmp_dir, env)
+    assert_diagnostic(translate_res, 2, "translate", "not_implemented", "charon_scalar_fixture::add_pair", false, "translate unimplemented")
     expect_absent(fresh_dest, "translate unimplemented")
 
-    let RunResult import_res ← run_entry(fsh_bin, entry_path, ["import", "--input", valid_json, "--root", "demo::entry", "--dest", fresh_dest], tmp_dir, env)
-    assert_diagnostic(import_res, 2, "translate", "not_implemented", "demo::entry", false, "import unimplemented")
+    let RunResult import_res ← run_entry(fsh_bin, entry_path, ["import", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", record_fixture], tmp_dir, env)
+    assert_diagnostic(import_res, 2, "translate", "not_implemented", "charon_scalar_fixture::add_pair", false, "import unimplemented")
     expect_absent(fresh_dest, "import unimplemented")
 }
 
@@ -284,6 +288,8 @@ main {
     }
 
     let string selected_entry ← when args.length() ≻ 0 then fs.resolve(args[0]) else entry_path
+    let string llbc_fixture ← fs.resolve("fixtures/charon/scalar/scalar.llbc.json")
+    let string record_fixture ← fs.resolve("fixtures/charon/scalar/scalar.provenance.json")
     let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-smoke-§"(process.pid())])
     let string restricted_bin ← fs.join([tmp_dir, "bin"])
     mut int exit_code ← 0
@@ -297,7 +303,7 @@ main {
         restricted_env["PATH"] ← restricted_bin + ":/usr/bin:/bin"
         check_tool_absent("cargo", tmp_dir, restricted_env)
         check_tool_absent("charon", tmp_dir, restricted_env)
-        verify_cases(fs.join([restricted_bin, "fsh"]), selected_entry, tmp_dir, restricted_env)
+        verify_cases(fs.join([restricted_bin, "fsh"]), selected_entry, llbc_fixture, record_fixture, tmp_dir, restricted_env)
         console.write_line("ok: charon-import offline smoke tests passed (10 cases, cargo/charon absent)")
     }
     catch err {

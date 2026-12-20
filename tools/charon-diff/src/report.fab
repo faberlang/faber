@@ -1,0 +1,183 @@
++++ toml
+locale = "en"
+
++++ faber
+# report.fab — Deterministic JSON report assembly and summary counters.
+
+import from "norma:json"
+
+import from "./cases" let { ExpectedOutcome }
+
+import from "./runner" let { CaseReport, DiffDetail, RunOutput, SideResult }
+
+@ public
+class VerdictCounts {
+    let int pass
+    let int compiler_refusal
+    let int execution_failure
+    let int timeout
+    let int wrong_output
+    let int missing_output
+    let int unexpected_success
+}
+
+@ public
+class ReportSummary {
+    let int total
+    let int passed
+    let int failed
+    let VerdictCounts counts
+}
+
+@ public
+fn build_summary(RunOutput run) → ReportSummary {
+    mut int c_pass ← 0
+    mut int c_compiler_refusal ← 0
+    mut int c_execution_failure ← 0
+    mut int c_timeout ← 0
+    mut int c_wrong_output ← 0
+    mut int c_missing_output ← 0
+    mut int c_unexpected_success ← 0
+
+    for from run.results let item {
+        switch item.verdict {
+            case "pass" {
+                c_pass ↑
+            }
+            case "compiler_refusal" {
+                c_compiler_refusal ↑
+            }
+            case "execution_failure" {
+                c_execution_failure ↑
+            }
+            case "timeout" {
+                c_timeout ↑
+            }
+            case "wrong_output" {
+                c_wrong_output ↑
+            }
+            case "missing_output" {
+                c_missing_output ↑
+            }
+            case "unexpected_success" {
+                c_unexpected_success ↑
+            }
+            default {
+                c_wrong_output ↑
+            }
+        }
+    }
+
+    let int total ← run.results.length()
+    let int failed ← total - c_pass
+    return ReportSummary { total ← total, passed ← c_pass, failed ← failed, counts ← VerdictCounts { pass ← c_pass, compiler_refusal ← c_compiler_refusal, execution_failure ← c_execution_failure, timeout ← c_timeout, wrong_output ← c_wrong_output, missing_output ← c_missing_output, unexpected_success ← c_unexpected_success } }
+}
+
+@ public
+fn all_passed(RunOutput run, ReportSummary summary) → bool {
+    return run.rust_compile.classification ≡ "ok" and run.faber_compile.classification ≡ "ok" and summary.total ≻ 0 and summary.failed ≡ 0
+}
+
+fn side_to_value(SideResult side) → value {
+    mut map<string, value> obj ← empty
+    obj["status"] ← side.status ↦ value
+    obj["stdout"] ← side.stdout ↦ value
+    obj["stderr"] ← side.stderr ↦ value
+    obj["timed_out"] ← side.timed_out ↦ value
+    obj["elapsed_ms"] ← side.elapsed_ms ↦ value
+    obj["classification"] ← side.classification ↦ value
+    return obj ↦ value
+}
+
+fn expected_to_value(ExpectedOutcome expected) → value {
+    mut map<string, value> obj ← empty
+    obj["kind"] ← expected.kind ↦ value
+
+    if expected.kind ≡ "ok" {
+        obj["value"] ← expected.value ↦ value
+    }
+    else {
+        obj["failure_class"] ← expected.failure_class ↦ value
+    }
+
+    return obj ↦ value
+}
+
+fn diff_to_value(DiffDetail ∪ none detail) → value {
+    if detail ⊨ none then return null
+
+    let DiffDetail d ↤ detail
+    mut map<string, value> obj ← empty
+    obj["summary"] ← d.summary ↦ value
+    obj["expected"] ← d.expected ↦ value
+    obj["rust"] ← d.rust ↦ value
+    obj["faber"] ← d.faber ↦ value
+    return obj ↦ value
+}
+
+fn case_to_value(CaseReport item) → value {
+    mut map<string, value> obj ← empty
+    obj["case_id"] ← item.case_id ↦ value
+    obj["expected"] ← expected_to_value(item.expected)
+    obj["rust"] ← side_to_value(item.rust)
+    obj["faber"] ← side_to_value(item.faber)
+    obj["verdict"] ← item.verdict ↦ value
+    obj["diff"] ← diff_to_value(item.diff)
+    return obj ↦ value
+}
+
+fn counts_to_value(VerdictCounts counts) → value {
+    mut map<string, value> obj ← empty
+    obj["pass"] ← counts.pass ↦ value
+    obj["compiler_refusal"] ← counts.compiler_refusal ↦ value
+    obj["execution_failure"] ← counts.execution_failure ↦ value
+    obj["timeout"] ← counts.timeout ↦ value
+    obj["wrong_output"] ← counts.wrong_output ↦ value
+    obj["missing_output"] ← counts.missing_output ↦ value
+    obj["unexpected_success"] ← counts.unexpected_success ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn render_json(RunOutput run) → string ⇥ string {
+    let ReportSummary summary ← build_summary(run)
+    mut map<string, value> summary_obj ← empty
+    summary_obj["total"] ← summary.total ↦ value
+    summary_obj["passed"] ← summary.passed ↦ value
+    summary_obj["failed"] ← summary.failed ↦ value
+    summary_obj["counts"] ← counts_to_value(summary.counts)
+    mut map<string, value> compile_obj ← empty
+    compile_obj["rust"] ← side_to_value(run.rust_compile)
+    compile_obj["faber"] ← side_to_value(run.faber_compile)
+    mut list<value> case_items ← []
+
+    for from run.results let item {
+        case_items.append(case_to_value(item))
+    }
+
+    mut map<string, value> root ← empty
+    root["schema_version"] ← 1 ↦ value
+    root["cases_path"] ← run.cases_path ↦ value
+    root["rust_driver"] ← run.rust_driver ↦ value
+    root["faber_driver"] ← run.faber_driver ↦ value
+    root["timeout_ms"] ← run.timeout_ms ↦ value
+    root["passed"] ← all_passed(run, summary) ↦ value
+    root["summary"] ← summary_obj ↦ value
+    root["compile"] ← compile_obj ↦ value
+    root["cases"] ← case_items ↦ value
+
+    do {
+        let json doc ← (root ↦ value) ↦ json
+        return json.stringify_pretty(doc, 2) + "\n"
+    }
+    catch err {
+        throw "failed to serialize report: §"(err)
+    }
+}
+
+@ public
+fn format_summary_line(RunOutput run) → string {
+    let ReportSummary summary ← build_summary(run)
+    let string status ← when all_passed(run, summary) then "PASS" else "FAIL"
+    return "charon-diff §: total=§ passed=§ failed=§ (compiler_refusal=§ execution_failure=§ timeout=§ wrong_output=§ missing_output=§ unexpected_success=§)"(status, summary.total, summary.passed, summary.failed, summary.counts.compiler_refusal, summary.counts.execution_failure, summary.counts.timeout, summary.counts.wrong_output, summary.counts.missing_output, summary.counts.unexpected_success)
+}

@@ -1,0 +1,53 @@
+{
+  "timeout_ms": 5000,
+  "cases": [
+    {
+      "case_id": "add_positive",
+      "args": ["add", "2", "3"],
+      "stdin": "",
+      "expected": { "kind": "ok", "value": "5" }
+    },
+    {
+      "case_id": "add_negative",
+      "args": ["add", "-7", "12"],
+      "stdin": "",
+      "expected": { "kind": "ok", "value": "5" }
+    },
+    {
+      "case_id": "sub_basic",
+      "args": ["sub", "10", "4"],
+      "stdin": "",
+      "expected": { "kind": "ok", "value": "6" }
+    },
+    {
+      "case_id": "mul_basic",
+      "args": ["mul", "6", "7"],
+      "stdin": "",
+      "expected": { "kind": "ok", "value": "42" }
+    },
+    {
+      "case_id": "div_exact",
+      "args": ["div", "20", "4"],
+      "stdin": "",
+      "expected": { "kind": "ok", "value": "5" }
+    },
+    {
+      "case_id": "div_negative_floor",
+      "args": ["div", "-7", "2"],
+      "stdin": "",
+      "expected": { "kind": "ok", "value": "-4" }
+    },
+    {
+      "case_id": "div_by_zero",
+      "args": ["div", "10", "0"],
+      "stdin": "",
+      "expected": { "kind": "error", "failure_class": "execution_failure" }
+    },
+    {
+      "case_id": "checked_add_overflow",
+      "args": ["add", "9223372036854775807", "1"],
+      "stdin": "",
+      "expected": { "kind": "error", "failure_class": "execution_failure" }
+    }
+  ]
+}

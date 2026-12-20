@@ -1,0 +1,259 @@
++++ toml
+locale = "en"
+
++++ faber
+# Telemetry report, unusable-artifact marker, and exit code contract for `charon-extract`.
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+@ public
+const int EXIT_OK = 0
+
+@ public
+const int EXIT_PROCESS_ERROR = 1
+
+@ public
+const int EXIT_USAGE = 64
+
+@ public
+const int EXIT_IO_ERROR = 66
+
+@ public
+const int EXIT_TIMEOUT = 124
+
+@ public
+const int EXIT_OUTPUT_LIMIT = 125
+
+@ public
+const int EXIT_CANCELLED = 130
+
+@ public
+const int EXIT_MEMORY_LIMIT = 137
+
+@ public
+class Budgets {
+    let int ∪ none max_wall_ms
+    let int ∪ none max_rss_bytes
+    let int ∪ none max_output_bytes
+    let int poll_interval_ms
+}
+
+@ public
+class Observed {
+    let int wall_time_ms
+    let int peak_rss_bytes
+    let int output_bytes
+    let int samples
+    let int ∪ none exit_code
+    let int ∪ none child_pgid
+    let bool group_cleaned
+    let int remaining_group_processes
+}
+
+@ public
+class Artifacts {
+    let string out_path
+    let string staging_path
+    let string ∪ none unusable_path
+    let string ∪ none marker_path
+    let bool prior_output_preserved
+}
+
+@ public
+class RunReport {
+    let string stop_reason
+    let bool usable
+    let bool retry_performed
+    let string message
+    let Budgets budgets
+    let Observed observed
+    let Artifacts artifacts
+    let list<string> platform_limitations
+}
+
+@ public
+fn default_platform_limitations() → list<string> {
+    return ["RSS and output size are polled estimates at poll_interval_ms intervals; short spikes between samples can exceed the budget briefly before detection.", "RSS is summed across non-zombie processes matching the owned PGID via `ps` (KiB * 1024); shared pages may be double-counted across parent and child processes.", "Process-group isolation (`new_process_group`) and group signalling (`kill -TERM/-KILL -- -<pgid>`) require Unix (macOS/Linux); non-Unix hosts fail explicitly without running the command.", "No OS-level hard limit (rlimit, cgroup, or job object) is configured; enforcement relies on cooperative monitoring and process-group termination.", "Cooperative cancellation uses `--cancel-file` polling rather than Unix signal forwarding.", "No automatic retry is performed on limit breach, cancellation, or process failure."]
+}
+
+@ public
+fn exit_code_for_reason(string stop_reason) → int {
+    if stop_reason ≡ "completed" then return EXIT_OK
+
+    if stop_reason ≡ "timeout" then return EXIT_TIMEOUT
+
+    if stop_reason ≡ "memory_limit" then return EXIT_MEMORY_LIMIT
+
+    if stop_reason ≡ "output_size_limit" then return EXIT_OUTPUT_LIMIT
+
+    if stop_reason ≡ "cancelled" then return EXIT_CANCELLED
+
+    return EXIT_PROCESS_ERROR
+}
+
+fn optional_int_to_value(int ∪ none n) → value {
+    if n ≢ null {
+        return n ↦ value
+    }
+
+    return null
+}
+
+fn optional_string_to_value(string ∪ none s) → value {
+    if s ≢ null {
+        return s ↦ value
+    }
+
+    return null
+}
+
+fn stringify_map(map<string, value> obj) → string {
+    do {
+        let json doc ↤ obj ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-extract: failed to serialize JSON report: §"(err)
+    }
+}
+
+fn budgets_to_value(Budgets b) → value {
+    mut map<string, value> obj ← empty
+    obj["max_wall_ms"] ← optional_int_to_value(b.max_wall_ms)
+    obj["max_rss_bytes"] ← optional_int_to_value(b.max_rss_bytes)
+    obj["max_output_bytes"] ← optional_int_to_value(b.max_output_bytes)
+    obj["poll_interval_ms"] ← b.poll_interval_ms ↦ value
+    return obj ↦ value
+}
+
+fn observed_to_value(Observed o) → value {
+    mut map<string, value> obj ← empty
+    obj["wall_time_ms"] ← o.wall_time_ms ↦ value
+    obj["peak_rss_bytes"] ← o.peak_rss_bytes ↦ value
+    obj["output_bytes"] ← o.output_bytes ↦ value
+    obj["samples"] ← o.samples ↦ value
+    obj["exit_code"] ← optional_int_to_value(o.exit_code)
+    obj["child_pgid"] ← optional_int_to_value(o.child_pgid)
+    obj["group_cleaned"] ← o.group_cleaned ↦ value
+    obj["remaining_group_processes"] ← o.remaining_group_processes ↦ value
+    return obj ↦ value
+}
+
+fn artifacts_to_value(Artifacts a) → value {
+    mut map<string, value> obj ← empty
+    obj["out_path"] ← a.out_path ↦ value
+    obj["staging_path"] ← a.staging_path ↦ value
+    obj["unusable_path"] ← optional_string_to_value(a.unusable_path)
+    obj["marker_path"] ← optional_string_to_value(a.marker_path)
+    obj["prior_output_preserved"] ← a.prior_output_preserved ↦ value
+    return obj ↦ value
+}
+
+fn monitoring_to_value(int poll_interval_ms, list<string> limitations) → value {
+    mut list<value> lim_values ← []
+
+    for from limitations let lim {
+        lim_values.append(lim ↦ value)
+    }
+
+    mut map<string, value> obj ← empty
+    obj["method"] ← "unix_process_group_polling" ↦ value
+    obj["rss_kind"] ← "sampled_estimate" ↦ value
+    obj["rss_source"] ← "ps -axo pid=,pgid=,stat=,rss=" ↦ value
+    obj["output_size_kind"] ← "sampled_estimate" ↦ value
+    obj["output_size_source"] ← "file_stat_byte_length" ↦ value
+    obj["time_kind"] ← "sampled_wall_clock" ↦ value
+    obj["poll_interval_ms"] ← poll_interval_ms ↦ value
+    obj["hard_limits_enforced"] ← false ↦ value
+    obj["termination_mechanism"] ← "unix_process_group_sigterm_then_sigkill" ↦ value
+    obj["platform_limitations"] ← lim_values ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn report_to_json(RunReport report) → string {
+    mut map<string, value> obj ← empty
+    obj["stop_reason"] ← report.stop_reason ↦ value
+    obj["usable"] ← report.usable ↦ value
+    obj["retry_performed"] ← report.retry_performed ↦ value
+    obj["message"] ← report.message ↦ value
+    obj["budgets"] ← budgets_to_value(report.budgets)
+    obj["observed"] ← observed_to_value(report.observed)
+    obj["artifacts"] ← artifacts_to_value(report.artifacts)
+    obj["monitoring"] ← monitoring_to_value(report.budgets.poll_interval_ms, report.platform_limitations)
+    return stringify_map(obj)
+}
+
+@ public
+fn unusable_marker_to_json(RunReport report) → string {
+    mut map<string, value> obj ← empty
+    obj["usable"] ← false ↦ value
+    obj["reason"] ← report.stop_reason ↦ value
+    obj["retry_performed"] ← false ↦ value
+    obj["message"] ← report.message ↦ value
+    obj["unusable_path"] ← optional_string_to_value(report.artifacts.unusable_path)
+    obj["observed"] ← observed_to_value(report.observed)
+    obj["budgets"] ← budgets_to_value(report.budgets)
+    obj["monitoring"] ← monitoring_to_value(report.budgets.poll_interval_ms, report.platform_limitations)
+    return stringify_map(obj)
+}
+
+@ public
+fn error_envelope_to_json(string stage, string reason, string message) → string {
+    mut map<string, value> obj ← empty
+    obj["stage"] ← stage ↦ value
+    obj["reason"] ← reason ↦ value
+    obj["message"] ← message ↦ value
+    obj["retry_performed"] ← false ↦ value
+    return stringify_map(obj)
+}
+
+@ public
+fn write_json_durably(string path, string payload) → void ⇥ string {
+    do {
+        fs.write_file_durably(path, payload + "\n")
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write JSON artifact: §"(path)
+    }
+}
+
++++ faber test
+describe "charon-extract report serialization" {
+    test "serializes completed report with monitoring metadata and no retry" {
+        let Budgets b ← Budgets { max_wall_ms ← 5000, max_rss_bytes ← 67108864, max_output_bytes ← 4096, poll_interval_ms ← 50 }
+        let Observed o ← Observed { wall_time_ms ← 120, peak_rss_bytes ← 1048576, output_bytes ← 512, samples ← 3, exit_code ← 0, child_pgid ← 4242, group_cleaned ← true, remaining_group_processes ← 0 }
+        let Artifacts a ← Artifacts { out_path ← "out.json", staging_path ← "out.json.staging", unusable_path ← null, marker_path ← null, prior_output_preserved ← false }
+        let RunReport rep ← RunReport { stop_reason ← "completed", usable ← true, retry_performed ← false, message ← "extraction completed cleanly", budgets ← b, observed ← o, artifacts ← a, platform_limitations ← ["lim1"] }
+        let string wire ← report_to_json(rep)
+        assert wire.contains(«"stop_reason":"completed"»)
+        assert wire.contains(«"usable":true»)
+        assert wire.contains(«"retry_performed":false»)
+        assert wire.contains(«"rss_kind":"sampled_estimate"»)
+        assert wire.contains(«"output_size_kind":"sampled_estimate"»)
+        assert wire.contains(«"time_kind":"sampled_wall_clock"»)
+        assert wire.contains(«"hard_limits_enforced":false»)
+        assert wire.contains(«"platform_limitations":["lim1"]»)
+        assert exit_code_for_reason(rep.stop_reason) ≡ EXIT_OK
+    }
+
+    test "serializes unusable marker with false usability and breach reason" {
+        let Budgets b ← Budgets { max_wall_ms ← 400, max_rss_bytes ← null, max_output_bytes ← 1024, poll_interval_ms ← 50 }
+        let Observed o ← Observed { wall_time_ms ← 450, peak_rss_bytes ← 2048, output_bytes ← 128, samples ← 9, exit_code ← -1, child_pgid ← 5555, group_cleaned ← true, remaining_group_processes ← 0 }
+        let Artifacts a ← Artifacts { out_path ← "out.json", staging_path ← "out.json.staging", unusable_path ← "out.json.staging.unusable", marker_path ← "out.json.staging.unusable.meta.json", prior_output_preserved ← true }
+        let RunReport rep ← RunReport { stop_reason ← "timeout", usable ← false, retry_performed ← false, message ← "wall-time budget exceeded", budgets ← b, observed ← o, artifacts ← a, platform_limitations ← ["lim1"] }
+        let string marker ← unusable_marker_to_json(rep)
+        assert marker.contains(«"usable":false»)
+        assert marker.contains(«"reason":"timeout"»)
+        assert marker.contains(«"retry_performed":false»)
+        assert marker.contains(«"unusable_path":"out.json.staging.unusable"»)
+        assert exit_code_for_reason("timeout") ≡ EXIT_TIMEOUT
+        assert exit_code_for_reason("memory_limit") ≡ EXIT_MEMORY_LIMIT
+        assert exit_code_for_reason("output_size_limit") ≡ EXIT_OUTPUT_LIMIT
+        assert exit_code_for_reason("cancelled") ≡ EXIT_CANCELLED
+        assert exit_code_for_reason("process_error") ≡ EXIT_PROCESS_ERROR
+    }
+}

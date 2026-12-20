@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
++++ faber
+# Candidate scalar subject functions kept separate from the CLI driver.
+
+@ public
+fn scalar_add(i64 a, i64 b) → i64 {
+    let i64 out ← a + b
+    return out
+}
+
+@ public
+fn scalar_sub(i64 a, i64 b) → i64 {
+    let i64 out ← a - b
+    return out
+}
+
+@ public
+fn scalar_mul(i64 a, i64 b) → i64 {
+    let i64 out ← a * b
+    return out
+}
+
+@ public
+fn scalar_div(i64 a, i64 b) → i64 {
+    if b ≡ 0 then panic "division by zero"
+
+    let i64 out ← a / b
+    return out
+}

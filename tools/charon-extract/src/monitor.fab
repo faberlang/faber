@@ -1,0 +1,426 @@
++++ toml
+locale = "en"
+
++++ faber
+# Process-group-isolated runner, resource polling monitor, and atomic staging promoter for `charon-extract`.
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+import from "./cli"
+
+import from "./report"
+
+const int TERM_GRACE_MS = 500
+
+const int KILL_WAIT_MS = 500
+
+const int TERMINATE_POLL_MS = 25
+
+class GroupSample {
+    let bool leader_alive
+    let int live_count
+    let int total_rss_bytes
+}
+
+fn ps_binary() → string {
+    if fs.exists("/bin/ps") then return "/bin/ps"
+
+    return "ps"
+}
+
+fn kill_binary() → string {
+    if fs.exists("/bin/kill") then return "/bin/kill"
+
+    return "kill"
+}
+
+@ public
+fn split_whitespace_fields(string line) → list<string> {
+    mut list<string> fields ← []
+    mut string current ← ""
+
+    for from line let ch {
+        if ch.space() {
+            if current.length() ≻ 0 {
+                fields.append(current)
+                current ← ""
+            }
+        }
+        else {
+            let string piece ← ch
+            current ← current + piece
+        }
+    }
+
+    if current.length() ≻ 0 {
+        fields.append(current)
+    }
+
+    return fields
+}
+
+fn parse_int_or_neg1(string s) → int {
+    do {
+        let int n ↤ s
+        return n
+    }
+    catch err {
+        let _ ? ← err
+        return -1
+    }
+}
+
+fn sample_group(int pgid, int leader_pid) → GroupSample {
+    if pgid ≼ 1 {
+        return GroupSample { leader_alive ← false, live_count ← 0, total_rss_bytes ← 0 }
+    }
+
+    let value res ← process.capture([ps_binary(), "-axo", "pid=,pgid=,stat=,rss="]) ⊥ null
+
+    if res ⊨ none {
+        return GroupSample { leader_alive ← false, live_count ← 0, total_rss_bytes ← 0 }
+    }
+
+    let string out ← value.get(res, "stdout") ↦ string ⊥ ""
+    mut bool leader_alive ← false
+    mut int live_count ← 0
+    mut int total_rss_bytes ← 0
+
+    for from out.split("\n") let line {
+        let list<string> fields ← split_whitespace_fields(line)
+
+        if fields.length() ≽ 4 {
+            let int row_pid ← parse_int_or_neg1(fields[0])
+            let int row_pgid ← parse_int_or_neg1(fields[1])
+            let string row_stat ← fields[2]
+            let int row_rss_kib ← parse_int_or_neg1(fields[3])
+
+            if row_pgid ≡ pgid and ¬ row_stat.starts_with("Z") {
+                live_count ↑
+
+                if row_rss_kib ≻ 0 {
+                    total_rss_bytes ← total_rss_bytes + row_rss_kib * 1024
+                }
+
+                if row_pid ≡ leader_pid {
+                    leader_alive ← true
+                }
+            }
+        }
+    }
+
+    return GroupSample { leader_alive ← leader_alive, live_count ← live_count, total_rss_bytes ← total_rss_bytes }
+}
+
+fn signal_group(int pgid, string sig_name) → void {
+    # Safety guard: never signal PID/PGID 0, -1, or init (1).
+    if pgid ≼ 1 {
+        return
+    }
+
+    let value ? ← process.capture([kill_binary(), "-" + sig_name, "--", "-§"(pgid)]) ⊥ null
+}
+
+fn wait_for_group_exit(int pgid, int leader_pid, int max_wait_ms) → GroupSample {
+    let int start_ns ← time.monotonic()
+    mut GroupSample latest ← sample_group(pgid, leader_pid)
+
+    for ∞ while latest.live_count ≻ 0 {
+        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+
+        if elapsed_ms ≽ max_wait_ms {
+            break
+        }
+
+        time.sleep(TERMINATE_POLL_MS)
+        latest ← sample_group(pgid, leader_pid)
+    }
+
+    return latest
+}
+
+fn terminate_group(int pgid, int leader_pid) → int {
+    if pgid ≼ 1 {
+        return 0
+    }
+
+    signal_group(pgid, "TERM")
+    mut GroupSample sample ← wait_for_group_exit(pgid, leader_pid, TERM_GRACE_MS)
+
+    if sample.live_count ≻ 0 {
+        signal_group(pgid, "KILL")
+        sample ← wait_for_group_exit(pgid, leader_pid, KILL_WAIT_MS)
+    }
+
+    return sample.live_count
+}
+
+fn staged_file_size(string path) → int {
+    if fs.exists(path) and fs.is_regular(path) {
+        return fs.byte_length(path) ⊥ 0
+    }
+
+    return 0
+}
+
+fn remove_if_exists(string path) → void {
+    do {
+        if fs.exists(path) or fs.is_symlink(path) {
+            fs.delete(path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+@ public
+fn substitute_out_placeholder(list<string> cmd, string staging_path) → list<string> {
+    mut list<string> resolved ← []
+
+    for from cmd let arg {
+        resolved.append(arg.split("{out}").join(staging_path))
+    }
+
+    return resolved
+}
+
+fn max_int(int a, int b) → int {
+    if a ≽ b then return a
+
+    return b
+}
+
+fn quarantine_partial(string staging_path, report.RunReport rep) → report.RunReport {
+    if ¬ fs.exists(staging_path) {
+        return rep
+    }
+
+    let string unusable_path ← staging_path + ".unusable"
+    let string marker_path ← unusable_path + ".meta.json"
+    mut string moved_path ← staging_path
+
+    do {
+        remove_if_exists(unusable_path)
+        fs.rename(staging_path, unusable_path)
+        moved_path ← unusable_path
+    }
+    catch err {
+        let _ ? ← err
+        moved_path ← staging_path
+    }
+
+    let report.Artifacts updated_artifacts ← report.Artifacts { out_path ← rep.artifacts.out_path, staging_path ← staging_path, unusable_path ← moved_path, marker_path ← marker_path, prior_output_preserved ← rep.artifacts.prior_output_preserved }
+    let report.RunReport updated ← report.RunReport { stop_reason ← rep.stop_reason, usable ← false, retry_performed ← false, message ← rep.message, budgets ← rep.budgets, observed ← rep.observed, artifacts ← updated_artifacts, platform_limitations ← rep.platform_limitations }
+    let string marker_json ← report.unusable_marker_to_json(updated)
+
+    do {
+        report.write_json_durably(marker_path, marker_json)
+    }
+    catch err {
+        let _ ? ← err
+        let report.Artifacts no_marker ← report.Artifacts { out_path ← rep.artifacts.out_path, staging_path ← staging_path, unusable_path ← moved_path, marker_path ← null, prior_output_preserved ← rep.artifacts.prior_output_preserved }
+        return report.RunReport { stop_reason ← rep.stop_reason, usable ← false, retry_performed ← false, message ← rep.message, budgets ← rep.budgets, observed ← rep.observed, artifacts ← no_marker, platform_limitations ← rep.platform_limitations }
+    }
+
+    return updated
+}
+
+fn make_budgets(cli.CliOptions opts) → report.Budgets {
+    return report.Budgets { max_wall_ms ← opts.max_wall_ms, max_rss_bytes ← opts.max_rss_bytes, max_output_bytes ← opts.max_output_bytes, poll_interval_ms ← opts.poll_interval_ms }
+}
+
+fn spawn_error_report(cli.CliOptions opts, string staging_path, bool had_prior_out, string message) → report.RunReport {
+    let report.Observed obs ← report.Observed { wall_time_ms ← 0, peak_rss_bytes ← 0, output_bytes ← 0, samples ← 0, exit_code ← null, child_pgid ← null, group_cleaned ← true, remaining_group_processes ← 0 }
+    let report.Artifacts art ← report.Artifacts { out_path ← opts.out_path, staging_path ← staging_path, unusable_path ← null, marker_path ← null, prior_output_preserved ← had_prior_out }
+    return report.RunReport { stop_reason ← "process_error", usable ← false, retry_performed ← false, message ← message, budgets ← make_budgets(opts), observed ← obs, artifacts ← art, platform_limitations ← report.default_platform_limitations() }
+}
+
+class LimitBreach {
+    let string reason
+    let string message
+}
+
+class PollOutcome {
+    let int peak_rss_bytes
+    let int peak_output_bytes
+    let int samples
+    let LimitBreach ∪ none breach
+}
+
+class OutcomeDecision {
+    let string stop_reason
+    let string message
+}
+
+fn check_limits(cli.CliOptions opts, int elapsed_ms, int rss_bytes, int out_bytes) → LimitBreach ∪ none {
+    let string ∪ none cancel_file ← opts.cancel_file
+
+    if cancel_file ≢ null and fs.exists(cancel_file) {
+        return LimitBreach { reason ← "cancelled", message ← "cooperative cancellation trigger detected: §"(cancel_file) }
+    }
+
+    let int ∪ none max_wall_ms ← opts.max_wall_ms
+
+    if max_wall_ms ≢ null and elapsed_ms ≽ max_wall_ms {
+        return LimitBreach { reason ← "timeout", message ← "wall-time budget exceeded (§ ms >= § ms)"(elapsed_ms, max_wall_ms) }
+    }
+
+    let int ∪ none max_rss_bytes ← opts.max_rss_bytes
+
+    if max_rss_bytes ≢ null and rss_bytes ≻ max_rss_bytes {
+        return LimitBreach { reason ← "memory_limit", message ← "sampled process-group RSS exceeded budget (§ bytes > § bytes)"(rss_bytes, max_rss_bytes) }
+    }
+
+    let int ∪ none max_output_bytes ← opts.max_output_bytes
+
+    if max_output_bytes ≢ null and out_bytes ≻ max_output_bytes {
+        return LimitBreach { reason ← "output_size_limit", message ← "staged output size exceeded budget (§ bytes > § bytes)"(out_bytes, max_output_bytes) }
+    }
+
+    return null
+}
+
+fn poll_until_exit(cli.CliOptions opts, int pgid, int leader_pid, string staging_path, int start_ns) → PollOutcome {
+    mut int peak_rss_bytes ← 0
+    mut int peak_output_bytes ← 0
+    mut int samples ← 0
+
+    for ∞ {
+        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let GroupSample sample ← sample_group(pgid, leader_pid)
+        let int out_bytes ← staged_file_size(staging_path)
+        peak_rss_bytes ← max_int(peak_rss_bytes, sample.total_rss_bytes)
+        peak_output_bytes ← max_int(peak_output_bytes, out_bytes)
+        samples ↑
+        let LimitBreach ∪ none hit ← check_limits(opts, elapsed_ms, sample.total_rss_bytes, out_bytes)
+
+        if hit ≢ null {
+            return PollOutcome { peak_rss_bytes ← peak_rss_bytes, peak_output_bytes ← peak_output_bytes, samples ← samples, breach ← hit }
+        }
+
+        if ¬ sample.leader_alive {
+            return PollOutcome { peak_rss_bytes ← peak_rss_bytes, peak_output_bytes ← peak_output_bytes, samples ← samples, breach ← null }
+        }
+
+        time.sleep(opts.poll_interval_ms)
+    }
+}
+
+class ReapOutcome {
+    let int exit_code
+    let int remaining
+}
+
+fn reap_and_clean_group(process.Subprocess child, int pgid, bool breached) → ReapOutcome {
+    if breached {
+        let int remaining ← terminate_group(pgid, child.pid)
+        let int exit_code ← process.wait(child) ⊥ -1
+        return ReapOutcome { exit_code ← exit_code, remaining ← remaining }
+    }
+
+    let int exit_code ← process.wait(child) ⊥ -1
+    let GroupSample leftover ← sample_group(pgid, child.pid)
+
+    if leftover.live_count ≻ 0 {
+        return ReapOutcome { exit_code ← exit_code, remaining ← terminate_group(pgid, child.pid) }
+    }
+
+    return ReapOutcome { exit_code ← exit_code, remaining ← 0 }
+}
+
+fn promote_or_fail(string staging_path, string out_path, int exit_code, int final_out_bytes, int ∪ none max_output_bytes) → OutcomeDecision {
+    if exit_code ≢ 0 {
+        return OutcomeDecision { stop_reason ← "process_error", message ← "command exited with non-zero status §"(exit_code) }
+    }
+
+    if ¬ fs.exists(staging_path) {
+        return OutcomeDecision { stop_reason ← "process_error", message ← "command exited 0 without creating staged output: §"(staging_path) }
+    }
+
+    if max_output_bytes ≢ null and final_out_bytes ≻ max_output_bytes {
+        return OutcomeDecision { stop_reason ← "output_size_limit", message ← "final staged output size exceeded budget (§ bytes > § bytes)"(final_out_bytes, max_output_bytes) }
+    }
+
+    do {
+        fs.rename(staging_path, out_path)
+        return OutcomeDecision { stop_reason ← "completed", message ← "extraction completed cleanly and promoted staged output atomically" }
+    }
+    catch err {
+        return OutcomeDecision { stop_reason ← "process_error", message ← "failed to atomically promote staged output to final path: §"(err) }
+    }
+}
+
+@ public
+fn run_bounded(cli.CliOptions opts) → report.RunReport {
+    let string staging_path ← opts.staging_path ⁇ "§.staging.§"(opts.out_path, process.pid())
+    let bool had_prior_out ← fs.exists(opts.out_path)
+    remove_if_exists(staging_path)
+    let list<string> resolved_cmd ← substitute_out_placeholder(opts.command, staging_path)
+    let process.SpawnOptions spawn_opts ← process.SpawnOptions { cwd ← opts.cwd ⁇ "", new_process_group ← true }
+    let int start_ns ← time.monotonic()
+    mut process.Subprocess ∪ none spawned ← null
+    mut string spawn_err_msg ← ""
+
+    do {
+        spawned ← process.spawn_with(resolved_cmd, spawn_opts)
+    }
+    catch err {
+        spawn_err_msg ← "failed to spawn bounded subprocess group: §"(err)
+    }
+
+    if spawned ≡ null {
+        return spawn_error_report(opts, staging_path, had_prior_out, spawn_err_msg)
+    }
+
+    let process.Subprocess child ← spawned
+    let int pgid ← child.pid
+
+    if pgid ≼ 1 {
+        let int ? ← process.wait(child) ⊥ -1
+        return spawn_error_report(opts, staging_path, had_prior_out, "refusing to monitor invalid child process group id: §"(pgid))
+    }
+
+    let PollOutcome poll ← poll_until_exit(opts, pgid, child.pid, staging_path, start_ns)
+    let LimitBreach ∪ none hit ← poll.breach
+    let ReapOutcome reaped ← reap_and_clean_group(child, pgid, hit ≢ null)
+    let int final_wall_ms ← (time.monotonic() - start_ns) / 1000000
+    let int final_out_bytes ← staged_file_size(staging_path)
+    let int peak_output_bytes ← max_int(poll.peak_output_bytes, final_out_bytes)
+    let OutcomeDecision decision ← when hit ≢ null then OutcomeDecision { stop_reason ← hit.reason, message ← hit.message } else promote_or_fail(staging_path, opts.out_path, reaped.exit_code, final_out_bytes, opts.max_output_bytes)
+    let bool usable ← decision.stop_reason ≡ "completed"
+    let report.Observed obs ← report.Observed { wall_time_ms ← final_wall_ms, peak_rss_bytes ← poll.peak_rss_bytes, output_bytes ← peak_output_bytes, samples ← poll.samples, exit_code ← reaped.exit_code, child_pgid ← pgid, group_cleaned ← reaped.remaining ≡ 0, remaining_group_processes ← reaped.remaining }
+    let report.Artifacts art ← report.Artifacts { out_path ← opts.out_path, staging_path ← staging_path, unusable_path ← null, marker_path ← null, prior_output_preserved ← when usable then false else had_prior_out }
+    let report.RunReport base_report ← report.RunReport { stop_reason ← decision.stop_reason, usable ← usable, retry_performed ← false, message ← decision.message, budgets ← make_budgets(opts), observed ← obs, artifacts ← art, platform_limitations ← report.default_platform_limitations() }
+
+    if ¬ usable {
+        return quarantine_partial(staging_path, base_report)
+    }
+
+    return base_report
+}
+
++++ faber test
+describe "charon-extract monitor helpers" {
+    test "splits whitespace fields across variable column padding" {
+        let list<string> cols ← split_whitespace_fields("  1234   1234 Ss+    9440  ")
+        assert cols.length() ≡ 4
+        assert cols[0] ≡ "1234"
+        assert cols[1] ≡ "1234"
+        assert cols[2] ≡ "Ss+"
+        assert cols[3] ≡ "9440"
+    }
+
+    test "substitutes {out} placeholder across command arguments" {
+        let list<string> resolved ← substitute_out_placeholder(["charon", "--dest-file", "{out}", "--tag={out}.log"], "/tmp/stage.json")
+        assert resolved.length() ≡ 4
+        assert resolved[2] ≡ "/tmp/stage.json"
+        assert resolved[3] ≡ "--tag=/tmp/stage.json.log"
+    }
+}

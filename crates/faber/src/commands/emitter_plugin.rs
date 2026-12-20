@@ -1200,6 +1200,15 @@ fn emit_with_artifact(
                         super::ir_cache_driver::PreparedCacheCapture::empty_placeholder(),
                     )
                 });
+            #[cfg(feature = "hir-fhir")]
+            let mut transport_reuse_session = deferred_preflight.and_then(|route| {
+                super::ir_cache_driver::TransportReuseSession::open(
+                    input,
+                    route,
+                    &caps,
+                    library_home,
+                )
+            });
             let temp = super::emitter_package::prepare_with_options_and_preflight_and_cache(
                 input,
                 library_home,
@@ -1217,7 +1226,11 @@ fn emit_with_artifact(
                 effective_preflight_package,
                 #[cfg(feature = "hir-fhir")]
                 pending_capture.as_mut().map(|(_, _, capture)| capture),
+                #[cfg(feature = "hir-fhir")]
+                transport_reuse_session.as_mut(),
             )?;
+            #[cfg(feature = "hir-fhir")]
+            drop(transport_reuse_session);
             #[cfg(feature = "hir-fhir")]
             if let Some((route, pre, mut capture)) = pending_capture {
                 super::ir_cache_driver::finalize_initial_snapshot(
