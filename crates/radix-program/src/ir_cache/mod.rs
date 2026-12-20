@@ -45,6 +45,7 @@ mod semantic_digest;
 mod standalone_air;
 #[cfg(feature = "hir-fhir")]
 mod standalone_export;
+mod store_v2;
 mod template_deps;
 mod transport_reuse;
 #[cfg(feature = "hir-fhir")]
@@ -292,6 +293,13 @@ pub use standalone_export::{
     StandaloneExportError, StandaloneExportRequest, StandaloneExportRoute, StandaloneExportSupport,
     StandaloneExportedDocument, StandaloneModuleSpec, StandaloneProviderTarget,
     export_standalone_hir_document, export_standalone_hir_to_path, standalone_export_support,
+};
+pub use store_v2::{
+    CommitLockGuard, HeadPointerV2, LIFETIME_LOCK_FILE_NAME, LegacyV1Inspection,
+    LifetimeExclusiveLease, LifetimeSharedLease, STORE_V2_RELATIVE_ROOT, STORE_V2_SCHEMA_VERSION,
+    V2CleanOutcome, V2CleanReport, V2GcOutcome, V2GcReport, V2LockContentionStatus, V2LockProbe,
+    V2MissReason, V2OpenOutcome, V2Snapshot, V2SnapshotOutcome, V2SnapshotView, V2Store,
+    V2StoreError, clean_legacy_v1_store, inspect_legacy_v1_store,
 };
 pub use template_deps::{
     ConcreteArgWitness, ModuleTemplateDeps, PackageTemplateDeps, ProviderTemplateBodies,

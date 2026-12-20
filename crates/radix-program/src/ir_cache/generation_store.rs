@@ -1490,7 +1490,7 @@ impl HeadState {
     }
 }
 
-enum ManifestState {
+pub(super) enum ManifestState {
     Missing,
     Present(GenerationManifest),
     Invalid(String),
@@ -1498,35 +1498,35 @@ enum ManifestState {
 }
 
 #[derive(PartialEq, Eq)]
-enum ManifestTargetState {
+pub(super) enum ManifestTargetState {
     Missing,
     Valid,
     Corrupt,
     Unsafe(String),
 }
 
-enum ContainerCheck {
+pub(super) enum ContainerCheck {
     Missing,
     Unsafe(String),
 }
 
-enum ReadFileState {
+pub(super) enum ReadFileState {
     Missing,
     Unsafe(String),
     Content(String),
 }
 
-struct StagingGuard {
+pub(super) struct StagingGuard {
     path: PathBuf,
     active: bool,
 }
 
 impl StagingGuard {
-    const fn new(path: PathBuf) -> Self {
+    pub(super) const fn new(path: PathBuf) -> Self {
         Self { path, active: true }
     }
 
-    const fn disarm(&mut self) {
+    pub(super) const fn disarm(&mut self) {
         self.active = false;
     }
 }
@@ -1571,13 +1571,15 @@ impl Drop for PinGuard {
     }
 }
 
-fn validate_manifest_full(manifest: &GenerationManifest) -> Result<(), GenerationStoreError> {
+pub(super) fn validate_manifest_full(
+    manifest: &GenerationManifest,
+) -> Result<(), GenerationStoreError> {
     manifest.validate()?;
     manifest.verify_generation_id()?;
     Ok(())
 }
 
-fn merge_manifests(
+pub(super) fn merge_manifests(
     current: &GenerationManifest,
     incoming: &GenerationManifest,
     conflict_policy: MergeConflictPolicy,
@@ -1788,7 +1790,7 @@ fn write_pin_guard(
     Ok(PinGuard::new(pin_id, pin_path))
 }
 
-fn inspect_manifest_target(
+pub(super) fn inspect_manifest_target(
     manifest_path: &Path,
     canonical_root: &Path,
     expected_canonical: &Path,
@@ -1810,7 +1812,7 @@ fn inspect_manifest_target(
     }
 }
 
-fn read_contained_regular_utf8(
+pub(super) fn read_contained_regular_utf8(
     path: &Path,
     canonical_root: &Path,
     expected_canonical: &Path,
@@ -1874,7 +1876,7 @@ fn read_contained_regular_utf8(
     }
 }
 
-fn check_container_for_read(
+pub(super) fn check_container_for_read(
     path: &Path,
     canonical_root: &Path,
     expected_canonical: &Path,
@@ -1923,7 +1925,7 @@ fn check_container_for_read(
     Ok(None)
 }
 
-fn ensure_safe_dir(
+pub(super) fn ensure_safe_dir(
     root: &Path,
     canonical_root: &Path,
     components: &[&str],
@@ -1993,7 +1995,7 @@ fn validate_dir_metadata(path: &Path, meta: &fs::Metadata) -> Result<(), Generat
     Ok(())
 }
 
-fn create_staging_file(
+pub(super) fn create_staging_file(
     tmp_dir: &Path,
     kind: &str,
     tag: &str,
@@ -2024,7 +2026,7 @@ fn create_staging_file(
     })
 }
 
-fn verify_staged_descriptor(
+pub(super) fn verify_staged_descriptor(
     file: &mut File,
     tmp_path: &Path,
     expected: &PayloadDigest,
@@ -2086,6 +2088,14 @@ fn parse_versioned_object(
     input: &str,
     label: &'static str,
 ) -> Result<serde_json::Value, StoreContractError> {
+    parse_versioned_object_for_version(input, label, STORE_SCHEMA_VERSION)
+}
+
+pub(super) fn parse_versioned_object_for_version(
+    input: &str,
+    label: &'static str,
+    expected_version: u32,
+) -> Result<serde_json::Value, StoreContractError> {
     let value: serde_json::Value =
         serde_json::from_str(input).map_err(|error| StoreContractError::InvalidEncoding {
             detail: error.to_string(),
@@ -2108,16 +2118,16 @@ fn parse_versioned_object(
         u32::try_from(version_u64).map_err(|_| StoreContractError::InvalidSchemaVersion {
             detail: format!("schema_version {version_u64} exceeds u32::MAX"),
         })?;
-    if found != STORE_SCHEMA_VERSION {
+    if found != expected_version {
         return Err(StoreContractError::UnsupportedSchemaVersion {
             found,
-            expected: STORE_SCHEMA_VERSION,
+            expected: expected_version,
         });
     }
     Ok(value)
 }
 
-fn generation_file_name(id: &GenerationId) -> String {
+pub(super) fn generation_file_name(id: &GenerationId) -> String {
     format!("{}.{GENERATION_EXTENSION}", id.as_str())
 }
 
@@ -2144,25 +2154,25 @@ fn current_unix_ms() -> u64 {
 }
 
 #[cfg(unix)]
-fn same_file_identity(first: &fs::Metadata, second: &fs::Metadata) -> bool {
+pub(super) fn same_file_identity(first: &fs::Metadata, second: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     first.dev() == second.dev() && first.ino() == second.ino()
 }
 
 #[cfg(not(unix))]
-fn same_file_identity(_first: &fs::Metadata, _second: &fs::Metadata) -> bool {
+pub(super) fn same_file_identity(_first: &fs::Metadata, _second: &fs::Metadata) -> bool {
     true
 }
 
 #[cfg(unix)]
-fn sync_dir_best_effort(dir: &Path) {
+pub(super) fn sync_dir_best_effort(dir: &Path) {
     if let Ok(handle) = File::open(dir) {
         drop(handle.sync_all());
     }
 }
 
 #[cfg(not(unix))]
-fn sync_dir_best_effort(_dir: &Path) {}
+pub(super) fn sync_dir_best_effort(_dir: &Path) {}
 
 #[cfg(test)]
 #[path = "generation_store_test.rs"]

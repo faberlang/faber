@@ -1128,24 +1128,24 @@ struct ActivePins {
     unreadable_pins: usize,
 }
 
-struct FileEntry {
-    path: PathBuf,
-    byte_len: u64,
-    modified: SystemTime,
+pub(super) struct FileEntry {
+    pub(super) path: PathBuf,
+    pub(super) byte_len: u64,
+    pub(super) modified: SystemTime,
 }
 
-struct GenerationFileEntry {
-    id: GenerationId,
-    path: PathBuf,
-    byte_len: u64,
-    modified: SystemTime,
+pub(super) struct GenerationFileEntry {
+    pub(super) id: GenerationId,
+    pub(super) path: PathBuf,
+    pub(super) byte_len: u64,
+    pub(super) modified: SystemTime,
 }
 
-struct BlobFileEntry {
-    digest: Sha256Hex,
-    path: PathBuf,
-    byte_len: u64,
-    modified: SystemTime,
+pub(super) struct BlobFileEntry {
+    pub(super) digest: Sha256Hex,
+    pub(super) path: PathBuf,
+    pub(super) byte_len: u64,
+    pub(super) modified: SystemTime,
 }
 
 struct StoreSnapshot {
@@ -1221,7 +1221,7 @@ fn check_contained_dir(
     Ok(true)
 }
 
-fn inspect_contained_regular_file(
+pub(super) fn inspect_contained_regular_file(
     path: &Path,
     canonical_root: &Path,
     expected_canonical: &Path,
@@ -1418,7 +1418,7 @@ fn measure_pins_dir(root: &Path, canonical_root: &Path) -> Result<u64, Maintenan
     Ok(total)
 }
 
-fn scan_generations_dir(
+pub(super) fn scan_generations_dir(
     root: &Path,
     canonical_root: &Path,
 ) -> Result<Vec<GenerationFileEntry>, MaintenanceError> {
@@ -1468,7 +1468,7 @@ fn scan_generations_dir(
     Ok(result)
 }
 
-fn scan_blobs_dir(
+pub(super) fn scan_blobs_dir(
     root: &Path,
     canonical_root: &Path,
 ) -> Result<Vec<BlobFileEntry>, MaintenanceError> {
@@ -1549,7 +1549,10 @@ fn scan_blobs_dir(
     Ok(result)
 }
 
-fn scan_tmp_dir(root: &Path, canonical_root: &Path) -> Result<Vec<FileEntry>, MaintenanceError> {
+pub(super) fn scan_tmp_dir(
+    root: &Path,
+    canonical_root: &Path,
+) -> Result<Vec<FileEntry>, MaintenanceError> {
     let tmp_dir = root.join(TMP_DIR_NAME);
     let expected_tmp = canonical_root.join(TMP_DIR_NAME);
     if !check_contained_dir(&tmp_dir, canonical_root, &expected_tmp)? {
@@ -1585,7 +1588,7 @@ fn scan_tmp_dir(root: &Path, canonical_root: &Path) -> Result<Vec<FileEntry>, Ma
     Ok(result)
 }
 
-fn remove_regular_file_if_present(path: &Path) -> Result<bool, MaintenanceError> {
+pub(super) fn remove_regular_file_if_present(path: &Path) -> Result<bool, MaintenanceError> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
@@ -1601,7 +1604,11 @@ fn remove_regular_file_if_present(path: &Path) -> Result<bool, MaintenanceError>
     }
 }
 
-fn is_older_or_equal_age(modified: SystemTime, now: SystemTime, min_age: Duration) -> bool {
+pub(super) fn is_older_or_equal_age(
+    modified: SystemTime,
+    now: SystemTime,
+    min_age: Duration,
+) -> bool {
     now.duration_since(modified).is_ok_and(|age| age >= min_age)
 }
 
