@@ -129,6 +129,11 @@ class FnState {
     mut list<int> reduce_ret_depths
     mut list<int> reduce_ret_ty_ids
     mut list<int> reduce_ret_opt_codes
+    mut bool track_str_relocs
+    mut bool uses_indirect_call
+    mut list<int> str_reloc_pos
+    mut list<int> str_reloc_len
+    mut list<string> str_reloc_text
 
     fn carry_enter_loop(int cont_d) → void {
         let int n ← self.carry_acc_locs.length()
@@ -348,7 +353,12 @@ fn new_fn_state(
         reduce_ret_locs ← [],
         reduce_ret_depths ← [],
         reduce_ret_ty_ids ← [],
-        reduce_ret_opt_codes ← []
+        reduce_ret_opt_codes ← [],
+        track_str_relocs ← false,
+        uses_indirect_call ← false,
+        str_reloc_pos ← [],
+        str_reloc_len ← [],
+        str_reloc_text ← []
     }
 }
 
@@ -524,7 +534,20 @@ fn pop_last(list<int> xs) → list<int> {
 @ public
 fn emit_text_const(mut FnState st, mut mb.WasmModule mod, string s) → void {
     let list<int> loc ← mod.intern_string(s)
-    st.i32_const(loc[0])
+
+    if st.track_str_relocs {
+        st.op(binary.OP_I32_CONST)
+        let int pos ← st.code.length()
+        binary.write_i32(mut st.code, loc[0])
+        let int rlen ← st.code.length() - pos
+        st.str_reloc_pos.append(pos)
+        st.str_reloc_len.append(rlen)
+        st.str_reloc_text.append(s)
+    }
+    else {
+        st.i32_const(loc[0])
+    }
+
     st.i32_const(loc[1])
     st.call(mod.imp_text_from_mem)
 }

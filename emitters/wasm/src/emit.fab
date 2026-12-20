@@ -46,6 +46,8 @@ import from "./emit_state" let es
 
 import from "./emit_types" let et
 
+import from "./fragment_cache" let fc
+
 import from "./hir"
 
 import from "./module_builder" let mb
@@ -486,11 +488,21 @@ class WasmEmitter {
     }
 
     fn emit_all_bodies(int entry_node) → void {
-        for range 0 ‥ self.fn_decls.length() let i {
-            self.emit_function_decl(self.fn_decls[i])
+        mut fc.FragmentCache cache ← fc.open_fragment_cache()
 
-            if self.has_err() then return
+        if cache.enabled {
+            self.emit_fn_decls_cached(mut cache)
+            fc.write_stats_if_configured(cache)
         }
+        else {
+            for range 0 ‥ self.fn_decls.length() let i {
+                self.emit_function_decl(self.fn_decls[i])
+
+                if self.has_err() then return
+            }
+        }
+
+        if self.has_err() then return
 
         for range 0 ‥ self.fn_decls.length() let i {
             let es.FnDecl fd ← self.fn_decls[i]
@@ -662,11 +674,126 @@ class WasmEmitter {
         eha.emit_answer_dispatcher(self.units, self.answer_routes, self.fn_decls, mut self.mod)
     }
 
+    fn emit_fn_decls_cached(mut fc.FragmentCache cache) → void {
+        let string sym_ctx_digest ← fc.compute_sym_ctx_digest(
+            self.trees,
+            self.units,
+            self.mod,
+            self.fn_decls,
+            self.const_decls,
+            self.struct_methods,
+            self.iface_impls,
+            self.struct_fn_sidx,
+            self.struct_fn_slot,
+            self.struct_fn_ty_id
+        )
+        mut list<fc.UnitFragSlot> slots ← []
+
+        for range 0 ‥ self.units.length() let ? {
+            slots.append(fc.new_unit_frag_slot())
+        }
+
+        for range 0 ‥ self.fn_decls.length() let i {
+            let int uid ← self.fn_decls[i].unit_id
+            slots[uid].decl_idxs.append(i)
+        }
+
+        for range 0 ‥ self.units.length() let uid {
+            let ug.UnitInfo u ← self.units[uid]
+            let list<int> decls ← slots[uid].decl_idxs
+
+            if decls.length() ≡ 0 or ¬pkg.is_sha256_hex(u.module_digest) then continue
+
+            let fc.ModuleFragment ∪ none loaded ← fc.try_load_module_fragment(
+                mut cache,
+                u.module_digest,
+                u.canonical_key,
+                sym_ctx_digest,
+                decls,
+                self.fn_decls
+            )
+
+            if loaded ⊭ none {
+                let fc.ModuleFragment frag ↤ loaded
+                slots[uid].hit ← true
+                slots[uid].frag ← frag
+            }
+            else {
+                slots[uid].cacheable ← true
+            }
+        }
+
+        for range 0 ‥ self.fn_decls.length() let i {
+            let es.FnDecl fd ← self.fn_decls[i]
+            let int uid ← fd.unit_id
+
+            if slots[uid].hit {
+                let int fi ← slots[uid].cursor
+                slots[uid].cursor ← fi + 1
+                let fc.CachedFnBody fb ← slots[uid].frag.funcs[fi]
+                let list<int> code ← fc.replay_fn_body(fb, self.mod)
+                let int ? ← self.mod.add_func(fb.type_idx, fb.extra_locals, code)
+                cache.stats.skipped_funcs ← cache.stats.skipped_funcs + 1
+            }
+            else {
+                let fc.CachedFnBody ∪ none built ← self.emit_function_decl_tracked(fd, i, slots[uid].cacheable)
+
+                if self.has_err() then return
+
+                cache.stats.lowered_funcs ← cache.stats.lowered_funcs + 1
+
+                if slots[uid].cacheable {
+                    if built ⊨ none {
+                        slots[uid].cacheable ← false
+                    }
+                    else {
+                        let fc.CachedFnBody cfb ↤ built
+                        slots[uid].built.append(cfb)
+                    }
+                }
+            }
+        }
+
+        for range 0 ‥ self.units.length() let uid {
+            if slots[uid].hit then continue
+
+            let ug.UnitInfo u ← self.units[uid]
+            let int need ← slots[uid].decl_idxs.length()
+
+            if need ≡ 0 or ¬pkg.is_sha256_hex(u.module_digest) then continue
+
+            if slots[uid].cacheable and slots[uid].built.length() ≡ need {
+                fc.save_module_fragment(
+                    mut cache,
+                    fc.ModuleFragment {
+                        module_digest ← u.module_digest,
+                        unit_key ← u.canonical_key,
+                        sym_ctx_digest ← sym_ctx_digest,
+                        funcs ← slots[uid].built
+                    }
+                )
+            }
+            else {
+                cache.stats.uncacheable ← cache.stats.uncacheable + 1
+            }
+        }
+    }
+
     fn emit_function_decl(es.FnDecl fd) → void {
+        let fc.CachedFnBody ∪ none ? ← self.emit_function_decl_tracked(fd, -1, false)
+    }
+
+    fn emit_function_decl_tracked(es.FnDecl fd, int decl_idx, bool track_relocs) → fc.CachedFnBody ∪ none {
         self.select_unit(fd.unit_id)
         self.policy_names ← fd.policy_names
         self.policy_values ← fd.policy_values
         self.policy_key ← fd.policy_key
+        let int types_before ← self.mod.types.length()
+        let int imports_before ← self.mod.imports.length()
+        let int table_before ← self.mod.table_funcs.length()
+        let int closures_before ← self.pending_closures.length()
+        let int tramps_before ← self.pending_trampolines.length()
+        let int structs_before ← self.mod.structs.length()
         let pe.PairAnalysis pa ← pe.analyze_function_pairs(
             self.htree,
             self.type_nodes,
@@ -685,19 +812,54 @@ class WasmEmitter {
             fd.is_failable,
             pa
         )
+        st.track_str_relocs ← track_relocs
 
         eso.emit_fn_param_boxing(mut st, self.mod, fd.param_defs, fd.param_types, fd.param_ty_ids, 0)
 
         let int body_id ← fd.body_node
         self.emit_block(mut st, body_id)
 
-        if self.has_err() then return
+        if self.has_err() then return null
 
         if fd.ret_wasm_type ≢ 0 {
             st.op(binary.OP_UNREACHABLE)
         }
 
         let int ? ← self.mod.add_func(fd.type_idx, st.extra_locals, st.code)
+
+        if ¬track_relocs then return null
+
+        let bool uncacheable_mutation ← st.uses_indirect_call
+            or self.mod.types.length() ≢ types_before
+            or self.mod.imports.length() ≢ imports_before
+            or self.mod.table_funcs.length() ≢ table_before
+            or self.pending_closures.length() ≢ closures_before
+            or self.pending_trampolines.length() ≢ tramps_before
+            or self.mod.structs.length() ≢ structs_before
+
+        if uncacheable_mutation {
+            return null
+        }
+
+        mut list<fc.StrReloc> relocs ← []
+
+        for range 0 ‥ st.str_reloc_pos.length() let ri {
+            relocs.append(fc.StrReloc {
+                code_pos ← st.str_reloc_pos[ri],
+                old_leb_len ← st.str_reloc_len[ri],
+                text ← st.str_reloc_text[ri]
+            })
+        }
+
+        return fc.CachedFnBody {
+            decl_idx ← decl_idx,
+            def_id ← fd.def_id,
+            policy_key ← fd.policy_key,
+            type_idx ← fd.type_idx,
+            extra_locals ← st.extra_locals,
+            code ← st.code,
+            relocs ← relocs
+        }
     }
 
     fn emit_export_wrapper(es.FnDecl fd) → void {

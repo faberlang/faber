@@ -83,6 +83,7 @@ class UnitInfo {
     let string display_false
     let string display_none
     let string display_tuple
+    let string module_digest
 }
 
 @ public
@@ -115,7 +116,7 @@ fn read_display_token(sexp.Tree htree, int dt_node, int idx, string fallback) �
     return when tok.length() ≻ 0 then tok else fallback
 }
 
-fn make_unit_info(int unit_id, int tree_idx, string canonical_key, bool is_entry, bool is_local_module, sexp.Tree htree, int root_node, list<pkg.PackageEdge> local_edges) → UnitInfo {
+fn make_unit_info(int unit_id, int tree_idx, string canonical_key, bool is_entry, bool is_local_module, sexp.Tree htree, int root_node, list<pkg.PackageEdge> local_edges, string module_digest) → UnitInfo {
     let int mod_node ← hir.find_child_by_tag(htree, root_node, "module")
     let int mod_n ← hir.kid_count(htree, mod_node)
     let int items_node ← when mod_n ≽ 2 then hir.kid_at(htree, mod_node, 1) else -1
@@ -136,7 +137,7 @@ fn make_unit_info(int unit_id, int tree_idx, string canonical_key, bool is_entry
         type_kinds.append("")
     }
 
-    return UnitInfo { unit_id ← unit_id, tree_idx ← tree_idx, canonical_key ← canonical_key, is_entry ← is_entry, is_local_module ← is_local_module, root_node ← root_node, mod_node ← mod_node, items_node ← items_node, entry_node ← entry_node, resolver_node ← resolver_node, libraries_node ← libraries_node, type_nodes ← type_nodes, resolved_types ← resolved_types, type_kinds ← type_kinds, local_edges ← local_edges, console_defs ← [], ns_imports ← [], sel_imports ← [], fn_items ← [], const_items ← [], struct_items ← [], enum_items ← [], struct_aliases ← [], enum_aliases ← [], display_true ← display_true, display_false ← display_false, display_none ← display_none, display_tuple ← display_tuple }
+    return UnitInfo { unit_id ← unit_id, tree_idx ← tree_idx, canonical_key ← canonical_key, is_entry ← is_entry, is_local_module ← is_local_module, root_node ← root_node, mod_node ← mod_node, items_node ← items_node, entry_node ← entry_node, resolver_node ← resolver_node, libraries_node ← libraries_node, type_nodes ← type_nodes, resolved_types ← resolved_types, type_kinds ← type_kinds, local_edges ← local_edges, console_defs ← [], ns_imports ← [], sel_imports ← [], fn_items ← [], const_items ← [], struct_items ← [], enum_items ← [], struct_aliases ← [], enum_aliases ← [], display_true ← display_true, display_false ← display_false, display_none ← display_none, display_tuple ← display_tuple, module_digest ← module_digest }
 }
 
 fn find_unit_by_key(list<UnitInfo> units, string key) → int {
@@ -417,7 +418,7 @@ fn discover_unit_providers(sexp.Tree htree, UnitInfo parent, int pkg_count, mut 
 
         let bool is_local ← ¬ raw_key.contains(":")
         let int uid ← units.length()
-        units.append(make_unit_info(uid, parent.tree_idx, canon, false, is_local, htree, carriage, []))
+        units.append(make_unit_info(uid, parent.tree_idx, canon, false, is_local, htree, carriage, [], ""))
     }
 }
 
@@ -699,7 +700,7 @@ fn build_unit_graph(pkg.LoadedPackage loaded) → UnitGraph {
     let pkg.PackageUnit entry_pu ← loaded.units[loaded.entry_idx]
     let string entry_key ← hir.normalize_unit_key("", entry_pu.source)
     let bool is_package ← entry_pu.source.length() ≻ 0 or loaded.units.length() ≻ 1
-    units.append(make_unit_info(0, loaded.entry_idx, entry_key, true, true, trees[loaded.entry_idx], trees[loaded.entry_idx].root, entry_pu.local_edges))
+    units.append(make_unit_info(0, loaded.entry_idx, entry_key, true, true, trees[loaded.entry_idx], trees[loaded.entry_idx].root, entry_pu.local_edges, entry_pu.module_digest))
 
     for range 0 ‥ loaded.units.length() let i {
         if i ≡ loaded.entry_idx then continue
@@ -713,7 +714,7 @@ fn build_unit_graph(pkg.LoadedPackage loaded) → UnitGraph {
         }
 
         let int uid ← units.length()
-        units.append(make_unit_info(uid, i, ukey, false, true, trees[i], trees[i].root, pu.local_edges))
+        units.append(make_unit_info(uid, i, ukey, false, true, trees[i], trees[i].root, pu.local_edges, pu.module_digest))
     }
 
     let int initial_count ← units.length()

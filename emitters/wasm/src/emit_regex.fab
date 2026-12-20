@@ -67,6 +67,7 @@ fn emit_replace_loop(list<ug.UnitInfo> units, int cur_unit, mut es.FnState st, m
     st.op(binary.OP_I32_WRAP_I64)
     st.local_get(fn_loc)
     st.call(mod.imp_closure_fn)
+    st.uses_indirect_call ← true
     st.op(binary.OP_CALL_INDIRECT)
     binary.write_u32(mut st.code, type_idx)
     binary.write_u32(mut st.code, 0)
