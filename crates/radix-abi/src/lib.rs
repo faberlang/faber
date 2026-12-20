@@ -684,6 +684,42 @@ abi_string_family! {
         // `(ctx, route: ptr, args: ptr, fallback: i8) -> i8`: dispatch a `faber-leaf`
         // route and materialize its reply as a boolean byte (`0` or `1`).
         SYMBOL_PROVIDER_CALL_I1_OR = "__faber_rt_v1_provider_call_i1_or",
+        // Collection, text, format-spec, char-classification, and arena-box helpers for
+        // `radix-lir-lower` (appended after existing rows to preserve fingerprint order).
+        SYMBOL_ARENA_ALLOC = "__faber_rt_v1_arena_alloc",
+        SYMBOL_ARRAY_APPEND_IMM = "__faber_rt_v1_array_append_imm",
+        SYMBOL_ARRAY_REVERSE_IN_PLACE = "__faber_rt_v1_array_reverse_in_place",
+        SYMBOL_ARRAY_OPT_OUT = "__faber_rt_v1_array_opt_out",
+        SYMBOL_ARRAY_COMPARE = "__faber_rt_v1_array_compare",
+        SYMBOL_ARRAY_EQ = "__faber_rt_v1_array_eq",
+        SYMBOL_MAP_GET_OPT_OUT = "__faber_rt_v1_map_get_opt_out",
+        SYMBOL_TEXT_BYTE_LEN = "__faber_rt_v1_text_byte_len",
+        SYMBOL_TEXT_INDEX = "__faber_rt_v1_text_index",
+        SYMBOL_TEXT_INDEX_OPT = "__faber_rt_v1_text_index_opt",
+        SYMBOL_TEXT_SLICE_FROM = "__faber_rt_v1_text_slice_from",
+        SYMBOL_TEXT_SLICE_BYTES = "__faber_rt_v1_text_slice_bytes",
+        SYMBOL_TEXT_FIND = "__faber_rt_v1_text_find",
+        SYMBOL_TEXT_CMP = "__faber_rt_v1_text_cmp",
+        SYMBOL_TEXT_CHARS = "__faber_rt_v1_text_chars",
+        SYMBOL_TEXT_BYTES_LIST = "__faber_rt_v1_text_bytes_list",
+        SYMBOL_TEXT_WIDE = "__faber_rt_v1_text_wide",
+        SYMBOL_TEXT_PARSE_I64_STATUS = "__faber_rt_v1_text_parse_i64_status",
+        SYMBOL_TEXT_PARSE_U64_STATUS = "__faber_rt_v1_text_parse_u64_status",
+        SYMBOL_TEXT_PARSE_F64_STATUS = "__faber_rt_v1_text_parse_f64_status",
+        SYMBOL_FORMAT_INT_SPEC = "__faber_rt_v1_format_int_spec",
+        SYMBOL_FORMAT_FLOAT_SPEC = "__faber_rt_v1_format_float_spec",
+        SYMBOL_FORMAT_TEXT_SPEC = "__faber_rt_v1_format_text_spec",
+        SYMBOL_CHAR_CLASS = "__faber_rt_v1_char_class",
+        SYMBOL_READ_ALL = "__faber_rt_v1_read_all",
+        SYMBOL_POW_F64 = "__faber_rt_v1_pow_f64",
+        SYMBOL_TEXT_DUPLICATE = "__faber_rt_v1_text_duplicate",
+        SYMBOL_ARRAY_DUPLICATE = "__faber_rt_v1_array_duplicate",
+        SYMBOL_MAP_DUPLICATE = "__faber_rt_v1_map_duplicate",
+        SYMBOL_TEXT_FROM_BYTES = "__faber_rt_v1_text_from_bytes",
+        SYMBOL_BYTES_FROM_TEXT = "__faber_rt_v1_bytes_from_text",
+        SYMBOL_TEXT_FROM_ASCII = "__faber_rt_v1_text_from_ascii",
+        SYMBOL_ASCII_FROM_TEXT = "__faber_rt_v1_ascii_from_text",
+        SYMBOL_ARRAY_SUM_F64 = "__faber_rt_v1_array_sum_f64",
     }
 }
 

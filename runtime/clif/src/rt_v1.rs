@@ -79,9 +79,9 @@ pub struct RtArray {
 /// value tags alongside the underlying [`Map`].
 #[repr(C)]
 pub struct RtMap {
-    key_tag: i32,
-    val_tag: i32,
-    map: *mut Map,
+    pub(crate) key_tag: i32,
+    pub(crate) val_tag: i32,
+    pub(crate) map: *mut Map,
 }
 
 /// Map `radix_abi::VALUE_KIND_*` wire codes to `runtime/clif`'s internal `TAG_*`.
@@ -90,6 +90,13 @@ pub(crate) const fn value_kind_to_tag(value_kind: i32) -> i32 {
         1 => TAG_BOOL,
         5 | 13 => TAG_FLOAT32,
         6 => TAG_FLOAT,
+        // `VALUE_KIND_PTR` (7) carries opaque pointer-sized element words (boxed
+        // physical aggregates such as structs/enums/options/records/tuples, nested
+        // `RtArray`, `RtMap`, bytes, and channel handles). `runtime/clif`'s `List`
+        // and `Map` have no generic raw-pointer tag separate from integer words, so
+        // the address bits travel in `TAG_INT`; callers retain the semantic element
+        // layout in `radix-lir-lower` and never interpret these cells as numbers.
+        7 => TAG_INT,
         12 => TAG_U64,
         14 | 18 => TAG_TEXT,
         15 | 16 => TAG_OPT,
@@ -139,14 +146,14 @@ fn exit_with_formatted_trap(line: &str, code: i32) -> ! {
     std::process::exit(code);
 }
 
-unsafe fn ascii_bytes<'a>(ptr: *const u8) -> &'a [u8] {
+pub(crate) unsafe fn ascii_bytes<'a>(ptr: *const u8) -> &'a [u8] {
     if ptr.is_null() {
         return &[];
     }
     unsafe { CStr::from_ptr(ptr.cast::<c_char>()) }.to_bytes()
 }
 
-unsafe fn length_prefixed_bytes<'a>(handle: *const u8) -> &'a [u8] {
+pub(crate) unsafe fn length_prefixed_bytes<'a>(handle: *const u8) -> &'a [u8] {
     if handle.is_null() {
         return &[];
     }

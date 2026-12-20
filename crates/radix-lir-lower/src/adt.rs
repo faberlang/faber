@@ -152,22 +152,105 @@ impl FnLowerer<'_> {
                 }
             }
             MirAggregateFields::Ordered(items) => {
-                if items.len() != variant.fields.len() {
-                    return Err(refuse("aggregate-construct-variant-arity", &self.name));
+                let mut field_idx = 0usize;
+                for item in items {
+                    match item {
+                        MirAggregateItem::Operand(op) => {
+                            let Some(field) = variant.fields.get(field_idx) else {
+                                return Err(refuse(
+                                    "aggregate-construct-variant-arity",
+                                    &self.name,
+                                ));
+                            };
+                            let val =
+                                self.lower_typed_operand(op, cursor, completed, Some(&field.repr))?;
+                            self.store_into_offset(
+                                target_addr,
+                                field.offset,
+                                &field.repr,
+                                val,
+                                cursor,
+                                completed,
+                            )?;
+                            field_idx += 1;
+                        }
+                        MirAggregateItem::Spread(op) => {
+                            let spread = self.lower_typed_operand(op, cursor, completed, None)?;
+                            let LoweredValue::Physical {
+                                addr: src_addr,
+                                layout: src_layout,
+                                ..
+                            } = spread
+                            else {
+                                return Err(refuse("variant-spread", &self.name));
+                            };
+                            match src_layout.kind {
+                                AggregateLayoutKind::Tuple(members) => {
+                                    for member in members {
+                                        let Some(field) = variant.fields.get(field_idx) else {
+                                            return Err(refuse(
+                                                "aggregate-construct-variant-arity",
+                                                &self.name,
+                                            ));
+                                        };
+                                        let m_addr = self.emit_ptr_offset(
+                                            &mut cursor.insts,
+                                            src_addr,
+                                            member.offset,
+                                        );
+                                        let val = self.load_from_addr(
+                                            &mut cursor.insts,
+                                            m_addr,
+                                            &member.repr,
+                                        );
+                                        self.store_into_offset(
+                                            target_addr,
+                                            field.offset,
+                                            &field.repr,
+                                            val,
+                                            cursor,
+                                            completed,
+                                        )?;
+                                        field_idx += 1;
+                                    }
+                                }
+                                AggregateLayoutKind::Struct { fields, .. }
+                                | AggregateLayoutKind::Record(fields) => {
+                                    for sf in fields {
+                                        let Some(field) = variant.fields.get(field_idx) else {
+                                            return Err(refuse(
+                                                "aggregate-construct-variant-arity",
+                                                &self.name,
+                                            ));
+                                        };
+                                        let f_addr = self.emit_ptr_offset(
+                                            &mut cursor.insts,
+                                            src_addr,
+                                            sf.offset,
+                                        );
+                                        let val = self.load_from_addr(
+                                            &mut cursor.insts,
+                                            f_addr,
+                                            &sf.repr,
+                                        );
+                                        self.store_into_offset(
+                                            target_addr,
+                                            field.offset,
+                                            &field.repr,
+                                            val,
+                                            cursor,
+                                            completed,
+                                        )?;
+                                        field_idx += 1;
+                                    }
+                                }
+                                _ => return Err(refuse("variant-spread", &self.name)),
+                            }
+                        }
+                    }
                 }
-                for (item, field) in items.iter().zip(&variant.fields) {
-                    let MirAggregateItem::Operand(op) = item else {
-                        return Err(refuse("variant-spread", &self.name));
-                    };
-                    let val = self.lower_typed_operand(op, cursor, completed, Some(&field.repr))?;
-                    self.store_into_offset(
-                        target_addr,
-                        field.offset,
-                        &field.repr,
-                        val,
-                        cursor,
-                        completed,
-                    )?;
+                if field_idx != variant.fields.len() {
+                    return Err(refuse("aggregate-construct-variant-arity", &self.name));
                 }
             }
             MirAggregateFields::Keyed(_) => {
@@ -396,12 +479,7 @@ impl FnLowerer<'_> {
                         (
                             MirProjection::Index(_) | MirProjection::ProvenIndex(_),
                             ValueRepr::RuntimeArray(info),
-                        ) => match info.elem {
-                            crate::layout::RuntimeArrayElem::Scalar(s) => ValueRepr::Scalar(s),
-                            crate::layout::RuntimeArrayElem::Handle(kind) => {
-                                ValueRepr::Handle(kind)
-                            }
-                        },
+                        ) => *info.elem,
                         _ => return None,
                     };
                 }
@@ -416,7 +494,7 @@ impl FnLowerer<'_> {
             LocalStorage::Nil => ValueRepr::Nil,
             LocalStorage::Scalar { info, .. } => ValueRepr::Scalar(*info),
             LocalStorage::Physical { layout, .. } => ValueRepr::Physical(layout.clone()),
-            LocalStorage::RuntimeArray { info, .. } => ValueRepr::RuntimeArray(*info),
+            LocalStorage::RuntimeArray { info, .. } => ValueRepr::RuntimeArray(info.clone()),
             LocalStorage::Handle { kind, .. } => ValueRepr::Handle(*kind),
         }
     }

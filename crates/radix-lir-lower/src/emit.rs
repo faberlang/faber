@@ -729,6 +729,28 @@ impl FnLowerer<'_> {
                 cursor,
                 completed,
             ),
+            MirIntrinsic::ReadAll => self.lower_read_all(destination, cursor, completed),
+            MirIntrinsic::CharClassification(kind) => {
+                self.lower_char_classification(destination, *kind, &call.args, cursor, completed)
+            }
+            MirIntrinsic::TextBytesView => {
+                self.lower_text_bytes_view(destination, &call.args, cursor, completed)
+            }
+            MirIntrinsic::Duplicate => {
+                self.lower_duplicate(destination, &call.args, cursor, completed)
+            }
+            MirIntrinsic::Pow => self.lower_pow(destination, &call.args, cursor, completed),
+            MirIntrinsic::WordBit(op) => self.lower_word_bit(
+                destination,
+                *op,
+                call.return_ty,
+                &call.args,
+                cursor,
+                completed,
+            ),
+            MirIntrinsic::ShapedCompare(cmp) => {
+                self.lower_shaped_compare(destination, cmp, &call.args, cursor, completed)
+            }
             other => Err(refuse(intrinsic_family(other), &self.name)),
         }
     }
@@ -766,6 +788,9 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        if self.try_lower_extended_convert(destination, conv, args, cursor, completed)? {
+            return Ok(());
+        }
         if self.try_lower_handle_convert(destination, conv, args, cursor, completed)? {
             return Ok(());
         }
