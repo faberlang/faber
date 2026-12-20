@@ -1676,3 +1676,128 @@ fn device_demand_driver_persists_hits_and_fails_closed_on_policy_and_corruption(
         ExactHitLookup::Miss { .. }
     ));
 }
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn single_module_exact_miss_skips_frontend_skip_and_pre_encode_reuse() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let pkg = temp_dir.path().join("single_pkg");
+    let src = pkg.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"single-pkg\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("main.fab"),
+        "@ public\nfn compute(int x) → int {\n    return x + 1\n}\n",
+    )
+    .unwrap();
+
+    let pkg_str = pkg.to_str().unwrap();
+    let caps = sample_caps(true, true, false, radix_hir_fhir::SCHEMA_VERSION);
+    let cold_session =
+        TransportReuseSession::open(pkg_str, PackageRouteKind::Emit, &caps, None).expect("session");
+    assert!(!cold_session.can_attempt_reuse_for_package(1));
+    assert!(!cold_session.can_attempt_reuse_for_package(8));
+
+    let pre = snapshot_pre_prepare(pkg_str, PackageRouteKind::Emit, &caps, None).expect("pre");
+    let mut capture = PreparedCacheCapture::empty_placeholder();
+    capture.policy_digest = pre.initial_policy.compute_digest().ok();
+    let mut reuse_session =
+        TransportReuseSession::open(pkg_str, PackageRouteKind::Emit, &caps, None).expect("session");
+    let temp = super::super::emitter_package::prepare_with_options_and_preflight_and_cache(
+        pkg_str,
+        None,
+        true,
+        caps.host_float_widen,
+        false,
+        None,
+        None,
+        None,
+        false,
+        "wasm",
+        caps.supports_rational,
+        super::super::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+        super::super::emitter_package::PackageHirLayout::Compact,
+        None,
+        Some(&mut capture),
+        Some(&mut reuse_session),
+    )
+    .unwrap();
+    let single_pass_digest = capture.modules[0]
+        .transport_reuse
+        .as_ref()
+        .and_then(radix::program::ir_cache::TransportReuseEvidence::verified_digest)
+        .expect("single-pass digest populated")
+        .as_str()
+        .to_owned();
+    finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
+    publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    )
+    .expect("publish single-file package");
+
+    let warm_session =
+        TransportReuseSession::open(pkg_str, PackageRouteKind::Emit, &caps, None).expect("session");
+    assert!(!warm_session.can_attempt_reuse_for_package(1));
+    assert!(warm_session.can_attempt_reuse_for_package(2));
+
+    // Confirm single-pass digest matches the standalone `compute_module_evidence` digest verbatim.
+    let config = build_analysis_config(Path::new(pkg_str), None);
+    let pkg_analyzed = radix::program::analyze::analyze_package(
+        &config,
+        Path::new(pkg_str),
+        &faber_cli::package::faber_analysis_seams(),
+    )
+    .expect("analyze single-file pkg");
+    let (_id, node) = pkg_analyzed.nodes.iter().next().expect("sole module");
+    let mut cmp_session =
+        TransportReuseSession::open(pkg_str, PackageRouteKind::Emit, &caps, None).expect("session");
+    let direct_ev = cmp_session
+        .compute_module_evidence(
+            "src/main.fab",
+            &node.analysis,
+            &BTreeSet::new(),
+            BTreeMap::new(),
+            Vec::new(),
+        )
+        .expect("direct evidence");
+    assert_eq!(
+        direct_ev.verified_digest().expect("direct digest").as_str(),
+        single_pass_digest
+    );
+
+    // Edit the sole file and verify `try_analyze_with_frontend_skip_after_exact_miss`
+    // short-circuits immediately with zero analyzed modules.
+    std::fs::write(
+        src.join("main.fab"),
+        "@ public\nfn compute(int x) → int {\n    return x + 2\n}\n",
+    )
+    .unwrap();
+    let ctx = ExactHitContext {
+        input: pkg_str,
+        target: "wasm",
+        route: PackageRouteKind::Emit,
+        package_mode: true,
+        caps: &caps,
+        library_home: None,
+        build_output: None,
+        browser_output: None,
+    };
+    let (res, report) = phase_counts::capture("emit", "wasm", || {
+        try_analyze_with_frontend_skip_after_exact_miss(&ctx).unwrap()
+    });
+    assert!(matches!(
+        res,
+        FrontendSkipLookup::Fallback { ref reason }
+            if reason == "single-module package cannot skip on exact miss"
+    ));
+    assert_eq!(report.preflight.modules_analyzed, 0);
+    assert_eq!(report.preflight.analyses, 0);
+}

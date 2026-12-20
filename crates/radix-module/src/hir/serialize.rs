@@ -222,6 +222,74 @@ pub fn own_module_wire_digest(
         .map_err(|error| error.to_string())
 }
 
+/// Compute the exact same SHA-256 hex digest as [`own_module_wire_digest`] directly from an
+/// already-built pre-widening [`HirArtifact`] without cloning the module or its provider units.
+///
+/// Temporarily clears `analysis_stamp`, `source_identity.content_hash`, and `provider_units` while
+/// streaming through `postcard` into `handroll::Sha256`, then restores all three fields verbatim.
+///
+/// # Errors
+///
+/// Returns an error string if postcard serialization fails.
+pub fn own_module_wire_digest_from_artifact(artifact: &mut HirArtifact) -> Result<String, String> {
+    let saved_stamp = artifact.analysis_stamp;
+    let saved_content_hash = std::mem::take(&mut artifact.source_identity.content_hash);
+    let saved_providers = std::mem::take(&mut artifact.provider_units);
+    artifact.analysis_stamp = 0;
+    let result = postcard::serialize_with_flavor(artifact, Sha256Flavor::new(OWN_MODULE_WIRE_DIGEST_DOMAIN_V1))
+        .map_err(|error| error.to_string());
+    artifact.analysis_stamp = saved_stamp;
+    artifact.source_identity.content_hash = saved_content_hash;
+    artifact.provider_units = saved_providers;
+    result
+}
+
+/// Compute the exact same SHA-256 hex digest as [`provider_closure_wire_digest`] directly from an
+/// already-filtered wire provider map (`HirArtifact::provider_units`) without cloning or relocking
+/// carried provider arenas.
+///
+/// # Errors
+///
+/// Returns an error string if postcard serialization of any retained provider unit fails.
+pub fn provider_closure_wire_digest_from_wire(
+    units: &mut BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire>,
+) -> Result<String, String> {
+    let mut hasher = handroll::Sha256::new();
+    hasher.update(PROVIDER_CLOSURE_WIRE_DIGEST_DOMAIN_V1);
+    for (import_path, entry) in units.iter_mut() {
+        match entry {
+            radix_hir_fhir::ProviderCarriageEntryWire::Failed { message } => {
+                hasher.update(&[0]);
+                hasher.update(&(import_path.len() as u64).to_be_bytes());
+                hasher.update(import_path.as_bytes());
+                hasher.update(&(message.len() as u64).to_be_bytes());
+                hasher.update(message.as_bytes());
+            }
+            radix_hir_fhir::ProviderCarriageEntryWire::Unit(unit) => {
+                let mut saved_nested = std::mem::take(&mut unit.nested);
+                let nested_digest = provider_closure_wire_digest_from_wire(&mut saved_nested)?;
+                let flavor = Sha256Flavor::new(PROVIDER_UNIT_WIRE_DIGEST_DOMAIN_V1);
+                let own_res = postcard::serialize_with_flavor(&**unit, flavor).map_err(|error| error.to_string());
+                unit.nested = saved_nested;
+                let own_digest = own_res?;
+                let mut combined = handroll::Sha256::new();
+                combined.update(PROVIDER_UNIT_WIRE_DIGEST_DOMAIN_V1);
+                combined.update(&(own_digest.len() as u64).to_be_bytes());
+                combined.update(own_digest.as_bytes());
+                combined.update(&(nested_digest.len() as u64).to_be_bytes());
+                combined.update(nested_digest.as_bytes());
+                let unit_digest = combined.finalize_hex();
+                hasher.update(&[1]);
+                hasher.update(&(import_path.len() as u64).to_be_bytes());
+                hasher.update(import_path.as_bytes());
+                hasher.update(&(unit_digest.len() as u64).to_be_bytes());
+                hasher.update(unit_digest.as_bytes());
+            }
+        }
+    }
+    Ok(hasher.finalize_hex())
+}
+
 /// Compute a deterministic SHA-256 hex digest over the exact retained provider
 /// payload closure that would be serialized for `view` under
 /// `omitted_top_level`.
