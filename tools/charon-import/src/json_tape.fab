@@ -922,10 +922,17 @@ fn decode_raw_slice(JsonTape t, int s, int e, bool allow_escape) → string {
         }
     }
 
-    if ¬ has_esc and t.is_ascii then return t.src.slice(s, e) ⊥ ""
-
     mut list<b8> out ← []
     mut int pos ← s
+
+    if ¬ has_esc {
+        for ∞ while pos ≺ e {
+            out.append(bv[pos])
+            pos ↑
+        }
+
+        return out ↦ string ⊥ ""
+    }
 
     for ∞ while pos ≺ e {
         let int b ← byte_at(bv, pos)
@@ -1121,6 +1128,44 @@ fn arr_get(JsonTape t, int arr_id, int idx) → int {
     }
 
     return cur
+}
+
+@ public
+fn key_is(JsonTape t, int key_id, string target) → bool {
+    if key_id ≺ 0 or key_id ≽ t.len or t.kind[key_id] ≢ K_STR then return false
+
+    ref list<b8> bv ← t.src.bytes()
+    return key_bytes_eq(bv, t.a[key_id], t.b[key_id], target)
+}
+
+@ public
+fn key_len(JsonTape t, int key_id) → int {
+    if key_id ≺ 0 or key_id ≽ t.len or t.kind[key_id] ≢ K_STR then return -1
+
+    return t.b[key_id] - t.a[key_id]
+}
+
+@ public
+fn obj_first_key_id(JsonTape t, int obj_id) → int {
+    if ¬ is_obj(t, obj_id) then return -1
+
+    return t.a[obj_id]
+}
+
+@ public
+fn obj_pair_val(JsonTape t, int key_id) → int {
+    if key_id ≺ 0 or key_id ≽ t.len then return -1
+
+    return t.next[key_id]
+}
+
+@ public
+fn obj_pair_next(JsonTape t, int key_id) → int {
+    let int val_id ← obj_pair_val(t, key_id)
+
+    if val_id ≺ 0 or val_id ≽ t.len then return -1
+
+    return t.next[val_id]
 }
 
 @ public

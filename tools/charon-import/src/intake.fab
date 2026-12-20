@@ -2838,32 +2838,36 @@ fn scan_ref_bytes(mut ScanCtx ctx, ref list<b8> raw) → void {
         }
 
         if ctx.direct_slice and prev_cap ≢ CAP_NONE and ctx.cap_mode ≡ CAP_NONE {
-            let int end_pos ← when ctx.cap_end ≻ ctx.cap_start then ctx.cap_end else fast_add(byte_pos, 1)
-            let string text ← slice_ref_string(raw, ctx.cap_start, end_pos)
+            let int start_pos ← ctx.cap_start
+            let int end_pos ← when ctx.cap_end ≻ start_pos then ctx.cap_end else fast_add(byte_pos, 1)
             ctx.cap_start ← -1
             ctx.cap_end ← -1
 
-            if prev_cap ≡ CAP_TARGET_INFO {
-                ctx.target_info_json ← text
-            }
-            elif prev_cap ≡ CAP_RUNTIME_CHECKS {
-                ctx.runtime_checks_json ← text
-            }
-            elif prev_cap ≡ CAP_FILES {
-                ctx.files_json ← text
-            }
-            elif prev_cap ≡ CAP_SHORT_NAME_VAL {
-                let string ? ← dedup.register_raw_name_json(mut ctx.dedup_tbl, text)
+            if prev_cap ≡ CAP_SHORT_NAME_VAL {
+                let string ? ← dedup.register_raw_name_ref(mut ctx.dedup_tbl, raw, start_pos, end_pos)
             }
             elif prev_cap ≡ CAP_DECL_NAME {
-                ctx.pending.name_path ← dedup.register_raw_name_json(mut ctx.dedup_tbl, text)
+                ctx.pending.name_path ← dedup.register_raw_name_ref(mut ctx.dedup_tbl, raw, start_pos, end_pos)
             }
-            elif prev_cap ≡ CAP_SELECTED_BODY {
-                if ctx.cap_body_id.length() ≻ 0 and text.length() ≼ ctx.max_captured_body_bytes {
-                    ctx.captured_bodies[ctx.cap_body_id] ← text
-                }
+            else {
+                let string text ← slice_ref_string(raw, start_pos, end_pos)
 
-                ctx.cap_body_id ← ""
+                if prev_cap ≡ CAP_TARGET_INFO {
+                    ctx.target_info_json ← text
+                }
+                elif prev_cap ≡ CAP_RUNTIME_CHECKS {
+                    ctx.runtime_checks_json ← text
+                }
+                elif prev_cap ≡ CAP_FILES {
+                    ctx.files_json ← text
+                }
+                elif prev_cap ≡ CAP_SELECTED_BODY {
+                    if ctx.cap_body_id.length() ≻ 0 and text.length() ≼ ctx.max_captured_body_bytes {
+                        ctx.captured_bodies[ctx.cap_body_id] ← text
+                    }
+
+                    ctx.cap_body_id ← ""
+                }
             }
         }
 

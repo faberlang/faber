@@ -335,13 +335,13 @@ fn indent_str(int level) → string {
 
     if level ≡ 6 then return "                        "
 
-    mut string s ← "                        "
+    mut list<string> parts ← ["                        "]
 
     for exclusive level - 6 {
-        s ← s + "    "
+        parts.append("    ")
     }
 
-    return s
+    return parts.join("")
 }
 
 fn add_unique_int(mut list<int> items, int v) → void {

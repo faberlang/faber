@@ -696,7 +696,7 @@ fn mappings_to_value(EmitRequest req) → value {
     return mappings ↦ value
 }
 
-fn boundaries_summary_to_value(EmitRequest req) → value {
+fn boundaries_summary_to_value(EmitRequest req, value reach_val) → value {
     let boundary.BoundarySet ∪ none bs ← req.boundaries
 
     if (bs ≡ null or ¬ bs.active) and req.reach_graph.boundary_refs.length() ≡ 0 then return null
@@ -718,12 +718,33 @@ fn boundaries_summary_to_value(EmitRequest req) → value {
         obj["manifests"] ← value.get(boundary.boundary_set_to_value(boundary.empty_boundary_set()), "manifests")
     }
 
-    obj["bound_refs"] ← value.get(reach.reach_to_value(req.reach_graph), "boundary_refs")
+    obj["bound_refs"] ← value.get(reach_val, "boundary_refs")
     return obj ↦ value
+}
+
+fn boundary_refs_only_value(reach.ReachGraph graph) → value {
+    mut map<string, value> wrap ← empty
+    mut list<value> out ← []
+
+    for from graph.boundary_refs let br {
+        mut map<string, value> row ← empty
+        row["typed_id"] ← br.typed_id ↦ value
+        row["kind"] ← br.kind ↦ value
+        row["rust_path"] ← br.rust_path ↦ value
+        row["mapped"] ← br.mapped ↦ value
+        row["faber_module"] ← opt_str_value(br.faber_module)
+        row["faber_symbol"] ← opt_str_value(br.faber_symbol)
+        row["manifest_sha256"] ← opt_str_value(br.manifest_sha256)
+        out.append(row ↦ value)
+    }
+
+    wrap["boundary_refs"] ← out ↦ value
+    return wrap ↦ value
 }
 
 @ public
 fn build_import_report_value(EmitRequest req, list<GeneratedFileDigest> file_digests) → value {
+    let value reach_val ← reach.reach_to_value(req.reach_graph)
     mut map<string, value> report ← empty
     report["schema_version"] ← REPORT_SCHEMA_VERSION ↦ value
     report["package"] ← package_meta_to_value(req)
@@ -732,8 +753,8 @@ fn build_import_report_value(EmitRequest req, list<GeneratedFileDigest> file_dig
     report["exported_names"] ← str_list_to_value(collect_exported_names(req.item_names))
     report["tool_settings"] ← tool_settings_to_value(req.tool_settings)
     report["mappings"] ← mappings_to_value(req)
-    report["boundaries"] ← boundaries_summary_to_value(req)
-    report["dependencies"] ← reach.reach_to_value(req.reach_graph)
+    report["boundaries"] ← boundaries_summary_to_value(req, reach_val)
+    report["dependencies"] ← reach_val
     report["unresolved_items"] ← unresolved_items_to_value(req.reach_graph)
     let admit.AdmissionReport ∪ none adm ← req.admission_report
     report["admission"] ← when adm ≢ null then admit.admission_to_value(adm) else null
@@ -741,15 +762,172 @@ fn build_import_report_value(EmitRequest req, list<GeneratedFileDigest> file_dig
     return report ↦ value
 }
 
+fn json_hex_byte(int n) → b8 {
+    if n ≺ 10 then return ((48 + n) ↦ u8 ⊥ 0) ↦ b8
+
+    return ((87 + n) ↦ u8 ⊥ 0) ↦ b8
+}
+
+fn to_b8(int n) → b8 {
+    return (n ↦ u8 ⊥ 0) ↦ b8
+}
+
+fn append_json_string(mut list<string> out, string s) → void {
+    ref list<b8> bv ← s.bytes()
+    let int n ← bv.length()
+    mut bool needs_esc ← false
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int b ← (bv[i] ↦ u8) ↦ int
+
+        if b ≡ 34 or b ≡ 92 or b ≺ 32 {
+            needs_esc ← true
+            break
+        }
+
+        i ↑
+    }
+
+    if ¬ needs_esc {
+        out.append("\"")
+        out.append(s)
+        out.append("\"")
+        return
+    }
+
+    out.append("\"")
+    mut list<b8> buf ← []
+    mut int j ← 0
+
+    for ∞ while j ≺ n {
+        let int b ← (bv[j] ↦ u8) ↦ int
+
+        if b ≡ 34 {
+            buf.append(to_b8(92))
+            buf.append(to_b8(34))
+        }
+        elif b ≡ 92 {
+            buf.append(to_b8(92))
+            buf.append(to_b8(92))
+        }
+        elif b ≡ 8 {
+            buf.append(to_b8(92))
+            buf.append(to_b8(98))
+        }
+        elif b ≡ 12 {
+            buf.append(to_b8(92))
+            buf.append(to_b8(102))
+        }
+        elif b ≡ 10 {
+            buf.append(to_b8(92))
+            buf.append(to_b8(110))
+        }
+        elif b ≡ 13 {
+            buf.append(to_b8(92))
+            buf.append(to_b8(114))
+        }
+        elif b ≡ 9 {
+            buf.append(to_b8(92))
+            buf.append(to_b8(116))
+        }
+        elif b ≺ 32 {
+            buf.append(to_b8(92))
+            buf.append(to_b8(117))
+            buf.append(to_b8(48))
+            buf.append(to_b8(48))
+            buf.append(json_hex_byte(b / 16))
+            buf.append(json_hex_byte(b % 16))
+        }
+        else {
+            buf.append(bv[j])
+        }
+
+        j ↑
+    }
+
+    out.append(buf ↦ string ⊥ "")
+    out.append("\"")
+}
+
+fn append_json_value(mut list<string> out, value v) → void {
+    if v ⊨ none {
+        out.append("null")
+        return
+    }
+
+    if v ⊨ bool {
+        out.append(when (v ↦ bool ⊥ false) then "true" else "false")
+        return
+    }
+
+    if v ⊨ int {
+        out.append("§"(v ↦ int ⊥ 0))
+        return
+    }
+
+    if v ⊨ string {
+        append_json_string(mut out, v ↦ string ⊥ "")
+        return
+    }
+
+    if v ⊨ list<value> {
+        let list<value> items ← v ↦ list<value> ⊥ []
+        out.append("[")
+        mut int i ← 0
+
+        for from items let item {
+            if i ≻ 0 {
+                out.append(",")
+            }
+
+            append_json_value(mut out, item)
+            i ↑
+        }
+
+        out.append("]")
+        return
+    }
+
+    if v ⊨ map<string, value> {
+        let map<string, value> m ← v ↦ map<string, value> ⊥ empty
+        mut list<string> ks ← []
+
+        for from m.keys() let k {
+            ks.append(k)
+        }
+
+        let list<string> sorted ← sort_strings(ks)
+        out.append("{")
+        mut int i ← 0
+
+        for from sorted let k {
+            if i ≻ 0 {
+                out.append(",")
+            }
+
+            append_json_string(mut out, k)
+            out.append(":")
+            append_json_value(mut out, m[k])
+            i ↑
+        }
+
+        out.append("}")
+        return
+    }
+
+    out.append("§"(v))
+}
+
+fn stringify_value_fast(value root) → string {
+    mut list<string> out ← []
+    append_json_value(mut out, root)
+    return out.join("")
+}
+
 @ public
 fn build_import_report_json(EmitRequest req, list<GeneratedFileDigest> file_digests) → string {
-    do {
-        let json doc ↤ build_import_report_value(req, file_digests)
-        return json_codec.stringify(doc)
-    }
-    catch err {
-        panic "charon-import: failed to serialize import report JSON: §"(err)
-    }
+    return stringify_value_fast(build_import_report_value(req, file_digests))
 }
 
 fn inventory_files_to_value(EmitRequest req, list<GeneratedFileDigest> file_digests) → value {
@@ -801,7 +979,7 @@ fn build_inventory_value(EmitRequest req, list<GeneratedFileDigest> file_digests
     root["files"] ← inventory_files_to_value(req, file_digests)
     root["review_flags"] ← empty_flags ↦ value
     root["requires_review"] ← false ↦ value
-    root["boundaries"] ← boundaries_summary_to_value(req)
+    root["boundaries"] ← boundaries_summary_to_value(req, boundary_refs_only_value(req.reach_graph))
     let adapter.AdapterResolutionReport ∪ none adp ← req.adapter_report
     root["adapters"] ← when adp ≢ null then adapter.adapter_report_to_value(adp) else null
     return root ↦ value
@@ -809,13 +987,7 @@ fn build_inventory_value(EmitRequest req, list<GeneratedFileDigest> file_digests
 
 @ public
 fn build_inventory_json(EmitRequest req, list<GeneratedFileDigest> file_digests) → string {
-    do {
-        let json doc ↤ build_inventory_value(req, file_digests)
-        return json_codec.stringify(doc)
-    }
-    catch err {
-        panic "charon-import: failed to serialize inventory JSON: §"(err)
-    }
+    return stringify_value_fast(build_inventory_value(req, file_digests))
 }
 
 fn emit_failure(string package_name, string dest, string stage, string reason, string message, int exit_code) → EmitResult {
@@ -1083,13 +1255,13 @@ fn emit_verified_package(EmitRequest req) → EmitResult {
     do {
         if req.extra_files.length() ≻ 0 {
             for from req.extra_files let ef {
-                let string fmt_txt ← fs.read_file<string>(fs.join([loc.stage_dir, ef.rel_path]))
-                final_digests.append(GeneratedFileDigest { path ← ef.rel_path, byte_length ← utf8_byte_length(fmt_txt), sha256 ← sha256_hex_text(fmt_txt) })
+                let string staged_p ← fs.join([loc.stage_dir, ef.rel_path])
+                final_digests.append(GeneratedFileDigest { path ← ef.rel_path, byte_length ← fs.stat(staged_p).byte_length, sha256 ← fs.digest_file(staged_p) })
             }
         }
         else {
-            let string fmt_txt ← fs.read_file<string>(fs.join([loc.stage_dir, GENERATED_REL]))
-            final_digests.append(GeneratedFileDigest { path ← GENERATED_REL, byte_length ← utf8_byte_length(fmt_txt), sha256 ← sha256_hex_text(fmt_txt) })
+            let string staged_p ← fs.join([loc.stage_dir, GENERATED_REL])
+            final_digests.append(GeneratedFileDigest { path ← GENERATED_REL, byte_length ← fs.stat(staged_p).byte_length, sha256 ← fs.digest_file(staged_p) })
         }
     }
     catch read_err {
@@ -1099,11 +1271,13 @@ fn emit_verified_package(EmitRequest req) → EmitResult {
     let list<GeneratedFileDigest> sorted_final ← sort_file_digests(final_digests)
     let string final_report_json ← build_import_report_json(req, sorted_final)
     let string final_inv_json ← build_inventory_json(req, sorted_final)
-    let string final_report_sha ← sha256_hex_text(final_report_json)
+    mut string final_report_sha ← ""
 
     do {
-        fs.write_file(fs.join([loc.stage_dir, REPORT_FILE_NAME]), final_report_json)
+        let string staged_report_path ← fs.join([loc.stage_dir, REPORT_FILE_NAME])
+        fs.write_file(staged_report_path, final_report_json)
         fs.write_file(fs.join([loc.stage_dir, INVENTORY_FILE_NAME]), final_inv_json)
+        final_report_sha ← fs.digest_file(staged_report_path)
     }
     catch rw_err {
         let _ ? ← rw_err
