@@ -1008,6 +1008,9 @@ impl FnLowerer<'_> {
                 )
             }
             MirCollectionOp::Sum => {
+                if elem_repr.as_ref().is_some_and(Self::is_opaque_ptr_elem) {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                }
                 let is_float = matches!(elem_repr, Some(ValueRepr::Scalar(s)) if s.ty.is_float());
                 if is_float {
                     let imp = self.imports.array_sum_f64();
@@ -1103,6 +1106,11 @@ impl FnLowerer<'_> {
             | MirCollectionOp::RemoveLast
             | MirCollectionOp::ArgMax
             | MirCollectionOp::ArgMin => {
+                if matches!(op, MirCollectionOp::ArgMax | MirCollectionOp::ArgMin)
+                    && elem_repr.as_ref().is_some_and(Self::is_opaque_ptr_elem)
+                {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                }
                 let mode = match op {
                     MirCollectionOp::First => RT_ARRAY_OPT_FIRST,
                     MirCollectionOp::Last => RT_ARRAY_OPT_LAST,
