@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "genus_decl", "func_modifier"]
+category = "function"
+canonical = false
+summary = "An arena method cannot alias its parent-owned receiver through a container."
+syntax = "fn via_tuple() arena → void"
+related = ["genus"]
+no_expected = "rejects"
+diagnostics = ["E1972"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Counter {
+    mut int n
+
+    fn via_tuple() arena → void {
+        let tuple<Counter, int> pair ← tuple<Counter, int> [self, 0]
+        pair[0].n ← 1
+    }
+}
+
+main {}
