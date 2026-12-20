@@ -1,0 +1,240 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end differential verification for global_decls & Read/Global lowering (Issue #660).
+# Stages `tools/charon-import/src/*.fab` into a temp dir to avoid parent imports (E0570),
+# lowers `fixtures/charon/globals/globals.llbc.json`, verifies:
+#   1. Negative controls (`COUNTER`, `ATOMIC_FLAG`, `EXT_VAL`) fail closed with exact reasons.
+#   2. Strict mode fails closed when negative controls are present.
+#   3. Non-strict mode lowers all immutable globals & consumer functions into standalone Faber.
+#   4. Generated `.fab` passes `faber check --lower` and `faber format --check`.
+#   5. Native Faber CLIF binary matches live `rustc -C overflow-checks=yes` line-for-line
+#      across scalars, `&str` (escapes & Unicode), fixed arrays, struct lookup table,
+#      and `calendar_century_year`.
+#   6. Out-of-bounds lookup traps non-zero in both native Faber CLIF and live `rustc`.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+fn die(string msg) → never {
+    do {
+        console.warn_line("FAIL lower_globals_test: §"(msg))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(1)
+}
+
+fn cleanup_dir(string dir) → void {
+    do {
+        if fs.exists(dir) then fs.remove_tree(dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn run_capture(list<string> argv, string cwd) → value {
+    do {
+        let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd }
+        return process.capture_with(argv, opts)
+    }
+    catch err {
+        die("failed to run §: §"(argv.join(" "), err))
+    }
+}
+
+fn stage_sources(string src_dir, string stage_dir) → void {
+    do {
+        fs.create_dir(stage_dir)
+        let list<string> entries ← fs.list_dir(src_dir)
+
+        for from entries let name {
+            if name.ends_with(".fab") {
+                let string src_file ← fs.join([src_dir, name])
+                let string dst_file ← fs.join([stage_dir, name])
+                let string text ← fs.read_file<string>(src_file)
+                fs.write_file(dst_file, text)
+            }
+        }
+    }
+    catch err {
+        die("failed to stage sources: §"(err))
+    }
+}
+
+fn driver_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:fs"↵import from "norma:json" let json_codec↵import from "norma:process"↵import from "norma:value"↵import from "./lower_globals"↵↵fn fail(string msg) → never {↵    do {↵        console.warn_line("DRIVER FAIL: §"(msg))↵    }↵    catch err {↵        let _ ? ← err↵    }↵    process.exit_process(1)↵}↵↵main {↵    let list<string> args ← process.argv()↵    if args.length() ≺ 2 then fail("driver expects: <llbc_path> <out_fab>")↵    let string llbc_path ← args[0]↵    let string out_fab ← args[1]↵↵    mut value tree ← null↵    do {↵        let string raw ← fs.read_file<string>(llbc_path)↵        let json doc ← json_codec.parse(raw)↵        let value t ↤ doc↵        tree ← t↵    }↵    catch err {↵        fail("failed to load LLBC: §"(err))↵    }↵↵    # 1. Negative controls must fail closed with exact reasons↵    let lower_globals.GlobalLowerResult r_mut ← lower_globals.admit_global_by_name(tree, "COUNTER")↵    if r_mut.ok or r_mut.error ≡ null or r_mut.error!reason ≢ lower_globals.REASON_MUTABLE_STATIC {↵        fail("COUNTER did not fail closed with mutable_static")↵    }↵↵    let lower_globals.GlobalLowerResult r_atom ← lower_globals.admit_global_by_name(tree, "ATOMIC_FLAG")↵    if r_atom.ok or r_atom.error ≡ null or r_atom.error!reason ≢ lower_globals.REASON_INTERIOR_MUTABLE_GLOBAL {↵        fail("ATOMIC_FLAG did not fail closed with interior_mutable_global")↵    }↵↵    let lower_globals.GlobalLowerResult r_ext ← lower_globals.admit_global_by_name(tree, "EXT_VAL")↵    if r_ext.ok or r_ext.error ≡ null or r_ext.error!reason ≢ lower_globals.REASON_OPAQUE_EXTERNAL_GLOBAL {↵        fail("EXT_VAL did not fail closed with opaque_external_global")↵    }↵↵    do {↵        console.write_line("NEGATIVE CONTROLS OK: COUNTER=mutable_static ATOMIC_FLAG=interior_mutable_global EXT_VAL=opaque_external_global")↵    }↵    catch err {↵        let _ ? ← err↵    }↵↵    # 2. Strict mode must fail closed when negative controls exist↵    let lower_globals.GlobalLowerResult r_strict ← lower_globals.lower_globals_module(tree, ["calendar_century_year", "opcode_width", "op_code_at"], true)↵    if r_strict.ok {↵        fail("strict lower_globals_module should fail closed on fixture with negative controls")↵    }↵↵    # 3. Non-strict mode lowers all admitted immutable globals + consumer functions↵    let lower_globals.GlobalLowerResult r_pos ← lower_globals.lower_globals_module(tree, ["calendar_century_year", "opcode_width", "op_code_at"], false)↵    if ¬ r_pos.ok {↵        let string reason ← when r_pos.error ≢ null then r_pos.error!reason else "unknown"↵        let string msg ← when r_pos.error ≢ null then r_pos.error!message else ""↵        fail("lower_globals_module failed: reason=§ msg=§"(reason, msg))↵    }↵    if r_pos.diagnostics.length() ≢ 3 {↵        fail("expected exactly 3 negative global refusals, got §"(r_pos.diagnostics.length()))↵    }↵    do {↵        fs.write_file(out_fab, r_pos.faber_source)↵        console.write_line("LOWER OK: globals=§ exported=§"(r_pos.globals.length(), r_pos.exported_names.join(",")))↵    }↵    catch err {↵        fail("failed to write generated fab: §"(err))↵    }↵}↵»
+}
+
+fn rust_oracle_source() → string {
+    return «mod fixture;↵↵fn main() {↵    let args: Vec<String> = std::env::args().collect();↵    if args.len() > 1 && args[1] == "oob_width" {↵        println!("{}", fixture::opcode_width(6));↵        return;↵    }↵    if args.len() > 1 && args[1] == "oob_op" {↵        println!("{}", fixture::op_code_at(3));↵        return;↵    }↵    println!("CEN_MUL={}", fixture::CEN_MUL);↵    println!("DAYS_IN_400_YEARS={}", fixture::DAYS_IN_400_YEARS);↵    println!("MAX_TILES={}", fixture::MAX_TILES);↵    println!("MIN_TEMP_C={}", fixture::MIN_TEMP_C);↵    println!("OFFSET_I64={}", fixture::OFFSET_I64);↵    println!("ENABLED={}", fixture::ENABLED);↵    println!("SEPARATOR={}", fixture::SEPARATOR);↵    println!("PTX_HEADER={}", fixture::PTX_HEADER.replace('\n', "\\n"));↵    println!("UNICODE_LABEL={}", fixture::UNICODE_LABEL.replace('\t', "\\t"));↵    for y in [0_i32, 1970, 2000, 2026, 2400] {↵        println!("CAL({})={}", y, fixture::calendar_century_year(y));↵    }↵    for i in 0..6 {↵        println!("WIDTH({})={}", i, fixture::opcode_width(i));↵    }↵    for i in 0..4 {↵        println!("KW({})={}", i, fixture::KEYWORDS[i]);↵    }↵    for i in 0..3 {↵        println!("OP({})={}:{}", i, fixture::op_code_at(i), fixture::OPS[i].name);↵    }↵}↵»
+}
+
+fn faber_consumer_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:process"↵import from "./generated"↵↵main {↵    let list<string> args ← process.argv()↵    if args.length() ≻ 0 and args[0] ≡ "oob_width" {↵        console.out ⇇ "§\n"(generated.opcode_width(6))↵    }↵    elif args.length() ≻ 0 and args[0] ≡ "oob_op" {↵        console.out ⇇ "§\n"(generated.op_code_at(3))↵    }↵    else {↵        console.out ⇇ "CEN_MUL=§\n"(generated.CEN_MUL)↵        console.out ⇇ "DAYS_IN_400_YEARS=§\n"(generated.DAYS_IN_400_YEARS)↵        console.out ⇇ "MAX_TILES=§\n"(generated.MAX_TILES)↵        console.out ⇇ "MIN_TEMP_C=§\n"(generated.MIN_TEMP_C)↵        console.out ⇇ "OFFSET_I64=§\n"(generated.OFFSET_I64)↵        console.out ⇇ "ENABLED=§\n"(generated.ENABLED)↵        console.out ⇇ "SEPARATOR=§\n"(generated.SEPARATOR)↵        console.out ⇇ "PTX_HEADER=§\n"(generated.PTX_HEADER.replace("\n", "\\n"))↵        console.out ⇇ "UNICODE_LABEL=§\n"(generated.UNICODE_LABEL.replace("\t", "\\t"))↵        for from [0, 1970, 2000, 2026, 2400] let y {↵            console.out ⇇ "CAL(§)=§\n"(y, generated.calendar_century_year(y ↦ i32))↵        }↵        for exclusive 6 let i {↵            console.out ⇇ "WIDTH(§)=§\n"(i, generated.opcode_width(i ↦ u64))↵        }↵        let list<string> kws ← generated.KEYWORDS()↵        for exclusive 4 let i {↵            console.out ⇇ "KW(§)=§\n"(i, kws[i])↵        }↵        let list<generated.OpInfo> ops ← generated.OPS()↵        for exclusive 3 let i {↵            console.out ⇇ "OP(§)=§:§\n"(i, generated.op_code_at(i ↦ u64), ops[i].name)↵        }↵    }↵}↵»
+}
+
+main {
+    let string repo_root ← fs.resolve(".")
+    let string src_dir ← fs.join([repo_root, "tools/charon-import/src"])
+    let string llbc_path ← fs.join([repo_root, "fixtures/charon/globals/globals.llbc.json"])
+    let string rust_lib ← fs.join([repo_root, "fixtures/charon/globals/src/lib.rs"])
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-globals-test-§"(process.pid())])
+    let string stage_dir ← fs.join([work_dir, "stage"])
+    let string gen_dir ← fs.join([work_dir, "gen"])
+
+    cleanup_dir(work_dir)
+    stage_sources(src_dir, stage_dir)
+
+    do {
+        fs.create_dir(gen_dir)
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to create gen_dir: §"(err))
+    }
+
+    let string driver_path ← fs.join([stage_dir, "driver.fab"])
+    let string gen_fab ← fs.join([gen_dir, "generated.fab"])
+
+    do {
+        fs.write_file(driver_path, driver_source())
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to write driver: §"(err))
+    }
+
+    # Run lowering driver
+    let value drv_res ← run_capture(["fsh", driver_path, llbc_path, gen_fab], repo_root)
+    let int drv_status ← value.get(drv_res, "status") ↦ int ⊥ -1
+    let string drv_out ← value.get(drv_res, "stdout") ↦ string ⊥ ""
+    let string drv_err ← value.get(drv_res, "stderr") ↦ string ⊥ ""
+
+    if drv_status ≢ 0 {
+        cleanup_dir(work_dir)
+        die("driver failed (exit §):\nstdout: §\nstderr: §"(drv_status, drv_out, drv_err))
+    }
+
+    do {
+        console.write_line(drv_out.trim())
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    # Verify generated.fab with faber check --lower and faber format --check
+    let value chk_res ← run_capture(["faber", "check", "--lower", gen_fab], repo_root)
+    let int chk_status ← value.get(chk_res, "status") ↦ int ⊥ -1
+
+    if chk_status ≢ 0 {
+        let string cerr ← value.get(chk_res, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("generated.fab failed `faber check --lower`:\n§"(cerr))
+    }
+
+    let value fmt_res ← run_capture(["faber", "format", "--check", gen_fab], repo_root)
+    let int fmt_status ← value.get(fmt_res, "status") ↦ int ⊥ -1
+
+    if fmt_status ≢ 0 {
+        let string ferr ← value.get(fmt_res, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("generated.fab failed `faber format --check`:\n§"(ferr))
+    }
+
+    # Build and run native Faber CLIF consumer
+    let string consumer_fab ← fs.join([gen_dir, "consumer.fab"])
+    let string faber_out_dir ← fs.join([work_dir, "clif_out"])
+    let string faber_bin_out ← fs.join([faber_out_dir, "consumer"])
+
+    do {
+        fs.create_dir(faber_out_dir)
+        fs.write_file(consumer_fab, faber_consumer_source())
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to write consumer.fab: §"(err))
+    }
+
+    let value fbuild ← run_capture(["faber", "build", "--target", "clif", "--out-dir", faber_out_dir, consumer_fab], gen_dir)
+
+    if value.get(fbuild, "status") ↦ int ⊥ -1 ≢ 0 {
+        let string berr ← value.get(fbuild, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("faber build --target clif failed:\n§"(berr))
+    }
+
+    # Compile and run live rustc -C overflow-checks=yes oracle
+    let string rust_main ← fs.join([work_dir, "oracle.rs"])
+    let string rust_fixture ← fs.join([work_dir, "fixture.rs"])
+    let string rust_bin ← fs.join([work_dir, "oracle_bin"])
+
+    do {
+        fs.write_file(rust_fixture, fs.read_file<string>(rust_lib))
+        fs.write_file(rust_main, rust_oracle_source())
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to write rust oracle: §"(err))
+    }
+
+    let value rbuild ← run_capture(["rustc", "--edition", "2021", "-C", "overflow-checks=yes", rust_main, "-o", rust_bin], work_dir)
+
+    if value.get(rbuild, "status") ↦ int ⊥ -1 ≢ 0 {
+        let string rerr ← value.get(rbuild, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("rustc oracle build failed:\n§"(rerr))
+    }
+
+    # Differential parity check
+    let value frun ← run_capture([faber_bin_out], work_dir)
+    let value rrun ← run_capture([rust_bin], work_dir)
+    let string fout ← value.get(frun, "stdout") ↦ string ⊥ ""
+    let string rout ← value.get(rrun, "stdout") ↦ string ⊥ ""
+
+    if value.get(frun, "status") ↦ int ⊥ -1 ≢ 0 or value.get(rrun, "status") ↦ int ⊥ -1 ≢ 0 {
+        cleanup_dir(work_dir)
+        die("consumer/oracle exited non-zero on positive run")
+    }
+
+    if fout ≢ rout {
+        cleanup_dir(work_dir)
+        die("PARITY MISMATCH!\n--- rustc ---\n§\n--- faber ---\n§"(rout, fout))
+    }
+
+    # Out-of-bounds lookup traps must fail non-zero in both Faber CLIF and rustc
+    let value foob_w ← run_capture([faber_bin_out, "oob_width"], work_dir)
+    let value roob_w ← run_capture([rust_bin, "oob_width"], work_dir)
+
+    if value.get(foob_w, "status") ↦ int ⊥ 0 ≡ 0 or value.get(roob_w, "status") ↦ int ⊥ 0 ≡ 0 {
+        cleanup_dir(work_dir)
+        die("expected non-zero trap on opcode_width(6) out-of-bounds lookup")
+    }
+
+    let value foob_o ← run_capture([faber_bin_out, "oob_op"], work_dir)
+    let value roob_o ← run_capture([rust_bin, "oob_op"], work_dir)
+
+    if value.get(foob_o, "status") ↦ int ⊥ 0 ≡ 0 or value.get(roob_o, "status") ↦ int ⊥ 0 ≡ 0 {
+        cleanup_dir(work_dir)
+        die("expected non-zero trap on op_code_at(3) out-of-bounds lookup")
+    }
+
+    cleanup_dir(work_dir)
+
+    do {
+        console.write_line("PARITY OK: native Faber CLIF matched rustc -C overflow-checks=yes line-for-line + OOB traps verified")
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
