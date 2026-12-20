@@ -1,0 +1,399 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# refusal_controls_test.fab — End-to-end differential & refusal matrix verification (Issue #454).
+#
+# 1. Stages `tools/charon-import/src/*.fab` and runs real index/reach/admit/lower_checked_arith
+#    against the pinned Charon 0.1.343 fixture `fixtures/charon/controls/controls.llbc.json`.
+# 2. Splices the real lowered `checked_add_u32` (with `trapping<u32>`) beside `wrapping_add_u32`
+#    (with `wrapping<u32>`) and differentially runs live `rustc` (default overflow-checks=yes) vs
+#    live `faber build --target clif` via `tools/charon-diff/src/main.fab`.
+# 3. Verifies exact trap vs wrap classification on valid and overflow-boundary inputs.
+# 4. Verifies named admission/lowering refusals and blocked-case counts (never inflating `passed`)
+#    for shift_left_u32, index_array, mutate_before_panic, aliased_collection, and observable_drop.
+# 5. Corrupts the real lowered `checked_add_u32` (`trapping<u32>` -> `wrapping<u32>`) and proves
+#    the differential runner detects `unexpected_success` and exits non-zero.
+# 6. Renders and validates the final matrix JSON receipt via `tools/charon-diff/src/refusal_matrix.fab`.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+fn require_true(bool cond, string label) → void {
+    if ¬ cond then panic "ASSERTION FAILED: §"(label)
+}
+
+fn require_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected `§`, got `§`)"(label, expected, actual)
+}
+
+fn require_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected §, got §)"(label, expected, actual)
+}
+
+fn write_text(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        panic "failed to write `§`: §"(path, err)
+    }
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        panic "failed to read `§`: §"(path, err)
+    }
+}
+
+fn parse_json_file(string path) → value {
+    do {
+        let string raw ← fs.read_file<string>(path)
+        let json doc ← json.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse JSON file `§`: §"(path, err)
+    }
+}
+
+fn create_dir_checked(string path) → void {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        panic "failed to create dir `§`: §"(path, err)
+    }
+}
+
+fn stage_charon_import(string src_dir, string dst_dir) → void {
+    create_dir_checked(dst_dir)
+    let list<string> entries ← fs.list_dir(src_dir) ⊥ []
+
+    for from entries let entry {
+        if entry.ends_with(".fab") {
+            do {
+                fs.copy(fs.join([src_dir, entry]), fs.join([dst_dir, entry]))
+            }
+            catch err {
+                panic "failed to copy `§` to stage dir: §"(entry, err)
+            }
+        }
+    }
+}
+
+fn run_importer_probe(string import_stage, string llbc_abs, string out_json, string out_checked_fab) → void {
+    let string probe_path ← fs.join([import_stage, "controls_probe.fab"])
+    let string template ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:fs"↵import from "norma:json" let json_codec↵import from "norma:value"↵import from "./admit"↵import from "./index"↵import from "./lower_checked_arith"↵import from "./naming"↵import from "./reach"↵↵fn load_tree(string path) → value {↵    do {↵        let string raw ← fs.read_file<string>(path)↵        let json doc ← json_codec.parse(raw)↵        return doc ↦ value↵    }↵    catch err {↵        panic "failed to load LLBC `§`: §"(path, err)↵    }↵}↵↵fn refusal_to_val(admit.AdmissionRefusal r) → value {↵    mut map<string, value> obj ← empty↵    obj["item_id"] ← r.item_id ↦ value↵    obj["item_path"] ← r.item_path ↦ value↵    obj["operation"] ← r.operation ↦ value↵    obj["reason"] ← r.reason ↦ value↵    obj["message"] ← r.message ↦ value↵    return obj ↦ value↵}↵↵main {↵    let value tree ← load_tree("__LLBC__")↵    let index.DeclIndex di ← index.build_index(tree)↵    let admit.AdmissionPolicy policy ← admit.default_scalar_policy()↵    let list<string> roots ← [↵        "charon_controls_fixture::checked_add_u32",↵        "charon_controls_fixture::wrapping_add_u32",↵        "charon_controls_fixture::shift_left_u32",↵        "charon_controls_fixture::index_array",↵        "charon_controls_fixture::mutate_before_panic",↵        "charon_controls_fixture::aliased_collection",↵        "charon_controls_fixture::observable_drop"↵    ]↵    mut list<value> entries ← []↵↵    for from roots let root {↵        let index.RootResolution res ← index.resolve_roots(di, [root])↵        if res.error ≢ null then panic "failed to resolve root `§`: §"(root, res.error.message)↵        let reach.ReachGraph g ← reach.trace_reachable(tree, di, res.resolved_ids)↵        let admit.AdmissionReport ar ← admit.admit_reachable(tree, di, g, policy)↵        mut list<value> rvals ← []↵        for from ar.refusals let r {↵            rvals.append(refusal_to_val(r))↵        }↵        let naming.ItemNameTable names ← naming.allocate_item_names(di, res.resolved_ids, "en")↵        let lower_checked_arith.CheckedLowerResult lr ← lower_checked_arith.lower_checked_arith_function(tree, di, names, res.resolved_ids[0], true)↵        mut string l_reason ← ""↵        mut string l_msg ← ""↵        if lr.error ≢ null {↵            l_reason ← lr.error.reason↵            l_msg ← lr.error.message↵        }↵        if root ≡ "charon_controls_fixture::checked_add_u32" and lr.ok {↵            do {↵                fs.write_file("__CHECKED_FAB__", lr.faber_source)↵            }↵            catch err {↵                panic "failed to write lowered checked_add_u32: §"(err)↵            }↵        }↵        mut map<string, value> entry ← empty↵        entry["root"] ← root ↦ value↵        entry["admitted"] ← ar.admitted ↦ value↵        entry["refusals"] ← rvals ↦ value↵        entry["lower_ok"] ← lr.ok ↦ value↵        entry["lower_reason"] ← l_reason ↦ value↵        entry["lower_message"] ← l_msg ↦ value↵        entries.append(entry ↦ value)↵    }↵↵    mut map<string, value> root_obj ← empty↵    root_obj["entries"] ← entries ↦ value↵    do {↵        let json doc ← (root_obj ↦ value) ↦ json↵        fs.write_file("__OUT_JSON__", json_codec.stringify_pretty(doc, 2) + "\n")↵    }↵    catch err {↵        panic "failed to write importer probe output: §"(err)↵    }↵}↵»
+    let string probe_src ← template.replace("__LLBC__", llbc_abs).replace("__CHECKED_FAB__", out_checked_fab).replace("__OUT_JSON__", out_json)
+    write_text(probe_path, probe_src)
+
+    do {
+        let value raw ← process.capture_with(["fsh", probe_path], process.CaptureOptions { timeout_ms ← 120000 })
+        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+
+        if status ≢ 0 {
+            let string stderr ← value.get(raw, "stderr") ↦ string ⊥ ""
+            panic "charon-import probe failed (status §): §"(status, stderr)
+        }
+    }
+    catch err {
+        panic "failed to execute charon-import probe: §"(err)
+    }
+}
+
+fn find_probe_entry(value probe_doc, string target_root) → value {
+    let value raw_entries ← value.get(probe_doc, "entries")
+    let list<value> entries ↤ raw_entries ⊥ []
+
+    for from entries let entry {
+        let string root ← value.get(entry, "root") ↦ string ⊥ ""
+
+        if root ≡ target_root then return entry
+    }
+
+    panic "importer probe missing expected root `§`"(target_root)
+}
+
+fn entry_has_reason(value entry, string target_reason) → bool {
+    let value raw_refusals ← value.get(entry, "refusals")
+    let list<value> refusals ↤ raw_refusals ⊥ []
+
+    for from refusals let r {
+        let string reason ← value.get(r, "reason") ↦ string ⊥ ""
+
+        if reason ≡ target_reason then return true
+    }
+
+    return false
+}
+
+fn entry_has_message_substring(value entry, string needle) → bool {
+    let value raw_refusals ← value.get(entry, "refusals")
+    let list<value> refusals ↤ raw_refusals ⊥ []
+
+    for from refusals let r {
+        let string msg ← value.get(r, "message") ↦ string ⊥ ""
+
+        if msg.contains(needle) then return true
+    }
+
+    return false
+}
+
+fn get_str(value obj, string key) → string {
+    return value.get(obj, key) ↦ string ⊥ ""
+}
+
+fn get_bool(value obj, string key, bool fallback) → bool {
+    return value.get(obj, key) ↦ bool ⊥ fallback
+}
+
+fn get_int(value obj, string key) → int {
+    return value.get(obj, key) ↦ int ⊥ -1
+}
+
+fn verify_arithmetic_controls(value probe_doc) → void {
+    let value checked ← find_probe_entry(probe_doc, "charon_controls_fixture::checked_add_u32")
+    require_true(get_bool(checked, "lower_ok", false), "checked_add_u32 lower_checked_arith ok")
+    require_true(¬ get_bool(checked, "admitted", true), "checked_add_u32 admission gap recorded honestly")
+
+    let value wrapping ← find_probe_entry(probe_doc, "charon_controls_fixture::wrapping_add_u32")
+    require_true(¬ get_bool(wrapping, "admitted", true), "wrapping_add_u32 not silently admitted")
+    require_true(entry_has_reason(wrapping, "opaque_foreign_call"), "wrapping_add_u32 admits opaque_foreign_call")
+    require_eq_str(get_str(wrapping, "lower_reason"), "unsupported_call", "wrapping_add_u32 lower_reason")
+}
+
+fn verify_shift_index_controls(value probe_doc) → void {
+    let value shift ← find_probe_entry(probe_doc, "charon_controls_fixture::shift_left_u32")
+    require_true(¬ get_bool(shift, "admitted", true), "shift_left_u32 refused by admission")
+    require_true(entry_has_reason(shift, "opaque_foreign_call"), "shift_left_u32 refusal reason")
+    require_true(entry_has_message_substring(shift, "panic_const_shl_overflow"), "shift_left_u32 names shl overflow panic")
+    require_eq_str(get_str(shift, "lower_reason"), "unsupported_binary_op", "shift_left_u32 lower_reason")
+
+    let value idx ← find_probe_entry(probe_doc, "charon_controls_fixture::index_array")
+    require_true(¬ get_bool(idx, "admitted", true), "index_array refused by admission")
+    require_true(entry_has_reason(idx, "opaque_foreign_call"), "index_array refusal reason")
+    require_true(entry_has_message_substring(idx, "panic_bounds_check"), "index_array names bounds check panic")
+    require_eq_str(get_str(idx, "lower_reason"), "unsupported_type", "index_array lower_reason")
+}
+
+fn verify_effect_refusal_controls(value probe_doc) → void {
+    let value mut_panic ← find_probe_entry(probe_doc, "charon_controls_fixture::mutate_before_panic")
+    require_true(¬ get_bool(mut_panic, "admitted", true), "mutate_before_panic refused by admission")
+    require_true(entry_has_reason(mut_panic, "nontrivial_unwind"), "mutate_before_panic reports nontrivial_unwind")
+    require_true(entry_has_reason(mut_panic, "unknown_operand"), "mutate_before_panic reports unknown_operand")
+    require_eq_str(get_str(mut_panic, "lower_reason"), "unsupported_type", "mutate_before_panic lower_reason")
+
+    let value aliased ← find_probe_entry(probe_doc, "charon_controls_fixture::aliased_collection")
+    require_true(¬ get_bool(aliased, "admitted", true), "aliased_collection refused by admission")
+    require_true(entry_has_reason(aliased, "shared_mutation"), "aliased_collection reports shared_mutation for Cell")
+    require_true(entry_has_message_substring(aliased, "core::cell::Cell"), "aliased_collection names core::cell::Cell")
+    require_eq_str(get_str(aliased, "lower_reason"), "unsupported_type", "aliased_collection lower_reason")
+
+    let value drop_ctrl ← find_probe_entry(probe_doc, "charon_controls_fixture::observable_drop")
+    require_true(¬ get_bool(drop_ctrl, "admitted", true), "observable_drop refused by admission")
+    require_true(entry_has_reason(drop_ctrl, "nontrivial_drop"), "observable_drop reports nontrivial_drop")
+    require_true(entry_has_reason(drop_ctrl, "escaping_borrow"), "observable_drop reports escaping_borrow")
+    require_true(entry_has_reason(drop_ctrl, "unsafe_item"), "observable_drop reports unsafe_item for DropGlue")
+    require_eq_str(get_str(drop_ctrl, "lower_reason"), "unsupported_type", "observable_drop lower_reason")
+}
+
+fn verify_refusal_controls(value probe_doc) → void {
+    verify_arithmetic_controls(probe_doc)
+    verify_shift_index_controls(probe_doc)
+    verify_effect_refusal_controls(probe_doc)
+    let void ? ← console.write_line("ok 1/4 importer admission & lowering refusal controls (5/5 refused, never counted as pass)") ⊥ pass
+}
+
+fn build_diff_fixtures(string work_dir, string checked_fab_src) → void {
+    let string cases_path ← fs.join([work_dir, "cases.json"])
+    let string cases_json ← «{↵  "timeout_ms": 5000,↵  "cases": [↵    { "case_id": "checked_add_valid", "args": ["checked_add", "10", "20"], "stdin": "", "expected": { "kind": "ok", "value": "30" } },↵    { "case_id": "checked_add_zero", "args": ["checked_add", "0", "0"], "stdin": "", "expected": { "kind": "ok", "value": "0" } },↵    { "case_id": "checked_add_max_valid", "args": ["checked_add", "4294967294", "1"], "stdin": "", "expected": { "kind": "ok", "value": "4294967295" } },↵    { "case_id": "checked_add_overflow", "args": ["checked_add", "4294967295", "1"], "stdin": "", "expected": { "kind": "error", "failure_class": "execution_failure" } },↵    { "case_id": "wrapping_add_valid", "args": ["wrapping_add", "10", "20"], "stdin": "", "expected": { "kind": "ok", "value": "30" } },↵    { "case_id": "wrapping_add_overflow", "args": ["wrapping_add", "4294967295", "1"], "stdin": "", "expected": { "kind": "ok", "value": "0" } }↵  ]↵}↵»
+    write_text(cases_path, cases_json)
+
+    let string rust_dir ← fs.join([work_dir, "rust_driver"])
+    create_dir_checked(rust_dir)
+    let string rust_src ← «fn checked_add_u32(a: u32, b: u32) -> u32 {↵    a + b↵}↵↵fn wrapping_add_u32(a: u32, b: u32) -> u32 {↵    a.wrapping_add(b)↵}↵↵fn parse_u32(raw: &str) -> u32 {↵    raw.parse::<u32>().unwrap_or_else(|_| std::process::exit(64))↵}↵↵fn main() {↵    let args: Vec<String> = std::env::args().skip(1).collect();↵    if args.len() != 3 {↵        std::process::exit(64);↵    }↵    let a = parse_u32(&args[1]);↵    let b = parse_u32(&args[2]);↵    let out = match args[0].as_str() {↵        "checked_add" => checked_add_u32(a, b),↵        "wrapping_add" => wrapping_add_u32(a, b),↵        _ => std::process::exit(64),↵    };↵    println!("{}", out);↵}↵»
+    write_text(fs.join([rust_dir, "driver.rs"]), rust_src)
+
+    let string faber_dir ← fs.join([work_dir, "faber_driver"])
+    let string faber_src_dir ← fs.join([faber_dir, "src"])
+    create_dir_checked(faber_src_dir)
+    write_text(fs.join([faber_dir, "faber.toml"]), «[package]↵name = "charon-controls-diff-driver"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»)
+    let string subject_fab ← «+++ toml↵locale = "en"↵↵+++ faber↵# Lowered checked_add_u32 from charon-import + wrapping_add_u32 reference.↵↵§↵↵@ public↵fn wrapping_add_u32(u32 a, u32 b) → u32 {↵    let wrapping<u32> out ← a + b↵    return out↵}↵»(checked_fab_src)
+    write_text(fs.join([faber_src_dir, "subject.fab"]), subject_fab)
+    let string main_fab ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵↵import from "norma:process"↵↵import from "./subject"↵↵fn parse_u32(string raw) → u32 {↵    do {↵        let u32 parsed ↤ raw↵        return parsed↵    }↵    catch err {↵        let _ ? ← err↵        process.exit_process(64)↵    }↵}↵↵main {↵    let list<string> args ← process.argv()↵↵    if args.length() ≢ 3 then process.exit_process(64)↵↵    let string op ← args[0]↵    let u32 a ← parse_u32(args[1])↵    let u32 b ← parse_u32(args[2])↵    mut u32 out ← 0↵↵    switch op {↵        case "checked_add" {↵            out ← subject.checked_add_u32(a, b)↵        }↵        case "wrapping_add" {↵            out ← subject.wrapping_add_u32(a, b)↵        }↵        default {↵            process.exit_process(64)↵        }↵    }↵↵    let void ? ← console.write_line(out ↦ string) ⊥ pass↵}↵»
+    write_text(fs.join([faber_src_dir, "main.fab"]), main_fab)
+}
+
+fn run_charon_diff(string runner_entry, string cases_path, string rust_dir, string faber_dir, string report_path) → int {
+    let list<string> argv ← ["fsh", runner_entry, "--cases", cases_path, "--rust-driver", rust_dir, "--faber-driver", faber_dir, "--report", report_path, "--timeout-ms", "5000"]
+
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 })
+        return value.get(raw, "status") ↦ int ⊥ -1
+    }
+    catch err {
+        panic "failed to invoke charon-diff: §"(err)
+    }
+}
+
+fn find_diff_case(value report, string case_id) → value {
+    let value raw_cases ← value.get(report, "cases")
+    let list<value> items ↤ raw_cases ⊥ []
+
+    for from items let item {
+        let string id ← value.get(item, "case_id") ↦ string ⊥ ""
+
+        if id ≡ case_id then return item
+    }
+
+    panic "diff report missing case `§`"(case_id)
+}
+
+fn verify_clean_diff(string runner_entry, string work_dir) → value {
+    let string cases_path ← fs.join([work_dir, "cases.json"])
+    let string rust_dir ← fs.join([work_dir, "rust_driver"])
+    let string faber_dir ← fs.join([work_dir, "faber_driver"])
+    let string report_path ← fs.join([work_dir, "clean_report.json"])
+    let int status ← run_charon_diff(runner_entry, cases_path, rust_dir, faber_dir, report_path)
+    require_eq_int(status, 0, "clean differential run exit code")
+    let value report ← parse_json_file(report_path)
+    require_true(get_bool(report, "passed", false), "clean differential report.passed")
+    let value summary ← value.get(report, "summary")
+    require_eq_int(get_int(summary, "total"), 6, "clean diff total")
+    require_eq_int(get_int(summary, "passed"), 6, "clean diff passed")
+    require_eq_int(get_int(summary, "failed"), 0, "clean diff failed")
+
+    let value ovf ← find_diff_case(report, "checked_add_overflow")
+    require_eq_str(get_str(ovf, "verdict"), "pass", "checked_add_overflow verdict")
+    require_eq_str(get_str(value.get(ovf, "rust"), "classification"), "execution_failure", "checked_add_overflow rust classification")
+    require_eq_str(get_str(value.get(ovf, "faber"), "classification"), "execution_failure", "checked_add_overflow faber classification")
+
+    let value wrap ← find_diff_case(report, "wrapping_add_overflow")
+    require_eq_str(get_str(wrap, "verdict"), "pass", "wrapping_add_overflow verdict")
+    require_eq_str(get_str(value.get(wrap, "rust"), "classification"), "ok", "wrapping_add_overflow rust classification")
+    require_eq_str(get_str(value.get(wrap, "faber"), "classification"), "ok", "wrapping_add_overflow faber classification")
+    require_eq_str(get_str(value.get(wrap, "faber"), "stdout"), "0\n", "wrapping_add_overflow faber stdout")
+
+    let void ? ← console.write_line("ok 2/4 clean differential run (rustc vs faber clif: 6/6, trap vs wrap distinct)") ⊥ pass
+    return report
+}
+
+fn run_fsh_checked(string script_path, string label) → void {
+    do {
+        let value raw ← process.capture_with(["fsh", script_path], process.CaptureOptions { timeout_ms ← 60000 })
+        let int status ← get_int(raw, "status")
+
+        if status ≢ 0 {
+            let string stderr ← get_str(raw, "stderr")
+            panic "§ failed (status §): §"(label, status, stderr)
+        }
+    }
+    catch err {
+        panic "failed to run §: §"(label, err)
+    }
+}
+
+fn copy_checked(string src, string dst, string label) → void {
+    do {
+        fs.copy(src, dst)
+    }
+    catch err {
+        panic "failed to copy §: §"(label, err)
+    }
+}
+
+fn verify_corruption_control(string runner_entry, string matrix_stage, string work_dir) → string {
+    let string clean_subject_path ← fs.join([work_dir, "faber_driver", "src", "subject.fab"])
+    let string corrupt_dir ← fs.join([work_dir, "corrupt_driver"])
+    let string corrupt_src_dir ← fs.join([corrupt_dir, "src"])
+    create_dir_checked(corrupt_src_dir)
+    copy_checked(fs.join([work_dir, "faber_driver", "faber.toml"]), fs.join([corrupt_dir, "faber.toml"]), "corrupt faber.toml")
+    copy_checked(fs.join([work_dir, "faber_driver", "src", "main.fab"]), fs.join([corrupt_src_dir, "main.fab"]), "corrupt main.fab")
+
+    let string corrupt_subject_path ← fs.join([corrupt_src_dir, "subject.fab"])
+    let string corrupt_helper_path ← fs.join([matrix_stage, "mutate_subject.fab"])
+    let string corrupt_tpl ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:fs"↵import from "./refusal_matrix"↵main {↵    do {↵        let string src ← fs.read_file<string>("__CLEAN_SUBJ__")↵        let string mutated ← refusal_matrix.corrupt_trapping_to_wrapping(src)↵        fs.write_file("__CORRUPT_SUBJ__", mutated)↵    }↵    catch err {↵        panic "mutation failed: §"(err)↵    }↵}↵»
+    write_text(corrupt_helper_path, corrupt_tpl.replace("__CLEAN_SUBJ__", clean_subject_path).replace("__CORRUPT_SUBJ__", corrupt_subject_path))
+    run_fsh_checked(corrupt_helper_path, "mutate subject helper")
+
+    let string corrupt_report_path ← fs.join([work_dir, "corrupt_report.json"])
+    let int corrupt_status ← run_charon_diff(runner_entry, fs.join([work_dir, "cases.json"]), fs.join([work_dir, "rust_driver"]), corrupt_dir, corrupt_report_path)
+    require_true(corrupt_status ≢ 0, "corrupted trapping->wrapping driver must exit non-zero")
+    let value corrupt_report ← parse_json_file(corrupt_report_path)
+    require_true(¬ get_bool(corrupt_report, "passed", true), "corrupted report.passed must be false")
+    let value ovf ← find_diff_case(corrupt_report, "checked_add_overflow")
+    require_eq_str(get_str(ovf, "verdict"), "unexpected_success", "corrupted checked_add_overflow verdict")
+    require_eq_str(get_str(value.get(ovf, "faber"), "classification"), "unexpected_success", "corrupted faber classification")
+    let void ? ← console.write_line("ok 3/4 corruption negative control detected (trapping<u32> -> wrapping<u32> => unexpected_success, nonzero exit)") ⊥ pass
+    return corrupt_report_path
+}
+
+fn verify_matrix_receipt(string matrix_stage, string work_dir, string probe_json_path, string clean_report_path, string corrupt_report_path) → void {
+    let string receipt_path ← fs.join([work_dir, "matrix_receipt.json"])
+    let string receipt_helper_path ← fs.join([matrix_stage, "build_receipt.fab"])
+    let string receipt_tpl ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:fs"↵import from "norma:json"↵import from "norma:value"↵import from "./refusal_matrix"↵fn load(string p) → value {↵    do {↵        let string s ← fs.read_file<string>(p)↵        let json d ← json.parse(s)↵        return d ↦ value↵    }↵    catch err {↵        panic "load failed: §"(err)↵    }↵}↵main {↵    let value probe ← load("__PROBE_JSON__")↵    let value clean ← load("__CLEAN_REPORT__")↵    let value corrupt ← load("__CORRUPT_REPORT__")↵    let bool detected ← refusal_matrix.validate_corruption_detection(corrupt, "checked_add_overflow", "unexpected_success")↵    if ¬ detected then panic "validate_corruption_detection returned false"↵    let list<string> refused_roots ← [↵        "charon_controls_fixture::shift_left_u32",↵        "charon_controls_fixture::index_array",↵        "charon_controls_fixture::mutate_before_panic",↵        "charon_controls_fixture::aliased_collection",↵        "charon_controls_fixture::observable_drop"↵    ]↵    let value raw_entries ← value.get(probe, "entries")↵    let list<value> all_entries ↤ raw_entries ⊥ []↵    mut list<refusal_matrix.RefusalEntry> refusals ← []↵    for from all_entries let item {↵        let string root ← value.get(item, "root") ↦ string ⊥ ""↵        if refusal_matrix.list_contains(refused_roots, root) {↵            let bool adm ← value.get(item, "admitted") ↦ bool ⊥ false↵            let value raw_rlist ← value.get(item, "refusals")↵            let list<value> rlist ↤ raw_rlist ⊥ []↵            let bool lok ← value.get(item, "lower_ok") ↦ bool ⊥ false↵            let string lr ← value.get(item, "lower_reason") ↦ string ⊥ ""↵            let string lm ← value.get(item, "lower_message") ↦ string ⊥ ""↵            refusals.append(refusal_matrix.build_refusal_entry(root, adm, rlist, lok, lr, lm))↵        }↵    }↵    let value clean_sum ← value.get(clean, "summary")↵    let int diff_passed ← value.get(clean_sum, "passed") ↦ int ⊥ -1↵    let int diff_failed ← value.get(clean_sum, "failed") ↦ int ⊥ -1↵    let refusal_matrix.MatrixSummary summary ← refusal_matrix.summarize_matrix(diff_passed, diff_failed, refusals)↵    let value raw_cases ← value.get(clean, "cases")↵    let list<value> diff_cases ↤ raw_cases ⊥ []↵    let refusal_matrix.MatrixReceipt receipt ← refusal_matrix.MatrixReceipt { fixture_llbc ← "fixtures/charon/controls/controls.llbc.json", fixture_provenance ← "fixtures/charon/controls/provenance.json", rust_overflow_checks ← true, diff_passed ← true, corruption_detected ← detected, corruption_verdict ← "unexpected_success", summary ← summary, differential_cases ← diff_cases, refusals ← refusals }↵    do {↵        let string encoded ← refusal_matrix.render_matrix_receipt_json(receipt)↵        fs.write_file("__RECEIPT_PATH__", encoded)↵    }↵    catch err {↵        panic "receipt write failed: §"(err)↵    }↵}↵»
+    write_text(receipt_helper_path, receipt_tpl.replace("__PROBE_JSON__", probe_json_path).replace("__CLEAN_REPORT__", clean_report_path).replace("__CORRUPT_REPORT__", corrupt_report_path).replace("__RECEIPT_PATH__", receipt_path))
+    run_fsh_checked(receipt_helper_path, "build receipt helper")
+
+    let value receipt ← parse_json_file(receipt_path)
+    require_true(get_bool(receipt, "diff_passed", false), "receipt.diff_passed")
+    require_true(get_bool(receipt, "corruption_detected", false), "receipt.corruption_detected")
+    let value sum ← value.get(receipt, "summary")
+    require_eq_int(get_int(sum, "passed"), 6, "receipt.summary.passed excludes blocked controls")
+    require_eq_int(get_int(sum, "failed"), 0, "receipt.summary.failed")
+    require_eq_int(get_int(sum, "blocked"), 5, "receipt.summary.blocked")
+    require_eq_int(get_int(sum, "refused"), 5, "receipt.summary.refused")
+    require_eq_int(get_int(sum, "total_controls"), 11, "receipt.summary.total_controls")
+    let void ? ← console.write_line("ok 4/4 matrix receipt verified (passed=6 failed=0 blocked=5 refused=5 total_controls=11)") ⊥ pass
+}
+
+fn verify_corruption_and_receipt(string runner_entry, string matrix_src, string work_dir, string probe_json_path, string clean_report_path) → void {
+    let string matrix_stage ← fs.join([work_dir, "matrix_stage"])
+    create_dir_checked(matrix_stage)
+    copy_checked(matrix_src, fs.join([matrix_stage, "refusal_matrix.fab"]), "refusal_matrix.fab")
+    let string corrupt_report_path ← verify_corruption_control(runner_entry, matrix_stage, work_dir)
+    verify_matrix_receipt(matrix_stage, work_dir, probe_json_path, clean_report_path, corrupt_report_path)
+}
+
+main {
+    let string cwd ← process.cwd()
+    let string llbc_abs ← fs.join([cwd, "fixtures", "charon", "controls", "controls.llbc.json"])
+    let string import_src ← fs.join([cwd, "tools", "charon-import", "src"])
+    let string runner_entry ← fs.join([cwd, "tools", "charon-diff", "src", "main.fab"])
+    let string matrix_src ← fs.join([cwd, "tools", "charon-diff", "src", "refusal_matrix.fab"])
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-refusal-controls-§-§"(process.pid(), time.monotonic())])
+    create_dir_checked(work_dir)
+
+    let string import_stage ← fs.join([work_dir, "import_stage"])
+    let string probe_json_path ← fs.join([work_dir, "importer_results.json"])
+    let string checked_fab_path ← fs.join([work_dir, "checked_add_u32.fab"])
+    stage_charon_import(import_src, import_stage)
+    run_importer_probe(import_stage, llbc_abs, probe_json_path, checked_fab_path)
+
+    let value probe_doc ← parse_json_file(probe_json_path)
+    verify_refusal_controls(probe_doc)
+
+    let string checked_fab_src ← read_text(checked_fab_path)
+    require_true(checked_fab_src.contains("trapping<u32>"), "lowered checked_add_u32 contains trapping<u32>")
+    build_diff_fixtures(work_dir, checked_fab_src)
+    let value ? ← verify_clean_diff(runner_entry, work_dir)
+    verify_corruption_and_receipt(runner_entry, matrix_src, work_dir, probe_json_path, fs.join([work_dir, "clean_report.json"]))
+
+    let void ? ← fs.remove_tree(work_dir) ⊥ pass
+    let void ? ← console.write_line("charon-diff refusal controls: 4/4 passed") ⊥ pass
+}
