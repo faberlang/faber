@@ -1,9 +1,9 @@
 (
   artifact
-  (header 164 17010403993399033230)
+  (header 169 8636301201451487047)
   (
     source
-    "c65826dc7d22c173efd4e21ed90b287cd2d0ddaf25eabb9a4950e3ae198414b1"
+    "bc646f1c7467e7e4db50dbdb0f26884784050321e114cff01810990b08c71075"
     "main.fab"
   )
   (
@@ -18,8 +18,8 @@
     "int"
     "n"
     "return"
-    "main"
     "twice"
+    "main"
     "transpose"
     "__faber_glyph_transpose"
     "__faber_glyph_imaginary"
@@ -241,6 +241,7 @@
     "rotl"
     "rotr"
     "round"
+    "routed"
     "rsqrt"
     "scaled"
     "scatter"
@@ -282,9 +283,10 @@
     "census"
     "complex"
     "set"
-    "iterator"
     "trapping"
+    "async"
     "filter"
+    "generator"
     "float"
     "heap"
     "unknown"
@@ -292,14 +294,12 @@
     "range"
     "json"
     "list"
-    "char"
     "matrix"
     "wrapping_ty"
     "none"
     "never"
     "object"
     "pages"
-    "promise"
     "queue"
     "any"
     "record"
@@ -318,10 +318,6 @@
     "value"
     "vector"
     "words"
-    "print"
-    "debug"
-    "warn"
-    "write"
     "stop"
     "2"
     "__axis0"
@@ -365,7 +361,6 @@
       (primitive json)
       (primitive value)
       (primitive ascii)
-      (primitive char)
       (primitive instant)
       (primitive signed)
       (primitive unsigned)
@@ -376,7 +371,7 @@
         func
         (type-params)
         (params)
-        20
+        19
         #nil
         #false
         #false
@@ -385,12 +380,12 @@
         #false
         #false
       )
-      (vector 20 0)
+      (vector 19 0)
       (
         func
         (type-params)
         (params)
-        22
+        21
         #nil
         #false
         #false
@@ -399,12 +394,12 @@
         #false
         #false
       )
-      (vector 20 1)
+      (vector 19 1)
       (
         func
         (type-params)
         (params)
-        24
+        23
         #nil
         #false
         #false
@@ -413,12 +408,12 @@
         #false
         #false
       )
-      (vector 20 2)
+      (vector 19 2)
       (
         func
         (type-params)
         (params)
-        26
+        25
         #nil
         #false
         #false
@@ -430,15 +425,16 @@
       (struct (def builtin 17))
       (enum (def builtin 18))
       (bits b8)
-      (array 30)
+      (array 29)
       (error)
       (array 12)
     )
   )
   (
     resolved-generic-calls
-    (call (span 102 112) 7 (def user 1) (bindings))
-    (call (span 87 95) 5 #nil (bindings))
+    (call (span 81 89) 2 #nil (bindings))
+    (call (span 128 138) 9 (def user 1) (bindings))
+    (call (span 113 121) 7 #nil (bindings))
   )
   (
     tensor-edge-policies
@@ -486,7 +482,7 @@
       )
       (
         item
-        3
+        5
         (def user 1)
         (annotations)
         (
@@ -504,7 +500,7 @@
               #false
               #false
               #nil
-              (span 52 57)
+              (span 53 58)
             )
           )
           #nil
@@ -517,24 +513,53 @@
               (
                 statement
                 1
-                (span 69 77)
+                (span 74 98)
                 (
                   return
                   (
                     expression
                     2
-                    (span 76 77)
+                    (span 81 98)
                     1
-                    (path (def hir-synthetic 1))
+                    (
+                      method-call
+                      (
+                        expression
+                        3
+                        (span 81 89)
+                        #nil
+                        (path (def user 0))
+                      )
+                      "twice"
+                      (types)
+                      (
+                        arguments
+                        (
+                          argument
+                          #nil
+                          #false
+                          #nil
+                          (
+                            expression
+                            4
+                            (span 96 97)
+                            1
+                            (path (def hir-synthetic 1))
+                          )
+                          (span 96 97)
+                        )
+                      )
+                      #nil
+                    )
                   )
                 )
               )
             )
             #nil
-            (span 67 79)
+            (span 68 100)
             (discipline #false #false #false)
             #nil
-            (end 0 (span 67 79))
+            (end 1 (span 68 100))
           )
           sync-finite
           (
@@ -548,10 +573,11 @@
             #false
             #false
             #false
+            #false
           )
           #nil
         )
-        (span 38 79)
+        (span 39 100)
       )
     )
     (
@@ -560,18 +586,18 @@
         statements
         (
           statement
-          4
-          (span 87 116)
+          6
+          (span 113 142)
           (
             expr
             (
               expression
-              5
-              (span 87 116)
+              7
+              (span 113 142)
               1
               (
                 method-call
-                (expression 6 (span 87 95) #nil (path (def user 0)))
+                (expression 8 (span 113 121) #nil (path (def user 0)))
                 "twice"
                 (types)
                 (
@@ -583,15 +609,15 @@
                     #nil
                     (
                       expression
-                      7
-                      (span 102 115)
+                      9
+                      (span 128 141)
                       1
                       (
                         call
                         (
                           expression
-                          8
-                          (span 102 112)
+                          10
+                          (span 128 138)
                           #nil
                           (path (def user 1))
                         )
@@ -605,18 +631,18 @@
                             #nil
                             (
                               expression
-                              9
-                              (span 113 114)
+                              11
+                              (span 139 140)
                               1
                               (literal (int 2))
                             )
-                            (span 113 114)
+                            (span 139 140)
                           )
                         )
                         #nil
                       )
                     )
-                    (span 102 115)
+                    (span 128 141)
                   )
                 )
                 #nil
@@ -626,10 +652,10 @@
         )
       )
       #nil
-      (span 85 118)
+      (span 107 144)
       (discipline #false #false #false)
       #nil
-      (end 3 (span 85 118))
+      (end 5 (span 107 144))
     )
     (annotations)
     #nil
@@ -641,23 +667,39 @@
       trivia
       (
         owners
-        (owner 1 item (hir 3))
-        (owner 2 entry #nil)
-        (owner 4 program-end #nil)
+        (owner 0 statement (hir 1))
+        (owner 1 block-end #nil)
+        (owner 2 item (hir 5))
+        (owner 3 entry #nil)
+        (owner 4 statement (hir 6))
+        (owner 5 block-end #nil)
+        (owner 6 program-end #nil)
       )
       (
         attachments
-        (attachment 1 (leading (newline (span 37 38))))
-        (attachment 2 (leading (newline (span 79 80))))
-        (attachment 4 (leading (newline (span 118 119))))
+        (attachment 0 (leading (newline (span 69 70))))
+        (attachment 1 (leading (newline (span 98 99))))
+        (
+          attachment
+          2
+          (leading (newline (span 37 38)) (newline (span 38 39)))
+        )
+        (
+          attachment
+          3
+          (leading (newline (span 100 101)) (newline (span 101 102)))
+        )
+        (attachment 4 (leading (newline (span 108 109))))
+        (attachment 5 (leading (newline (span 142 143))))
+        (attachment 6 (leading (newline (span 144 145))))
       )
       (
         block-ends
-        (block-end 0 (span 67 79))
-        (block-end 3 (span 85 118))
+        (block-end 1 (span 68 100))
+        (block-end 5 (span 107 144))
       )
-      (program-end 4 (span 0 119))
-      (explicit 2)
+      (program-end 6 (span 0 145))
+      (explicit 3)
       #nil
     )
     (exprs (marks) (payloads))
@@ -742,8 +784,8 @@
     (ambiguous-nominal-types)
     (
       conversions
-      (conv 31 0 #nil (span 0 0) #true)
-      (conv 0 31 #nil (span 0 0) #true)
+      (conv 30 0 #nil (span 0 0) #true)
+      (conv 0 30 #nil (span 0 0) #true)
     )
     (module-bindings (row (def user 0) "provider"))
     (shader-roles)
@@ -786,6 +828,7 @@
   (
     resolved-uses
     (use (local (def user 0)) import-binding #nil #nil)
+    (use (local (def user 0)) path (def user 1) (def user 0))
     (
       use
       (local (def hir-synthetic 1))
@@ -871,35 +914,35 @@
                     (
                       statement
                       0
-                      (span 35 47)
+                      (span 39 51)
                       (
                         return
                         (
                           expression
                           5
-                          (span 42 47)
+                          (span 46 51)
                           1
                           (
                             conversion
                             (
                               expression
                               1
-                              (span 42 47)
-                              34
+                              (span 46 51)
+                              33
                               (
                                 binary
                                 mul
                                 (
                                   expression
                                   2
-                                  (span 42 43)
+                                  (span 46 47)
                                   1
                                   (path (def hir-synthetic 0))
                                 )
                                 (
                                   expression
                                   3
-                                  (span 46 47)
+                                  (span 50 51)
                                   1
                                   (literal (int 2))
                                 )
@@ -916,10 +959,10 @@
                     )
                   )
                   #nil
-                  (span 33 49)
+                  (span 33 53)
                   (discipline #false #false #false)
                   #nil
-                  (end 0 (span 33 49))
+                  (end 1 (span 33 53))
                 )
                 sync-finite
                 (
@@ -933,10 +976,11 @@
                   #false
                   #false
                   #false
+                  #false
                 )
                 #nil
               )
-              (span 9 49)
+              (span 9 53)
             )
           )
           #nil
@@ -967,7 +1011,6 @@
             (primitive json)
             (primitive value)
             (primitive ascii)
-            (primitive char)
             (primitive instant)
             (primitive signed)
             (primitive unsigned)
@@ -978,7 +1021,7 @@
               func
               (type-params)
               (params)
-              20
+              19
               #nil
               #false
               #false
@@ -987,12 +1030,12 @@
               #false
               #false
             )
-            (vector 20 0)
+            (vector 19 0)
             (
               func
               (type-params)
               (params)
-              22
+              21
               #nil
               #false
               #false
@@ -1001,12 +1044,12 @@
               #false
               #false
             )
-            (vector 20 1)
+            (vector 19 1)
             (
               func
               (type-params)
               (params)
-              24
+              23
               #nil
               #false
               #false
@@ -1015,12 +1058,12 @@
               #false
               #false
             )
-            (vector 20 2)
+            (vector 19 2)
             (
               func
               (type-params)
               (params)
-              26
+              25
               #nil
               #false
               #false
@@ -1032,7 +1075,7 @@
             (struct (def builtin 17))
             (enum (def builtin 18))
             (bits b8)
-            (array 30)
+            (array 29)
             (error)
             (array 12)
             (sized-numeric int (signed-bits 128))
@@ -1270,6 +1313,7 @@
           "rotl"
           "rotr"
           "round"
+          "routed"
           "rsqrt"
           "scaled"
           "scatter"
@@ -1311,9 +1355,10 @@
           "census"
           "complex"
           "set"
-          "iterator"
           "trapping"
+          "async"
           "filter"
+          "generator"
           "float"
           "heap"
           "unknown"
@@ -1321,14 +1366,12 @@
           "range"
           "json"
           "list"
-          "char"
           "matrix"
           "wrapping_ty"
           "none"
           "never"
           "object"
           "pages"
-          "promise"
           "queue"
           "any"
           "record"
@@ -1347,10 +1390,6 @@
           "value"
           "vector"
           "words"
-          "print"
-          "debug"
-          "warn"
-          "write"
           "stop"
           "2"
           "__axis0"
@@ -1380,8 +1419,8 @@
           (ambiguous-nominal-types)
           (
             conversions
-            (conv 31 0 #nil (span 0 0) #true)
-            (conv 0 31 #nil (span 0 0) #true)
+            (conv 30 0 #nil (span 0 0) #true)
+            (conv 0 30 #nil (span 0 0) #true)
           )
           (module-bindings)
           (shader-roles)
@@ -1418,13 +1457,13 @@
             rejected
             (
               reasons
-              (outside (span 9 49))
+              (outside (span 9 53))
               (outside (span 18 23))
-              (outside (span 42 47))
-              (outside (span 42 47))
-              (outside (span 42 47))
-              (outside (span 42 43))
+              (outside (span 46 51))
+              (outside (span 46 51))
+              (outside (span 46 51))
               (outside (span 46 47))
+              (outside (span 50 51))
               (
                 legality
                 (
@@ -1441,7 +1480,7 @@
                   diag
                   "E0680"
                   #nil
-                  (span 9 49)
+                  (span 9 53)
                   (args (arg "site" "return"))
                 )
               )
@@ -1451,7 +1490,7 @@
                   diag
                   "E0680"
                   #nil
-                  (span 42 47)
+                  (span 46 51)
                   (args (arg "site" "expression"))
                 )
               )
@@ -1481,22 +1520,40 @@
       rejected
       (
         reasons
-        (outside (span 38 79))
-        (outside (span 52 57))
-        (outside (span 76 77))
+        (outside (span 39 100))
+        (outside (span 53 58))
+        (outside (span 81 98))
+        (outside (span 81 98))
+        (outside (span 81 89))
+        (outside (span 81 89))
+        (outside (span 96 97))
         (
           legality
           (
             diag
             "E0680"
             #nil
-            (span 52 57)
+            (span 53 58)
             (args (arg "site" "parameter"))
           )
         )
         (
           legality
-          (diag "E0680" #nil (span 38 79) (args (arg "site" "return")))
+          (diag "E0680" #nil (span 39 100) (args (arg "site" "return")))
+        )
+        (
+          legality
+          (
+            diag
+            "E0677"
+            #nil
+            (span 81 98)
+            (
+              args
+              (arg "callee" "provider.twice")
+              (arg "reason" "imported_helper_not_inlinable")
+            )
+          )
         )
       )
       (dependencies)
@@ -1509,7 +1566,7 @@
   (portable-policy "")
   (
     callable-discipline
-    (row (function (def user 1)) #false #false #true #true)
+    (row (function (def user 1)) #false #false #false #false)
   )
   (conversion-policy-verdicts)
   (local-constant-facts)

@@ -2,11 +2,21 @@
 locale = "en"
 
 +++ faber
-# Schema-161 compatibility reader; implementation lives in the nested module.
+# Schema-169 HIR reader; implementation lives in the nested modules.
 import from "norma:hir/envelope"
 import from "norma:hir/types"
 import from "norma:hir/module"
 import from "norma:hir/body"
+
+@ public
+fn schema_version() → int {
+    return envelope.schema_version()
+}
+
+@ public
+fn shape_hash() → string {
+    return envelope.shape_hash()
+}
 
 @ public
 fn decode(list<b8> bytes, envelope.OwnerId owner, envelope.Limits limits) → envelope.Envelope ⇥ envelope.HirError {
@@ -14,8 +24,33 @@ fn decode(list<b8> bytes, envelope.OwnerId owner, envelope.Limits limits) → en
 }
 
 @ public
+fn decode_with_options(list<b8> bytes, envelope.OwnerId owner, envelope.Limits limits, envelope.ParseOptions options) → envelope.Envelope ⇥ envelope.HirError {
+    return envelope.decode_with_options(bytes, owner, limits, options)
+}
+
+@ public
+fn decode_folded(list<b8> bytes, envelope.OwnerId owner, envelope.Limits limits) → envelope.Envelope ⇥ envelope.HirError {
+    return envelope.decode_folded(bytes, owner, limits)
+}
+
+@ public
+fn decode_text_folded(string source, envelope.OwnerId owner, envelope.Limits limits) → envelope.Envelope ⇥ envelope.HirError {
+    return envelope.decode_text_folded(source, owner, limits)
+}
+
+@ public
 fn decode_tables(envelope.Envelope artifact) → types.Tables ⇥ envelope.HirError {
     return types.decode(artifact)
+}
+
+@ public
+fn index_of(types.Tables tables, types.IndexId id) → types.IndexNode ⇥ envelope.HirError {
+    return types.index_of(tables, id)
+}
+
+@ public
+fn type_table_provenance(types.Tables tables) → types.TypeTableProvenance ⇥ envelope.HirError {
+    return types.provenance(tables)
 }
 
 @ public

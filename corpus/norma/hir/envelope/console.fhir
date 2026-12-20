@@ -1,7 +1,11 @@
 (
   artifact
-  (header 165 1635885849521996299)
-  (source "" "main.fab")
+  (header 169 8636301201451487047)
+  (
+    source
+    "acbde6a334791523a9a620bc4e7d0de668b20f63db0fac34cc41c7d558853aa0"
+    "main.fab"
+  )
   (
     interner
     "import"
@@ -286,7 +290,6 @@
     "range"
     "json"
     "list"
-    "char"
     "matrix"
     "wrapping_ty"
     "none"
@@ -312,16 +315,13 @@
     "value"
     "vector"
     "words"
-    "print"
-    "debug"
-    "warn"
-    "write"
     "stop"
     "ConsoleErr"
     "ConsoleOut"
     "debug_line"
     "debug_line_async"
     "err"
+    "print"
     "read_bytes"
     "read_bytes_async"
     "read_line"
@@ -340,8 +340,25 @@
     "write_line_async"
     "write_partial"
     "write_partial_async"
+    "input_ended"
+    "io_fault"
     "fault"
     "IoFault"
+    "NotFound"
+    "Permission"
+    "NotADirectory"
+    "IsADirectory"
+    "InvalidArgument"
+    "AlreadyExists"
+    "TimedOut"
+    "ConnectionRefused"
+    "ConnectionReset"
+    "AddrInUse"
+    "Io"
+    "Closed"
+    "Unset"
+    "Unavailable"
+    "Cancelled"
     "io_fault_from"
     "norma:sink"
     "Collector"
@@ -360,37 +377,11 @@
     "is_string"
     "require_string"
     "require_strings"
-    "NotFound"
-    "Permission"
-    "NotADirectory"
-    "IsADirectory"
-    "InvalidArgument"
-    "AlreadyExists"
-    "TimedOut"
-    "ConnectionRefused"
-    "ConnectionReset"
-    "AddrInUse"
-    "Io"
-    "Closed"
-    "Unset"
-    "Unavailable"
-    "Cancelled"
     "sink"
     "flush"
-    "msg"
-    "byte_length"
-    "on"
-    "data"
     "path"
-    "raw"
     "received"
     "to_list"
-    "v"
-    "current"
-    "part"
-    "key"
-    "index"
-    "keys"
     "__axis0"
     "__axis1"
     "__axis2"
@@ -432,7 +423,6 @@
       (primitive json)
       (primitive value)
       (primitive ascii)
-      (primitive char)
       (primitive instant)
       (primitive signed)
       (primitive unsigned)
@@ -443,7 +433,7 @@
         func
         (type-params)
         (params)
-        20
+        19
         #nil
         #false
         #false
@@ -452,12 +442,12 @@
         #false
         #false
       )
-      (vector 20 0)
+      (vector 19 0)
       (
         func
         (type-params)
         (params)
-        22
+        21
         #nil
         #false
         #false
@@ -466,12 +456,12 @@
         #false
         #false
       )
-      (vector 20 1)
+      (vector 19 1)
       (
         func
         (type-params)
         (params)
-        24
+        23
         #nil
         #false
         #false
@@ -480,12 +470,12 @@
         #false
         #false
       )
-      (vector 20 2)
+      (vector 19 2)
       (
         func
         (type-params)
         (params)
-        26
+        25
         #nil
         #false
         #false
@@ -497,17 +487,17 @@
       (struct (def builtin 17))
       (enum (def builtin 18))
       (bits b8)
-      (array 30)
+      (array 29)
       (struct (def user 1))
       (struct (def user 2))
       (enum (def user 3))
       (struct (def user 19))
       (interface (def user 20))
-      (applied 36 (type 0))
-      (option 31)
+      (applied 35 (type 0))
+      (option 30)
       (option 0)
       (array 1)
-      (promise-failable 5 34)
+      (promise-failable 5 33)
       (array 0)
       (param "T")
       (error)
@@ -581,7 +571,7 @@
                   expression
                   3
                   (span 40 51)
-                  33
+                  32
                   (
                     field
                     (expression 4 (span 40 47) #nil (path (def user 0)))
@@ -610,7 +600,7 @@
                   expression
                   8
                   (span 68 79)
-                  33
+                  32
                   (
                     field
                     (expression 9 (span 68 75) #nil (path (def user 0)))
@@ -693,12 +683,12 @@
         (
           symbols
           "out"
-          "print"
           "ConsoleErr"
           "ConsoleOut"
           "debug_line"
           "debug_line_async"
           "err"
+          "print"
           "read_bytes"
           "read_bytes_async"
           "read_line"
@@ -719,29 +709,6 @@
           "write_partial_async"
         )
       )
-      (
-        row
-        "value"
-        (
-          symbols
-          "find"
-          "find_part"
-          "get"
-          "get_index"
-          "is_bool"
-          "is_float"
-          "is_instant"
-          "is_int"
-          "is_list"
-          "is_map"
-          "is_null"
-          "is_string"
-          "require_string"
-          "require_strings"
-        )
-      )
-      (row "fault" (symbols "IoFault" "io_fault_from"))
-      (row "norma:sink" (symbols "Collector" "Sink"))
     )
     (
       file-interfaces
@@ -754,34 +721,14 @@
           (device-contracts)
           (
             exports
-            (row "out" (type 33 #nil))
-            (
-              row
-              "print"
-              (
-                function
-                (
-                  func
-                  (type-params)
-                  (params (param-type 0 owned #false #false))
-                  5
-                  34
-                  #false
-                  #false
-                  #false
-                  #false
-                  #false
-                  #false
-                )
-              )
-            )
+            (row "out" (type 32 #nil))
             (
               row
               "ConsoleErr"
               (
                 struct
                 (def user 1)
-                32
+                31
                 (symbols)
                 (fields)
                 (
@@ -796,7 +743,7 @@
                       (type-params)
                       (params (param-type 0 owned #false #false))
                       5
-                      34
+                      33
                       #false
                       #false
                       #false
@@ -817,7 +764,7 @@
                       (type-params)
                       (params)
                       5
-                      34
+                      33
                       #false
                       #false
                       #false
@@ -839,7 +786,7 @@
               (
                 struct
                 (def user 2)
-                33
+                32
                 (symbols)
                 (fields)
                 (
@@ -854,7 +801,7 @@
                       (type-params)
                       (params (param-type 0 owned #false #false))
                       5
-                      34
+                      33
                       #false
                       #false
                       #false
@@ -875,7 +822,7 @@
                       (type-params)
                       (params)
                       5
-                      34
+                      33
                       #false
                       #false
                       #false
@@ -901,7 +848,7 @@
                   (type-params)
                   (params (param-type 0 owned #false #false))
                   5
-                  34
+                  33
                   #false
                   #false
                   #false
@@ -921,7 +868,7 @@
                   (type-params)
                   (params (param-type 0 owned #false #false))
                   5
-                  34
+                  33
                   #false
                   #false
                   #false
@@ -931,7 +878,27 @@
                 )
               )
             )
-            (row "err" (type 32 #nil))
+            (row "err" (type 31 #nil))
+            (
+              row
+              "print"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 0 owned #false #false))
+                  5
+                  33
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
             (
               row
               "read_bytes"
@@ -941,8 +908,8 @@
                   func
                   (type-params)
                   (params (param-type 1 owned #false #false))
-                  38
-                  34
+                  37
+                  33
                   #false
                   #false
                   #false
@@ -961,8 +928,8 @@
                   func
                   (type-params)
                   (params (param-type 1 owned #false #false))
-                  38
-                  34
+                  37
+                  33
                   #false
                   #false
                   #false
@@ -981,7 +948,7 @@
                   func
                   (type-params)
                   (params)
-                  39
+                  38
                   #nil
                   #false
                   #false
@@ -1001,7 +968,7 @@
                   func
                   (type-params)
                   (params)
-                  39
+                  38
                   #nil
                   #false
                   #false
@@ -1081,7 +1048,7 @@
                   func
                   (type-params)
                   (params)
-                  39
+                  38
                   #nil
                   #false
                   #false
@@ -1102,7 +1069,7 @@
                   (type-params)
                   (params (param-type 3 owned #false #false))
                   5
-                  34
+                  33
                   #false
                   #false
                   #false
@@ -1121,7 +1088,7 @@
                   func
                   (type-params)
                   (params)
-                  40
+                  39
                   #nil
                   #false
                   #false
@@ -1142,7 +1109,7 @@
                   (type-params)
                   (params (param-type 0 owned #false #false))
                   5
-                  34
+                  33
                   #false
                   #false
                   #false
@@ -1162,7 +1129,7 @@
                   (type-params)
                   (params (param-type 0 owned #false #false))
                   5
-                  34
+                  33
                   #false
                   #false
                   #false
@@ -1180,9 +1147,9 @@
                 (
                   func
                   (type-params)
-                  (params (param-type 31 owned #false #false))
+                  (params (param-type 30 owned #false #false))
                   5
-                  34
+                  33
                   #false
                   #false
                   #false
@@ -1200,8 +1167,8 @@
                 (
                   func
                   (type-params)
-                  (params (param-type 31 owned #false #false))
-                  41
+                  (params (param-type 30 owned #false #false))
+                  40
                   #nil
                   #true
                   #false
@@ -1222,7 +1189,7 @@
                   (type-params)
                   (params (param-type 0 owned #false #false))
                   5
-                  34
+                  33
                   #false
                   #false
                   #false
@@ -1242,7 +1209,7 @@
                   (type-params)
                   (params (param-type 0 owned #false #false))
                   5
-                  34
+                  33
                   #false
                   #false
                   #false
@@ -1262,7 +1229,7 @@
                   (type-params)
                   (params (param-type 0 owned #false #false))
                   5
-                  34
+                  33
                   #false
                   #false
                   #false
@@ -1282,7 +1249,47 @@
                   (type-params)
                   (params (param-type 0 owned #false #false))
                   5
-                  34
+                  33
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "input_ended"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params)
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "io_fault"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 12 owned #false #false))
+                  33
+                  #nil
                   #false
                   #false
                   #false
@@ -1299,7 +1306,7 @@
           (canonical-exports)
           (symbols)
           (symbols)
-          (identity "package" "norma" (module-path "console"))
+          (identity "norma" #nil (module-path "console"))
           (shader-roles)
           #nil
           (deprecated)
@@ -1607,7 +1614,7 @@
                   (
                     params
                     (param-type 12 owned #false #false)
-                    (param-type 42 owned #false #false)
+                    (param-type 41 owned #false #false)
                   )
                   5
                   0
@@ -1627,7 +1634,7 @@
           (canonical-exports)
           (symbols)
           (symbols)
-          (identity "package" "norma" (module-path "value"))
+          (identity "norma" #nil (module-path "value"))
           (shader-roles)
           #nil
           (deprecated)
@@ -1650,7 +1657,7 @@
               (
                 enum
                 (def user 3)
-                34
+                33
                 (
                   variants
                   (
@@ -1816,7 +1823,7 @@
                   func
                   (type-params)
                   (params (param-type 12 owned #false #false))
-                  34
+                  33
                   #nil
                   #false
                   #false
@@ -1834,7 +1841,7 @@
           (canonical-exports)
           (symbols)
           (symbols)
-          (identity "package" "norma" (module-path "fault"))
+          (identity "norma" #nil (module-path "fault"))
           (shader-roles)
           #nil
           (deprecated)
@@ -1857,20 +1864,11 @@
               (
                 struct
                 (def user 19)
-                35
+                34
                 (symbols)
                 (
                   fields
-                  (
-                    field
-                    "received"
-                    42
-                    #false
-                    #false
-                    mut
-                    public
-                    (expression 2 (span 1966 1968) 42 (array))
-                  )
+                  (field "received" 41 #false #false mut public #nil)
                 )
                 (
                   methods
@@ -1884,7 +1882,7 @@
                       (type-params)
                       (params (param-type 0 owned #false #false))
                       5
-                      34
+                      33
                       #false
                       #false
                       #false
@@ -1905,7 +1903,7 @@
                       (type-params)
                       (params)
                       5
-                      34
+                      33
                       #false
                       #false
                       #false
@@ -1925,7 +1923,7 @@
                       func
                       (type-params)
                       (params)
-                      42
+                      41
                       #nil
                       #false
                       #false
@@ -1942,7 +1940,7 @@
                 (implements (contract (def user 20) 0))
               )
             )
-            (row "Sink" (type 36 (def user 20)))
+            (row "Sink" (type 35 (def user 20)))
           )
           (unavailable)
           (const-values)
@@ -1950,7 +1948,7 @@
           (canonical-exports)
           (symbols)
           (symbols)
-          (identity "package" "norma" (module-path "sink"))
+          (identity "norma" #nil (module-path "sink"))
           (shader-roles)
           #nil
           (deprecated)
@@ -1962,398 +1960,22 @@
     (symbols "console")
     (
       imported-nominal-types
-      (row struct "ConsoleErr" 32)
-      (row struct "ConsoleOut" 33)
-      (row struct "Collector" 35)
-      (row enum "IoFault" 34)
-      (row interface "Sink" 36)
+      (row struct "ConsoleErr" 31)
+      (row struct "ConsoleOut" 32)
+      (row struct "Collector" 34)
+      (row enum "IoFault" 33)
+      (row interface "Sink" 35)
     )
     (ambiguous-nominal-types)
     (
       conversions
-      (conv 31 0 #nil (span 0 0) #true)
-      (conv 0 31 #nil (span 0 0) #true)
+      (conv 30 0 #nil (span 0 0) #true)
+      (conv 0 30 #nil (span 0 0) #true)
     )
     (module-bindings (row (def user 0) "console"))
     (shader-roles)
   )
-  (
-    libraries
-    (
-      bindings
-      (
-        binding
-        (def user 0)
-        (def user 0)
-        (identity (builtin "norma") (path "console"))
-        #nil
-        (methods)
-      )
-    )
-    (
-      items
-      (
-        item
-        (def user 1)
-        (def user 1)
-        (identity (builtin "norma") (path "console"))
-        "ConsoleErr"
-        struct
-        #false
-        #false
-        #nil
-        #false
-      )
-      (
-        item
-        (def user 2)
-        (def user 2)
-        (identity (builtin "norma") (path "console"))
-        "ConsoleOut"
-        struct
-        #false
-        #false
-        #nil
-        #false
-      )
-      (
-        item
-        (def companion 109320702)
-        (def companion 109320702)
-        (identity (builtin "norma") (path "console"))
-        "write_partial"
-        function
-        #true
-        #false
-        "crate::console::write_partial"
-        #false
-      )
-      (
-        item
-        (def companion 356226625)
-        (def companion 356226625)
-        (identity (builtin "norma") (path "console"))
-        "tty_size"
-        function
-        #true
-        #false
-        "crate::console::tty_size"
-        #false
-      )
-      (
-        item
-        (def companion 415130013)
-        (def companion 415130013)
-        (identity (builtin "norma") (path "console"))
-        "write_partial_async"
-        function
-        #true
-        #false
-        "crate::console::write_partial_async"
-        #false
-      )
-      (
-        item
-        (def companion 490372342)
-        (def companion 490372342)
-        (identity (builtin "norma") (path "console"))
-        "err"
-        const
-        #false
-        #false
-        #nil
-        #false
-      )
-      (
-        item
-        (def companion 744882813)
-        (def companion 744882813)
-        (identity (builtin "norma") (path "console"))
-        "debug_line_async"
-        function
-        #true
-        #false
-        "crate::console::debug_line_async"
-        #false
-      )
-      (
-        item
-        (def companion 751160370)
-        (def companion 751160370)
-        (identity (builtin "norma") (path "console"))
-        "tty_raw"
-        function
-        #true
-        #false
-        "crate::console::tty_raw"
-        #false
-      )
-      (
-        item
-        (def companion 769924103)
-        (def companion 769924103)
-        (identity (builtin "norma") (path "console"))
-        "read_line_async"
-        function
-        #true
-        #false
-        "crate::console::read_line_async"
-        #false
-      )
-      (
-        item
-        (def companion 925934886)
-        (def companion 925934886)
-        (identity (builtin "norma") (path "console"))
-        "io_fault"
-        function
-        #false
-        #false
-        "crate::console::io_fault"
-        #false
-      )
-      (
-        item
-        (def companion 938592612)
-        (def companion 938592612)
-        (identity (builtin "norma") (path "console"))
-        "write_bytes"
-        function
-        #true
-        #false
-        "crate::console::write_bytes"
-        #false
-      )
-      (
-        item
-        (def companion 1071628556)
-        (def companion 1071628556)
-        (identity (builtin "norma") (path "console"))
-        "read_bytes_async"
-        function
-        #true
-        #false
-        "crate::console::read_bytes_async"
-        #false
-      )
-      (
-        item
-        (def companion 1078895002)
-        (def companion 1078895002)
-        (identity (builtin "norma") (path "console"))
-        "out"
-        const
-        #false
-        #false
-        #nil
-        #false
-      )
-      (
-        item
-        (def companion 1105277423)
-        (def companion 1105277423)
-        (identity (builtin "norma") (path "console"))
-        "warn_line"
-        function
-        #true
-        #false
-        "crate::console::warn_line"
-        #false
-      )
-      (
-        item
-        (def companion 1227162422)
-        (def companion 1227162422)
-        (identity (builtin "norma") (path "console"))
-        "stdout_is_tty"
-        function
-        #true
-        #false
-        "crate::console::stdout_is_tty"
-        #false
-      )
-      (
-        item
-        (def companion 1271699178)
-        (def companion 1271699178)
-        (identity (builtin "norma") (path "console"))
-        "stdin_is_tty"
-        function
-        #true
-        #false
-        "crate::console::stdin_is_tty"
-        #false
-      )
-      (
-        item
-        (def companion 1453721330)
-        (def companion 1453721330)
-        (identity (builtin "norma") (path "console"))
-        "write_bytes_async"
-        function
-        #true
-        #true
-        "crate::console::write_bytes_async"
-        #false
-      )
-      (
-        item
-        (def companion 1518838580)
-        (def companion 1518838580)
-        (identity (builtin "norma") (path "console"))
-        "input_ended"
-        function
-        #true
-        #false
-        "crate::console::input_ended"
-        #false
-      )
-      (
-        item
-        (def companion 1531392600)
-        (def companion 1531392600)
-        (identity (builtin "norma") (path "console"))
-        "debug_line"
-        function
-        #true
-        #false
-        "crate::console::debug_line"
-        #false
-      )
-      (
-        item
-        (def companion 1537519978)
-        (def companion 1537519978)
-        (identity (builtin "norma") (path "console"))
-        "stderr_is_tty"
-        function
-        #true
-        #false
-        "crate::console::stderr_is_tty"
-        #false
-      )
-      (
-        item
-        (def companion 1541976321)
-        (def companion 1541976321)
-        (identity (builtin "norma") (path "console"))
-        "print"
-        function
-        #true
-        #false
-        "crate::console::print"
-        #false
-      )
-      (
-        item
-        (def companion 1550435774)
-        (def companion 1550435774)
-        (identity (builtin "norma") (path "console"))
-        "read_bytes"
-        function
-        #true
-        #false
-        "crate::console::read_bytes"
-        #false
-      )
-      (
-        item
-        (def companion 1572495502)
-        (def companion 1572495502)
-        (identity (builtin "norma") (path "console"))
-        "write_line"
-        function
-        #true
-        #false
-        "crate::console::write_line"
-        #false
-      )
-      (
-        item
-        (def companion 1708911342)
-        (def companion 1708911342)
-        (identity (builtin "norma") (path "console"))
-        "write_line_async"
-        function
-        #true
-        #false
-        "crate::console::write_line_async"
-        #false
-      )
-      (
-        item
-        (def companion 1941360897)
-        (def companion 1941360897)
-        (identity (builtin "norma") (path "console"))
-        "warn_line_async"
-        function
-        #true
-        #false
-        "crate::console::warn_line_async"
-        #false
-      )
-      (
-        item
-        (def companion 1993517135)
-        (def companion 1993517135)
-        (identity (builtin "norma") (path "console"))
-        "read_line"
-        function
-        #true
-        #false
-        "crate::console::read_line"
-        #false
-      )
-      (
-        item
-        (def companion 2033595035)
-        (def companion 2033595035)
-        (identity (builtin "norma") (path "console"))
-        "tty_key"
-        function
-        #true
-        #false
-        "crate::console::tty_key"
-        #false
-      )
-    )
-    (
-      exports
-      (
-        export
-        (def user 0)
-        (
-          names
-          "ConsoleErr"
-          "ConsoleOut"
-          "debug_line"
-          "debug_line_async"
-          "err"
-          "out"
-          "print"
-          "read_bytes"
-          "read_bytes_async"
-          "read_line"
-          "read_line_async"
-          "stderr_is_tty"
-          "stdin_is_tty"
-          "stdout_is_tty"
-          "tty_key"
-          "tty_raw"
-          "tty_size"
-          "warn_line"
-          "warn_line_async"
-          "write_bytes"
-          "write_bytes_async"
-          "write_line"
-          "write_line_async"
-          "write_partial"
-          "write_partial_async"
-        )
-      )
-    )
-    (reexports)
-  )
+  (libraries (bindings) (items) (exports) (reexports))
   (
     function-facts
     (entries)
