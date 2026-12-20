@@ -435,6 +435,8 @@ fn emit_type_test_pattern_cond(
     mut list<int> resolved_types,
     mut list<string> type_kinds,
     mb.WasmModule mod,
+    list<ug.UnitInfo> units,
+    int cur_unit,
     mut es.FnState st,
     mut es.EmitErr err,
     list<int> pks,
@@ -463,6 +465,22 @@ fn emit_type_test_pattern_cond(
 
     if subj_kind ≡ "unsupported" or subj_kind ≡ "interface" or test_kind ≡ "unsupported" {
         err.set_err("wasm_unsupported_pattern_not_yet", "type-test", «unsupported type-test pattern on §»(subj_kind))
+        return
+    }
+
+    if (subj_kind ≡ "struct" or subj_kind ≡ "enum") and test_kind ≡ "struct" {
+        let int test_def ← et.struct_def_of_type(htree, type_nodes, mut resolved_types, test_ty)
+        let int sidx ← ea.resolve_struct_idx(mod, units, cur_unit, test_def)
+
+        if sidx ≺ 0 {
+            err.set_err("wasm_unsupported_pattern_not_yet", "type-test", "unsupported type-test pattern on unknown struct")
+            return
+        }
+
+        st.local_get(subj_loc)
+        st.call(mod.imp_genus_id)
+        st.i32_const(mod.structs[sidx].genus_id)
+        st.op(binary.OP_I32_EQ)
         return
     }
 
@@ -544,7 +562,7 @@ fn emit_pattern_cond(
             emit_variant_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pks, subj_loc)
         }
         case "type-test" {
-            emit_type_test_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mod, mut st, mut err, pks, subj_loc, subj_kind)
+            emit_type_test_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mod, units, cur_unit, mut st, mut err, pks, subj_loc, subj_kind)
         }
         default {
             err.set_err("wasm_unsupported_pattern_not_yet", pkind, «unsupported match pattern: §»(pkind))

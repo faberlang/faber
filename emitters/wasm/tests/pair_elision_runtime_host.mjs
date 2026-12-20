@@ -457,6 +457,15 @@ fn recovery_case(int a, int b) → int {
     return out + p.y
 }
 
+fn for_filter_call_case(int a, int b) → int {
+    let Pair p ← Pair { x ← a, y ← b }
+    mut int acc ← 0
+    for range 0 ‥ 3 let i if take_pair(p) ≻ 0 {
+        acc ← acc + i
+    }
+    return acc
+}
+
 main {
     console.write_line(«alias=§»(alias_case(2, 7)))
     console.write_line(«mut_bind=§»(mut_bind_case(2, 7)))
@@ -466,6 +475,8 @@ main {
     console.write_line(«call=§»(call_arg_case(5, 6)))
     console.write_line(«rec_ok=§»(recovery_case(4, 9)))
     console.write_line(«rec_err=§»(recovery_case(-1, 9)))
+    console.write_line(«filt_pos=§»(for_filter_call_case(1, 2)))
+    console.write_line(«filt_neg=§»(for_filter_call_case(-5, 0)))
 }
 `;
 

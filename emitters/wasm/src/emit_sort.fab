@@ -8,11 +8,15 @@ import from "norma:sexp"
 
 import from "./binary"
 
+import from "./emit_host_abi" let eha
+
 import from "./emit_state" let es
 
 import from "./hir"
 
 import from "./module_builder" let mb
+
+import from "./units" let ug
 
 @ public
 fn is_sort_method(string mname) → bool {
@@ -160,8 +164,10 @@ fn emit_sort_call_final(
 
 @ public
 fn emit_keyed_call_sort(
+    list<ug.UnitInfo> units,
+    int cur_unit,
     mut es.FnState st,
-    mb.WasmModule mod,
+    mut mb.WasmModule mod,
     int arr_loc,
     int fn_loc,
     int keys_loc,
@@ -209,6 +215,7 @@ fn emit_keyed_call_sort(
     st.op(binary.OP_CALL_INDIRECT)
     binary.write_u32(mut st.code, call_type_idx)
     binary.write_u32(mut st.code, 0)
+    eha.emit_restore_display_tokens(units, cur_unit, mut st, mut mod, key_wty)
 
     if is_failable {
         es.emit_post_failable_check(mut st, mod, key_wty)
