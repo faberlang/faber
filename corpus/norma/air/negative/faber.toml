@@ -1,0 +1,8 @@
+[package]
+name = "air-negative"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"

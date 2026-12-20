@@ -1,0 +1,687 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pure-functional AIR IR node model (arena-indexed blocks, bindings, expressions,
+# patterns, and match arms inside each AirFunction).
+#
+# Matches crates/radix-air-nodes/src/nodes.rs and sexp_expr.rs.
+import from "norma:air/types"
+
+@ public
+enum SymConst {
+    Pi,
+    Tau,
+    E,
+    PosInf,
+    NegInf,
+    Nan
+}
+
+@ public
+union AirLiteral {
+    Int {
+        int value
+    },
+    Float {
+        string hex
+    },
+    ExactDec {
+        string text
+    },
+    SymConst {
+        SymConst value
+    },
+    StringLit {
+        string text
+    },
+    AsciiLit {
+        string text
+    },
+    BytesLit {
+        string text
+    },
+    Regex {
+        string pattern
+        string ∪ none flags
+    },
+    Bool {
+        bool value
+    },
+    Nil
+}
+
+@ public
+enum UnOp {
+    Tanh,
+    Neg,
+    Not,
+    BitNot
+}
+
+@ public
+enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Eq,
+    NotEq,
+    ApproxEq,
+    ApproxNotEq,
+    FuzzyEq,
+    FuzzyNotEq,
+    StrictEq,
+    StrictNotEq,
+    Lt,
+    Gt,
+    LtEq,
+    GtEq,
+    And,
+    Or,
+    Coalesce,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    Is,
+    IsNot,
+    InRange,
+    Between,
+    NotInRange,
+    NotBetween
+}
+
+@ public
+union FieldKey {
+    Name {
+        string name
+    },
+    Position {
+        int index
+    }
+}
+
+@ public
+class StructField {
+    let string name
+    let int value
+}
+
+@ public
+enum AttentionPolicy {
+    Full,
+    Causal
+}
+
+@ public
+enum ScatterPolicy {
+    Overwrite,
+    Sum,
+    Product,
+    Max,
+    Min
+}
+
+@ public
+union TensorOp {
+    Cast,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Neg,
+    Abs,
+    Round,
+    Sum,
+    Mean,
+    Max,
+    Min,
+    MatMul,
+    Transpose,
+    Permute {
+        list<int> axes
+    },
+    Concat {
+        int axis
+    },
+    SliceAxis {
+        int axis
+        int index
+    },
+    Fill,
+    Expand,
+    Reshape,
+    Exp,
+    Log,
+    Relu,
+    Sqrt,
+    Gelu,
+    Tanh,
+    Softmax,
+    LogSumExp {
+        int axis
+    },
+    LogSumExpVjp {
+        int axis
+    },
+    LayerNorm {
+        int axis
+        string epsilon_bits
+        bool has_gamma
+        bool has_beta
+    },
+    SumAxis {
+        int axis
+    },
+    CrossEntropy,
+    CrossEntropyInteger,
+    CrossEntropyIntegerVjp,
+    RmsNorm {
+        int axis
+        string ∪ none epsilon_bits
+    },
+    Rope {
+        int pos
+        int dim
+    },
+    BatchedAttention {
+        AttentionPolicy policy
+        int kv_heads
+        int q_per_kv
+        int seq
+        int head_dim
+        int hidden
+    },
+    Lt,
+    Gt,
+    LtEq,
+    GtEq,
+    Eq,
+    NotEq,
+    And,
+    Or,
+    Not,
+    Select,
+    Gather,
+    ScatterAdd,
+    IndexedGather {
+        int axis
+    },
+    IndexedScatter {
+        int axis
+        ScatterPolicy policy
+    },
+    Scan {
+        int combine
+    },
+    Detach
+}
+
+@ public
+enum ScaledOrientation {
+    Left,
+    TransposedLeft,
+    TransposedRight,
+    UntransposedRight
+}
+
+@ public
+union AxisSize {
+    Literal {
+        string value
+    },
+    Parameter {
+        string name
+    },
+    Runtime
+}
+
+@ public
+union GroupWidth {
+    Literal {
+        string value
+    },
+    Quotient {
+        string coefficient
+        list<string> factors
+    }
+}
+
+@ public
+class ScaledContraction {
+    let ScaledOrientation orientation
+    let int peer
+    let int element
+    let int weights
+    let int scales
+    let int ∪ none biases
+    let AxisSize rows
+    let AxisSize contracted
+    let string groups
+    let GroupWidth group_width
+}
+
+@ public
+class RoutedContraction {
+    let int bank
+    let int ids
+    let int gates
+    let int x
+    let int result
+    let list<AxisSize> extents
+}
+
+@ public
+union AirPattern {
+    Wildcard,
+    Binding {
+        int def_id
+        string name
+    },
+    Alias {
+        int def_id
+        string name
+        int inner
+    },
+    Variant {
+        int def_id
+        list<int> fields
+    },
+    Literal {
+        AirLiteral literal
+    }
+}
+
+@ public
+union AirExpr {
+    Copy {
+        int value
+    },
+    Literal {
+        AirLiteral literal
+    },
+    Unit,
+    Unary {
+        UnOp op
+        int operand
+    },
+    Binary {
+        BinOp op
+        int lhs
+        int rhs
+    },
+    Field {
+        int object
+        FieldKey key
+    },
+    Index {
+        int object
+        int index
+    },
+    Range {
+        int start
+        int end
+        int ∪ none step
+    },
+    Array {
+        list<int> values
+    },
+    Struct {
+        int def_id
+        list<StructField> fields
+    },
+    Record {
+        list<StructField> fields
+    },
+    Tuple {
+        list<int> values
+    },
+    Block {
+        int block
+    },
+    If {
+        int cond
+        int then_block
+        int ∪ none else_block
+    },
+    Match {
+        list<int> scrutinees
+        list<int> arms
+    },
+    Call {
+        int callee
+        list<int> args
+    },
+    TensorOp {
+        TensorOp op
+        list<int> args
+    },
+    ScaledContraction {
+        ScaledContraction contract
+        list<int> args
+    },
+    RoutedContraction {
+        RoutedContraction contract
+        list<int> args
+    },
+    ShapeSize {
+        int shape
+        int ∪ none axis
+    },
+    Materialize {
+        string width
+        int value
+    }
+}
+
+@ public
+class AirParam {
+    let int value
+    let int source
+    let string ∪ none name
+    let int ty
+    let types.ParamMode mode
+    let types.Span span
+}
+
+@ public
+class AirBlock {
+    let list<int> bindings
+    let int ∪ none result
+    let types.Span span
+}
+
+@ public
+class AirBinding {
+    let int value
+    let int expr
+    let int ty
+    let types.Span span
+    let int origin
+    let types.OriginRole role
+}
+
+@ public
+class AirMatchArm {
+    let list<int> patterns
+    let int body
+    let types.Span span
+}
+
+@ public
+class AirFunction {
+    let int id
+    let int source
+    let string name
+    let list<AirParam> params
+    let int body
+    let int return_ty
+    let types.Span span
+    let int origin
+    let types.OriginRole role
+    let bool device
+    let list<AirBlock> blocks
+    let list<AirBinding> bindings
+    let list<AirExpr> exprs
+    let list<AirMatchArm> arms
+    let list<AirPattern> patterns
+}
+
+@ public
+class AirDocument {
+    let list<types.AirType> types
+    let list<types.OriginEntry> origins
+    let list<AirFunction> functions
+    let list<types.CompanionLink> companions
+}
+
+@ public
+fn sym_const_name(SymConst sym) → string {
+    match sym {
+        case Pi then return "pi"
+        case Tau then return "tau"
+        case E then return "e"
+        case PosInf then return "pos_inf"
+        case NegInf then return "neg_inf"
+        case Nan then return "nan"
+    }
+}
+
+@ public
+fn parse_sym_const(string name) → SymConst ∪ none {
+    switch name {
+        case "pi" then return SymConst.Pi
+        case "tau" then return SymConst.Tau
+        case "e" then return SymConst.E
+        case "pos_inf" then return SymConst.PosInf
+        case "neg_inf" then return SymConst.NegInf
+        case "nan" then return SymConst.Nan
+        default then return null
+    }
+}
+
+@ public
+fn sym_const_f64(SymConst sym) → f64 {
+    match sym {
+        case Pi then return 3.141592653589793
+        case Tau then return 6.283185307179586
+        case E then return 2.718281828459045
+        case PosInf then return ∞
+        case NegInf then return -∞
+        case Nan then return 0.0 ÷ 0.0
+    }
+}
+
+@ public
+fn literal_is_exact(AirLiteral lit) → bool {
+    match lit {
+        case AirLiteral.ExactDec let ? then return true
+        case AirLiteral.SymConst let ? then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn un_op_name(UnOp op) → string {
+    match op {
+        case UnOp.Tanh then return "tanh"
+        case UnOp.Neg then return "neg"
+        case UnOp.Not then return "not"
+        case UnOp.BitNot then return "bit-not"
+    }
+}
+
+@ public
+fn bin_op_name(BinOp op) → string {
+    match op {
+        case BinOp.Add then return "add"
+        case BinOp.Sub then return "sub"
+        case BinOp.Mul then return "mul"
+        case BinOp.Div then return "div"
+        case BinOp.Mod then return "mod"
+        case BinOp.Eq then return "eq"
+        case BinOp.NotEq then return "not-eq"
+        case BinOp.ApproxEq then return "approx-eq"
+        case BinOp.ApproxNotEq then return "approx-not-eq"
+        case BinOp.FuzzyEq then return "fuzzy-eq"
+        case BinOp.FuzzyNotEq then return "fuzzy-not-eq"
+        case BinOp.StrictEq then return "strict-eq"
+        case BinOp.StrictNotEq then return "strict-not-eq"
+        case BinOp.Lt then return "lt"
+        case BinOp.Gt then return "gt"
+        case BinOp.LtEq then return "lt-eq"
+        case BinOp.GtEq then return "gt-eq"
+        case BinOp.And then return "and"
+        case BinOp.Or then return "or"
+        case BinOp.Coalesce then return "coalesce"
+        case BinOp.BitAnd then return "bit-and"
+        case BinOp.BitOr then return "bit-or"
+        case BinOp.BitXor then return "bit-xor"
+        case BinOp.Shl then return "shl"
+        case BinOp.Shr then return "shr"
+        case BinOp.Is then return "is"
+        case BinOp.IsNot then return "is-not"
+        case BinOp.InRange then return "in-range"
+        case BinOp.Between then return "between"
+        case BinOp.NotInRange then return "not-in-range"
+        case BinOp.NotBetween then return "not-between"
+    }
+}
+
+@ public
+fn tensor_op_name(TensorOp op) → string {
+    match op {
+        case TensorOp.Cast then return "cast"
+        case TensorOp.Add then return "add"
+        case TensorOp.Sub then return "sub"
+        case TensorOp.Mul then return "mul"
+        case TensorOp.Div then return "div"
+        case TensorOp.Neg then return "neg"
+        case TensorOp.Abs then return "abs"
+        case TensorOp.Round then return "round"
+        case TensorOp.Sum then return "sum"
+        case TensorOp.Mean then return "mean"
+        case TensorOp.Max then return "max"
+        case TensorOp.Min then return "min"
+        case TensorOp.MatMul then return "matmul"
+        case TensorOp.Transpose then return "transpose"
+        case TensorOp.Permute let ? then return "permute"
+        case TensorOp.Concat let ? then return "concat"
+        case TensorOp.SliceAxis let ?, ? then return "slice-axis"
+        case TensorOp.Fill then return "fill"
+        case TensorOp.Expand then return "expand"
+        case TensorOp.Reshape then return "reshape"
+        case TensorOp.Exp then return "exp"
+        case TensorOp.Log then return "log"
+        case TensorOp.Relu then return "relu"
+        case TensorOp.Sqrt then return "sqrt"
+        case TensorOp.Gelu then return "gelu"
+        case TensorOp.Tanh then return "tanh"
+        case TensorOp.Softmax then return "softmax"
+        case TensorOp.LogSumExp let ? then return "log-sum-exp"
+        case TensorOp.LogSumExpVjp let ? then return "log-sum-exp-vjp"
+        case TensorOp.LayerNorm let ?, ?, ?, ? then return "layer-norm"
+        case TensorOp.SumAxis let ? then return "sum-axis"
+        case TensorOp.CrossEntropy then return "cross-entropy"
+        case TensorOp.CrossEntropyInteger then return "cross-entropy-integer"
+        case TensorOp.CrossEntropyIntegerVjp then return "cross-entropy-integer-vjp"
+        case TensorOp.RmsNorm let ?, ? then return "rms-norm"
+        case TensorOp.Rope let ?, ? then return "rope"
+        case TensorOp.BatchedAttention let ?, ?, ?, ?, ?, ? then return "batched-attention"
+        case TensorOp.Lt then return "lt"
+        case TensorOp.Gt then return "gt"
+        case TensorOp.LtEq then return "lt-eq"
+        case TensorOp.GtEq then return "gt-eq"
+        case TensorOp.Eq then return "eq"
+        case TensorOp.NotEq then return "not-eq"
+        case TensorOp.And then return "and"
+        case TensorOp.Or then return "or"
+        case TensorOp.Not then return "not"
+        case TensorOp.Select then return "select"
+        case TensorOp.Gather then return "gather"
+        case TensorOp.ScatterAdd then return "scatter-add"
+        case TensorOp.IndexedGather let ? then return "indexed-gather"
+        case TensorOp.IndexedScatter let ?, ? then return "indexed-scatter"
+        case TensorOp.Scan let ? then return "scan"
+        case TensorOp.Detach then return "detach"
+    }
+}
+
+@ public
+fn tensor_op_fixed_arity(TensorOp op) → int ∪ none {
+    match op {
+        case TensorOp.Cast then return 1
+        case TensorOp.Neg then return 1
+        case TensorOp.Abs then return 1
+        case TensorOp.Round then return 1
+        case TensorOp.Sum then return 1
+        case TensorOp.Mean then return 1
+        case TensorOp.Max then return 1
+        case TensorOp.Min then return 1
+        case TensorOp.Transpose then return 1
+        case TensorOp.Permute let ? then return 1
+        case TensorOp.Exp then return 1
+        case TensorOp.Log then return 1
+        case TensorOp.Relu then return 1
+        case TensorOp.Sqrt then return 1
+        case TensorOp.Gelu then return 1
+        case TensorOp.Tanh then return 1
+        case TensorOp.Softmax then return 1
+        case TensorOp.LogSumExp let ? then return 1
+        case TensorOp.SumAxis let ? then return 1
+        case TensorOp.Not then return 1
+        case TensorOp.Detach then return 1
+        case TensorOp.Add then return 2
+        case TensorOp.Sub then return 2
+        case TensorOp.Mul then return 2
+        case TensorOp.Div then return 2
+        case TensorOp.MatMul then return 2
+        case TensorOp.Fill then return 2
+        case TensorOp.Expand then return 2
+        case TensorOp.LogSumExpVjp let ? then return 2
+        case TensorOp.CrossEntropy then return 2
+        case TensorOp.Rope let ?, ? then return 2
+        case TensorOp.Lt then return 2
+        case TensorOp.Gt then return 2
+        case TensorOp.LtEq then return 2
+        case TensorOp.GtEq then return 2
+        case TensorOp.Eq then return 2
+        case TensorOp.NotEq then return 2
+        case TensorOp.And then return 2
+        case TensorOp.Or then return 2
+        case TensorOp.Gather then return 2
+        case TensorOp.ScatterAdd then return 2
+        case TensorOp.IndexedGather let ? then return 2
+        case TensorOp.Scan let ? then return 2
+        case TensorOp.Select then return 3
+        case TensorOp.IndexedScatter let ?, ? then return 3
+        case TensorOp.BatchedAttention let ?, ?, ?, ?, ?, ? then return 4
+        case TensorOp.LayerNorm let ?, ?, has_gamma, has_beta {
+            mut int count ← 1
+
+            if has_gamma then count ↑
+
+            if has_beta then count ↑
+
+            return count
+        }
+        case TensorOp.RmsNorm let ?, epsilon_bits {
+            if epsilon_bits ≢ null then return 2
+
+            return 3
+        }
+        case _ then return null
+    }
+}
+
+@ public
+fn attention_policy_name(AttentionPolicy policy) → string {
+    match policy {
+        case AttentionPolicy.Full then return "full"
+        case AttentionPolicy.Causal then return "causal"
+    }
+}
+
+@ public
+fn scatter_policy_name(ScatterPolicy policy) → string {
+    match policy {
+        case ScatterPolicy.Overwrite then return "overwrite"
+        case ScatterPolicy.Sum then return "sum"
+        case ScatterPolicy.Product then return "product"
+        case ScatterPolicy.Max then return "max"
+        case ScatterPolicy.Min then return "min"
+    }
+}
+
+@ public
+fn scaled_orientation_name(ScaledOrientation orientation) → string {
+    match orientation {
+        case Left then return "left"
+        case TransposedLeft then return "transposed-left"
+        case TransposedRight then return "transposed-right"
+        case UntransposedRight then return "untransposed-right"
+    }
+}
