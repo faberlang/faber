@@ -89,6 +89,7 @@ fn kernel(id: u32, params: Vec<MirParam>, return_ty: MirType) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: Span::default(),
     }
@@ -124,6 +125,7 @@ fn host_with_calls(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }

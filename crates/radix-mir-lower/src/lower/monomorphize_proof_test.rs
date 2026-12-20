@@ -473,6 +473,7 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -504,6 +505,7 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

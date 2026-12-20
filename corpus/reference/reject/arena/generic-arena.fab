@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "func_modifier"]
+category = "function"
+canonical = false
+summary = "An arena function cannot declare generic parameters in Phase 1."
+syntax = "fn identity<T>(T x) arena → T"
+related = ["functio"]
+no_expected = "rejects"
+diagnostics = ["E1970"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn identity<T>(T x) arena → T {
+    return x
+}
+
+main {}

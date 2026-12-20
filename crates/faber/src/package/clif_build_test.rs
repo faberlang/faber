@@ -305,3 +305,553 @@ fn stages_windows_msvc_runtime_archive_with_lib_extension() {
     assert_eq!(archive.extension().and_then(|e| e.to_str()), Some("lib"));
     assert_eq!(fs::read(&archive).unwrap(), b"coff-lib");
 }
+
+static CLIF_HOST_MIR_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_clif_host_mir_counters() -> std::sync::MutexGuard<'static, ()> {
+    let guard = CLIF_HOST_MIR_SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = radix::program::mir::take_mir_section_cache_hits();
+    let _ = radix::program::mir::take_local_host_mir_lowering_calls();
+    guard
+}
+
+fn open_host_mir_cache(store_root: &Path) -> radix::program::ir_cache::HostMirCache {
+    let store = radix::program::ir_cache::GenerationStore::new(store_root);
+    let managed = radix::program::ir_cache::ManagedCache::new(
+        store,
+        radix::program::ir_cache::CacheControlMode::Enabled,
+        radix::program::ir_cache::StorageBudget::default(),
+        radix::program::ir_cache::StoreFaultPolicy::FailOpen,
+    );
+    radix::program::ir_cache::HostMirCache::new(managed)
+}
+
+fn host_mir_cache_ctx<'a>(
+    cache: &'a radix::program::ir_cache::HostMirCache,
+    package_root: &Path,
+) -> radix::program::ir_cache::HostMirCacheContext<'a> {
+    radix::program::ir_cache::HostMirCacheContext {
+        cache,
+        package: radix::program::ir_cache::PackageInstanceId::new(
+            "clif-mixed-mir",
+            "1.0.0",
+            "root",
+        )
+        .expect("package id"),
+        package_root: package_root.to_path_buf(),
+        producer_version: "1.40.0".to_owned(),
+        producer_build_identity: "commit-test-358".to_owned(),
+        edition: "balbus".to_owned(),
+        profile_id: radix::program::ir_cache::HOST_MIR_PROFILE_PLAIN_HOST.to_owned(),
+        omit_mir_edge_guard: false,
+        air_lanes_as_host: false,
+    }
+}
+
+fn write_clif_test_manifest(pkg_root: &Path) {
+    fs::create_dir_all(pkg_root.join("src")).expect("create pkg src");
+    fs::write(
+        pkg_root.join("faber.toml"),
+        r#"
+[package]
+name = "clif-mixed-mir"
+version = "1.0.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write faber.toml");
+}
+
+fn compile_link_run_clif(
+    entry: &Path,
+    out_dir: &Path,
+    stem: &str,
+    host_mir_cache: Option<&radix::program::ir_cache::HostMirCacheContext<'_>>,
+) -> (String, Option<i32>, usize, usize) {
+    let _ = radix::program::mir::take_mir_section_cache_hits();
+    let _ = radix::program::mir::take_local_host_mir_lowering_calls();
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirClif)
+        .with_host_kernels();
+    let result = radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
+        &config,
+        entry,
+        &crate::package::mir::faber_mir_seams(),
+        &[],
+        host_mir_cache,
+    );
+    let hits = radix::program::mir::take_mir_section_cache_hits();
+    let lowers = radix::program::mir::take_local_host_mir_lowering_calls();
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| !diagnostic.is_error()),
+        "unexpected diagnostics for {stem}: {:?}",
+        result.diagnostics
+    );
+    let Some(radix::module::Output::ClifObject(object)) = result.output else {
+        panic!("expected a single whole-program clif object output for {stem}");
+    };
+    let binary = link_executable(&object.bytes, out_dir, stem).expect("link clif executable");
+    // Whole-program emission must produce exactly one object file for this stem.
+    let object_files: Vec<_> = fs::read_dir(out_dir)
+        .expect("read out_dir")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("o"))
+        .collect();
+    assert_eq!(
+        object_files.len(),
+        1,
+        "expected whole-program single object file, found {object_files:?}"
+    );
+    let run = Command::new(&binary)
+        .output()
+        .expect("run linked clif executable");
+    assert!(
+        run.status.success(),
+        "{stem} failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    (
+        String::from_utf8_lossy(&run.stdout).into_owned(),
+        run.status.code(),
+        hits,
+        lowers,
+    )
+}
+
+#[test]
+fn clif_mixed_mir_diamond_colliding_ids_and_closures_match_clean_build() {
+    let _serial = lock_clif_host_mir_counters();
+    let dir = crate::package::test_support::test_temp_dir("clif-mixed-diamond-358");
+    let pkg_root = dir.join("pkg");
+    let cache_root = dir.join("cache");
+    write_clif_test_manifest(&pkg_root);
+
+    let shared_v1 = r#"+++
+locale = "en"
++++
+
+@ public
+class Item {
+    let int base
+}
+
+@ public
+fn score(Item item) → int {
+    return item.base * 2
+}
+"#;
+    let left_source = r#"+++
+locale = "en"
++++
+
+import from "./shared" shared
+
+@ public
+class Box {
+    let int value
+}
+
+@ public
+enum Tag {
+    low,
+    high
+}
+
+fn _apply((int) capture → int f, int x) → int {
+    return f(x)
+}
+
+@ public
+fn compute(Box b) → int {
+    let int bias ← shared.score(shared.Item { base = b.value })
+    return _apply(fn (int n) capture → int ∴ n + bias, 3)
+}
+
+@ public
+fn label(Tag t) → int {
+    switch t {
+        case Tag.low {
+            return 10
+        }
+        case Tag.high {
+            return 20
+        }
+    }
+}
+"#;
+    let right_source = r#"+++
+locale = "en"
++++
+
+import from "./shared" shared
+
+@ public
+class Box {
+    let int value
+}
+
+@ public
+enum Tag {
+    low,
+    high
+}
+
+fn _apply((int) capture → int f, int x) → int {
+    return f(x)
+}
+
+@ public
+fn compute(Box b) → int {
+    let int bias ← shared.score(shared.Item { base = b.value })
+    return _apply(fn (int n) capture → int ∴ n + bias + 100, 5)
+}
+
+@ public
+fn label(Tag t) → int {
+    switch t {
+        case Tag.low {
+            return 30
+        }
+        case Tag.high {
+            return 40
+        }
+    }
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./left" left
+import from "./right" right
+import from "./shared" shared
+
+main {
+    let int a ← left.compute(left.Box { value = 4 })
+    let int b ← right.compute(right.Box { value = 6 })
+    let int s ← shared.score(shared.Item { base = 5 })
+    print a
+    print b
+    print left.label(left.Tag.high)
+    print right.label(right.Tag.low)
+    print s
+}
+"#;
+    let shared_path = pkg_root.join("src").join("shared.fab");
+    fs::write(&shared_path, shared_v1).expect("write shared.fab");
+    fs::write(pkg_root.join("src").join("left.fab"), left_source).expect("write left.fab");
+    fs::write(pkg_root.join("src").join("right.fab"), right_source).expect("write right.fab");
+    let entry = pkg_root.join("src").join("main.fab");
+    fs::write(&entry, main_source).expect("write main.fab");
+
+    let (clean_out, clean_code, baseline_hits, _) =
+        compile_link_run_clif(&entry, &dir.join("out-clean-v1"), "diamond-clean", None);
+
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
+    let (cold_out, cold_code, cold_hits, cold_lowers) =
+        compile_link_run_clif(&entry, &dir.join("out-cold"), "diamond-cold", Some(&ctx));
+    assert_eq!(cold_hits - baseline_hits, 0);
+    assert_eq!(cold_lowers, 3);
+    assert_eq!((cold_out, cold_code), (clean_out.clone(), clean_code));
+
+    // Edit only shared.fab body -> shared lowers freshly, left + right reuse cached MIR.
+    let shared_v2 = shared_v1.replace("item.base * 2", "item.base * 3 + 1");
+    fs::write(&shared_path, shared_v2).expect("update shared.fab body");
+    let (clean_v2_out, clean_v2_code, baseline_v2_hits, _) =
+        compile_link_run_clif(&entry, &dir.join("out-clean-v2"), "diamond-clean-v2", None);
+    let (mixed_out, mixed_code, mixed_hits, mixed_lowers) =
+        compile_link_run_clif(&entry, &dir.join("out-mixed"), "diamond-mixed", Some(&ctx));
+    let local_mixed_hits = mixed_hits - baseline_v2_hits;
+    assert!(
+        local_mixed_hits >= 1,
+        "expected cached sibling reuse, got {local_mixed_hits} local hits"
+    );
+    assert_eq!(local_mixed_hits, 2);
+    assert_eq!(mixed_lowers, 1);
+    assert_ne!(
+        mixed_out, clean_out,
+        "provider body edit must update output"
+    );
+    assert_eq!((mixed_out, mixed_code), (clean_v2_out, clean_v2_code));
+}
+
+#[test]
+fn clif_mixed_mir_reordered_declarations_match_clean_build() {
+    let _serial = lock_clif_host_mir_counters();
+    let dir = crate::package::test_support::test_temp_dir("clif-mixed-reorder-358");
+    let pkg_root = dir.join("pkg");
+    let cache_root = dir.join("cache");
+    write_clif_test_manifest(&pkg_root);
+
+    let provider_v1 = r#"+++
+locale = "en"
++++
+
+@ public
+class Pair {
+    let int first
+    let int second
+}
+
+@ public
+enum Mode {
+    add,
+    sub
+}
+
+@ public
+fn alpha(Pair p) → int {
+    return p.first * 10 + p.second
+}
+
+@ public
+fn beta(Mode m, int x) → int {
+    switch m {
+        case Mode.add {
+            return x + 7
+        }
+        case Mode.sub {
+            return x - 7
+        }
+    }
+}
+"#;
+    let provider_v2 = r#"+++
+locale = "en"
++++
+
+@ public
+fn beta(Mode m, int x) → int {
+    switch m {
+        case Mode.add {
+            return x + 7
+        }
+        case Mode.sub {
+            return x - 7
+        }
+    }
+}
+
+@ public
+enum Mode {
+    sub,
+    add
+}
+
+@ public
+fn alpha(Pair p) → int {
+    return p.first * 10 + p.second
+}
+
+@ public
+class Pair {
+    let int second
+    let int first
+}
+"#;
+    let sibling_source = r#"+++
+locale = "en"
++++
+
+import from "./provider" provider
+
+@ public
+fn summarize(int a, int b) → int {
+    let provider.Pair p ← provider.Pair { first = a, second = b }
+    return provider.alpha(p) + provider.beta(provider.Mode.add, a) + provider.beta(provider.Mode.sub, b)
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./provider" provider
+import from "./sibling" sibling
+
+main {
+    let provider.Pair p ← provider.Pair { first = 4, second = 9 }
+    print provider.alpha(p)
+    print provider.beta(provider.Mode.add, 10)
+    print provider.beta(provider.Mode.sub, 10)
+    print sibling.summarize(4, 9)
+}
+"#;
+    let provider_path = pkg_root.join("src").join("provider.fab");
+    fs::write(&provider_path, provider_v1).expect("write provider v1");
+    fs::write(pkg_root.join("src").join("sibling.fab"), sibling_source).expect("write sibling");
+    let entry = pkg_root.join("src").join("main.fab");
+    fs::write(&entry, main_source).expect("write main");
+
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
+    let (v1_out, v1_code, _, _) =
+        compile_link_run_clif(&entry, &dir.join("out-v1"), "reorder-v1", Some(&ctx));
+    assert_eq!(v1_out, "49\n17\n3\n62\n");
+    assert_eq!(v1_code, Some(0));
+
+    // Reorder functions, enum variants, and struct fields in provider.fab.
+    fs::write(&provider_path, provider_v2).expect("write provider v2");
+    let (clean_out, clean_code, baseline_hits, _) =
+        compile_link_run_clif(&entry, &dir.join("out-clean-v2"), "reorder-clean", None);
+    let (cached_out, cached_code, hits, lowers) = compile_link_run_clif(
+        &entry,
+        &dir.join("out-cached-v2"),
+        "reorder-cached",
+        Some(&ctx),
+    );
+    assert_eq!(
+        hits - baseline_hits,
+        0,
+        "reordered declarations must invalidate stale layout/order"
+    );
+    assert_eq!(lowers, 2);
+    assert_eq!((cached_out, cached_code), (clean_out, clean_code));
+    assert_eq!(v1_out, "49\n17\n3\n62\n");
+
+    // Repeating with the reordered provider hits both cached units and matches output.
+    let (warm_out, warm_code, warm_hits, warm_lowers) =
+        compile_link_run_clif(&entry, &dir.join("out-warm-v2"), "reorder-warm", Some(&ctx));
+    assert_eq!(warm_hits - baseline_hits, 2);
+    assert_eq!(warm_lowers, 0);
+    assert_eq!((warm_out, warm_code), (v1_out, v1_code));
+}
+
+#[test]
+fn clif_mixed_mir_corrupted_blob_and_dangling_callee_recover_safely() {
+    let _serial = lock_clif_host_mir_counters();
+    let dir = crate::package::test_support::test_temp_dir("clif-mixed-corrupt-358");
+    let pkg_root = dir.join("pkg");
+    let cache_root = dir.join("cache");
+    write_clif_test_manifest(&pkg_root);
+
+    let helper_source = r#"+++
+locale = "en"
++++
+
+fn inner(int x) → int {
+    return x + 1
+}
+
+@ public
+fn compute(int x) → int {
+    return inner(x) * 2
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./helper" helper
+
+main {
+    print helper.compute(20)
+}
+"#;
+    fs::write(pkg_root.join("src").join("helper.fab"), helper_source).expect("write helper.fab");
+    let entry = pkg_root.join("src").join("main.fab");
+    fs::write(&entry, main_source).expect("write main.fab");
+
+    let (clean_out, clean_code, baseline_hits, _) =
+        compile_link_run_clif(&entry, &dir.join("out-clean"), "corrupt-clean", None);
+    assert_eq!(clean_out, "42\n");
+
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
+    let _ = compile_link_run_clif(&entry, &dir.join("out-warm"), "corrupt-warm", Some(&ctx));
+
+    // Poison the cached schema-4 MIR blob with a dangling Definition callee under a matching
+    // SHA-256 digest and manifest entry.
+    let pinned = cache
+        .managed_cache()
+        .store()
+        .open_pinned_generation()
+        .expect("open pinned")
+        .expect("pinned generation");
+    let record = pinned.manifest().artifacts[0].clone();
+    let original_bytes = match pinned.read_artifact(&record).expect("read blob") {
+        radix::program::ir_cache::BlobReadOutcome::Hit(bytes) => bytes,
+        other => panic!("expected blob hit, got {other:?}"),
+    };
+    let original = String::from_utf8(original_bytes).expect("utf8");
+    drop(pinned);
+
+    let source_needle = original
+        .find("Definition")
+        .and_then(|start| {
+            let tail = &original[start..];
+            let src_pos = tail.find("(source ")?;
+            let end = tail[src_pos..].find(')')?;
+            Some(tail[src_pos..=src_pos + end].to_owned())
+        })
+        .expect("Definition callee must carry (source N)");
+    let poisoned = original.replacen(&source_needle, "(source 999999)", 1);
+    assert_ne!(poisoned, original);
+    let new_digest = match cache
+        .managed_cache()
+        .publish_blob_bytes(
+            poisoned.as_bytes(),
+            radix::program::ir_cache::PayloadEncoding::Text,
+        )
+        .expect("publish poisoned")
+    {
+        radix::program::ir_cache::CacheOpOutcome::Completed((digest, _)) => digest,
+        other => panic!("expected published blob, got {other:?}"),
+    };
+    let original_manifest = cache
+        .managed_cache()
+        .store()
+        .open_pinned_generation()
+        .expect("reopen pinned")
+        .expect("pinned generation")
+        .manifest()
+        .clone();
+    let mut tampered_artifacts = original_manifest.artifacts.clone();
+    tampered_artifacts[0].payload_digest = new_digest;
+    let manifest = radix::program::ir_cache::GenerationManifest::build(
+        original_manifest.package,
+        original_manifest.entry,
+        original_manifest.derivation_inputs_digest,
+        tampered_artifacts,
+        original_manifest.links,
+    )
+    .expect("build tampered manifest");
+    cache
+        .managed_cache()
+        .update_generation(
+            &manifest,
+            radix::program::ir_cache::MergeConflictPolicy::PreferIncoming,
+        )
+        .expect("update generation");
+
+    let (recovered_out, recovered_code, recovered_hits, recovered_lowers) = compile_link_run_clif(
+        &entry,
+        &dir.join("out-recovered"),
+        "corrupt-recover",
+        Some(&ctx),
+    );
+    assert_eq!(
+        recovered_hits - baseline_hits,
+        0,
+        "poisoned cached MIR must fail closed instead of executing a wrong call"
+    );
+    assert_eq!(recovered_lowers, 1);
+    assert_eq!((recovered_out, recovered_code), (clean_out, clean_code));
+}

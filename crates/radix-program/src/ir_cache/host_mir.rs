@@ -1309,12 +1309,13 @@ pub fn reconstruct_plain_host_mir_unit(
 ) -> Option<radix_mir_lower::lower::LoweredMirUnit<'static>> {
     let validated = radix_mir::sexp::serde_codec::decode_self_contained(text).ok()?;
     let interner = validated.validation().interner.as_interner()?.clone();
-    let closure_environments = validated
+    let mut closure_environments: Vec<_> = validated
         .validation()
         .closure_environments
         .values()
         .cloned()
         .collect();
+    closure_environments.sort_by_key(|env| env.id.0);
     let display_tokens = validated
         .validation()
         .display_tokens

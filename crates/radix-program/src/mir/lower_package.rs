@@ -1750,10 +1750,18 @@ fn lower_local_unit_with_host_mir_cache<'a>(
 
     let has_air_backward =
         bundle.is_some() || !imported_air.is_empty() || !air_forward_roots.is_empty();
+    // `imported_function_params_for_caller` records an entry for every namespace call, even when
+    // no parameter is optional, carries a default, or carries an access marker. Only material
+    // parameter metadata changes lowering behavior relative to ordinary direct calls.
+    let has_imported_function_params = imported_function_params.values().any(|params| {
+        params
+            .iter()
+            .any(|param| param.optional || param.default.is_some() || param.ty.is_some())
+    });
     let eligibility = crate::ir_cache::check_local_unit_host_mir_eligibility(
         &unit.analysis,
         kernel_lowering,
-        !imported_function_params.is_empty(),
+        has_imported_function_params,
         has_air_backward,
         false,
     );
@@ -1778,6 +1786,7 @@ fn lower_local_unit_with_host_mir_cache<'a>(
             .lookup(inputs, crate::ir_cache::validate_self_contained_mir_bytes)
         && let Ok(text) = std::str::from_utf8(&artifact.bytes)
         && let Some(reconstructed) = crate::ir_cache::reconstruct_plain_host_mir_unit(text)
+        && verify_cached_unit_coherence(&reconstructed, &unit.analysis, unit_path, source_rewrites)
     {
         MIR_SECTION_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         return Ok(reconstructed);
@@ -1820,6 +1829,183 @@ fn lower_local_unit_with_host_mir_cache<'a>(
     }
 
     Ok(lowered)
+}
+
+/// Fail-closed coherence check verifying a decoded cached plain-host MIR unit against the freshly
+/// analyzed HIR and link metadata before accepting it for package relinking.
+///
+/// Rejects payloads whose declared function sources or names disagree with `analysis.hir`, whose
+/// direct `MirCallee::Function` edges dangle, whose `MirCallee::Definition` edges reference
+/// definitions unknown to this unit or its rewritten HIR/validation context, or whose closure
+/// environment IDs collide or dangle. Any failure causes the caller to fall back cleanly to fresh
+/// HIR → MIR lowering.
+fn verify_cached_unit_coherence(
+    reconstructed: &LoweredMirUnit<'_>,
+    analysis: &AnalyzedModule,
+    unit_path: &Path,
+    source_rewrites: &SourceRewrites,
+) -> bool {
+    use radix_mir::visit::{MirVisitor, walk_aggregate, walk_callee, walk_place, walk_value};
+    use std::collections::BTreeSet;
+
+    struct CachedRefCheck {
+        fn_ids: BTreeSet<u32>,
+        env_ids: BTreeSet<u32>,
+        allowed_defs: BTreeSet<u32>,
+        ok: bool,
+    }
+
+    impl MirVisitor for CachedRefCheck {
+        fn visit_callee(&mut self, callee: &MirCallee) {
+            if !self.ok {
+                return;
+            }
+            match callee {
+                MirCallee::Function(id) if !self.fn_ids.contains(&id.0) => {
+                    self.ok = false;
+                }
+                MirCallee::Definition { source, .. } if !self.allowed_defs.contains(&source.0) => {
+                    self.ok = false;
+                }
+                MirCallee::Closure(closure) if !self.fn_ids.contains(&closure.function.0) => {
+                    self.ok = false;
+                }
+                _ => {}
+            }
+            walk_callee(self, callee);
+        }
+
+        fn visit_value(&mut self, value: &radix_mir::MirValue) {
+            if !self.ok {
+                return;
+            }
+            if let radix_mir::MirValueKind::Closure(closure) = &value.kind
+                && !self.fn_ids.contains(&closure.function.0)
+            {
+                self.ok = false;
+                return;
+            }
+            walk_value(self, value);
+        }
+
+        fn visit_aggregate(&mut self, aggregate: &radix_mir::MirAggregate) {
+            if !self.ok {
+                return;
+            }
+            if let MirAggregateKind::ClosureEnvironment(env) = &aggregate.kind
+                && !self.env_ids.contains(&env.0)
+            {
+                self.ok = false;
+                return;
+            }
+            walk_aggregate(self, aggregate);
+        }
+
+        fn visit_place(&mut self, place: &radix_mir::MirPlace) {
+            if !self.ok {
+                return;
+            }
+            for projection in &place.projections {
+                if let radix_mir::MirProjection::ClosureCapture { environment, .. } = projection
+                    && !self.env_ids.contains(&environment.0)
+                {
+                    self.ok = false;
+                    return;
+                }
+            }
+            walk_place(self, place);
+        }
+    }
+
+    let program = reconstructed.validated.program();
+    let validation = reconstructed.validated.validation();
+
+    let mut fn_ids = BTreeSet::new();
+    let mut local_sources = BTreeSet::new();
+    let mut fn_names_by_source: BTreeMap<u32, &str> = BTreeMap::new();
+    for function in &program.functions {
+        if !fn_ids.insert(function.id.0) {
+            return false;
+        }
+        if let Some(source) = function.source {
+            local_sources.insert(source.0);
+            if let Some(name_sym) = function.name {
+                fn_names_by_source
+                    .entry(source.0)
+                    .or_insert_with(|| reconstructed.interner.resolve(name_sym));
+            }
+        }
+    }
+
+    let mut env_ids = BTreeSet::new();
+    for env in &reconstructed.closure_environments {
+        if !env_ids.insert(env.id.0) || !fn_ids.contains(&env.function.0) {
+            return false;
+        }
+    }
+
+    let mut expected_fn_names: BTreeMap<u32, &str> = BTreeMap::new();
+    for item in &analysis.hir.items {
+        if item.is_unavailable_declaration(&analysis.interner)
+            || item.is_external_route(&analysis.interner)
+        {
+            continue;
+        }
+        match &item.kind {
+            HirItemKind::Function(func) if !func.field_walk_template => {
+                expected_fn_names.insert(item.def_id.0, analysis.interner.resolve(func.name));
+            }
+            HirItemKind::Struct(strukt) => {
+                for method in &strukt.methods {
+                    if !method.is_unavailable_declaration(&analysis.interner) {
+                        expected_fn_names
+                            .insert(method.def_id.0, analysis.interner.resolve(method.func.name));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for (def_raw, expected_name) in &expected_fn_names {
+        let Some(found_name) = fn_names_by_source.get(def_raw) else {
+            return false;
+        };
+        if found_name != expected_name {
+            return false;
+        }
+    }
+
+    let mut hir_refs = HashSet::new();
+    crate::mir::air_specialize::collect_referenced_paths(&analysis.hir, &mut hir_refs);
+    let mut allowed_defs = local_sources;
+    for def_id in hir_refs {
+        allowed_defs.insert(def_id.0);
+    }
+    for def_id in validation.functions.keys() {
+        allowed_defs.insert(def_id.0);
+    }
+    for def_id in &validation.contract_method_defs {
+        allowed_defs.insert(def_id.0);
+    }
+    for def_id in validation.external_function_identities.keys() {
+        allowed_defs.insert(def_id.0);
+    }
+    for ((path, src), dst) in source_rewrites {
+        if path == unit_path {
+            allowed_defs.insert(src.0);
+            allowed_defs.insert(dst.0);
+        }
+    }
+
+    let mut checker = CachedRefCheck {
+        fn_ids,
+        env_ids,
+        allowed_defs,
+        ok: true,
+    };
+    checker.visit_program(program);
+    checker.ok
 }
 
 /// Decode a fresh schema-4 `+++ sexp mir` section into a lowered unit.

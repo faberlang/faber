@@ -42,6 +42,7 @@ fn scalar_function(id: u32, ty: MirType, callee: Option<u32>) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }

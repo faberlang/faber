@@ -328,6 +328,7 @@ fn with_request_mode<T>(
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span,
             });
@@ -371,6 +372,7 @@ fn with_request_mode<T>(
                     error_ty: None,
                     is_async: false,
                     is_generator: false,
+                    is_arena: false,
                     shader_stage: None,
                     span,
                 });
@@ -852,6 +854,7 @@ fn with_request_mode<T>(
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         },

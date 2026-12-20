@@ -189,6 +189,7 @@ fn a_runtime_rank_two_bounds_check_uses_the_dispatch_index_domain() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Default::default(),
     };
@@ -489,6 +490,7 @@ fn neighbour_row_lane_program(target: &Target) -> radix_kir::Program {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Default::default(),
     };
@@ -767,6 +769,7 @@ fn flattened_index_read(proven: bool, temp_index: bool) -> radix_kir::Program {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Default::default(),
     };
@@ -933,6 +936,7 @@ fn symbolic_grid_proven_flattened_index_read() -> radix_kir::Program {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Default::default(),
     };

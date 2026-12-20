@@ -258,6 +258,7 @@ pub(super) fn device_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: compute.then_some(MirKernelShaderStage::Compute),
         span: span(),
     }
@@ -776,6 +777,7 @@ fn constructor_returns_program_and_semantics_from_validated_mir() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: Some(MirKernelShaderStage::Compute),
             span: Span::default(),
         }],
@@ -4483,6 +4485,7 @@ fn lane_grid_plan_is_selected_for_the_lane_form_shape() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: span(),
     };
@@ -4683,6 +4686,7 @@ fn single_lane_plan_is_selected_for_a_function_with_no_lane_loop() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: Some(MirKernelShaderStage::Compute),
             span: span(),
         }
@@ -4828,6 +4832,7 @@ fn lane_copy_with_extent_reads(reads: &[(u32, u32)]) -> (TypeTable, Interner, Mi
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: span(),
     };
@@ -4926,6 +4931,7 @@ fn lane_signature_bindings(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: span(),
     };
@@ -5161,6 +5167,7 @@ fn lane_form_with_two_mut_outputs_binds_every_resource_at_its_declared_position(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: span(),
     };
@@ -5271,6 +5278,7 @@ fn missing_lane_domain_error_names_the_kernel_and_call_site() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: span(),
     };
@@ -5385,6 +5393,7 @@ fn single_lane_named_kernel(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: span(),
     }

@@ -873,6 +873,7 @@ fn single_turn_list_int_and_list_f64_answer_routes_deliver_intact_lists() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -909,6 +910,7 @@ fn single_turn_list_int_and_list_f64_answer_routes_deliver_intact_lists() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -976,6 +978,7 @@ fn single_turn_list_int_and_list_f64_answer_routes_deliver_intact_lists() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1092,6 +1095,7 @@ fn single_turn_record_and_class_answer_routes_deliver_fields_intact() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1134,6 +1138,7 @@ fn single_turn_record_and_class_answer_routes_deliver_fields_intact() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1285,6 +1290,7 @@ fn single_turn_record_and_class_answer_routes_deliver_fields_intact() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1378,6 +1384,7 @@ fn generator_string_f64_i32_and_record_answer_routes_deliver_values_in_order() {
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1416,6 +1423,7 @@ fn generator_string_f64_i32_and_record_answer_routes_deliver_values_in_order() {
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1461,6 +1469,7 @@ fn generator_string_f64_i32_and_record_answer_routes_deliver_values_in_order() {
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1521,6 +1530,7 @@ fn generator_string_f64_i32_and_record_answer_routes_deliver_values_in_order() {
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1667,6 +1677,7 @@ fn generator_string_f64_i32_and_record_answer_routes_deliver_values_in_order() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1749,6 +1760,7 @@ fn regression_single_turn_int_string_void_and_int_generator_routes_retain_behavi
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1775,6 +1787,7 @@ fn regression_single_turn_int_string_void_and_int_generator_routes_retain_behavi
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1802,6 +1815,7 @@ fn regression_single_turn_int_string_void_and_int_generator_routes_retain_behavi
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1839,6 +1853,7 @@ fn regression_single_turn_int_string_void_and_int_generator_routes_retain_behavi
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1938,6 +1953,7 @@ fn regression_single_turn_int_string_void_and_int_generator_routes_retain_behavi
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -2031,6 +2047,7 @@ fn generator_string_f64_i32_routes_deliver_frames_via_receive_and_complete() {
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -2160,6 +2177,7 @@ fn generator_string_f64_i32_routes_deliver_frames_via_receive_and_complete() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };

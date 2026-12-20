@@ -117,6 +117,7 @@ fn branch_or_throw(
         error_ty: Some(text_ty),
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
@@ -285,6 +286,7 @@ fn a_source_less_output_is_refused_off_the_one_lane_launch() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

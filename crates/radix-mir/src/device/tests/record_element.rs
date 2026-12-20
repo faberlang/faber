@@ -259,6 +259,7 @@ fn run(fields: &[Field], body: Body) -> Lowerability {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: test_span(),
     };

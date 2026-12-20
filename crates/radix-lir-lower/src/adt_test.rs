@@ -302,6 +302,7 @@ fn unit_enum_construct_type_check_and_equality_parity() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -407,6 +408,7 @@ fn unit_enum_construct_type_check_and_equality_parity() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -650,6 +652,7 @@ fn payload_enum_shared_field_variant_projection_and_wrong_variant_trap() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -704,6 +707,7 @@ fn payload_enum_shared_field_variant_projection_and_wrong_variant_trap() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -875,6 +879,7 @@ fn general_union_widen_type_check_narrow_nullable_coalesce_and_trap() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1011,6 +1016,7 @@ fn general_union_widen_type_check_narrow_nullable_coalesce_and_trap() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1045,6 +1051,7 @@ fn general_union_widen_type_check_narrow_nullable_coalesce_and_trap() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1099,6 +1106,7 @@ fn enum_classified_refusals_empty_and_recursive() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         }],
@@ -1134,6 +1142,7 @@ fn enum_classified_refusals_empty_and_recursive() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         }],

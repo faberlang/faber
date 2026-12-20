@@ -88,6 +88,7 @@ fn function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage,
         span: if source == FRAGMENT || source == FRAGMENT_INNER || source == ENTRY_INNER {
             DEF_SPAN()
@@ -1013,6 +1014,7 @@ fn synthetic_closure(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: DEF_SPAN(),
     }

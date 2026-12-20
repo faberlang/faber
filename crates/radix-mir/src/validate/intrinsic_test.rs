@@ -367,6 +367,7 @@ fn program(types: &TypeTable, locals: Vec<MirLocal>, statements: Vec<MirStatemen
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -788,6 +789,7 @@ fn custom_edge_policy_with_short_remap_and_transform_reports_diagnostics_without
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -833,6 +835,7 @@ fn custom_edge_policy_with_short_remap_and_transform_reports_diagnostics_without
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1171,6 +1174,7 @@ fn permute_swap_program(
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],

@@ -66,6 +66,7 @@ fn i64_param_const_copy_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -182,6 +183,7 @@ fn i64_output_projection_const_store_function(types: &mut TypeTable) -> MirFunct
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -272,6 +274,7 @@ fn i64_projected_store_into_dead_array_function(types: &mut TypeTable) -> MirFun
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -403,6 +406,7 @@ fn dead_i64_place_copy_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -507,6 +511,7 @@ fn dead_i64_const_copy_read_by_switch_terminator_function(types: &mut TypeTable)
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }

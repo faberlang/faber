@@ -197,6 +197,7 @@ fn a_run_time_shaped_product_is_a_not_yet_row_with_its_class_on_the_cpu() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         },

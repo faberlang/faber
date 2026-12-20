@@ -115,7 +115,8 @@ mod host_execution_project_test;
 // Version 36 adds the rational scalar layout and constant.
 // Version 37 adds the typed receiver-bound text byte view.
 // Version 38 adds `MirIntrinsic::WordBit` for single-word bit operations.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 38;
+// Version 39 adds `MirFunction::is_arena` for function-level arena allocation scope.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 39;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

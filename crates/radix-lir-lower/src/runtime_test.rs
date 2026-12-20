@@ -180,6 +180,7 @@ fn entries_populate_explicit_main_and_authored_exports() {
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span: span(),
             },
@@ -209,6 +210,7 @@ fn entries_populate_explicit_main_and_authored_exports() {
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span: span(),
             },
@@ -231,6 +233,7 @@ fn entries_populate_explicit_main_and_authored_exports() {
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span: span(),
             },
@@ -401,6 +404,7 @@ fn static_data_dedup_escapes_and_console_parity() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         }],
@@ -538,6 +542,7 @@ fn panic_and_abort_report_message_and_trap() {
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span: span(),
             }],
@@ -616,6 +621,7 @@ fn panic_renders_integer_argument() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         }],
@@ -732,6 +738,7 @@ fn option_string_coalesce_and_print_end_to_end_parity() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -763,6 +770,7 @@ fn option_string_coalesce_and_print_end_to_end_parity() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         };
@@ -898,6 +906,7 @@ fn non_scalar_error_channel_enum_trycall_parity() {
         error_ty: Some(fault_ty),
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -953,6 +962,7 @@ fn non_scalar_error_channel_enum_trycall_parity() {
         error_ty: Some(str_ty),
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1044,6 +1054,7 @@ fn non_scalar_error_channel_enum_trycall_parity() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1289,6 +1300,7 @@ fn format_string_text_ops_channel_and_wide_int_refusal() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1364,6 +1376,7 @@ fn format_string_text_ops_channel_and_wide_int_refusal() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1424,6 +1437,7 @@ fn format_string_text_ops_channel_and_wide_int_refusal() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1486,6 +1500,7 @@ fn format_string_text_ops_channel_and_wide_int_refusal() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };

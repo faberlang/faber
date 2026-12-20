@@ -603,6 +603,18 @@ pub fn validate_program_with_device_roles_and_metadata(
     };
     let mut device = MirDeviceContext::from_hir_roles_with_metadata(roles.clone(), metadata);
     device.attach_program_with_metadata(program, metadata);
+    for function in &program.functions {
+        if function.is_arena
+            && function.shader_stage.is_none()
+            && device.role_for_function(function) == Some(MirDeviceRole::Kernel)
+        {
+            errors.push(MirValidationError::with_issue(
+                function.span,
+                super::error::ARENA_FUNCTION_MODIFIER_INVALID,
+                format!("arena MIR function f{} cannot be a kernel", function.id.0),
+            ));
+        }
+    }
     errors.extend(reject_nucleum_fragment_survivors(program, &device));
     if errors.is_empty() {
         Ok(())

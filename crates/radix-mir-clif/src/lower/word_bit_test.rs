@@ -131,6 +131,7 @@ fn eval_word_bit_jit(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         locals,
         temps: Vec::new(),

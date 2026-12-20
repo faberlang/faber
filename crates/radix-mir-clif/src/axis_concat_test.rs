@@ -120,6 +120,7 @@ fn axis_concat_clif_lowers_to_real_bridge_calls() {
         }],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

@@ -115,6 +115,7 @@ fn gather_typed_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -250,6 +251,7 @@ fn scatter_typed_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -406,6 +408,7 @@ fn crux_entropia_function(types: &mut TypeTable, logits: MirType, targets: MirTy
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -486,6 +489,7 @@ fn runtime_copy_into_with_no_collection_op_plans_elementwise_without_a_contract(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     };
@@ -580,6 +584,7 @@ fn runtime_suffix_bias_copy_into_plans_elementwise_without_a_contract() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     };
@@ -915,6 +920,7 @@ fn result_tuple_kernel_function(input_ty: MirType, tuple_return_ty: MirType) -> 
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
@@ -1024,6 +1030,7 @@ fn mul_mean_scalar_return_function(types: &mut TypeTable, shape: IndexExpr) -> M
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -1104,6 +1111,7 @@ fn transpose_rank2_function(types: &mut TypeTable, dims: [u64; 2]) -> MirFunctio
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }

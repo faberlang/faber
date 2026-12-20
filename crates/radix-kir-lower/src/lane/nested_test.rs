@@ -77,6 +77,7 @@ fn function(reduction: Option<MirFilumReduceOp>) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
@@ -238,6 +239,7 @@ fn nested_site<'a>(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1295,6 +1297,7 @@ fn lower_outer_capture_sites(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1520,6 +1523,7 @@ fn lower_sites(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1659,6 +1663,7 @@ fn faulting_integer_division_helper(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }]
@@ -1739,6 +1744,7 @@ fn captured_identity_helper(element_ty: MirType) -> Vec<MirFunction> {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }]
@@ -1773,6 +1779,7 @@ fn element_identity_helper(element_ty: MirType) -> Vec<MirFunction> {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }]
@@ -1826,6 +1833,7 @@ fn statement_term_helper(element_ty: MirType) -> Vec<MirFunction> {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }]
@@ -1901,6 +1909,7 @@ fn capture_offset_helper(element_ty: MirType) -> Vec<MirFunction> {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }]
@@ -1991,6 +2000,7 @@ fn coordinate_weight_helper(types: &mut TypeTable, element_ty: MirType) -> Vec<M
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }]
@@ -2480,6 +2490,7 @@ fn group_kernel_with_shape(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -3833,6 +3844,7 @@ fn group_prefix_rank3_suffix_fold_fixture(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

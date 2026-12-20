@@ -231,6 +231,7 @@ fn monomorphization_runaway_local() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         };
@@ -452,6 +453,7 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -488,6 +490,7 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -756,6 +759,7 @@ fn helper_clone_inherits_its_source_carrier_seeds() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -785,6 +789,7 @@ fn helper_clone_inherits_its_source_carrier_seeds() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

@@ -161,6 +161,7 @@ fn scalar_kernel_function(ty: MirType) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
@@ -346,6 +347,7 @@ fn multi_input_return_kernel_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
@@ -702,6 +704,7 @@ fn result_tuple_kernel_function(input_ty: MirType, tuple_return_ty: MirType) -> 
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
@@ -1074,6 +1077,7 @@ fn mul_mean_scalar_return_function(types: &mut TypeTable, shape: IndexExpr) -> M
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -1168,6 +1172,7 @@ fn transpose_rank2_function(types: &mut TypeTable, dims: [u64; 2]) -> MirFunctio
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -1300,6 +1305,7 @@ fn transpose_contract_rejects_rank1_operand() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1385,6 +1391,7 @@ fn batched_transpose_function(types: &mut TypeTable, dims: &[u64]) -> MirFunctio
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -1668,6 +1675,7 @@ fn kernel_abi_admits_f64_scalar_over_f32_tensor_graph() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1722,6 +1730,7 @@ fn storage_buffer_limit_record_allows_wider_lane_and_keeps_metal_oracle() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1903,6 +1912,7 @@ fn tensor_add_kernel(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -2087,6 +2097,7 @@ fn packed_binary_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -2303,6 +2314,7 @@ fn v_projection_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -2430,6 +2442,7 @@ fn additive_mask_softmax_function(types: &mut TypeTable, dims: [u64; 2]) -> MirF
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -2544,6 +2557,7 @@ fn builtin_parameter_spelling_does_not_select_builtin() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -2630,6 +2644,7 @@ fn single_lane_form_synthesizes_a_one_lane_signature() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

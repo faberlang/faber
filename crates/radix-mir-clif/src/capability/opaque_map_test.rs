@@ -85,6 +85,7 @@ fn opaque_map_proof_rejects_device_async_and_failable_routes() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],

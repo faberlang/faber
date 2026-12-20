@@ -165,6 +165,7 @@ fn char_classification_dispatches_and_executes_unicode_cases() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],

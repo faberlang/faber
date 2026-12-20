@@ -55,6 +55,7 @@ fn refuses_device_resident_record_gradient_slot_by_name() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],

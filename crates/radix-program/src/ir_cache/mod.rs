@@ -12,6 +12,7 @@
 use std::fmt;
 
 mod blob_store;
+mod combined_invalidation;
 mod comptime_reads;
 mod declaration_summary;
 mod device_demand;
@@ -52,6 +53,12 @@ mod unit_reconstruct;
 pub use blob_store::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
     BlobStoreError, BlobVerifyOutcome, TMP_DIR_NAME,
+};
+pub use combined_invalidation::{
+    ALLOWLIST_SCHEMA_VERSION, AllowlistEntry, AllowlistLayer, ColdPathExclusion,
+    ColdPathExclusionEntry, CombinedDecision, CombinedInputs, CombinedInvalidationReason,
+    CombinedMissReason, CombinedReuseClass, EligibilityClass, evaluate_combined_eligibility,
+    ir_cache_allowlist, ir_cache_cold_path_exclusions,
 };
 pub use comptime_reads::{
     COMPTIME_READS_SCHEMA_VERSION, ComptimeBodyRead, ComptimeEmbeddedInput, ComptimeReadCapture,

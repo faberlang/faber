@@ -75,6 +75,7 @@ fn make_helper_and_entries() -> (TypeTable, Interner, MirProgram) {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         locals: vec![radix_mir::MirLocal {
             id: param_x,
@@ -130,6 +131,7 @@ fn make_helper_and_entries() -> (TypeTable, Interner, MirProgram) {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         locals: Vec::new(),
         temps: vec![MirTemp {
@@ -422,6 +424,7 @@ fn make_shared_tuple_display_program() -> (TypeTable, Interner, MirProgram) {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         locals: vec![
             MirLocal {
@@ -573,6 +576,7 @@ fn make_shared_tuple_display_program() -> (TypeTable, Interner, MirProgram) {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         locals: Vec::new(),
         temps: Vec::new(),

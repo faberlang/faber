@@ -49,6 +49,7 @@ fn caller_with_call(arg_ty: TypeId, vacuum: TypeId) -> MirProgram {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],

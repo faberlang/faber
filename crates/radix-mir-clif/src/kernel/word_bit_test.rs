@@ -229,6 +229,7 @@ fn compile_word_bit_lane(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

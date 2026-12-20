@@ -20,6 +20,7 @@ pub(super) fn sample_program() -> MirProgram {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -164,6 +165,7 @@ fn sexp_document_reports_structured_validation_errors() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -1128,4 +1130,18 @@ fn sexp_codec_rejects_typed_integer_aliases_in_mixed_keys() {
     two_entries::<NestedKey>(
         "((((dynamic +1) (inner ((a 1) (b 2)))) 10) (((inner ((b 3) (a 1))) (dynamic +1)) 20))",
     );
+}
+
+#[test]
+fn sexp_codec_round_trips_and_defaults_is_arena() {
+    let mut program = sample_program();
+    program.functions[0].is_arena = true;
+    let encoded = encode_document(&program).unwrap();
+    assert!(encoded.contains("(is_arena #true)"), "{encoded}");
+    let decoded = decode_document(&encoded).unwrap();
+    assert!(decoded.functions[0].is_arena);
+
+    let without_flag = encoded.replace("(is_arena #true)", "");
+    let defaulted = decode_document(&without_flag).unwrap();
+    assert!(!defaulted.functions[0].is_arena);
 }

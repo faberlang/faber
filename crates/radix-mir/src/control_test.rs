@@ -215,6 +215,7 @@ fn function(params: &[u32], locals: &[(u32, bool)], blocks: Vec<MirBlock>) -> Mi
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }

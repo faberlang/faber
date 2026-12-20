@@ -83,6 +83,7 @@ impl Fixture {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }
@@ -278,6 +279,7 @@ fn optional_template_call_argument_validates_against_parameter() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

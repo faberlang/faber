@@ -351,6 +351,7 @@ pub fn lower_generator(
     let mut init = function.clone();
     init.is_generator = false;
     init.is_async = false;
+    init.is_arena = false;
     init.error_ty = None;
     init.return_ty = layout.frame_ty;
     let init_frame = take_local();
@@ -405,6 +406,7 @@ pub fn lower_generator(
     resume.name = None;
     resume.is_generator = false;
     resume.is_async = false;
+    resume.is_arena = false;
     resume.return_ty = layout.status_ty;
     resume.error_ty = None;
     resume.params.clear();

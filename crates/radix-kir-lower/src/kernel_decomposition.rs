@@ -2683,6 +2683,7 @@ fn build_subchain_function(
         error_ty: source.error_ty,
         is_async: source.is_async,
         is_generator: source.is_generator,
+        is_arena: source.is_arena,
         shader_stage: source.shader_stage,
         span,
     }

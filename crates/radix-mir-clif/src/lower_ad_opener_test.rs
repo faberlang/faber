@@ -259,6 +259,7 @@ fn resolved_collection_handler_unboxes_json_and_value_openers() {
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span: sample_span(),
             });

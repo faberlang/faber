@@ -58,6 +58,7 @@ fn source_kernel(id: u32, tensor: MirType, params: u32, body: MirLiftOp) -> MirF
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span,
     }
@@ -124,6 +125,7 @@ fn host(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }

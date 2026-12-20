@@ -267,6 +267,7 @@ pub fn indexed_kernel_function(tensor_ty: MirType, index_ty: MirType, return_ty:
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -301,6 +302,7 @@ pub fn multi_input_indexed_kernel_function(tensor_ty: MirType, index_ty: MirType
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -333,6 +335,7 @@ pub fn kernel_function(ty: MirType) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }

@@ -42,6 +42,7 @@ fn run_capture(format: NumericWidth, literal: MirConstant, stored: f32, speciali
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -126,6 +127,7 @@ fn run_capture(format: NumericWidth, literal: MirConstant, stored: f32, speciali
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

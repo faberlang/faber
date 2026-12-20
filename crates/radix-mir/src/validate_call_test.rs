@@ -49,6 +49,7 @@ fn value_callee_not_callable_rejected() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -147,6 +148,7 @@ fn array_value_callee_fixture(types: &mut TypeTable, try_call: bool) -> MirProgr
             error_ty: Some(text),
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -228,6 +230,7 @@ fn applied_receiver_call_program(types: &mut TypeTable, base_def: DefId) -> MirP
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -249,6 +252,7 @@ fn applied_receiver_call_program(types: &mut TypeTable, base_def: DefId) -> MirP
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -380,6 +384,7 @@ fn matrix_receiver_coordinate_get_and_set_validate_through_mutable_alias() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -454,6 +459,7 @@ fn option_chain_call_program(
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -694,6 +700,7 @@ fn applied_class_call_program(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -723,6 +730,7 @@ fn applied_class_call_program(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

@@ -679,6 +679,7 @@ fn a_mut_packed_tensor_parameter_is_refused() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Default::default(),
     };
@@ -799,6 +800,7 @@ fn a_scalar_non_native_parameter_takes_its_next_native_width() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Default::default(),
     };

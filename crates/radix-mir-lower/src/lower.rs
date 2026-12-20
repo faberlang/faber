@@ -2629,6 +2629,7 @@ impl<'a> MirLowerer<'a> {
                 error_ty,
                 is_async: function.is_async,
                 is_generator: function.is_generator,
+                is_arena: function.is_arena,
                 shader_stage,
                 span,
             },
@@ -2910,6 +2911,7 @@ impl<'a> MirLowerer<'a> {
                 error_ty: prelaunch_error_ty,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span,
             },
@@ -3242,6 +3244,7 @@ impl<'a> MirLowerer<'a> {
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span: entry.span,
             },
@@ -4632,3 +4635,7 @@ mod generic_method_pipeline_test;
 #[cfg(test)]
 #[path = "lower/slice_lowering_test.rs"]
 mod slice_lowering_test;
+
+#[cfg(test)]
+#[path = "lower/arena_test.rs"]
+mod arena_test;

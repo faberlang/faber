@@ -222,6 +222,7 @@ fn shaped_compare_intrinsic_round_trips_through_serialization() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -296,6 +297,7 @@ fn host_lane_launch_round_trips_binary_and_text() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],
@@ -358,6 +360,7 @@ fn tensor_permute_round_trips_binary_and_text() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],
@@ -421,4 +424,50 @@ fn thread_ordered_collective_codec_test() {
             assert_eq!(serde_json::from_slice::<MirIntrinsic>(&json).unwrap(), op);
         }
     }
+}
+
+#[test]
+fn mir_function_is_arena_round_trips() {
+    use radix_mir::{
+        MirBlock, MirBlockId, MirFunction, MirFunctionId, MirTerminator, MirTerminatorKind, MirType,
+    };
+    let vacuum = MirType::semantic(radix_types::TypeId(0));
+    let span = radix_lexer::Span::default();
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            }],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: true,
+            shader_stage: None,
+            span,
+        }],
+    };
+    for decoded in round_trip_program(&program) {
+        assert!(decoded.functions[0].is_arena);
+    }
+
+    let mut value = serde_json::to_value(&program).unwrap();
+    value["functions"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("is_arena");
+    let defaulted: MirProgram = serde_json::from_value(value).unwrap();
+    assert!(!defaulted.functions[0].is_arena);
 }

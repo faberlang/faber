@@ -126,6 +126,7 @@ fn lazy_cursor_generator(types: &mut TypeTable, interner: &mut Interner) -> (Mir
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -287,6 +288,7 @@ fn native_consumer(types: &mut TypeTable, interner: &mut Interner, mir_int: MirT
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
@@ -426,6 +428,7 @@ fn machine_consumer(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
