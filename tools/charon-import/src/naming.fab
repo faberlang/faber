@@ -92,7 +92,7 @@ class LocalCandidate {
 
 # Exact [keywords] and [types] surface spellings from `locale/en/pack.toml`.
 fn faber_en_pack_words() → list<string> {
-    return ["ArithmeticFault", "ConversionFault", "IndexFault", "MapFault", "NaN", "RangeFault", "air", "alias", "all", "allow", "allowed", "and", "annotation", "answer", "any", "argmax", "argmin", "args", "as", "asc", "ascii", "assert", "async", "async_setup", "async_teardown", "at", "atomic", "await", "axis", "backward", "batch", "be", "bench", "between", "bin", "binding", "bits", "bool", "bound_resource_binding", "break", "call", "capture", "carry", "case", "catch", "causal", "ceil", "census", "channel", "clamp", "class", "cli", "closing", "coalesce", "code", "column", "command", "commands", "complex", "comptime", "const", "continue", "contract", "conversion", "copy", "count", "cursor", "debug", "decimal", "default", "deny", "deprecated", "desc", "describe", "description", "device", "do", "each", "elif", "eligible", "else", "embed", "empty", "enum", "error", "errors", "exclusive", "exit", "expect_failure", "external", "faber", "false", "field", "filter", "first", "flaky", "float", "floor", "fn", "for", "forma", "format", "fragment", "fragment_output", "frame", "from", "full", "future", "generator", "global", "guard", "half", "half_even", "heap", "hex", "hir-direct", "if", "implements", "import", "inclusive", "instant", "int", "interface", "interleaved", "internal", "is", "json", "kernel", "lambda", "lane", "le", "ledger", "let", "line", "list", "long", "lower", "main", "map", "match", "matrix", "max", "meta", "methodus", "min", "mir", "module", "mut", "name", "never", "none", "not", "note", "null", "object", "oct", "only", "only_in", "open", "operand", "option", "optional", "options", "or", "order", "ordering", "own", "page", "pages", "panic", "param", "pass", "per", "pipeline", "print", "private", "product", "protected", "public", "pure", "queue", "radix", "range", "ratio", "rational", "read", "readonly", "receive", "record", "reduce", "ref", "reflect", "regex", "reject", "relaxed", "rename", "repeat", "replace", "require", "resource_binding", "rest", "retired", "return", "reverse", "role", "route", "saturating", "scan", "schema", "self", "send", "series", "set", "setup", "shader_contract", "shared", "short", "signed", "since", "sinking", "size", "skip", "sort", "sparse", "spread", "stack", "static", "step", "stop", "stream", "string", "sum", "switch", "tag", "target", "teardown", "tensor", "test", "then", "thread", "throw", "throws", "tier", "timeout", "todo", "total", "trap", "trapped", "trapping", "true", "trunc", "tuple", "type", "union", "unknown", "unsafe", "unsigned", "unstable", "until", "upper", "value", "variant", "varying", "vector", "version", "vertex_layout", "via", "visibility", "void", "warn", "when", "while", "with", "within", "word", "words", "wrap", "wrapping", "wrapping_ty", "write", "yield"]
+    return ["ArithmeticFault", "ConversionFault", "IndexFault", "MapFault", "NaN", "RangeFault", "air", "alias", "all", "allow", "allowed", "and", "annotation", "answer", "any", "arena", "argmax", "argmin", "args", "as", "asc", "ascii", "assert", "async", "async_setup", "async_teardown", "at", "atomic", "await", "axis", "backward", "batch", "be", "bench", "between", "bin", "binding", "bits", "bool", "bound_resource_binding", "break", "call", "capture", "carry", "case", "catch", "causal", "ceil", "census", "channel", "clamp", "class", "cli", "closing", "coalesce", "code", "column", "command", "commands", "complex", "comptime", "const", "continue", "contract", "conversion", "copy", "count", "cursor", "debug", "decimal", "default", "deny", "deprecated", "desc", "describe", "description", "device", "do", "each", "elif", "eligible", "else", "embed", "empty", "enum", "error", "errors", "exclusive", "exit", "expect_failure", "external", "faber", "false", "field", "filter", "first", "flaky", "float", "floor", "fn", "for", "forma", "format", "fragment", "fragment_output", "frame", "from", "full", "future", "generator", "global", "guard", "half", "half_even", "heap", "hex", "hir-direct", "if", "implements", "import", "inclusive", "instant", "int", "interface", "interleaved", "internal", "is", "json", "kernel", "lambda", "lane", "le", "ledger", "let", "line", "list", "long", "lower", "main", "map", "match", "matrix", "max", "meta", "methodus", "min", "mir", "module", "mut", "name", "never", "none", "not", "note", "null", "object", "oct", "only", "only_in", "open", "operand", "option", "optional", "options", "or", "order", "ordering", "own", "page", "pages", "panic", "param", "pass", "per", "pipeline", "print", "private", "product", "protected", "public", "pure", "queue", "radix", "range", "ratio", "rational", "read", "readonly", "receive", "record", "reduce", "ref", "reflect", "regex", "reject", "relaxed", "rename", "repeat", "replace", "require", "resource_binding", "rest", "retired", "return", "reverse", "role", "route", "saturating", "scan", "schema", "self", "send", "series", "set", "setup", "shader_contract", "shared", "short", "signed", "since", "sinking", "size", "skip", "sort", "sparse", "spread", "stack", "static", "step", "stop", "stream", "string", "sum", "switch", "tag", "target", "teardown", "tensor", "test", "then", "thread", "throw", "throws", "tier", "timeout", "todo", "total", "trap", "trapped", "trapping", "true", "trunc", "tuple", "type", "union", "unknown", "unsafe", "unsigned", "unstable", "until", "upper", "value", "variant", "varying", "vector", "version", "vertex_layout", "via", "visibility", "void", "warn", "when", "while", "with", "within", "word", "words", "wrap", "wrapping", "wrapping_ty", "write", "yield"]
 }
 
 # Built-in scalar, vector, decimal, bit-width, and unbounded integer spellings.
@@ -973,5 +973,26 @@ describe "deterministic naming" {
         assert n1 ≢ n2
         assert (tbl.by_typed_id["fun:1"].rename_reason ⁇ "") ≡ "path_sanitized"
         assert (tbl.by_typed_id["fun:2"].rename_reason ⁇ "") ≡ "path_sanitized"
+    }
+
+    test "reserves arena keyword from locale/en/pack.toml" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "trait_decls": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["arena", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {}}}}
+    ]
+  }
+}»
+        let index.DeclIndex idx ← index.build_index(parse_doc(raw))
+        let ItemNameTable tbl ← allocate_item_names(idx, ["fun:1"], "en")
+        let string name ← lookup_item_name(tbl, "fun:1") ⁇ ""
+        assert is_reserved_name("arena", "en")
+        assert name ≡ "kw_arena"
+        assert (tbl.by_typed_id["fun:1"].rename_reason ⁇ "") ≡ "reserved_keyword"
     }
 }
