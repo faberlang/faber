@@ -69,7 +69,7 @@ fn init_bfab_hir_decoder(int string_count) → BfabHirDecoder {
     return BfabHirDecoder { str_cache ← cache, str_loaded ← loaded }
 }
 
-fn cached_bfab_string(mut BfabHirDecoder dec, ref list<b8> data, bfab.BfabSection sec, int str_id) → string ⇥ string {
+fn cached_bfab_string(mut BfabHirDecoder dec, list<b8> data, bfab.BfabSection sec, int str_id) → string ⇥ string {
     if dec.str_loaded[str_id] then return dec.str_cache[str_id]
 
     do {
@@ -137,7 +137,7 @@ fn attach_bfab_hir_node(int node_id, mut BfabHirDecoder dec, mut list<int> stack
     return finished_id
 }
 
-fn is_bfab_span_list(ref list<b8> data, bfab.BfabSection sec, int first_pos, int count, bfab.BfabLimits limits) → bool ⇥ string {
+fn is_bfab_span_list(list<b8> data, bfab.BfabSection sec, int first_pos, int count, bfab.BfabLimits limits) → bool ⇥ string {
     if count ≡ 0 then return false
 
     do {
@@ -157,7 +157,7 @@ fn is_bfab_span_list(ref list<b8> data, bfab.BfabSection sec, int first_pos, int
     }
 }
 
-fn decode_bfab_hir_tree(ref list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) → sexp.Tree ⇥ string {
+fn decode_bfab_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) → sexp.Tree ⇥ string {
     mut BfabHirDecoder dec ← init_bfab_hir_decoder(sec.string_count)
     mut int pos ← sec.stream_pos
     mut list<int> stack_first ← []
