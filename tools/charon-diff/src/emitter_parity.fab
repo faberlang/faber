@@ -1,0 +1,1682 @@
++++ toml
+locale = "en"
+
++++ faber
+# emitter_parity.fab — Differential parity harness comparing pure-Faber emitters vs reference binaries (Issue #672).
+#
+# Compares:
+#   - `capabilities` JSON structurally (canonical sorted-key comparison; key order ignored)
+#   - `edge-probe.json` schema and candidate capability/behavior validation
+#   - Refusal exit codes & diagnostics on invalid/unsupported IR inputs
+#   - Emitted text line-by-line (1-based line number + expected/actual preview) OR
+#     binary object bytes byte-by-byte (0-based byte offset + hex values + lengths)
+#   - Optional host/target execution output (explicitly marked `skipped` when target
+#     hardware is unavailable or no runner is supplied — never inflates pass counts)
+#
+# All private and public helper classes are prefixed with `Parity*` to avoid symbol collisions (W0027 = 0).
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+import from "./stage_report"
+
+const string PARITY_USAGE = "usage: charon-diff emitter-parity [--emitter-name <name>] [--emitter-dir <dir>] [--reference <bin>] [--candidate <bin>] [--edge-probe <json>] [--probe-ir <path>] [--case <path>...] [--refusal-case <path>...] [--emit-arg <arg>...] [--mode <text|binary>] [--exec-cmd <cmd>] [--exec-skip-reason <reason>] [--timeout-ms <ms>] [--work-dir <dir>] [--report <path>] [--format <json|markdown>] [--keep-artifacts]"
+
+const int MAX_PREVIEW_LEN = 160
+
+@ public
+class ParityConfig {
+    let string emitter_name
+    let string emitter_dir
+    let string reference_bin
+    let string candidate_bin
+    let string edge_probe_path
+    let string probe_ir_path
+    let list<string> cases
+    let list<string> refusal_cases
+    let list<string> emit_args
+    let string mode
+    let string exec_cmd
+    let string exec_skip_reason
+    let int timeout_ms
+    let string work_dir
+    let string report_path
+    let string format
+    let bool keep_artifacts
+}
+
+@ public
+class ParitySideResult {
+    let int status
+    let string stdout
+    let string stderr
+    let list<b8> stdout_bytes
+    let bool timed_out
+    let int elapsed_ms
+    let string invocation_error
+}
+
+@ public
+class ParityTextDiff {
+    let bool matched
+    let int line
+    let int expected_lines
+    let int actual_lines
+    let string expected_line
+    let string actual_line
+    let string summary
+}
+
+@ public
+class ParityByteDiff {
+    let bool matched
+    let int offset
+    let int expected_len
+    let int actual_len
+    let string expected_hex
+    let string actual_hex
+    let string summary
+}
+
+@ public
+class ParityJsonDiff {
+    let bool matched
+    let string path
+    let string expected
+    let string actual
+    let string summary
+}
+
+@ public
+class ParityRefusalCheck {
+    let bool matched
+    let int ref_status
+    let int cand_status
+    let string ref_category
+    let string cand_category
+    let string summary
+}
+
+@ public
+class ParityCheckEntry {
+    let string stage
+    let string check_id
+    let string kind
+    let string outcome
+    let string summary
+    let string detail
+    let int diff_line
+    let int diff_offset
+    let string diff_path
+}
+
+@ public
+class ParityBuildResult {
+    let bool ok
+    let string binary
+    let string reason
+}
+
+@ public
+class ParityReport {
+    let string emitter
+    let string mode
+    let string reference_bin
+    let string candidate_bin
+    let bool all_passed
+    let stage_report.EmitterStageReport stages
+    let list<ParityCheckEntry> checks
+}
+
+class ParityMutableConfig {
+    mut string emitter_name
+    mut string emitter_dir
+    mut string reference_bin
+    mut string candidate_bin
+    mut string edge_probe_path
+    mut string probe_ir_path
+    mut list<string> cases
+    mut list<string> refusal_cases
+    mut list<string> emit_args
+    mut string mode
+    mut string exec_cmd
+    mut string exec_skip_reason
+    mut int timeout_ms
+    mut string work_dir
+    mut string report_path
+    mut string format
+    mut bool keep_artifacts
+}
+
+fn preview_text(string raw) → string {
+    mut string out ← raw.replace("\r", "\\r").replace("\n", "\\n")
+
+    if out.length() ≻ MAX_PREVIEW_LEN {
+        let string head ← out.slice(0, MAX_PREVIEW_LEN) ⊥ out
+        out ← head + "..."
+    }
+
+    return out
+}
+
+fn hex_digit(int nibble) → string {
+    switch nibble {
+        case 0 {
+            return "0"
+        }
+        case 1 {
+            return "1"
+        }
+        case 2 {
+            return "2"
+        }
+        case 3 {
+            return "3"
+        }
+        case 4 {
+            return "4"
+        }
+        case 5 {
+            return "5"
+        }
+        case 6 {
+            return "6"
+        }
+        case 7 {
+            return "7"
+        }
+        case 8 {
+            return "8"
+        }
+        case 9 {
+            return "9"
+        }
+        case 10 {
+            return "a"
+        }
+        case 11 {
+            return "b"
+        }
+        case 12 {
+            return "c"
+        }
+        case 13 {
+            return "d"
+        }
+        case 14 {
+            return "e"
+        }
+        default {
+            return "f"
+        }
+    }
+}
+
+fn byte_to_hex(b8 raw) → string {
+    let int b ↤ raw ↦ u8
+    return "0x§§"(hex_digit(b / 16), hex_digit(b % 16))
+}
+
+fn sort_strings(list<string> items) → list<string> {
+    mut list<string> out ← []
+
+    for from items let item {
+        out.append(item)
+    }
+
+    let int n ← out.length()
+
+    for range 1 ‥ n let i {
+        let string key ← out[i]
+        mut int j ← i - 1
+
+        for ∞ while j ≽ 0 {
+            if out[j] ≼ key then break
+
+            out[j + 1] ← out[j]
+            j ← j - 1
+        }
+
+        out[j + 1] ← key
+    }
+
+    return out
+}
+
+fn string_list_contains(list<string> items, string target) → bool {
+    for from items let item {
+        if item ≡ target then return true
+    }
+
+    return false
+}
+
+fn is_ir_tier(string tier) → bool {
+    return tier ≡ "hir" or tier ≡ "air" or tier ≡ "mir" or tier ≡ "kir" or tier ≡ "lir"
+}
+
+fn value_kind_name(value v) → string {
+    if v ⊨ none then return "null"
+
+    if v ⊨ bool then return "bool"
+
+    if v ⊨ int then return "int"
+
+    if v ⊨ float then return "float"
+
+    if v ⊨ string then return "string"
+
+    if v ⊨ list<value> then return "array"
+
+    if v ⊨ map<string, value> then return "object"
+
+    return "other"
+}
+
+fn value_preview(value v) → string {
+    if v ⊨ none then return "null"
+
+    if v ⊨ bool {
+        let bool b ↤ v ⊥ false
+        return when b then "true" else "false"
+    }
+
+    if v ⊨ int {
+        let int n ↤ v ⊥ 0
+        return "§"(n)
+    }
+
+    if v ⊨ float {
+        let float f ↤ v ⊥ 0.0
+        return "§"(f)
+    }
+
+    if v ⊨ string {
+        let string s ↤ v ⊥ ""
+        return "«§»"(preview_text(s))
+    }
+
+    do {
+        let json doc ← v ↦ json
+        return preview_text(json.stringify(doc))
+    }
+    catch err {
+        let _ ? ← err
+        return "<§>"(value_kind_name(v))
+    }
+}
+
+fn basename_of(string path) → string {
+    let string trimmed ← when path.ends_with("/") and path.length() ≻ 1 then path.slice(0, path.length() - 1) ⊥ path else path
+    let list<string> parts ← trimmed.split("/")
+
+    if parts.length() ≡ 0 then return trimmed
+
+    return parts[parts.length() - 1]
+}
+
+fn dirname_of(string path) → string {
+    let list<string> parts ← path.split("/")
+
+    if parts.length() ≼ 1 then return "."
+
+    mut list<string> head ← []
+
+    for exclusive parts.length() - 1 let i {
+        head.append(parts[i])
+    }
+
+    let string joined ← head.join("/")
+    return when joined ≡ "" then "/" else joined
+}
+
+# =============================================================================
+# COMPARISON HELPERS
+# =============================================================================
+@ public
+fn compare_text_lines(string expected, string actual) → ParityTextDiff {
+    let list<string> exp_lines ← expected.split("\n")
+    let list<string> act_lines ← actual.split("\n")
+    let int exp_len ← exp_lines.length()
+    let int act_len ← act_lines.length()
+    let int shared ← when exp_len ≺ act_len then exp_len else act_len
+
+    for exclusive shared let idx {
+        if exp_lines[idx] ≢ act_lines[idx] {
+            let int line_no ← idx + 1
+            let string exp_p ← preview_text(exp_lines[idx])
+            let string act_p ← preview_text(act_lines[idx])
+            return ParityTextDiff { matched ← false, line ← line_no, expected_lines ← exp_len, actual_lines ← act_len, expected_line ← exp_p, actual_line ← act_p, summary ← "text mismatch at line §: expected «§», actual «§»"(line_no, exp_p, act_p) }
+        }
+    }
+
+    if exp_len ≢ act_len {
+        let int line_no ← shared + 1
+        let string exp_p ← when shared ≺ exp_len then preview_text(exp_lines[shared]) else "<EOF>"
+        let string act_p ← when shared ≺ act_len then preview_text(act_lines[shared]) else "<EOF>"
+        return ParityTextDiff { matched ← false, line ← line_no, expected_lines ← exp_len, actual_lines ← act_len, expected_line ← exp_p, actual_line ← act_p, summary ← "text line-count mismatch at line § (expected § lines, actual § lines): expected «§», actual «§»"(line_no, exp_len, act_len, exp_p, act_p) }
+    }
+
+    return ParityTextDiff { matched ← true, line ← 0, expected_lines ← exp_len, actual_lines ← act_len, expected_line ← "", actual_line ← "", summary ← "matched § lines"(exp_len) }
+}
+
+@ public
+fn compare_bytes(list<b8> expected, list<b8> actual) → ParityByteDiff {
+    let int exp_len ← expected.length()
+    let int act_len ← actual.length()
+    let int shared ← when exp_len ≺ act_len then exp_len else act_len
+
+    for exclusive shared let idx {
+        let int eb ↤ expected[idx] ↦ u8
+        let int ab ↤ actual[idx] ↦ u8
+
+        if eb ≢ ab {
+            let string exp_h ← byte_to_hex(expected[idx])
+            let string act_h ← byte_to_hex(actual[idx])
+            return ParityByteDiff { matched ← false, offset ← idx, expected_len ← exp_len, actual_len ← act_len, expected_hex ← exp_h, actual_hex ← act_h, summary ← "binary mismatch at byte offset §: expected §, actual § (lengths: expected=§, actual=§)"(idx, exp_h, act_h, exp_len, act_len) }
+        }
+    }
+
+    if exp_len ≢ act_len {
+        let string exp_h ← when shared ≺ exp_len then byte_to_hex(expected[shared]) else "<EOF>"
+        let string act_h ← when shared ≺ act_len then byte_to_hex(actual[shared]) else "<EOF>"
+        return ParityByteDiff { matched ← false, offset ← shared, expected_len ← exp_len, actual_len ← act_len, expected_hex ← exp_h, actual_hex ← act_h, summary ← "binary length mismatch at byte offset §: expected §, actual § (lengths: expected=§, actual=§)"(shared, exp_h, act_h, exp_len, act_len) }
+    }
+
+    return ParityByteDiff { matched ← true, offset ← -1, expected_len ← exp_len, actual_len ← act_len, expected_hex ← "", actual_hex ← "", summary ← "matched § bytes"(exp_len) }
+}
+
+@ public
+fn compare_json_values(value expected, value actual, string path) → ParityJsonDiff {
+    let string ek ← value_kind_name(expected)
+    let string ak ← value_kind_name(actual)
+
+    if ek ≢ ak {
+        let string ep ← value_preview(expected)
+        let string ap ← value_preview(actual)
+        return ParityJsonDiff { matched ← false, path ← path, expected ← ep, actual ← ap, summary ← "json type mismatch at §: expected § (§), actual § (§)"(path, ek, ep, ak, ap) }
+    }
+
+    if ek ≡ "null" {
+        return ParityJsonDiff { matched ← true, path ← "", expected ← "", actual ← "", summary ← "matched" }
+    }
+
+    if ek ≡ "bool" {
+        let bool eb ↤ expected ⊥ false
+        let bool ab ↤ actual ⊥ false
+
+        if eb ≢ ab {
+            let string es ← when eb then "true" else "false"
+            let string as_s ← when ab then "true" else "false"
+            return ParityJsonDiff { matched ← false, path ← path, expected ← es, actual ← as_s, summary ← "json mismatch at §: expected §, actual §"(path, es, as_s) }
+        }
+
+        return ParityJsonDiff { matched ← true, path ← "", expected ← "", actual ← "", summary ← "matched" }
+    }
+
+    if ek ≡ "int" {
+        let int en ↤ expected ⊥ 0
+        let int an ↤ actual ⊥ 0
+
+        if en ≢ an {
+            return ParityJsonDiff { matched ← false, path ← path, expected ← "§"(en), actual ← "§"(an), summary ← "json mismatch at §: expected §, actual §"(path, en, an) }
+        }
+
+        return ParityJsonDiff { matched ← true, path ← "", expected ← "", actual ← "", summary ← "matched" }
+    }
+
+    if ek ≡ "float" {
+        let float ef ↤ expected ⊥ 0.0
+        let float af ↤ actual ⊥ 0.0
+
+        if ef ≢ af {
+            return ParityJsonDiff { matched ← false, path ← path, expected ← "§"(ef), actual ← "§"(af), summary ← "json mismatch at §: expected §, actual §"(path, ef, af) }
+        }
+
+        return ParityJsonDiff { matched ← true, path ← "", expected ← "", actual ← "", summary ← "matched" }
+    }
+
+    if ek ≡ "string" {
+        let string es ↤ expected ⊥ ""
+        let string as_s ↤ actual ⊥ ""
+
+        if es ≢ as_s {
+            let string ep ← preview_text(es)
+            let string ap ← preview_text(as_s)
+            return ParityJsonDiff { matched ← false, path ← path, expected ← ep, actual ← ap, summary ← "json mismatch at §: expected «§», actual «§»"(path, ep, ap) }
+        }
+
+        return ParityJsonDiff { matched ← true, path ← "", expected ← "", actual ← "", summary ← "matched" }
+    }
+
+    if ek ≡ "array" {
+        let list<value> el ↤ expected ⊥ []
+        let list<value> al ↤ actual ⊥ []
+
+        if el.length() ≢ al.length() {
+            return ParityJsonDiff { matched ← false, path ← path, expected ← "len=§"(el.length()), actual ← "len=§"(al.length()), summary ← "json array length mismatch at §: expected §, actual §"(path, el.length(), al.length()) }
+        }
+
+        for exclusive el.length() let idx {
+            let ParityJsonDiff sub ← compare_json_values(el[idx], al[idx], "§[§]"(path, idx))
+
+            if ¬ sub.matched then return sub
+        }
+
+        return ParityJsonDiff { matched ← true, path ← "", expected ← "", actual ← "", summary ← "matched" }
+    }
+
+    if ek ≡ "object" {
+        let map<string, value> em ↤ expected ⊥ empty
+        let map<string, value> am ↤ actual ⊥ empty
+        let list<string> e_keys ← sort_strings(em.keys())
+        let list<string> a_keys ← sort_strings(am.keys())
+
+        for from e_keys let key {
+            if ¬ am.has(key) {
+                return ParityJsonDiff { matched ← false, path ← "§.§"(path, key), expected ← value_preview(em.get(key)), actual ← "<missing>", summary ← "json missing key at §.§"(path, key) }
+            }
+        }
+
+        for from a_keys let key {
+            if ¬ em.has(key) {
+                return ParityJsonDiff { matched ← false, path ← "§.§"(path, key), expected ← "<absent>", actual ← value_preview(am.get(key)), summary ← "json unexpected key at §.§"(path, key) }
+            }
+        }
+
+        for from e_keys let key {
+            let ParityJsonDiff sub ← compare_json_values(em.get(key), am.get(key), "§.§"(path, key))
+
+            if ¬ sub.matched then return sub
+        }
+
+        return ParityJsonDiff { matched ← true, path ← "", expected ← "", actual ← "", summary ← "matched" }
+    }
+
+    return ParityJsonDiff { matched ← false, path ← path, expected ← ek, actual ← ak, summary ← "unsupported json value kind at §: §"(path, ek) }
+}
+
+@ public
+fn validate_capabilities_shape(string raw_json) → ParityJsonDiff {
+    mut value parsed ← null
+
+    do {
+        let json doc ← json.parse(raw_json)
+        parsed ← doc ↦ value
+    }
+    catch err {
+        return ParityJsonDiff { matched ← false, path ← "$", expected ← "valid capabilities JSON", actual ← preview_text(raw_json), summary ← "invalid capabilities JSON: §"(err) }
+    }
+
+    if parsed ⊭ map<string, value> {
+        return ParityJsonDiff { matched ← false, path ← "$", expected ← "object", actual ← value_kind_name(parsed), summary ← "capabilities root must be a JSON object" }
+    }
+
+    let value proto_v ← value.get(parsed, "protocol_version")
+
+    if proto_v ⊭ int {
+        return ParityJsonDiff { matched ← false, path ← "$.protocol_version", expected ← "int", actual ← value_kind_name(proto_v), summary ← "capabilities missing integer protocol_version" }
+    }
+
+    let int proto_n ↤ proto_v ⊥ -1
+
+    if proto_n ≢ 1 {
+        return ParityJsonDiff { matched ← false, path ← "$.protocol_version", expected ← "1", actual ← "§"(proto_n), summary ← "capabilities protocol_version must be 1, got §"(proto_n) }
+    }
+
+    let value target_v ← value.get(parsed, "target")
+
+    if target_v ⊭ string {
+        return ParityJsonDiff { matched ← false, path ← "$.target", expected ← "string", actual ← value_kind_name(target_v), summary ← "capabilities missing string target" }
+    }
+
+    let string target_s ↤ target_v ⊥ ""
+
+    if target_s ≡ "" {
+        return ParityJsonDiff { matched ← false, path ← "$.target", expected ← "non-empty string", actual ← "", summary ← "capabilities target must be non-empty" }
+    }
+
+    let value tiers_v ← value.get(parsed, "input_tiers")
+
+    if tiers_v ⊭ list<value> {
+        return ParityJsonDiff { matched ← false, path ← "$.input_tiers", expected ← "array", actual ← value_kind_name(tiers_v), summary ← "capabilities missing input_tiers array" }
+    }
+
+    let list<value> tiers_list ↤ tiers_v ⊥ []
+
+    if tiers_list.length() ≡ 0 {
+        return ParityJsonDiff { matched ← false, path ← "$.input_tiers", expected ← "non-empty array", actual ← "[]", summary ← "capabilities input_tiers must not be empty" }
+    }
+
+    for from tiers_list let item {
+        if item ⊭ string {
+            return ParityJsonDiff { matched ← false, path ← "$.input_tiers", expected ← "array<string>", actual ← value_kind_name(item), summary ← "capabilities input_tiers entries must be strings" }
+        }
+    }
+
+    return ParityJsonDiff { matched ← true, path ← "", expected ← "", actual ← "", summary ← "capabilities valid (target=§, tiers=§)"(target_s, tiers_list.length()) }
+}
+
+@ public
+fn compare_capabilities_json(string expected_json, string actual_json) → ParityJsonDiff {
+    let ParityJsonDiff ref_shape ← validate_capabilities_shape(expected_json)
+
+    if ¬ ref_shape.matched {
+        return ParityJsonDiff { matched ← false, path ← ref_shape.path, expected ← ref_shape.expected, actual ← ref_shape.actual, summary ← "reference §"(ref_shape.summary) }
+    }
+
+    let ParityJsonDiff cand_shape ← validate_capabilities_shape(actual_json)
+
+    if ¬ cand_shape.matched {
+        return ParityJsonDiff { matched ← false, path ← cand_shape.path, expected ← cand_shape.expected, actual ← cand_shape.actual, summary ← "candidate §"(cand_shape.summary) }
+    }
+
+    do {
+        let json ref_doc ← json.parse(expected_json)
+        let json cand_doc ← json.parse(actual_json)
+        let ParityJsonDiff diff ← compare_json_values(ref_doc ↦ value, cand_doc ↦ value, "$")
+
+        if diff.matched {
+            return ParityJsonDiff { matched ← true, path ← "", expected ← "", actual ← "", summary ← "capabilities matched structurally" }
+        }
+
+        return diff
+    }
+    catch err {
+        return ParityJsonDiff { matched ← false, path ← "$", expected ← "valid JSON", actual ← "parse error", summary ← "capabilities JSON comparison failed: §"(err) }
+    }
+}
+
+fn extract_cap_tiers(string caps_json) → list<string> {
+    do {
+        let json doc ← json.parse(caps_json)
+        let value root ← doc ↦ value
+        let value tiers_v ← value.get(root, "input_tiers")
+
+        if tiers_v ⊭ list<value> then return []
+
+        let list<value> items ↤ tiers_v ⊥ []
+        mut list<string> out ← []
+
+        for from items let item {
+            if item ⊨ string {
+                out.append(item ↦ string ⊥ "")
+            }
+        }
+
+        return out
+    }
+    catch err {
+        let _ ? ← err
+        return []
+    }
+}
+
+fn extract_cap_target(string caps_json) → string {
+    do {
+        let json doc ← json.parse(caps_json)
+        let value root ← doc ↦ value
+        return value.get(root, "target") ↦ string ⊥ ""
+    }
+    catch err {
+        let _ ? ← err
+        return ""
+    }
+}
+
+@ public
+fn validate_edge_probe_doc(string probe_json, string probe_dir, string caps_json, string probe_emit_stdout, bool have_probe_emit) → ParityCheckEntry {
+    mut value probe ← null
+
+    do {
+        let json doc ← json.parse(probe_json)
+        probe ← doc ↦ value
+    }
+    catch err {
+        return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← "invalid edge-probe.json: §"(err), detail ← preview_text(probe_json), diff_line ← 0, diff_offset ← -1, diff_path ← "$" }
+    }
+
+    if probe ⊭ map<string, value> {
+        return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← "edge-probe.json root must be a JSON object", detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "$" }
+    }
+
+    let ParityJsonDiff caps_shape ← validate_capabilities_shape(caps_json)
+
+    if ¬ caps_shape.matched {
+        return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← "edge-probe capability check failed: §"(caps_shape.summary), detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← caps_shape.path }
+    }
+
+    let value fixture_v ← value.get(probe, "fixture")
+    let value source_v ← value.get(probe, "source")
+    let string fixture_s ← when fixture_v ⊨ string then fixture_v ↦ string ⊥ "" else ""
+    let string source_s ← when source_v ⊨ string then source_v ↦ string ⊥ "" else ""
+
+    if fixture_s ≡ "" and source_s.trim() ≡ "" {
+        return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← "edge-probe.json must specify a non-empty `source` or `fixture`", detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "$.source" }
+    }
+
+    if fixture_s ≢ "" and probe_dir ≢ "" {
+        let string fixture_full ← fs.join([probe_dir, fixture_s])
+
+        if ¬ fs.exists(fixture_full) {
+            return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← "edge-probe.json fixture not found: §"(fixture_s), detail ← fixture_full, diff_line ← 0, diff_offset ← -1, diff_path ← "$.fixture" }
+        }
+    }
+
+    let value input_tier_v ← value.get(probe, "input_tier")
+    let value tier_v ← value.get(probe, "tier")
+    let string input_tier_s ← when input_tier_v ⊨ string then input_tier_v ↦ string ⊥ "" else ""
+    let string tier_s ← when tier_v ⊨ string then tier_v ↦ string ⊥ "" else ""
+    let list<string> cap_tiers ← extract_cap_tiers(caps_json)
+
+    if input_tier_s ≢ "" and ¬ string_list_contains(cap_tiers, input_tier_s) {
+        return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← "edge-probe.json input_tier `§` not declared in candidate capabilities"(input_tier_s), detail ← cap_tiers.join(","), diff_line ← 0, diff_offset ← -1, diff_path ← "$.input_tier" }
+    }
+
+    if is_ir_tier(tier_s) and ¬ string_list_contains(cap_tiers, tier_s) {
+        return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← "edge-probe.json tier `§` not declared in candidate capabilities"(tier_s), detail ← cap_tiers.join(","), diff_line ← 0, diff_offset ← -1, diff_path ← "$.tier" }
+    }
+
+    let value target_v ← value.get(probe, "target")
+    let string target_s ← when target_v ⊨ string then target_v ↦ string ⊥ "" else ""
+    let string cap_target ← extract_cap_target(caps_json)
+
+    if target_s ≢ "" and target_s ≢ cap_target {
+        return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← "edge-probe.json target `§` disagrees with candidate capabilities target `§`"(target_s, cap_target), detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "$.target" }
+    }
+
+    let value contains_v ← value.get(probe, "contains")
+    let string contains_s ← when contains_v ⊨ string then contains_v ↦ string ⊥ "" else ""
+
+    if contains_v ≢ null and contains_v ⊭ string {
+        return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← "edge-probe.json `contains` must be a string", detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "$.contains" }
+    }
+
+    if contains_s ≢ "" and have_probe_emit {
+        if ¬ probe_emit_stdout.contains(contains_s) {
+            return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← "edge-probe.json `contains` needle «§» missing from candidate emit output"(preview_text(contains_s)), detail ← preview_text(probe_emit_stdout), diff_line ← 0, diff_offset ← -1, diff_path ← "$.contains" }
+        }
+
+        return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "passed", summary ← "edge-probe.json valid and emitted output contains «§»"(preview_text(contains_s)), detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" }
+    }
+
+    return ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "passed", summary ← "edge-probe.json schema and capability contract valid (target=§)"(cap_target), detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" }
+}
+
+fn parse_refusal_category(string stderr_text) → string {
+    let string trimmed ← stderr_text.trim()
+
+    if trimmed ≡ "" then return ""
+
+    do {
+        let json doc ← json.parse(trimmed)
+        let value root ← doc ↦ value
+
+        if root ⊨ map<string, value> {
+            let value cat_v ← value.get(root, "category")
+
+            if cat_v ⊨ string {
+                return cat_v ↦ string ⊥ ""
+            }
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    return ""
+}
+
+@ public
+fn compare_refusal_outputs(ParitySideResult ref_res, ParitySideResult cand_res, string case_id) → ParityRefusalCheck {
+    let string ref_cat ← parse_refusal_category(ref_res.stderr)
+    let string cand_cat ← parse_refusal_category(cand_res.stderr)
+
+    if ref_res.timed_out or cand_res.timed_out {
+        return ParityRefusalCheck { matched ← false, ref_status ← ref_res.status, cand_status ← cand_res.status, ref_category ← ref_cat, cand_category ← cand_cat, summary ← "refusal case `§` timed out (ref_timed_out=§, cand_timed_out=§)"(case_id, ref_res.timed_out, cand_res.timed_out) }
+    }
+
+    if ref_res.invocation_error ≢ "" or cand_res.invocation_error ≢ "" {
+        return ParityRefusalCheck { matched ← false, ref_status ← ref_res.status, cand_status ← cand_res.status, ref_category ← ref_cat, cand_category ← cand_cat, summary ← "refusal case `§` invocation error: ref=`§` cand=`§`"(case_id, ref_res.invocation_error, cand_res.invocation_error) }
+    }
+
+    if ref_res.status ≡ 0 {
+        return ParityRefusalCheck { matched ← false, ref_status ← ref_res.status, cand_status ← cand_res.status, ref_category ← ref_cat, cand_category ← cand_cat, summary ← "refusal case `§`: reference unexpectedly exited 0"(case_id) }
+    }
+
+    if cand_res.status ≡ 0 {
+        return ParityRefusalCheck { matched ← false, ref_status ← ref_res.status, cand_status ← cand_res.status, ref_category ← ref_cat, cand_category ← cand_cat, summary ← "refusal case `§`: candidate unexpectedly exited 0"(case_id) }
+    }
+
+    if ref_res.stderr.trim() ≡ "" {
+        return ParityRefusalCheck { matched ← false, ref_status ← ref_res.status, cand_status ← cand_res.status, ref_category ← ref_cat, cand_category ← cand_cat, summary ← "refusal case `§`: reference produced empty diagnostic stderr"(case_id) }
+    }
+
+    if cand_res.stderr.trim() ≡ "" {
+        return ParityRefusalCheck { matched ← false, ref_status ← ref_res.status, cand_status ← cand_res.status, ref_category ← ref_cat, cand_category ← cand_cat, summary ← "refusal case `§`: candidate produced empty diagnostic stderr"(case_id) }
+    }
+
+    if ref_cat ≢ cand_cat {
+        return ParityRefusalCheck { matched ← false, ref_status ← ref_res.status, cand_status ← cand_res.status, ref_category ← ref_cat, cand_category ← cand_cat, summary ← "refusal case `§`: category mismatch (expected `§`, actual `§`)"(case_id, ref_cat, cand_cat) }
+    }
+
+    if ref_res.status ≢ cand_res.status {
+        return ParityRefusalCheck { matched ← false, ref_status ← ref_res.status, cand_status ← cand_res.status, ref_category ← ref_cat, cand_category ← cand_cat, summary ← "refusal case `§`: exit status mismatch (expected §, actual §)"(case_id, ref_res.status, cand_res.status) }
+    }
+
+    let string cat_label ← when cand_cat ≡ "" then "plain-diagnostic" else cand_cat
+    return ParityRefusalCheck { matched ← true, ref_status ← ref_res.status, cand_status ← cand_res.status, ref_category ← ref_cat, cand_category ← cand_cat, summary ← "refusal matched (status=§, category=§)"(cand_res.status, cat_label) }
+}
+
+# =============================================================================
+# SUBPROCESS & BUILD HELPERS
+# =============================================================================
+fn capture_text_cmd(list<string> argv, string stdin_text, int timeout_ms) → ParitySideResult {
+    let int start_ns ← time.monotonic()
+
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { stdin ← stdin_text, timeout_ms ← timeout_ms, raw ← false })
+        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+        let string stdout_text ← value.get(raw, "stdout") ↦ string ⊥ ""
+        let string stderr_text ← value.get(raw, "stderr") ↦ string ⊥ ""
+        let bool timed_out ← timeout_ms ≽ 0 and status ≡ -1 and elapsed_ms ≽ timeout_ms
+        return ParitySideResult { status ← status, stdout ← stdout_text, stderr ← stderr_text, stdout_bytes ← [], timed_out ← timed_out, elapsed_ms ← elapsed_ms, invocation_error ← "" }
+    }
+    catch err {
+        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        return ParitySideResult { status ← -1, stdout ← "", stderr ← "", stdout_bytes ← [], timed_out ← false, elapsed_ms ← elapsed_ms, invocation_error ← "§"(err) }
+    }
+}
+
+fn capture_raw_cmd(list<string> argv, string stdin_text, int timeout_ms) → ParitySideResult {
+    let int start_ns ← time.monotonic()
+
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { stdin ← stdin_text, timeout_ms ← timeout_ms, raw ← true })
+        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+        let list<b8> stdout_raw ← value.get(raw, "stdout") ↦ list<b8> ⊥ []
+        let list<b8> stderr_raw ← value.get(raw, "stderr") ↦ list<b8> ⊥ []
+        let string stderr_text ← stderr_raw ↦ string ⊥ ""
+        let bool timed_out ← timeout_ms ≽ 0 and status ≡ -1 and elapsed_ms ≽ timeout_ms
+        return ParitySideResult { status ← status, stdout ← "", stderr ← stderr_text, stdout_bytes ← stdout_raw, timed_out ← timed_out, elapsed_ms ← elapsed_ms, invocation_error ← "" }
+    }
+    catch err {
+        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        return ParitySideResult { status ← -1, stdout ← "", stderr ← "", stdout_bytes ← [], timed_out ← false, elapsed_ms ← elapsed_ms, invocation_error ← "§"(err) }
+    }
+}
+
+fn find_built_binary(string out_dir) → string ⇥ string {
+    let list<string> entries ← fs.list_dir(out_dir) ⊥ []
+
+    for from entries let entry {
+        let string full ← fs.join([out_dir, entry])
+
+        if fs.is_regular(full) and ¬ entry.ends_with(".d") and ¬ entry.ends_with(".o") and ¬ entry.ends_with(".json") and ¬ entry.ends_with(".toml") and ¬ entry.ends_with(".fab") {
+            return full
+        }
+    }
+
+    throw "no executable artifact found under `§`"(out_dir)
+}
+
+@ public
+fn build_emitter_binary(string emitter_dir, string work_dir, int timeout_ms) → ParityBuildResult {
+    if ¬ fs.exists(emitter_dir) {
+        return ParityBuildResult { ok ← false, binary ← "", reason ← "emitter directory does not exist: `§`"(emitter_dir) }
+    }
+
+    let string out_dir ← fs.join([work_dir, "candidate_out"])
+
+    do {
+        fs.create_dir(out_dir)
+    }
+    catch err {
+        return ParityBuildResult { ok ← false, binary ← "", reason ← "failed to create build output dir `§`: §"(out_dir, err) }
+    }
+
+    let ParitySideResult built ← capture_text_cmd(["faber", "build", "--target", "clif", "--out-dir", out_dir, emitter_dir], "", timeout_ms)
+
+    if built.invocation_error ≢ "" {
+        return ParityBuildResult { ok ← false, binary ← "", reason ← "failed to invoke faber build: §"(built.invocation_error) }
+    }
+
+    if built.timed_out {
+        return ParityBuildResult { ok ← false, binary ← "", reason ← "faber build timed out after § ms"(built.elapsed_ms) }
+    }
+
+    if built.status ≢ 0 {
+        return ParityBuildResult { ok ← false, binary ← "", reason ← "faber build exited §: §"(built.status, preview_text(built.stderr)) }
+    }
+
+    do {
+        let string bin_path ← find_built_binary(out_dir)
+        return ParityBuildResult { ok ← true, binary ← bin_path, reason ← "" }
+    }
+    catch err {
+        return ParityBuildResult { ok ← false, binary ← "", reason ← "§"(err) }
+    }
+}
+
+fn make_default_work_dir() → string {
+    let string base ← fs.temp_dir()
+    let int stamp ← time.monotonic()
+    let int pid ← process.pid()
+    return fs.join([base, "charon-emitter-parity-§-§"(pid, stamp)])
+}
+
+# =============================================================================
+# RUNNER
+# =============================================================================
+fn run_emit_invocation(string bin_path, string case_path, list<string> emit_args, bool binary_mode, int timeout_ms) → ParitySideResult {
+    mut list<string> argv ← [bin_path, "emit"]
+
+    for from emit_args let arg {
+        argv.append(arg)
+    }
+
+    argv.append(case_path)
+
+    if binary_mode {
+        return capture_raw_cmd(argv, "", timeout_ms)
+    }
+
+    return capture_text_cmd(argv, "", timeout_ms)
+}
+
+fn run_capabilities_check(string ref_bin, string cand_bin, int timeout_ms, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> par_records) → string {
+    let ParitySideResult cand_res ← capture_text_cmd([cand_bin, "capabilities"], "", timeout_ms)
+
+    if cand_res.invocation_error ≢ "" or cand_res.timed_out or cand_res.status ≢ 0 {
+        let string reason ← "candidate capabilities failed (status=§, err=§, stderr=§)"(cand_res.status, cand_res.invocation_error, preview_text(cand_res.stderr))
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "capabilities", kind ← "capabilities", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "$" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "capabilities", outcome ← "failed", reason ← reason })
+        return ""
+    }
+
+    let ParityJsonDiff cand_shape ← validate_capabilities_shape(cand_res.stdout)
+
+    if ¬ cand_shape.matched {
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "capabilities", kind ← "capabilities", outcome ← "failed", summary ← cand_shape.summary, detail ← cand_shape.actual, diff_line ← 0, diff_offset ← -1, diff_path ← cand_shape.path })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "capabilities", outcome ← "failed", reason ← cand_shape.summary })
+        return cand_res.stdout
+    }
+
+    if ref_bin ≡ "" {
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "capabilities_shape", kind ← "capabilities", outcome ← "passed", summary ← cand_shape.summary, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "capabilities_shape", outcome ← "passed", reason ← "" })
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "capabilities_diff", kind ← "capabilities", outcome ← "skipped", summary ← "no reference emitter supplied", detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "capabilities_diff", outcome ← "skipped", reason ← "no reference emitter supplied" })
+        return cand_res.stdout
+    }
+
+    let ParitySideResult ref_res ← capture_text_cmd([ref_bin, "capabilities"], "", timeout_ms)
+
+    if ref_res.invocation_error ≢ "" or ref_res.timed_out or ref_res.status ≢ 0 {
+        let string reason ← "reference capabilities failed (status=§, err=§, stderr=§)"(ref_res.status, ref_res.invocation_error, preview_text(ref_res.stderr))
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "capabilities", kind ← "capabilities", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "$" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "capabilities", outcome ← "failed", reason ← reason })
+        return cand_res.stdout
+    }
+
+    let ParityJsonDiff diff ← compare_capabilities_json(ref_res.stdout, cand_res.stdout)
+
+    if diff.matched {
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "capabilities", kind ← "capabilities", outcome ← "passed", summary ← diff.summary, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "capabilities", outcome ← "passed", reason ← "" })
+    }
+    else {
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "capabilities", kind ← "capabilities", outcome ← "failed", summary ← diff.summary, detail ← "expected=§ actual=§"(diff.expected, diff.actual), diff_line ← 0, diff_offset ← -1, diff_path ← diff.path })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "capabilities", outcome ← "failed", reason ← diff.summary })
+    }
+
+    return cand_res.stdout
+}
+
+fn run_edge_probe_check(ParityConfig cfg, string cand_bin, string caps_json, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> par_records) → void {
+    mut string probe_path ← cfg.edge_probe_path
+
+    if probe_path ≡ "" and cfg.emitter_dir ≢ "" {
+        let string candidate_probe ← fs.join([cfg.emitter_dir, "edge-probe.json"])
+
+        if fs.exists(candidate_probe) {
+            probe_path ← candidate_probe
+        }
+    }
+
+    if probe_path ≡ "" {
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "skipped", summary ← "no edge-probe.json provided", detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "edge_probe", outcome ← "skipped", reason ← "no edge-probe.json provided" })
+        return
+    }
+
+    if ¬ fs.exists(probe_path) {
+        let string reason ← "edge-probe.json not found: §"(probe_path)
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "edge_probe", outcome ← "failed", reason ← reason })
+        return
+    }
+
+    mut string probe_raw ← ""
+
+    do {
+        probe_raw ← fs.read_file<string>(probe_path)
+    }
+    catch err {
+        let string reason ← "failed to read edge-probe.json `§`: §"(probe_path, err)
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "edge_probe", outcome ← "failed", reason ← reason })
+        return
+    }
+
+    let string probe_dir ← dirname_of(probe_path)
+    mut string emit_target ← cfg.probe_ir_path
+
+    if emit_target ≡ "" {
+        do {
+            let json doc ← json.parse(probe_raw)
+            let value fixture_v ← value.get(doc ↦ value, "fixture")
+
+            if fixture_v ⊨ string {
+                let string fixture_s ↤ fixture_v ⊥ ""
+
+                if fixture_s ≢ "" {
+                    let string full ← fs.join([probe_dir, fixture_s])
+
+                    if fs.exists(full) then emit_target ← full
+                }
+            }
+        }
+        catch err {
+            let _ ? ← err
+        }
+    }
+
+    mut string probe_emit_stdout ← ""
+    mut bool have_probe_emit ← false
+
+    if emit_target ≢ "" {
+        let ParitySideResult emit_res ← run_emit_invocation(cand_bin, emit_target, cfg.emit_args, false, cfg.timeout_ms)
+
+        if emit_res.invocation_error ≢ "" or emit_res.timed_out or emit_res.status ≢ 0 {
+            let string reason ← "edge-probe emit failed on `§` (status=§): §"(emit_target, emit_res.status, preview_text(emit_res.stderr))
+            checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "edge_probe", kind ← "edge_probe", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+            par_records.append(stage_report.EmitterStageRecord { item_id ← "edge_probe", outcome ← "failed", reason ← reason })
+            return
+        }
+
+        probe_emit_stdout ← emit_res.stdout
+        have_probe_emit ← true
+    }
+
+    let ParityCheckEntry res ← validate_edge_probe_doc(probe_raw, probe_dir, caps_json, probe_emit_stdout, have_probe_emit)
+    checks.append(res)
+    par_records.append(stage_report.EmitterStageRecord { item_id ← res.check_id, outcome ← res.outcome, reason ← res.summary })
+}
+
+fn run_exec_pair(ParityConfig cfg, string case_id, ParitySideResult ref_res, ParitySideResult cand_res, string work_dir, int case_idx, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> exec_records) → void {
+    if cfg.exec_skip_reason ≢ "" {
+        checks.append(ParityCheckEntry { stage ← "execution", check_id ← "exec:§"(case_id), kind ← "execution", outcome ← "skipped", summary ← cfg.exec_skip_reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        exec_records.append(stage_report.EmitterStageRecord { item_id ← "exec:§"(case_id), outcome ← "skipped", reason ← cfg.exec_skip_reason })
+        return
+    }
+
+    if cfg.exec_cmd ≡ "" {
+        let string reason ← "execution runner not configured"
+        checks.append(ParityCheckEntry { stage ← "execution", check_id ← "exec:§"(case_id), kind ← "execution", outcome ← "skipped", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        exec_records.append(stage_report.EmitterStageRecord { item_id ← "exec:§"(case_id), outcome ← "skipped", reason ← reason })
+        return
+    }
+
+    let string ref_artifact ← fs.join([work_dir, "exec_ref_§.out"(case_idx)])
+    let string cand_artifact ← fs.join([work_dir, "exec_cand_§.out"(case_idx)])
+
+    do {
+        if cfg.mode ≡ "binary" {
+            fs.write_bytes(ref_artifact, ref_res.stdout_bytes)
+            fs.write_bytes(cand_artifact, cand_res.stdout_bytes)
+        }
+        else {
+            fs.write_file(ref_artifact, ref_res.stdout)
+            fs.write_file(cand_artifact, cand_res.stdout)
+        }
+    }
+    catch err {
+        let string reason ← "failed to stage execution artifacts: §"(err)
+        checks.append(ParityCheckEntry { stage ← "execution", check_id ← "exec:§"(case_id), kind ← "execution", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        exec_records.append(stage_report.EmitterStageRecord { item_id ← "exec:§"(case_id), outcome ← "failed", reason ← reason })
+        return
+    }
+
+    let ParitySideResult ref_exec ← capture_text_cmd([cfg.exec_cmd, ref_artifact], "", cfg.timeout_ms)
+    let ParitySideResult cand_exec ← capture_text_cmd([cfg.exec_cmd, cand_artifact], "", cfg.timeout_ms)
+
+    if ref_exec.status ≢ cand_exec.status {
+        let string reason ← "execution exit status mismatch (ref=§, cand=§)"(ref_exec.status, cand_exec.status)
+        checks.append(ParityCheckEntry { stage ← "execution", check_id ← "exec:§"(case_id), kind ← "execution", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        exec_records.append(stage_report.EmitterStageRecord { item_id ← "exec:§"(case_id), outcome ← "failed", reason ← reason })
+        return
+    }
+
+    let ParityTextDiff tdiff ← compare_text_lines(ref_exec.stdout, cand_exec.stdout)
+
+    if ¬ tdiff.matched {
+        checks.append(ParityCheckEntry { stage ← "execution", check_id ← "exec:§"(case_id), kind ← "execution", outcome ← "failed", summary ← tdiff.summary, detail ← "expected=§ actual=§"(tdiff.expected_line, tdiff.actual_line), diff_line ← tdiff.line, diff_offset ← -1, diff_path ← "" })
+        exec_records.append(stage_report.EmitterStageRecord { item_id ← "exec:§"(case_id), outcome ← "failed", reason ← tdiff.summary })
+        return
+    }
+
+    checks.append(ParityCheckEntry { stage ← "execution", check_id ← "exec:§"(case_id), kind ← "execution", outcome ← "passed", summary ← "execution matched (status=§)"(cand_exec.status), detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+    exec_records.append(stage_report.EmitterStageRecord { item_id ← "exec:§"(case_id), outcome ← "passed", reason ← "" })
+}
+
+fn run_emit_case(ParityConfig cfg, string ref_bin, string cand_bin, string case_path, int case_idx, string work_dir, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> ext_records, mut list<stage_report.EmitterStageRecord> trn_records, mut list<stage_report.EmitterStageRecord> par_records, mut list<stage_report.EmitterStageRecord> exec_records) → void {
+    let string case_id ← basename_of(case_path)
+
+    if ¬ fs.exists(case_path) {
+        let string reason ← "input case not found: §"(case_path)
+        ext_records.append(stage_report.EmitterStageRecord { item_id ← case_id, outcome ← "failed", reason ← reason })
+        checks.append(ParityCheckEntry { stage ← "extraction", check_id ← "extract:§"(case_id), kind ← "input", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        return
+    }
+
+    ext_records.append(stage_report.EmitterStageRecord { item_id ← case_id, outcome ← "passed", reason ← "" })
+    let bool binary_mode ← cfg.mode ≡ "binary"
+    let ParitySideResult cand_res ← run_emit_invocation(cand_bin, case_path, cfg.emit_args, binary_mode, cfg.timeout_ms)
+
+    if cand_res.invocation_error ≢ "" or cand_res.timed_out or cand_res.status ≢ 0 {
+        let string reason ← "candidate emit failed (status=§, err=§, stderr=§)"(cand_res.status, cand_res.invocation_error, preview_text(cand_res.stderr))
+        trn_records.append(stage_report.EmitterStageRecord { item_id ← case_id, outcome ← "failed", reason ← reason })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "emit:§"(case_id), outcome ← "failed", reason ← reason })
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "emit:§"(case_id), kind ← "emit", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        return
+    }
+
+    trn_records.append(stage_report.EmitterStageRecord { item_id ← case_id, outcome ← "passed", reason ← "" })
+
+    if ref_bin ≡ "" {
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "emit:§"(case_id), kind ← "emit", outcome ← "skipped", summary ← "no reference emitter supplied", detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "emit:§"(case_id), outcome ← "skipped", reason ← "no reference emitter supplied" })
+        return
+    }
+
+    let ParitySideResult ref_res ← run_emit_invocation(ref_bin, case_path, cfg.emit_args, binary_mode, cfg.timeout_ms)
+
+    if ref_res.invocation_error ≢ "" or ref_res.timed_out or ref_res.status ≢ 0 {
+        let string reason ← "reference emit failed (status=§, err=§, stderr=§)"(ref_res.status, ref_res.invocation_error, preview_text(ref_res.stderr))
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "emit:§"(case_id), outcome ← "failed", reason ← reason })
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "emit:§"(case_id), kind ← "emit", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        return
+    }
+
+    if binary_mode {
+        let ParityByteDiff bdiff ← compare_bytes(ref_res.stdout_bytes, cand_res.stdout_bytes)
+
+        if bdiff.matched {
+            checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "emit:§"(case_id), kind ← "emit_binary", outcome ← "passed", summary ← bdiff.summary, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+            par_records.append(stage_report.EmitterStageRecord { item_id ← "emit:§"(case_id), outcome ← "passed", reason ← "" })
+            run_exec_pair(cfg, case_id, ref_res, cand_res, work_dir, case_idx, mut checks, mut exec_records)
+        }
+        else {
+            checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "emit:§"(case_id), kind ← "emit_binary", outcome ← "failed", summary ← bdiff.summary, detail ← "expected=§ actual=§"(bdiff.expected_hex, bdiff.actual_hex), diff_line ← 0, diff_offset ← bdiff.offset, diff_path ← "" })
+            par_records.append(stage_report.EmitterStageRecord { item_id ← "emit:§"(case_id), outcome ← "failed", reason ← bdiff.summary })
+        }
+
+        return
+    }
+
+    let ParityTextDiff tdiff ← compare_text_lines(ref_res.stdout, cand_res.stdout)
+
+    if tdiff.matched {
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "emit:§"(case_id), kind ← "emit_text", outcome ← "passed", summary ← tdiff.summary, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "emit:§"(case_id), outcome ← "passed", reason ← "" })
+        run_exec_pair(cfg, case_id, ref_res, cand_res, work_dir, case_idx, mut checks, mut exec_records)
+    }
+    else {
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "emit:§"(case_id), kind ← "emit_text", outcome ← "failed", summary ← tdiff.summary, detail ← "expected=§ actual=§"(tdiff.expected_line, tdiff.actual_line), diff_line ← tdiff.line, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "emit:§"(case_id), outcome ← "failed", reason ← tdiff.summary })
+    }
+}
+
+fn run_refusal_case(ParityConfig cfg, string ref_bin, string cand_bin, string case_path, mut list<ParityCheckEntry> checks, mut list<stage_report.EmitterStageRecord> par_records) → void {
+    let string case_id ← basename_of(case_path)
+
+    if ¬ fs.exists(case_path) {
+        let string reason ← "refusal case not found: §"(case_path)
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "refusal:§"(case_id), kind ← "refusal", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "refusal:§"(case_id), outcome ← "failed", reason ← reason })
+        return
+    }
+
+    let ParitySideResult cand_res ← run_emit_invocation(cand_bin, case_path, cfg.emit_args, false, cfg.timeout_ms)
+
+    if ref_bin ≡ "" {
+        if cand_res.status ≢ 0 and ¬ cand_res.timed_out and cand_res.stderr.trim() ≢ "" {
+            checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "refusal:§"(case_id), kind ← "refusal", outcome ← "passed", summary ← "candidate refused as expected (status=§)"(cand_res.status), detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+            par_records.append(stage_report.EmitterStageRecord { item_id ← "refusal:§"(case_id), outcome ← "passed", reason ← "" })
+        }
+        else {
+            let string reason ← "candidate failed refusal expectation (status=§, stderr_empty=§)"(cand_res.status, cand_res.stderr.trim() ≡ "")
+            checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "refusal:§"(case_id), kind ← "refusal", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+            par_records.append(stage_report.EmitterStageRecord { item_id ← "refusal:§"(case_id), outcome ← "failed", reason ← reason })
+        }
+
+        return
+    }
+
+    let ParitySideResult ref_res ← run_emit_invocation(ref_bin, case_path, cfg.emit_args, false, cfg.timeout_ms)
+    let ParityRefusalCheck rcheck ← compare_refusal_outputs(ref_res, cand_res, case_id)
+
+    if rcheck.matched {
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "refusal:§"(case_id), kind ← "refusal", outcome ← "passed", summary ← rcheck.summary, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "refusal:§"(case_id), outcome ← "passed", reason ← "" })
+    }
+    else {
+        checks.append(ParityCheckEntry { stage ← "emit_parity", check_id ← "refusal:§"(case_id), kind ← "refusal", outcome ← "failed", summary ← rcheck.summary, detail ← "ref_status=§ cand_status=§ ref_cat=§ cand_cat=§"(rcheck.ref_status, rcheck.cand_status, rcheck.ref_category, rcheck.cand_category), diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        par_records.append(stage_report.EmitterStageRecord { item_id ← "refusal:§"(case_id), outcome ← "failed", reason ← rcheck.summary })
+    }
+}
+
+@ public
+fn run_parity(ParityConfig cfg) → ParityReport {
+    mut string work_dir ← cfg.work_dir
+    mut bool created_work_dir ← false
+
+    if work_dir ≡ "" {
+        work_dir ← make_default_work_dir()
+        created_work_dir ← true
+    }
+
+    let _ ? ← fs.create_dir(work_dir) ⊥ pass
+    mut list<stage_report.EmitterStageRecord> ext_records ← []
+    mut list<stage_report.EmitterStageRecord> trn_records ← []
+    mut list<stage_report.EmitterStageRecord> bld_records ← []
+    mut list<stage_report.EmitterStageRecord> par_records ← []
+    mut list<stage_report.EmitterStageRecord> exec_records ← []
+    mut list<ParityCheckEntry> checks ← []
+    mut string cand_bin ← cfg.candidate_bin
+    mut string emitter_name ← cfg.emitter_name
+
+    if emitter_name ≡ "" {
+        if cfg.emitter_dir ≢ "" then emitter_name ← basename_of(cfg.emitter_dir)
+        else then emitter_name ← basename_of(cfg.candidate_bin)
+    }
+
+    if cand_bin ≡ "" and cfg.emitter_dir ≢ "" {
+        let ParityBuildResult built ← build_emitter_binary(cfg.emitter_dir, work_dir, cfg.timeout_ms)
+
+        if built.ok {
+            cand_bin ← built.binary
+            bld_records.append(stage_report.EmitterStageRecord { item_id ← emitter_name, outcome ← "passed", reason ← "" })
+            checks.append(ParityCheckEntry { stage ← "build", check_id ← "build:candidate", kind ← "build", outcome ← "passed", summary ← "built candidate CLIF binary", detail ← cand_bin, diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        }
+        else {
+            bld_records.append(stage_report.EmitterStageRecord { item_id ← emitter_name, outcome ← "failed", reason ← built.reason })
+            checks.append(ParityCheckEntry { stage ← "build", check_id ← "build:candidate", kind ← "build", outcome ← "failed", summary ← built.reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+            let stage_report.EmitterStageReport stages ← stage_report.build_emitter_stage_report(emitter_name, ext_records, trn_records, bld_records, par_records, exec_records)
+
+            if created_work_dir and ¬ cfg.keep_artifacts {
+                let _ ? ← fs.remove_tree(work_dir) ⊥ pass
+            }
+
+            return ParityReport { emitter ← emitter_name, mode ← cfg.mode, reference_bin ← cfg.reference_bin, candidate_bin ← "", all_passed ← false, stages ← stages, checks ← checks }
+        }
+    }
+    elif cand_bin ≢ "" {
+        if fs.exists(cand_bin) {
+            bld_records.append(stage_report.EmitterStageRecord { item_id ← emitter_name, outcome ← "skipped", reason ← "prebuilt candidate binary supplied" })
+        }
+        else {
+            let string reason ← "candidate binary not found: §"(cand_bin)
+            bld_records.append(stage_report.EmitterStageRecord { item_id ← emitter_name, outcome ← "failed", reason ← reason })
+            checks.append(ParityCheckEntry { stage ← "build", check_id ← "build:candidate", kind ← "build", outcome ← "failed", summary ← reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+            let stage_report.EmitterStageReport stages ← stage_report.build_emitter_stage_report(emitter_name, ext_records, trn_records, bld_records, par_records, exec_records)
+
+            if created_work_dir and ¬ cfg.keep_artifacts {
+                let _ ? ← fs.remove_tree(work_dir) ⊥ pass
+            }
+
+            return ParityReport { emitter ← emitter_name, mode ← cfg.mode, reference_bin ← cfg.reference_bin, candidate_bin ← cand_bin, all_passed ← false, stages ← stages, checks ← checks }
+        }
+    }
+
+    let string caps_json ← run_capabilities_check(cfg.reference_bin, cand_bin, cfg.timeout_ms, mut checks, mut par_records)
+    run_edge_probe_check(cfg, cand_bin, caps_json, mut checks, mut par_records)
+
+    for exclusive cfg.cases.length() let idx {
+        run_emit_case(cfg, cfg.reference_bin, cand_bin, cfg.cases[idx], idx, work_dir, mut checks, mut ext_records, mut trn_records, mut par_records, mut exec_records)
+    }
+
+    for from cfg.refusal_cases let rpath {
+        run_refusal_case(cfg, cfg.reference_bin, cand_bin, rpath, mut checks, mut par_records)
+    }
+
+    if cfg.cases.length() ≡ 0 and cfg.exec_skip_reason ≢ "" {
+        checks.append(ParityCheckEntry { stage ← "execution", check_id ← "exec:target", kind ← "execution", outcome ← "skipped", summary ← cfg.exec_skip_reason, detail ← "", diff_line ← 0, diff_offset ← -1, diff_path ← "" })
+        exec_records.append(stage_report.EmitterStageRecord { item_id ← "exec:target", outcome ← "skipped", reason ← cfg.exec_skip_reason })
+    }
+
+    if created_work_dir and ¬ cfg.keep_artifacts {
+        let _ ? ← fs.remove_tree(work_dir) ⊥ pass
+    }
+
+    let stage_report.EmitterStageReport stages ← stage_report.build_emitter_stage_report(emitter_name, ext_records, trn_records, bld_records, par_records, exec_records)
+    return ParityReport { emitter ← emitter_name, mode ← cfg.mode, reference_bin ← cfg.reference_bin, candidate_bin ← cand_bin, all_passed ← stages.all_passed, stages ← stages, checks ← checks }
+}
+
+# =============================================================================
+# REPORT RENDERING
+# =============================================================================
+fn check_to_value(ParityCheckEntry item) → value {
+    mut map<string, value> obj ← empty
+    obj["stage"] ← item.stage ↦ value
+    obj["check_id"] ← item.check_id ↦ value
+    obj["kind"] ← item.kind ↦ value
+    obj["outcome"] ← item.outcome ↦ value
+    obj["summary"] ← item.summary ↦ value
+    obj["detail"] ← item.detail ↦ value
+
+    if item.diff_line ≻ 0 {
+        obj["diff_line"] ← item.diff_line ↦ value
+    }
+
+    if item.diff_offset ≽ 0 {
+        obj["diff_offset"] ← item.diff_offset ↦ value
+    }
+
+    if item.diff_path ≢ "" {
+        obj["diff_path"] ← item.diff_path ↦ value
+    }
+
+    return obj ↦ value
+}
+
+@ public
+fn render_report_json(ParityReport report) → string ⇥ string {
+    mut list<value> check_vals ← []
+
+    for from report.checks let item {
+        check_vals.append(check_to_value(item))
+    }
+
+    mut map<string, value> root ← empty
+    root["schema_version"] ← 1 ↦ value
+    root["emitter"] ← report.emitter ↦ value
+    root["mode"] ← report.mode ↦ value
+    root["reference_bin"] ← report.reference_bin ↦ value
+    root["candidate_bin"] ← report.candidate_bin ↦ value
+    root["all_passed"] ← report.all_passed ↦ value
+    root["stages"] ← stage_report.emitter_stage_report_to_value(report.stages)
+    root["checks"] ← check_vals ↦ value
+
+    do {
+        let json doc ← (root ↦ value) ↦ json
+        return json.stringify_pretty(doc, 2) + "\n"
+    }
+    catch err {
+        throw "failed to serialize emitter parity report: §"(err)
+    }
+}
+
+@ public
+fn render_report_markdown(ParityReport report) → string {
+    mut list<string> lines ← []
+    lines.append(stage_report.render_emitter_stage_markdown(report.stages).trim())
+    lines.append("")
+    lines.append("## Checks")
+    lines.append("")
+    lines.append("| Stage | Check | Outcome | Summary |")
+    lines.append("| --- | --- | --- | --- |")
+
+    for from report.checks let item {
+        lines.append("| `§` | `§` | `§` | § |"(item.stage, item.check_id, item.outcome, item.summary))
+    }
+
+    return lines.join("\n") + "\n"
+}
+
+# =============================================================================
+# CLI
+# =============================================================================
+fn require_flag_value(list<string> args, int next_idx, string flag) → string ⇥ string {
+    if next_idx ≽ args.length() then throw "`§` requires a value"(flag)
+
+    return args[next_idx]
+}
+
+fn parse_timeout(string raw) → int ⇥ string {
+    do {
+        let int parsed ↤ raw
+
+        if parsed ≺ 0 then throw "`--timeout-ms` must be non-negative"
+
+        return parsed
+    }
+    catch err {
+        let _ ? ← err
+        throw "`--timeout-ms` must be an integer, got `§`"(raw)
+    }
+}
+
+@ public
+fn parse_cli_args(list<string> args) → ParityConfig ⇥ string {
+    mut ParityMutableConfig mc ← ParityMutableConfig { emitter_name ← "", emitter_dir ← "", reference_bin ← "", candidate_bin ← "", edge_probe_path ← "", probe_ir_path ← "", cases ← [], refusal_cases ← [], emit_args ← [], mode ← "text", exec_cmd ← "", exec_skip_reason ← "", timeout_ms ← 30000, work_dir ← "", report_path ← "", format ← "json", keep_artifacts ← false }
+    mut int i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if arg ≡ "--emitter-name" {
+            mc.emitter_name ← require_flag_value(args, i + 1, "--emitter-name")
+            i ← i + 2
+        }
+        elif arg.starts_with("--emitter-name=") {
+            mc.emitter_name ← arg.slice(15, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--emitter-dir" {
+            mc.emitter_dir ← require_flag_value(args, i + 1, "--emitter-dir")
+            i ← i + 2
+        }
+        elif arg.starts_with("--emitter-dir=") {
+            mc.emitter_dir ← arg.slice(14, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--reference" {
+            mc.reference_bin ← require_flag_value(args, i + 1, "--reference")
+            i ← i + 2
+        }
+        elif arg.starts_with("--reference=") {
+            mc.reference_bin ← arg.slice(12, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--candidate" {
+            mc.candidate_bin ← require_flag_value(args, i + 1, "--candidate")
+            i ← i + 2
+        }
+        elif arg.starts_with("--candidate=") {
+            mc.candidate_bin ← arg.slice(12, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--edge-probe" {
+            mc.edge_probe_path ← require_flag_value(args, i + 1, "--edge-probe")
+            i ← i + 2
+        }
+        elif arg.starts_with("--edge-probe=") {
+            mc.edge_probe_path ← arg.slice(13, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--probe-ir" {
+            mc.probe_ir_path ← require_flag_value(args, i + 1, "--probe-ir")
+            i ← i + 2
+        }
+        elif arg.starts_with("--probe-ir=") {
+            mc.probe_ir_path ← arg.slice(11, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--case" {
+            mc.cases.append(require_flag_value(args, i + 1, "--case"))
+            i ← i + 2
+        }
+        elif arg.starts_with("--case=") {
+            mc.cases.append(arg.slice(7, arg.length()) ⊥ "")
+            i ↑
+        }
+        elif arg ≡ "--refusal-case" {
+            mc.refusal_cases.append(require_flag_value(args, i + 1, "--refusal-case"))
+            i ← i + 2
+        }
+        elif arg.starts_with("--refusal-case=") {
+            mc.refusal_cases.append(arg.slice(15, arg.length()) ⊥ "")
+            i ↑
+        }
+        elif arg ≡ "--emit-arg" {
+            mc.emit_args.append(require_flag_value(args, i + 1, "--emit-arg"))
+            i ← i + 2
+        }
+        elif arg.starts_with("--emit-arg=") {
+            mc.emit_args.append(arg.slice(11, arg.length()) ⊥ "")
+            i ↑
+        }
+        elif arg ≡ "--mode" {
+            mc.mode ← require_flag_value(args, i + 1, "--mode")
+            i ← i + 2
+        }
+        elif arg.starts_with("--mode=") {
+            mc.mode ← arg.slice(7, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--exec-cmd" {
+            mc.exec_cmd ← require_flag_value(args, i + 1, "--exec-cmd")
+            i ← i + 2
+        }
+        elif arg.starts_with("--exec-cmd=") {
+            mc.exec_cmd ← arg.slice(11, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--exec-skip-reason" {
+            mc.exec_skip_reason ← require_flag_value(args, i + 1, "--exec-skip-reason")
+            i ← i + 2
+        }
+        elif arg.starts_with("--exec-skip-reason=") {
+            mc.exec_skip_reason ← arg.slice(19, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--timeout-ms" {
+            mc.timeout_ms ← parse_timeout(require_flag_value(args, i + 1, "--timeout-ms"))
+            i ← i + 2
+        }
+        elif arg.starts_with("--timeout-ms=") {
+            mc.timeout_ms ← parse_timeout(arg.slice(13, arg.length()) ⊥ "")
+            i ↑
+        }
+        elif arg ≡ "--work-dir" {
+            mc.work_dir ← require_flag_value(args, i + 1, "--work-dir")
+            i ← i + 2
+        }
+        elif arg.starts_with("--work-dir=") {
+            mc.work_dir ← arg.slice(11, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--report" {
+            mc.report_path ← require_flag_value(args, i + 1, "--report")
+            i ← i + 2
+        }
+        elif arg.starts_with("--report=") {
+            mc.report_path ← arg.slice(9, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--format" {
+            mc.format ← require_flag_value(args, i + 1, "--format")
+            i ← i + 2
+        }
+        elif arg.starts_with("--format=") {
+            mc.format ← arg.slice(9, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--keep-artifacts" {
+            mc.keep_artifacts ← true
+            i ↑
+        }
+        else {
+            throw "unknown argument `§`"(arg)
+        }
+    }
+
+    if mc.reference_bin ≡ "" {
+        let string ∪ none env_ref ← process.read_env("CHARON_DIFF_REFERENCE_EMITTER")
+
+        if env_ref ≢ null {
+            let string ref_val ↤ env_ref
+            mc.reference_bin ← ref_val
+        }
+    }
+
+    if mc.mode ≢ "text" and mc.mode ≢ "binary" {
+        throw "unsupported `--mode` value `§` (expected `text` or `binary`)"(mc.mode)
+    }
+
+    if mc.format ≢ "json" and mc.format ≢ "markdown" {
+        throw "unsupported `--format` value `§` (expected `json` or `markdown`)"(mc.format)
+    }
+
+    if mc.candidate_bin ≡ "" and mc.emitter_dir ≡ "" {
+        throw "missing required `--candidate <bin>` or `--emitter-dir <dir>`"
+    }
+
+    return ParityConfig { emitter_name ← mc.emitter_name, emitter_dir ← mc.emitter_dir, reference_bin ← mc.reference_bin, candidate_bin ← mc.candidate_bin, edge_probe_path ← mc.edge_probe_path, probe_ir_path ← mc.probe_ir_path, cases ← mc.cases, refusal_cases ← mc.refusal_cases, emit_args ← mc.emit_args, mode ← mc.mode, exec_cmd ← mc.exec_cmd, exec_skip_reason ← mc.exec_skip_reason, timeout_ms ← mc.timeout_ms, work_dir ← mc.work_dir, report_path ← mc.report_path, format ← mc.format, keep_artifacts ← mc.keep_artifacts }
+}
+
+@ public
+fn run_cli(list<string> args) → int {
+    for from args let a {
+        if a ≡ "--help" or a ≡ "-h" {
+            let void ? ← console.write_line(PARITY_USAGE) ⊥ pass
+            return 0
+        }
+    }
+
+    mut ParityConfig cfg ← ParityConfig { emitter_name ← "", emitter_dir ← "", reference_bin ← "", candidate_bin ← "", edge_probe_path ← "", probe_ir_path ← "", cases ← [], refusal_cases ← [], emit_args ← [], mode ← "text", exec_cmd ← "", exec_skip_reason ← "", timeout_ms ← 30000, work_dir ← "", report_path ← "", format ← "json", keep_artifacts ← false }
+
+    do {
+        cfg ← parse_cli_args(args)
+    }
+    catch err {
+        let void ? ← console.warn_line("charon-diff emitter-parity: §"(err)) ⊥ pass
+        let void ? ← console.warn_line(PARITY_USAGE) ⊥ pass
+        return 64
+    }
+
+    let ParityReport rep ← run_parity(cfg)
+    mut string rendered ← ""
+
+    do {
+        rendered ← when cfg.format ≡ "markdown" then render_report_markdown(rep) else render_report_json(rep)
+    }
+    catch err {
+        let void ? ← console.warn_line("charon-diff emitter-parity: §"(err)) ⊥ pass
+        return 1
+    }
+
+    if cfg.report_path ≢ "" {
+        do {
+            fs.write_file(cfg.report_path, rendered)
+        }
+        catch err {
+            let void ? ← console.warn_line("charon-diff emitter-parity: failed to write report `§`: §"(cfg.report_path, err)) ⊥ pass
+            return 1
+        }
+
+        let string status ← when rep.all_passed then "PASS" else "FAIL"
+        let void ? ← console.write_line("emitter-parity §: emitter=§ mode=§ emit_parity=(passed=§ failed=§ skipped=§) execution=(passed=§ failed=§ skipped=§)"(status, rep.emitter, rep.mode, rep.stages.emit_parity.succeeded, rep.stages.emit_parity.failed, rep.stages.emit_parity.skipped, rep.stages.execution.succeeded, rep.stages.execution.failed, rep.stages.execution.skipped)) ⊥ pass
+    }
+    else {
+        let void ? ← console.write_partial(rendered) ⊥ pass
+    }
+
+    if ¬ rep.all_passed {
+        for from rep.checks let item {
+            if item.outcome ≡ "failed" or item.outcome ≡ "refused" {
+                let void ? ← console.warn_line("§ [§]: §"(item.check_id, item.outcome, item.summary)) ⊥ pass
+            }
+        }
+    }
+
+    return stage_report.emitter_stage_exit_code(rep.stages)
+}
+
++++ faber test
+describe "emitter_parity text and binary comparison" {
+    test "compare_text_lines reports exact 1-based line number on mutation" {
+        let ParityTextDiff ok ← compare_text_lines("line1\nline2\nline3\n", "line1\nline2\nline3\n")
+        assert ok.matched
+        let ParityTextDiff bad ← compare_text_lines("line1\nline2\nline3\n", "line1\nLINE_MUTATED\nline3\n")
+        assert ¬ bad.matched
+        assert bad.line ≡ 2
+        assert bad.expected_line ≡ "line2"
+        assert bad.actual_line ≡ "LINE_MUTATED"
+        assert bad.summary.contains("line 2")
+        let ParityTextDiff len_diff ← compare_text_lines("a\nb", "a\nb\nc")
+        assert ¬ len_diff.matched
+        assert len_diff.line ≡ 3
+        assert len_diff.expected_line ≡ "<EOF>"
+        assert len_diff.actual_line ≡ "c"
+    }
+
+    test "compare_bytes reports exact 0-based byte offset and hex bytes on mutation" {
+        let list<b8> ref_b ← [0x7f, 0x45, 0x4c, 0x46, 0x02]
+        let list<b8> ok_b ← [0x7f, 0x45, 0x4c, 0x46, 0x02]
+        let list<b8> bad_b ← [0x7f, 0x45, 0x4d, 0x46, 0x02]
+        let ParityByteDiff ok ← compare_bytes(ref_b, ok_b)
+        assert ok.matched
+        let ParityByteDiff bad ← compare_bytes(ref_b, bad_b)
+        assert ¬ bad.matched
+        assert bad.offset ≡ 2
+        assert bad.expected_hex ≡ "0x4c"
+        assert bad.actual_hex ≡ "0x4d"
+        assert bad.expected_len ≡ 5
+        assert bad.actual_len ≡ 5
+        assert bad.summary.contains("byte offset 2")
+        let ParityByteDiff short_b ← compare_bytes(ref_b, [0x7f, 0x45])
+        assert ¬ short_b.matched
+        assert short_b.offset ≡ 2
+        assert short_b.expected_hex ≡ "0x4c"
+        assert short_b.actual_hex ≡ "<EOF>"
+    }
+}
+
+describe "emitter_parity capabilities, edge-probe, and refusals" {
+    test "compare_capabilities_json ignores key order and flags value mismatches" {
+        let string a ← "{\"protocol_version\":1,\"target\":\"metal\",\"input_tiers\":[\"kir\"],\"schema_versions\":{\"kir\":1}}"
+        let string b ← "{\"schema_versions\":{\"kir\":1},\"input_tiers\":[\"kir\"],\"target\":\"metal\",\"protocol_version\":1}"
+        let string c ← "{\"protocol_version\":1,\"target\":\"cuda\",\"input_tiers\":[\"kir\"],\"schema_versions\":{\"kir\":1}}"
+        assert compare_capabilities_json(a, b).matched
+        let ParityJsonDiff bad ← compare_capabilities_json(a, c)
+        assert ¬ bad.matched
+        assert bad.path ≡ "$.target"
+        assert bad.summary.contains("$.target")
+        let string d ← "{\"protocol_version\":1,\"target\":\"metal\",\"input_tiers\":[\"kir\"],\"schema_versions\":{\"kir\":2}}"
+        let ParityJsonDiff bad_nested ← compare_capabilities_json(a, d)
+        assert ¬ bad_nested.matched
+        assert bad_nested.path ≡ "$.schema_versions.kir"
+    }
+
+    test "validate_edge_probe_doc checks schema, capabilities, and contains substring" {
+        let string caps ← "{\"protocol_version\":1,\"target\":\"metal\",\"input_tiers\":[\"kir\"]}"
+        let string probe ← "{\"tier\":\"preview\",\"source\":\"kernel k() {}\",\"contains\":\"kernel void \"}"
+        let ParityCheckEntry ok ← validate_edge_probe_doc(probe, "", caps, "#include <metal_stdlib>\nkernel void kir_k() {}\n", true)
+        assert ok.outcome ≡ "passed"
+        let ParityCheckEntry miss ← validate_edge_probe_doc(probe, "", caps, "#include <metal_stdlib>\n", true)
+        assert miss.outcome ≡ "failed"
+        assert miss.summary.contains("kernel void ")
+        let ParityCheckEntry bad_tier ← validate_edge_probe_doc("{\"tier\":\"lir\",\"source\":\"x\"}", "", caps, "", false)
+        assert bad_tier.outcome ≡ "failed"
+        let ParityCheckEntry empty_src ← validate_edge_probe_doc("{\"tier\":\"preview\",\"source\":\"   \"}", "", caps, "", false)
+        assert empty_src.outcome ≡ "failed"
+    }
+
+    test "compare_refusal_outputs validates non-zero status, category, and stderr" {
+        let ParitySideResult ref_ok ← ParitySideResult { status ← 65, stdout ← "", stderr ← "{\"kind\":\"refusal\",\"category\":\"kir\",\"message\":\"bad\"}", stdout_bytes ← [], timed_out ← false, elapsed_ms ← 1, invocation_error ← "" }
+        let ParitySideResult cand_ok ← ParitySideResult { status ← 65, stdout ← "", stderr ← "{\"category\":\"kir\",\"kind\":\"refusal\",\"message\":\"bad\"}", stdout_bytes ← [], timed_out ← false, elapsed_ms ← 1, invocation_error ← "" }
+        assert compare_refusal_outputs(ref_ok, cand_ok, "bad.kir").matched
+        let ParitySideResult zero ← ParitySideResult { status ← 0, stdout ← "ok", stderr ← "", stdout_bytes ← [], timed_out ← false, elapsed_ms ← 1, invocation_error ← "" }
+        assert ¬ compare_refusal_outputs(ref_ok, zero, "bad.kir").matched
+        let ParitySideResult empty_err ← ParitySideResult { status ← 65, stdout ← "", stderr ← "   ", stdout_bytes ← [], timed_out ← false, elapsed_ms ← 1, invocation_error ← "" }
+        assert ¬ compare_refusal_outputs(ref_ok, empty_err, "bad.kir").matched
+        let ParitySideResult wrong_cat ← ParitySideResult { status ← 65, stdout ← "", stderr ← "{\"category\":\"io\",\"message\":\"x\"}", stdout_bytes ← [], timed_out ← false, elapsed_ms ← 1, invocation_error ← "" }
+        assert ¬ compare_refusal_outputs(ref_ok, wrong_cat, "bad.kir").matched
+        let ParitySideResult wrong_code ← ParitySideResult { status ← 2, stdout ← "", stderr ← "{\"category\":\"kir\",\"message\":\"bad\"}", stdout_bytes ← [], timed_out ← false, elapsed_ms ← 1, invocation_error ← "" }
+        assert ¬ compare_refusal_outputs(ref_ok, wrong_code, "bad.kir").matched
+    }
+}
