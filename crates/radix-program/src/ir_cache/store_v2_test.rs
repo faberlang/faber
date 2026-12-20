@@ -12,8 +12,8 @@ use super::{
     BUDGET_STATE_FILE_NAME, HEADS_DIR_NAME, HeadPointerV2, LIFETIME_LOCK_FILE_NAME,
     OUTPUTS_DIR_NAME, STORE_V2_RELATIVE_ROOT, STORE_V2_SCHEMA_VERSION, V2CleanOutcome, V2GcOutcome,
     V2HeadRoute, V2LockContentionStatus, V2MissReason, V2OpenOutcome, V2SnapshotOutcome, V2Store,
-    V2StoreError, WASM_FRAGMENTS_DIR_NAME, classify_lock_error, clean_legacy_v1_store,
-    inspect_legacy_v1_store,
+    V2StoreError, WASM_FRAG_STAGE_DIR_PREFIX, WASM_FRAGMENTS_DIR_NAME, classify_lock_error,
+    clean_legacy_v1_store, inspect_legacy_v1_store,
 };
 use crate::ir_cache::{
     BlobReadOutcome, COMMIT_LOCK_FILE_NAME, CommitOutcome, DerivationKey, EntryMetadata,
@@ -1207,6 +1207,117 @@ fn missing_and_invalid_head_merge_behavior_and_typed_errors() {
         }
     ));
     assert!(!store.root().join(BUDGET_STATE_FILE_NAME).exists());
+}
+
+#[test]
+fn gc_and_clean_reap_orphaned_wasm_fragment_stage_dirs_safely() {
+    let (_dir, store) = make_v2_store();
+    let _lease = store
+        .acquire_lifetime_shared_for_write()
+        .expect("acquire shared lease");
+    let tmp_dir = store.root().join("tmp");
+    fs::create_dir_all(&tmp_dir).expect("create tmp dir");
+
+    let stage_populated = tmp_dir.join(format!("{WASM_FRAG_STAGE_DIR_PREFIX}111-1"));
+    let stage_empty = tmp_dir.join(format!("{WASM_FRAG_STAGE_DIR_PREFIX}222-2"));
+    let stage_nested = stage_populated.join("nested");
+    fs::create_dir_all(&stage_nested).expect("create nested stage dir");
+    fs::create_dir_all(&stage_empty).expect("create empty stage dir");
+    let frag_bytes = vec![0x42u8; 200];
+    let tmp_bytes = vec![0x24u8; 100];
+    fs::write(
+        stage_populated.join(format!("{}.fwlf", "a".repeat(64))),
+        &frag_bytes,
+    )
+    .expect("write staged fwlf");
+    fs::write(
+        stage_nested.join(format!("{}.fwlf.tmp-111", "b".repeat(64))),
+        &tmp_bytes,
+    )
+    .expect("write nested tmp");
+
+    let outside_dir = _dir.path().join("outside-target");
+    fs::create_dir_all(&outside_dir).expect("create outside dir");
+    let outside_file = outside_dir.join("keep.txt");
+    fs::write(&outside_file, b"keep-me").expect("write outside file");
+
+    #[cfg(unix)]
+    let (symlink_stage_dir, symlink_inside_file) = {
+        let s_dir = tmp_dir.join(format!("{WASM_FRAG_STAGE_DIR_PREFIX}symlink-3"));
+        std::os::unix::fs::symlink(&outside_dir, &s_dir).expect("symlink stage dir");
+        let s_file = stage_populated.join("escape.fwlf");
+        std::os::unix::fs::symlink(&outside_file, &s_file).expect("symlink inside stage dir");
+        (s_dir, s_file)
+    };
+
+    // Measurement includes regular files inside stage dirs, never following symlinks.
+    let measured = store.measure_bytes_if_exists().expect("measure bytes");
+    assert_eq!(measured, 300);
+
+    // While the parent holds a shared lifetime lease, GC and clean must defer/refuse.
+    assert_eq!(
+        store
+            .collect_garbage(StorageBudget::default())
+            .expect("gc while leased"),
+        V2GcOutcome::DeferredContended
+    );
+    assert_eq!(
+        store
+            .clean(Duration::from_secs(3600))
+            .expect("clean while leased"),
+        V2CleanOutcome::Busy
+    );
+    assert!(stage_populated.exists());
+    assert!(stage_empty.exists());
+
+    // Simulate parent killed mid-emission: OS releases shared lifetime.lock.
+    drop(_lease);
+
+    // GC reaps orphaned stage dirs even with a long stale_tmp_age (1 hour).
+    let gc = store
+        .collect_garbage(StorageBudget::default())
+        .expect("gc after parent exit");
+    let V2GcOutcome::Completed(report) = gc else {
+        panic!("expected GC completed, got {gc:?}");
+    };
+    assert_eq!(report.bytes_before, 300);
+    assert_eq!(report.bytes_after, 0);
+    assert!(report.tmp_files_removed >= 3);
+    assert!(!stage_empty.exists());
+    assert!(!stage_nested.exists());
+    assert!(outside_file.is_file());
+    assert_eq!(fs::read(&outside_file).expect("read outside"), b"keep-me");
+    #[cfg(unix)]
+    {
+        // Symlinked stage dir and symlink inside stage dir are never followed or unlinked.
+        assert!(symlink_stage_dir.symlink_metadata().is_ok());
+        assert!(symlink_inside_file.symlink_metadata().is_ok());
+        assert!(stage_populated.exists());
+    }
+    #[cfg(not(unix))]
+    {
+        assert!(!stage_populated.exists());
+    }
+
+    // Seed another orphan stage dir and verify explicit clean reaps it immediately too.
+    let stage_for_clean = tmp_dir.join(format!("{WASM_FRAG_STAGE_DIR_PREFIX}333-4"));
+    fs::create_dir_all(&stage_for_clean).expect("create clean stage dir");
+    fs::write(
+        stage_for_clean.join(format!("{}.fwlf", "c".repeat(64))),
+        vec![9u8; 64],
+    )
+    .expect("write clean stage file");
+    let clean = store
+        .clean(Duration::from_secs(3600))
+        .expect("clean after parent exit");
+    let V2CleanOutcome::Completed(clean_report) = clean else {
+        panic!("expected clean completed, got {clean:?}");
+    };
+    assert_eq!(clean_report.bytes_before, 64);
+    assert_eq!(clean_report.bytes_after, 0);
+    assert_eq!(clean_report.tmp_files_removed, 1);
+    assert!(!stage_for_clean.exists());
+    assert!(outside_file.is_file());
 }
 
 fn count_files_with_ext(root: &Path, ext: &str) -> usize {
