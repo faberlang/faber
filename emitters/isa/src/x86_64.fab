@@ -586,6 +586,28 @@ class FuncEmitter {
         self.relocs.append(elf.TextReloc { offset ← reloc_off, symbol ← symbol, addend ← -4 })
     }
 
+    fn call_reg(int r) → void {
+        self.emit_rex(false, 0, r, false)
+        self.emit_b(0xFF)
+        self.emit_modrm_reg(2, r)
+    }
+
+    fn mov_gpr_to_xmm(bool is64, int dst_xmm, int src_gpr) → void {
+        self.emit_b(0x66)
+        self.emit_rex(is64, dst_xmm, src_gpr, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x6E)
+        self.emit_modrm_reg(dst_xmm, src_gpr)
+    }
+
+    fn mov_xmm_to_gpr(bool is64, int dst_gpr, int src_xmm) → void {
+        self.emit_b(0x66)
+        self.emit_rex(is64, src_xmm, dst_gpr, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x7E)
+        self.emit_modrm_reg(src_xmm, dst_gpr)
+    }
+
     fn ret() → void then self.emit_b(0xC3)
 
     fn ud2() → void {
@@ -889,15 +911,24 @@ fn allocate_x86_64(lir.LirFunc f, list<int> block_order, map<string, bool> elide
 
     for from f.blocks let b {
         for from b.insts let inst {
-            if inst.op ≡ "call" then has_call ← true
+            if lir.is_call_op(inst.op) then has_call ← true
             elif inst.op ≡ "bit" and (inst.subop ≡ "shl" or inst.subop ≡ "lshr" or inst.subop ≡ "ashr") then has_shifts ← true
             elif inst.op ≡ "int" and (inst.subop ≡ "udiv" or inst.subop ≡ "urem" or inst.subop ≡ "sdiv.floor" or inst.subop ≡ "srem.floor") then has_div_or_umul ← true
             elif inst.op ≡ "int.ovf" and inst.subop ≡ "umul.ovf" then has_div_or_umul ← true
         }
     }
 
-    let int num_params ← f.param_tys.length()
-    let int num_rets ← f.ret_tys.length()
+    mut int num_params ← 0
+
+    for from f.param_tys let pty {
+        if ¬ lir.is_float_ty(pty) then num_params ↑
+    }
+
+    mut int num_rets ← 0
+
+    for from f.ret_tys let rty {
+        if ¬ lir.is_float_ty(rty) then num_rets ↑
+    }
     mut list<int> reg_pool ← []
 
     if ¬ has_call {
@@ -1184,20 +1215,127 @@ fn emit_loc_move(mut FuncEmitter fe, int src, int dst) → void {
     }
 }
 
-fn max_outgoing_arg_bytes(lir.LirFunc func) → int {
-    mut int max_spilled ← 0
+class SysvArgPlan {
+    mut list<int> kinds
+    mut list<int> locs
+    mut int fp_reg_count
+    mut int aligned_stack_bytes
+}
+
+fn compute_sysv_args(list<string> param_tys) → SysvArgPlan {
+    mut list<int> kinds ← []
+    mut list<int> locs ← []
+    mut int next_gpr ← 0
+    mut int next_fp ← 0
+    mut int nsaa ← 0
+
+    for from param_tys let ty {
+        if lir.is_float_ty(ty) {
+            if next_fp ≺ 8 {
+                kinds.append(1)
+                locs.append(next_fp)
+                next_fp ↑
+            }
+            else {
+                kinds.append(2)
+                locs.append(nsaa)
+                nsaa ← nsaa + 8
+            }
+        }
+        elif next_gpr ≺ 6 {
+            kinds.append(0)
+            locs.append(next_gpr)
+            next_gpr ↑
+        }
+        else {
+            kinds.append(2)
+            locs.append(nsaa)
+            nsaa ← nsaa + 8
+        }
+    }
+
+    return SysvArgPlan { kinds ← kinds, locs ← locs, fp_reg_count ← next_fp, aligned_stack_bytes ← lir.align_up(nsaa, 16) }
+}
+
+fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_tys_map) → int {
+    mut int max_bytes ← 0
 
     for from func.blocks let blk {
         for from blk.insts let inst {
-            if inst.op ≡ "call" and inst.call_args.length() ≻ 6 {
-                let int spilled ← inst.call_args.length() - 6
+            if inst.op ≡ "call" or inst.op ≡ "call.import" {
+                if inst.a ∈ fn_param_tys_map {
+                    let SysvArgPlan ap ← compute_sysv_args(fn_param_tys_map[inst.a])
 
-                if spilled ≻ max_spilled then max_spilled ← spilled
+                    if ap.aligned_stack_bytes ≻ max_bytes then max_bytes ← ap.aligned_stack_bytes
+                }
+            }
+            elif inst.op ≡ "call.indirect" {
+                let SysvArgPlan ap ← compute_sysv_args(inst.call_param_tys)
+
+                if ap.aligned_stack_bytes ≻ max_bytes then max_bytes ← ap.aligned_stack_bytes
             }
         }
     }
 
-    return lir.align_up(max_spilled * 8, 16)
+    return max_bytes
+}
+
+fn load_call_args_sysv(mut FuncEmitter fe, opt.AllocPlan plan, list<string> call_args, list<string> callee_ptys) → int ⇥ string {
+    let SysvArgPlan ap ← compute_sysv_args(callee_ptys)
+
+    # 1. Write stack-spilled outgoing arguments first in 8-byte slots at [rsp + offset].
+    #    Use only SCRATCH0 (RAX) and SCRATCH1 (R10) so R11 (indirect callee) and arg regs stay intact.
+    for range 0 ‥ call_args.length() let aidx {
+        if ap.kinds[aidx] ≡ 2 {
+            let string an ← call_args[aidx]
+            let string aty ← callee_ptys[aidx]
+            load_val(mut fe, plan, an, SCRATCH0)
+
+            if aty ≡ "i8" then fe.movzx_b(SCRATCH0, SCRATCH0)
+            elif aty ≡ "i16" then fe.movzx_w(SCRATCH0, SCRATCH0)
+            elif aty ≡ "i32" or aty ≡ "f32" then fe.mov_reg(false, SCRATCH0, SCRATCH0)
+
+            fe.store_mem(8, RSP, ap.locs[aidx], SCRATCH0)
+        }
+    }
+
+    # 2. Populate GPR (rdi..r9) and XMM (xmm0..xmm7) argument registers.
+    for range 0 ‥ call_args.length() let aidx {
+        let int k ← ap.kinds[aidx]
+
+        if k ≡ 1 {
+            let int r ← val_in_reg(mut fe, plan, call_args[aidx], SCRATCH1)
+            fe.mov_gpr_to_xmm(callee_ptys[aidx] ≡ "f64", ap.locs[aidx], r)
+        }
+        elif k ≡ 0 {
+            let int areg ← sysv_arg_reg(ap.locs[aidx])
+            load_val(mut fe, plan, call_args[aidx], areg)
+        }
+    }
+
+    return ap.fp_reg_count
+}
+
+fn store_call_results_sysv(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+    mut int next_gpr ← 0
+    mut int next_fp ← 0
+
+    for range 0 ‥ inst.res_names.length() let ridx {
+        let string rv ← inst.res_names[ridx]
+        let string rty ← inst.res_tys[ridx]
+
+        if lir.is_float_ty(rty) {
+            let int dst ← dest_reg_or(plan, rv, SCRATCH1)
+            fe.mov_xmm_to_gpr(rty ≡ "f64", dst, next_fp)
+            store_if_spilled(mut fe, plan, rv, dst)
+            next_fp ↑
+        }
+        else {
+            let int rreg ← sysv_ret_reg(next_gpr)
+            store_val(mut fe, plan, rv, rreg)
+            next_gpr ↑
+        }
+    }
 }
 
 fn shift_alloc_plan_stack(mut opt.AllocPlan plan, lir.LirFunc func, int delta) → void {
@@ -1222,7 +1360,7 @@ fn shift_alloc_plan_stack(mut opt.AllocPlan plan, lir.LirFunc func, int delta) �
     plan.frame_size ← lir.align_up(plan.frame_size + delta, 16)
 }
 
-fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_consts, lir.LirInst inst, int base_byte_off, map<string, string> fn_sym_map) → void ⇥ string {
+fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_consts, lir.LirInst inst, int base_byte_off, map<string, string> fn_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
             let string rv ← inst.res_names[0]
@@ -1542,40 +1680,31 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
         case "call" {
             if ¬ (inst.a ∈ fn_sym_map) then throw "unknown callee: " + inst.a
 
-            # 1. Write stack-spilled outgoing arguments in 8-byte slots at [rsp + (aidx - 6) * 8].
-            for range 6 ‥ inst.call_args.length() let aidx {
-                let string an ← inst.call_args[aidx]
-                let string aty ← plan.val_types[an]
-                load_val(mut fe, plan, an, SCRATCH0)
-
-                if aty ≡ "i8" then fe.movzx_b(SCRATCH0, SCRATCH0)
-                elif aty ≡ "i16" then fe.movzx_w(SCRATCH0, SCRATCH0)
-                elif aty ≡ "i32" then fe.mov_reg(false, SCRATCH0, SCRATCH0)
-
-                fe.store_mem(8, RSP, (aidx - 6) * 8, SCRATCH0)
-            }
-
-            # 2. Populate SysV AMD64 GPR argument registers rdi..r9.
-            let int reg_count ← when inst.call_args.length() ≺ 6 then inst.call_args.length() else 6
-
-            for range 0 ‥ reg_count let aidx {
-                let int areg ← sysv_arg_reg(aidx)
-                load_val(mut fe, plan, inst.call_args[aidx], areg)
-            }
-
-            fe.mov_imm64(RAX, 0)
+            let int fp_cnt ← load_call_args_sysv(mut fe, plan, inst.call_args, fn_param_tys_map[inst.a])
+            fe.mov_imm64(RAX, fp_cnt)
             fe.call_symbol(base_byte_off, fn_sym_map[inst.a])
+            store_call_results_sysv(mut fe, plan, inst)
+        }
+        case "call.import" {
+            if ¬ (inst.a ∈ fn_sym_map) then throw "unknown import: " + inst.a
 
-            for range 0 ‥ inst.res_names.length() let ridx {
-                let int rreg ← sysv_ret_reg(ridx)
-                store_val(mut fe, plan, inst.res_names[ridx], rreg)
-            }
+            let int fp_cnt ← load_call_args_sysv(mut fe, plan, inst.call_args, fn_param_tys_map[inst.a])
+            fe.mov_imm64(RAX, fp_cnt)
+            fe.call_symbol(base_byte_off, fn_sym_map[inst.a])
+            store_call_results_sysv(mut fe, plan, inst)
+        }
+        case "call.indirect" {
+            load_val(mut fe, plan, inst.a, R11)
+            let int fp_cnt ← load_call_args_sysv(mut fe, plan, inst.call_args, inst.call_param_tys)
+            fe.mov_imm64(RAX, fp_cnt)
+            fe.call_reg(R11)
+            store_call_results_sysv(mut fe, plan, inst)
         }
         default then throw "unsupported LIR op in pure-Faber x86-64: " + inst.op
     }
 }
 
-fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<string, string> fn_sym_map, mut list<int> all_bytes, mut list<elf.TextReloc> all_relocs) → int ⇥ string {
+fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<string, string> fn_sym_map, map<string, list<string>> fn_param_tys_map, mut list<int> all_bytes, mut list<elf.TextReloc> all_relocs) → int ⇥ string {
     lir.check_scalar_int_func(func)
 
     if opt_basic then opt.optimize_function_lir(mut func)
@@ -1603,7 +1732,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
     }
 
     mut opt.AllocPlan plan ← when opt_basic then allocate_x86_64(func, block_order, elided) else opt.allocate_baseline(func)
-    let int outgoing_arg_bytes ← max_outgoing_arg_bytes(func)
+    let int outgoing_arg_bytes ← max_outgoing_arg_bytes(func, fn_param_tys_map)
     shift_alloc_plan_stack(mut plan, func, outgoing_arg_bytes)
 
     mut FuncEmitter fe ← FuncEmitter { bytes ← [], label_names ← [], label_pos ← [], fixups ← [], relocs ← [] }
@@ -1650,18 +1779,25 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
     }
 
-    # Move incoming SysV AMD64 GPR params (regs 0..5, stack [rbp+16..]) from bb0.
+    # Move incoming SysV AMD64 GPR/XMM params (regs + stack [rbp+16..]) from bb0.
     let int entry_bi ← lir.find_block_idx(func, "bb0")
 
     if entry_bi ≽ 0 {
         let lir.LirBlock eb ← func.blocks[entry_bi]
+        let SysvArgPlan entry_ap ← compute_sysv_args(func.param_tys)
 
         for range 0 ‥ eb.param_names.length() let pidx {
             let string pn ← eb.param_names[pidx]
             let string pty ← eb.param_tys[pidx]
+            let int k ← entry_ap.kinds[pidx]
 
-            if pidx ≺ 6 {
-                let int arg_reg ← sysv_arg_reg(pidx)
+            if k ≡ 1 {
+                let int dst ← dest_reg_or(plan, pn, SCRATCH0)
+                fe.mov_xmm_to_gpr(pty ≡ "f64", dst, entry_ap.locs[pidx])
+                store_if_spilled(mut fe, plan, pn, dst)
+            }
+            elif k ≡ 0 {
+                let int arg_reg ← sysv_arg_reg(entry_ap.locs[pidx])
 
                 if opt_basic {
                     if pty ≡ "i8" {
@@ -1685,7 +1821,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             }
             else {
                 let int sz ← lir.ty_byte_size(pty)
-                let int disp ← 16 + (pidx - 6) * 8
+                let int disp ← 16 + entry_ap.locs[pidx]
 
                 if opt_basic {
                     let int dst ← dest_reg_or(plan, pn, SCRATCH0)
@@ -1836,7 +1972,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                 }
             }
 
-            lower_inst(mut fe, plan, imm_consts, blk.insts[i], base_byte_off, fn_sym_map)
+            lower_inst(mut fe, plan, imm_consts, blk.insts[i], base_byte_off, fn_sym_map, fn_param_tys_map)
             i ↑
         }
 
@@ -1917,9 +2053,23 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             if blk.term_t1 ≢ next_bb then fe.jmp_label(".L_" + blk.term_t1)
         }
         elif blk.term_op ≡ "ret" {
+            mut int next_gpr ← 0
+            mut int next_fp ← 0
+
             for range 0 ‥ blk.term_vals.length() let ridx {
-                let int rreg ← sysv_ret_reg(ridx)
-                load_val(mut fe, plan, blk.term_vals[ridx], rreg)
+                let string rv ← blk.term_vals[ridx]
+                let string rty ← plan.val_types[rv]
+
+                if lir.is_float_ty(rty) {
+                    let int r ← val_in_reg(mut fe, plan, rv, SCRATCH1)
+                    fe.mov_gpr_to_xmm(rty ≡ "f64", next_fp, r)
+                    next_fp ↑
+                }
+                else {
+                    let int rreg ← sysv_ret_reg(next_gpr)
+                    load_val(mut fe, plan, rv, rreg)
+                    next_gpr ↑
+                }
             }
 
             fe.add_rsp_imm(stack_alloc)
@@ -2108,11 +2258,18 @@ fn compile_lir_sexp_to_elf_with_tokens(string payload, bool opt_basic, lir.Displ
     let int main_idx ← lir.find_main_entry_idx(prog)
     let string main_fid ← when main_idx ≽ 0 then prog.entry_fids[main_idx] else ""
     mut map<string, string> fn_sym_map ← {}
+    mut map<string, list<string>> fn_param_tys_map ← {}
     mut map<string, bool> fn_is_global ← {}
     mut map<string, int> used_names ← {}
 
+    for from prog.imports let imp {
+        fn_sym_map[imp.id] ← lir.sanitize_symbol(imp.name)
+        fn_param_tys_map[imp.id] ← imp.param_tys
+    }
+
     for from prog.funcs let f {
         lir.reject_authored_section(f)
+        fn_param_tys_map[f.id] ← f.param_tys
 
         if main_fid.length() ≻ 0 and f.id ≡ main_fid {
             fn_sym_map[f.id] ← PRIVATE_ENTRY_BODY_SYM
@@ -2145,7 +2302,7 @@ fn compile_lir_sexp_to_elf_with_tokens(string payload, bool opt_basic, lir.Displ
         let int base_off ← all_bytes.length()
         mut lir.LirFunc f ← prog.funcs[idx]
         let string sym ← fn_sym_map[f.id]
-        let int fn_len ← lower_function(mut f, opt_basic, base_off, fn_sym_map, mut all_bytes, mut all_relocs)
+        let int fn_len ← lower_function(mut f, opt_basic, base_off, fn_sym_map, fn_param_tys_map, mut all_bytes, mut all_relocs)
         fn_offsets[f.id] ← base_off
         fn_sizes[f.id] ← fn_len
         defined.append(elf.DefinedSym { name ← sym, offset ← base_off, size ← fn_len, global ← fn_is_global[f.id] })

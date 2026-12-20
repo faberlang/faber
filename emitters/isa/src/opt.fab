@@ -2467,7 +2467,7 @@ fn allocate_optimized(lir.LirFunc f, list<int> block_order, list<int> reg_pool, 
 
     for from f.blocks let b {
         for from b.insts let inst {
-            if inst.op ≡ "call" then has_call ← true
+            if lir.is_call_op(inst.op) then has_call ← true
             elif (inst.op ≡ "load" or inst.op ≡ "store") and inst.a ∈ stack_addr_vals {
                 let string s ← stack_addr_vals[inst.a]
 
@@ -2682,7 +2682,7 @@ fn allocate_optimized(lir.LirFunc f, list<int> block_order, list<int> reg_pool, 
                 continue
             }
 
-            if inst.op ≡ "call" then call_positions.append(pos)
+            if lir.is_call_op(inst.op) then call_positions.append(pos)
 
             for from lir.inst_used_vals(inst) let u {
                 if ¬ (u ∈ promoted_addr_of) {
