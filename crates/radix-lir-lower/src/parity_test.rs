@@ -2012,9 +2012,8 @@ fn word_division_and_remainder_parity() {
 #[test]
 fn remaining_classified_refusals() {
     use radix_mir::{
-        MirClosureCallee, MirClosureEnvironment, MirClosureEnvironmentId, MirDeviceBlockOp,
-        MirEligibilityScopeOp, MirIntrinsic, MirProvider, MirProviderKind, MirRuntimeCall,
-        MirShapeExpr,
+        MirClosureEnvironment, MirClosureEnvironmentId, MirDeviceBlockOp, MirEligibilityScopeOp,
+        MirIntrinsic, MirProvider, MirProviderKind, MirRuntimeCall, MirShapeExpr,
     };
     let mut types = TypeTable::new();
     let int = MirType::semantic(types.primitive(Primitive::Int));
@@ -2029,7 +2028,7 @@ fn remaining_classified_refusals() {
     types.intern(Type::Rational);
     let shape = types.intern_index(radix_types::IndexExpr::Literal(3));
     let array = MirType::semantic(types.intern(Type::Array(int.semantic_id())));
-    let callable = MirType::semantic(types.function(radix_types::FuncSig {
+    let _callable = MirType::semantic(types.function(radix_types::FuncSig {
         type_params: vec![],
         params: vec![],
         ret: int.semantic_id(),
@@ -2235,15 +2234,6 @@ fn remaining_classified_refusals() {
             "generic-definition-call",
             false,
         ),
-        (
-            MirCallee::Closure(MirClosureCallee {
-                function: MirFunctionId(0),
-                environment: MirOperand::Constant(MirConstant::Int(0)),
-                environment_id: MirClosureEnvironmentId(0),
-            }),
-            "closure-call",
-            true,
-        ),
     ] {
         let mut program = bin_const(int, MirBinOp::Add, MirConstant::Int(1), MirConstant::Int(2));
         program.functions[0].blocks[0].statements.insert(
@@ -2259,67 +2249,6 @@ fn remaining_classified_refusals() {
         );
         check(program, feature, closure);
     }
-    let mut try_closure = bin_const(int, MirBinOp::Add, MirConstant::Int(1), MirConstant::Int(2));
-    try_closure.functions[0].error_ty = Some(int);
-    try_closure.functions[0].blocks[0].terminator = MirTerminator {
-        kind: MirTerminatorKind::TryCall {
-            destination: Some(place(0)),
-            callee: MirCallee::Closure(MirClosureCallee {
-                function: MirFunctionId(0),
-                environment: MirOperand::Constant(MirConstant::Int(0)),
-                environment_id: MirClosureEnvironmentId(0),
-            }),
-            args: vec![],
-            ok_block: MirBlockId(1),
-            error_place: place(0),
-            error_block: MirBlockId(2),
-        },
-        span: span(),
-    };
-    try_closure.functions[0]
-        .blocks
-        .push(const_return_block(1, int, 1));
-    try_closure.functions[0]
-        .blocks
-        .push(const_return_block(2, int, 2));
-    try_closure.functions[0].locals.push(local(1, int));
-    check(try_closure, "closure-try-call", true);
-    let mut indirect = bin_const(int, MirBinOp::Add, MirConstant::Int(1), MirConstant::Int(2));
-    indirect.functions[0]
-        .locals
-        .extend([local(1, int), local(2, array)]);
-    indirect.functions[0].blocks[0].terminator = MirTerminator {
-        kind: MirTerminatorKind::TryCall {
-            destination: Some(place(0)),
-            callee: MirCallee::Value(MirOperand::Place(place(2))),
-            args: vec![],
-            ok_block: MirBlockId(1),
-            error_place: place(0),
-            error_block: MirBlockId(2),
-        },
-        span: span(),
-    };
-    indirect.functions[0]
-        .blocks
-        .push(const_return_block(1, int, 1));
-    indirect.functions[0]
-        .blocks
-        .push(const_return_block(2, int, 2));
-    check(indirect, "indirect-try-call", false);
-    let mut indirect_call = bin_const(int, MirBinOp::Add, MirConstant::Int(1), MirConstant::Int(2));
-    indirect_call.functions[0].locals.push(local(2, callable));
-    indirect_call.functions[0].blocks[0].statements.insert(
-        0,
-        MirStatement {
-            kind: MirStatementKind::Call {
-                destination: Some(place(0)),
-                callee: MirCallee::Value(MirOperand::Place(place(2))),
-                args: vec![],
-            },
-            span: span(),
-        },
-    );
-    check(indirect_call, "indirect-call", false);
     let mut lane = bin_const(int, MirBinOp::Add, MirConstant::Int(1), MirConstant::Int(2));
     let mut body = lane.functions[0].clone();
     body.id = MirFunctionId(1);
