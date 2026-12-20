@@ -1,0 +1,2113 @@
++++ toml
+locale = "en"
+
++++ faber
+# Boolean branch, early-return, and scalar-join lowering for `charon-import` (Issue #445).
+# Extends straight-line scalar lowering with:
+# - Scalar comparisons (`Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`) over equal-typed admitted scalars
+# - Boolean logical negation (`UnaryOp.Not`)
+# - Structured Boolean switches in both Charon 0.1.343 (`branches` + `data`) and compact
+#   (`If` / Boolean `SwitchInt`) encodings, respecting explicit target indices and fallback polarity
+# - Definite-return and definite-initialization tracking across branch joins (detecting
+#   uninitialized live-out reads on only-one-arm assignments as `uninitialized_join_read`)
+# - Clean emission without empty `if`/`else` arms (inverting conditions safely when `then` is empty)
+# Fails closed with structured stage "lower" diagnostics on unsupported selectors, types, or joins.
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+class BranchExpr {
+    let string kind
+    let lower_scalar.ScalarType ty
+    let string ∪ none literal
+    let int ∪ none source_local_id
+    let string ∪ none source_name
+    let string ∪ none op
+    let BranchExpr ∪ none left
+    let BranchExpr ∪ none right
+}
+
+@ public
+class BranchStmt {
+    let string kind
+    let int ∪ none target_local_id
+    let string ∪ none target_name
+    let BranchExpr ∪ none rhs
+    let lower_scalar.ScalarType ∪ none return_ty
+    let string ∪ none return_name
+    let BranchExpr ∪ none cond
+    let list<BranchStmt> then_stmts
+    let list<BranchStmt> else_stmts
+}
+
+@ public
+class BranchLocal {
+    let int local_id
+    let string faber_name
+    let string role
+    let lower_scalar.ScalarType ty
+    let bool is_assigned
+    let bool is_read
+}
+
+@ public
+class BranchFn {
+    let string typed_id
+    let string faber_name
+    let bool is_public
+    let list<BranchLocal> params
+    let list<BranchLocal> locals
+    let lower_scalar.ScalarType return_ty
+    let string ∪ none return_slot_name
+    let list<BranchStmt> stmts
+    let naming.BodyNameTable body_names
+}
+
+@ public
+class BranchLowerResult {
+    let bool ok
+    let BranchFn ∪ none func
+    let string faber_source
+    let naming.BodyNameTable ∪ none body_names
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class LocalState {
+    let int local_id
+    let string faber_name
+    let string role
+    let lower_scalar.ScalarType ty
+    mut string life
+    mut bool is_assigned
+    mut bool is_read
+}
+
+class BranchContext {
+    let string typed_id
+    let int arg_count
+    let lower_scalar.ScalarType return_ty
+    let naming.BodyNameTable body_names
+    let map<string, string> files
+    let diagnostic.SourceLocation ∪ none fn_source
+    mut map<string, LocalState> states
+    mut list<int> local_order
+    mut list<BranchStmt> stmts
+    mut bool returned
+}
+
+class ExprResult {
+    let BranchExpr ∪ none expr
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class PlaceResult {
+    let int ∪ none local_id
+    let lower_scalar.ScalarType ∪ none ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class LhsResult {
+    let LocalState ∪ none state
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BodyInitResult {
+    let BranchContext ∪ none ctx
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class SwitchDecodeResult {
+    let BranchExpr ∪ none cond
+    let list<value> then_raw
+    let list<value> else_raw
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BoolTargetPair {
+    let int ∪ none true_idx
+    let int ∪ none false_idx
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class SwitchIntTargets {
+    let list<value> ∪ none true_stmts
+    let list<value> ∪ none false_stmts
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BoolSelectorResult {
+    let bool ∪ none value
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BinOpDecodeResult {
+    let string ∪ none op
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class ScrutineeOpResult {
+    let value op_val
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class SwitchIntSpec {
+    let value op_val
+    let value targets_val
+    let value otherwise_val
+    let diagnostic.SourceLocation ∪ none source
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class ArmLowerResult {
+    let list<BranchStmt> stmts
+    let map<string, LocalState> states
+    let bool returned
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn first_map_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn lower_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
+}
+
+fn branch_fail(diagnostic.Diagnostic err) → BranchLowerResult {
+    return BranchLowerResult { ok ← false, func ← null, faber_source ← "", body_names ← null, error ← err }
+}
+
+fn expr_ok(BranchExpr expr) → ExprResult {
+    return ExprResult { expr ← expr, error ← null }
+}
+
+fn expr_err(diagnostic.Diagnostic err) → ExprResult {
+    return ExprResult { expr ← null, error ← err }
+}
+
+fn switch_err(diagnostic.Diagnostic err) → SwitchDecodeResult {
+    return SwitchDecodeResult { cond ← null, then_raw ← [], else_raw ← [], error ← err }
+}
+
+@ public
+fn comparison_glyph(string op) → string ∪ none {
+    if op ≡ "Eq" then return "≡"
+
+    if op ≡ "Ne" then return "≢"
+
+    if op ≡ "Lt" then return "≺"
+
+    if op ≡ "Le" then return "≼"
+
+    if op ≡ "Gt" then return "≻"
+
+    if op ≡ "Ge" then return "≽"
+
+    return null
+}
+
+@ public
+fn negate_comparison_op(string op) → string ∪ none {
+    if op ≡ "Eq" then return "Ne"
+
+    if op ≡ "Ne" then return "Eq"
+
+    if op ≡ "Lt" then return "Ge"
+
+    if op ≡ "Le" then return "Gt"
+
+    if op ≡ "Gt" then return "Le"
+
+    if op ≡ "Ge" then return "Lt"
+
+    return null
+}
+
+fn is_ordering_op(string op) → bool {
+    return op ≡ "Lt" or op ≡ "Le" or op ≡ "Gt" or op ≡ "Ge"
+}
+
+fn bool_scalar_type() → lower_scalar.ScalarType {
+    let lower_scalar.ScalarType ∪ none bty ← lower_scalar.scalar_type_from_name(lower_scalar.TY_BOOL)
+
+    if bty ≢ null then return bty
+
+    return lower_scalar.ScalarType { name ← lower_scalar.TY_BOOL, kind ← "bool", bits ← 1 }
+}
+
+fn extract_file_name(value file_obj) → string {
+    let value name_val ← value.get(file_obj, "name")
+
+    if name_val ⊨ string then return name_val ↦ string ⊥ ""
+
+    if name_val ⊨ map<string, value> {
+        let value local_val ← value.get(name_val, "Local")
+
+        if local_val ⊨ string then return local_val ↦ string ⊥ ""
+
+        let value virt_val ← value.get(name_val, "Virtual")
+
+        if virt_val ⊨ string then return virt_val ↦ string ⊥ ""
+    }
+
+    return ""
+}
+
+fn build_file_name_map(value translated) → map<string, string> {
+    mut map<string, string> files ← empty
+    let value files_val ← value.get(translated, "files")
+
+    if files_val ⊭ list<value> then return files
+
+    let list<value> items ↤ files_val ⊥ []
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let string fname ← extract_file_name(item)
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn find_fun_decl_obj(value llbc_root, index.DeclEntry entry) → value ∪ none {
+    let value translated ← value.get(llbc_root, "translated")
+
+    if translated ⊭ map<string, value> then return null
+
+    let value funs_val ← value.get(translated, "fun_decls")
+
+    if funs_val ⊭ list<value> then return null
+
+    let list<value> funs ↤ funs_val ⊥ []
+
+    if entry.slot_index ≺ 0 or entry.slot_index ≽ funs.length() then return null
+
+    let value slot ← funs[entry.slot_index]
+    let value ok_val ← value.get(slot, "Ok")
+
+    if ok_val ⊭ map<string, value> then return null
+
+    let value def_id_val ← value.get(ok_val, "def_id")
+
+    if def_id_val ⊨ int and def_id_val ↦ int ⊥ -1 ≢ entry.id then return null
+
+    return ok_val
+}
+
+fn lookup_local_state(BranchContext ctx, int lid) → LocalState ∪ none {
+    let string key ← "§"(lid)
+
+    if ¬ ctx.states.has(key) then return null
+
+    return ctx.states[key]
+}
+
+fn set_local_state(mut BranchContext ctx, int lid, string life, bool assigned, bool read) → void {
+    let string key ← "§"(lid)
+
+    if ¬ ctx.states.has(key) then return
+
+    let LocalState cur ← ctx.states[key]
+    ctx.states[key] ← LocalState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, ty ← cur.ty, life ← life, is_assigned ← assigned, is_read ← read }
+}
+
+fn clone_states(map<string, LocalState> src, list<int> order) → map<string, LocalState> {
+    mut map<string, LocalState> out ← empty
+
+    for from order let lid {
+        let string key ← "§"(lid)
+
+        if src.has(key) {
+            let LocalState st ← src[key]
+            out[key] ← LocalState { local_id ← st.local_id, faber_name ← st.faber_name, role ← st.role, ty ← st.ty, life ← st.life, is_assigned ← st.is_assigned, is_read ← st.is_read }
+        }
+    }
+
+    return out
+}
+
+fn clone_context(BranchContext src) → BranchContext {
+    return BranchContext { typed_id ← src.typed_id, arg_count ← src.arg_count, return_ty ← src.return_ty, body_names ← src.body_names, files ← src.files, fn_source ← src.fn_source, states ← clone_states(src.states, src.local_order), local_order ← src.local_order, stmts ← [], returned ← false }
+}
+
+fn merge_life_both_live(string a, string b) → string {
+    if a ≡ "init" and b ≡ "init" then return "init"
+
+    if a ≡ "dead" or b ≡ "dead" then return "dead"
+
+    if a ≡ "init" or b ≡ "init" or a ≡ "maybe_init" or b ≡ "maybe_init" then return "maybe_init"
+
+    if a ≡ "live" or b ≡ "live" then return "live"
+
+    return "uninit"
+}
+
+fn merge_branch_states(mut BranchContext ctx, map<string, LocalState> then_states, bool then_ret, map<string, LocalState> else_states, bool else_ret) → void {
+    mut map<string, LocalState> merged ← empty
+
+    for from ctx.local_order let lid {
+        let string key ← "§"(lid)
+        let LocalState ts ← then_states[key]
+        let LocalState es ← else_states[key]
+        let bool any_assigned ← ts.is_assigned or es.is_assigned
+        let bool any_read ← ts.is_read or es.is_read
+        mut string life ← ts.life
+
+        if then_ret and else_ret {
+            life ← merge_life_both_live(ts.life, es.life)
+        }
+        elif then_ret {
+            life ← es.life
+        }
+        elif else_ret {
+            life ← ts.life
+        }
+        else {
+            life ← merge_life_both_live(ts.life, es.life)
+        }
+
+        merged[key] ← LocalState { local_id ← ts.local_id, faber_name ← ts.faber_name, role ← ts.role, ty ← ts.ty, life ← life, is_assigned ← any_assigned, is_read ← any_read }
+    }
+
+    ctx.states ← merged
+    ctx.returned ← then_ret and else_ret
+}
+
+fn decode_place_local(value place_val, string item, diagnostic.SourceLocation ∪ none source) → PlaceResult {
+    let value raw ← unwrap_untagged(place_val)
+
+    if raw ⊭ map<string, value> {
+        return PlaceResult { local_id ← null, ty ← null, error ← lower_diag("invalid_place", item, source, "place must be an object") }
+    }
+
+    let value kind_val ← value.get(raw, "kind")
+
+    if kind_val ⊭ map<string, value> {
+        return PlaceResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place encoding") }
+    }
+
+    let value local_val ← value.get(kind_val, "Local")
+
+    if local_val ⊭ int {
+        let string ∪ none pkey ← first_map_key(kind_val)
+        return PlaceResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place kind `§` (only direct local slots are supported)"(pkey ⁇ "unknown")) }
+    }
+
+    let int lid ← local_val ↦ int ⊥ -1
+    let value ty_val ← value.get(raw, "ty")
+
+    if ty_val ⊭ none {
+        let lower_scalar.ScalarTypeResult decoded ← lower_scalar.decode_scalar_type(ty_val, item, source)
+
+        if decoded.error ≢ null {
+            return PlaceResult { local_id ← null, ty ← null, error ← decoded.error }
+        }
+
+        return PlaceResult { local_id ← lid, ty ← decoded.ty, error ← null }
+    }
+
+    return PlaceResult { local_id ← lid, ty ← null, error ← null }
+}
+
+fn read_reason_for_life(string life) → string {
+    if life ≡ "maybe_init" then return "uninitialized_join_read"
+
+    return "uninitialized_read"
+}
+
+fn verify_read_local(mut BranchContext ctx, value place_val, string op_kind, diagnostic.SourceLocation ∪ none source) → ExprResult {
+    let PlaceResult pl ← decode_place_local(place_val, ctx.typed_id, source)
+
+    if pl.error ≢ null then return expr_err(pl.error)
+
+    let int ∪ none lid ← pl.local_id
+
+    if lid ≡ null {
+        return expr_err(lower_diag("bad_local_slot", ctx.typed_id, source, "missing local slot id"))
+    }
+
+    let LocalState ∪ none st ← lookup_local_state(ctx, lid)
+
+    if st ≡ null {
+        return expr_err(lower_diag("bad_local_slot", ctx.typed_id, source, "local slot `§` is out of range"(lid)))
+    }
+
+    if st.ty.name ≡ lower_scalar.TY_VOID {
+        return expr_err(lower_diag("unsupported_type", ctx.typed_id, source, "cannot read void return slot `§`"(lid)))
+    }
+
+    let lower_scalar.ScalarType ∪ none pty ← pl.ty
+
+    if pty ≢ null and pty.name ≢ st.ty.name {
+        return expr_err(lower_diag("incompatible_type", ctx.typed_id, source, "place type `§` does not match local slot `§` type `§`"(pty.name, lid, st.ty.name)))
+    }
+
+    if st.life ≢ "init" {
+        let string reason ← read_reason_for_life(st.life)
+        return expr_err(lower_diag(reason, ctx.typed_id, source, "read of uninitialized or dead local slot `§` (state: §)"(lid, st.life)))
+    }
+
+    set_local_state(mut ctx, lid, st.life, st.is_assigned, true)
+    return expr_ok(BranchExpr { kind ← op_kind, ty ← st.ty, literal ← null, source_local_id ← lid, source_name ← st.faber_name, op ← null, left ← null, right ← null })
+}
+
+fn decode_operand(mut BranchContext ctx, value op_val, diagnostic.SourceLocation ∪ none source) → ExprResult {
+    let value raw ← unwrap_untagged(op_val)
+
+    if raw ⊭ map<string, value> {
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "operand must be an object"))
+    }
+
+    let value copy_val ← value.get(raw, "Copy")
+
+    if copy_val ⊭ none {
+        if copy_val ⊨ list<value> {
+            let list<value> parts ↤ copy_val ⊥ []
+
+            if parts.length() ≽ 1 {
+                return verify_read_local(mut ctx, parts[0], "copy", source)
+            }
+        }
+
+        if copy_val ⊨ map<string, value> {
+            return verify_read_local(mut ctx, copy_val, "copy", source)
+        }
+
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Copy operand"))
+    }
+
+    let value move_val ← value.get(raw, "Move")
+
+    if move_val ⊭ none {
+        return verify_read_local(mut ctx, move_val, "move", source)
+    }
+
+    let value const_val ← value.get(raw, "Const")
+
+    if const_val ⊭ none {
+        let lower_scalar.ScalarConstResult cres ← lower_scalar.decode_scalar_constant(const_val, ctx.typed_id, source)
+
+        if cres.error ≢ null then return expr_err(cres.error)
+
+        let lower_scalar.ScalarConst ∪ none cv ← cres.const_val
+
+        if cv ≡ null {
+            return expr_err(lower_diag("invalid_constant", ctx.typed_id, source, "missing constant value"))
+        }
+
+        return expr_ok(BranchExpr { kind ← "const", ty ← cv.ty, literal ← cv.literal, source_local_id ← null, source_name ← null, op ← null, left ← null, right ← null })
+    }
+
+    let string ∪ none okey ← first_map_key(raw)
+    return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported operand kind `§`"(okey ⁇ "unknown")))
+}
+
+fn decode_use_rvalue(mut BranchContext ctx, value use_val, diagnostic.SourceLocation ∪ none source) → ExprResult {
+    if use_val ⊨ list<value> {
+        let list<value> items ↤ use_val ⊥ []
+
+        if items.length() ≽ 1 {
+            return decode_operand(mut ctx, items[0], source)
+        }
+
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "empty Use rvalue payload"))
+    }
+
+    if use_val ⊨ map<string, value> {
+        return decode_operand(mut ctx, use_val, source)
+    }
+
+    return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Use rvalue"))
+}
+
+fn check_cmp_operands(string op, BranchExpr lhs, BranchExpr rhs, string typed_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if lhs.ty.name ≢ rhs.ty.name {
+        return lower_diag("incompatible_type", typed_id, source, "comparison `§` operands must have equal types, got `§` and `§`"(op, lhs.ty.name, rhs.ty.name))
+    }
+
+    if is_ordering_op(op) and lhs.ty.name ≡ lower_scalar.TY_BOOL {
+        return lower_diag("incompatible_type", typed_id, source, "ordering comparison `§` requires numeric operands, got `bool`"(op))
+    }
+
+    return null
+}
+
+fn decode_binary_cmp_op(value bin_val, string typed_id, diagnostic.SourceLocation ∪ none source) → BinOpDecodeResult {
+    if bin_val ⊭ list<value> {
+        return BinOpDecodeResult { op ← null, error ← lower_diag("unsupported_rvalue", typed_id, source, "BinaryOp payload must be a [op, lhs, rhs] triple") }
+    }
+
+    let list<value> parts ↤ bin_val ⊥ []
+
+    if parts.length() ≢ 3 or parts[0] ⊭ string {
+        return BinOpDecodeResult { op ← null, error ← lower_diag("unsupported_rvalue", typed_id, source, "BinaryOp payload must be a [op_name, lhs, rhs] triple") }
+    }
+
+    let string op ← parts[0] ↦ string ⊥ ""
+
+    if comparison_glyph(op) ≡ null {
+        return BinOpDecodeResult { op ← null, error ← lower_diag("unsupported_rvalue", typed_id, source, "unsupported binary operation `§`"(op)) }
+    }
+
+    return BinOpDecodeResult { op ← op, error ← null }
+}
+
+fn decode_binary_cmp(mut BranchContext ctx, value bin_val, diagnostic.SourceLocation ∪ none source) → ExprResult {
+    let BinOpDecodeResult op_res ← decode_binary_cmp_op(bin_val, ctx.typed_id, source)
+    let string ∪ none op ← op_res.op
+
+    if op_res.error ≢ null or op ≡ null {
+        return expr_err(op_res.error ⁇ lower_diag("unsupported_rvalue", ctx.typed_id, source, "invalid binary operation"))
+    }
+
+    let list<value> parts ↤ bin_val ⊥ []
+    let ExprResult lhs_res ← decode_operand(mut ctx, parts[1], source)
+
+    if lhs_res.error ≢ null then return lhs_res
+
+    let ExprResult rhs_res ← decode_operand(mut ctx, parts[2], source)
+
+    if rhs_res.error ≢ null then return rhs_res
+
+    let BranchExpr ∪ none lhs ← lhs_res.expr
+    let BranchExpr ∪ none rhs ← rhs_res.expr
+
+    if lhs ≡ null or rhs ≡ null {
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "missing comparison operand"))
+    }
+
+    let diagnostic.Diagnostic ∪ none ty_err ← check_cmp_operands(op, lhs, rhs, ctx.typed_id, source)
+
+    if ty_err ≢ null then return expr_err(ty_err)
+
+    return expr_ok(BranchExpr { kind ← "cmp", ty ← bool_scalar_type(), literal ← null, source_local_id ← null, source_name ← null, op ← op, left ← lhs, right ← rhs })
+}
+
+fn decode_unary_not(mut BranchContext ctx, value un_val, diagnostic.SourceLocation ∪ none source) → ExprResult {
+    if un_val ⊭ list<value> {
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "UnaryOp payload must be a [op, operand] pair"))
+    }
+
+    let list<value> parts ↤ un_val ⊥ []
+
+    if parts.length() ≢ 2 {
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "UnaryOp payload must have exactly 2 elements"))
+    }
+
+    if parts[0] ⊭ string {
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported unary operation encoding"))
+    }
+
+    let string op ← parts[0] ↦ string ⊥ ""
+
+    if op ≢ "Not" {
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported unary operation `§`"(op)))
+    }
+
+    let ExprResult inner_res ← decode_operand(mut ctx, parts[1], source)
+
+    if inner_res.error ≢ null then return inner_res
+
+    let BranchExpr ∪ none inner ← inner_res.expr
+
+    if inner ≡ null {
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "missing UnaryOp operand"))
+    }
+
+    if inner.ty.name ≢ lower_scalar.TY_BOOL {
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "UnaryOp.Not on non-bool type `§` is not supported"(inner.ty.name)))
+    }
+
+    return expr_ok(BranchExpr { kind ← "unary_not", ty ← bool_scalar_type(), literal ← null, source_local_id ← null, source_name ← null, op ← "Not", left ← inner, right ← null })
+}
+
+fn decode_rvalue(mut BranchContext ctx, value rval, diagnostic.SourceLocation ∪ none source) → ExprResult {
+    let value raw ← unwrap_untagged(rval)
+
+    if raw ⊭ map<string, value> {
+        return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "rvalue must be an object"))
+    }
+
+    let value use_val ← value.get(raw, "Use")
+
+    if use_val ⊭ none then return decode_use_rvalue(mut ctx, use_val, source)
+
+    let value bin_val ← value.get(raw, "BinaryOp")
+
+    if bin_val ⊭ none then return decode_binary_cmp(mut ctx, bin_val, source)
+
+    let value un_val ← value.get(raw, "UnaryOp")
+
+    if un_val ⊭ none then return decode_unary_not(mut ctx, un_val, source)
+
+    let string ∪ none rkey ← first_map_key(raw)
+    return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported rvalue kind `§`"(rkey ⁇ "unknown")))
+}
+
+fn extract_block_stmts(value block_val) → list<value> ∪ none {
+    if block_val ⊨ list<value> {
+        let list<value> items ↤ block_val ⊥ []
+        return items
+    }
+
+    if block_val ⊨ map<string, value> {
+        let value stmts_val ← value.get(block_val, "statements")
+
+        if stmts_val ⊨ list<value> {
+            let list<value> items ↤ stmts_val ⊥ []
+            return items
+        }
+    }
+
+    return null
+}
+
+fn is_bool_place_ty(value place_val) → bool {
+    let value raw ← unwrap_untagged(place_val)
+
+    if raw ⊭ map<string, value> then return true
+
+    let value ty_val ← value.get(raw, "ty")
+
+    if ty_val ⊨ none then return true
+
+    let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_scalar_type(ty_val, null, null)
+
+    if dec.error ≢ null or dec.ty ≡ null then return false
+
+    return dec.ty.name ≡ lower_scalar.TY_BOOL
+}
+
+fn operand_is_bool_hint(value op_val) → bool {
+    let value raw ← unwrap_untagged(op_val)
+
+    if raw ⊭ map<string, value> then return false
+
+    let value copy_val ← value.get(raw, "Copy")
+
+    if copy_val ⊭ none {
+        if copy_val ⊨ list<value> {
+            let list<value> parts ↤ copy_val ⊥ []
+            return parts.length() ≽ 1 and is_bool_place_ty(parts[0])
+        }
+
+        return is_bool_place_ty(copy_val)
+    }
+
+    let value move_val ← value.get(raw, "Move")
+
+    if move_val ⊭ none then return is_bool_place_ty(move_val)
+
+    let value const_val ← value.get(raw, "Const")
+
+    if const_val ⊭ none {
+        let value craw ← unwrap_untagged(const_val)
+        let value bool_val ← value.get(value.get(craw, "kind"), "Bool")
+        return bool_val ⊨ bool
+    }
+
+    return false
+}
+
+fn decode_bool_scrutinee_op(mut BranchContext ctx, value op_val, diagnostic.SourceLocation ∪ none source) → ExprResult {
+    if ¬ operand_is_bool_hint(op_val) {
+        return expr_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "switch scrutinee must be a bool operand"))
+    }
+
+    let ExprResult res ← decode_operand(mut ctx, op_val, source)
+
+    if res.error ≢ null then return res
+
+    let BranchExpr ∪ none cond ← res.expr
+
+    if cond ≡ null or cond.ty.name ≢ lower_scalar.TY_BOOL {
+        return expr_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "switch scrutinee must have type `bool`"))
+    }
+
+    return res
+}
+
+fn decode_bool_selector_const(value sel_val, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolSelectorResult {
+    let value raw ← unwrap_untagged(sel_val)
+
+    if raw ⊨ bool {
+        let bool b ← raw ↦ bool ⊥ false
+        return BoolSelectorResult { value ← b, error ← null }
+    }
+
+    if raw ⊨ map<string, value> {
+        let lower_scalar.ScalarConstResult cres ← lower_scalar.decode_scalar_constant(raw, typed_id, source)
+
+        if cres.error ≢ null or cres.const_val ≡ null {
+            return BoolSelectorResult { value ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch branch selector must be a bool constant") }
+        }
+
+        if cres.const_val.ty.name ≢ lower_scalar.TY_BOOL {
+            return BoolSelectorResult { value ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch branch selector must be bool, got `§`"(cres.const_val.ty.name)) }
+        }
+
+        let bool is_true ← cres.const_val.literal ≡ "true"
+        return BoolSelectorResult { value ← is_true, error ← null }
+    }
+
+    return BoolSelectorResult { value ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "unsupported switch branch selector encoding") }
+}
+
+fn update_bool_index(bool is_true, int target, int ∪ none cur_true, int ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolTargetPair {
+    if is_true {
+        if cur_true ≢ null {
+            return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `true` branch in bool switch") }
+        }
+
+        return BoolTargetPair { true_idx ← target, false_idx ← cur_false, error ← null }
+    }
+
+    if cur_false ≢ null {
+        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `false` branch in bool switch") }
+    }
+
+    return BoolTargetPair { true_idx ← cur_true, false_idx ← target, error ← null }
+}
+
+fn apply_bool_index_entry(value entry, int branch_count, int ∪ none cur_true, int ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolTargetPair {
+    if entry ⊭ list<value> {
+        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target entry must be a [selector, branch_index] pair") }
+    }
+
+    let list<value> pair ↤ entry ⊥ []
+
+    if pair.length() ≢ 2 or pair[1] ⊭ int {
+        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target entry must be a [bool_const, int_index] pair") }
+    }
+
+    let int target ← pair[1] ↦ int ⊥ -1
+
+    if target ≺ 0 or target ≽ branch_count {
+        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target branch index `§` is out of range"(target)) }
+    }
+
+    let BoolSelectorResult sel ← decode_bool_selector_const(pair[0], typed_id, source)
+    let bool ∪ none sval ← sel.value
+
+    if sel.error ≢ null or sval ≡ null {
+        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← sel.error ⁇ lower_diag("unsupported_switch_selector", typed_id, source, "invalid switch selector") }
+    }
+
+    return update_bool_index(sval, target, cur_true, cur_false, typed_id, source)
+}
+
+fn fill_bool_fallback_index(int ∪ none cur_true, int ∪ none cur_false, value fallback_val, int branch_count, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolTargetPair {
+    mut int ∪ none true_idx ← cur_true
+    mut int ∪ none false_idx ← cur_false
+
+    if fallback_val ⊨ int {
+        let int fb ← fallback_val ↦ int ⊥ -1
+
+        if fb ≺ 0 or fb ≽ branch_count {
+            return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch fallback index `§` is out of range"(fb)) }
+        }
+
+        true_idx ← true_idx ⁇ fb
+        false_idx ← false_idx ⁇ fb
+    }
+
+    if true_idx ≡ null or false_idx ≡ null {
+        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "bool switch is missing a true or false branch target") }
+    }
+
+    return BoolTargetPair { true_idx ← true_idx, false_idx ← false_idx, error ← null }
+}
+
+fn resolve_bool_index_pair(list<value> entries, value fallback_val, int branch_count, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolTargetPair {
+    mut int ∪ none true_idx ← null
+    mut int ∪ none false_idx ← null
+
+    for from entries let entry {
+        let BoolTargetPair step ← apply_bool_index_entry(entry, branch_count, true_idx, false_idx, typed_id, source)
+
+        if step.error ≢ null then return step
+
+        true_idx ← step.true_idx
+        false_idx ← step.false_idx
+    }
+
+    return fill_bool_fallback_index(true_idx, false_idx, fallback_val, branch_count, typed_id, source)
+}
+
+fn extract_charon_scrutinee_op(value data_val, string typed_id, diagnostic.SourceLocation ∪ none source) → ScrutineeOpResult {
+    let value scr_val ← unwrap_untagged(value.get(data_val, "scrutinee"))
+
+    if scr_val ⊭ map<string, value> {
+        return ScrutineeOpResult { op_val ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch scrutinee must be an object") }
+    }
+
+    let value op_val ← value.get(scr_val, "Value")
+
+    if op_val ⊨ none {
+        let string ∪ none skey ← first_map_key(scr_val)
+        return ScrutineeOpResult { op_val ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "unsupported switch scrutinee kind `§` (only bool Value scrutinees are supported)"(skey ⁇ "unknown")) }
+    }
+
+    return ScrutineeOpResult { op_val ← op_val, error ← null }
+}
+
+fn finish_charon_switch(BranchExpr cond, list<value> branch_blocks, BoolTargetPair idxs, string typed_id, diagnostic.SourceLocation ∪ none source) → SwitchDecodeResult {
+    let int ∪ none t_idx ← idxs.true_idx
+    let int ∪ none f_idx ← idxs.false_idx
+
+    if t_idx ≡ null or f_idx ≡ null {
+        return switch_err(lower_diag("unsupported_switch_selector", typed_id, source, "failed to resolve bool switch branch indices"))
+    }
+
+    let list<value> ∪ none then_raw ← extract_block_stmts(branch_blocks[t_idx])
+    let list<value> ∪ none else_raw ← extract_block_stmts(branch_blocks[f_idx])
+
+    if then_raw ≡ null or else_raw ≡ null {
+        return switch_err(lower_diag("unsupported_switch_selector", typed_id, source, "switch branch block is missing `statements` list"))
+    }
+
+    return SwitchDecodeResult { cond ← cond, then_raw ← then_raw, else_raw ← else_raw, error ← null }
+}
+
+fn decode_charon_switch(mut BranchContext ctx, value sw_val, diagnostic.SourceLocation ∪ none source) → SwitchDecodeResult {
+    let value data_val ← value.get(sw_val, "data")
+    let value branches_val ← value.get(sw_val, "branches")
+
+    if data_val ⊭ map<string, value> or branches_val ⊭ list<value> {
+        return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "Switch must contain `data` object and `branches` list"))
+    }
+
+    let ScrutineeOpResult op_res ← extract_charon_scrutinee_op(data_val, ctx.typed_id, source)
+
+    if op_res.error ≢ null then return switch_err(op_res.error)
+
+    let ExprResult cond_res ← decode_bool_scrutinee_op(mut ctx, op_res.op_val, source)
+    let BranchExpr ∪ none cond_expr ← cond_res.expr
+
+    if cond_res.error ≢ null or cond_expr ≡ null {
+        return switch_err(cond_res.error ⁇ lower_diag("unsupported_switch_selector", ctx.typed_id, source, "invalid switch condition"))
+    }
+
+    let value targets_val ← value.get(data_val, "branches")
+
+    if targets_val ⊭ list<value> {
+        return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "switch `data.branches` must be a list"))
+    }
+
+    let list<value> branch_blocks ↤ branches_val ⊥ []
+    let list<value> target_entries ↤ targets_val ⊥ []
+    let BoolTargetPair idxs ← resolve_bool_index_pair(target_entries, value.get(data_val, "fallback"), branch_blocks.length(), ctx.typed_id, source)
+
+    if idxs.error ≢ null then return switch_err(idxs.error)
+
+    return finish_charon_switch(cond_expr, branch_blocks, idxs, ctx.typed_id, source)
+}
+
+fn decode_if_switch(mut BranchContext ctx, value if_val, diagnostic.SourceLocation ∪ none source) → SwitchDecodeResult {
+    if if_val ⊭ list<value> {
+        return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "Switch.If payload must be [cond, then_block, else_block]"))
+    }
+
+    let list<value> parts ↤ if_val ⊥ []
+
+    if parts.length() ≢ 3 {
+        return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "Switch.If payload must have exactly 3 elements"))
+    }
+
+    let ExprResult cond_res ← decode_bool_scrutinee_op(mut ctx, parts[0], source)
+
+    if cond_res.error ≢ null then return switch_err(cond_res.error)
+
+    let list<value> ∪ none then_raw ← extract_block_stmts(parts[1])
+    let list<value> ∪ none else_raw ← extract_block_stmts(parts[2])
+
+    if then_raw ≡ null or else_raw ≡ null {
+        return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "Switch.If branch block must be a statement list or block object"))
+    }
+
+    return SwitchDecodeResult { cond ← cond_res.expr, then_raw ← then_raw, else_raw ← else_raw, error ← null }
+}
+
+fn apply_inline_bool_entry(value entry, list<value> ∪ none cur_true, list<value> ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → SwitchIntTargets {
+    if entry ⊭ list<value> {
+        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt target must be a [selector, block] pair") }
+    }
+
+    let list<value> pair ↤ entry ⊥ []
+
+    if pair.length() ≢ 2 {
+        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt target must have exactly 2 elements") }
+    }
+
+    let BoolSelectorResult sel ← decode_bool_selector_const(pair[0], typed_id, source)
+    let bool ∪ none sval ← sel.value
+
+    if sel.error ≢ null or sval ≡ null {
+        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← sel.error ⁇ lower_diag("unsupported_switch_selector", typed_id, source, "invalid SwitchInt selector") }
+    }
+
+    let list<value> ∪ none blk ← extract_block_stmts(pair[1])
+
+    if blk ≡ null {
+        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt target block is invalid") }
+    }
+
+    let bool bval ← sval
+
+    if bval {
+        if cur_true ≢ null {
+            return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `true` branch in SwitchInt") }
+        }
+
+        return SwitchIntTargets { true_stmts ← blk, false_stmts ← cur_false, error ← null }
+    }
+
+    if cur_false ≢ null {
+        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `false` branch in SwitchInt") }
+    }
+
+    return SwitchIntTargets { true_stmts ← cur_true, false_stmts ← blk, error ← null }
+}
+
+fn fill_inline_fallback(list<value> ∪ none cur_true, list<value> ∪ none cur_false, value otherwise_val, string typed_id, diagnostic.SourceLocation ∪ none source) → SwitchIntTargets {
+    mut list<value> ∪ none true_stmts ← cur_true
+    mut list<value> ∪ none false_stmts ← cur_false
+
+    if otherwise_val ⊭ none {
+        let list<value> ∪ none fb_stmts ← extract_block_stmts(otherwise_val)
+
+        if fb_stmts ≡ null {
+            return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt fallback block is invalid") }
+        }
+
+        true_stmts ← true_stmts ⁇ fb_stmts
+        false_stmts ← false_stmts ⁇ fb_stmts
+    }
+
+    if true_stmts ≡ null or false_stmts ≡ null {
+        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "bool SwitchInt is missing a true or false branch") }
+    }
+
+    return SwitchIntTargets { true_stmts ← true_stmts, false_stmts ← false_stmts, error ← null }
+}
+
+fn resolve_inline_bool_targets(list<value> entries, value otherwise_val, string typed_id, diagnostic.SourceLocation ∪ none source) → SwitchIntTargets {
+    mut list<value> ∪ none true_stmts ← null
+    mut list<value> ∪ none false_stmts ← null
+
+    for from entries let entry {
+        let SwitchIntTargets step ← apply_inline_bool_entry(entry, true_stmts, false_stmts, typed_id, source)
+
+        if step.error ≢ null then return step
+
+        true_stmts ← step.true_stmts
+        false_stmts ← step.false_stmts
+    }
+
+    return fill_inline_fallback(true_stmts, false_stmts, otherwise_val, typed_id, source)
+}
+
+fn parse_switch_int_spec(value si_val, string typed_id, diagnostic.SourceLocation ∪ none source) → SwitchIntSpec {
+    if si_val ⊨ list<value> {
+        let list<value> parts ↤ si_val ⊥ []
+
+        if parts.length() ≢ 3 {
+            return SwitchIntSpec { op_val ← null, targets_val ← null, otherwise_val ← null, source ← source, error ← lower_diag("unsupported_switch_selector", typed_id, source, "Switch.SwitchInt array payload must be [scrutinee, targets, otherwise]") }
+        }
+
+        return SwitchIntSpec { op_val ← parts[0], targets_val ← parts[1], otherwise_val ← parts[2], source ← source, error ← null }
+    }
+
+    if si_val ⊨ map<string, value> {
+        let value t_a ← value.get(si_val, "targets")
+        let value fb_a ← value.get(si_val, "otherwise")
+        return SwitchIntSpec { op_val ← value.get(si_val, "scrutinee"), targets_val ← when t_a ⊭ none then t_a else value.get(si_val, "branches"), otherwise_val ← when fb_a ⊭ none then fb_a else value.get(si_val, "fallback"), source ← source, error ← null }
+    }
+
+    return SwitchIntSpec { op_val ← null, targets_val ← null, otherwise_val ← null, source ← source, error ← lower_diag("unsupported_switch_selector", typed_id, source, "malformed Switch.SwitchInt payload") }
+}
+
+fn decode_switch_int_payload(mut BranchContext ctx, value si_val, diagnostic.SourceLocation ∪ none source) → SwitchDecodeResult {
+    let SwitchIntSpec spec ← parse_switch_int_spec(si_val, ctx.typed_id, source)
+
+    if spec.error ≢ null then return switch_err(spec.error)
+
+    let ExprResult cond_res ← decode_bool_scrutinee_op(mut ctx, spec.op_val, source)
+
+    if cond_res.error ≢ null then return switch_err(cond_res.error)
+
+    if spec.targets_val ⊭ list<value> {
+        return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "Switch.SwitchInt targets must be a list"))
+    }
+
+    let list<value> entries ↤ spec.targets_val ⊥ []
+    let SwitchIntTargets resolved ← resolve_inline_bool_targets(entries, spec.otherwise_val, ctx.typed_id, source)
+
+    if resolved.error ≢ null or resolved.true_stmts ≡ null or resolved.false_stmts ≡ null {
+        return switch_err(resolved.error ⁇ lower_diag("unsupported_switch_selector", ctx.typed_id, source, "failed to resolve SwitchInt arms"))
+    }
+
+    return SwitchDecodeResult { cond ← cond_res.expr, then_raw ← resolved.true_stmts, else_raw ← resolved.false_stmts, error ← null }
+}
+
+fn decode_switch(mut BranchContext ctx, value sw_val, diagnostic.SourceLocation ∪ none source) → SwitchDecodeResult {
+    let value raw ← unwrap_untagged(sw_val)
+
+    if raw ⊭ map<string, value> {
+        return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "Switch payload must be an object"))
+    }
+
+    let value if_val ← value.get(raw, "If")
+
+    if if_val ⊭ none then return decode_if_switch(mut ctx, if_val, source)
+
+    let value si_val ← value.get(raw, "SwitchInt")
+
+    if si_val ⊭ none then return decode_switch_int_payload(mut ctx, si_val, source)
+
+    if value.get(raw, "Match") ⊭ none {
+        return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "enum/discriminant Match switch is not supported in bool branch lowering"))
+    }
+
+    if value.get(raw, "data") ⊭ none and value.get(raw, "branches") ⊭ none {
+        return decode_charon_switch(mut ctx, raw, source)
+    }
+
+    let string ∪ none skey ← first_map_key(raw)
+    return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "unsupported Switch encoding `§`"(skey ⁇ "unknown")))
+}
+
+fn resolve_assign_target(BranchContext ctx, value place_val, diagnostic.SourceLocation ∪ none source) → LhsResult {
+    let PlaceResult lhs_pl ← decode_place_local(place_val, ctx.typed_id, source)
+
+    if lhs_pl.error ≢ null then return LhsResult { state ← null, error ← lhs_pl.error }
+
+    let int ∪ none lhs_id ← lhs_pl.local_id
+
+    if lhs_id ≡ null {
+        return LhsResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot id") }
+    }
+
+    let LocalState ∪ none lhs_st ← lookup_local_state(ctx, lhs_id)
+
+    if lhs_st ≡ null {
+        return LhsResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "destination local slot `§` is out of range"(lhs_id)) }
+    }
+
+    let lower_scalar.ScalarType ∪ none lhs_pty ← lhs_pl.ty
+
+    if lhs_pty ≢ null and lhs_pty.name ≢ lhs_st.ty.name {
+        return LhsResult { state ← null, error ← lower_diag("incompatible_type", ctx.typed_id, source, "destination place type `§` does not match local slot `§` type `§`"(lhs_pty.name, lhs_id, lhs_st.ty.name)) }
+    }
+
+    return LhsResult { state ← lhs_st, error ← null }
+}
+
+fn lower_assign_stmt(mut BranchContext ctx, value assign_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if assign_val ⊭ list<value> {
+        return lower_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must be a [place, rvalue] pair")
+    }
+
+    let list<value> pair ↤ assign_val ⊥ []
+
+    if pair.length() ≢ 2 {
+        return lower_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must have exactly 2 elements")
+    }
+
+    let LhsResult target ← resolve_assign_target(ctx, pair[0], source)
+
+    if target.error ≢ null then return target.error
+
+    let LocalState ∪ none lhs_st ← target.state
+
+    if lhs_st ≡ null {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot")
+    }
+
+    let ExprResult rhs_res ← decode_rvalue(mut ctx, pair[1], source)
+
+    if rhs_res.error ≢ null then return rhs_res.error
+
+    let BranchExpr ∪ none rhs ← rhs_res.expr
+
+    if rhs ≡ null {
+        return lower_diag("unsupported_rvalue", ctx.typed_id, source, "missing lowered rvalue")
+    }
+
+    if rhs.ty.name ≢ lhs_st.ty.name {
+        return lower_diag("incompatible_type", ctx.typed_id, source, "cannot assign value of type `§` to local slot `§` of type `§`"(rhs.ty.name, lhs_st.local_id, lhs_st.ty.name))
+    }
+
+    if lhs_st.life ≡ "dead" {
+        return lower_diag("dead_local_write", ctx.typed_id, source, "write to dead local slot `§` after StorageDead without StorageLive"(lhs_st.local_id))
+    }
+
+    set_local_state(mut ctx, lhs_st.local_id, "init", true, lhs_st.is_read)
+    ctx.stmts.append(BranchStmt { kind ← "assign", target_local_id ← lhs_st.local_id, target_name ← lhs_st.faber_name, rhs ← rhs, return_ty ← null, return_name ← null, cond ← null, then_stmts ← [], else_stmts ← [] })
+    return null
+}
+
+fn lower_storage_marker(mut BranchContext ctx, value local_id_val, string next_life, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if local_id_val ⊭ int {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "storage marker local id must be an integer")
+    }
+
+    let int lid ← local_id_val ↦ int ⊥ -1
+    let LocalState ∪ none st ← lookup_local_state(ctx, lid)
+
+    if st ≡ null {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "storage marker references out-of-range local slot `§`"(lid))
+    }
+
+    set_local_state(mut ctx, lid, next_life, st.is_assigned, st.is_read)
+    return null
+}
+
+fn lower_return_stmt(mut BranchContext ctx, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if ctx.return_ty.name ≡ lower_scalar.TY_VOID {
+        ctx.returned ← true
+        ctx.stmts.append(BranchStmt { kind ← "return", target_local_id ← null, target_name ← null, rhs ← null, return_ty ← ctx.return_ty, return_name ← null, cond ← null, then_stmts ← [], else_stmts ← [] })
+        return null
+    }
+
+    let LocalState ∪ none ret_st ← lookup_local_state(ctx, 0)
+
+    if ret_st ≡ null {
+        return lower_diag("bad_local_slot", ctx.typed_id, source, "missing return slot 0")
+    }
+
+    if ret_st.life ≢ "init" {
+        let string reason ← read_reason_for_life(ret_st.life)
+        return lower_diag(reason, ctx.typed_id, source, "return without initializing slot 0 (state: §)"(ret_st.life))
+    }
+
+    set_local_state(mut ctx, 0, ret_st.life, ret_st.is_assigned, true)
+    ctx.returned ← true
+    ctx.stmts.append(BranchStmt { kind ← "return", target_local_id ← 0, target_name ← null, rhs ← null, return_ty ← ctx.return_ty, return_name ← ret_st.faber_name, cond ← null, then_stmts ← [], else_stmts ← [] })
+    return null
+}
+
+fn lower_arm_stmts(BranchContext base_ctx, list<value> raw_stmts) → ArmLowerResult {
+    mut BranchContext arm_ctx ← clone_context(base_ctx)
+
+    for from raw_stmts let child {
+        let diagnostic.Diagnostic ∪ none err ← lower_statement(mut arm_ctx, child)
+
+        if err ≢ null {
+            return ArmLowerResult { stmts ← [], states ← empty, returned ← false, error ← err }
+        }
+    }
+
+    return ArmLowerResult { stmts ← arm_ctx.stmts, states ← arm_ctx.states, returned ← arm_ctx.returned, error ← null }
+}
+
+fn lower_switch_stmt(mut BranchContext ctx, value sw_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let SwitchDecodeResult dec ← decode_switch(mut ctx, sw_val, source)
+
+    if dec.error ≢ null then return dec.error
+
+    let BranchExpr ∪ none cond ← dec.cond
+
+    if cond ≡ null {
+        return lower_diag("unsupported_switch_selector", ctx.typed_id, source, "missing switch condition expression")
+    }
+
+    let ArmLowerResult then_res ← lower_arm_stmts(ctx, dec.then_raw)
+
+    if then_res.error ≢ null then return then_res.error
+
+    let ArmLowerResult else_res ← lower_arm_stmts(ctx, dec.else_raw)
+
+    if else_res.error ≢ null then return else_res.error
+
+    merge_branch_states(mut ctx, then_res.states, then_res.returned, else_res.states, else_res.returned)
+
+    if then_res.stmts.length() ≻ 0 or else_res.stmts.length() ≻ 0 {
+        ctx.stmts.append(BranchStmt { kind ← "if", target_local_id ← null, target_name ← null, rhs ← null, return_ty ← null, return_name ← null, cond ← cond, then_stmts ← then_res.stmts, else_stmts ← else_res.stmts })
+    }
+
+    return null
+}
+
+fn lower_string_stmt(mut BranchContext ctx, string ks, diagnostic.SourceLocation ∪ none loc) → diagnostic.Diagnostic ∪ none {
+    if ks ≡ "Nop" then return null
+
+    if ks ≡ "Return" {
+        if ctx.returned {
+            return lower_diag("statement_after_return", ctx.typed_id, loc, "duplicate Return statement after function already returned")
+        }
+
+        return lower_return_stmt(mut ctx, loc)
+    }
+
+    return lower_diag("unsupported_statement", ctx.typed_id, loc, "unsupported statement `§`"(ks))
+}
+
+fn lower_map_stmt(mut BranchContext ctx, value kind_val, diagnostic.SourceLocation ∪ none loc) → diagnostic.Diagnostic ∪ none {
+    let value seq_val ← value.get(kind_val, "Sequence")
+
+    if seq_val ⊭ none then return lower_sequence(mut ctx, seq_val, loc)
+
+    let value dead_val ← value.get(kind_val, "StorageDead")
+
+    if dead_val ⊭ none then return lower_storage_marker(mut ctx, dead_val, "dead", loc)
+
+    if ctx.returned {
+        let string ∪ none k ← first_map_key(kind_val)
+        return lower_diag("statement_after_return", ctx.typed_id, loc, "statement `§` is unreachable after Return"(k ⁇ "unknown"))
+    }
+
+    let value live_val ← value.get(kind_val, "StorageLive")
+
+    if live_val ⊭ none then return lower_storage_marker(mut ctx, live_val, "live", loc)
+
+    let value assign_val ← value.get(kind_val, "Assign")
+
+    if assign_val ⊭ none then return lower_assign_stmt(mut ctx, assign_val, loc)
+
+    let value sw_val ← value.get(kind_val, "Switch")
+
+    if sw_val ⊭ none then return lower_switch_stmt(mut ctx, sw_val, loc)
+
+    let string ∪ none k ← first_map_key(kind_val)
+    return lower_diag("unsupported_statement", ctx.typed_id, loc, "unsupported statement kind `§`"(k ⁇ "unknown"))
+}
+
+fn lower_statement(mut BranchContext ctx, value stmt_val) → diagnostic.Diagnostic ∪ none {
+    if stmt_val ⊭ map<string, value> {
+        return lower_diag("unsupported_statement", ctx.typed_id, ctx.fn_source, "statement must be an object")
+    }
+
+    let diagnostic.SourceLocation ∪ none loc ← lower_scalar.extract_source_location(stmt_val, ctx.files) ⁇ ctx.fn_source
+    let value kind_val ← value.get(stmt_val, "kind")
+
+    if kind_val ⊨ string {
+        return lower_string_stmt(mut ctx, kind_val ↦ string ⊥ "", loc)
+    }
+
+    if kind_val ⊭ map<string, value> {
+        return lower_diag("unsupported_statement", ctx.typed_id, loc, "missing statement kind")
+    }
+
+    return lower_map_stmt(mut ctx, kind_val, loc)
+}
+
+fn lower_sequence(mut BranchContext ctx, value seq_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let list<value> ∪ none items ← extract_block_stmts(seq_val)
+
+    if items ≡ null {
+        return lower_diag("unsupported_statement", ctx.typed_id, source, "malformed Sequence statement")
+    }
+
+    for from items let child {
+        let diagnostic.Diagnostic ∪ none err ← lower_statement(mut ctx, child)
+
+        if err ≢ null then return err
+    }
+
+    return null
+}
+
+fn decode_sig_inputs(value sig_val, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ list<lower_scalar.ScalarType> {
+    let value inputs_val ← value.get(sig_val, "inputs")
+
+    if inputs_val ⊭ list<value> {
+        return lower_diag("invalid_signature", typed_id, fn_source, "function signature is missing `inputs` list")
+    }
+
+    let list<value> raw_inputs ↤ inputs_val ⊥ []
+    mut list<lower_scalar.ScalarType> out ← []
+
+    for from raw_inputs let inp {
+        let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_scalar_type(inp, typed_id, fn_source)
+
+        if dec.error ≢ null then return dec.error
+
+        let lower_scalar.ScalarType ∪ none ty ← dec.ty
+
+        if ty ≢ null {
+            out.append(ty)
+        }
+    }
+
+    return out
+}
+
+fn pad_sort_id(int n) → string {
+    let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
+    mut string zeros ← ""
+
+    for exclusive 20 - digits.length() {
+        zeros ← zeros + "0"
+    }
+
+    return "§§"(zeros, digits)
+}
+
+fn local_role_for(int lid, int arg_count) → string {
+    if lid ≡ 0 then return naming.ROLE_RETURN
+
+    if lid ≽ 1 and lid ≼ arg_count then return naming.ROLE_PARAM
+
+    return naming.ROLE_LOCAL
+}
+
+fn check_local_sig_type(int lid, lower_scalar.ScalarType ty, int arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    if lid ≡ 0 and ty.name ≢ sig_output.name {
+        return lower_diag("incompatible_type", typed_id, fn_source, "return slot 0 type `§` does not match signature output `§`"(ty.name, sig_output.name))
+    }
+
+    if lid ≽ 1 and lid ≼ arg_count and ty.name ≢ sig_inputs[lid - 1].name {
+        return lower_diag("incompatible_type", typed_id, fn_source, "parameter slot `§` type `§` does not match signature input `§`"(lid, ty.name, sig_inputs[lid - 1].name))
+    }
+
+    return null
+}
+
+fn register_local_entry(int lid, lower_scalar.ScalarType ty, int arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+    let string ∪ none fname ← naming.lookup_local_name(body_names, lid)
+
+    if fname ≡ null {
+        return lower_diag("missing_local_name", typed_id, fn_source, "name table is missing entry for local slot `§`"(lid))
+    }
+
+    let string role ← local_role_for(lid, arg_count)
+    let bool is_param ← lid ≽ 1 and lid ≼ arg_count
+    let string init_life ← when is_param then "init" else "uninit"
+    states["§"(lid)] ← LocalState { local_id ← lid, faber_name ← fname, role ← role, ty ← ty, life ← init_life, is_assigned ← is_param, is_read ← false }
+    ids.append(lid)
+    return null
+}
+
+fn validate_and_register_local(value item, int pos, int arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+    if item ⊭ map<string, value> {
+        return lower_diag("bad_local_slot", typed_id, fn_source, "local entry at position § is not an object"(pos))
+    }
+
+    let value idx_val ← value.get(item, "index")
+    let int lid ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+
+    if lid ≺ 0 or states.has("§"(lid)) {
+        return lower_diag("bad_local_slot", typed_id, fn_source, "invalid or duplicate local slot id `§`"(lid))
+    }
+
+    let value ty_val ← value.get(item, "ty")
+    let lower_scalar.ScalarTypeResult dec ← when lid ≡ 0 then lower_scalar.decode_return_type(ty_val, typed_id, fn_source) else lower_scalar.decode_scalar_type(ty_val, typed_id, fn_source)
+
+    if dec.error ≢ null then return dec.error
+
+    let lower_scalar.ScalarType ∪ none ty ← dec.ty
+
+    if ty ≡ null {
+        return lower_diag("unsupported_type", typed_id, fn_source, "failed to decode type for local slot `§`"(lid))
+    }
+
+    let diagnostic.Diagnostic ∪ none mismatch ← check_local_sig_type(lid, ty, arg_count, sig_inputs, sig_output, typed_id, fn_source)
+
+    if mismatch ≢ null then return mismatch
+
+    return register_local_entry(lid, ty, arg_count, body_names, typed_id, fn_source, mut states, mut ids)
+}
+
+fn verify_required_slots(map<string, LocalState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    if ¬ states.has("0") {
+        return lower_diag("bad_local_slot", typed_id, fn_source, "locals table is missing return slot 0")
+    }
+
+    mut int p ← 1
+
+    for ∞ while p ≼ arg_count {
+        if ¬ states.has("§"(p)) {
+            return lower_diag("bad_local_slot", typed_id, fn_source, "locals table is missing parameter slot `§`"(p))
+        }
+
+        p ↑
+    }
+
+    return null
+}
+
+fn init_context_from_body(value ok_val, string typed_id, naming.ItemNameTable item_names, map<string, string> files, diagnostic.SourceLocation ∪ none fn_source, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output) → BodyInitResult {
+    let value struct_val ← value.get(value.get(ok_val, "body"), "Structured")
+
+    if struct_val ⊭ map<string, value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("unsupported_body", typed_id, fn_source, "function does not have a Structured LLBC body") }
+    }
+
+    let value locals_val ← value.get(struct_val, "locals")
+
+    if locals_val ⊭ map<string, value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function body is missing `locals` table") }
+    }
+
+    let int arg_count ← value.get(locals_val, "arg_count") ↦ int ⊥ -1
+
+    if arg_count ≢ sig_inputs.length() {
+        return BodyInitResult { ctx ← null, error ← lower_diag("bad_local_slot", typed_id, fn_source, "locals arg_count (§) does not match signature inputs (§)"(arg_count, sig_inputs.length())) }
+    }
+
+    let value list_val ← value.get(locals_val, "locals")
+
+    if list_val ⊭ list<value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function `locals.locals` must be a list") }
+    }
+
+    let list<value> raw_locals ↤ list_val ⊥ []
+    let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, "en")
+    mut map<string, LocalState> states ← empty
+    mut list<int> raw_ids ← []
+    mut int pos ← 0
+
+    for from raw_locals let item {
+        let diagnostic.Diagnostic ∪ none err ← validate_and_register_local(item, pos, arg_count, sig_inputs, sig_output, body_names, typed_id, fn_source, mut states, mut raw_ids)
+
+        if err ≢ null then return BodyInitResult { ctx ← null, error ← err }
+
+        pos ↑
+    }
+
+    let diagnostic.Diagnostic ∪ none slot_err ← verify_required_slots(states, arg_count, typed_id, fn_source)
+
+    if slot_err ≢ null then return BodyInitResult { ctx ← null, error ← slot_err }
+
+    let list<int> sorted_ids ← sort via asc from raw_ids let id {
+        return pad_sort_id(id)
+    }
+    return BodyInitResult { ctx ← BranchContext { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig_output, body_names ← body_names, files ← files, fn_source ← fn_source, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false }, error ← null }
+}
+
+fn init_branch_context(value ok_val, string typed_id, naming.ItemNameTable item_names, map<string, string> files, diagnostic.SourceLocation ∪ none fn_source) → BodyInitResult {
+    let value sig_val ← value.get(ok_val, "signature")
+
+    if sig_val ⊭ map<string, value> {
+        return BodyInitResult { ctx ← null, error ← lower_diag("invalid_signature", typed_id, fn_source, "function is missing `signature` object") }
+    }
+
+    let lower_scalar.ScalarTypeResult out_res ← lower_scalar.decode_return_type(value.get(sig_val, "output"), typed_id, fn_source)
+
+    if out_res.error ≢ null then return BodyInitResult { ctx ← null, error ← out_res.error }
+
+    let lower_scalar.ScalarType ∪ none sig_output ← out_res.ty
+
+    if sig_output ≡ null {
+        return BodyInitResult { ctx ← null, error ← lower_diag("invalid_signature", typed_id, fn_source, "missing signature output type") }
+    }
+
+    let diagnostic.Diagnostic ∪ list<lower_scalar.ScalarType> inp_res ← decode_sig_inputs(sig_val, typed_id, fn_source)
+
+    if inp_res ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic derr ↤ inp_res ⊥ lower_diag("invalid_signature", typed_id, fn_source, "invalid signature inputs")
+        return BodyInitResult { ctx ← null, error ← derr }
+    }
+
+    let list<lower_scalar.ScalarType> sig_inputs ↤ inp_res ⊥ []
+    return init_context_from_body(ok_val, typed_id, item_names, files, fn_source, sig_inputs, sig_output)
+}
+
+fn remap_name(string raw_name, map<string, string> name_remap) → string {
+    if name_remap.has(raw_name) then return name_remap[raw_name]
+
+    return raw_name
+}
+
+fn pick_mut_shadow_name(string base_name, mut map<string, bool> used) → string {
+    mut string cand ← "mut_" + base_name
+    mut int attempt ← 1
+
+    for ∞ while used.has(cand) {
+        cand ← "mut_§_§"(base_name, attempt)
+        attempt ↑
+    }
+
+    used[cand] ← true
+    return cand
+}
+
+fn collect_mutated_params_in_stmts(list<BranchStmt> stmts, map<string, int> param_ids, mut map<string, bool> mutated) → void {
+    for from stmts let st {
+        if st.kind ≡ "assign" and st.target_local_id ≢ null {
+            let string key ← "§"(st.target_local_id)
+
+            if param_ids.has(key) {
+                mutated[key] ← true
+            }
+        }
+        elif st.kind ≡ "if" {
+            collect_mutated_params_in_stmts(st.then_stmts, param_ids, mut mutated)
+            collect_mutated_params_in_stmts(st.else_stmts, param_ids, mut mutated)
+        }
+    }
+}
+
+fn collect_mutated_params(BranchFn func) → map<string, bool> {
+    mut map<string, int> param_ids ← empty
+
+    for from func.params let p {
+        param_ids["§"(p.local_id)] ← 1
+    }
+
+    mut map<string, bool> mutated ← empty
+    collect_mutated_params_in_stmts(func.stmts, param_ids, mut mutated)
+    return mutated
+}
+
+fn render_cmp_expr(BranchExpr expr, map<string, string> name_remap) → string {
+    let BranchExpr ∪ none lhs ← expr.left
+    let BranchExpr ∪ none rhs ← expr.right
+    let string glyph ← comparison_glyph(expr.op ⁇ "") ⁇ "≡"
+
+    if lhs ≢ null and rhs ≢ null {
+        return "§ § §"(render_branch_expr(lhs, name_remap), glyph, render_branch_expr(rhs, name_remap))
+    }
+
+    return "false"
+}
+
+@ public
+fn render_branch_expr(BranchExpr expr, map<string, string> name_remap) → string {
+    if expr.kind ≡ "const" then return expr.literal ⁇ "0"
+
+    if expr.kind ≡ "copy" or expr.kind ≡ "move" then return remap_name(expr.source_name ⁇ "", name_remap)
+
+    if expr.kind ≡ "unary_not" {
+        let BranchExpr ∪ none inner ← expr.left
+        return when inner ≢ null then render_negated_expr(inner, name_remap) else "false"
+    }
+
+    if expr.kind ≡ "cmp" then return render_cmp_expr(expr, name_remap)
+
+    return "false"
+}
+
+@ public
+fn render_negated_expr(BranchExpr expr, map<string, string> name_remap) → string {
+    if expr.kind ≡ "const" {
+        let string lit ← expr.literal ⁇ "false"
+        return when lit ≡ "true" then "false" else "true"
+    }
+
+    if expr.kind ≡ "unary_not" {
+        let BranchExpr ∪ none inner ← expr.left
+
+        if inner ≢ null then return render_branch_expr(inner, name_remap)
+
+        return "true"
+    }
+
+    if expr.kind ≡ "cmp" {
+        let BranchExpr ∪ none lhs ← expr.left
+        let BranchExpr ∪ none rhs ← expr.right
+        let string ∪ none neg_op ← negate_comparison_op(expr.op ⁇ "")
+        let string ∪ none neg_glyph ← when neg_op ≢ null then comparison_glyph(neg_op) else null
+
+        if lhs ≢ null and rhs ≢ null and neg_glyph ≢ null {
+            return "§ § §"(render_branch_expr(lhs, name_remap), neg_glyph, render_branch_expr(rhs, name_remap))
+        }
+    }
+
+    return "¬ §"(render_branch_expr(expr, name_remap))
+}
+
+fn render_if_stmt(BranchStmt st, string indent, map<string, string> name_remap) → list<string> {
+    mut list<string> out ← []
+    let BranchExpr ∪ none cond ← st.cond
+
+    if cond ≡ null then return out
+
+    let string inner_indent ← indent + "    "
+    let bool has_then ← st.then_stmts.length() ≻ 0
+    let bool has_else ← st.else_stmts.length() ≻ 0
+
+    if has_then and has_else {
+        out.append("§if § {"(indent, render_branch_expr(cond, name_remap)))
+
+        for from render_stmt_list(st.then_stmts, inner_indent, false, name_remap) let line {
+            out.append(line)
+        }
+
+        out.append("§}"(indent))
+        out.append("§else {"(indent))
+
+        for from render_stmt_list(st.else_stmts, inner_indent, false, name_remap) let line {
+            out.append(line)
+        }
+
+        out.append("§}"(indent))
+        return out
+    }
+
+    if has_then {
+        out.append("§if § {"(indent, render_branch_expr(cond, name_remap)))
+
+        for from render_stmt_list(st.then_stmts, inner_indent, false, name_remap) let line {
+            out.append(line)
+        }
+
+        out.append("§}"(indent))
+        return out
+    }
+
+    if has_else {
+        out.append("§if § {"(indent, render_negated_expr(cond, name_remap)))
+
+        for from render_stmt_list(st.else_stmts, inner_indent, false, name_remap) let line {
+            out.append(line)
+        }
+
+        out.append("§}"(indent))
+        return out
+    }
+
+    return out
+}
+
+fn render_simple_stmt(BranchStmt st, string indent, map<string, string> name_remap) → string {
+    if st.kind ≡ "return" {
+        if st.return_ty ≢ null and st.return_ty.name ≡ lower_scalar.TY_VOID {
+            return "§return"(indent)
+        }
+
+        return "§return §"(indent, remap_name(st.return_name ⁇ "ret_0", name_remap))
+    }
+
+    let string dst ← remap_name(st.target_name ⁇ "ret_0", name_remap)
+    let BranchExpr ∪ none rhs ← st.rhs
+
+    if rhs ≡ null then return "§pass"(indent)
+
+    return "§§ ← §"(indent, dst, render_branch_expr(rhs, name_remap))
+}
+
+@ public
+fn render_stmt_list(list<BranchStmt> stmts, string indent, bool has_prev, map<string, string> name_remap) → list<string> {
+    mut list<string> out ← []
+    mut bool emitted_any ← has_prev
+    mut bool prev_was_block ← false
+
+    for from stmts let st {
+        let bool is_block ← st.kind ≡ "if"
+
+        if is_block {
+            let list<string> blk ← render_if_stmt(st, indent, name_remap)
+
+            if blk.length() ≻ 0 {
+                if emitted_any {
+                    out.append("")
+                }
+
+                for from blk let line {
+                    out.append(line)
+                }
+
+                emitted_any ← true
+                prev_was_block ← true
+            }
+        }
+        else {
+            if prev_was_block {
+                out.append("")
+            }
+
+            out.append(render_simple_stmt(st, indent, name_remap))
+            emitted_any ← true
+            prev_was_block ← false
+        }
+    }
+
+    return out
+}
+
+fn build_branch_fn(BranchContext ctx, string faber_name, bool is_public) → BranchFn {
+    mut list<BranchLocal> params ← []
+    mut list<BranchLocal> locals ← []
+
+    for from ctx.local_order let lid {
+        let LocalState st ← ctx.states["§"(lid)]
+        let naming.LocalNameEntry ∪ none entry ← when ctx.body_names.by_local_id.has("§"(lid)) then ctx.body_names.by_local_id["§"(lid)] else null
+        let string role ← when entry ≢ null then entry.role else st.role
+        let BranchLocal rec ← BranchLocal { local_id ← st.local_id, faber_name ← st.faber_name, role ← role, ty ← st.ty, is_assigned ← st.is_assigned, is_read ← st.is_read }
+
+        if lid ≽ 1 and lid ≼ ctx.arg_count {
+            params.append(rec)
+        }
+        else {
+            locals.append(rec)
+        }
+    }
+
+    let string ∪ none ret_slot_name ← when ctx.return_ty.name ≡ lower_scalar.TY_VOID then null else ctx.states["0"].faber_name
+    return BranchFn { typed_id ← ctx.typed_id, faber_name ← faber_name, is_public ← is_public, params ← params, locals ← locals, return_ty ← ctx.return_ty, return_slot_name ← ret_slot_name, stmts ← ctx.stmts, body_names ← ctx.body_names }
+}
+
+@ public
+fn render_branch_function(BranchFn func) → string {
+    mut list<string> param_parts ← []
+    mut map<string, bool> used_names ← empty
+
+    for from func.params let p {
+        param_parts.append("§ §"(p.ty.name, p.faber_name))
+        used_names[p.faber_name] ← true
+    }
+
+    for from func.locals let l {
+        used_names[l.faber_name] ← true
+    }
+
+    let map<string, bool> mutated_params ← collect_mutated_params(func)
+    mut list<string> lines ← []
+
+    if func.is_public {
+        lines.append("@ public")
+    }
+
+    lines.append("fn §(§) → § {"(func.faber_name, param_parts.join(", "), func.return_ty.name))
+    mut map<string, string> name_remap ← empty
+    mut bool has_decls ← false
+
+    for from func.params let p {
+        if mutated_params.has("§"(p.local_id)) {
+            let string shadow ← pick_mut_shadow_name(p.faber_name, mut used_names)
+            name_remap[p.faber_name] ← shadow
+            lines.append("    mut § § ← §"(p.ty.name, shadow, p.faber_name))
+            has_decls ← true
+        }
+    }
+
+    for from func.locals let l {
+        if l.ty.name ≢ lower_scalar.TY_VOID and (l.is_assigned or l.is_read) {
+            lines.append("    mut § §"(l.ty.name, l.faber_name))
+            has_decls ← true
+        }
+    }
+
+    for from render_stmt_list(func.stmts, "    ", has_decls, name_remap) let line {
+        lines.append(line)
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn render_branch_module(list<BranchFn> funcs) → string {
+    mut list<string> blocks ← []
+
+    for from funcs let f {
+        blocks.append(render_branch_function(f))
+    }
+
+    let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵»
+
+    if blocks.length() ≡ 0 then return header
+
+    return "§§\n"(header, blocks.join("\n\n"))
+}
+
+fn lower_body_block(mut BranchContext ctx, value ok_val, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    let value body_block ← value.get(value.get(value.get(ok_val, "body"), "Structured"), "body")
+
+    if body_block ⊭ map<string, value> {
+        return lower_diag("missing_body", ctx.typed_id, fn_source, "structured function body block is missing")
+    }
+
+    let list<value> ∪ none stmts ← extract_block_stmts(body_block)
+
+    if stmts ≡ null {
+        return lower_diag("missing_body", ctx.typed_id, fn_source, "structured body is missing `statements` list")
+    }
+
+    for from stmts let st {
+        let diagnostic.Diagnostic ∪ none serr ← lower_statement(mut ctx, st)
+
+        if serr ≢ null then return serr
+    }
+
+    if ¬ ctx.returned {
+        return lower_diag("missing_return", ctx.typed_id, fn_source, "function ended without returning on all paths")
+    }
+
+    return null
+}
+
+@ public
+fn lower_branch_function(value llbc_root, index.DeclIndex decl_index, naming.ItemNameTable item_names, string fun_typed_id, bool is_public) → BranchLowerResult {
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fun_typed_id)
+
+    if entry ≡ null or entry.kind ≢ index.KIND_FUN or entry.status ≢ "ok" {
+        return branch_fail(lower_diag("unavailable_function", fun_typed_id, null, "function `§` is missing or unavailable in declaration index"(fun_typed_id)))
+    }
+
+    let string ∪ none faber_name ← naming.lookup_item_name(item_names, fun_typed_id)
+
+    if faber_name ≡ null {
+        return branch_fail(lower_diag("missing_item_name", fun_typed_id, null, "item name table has no entry for `§`"(fun_typed_id)))
+    }
+
+    let value ∪ none ok_val ← find_fun_decl_obj(llbc_root, entry)
+
+    if ok_val ≡ null {
+        return branch_fail(lower_diag("missing_fun_decl", fun_typed_id, null, "could not locate LLBC declaration payload for `§`"(fun_typed_id)))
+    }
+
+    let map<string, string> files ← build_file_name_map(value.get(llbc_root, "translated"))
+    let diagnostic.SourceLocation ∪ none fn_source ← lower_scalar.extract_source_location(value.get(ok_val, "item_meta"), files)
+    let BodyInitResult init_res ← init_branch_context(ok_val, fun_typed_id, item_names, files, fn_source)
+
+    if init_res.error ≢ null then return branch_fail(init_res.error)
+
+    let BranchContext ∪ none ctx_opt ← init_res.ctx
+
+    if ctx_opt ≡ null {
+        return branch_fail(lower_diag("internal_error", fun_typed_id, fn_source, "failed to initialize branch lowering context"))
+    }
+
+    mut BranchContext ctx ← copy ctx_opt
+    let diagnostic.Diagnostic ∪ none berr ← lower_body_block(mut ctx, ok_val, fn_source)
+
+    if berr ≢ null then return branch_fail(berr)
+
+    let BranchFn lowered ← build_branch_fn(ctx, faber_name, is_public)
+    let string source_out ← render_branch_function(lowered)
+    return BranchLowerResult { ok ← true, func ← lowered, faber_source ← source_out, body_names ← ctx.body_names, error ← null }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+fn lower_single(string raw, string fun_id) → BranchLowerResult {
+    let value root ← parse_doc(raw)
+    let index.DeclIndex idx ← index.build_index(root)
+    let naming.ItemNameTable names ← naming.allocate_item_names(idx, [fun_id], "en")
+    return lower_branch_function(root, idx, names, fun_id, true)
+}
+
+describe "comparison glyphs and negation helpers" {
+    test "maps all six comparison ops and their exact negations" {
+        assert (comparison_glyph("Eq") ⁇ "") ≡ "≡"
+        assert (comparison_glyph("Ne") ⁇ "") ≡ "≢"
+        assert (comparison_glyph("Lt") ⁇ "") ≡ "≺"
+        assert (comparison_glyph("Le") ⁇ "") ≡ "≼"
+        assert (comparison_glyph("Gt") ⁇ "") ≡ "≻"
+        assert (comparison_glyph("Ge") ⁇ "") ≡ "≽"
+        assert comparison_glyph("Add") ⊨ none
+        assert (negate_comparison_op("Eq") ⁇ "") ≡ "Ne"
+        assert (negate_comparison_op("Ne") ⁇ "") ≡ "Eq"
+        assert (negate_comparison_op("Lt") ⁇ "") ≡ "Ge"
+        assert (negate_comparison_op("Le") ⁇ "") ≡ "Gt"
+        assert (negate_comparison_op("Gt") ⁇ "") ≡ "Le"
+        assert (negate_comparison_op("Ge") ⁇ "") ≡ "Lt"
+        assert negate_comparison_op("Add") ⊨ none
+    }
+
+    test "simplifies negated comparisons, double negation, and bool constants" {
+        let lower_scalar.ScalarType i32_ty ← lower_scalar.ScalarType { name ← "i32", kind ← "signed", bits ← 32 }
+        let lower_scalar.ScalarType bool_ty ← lower_scalar.ScalarType { name ← "bool", kind ← "bool", bits ← 1 }
+        let BranchExpr a ← BranchExpr { kind ← "copy", ty ← i32_ty, literal ← null, source_local_id ← 1, source_name ← "a", op ← null, left ← null, right ← null }
+        let BranchExpr b ← BranchExpr { kind ← "copy", ty ← i32_ty, literal ← null, source_local_id ← 2, source_name ← "b", op ← null, left ← null, right ← null }
+        let BranchExpr eq_ab ← BranchExpr { kind ← "cmp", ty ← bool_ty, literal ← null, source_local_id ← null, source_name ← null, op ← "Eq", left ← a, right ← b }
+        let BranchExpr not_eq ← BranchExpr { kind ← "unary_not", ty ← bool_ty, literal ← null, source_local_id ← null, source_name ← null, op ← "Not", left ← eq_ab, right ← null }
+        let BranchExpr not_not_eq ← BranchExpr { kind ← "unary_not", ty ← bool_ty, literal ← null, source_local_id ← null, source_name ← null, op ← "Not", left ← not_eq, right ← null }
+        let BranchExpr c_true ← BranchExpr { kind ← "const", ty ← bool_ty, literal ← "true", source_local_id ← null, source_name ← null, op ← null, left ← null, right ← null }
+        let map<string, string> no_remap ← empty
+        assert render_branch_expr(eq_ab, no_remap) ≡ "a ≡ b"
+        assert render_negated_expr(eq_ab, no_remap) ≡ "a ≢ b"
+        assert render_branch_expr(not_eq, no_remap) ≡ "a ≢ b"
+        assert render_branch_expr(not_not_eq, no_remap) ≡ "a ≡ b"
+        assert render_negated_expr(c_true, no_remap) ≡ "false"
+    }
+}
+
+describe "boolean branch lowering" {
+    test "handles empty then arm by inverting condition without empty if" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {
+        "def_id": 0,
+        "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["inv_if", 0]}, "parent": null}}},
+        "signature": {"inputs": [{"Untagged": {"Scalar": "Bool"}}, {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+        "generics": {},
+        "body": {"Structured": {
+          "locals": {
+            "arg_count": 2,
+            "locals": [
+              {"index": 0, "name": null, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+              {"index": 1, "name": "flag", "ty": {"Untagged": {"Scalar": "Bool"}}},
+              {"index": 2, "name": "x", "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}
+            ]
+          },
+          "body": {"statements": [
+            {"id": 0, "kind": {"StorageLive": 0}},
+            {"id": 1, "kind": {"Switch": {
+              "data": {
+                "branches": [[{"Untagged": {"kind": {"Bool": false}, "ty": {"Untagged": {"Scalar": "Bool"}}}}, 1]],
+                "fallback": 0,
+                "scrutinee": {"Value": {"Move": {"kind": {"Local": 1}, "ty": {"Untagged": {"Scalar": "Bool"}}}}}
+              },
+              "branches": [
+                {"id": 2, "statements": []},
+                {"id": 3, "statements": [
+                  {"id": 4, "kind": {"Assign": [{"kind": {"Local": 0}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"Use": [{"Const": {"Untagged": {"kind": {"Integer": {"Signed": ["I32", "99"]}}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}}}, "Yes"]}]}},
+                  {"id": 5, "kind": "Return"}
+                ]}
+              ]
+            }}},
+            {"id": 6, "kind": {"Assign": [{"kind": {"Local": 0}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"Use": [{"Copy": [{"kind": {"Local": 2}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {}]}, "Yes"]}]}},
+            {"id": 7, "kind": "Return"}
+          ]}
+        }}
+      }}
+    ]
+  }
+}»
+        let BranchLowerResult res ← lower_single(raw, "fun:0")
+        assert res.ok
+        assert res.error ⊨ none
+        assert res.faber_source ≡ «@ public↵fn inv_if(bool flag, i32 x) → i32 {↵    mut i32 ret_0↵↵    if ¬ flag {↵        ret_0 ← 99↵        return ret_0↵    }↵↵    ret_0 ← x↵    return ret_0↵}»
+    }
+
+    test "fails closed on unsupported switch selector and uninitialized join read" {
+        let string match_raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {
+        "def_id": 0,
+        "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["bad_match", 0]}, "parent": null}}},
+        "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+        "generics": {},
+        "body": {"Structured": {
+          "locals": {"arg_count": 0, "locals": [{"index": 0, "name": null, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}]},
+          "body": {"statements": [
+            {"id": 0, "kind": {"Switch": {"Match": []}}},
+            {"id": 1, "kind": "Return"}
+          ]}
+        }}
+      }}
+    ]
+  }
+}»
+        let BranchLowerResult mres ← lower_single(match_raw, "fun:0")
+        assert ¬ mres.ok
+        assert mres.error ≢ null
+
+        if mres.error ≢ null {
+            assert mres.error.stage ≡ STAGE_LOWER
+            assert mres.error.reason ≡ "unsupported_switch_selector"
+        }
+
+        let string join_raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {
+        "def_id": 0,
+        "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["bad_join", 0]}, "parent": null}}},
+        "signature": {"inputs": [{"Untagged": {"Scalar": "Bool"}}], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+        "generics": {},
+        "body": {"Structured": {
+          "locals": {
+            "arg_count": 1,
+            "locals": [
+              {"index": 0, "name": null, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+              {"index": 1, "name": "cond", "ty": {"Untagged": {"Scalar": "Bool"}}},
+              {"index": 2, "name": "val", "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}
+            ]
+          },
+          "body": {"statements": [
+            {"id": 0, "kind": {"StorageLive": 0}},
+            {"id": 1, "kind": {"StorageLive": 2}},
+            {"id": 2, "kind": {"Switch": {
+              "If": [
+                {"Copy": [{"kind": {"Local": 1}, "ty": {"Untagged": {"Scalar": "Bool"}}}, {}]},
+                [{"id": 3, "kind": {"Assign": [{"kind": {"Local": 2}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"Use": [{"Const": {"Untagged": {"kind": {"Integer": {"Signed": ["I32", "7"]}}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}}}, "Yes"]}]}}],
+                []
+              ]
+            }}},
+            {"id": 4, "kind": {"Assign": [{"kind": {"Local": 0}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"Use": [{"Copy": [{"kind": {"Local": 2}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {}]}, "Yes"]}]}},
+            {"id": 5, "kind": "Return"}
+          ]}
+        }}
+      }}
+    ]
+  }
+}»
+        let BranchLowerResult jres ← lower_single(join_raw, "fun:0")
+        assert ¬ jres.ok
+        assert jres.error ≢ null
+
+        if jres.error ≢ null {
+            assert jres.error.stage ≡ STAGE_LOWER
+            assert jres.error.reason ≡ "uninitialized_join_read"
+        }
+    }
+}
