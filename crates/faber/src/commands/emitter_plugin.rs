@@ -1431,6 +1431,28 @@ fn emit_with_artifact(
     if runnable {
         caps.check_host_run(package, tier_available)?;
     }
+    let host_isa_triple = if build_dir.is_some() && caps.is_host_linked_object_emitter() {
+        #[cfg(feature = "mir-clif")]
+        {
+            Some(
+                faber_cli::package::host_isa_target_triple().map_err(|diag| {
+                    Failure::new(
+                        faber_cli::exit_status::UNAVAILABLE,
+                        radix::module::diagnostics::render_plain(&diag),
+                    )
+                })?,
+            )
+        }
+        #[cfg(not(feature = "mir-clif"))]
+        {
+            return Err(Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                "host-owned native linking requires the `mir-clif` feature",
+            ));
+        }
+    } else {
+        None
+    };
     let (rational, preflight_package) = if with_tests {
         let pre = preflight_external_input_for_tests(
             target,
@@ -1488,6 +1510,7 @@ fn emit_with_artifact(
     } else {
         None
     };
+    let mut build_stem: Option<String> = None;
     let build_output = if let Some((dir, extension)) = build_dir.zip(extension) {
         let input_path = Path::new(input);
         let package_spec = if package {
@@ -1561,7 +1584,9 @@ fn emit_with_artifact(
             )
         })?;
         let mut output_name = stem.to_os_string();
-        if !extension.is_empty() {
+        if host_isa_triple.is_some() {
+            build_stem = Some(stem.to_string_lossy().into_owned());
+        } else if !extension.is_empty() {
             output_name.push(".");
             output_name.push(extension);
         }
@@ -1587,11 +1612,21 @@ fn emit_with_artifact(
         Some(negotiated) => negotiated.use_bundle_verb,
         None => build_dir.is_some() && caps.package_files_v1 && (package || prior_bundle_owner),
     };
+    // Whole-program LIR packages lower all linked modules into one `+++ sexp lir` document
+    // via the single-document tier-preparation path instead of per-module HIR/MIR transport.
+    let whole_program_lir_package = dispatch_package
+        && !files
+        && caps.input_tiers.iter().any(|r| r.tier == Tier::Lir)
+        && caps
+            .input_tiers
+            .iter()
+            .all(|r| matches!(r.tier, Tier::Lir | Tier::Kir));
     // Racket path inputs can import Norma providers even without a manifest.
     // Preserve the source stem for builds while transporting the resolved graph.
     let per_module_package = (dispatch_package || files || (target == "sexp" && input != "-"))
+        && !whole_program_lir_package
         && caps.input_tiers.iter().any(|r| r.tier != Tier::Kir);
-    phase_counts::set_package_mode(per_module_package);
+    phase_counts::set_package_mode(per_module_package || whole_program_lir_package);
     let verb = radix_codegen_shared::emitter_operation::verb(
         build_dir.is_some(),
         caps.distinct_build_verb,
@@ -2212,6 +2247,9 @@ fn emit_with_artifact(
         command.env_remove("FABER_WASM_FRAGMENT_STATS_FILE");
     }
     command.arg(verb);
+    if let Some(triple) = &host_isa_triple {
+        command.args(["--arch", triple]);
+    }
     if emit_library && caps.supports_emit_library && build_dir.is_none() {
         command.arg("--library");
     }
@@ -2358,6 +2396,29 @@ fn emit_with_artifact(
     }
     if let Some(cache_target) = &cache_target {
         return write_cache_target(cache_target, &stdout).map(|()| EmitArtifact::plain(None));
+    }
+    if let (Some(dir), Some(triple), Some(stem)) =
+        (build_dir, host_isa_triple.as_deref(), build_stem.as_deref())
+    {
+        #[cfg(feature = "mir-clif")]
+        {
+            let executable = faber_cli::package::link_isa_executable(&stdout, dir, stem, triple)
+                .map_err(|diag| {
+                    let status = faber_cli::exit_status::status_for_diagnostic(&diag);
+                    Failure::new(status, radix::module::diagnostics::render_plain(&diag))
+                })?;
+            return Ok(EmitArtifact::plain(Some(executable)));
+        }
+        #[cfg(not(feature = "mir-clif"))]
+        {
+            return Err(Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                format!(
+                    "host-owned native linking for '{stem}' ({triple}) in '{}' requires the `mir-clif` feature",
+                    dir.display()
+                ),
+            ));
+        }
     }
     if let Some(output) = output {
         if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -3040,6 +3101,7 @@ pub(crate) fn dispatch_external_run(
     let label = match target {
         "go" => "Go",
         "python" => "Python",
+        "isa" => "ISA",
         _ => "Swift",
     };
     let diagnostics = &args.diagnostics;

@@ -1354,7 +1354,6 @@ impl<T: Copy> ArenaBuf<T> {
     }
 
     /// Append every element of `items`.
-    #[cfg(test)]
     pub(crate) fn extend_from_slice(&mut self, arena: *const Arena, items: &[T]) {
         if items.is_empty() {
             return;

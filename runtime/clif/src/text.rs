@@ -1571,6 +1571,19 @@ pub unsafe extern "C" fn __faber_clif_v1_text_encode(
     )
 }
 
+/// Encode a UTF-8 text handle directly into a 1 B/byte [`crate::packed_byte_list::PackedByteList`].
+///
+/// # Safety
+///
+/// `text` is a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_encode_packed(
+    arena: *const Arena,
+    text: *const u8,
+) -> *mut crate::packed_byte_list::PackedByteList {
+    crate::packed_byte_list::packed_new_from(arena, unsafe { text_bytes(text) })
+}
+
 #[cfg(test)]
 #[path = "text_test.rs"]
 mod text_test;

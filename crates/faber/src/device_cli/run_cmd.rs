@@ -151,6 +151,9 @@ pub fn cmd_run(args: &RunArgs) {
             Some(crate::cli_surface::RunTarget::Python) => {
                 eprintln!("engine: compiled (python)")
             }
+            Some(crate::cli_surface::RunTarget::Isa) => {
+                eprintln!("engine: compiled (isa)")
+            }
             Some(crate::cli_surface::RunTarget::ClifJit) => eprintln!("engine: clif-jit"),
             _ => {}
         }
@@ -183,6 +186,10 @@ pub fn cmd_run(args: &RunArgs) {
             exit_status::exit_usage();
         }
         Some(crate::cli_surface::RunTarget::Python) => {
+            eprintln!("error: external emitter targets are handled by `faber`");
+            exit_status::exit_usage();
+        }
+        Some(crate::cli_surface::RunTarget::Isa) => {
             eprintln!("error: external emitter targets are handled by `faber`");
             exit_status::exit_usage();
         }
@@ -461,6 +468,10 @@ pub fn cmd_run(args: &RunArgs) {
             eprintln!("error: external emitter targets are handled by `faber`");
             exit_status::exit_usage();
         }
+        Some(crate::cli_surface::RunTarget::Isa) => {
+            eprintln!("error: external emitter targets are handled by `faber`");
+            exit_status::exit_usage();
+        }
         // Returning means a package-prepared unit (CLI entry, sibling imports) failed to prepare
         // before anything ran; the interpreter route below reports that failure, text and status.
         Some(crate::cli_surface::RunTarget::ClifJit) => {
@@ -518,6 +529,7 @@ pub fn cmd_run(args: &RunArgs) {
                             cuda_driver_module_load_ns: 0,
                             model_upload_ns: 0,
                             model_bytes_uploaded: 0,
+                            kir_prepare: None,
                             session_reuse: false,
                             execution_ns,
                         };
@@ -833,6 +845,9 @@ fn default_engine_route(
                                 cuda_driver_module_load_ns: device.cuda_driver_module_load_ns,
                                 model_upload_ns: device.model_upload_ns,
                                 model_bytes_uploaded: device.model_bytes_uploaded,
+                                kir_prepare: run_stats::device_kir_prepare_metadata_from_receipt(
+                                    &device,
+                                ),
                                 session_reuse: false,
                                 execution_ns: device.execution_ns,
                             });
@@ -1078,6 +1093,7 @@ fn enforce_run_diagnostic_policy(
         Some(crate::cli_surface::RunTarget::Go) => "go",
         Some(crate::cli_surface::RunTarget::Swift) => "swift",
         Some(crate::cli_surface::RunTarget::Python) => "python",
+        Some(crate::cli_surface::RunTarget::Isa) => "isa",
         Some(crate::cli_surface::RunTarget::ClifJit) => "clif",
         Some(crate::cli_surface::RunTarget::Interpreter) => "stepper",
         None => match args.device {

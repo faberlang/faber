@@ -181,15 +181,20 @@ fn protocol_rejects_refusal_on_exit_zero_and_forwards_hsaco_device_libs() {
              exit 0\n"
         ),
     );
+    let mut refusal_metrics = crate::receipt::KirEmitterMetrics::default();
     let err = super::protocol::invoke_at(
         &refusal_on_zero,
         "amdgcn-gfx942",
         "+++ sexp kir\n(kir)\n".to_owned(),
         super::protocol::Mode::DirectJson,
+        1,
+        &mut refusal_metrics,
     )
     .err()
     .expect("refusal on exit 0 must not publish stdout");
     assert!(matches!(err, super::protocol::InvokeError::Refusal(r) if r.category == "not_yet"));
+    assert_eq!(refusal_metrics.capability_processes, 1);
+    assert_eq!(refusal_metrics.emit_processes, 1);
 
     let malformed_on_zero = write_mock_plugin(
         dir.path(),
@@ -200,15 +205,20 @@ fn protocol_rejects_refusal_on_exit_zero_and_forwards_hsaco_device_libs() {
              exit 0\n"
         ),
     );
+    let mut malformed_metrics = crate::receipt::KirEmitterMetrics::default();
     let err = super::protocol::invoke_at(
         &malformed_on_zero,
         "amdgcn-gfx942",
         "+++ sexp kir\n(kir)\n".to_owned(),
         super::protocol::Mode::LlvmJson,
+        1,
+        &mut malformed_metrics,
     )
     .err()
     .expect("malformed refusal on exit 0 must not publish stdout");
     assert!(matches!(err, super::protocol::InvokeError::Other(_)));
+    assert_eq!(malformed_metrics.capability_processes, 1);
+    assert_eq!(malformed_metrics.emit_processes, 1);
 
     let hsaco_echo = write_mock_plugin(
         dir.path(),
@@ -218,6 +228,7 @@ fn protocol_rejects_refusal_on_exit_zero_and_forwards_hsaco_device_libs() {
         ),
     );
     let libs = Path::new("/opt/rocm/amdgcn/bitcode");
+    let mut hsaco_metrics = crate::receipt::KirEmitterMetrics::default();
     let args = super::protocol::invoke_at(
         &hsaco_echo,
         "amdgcn-gfx942",
@@ -225,10 +236,15 @@ fn protocol_rejects_refusal_on_exit_zero_and_forwards_hsaco_device_libs() {
         super::protocol::Mode::HsacoJson {
             device_libs: Some(libs),
         },
+        1,
+        &mut hsaco_metrics,
     )
     .expect("hsaco invocation succeeds");
     assert_eq!(
         args,
         "emit --hsaco --json --amd-device-libs /opt/rocm/amdgcn/bitcode"
     );
+    assert_eq!(hsaco_metrics.capability_processes, 1);
+    assert_eq!(hsaco_metrics.emit_processes, 1);
+    assert_eq!(hsaco_metrics.emit_batch_sizes.get(&1), Some(&1));
 }

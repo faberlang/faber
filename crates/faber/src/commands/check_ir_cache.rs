@@ -351,6 +351,7 @@ pub(super) fn run_cache_mode(
                 crate::cli::RunTarget::Go
                     | crate::cli::RunTarget::Swift
                     | crate::cli::RunTarget::Python
+                    | crate::cli::RunTarget::Isa
                     | crate::cli::RunTarget::Interpreter
             )
         )

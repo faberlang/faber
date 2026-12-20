@@ -56,13 +56,42 @@ mod protocol {
         })
     }
 
-    pub fn invoke(profile: &str, document: String, mode: Mode<'_>) -> Result<String, InvokeError> {
+    pub fn invoke(
+        profile: &str,
+        document: String,
+        mode: Mode<'_>,
+        batch_size: usize,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+        session: Option<&mut crate::emitter_session::EmitterSession>,
+    ) -> Result<String, InvokeError> {
         #[cfg(feature = "test-device")]
         if super::replay::active() {
-            return invoke_at(&super::replay::path(), profile, document, mode);
+            return invoke_at_inner(
+                &super::replay::path(),
+                true,
+                profile,
+                document,
+                mode,
+                batch_size,
+                metrics,
+                session,
+            );
         }
-        let path = discover("metal").map_err(InvokeError::MissingPlugin)?;
-        invoke_at(&path, profile, document, mode)
+        let path = {
+            let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
+            match discover("metal") {
+                Ok(path) => path,
+                Err(error) => {
+                    if let Some(session) = session {
+                        session.invalidate(crate::emitter_session::EmitterBackend::Metal);
+                    }
+                    return Err(InvokeError::MissingPlugin(error));
+                }
+            }
+        };
+        invoke_at_inner(
+            &path, false, profile, document, mode, batch_size, metrics, session,
+        )
     }
 
     pub fn invoke_at(
@@ -70,17 +99,71 @@ mod protocol {
         profile: &str,
         document: String,
         mode: Mode<'_>,
+        batch_size: usize,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
     ) -> Result<String, InvokeError> {
-        let caps = capabilities(path, "metal").map_err(|e| InvokeError::Other(e.to_string()))?;
-        if caps.input_tiers.len() != 1
-            || caps.input_tiers[0].tier != Tier::Kir
-            || caps.kir_profile() != Some("metal")
-            || !matches!(profile, "metal" | "metal4")
-        {
-            return Err(InvokeError::Other(format!(
-                "Metal emitter requires an incompatible KIR tier or profile for {profile}"
-            )));
-        }
+        invoke_at_inner(
+            path, false, profile, document, mode, batch_size, metrics, None,
+        )
+    }
+
+    pub fn invoke_at_with_session(
+        path: &Path,
+        profile: &str,
+        document: String,
+        mode: Mode<'_>,
+        batch_size: usize,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+        session: &mut crate::emitter_session::EmitterSession,
+    ) -> Result<String, InvokeError> {
+        invoke_at_inner(
+            path,
+            false,
+            profile,
+            document,
+            mode,
+            batch_size,
+            metrics,
+            Some(session),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn invoke_at_inner(
+        path: &Path,
+        replay: bool,
+        profile: &str,
+        document: String,
+        mode: Mode<'_>,
+        batch_size: usize,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+        session: Option<&mut crate::emitter_session::EmitterSession>,
+    ) -> Result<String, InvokeError> {
+        crate::emitter_session::ensure_capabilities(
+            session,
+            crate::emitter_session::EmitterBackend::Metal,
+            path,
+            replay,
+            profile,
+            metrics,
+            || {
+                let caps =
+                    capabilities(path, "metal").map_err(|e| InvokeError::Other(e.to_string()))?;
+                if caps.input_tiers.len() != 1
+                    || caps.input_tiers[0].tier != Tier::Kir
+                    || caps.kir_profile() != Some("metal")
+                    || !matches!(profile, "metal" | "metal4")
+                {
+                    return Err(InvokeError::Other(format!(
+                        "Metal emitter requires an incompatible KIR tier or profile for {profile}"
+                    )));
+                }
+                Ok(())
+            },
+        )?;
+        metrics.emit_processes = metrics.emit_processes.saturating_add(1);
+        metrics.record_batch_size(batch_size);
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.child_invoke_ns);
         let mut cmd = Command::new(path);
         cmd.arg("emit");
         match mode {
@@ -355,6 +438,16 @@ pub fn print(program: &Program, target: &Target) -> Result<Printed, PrintError> 
     print_with_taken(program, target, &[])
 }
 
+/// Print one Metal KIR program with metrics accumulation.
+#[allow(dead_code)]
+pub fn print_with_metrics(
+    program: &Program,
+    target: &Target,
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+) -> Result<Printed, PrintError> {
+    print_with_taken_metrics(program, target, &[], metrics)
+}
+
 /// Print one Metal KIR program, disambiguating stage entries against `taken`.
 #[allow(dead_code)]
 pub fn print_with_taken(
@@ -362,15 +455,57 @@ pub fn print_with_taken(
     target: &Target,
     taken: &[String],
 ) -> Result<Printed, PrintError> {
+    let mut metrics = crate::receipt::KirEmitterMetrics::default();
+    print_with_taken_metrics(program, target, taken, &mut metrics)
+}
+
+/// Print one Metal KIR program, disambiguating stage entries against `taken`,
+/// and accumulate disjoint emitter timings and process counts into `metrics`.
+#[allow(dead_code)]
+pub fn print_with_taken_metrics(
+    program: &Program,
+    target: &Target,
+    taken: &[String],
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+) -> Result<Printed, PrintError> {
+    print_with_taken_inner(program, target, taken, metrics, None)
+}
+
+#[allow(dead_code)]
+pub(crate) fn print_with_taken_session(
+    program: &Program,
+    target: &Target,
+    taken: &[String],
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+    session: &mut crate::emitter_session::EmitterSession,
+) -> Result<Printed, PrintError> {
+    print_with_taken_inner(program, target, taken, metrics, Some(session))
+}
+
+fn print_with_taken_inner(
+    program: &Program,
+    target: &Target,
+    taken: &[String],
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+    session: Option<&mut crate::emitter_session::EmitterSession>,
+) -> Result<Printed, PrintError> {
     radix_kir::printer::admit(program, target, TargetKind::Metal, "metal")?;
-    let doc = radix_kir::program_codec::encode_program(program, target)
-        .map_err(|error| PrintError::internal(error.to_string(), "metal"))?;
+    let document = {
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
+        let doc = radix_kir::program_codec::encode_program(program, target)
+            .map_err(|error| PrintError::internal(error.to_string(), "metal"))?;
+        format!("+++ sexp kir\n{doc}\n")
+    };
     let text = protocol::invoke(
         &target.id.0,
-        format!("+++ sexp kir\n{doc}\n"),
+        document,
         protocol::Mode::ProgramJson { taken },
+        1,
+        metrics,
+        session,
     )
     .map_err(|error| refusal_to_print_error(program, target, error))?;
+    let _timer = crate::receipt::PhaseTimer::start(&mut metrics.response_parse_validate_ns);
     let [reply]: [ProgramResponse; 1] = serde_json::from_str(&text).map_err(|error| {
         PrintError::internal(
             format!("invalid Metal emitter dispatch response: {error}"),
@@ -386,6 +521,34 @@ pub fn print_with_taken(
 /// plus per-program dispatch records and isolated per-program libraries.
 #[allow(dead_code)]
 pub fn emit_module(items: &[(Program, Target)]) -> Result<EmittedMetalModule, PrintError> {
+    let mut metrics = crate::receipt::KirEmitterMetrics::default();
+    emit_module_with_metrics(items, &mut metrics)
+}
+
+/// Emit a batched Metal library and accumulate disjoint emitter timings and
+/// process counts into `metrics`.
+#[allow(dead_code)]
+pub fn emit_module_with_metrics(
+    items: &[(Program, Target)],
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+) -> Result<EmittedMetalModule, PrintError> {
+    emit_module_inner(items, metrics, None)
+}
+
+#[allow(dead_code)]
+pub(crate) fn emit_module_with_session(
+    items: &[(Program, Target)],
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+    session: &mut crate::emitter_session::EmitterSession,
+) -> Result<EmittedMetalModule, PrintError> {
+    emit_module_inner(items, metrics, Some(session))
+}
+
+fn emit_module_inner(
+    items: &[(Program, Target)],
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+    session: Option<&mut crate::emitter_session::EmitterSession>,
+) -> Result<EmittedMetalModule, PrintError> {
     let Some((first_program, first_target)) = items.first() else {
         return Err(PrintError::internal(
             "Metal module batch requires at least one program",
@@ -395,14 +558,22 @@ pub fn emit_module(items: &[(Program, Target)]) -> Result<EmittedMetalModule, Pr
     for (program, target) in items {
         radix_kir::printer::admit(program, target, TargetKind::Metal, "metal")?;
     }
-    let doc = radix_kir::program_codec::encode_programs(items)
-        .map_err(|error| PrintError::internal(error.to_string(), "metal"))?;
+    let document = {
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
+        let doc = radix_kir::program_codec::encode_programs(items)
+            .map_err(|error| PrintError::internal(error.to_string(), "metal"))?;
+        format!("+++ sexp kir\n{doc}\n")
+    };
     let text = protocol::invoke(
         &first_target.id.0,
-        format!("+++ sexp kir\n{doc}\n"),
+        document,
         protocol::Mode::ModuleJson,
+        items.len(),
+        metrics,
+        session,
     )
     .map_err(|error| refusal_to_print_error(first_program, first_target, error))?;
+    let _timer = crate::receipt::PhaseTimer::start(&mut metrics.response_parse_validate_ns);
     let reply: ModuleResponse = serde_json::from_str(&text).map_err(|error| {
         PrintError::internal(
             format!("invalid Metal emitter module response: {error}"),

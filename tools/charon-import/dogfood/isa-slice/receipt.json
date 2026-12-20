@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "issue": 907,
+  "charon_version": "0.1.343",
+  "extraction_profile": "charon-clean",
+  "extraction_has_errors": false,
+  "hand_edited": 0,
+  "rss_limit_bytes": 524288000,
+  "slices": [
+    {
+      "name": "isa-macho",
+      "package_path": "isa-macho",
+      "llbc_byte_length": 1551175,
+      "llbc_sha256": "5d7ed993fe679db382897c1c99136c123710d34e7e7de0754d264e521c481ded",
+      "roots": [
+        "isa_macho::emit_arm64_object"
+      ],
+      "exported_names": [
+        "emit_arm64_object"
+      ],
+      "boundaries": [],
+      "report_sha256": "92a457d47b99e851b07f44938dc44ee7712fd95cdc81e33dd7d406a98650672b",
+      "peak_rss_bytes": 140558336,
+      "peak_rss_mib": 134.0,
+      "wall_time_seconds": 0.86,
+      "generated_module_count": 2,
+      "generated_fab_bytes": 51961
+    },
+    {
+      "name": "isa-core-slice",
+      "package_path": "isa-core-slice",
+      "llbc_byte_length": 13285314,
+      "llbc_sha256": "353d41d77c86e652087d69e97d42740e8a8e2967d4c1133ebec096743fe481f7",
+      "roots": [
+        "isa_core::align_up",
+        "isa_core::trap_kind_code",
+        "isa_core::resolve_parallel_copies"
+      ],
+      "exported_names": [
+        "align_up",
+        "resolve_parallel_copies",
+        "trap_kind_code"
+      ],
+      "boundaries": [
+        "tools/charon-import/boundaries/lir.json"
+      ],
+      "report_sha256": "c67e09406d2ed961cd8f4a934bece2b084901c839b6a272c745e69d110876e37",
+      "peak_rss_bytes": 217333760,
+      "peak_rss_mib": 207.3,
+      "wall_time_seconds": 2.03,
+      "generated_module_count": 1,
+      "generated_fab_bytes": 11519
+    }
+  ],
+  "fixed_gaps": [
+    "ir_decode/ir_tape_decode: Charon 0.1.343 object-shaped Repeat { operand, count } rvalue",
+    "call_lower: integer to_le_bytes/to_be_bytes separated from float byte helpers",
+    "call_lower: Vec::pop/Vec::resize using remove_last() and infallible int fallback",
+    "call_lower: alloc::slice::into_vec, slice::sort, slice::copy_from_slice, str::as_bytes, BTreeMap::index, Vec::remove",
+    "call_lower: qualify ADT element types in BTreeMap::keys/values",
+    "type_lower/body_lower: unwrap MaybeUninit<T>/ManuallyDrop<T> transparently (including field projections for vec![x])",
+    "body_lower: Iterator::chain, Iterator::position, Iterator::collect without map (including BTreeSet/HashSet via add())",
+    "body_lower: RangeTo index_mut preserves underlying mutable slice place for copy_from_slice",
+    "body_lower: expand whole-value virtual tuples in resolve_place_expr",
+    "body_lower: typed wrapping<T> -> T -> bN casts in bitwise ops for untyped literals"
+  ],
+  "remaining_gaps_for_908": [
+    {
+      "reason": "boundary_unmapped_type",
+      "symbols": [
+        "radix_lir::ir::ValId",
+        "radix_lir::ir::BlockId",
+        "radix_lir::ir::SlotId",
+        "radix_lir::ir::FuncId",
+        "radix_lir::ir::ImportId",
+        "radix_lir::ir::DataId"
+      ],
+      "detail": "Single-field u32 tuple-struct newtypes in crates/radix-lir/src/ir.rs are represented as plain int in lib/norma/src/lir/; unblocks order_blocks, FrameLayout::compute, op_used_vals, term_used_vals, term_targets, AllocPlan::*, and optimize_function_lir."
+    },
+    {
+      "reason": "unknown_root",
+      "symbols": [
+        "isa_core::FrameLayout::compute",
+        "isa_core::regalloc::AllocPlan::baseline",
+        "isa_core::regalloc::AllocPlan::optimized_with_config"
+      ],
+      "detail": "Inherent impl methods in Charon 0.1.343 LLBC headers need Type::method alias indexing in full-index/header-index mode."
+    }
+  ],
+  "parity": {
+    "harness": "parity/verify_parity.sh",
+    "golden": "parity/expected.dump",
+    "lines_compared": 23,
+    "diffs": 0,
+    "macho_objects": 3,
+    "align_up_cases": 8,
+    "trap_kind_cases": 6,
+    "resolve_parallel_copies_cases": 6,
+    "negative_controls": [
+      "deliberate 1-nibble Mach-O .o hex mutation detected (non-zero diff)",
+      "deliberate CopyStep order mutation detected (non-zero diff)"
+    ]
+  }
+}

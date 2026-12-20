@@ -43,7 +43,7 @@ mod imp {
 
     const DIAG_POLICY_DOMAIN_V1: &[u8] = b"faber.host-lir.diag-policy.v1\0";
 
-    /// Handle `faber emit --target lir [--cache] <file.fab>`.
+    /// Handle `faber emit --target lir [--cache] <file.fab|package-dir|faber.toml>`.
     pub(crate) fn cmd_emit_portable_lir(
         args: &crate::cli::EmitArgs,
         diagnostic_policy: &DiagnosticPolicy,
@@ -55,13 +55,12 @@ mod imp {
             || args.linter
             || args.reflection
             || args.threads.is_some()
-            || args.routing.package
             || args.routing.no_package
             || args.diagnostics.diagnostics_locale.is_some()
             || args.input.len() != 1
         {
             eprintln!(
-                "error: `emit --target lir` accepts one source file or stdin and no package-routing, diagnostics-locale, KIR profile, postprocessing, reflection or threads options"
+                "error: `emit --target lir` accepts one source file, package, or stdin and no no-package, diagnostics-locale, KIR profile, postprocessing, reflection or threads options"
             );
             exit_status::exit_usage();
         }
@@ -79,7 +78,10 @@ mod imp {
                 exit_status::exit_usage();
             }
             let path = Path::new(&args.input[0]);
-            if path.is_dir() || path.file_name().is_some_and(|name| name == "faber.toml") {
+            if args.routing.package
+                || path.is_dir()
+                || path.file_name().is_some_and(|name| name == "faber.toml")
+            {
                 eprintln!(
                     "error: `emit --target lir --cache` requires a single `.fab` source file, not a directory or manifest"
                 );
@@ -87,6 +89,10 @@ mod imp {
             }
             cmd_refresh_portable_lir_cache(args, path, diagnostic_policy, kernel);
             return;
+        }
+        if args.routing.package && args.input[0] == "-" {
+            eprintln!("error: `emit --target lir --package` requires a path, not stdin");
+            exit_status::exit_usage();
         }
         cmd_emit_portable_lir_document(args, diagnostic_policy, kernel, cache_mode);
     }
@@ -124,31 +130,44 @@ mod imp {
         kernel.apply(config, path)
     }
 
+    fn is_package_lir_input(args: &crate::cli::EmitArgs, path: Option<&Path>) -> bool {
+        args.routing.package
+            || path.is_some_and(|p| {
+                p.is_dir() || p.file_name().is_some_and(|name| name == "faber.toml")
+            })
+    }
+
     fn cmd_emit_portable_lir_document(
         args: &crate::cli::EmitArgs,
         diagnostic_policy: &DiagnosticPolicy,
         kernel: KernelPolicy,
         cache_mode: Option<CacheControlMode>,
     ) {
-        phase_counts::begin_from_env("emit", "lir");
-        phase_counts::set_package_mode(false);
-        exit_status::set_before_exit_hook(phase_counts::finish_if_active);
-        if cache_mode == Some(CacheControlMode::Bypass) {
-            phase_counts::set_ir_cache_enabled(true);
-        }
-        super::super::configure_embedded_library_fallback_if_needed(true);
-        let (name, source) = super::super::read_source(&args.input);
         let path = args
             .input
             .first()
             .filter(|s| s.as_str() != "-")
             .map(Path::new);
+        let is_package_input = is_package_lir_input(args, path);
+        phase_counts::begin_from_env("emit", "lir");
+        phase_counts::set_package_mode(is_package_input);
+        exit_status::set_before_exit_hook(phase_counts::finish_if_active);
+        if cache_mode == Some(CacheControlMode::Bypass) {
+            phase_counts::set_ir_cache_enabled(true);
+        }
+        super::super::configure_embedded_library_fallback_if_needed(true);
         let config = build_lir_config(args, path, diagnostic_policy, kernel);
         let emitted = if let Some(file_path) = path {
-            let route = if has_stamped_lir_cache(&source) {
-                HostLirRoute::Portable
+            let (route, name_source) = if is_package_input {
+                (HostLirRoute::Linked, None)
             } else {
-                HostLirRoute::Linked
+                let (name, source) = super::super::read_source(&args.input);
+                let route = if has_stamped_lir_cache(&source) {
+                    HostLirRoute::Portable
+                } else {
+                    HostLirRoute::Linked
+                };
+                (route, Some((name, source)))
             };
             let target = radix_lir::Target::clif_host();
             let compute_config = config.clone();
@@ -162,15 +181,21 @@ mod imp {
                 explicit_locale,
                 ir_cache_driver::producer_build_identity(),
                 None,
-                || match route {
-                    HostLirRoute::Linked => emit_linked_lir_document(file_path, compute_config),
-                    HostLirRoute::Portable => {
+                || match (route, name_source) {
+                    (HostLirRoute::Linked, _) => {
+                        emit_linked_lir_document(file_path, compute_config)
+                    }
+                    (HostLirRoute::Portable, Some((name, source))) => {
                         radix::services::emit_portable_lir_document(&name, &source, compute_config)
                             .map(|o| o.text)
+                    }
+                    (HostLirRoute::Portable, None) => {
+                        emit_linked_lir_document(file_path, compute_config)
                     }
                 },
             )
         } else {
+            let (name, source) = super::super::read_source(&args.input);
             if cache_mode == Some(CacheControlMode::Bypass) {
                 phase_counts::record_ir_cache_miss("bypassed");
             }
@@ -635,12 +660,22 @@ mod imp {
             PackageInputFingerprint::capture(&capture_ctx).ok()?
         };
 
-        let module_rel = relative_module_path(&spec.package_root, &abs_path)?;
+        let entry_abs = if abs_path.is_dir()
+            || abs_path
+                .file_name()
+                .is_some_and(|name| name == "faber.toml")
+        {
+            spec.entry.clone()
+        } else {
+            abs_path
+        };
+        let module_rel = relative_module_path(&spec.package_root, &entry_abs)?;
         if !fingerprint.source_files.contains_key(&module_rel) {
             return None;
         }
         let module = LogicalModuleId::new(package_id, module_rel).ok()?;
         let imported_interface_digests = imported_digests_from_fingerprint(&fingerprint);
+        let package_transport = route == HostLirRoute::Linked && spec.manifest_backed;
         let inputs = HostLirCacheKeyInputs {
             cache_schema_version: HOST_LIR_CACHE_SCHEMA_VERSION,
             lir_schema_version: radix_lir::sexp::SCHEMA_VERSION,
@@ -653,8 +688,7 @@ mod imp {
             target_id: target.id.0.clone(),
             abi: host_lir_abi_profile_for_target(target),
             lowering: host_lir_lowering_settings(config, route, explicit_locale),
-            // Package LIR transport remains explicitly disabled pending #195.
-            package_transport: false,
+            package_transport,
         };
         Some((
             ir_cache_driver::cache_store_root(&spec.package_root),

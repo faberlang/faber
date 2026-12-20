@@ -1293,6 +1293,17 @@ fn decode_rvalue_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
         return ir_decode.IrRvalue { kind ← "repeat", op1 ← elem, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← len_ce, result_ty ← null }
     }
 
+    if rep_n ≽ 0 and json_tape.is_obj(t, rep_n) {
+        let int op_n ← json_tape.obj_get(t, rep_n, "operand")
+        let int cnt_n ← json_tape.obj_get(t, rep_n, "count")
+
+        if op_n ≽ 0 and cnt_n ≽ 0 {
+            let ir_decode.IrOperand elem ← decode_operand_t(mut cache, mut tbl, t, op_n)
+            let ir_decode.IrConstExpr len_ce ← decode_const_expr_t(mut cache, mut tbl, t, cnt_n)
+            return ir_decode.IrRvalue { kind ← "repeat", op1 ← elem, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← len_ce, result_ty ← null }
+        }
+    }
+
     let int agg_n ← unwrap_node(t, json_tape.obj_get(t, u, "Aggregate"))
 
     if agg_n ≽ 0 and json_tape.is_arr(t, agg_n) and json_tape.arr_len(t, agg_n) ≡ 2 {

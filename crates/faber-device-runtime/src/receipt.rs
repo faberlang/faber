@@ -116,6 +116,210 @@ pub struct SpanAvoidable {
     pub detail: Option<String>,
 }
 
+/// Disjoint emitter subprocess timing and invocation counts accumulated during
+/// KIR session preparation.
+///
+/// Each duration field measures a non-overlapping phase:
+/// - `input_serialize_ns`: KIR codec validation and sexp framing before spawning.
+/// - `discovery_capability_ns`: plugin discovery, `capabilities` subprocess execution,
+///   and tier/profile validation.
+/// - `child_invoke_ns`: `emit` subprocess spawn, stdin/stdout/stderr pipe I/O, exit
+///   wait, and stderr refusal parsing.
+/// - `response_parse_validate_ns`: JSON response parsing, artifact entry/signature
+///   validation, and `DispatchRecord` verification.
+///
+/// Process counts are independent: `capability_processes` counts `capabilities`
+/// invocations and `emit_processes` counts `emit` invocations attempted after
+/// capability validation passes. `emit_batch_sizes` maps each batch program count
+/// to the number of `emit` invocations sent with that batch size, avoiding
+/// per-element logging while preserving `sum(emit_batch_sizes.values()) == emit_processes`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KirEmitterMetrics {
+    pub input_serialize_ns: u64,
+    pub discovery_capability_ns: u64,
+    pub child_invoke_ns: u64,
+    pub response_parse_validate_ns: u64,
+    pub capability_processes: u64,
+    pub emit_processes: u64,
+    pub emit_batch_sizes: std::collections::BTreeMap<u64, u64>,
+}
+
+impl KirEmitterMetrics {
+    /// Record one `emit` invocation with `size` KIR programs in its batch.
+    pub fn record_batch_size(&mut self, size: usize) {
+        let key = u64::try_from(size).unwrap_or(u64::MAX);
+        *self.emit_batch_sizes.entry(key).or_default() += 1;
+    }
+
+    /// Total emitter wall nanoseconds across the four disjoint emitter phases.
+    #[must_use]
+    pub const fn total_ns(&self) -> u64 {
+        self.input_serialize_ns
+            .saturating_add(self.discovery_capability_ns)
+            .saturating_add(self.child_invoke_ns)
+            .saturating_add(self.response_parse_validate_ns)
+    }
+}
+
+/// RAII timer that adds its elapsed wall nanoseconds to a target counter on drop,
+/// ensuring early returns and refusals still record their measured time.
+pub(crate) struct PhaseTimer<'a> {
+    target: &'a mut u64,
+    started: std::time::Instant,
+}
+
+impl<'a> PhaseTimer<'a> {
+    pub(crate) fn start(target: &'a mut u64) -> Self {
+        Self {
+            target,
+            started: std::time::Instant::now(),
+        }
+    }
+}
+
+impl Drop for PhaseTimer<'_> {
+    fn drop(&mut self) {
+        let elapsed = u64::try_from(self.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        *self.target = self.target.saturating_add(elapsed);
+    }
+}
+
+/// Disjoint phase timings and independent work counts for the session-preparation
+/// interval containing `kir_session_units` and `ModuleSink::finish` (or `finish_cpu`).
+///
+/// Parent interval: `total_ns`, which is disjoint from `image_build_ns`,
+/// `module_compile_ns`, `host_compile_ns`, and `execution_ns`. First driver module
+/// load remains separate in `cuda_driver_module_load_ns` (overlapping `execution_ns`).
+///
+/// Subsets (mutually disjoint, no nested duration added twice):
+/// - `classification_lowering_ns`
+/// - `input_serialize_ns`
+/// - `discovery_capability_ns`
+/// - `child_invoke_ns`
+/// - `response_parse_validate_ns`
+/// - `sink_finalize_ns`
+/// - `residual_ns` (`total_ns` minus the sum of the six subsets above)
+///
+/// Absent (`None`) on `DeviceRunReceipt` when no KIR session preparation ran
+/// (for example, kernel-free runs or builds without `feature = "device"`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KirSessionPrepareReceipt {
+    /// Total wall time of the KIR session-preparation interval.
+    pub total_ns: u64,
+    /// `kir_session_units` wall time minus emitter time spent inside that call.
+    /// Includes recipe classification, lowering, and (on CPU) Cranelift printing/compilation.
+    pub classification_lowering_ns: u64,
+    /// KIR codec validation and input serialization/framing time.
+    pub input_serialize_ns: u64,
+    /// Emitter discovery, `capabilities` subprocess execution, and capability validation time.
+    pub discovery_capability_ns: u64,
+    /// Emitter `emit` subprocess spawn, pipe I/O, wait, and stderr refusal parsing time.
+    pub child_invoke_ns: u64,
+    /// Emitter response JSON parsing, entry/signature validation, and `DispatchRecord` check time.
+    pub response_parse_validate_ns: u64,
+    /// Non-emitter wall time inside `ModuleSink::finish` or `ModuleSink::finish_cpu`.
+    pub sink_finalize_ns: u64,
+    /// Remaining wall time inside `total_ns` outside the six disjoint phases above.
+    pub residual_ns: u64,
+    /// Kernel units included in the device image build (`units.len()`).
+    pub image_kernel_count: u64,
+    /// Surviving KIR class programs prepared in `kir_units.units`.
+    pub prepared_class_programs: u64,
+    /// Distinct `batch_size -> invocation_count` histogram for attempted `emit` invocations.
+    pub emit_batch_sizes: std::collections::BTreeMap<u64, u64>,
+    /// Independent count of emitter `capabilities` subprocess invocations.
+    pub capability_processes: u64,
+    /// Independent count of emitter `emit` subprocess invocations attempted.
+    pub emit_processes: u64,
+    /// Distinct kernel entries launched during execution (`kir_launches` with `calls > 0`
+    /// union `old_path` with `launches > 0`); zero prior to execution.
+    pub distinct_launched_entries: u64,
+}
+
+impl KirSessionPrepareReceipt {
+    /// Build a disjoint preparation summary from outer wall clocks and nested emitter snapshots.
+    #[must_use]
+    pub fn from_measurements(
+        image_kernel_count: u64,
+        prepared_class_programs: u64,
+        total_ns: u64,
+        units_wall_ns: u64,
+        units_emitter: &KirEmitterMetrics,
+        finish_wall_ns: u64,
+        total_emitter: &KirEmitterMetrics,
+    ) -> Self {
+        let units_emitter_ns = units_emitter.total_ns();
+        let total_emitter_ns = total_emitter.total_ns();
+        let finish_emitter_ns = total_emitter_ns.saturating_sub(units_emitter_ns);
+        let classification_lowering_ns = units_wall_ns.saturating_sub(units_emitter_ns);
+        let sink_finalize_ns = finish_wall_ns.saturating_sub(finish_emitter_ns);
+        let accounted = classification_lowering_ns
+            .saturating_add(total_emitter.input_serialize_ns)
+            .saturating_add(total_emitter.discovery_capability_ns)
+            .saturating_add(total_emitter.child_invoke_ns)
+            .saturating_add(total_emitter.response_parse_validate_ns)
+            .saturating_add(sink_finalize_ns);
+        debug_assert!(
+            accounted <= total_ns,
+            "KIR session preparation sub-phases ({accounted}ns) exceeded parent window ({total_ns}ns)"
+        );
+        debug_assert_eq!(
+            total_emitter.emit_batch_sizes.values().sum::<u64>(),
+            total_emitter.emit_processes,
+            "emit_batch_sizes invocation counts must sum to emit_processes"
+        );
+        let residual_ns = total_ns.saturating_sub(accounted);
+        Self {
+            total_ns,
+            classification_lowering_ns,
+            input_serialize_ns: total_emitter.input_serialize_ns,
+            discovery_capability_ns: total_emitter.discovery_capability_ns,
+            child_invoke_ns: total_emitter.child_invoke_ns,
+            response_parse_validate_ns: total_emitter.response_parse_validate_ns,
+            sink_finalize_ns,
+            residual_ns,
+            image_kernel_count,
+            prepared_class_programs,
+            emit_batch_sizes: total_emitter.emit_batch_sizes.clone(),
+            capability_processes: total_emitter.capability_processes,
+            emit_processes: total_emitter.emit_processes,
+            distinct_launched_entries: 0,
+        }
+    }
+
+    /// Return a copy with `distinct_launched_entries` populated from execution launch records.
+    #[must_use]
+    pub fn with_launched_entries(
+        mut self,
+        kir_launches: &[KirLaunch],
+        old_path: &[OldPathLaunch],
+    ) -> Self {
+        self.distinct_launched_entries = distinct_launched_entry_count(kir_launches, old_path);
+        self
+    }
+}
+
+/// Count distinct kernel entries that actually launched during execution
+/// (`kir_launches` with `calls > 0` union `old_path` with `launches > 0`).
+#[must_use]
+pub fn distinct_launched_entry_count(
+    kir_launches: &[KirLaunch],
+    old_path: &[OldPathLaunch],
+) -> u64 {
+    let mut entries = std::collections::BTreeSet::new();
+    for row in kir_launches {
+        if row.calls > 0 {
+            entries.insert(row.entry.as_str());
+        }
+    }
+    for row in old_path {
+        if row.launches > 0 {
+            entries.insert(row.entry.as_str());
+        }
+    }
+    u64::try_from(entries.len()).unwrap_or(u64::MAX)
+}
+
 /// Owned snapshot of device-run wall clocks, session counters, and transfer traffic.
 ///
 /// All `_ns` fields are nanoseconds; counts and byte totals are cumulative for this session.
@@ -227,6 +431,9 @@ pub struct DeviceRunReceipt {
     pub old_path: Vec<OldPathLaunch>,
     /// Chunked-streaming work and admission/fallback audit counters.
     pub stream: StreamReceipt,
+    /// Disjoint KIR session-preparation timings and process/program counts;
+    /// `None` when no KIR session preparation ran or this binary lacks device support.
+    pub kir_prepare: Option<KirSessionPrepareReceipt>,
 }
 
 /// The KIR launch rows of a dispatcher receipt.

@@ -747,13 +747,29 @@ fn lower_float_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "to_be_bytes" {
-        let bool is_f32 ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≡ 32
-        return assign_or_ignore(req, when is_f32 then "ci_f32_to_be_bytes(§)"(args[0]) else "ci_f64_to_be_bytes(§)"(args[0]), ["float_bytes"], false)
+        let bool is_flt ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].is_float
+
+        if is_flt {
+            let bool is_f32 ← req.arg_tys[0].bit_width ≡ 32
+            return assign_or_ignore(req, when is_f32 then "ci_f32_to_be_bytes(§)"(args[0]) else "ci_f64_to_be_bytes(§)"(args[0]), ["float_bytes"], false)
+        }
+
+        let int bw ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≻ 0 then req.arg_tys[0].bit_width else 64
+        let int nbytes ← when bw / 8 ≻ 0 then bw / 8 else 1
+        return assign_or_ignore(req, "ci_int_to_be_bytes((§) ↦ wrapping<u64>, §)"(args[0], nbytes), ["int_bytes"], false)
     }
 
     if op ≡ "to_le_bytes" {
-        let bool is_f32 ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≡ 32
-        return assign_or_ignore(req, when is_f32 then "ci_f32_to_le_bytes(§)"(args[0]) else "ci_f64_to_le_bytes(§)"(args[0]), ["float_bytes"], false)
+        let bool is_flt ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].is_float
+
+        if is_flt {
+            let bool is_f32 ← req.arg_tys[0].bit_width ≡ 32
+            return assign_or_ignore(req, when is_f32 then "ci_f32_to_le_bytes(§)"(args[0]) else "ci_f64_to_le_bytes(§)"(args[0]), ["float_bytes"], false)
+        }
+
+        let int bw ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≻ 0 then req.arg_tys[0].bit_width else 64
+        let int nbytes ← when bw / 8 ≻ 0 then bw / 8 else 1
+        return assign_or_ignore(req, "ci_int_to_le_bytes((§) ↦ wrapping<u64>, §)"(args[0], nbytes), ["int_bytes"], false)
     }
 
     if op ≡ "abs" then return assign_or_ignore(req, "abs (§)"(args[0]), [], false)
@@ -885,7 +901,7 @@ fn lower_string_op(CallRequest req, string op) → CallOutcome {
         return CallOutcome { handled ← true, ok ← true, lines ← [], helpers_needed ← ["str_helpers"], set_alias ← true, alias_expr ← "ci_str_chars(§)"(args[0]), set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
     }
 
-    if op ≡ "bytes" and args.length() ≽ 1 {
+    if (op ≡ "bytes" or op ≡ "as_bytes") and args.length() ≽ 1 {
         return CallOutcome { handled ← true, ok ← true, lines ← [], helpers_needed ← ["str_helpers"], set_alias ← true, alias_expr ← "ci_str_bytes(§)"(args[0]), set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
     }
 
@@ -907,7 +923,7 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "pop" and args.length() ≽ 1 {
-        return assign_or_ignore(req, "when §.length() ≡ 0 then null else §.pop()"(args[0], args[0]), [], false)
+        return assign_or_ignore(req, "when §.length() ≡ 0 then null else §.remove_last()"(args[0], args[0]), [], false)
     }
 
     if op ≡ "clear" and args.length() ≽ 1 {
@@ -915,7 +931,7 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "resize" and args.length() ≽ 3 {
-        return ok_lines_outcome(["§for ∞ while §.length() ≻ ((§) ↦ int) and §.length() ≻ 0 { let _ ? ← §.pop() }"(sp, args[0], args[1], args[0], args[0]), "§for ∞ while §.length() ≺ ((§) ↦ int) { §.append(§) }"(sp, args[0], args[1], args[0], args[2])], [], false)
+        return ok_lines_outcome(["§for ∞ while §.length() ≻ ((§) ↦ int ⊥ 0) and §.length() ≻ 0 { let _ ? ← §.remove_last() }"(sp, args[0], args[1], args[0], args[0]), "§for ∞ while §.length() ≺ ((§) ↦ int ⊥ 0) { §.append(§) }"(sp, args[0], args[1], args[0], args[2])], [], false)
     }
 
     if op ≡ "len" and args.length() ≽ 1 {
@@ -934,6 +950,20 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
         return assign_or_ignore(req, "when §.length() ≻ 0 then §[§.length() - 1] else null"(args[0], args[0], args[0]), [], false)
     }
 
+    if op ≡ "remove" and args.length() ≽ 2 {
+        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let string idx_v ← "__rm_i_§"(sid)
+        let string j_v ← "__rm_j_§"(sid)
+        let string val_v ← "__rm_v_§"(sid)
+        let string shift_line ← "§for range (§ + 1) ‥ §.length() let § { §[§ - 1] ← §[§] }"(sp, idx_v, args[0], j_v, args[0], j_v, args[0], j_v)
+
+        if req.dest_expr ≢ null {
+            return ok_lines_outcome(["§let int § ← (§) ↦ int ⊥ 0"(sp, idx_v, args[1]), "§let _ § ← §[§]"(sp, val_v, args[0], idx_v), shift_line, "§let _ ? ← §.remove_last()"(sp, args[0]), "§§ ← §"(sp, req.dest_expr, val_v)], [], false)
+        }
+
+        return ok_lines_outcome(["§let int § ← (§) ↦ int ⊥ 0"(sp, idx_v, args[1]), shift_line, "§let _ ? ← §.remove_last()"(sp, args[0])], [], false)
+    }
+
     if op ≡ "get" and args.length() ≽ 2 {
         return assign_or_ignore(req, "§.get((§) ↦ int ⊥ 0)"(args[0], args[1]), [], false)
     }
@@ -942,8 +972,12 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
         return assign_or_ignore(req, "§[(§) ↦ int ⊥ 0]"(args[0], args[1]), [], false)
     }
 
-    if op ≡ "deref" or op ≡ "deref_mut" or op ≡ "as_slice" or op ≡ "as_mut_slice" {
+    if op ≡ "deref" or op ≡ "deref_mut" or op ≡ "as_slice" or op ≡ "as_mut_slice" or op ≡ "into_vec" {
         if args.length() ≽ 1 then return ok_alias_outcome(args[0])
+    }
+
+    if op ≡ "sort" and args.length() ≽ 1 {
+        return ok_lines_outcome(["§§ ← sort via asc from §"(sp, args[0], args[0])], [], false)
     }
 
     if op ≡ "to_vec" or op ≡ "clone" {
@@ -952,6 +986,12 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
 
     if (op ≡ "extend" or op ≡ "extend_from_slice") and args.length() ≽ 2 {
         return ok_lines_outcome(["§for from § let xe {"(sp, args[1]), "§    §.append(xe)"(sp, args[0]), "§}"(sp)], [], false)
+    }
+
+    if op ≡ "copy_from_slice" and args.length() ≽ 2 {
+        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let string idx ← "cfs_i§"(sid)
+        return ok_lines_outcome(["§for exclusive §.length() let § {"(sp, args[1], idx), "§    §[§] ← §[§]"(sp, args[0], idx, args[1], idx), "§}"(sp)], [], false)
     }
 
     if op ≡ "join" and args.length() ≽ 2 {
@@ -973,6 +1013,14 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
     return unhandled_outcome()
 }
 
+fn qualify_map_elem_type(type_lower.FaberType t, string qpfx) → string {
+    if (t.kind ≡ "struct" or t.kind ≡ "enum") and qpfx.length() ≻ 0 and ¬ t.faber_type.contains(".") {
+        return "§.§"(qpfx, t.faber_type)
+    }
+
+    return t.faber_type
+}
+
 fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
     let list<string> args ← req.arg_exprs
     let string sp ← req.indent
@@ -981,6 +1029,10 @@ fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
 
     if op ≡ "get" and args.length() ≽ 2 {
         return assign_or_ignore(req, "§.get(§)"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "index" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "§[§]"(args[0], args[1]), [], false)
     }
 
     if op ≡ "contains_key" and args.length() ≽ 2 {
@@ -1026,7 +1078,7 @@ fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
     if is_btree {
         if op ≡ "keys" and args.length() ≽ 1 {
             let string kname ← "bm_keys_§"(sid)
-            let string kty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(req.arg_tys[0].tuple_elems[0].faber_type) else "_"
+            let string kty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(qualify_map_elem_type(req.arg_tys[0].tuple_elems[0], req.type_qual_prefix)) else "_"
             return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §.keys()"(sp, kty, kname, args[0])], helpers_needed ← [], set_alias ← true, alias_expr ← kname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
         }
 
@@ -1035,8 +1087,8 @@ fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
             let string vname ← "bm_vals_§"(sid)
             let string vkname ← "bm_k_§"(sid)
             let string vvname ← "bm_v_§"(sid)
-            let string kty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(req.arg_tys[0].tuple_elems[0].faber_type) else "_"
-            let string vty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 2 then req.arg_tys[0].tuple_elems[1].faber_type else ""
+            let string kty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(qualify_map_elem_type(req.arg_tys[0].tuple_elems[0], req.type_qual_prefix)) else "_"
+            let string vty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 2 then qualify_map_elem_type(req.arg_tys[0].tuple_elems[1], req.type_qual_prefix) else ""
             let string vdecl ← when vty.length() ≻ 0 then "mut list<§> § ← []"(vty, vname) else "mut list<_> § ← []"(vname)
             return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §.keys()"(sp, kty, kname, args[0]), "§§"(sp, vdecl), "§for from § let § {"(sp, kname, vkname), "§    let _ § ← §.get(§)"(sp, vvname, args[0], vkname), "§    if § ≢ null { §.append(§) }"(sp, vvname, vname, vvname), "§}"(sp)], helpers_needed ← [], set_alias ← true, alias_expr ← vname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
         }
@@ -1300,8 +1352,13 @@ fn lower_external_call(CallRequest req) → CallOutcome {
     }
 
     if plan.category ≡ "box" {
-        if (plan.op ≡ "new" or plan.op ≡ "as_ref" or plan.op ≡ "deref" or plan.op ≡ "deref_mut" or plan.op ≡ "clone") and req.arg_exprs.length() ≽ 1 {
+        if (plan.op ≡ "new" or plan.op ≡ "as_ref" or plan.op ≡ "deref" or plan.op ≡ "deref_mut" or plan.op ≡ "clone" or plan.op ≡ "assume_init") and req.arg_exprs.length() ≽ 1 {
             return assign_or_ignore(req, req.arg_exprs[0], [], false)
+        }
+
+        if plan.op ≡ "new_uninit" {
+            let string dv ← when req.dest_ty ≢ null then type_lower.default_value_expr(req.dest_ty) else "[]"
+            return assign_or_ignore(req, when dv.length() ≻ 0 then dv else "[]", [], false)
         }
     }
 
@@ -1494,6 +1551,28 @@ fn emit_needed_runtime_helpers(map<string, bool> needed) → list<string> {
         out.append("        src ← src / 256")
         out.append("    }")
         out.append("    return res")
+        out.append("}")
+    }
+
+    if needed.get("int_bytes") ⁇ false {
+        out.append("fn ci_int_to_le_bytes(u64 x, int n) → list<u8> {")
+        out.append("    mut list<u8> out ← []")
+        out.append("    mut u64 v ← x")
+        out.append("    for exclusive n {")
+        out.append("        out.append((v % 256) ↦ wrapping<u8>)")
+        out.append("        v ← v / 256")
+        out.append("    }")
+        out.append("    return out")
+        out.append("}")
+        out.append("fn ci_int_to_be_bytes(u64 x, int n) → list<u8> {")
+        out.append("    let list<u8> le ← ci_int_to_le_bytes(x, n)")
+        out.append("    mut list<u8> out ← []")
+        out.append("    mut int i ← n - 1")
+        out.append("    for ∞ while i ≽ 0 {")
+        out.append("        out.append(le[i])")
+        out.append("        i ↓")
+        out.append("    }")
+        out.append("    return out")
         out.append("}")
     }
 

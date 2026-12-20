@@ -96,7 +96,7 @@ use cells::{
     tensor_from_record_bytes, tensor_get, tensor_get_opt, tensor_get_rank1, tensor_handle,
     tensor_index, tensor_index_unchecked, tensor_kind_from_code, tensor_length, tensor_pin,
     tensor_rank, tensor_set, tensor_set_index_unchecked, tensor_slice_view_copy_into, tensor_sum,
-    text_cell, value_cell,
+    tensor_to_bytes, text_cell, value_cell,
 };
 #[allow(unused_imports)]
 use lift::{
@@ -1305,6 +1305,7 @@ pub fn host_tensor_bridge_symbols() -> Vec<(&'static str, *const u8)> {
             tensor_narrow_failure as *const u8,
         ),
         (device::TENSOR_FLATTEN.name, tensor_flatten as *const u8),
+        (device::TENSOR_TO_BYTES.name, tensor_to_bytes as *const u8),
         (
             device::PACKED_TENSOR_TO_WORDS.name,
             packed_tensor_to_words as *const u8,

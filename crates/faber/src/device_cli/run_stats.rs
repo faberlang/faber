@@ -49,6 +49,29 @@ pub fn device_kir_metadata_from_receipt(
     })
 }
 
+/// Project the optional KIR session-preparation receipt into the run-stats schema.
+pub fn device_kir_prepare_metadata_from_receipt(
+    receipt: &crate::device_cli::mir_session::DeviceRunReceipt,
+) -> Option<DeviceKirPrepareMetadata> {
+    let prep = receipt.kir_prepare.as_ref()?;
+    Some(DeviceKirPrepareMetadata {
+        total_ns: prep.total_ns,
+        classification_lowering_ns: prep.classification_lowering_ns,
+        input_serialize_ns: prep.input_serialize_ns,
+        discovery_capability_ns: prep.discovery_capability_ns,
+        child_invoke_ns: prep.child_invoke_ns,
+        response_parse_validate_ns: prep.response_parse_validate_ns,
+        sink_finalize_ns: prep.sink_finalize_ns,
+        residual_ns: prep.residual_ns,
+        image_kernel_count: prep.image_kernel_count,
+        prepared_class_programs: prep.prepared_class_programs,
+        emit_batch_sizes: prep.emit_batch_sizes.clone(),
+        capability_processes: prep.capability_processes,
+        emit_processes: prep.emit_processes,
+        distinct_launched_entries: prep.distinct_launched_entries,
+    })
+}
+
 /// Own a runtime cluster snapshot without querying workers or changing row order.
 ///
 /// Fixed-size identity and digest bytes become lowercase hex; strings and nested vectors are
@@ -173,6 +196,7 @@ pub fn device_metadata_from_receipt(
             .as_ref()
             .map(device_cluster_metadata_from_stats),
         kir: device_kir_metadata_from_receipt(receipt),
+        kir_prepare: device_kir_prepare_metadata_from_receipt(receipt),
         stream: DeviceStreamMetadata {
             chunk_bytes: receipt.stream.chunk_bytes,
             inter_chunk_idle_ns: receipt.stream.inter_chunk_idle_ns,

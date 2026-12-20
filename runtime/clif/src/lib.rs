@@ -57,6 +57,7 @@ mod bits_words;
 mod format_spec_tests;
 mod symbols;
 pub(crate) mod tensor;
+mod tensor_bytes;
 mod tensor_routed;
 mod tensor_scaled;
 mod tensor_topk;
@@ -113,9 +114,9 @@ pub(crate) use crate::text::{text_bytes, text_new, text_str};
 #[allow(unused_imports)]
 pub(crate) use crate::values::{
     TAG_BITS, TAG_BOOL, TAG_CHAR, TAG_COMPLEX, TAG_DEC, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INS,
-    TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_MATCH, TAG_OPT, TAG_REGEX, TAG_STRUCT, TAG_TENSOR,
-    TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64, TAG_UNIT, TAG_WIDE_BITS, TAG_WIDE_INT,
-    is_float_tag, record_text_with,
+    TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_MATCH, TAG_OPT, TAG_PACKED_BYTES, TAG_REGEX,
+    TAG_STRUCT, TAG_TENSOR, TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64, TAG_UNIT,
+    TAG_WIDE_BITS, TAG_WIDE_INT, is_float_tag, record_text_with,
 };
 
 #[cfg(test)]

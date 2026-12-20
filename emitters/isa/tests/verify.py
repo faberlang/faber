@@ -422,6 +422,22 @@ def test_entry_contracts(tmpdir):
         assert "__faber_program_entry_v1" not in syms and "___faber_program_entry_v1" not in syms, syms
 
 
+def test_trap_symbols(tmpdir):
+    nm_tool = shutil.which("llvm-nm") or shutil.which("nm")
+    assert nm_tool is not None, "missing llvm-nm / nm"
+    trap_doc = lir_main("trap_store_overflow", "", "", "", "        (trap store-overflow 7)\n")
+    for arch, expected_sym, forbidden_sym in [
+        ("aarch64-apple-darwin", "___faber_rt_v1_trap_kind_site", "_faber_rt_v1_trap"),
+        ("x86_64-unknown-linux-gnu", "__faber_rt_v1_trap_kind_site", "faber_rt_v1_trap"),
+    ]:
+        res = run(str(PLUGIN), "emit", "--arch", arch, input_bytes=trap_doc)
+        obj_path = tmpdir / f"trap-{arch}.o"
+        obj_path.write_bytes(res.stdout)
+        syms = parse_nm(nm_tool, obj_path)
+        assert syms.get(expected_sym) == "U", (arch, syms)
+        assert forbidden_sym not in syms, (arch, syms)
+
+
 def main():
     assert PLUGIN.is_file(), f"missing plugin binary: {PLUGIN}"
     caps = subprocess.run([str(PLUGIN), "capabilities"], capture_output=True, timeout=30)
@@ -539,6 +555,7 @@ def main():
         assert b"__text" in macho.stdout, "Mach-O object has no __text section"
 
         test_entry_contracts(tmpdir)
+        test_trap_symbols(tmpdir)
 
     print("PASS ISA object generation + entry adapter contracts (x86-64 ELF + AArch64 Mach-O)")
 

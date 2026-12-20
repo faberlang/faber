@@ -1654,9 +1654,10 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             fe.ret()
         }
         elif blk.term_op ≡ "trap" {
-            fe.mov_imm64(0, lir.trap_code(blk.term_trap_kind))
-            fe.mov_imm64(1, blk.term_trap_site)
-            fe.bl_symbol(base_byte_off, "_faber_rt_v1_trap")
+            fe.mov_imm64(0, 0)
+            fe.mov_imm64(1, lir.trap_code(blk.term_trap_kind))
+            fe.mov_imm64(2, blk.term_trap_site)
+            fe.bl_symbol(base_byte_off, "___faber_rt_v1_trap_kind_site")
             fe.brk(1)
         }
         elif blk.term_op ≡ "unreachable" then fe.brk(2)

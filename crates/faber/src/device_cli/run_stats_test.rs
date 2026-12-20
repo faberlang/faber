@@ -516,6 +516,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
     artifact.device = Some(run_stats::DeviceMetadata {
         cluster: None,
         kir: None,
+        kir_prepare: None,
         stream: run_stats::DeviceStreamMetadata::default(),
         admit_ns: 1,
         prepare_ns: 1,
@@ -1107,4 +1108,91 @@ fn cluster_stats_projection_keeps_process_identity_and_completed_ranges() {
     assert_eq!(value["worker_image_sha256"], "09".repeat(32));
     let decoded: run_stats::DeviceClusterMetadata = serde_json::from_value(value).unwrap();
     assert_eq!(decoded, projected);
+}
+
+#[test]
+fn device_kir_prepare_projection_round_trips_and_defaults_absent_on_old_device_json() {
+    use crate::device_cli::mir_session::{
+        DeviceGpuTiming, DeviceRunReceipt, KirSessionPrepareReceipt,
+    };
+    let mut batch_sizes = std::collections::BTreeMap::new();
+    batch_sizes.insert(1, 2);
+    batch_sizes.insert(2, 1);
+    let receipt = DeviceRunReceipt {
+        step_counts: Vec::new(),
+        host_compile_ns: 0,
+        admit_ns: 1,
+        prepare_ns: 2,
+        package_analysis_ns: 0,
+        mir_lowering_ns: 0,
+        image_kernel_construction_ns: std::collections::BTreeMap::new(),
+        image_entry_sources: std::collections::BTreeMap::new(),
+        image_build_ns: 3,
+        image_kernel_count: 2,
+        image_build_ns_per_kernel: 1,
+        image_emission_ns: 0,
+        image_ptx_compile_ns: 0,
+        metal_library_compile_ns: 0,
+        metal_pipeline_compile_ns: 0,
+        module_compile_ns: 4,
+        execution_ns: 5,
+        runtime: Default::default(),
+        uploads: 0,
+        downloads: 0,
+        uploaded_bytes: 0,
+        device_cleared_bytes: 0,
+        downloaded_bytes: 0,
+        host_encode_ns: 0,
+        launch_plan_ns: 0,
+        launch_submit_ns: 0,
+        host_blocked_ns: 0,
+        transfer_write_api_ns: 0,
+        cuda_driver_module_load_ns: 0,
+        model_upload_ns: 0,
+        model_bytes_uploaded: 0,
+        transfer_read_api_ns: 0,
+        host_fresh_output_bytes: 0,
+        gpu_timing: DeviceGpuTiming::Unavailable,
+        span_avoidable: Vec::new(),
+        kir_launches: Vec::new(),
+        kir_not_yet: Vec::new(),
+        kir_stage_launches: 0,
+        old_path: Vec::new(),
+        stream: Default::default(),
+        kir_prepare: Some(KirSessionPrepareReceipt {
+            total_ns: 900,
+            classification_lowering_ns: 100,
+            input_serialize_ns: 50,
+            discovery_capability_ns: 150,
+            child_invoke_ns: 400,
+            response_parse_validate_ns: 80,
+            sink_finalize_ns: 70,
+            residual_ns: 50,
+            image_kernel_count: 2,
+            prepared_class_programs: 2,
+            emit_batch_sizes: batch_sizes,
+            capability_processes: 3,
+            emit_processes: 3,
+            distinct_launched_entries: 1,
+        }),
+    };
+    let projected = run_stats::device_metadata_from_receipt(&receipt);
+    let mut value = serde_json::to_value(&projected).expect("serialize device metadata");
+    assert_eq!(value["kir_prepare"]["total_ns"], 900);
+    assert_eq!(value["kir_prepare"]["emit_processes"], 3);
+    assert_eq!(value["kir_prepare"]["capability_processes"], 3);
+    assert_eq!(value["kir_prepare"]["emit_batch_sizes"]["1"], 2);
+    assert_eq!(value["kir_prepare"]["emit_batch_sizes"]["2"], 1);
+    assert_eq!(value["kir_prepare"]["distinct_launched_entries"], 1);
+    let round_tripped: run_stats::DeviceMetadata =
+        serde_json::from_value(value.clone()).expect("round-trip device metadata");
+    assert_eq!(round_tripped, projected);
+
+    value
+        .as_object_mut()
+        .expect("device object")
+        .remove("kir_prepare");
+    let older: run_stats::DeviceMetadata =
+        serde_json::from_value(value).expect("deserialize older device metadata");
+    assert_eq!(older.kir_prepare, None);
 }

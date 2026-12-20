@@ -1322,10 +1322,11 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
                 let string l_ok ← ".Ludiv_ok_" + rv
                 fe.test_reg(is64, SCRATCH1, SCRATCH1)
                 fe.jcc_label(COND_NE, l_ok)
-                fe.mov_imm64(RDI, lir.trap_code("div-by-zero"))
-                fe.mov_imm64(RSI, 0)
+                fe.mov_imm64(RDI, 0)
+                fe.mov_imm64(RSI, lir.trap_code("div-by-zero"))
+                fe.mov_imm64(RDX, 0)
                 fe.xor_reg32(RAX, RAX)
-                fe.call_symbol(base_byte_off, "faber_rt_v1_trap")
+                fe.call_symbol(base_byte_off, "__faber_rt_v1_trap_kind_site")
                 fe.ud2()
                 fe.bind(l_ok)
                 fe.xor_reg32(RDX, RDX)
@@ -1849,10 +1850,11 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
         elif blk.term_op ≡ "trap" {
             let int kind_code ← lir.trap_code(blk.term_trap_kind)
-            fe.mov_imm64(RDI, kind_code)
-            fe.mov_imm64(RSI, blk.term_trap_site)
+            fe.mov_imm64(RDI, 0)
+            fe.mov_imm64(RSI, kind_code)
+            fe.mov_imm64(RDX, blk.term_trap_site)
             fe.xor_reg32(RAX, RAX)
-            fe.call_symbol(base_byte_off, "faber_rt_v1_trap")
+            fe.call_symbol(base_byte_off, "__faber_rt_v1_trap_kind_site")
             fe.ud2()
         }
         elif blk.term_op ≡ "unreachable" then fe.ud2()

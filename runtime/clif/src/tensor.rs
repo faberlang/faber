@@ -1295,7 +1295,7 @@ impl Tensor {
     }
 
     /// Whether logical row-major indices map identically to `0..self.backing_len()`.
-    fn is_contiguous(&self) -> bool {
+    pub(crate) fn is_contiguous(&self) -> bool {
         if self.offset != 0 || self.edges.is_some() {
             return false;
         }
@@ -1616,7 +1616,7 @@ impl Tensor {
     }
 
     /// One cell's carrier at a row-major logical offset.
-    fn load_cell(&self, logical_offset: usize) -> i64 {
+    pub(crate) fn load_cell(&self, logical_offset: usize) -> i64 {
         let physical = self
             .physical_offset(logical_offset)
             .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic));
@@ -1677,7 +1677,7 @@ impl Tensor {
     }
 
     /// The number of logical cells: dense cells, or the lane-vector count.
-    fn logical_len(&self) -> usize {
+    pub(crate) fn logical_len(&self) -> usize {
         let Some(count) = tensor_shape_element_count(&self.shape) else {
             return 0;
         };

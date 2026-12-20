@@ -309,6 +309,19 @@ pub struct KirRowUnits {
     pub cpu_image: Option<std::sync::Arc<super::cpu_engine::CpuImage>>,
 }
 
+impl KirRowUnits {
+    /// Count surviving KIR class programs prepared across all admitted entries.
+    #[must_use]
+    pub fn prepared_class_programs(&self) -> u64 {
+        let count: usize = self
+            .units
+            .values()
+            .map(|printed| printed.classes.len())
+            .sum();
+        u64::try_from(count).unwrap_or(u64::MAX)
+    }
+}
+
 /// The modules being printed: Metal classes join one library, other targets
 /// get a module per class.
 
@@ -326,6 +339,10 @@ pub struct ModuleSink {
     /// image's one token.
     #[cfg(feature = "mir-clif")]
     cpu: Option<CpuStages>,
+    /// Cumulative emitter timings and subprocess counts observed through this sink.
+    metrics: crate::receipt::KirEmitterMetrics,
+    /// Session-scoped verified capability bindings for CUDA and Metal emitters.
+    emitter_session: crate::emitter_session::EmitterSession,
 }
 
 /// Buffered Metal class programs waiting for final combined-library emission.
@@ -370,6 +387,12 @@ impl ModuleSink {
         }
     }
 
+    /// Return cumulative emitter metrics observed by this sink so far.
+    #[must_use]
+    pub const fn metrics(&self) -> &crate::receipt::KirEmitterMetrics {
+        &self.metrics
+    }
+
     /// The CPU session's modules (one per class, all under the image's token) and its native
     /// stages, each named for the logical kernel it serves: `units` says which kernel owns which
     /// stage entry.
@@ -386,6 +409,28 @@ impl ModuleSink {
         (
             Vec<radix_device_core::runtime::ModuleSource>,
             super::native_clif::KirTable,
+        ),
+        String,
+    > {
+        let (modules, table, _) = self.finish_cpu_with_metrics(units, gather_sites)?;
+        Ok((modules, table))
+    }
+
+    /// Like [`ModuleSink::finish_cpu`], also returning accumulated emitter metrics.
+    ///
+    /// # Errors
+    /// A sink that is not a CPU sink, a stage no kernel of `units` owns, or a stage entry two
+    /// stages share.
+    #[cfg(feature = "mir-clif")]
+    pub fn finish_cpu_with_metrics(
+        self,
+        units: &std::collections::BTreeMap<String, KirPrinted>,
+        gather_sites: &std::collections::BTreeMap<String, KirGatherSite>,
+    ) -> Result<
+        (
+            Vec<radix_device_core::runtime::ModuleSource>,
+            super::native_clif::KirTable,
+            crate::receipt::KirEmitterMetrics,
         ),
         String,
     > {
@@ -418,7 +463,7 @@ impl ModuleSink {
             }
         }
         table.served = units.keys().cloned().collect();
-        Ok((self.modules, table))
+        Ok((self.modules, table, self.metrics))
     }
 
     /// Print one class program for the CPU: compile its stages to native chunk executors and
@@ -474,6 +519,25 @@ impl ModuleSink {
         ),
         String,
     > {
+        let (modules, isolated, _) = self.finish_with_metrics()?;
+        Ok((modules, isolated))
+    }
+
+    /// Like [`ModuleSink::finish`], also returning accumulated emitter metrics.
+    ///
+    /// # Errors
+    /// The Metal plugin fails to emit the batched library or disagrees with
+    /// the stage entries recorded while building the sink.
+    pub fn finish_with_metrics(
+        mut self,
+    ) -> Result<
+        (
+            Vec<radix_device_core::runtime::ModuleSource>,
+            std::collections::BTreeMap<String, radix_device_core::runtime::ModuleSource>,
+            crate::receipt::KirEmitterMetrics,
+        ),
+        String,
+    > {
         let mut modules = self.modules;
         let mut isolated = std::collections::BTreeMap::new();
         if let Some(metal) = self.metal {
@@ -483,8 +547,12 @@ impl ModuleSink {
                 }
                 isolated = metal.isolated;
             } else if !metal.items.is_empty() {
-                let emitted = crate::device_kernels_metal::emit_module(&metal.items)
-                    .map_err(|error| error.to_string())?;
+                let emitted = crate::device_kernels_metal::emit_module_with_session(
+                    &metal.items,
+                    &mut self.metrics,
+                    &mut self.emitter_session,
+                )
+                .map_err(|error| error.to_string())?;
                 for (expected, program) in metal.recorded_entries.iter().zip(&emitted.programs) {
                     if *expected != program.entries {
                         return Err(format!(
@@ -510,7 +578,7 @@ impl ModuleSink {
                 }
             }
         }
-        Ok((modules, isolated))
+        Ok((modules, isolated, self.metrics))
     }
 }
 
@@ -1410,18 +1478,44 @@ fn print_for(
     program: &radix_kir::Program,
     target: &Target,
 ) -> Result<radix_kir::Printed, radix_kir::printer::PrintError> {
+    let mut metrics = crate::receipt::KirEmitterMetrics::default();
+    print_for_with_metrics(program, target, &mut metrics, None)
+}
+
+fn print_for_with_metrics(
+    program: &radix_kir::Program,
+    target: &Target,
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+    session: Option<&mut crate::emitter_session::EmitterSession>,
+) -> Result<radix_kir::Printed, radix_kir::printer::PrintError> {
     match target.kind {
         #[cfg(feature = "mir-metal")]
-        radix_kir::TargetKind::Metal => crate::device_kernels_metal::print(program, target),
+        radix_kir::TargetKind::Metal => match session {
+            Some(session) => crate::device_kernels_metal::print_with_taken_session(
+                program,
+                target,
+                &[],
+                metrics,
+                session,
+            ),
+            None => crate::device_kernels_metal::print_with_metrics(program, target, metrics),
+        },
         #[cfg(feature = "device")]
-        radix_kir::TargetKind::Nvptx => crate::device_kernels_cuda::print(program, target)
-            .map_err(|message| radix_kir::PrintError::not_yet(message, "ptx")),
+        radix_kir::TargetKind::Nvptx => match session {
+            Some(session) => {
+                crate::device_kernels_cuda::print_with_session(program, target, metrics, session)
+            }
+            None => crate::device_kernels_cuda::print_with_metrics(program, target, metrics),
+        }
+        .map_err(|message| radix_kir::PrintError::not_yet(message, "ptx")),
         #[cfg(feature = "kir-amdgcn-direct")]
         radix_kir::TargetKind::Amdgcn(_) => {
-            crate::device_kernels_amd::print_direct(program, target)
+            crate::device_kernels_amd::print_direct_with_metrics(program, target, metrics)
         }
         #[cfg(all(feature = "kir-amdgcn", not(feature = "kir-amdgcn-direct")))]
-        radix_kir::TargetKind::Amdgcn(_) => crate::device_kernels_amd::print_llvm(program, target),
+        radix_kir::TargetKind::Amdgcn(_) => {
+            crate::device_kernels_amd::print_llvm_with_metrics(program, target, metrics)
+        }
         #[cfg(feature = "mir-clif")]
         radix_kir::TargetKind::Cranelift => {
             radix_kir::printer::Printer::print(&radix_kir_clif::kir::ClifPrinter, program, target)
@@ -1624,14 +1718,26 @@ pub fn print_class_into(
 ) -> Result<(radix_kir::DispatchRecord, usize), KirRefusal> {
     use radix_device_core::runtime::ModuleSource;
     if sink.dry {
-        let printed = print_for(program, target).map_err(printer_refusal)?;
+        let printed = print_for_with_metrics(
+            program,
+            target,
+            &mut sink.metrics,
+            Some(&mut sink.emitter_session),
+        )
+        .map_err(printer_refusal)?;
         let record = radix_kir::DispatchRecord::new(program, &printed)
             .map_err(|error| KirRefusal::internal(error.to_string()))?;
         return Ok((record, 0));
     }
     #[cfg(feature = "mir-clif")]
     if target.kind == radix_kir::TargetKind::Cranelift {
-        let printed = print_for(program, target).map_err(printer_refusal)?;
+        let printed = print_for_with_metrics(
+            program,
+            target,
+            &mut sink.metrics,
+            Some(&mut sink.emitter_session),
+        )
+        .map_err(printer_refusal)?;
         return sink
             .print_cpu(program, target, &printed)
             .map_err(KirRefusal::internal);
@@ -1643,8 +1749,14 @@ pub fn print_class_into(
             .as_ref()
             .map(|metal| metal_colliding_entries(program, &metal.entries))
             .unwrap_or_default();
-        let printed = crate::device_kernels_metal::print_with_taken(program, target, &taken)
-            .map_err(printer_refusal)?;
+        let printed = crate::device_kernels_metal::print_with_taken_session(
+            program,
+            target,
+            &taken,
+            &mut sink.metrics,
+            &mut sink.emitter_session,
+        )
+        .map_err(printer_refusal)?;
         let record = radix_kir::DispatchRecord::new(program, &printed)
             .map_err(|error| KirRefusal::internal(error.to_string()))?;
         let msl = printed
@@ -1684,8 +1796,13 @@ pub fn print_class_into(
     }
     #[cfg(all(feature = "kir-amdgcn", not(feature = "kir-amdgcn-direct")))]
     if matches!(target.kind, radix_kir::TargetKind::Amdgcn(_)) {
-        let printed = crate::device_kernels_amd::print_hsaco(program, target, _gpu_library)
-            .map_err(printer_refusal)?;
+        let printed = crate::device_kernels_amd::print_hsaco_with_metrics(
+            program,
+            target,
+            _gpu_library,
+            &mut sink.metrics,
+        )
+        .map_err(printer_refusal)?;
         let record = radix_kir::DispatchRecord::new(program, &printed)
             .map_err(|error| KirRefusal::internal(error.to_string()))?;
         let radix_kir::printer::Artifact::Bytes(bytes) = printed.artifact else {
@@ -1701,7 +1818,13 @@ pub fn print_class_into(
         sink.modules.push(ModuleSource::new(bytes, entries));
         return Ok((record, sink.modules.len() - 1));
     }
-    let printed = print_for(program, target).map_err(printer_refusal)?;
+    let printed = print_for_with_metrics(
+        program,
+        target,
+        &mut sink.metrics,
+        Some(&mut sink.emitter_session),
+    )
+    .map_err(printer_refusal)?;
     let record = radix_kir::DispatchRecord::new(program, &printed)
         .map_err(|error| KirRefusal::internal(error.to_string()))?;
     let bytes = match &printed.artifact {

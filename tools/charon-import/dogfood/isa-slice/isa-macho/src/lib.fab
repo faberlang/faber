@@ -1,0 +1,1386 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./types"
+
+fn ci_int_to_le_bytes(u64 x, int n) → list<u8> {
+    mut list<u8> out ← []
+    mut u64 v ← x
+
+    for exclusive n {
+        out.append((v % 256) ↦ wrapping<u8>)
+        v ← v / 256
+    }
+
+    return out
+}
+
+fn ci_int_to_be_bytes(u64 x, int n) → list<u8> {
+    let list<u8> le ← ci_int_to_le_bytes(x, n)
+    mut list<u8> out ← []
+    mut int i ← n - 1
+
+    for ∞ while i ≽ 0 {
+        out.append(le[i])
+        i ↓
+    }
+
+    return out
+}
+
+fn ci_str_bytes(string s) → list<u8> {
+    let list<b8> bs ↤ s
+    mut list<u8> out ← []
+
+    for from bs let elem {
+        out.append(elem ↦ u8)
+    }
+
+    return out
+}
+
+fn ci_str_chars(string s) → list<u32> {
+    let list<b8> bs ↤ s
+    let int n ← bs.length()
+    mut list<u32> out ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int b0 ↤ bs[i] ↦ u8
+
+        if b0 ≺ 0x80 {
+            out.append(b0 ↦ wrapping<u32>)
+            i ← i + 1
+        }
+        elif b0 ≺ 0xe0 and i + 1 ≺ n {
+            let int b1 ↤ bs[i + 1] ↦ u8
+            out.append(((b0 % 32) * 64 + (b1 % 64)) ↦ wrapping<u32>)
+            i ← i + 2
+        }
+        elif b0 ≺ 0xf0 and i + 2 ≺ n {
+            let int b1 ↤ bs[i + 1] ↦ u8
+            let int b2 ↤ bs[i + 2] ↦ u8
+            out.append(((b0 % 16) * 4096 + (b1 % 64) * 64 + (b2 % 64)) ↦ wrapping<u32>)
+            i ← i + 3
+        }
+        elif i + 3 ≺ n {
+            let int b1 ↤ bs[i + 1] ↦ u8
+            let int b2 ↤ bs[i + 2] ↦ u8
+            let int b3 ↤ bs[i + 3] ↦ u8
+            out.append(((b0 % 8) * 262144 + (b1 % 64) * 4096 + (b2 % 64) * 64 + (b3 % 64)) ↦ wrapping<u32>)
+            i ← i + 4
+        }
+        else {
+            i ← i + 1
+        }
+    }
+
+    return out
+}
+
+@ public
+fn align_up(u32 v, u32 align) → u32 {
+    mut u32 t0 ← 0
+    mut u32 rem ← 0
+    mut u32 t4 ← 0
+    mut u32 t5 ← 0
+    mut bool t6 ← false
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u32 t13 ← 0
+
+    for ∞ {
+        t4 ← v
+        t5 ← align
+        rem ← ((t4) % (t5))
+        t7 ← rem
+        t6 ← ((t7) ≡ (0))
+
+        if ¬ (t6) {
+            t8 ← v
+            t10 ← align
+            t11 ← rem
+            t12 ← ((t10) - (t11))
+            t9 ← t12
+            t13 ← ((t8) + (t9))
+            t0 ← t13
+            break
+        }
+        else {
+        }
+
+        t0 ← v
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn align_up64(u64 v, u64 align) → u64 {
+    mut u64 t0 ← 0
+    mut u64 rem ← 0
+    mut u64 t4 ← 0
+    mut u64 t5 ← 0
+    mut bool t6 ← false
+    mut u64 t7 ← 0
+    mut u64 t8 ← 0
+    mut u64 t9 ← 0
+    mut u64 t10 ← 0
+    mut u64 t11 ← 0
+    mut u64 t12 ← 0
+    mut u64 t13 ← 0
+
+    for ∞ {
+        t4 ← v
+        t5 ← align
+        rem ← ((t4) % (t5))
+        t7 ← rem
+        t6 ← ((t7) ≡ (0))
+
+        if ¬ (t6) {
+            t8 ← v
+            t10 ← align
+            t11 ← rem
+            t12 ← ((t10) - (t11))
+            t9 ← t12
+            t13 ← ((t8) + (t9))
+            t0 ← t13
+            break
+        }
+        else {
+        }
+
+        t0 ← v
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn emit_arm64_object_call_mut__cb_23_2(mut list<u8> cb1_c0, types.Tuple1_string tupled_args) → u32 {
+    mut u32 t0 ← 0
+    mut string l_name ← ""
+    mut u32 idx ← 0
+    mut u64 t5 ← 0
+    l_name ← tupled_args.f0
+    t5 ← cb1_c0.length() ↦ wrapping<u64>
+    idx ← (t5) ↦ wrapping<u32>
+
+    for from ci_str_bytes(l_name) let xe {
+        cb1_c0.append(xe)
+    }
+
+    cb1_c0.append(0)
+    t0 ← idx
+    return t0
+}
+
+@ public
+fn push_u32(mut list<u8> out, u32 v) → void {
+    mut list<u8> t5 ← []
+    mut list<u8> t8 ← []
+    mut u32 t9 ← 0
+    t9 ← v
+    t8 ← ci_int_to_le_bytes((t9) ↦ wrapping<u64>, 4)
+    t5 ← t8
+
+    for from t5 let xe {
+        out.append(xe)
+    }
+
+    return
+}
+
+@ public
+fn push_u64(mut list<u8> out, u64 v) → void {
+    mut list<u8> t5 ← []
+    mut list<u8> t8 ← []
+    mut u64 t9 ← 0
+    t9 ← v
+    t8 ← ci_int_to_le_bytes((t9) ↦ wrapping<u64>, 8)
+    t5 ← t8
+
+    for from t5 let xe {
+        out.append(xe)
+    }
+
+    return
+}
+
+@ public
+fn push_fixed16(mut list<u8> out, list<u8> l_name) → void {
+    mut list<u8> buf ← []
+    mut u64 n ← 0
+    mut u64 t5 ← 0
+    mut list<u64> t11
+    mut u64 t12 ← 0
+    mut list<u64> t17
+    mut u64 t18 ← 0
+    mut list<u8> t21 ← []
+    buf ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    t5 ← l_name.length() ↦ wrapping<u64>
+    n ← when (t5) ≼ (16) then (t5) else (16)
+    t12 ← n
+    t18 ← n
+
+    for exclusive (l_name.take((t18) ↦ int ⊥ 0) ⊥ []).length() let cfs_i7 {
+        buf[cfs_i7] ← (l_name.take((t18) ↦ int ⊥ 0) ⊥ [])[cfs_i7]
+    }
+
+    t21 ← buf
+
+    for from t21 let xe {
+        out.append(xe)
+    }
+
+    return
+}
+
+@ public
+fn pad_to(mut list<u8> out, u64 l_target) → void {
+    mut bool t3 ← false
+    mut u64 t4 ← 0
+    mut u64 t6 ← 0
+    mut u64 t10 ← 0
+    mut string t13 ← ""
+    t4 ← out.length() ↦ wrapping<u64>
+    t6 ← l_target
+    t3 ← ((t4) ≼ (t6))
+
+    if ¬ (t3) {
+        t13 ← "output exceeded planned offset"
+        panic "runtime panic"
+    }
+    else {
+    }
+
+    t10 ← l_target
+
+    for ∞ while out.length() ≻ ((t10) ↦ int ⊥ 0) and out.length() ≻ 0 { let _ ? ← out.remove_last() }
+
+    for ∞ while out.length() ≺ ((t10) ↦ int ⊥ 0) { out.append(0) }
+
+    return
+}
+
+@ public
+fn macho_fields(types.Arm64RelocKind l_self) → types.Tuple2_u32_u32 {
+    mut types.Tuple2_u32_u32 t0
+
+    for ∞ {
+        match l_self {
+            case Branch26 {
+            }
+            case Page21 {
+                t0 ← types.Tuple2_u32_u32 { f0 ← 3, f1 ← 1 }
+                break
+            }
+            case PageOff12 {
+                t0 ← types.Tuple2_u32_u32 { f0 ← 4, f1 ← 0 }
+                break
+            }
+        }
+
+        t0 ← types.Tuple2_u32_u32 { f0 ← 2, f1 ← 1 }
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn push_u16(mut list<u8> out, u16 v) → void {
+    mut list<u8> t5 ← []
+    mut list<u8> t8 ← []
+    mut u16 t9 ← 0
+    t9 ← v
+    t8 ← ci_int_to_le_bytes((t9) ↦ wrapping<u64>, 2)
+    t5 ← t8
+
+    for from t5 let xe {
+        out.append(xe)
+    }
+
+    return
+}
+
+@ public
+fn emit_arm64_object(types.MachOInput input) → list<u8> {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut list<u8> t0 ← []
+    mut bool has_const ← false
+    mut bool t3 ← false
+    mut u32 nsects ← 0
+    mut bool t6 ← false
+    mut u32 header_size ← 0
+    mut u32 seg_cmd_size ← 0
+    mut u32 t9 ← 0
+    mut u32 t10 ← 0
+    mut u32 t11 ← 0
+    mut u32 t12 ← 0
+    mut u32 build_ver_size ← 0
+    mut u32 symtab_cmd_size ← 0
+    mut u32 sizeofcmds ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut u32 t18 ← 0
+    mut u32 t19 ← 0
+    mut u32 t20 ← 0
+    mut u32 t21 ← 0
+    mut u32 ncmds ← 0
+    mut u32 text_fileoff ← 0
+    mut u32 t24 ← 0
+    mut u32 t25 ← 0
+    mut u32 t26 ← 0
+    mut u32 t27 ← 0
+    mut u64 text_size ← 0
+    mut u64 t29 ← 0
+    mut u64 const_vmaddr ← 0
+    mut u64 t32 ← 0
+    mut u32 const_fileoff ← 0
+    mut u32 t34 ← 0
+    mut u32 t35 ← 0
+    mut u64 t36 ← 0
+    mut u32 t37 ← 0
+    mut u64 const_size ← 0
+    mut u64 t39 ← 0
+    mut u64 seg_filesize ← 0
+    mut bool t42 ← false
+    mut u64 t43 ← 0
+    mut u64 t44 ← 0
+    mut u64 t45 ← 0
+    mut map<string, types.DefinedSymbol> defined_map ← empty
+    mut types.DefinedSymbol ∪ none t50 ← null
+    mut types.DefinedSymbol sym
+    mut types.DefinedSymbol ∪ none t54 ← null
+    mut string t56 ← ""
+    mut list<types.DefinedSymbol> local_syms ← []
+    mut list<types.DefinedSymbol> ext_syms ← []
+    mut types.DefinedSymbol ∪ none t65 ← null
+    mut types.DefinedSymbol sym_2
+    mut bool t69 ← false
+    mut list<string> undef_names ← []
+    mut types.TextReloc ∪ none t80 ← null
+    mut types.TextReloc reloc
+    mut bool t84 ← false
+    mut bool t88 ← false
+    mut string t96 ← ""
+    mut list<u8> strtab ← []
+    mut list<u8> t103 ← []
+    mut list<u8> t104 ← []
+    mut list<types.NListEntry> nlist ← []
+    mut map<string, u32> sym_index ← empty
+    mut list<types.DefinedSymbol> t112 ← []
+    mut list<types.DefinedSymbol> t114 ← []
+    mut types.DefinedSymbol ∪ none t116 ← null
+    mut types.DefinedSymbol sym_3
+    mut u32 idx ← 0
+    mut u64 t121 ← 0
+    mut u32 ∪ none t123 ← null
+    mut string t125 ← ""
+    mut u32 t127 ← 0
+    mut u8 n_sect ← 0
+    mut u64 base_addr ← 0
+    mut types.Tuple2_u8_u64 t130
+    mut u64 t131 ← 0
+    mut u8 n_type ← 0
+    mut bool t133 ← false
+    mut types.NListEntry t136
+    mut u32 t137 ← 0
+    mut string t141 ← ""
+    mut u8 t144 ← 0
+    mut u8 t145 ← 0
+    mut u64 t146 ← 0
+    mut u64 t147 ← 0
+    mut u64 t148 ← 0
+    mut u64 t149 ← 0
+    mut list<string> t151 ← []
+    mut string ∪ none t153 ← null
+    mut string l_name ← ""
+    mut u32 idx_2 ← 0
+    mut u64 t158 ← 0
+    mut u32 ∪ none t160 ← null
+    mut string t162 ← ""
+    mut u32 t164 ← 0
+    mut types.NListEntry t167
+    mut u32 t168 ← 0
+    mut string t172 ← ""
+    mut u8 t175 ← 0
+    mut bool t176 ← false
+    mut u64 t177 ← 0
+    mut u64 t178 ← 0
+    mut u32 reloff ← 0
+    mut bool t183 ← false
+    mut u32 t185 ← 0
+    mut u32 t186 ← 0
+    mut u32 t187 ← 0
+    mut u64 t188 ← 0
+    mut u32 t189 ← 0
+    mut u32 after_relocs ← 0
+    mut bool t191 ← false
+    mut u32 t193 ← 0
+    mut u32 t194 ← 0
+    mut u64 t195 ← 0
+    mut u32 t196 ← 0
+    mut u32 t197 ← 0
+    mut u32 t198 ← 0
+    mut u32 t199 ← 0
+    mut u64 t200 ← 0
+    mut u32 t202 ← 0
+    mut u32 t203 ← 0
+    mut u32 symoff ← 0
+    mut u32 t205 ← 0
+    mut u32 stroff ← 0
+    mut u32 t207 ← 0
+    mut u32 t208 ← 0
+    mut u32 t209 ← 0
+    mut u64 t210 ← 0
+    mut u32 t212 ← 0
+    mut u32 t213 ← 0
+    mut list<u8> out ← []
+    mut u64 t215 ← 0
+    mut u64 t216 ← 0
+    mut u32 t217 ← 0
+    mut u64 t218 ← 0
+    mut u64 t220 ← 0
+    mut u32 t236 ← 0
+    mut u32 t240 ← 0
+    mut u32 t253 ← 0
+    mut list<u8> t256 ← []
+    mut u64 t265 ← 0
+    mut u64 t269 ← 0
+    mut u32 t270 ← 0
+    mut u64 t274 ← 0
+    mut u32 t284 ← 0
+    mut u64 t306 ← 0
+    mut u32 t310 ← 0
+    mut u32 t317 ← 0
+    mut u32 t321 ← 0
+    mut u64 t322 ← 0
+    mut u32 t327 ← 0
+    mut bool t337 ← false
+    mut u64 t353 ← 0
+    mut u64 t357 ← 0
+    mut u32 t361 ← 0
+    mut u32 t389 ← 0
+    mut u32 t408 ← 0
+    mut u32 t412 ← 0
+    mut u32 t416 ← 0
+    mut u64 t417 ← 0
+    mut u32 t422 ← 0
+    mut u32 t426 ← 0
+    mut u64 t427 ← 0
+    mut u64 t432 ← 0
+    mut u32 t433 ← 0
+    mut bool t440 ← false
+    mut u64 t444 ← 0
+    mut u32 t445 ← 0
+    mut bool t452 ← false
+    mut u64 t457 ← 0
+    mut u32 t458 ← 0
+    mut types.TextReloc ∪ none t462 ← null
+    mut types.TextReloc reloc_2
+    mut u32 sym_idx ← 0
+    mut u32 t467 ← 0
+    mut u32 r_type ← 0
+    mut u32 r_pcrel ← 0
+    mut types.Tuple2_u32_u32 t473
+    mut types.Arm64RelocKind t474
+    mut u32 packed ← 0
+    mut u32 t476 ← 0
+    mut u32 t477 ← 0
+    mut u32 t478 ← 0
+    mut u32 t479 ← 0
+    mut u32 t480 ← 0
+    mut u32 t481 ← 0
+    mut u32 t482 ← 0
+    mut u32 t483 ← 0
+    mut u32 t484 ← 0
+    mut u32 t485 ← 0
+    mut u32 t486 ← 0
+    mut u32 t487 ← 0
+    mut u32 t491 ← 0
+    mut u32 t495 ← 0
+    mut u64 t499 ← 0
+    mut u32 t500 ← 0
+    mut types.NListEntry ∪ none t504 ← null
+    mut types.NListEntry entry
+    mut u32 t511 ← 0
+    mut u8 t514 ← 0
+    mut u8 t517 ← 0
+    mut u16 t521 ← 0
+    mut u64 t525 ← 0
+    mut bool t526 ← false
+    mut u64 t529 ← 0
+    mut u64 t532 ← 0
+    mut u32 t533 ← 0
+    mut u64 left_val ← 0
+    mut u64 right_val ← 0
+    mut bool t536 ← false
+    mut u64 t537 ← 0
+    mut u64 t538 ← 0
+    mut types.AssertKind kind
+    mut types.AssertKind t540
+    mut string ∪ none t545 ← null
+    mut list<u8> t552 ← []
+    mut bool t553 ← false
+    mut bool t554 ← false
+    mut bool t555 ← false
+    mut bool t556 ← false
+    mut list<u8> b ← []
+    mut list<u8> x ← []
+    mut list<u8> y ← []
+    t556 ← false
+    t555 ← false
+    t554 ← false
+    t553 ← false
+    t3 ← (input.const_data.length() ≡ 0)
+    has_const ← ¬ (t3)
+    t6 ← has_const
+
+    if ¬ (t6) {
+        nsects ← 1
+    }
+    else {
+        nsects ← 2
+    }
+
+    header_size ← 32
+    t10 ← nsects
+    t11 ← ((80) * (t10))
+    t9 ← t11
+    t12 ← ((72) + (t9))
+    seg_cmd_size ← t12
+    build_ver_size ← 24
+    symtab_cmd_size ← 24
+    t17 ← seg_cmd_size
+    t18 ← build_ver_size
+    t19 ← ((t17) + (t18))
+    t16 ← t19
+    t20 ← symtab_cmd_size
+    t21 ← ((t16) + (t20))
+    sizeofcmds ← t21
+    ncmds ← 3
+    t25 ← header_size
+    t26 ← sizeofcmds
+    t27 ← ((t25) + (t26))
+    t24 ← t27
+    text_fileoff ← align_up(t24, 8)
+    t29 ← input.text.length() ↦ wrapping<u64>
+    text_size ← (t29) ↦ wrapping<u64>
+    t32 ← text_size
+    const_vmaddr ← align_up64(t32, 8)
+    t34 ← text_fileoff
+    t36 ← const_vmaddr
+    t35 ← (t36) ↦ wrapping<u32>
+    t37 ← ((t34) + (t35))
+    const_fileoff ← t37
+    t39 ← input.const_data.length() ↦ wrapping<u64>
+    const_size ← (t39) ↦ wrapping<u64>
+    t42 ← has_const
+
+    if ¬ (t42) {
+        seg_filesize ← text_size
+    }
+    else {
+        t43 ← const_vmaddr
+        t44 ← const_size
+        t45 ← ((t43) + (t44))
+        seg_filesize ← t45
+    }
+
+    defined_map ← empty
+
+    for ∞ {
+        for ∞ {
+            mut int __it_idx_1 ← 0
+
+            for ∞ {
+                if __it_idx_1 ≺ (input.symbols).length() {
+                    t50 ← (input.symbols)[__it_idx_1]
+                    __it_idx_1 ↑
+                } else {
+                    t50 ← null
+                }
+
+                if (t50) ≡ null {
+                    break
+                }
+
+                sym ← t50
+                t56 ← sym.f_name
+                let _ prev54 ← defined_map.get(t56)
+                defined_map.put(t56, sym)
+                t54 ← prev54
+                continue
+            }
+
+            local_syms ← []
+
+            for ∞ {
+                t556 ← true
+                ext_syms ← []
+
+                for ∞ {
+                    t555 ← true
+                    let list<string> bm_keys_62 ← sort via asc from defined_map.keys()
+                    mut list<types.DefinedSymbol> bm_vals_62 ← []
+
+                    for from bm_keys_62 let bm_k_62 {
+                        let _ bm_v_62 ← defined_map.get(bm_k_62)
+
+                        if bm_v_62 ≢ null { bm_vals_62.append(bm_v_62) }
+                    }
+
+                    mut int __it_idx_3 ← 0
+
+                    for ∞ {
+                        if __it_idx_3 ≺ (bm_vals_62).length() {
+                            t65 ← (bm_vals_62)[__it_idx_3]
+                            __it_idx_3 ↑
+                        } else {
+                            t65 ← null
+                        }
+
+                        if (t65) ≡ null {
+                            break
+                        }
+
+                        sym_2 ← t65
+                        t69 ← sym_2.f_global
+
+                        if ¬ (t69) {
+                            local_syms.append(sym_2)
+                        }
+                        else {
+                            ext_syms.append(sym_2)
+                        }
+
+                        continue
+                    }
+
+                    undef_names ← []
+
+                    for ∞ {
+                        t554 ← true
+                        mut int __it_idx_5 ← 0
+
+                        for ∞ {
+                            if __it_idx_5 ≺ (input.text_relocs).length() {
+                                t80 ← (input.text_relocs)[__it_idx_5]
+                                __it_idx_5 ↑
+                            } else {
+                                t80 ← null
+                            }
+
+                            if (t80) ≡ null {
+                                break
+                            }
+
+                            reloc ← t80
+                            t84 ← defined_map.has(reloc.symbol)
+
+                            if ¬ (t84) {
+                                t88 ← undef_names.contains(reloc.symbol)
+
+                                if ¬ (t88) {
+                                    t96 ← reloc.symbol
+                                    undef_names.append(t96)
+                                }
+                                else {
+                                }
+                            }
+                            else {
+                            }
+
+                            continue
+                        }
+
+                        undef_names ← sort via asc from undef_names
+                        t104 ← []
+                        t104 ← [0]
+                        t103 ← t104
+                        b ← t103
+                        x ← b
+                        y ← x
+
+                        for ∞ {
+                            strtab ← y
+                            nlist ← []
+
+                            for ∞ {
+                                sym_index ← empty
+
+                                for ∞ {
+                                    t556 ← false
+                                    t112 ← local_syms
+                                    mut int __it_idx_7 ← 0
+                                    t553 ← true
+                                    t555 ← false
+                                    t114 ← ext_syms
+                                    mut int __it_idx_8 ← 0
+                                    t553 ← false
+                                    mut _ iter_ch_110 ← copy t112
+
+                                    for from t114 let iter_cel_110 {
+                                        iter_ch_110.append(iter_cel_110)
+                                    }
+
+                                    mut int iter_idx_110 ← 0
+                                    t553 ← false
+
+                                    for ∞ {
+                                        if iter_idx_110 ≺ (iter_ch_110).length() {
+                                            t116 ← (iter_ch_110)[iter_idx_110]
+                                            iter_idx_110 ↑
+                                        } else {
+                                            t116 ← null
+                                        }
+
+                                        if (t116) ≡ null {
+                                            break
+                                        }
+
+                                        sym_3 ← t116
+                                        t121 ← nlist.length() ↦ wrapping<u64>
+                                        idx ← (t121) ↦ wrapping<u32>
+                                        t125 ← sym_3.f_name
+                                        t127 ← idx
+                                        let _ prev123 ← sym_index.get(t125)
+                                        sym_index.put(t125, t127)
+                                        t123 ← prev123
+
+                                        match sym_3.section {
+                                            case Text {
+                                                t130 ← types.Tuple2_u8_u64 { f0 ← 1, f1 ← 0 }
+                                            }
+                                            case Const {
+                                                t131 ← const_vmaddr
+                                                t130 ← types.Tuple2_u8_u64 { f0 ← 2, f1 ← t131 }
+                                            }
+                                        }
+
+                                        n_sect ← t130.f0
+                                        base_addr ← t130.f1
+                                        t133 ← sym_3.f_global
+
+                                        if ¬ (t133) {
+                                            n_type ← types.N_SECT
+                                        }
+                                        else {
+                                            n_type ← (((((types.N_SECT) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∨ ((((types.N_EXT) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+                                        }
+
+                                        t141 ← sym_3.f_name
+                                        t137 ← emit_arm64_object_call_mut__cb_23_2(mut strtab, types.Tuple1_string { f0 ← t141 })
+                                        t144 ← n_type
+                                        t145 ← n_sect
+                                        t147 ← base_addr
+                                        t148 ← sym_3.offset
+                                        t149 ← ((t147) + (t148))
+                                        t146 ← t149
+                                        t136 ← types.NListEntry { strx ← t137, n_type ← t144, n_sect ← t145, n_desc ← 0, n_value ← t146 }
+                                        nlist.append(t136)
+                                        continue
+                                        __cf_brk ← true
+                                        __cf_lvl ← 0
+                                        break
+                                        continue
+                                    }
+
+                                    if __cf_brk {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_brk ← false
+                                            break
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    if __cf_cont {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_cont ← false
+                                            continue
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    t554 ← false
+                                    t151 ← undef_names
+                                    mut int __it_idx_10 ← 0
+
+                                    for ∞ {
+                                        for ∞ {
+                                            if __it_idx_10 ≺ (t151).length() {
+                                                t153 ← (t151)[__it_idx_10]
+                                                __it_idx_10 ↑
+                                            } else {
+                                                t153 ← null
+                                            }
+
+                                            if (t153) ≡ null {
+                                                __cf_brk ← true
+                                                __cf_lvl ← 0
+                                                break
+                                            }
+
+                                            l_name ← t153
+                                            t158 ← nlist.length() ↦ wrapping<u64>
+                                            idx_2 ← (t158) ↦ wrapping<u32>
+                                            t162 ← l_name
+                                            t164 ← idx_2
+                                            let _ prev160 ← sym_index.get(t162)
+                                            sym_index.put(t162, t164)
+                                            t160 ← prev160
+                                            t172 ← l_name
+                                            t168 ← emit_arm64_object_call_mut__cb_23_2(mut strtab, types.Tuple1_string { f0 ← t172 })
+                                            t175 ← (((((types.N_UNDF) ↦ wrapping<u8>) ↦ u8) ↦ b8) ∨ ((((types.N_EXT) ↦ wrapping<u8>) ↦ u8) ↦ b8)) ↦ u8
+                                            t167 ← types.NListEntry { strx ← t168, n_type ← t175, n_sect ← 0, n_desc ← 0, n_value ← 0 }
+                                            nlist.append(t167)
+                                            __cf_cont ← true
+                                            __cf_lvl ← 0
+                                            break
+                                            break
+                                        }
+
+                                        if __cf_brk {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_brk ← false
+                                                break
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        if __cf_cont {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_cont ← false
+                                                continue
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        __cf_brk ← true
+                                        __cf_lvl ← 0
+                                        break
+                                        continue
+                                    }
+
+                                    if __cf_brk {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_brk ← false
+                                            break
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    if __cf_cont {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_cont ← false
+                                            continue
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    for ∞ {
+                                        t178 ← strtab.length() ↦ wrapping<u64>
+                                        t177 ← ((t178) % (8))
+                                        t176 ← ((t177) ≢ (0))
+
+                                        if ¬ (t176) {
+                                            break
+                                        }
+                                        else {
+                                        }
+
+                                        strtab.append(0)
+                                        continue
+                                    }
+
+                                    t183 ← (input.text_relocs.length() ≡ 0)
+
+                                    if ¬ (t183) {
+                                        t186 ← text_fileoff
+                                        t188 ← seg_filesize
+                                        t187 ← (t188) ↦ wrapping<u32>
+                                        t189 ← ((t186) + (t187))
+                                        t185 ← t189
+                                        reloff ← align_up(t185, 4)
+                                    }
+                                    else {
+                                        reloff ← 0
+                                    }
+
+                                    t191 ← (input.text_relocs.length() ≡ 0)
+
+                                    if ¬ (t191) {
+                                        t197 ← reloff
+                                        t200 ← input.text_relocs.length() ↦ wrapping<u64>
+                                        t199 ← (t200) ↦ wrapping<u32>
+                                        t202 ← ((t199) * (8))
+                                        t198 ← t202
+                                        t203 ← ((t197) + (t198))
+                                        after_relocs ← t203
+                                    }
+                                    else {
+                                        t193 ← text_fileoff
+                                        t195 ← seg_filesize
+                                        t194 ← (t195) ↦ wrapping<u32>
+                                        t196 ← ((t193) + (t194))
+                                        after_relocs ← t196
+                                    }
+
+                                    t205 ← after_relocs
+                                    symoff ← align_up(t205, 8)
+                                    t207 ← symoff
+                                    t210 ← nlist.length() ↦ wrapping<u64>
+                                    t209 ← (t210) ↦ wrapping<u32>
+                                    t212 ← ((t209) * (16))
+                                    t208 ← t212
+                                    t213 ← ((t207) + (t208))
+                                    stroff ← t213
+                                    t217 ← stroff
+                                    t216 ← (t217) ↦ wrapping<u64>
+                                    t218 ← strtab.length() ↦ wrapping<u64>
+                                    t220 ← ((t216) + (t218))
+                                    t215 ← t220
+                                    out ← []
+                                    push_u32(mut out, types.MH_MAGIC_64)
+                                    push_u32(mut out, types.CPU_TYPE_ARM64)
+                                    push_u32(mut out, types.CPU_SUBTYPE_ARM64_ALL)
+                                    push_u32(mut out, types.MH_OBJECT)
+                                    t236 ← ncmds
+                                    push_u32(mut out, t236)
+                                    t240 ← sizeofcmds
+                                    push_u32(mut out, t240)
+                                    push_u32(mut out, 0)
+                                    push_u32(mut out, 0)
+                                    push_u32(mut out, types.LC_SEGMENT_64)
+                                    t253 ← seg_cmd_size
+                                    push_u32(mut out, t253)
+                                    t552 ← types.emit_arm64_object_Builtin
+                                    t256 ← t552
+
+                                    for from t256 let xe {
+                                        out.append(xe)
+                                    }
+
+                                    push_u64(mut out, 0)
+                                    t265 ← seg_filesize
+                                    push_u64(mut out, t265)
+                                    t270 ← text_fileoff
+                                    t269 ← (t270) ↦ wrapping<u64>
+                                    push_u64(mut out, t269)
+                                    t274 ← seg_filesize
+                                    push_u64(mut out, t274)
+                                    push_u32(mut out, types.VM_PROT_ALL)
+                                    push_u32(mut out, types.VM_PROT_ALL)
+                                    t284 ← nsects
+                                    push_u32(mut out, t284)
+                                    push_u32(mut out, 0)
+                                    push_fixed16(mut out, types.Builtin_2)
+                                    push_fixed16(mut out, types.Builtin_3)
+                                    push_u64(mut out, 0)
+                                    t306 ← text_size
+                                    push_u64(mut out, t306)
+                                    t310 ← text_fileoff
+                                    push_u32(mut out, t310)
+                                    push_u32(mut out, 2)
+                                    t317 ← reloff
+                                    push_u32(mut out, t317)
+                                    t322 ← input.text_relocs.length() ↦ wrapping<u64>
+                                    t321 ← (t322) ↦ wrapping<u32>
+                                    push_u32(mut out, t321)
+                                    t327 ← (((((types.S_ATTR_PURE_INSTRUCTIONS) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((types.S_ATTR_SOME_INSTRUCTIONS) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+                                    push_u32(mut out, t327)
+                                    push_u32(mut out, 0)
+                                    push_u32(mut out, 0)
+                                    push_u32(mut out, 0)
+                                    t337 ← has_const
+
+                                    if ¬ (t337) {
+                                    }
+                                    else {
+                                        push_fixed16(mut out, types.Builtin_4)
+                                        push_fixed16(mut out, types.Builtin_3)
+                                        t353 ← const_vmaddr
+                                        push_u64(mut out, t353)
+                                        t357 ← const_size
+                                        push_u64(mut out, t357)
+                                        t361 ← const_fileoff
+                                        push_u32(mut out, t361)
+                                        push_u32(mut out, 3)
+                                        push_u32(mut out, 0)
+                                        push_u32(mut out, 0)
+                                        push_u32(mut out, 0)
+                                        push_u32(mut out, 0)
+                                        push_u32(mut out, 0)
+                                        push_u32(mut out, 0)
+                                    }
+
+                                    push_u32(mut out, types.LC_BUILD_VERSION)
+                                    t389 ← build_ver_size
+                                    push_u32(mut out, t389)
+                                    push_u32(mut out, types.PLATFORM_MACOS)
+                                    push_u32(mut out, types.MACOS_14_0)
+                                    push_u32(mut out, types.MACOS_14_0)
+                                    push_u32(mut out, 0)
+                                    push_u32(mut out, types.LC_SYMTAB)
+                                    t408 ← symtab_cmd_size
+                                    push_u32(mut out, t408)
+                                    t412 ← symoff
+                                    push_u32(mut out, t412)
+                                    t417 ← nlist.length() ↦ wrapping<u64>
+                                    t416 ← (t417) ↦ wrapping<u32>
+                                    push_u32(mut out, t416)
+                                    t422 ← stroff
+                                    push_u32(mut out, t422)
+                                    t427 ← strtab.length() ↦ wrapping<u64>
+                                    t426 ← (t427) ↦ wrapping<u32>
+                                    push_u32(mut out, t426)
+                                    t433 ← text_fileoff
+                                    t432 ← (t433) ↦ wrapping<u64>
+                                    pad_to(mut out, t432)
+
+                                    for from input.text let xe {
+                                        out.append(xe)
+                                    }
+
+                                    t440 ← has_const
+
+                                    if ¬ (t440) {
+                                    }
+                                    else {
+                                        t445 ← const_fileoff
+                                        t444 ← (t445) ↦ wrapping<u64>
+                                        pad_to(mut out, t444)
+
+                                        for from input.const_data let xe {
+                                            out.append(xe)
+                                        }
+                                    }
+
+                                    t452 ← (input.text_relocs.length() ≡ 0)
+
+                                    if ¬ (t452) {
+                                        t458 ← reloff
+                                        t457 ← (t458) ↦ wrapping<u64>
+                                        pad_to(mut out, t457)
+                                        mut int __it_idx_12 ← 0
+
+                                        for ∞ {
+                                            if __it_idx_12 ≺ (input.text_relocs).length() {
+                                                t462 ← (input.text_relocs)[__it_idx_12]
+                                                __it_idx_12 ↑
+                                            } else {
+                                                t462 ← null
+                                            }
+
+                                            if (t462) ≡ null {
+                                                break
+                                            }
+                                            else {
+                                                reloc_2 ← t462
+                                                t467 ← sym_index[reloc_2.symbol]
+                                                sym_idx ← t467
+                                                t474 ← reloc_2.kind
+                                                t473 ← macho_fields(t474)
+                                                r_type ← t473.f0
+                                                r_pcrel ← t473.f1
+                                                t480 ← sym_idx
+                                                t479 ← (((((t480) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∧ ((((16777215) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+                                                t482 ← r_pcrel
+                                                t481 ← (((t482) ⇐ ((24) % 32)) ↦ wrapping<u32>)
+                                                t478 ← (((((t479) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t481) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+                                                t483 ← (((2) ⇐ ((25) % 32)) ↦ wrapping<u32>)
+                                                t477 ← (((((t478) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t483) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+                                                t484 ← (((1) ⇐ ((27) % 32)) ↦ wrapping<u32>)
+                                                t476 ← (((((t477) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t484) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+                                                t487 ← r_type
+                                                t486 ← (((((t487) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∧ ((((15) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+                                                t485 ← (((t486) ⇐ ((28) % 32)) ↦ wrapping<u32>)
+                                                packed ← (((((t476) ↦ wrapping<u32>) ↦ u32) ↦ b32) ∨ ((((t485) ↦ wrapping<u32>) ↦ u32) ↦ b32)) ↦ u32
+                                                t491 ← reloc_2.offset
+                                                push_u32(mut out, t491)
+                                                t495 ← packed
+                                                push_u32(mut out, t495)
+                                            }
+
+                                            continue
+                                        }
+                                    }
+                                    else {
+                                    }
+
+                                    t500 ← symoff
+                                    t499 ← (t500) ↦ wrapping<u64>
+                                    pad_to(mut out, t499)
+                                    mut int __it_idx_14 ← 0
+
+                                    for ∞ {
+                                        if __it_idx_14 ≺ (nlist).length() {
+                                            t504 ← (nlist)[__it_idx_14]
+                                            __it_idx_14 ↑
+                                        } else {
+                                            t504 ← null
+                                        }
+
+                                        if (t504) ≡ null {
+                                            break
+                                        }
+
+                                        entry ← t504
+                                        t511 ← entry.strx
+                                        push_u32(mut out, t511)
+                                        t514 ← entry.n_type
+                                        out.append(t514)
+                                        t517 ← entry.n_sect
+                                        out.append(t517)
+                                        t521 ← entry.n_desc
+                                        push_u16(mut out, t521)
+                                        t525 ← entry.n_value
+                                        push_u64(mut out, t525)
+                                        continue
+                                    }
+
+                                    t526 ← true
+
+                                    if ¬ (t526) {
+                                    }
+                                    else {
+                                        t529 ← out.length() ↦ wrapping<u64>
+                                        t533 ← stroff
+                                        t532 ← (t533) ↦ wrapping<u64>
+                                        left_val ← t529
+                                        right_val ← t532
+                                        t537 ← left_val
+                                        t538 ← right_val
+                                        t536 ← ((t537) ≡ (t538))
+
+                                        if ¬ (t536) {
+                                            kind ← types.mk_AssertKind_Eq()
+                                            t540 ← kind
+                                            t545 ← null
+                                            panic "runtime panic"
+                                        }
+                                        else {
+                                        }
+                                    }
+
+                                    for from strtab let xe {
+                                        out.append(xe)
+                                    }
+
+                                    t0 ← out
+                                    t554 ← false
+                                    t555 ← false
+                                    t556 ← false
+                                    return t0
+                                    break
+
+                                    if ¬ (t553) {
+                                    }
+                                    else {
+                                    }
+
+                                    break
+                                }
+
+                                if __cf_brk {
+                                    if __cf_lvl ≡ 0 {
+                                        __cf_brk ← false
+                                        break
+                                    }
+
+                                    __cf_lvl ← __cf_lvl - 1
+                                    break
+                                }
+
+                                if __cf_cont {
+                                    if __cf_lvl ≡ 0 {
+                                        __cf_cont ← false
+                                        continue
+                                    }
+
+                                    __cf_lvl ← __cf_lvl - 1
+                                    break
+                                }
+
+                                break
+                            }
+
+                            if __cf_brk {
+                                if __cf_lvl ≡ 0 {
+                                    __cf_brk ← false
+                                    break
+                                }
+
+                                __cf_lvl ← __cf_lvl - 1
+                                break
+                            }
+
+                            if __cf_cont {
+                                if __cf_lvl ≡ 0 {
+                                    __cf_cont ← false
+                                    continue
+                                }
+
+                                __cf_lvl ← __cf_lvl - 1
+                                break
+                            }
+
+                            break
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        break
+                        break
+                    }
+
+                    if __cf_brk {
+                        if __cf_lvl ≡ 0 {
+                            __cf_brk ← false
+                            break
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if __cf_cont {
+                        if __cf_lvl ≡ 0 {
+                            __cf_cont ← false
+                            continue
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if ¬ (t554) {
+                    }
+                    else {
+                    }
+
+                    break
+                }
+
+                if __cf_brk {
+                    if __cf_lvl ≡ 0 {
+                        __cf_brk ← false
+                        break
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if __cf_cont {
+                    if __cf_lvl ≡ 0 {
+                        __cf_cont ← false
+                        continue
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if ¬ (t555) {
+                }
+                else {
+                }
+
+                break
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if ¬ (t556) {
+            }
+            else {
+            }
+
+            break
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        break
+    }
+
+    panic "unreachable"
+}
