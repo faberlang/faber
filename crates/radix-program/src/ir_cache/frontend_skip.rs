@@ -499,6 +499,13 @@ pub enum FrontendSkipMissReason {
         /// Earlier skipped provider source path.
         provider: String,
     },
+    /// On-demand lazy body reload of a demanded unchanged provider failed closed (`#344`).
+    LazyReloadFailed {
+        /// Demanded provider source path.
+        source: String,
+        /// Failure detail.
+        detail: String,
+    },
     /// Module local edges changed compared to baseline.
     LocalEdgesChanged {
         /// Module source path.
@@ -615,6 +622,10 @@ impl fmt::Display for FrontendSkipMissReason {
             Self::FreshCallerRequiresSkippedProvider { caller, provider } => write!(
                 f,
                 "fresh caller `{caller}` requires live interface for skipped provider `{provider}`"
+            ),
+            Self::LazyReloadFailed { source, detail } => write!(
+                f,
+                "lazy body reload failed for provider `{source}`: {detail}"
             ),
             Self::LocalEdgesChanged { source } => {
                 write!(f, "direct local import edges changed for `{source}`")

@@ -59,6 +59,7 @@ mod hir_inspect_test;
 mod init_cold_start_test;
 mod ir_cache_exact_hit_test;
 mod ir_cache_frontend_skip_test;
+mod ir_cache_lazy_reload_test;
 mod ir_cache_transport_reuse_test;
 mod kernel_complexity_test;
 mod kernel_head_equivalence_test;

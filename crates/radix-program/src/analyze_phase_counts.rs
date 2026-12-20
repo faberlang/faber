@@ -15,6 +15,12 @@ pub struct AnalysisPhaseCounts {
     pub modules_reused_portable: u64,
     /// Local package modules skipped without running frontend semantic analysis (F2, #339).
     pub modules_skipped_frontend: u64,
+    /// Local package modules lazily reloaded from verified cached HIR blobs (F6, #344).
+    pub modules_reloaded_lazy: u64,
+    /// Lazy body reload attempts that failed closed and fell back cleanly (F6, #344).
+    pub lazy_reload_fallbacks: u64,
+    /// Validated HIR S-expression decodes executed during lazy body reload (F6, #344).
+    pub hir_document_decodes: u64,
     /// Distinct provider-carriage entries minted through `provider_unit_for_*`.
     pub provider_units_minted: u64,
     /// Library module interfaces analyzed from source on a library-cache miss.
@@ -66,6 +72,19 @@ pub(crate) fn record_module_reused_portable() {
 
 pub(crate) fn record_module_skipped_frontend() {
     bump(|counts| counts.modules_skipped_frontend += 1);
+}
+
+pub(crate) fn record_module_reloaded_lazy() {
+    bump(|counts| counts.modules_reloaded_lazy += 1);
+}
+
+pub(crate) fn record_lazy_reload_fallback() {
+    bump(|counts| counts.lazy_reload_fallbacks += 1);
+}
+
+#[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
+pub(crate) fn record_hir_document_decode() {
+    bump(|counts| counts.hir_document_decodes += 1);
 }
 
 pub(crate) fn record_provider_unit_minted() {
