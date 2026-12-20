@@ -14,5 +14,4 @@ members = [
     "sexp",
     "python",
     "metal",
-    "shared",
 ]

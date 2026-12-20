@@ -3,9 +3,9 @@
 locale = "en"
 
 +++ faber
-# End-to-end verification for `emitters/shared`.
+# End-to-end verification for `tools/emitter-shared`.
 #
-# Stages `emitters/shared` into a temp consumer package using `library_home`,
+# Stages `tools/emitter-shared` into a temp consumer package using `library_home`,
 # runs `faber check --lower` and `faber build --target clif`, then executes the
 # compiled native binary across capabilities, refusal envelopes, exit codes,
 # CLI parsing, section framing + `norma:sexp`, and `IndentWriter` helpers.
@@ -173,7 +173,7 @@ fn stage_shared_package(string shared_dir, string consumer_dir) → void ⇥ str
 }
 
 main {
-    let string shared_dir ← proc.read_env("FABER_SHARED_DIR") ⁇ "emitters/shared"
+    let string shared_dir ← proc.read_env("FABER_SHARED_DIR") ⁇ "tools/emitter-shared"
     let string faber_bin ← proc.read_env("FABER_BIN") ⁇ "faber"
     let string tmp_root ← fs.join([fs.temp_dir(), "faber-shared-test-§"(time.monotonic())])
     let string consumer_dir ← fs.join([tmp_root, "consumer"])
@@ -267,7 +267,7 @@ main {
         assert_eq_int(fs_res.status, 0, "framing selftest exit 0: §"(fs_res.stderr))
         assert_eq_str(fs_res.stdout, "64|true|kir|mir|air|false|2", "framing selftest output")
 
-        console.write_line("ok: emitters/shared E2E verification passed (CLIF consumer + all 4 modules)") ⊥ pass
+        console.write_line("ok: tools/emitter-shared E2E verification passed (CLIF consumer + all 4 modules)") ⊥ pass
         remove_dir_quiet(tmp_root)
     }
     catch err {

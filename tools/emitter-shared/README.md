@@ -1,11 +1,11 @@
-# `emitter-shared` (`emitters/shared`)
+# `emitter-shared` (`tools/emitter-shared`)
 
 Shared pure-Faber emitter library providing canonical protocol, CLI, section-framing, and buffered-writer helpers for `faber-emit-*` plugins under `emitters/` — zero Rust or Cargo dependencies.
 
 ## Package identity
 
 - Package name: `emitter-shared`
-- Library provider: `shared` (matches directory name `emitters/shared/` for `library_home = "emitters"` consumers)
+- Library provider: `shared` (matches directory name `tools/emitter-shared/` for `library_home = "tools"` consumers)
 - Build kind: `lib` (`targets = ["clif"]`)
 - Locale: `en`
 
@@ -47,11 +47,11 @@ import from "shared:writer"
 ## Verification
 
 ```sh
-faber format --check emitters/shared
-faber check --lower emitters/shared/src/protocol.fab
-faber check --lower emitters/shared/src/cli.fab
-faber check --lower emitters/shared/src/framing.fab
-faber check --lower emitters/shared/src/writer.fab
-faber test emitters/shared
-fsh emitters/shared/tests/shared_test.fab
+faber format --check tools/emitter-shared
+faber check --lower tools/emitter-shared/src/protocol.fab
+faber check --lower tools/emitter-shared/src/cli.fab
+faber check --lower tools/emitter-shared/src/framing.fab
+faber check --lower tools/emitter-shared/src/writer.fab
+faber test tools/emitter-shared
+fsh tools/emitter-shared/tests/shared_test.fab
 ```
