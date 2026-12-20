@@ -418,7 +418,10 @@ impl FnLowerer<'_> {
             MirOperand::Constant(MirConstant::Nil) => Some(ValueRepr::Nil),
             MirOperand::Constant(MirConstant::Unit) => Some(ValueRepr::Void),
             MirOperand::Constant(_) => None,
-            MirOperand::Value(id) => block_vals.get(id).and_then(Self::peek_value_repr),
+            MirOperand::Value(id) => block_vals
+                .get(id)
+                .and_then(Self::peek_value_repr)
+                .or_else(|| self.val_reprs.get(id).cloned()),
             MirOperand::Temp(id) => self.temp_storage.get(id).map(Self::repr_of_storage),
             MirOperand::Place(place) => {
                 let storage = self.base_storage(&place.base).ok()?;

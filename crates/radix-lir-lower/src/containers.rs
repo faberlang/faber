@@ -1,0 +1,1297 @@
+//! Lowering for `regex`, `match`, `set<T>`, `ledger<K, V>`, `ranged-array`, bounded text
+//! checks, and arena-boxed recursive nominal `struct`/`enum` values.
+//!
+//! Kept in a dedicated module beside `collections.rs` and `runtime.rs` so core lowering
+//! files stay modular and conflict-free.
+
+use crate::aggregate::{LoweredValue, ResolvedPlace};
+use crate::collections::{bool_info, i64_info};
+use crate::layout::{
+    AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr, classify_enum_unboxed,
+    classify_repr_with_channels, classify_struct_unboxed, peel_aliases, repr_abi_value_kind,
+};
+use crate::{BlockCursor, FnLowerer, LowerError, refuse};
+use radix_lexer::Symbol;
+use radix_lir::{Block, BlockHint, CmpOp, Constant, Inst, MemFlags, Op, Term, TrapKind, Ty, ValId};
+use radix_mir::{
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirCollectionOp, MirConversion,
+    MirOperand, MirPlace, MirType,
+};
+use radix_types::{IndexExpr, Primitive, Type};
+
+impl FnLowerer<'_> {
+    // -----------------------------------------------------------------------
+    // Regex & Match
+    // -----------------------------------------------------------------------
+
+    /// Materialize a `MirConstant::Regex { pattern, flags }` into a compiled `HandleKind::Regex`.
+    pub(crate) fn lower_regex_constant(
+        &mut self,
+        pattern: Symbol,
+        flags: Option<Symbol>,
+        insts: &mut Vec<Inst>,
+    ) -> Result<LoweredValue, LowerError> {
+        let Some(interner) = self.mir_ctx.interner.as_interner() else {
+            return Err(refuse("constant-regex-needs-interner", &self.name));
+        };
+        let pat = interner.resolve(pattern);
+        let mapped: String = flags
+            .map(|f| interner.resolve(f))
+            .into_iter()
+            .flat_map(str::chars)
+            .filter(|ch| matches!(ch, 'i' | 'm' | 's' | 'u' | 'U' | 'x'))
+            .collect();
+        let full = if mapped.is_empty() {
+            pat.to_owned()
+        } else {
+            format!("(?{mapped}){pat}")
+        };
+        let data_id = self.data.intern_text(&full);
+        let pat_ptr = self.emit_data_addr(insts, data_id);
+        let imp = self.imports.regex_literal();
+        let compiled = self.call_rt_import_val(insts, imp, &[pat_ptr], Ty::Ptr);
+        Ok(LoweredValue::Handle {
+            ptr: compiled,
+            kind: HandleKind::Regex,
+        })
+    }
+
+    /// Lower `MirCollectionOp` on a `HandleKind::Regex` receiver.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn lower_regex_collection_op(
+        &mut self,
+        destination: &Option<MirPlace>,
+        op: &MirCollectionOp,
+        regex_ptr: ValId,
+        args: &[MirOperand],
+        return_ty: MirType,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        match op {
+            MirCollectionOp::RegexMatches => {
+                let [_, text_op] = args else {
+                    return Err(refuse("runtime-call-regex", &self.name));
+                };
+                let text = self.lower_text_arg(text_op, cursor, completed)?;
+                let imp = self.imports.regex_matches();
+                let matched =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[regex_ptr, text], Ty::I8);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Scalar(matched, bool_info()),
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::RegexFind => {
+                let [_, text_op] = args else {
+                    return Err(refuse("runtime-call-regex", &self.name));
+                };
+                let text = self.lower_text_arg(text_op, cursor, completed)?;
+                let imp = self.imports.regex_find();
+                let found =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[regex_ptr, text], Ty::Ptr);
+                self.write_opt_from_nullable_handle(
+                    destination,
+                    found,
+                    HandleKind::Match,
+                    return_ty,
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::RegexFindAll => {
+                let [_, text_op] = args else {
+                    return Err(refuse("runtime-call-regex", &self.name));
+                };
+                let text = self.lower_text_arg(text_op, cursor, completed)?;
+                let imp = self.imports.regex_find_all();
+                let out =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[regex_ptr, text], Ty::Ptr);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::RuntimeArray { handle: out },
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::RegexSplit => {
+                let [_, text_op] = args else {
+                    return Err(refuse("runtime-call-regex", &self.name));
+                };
+                let text = self.lower_text_arg(text_op, cursor, completed)?;
+                let imp = self.imports.regex_split();
+                let out =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[regex_ptr, text], Ty::Ptr);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::RuntimeArray { handle: out },
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::RegexReplace => {
+                let [_, text_op, repl_op] = args else {
+                    return Err(refuse("runtime-call-regex", &self.name));
+                };
+                let text = self.lower_text_arg(text_op, cursor, completed)?;
+                let repl = self.lower_text_arg(repl_op, cursor, completed)?;
+                let imp = self.imports.regex_replace();
+                let out = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    imp,
+                    &[regex_ptr, text, repl],
+                    Ty::Ptr,
+                );
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Handle {
+                        ptr: out,
+                        kind: HandleKind::Text,
+                    },
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::RegexReplaceEach => {
+                let [_, text_op, repls_op] = args else {
+                    return Err(refuse("runtime-call-regex", &self.name));
+                };
+                let text = self.lower_text_arg(text_op, cursor, completed)?;
+                let repls = self.lower_typed_operand(repls_op, cursor, completed, None)?;
+                let LoweredValue::RuntimeArray { handle: repls_ptr } = repls else {
+                    return Err(refuse("runtime-call-regex", &self.name));
+                };
+                let imp = self.imports.regex_replace_each();
+                let out = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    imp,
+                    &[regex_ptr, text, repls_ptr],
+                    Ty::Ptr,
+                );
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Handle {
+                        ptr: out,
+                        kind: HandleKind::Text,
+                    },
+                    cursor,
+                    completed,
+                )
+            }
+            _ => Err(refuse("runtime-call-regex", &self.name)),
+        }
+    }
+
+    /// Lower `MirCollectionOp` on a `HandleKind::Match` receiver.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn lower_match_collection_op(
+        &mut self,
+        destination: &Option<MirPlace>,
+        op: &MirCollectionOp,
+        match_ptr: ValId,
+        args: &[MirOperand],
+        return_ty: MirType,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        match op {
+            MirCollectionOp::MatchText => {
+                let imp = self.imports.match_text();
+                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[match_ptr], Ty::Ptr);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Handle {
+                        ptr: out,
+                        kind: HandleKind::Text,
+                    },
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::MatchStart => {
+                let imp = self.imports.match_start();
+                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[match_ptr], Ty::I64);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Scalar(out, i64_info()),
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::MatchEnd => {
+                let imp = self.imports.match_end();
+                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[match_ptr], Ty::I64);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Scalar(out, i64_info()),
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::MatchGroup => {
+                let [_, idx_op] = args else {
+                    return Err(refuse("runtime-call-match", &self.name));
+                };
+                let idx = self.lower_i64_arg(idx_op, cursor, completed)?;
+                let imp = self.imports.match_group();
+                let ptr =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[match_ptr, idx], Ty::Ptr);
+                self.write_opt_from_nullable_handle(
+                    destination,
+                    ptr,
+                    HandleKind::Text,
+                    return_ty,
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::MatchNamed => {
+                let [_, name_op] = args else {
+                    return Err(refuse("runtime-call-match", &self.name));
+                };
+                let name = self.lower_text_arg(name_op, cursor, completed)?;
+                let imp = self.imports.match_named();
+                let ptr =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[match_ptr, name], Ty::Ptr);
+                self.write_opt_from_nullable_handle(
+                    destination,
+                    ptr,
+                    HandleKind::Text,
+                    return_ty,
+                    cursor,
+                    completed,
+                )
+            }
+            _ => Err(refuse("runtime-call-match", &self.name)),
+        }
+    }
+
+    /// Lower `MirCollectionOp::TextEscape` on a text receiver.
+    pub(crate) fn lower_text_escape_op(
+        &mut self,
+        destination: &Option<MirPlace>,
+        text_ptr: ValId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let imp = self.imports.text_escape();
+        let out = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr], Ty::Ptr);
+        self.write_opt_dest(
+            destination,
+            LoweredValue::Handle {
+                ptr: out,
+                kind: HandleKind::Text,
+            },
+            cursor,
+            completed,
+        )
+    }
+
+    fn write_opt_from_nullable_handle(
+        &mut self,
+        destination: &Option<MirPlace>,
+        ptr: ValId,
+        kind: HandleKind,
+        return_ty: MirType,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let Some(dst_place) = destination else {
+            return Ok(());
+        };
+        let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
+        let dst_repr = match &dst {
+            ResolvedPlace::Physical { layout, .. } => ValueRepr::Physical(layout.clone()),
+            ResolvedPlace::HandleSlot { kind: k, .. } => ValueRepr::Handle(*k),
+            _ => classify_repr_with_channels(
+                self.mir_ctx,
+                return_ty,
+                &self.name,
+                self.channel_handles,
+            )?,
+        };
+        let ValueRepr::Physical(PhysicalLayout {
+            kind: AggregateLayoutKind::Option { payload_offset, .. },
+            size,
+            ..
+        }) = dst_repr
+        else {
+            return self.write_resolved_place(
+                dst,
+                LoweredValue::Handle { ptr, kind },
+                cursor,
+                completed,
+            );
+        };
+        let ResolvedPlace::Physical { addr: dst_addr, .. } = dst else {
+            return Err(refuse("runtime-call-regex", &self.name));
+        };
+        let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
+        let is_some = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, ptr, null_ptr);
+        self.emit_mem_zero(&mut cursor.insts, dst_addr, size);
+        let some_blk = self.alloc_block();
+        let done_blk = self.alloc_block();
+        let old_id = cursor.cur_bb_id;
+        let old_params = std::mem::take(&mut cursor.cur_bb_params);
+        let old_insts = std::mem::take(&mut cursor.insts);
+        let old_vals = std::mem::take(&mut cursor.block_vals);
+        completed.push(Block {
+            id: old_id,
+            hint: BlockHint::Normal,
+            params: old_params,
+            insts: old_insts,
+            term: Term::Branch {
+                cond: is_some,
+                then_bb: some_blk,
+                then_args: vec![],
+                else_bb: done_blk,
+                else_args: vec![],
+            },
+        });
+        let mut some_insts = Vec::new();
+        let one = self.emit_const(&mut some_insts, Constant::I8(1));
+        some_insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr: dst_addr,
+                offset: 0,
+                val: one,
+                flags: MemFlags::natural(),
+            },
+        });
+        let off_i32 = i32::try_from(payload_offset).unwrap_or(0);
+        let (store_addr, store_off) = if i32::try_from(payload_offset).is_ok() {
+            (dst_addr, off_i32)
+        } else {
+            (
+                self.emit_ptr_offset(&mut some_insts, dst_addr, payload_offset),
+                0,
+            )
+        };
+        some_insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr: store_addr,
+                offset: store_off,
+                val: ptr,
+                flags: MemFlags::natural(),
+            },
+        });
+        completed.push(Block {
+            id: some_blk,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: some_insts,
+            term: Term::Jump {
+                target: done_blk,
+                args: vec![],
+            },
+        });
+        cursor.cur_bb_id = done_blk;
+        cursor.cur_bb_params = Vec::new();
+        cursor.insts = Vec::new();
+        cursor.block_vals = old_vals;
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Set<T> and Ledger<K, V>
+    // -----------------------------------------------------------------------
+
+    /// Lower `MirAggregateKind::Set` into a `HandleKind::Set` via `SYMBOL_SET_NEW` / `SYMBOL_SET_ADD`.
+    pub(crate) fn lower_set_construct(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let Some(peeled) = peel_aliases(self.mir_ctx, aggregate.ty.semantic_id()) else {
+            return Err(refuse("recursive-type-alias", &self.name));
+        };
+        let Type::Set(elem_ty) = self.types.get(peeled) else {
+            return Err(refuse("aggregate-construct-kind-mismatch", &self.name));
+        };
+        let elem_repr = classify_repr_with_channels(
+            self.mir_ctx,
+            MirType::semantic(*elem_ty),
+            &self.name,
+            self.channel_handles,
+        )?;
+        let e_kind = self.emit_const(
+            &mut cursor.insts,
+            Constant::I32(i32::try_from(repr_abi_value_kind(&elem_repr)).unwrap_or(0)),
+        );
+        let new_imp = self.imports.set_new();
+        let mut handle = self.call_rt_import_val(&mut cursor.insts, new_imp, &[e_kind], Ty::Ptr);
+
+        match &aggregate.fields {
+            MirAggregateFields::Ordered(items) => {
+                for item in items {
+                    let MirAggregateItem::Operand(op) = item else {
+                        return Err(refuse("set-spread", &self.name));
+                    };
+                    let val = self.lower_typed_operand(op, cursor, completed, Some(&elem_repr))?;
+                    let encoded =
+                        self.encode_array_elem_value(val, &elem_repr, cursor, completed)?;
+                    let add_imp = self.imports.set_add();
+                    handle = self.call_rt_import_val(
+                        &mut cursor.insts,
+                        add_imp,
+                        &[handle, encoded],
+                        Ty::Ptr,
+                    );
+                }
+            }
+            MirAggregateFields::Named(items) if items.is_empty() => {}
+            _ => return Err(refuse("aggregate-construct-kind-mismatch", &self.name)),
+        }
+
+        let dest = self.resolve_place_typed(destination, cursor, completed)?;
+        self.write_resolved_place(
+            dest,
+            LoweredValue::Handle {
+                ptr: handle,
+                kind: HandleKind::Set,
+            },
+            cursor,
+            completed,
+        )
+    }
+
+    /// Lower `MirCollectionOp` on a `HandleKind::Set` receiver.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn lower_set_collection_op(
+        &mut self,
+        destination: &Option<MirPlace>,
+        op: &MirCollectionOp,
+        set_ptr: ValId,
+        args: &[MirOperand],
+        _return_ty: MirType,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        match op {
+            MirCollectionOp::Length => {
+                let imp = self.imports.map_length();
+                let len = self.call_rt_import_val(&mut cursor.insts, imp, &[set_ptr], Ty::I64);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Scalar(len, i64_info()),
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::IsEmpty => {
+                let imp = self.imports.map_is_empty();
+                let empty = self.call_rt_import_val(&mut cursor.insts, imp, &[set_ptr], Ty::I8);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Scalar(empty, bool_info()),
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::Append => {
+                let [_, item_op] = args else {
+                    return Err(refuse("runtime-call-set", &self.name));
+                };
+                let item = self.lower_typed_operand(item_op, cursor, completed, None)?;
+                let encoded = self.encode_handle_or_scalar_i64(item, &mut cursor.insts)?;
+                let imp = self.imports.set_add();
+                self.call_rt_import_val(&mut cursor.insts, imp, &[set_ptr, encoded], Ty::Ptr);
+                self.write_opt_dest(destination, LoweredValue::Void, cursor, completed)
+            }
+            MirCollectionOp::Contains => {
+                let [_, item_op] = args else {
+                    return Err(refuse("runtime-call-set", &self.name));
+                };
+                let item = self.lower_typed_operand(item_op, cursor, completed, None)?;
+                let encoded = self.encode_handle_or_scalar_i64(item, &mut cursor.insts)?;
+                let imp = self.imports.set_contains();
+                let found =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[set_ptr, encoded], Ty::I8);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Scalar(found, bool_info()),
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::Delete => {
+                let [_, item_op] = args else {
+                    return Err(refuse("runtime-call-set", &self.name));
+                };
+                let item = self.lower_typed_operand(item_op, cursor, completed, None)?;
+                let encoded = self.encode_handle_or_scalar_i64(item, &mut cursor.insts)?;
+                let imp = self.imports.set_delete();
+                let removed =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[set_ptr, encoded], Ty::I8);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Scalar(removed, bool_info()),
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::Union
+            | MirCollectionOp::Intersection
+            | MirCollectionOp::Difference
+            | MirCollectionOp::SymmetricDifference => {
+                let [_, other_op] = args else {
+                    return Err(refuse("runtime-call-set", &self.name));
+                };
+                let other = self.lower_typed_operand(other_op, cursor, completed, None)?;
+                let LoweredValue::Handle {
+                    ptr: other_ptr,
+                    kind: HandleKind::Set,
+                } = other
+                else {
+                    return Err(refuse("runtime-call-set", &self.name));
+                };
+                let code = match op {
+                    MirCollectionOp::Union => 0,
+                    MirCollectionOp::Intersection => 1,
+                    MirCollectionOp::Difference => 2,
+                    _ => 3,
+                };
+                let code_val = self.emit_const(&mut cursor.insts, Constant::I32(code));
+                let imp = self.imports.set_algebra();
+                let out = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    imp,
+                    &[set_ptr, other_ptr, code_val],
+                    Ty::Ptr,
+                );
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Handle {
+                        ptr: out,
+                        kind: HandleKind::Set,
+                    },
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::IsSubset
+            | MirCollectionOp::IsSuperset
+            | MirCollectionOp::IsStrictSubset
+            | MirCollectionOp::IsStrictSuperset => {
+                let [_, other_op] = args else {
+                    return Err(refuse("runtime-call-set", &self.name));
+                };
+                let other = self.lower_typed_operand(other_op, cursor, completed, None)?;
+                let LoweredValue::Handle {
+                    ptr: other_ptr,
+                    kind: HandleKind::Set,
+                } = other
+                else {
+                    return Err(refuse("runtime-call-set", &self.name));
+                };
+                let mode = match op {
+                    MirCollectionOp::IsSubset => 0,
+                    MirCollectionOp::IsSuperset => 1,
+                    MirCollectionOp::IsStrictSubset => 2,
+                    _ => 3,
+                };
+                let mode_val = self.emit_const(&mut cursor.insts, Constant::I32(mode));
+                let imp = self.imports.set_subset();
+                let res = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    imp,
+                    &[set_ptr, other_ptr, mode_val],
+                    Ty::I8,
+                );
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::Scalar(res, bool_info()),
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::Keys | MirCollectionOp::Values => {
+                let imp = self.imports.map_keys();
+                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[set_ptr], Ty::Ptr);
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::RuntimeArray { handle: out },
+                    cursor,
+                    completed,
+                )
+            }
+            _ => Err(refuse("runtime-call-set", &self.name)),
+        }
+    }
+
+    /// Lower equality / inequality on `Map`, `Ledger`, or `Set` handles.
+    pub(crate) fn lower_container_eq(
+        &mut self,
+        op: MirBinOp,
+        kind: HandleKind,
+        lhs_ptr: ValId,
+        rhs_ptr: ValId,
+        insts: &mut Vec<Inst>,
+    ) -> Option<ValId> {
+        if !matches!(op, MirBinOp::Eq | MirBinOp::NotEq) {
+            return None;
+        }
+        let imp = match kind {
+            HandleKind::Ledger => self.imports.ledger_eq(),
+            HandleKind::Map | HandleKind::Set => self.imports.map_eq(),
+            _ => return None,
+        };
+        let eq = self.call_rt_import_val(insts, imp, &[lhs_ptr, rhs_ptr], Ty::I8);
+        if matches!(op, MirBinOp::Eq) {
+            Some(eq)
+        } else {
+            let zero = self.emit_const(insts, Constant::I8(0));
+            Some(self.emit_cmp(insts, CmpOp::Eq, eq, zero))
+        }
+    }
+
+    /// Format a `Map`, `Ledger`, `Set`, `Regex`, or `Match` handle into a text handle.
+    pub(crate) fn format_container_handle(
+        &mut self,
+        ptr: ValId,
+        kind: HandleKind,
+        insts: &mut Vec<Inst>,
+    ) -> Option<ValId> {
+        match kind {
+            HandleKind::Map | HandleKind::Ledger | HandleKind::Set => {
+                let dynamic = self.emit_const(insts, Constant::I32(0));
+                let imp = self.imports.map_text();
+                Some(self.call_rt_import_val(insts, imp, &[ptr, dynamic], Ty::Ptr))
+            }
+            HandleKind::Regex => {
+                let imp = self.imports.regex_text();
+                Some(self.call_rt_import_val(insts, imp, &[ptr], Ty::Ptr))
+            }
+            HandleKind::Match => {
+                let imp = self.imports.match_text();
+                Some(self.call_rt_import_val(insts, imp, &[ptr], Ty::Ptr))
+            }
+            _ => None,
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Container & bounded-text conversions
+    // -----------------------------------------------------------------------
+
+    /// Handle conversions involving `Set`, `Regex`, `RangedArray`, `BoundedString`,
+    /// `BoundedAscii`, and `Map`/`Ledger` projections.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn lower_container_convert(
+        &mut self,
+        destination: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_repr: &ValueRepr,
+        dst_repr: &ValueRepr,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let Some(src_ty) = peel_aliases(self.mir_ctx, conv.source_ty.semantic_id()) else {
+            return Ok(false);
+        };
+        let Some(dst_ty) = peel_aliases(self.mir_ctx, conv.target_ty.semantic_id()) else {
+            return Ok(false);
+        };
+
+        // `Text`/`Ascii` -> `Regex`
+        if matches!(dst_repr, ValueRepr::Handle(HandleKind::Regex))
+            && matches!(
+                src_repr,
+                ValueRepr::Handle(HandleKind::Text | HandleKind::Ascii)
+            )
+        {
+            let text_ptr = self.lower_text_arg(arg, cursor, completed)?;
+            let imp = self.imports.regex_compile();
+            let compiled = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr], Ty::Ptr);
+            if conv.recovery.is_some() {
+                let Some(dst_place) = destination else {
+                    return Ok(true);
+                };
+                let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
+                if let Some(rec_op) = conv.recovery.as_ref() {
+                    let rec_val =
+                        self.lower_typed_operand(rec_op, cursor, completed, Some(dst_repr))?;
+                    let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
+                    let is_null = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, compiled, null_ptr);
+                    let fallback = match rec_val {
+                        LoweredValue::Handle { ptr, .. } => ptr,
+                        _ => null_ptr,
+                    };
+                    let selected = self.alloc_val();
+                    cursor.insts.push(Inst {
+                        results: vec![(selected, Ty::Ptr)],
+                        op: Op::Select {
+                            cond: is_null,
+                            when_true: fallback,
+                            when_false: compiled,
+                        },
+                    });
+                    self.write_resolved_place(
+                        dst,
+                        LoweredValue::Handle {
+                            ptr: selected,
+                            kind: HandleKind::Regex,
+                        },
+                        cursor,
+                        completed,
+                    )?;
+                }
+                return Ok(true);
+            }
+            let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
+            let is_null = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, compiled, null_ptr);
+            self.emit_trap_if_regex_null(is_null, cursor, completed);
+            self.write_opt_dest(
+                destination,
+                LoweredValue::Handle {
+                    ptr: compiled,
+                    kind: HandleKind::Regex,
+                },
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+
+        // `Regex` -> `Text`
+        if matches!(src_repr, ValueRepr::Handle(HandleKind::Regex))
+            && matches!(dst_repr, ValueRepr::Handle(HandleKind::Text))
+        {
+            let LoweredValue::Handle { ptr, .. } =
+                self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
+            else {
+                return Err(refuse("runtime-call-convert", &self.name));
+            };
+            let imp = self.imports.regex_text();
+            let text = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
+            self.write_opt_dest(
+                destination,
+                LoweredValue::Handle {
+                    ptr: text,
+                    kind: HandleKind::Text,
+                },
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+
+        // `Array` / `RangedArray` -> `Set`
+        if matches!(dst_repr, ValueRepr::Handle(HandleKind::Set))
+            && matches!(src_repr, ValueRepr::RuntimeArray(_))
+        {
+            let LoweredValue::RuntimeArray { handle } =
+                self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
+            else {
+                return Err(refuse("runtime-call-convert", &self.name));
+            };
+            let imp = self.imports.list_to_set();
+            let set = self.call_rt_import_val(&mut cursor.insts, imp, &[handle], Ty::Ptr);
+            self.write_opt_dest(
+                destination,
+                LoweredValue::Handle {
+                    ptr: set,
+                    kind: HandleKind::Set,
+                },
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+
+        // `Set` -> `Array`
+        if matches!(src_repr, ValueRepr::Handle(HandleKind::Set))
+            && matches!(dst_repr, ValueRepr::RuntimeArray(_))
+        {
+            let LoweredValue::Handle { ptr, .. } =
+                self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
+            else {
+                return Err(refuse("runtime-call-convert", &self.name));
+            };
+            let imp = self.imports.map_keys();
+            let list = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
+            self.write_opt_dest(
+                destination,
+                LoweredValue::RuntimeArray { handle: list },
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+
+        // `Map` / `Ledger` -> `Array` (keys or values)
+        if matches!(
+            src_repr,
+            ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger)
+        ) && matches!(dst_repr, ValueRepr::RuntimeArray(_))
+        {
+            let (Type::Map(k_ty, v_ty) | Type::Ledger(k_ty, v_ty), Type::Array(to_ty)) =
+                (self.types.get(src_ty), self.types.get(dst_ty))
+            else {
+                return Ok(false);
+            };
+            let k_peeled = peel_aliases(self.mir_ctx, *k_ty);
+            let v_peeled = peel_aliases(self.mir_ctx, *v_ty);
+            let to_peeled = peel_aliases(self.mir_ctx, *to_ty);
+            let imp = if to_peeled == k_peeled {
+                self.imports.map_keys()
+            } else if to_peeled == v_peeled {
+                self.imports.map_values()
+            } else {
+                return Ok(false);
+            };
+            let LoweredValue::Handle { ptr, .. } =
+                self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
+            else {
+                return Err(refuse("runtime-call-convert", &self.name));
+            };
+            let list = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
+            self.write_opt_dest(
+                destination,
+                LoweredValue::RuntimeArray { handle: list },
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+
+        // `String` / `BoundedString` -> `String` (release bound; accepts inline recovery).
+        if matches!(self.types.get(dst_ty), Type::Primitive(Primitive::String))
+            && matches!(self.types.get(src_ty), Type::BoundedString { .. })
+        {
+            let text_ptr = self.lower_text_arg(arg, cursor, completed)?;
+            self.write_opt_dest(
+                destination,
+                LoweredValue::Handle {
+                    ptr: text_ptr,
+                    kind: HandleKind::Text,
+                },
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+
+        // `String` / `BoundedString` -> `BoundedString { capacity }` length check
+        if let Type::BoundedString { capacity } = self.types.get(dst_ty).clone()
+            && matches!(
+                self.types.get(src_ty),
+                Type::Primitive(Primitive::String) | Type::BoundedString { .. }
+            )
+            && let IndexExpr::Literal(cap) = self.types.get_index(capacity).clone()
+        {
+            let text_ptr = self.lower_text_arg(arg, cursor, completed)?;
+            let len_imp = self.imports.text_length();
+            let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[text_ptr], Ty::I64);
+            let cap_i64 = i64::try_from(cap).unwrap_or(i64::MAX);
+            let cap_val = self.emit_const(&mut cursor.insts, Constant::I64(cap_i64));
+            let too_long = self.emit_cmp(&mut cursor.insts, CmpOp::UGt, len, cap_val);
+            let out_ptr = if let Some(rec_op) = conv.recovery.as_ref() {
+                let rec_ptr = self.lower_text_arg(rec_op, cursor, completed)?;
+                let sel = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(sel, Ty::Ptr)],
+                    op: Op::Select {
+                        cond: too_long,
+                        when_true: rec_ptr,
+                        when_false: text_ptr,
+                    },
+                });
+                sel
+            } else {
+                self.emit_bounded_trap_if(
+                    too_long,
+                    "string exceeds bounded capacity",
+                    cursor,
+                    completed,
+                );
+                text_ptr
+            };
+            self.write_opt_dest(
+                destination,
+                LoweredValue::Handle {
+                    ptr: out_ptr,
+                    kind: HandleKind::Text,
+                },
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+
+        // `Ascii` / `BoundedAscii` -> `BoundedAscii { capacity }` length check
+        if let Type::BoundedAscii { capacity } = self.types.get(dst_ty).clone()
+            && matches!(
+                self.types.get(src_ty),
+                Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+            )
+            && let IndexExpr::Literal(cap) = self.types.get_index(capacity).clone()
+        {
+            let LoweredValue::Handle { ptr: ascii_ptr, .. } =
+                self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
+            else {
+                return Err(refuse("runtime-call-convert", &self.name));
+            };
+            let to_text = self.imports.text_from_ascii();
+            let text_ptr =
+                self.call_rt_import_val(&mut cursor.insts, to_text, &[ascii_ptr], Ty::Ptr);
+            let len_imp = self.imports.text_byte_len();
+            let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[text_ptr], Ty::I64);
+            let cap_i64 = i64::try_from(cap).unwrap_or(i64::MAX);
+            let cap_val = self.emit_const(&mut cursor.insts, Constant::I64(cap_i64));
+            let too_long = self.emit_cmp(&mut cursor.insts, CmpOp::UGt, len, cap_val);
+            let out_ptr = if let Some(rec_op) = conv.recovery.as_ref() {
+                let rec = self.lower_typed_operand(rec_op, cursor, completed, Some(dst_repr))?;
+                let rec_ptr = match rec {
+                    LoweredValue::Handle { ptr, .. } => ptr,
+                    _ => ascii_ptr,
+                };
+                let sel = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(sel, Ty::Ptr)],
+                    op: Op::Select {
+                        cond: too_long,
+                        when_true: rec_ptr,
+                        when_false: ascii_ptr,
+                    },
+                });
+                sel
+            } else {
+                self.emit_bounded_trap_if(
+                    too_long,
+                    "ascii exceeds bounded capacity",
+                    cursor,
+                    completed,
+                );
+                ascii_ptr
+            };
+            self.write_opt_dest(
+                destination,
+                LoweredValue::Handle {
+                    ptr: out_ptr,
+                    kind: HandleKind::Ascii,
+                },
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+
+        // `Array` / `RangedArray` -> `RangedArray { min, max }` length bounds check
+        if let Type::RangedArray { min, max, .. } = self.types.get(dst_ty).clone()
+            && matches!(src_repr, ValueRepr::RuntimeArray(_))
+        {
+            let LoweredValue::RuntimeArray { handle } =
+                self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
+            else {
+                return Err(refuse("runtime-call-convert", &self.name));
+            };
+            self.emit_ranged_length_guard(handle, min, max, cursor, completed);
+            self.write_opt_dest(
+                destination,
+                LoweredValue::RuntimeArray { handle },
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+
+        Ok(false)
+    }
+
+    /// Emit a runtime length check for `list<T, [min .. max]>`, trapping via
+    /// `__faber_rt_v1_bounded_range_trap` when outside `[min, max]`.
+    pub(crate) fn emit_ranged_length_guard(
+        &mut self,
+        handle: ValId,
+        min: u64,
+        max: Option<u64>,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) {
+        if min == 0 && max.is_none() {
+            return;
+        }
+        let len_imp = self.imports.array_length();
+        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+        if min > 0 {
+            let min_i64 = i64::try_from(min).unwrap_or(i64::MAX);
+            let min_val = self.emit_const(&mut cursor.insts, Constant::I64(min_i64));
+            let too_short = self.emit_cmp(&mut cursor.insts, CmpOp::ULt, len, min_val);
+            self.emit_bounded_trap_if(
+                too_short,
+                "list length below range minimum",
+                cursor,
+                completed,
+            );
+        }
+        if let Some(max_cap) = max {
+            let max_i64 = i64::try_from(max_cap).unwrap_or(i64::MAX);
+            let max_val = self.emit_const(&mut cursor.insts, Constant::I64(max_i64));
+            let too_long = self.emit_cmp(&mut cursor.insts, CmpOp::UGt, len, max_val);
+            self.emit_bounded_trap_if(
+                too_long,
+                "list length exceeds range maximum",
+                cursor,
+                completed,
+            );
+        }
+    }
+
+    fn emit_trap_if_regex_null(
+        &mut self,
+        is_null: ValId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) {
+        let trap_blk = self.alloc_block();
+        let ok_blk = self.alloc_block();
+        let old_id = cursor.cur_bb_id;
+        let old_params = std::mem::take(&mut cursor.cur_bb_params);
+        let old_insts = std::mem::take(&mut cursor.insts);
+        let old_vals = std::mem::take(&mut cursor.block_vals);
+        completed.push(Block {
+            id: old_id,
+            hint: BlockHint::Normal,
+            params: old_params,
+            insts: old_insts,
+            term: Term::Branch {
+                cond: is_null,
+                then_bb: trap_blk,
+                then_args: vec![],
+                else_bb: ok_blk,
+                else_args: vec![],
+            },
+        });
+        let mut trap_insts = Vec::new();
+        let err_imp = self.imports.regex_error();
+        let err_msg = self.call_rt_import_val(&mut trap_insts, err_imp, &[], Ty::Ptr);
+        let trap_imp = self.imports.bounded_range_trap();
+        let mut args = Vec::with_capacity(2);
+        if let Some(arena) = self.arena_val {
+            args.push(arena);
+        }
+        args.push(err_msg);
+        trap_insts.push(Inst {
+            results: vec![],
+            op: Op::CallImport {
+                import: trap_imp,
+                args,
+            },
+        });
+        completed.push(Block {
+            id: trap_blk,
+            hint: BlockHint::Cold,
+            params: vec![],
+            insts: trap_insts,
+            term: Term::Trap {
+                kind: TrapKind::ProgramLogic,
+                site: 0,
+            },
+        });
+        cursor.cur_bb_id = ok_blk;
+        cursor.cur_bb_params = Vec::new();
+        cursor.insts = Vec::new();
+        cursor.block_vals = old_vals;
+    }
+
+    pub(crate) fn emit_bounded_trap_if(
+        &mut self,
+        cond: ValId,
+        msg: &str,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) {
+        let trap_blk = self.alloc_block();
+        let ok_blk = self.alloc_block();
+        let old_id = cursor.cur_bb_id;
+        let old_params = std::mem::take(&mut cursor.cur_bb_params);
+        let old_insts = std::mem::take(&mut cursor.insts);
+        let old_vals = std::mem::take(&mut cursor.block_vals);
+        completed.push(Block {
+            id: old_id,
+            hint: BlockHint::Normal,
+            params: old_params,
+            insts: old_insts,
+            term: Term::Branch {
+                cond,
+                then_bb: trap_blk,
+                then_args: vec![],
+                else_bb: ok_blk,
+                else_args: vec![],
+            },
+        });
+        let mut trap_insts = Vec::new();
+        let msg_id = self.data.intern_text(msg);
+        let msg_ptr = self.emit_data_addr(&mut trap_insts, msg_id);
+        let trap_imp = self.imports.bounded_range_trap();
+        let mut args = Vec::with_capacity(2);
+        if let Some(arena) = self.arena_val {
+            args.push(arena);
+        }
+        args.push(msg_ptr);
+        trap_insts.push(Inst {
+            results: vec![],
+            op: Op::CallImport {
+                import: trap_imp,
+                args,
+            },
+        });
+        completed.push(Block {
+            id: trap_blk,
+            hint: BlockHint::Cold,
+            params: vec![],
+            insts: trap_insts,
+            term: Term::Trap {
+                kind: TrapKind::ProgramLogic,
+                site: 0,
+            },
+        });
+        cursor.cur_bb_id = ok_blk;
+        cursor.cur_bb_params = Vec::new();
+        cursor.insts = Vec::new();
+        cursor.block_vals = old_vals;
+    }
+
+    // -----------------------------------------------------------------------
+    // Arena boxing / unboxing for recursive structs and enums
+    // -----------------------------------------------------------------------
+
+    /// Allocate an arena box of `layout.size` / `layout.align` and copy `src_addr` into it.
+    pub(crate) fn box_physical_to_arena(
+        &mut self,
+        src_addr: ValId,
+        layout: &PhysicalLayout,
+        insts: &mut Vec<Inst>,
+    ) -> ValId {
+        let size = i64::from(layout.size.max(1));
+        let align = i64::from(layout.align.max(1));
+        let size_val = self.emit_const(insts, Constant::I64(size));
+        let align_val = self.emit_const(insts, Constant::I64(align));
+        let alloc_imp = self.imports.arena_alloc();
+        let box_ptr = self.call_rt_import_val(insts, alloc_imp, &[size_val, align_val], Ty::Ptr);
+        if layout.size > 0 {
+            self.emit_mem_copy(insts, box_ptr, src_addr, layout.size);
+        }
+        box_ptr
+    }
+
+    /// Copy an arena-boxed nominal value into a stack physical layout slot.
+    pub(crate) fn unbox_to_physical(
+        &mut self,
+        box_ptr: ValId,
+        dst_addr: ValId,
+        layout: &PhysicalLayout,
+        insts: &mut Vec<Inst>,
+    ) {
+        if layout.size > 0 {
+            self.emit_mem_copy(insts, dst_addr, box_ptr, layout.size);
+        }
+    }
+
+    /// Dereference a `BoxedStruct(def)` or `BoxedEnum(def)` pointer slot into its unboxed
+    /// [`PhysicalLayout`] for continued place projection.
+    pub(crate) fn deref_boxed_nominal(
+        &mut self,
+        addr: ValId,
+        static_offset: u32,
+        kind: HandleKind,
+        insts: &mut Vec<Inst>,
+    ) -> Result<(ValId, ValueRepr), LowerError> {
+        let (ptr_addr, load_off) = match i32::try_from(static_offset) {
+            Ok(off) => (addr, off),
+            Err(_) => (self.emit_ptr_offset(insts, addr, static_offset), 0),
+        };
+        let box_ptr = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(box_ptr, Ty::Ptr)],
+            op: Op::Load {
+                addr: ptr_addr,
+                offset: load_off,
+                ty: Ty::Ptr,
+                flags: MemFlags::natural(),
+            },
+        });
+        let unboxed = match kind {
+            HandleKind::BoxedStruct(def) => {
+                classify_struct_unboxed(self.mir_ctx, def, &self.name, self.channel_handles)?
+            }
+            HandleKind::BoxedEnum(def) => {
+                classify_enum_unboxed(self.mir_ctx, def, &self.name, self.channel_handles)?
+            }
+            _ => return Err(refuse("place-projection-non-boxed", &self.name)),
+        };
+        Ok((box_ptr, unboxed))
+    }
+
+    /// Write a produced `HandleKind::Text` value into `destination`, narrowing back to
+    /// `HandleKind::Ascii` when the destination slot has an ASCII / bounded-ASCII carrier.
+    pub(crate) fn write_text_or_ascii_dest(
+        &mut self,
+        destination: &Option<MirPlace>,
+        text_ptr: ValId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let Some(dst_place) = destination else {
+            return Ok(());
+        };
+        let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
+        if matches!(
+            dst,
+            ResolvedPlace::HandleSlot {
+                kind: HandleKind::Ascii,
+                ..
+            }
+        ) {
+            let imp = self.imports.ascii_from_text();
+            let ascii_ptr = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr], Ty::Ptr);
+            return self.write_resolved_place(
+                dst,
+                LoweredValue::Handle {
+                    ptr: ascii_ptr,
+                    kind: HandleKind::Ascii,
+                },
+                cursor,
+                completed,
+            );
+        }
+        self.write_resolved_place(
+            dst,
+            LoweredValue::Handle {
+                ptr: text_ptr,
+                kind: HandleKind::Text,
+            },
+            cursor,
+            completed,
+        )
+    }
+
+    /// Return `true` when `kind` is an arena-boxed nominal struct/enum matching `layout`.
+    pub(crate) fn boxed_kind_matches_layout(kind: HandleKind, layout: &PhysicalLayout) -> bool {
+        matches!(
+            (kind, &layout.kind),
+            (
+                HandleKind::BoxedStruct(def),
+                AggregateLayoutKind::Struct { def: ldef, .. }
+            ) if def == *ldef
+        ) || matches!(
+            (kind, &layout.kind),
+            (
+                HandleKind::BoxedEnum(def),
+                AggregateLayoutKind::Enum { def: ldef, .. }
+            ) if def == *ldef
+        )
+    }
+}
+
+#[cfg(test)]
+#[path = "containers_test.rs"]
+mod tests;

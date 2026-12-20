@@ -77,6 +77,7 @@ mod producer;
 mod promote;
 pub mod rt_v1;
 pub mod rt_v1_collections;
+pub mod rt_v1_containers;
 pub mod rt_v1_provider;
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an
 // export of its own: `-D warnings` treats an unreachable `pub` item in a

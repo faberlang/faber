@@ -151,6 +151,8 @@ fn parse_rt_v1_signatures(
     for rel in [
         "runtime/clif/src/rt_v1.rs",
         "runtime/clif/src/rt_v1_provider.rs",
+        "runtime/clif/src/rt_v1_collections.rs",
+        "runtime/clif/src/rt_v1_containers.rs",
     ] {
         parse_rt_v1_signatures_from(&repo_root.join(rel), &mut result);
     }

@@ -720,6 +720,18 @@ abi_string_family! {
         SYMBOL_TEXT_FROM_ASCII = "__faber_rt_v1_text_from_ascii",
         SYMBOL_ASCII_FROM_TEXT = "__faber_rt_v1_ascii_from_text",
         SYMBOL_ARRAY_SUM_F64 = "__faber_rt_v1_array_sum_f64",
+        // Regex, match, set, ledger, and container parity helpers for `radix-lir-lower`.
+        SYMBOL_LAST_REGEX_ERROR = "__faber_rt_v1_last_regex_error",
+        SYMBOL_SET_ALGEBRA = "__faber_rt_v1_set_algebra",
+        SYMBOL_SET_SUBSET = "__faber_rt_v1_set_subset",
+        SYMBOL_SET_DISJOINT = "__faber_rt_v1_set_disjoint",
+        SYMBOL_SET_DUPLICATE = "__faber_rt_v1_set_duplicate",
+        SYMBOL_LEDGER_NEW = "__faber_rt_v1_ledger_new",
+        SYMBOL_MAP_EQ = "__faber_rt_v1_map_eq",
+        SYMBOL_LEDGER_EQ = "__faber_rt_v1_ledger_eq",
+        SYMBOL_MAP_TEXT = "__faber_rt_v1_map_text",
+        SYMBOL_LIST_TO_SET = "__faber_rt_v1_list_to_set",
+        SYMBOL_BOUNDED_ARRAY_TRAP = "__faber_rt_v1_bounded_range_trap",
     }
 }
 

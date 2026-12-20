@@ -10,8 +10,8 @@ use crate as root;
 use crate::{
     bits_words, cli_entry, complex, dec, dynamic, format_rt, inf, ins, interval, list, map,
     numeric, packed_byte_list, pages, producer, rational, regex_rt, rt_v1, rt_v1_collections,
-    rt_v1_provider, sermo, tensor, tensor_bytes, tensor_routed, tensor_scaled, tensor_topk, text,
-    values, wide_limbs,
+    rt_v1_containers, rt_v1_provider, sermo, tensor, tensor_bytes, tensor_routed, tensor_scaled,
+    tensor_topk, text, values, wide_limbs,
 };
 
 macro_rules! sym {
@@ -742,5 +742,36 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(rt_v1_collections, __faber_rt_v1_char_class),
         sym!(rt_v1_collections, __faber_rt_v1_read_all),
         sym!(rt_v1_collections, __faber_rt_v1_pow_f64),
+        // Regex, match, set, ledger, and container parity helpers.
+        sym!(rt_v1_containers, __faber_rt_v1_regex_literal_1_ptr_to_ptr),
+        sym!(rt_v1_containers, __faber_rt_v1_regex_from_text),
+        sym!(rt_v1_containers, __faber_rt_v1_last_regex_error),
+        sym!(rt_v1_containers, __faber_rt_v1_regex_matches),
+        sym!(rt_v1_containers, __faber_rt_v1_regex_find),
+        sym!(rt_v1_containers, __faber_rt_v1_regex_find_all),
+        sym!(rt_v1_containers, __faber_rt_v1_regex_split),
+        sym!(rt_v1_containers, __faber_rt_v1_regex_replace),
+        sym!(rt_v1_containers, __faber_rt_v1_regex_replace_each),
+        sym!(rt_v1_containers, __faber_rt_v1_regex_get_text),
+        sym!(rt_v1_containers, __faber_rt_v1_text_escape),
+        sym!(rt_v1_containers, __faber_rt_v1_match_text),
+        sym!(rt_v1_containers, __faber_rt_v1_match_start),
+        sym!(rt_v1_containers, __faber_rt_v1_match_end),
+        sym!(rt_v1_containers, __faber_rt_v1_match_group),
+        sym!(rt_v1_containers, __faber_rt_v1_match_named),
+        sym!(rt_v1_containers, __faber_rt_v1_set_new),
+        sym!(rt_v1_containers, __faber_rt_v1_set_add),
+        sym!(rt_v1_containers, __faber_rt_v1_set_contains),
+        sym!(rt_v1_containers, __faber_rt_v1_set_delete),
+        sym!(rt_v1_containers, __faber_rt_v1_set_algebra),
+        sym!(rt_v1_containers, __faber_rt_v1_set_subset),
+        sym!(rt_v1_containers, __faber_rt_v1_set_disjoint),
+        sym!(rt_v1_containers, __faber_rt_v1_set_duplicate),
+        sym!(rt_v1_containers, __faber_rt_v1_ledger_new),
+        sym!(rt_v1_containers, __faber_rt_v1_map_eq),
+        sym!(rt_v1_containers, __faber_rt_v1_ledger_eq),
+        sym!(rt_v1_containers, __faber_rt_v1_map_text),
+        sym!(rt_v1_containers, __faber_rt_v1_list_to_set),
+        sym!(rt_v1_containers, __faber_rt_v1_bounded_range_trap),
     ]
 }

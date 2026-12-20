@@ -118,7 +118,12 @@ pub unsafe extern "C" fn __faber_rt_v1_map_duplicate(
 ) -> *mut RtMap {
     let src = unsafe { &*handle };
     let src_map = unsafe { &*src.map };
-    let cloned = __faber_clif_v1_map_new(arena, i32::from(src_map.set));
+    let kind = if src_map.ledger {
+        2
+    } else {
+        i32::from(src_map.set)
+    };
+    let cloned = __faber_clif_v1_map_new(arena, kind);
     for &(kt, kv, vt, vv) in src_map.entries.iter() {
         unsafe { __faber_clif_v1_map_set(arena, cloned, kt, kv, vt, vv) };
     }

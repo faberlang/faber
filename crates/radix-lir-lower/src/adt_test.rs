@@ -1157,8 +1157,6 @@ fn enum_classified_refusals_empty_and_recursive() {
     ctx2.variant_fields
         .insert(rec_var, [(sym_next, rec_ty)].into_iter().collect());
     let validated2 = ValidatedMir::new(rec_prog, ctx2).expect("valid MIR");
-    match lower_program(&validated2).expect_err("recursive enum refused") {
-        LowerError::Unsupported { feature, .. } => assert_eq!(feature, "recursive-enum"),
-        other => panic!("unexpected {other:?}"),
-    }
+    let lir = lower_program(&validated2).expect("recursive enum lowers via arena boxing");
+    validate(&lir).expect("recursive enum LIR validates");
 }
