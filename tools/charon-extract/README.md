@@ -12,10 +12,49 @@ Standalone pure-Faber runner that wraps an opt-in local extraction command (such
 
 - `faber.toml` — standalone package manifest (`name = "charon-extract"`, `edition = "balbus"`, `locale = "en"`)
 - `src/main.fab` — executable entry point (`#!/usr/bin/env fsh`), validation, report output, and exit code mapping
-- `src/cli.fab` — argument parser, budget alias validation, and colocated unit tests
+- `src/cli.fab` — argument parser, profile flag wiring, budget alias validation, and colocated unit tests
 - `src/monitor.fab` — process-group isolation, polling loop, group termination (`TERM` then `KILL`), atomic promotion, and unusable-artifact quarantine
+- `src/profile.fab` — canonical Charon `0.1.343` extraction profiles (`charon-clean`), cargo target-selector resolution, and deterministic JSON/text rendering
 - `src/report.fab` — deterministic JSON report/marker builders (via `norma:json`) and exit code constants
 - `tests/verify_bounded.fab` — end-to-end verification suite (success, timeout, excess output, memory overrun, cancellation + unrelated bystander survival)
+
+## Canonical Extraction Profile (`charon-clean`)
+
+`charon-extract` codifies the verified zero-error Charon `0.1.343` extraction profile that drops `--preset aeneas` (which causes exponential control-flow block duplication) and avoids passing `--opaque` on foreign crates whose enums are pattern-matched (which caused `has_errors: true` opaque-discriminant warnings). Foreign function bodies remain opaque by default (no `--extract-opaque-bodies`), while matched foreign enum types remain transparent.
+
+Print the exact canonical command (or structured JSON metadata):
+
+```sh
+fsh tools/charon-extract/src/main.fab profile charon-clean
+fsh tools/charon-extract/src/main.fab profile charon-clean --format json
+fsh tools/charon-extract/src/main.fab profile --list
+```
+
+Canonical command emitted by `profile charon-clean`:
+
+```sh
+charon cargo --sysroot default --no-code-duplication --no-doc-comments \
+  --hide-marker-traits --hide-allocator --erase-body-lifetimes \
+  --treat-box-as-builtin --reconstruct-matches --reconstruct-fallible-operations \
+  --reconstruct-panic-calls --reconstruct-asserts --consts values \
+  --mir elaborated --format json -- --lib
+```
+
+Run a bounded extraction directly with `--profile charon-clean` (extra `--arg <val>` flags are forwarded to `charon` before `--dest-file {out}`, and optional args after `--` are forwarded to `cargo`, defaulting to `--lib` when no target selector is supplied):
+
+```sh
+fsh tools/charon-extract/src/main.fab run \
+  --out /tmp/crate.llbc.json \
+  --report /tmp/crate.report.json \
+  --profile charon-clean \
+  --cwd crates/radix-kir-math \
+  --max-seconds 180 \
+  --max-rss-mib 4096 \
+  --max-output-bytes 134217728 \
+  -- --locked
+```
+
+> **Encoding note:** `charon-clean` omits `--no-dedup-serialized-ast` to avoid LLBC bloat on large crates (producing deduplicated `Value`/`Shared` nodes). The existing offline `tools/charon-import/src/validate.fab` replay-fixture path still requires `--no-dedup-serialized-ast` (`Untagged` encoding) until deduplicated-AST ingestion lands; pass `--arg --no-dedup-serialized-ast` explicitly if generating a legacy replay fixture.
 
 ## Invocation
 
@@ -57,8 +96,10 @@ Both `--flag value` and `--flag=value` forms are accepted.
 | `--max-rss-bytes <bytes>` / `--max-rss-mib <mib>` | No | Summed process-group RSS budget (positive integer; mutually exclusive) |
 | `--max-output-bytes <bytes>` | No | Staged output byte-size budget (positive integer) |
 | `--poll-interval-ms <ms>` | No | Polling interval in `[10, 5000]` ms (default: `50`) |
-| `--exec <cmd>` / `--arg <val>` | One form | Executable and repeatable literal arguments (mutually exclusive with `-- <cmd> [args...]`) |
-| `-- <cmd> [args...]` | One form | Command vector to execute inside the isolated process group |
+| `--profile <name>` | One form | Named canonical Charon profile (`charon-clean`); injects `--dest-file {out}` and `-- --lib` unless a cargo target selector is passed after `--`. Mutually exclusive with `--exec`. |
+| `--charon-bin <path>` | No | Override the `charon` executable used with `--profile` (default: `charon`) |
+| `--exec <cmd>` / `--arg <val>` | One form | Executable and repeatable literal arguments (mutually exclusive with `-- <cmd> [args...]`; with `--profile`, `--arg` forwards extra Charon flags before `--dest-file {out}`) |
+| `-- <cmd> [args...]` | One form | Command vector to execute inside the isolated process group (with `--profile`, forwards extra Cargo flags after `--`) |
 
 ## Staging, Atomic Promotion, and Unusable Labeling
 
@@ -112,11 +153,14 @@ Each run emits a compact sorted-key JSON object on stdout (and optionally to `--
     "samples": 8,
     "wall_time_ms": 380
   },
+  "profile": "charon-clean",
   "retry_performed": false,
   "stop_reason": "completed",
   "usable": true
 }
 ```
+
+`"profile"` is omitted when running raw `--exec` / `--` commands without `--profile`.
 
 ### Stop Reasons & Exit Codes
 
@@ -147,5 +191,6 @@ faber check --lower tools/charon-extract
 faber check --lower tools/charon-extract/tests/verify_bounded.fab
 faber format --check tools/charon-extract
 faber test tools/charon-extract
+faber build --target clif --out-dir /tmp/charon-extract-bin tools/charon-extract
 fsh tools/charon-extract/tests/verify_bounded.fab
 ```

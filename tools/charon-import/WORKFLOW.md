@@ -15,7 +15,7 @@ See [`SUPPORTED_SUBSET.md`](SUPPORTED_SUBSET.md) for the measured support matrix
 | 5. Revision comparison (`revision_diff.fab` across saved packages) | Not needed | Not needed | **Required** | Not needed | **Offline** |
 | Optional: Rust bootstrap verification (`faber emit --target rust`) | **Required** (`rustc`) | Not needed | **Required** | Required by `rustc` | **Offline** |
 
-> **Pinned extraction reference:** Charon `0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)` (`nightly-2026.12.19`), Rust `nightly-2026-11-25` (`rustc 1.102.0-nightly (739adecd4 2026-11-24)`), target `aarch64-apple-darwin` (64-bit pointer width), `-C overflow-checks=yes`, `--mir elaborated --no-dedup-serialized-ast --no-doc-comments --format json`.
+> **Pinned extraction reference:** Charon `0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)` (`nightly-2026.12.19`), Rust `nightly-2026-11-25` (`rustc 1.102.0-nightly (739adecd4 2026-11-24)`), target `aarch64-apple-darwin` (64-bit pointer width), `-C overflow-checks=yes`. Canonical large-crate profile: `charon-clean` (`tools/charon-extract/src/profile.fab`).
 
 ## Stage 1 — Pinned Extraction (Online or Offline Lockfile)
 
@@ -35,20 +35,37 @@ fsh fixtures/charon/src/extract.fab \
   --notice-origin "First-party synthetic fixture; Apache-2.0 OR MIT"
 ```
 
+### Canonical clean profile for large crates (`charon-clean`)
+
+For crate-scale extraction, use the codified `charon-clean` profile in `tools/charon-extract` instead of `--preset aeneas` (which causes exponential control-flow block duplication) or `--opaque` on foreign crates whose enums are pattern-matched (which causes `has_errors: true` opaque-discriminant warnings). Foreign function bodies remain opaque by default while matched foreign enum types remain transparent:
+
+```sh
+fsh tools/charon-extract/src/main.fab profile charon-clean
+# charon cargo --sysroot default --no-code-duplication --no-doc-comments \
+#   --hide-marker-traits --hide-allocator --erase-body-lifetimes \
+#   --treat-box-as-builtin --reconstruct-matches --reconstruct-fallible-operations \
+#   --reconstruct-panic-calls --reconstruct-asserts --consts values \
+#   --mir elaborated --format json -- --lib
+```
+
 ### Bound extraction wall time, RSS, and output size with `tools/charon-extract`
 
 ```sh
 fsh tools/charon-extract/src/main.fab run \
   --out /tmp/bounded.llbc.json \
   --report /tmp/extraction-report.json \
-  --max-seconds 60 \
+  --profile charon-clean \
+  --cwd crates/radix-kir-math \
+  --max-seconds 180 \
   --max-rss-mib 4096 \
-  --max-output-bytes 536870912 \
+  --max-output-bytes 134217728 \
   --poll-interval-ms 50 \
-  -- charon --dest-file {out}
+  -- --locked
 ```
 
-Use `--no-dedup-serialized-ast --no-doc-comments --mir elaborated --format json` (add `--mono` for generic slices such as `strsim::hamming` and closures; add `--include '<core-helper>'` for expanded `core` bodies such as `time-core` calendar helpers). Do **not** pass `--ullbc` — `charon-import` rejects unstructured LLBC at `stage: "validate"`, `reason: "unstructured_llbc_unsupported"`.
+Forward additional Charon options (such as `--start-from <item>`, `--mono`, or `--include '<core-helper>'`) via repeatable `--arg <val>`, and additional Cargo arguments after `--`. Do **not** pass `--ullbc` — `charon-import` rejects unstructured LLBC at `stage: "validate"`, `reason: "unstructured_llbc_unsupported"`.
+
+> **Legacy replay-fixture encoding:** `charon-clean` omits `--no-dedup-serialized-ast` so large crate extractions stay compact (`Value`/`Shared` deduplicated AST nodes). Existing `tools/charon-import/src/validate.fab` replay-fixture checks still require `--no-dedup-serialized-ast` (`Untagged` encoding) until deduplicated-AST ingestion lands; add `--arg --no-dedup-serialized-ast` only when producing a legacy replay fixture for `fixtures/charon/`.
 
 See [`fixtures/charon/README.md`](../../fixtures/charon/README.md) and [`tools/charon-extract/README.md`](../charon-extract/README.md) for digest semantics, stop reasons, and polling limitations.
 
