@@ -35,6 +35,7 @@ mod lazy_reload;
 mod maintenance;
 mod manifest;
 mod package_checks;
+mod package_kir;
 mod package_record;
 mod policy_fingerprint;
 mod projection;
@@ -202,6 +203,16 @@ pub use package_checks::{
     ModuleRouteFacts, ModuleUnsupportedFlags, PackageCheckFallbackReason, PackageCheckSummary,
     RouteDefinitionFact, RouteHandlerVisibility, RouteModuleOrigin, RouteSpan, RouteUseSiteFact,
     SummaryPackageCheckOutcome, SummaryPackageCheckResult, check_package_routes_from_summaries,
+};
+pub use package_kir::{
+    PACKAGE_KIR_CACHE_SCHEMA_VERSION, PACKAGE_KIR_DEFAULT_DEVICE_DOCUMENT,
+    PACKAGE_KIR_DISPLAY_NAME, PACKAGE_KIR_DOCUMENT_HEADER, PACKAGE_KIR_METADATA_DISPLAY_NAME,
+    PACKAGE_KIR_METADATA_SOURCE_PATH, PACKAGE_KIR_PROFILE_PREFIX, PackageKirAdmissionFacts,
+    PackageKirAssociations, PackageKirCache, PackageKirCacheError, PackageKirCacheKey,
+    PackageKirCacheKeyInputs, PackageKirCacheRecord, PackageKirCachedArtifact,
+    PackageKirComputeOutcome, PackageKirKernelGraph, PackageKirKeyError, PackageKirLookupOutcome,
+    PackageKirMissReason, PackageKirOptions, PackageKirPublishOutcome, PackageKirValidationMode,
+    SUPPORTED_KIR_PROFILES, extract_kir_document_section, is_supported_kir_profile,
 };
 pub use package_record::{
     ADMISSION_RECORD_DISPLAY_NAME, ADMISSION_RECORD_SOURCE_PATH, BlobPublishStats,
