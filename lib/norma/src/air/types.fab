@@ -1,0 +1,405 @@
++++ toml
+locale = "en"
+
++++ faber
+# Types, handles, provenance roles, companion links, limits, and codec errors
+# for canonical schema-1 AIR.
+#
+# Matches crates/radix-air-nodes/src/nodes.rs and sexp_types.rs.
+import from "norma:sexp"
+
+@ public
+const int SCHEMA_VERSION = 1
+
+@ public
+class AirLimits {
+    let sexp.Limits wire
+}
+
+@ public
+class Span {
+    let int start
+    let int end
+}
+
+@ public
+union OriginRole {
+    Primal,
+    Unroll {
+        int loop_span_start
+        int iter
+    },
+    Lifted {
+        int closure_span_start
+    },
+    Vjp {
+        int primal_fn
+        int primal_bind
+    }
+}
+
+@ public
+class OriginEntry {
+    let int def_id
+    let Span span
+    let OriginRole role
+}
+
+@ public
+class CompanionLink {
+    let int primal
+    let int backward
+    let list<int> wrt
+    let bool explicit_wrt
+    let bool device
+}
+
+@ public
+enum ParamMode {
+    Owned,
+    Ref,
+    Mut,
+    From,
+    Axis
+}
+
+@ public
+enum IntPolicy {
+    Trapping,
+    Wrapping,
+    Saturating
+}
+
+@ public
+enum FloatPolicy {
+    Trapping,
+    Saturating
+}
+
+@ public
+union FloatEndpoint {
+    Bits {
+        string hex
+    },
+    NegInf,
+    PosInf
+}
+
+@ public
+union TypeElement {
+    Width {
+        string marker
+    },
+    Bool,
+    Ref {
+        int id
+    }
+}
+
+@ public
+class RecordFieldType {
+    let string name
+    let int ty
+}
+
+@ public
+union AirType {
+    Exact,
+    Bool,
+    Width {
+        string marker
+    },
+    RangedInt {
+        string width
+        IntPolicy policy
+        string lo
+        string hi
+    },
+    PolicyFloat {
+        string width
+        FloatPolicy policy
+    },
+    RangedFloat {
+        string width
+        FloatPolicy policy
+        FloatEndpoint lo
+        FloatEndpoint hi
+        bool inclusive
+    },
+    Tensor {
+        TypeElement element
+        list<string> dims
+    },
+    Tuple {
+        list<int> members
+    },
+    Record {
+        list<RecordFieldType> fields
+    }
+}
+
+@ public
+union CodecError {
+    Syntax {
+        int line
+        int column
+        int offset
+        string reason
+    },
+    InvalidEnvelope,
+    UnsupportedSchema {
+        int version
+    },
+    Malformed {
+        string reason
+    },
+    DanglingReference {
+        string reason
+    },
+    DuplicateCompanion {
+        int primal
+    },
+    Unsupported {
+        string reason
+    },
+    LimitExceeded {
+        string reason
+    }
+}
+
+@ public
+fn default_limits() → AirLimits {
+    return AirLimits { wire ← sexp.Limits { bytes ← 16777216, nodes ← 262144, children ← 262144, atom_bytes ← 65536, depth ← 128 } }
+}
+
+@ public
+fn param_mode_name(ParamMode mode) → string {
+    match mode {
+        case ParamMode.Owned then return "owned"
+        case ParamMode.Ref then return "ref"
+        case ParamMode.Mut then return "mut"
+        case ParamMode.From then return "from"
+        case ParamMode.Axis then return "axis"
+    }
+}
+
+@ public
+fn parse_param_mode(string word) → ParamMode ∪ none {
+    switch word {
+        case "owned" then return ParamMode.Owned
+        case "ref" then return ParamMode.Ref
+        case "mut" then return ParamMode.Mut
+        case "from" then return ParamMode.From
+        case "axis" then return ParamMode.Axis
+        default then return null
+    }
+}
+
+@ public
+fn int_policy_name(IntPolicy policy) → string {
+    match policy {
+        case IntPolicy.Trapping then return "trapping"
+        case IntPolicy.Wrapping then return "wrapping"
+        case IntPolicy.Saturating then return "saturating"
+    }
+}
+
+@ public
+fn parse_int_policy(string word) → IntPolicy ∪ none {
+    switch word {
+        case "trapping" then return IntPolicy.Trapping
+        case "wrapping" then return IntPolicy.Wrapping
+        case "saturating" then return IntPolicy.Saturating
+        default then return null
+    }
+}
+
+@ public
+fn float_policy_name(FloatPolicy policy) → string {
+    match policy {
+        case FloatPolicy.Trapping then return "trapping"
+        case FloatPolicy.Saturating then return "saturating"
+    }
+}
+
+@ public
+fn parse_float_policy(string word) → FloatPolicy ∪ none {
+    switch word {
+        case "trapping" then return FloatPolicy.Trapping
+        case "saturating" then return FloatPolicy.Saturating
+        default then return null
+    }
+}
+
+@ public
+fn origin_role_name(OriginRole role) → string {
+    match role {
+        case Primal then return "primal"
+        case Unroll let ?, ? then return "unroll"
+        case Lifted let ? then return "lifted"
+        case Vjp let ?, ? then return "vjp"
+    }
+}
+
+@ public
+fn is_float_width(string marker) → bool {
+    switch marker {
+        case "f16" then return true
+        case "bf16" then return true
+        case "f32" then return true
+        case "f64" then return true
+        default then return false
+    }
+}
+
+@ public
+fn is_decimal_width(string marker) → bool {
+    return marker ≡ "d64"
+}
+
+@ public
+fn is_int_width(string marker) → bool {
+    switch marker {
+        case "i8" then return true
+        case "i16" then return true
+        case "i32" then return true
+        case "i64" then return true
+        case "i128" then return true
+        case "u8" then return true
+        case "u16" then return true
+        case "u32" then return true
+        case "u64" then return true
+        case "u128" then return true
+        default then return false
+    }
+}
+
+@ public
+fn is_valid_width(string marker) → bool {
+    return is_float_width(marker) or is_decimal_width(marker) or is_int_width(marker)
+}
+
+@ public
+fn hex_to_f64(string hex16) → f64 ⇥ CodecError {
+    if hex16.length() ≢ 16 then throw variant Malformed { reason ← "float bits must be 16 uppercase hex digits" }
+
+    let list<b8> octets ↤ hex16
+
+    for exclusive 16 let i {
+        let int c ↤ octets[i] ↦ u8
+
+        if ¬ ((c ≽ 48 and c ≼ 57) or (c ≽ 65 and c ≼ 70)) then throw variant Malformed { reason ← "float bits must be 16 uppercase hex digits" }
+    }
+
+    let u64 bits
+
+    do {
+        bits ↤ hex16 via hex
+    }
+    catch err {
+        let _ ? ← err
+        throw variant Malformed { reason ← "invalid float bits hex" }
+    }
+
+    let f64 value ↤ bits ↦ b64
+    return value
+}
+
+@ public
+fn is_valid_exact_dec(string text) → bool {
+    let list<b8> bytes ↤ text
+    let int n ← bytes.length()
+
+    if n ≡ 0 then return false
+
+    mut int i ← 0
+
+    if (bytes[i] ↦ u8) ↦ int ≡ 45 {
+        i ↑
+
+        if i ≡ n then return false
+    }
+
+    let int start_digits ← i
+
+    for ∞ while i ≺ n {
+        let int c ↤ bytes[i] ↦ u8
+
+        if c ≺ 48 or c ≻ 57 then break
+
+        i ↑
+    }
+
+    if i ≡ start_digits then return false
+
+    if i ≺ n and (bytes[i] ↦ u8) ↦ int ≡ 46 {
+        i ↑
+        let int frac_start ← i
+
+        for ∞ while i ≺ n {
+            let int c ↤ bytes[i] ↦ u8
+
+            if c ≺ 48 or c ≻ 57 then break
+
+            i ↑
+        }
+
+        if i ≡ frac_start then return false
+    }
+
+    if i ≺ n {
+        let int e_ch ↤ bytes[i] ↦ u8
+
+        if e_ch ≡ 101 or e_ch ≡ 69 {
+            i ↑
+
+            if i ≺ n {
+                let int sign_ch ↤ bytes[i] ↦ u8
+
+                if sign_ch ≡ 43 or sign_ch ≡ 45 then i ↑
+            }
+
+            let int exp_start ← i
+
+            for ∞ while i ≺ n {
+                let int c ↤ bytes[i] ↦ u8
+
+                if c ≺ 48 or c ≻ 57 then break
+
+                i ↑
+            }
+
+            if i ≡ exp_start then return false
+        }
+    }
+
+    return i ≡ n
+}
+
+@ public
+fn codec_error_name(CodecError err) → string {
+    match err {
+        case Syntax let ?, ?, ?, ? then return "syntax"
+        case InvalidEnvelope then return "invalid-envelope"
+        case UnsupportedSchema let ? then return "unsupported-schema"
+        case Malformed let ? then return "malformed"
+        case DanglingReference let ? then return "dangling-reference"
+        case DuplicateCompanion let ? then return "duplicate-companion"
+        case Unsupported let ? then return "unsupported"
+        case LimitExceeded let ? then return "limit-exceeded"
+    }
+}
+
+@ public
+fn format_codec_error(CodecError err) → string {
+    match err {
+        case Syntax let line, column, offset, reason then return "line §, column § (offset §): §"(line, column, offset, reason)
+        case InvalidEnvelope then return "invalid AIR S-expression envelope"
+        case UnsupportedSchema let version then return "unsupported AIR schema §"(version)
+        case Malformed let reason then return reason
+        case DanglingReference let reason then return "dangling AIR reference: §"(reason)
+        case DuplicateCompanion let primal then return "duplicate AIR companion for primal f§"(primal)
+        case Unsupported let reason then return "unsupported AIR: §"(reason)
+        case LimitExceeded let reason then return reason
+    }
+}
