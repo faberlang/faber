@@ -425,7 +425,13 @@ fn ensure_chunk_index(
     if char_len < CHUNK_SCALARS || arena.is_null() || std::str::from_utf8(bytes).is_err() {
         return None;
     }
-    let idx = build_chunk_index(arena_ref(arena), bytes, char_len);
+    let active = arena_ref(arena);
+    // Do not write a child-arena ChunkIndex pointer into a parent-owned TextView;
+    // falling back keeps the parent immutable and avoids allocating an uncached index.
+    if !active.owns_ptr(std::ptr::from_ref(view).cast::<u8>()) {
+        return None;
+    }
+    let idx = build_chunk_index(active, bytes, char_len);
     view.index.set(idx);
     Some(idx)
 }
@@ -1568,3 +1574,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_encode(
 #[cfg(test)]
 #[path = "text_test.rs"]
 mod text_test;
+
+#[cfg(test)]
+#[path = "text_child_test.rs"]
+mod text_child_test;
