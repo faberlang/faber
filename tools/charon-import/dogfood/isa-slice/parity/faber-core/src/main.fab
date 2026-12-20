@@ -3,10 +3,14 @@ locale = "en"
 
 +++ faber
 import from "norma:console"
-import from "norma:lir/types" let lir_types
-import from "./generated" let gen
+import from "norma:lir/ir" let ir
+import from "norma:lir/program" let program
+import from "norma:lir/types" let types
+import from "./lib" let core_lib
+import from "./local_types" let core_types
+import from "./regalloc"
 
-fn dump_steps(string tag, list<gen.CopyStep> steps) → void {
+fn dump_steps(string tag, list<core_types.CopyStep> steps) → void {
     mut list<string> parts ← []
 
     for from steps let st {
@@ -20,22 +24,245 @@ fn dump_steps(string tag, list<gen.CopyStep> steps) → void {
     console.out ⇇ "RPC § §\n"(tag, parts.join(","))
 }
 
-main {
-    for from [[0, 0], [0, 1], [1, 1], [1, 8], [8, 8], [9, 8], [17, 16], [32, 16]] let p {
-        console.out ⇇ "ALIGN §,§ §\n"(p[0], p[1], gen.align_up(p[0] ↦ wrapping<u32>, p[1] ↦ wrapping<u32>))
+fn dump_order(string tag, list<int> order) → void {
+    mut list<string> parts ← []
+
+    for from order let id {
+        parts.append("§"(id))
     }
 
-    console.out ⇇ "TRAP ProgramLogic §\n"(gen.trap_kind_code(lir_types.TrapKind.ProgramLogic))
-    console.out ⇇ "TRAP StoreOverflow §\n"(gen.trap_kind_code(lir_types.TrapKind.StoreOverflow))
-    console.out ⇇ "TRAP DivisionByZero §\n"(gen.trap_kind_code(lir_types.TrapKind.DivisionByZero))
-    console.out ⇇ "TRAP IndexOutOfBounds §\n"(gen.trap_kind_code(lir_types.TrapKind.IndexOutOfBounds))
-    console.out ⇇ "TRAP ConversionFailed §\n"(gen.trap_kind_code(lir_types.TrapKind.ConversionFailed))
-    console.out ⇇ "TRAP UnhandledError §\n"(gen.trap_kind_code(lir_types.TrapKind.UnhandledError))
+    console.out ⇇ "ORDER § §\n"(tag, parts.join(","))
+}
 
-    dump_steps("empty", gen.resolve_parallel_copies([]))
-    dump_steps("self", gen.resolve_parallel_copies([gen.Tuple2_u32_u32 { f0 ← 4, f1 ← 4 }, gen.Tuple2_u32_u32 { f0 ← 9, f1 ← 9 }]))
-    dump_steps("chain", gen.resolve_parallel_copies([gen.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, gen.Tuple2_u32_u32 { f0 ← 8, f1 ← 16 }]))
-    dump_steps("swap", gen.resolve_parallel_copies([gen.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, gen.Tuple2_u32_u32 { f0 ← 8, f1 ← 0 }]))
-    dump_steps("cycle3", gen.resolve_parallel_copies([gen.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, gen.Tuple2_u32_u32 { f0 ← 8, f1 ← 16 }, gen.Tuple2_u32_u32 { f0 ← 16, f1 ← 0 }]))
-    dump_steps("mixed", gen.resolve_parallel_copies([gen.Tuple2_u32_u32 { f0 ← 1, f1 ← 1 }, gen.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, gen.Tuple2_u32_u32 { f0 ← 8, f1 ← 0 }, gen.Tuple2_u32_u32 { f0 ← 16, f1 ← 24 }, gen.Tuple2_u32_u32 { f0 ← 24, f1 ← 32 }]))
+fn dump_frame(string tag, core_types.FrameLayout layout) → void {
+    mut list<string> slots ← []
+    let list<int> slot_keys ← sort via asc from layout.slot_offsets.keys()
+
+    for from slot_keys let k {
+        slots.append("§:§"(k, layout.slot_offsets[k]))
+    }
+
+    mut list<string> vals ← []
+    let list<int> val_keys ← sort via asc from layout.val_offsets.keys()
+
+    for from val_keys let k {
+        vals.append("§:§"(k, layout.val_offsets[k]))
+    }
+
+    console.out ⇇ "FRAME § slots=§ vals=§ region=§ size=§\n"(tag, slots.join(","), vals.join(","), layout.slots_region_bytes, layout.frame_size)
+}
+
+fn dump_plan_tagged(string prefix, string tag, core_types.AllocPlan plan) → void {
+    mut list<string> slots ← []
+    let list<int> slot_keys ← sort via asc from plan.slot_locs.keys()
+
+    for from slot_keys let k {
+        let core_types.SlotLoc sl ← plan.slot_locs[k]
+
+        match sl {
+            case core_types.SlotLoc.Stack let off { slots.append("§:S(§)"(k, off)) }
+            case core_types.SlotLoc.PromotedReg let r { slots.append("§:R(§)"(k, r)) }
+        }
+    }
+
+    mut list<string> vals ← []
+    let list<int> val_keys ← sort via asc from plan.val_locs.keys()
+
+    for from val_keys let k {
+        let core_types.ValLoc vl ← plan.val_locs[k]
+
+        match vl {
+            case core_types.ValLoc.Stack let off { vals.append("§:S(§)"(k, off)) }
+            case core_types.ValLoc.Reg let r { vals.append("§:R(§)"(k, r)) }
+        }
+    }
+
+    console.out ⇇ "§ § slots=§ vals=§ region=§ size=§\n"(prefix, tag, slots.join(","), vals.join(","), plan.slots_region_bytes, plan.frame_size)
+}
+
+fn dump_plan(string tag, core_types.AllocPlan plan) → void {
+    dump_plan_tagged("PLAN", tag, plan)
+}
+
+fn make_sig() → types.Sig {
+    return types.Sig { params ← [variant types.Ty.I64], rets ← [variant types.Ty.I64], cc ← types.CallConv.FaberFast }
+}
+
+fn make_fn_order_mixed() → program.Function {
+    let list<ir.Block> blocks ← [
+        ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Unreachable },
+        ir.Block { id ← 5, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Unreachable },
+        ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Unreachable },
+        ir.Block { id ← 3, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Unreachable },
+        ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Unreachable }
+    ]
+    return program.Function { id ← 0, name ← "mixed", sig ← make_sig(), section ← null, slots ← [], blocks ← blocks }
+}
+
+fn make_fn_order_cold_entry() → program.Function {
+    let list<ir.Block> blocks ← [
+        ir.Block { id ← 1, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Unreachable },
+        ir.Block { id ← 0, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Unreachable },
+        ir.Block { id ← 4, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Unreachable }
+    ]
+    return program.Function { id ← 1, name ← "cold_entry", sig ← make_sig(), section ← null, slots ← [], blocks ← blocks }
+}
+
+fn make_fn_frame_a() → program.Function {
+    let list<program.StackSlot> slots ← [
+        program.StackSlot { id ← 0, size ← 4, align ← 4, kind ← program.SlotKind.Local },
+        program.StackSlot { id ← 1, size ← 8, align ← 8, kind ← program.SlotKind.Local },
+        program.StackSlot { id ← 2, size ← 1, align ← 1, kind ← program.SlotKind.OutParam }
+    ]
+    let list<ir.Inst> insts ← [
+        ir.Inst { results ← [ir.ValBinding { val ← 1, ty ← variant types.Ty.I32 }], op ← variant ir.Op.Const { value ← variant ir.Constant.I32 { value ← 7 } } },
+        ir.Inst { results ← [ir.ValBinding { val ← 2, ty ← variant types.Ty.I128 }], op ← variant ir.Op.Const { value ← variant ir.Constant.I128 { value ← "0" } } }
+    ]
+    let list<ir.Block> blocks ← [
+        ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [ir.ValBinding { val ← 0, ty ← variant types.Ty.I64 }], insts ← insts, term ← variant ir.Term.Return { vals ← [0] } }
+    ]
+    return program.Function { id ← 2, name ← "frame_a", sig ← make_sig(), section ← null, slots ← slots, blocks ← blocks }
+}
+
+fn make_fn_frame_b() → program.Function {
+    let list<program.StackSlot> slots ← [
+        program.StackSlot { id ← 3, size ← 12, align ← 16, kind ← program.SlotKind.Local }
+    ]
+    let list<ir.Inst> insts ← [
+        ir.Inst { results ← [ir.ValBinding { val ← 10, ty ← variant types.Ty.Ptr }], op ← variant ir.Op.StackAddr { slot ← 3 } },
+        ir.Inst { results ← [ir.ValBinding { val ← 11, ty ← variant types.Ty.F64 }], op ← variant ir.Op.Const { value ← variant ir.Constant.F64 { raw ← "0.0" } } }
+    ]
+    let list<ir.Block> blocks ← [
+        ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [ir.ValBinding { val ← 5, ty ← variant types.Ty.I8 }, ir.ValBinding { val ← 7, ty ← variant types.Ty.I64 }], insts ← insts, term ← variant ir.Term.Return { vals ← [7] } }
+    ]
+    return program.Function { id ← 3, name ← "frame_b", sig ← make_sig(), section ← null, slots ← slots, blocks ← blocks }
+}
+
+fn make_fn_opt_a() → program.Function {
+    let list<program.StackSlot> slots ← [
+        program.StackSlot { id ← 0, size ← 8, align ← 8, kind ← program.SlotKind.Local },
+        program.StackSlot { id ← 1, size ← 8, align ← 8, kind ← program.SlotKind.Local },
+        program.StackSlot { id ← 2, size ← 1, align ← 1, kind ← program.SlotKind.OutParam }
+    ]
+    let list<ir.Block> blocks ← [
+        ir.Block {
+            id ← 0,
+            hint ← ir.BlockHint.Normal,
+            params ← [ir.ValBinding { val ← 0, ty ← variant types.Ty.I64 }],
+            insts ← [
+                ir.Inst { results ← [ir.ValBinding { val ← 1, ty ← variant types.Ty.Ptr }], op ← variant ir.Op.StackAddr { slot ← 0 } },
+                ir.Inst { results ← [ir.ValBinding { val ← 2, ty ← variant types.Ty.Ptr }], op ← variant ir.Op.StackAddr { slot ← 1 } },
+                ir.Inst { results ← [], op ← variant ir.Op.Store { addr ← 1, offset ← 0, val ← 0, flags ← types.mem_natural() } },
+                ir.Inst { results ← [], op ← variant ir.Op.Store { addr ← 2, offset ← 0, val ← 0, flags ← types.mem_natural() } },
+                ir.Inst { results ← [ir.ValBinding { val ← 3, ty ← variant types.Ty.I64 }], op ← variant ir.Op.Load { addr ← 2, offset ← 0, ty ← variant types.Ty.I64, flags ← types.mem_natural() } },
+                ir.Inst { results ← [ir.ValBinding { val ← 4, ty ← variant types.Ty.I64 }], op ← variant ir.Op.Load { addr ← 2, offset ← 0, ty ← variant types.Ty.I64, flags ← types.mem_natural() } }
+            ],
+            term ← variant ir.Term.Jump { target ← 1, args ← [] }
+        },
+        ir.Block {
+            id ← 1,
+            hint ← ir.BlockHint.Normal,
+            params ← [],
+            insts ← [
+                ir.Inst { results ← [ir.ValBinding { val ← 5, ty ← variant types.Ty.I64 }], op ← variant ir.Op.Load { addr ← 2, offset ← 0, ty ← variant types.Ty.I64, flags ← types.mem_natural() } },
+                ir.Inst { results ← [ir.ValBinding { val ← 6, ty ← variant types.Ty.I32 }], op ← variant ir.Op.Const { value ← variant ir.Constant.I32 { value ← 0 } } }
+            ],
+            term ← variant ir.Term.Branch { cond ← 6, then_bb ← 1, then_args ← [], else_bb ← 2, else_args ← [] }
+        },
+        ir.Block {
+            id ← 2,
+            hint ← ir.BlockHint.Normal,
+            params ← [],
+            insts ← [
+                ir.Inst { results ← [ir.ValBinding { val ← 7, ty ← variant types.Ty.I64 }], op ← variant ir.Op.Load { addr ← 1, offset ← 0, ty ← variant types.Ty.I64, flags ← types.mem_natural() } }
+            ],
+            term ← variant ir.Term.Return { vals ← [7] }
+        }
+    ]
+    return program.Function { id ← 0, name ← "opt_a", sig ← make_sig(), section ← null, slots ← slots, blocks ← blocks }
+}
+
+fn make_fn_opt_b() → program.Function {
+    let list<program.StackSlot> slots ← [
+        program.StackSlot { id ← 0, size ← 8, align ← 8, kind ← program.SlotKind.Local },
+        program.StackSlot { id ← 1, size ← 8, align ← 8, kind ← program.SlotKind.Local }
+    ]
+    let list<ir.Block> blocks ← [
+        ir.Block {
+            id ← 0,
+            hint ← ir.BlockHint.Normal,
+            params ← [ir.ValBinding { val ← 0, ty ← variant types.Ty.I64 }],
+            insts ← [
+                ir.Inst { results ← [ir.ValBinding { val ← 1, ty ← variant types.Ty.Ptr }], op ← variant ir.Op.StackAddr { slot ← 0 } },
+                ir.Inst { results ← [ir.ValBinding { val ← 2, ty ← variant types.Ty.Ptr }], op ← variant ir.Op.StackAddr { slot ← 1 } },
+                ir.Inst { results ← [], op ← variant ir.Op.Store { addr ← 1, offset ← 0, val ← 0, flags ← types.mem_natural() } },
+                ir.Inst { results ← [], op ← variant ir.Op.Store { addr ← 2, offset ← 0, val ← 0, flags ← types.mem_natural() } },
+                ir.Inst { results ← [ir.ValBinding { val ← 3, ty ← variant types.Ty.I64 }], op ← variant ir.Op.Load { addr ← 1, offset ← 0, ty ← variant types.Ty.I64, flags ← types.mem_natural() } },
+                ir.Inst { results ← [ir.ValBinding { val ← 4, ty ← variant types.Ty.I64 }], op ← variant ir.Op.Load { addr ← 2, offset ← 0, ty ← variant types.Ty.I64, flags ← types.mem_natural() } },
+                ir.Inst { results ← [ir.ValBinding { val ← 5, ty ← variant types.Ty.I64 }], op ← variant ir.Op.Load { addr ← 1, offset ← 0, ty ← variant types.Ty.I64, flags ← types.mem_natural() } }
+            ],
+            term ← variant ir.Term.Return { vals ← [3, 4, 5] }
+        }
+    ]
+    return program.Function { id ← 1, name ← "opt_b", sig ← make_sig(), section ← null, slots ← slots, blocks ← blocks }
+}
+
+main {
+    for from [[0, 0], [0, 1], [1, 1], [1, 8], [8, 8], [9, 8], [17, 16], [32, 16]] let p {
+        console.out ⇇ "ALIGN §,§ §\n"(p[0], p[1], core_lib.align_up(p[0] ↦ wrapping<u32>, p[1] ↦ wrapping<u32>))
+    }
+
+    console.out ⇇ "TRAP ProgramLogic §\n"(core_lib.trap_kind_code(types.TrapKind.ProgramLogic))
+    console.out ⇇ "TRAP StoreOverflow §\n"(core_lib.trap_kind_code(types.TrapKind.StoreOverflow))
+    console.out ⇇ "TRAP DivisionByZero §\n"(core_lib.trap_kind_code(types.TrapKind.DivisionByZero))
+    console.out ⇇ "TRAP IndexOutOfBounds §\n"(core_lib.trap_kind_code(types.TrapKind.IndexOutOfBounds))
+    console.out ⇇ "TRAP ConversionFailed §\n"(core_lib.trap_kind_code(types.TrapKind.ConversionFailed))
+    console.out ⇇ "TRAP UnhandledError §\n"(core_lib.trap_kind_code(types.TrapKind.UnhandledError))
+
+    dump_steps("empty", core_lib.resolve_parallel_copies([]))
+    dump_steps("self", core_lib.resolve_parallel_copies([core_types.Tuple2_u32_u32 { f0 ← 4, f1 ← 4 }, core_types.Tuple2_u32_u32 { f0 ← 9, f1 ← 9 }]))
+    dump_steps("chain", core_lib.resolve_parallel_copies([core_types.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, core_types.Tuple2_u32_u32 { f0 ← 8, f1 ← 16 }]))
+    dump_steps("swap", core_lib.resolve_parallel_copies([core_types.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, core_types.Tuple2_u32_u32 { f0 ← 8, f1 ← 0 }]))
+    dump_steps("cycle3", core_lib.resolve_parallel_copies([core_types.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, core_types.Tuple2_u32_u32 { f0 ← 8, f1 ← 16 }, core_types.Tuple2_u32_u32 { f0 ← 16, f1 ← 0 }]))
+    dump_steps("mixed", core_lib.resolve_parallel_copies([core_types.Tuple2_u32_u32 { f0 ← 1, f1 ← 1 }, core_types.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, core_types.Tuple2_u32_u32 { f0 ← 8, f1 ← 0 }, core_types.Tuple2_u32_u32 { f0 ← 16, f1 ← 24 }, core_types.Tuple2_u32_u32 { f0 ← 24, f1 ← 32 }]))
+
+    let program.Function fn_empty ← program.Function { id ← 9, name ← "empty", sig ← make_sig(), section ← null, slots ← [], blocks ← [] }
+    dump_order("empty", core_lib.order_blocks(fn_empty))
+    dump_order("mixed", core_lib.order_blocks(make_fn_order_mixed()))
+    dump_order("cold_entry", core_lib.order_blocks(make_fn_order_cold_entry()))
+
+    let program.Function fn_a ← make_fn_frame_a()
+    let program.Function fn_b ← make_fn_frame_b()
+    dump_frame("a", core_lib.compute(fn_a))
+    dump_frame("b", core_lib.compute(fn_b))
+    dump_plan("a", regalloc.baseline(fn_a))
+    dump_plan("b", regalloc.baseline(fn_b))
+
+    let program.Function opt_a ← make_fn_opt_a()
+    let list<int> ord_a ← core_lib.order_blocks(opt_a)
+    mut set<u8> cs_a ← empty
+    cs_a.add(3 ↦ wrapping<u8>)
+    cs_a.add(4 ↦ wrapping<u8>)
+    let core_types.RegAllocConfig cfg_a ← core_types.RegAllocConfig {
+        reg_pool ← [0 ↦ wrapping<u8>, 1 ↦ wrapping<u8>, 2 ↦ wrapping<u8>, 3 ↦ wrapping<u8>, 4 ↦ wrapping<u8>],
+        callee_saved ← cs_a,
+        min_ssa_regs ← 1 ↦ wrapping<u64>,
+        elided_vals ← empty,
+        alias_promoted_loads ← true
+    }
+    dump_plan_tagged("OPT", "a", regalloc.optimized_with_config(opt_a, ord_a, cfg_a))
+
+    let program.Function opt_b ← make_fn_opt_b()
+    let list<int> ord_b ← core_lib.order_blocks(opt_b)
+    mut set<u8> cs_b ← empty
+    cs_b.add(10 ↦ wrapping<u8>)
+    cs_b.add(11 ↦ wrapping<u8>)
+    let core_types.RegAllocConfig cfg_b ← core_types.RegAllocConfig {
+        reg_pool ← [10 ↦ wrapping<u8>, 11 ↦ wrapping<u8>],
+        callee_saved ← cs_b,
+        min_ssa_regs ← 1 ↦ wrapping<u64>,
+        elided_vals ← empty,
+        alias_promoted_loads ← true
+    }
+    dump_plan_tagged("OPT", "b", regalloc.optimized_with_config(opt_b, ord_b, cfg_b))
 }

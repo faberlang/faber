@@ -1031,3 +1031,237 @@ fn clif_l1_output_cache_doctor_healthy_and_clean_zero_bytes() {
         "cache clean must leave 0 B: {clean_json}"
     );
 }
+
+#[test]
+fn clif_build_ir_cache_imported_function_params_hit_and_invalidate() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let pkg = temp.path().join("impparams");
+    let store = pkg.join(STORE_REL);
+    fs::create_dir_all(pkg.join("src")).expect("create src");
+    fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"impparams\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write faber.toml");
+
+    let provider_v1 = r#"+++
+locale = "en"
++++
+
+@ public
+fn add_bias(int x, int bias coalesce 10) → int {
+    return x + bias
+}
+
+@ public
+fn read_ref(ref list<int> xs) → int {
+    return xs[0] * 2
+}
+
+@ public
+fn pair_score(int a coalesce 1, int b coalesce 2) → int {
+    return a * 10 + b
+}
+
+@ public
+fn typed_opt(int ∪ none x coalesce null) → int {
+    if x ≡ null {
+        return 3
+    }
+    return x
+}
+"#;
+    let caller_source = r#"+++
+locale = "en"
++++
+
+import from "./provider" provider
+
+@ public
+fn run_all(int x) → int {
+    let list<int> vals ← [x]
+    return provider.add_bias(x) + provider.read_ref(vals) + provider.pair_score() + provider.typed_opt()
+}
+"#;
+    let main_v1 = r#"+++
+locale = "en"
++++
+
+import from "./caller" caller
+
+main {
+    print caller.run_all(5)
+}
+"#;
+    let main_v2 = r#"+++
+locale = "en"
++++
+
+import from "./caller" caller
+
+fn extra_local(int n) → int {
+    return n + 100
+}
+
+main {
+    print caller.run_all(5)
+    print extra_local(1)
+}
+"#;
+    fs::write(pkg.join("src/provider.fab"), provider_v1).expect("write provider v1");
+    fs::write(pkg.join("src/caller.fab"), caller_source).expect("write caller");
+    fs::write(pkg.join("src/main.fab"), main_v1).expect("write main v1");
+
+    let run_exe = |out: &Path| {
+        let run = Command::new(out.join(exe_file_name("impparams")))
+            .output()
+            .expect("run impparams");
+        assert!(
+            run.status.success(),
+            "run failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        String::from_utf8_lossy(&run.stdout).into_owned()
+    };
+
+    // 1. Cold build: both provider.fab and caller.fab must publish HostMirCache blobs.
+    let out_cold = temp.path().join("out-cold");
+    let (cold_out, _) = build_clif_with_phases(&pkg, &out_cold, &[]);
+    assert!(
+        cold_out.status.success(),
+        "cold build failed: {}",
+        String::from_utf8_lossy(&cold_out.stderr)
+    );
+    // add_bias(5) = 15, read_ref([5]) = 10, pair_score() = 12, typed_opt() = 3 => 40
+    assert_eq!(run_exe(&out_cold), "40\n");
+    assert_eq!(
+        find_mir_blob_files(&store).len(),
+        2,
+        "both provider.fab and caller.fab (with imported default/ref params) must be cached"
+    );
+
+    // 2. Unrelated edit in main.fab: L1 misses, both provider and caller must hit HostMirCache.
+    fs::write(pkg.join("src/main.fab"), main_v2).expect("write main v2");
+    let out_unrelated = temp.path().join("out-unrelated");
+    let (unrelated_out, unrelated_phases) = build_clif_with_phases(&pkg, &out_unrelated, &[]);
+    assert!(
+        unrelated_out.status.success(),
+        "unrelated edit build failed: {}",
+        String::from_utf8_lossy(&unrelated_out.stderr)
+    );
+    assert_eq!(run_exe(&out_unrelated), "40\n101\n");
+    assert_eq!(
+        unrelated_phases["ir_cache"]["exact_hits"].as_u64(),
+        Some(2),
+        "unrelated main.fab edit must hit HostMirCache for both provider and caller: {unrelated_phases}"
+    );
+
+    // 3. Edit imported default value (10 -> 25): caller must miss and reflect new default.
+    let provider_default = provider_v1.replace("coalesce 10", "coalesce 25");
+    fs::write(pkg.join("src/provider.fab"), &provider_default).expect("write provider default");
+    let clean_default = build_and_run_clif(
+        &pkg,
+        &temp.path().join("out-clean-default"),
+        "impparams",
+        None,
+        None,
+    );
+    let out_default = temp.path().join("out-default");
+    let (default_out, default_phases) = build_clif_with_phases(&pkg, &out_default, &[]);
+    assert!(
+        default_out.status.success(),
+        "default edit build failed: {}",
+        String::from_utf8_lossy(&default_out.stderr)
+    );
+    let default_stdout = run_exe(&out_default);
+    assert_eq!(default_stdout, clean_default);
+    assert_eq!(default_stdout, "55\n101\n");
+    assert_eq!(
+        default_phases["ir_cache"]["exact_hits"].as_u64(),
+        Some(0),
+        "changing imported default value must invalidate both provider and caller: {default_phases}"
+    );
+
+    // 4. Edit imported parameter mode (ref list<int> -> owned list<int>): must invalidate cleanly.
+    let provider_mode = provider_default.replace("ref list<int> xs", "list<int> xs");
+    fs::write(pkg.join("src/provider.fab"), &provider_mode).expect("write provider mode");
+    let clean_mode = build_and_run_clif(
+        &pkg,
+        &temp.path().join("out-clean-mode"),
+        "impparams",
+        None,
+        None,
+    );
+    let out_mode = temp.path().join("out-mode");
+    let (mode_out, mode_phases) = build_clif_with_phases(&pkg, &out_mode, &[]);
+    assert!(
+        mode_out.status.success(),
+        "mode edit build failed: {}",
+        String::from_utf8_lossy(&mode_out.stderr)
+    );
+    assert_eq!(run_exe(&out_mode), clean_mode);
+    assert_eq!(
+        mode_phases["ir_cache"]["exact_hits"].as_u64(),
+        Some(0),
+        "changing imported parameter mode must invalidate caller: {mode_phases}"
+    );
+
+    // 5. Reorder imported parameters (a=1, b=2 -> b=1, a=2): must invalidate and change output.
+    let provider_order = provider_mode.replace(
+        "fn pair_score(int a coalesce 1, int b coalesce 2)",
+        "fn pair_score(int b coalesce 1, int a coalesce 2)",
+    );
+    fs::write(pkg.join("src/provider.fab"), &provider_order).expect("write provider order");
+    let clean_order = build_and_run_clif(
+        &pkg,
+        &temp.path().join("out-clean-order"),
+        "impparams",
+        None,
+        None,
+    );
+    let out_order = temp.path().join("out-order");
+    let (order_out, order_phases) = build_clif_with_phases(&pkg, &out_order, &[]);
+    assert!(
+        order_out.status.success(),
+        "order edit build failed: {}",
+        String::from_utf8_lossy(&order_out.stderr)
+    );
+    let order_stdout = run_exe(&out_order);
+    assert_eq!(order_stdout, clean_order);
+    assert_eq!(order_stdout, "64\n101\n");
+    assert_eq!(
+        order_phases["ir_cache"]["exact_hits"].as_u64(),
+        Some(0),
+        "reordering imported parameters must invalidate caller: {order_phases}"
+    );
+
+    // 6. Change imported parameter type (int ∪ none x coalesce null -> int x coalesce 9).
+    let provider_typed = provider_order.replace(
+        "fn typed_opt(int ∪ none x coalesce null) → int {\n    if x ≡ null {\n        return 3\n    }\n    return x\n}",
+        "fn typed_opt(int x coalesce 9) → int {\n    return x\n}",
+    );
+    fs::write(pkg.join("src/provider.fab"), &provider_typed).expect("write provider typed");
+    let clean_typed = build_and_run_clif(
+        &pkg,
+        &temp.path().join("out-clean-typed"),
+        "impparams",
+        None,
+        None,
+    );
+    let out_typed = temp.path().join("out-typed");
+    let (typed_out, typed_phases) = build_clif_with_phases(&pkg, &out_typed, &[]);
+    assert!(
+        typed_out.status.success(),
+        "typed edit build failed: {}",
+        String::from_utf8_lossy(&typed_out.stderr)
+    );
+    let typed_stdout = run_exe(&out_typed);
+    assert_eq!(typed_stdout, clean_typed);
+    assert_eq!(typed_stdout, "70\n101\n");
+    assert_eq!(
+        typed_phases["ir_cache"]["exact_hits"].as_u64(),
+        Some(0),
+        "changing imported parameter type must invalidate caller: {typed_phases}"
+    );
+}

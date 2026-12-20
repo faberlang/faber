@@ -799,7 +799,8 @@ fn decode_const_inner(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, j
     let int rep ← unwrap_node(t, json_tape.obj_get(t, kind, "Repeat"))
 
     if rep ≽ 0 and json_tape.is_obj(t, rep) {
-        let int val_n ← json_tape.obj_get(t, rep, "value")
+        let int val_raw ← json_tape.obj_get(t, rep, "value")
+        let int val_n ← when val_raw ≽ 0 then val_raw else json_tape.obj_get(t, rep, "operand")
         let int cnt ← extract_const_len_t(mut cache, mut tbl, t, json_tape.obj_get(t, rep, "count"))
 
         if val_n ≽ 0 and cnt ≽ 0 and cnt ≼ 4096 {
@@ -2087,6 +2088,7 @@ fn decode_disc_str_t(TapeDecodeCache cache, json_tape.JsonTape t, int dnode) →
 fn build_env_from_table(mut decl_table.DeclTable tbl) → ir_decode.IrEnv {
     let map<string, string> files ← decl_table.get_files_map(mut tbl)
     mut map<string, string> fun_paths ← empty
+    mut map<string, string> fun_alias_paths ← empty
     mut map<string, string> type_paths ← empty
     mut map<string, string> global_paths ← empty
     mut map<string, bool> fun_is_local ← empty
@@ -2103,11 +2105,29 @@ fn build_env_from_table(mut decl_table.DeclTable tbl) → ir_decode.IrEnv {
     mut list<int> trait_impl_ids ← []
     mut list<bool> trait_impl_local ← []
 
+    mut map<string, string> type_short ← empty
+
+    for from tbl.headers let h {
+        if h.kind ≡ "type" and h.path.length() ≻ 0 {
+            let list<string> segs ← h.path.split("::")
+
+            if segs.length() ≻ 0 {
+                type_short["§"(h.id)] ← segs[segs.length() - 1]
+            }
+        }
+    }
+
     for from tbl.headers let h {
         let string k ← "§"(h.id)
 
         if h.kind ≡ "fun" {
+            let string ∪ none aliased ← decl_table.resolve_inherent_impl_alias(mut tbl, h.slot_index, h.path, type_short)
             fun_paths[k] ← h.path
+
+            if aliased ≢ null {
+                fun_alias_paths[k] ← aliased
+            }
+
             fun_is_local[k] ← h.origin ≡ "local"
             fun_has_body[k] ← h.body_status ≡ "structured"
         }
@@ -2455,5 +2475,5 @@ fn build_env_from_table(mut decl_table.DeclTable tbl) → ir_decode.IrEnv {
     }
 
     let int pw ← when tbl.pointer_width ≻ 0 then tbl.pointer_width else 64
-    return ir_decode.IrEnv { crate_name ← tbl.crate_name, target ← tbl.target, pointer_width ← pw, overflow_checks ← tbl.overflow_checks, charon_version ← tbl.charon_version, files ← files, drops ← drops, traits ← traits, trait_decl_cache ← empty, trait_impl_cache ← empty, type_cache ← type_cache, global_cache ← global_cache, fun_cache ← empty, fun_paths ← fun_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← tbl, fallback_tree ← null }
+    return ir_decode.IrEnv { crate_name ← tbl.crate_name, target ← tbl.target, pointer_width ← pw, overflow_checks ← tbl.overflow_checks, charon_version ← tbl.charon_version, files ← files, drops ← drops, traits ← traits, trait_decl_cache ← empty, trait_impl_cache ← empty, type_cache ← type_cache, global_cache ← global_cache, fun_cache ← empty, fun_paths ← fun_paths, fun_alias_paths ← fun_alias_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← tbl, fallback_tree ← null }
 }

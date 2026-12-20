@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "issue": 907,
+  "issue": 994,
   "charon_version": "0.1.343",
   "extraction_profile": "charon-clean",
   "extraction_has_errors": false,
@@ -34,71 +34,83 @@
       "roots": [
         "isa_core::align_up",
         "isa_core::trap_kind_code",
-        "isa_core::resolve_parallel_copies"
+        "isa_core::resolve_parallel_copies",
+        "isa_core::order_blocks",
+        "isa_core::FrameLayout::compute",
+        "isa_core::regalloc::AllocPlan::baseline",
+        "isa_core::regalloc::AllocPlan::optimized_with_config"
       ],
       "exported_names": [
         "align_up",
+        "baseline",
+        "compute",
+        "optimized_with_config",
+        "order_blocks",
         "resolve_parallel_copies",
         "trap_kind_code"
       ],
       "boundaries": [
         "tools/charon-import/boundaries/lir.json"
       ],
-      "report_sha256": "c67e09406d2ed961cd8f4a934bece2b084901c839b6a272c745e69d110876e37",
-      "peak_rss_bytes": 217333760,
-      "peak_rss_mib": 207.3,
-      "wall_time_seconds": 2.03,
-      "generated_module_count": 1,
-      "generated_fab_bytes": 11519
+      "report_sha256": "c608801cf302a2c6722574ee490fb9e8ea1f648c3cb91cbbb3ec779a3a73b918",
+      "peak_rss_bytes": 2230239232,
+      "peak_rss_mib": 2126.9,
+      "wall_time_seconds": 6.65,
+      "generated_module_count": 3,
+      "generated_fab_bytes": 179255,
+      "note": "peak_rss_bytes includes the child `faber check --lower` verification subprocess compiling the 155,767-byte src/regalloc.fab."
     }
   ],
+  "also_verified_translate_and_check": [
+    "isa_core::regalloc::op_used_vals",
+    "isa_core::regalloc::term_used_vals",
+    "isa_core::regalloc::term_targets",
+    "isa_core::regalloc::find_promotable_slots",
+    "isa_core::regalloc::rewrite_op_vals"
+  ],
   "fixed_gaps": [
-    "ir_decode/ir_tape_decode: Charon 0.1.343 object-shaped Repeat { operand, count } rvalue",
-    "call_lower: integer to_le_bytes/to_be_bytes separated from float byte helpers",
-    "call_lower: Vec::pop/Vec::resize using remove_last() and infallible int fallback",
-    "call_lower: alloc::slice::into_vec, slice::sort, slice::copy_from_slice, str::as_bytes, BTreeMap::index, Vec::remove",
-    "call_lower: qualify ADT element types in BTreeMap::keys/values",
-    "type_lower/body_lower: unwrap MaybeUninit<T>/ManuallyDrop<T> transparently (including field projections for vec![x])",
-    "body_lower: Iterator::chain, Iterator::position, Iterator::collect without map (including BTreeSet/HashSet via add())",
-    "body_lower: RangeTo index_mut preserves underlying mutable slice place for copy_from_slice",
-    "body_lower: expand whole-value virtual tuples in resolve_place_expr",
-    "body_lower: typed wrapping<T> -> T -> bN casts in bitwise ops for untyped literals"
+    "ir_decode/ir_tape_decode: Charon 0.1.343 object-shaped Repeat { operand, count } rvalue and const Repeat { value | operand, count } fallback",
+    "ir_tape_decode: thin RawMemoryPtr (len=8) global constant decoding",
+    "boundaries/lir.json + boundary/type_lower/body_lower/global_lower: transparent single-field u32 ID newtypes (ValId, BlockId, SlotId, FuncId, ImportId, DataId) mapped to int (unwrapping .0, Id(x) construction, and LE-byte const unpacking)",
+    "boundaries/lir.json + type_lower: declarative foreign tuple mapping ((ValId, Ty) -> norma:lir/ir.ValBinding) and preserve non-positional foreign struct field names (StackSlot.size)",
+    "boundaries/lir.json: bind radix_lir::types::Ty::{byte_size, canonical_byte_size} and radix_lir::types::MemFlags::unaligned to existing norma:lir/types helpers (no duplicate stdlib routes)",
+    "decl_table/index/ir_decode/ir_tape_decode/translate: resolve Charon 0.1.343 InherentImplBlock Type::method aliases under header-index mode using fun_alias_paths fallback (preserving raw fun_paths compatibility) and canonicalize reach node fun paths",
+    "boundary/emit_faber: preserve canonical default aliases for nested norma:<pkg>/<mod> imports with local_types collision avoidance (eliminating E0470 across norma:lir/{types,ir,program})",
+    "body_lower: Iterator::collect into BTreeMap/HashMap destinations (both direct and mapped iterators)",
+    "body_lower: BTreeMap/HashMap Entry::{or_insert, or_default, and_modify}, get_mut + Option::{expect, unwrap}, Vec::retain, Vec::splice, slice::{sort_by, sort_by_key}, Ordering::then_with, Ord::cmp, Option::{is_none_or, is_some_and, and_then, map}, Iterator::{any, all, zip, find, find_map, max, min, copied, cloned}, and derived boundary trait fallthrough (eq/ne/clone/cmp)",
+    "body_lower: nested Option<Option<T>> & projected Option switch lowering, safe map.has + map[k] lowering for map<K, Option<V>>::get (avoiding CLIF double-nullable map.get crash), and &mut parameter tuple field aliasing for FnMut closure writeback (cl_179/cl_213/cl_214)",
+    "body_lower: single-fallthrough & multi-fallthrough &mut variant-field writeback, enum_ref_root tracking through flattened ref_alias chains, shared-ref variant payload materialization inside VariantGuard, and exact-target single-shot loop + early-exit Option/bool flattening",
+    "call_lower: Vec::insert, Vec::from_elem/from_elem_global, BTreeSet::from, BTreeMap::from, Option::flatten, BTreeMap::{keys, values} iterators, and statement-form Ord::cmp",
+    "global_lower: foreign enum discriminant lookup in render_enum_discriminant"
   ],
   "remaining_gaps_for_908": [
     {
-      "reason": "boundary_unmapped_type",
+      "reason": "nesting_depth_and_module_size",
       "symbols": [
-        "radix_lir::ir::ValId",
-        "radix_lir::ir::BlockId",
-        "radix_lir::ir::SlotId",
-        "radix_lir::ir::FuncId",
-        "radix_lir::ir::ImportId",
-        "radix_lir::ir::DataId"
+        "isa_core::regalloc::optimize_function_lir",
+        "isa_core::regalloc::rewrite_bounded_mod_add_loops"
       ],
-      "detail": "Single-field u32 tuple-struct newtypes in crates/radix-lir/src/ir.rs are represented as plain int in lib/norma/src/lir/; unblocks order_blocks, FrameLayout::compute, op_used_vals, term_used_vals, term_targets, AllocPlan::*, and optimize_function_lir."
-    },
-    {
-      "reason": "unknown_root",
-      "symbols": [
-        "isa_core::FrameLayout::compute",
-        "isa_core::regalloc::AllocPlan::baseline",
-        "isa_core::regalloc::AllocPlan::optimized_with_config"
-      ],
-      "detail": "Inherent impl methods in Charon 0.1.343 LLBC headers need Type::method alias indexing in full-index/header-index mode."
+      "detail": "All lowering, boundary, global, and rewrite_op_vals gaps for optimize_function_lir are fixed (it clears if_convert_pure_diamonds depth 34 and unroll_small_counted_loops depth 43). It stops only at Charon 0.1.343 Structured.body nesting depth 94 inside rewrite_bounded_mod_add_loops (exceeding Faber parser nesting limit 32, E0405), plus a single >450 KiB regalloc.fab (>256 KiB repo file-size limit) and high child `faber check --lower` RSS. Requires per-function/split-module emission and tape release between functions in #908."
     }
   ],
   "parity": {
     "harness": "parity/verify_parity.sh",
     "golden": "parity/expected.dump",
-    "lines_compared": 23,
+    "lines_compared": 32,
     "diffs": 0,
     "macho_objects": 3,
     "align_up_cases": 8,
     "trap_kind_cases": 6,
     "resolve_parallel_copies_cases": 6,
+    "order_blocks_cases": 3,
+    "frame_layout_cases": 2,
+    "alloc_plan_baseline_cases": 2,
+    "alloc_plan_optimized_with_config_cases": 2,
     "negative_controls": [
       "deliberate 1-nibble Mach-O .o hex mutation detected (non-zero diff)",
-      "deliberate CopyStep order mutation detected (non-zero diff)"
+      "deliberate CopyStep order mutation detected (non-zero diff)",
+      "deliberate FrameLayout frame_size mutation detected (non-zero diff)",
+      "deliberate optimized_with_config register-assignment mutation detected (non-zero diff)"
     ]
   }
 }

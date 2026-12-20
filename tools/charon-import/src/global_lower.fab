@@ -704,11 +704,27 @@ fn ensure_global_lowered(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry ty
 
 fn render_enum_discriminant(int disc, type_lower.FaberType expected_ty, type_lower.TypeRegistry types, map<string, string> qualifier_by_def_id) → string ∪ none {
     let string akey ← "§"(expected_ty.def_id)
+    mut type_lower.LoweredAdt ∪ none adt_opt ← null
+    mut string qname ← ""
 
-    if ¬ types.by_def_id.has(akey) then return null
+    if types.by_def_id.has(akey) {
+        let type_lower.LoweredAdt adt ← types.by_def_id[akey]
+        adt_opt ← adt
+        qname ← when qualifier_by_def_id.has(akey) and qualifier_by_def_id[akey].length() ≻ 0 then "§.§"(qualifier_by_def_id[akey], adt.faber_name) else adt.faber_name
+    }
+    elif types.foreign_adts.has(akey) {
+        let type_lower.LoweredAdt fadt ← types.foreign_adts[akey]
+        adt_opt ← fadt
+        let string falias ← types.foreign_module_aliases.get(akey) ⁇ ""
+        qname ← when falias.length() ≻ 0 then "§.§"(falias, fadt.faber_name) else fadt.faber_name
+    }
+    else {
+        return null
+    }
 
-    let type_lower.LoweredAdt adt ← types.by_def_id[akey]
-    let string qname ← when qualifier_by_def_id.has(akey) and qualifier_by_def_id[akey].length() ≻ 0 then "§.§"(qualifier_by_def_id[akey], adt.faber_name) else adt.faber_name
+    if adt_opt ≡ null then return null
+
+    let type_lower.LoweredAdt adt ← adt_opt
 
     for from adt.variants let v {
         let int vd ← v.discriminant ↦ int ⊥ -2
@@ -906,6 +922,11 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
             return render_const_val(val.elems[0], expected_ty, types, qualifier_by_def_id)
         }
 
+        if expected_ty ≢ null and expected_ty.def_id ≽ 0 and types.foreign_transparent_newtypes.has("§"(expected_ty.def_id)) and is_raw_byte_elems(val.elems) and (val.elems.length() ≡ 1 or val.elems.length() ≡ 2 or val.elems.length() ≡ 4 or val.elems.length() ≡ 8) {
+            let u64 bits ← read_le_u64(val.elems, 0, val.elems.length())
+            return "§"(bits)
+        }
+
         let type_lower.FaberType ∪ none elem_ty ← when expected_ty ≢ null then expected_ty.elem_type else null
 
         if elem_ty ≢ null and is_raw_byte_elems(val.elems) {
@@ -950,6 +971,10 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
         }
 
         let string akey ← "§"(aid)
+
+        if types.foreign_transparent_newtypes.has(akey) and val.elems.length() ≽ 1 {
+            return render_const_val(val.elems[0], expected_ty, types, qualifier_by_def_id)
+        }
 
         if types.by_def_id.has(akey) {
             let type_lower.LoweredAdt adt ← types.by_def_id[akey]

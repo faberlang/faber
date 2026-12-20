@@ -1,0 +1,205 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Focused regression test for Ordering/collection/Entry lowering paths (#994):
+# stages the mechanically generated `isa-core-slice` package into a temp directory,
+# builds a driver against it via CLIF, and executes direct assertions for:
+#   - `Ord::cmp` and `Ordering::then_with` (`cl_224_p0_fn745`, `cl_177_p0_fn583`)
+#   - `BTreeMap::entry().and_modify().or_insert()` (`optimized_with_config_call__cb_182`)
+#   - `&mut` tuple-arg scalar writeback (`cl_213_p0_fn724`, `cl_214_p0_fn725`)
+#   - `slice::sort_by_key` key extraction (`cl_185_p0_fn590`)
+#   - `Vec::retain` + `sort_by` + `then_with` tie-breaking end-to-end via `optimized_with_config`
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn run_cmd(list<string> argv) → RunResult {
+    let value res ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 }) ⊥ null
+
+    if res ⊨ none {
+        return RunResult { status ← -1, stdout ← "", stderr ← "spawn failed" }
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn must_cmd(list<string> argv) → void {
+    let RunResult out ← run_cmd(argv)
+
+    if out.status ≢ 0 {
+        panic "command failed (§): § §"(out.status, out.stdout, out.stderr)
+    }
+}
+
+fn driver_source() → string {
+    return «+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:lir/ir" let ir
+
+import from "norma:lir/program" let program
+
+import from "norma:lir/types" let types
+
+import from "./local_types" let ct
+
+import from "./regalloc"
+
+fn check_int(string label, int got, int want) → void {
+    if got ≢ want {
+        panic "FAIL §: got § want §"(label, got, want)
+    }
+}
+
+fn check_u64(string label, u64 got, u64 want) → void {
+    if got ≢ want {
+        panic "FAIL §: got § want §"(label, got, want)
+    }
+}
+
+main {
+    let ct.Tuple2_u64_int s_5_0 ← ct.Tuple2_u64_int { f0 ← 5, f1 ← 0 }
+    let ct.Tuple2_u64_int s_5_2 ← ct.Tuple2_u64_int { f0 ← 5, f1 ← 2 }
+    let ct.Tuple2_u64_int s_5_0b ← ct.Tuple2_u64_int { f0 ← 5, f1 ← 0 }
+    check_int("tie cmp lt", regalloc.cl_224_p0_fn745(s_5_0, s_5_2), -1)
+    check_int("tie cmp eq", regalloc.cl_224_p0_fn745(s_5_0, s_5_0b), 0)
+    check_int("tie cmp gt", regalloc.cl_224_p0_fn745(s_5_2, s_5_0), 1)
+
+    let ct.Tuple2_u64_int hi_cnt ← ct.Tuple2_u64_int { f0 ← 10, f1 ← 9 }
+    let ct.Tuple2_u64_int lo_cnt ← ct.Tuple2_u64_int { f0 ← 3, f1 ← 1 }
+    check_int("sort_by desc count lt", regalloc.cl_177_p0_fn583(ct.Tuple2_Tuple2_u64_int_Tuple2_u64_int { f0 ← hi_cnt, f1 ← lo_cnt }), -1)
+    check_int("sort_by desc count gt", regalloc.cl_177_p0_fn583(ct.Tuple2_Tuple2_u64_int_Tuple2_u64_int { f0 ← lo_cnt, f1 ← hi_cnt }), 1)
+    check_int("sort_by tie break lt", regalloc.cl_177_p0_fn583(ct.Tuple2_Tuple2_u64_int_Tuple2_u64_int { f0 ← s_5_0, f1 ← s_5_2 }), -1)
+    check_int("sort_by tie break eq", regalloc.cl_177_p0_fn583(ct.Tuple2_Tuple2_u64_int_Tuple2_u64_int { f0 ← s_5_0, f1 ← s_5_0b }), 0)
+    check_int("sort_by tie break gt", regalloc.cl_177_p0_fn583(ct.Tuple2_Tuple2_u64_int_Tuple2_u64_int { f0 ← s_5_2, f1 ← s_5_0 }), 1)
+
+    mut ct.Tuple1_u64 min_box ← ct.Tuple1_u64 { f0 ← 10 }
+    regalloc.cl_213_p0_fn724(4, mut min_box)
+    check_u64("and_modify min lower", min_box.f0, 4)
+    regalloc.cl_213_p0_fn724(9, mut min_box)
+    check_u64("and_modify min keep", min_box.f0, 4)
+
+    mut ct.Tuple1_u64 max_box ← ct.Tuple1_u64 { f0 ← 2 }
+    regalloc.cl_214_p0_fn725(7, mut max_box)
+    check_u64("and_modify max higher", max_box.f0, 7)
+    regalloc.cl_214_p0_fn725(5, mut max_box)
+    check_u64("and_modify max keep", max_box.f0, 7)
+
+    mut map<int, u64> first_map ← empty
+    mut map<int, u64> last_map ← empty
+    mut ct.Tuple4_int_u64_map_int__u64__map_int__u64_ call_arg ← ct.Tuple4_int_u64_map_int__u64__map_int__u64_ { f0 ← 42, f1 ← 5, f2 ← first_map, f3 ← last_map }
+    regalloc.optimized_with_config_call__cb_182(mut call_arg)
+    check_u64("entry insert first", call_arg.f2[42], 5)
+    check_u64("entry insert last", call_arg.f3[42], 5)
+
+    mut ct.Tuple4_int_u64_map_int__u64__map_int__u64_ call_arg2 ← ct.Tuple4_int_u64_map_int__u64__map_int__u64_ { f0 ← 42, f1 ← 9, f2 ← call_arg.f2, f3 ← call_arg.f3 }
+    regalloc.optimized_with_config_call__cb_182(mut call_arg2)
+    check_u64("entry modify keep first", call_arg2.f2[42], 5)
+    check_u64("entry modify bump last", call_arg2.f3[42], 9)
+
+    mut ct.Tuple4_int_u64_map_int__u64__map_int__u64_ call_arg3 ← ct.Tuple4_int_u64_map_int__u64__map_int__u64_ { f0 ← 42, f1 ← 2, f2 ← call_arg2.f2, f3 ← call_arg2.f3 }
+    regalloc.optimized_with_config_call__cb_182(mut call_arg3)
+    check_u64("entry modify lower first", call_arg3.f2[42], 2)
+    check_u64("entry modify keep last", call_arg3.f3[42], 9)
+
+    let ct.Tuple3_u64_u64_int iv ← ct.Tuple3_u64_u64_int { f0 ← 1, f1 ← 8, f2 ← 3 }
+    let ct.Tuple3_u64_u64_int iv_key ← regalloc.cl_185_p0_fn590(ct.Tuple1_Tuple3_u64_u64_int { f0 ← iv })
+    check_u64("sort_by_key f0", iv_key.f0, 1)
+    check_u64("sort_by_key f1", iv_key.f1, 8)
+    check_int("sort_by_key f2", iv_key.f2, 3)
+
+    let types.Sig sig ← types.Sig { params ← [variant types.Ty.I64], rets ← [variant types.Ty.I64], cc ← types.CallConv.FaberFast }
+    let list<program.StackSlot> slots ← [
+        program.StackSlot { id ← 0, size ← 8, align ← 8, kind ← program.SlotKind.Local },
+        program.StackSlot { id ← 1, size ← 8, align ← 8, kind ← program.SlotKind.Local }
+    ]
+    let list<ir.Block> blocks ← [
+        ir.Block {
+            id ← 0,
+            hint ← ir.BlockHint.Normal,
+            params ← [ir.ValBinding { val ← 0, ty ← variant types.Ty.I64 }],
+            insts ← [
+                ir.Inst { results ← [ir.ValBinding { val ← 1, ty ← variant types.Ty.Ptr }], op ← variant ir.Op.StackAddr { slot ← 0 } },
+                ir.Inst { results ← [ir.ValBinding { val ← 2, ty ← variant types.Ty.Ptr }], op ← variant ir.Op.StackAddr { slot ← 1 } },
+                ir.Inst { results ← [], op ← variant ir.Op.Store { addr ← 1, offset ← 0, val ← 0, flags ← types.mem_natural() } },
+                ir.Inst { results ← [], op ← variant ir.Op.Store { addr ← 2, offset ← 0, val ← 0, flags ← types.mem_natural() } }
+            ],
+            term ← variant ir.Term.Return { vals ← [0] }
+        }
+    ]
+    let program.Function func ← program.Function { id ← 0, name ← "tied", sig ← sig, section ← null, slots ← slots, blocks ← blocks }
+    mut set<u8> cs ← empty
+    cs.add(7 ↦ wrapping<u8>)
+    let ct.RegAllocConfig cfg ← ct.RegAllocConfig {
+        reg_pool ← [7 ↦ wrapping<u8>, 8 ↦ wrapping<u8>],
+        callee_saved ← cs,
+        min_ssa_regs ← 1 ↦ wrapping<u64>,
+        elided_vals ← empty,
+        alias_promoted_loads ← true
+    }
+    let ct.AllocPlan plan ← regalloc.optimized_with_config(func, [0], cfg)
+    let ct.SlotLoc sl0 ← plan.slot_locs[0]
+
+    match sl0 {
+        case ct.SlotLoc.PromotedReg let r { check_int("tied slot0 reg", r ↦ int, 7) }
+        case ct.SlotLoc.Stack let off { panic "FAIL tied slot0 spilled to §"(off) }
+    }
+
+    let ct.SlotLoc sl1 ← plan.slot_locs[1]
+
+    match sl1 {
+        case ct.SlotLoc.Stack let off { check_int("tied slot1 stack", off ↦ int, 0) }
+        case ct.SlotLoc.PromotedReg let r { panic "FAIL tied slot1 promoted to §"(r) }
+    }
+
+    console.out ⇇ "unified_collections_test: PASS\n"
+}
+»
+}
+
+main {
+    let string src_dir ← "tools/charon-import/dogfood/isa-slice/isa-core-slice"
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-unified-collections-994-§"(process.pid())])
+    let string stage_src ← work_dir + "/src"
+    let string bin_dir ← work_dir + "/bin"
+    must_cmd(["bash", "-c", "mkdir -p '§' '§' && cp '§/faber.toml' '§/faber.toml' && cp '§/src/'*.fab '§/'"(stage_src, bin_dir, src_dir, work_dir, src_dir, stage_src)])
+    let string driver_path ← stage_src + "/main.fab"
+
+    do {
+        fs.write_file(driver_path, driver_source())
+    }
+    catch err {
+        panic "failed to write driver: §"(err)
+    }
+
+    let string lib_home ← "lib"
+    must_cmd(["faber", "build", "--library-home", lib_home, "--target", "clif", "--out-dir", bin_dir, driver_path])
+    let RunResult run_out ← run_cmd([bin_dir + "/isa-core-slice"])
+    must_cmd(["bash", "-c", "if command -v trash >/dev/null 2>&1; then trash '§' >/dev/null 2>&1 || true; fi"(work_dir)])
+
+    if run_out.status ≢ 0 {
+        panic "driver failed (§): § §"(run_out.status, run_out.stdout, run_out.stderr)
+    }
+
+    if ¬ run_out.stdout.contains("unified_collections_test: PASS") {
+        panic "unexpected output: §"(run_out.stdout)
+    }
+
+    console.out ⇇ "unified_collections_test: PASS\n"
+}

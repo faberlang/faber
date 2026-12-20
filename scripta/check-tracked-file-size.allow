@@ -1405,5 +1405,5 @@
 275367 fixtures/charon/nested_callbacks/collect_targets.llbc.json
 364916 fixtures/charon/nested_callbacks/collect_fields.llbc.json
 
-# Unified MIR body lowerer grew past 256 KiB with nested callback specialization, Option combinators, and try_fold lowering (#1015), plus variant-field hoist guard (#1017); exact size.
-274934 tools/charon-import/src/body_lower.fab
+# Unified MIR body lowerer grew past 256 KiB with nested callback specialization, Option combinators, and try_fold lowering (#1015) plus collections/nested-Option/inherent-impl lowering (#994); exact size.
+315564 tools/charon-import/src/body_lower.fab

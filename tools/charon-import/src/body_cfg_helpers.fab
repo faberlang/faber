@@ -1,0 +1,678 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pure CFG, switch-fallthrough, variant-writeback, and lexicographic comparison helpers
+# extracted from `body_lower.fab` to keep module sizes under repository limits.
+
+import from "./global_lower"
+
+import from "./ir_decode"
+
+import from "./type_lower"
+
+@ public
+class VariantWriteback {
+    let int field_idx
+    let string local_name
+}
+
+@ public
+fn format_lex_lt_expr(string a, string b, type_lower.FaberType ty) → string {
+    if ty.kind ≡ "tuple" and ty.tuple_elems.length() ≻ 0 {
+        mut list<string> parts ← []
+        mut int fi ← 0
+
+        for from ty.tuple_elems let et {
+            let string fa ← "§.f§"(a, fi)
+            let string fb ← "§.f§"(b, fi)
+            let string lt_f ← format_lex_lt_expr(fa, fb, et)
+            mut list<string> eq_prefix ← []
+            mut int ei ← 0
+
+            for ∞ while ei ≺ fi {
+                eq_prefix.append("§.f§ ≡ §.f§"(a, ei, b, ei))
+                ei ↑
+            }
+
+            if eq_prefix.length() ≡ 0 {
+                parts.append(lt_f)
+            }
+            else {
+                parts.append("(§ and §)"(eq_prefix.join(" and "), lt_f))
+            }
+
+            fi ↑
+        }
+
+        return "(§)"(parts.join(" or "))
+    }
+
+    return "(§ ≺ §)"(a, b)
+}
+
+@ public
+fn block_always_exits(ir_decode.IrBlock blk, int guard_depth) → bool {
+    if guard_depth ≻ 8 then return false
+
+    mut int i ← blk.stmts.length() - 1
+
+    for ∞ while i ≽ 0 {
+        let ir_decode.IrStmt st ← blk.stmts[i]
+
+        if st.kind ≡ "storage_live" or st.kind ≡ "storage_dead" or st.kind ≡ "place_mention" or st.kind ≡ "nop" or st.kind ≡ "drop" {
+            i ↓
+            continue
+        }
+
+        if st.kind ≡ "break" or st.kind ≡ "continue" or st.kind ≡ "return" or st.kind ≡ "panic" {
+            return true
+        }
+
+        if st.kind ≡ "switch" {
+            if st.branches.length() ≡ 0 then return false
+
+            for from st.branches let br {
+                if ¬ block_always_exits(br.block, guard_depth + 1) then return false
+            }
+
+            if st.fallback ≢ null and ¬ block_always_exits(st.fallback, guard_depth + 1) then return false
+
+            return true
+        }
+
+        return false
+    }
+
+    return false
+}
+
+@ public
+fn has_jump_targeting_or_outer(ir_decode.IrBlock blk, int rel_depth) → bool {
+    for from blk.stmts let st {
+        if (st.kind ≡ "break" or st.kind ≡ "continue") and st.jump_depth ≽ rel_depth {
+            return true
+        }
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null {
+            if has_jump_targeting_or_outer(st.loop_body, rel_depth + 1) then return true
+        }
+
+        if st.kind ≡ "switch" {
+            for from st.branches let br {
+                if has_jump_targeting_or_outer(br.block, rel_depth) then return true
+            }
+
+            if st.fallback ≢ null {
+                if has_jump_targeting_or_outer(st.fallback, rel_depth) then return true
+            }
+        }
+    }
+
+    return false
+}
+
+@ public
+fn has_jump_targeting_exact(ir_decode.IrBlock blk, int rel_depth) → bool {
+    for from blk.stmts let st {
+        if (st.kind ≡ "break" or st.kind ≡ "continue") and st.jump_depth ≡ rel_depth {
+            return true
+        }
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null {
+            if has_jump_targeting_exact(st.loop_body, rel_depth + 1) then return true
+        }
+
+        if st.kind ≡ "switch" {
+            for from st.branches let br {
+                if has_jump_targeting_exact(br.block, rel_depth) then return true
+            }
+
+            if st.fallback ≢ null {
+                if has_jump_targeting_exact(st.fallback, rel_depth) then return true
+            }
+        }
+    }
+
+    return false
+}
+
+@ public
+fn find_single_shot_break_index(ir_decode.IrBlock body) → int {
+    mut int end_idx ← body.stmts.length() - 1
+
+    for ∞ while end_idx ≽ 0 {
+        let string k ← body.stmts[end_idx].kind
+
+        if k ≡ "storage_live" or k ≡ "storage_dead" or k ≡ "place_mention" or k ≡ "nop" or k ≡ "drop" {
+            end_idx ↓
+            continue
+        }
+
+        break
+    }
+
+    if end_idx ≺ 0 then return -1
+
+    let ir_decode.IrStmt last ← body.stmts[end_idx]
+
+    if last.kind ≢ "break" or last.jump_depth ≢ 0 then return -1
+
+    mut int i ← 0
+
+    for ∞ while i ≺ end_idx {
+        let ir_decode.IrStmt st ← body.stmts[i]
+
+        if (st.kind ≡ "break" or st.kind ≡ "continue") and st.jump_depth ≡ 0 {
+            return -1
+        }
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null {
+            if has_jump_targeting_exact(st.loop_body, 1) then return -1
+        }
+
+        if st.kind ≡ "switch" {
+            for from st.branches let br {
+                if has_jump_targeting_exact(br.block, 0) then return -1
+            }
+
+            if st.fallback ≢ null {
+                if has_jump_targeting_exact(st.fallback, 0) then return -1
+            }
+        }
+
+        i ↑
+    }
+
+    return end_idx
+}
+
+@ public
+fn block_assigns_variant_ref(ir_decode.IrBlock blk) → bool {
+    for from blk.stmts let st {
+        if st.kind ≡ "assign" and st.rhs ≢ null and st.rhs.kind ≡ "ref" and st.rhs.place ≢ null {
+            for from st.rhs.place.projs let pr {
+                if pr.is_variant_field then return true
+            }
+        }
+    }
+
+    return false
+}
+
+@ public
+fn switch_has_variant_ref_fallthrough(ir_decode.IrStmt st) → bool {
+    if st.kind ≢ "switch" or st.branches.length() ≡ 0 then return false
+
+    if st.fallback ≢ null and ¬ block_always_exits(st.fallback, 0) then return false
+
+    mut int ft ← 0
+    mut bool saw_vref ← false
+
+    for from st.branches let br {
+        if ¬ block_always_exits(br.block, 0) {
+            ft ↑
+
+            if block_assigns_variant_ref(br.block) {
+                saw_vref ← true
+            }
+        }
+    }
+
+    return ft ≽ 1 and saw_vref
+}
+
+@ public
+fn build_variant_writeback_lines(string sp, string subject, string case_prefix, type_lower.LoweredVariant v, list<string> binders, list<VariantWriteback> wbs) → list<string> {
+    if wbs.length() ≡ 0 then return []
+
+    mut map<string, string> overrides ← empty
+
+    for from wbs let wb {
+        overrides["§"(wb.field_idx)] ← wb.local_name
+    }
+
+    mut list<string> finits ← []
+    mut int fi ← 0
+
+    for from v.fields let f {
+        let string fkey ← "§"(fi)
+        let string val_e ← when overrides.has(fkey) then overrides[fkey] else binders[fi]
+        finits.append("§ ← §"(f.faber_name, val_e))
+        fi ↑
+    }
+
+    return ["§§ ← variant §§ { § }"(sp, subject, case_prefix, v.faber_name, finits.join(", "))]
+}
+
+@ public
+fn append_lines_before_exit(mut list<string> out_lines, list<string> tlines, list<string> wb_lines) → void {
+    if wb_lines.length() ≡ 0 {
+        for from tlines let tl {
+            out_lines.append(tl)
+        }
+
+        return
+    }
+
+    mut int insert_at ← tlines.length()
+
+    for ∞ while insert_at ≻ 0 {
+        let string tr ← tlines[insert_at - 1].trim()
+
+        if tr ≡ "break" or tr ≡ "continue" or tr ≡ "return" or tr.starts_with("return ") {
+            insert_at ↓
+            continue
+        }
+
+        break
+    }
+
+    mut int i ← 0
+
+    for ∞ while i ≺ insert_at {
+        out_lines.append(tlines[i])
+        i ↑
+    }
+
+    for from wb_lines let wl {
+        out_lines.append(wl)
+    }
+
+    for ∞ while i ≺ tlines.length() {
+        out_lines.append(tlines[i])
+        i ↑
+    }
+}
+
+@ public
+fn switch_has_single_fallthrough(ir_decode.IrStmt st) → bool {
+    if st.kind ≢ "switch" or st.branches.length() ≡ 0 then return false
+
+    mut int fallthrough_count ← 0
+
+    for from st.branches let br {
+        if ¬ block_always_exits(br.block, 0) {
+            fallthrough_count ↑
+        }
+    }
+
+    if st.fallback ≢ null and ¬ block_always_exits(st.fallback, 0) {
+        return false
+    }
+
+    return fallthrough_count ≡ 1
+}
+
+@ public
+fn block_is_only_meta(ir_decode.IrBlock blk) → bool {
+    for from blk.stmts let s {
+        if s.kind ≢ "storage_live" and s.kind ≢ "storage_dead" and s.kind ≢ "place_mention" and s.kind ≢ "nop" and s.raw_kind ≢ "Borrowck" {
+            return false
+        }
+    }
+
+    return true
+}
+
+@ public
+fn block_always_terminates(ir_decode.IrBlock blk) → bool {
+    mut int i ← blk.stmts.length() - 1
+
+    for ∞ while i ≽ 0 {
+        let ir_decode.IrStmt s ← blk.stmts[i]
+
+        if s.kind ≡ "storage_live" or s.kind ≡ "storage_dead" or s.kind ≡ "place_mention" or s.kind ≡ "nop" or s.raw_kind ≡ "Borrowck" {
+            i ← i - 1
+            continue
+        }
+
+        return s.kind ≡ "return" or s.kind ≡ "break" or s.kind ≡ "continue" or s.kind ≡ "abort"
+    }
+
+    return false
+}
+
+fn place_reads_variant_for(ir_decode.IrPlace ∪ none p, int local_id) → bool {
+    if p ≡ null or p.local_id ≢ local_id then return false
+
+    for from p.projs let pr {
+        if pr.kind ≡ "field" and pr.is_variant_field then return true
+    }
+
+    return false
+}
+
+fn op_reads_variant_for(ir_decode.IrOperand ∪ none op, int local_id) → bool {
+    if op ≡ null then return false
+
+    return place_reads_variant_for(op.place, local_id)
+}
+
+fn stmt_reads_variant_for(ir_decode.IrStmt s, int local_id) → bool {
+    if place_reads_variant_for(s.lhs, local_id) or place_reads_variant_for(s.switch_place, local_id) or place_reads_variant_for(s.drop_place, local_id) or op_reads_variant_for(s.cond, local_id) then return true
+
+    let ir_decode.IrRvalue ∪ none rv ← s.rhs
+
+    if rv ≢ null {
+        if place_reads_variant_for(rv.place, local_id) or op_reads_variant_for(rv.op1, local_id) or op_reads_variant_for(rv.op2, local_id) then return true
+
+        for from rv.agg_ops let a {
+            if op_reads_variant_for(a, local_id) then return true
+        }
+    }
+
+    let ir_decode.IrCallInfo ∪ none ci ← s.call
+
+    if ci ≢ null {
+        if place_reads_variant_for(ci.dest, local_id) then return true
+
+        for from ci.args let a {
+            if op_reads_variant_for(a, local_id) then return true
+        }
+    }
+
+    for from s.branches let br {
+        for from br.block.stmts let bs {
+            if stmt_reads_variant_for(bs, local_id) then return true
+        }
+    }
+
+    let ir_decode.IrBlock ∪ none fb ← s.fallback
+
+    if fb ≢ null {
+        for from fb.stmts let bs {
+            if stmt_reads_variant_for(bs, local_id) then return true
+        }
+    }
+
+    let ir_decode.IrBlock ∪ none lb ← s.loop_body
+
+    if lb ≢ null {
+        for from lb.stmts let bs {
+            if stmt_reads_variant_for(bs, local_id) then return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn maybe_hoist_fallthrough_switch(ir_decode.IrStmt st, list<ir_decode.IrStmt> rest) → ir_decode.IrStmt ∪ none {
+    if st.kind ≢ "switch" or st.switch_place ≡ null or st.fallback ≢ null or rest.length() ≡ 0 {
+        return null
+    }
+
+    if st.branches.length() ≺ 2 then return null
+
+    # Only hoist fallthrough statements into an empty arm when the tail reads a variant
+    # payload of the switched enum; otherwise hoisting a trailing `break` out of a unit-enum
+    # switch trips definite-init (E1578) on post-loop `return`.
+    let int sw_local ← st.switch_place.local_id
+    mut bool needs_variant_guard ← false
+
+    for from rest let rs {
+        if stmt_reads_variant_for(rs, sw_local) {
+            needs_variant_guard ← true
+            break
+        }
+    }
+
+    if ¬ needs_variant_guard then return null
+
+    mut int empty_idx ← -1
+    mut int bi ← 0
+
+    for from st.branches let br {
+        if block_is_only_meta(br.block) {
+            if empty_idx ≽ 0 then return null
+
+            empty_idx ← bi
+        }
+        elif ¬ block_always_terminates(br.block) {
+            return null
+        }
+
+        bi ↑
+    }
+
+    if empty_idx ≺ 0 then return null
+
+    mut list<ir_decode.IrSwitchBranch> next_brs ← []
+    mut int nj ← 0
+
+    for from st.branches let br {
+        if nj ≡ empty_idx {
+            let ir_decode.IrBlock hoisted_blk ← ir_decode.IrBlock { id ← br.block.id, stmts ← rest }
+            next_brs.append(ir_decode.IrSwitchBranch { values ← br.values, block ← hoisted_blk })
+        }
+        else {
+            next_brs.append(br)
+        }
+
+        nj ↑
+    }
+
+    return ir_decode.IrStmt { id ← st.id, kind ← st.kind, lhs ← st.lhs, rhs ← st.rhs, call ← st.call, cond ← st.cond, expected_bool ← st.expected_bool, switch_place ← st.switch_place, branches ← next_brs, fallback ← st.fallback, loop_body ← st.loop_body, jump_depth ← st.jump_depth, storage_local ← st.storage_local, drop_place ← st.drop_place, drop_fun_id ← st.drop_fun_id, has_drop_fun ← st.has_drop_fun, raw_kind ← st.raw_kind }
+}
+
+@ public
+fn format_lit_expr(ir_decode.IrScalarLit lit, type_lower.FaberType ∪ none expected_ty) → string {
+    if lit.kind ≡ "bool" then return when lit.bool_val then "true" else "false"
+
+    if lit.kind ≡ "char" then return "§"(lit.char_code)
+
+    if lit.kind ≡ "str" then return global_lower.format_faber_string(lit.text)
+
+    if lit.kind ≡ "int" or lit.kind ≡ "uint" {
+        let string t ← when lit.text.length() ≻ 0 then lit.text else "0"
+
+        if t.starts_with("-") {
+            return "(§)"(t)
+        }
+
+        return t
+    }
+
+    if lit.kind ≡ "float" {
+        if lit.bits_text.length() ≻ 0 and expected_ty ≢ null and expected_ty.is_float {
+            if expected_ty.faber_type ≡ "f32" {
+                return "((§ ↦ u32) ↦ b32) ↦ f32"(lit.bits_text)
+            }
+
+            if expected_ty.faber_type ≡ "f64" {
+                return "((§ ↦ u64) ↦ b64) ↦ f64"(lit.bits_text)
+            }
+        }
+
+        if lit.text.length() ≻ 0 {
+            if lit.text.contains(".") or lit.text.contains("e") or lit.text.contains("E") {
+                if lit.text.starts_with("-") then return "(§)"(lit.text)
+
+                return lit.text
+            }
+
+            let string fl ← lit.text + ".0"
+
+            if fl.starts_with("-") then return "(§)"(fl)
+
+            return fl
+        }
+
+        return "0.0"
+    }
+
+    return "0"
+}
+
+@ public
+fn projs_guard_key(list<ir_decode.IrProj> projs) → string {
+    mut list<string> parts ← []
+
+    for from projs let pr {
+        if pr.kind ≡ "deref" then continue
+
+        if pr.kind ≡ "field" {
+            if pr.is_variant_field {
+                parts.append("v§.f§"(pr.variant_id, pr.field_index))
+            }
+            else {
+                parts.append("f§"(pr.field_index))
+            }
+        }
+        elif pr.kind ≡ "index" {
+            parts.append("idx")
+        }
+    }
+
+    return parts.join(".")
+}
+
+@ public
+fn bits_type_for_width(int bit_width) → string {
+    if bit_width ≡ 8 then return "b8"
+
+    if bit_width ≡ 16 then return "b16"
+
+    if bit_width ≡ 32 then return "b32"
+
+    if bit_width ≡ 64 then return "b64"
+
+    if bit_width ≡ 128 then return "b128"
+
+    return "b64"
+}
+
+@ public
+fn format_binop_expr(string bo, string lhs, string rhs, type_lower.FaberType ∪ none op_ty) → string ∪ none {
+    let bool is_flt ← op_ty ≢ null and op_ty.is_float
+    let int bw ← when op_ty ≢ null and op_ty.bit_width ≻ 0 then op_ty.bit_width else 32
+    let string bty ← bits_type_for_width(bw)
+
+    if bo ≡ "Eq" then return "((§) ≡ (§))"(lhs, rhs)
+
+    if bo ≡ "Ne" then return "((§) ≢ (§))"(lhs, rhs)
+
+    if bo ≡ "Lt" then return "((§) ≺ (§))"(lhs, rhs)
+
+    if bo ≡ "Le" then return "((§) ≼ (§))"(lhs, rhs)
+
+    if bo ≡ "Gt" then return "((§) ≻ (§))"(lhs, rhs)
+
+    if bo ≡ "Ge" then return "((§) ≽ (§))"(lhs, rhs)
+
+    if bo ≡ "Add" or bo ≡ "WrappingAdd" or bo ≡ "AddUnchecked" then return "((§) + (§))"(lhs, rhs)
+
+    if bo ≡ "Sub" or bo ≡ "WrappingSub" or bo ≡ "SubUnchecked" then return "((§) - (§))"(lhs, rhs)
+
+    if bo ≡ "Mul" or bo ≡ "WrappingMul" or bo ≡ "MulUnchecked" then return "((§) * (§))"(lhs, rhs)
+
+    if bo ≡ "Div" or bo ≡ "DivExact" {
+        if is_flt {
+            return "((§) ÷ (§))"(lhs, rhs)
+        }
+
+        return "((§) / (§))"(lhs, rhs)
+    }
+
+    if bo ≡ "Rem" then return "((§) % (§))"(lhs, rhs)
+
+    let string ity ← when op_ty ≢ null then op_ty.faber_type else "u32"
+
+    if bo ≡ "BitAnd" {
+        if op_ty ≢ null and op_ty.is_bool {
+            return "((§) and (§))"(lhs, rhs)
+        }
+
+        return "(((((§) ↦ wrapping<§>) ↦ §) ↦ §) ∧ ((((§) ↦ wrapping<§>) ↦ §) ↦ §)) ↦ §"(lhs, ity, ity, bty, rhs, ity, ity, bty, ity)
+    }
+
+    if bo ≡ "BitOr" {
+        if op_ty ≢ null and op_ty.is_bool {
+            return "((§) or (§))"(lhs, rhs)
+        }
+
+        return "(((((§) ↦ wrapping<§>) ↦ §) ↦ §) ∨ ((((§) ↦ wrapping<§>) ↦ §) ↦ §)) ↦ §"(lhs, ity, ity, bty, rhs, ity, ity, bty, ity)
+    }
+
+    if bo ≡ "BitXor" {
+        if op_ty ≢ null and op_ty.is_bool {
+            return "((§) ≢ (§))"(lhs, rhs)
+        }
+
+        return "(((((§) ↦ wrapping<§>) ↦ §) ↦ §) ⊻ ((((§) ↦ wrapping<§>) ↦ §) ↦ §)) ↦ §"(lhs, ity, ity, bty, rhs, ity, ity, bty, ity)
+    }
+
+    if bo ≡ "Shl" or bo ≡ "ShlUnchecked" {
+        if op_ty ≢ null and op_ty.is_unsigned {
+            return "(((§) ⇐ ((§) % §)) ↦ wrapping<§>)"(lhs, rhs, bw, op_ty.faber_type)
+        }
+
+        return "(((((§) ↦ wrapping<§>) ↦ §) ↦ §) ⇐ ((§) % §)) ↦ §"(lhs, ity, ity, bty, rhs, bw, ity)
+    }
+
+    if bo ≡ "Shr" or bo ≡ "ShrUnchecked" {
+        if op_ty ≢ null and op_ty.is_unsigned {
+            return "((§) ⇒ ((§) % §))"(lhs, rhs, bw)
+        }
+
+        return "(((§) ↦ §) ⇒ ((§) % §)) ↦ §"(lhs, bty, rhs, bw, when op_ty ≢ null then op_ty.faber_type else "u32")
+    }
+
+    return null
+}
+
+@ public
+fn format_unop_expr(string unop, string cast_kind, string operand, type_lower.FaberType ∪ none src_ty, type_lower.FaberType ∪ none target_ty) → string ∪ none {
+    if unop ≡ "Not" {
+        if src_ty ≢ null and src_ty.is_bool {
+            return "¬ (§)"(operand)
+        }
+
+        let int bw ← when src_ty ≢ null and src_ty.bit_width ≻ 0 then src_ty.bit_width else 32
+        let string bty ← bits_type_for_width(bw)
+        let string ft ← when src_ty ≢ null then src_ty.faber_type else "u32"
+        return "(∼ ((§) ↦ §)) ↦ §"(operand, bty, ft)
+    }
+
+    if unop ≡ "Neg" {
+        return "-(§)"(operand)
+    }
+
+    if unop ≡ "Cast" {
+        if cast_kind ≡ "Unsize" {
+            return operand
+        }
+
+        if target_ty ≡ null then return operand
+
+        if target_ty.is_float and src_ty ≢ null and src_ty.is_float {
+            return "(§) ↦ §"(operand, target_ty.faber_type)
+        }
+
+        if target_ty.is_float {
+            return "(§) ↦ §"(operand, target_ty.faber_type)
+        }
+
+        if src_ty ≢ null and src_ty.is_float and target_ty.kind ≡ "scalar" {
+            return "(§) ↦ saturating<§> via trunc ⊥ 0"(operand, target_ty.faber_type)
+        }
+
+        if cast_kind ≡ "Transmute" and src_ty ≢ null and src_ty.bit_width ≡ target_ty.bit_width and target_ty.bit_width ≻ 0 {
+            let string bty ← bits_type_for_width(target_ty.bit_width)
+            return "((§) ↦ §) ↦ §"(operand, bty, target_ty.faber_type)
+        }
+
+        if target_ty.kind ≡ "scalar" {
+            return "(§) ↦ wrapping<§>"(operand, target_ty.faber_type)
+        }
+
+        if target_ty.is_char {
+            return "(§) ↦ wrapping<u32>"(operand)
+        }
+
+        return operand
+    }
+
+    return null
+}
