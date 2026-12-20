@@ -619,13 +619,27 @@ fn standalone_air_corrupt_blob_and_head_fail_closed_and_recover() {
     assert!(cold.status.success());
     let expected = cold.stdout;
 
-    // Locate the AIR payload blob and corrupt it on disk.
+    // Locate the AIR payload blob (decoding its v2 envelope) and corrupt it on disk.
     let mut blobs = Vec::new();
     find_blob_files(&dir.path().join(STORE_REL).join("blobs"), &mut blobs);
     assert!(blobs.len() >= 2, "expected payload and metadata blobs");
     let payload_blob = blobs
         .iter()
-        .find(|path| fs::read(path).expect("read blob") == expected)
+        .find(|path| {
+            let Ok(mut file) = fs::File::open(path) else {
+                return false;
+            };
+            let Ok(meta) = file.metadata() else {
+                return false;
+            };
+            radix::program::ir_cache::decode_v2_to_vec(
+                &mut file,
+                meta.len(),
+                radix::program::ir_cache::BlobEnvelopeLimits::default(),
+                None,
+            )
+            .is_ok_and(|(_header, decoded)| decoded == expected)
+        })
         .expect("locate payload blob")
         .clone();
     fs::write(&payload_blob, b"+++ sexp air\ncorrupted-on-disk\n").expect("corrupt payload blob");

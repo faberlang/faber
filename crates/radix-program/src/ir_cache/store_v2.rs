@@ -1044,7 +1044,7 @@ impl V2Store {
     /// No directories or lockfiles are created until a write or maintenance lock is acquired.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
-        let blobs = BlobStore::new(&root);
+        let blobs = BlobStore::new_v2(&root);
         Self { root, blobs }
     }
 

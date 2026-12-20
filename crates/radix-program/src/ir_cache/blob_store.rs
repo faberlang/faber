@@ -19,6 +19,10 @@ use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::blob_envelope::{
+    BlobEnvelopeError, BlobEnvelopeLimits, BlobStorageFormat, PreparedV2Blob, decode_v2_to_vec,
+    encode_v2_envelope, stream_decode_v2_reader,
+};
 use super::{PayloadDigest, PayloadEncoding, Sha256Hex, StoreContractError};
 
 /// Directory inside the cache root holding sharded immutable blob files.
@@ -69,6 +73,8 @@ pub enum BlobStoreError {
         /// Staging directory where allocation failed.
         dir: PathBuf,
     },
+    /// Failed to encode or verify a v2 blob storage envelope.
+    Envelope(BlobEnvelopeError),
     /// Underlying filesystem I/O failure.
     Io {
         /// Path associated with the failed operation.
@@ -110,6 +116,7 @@ impl fmt::Display for BlobStoreError {
                 "failed to allocate unique staging file in `{}`",
                 dir.display()
             ),
+            Self::Envelope(error) => write!(f, "blob envelope error: {error}"),
             Self::Io {
                 path,
                 operation,
@@ -164,6 +171,11 @@ pub enum BlobMissReason {
         /// Computed SHA-256 hex digest.
         actual: Sha256Hex,
     },
+    /// Stored v2 blob envelope failed header, bounds, framing, or codec validation.
+    InvalidEnvelope {
+        /// Explanation of why the envelope was rejected.
+        detail: String,
+    },
 }
 
 impl fmt::Display for BlobMissReason {
@@ -196,6 +208,9 @@ impl fmt::Display for BlobMissReason {
                 f,
                 "blob SHA-256 mismatch: expected `{expected}`, found `{actual}`"
             ),
+            Self::InvalidEnvelope { detail } => {
+                write!(f, "invalid v2 blob envelope: {detail}")
+            }
         }
     }
 }
@@ -293,14 +308,34 @@ impl BlobPublishOutcome {
 #[derive(Debug, Clone)]
 pub struct BlobStore {
     root: PathBuf,
+    format: BlobStorageFormat,
 }
 
 impl BlobStore {
-    /// Construct a handle for a blob store rooted at `root`.
+    /// Construct a handle for a legacy v1 (uncompressed) blob store rooted at `root`.
     ///
     /// No directories are created until [`Self::publish`] or [`Self::publish_bytes`] is called.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            format: BlobStorageFormat::RawV1,
+        }
+    }
+
+    /// Construct a handle for a v2 (versioned envelope + Zstd-1 / raw fallback) blob store rooted
+    /// at `root`.
+    ///
+    /// No directories are created until [`Self::publish`] or [`Self::publish_bytes`] is called.
+    pub fn new_v2(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            format: BlobStorageFormat::EnvelopeV2,
+        }
+    }
+
+    /// Return the on-disk blob storage format configured for this handle.
+    pub const fn format(&self) -> BlobStorageFormat {
+        self.format
     }
 
     /// Return the configured cache root directory.
@@ -372,6 +407,48 @@ impl BlobStore {
             .map_err(BlobStoreError::InvalidDigest)?;
         verify_slice_matches(expected, bytes)?;
 
+        let prepared = match self.format {
+            BlobStorageFormat::RawV1 => None,
+            BlobStorageFormat::EnvelopeV2 => {
+                Some(encode_v2_envelope(bytes).map_err(BlobStoreError::Envelope)?)
+            }
+        };
+        let on_disk_bytes = prepared.as_ref().map_or(bytes, |p| p.bytes.as_slice());
+        self.publish_encoded_inner(expected, on_disk_bytes)
+    }
+
+    /// Publish a pre-encoded v2 envelope previously built with [`super::encode_v2_envelope`]
+    /// without compressing the payload a second time.
+    ///
+    /// Callers must pass the logical [`PayloadDigest`] computed over the canonical uncompressed
+    /// bytes. The staged file is read back and strictly decoded + hashed before publication.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlobStoreError`] on invalid digests, mismatched envelope payloads, unsafe paths,
+    /// temp allocation failure, or filesystem I/O errors.
+    pub fn publish_prepared_v2(
+        &self,
+        expected: &PayloadDigest,
+        prepared: &PreparedV2Blob,
+    ) -> Result<BlobPublishOutcome, BlobStoreError> {
+        if self.format != BlobStorageFormat::EnvelopeV2 {
+            return Err(BlobStoreError::Envelope(BlobEnvelopeError::CodecFailure {
+                operation: "compress",
+                detail: "cannot publish v2 envelope into a v1 raw BlobStore".to_owned(),
+            }));
+        }
+        expected
+            .validate("blob.payload_digest.sha256")
+            .map_err(BlobStoreError::InvalidDigest)?;
+        self.publish_encoded_inner(expected, &prepared.bytes)
+    }
+
+    fn publish_encoded_inner(
+        &self,
+        expected: &PayloadDigest,
+        on_disk_bytes: &[u8],
+    ) -> Result<BlobPublishOutcome, BlobStoreError> {
         let canonical_root = self.ensure_root_dir()?;
         let shard = shard_prefix(&expected.sha256);
         let blob_filename = blob_file_name(&expected.sha256);
@@ -383,9 +460,13 @@ impl BlobStore {
             .join(shard)
             .join(&blob_filename);
 
-        if let Some(existing) =
-            check_existing_for_publish(&blob_path, &canonical_root, &expected_canonical, expected)?
-        {
+        if let Some(existing) = check_existing_for_publish(
+            &blob_path,
+            &canonical_root,
+            &expected_canonical,
+            expected,
+            self.format,
+        )? {
             return Ok(existing);
         }
 
@@ -393,7 +474,7 @@ impl BlobStore {
         let mut guard = StagingGuard::new(tmp_path.clone());
 
         tmp_file
-            .write_all(bytes)
+            .write_all(on_disk_bytes)
             .map_err(|error| BlobStoreError::io(&tmp_path, "write staging blob", &error))?;
         tmp_file
             .flush()
@@ -401,7 +482,7 @@ impl BlobStore {
         tmp_file
             .sync_all()
             .map_err(|error| BlobStoreError::io(&tmp_path, "sync staging blob", &error))?;
-        verify_staged_descriptor(&mut tmp_file, &tmp_path, expected)?;
+        verify_staged_descriptor(&mut tmp_file, &tmp_path, expected, self.format)?;
         drop(tmp_file);
 
         // Re-check container directories immediately before publishing.
@@ -421,6 +502,7 @@ impl BlobStore {
                 &canonical_root,
                 &expected_canonical,
                 expected,
+                self.format,
                 &mut guard,
             ),
         }
@@ -448,7 +530,7 @@ impl BlobStore {
             CandidateCheck::Miss(reason) => return Ok(BlobReadOutcome::Miss(reason)),
         };
 
-        let file = match File::open(&blob_path) {
+        let mut file = match File::open(&blob_path) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 return Ok(BlobReadOutcome::Miss(BlobMissReason::Missing));
@@ -458,18 +540,38 @@ impl BlobStore {
         let open_meta = file
             .metadata()
             .map_err(|error| BlobStoreError::io(&blob_path, "stat open blob", &error))?;
-        if let Some(reason) = verify_open_metadata(&blob_path, &link_meta, &open_meta, expected) {
+        if let Some(reason) =
+            verify_open_metadata(&blob_path, &link_meta, &open_meta, expected, self.format)
+        {
             return Ok(BlobReadOutcome::Miss(reason));
         }
 
-        let prealloc = usize::try_from(expected.byte_len)
-            .unwrap_or(MAX_READ_PREALLOC)
-            .min(MAX_READ_PREALLOC);
-        let mut bytes = Vec::with_capacity(prealloc);
-        let read_limit = expected.byte_len.saturating_add(1);
-        file.take(read_limit)
-            .read_to_end(&mut bytes)
-            .map_err(|error| BlobStoreError::io(&blob_path, "read blob", &error))?;
+        let bytes = match self.format {
+            BlobStorageFormat::RawV1 => {
+                let prealloc = usize::try_from(expected.byte_len)
+                    .unwrap_or(MAX_READ_PREALLOC)
+                    .min(MAX_READ_PREALLOC);
+                let mut bytes = Vec::with_capacity(prealloc);
+                let read_limit = expected.byte_len.saturating_add(1);
+                file.take(read_limit)
+                    .read_to_end(&mut bytes)
+                    .map_err(|error| BlobStoreError::io(&blob_path, "read blob", &error))?;
+                bytes
+            }
+            BlobStorageFormat::EnvelopeV2 => {
+                match decode_v2_to_vec(
+                    &mut file,
+                    open_meta.len(),
+                    BlobEnvelopeLimits::default(),
+                    Some(expected.byte_len),
+                ) {
+                    Ok((_header, decoded)) => decoded,
+                    Err(error) => {
+                        return Ok(BlobReadOutcome::Miss(envelope_error_to_miss(error)));
+                    }
+                }
+            }
+        };
 
         let actual_len = bytes.len() as u64;
         if actual_len != expected.byte_len {
@@ -506,7 +608,7 @@ impl BlobStore {
             CandidateCheck::Miss(reason) => return Ok(BlobVerifyOutcome::Miss(reason)),
         };
 
-        verify_blob_file(&blob_path, &link_meta, expected)
+        verify_blob_file(&blob_path, &link_meta, expected, self.format)
     }
 
     /// Return `true` only if the blob exists, is safely contained, and passes length + SHA-256 checks.
@@ -788,8 +890,15 @@ fn check_existing_for_publish(
     canonical_root: &Path,
     expected_canonical: &Path,
     expected: &PayloadDigest,
+    format: BlobStorageFormat,
 ) -> Result<Option<BlobPublishOutcome>, BlobStoreError> {
-    match inspect_blob_target(blob_path, canonical_root, expected_canonical, expected)? {
+    match inspect_blob_target(
+        blob_path,
+        canonical_root,
+        expected_canonical,
+        expected,
+        format,
+    )? {
         TargetState::Valid => Ok(Some(BlobPublishOutcome::AlreadyPresent {
             path: blob_path.to_path_buf(),
         })),
@@ -808,10 +917,17 @@ fn resolve_existing_winner(
     canonical_root: &Path,
     expected_canonical: &Path,
     expected: &PayloadDigest,
+    format: BlobStorageFormat,
     guard: &mut StagingGuard,
 ) -> Result<BlobPublishOutcome, BlobStoreError> {
     for _ in 0..3 {
-        match inspect_blob_target(blob_path, canonical_root, expected_canonical, expected)? {
+        match inspect_blob_target(
+            blob_path,
+            canonical_root,
+            expected_canonical,
+            expected,
+            format,
+        )? {
             TargetState::Valid => {
                 return Ok(BlobPublishOutcome::AlreadyPresent {
                     path: blob_path.to_path_buf(),
@@ -850,6 +966,7 @@ fn inspect_blob_target(
     canonical_root: &Path,
     expected_canonical: &Path,
     expected: &PayloadDigest,
+    format: BlobStorageFormat,
 ) -> Result<TargetState, BlobStoreError> {
     let link_meta = match fs::symlink_metadata(blob_path) {
         Ok(meta) => meta,
@@ -883,15 +1000,16 @@ fn inspect_blob_target(
         ));
     }
 
-    match verify_blob_file(blob_path, &link_meta, expected)? {
+    match verify_blob_file(blob_path, &link_meta, expected, format)? {
         BlobVerifyOutcome::Valid => Ok(TargetState::Valid),
         BlobVerifyOutcome::Miss(BlobMissReason::Missing) => Ok(TargetState::Missing),
         BlobVerifyOutcome::Miss(BlobMissReason::ModifiedDuringRead { .. }) => {
             Ok(TargetState::Changed)
         }
         BlobVerifyOutcome::Miss(
-            reason
-            @ (BlobMissReason::LengthMismatch { .. } | BlobMissReason::DigestMismatch { .. }),
+            reason @ (BlobMissReason::LengthMismatch { .. }
+            | BlobMissReason::DigestMismatch { .. }
+            | BlobMissReason::InvalidEnvelope { .. }),
         ) => Ok(TargetState::Corrupt(reason)),
         BlobVerifyOutcome::Miss(reason) => Ok(TargetState::Unsafe(reason.to_string())),
     }
@@ -901,6 +1019,7 @@ fn verify_blob_file(
     blob_path: &Path,
     link_meta: &fs::Metadata,
     expected: &PayloadDigest,
+    format: BlobStorageFormat,
 ) -> Result<BlobVerifyOutcome, BlobStoreError> {
     let mut file = match File::open(blob_path) {
         Ok(file) => file,
@@ -912,11 +1031,11 @@ fn verify_blob_file(
     let open_meta = file
         .metadata()
         .map_err(|error| BlobStoreError::io(blob_path, "stat open blob", &error))?;
-    if let Some(reason) = verify_open_metadata(blob_path, link_meta, &open_meta, expected) {
+    if let Some(reason) = verify_open_metadata(blob_path, link_meta, &open_meta, expected, format) {
         return Ok(BlobVerifyOutcome::Miss(reason));
     }
 
-    match verify_reader(&mut file, blob_path, expected)? {
+    match verify_reader(&mut file, blob_path, open_meta.len(), expected, format)? {
         None => Ok(BlobVerifyOutcome::Valid),
         Some(reason) => Ok(BlobVerifyOutcome::Miss(reason)),
     }
@@ -927,6 +1046,7 @@ fn verify_open_metadata(
     link_meta: &fs::Metadata,
     open_meta: &fs::Metadata,
     expected: &PayloadDigest,
+    format: BlobStorageFormat,
 ) -> Option<BlobMissReason> {
     if !open_meta.file_type().is_file() {
         return Some(BlobMissReason::NotRegularFile {
@@ -939,16 +1059,43 @@ fn verify_open_metadata(
         });
     }
     let actual_len = open_meta.len();
-    if actual_len != expected.byte_len {
-        return Some(BlobMissReason::LengthMismatch {
-            expected: expected.byte_len,
-            actual: actual_len,
-        });
+    match format {
+        BlobStorageFormat::RawV1 => {
+            if actual_len != expected.byte_len {
+                return Some(BlobMissReason::LengthMismatch {
+                    expected: expected.byte_len,
+                    actual: actual_len,
+                });
+            }
+        }
+        BlobStorageFormat::EnvelopeV2 => {
+            let max_stored = BlobEnvelopeLimits::default().max_stored_bytes;
+            if actual_len > max_stored {
+                return Some(BlobMissReason::InvalidEnvelope {
+                    detail: format!(
+                        "v2 blob envelope stored size {actual_len} bytes exceeds bound {max_stored} bytes"
+                    ),
+                });
+            }
+        }
     }
     None
 }
 
 fn verify_reader(
+    reader: &mut impl Read,
+    path: &Path,
+    on_disk_len: u64,
+    expected: &PayloadDigest,
+    format: BlobStorageFormat,
+) -> Result<Option<BlobMissReason>, BlobStoreError> {
+    match format {
+        BlobStorageFormat::RawV1 => verify_raw_reader(reader, path, expected),
+        BlobStorageFormat::EnvelopeV2 => verify_v2_reader(reader, on_disk_len, expected),
+    }
+}
+
+fn verify_raw_reader(
     reader: &mut impl Read,
     path: &Path,
     expected: &PayloadDigest,
@@ -990,10 +1137,63 @@ fn verify_reader(
     Ok(None)
 }
 
+fn verify_v2_reader(
+    reader: &mut impl Read,
+    on_disk_len: u64,
+    expected: &PayloadDigest,
+) -> Result<Option<BlobMissReason>, BlobStoreError> {
+    let mut hasher = handroll::Sha256::new();
+    let mut total_bytes: u64 = 0;
+    if let Err(error) = stream_decode_v2_reader(
+        reader,
+        on_disk_len,
+        BlobEnvelopeLimits::default(),
+        Some(expected.byte_len),
+        |chunk| {
+            hasher.update(chunk);
+            total_bytes = total_bytes.saturating_add(chunk.len() as u64);
+        },
+    ) {
+        return Ok(Some(envelope_error_to_miss(error)));
+    }
+    if total_bytes != expected.byte_len {
+        return Ok(Some(BlobMissReason::LengthMismatch {
+            expected: expected.byte_len,
+            actual: total_bytes,
+        }));
+    }
+    let actual_sha256 = Sha256Hex::from_hasher(hasher);
+    if actual_sha256 != expected.sha256 {
+        return Ok(Some(BlobMissReason::DigestMismatch {
+            expected: expected.sha256.clone(),
+            actual: actual_sha256,
+        }));
+    }
+    Ok(None)
+}
+
+fn envelope_error_to_miss(error: BlobEnvelopeError) -> BlobMissReason {
+    match error {
+        BlobEnvelopeError::ExpectedLengthMismatch { expected, declared } => {
+            BlobMissReason::LengthMismatch {
+                expected,
+                actual: declared,
+            }
+        }
+        BlobEnvelopeError::DecodedLengthMismatch { expected, actual } => {
+            BlobMissReason::LengthMismatch { expected, actual }
+        }
+        other => BlobMissReason::InvalidEnvelope {
+            detail: other.to_string(),
+        },
+    }
+}
+
 fn verify_staged_descriptor(
     file: &mut File,
     tmp_path: &Path,
     expected: &PayloadDigest,
+    format: BlobStorageFormat,
 ) -> Result<(), BlobStoreError> {
     let meta = file
         .metadata()
@@ -1007,7 +1207,7 @@ fn verify_staged_descriptor(
     file.seek(SeekFrom::Start(0))
         .map_err(|error| BlobStoreError::io(tmp_path, "rewind staging blob", &error))?;
 
-    match verify_reader(file, tmp_path, expected)? {
+    match verify_reader(file, tmp_path, meta.len(), expected, format)? {
         None => Ok(()),
         Some(BlobMissReason::LengthMismatch { expected, actual }) => {
             Err(BlobStoreError::LengthMismatch { expected, actual })

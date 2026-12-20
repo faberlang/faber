@@ -18,6 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::blob_envelope::{BlobEnvelopeLimits, decode_v2_to_vec};
 use super::generation_store::{
     ReadFileState, StagingGuard, create_staging_file, read_contained_regular_utf8,
     sync_dir_best_effort, verify_staged_descriptor,
@@ -734,7 +735,18 @@ fn collect_output_index_references(
     else {
         return refs;
     };
-    let Ok(record_raw) = fs::read(&record_blob_path) else {
+    let Ok(mut record_file) = fs::File::open(&record_blob_path) else {
+        return refs;
+    };
+    let Ok(record_meta) = record_file.metadata() else {
+        return refs;
+    };
+    let Ok((_header, record_raw)) = decode_v2_to_vec(
+        &mut record_file,
+        record_meta.len(),
+        BlobEnvelopeLimits::default(),
+        None,
+    ) else {
         return refs;
     };
     let Ok(record_val) = serde_json::from_slice::<serde_json::Value>(&record_raw) else {

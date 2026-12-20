@@ -302,8 +302,16 @@ fn cli_comptime_reads_noop_unrelated_value_preserving_transitive_and_fail_closed
         .join("blobs")
         .join(&sha[..2])
         .join(format!("{sha}.blob"));
-    let mut adm_json: serde_json::Value =
-        serde_json::from_slice(&fs::read(&blob_path).unwrap()).unwrap();
+    let mut adm_file = fs::File::open(&blob_path).unwrap();
+    let adm_len = adm_file.metadata().unwrap().len();
+    let (_header, adm_raw) = radix::program::ir_cache::decode_v2_to_vec(
+        &mut adm_file,
+        adm_len,
+        radix::program::ir_cache::BlobEnvelopeLimits::default(),
+        None,
+    )
+    .unwrap();
+    let mut adm_json: serde_json::Value = serde_json::from_slice(&adm_raw).unwrap();
     for m in adm_json["manifest_metadata"]["modules"]
         .as_array_mut()
         .unwrap()
@@ -315,7 +323,10 @@ fn cli_comptime_reads_noop_unrelated_value_preserving_transitive_and_fail_closed
             });
         }
     }
-    fs::write(&blob_path, serde_json::to_vec(&adm_json).unwrap()).unwrap();
+    let tampered =
+        radix::program::ir_cache::encode_v2_envelope(&serde_json::to_vec(&adm_json).unwrap())
+            .unwrap();
+    fs::write(&blob_path, tampered.bytes).unwrap();
 
     let _ = fs::remove_dir_all(&dump_cached);
     let fail_closed = run_emit(&plugin_cached, &pkg, &counts, "enabled");

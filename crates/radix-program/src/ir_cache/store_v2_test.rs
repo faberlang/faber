@@ -1080,17 +1080,21 @@ fn atomic_budget_admission_prevents_double_claim_and_skips_oversize() {
     let race_max = base_bytes + 1200;
     let race_budget = StorageBudget::new(race_max, Duration::ZERO);
     let writers = 6usize;
-    let barrier = Arc::new(Barrier::new(writers));
+    let start_barrier = Arc::new(Barrier::new(writers));
+    let done_barrier = Arc::new(Barrier::new(writers));
     let mut handles = Vec::new();
     for _ in 0..writers {
         let store_clone = store.clone();
-        let barrier_clone = Arc::clone(&barrier);
+        let start_clone = Arc::clone(&start_barrier);
+        let done_clone = Arc::clone(&done_barrier);
         handles.push(thread::spawn(move || {
-            barrier_clone.wait();
-            match store_clone.reserve_budget(race_budget, 700, &[V2HeadRoute::wasm_build()]) {
+            start_clone.wait();
+            let result = store_clone.reserve_budget(race_budget, 700, &[V2HeadRoute::wasm_build()]);
+            // Hold any admitted reservation until all contenders have finished trying to reserve
+            // so `total_admitted` strictly measures peak concurrent reservations (no sequential reuse).
+            done_clone.wait();
+            match result {
                 Ok(res) => {
-                    // Hold reservation briefly so concurrent racers observe it.
-                    thread::sleep(Duration::from_millis(25));
                     let reserved = res.reserved_bytes();
                     res.release();
                     Some(reserved)

@@ -48,6 +48,9 @@ handroll = { path = "../handroll" }
 # RP5: the moved mir test-support summaries decode FMIR images (postcard wire
 # format); faber's package test suite consumes the summaries as a dependent.
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+# IR cache v2 blob envelope compression (Q5): Zstd level 1 (default features
+# disabled to drop legacy/arrays/zdict_builder bloat).
+zstd = { version = "0.13", default-features = false }
 
 radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }
 
