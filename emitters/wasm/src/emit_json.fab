@@ -187,7 +187,8 @@ fn type_desc(
             case "none", "void", "never" { return "none" }
             case "bool" { return "bool" }
             case "int", "signed", "unsigned" { return "i64" }
-            case "float", "decimal" { return "f64" }
+            case "float" { return "f64" }
+            case "decimal" { return "none" }
             case "string", "char", "ascii" { return "str" }
             case "inf" { return "inf" }
             case "json" { return "json" }
@@ -204,9 +205,10 @@ fn type_desc(
         if hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "float" then return "f64"
 
         if kn ≽ 3 {
-            let string w ← hir.atom_text(htree, hir.kid_at(htree, nid, 2))
+            let int w_nid ← hir.kid_at(htree, nid, 2)
+            let string w ← hir.atom_text(htree, w_nid)
 
-            if w ≡ "d32" or w ≡ "d64" or w ≡ "d128" then return "f64"
+            if w ≡ "d32" or w ≡ "d64" or w ≡ "d128" or hir.head_sym(htree, w_nid) ≡ "decimal-bits" then return "none"
         }
 
         return int_desc_for_sized(htree, nid)
