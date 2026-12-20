@@ -516,11 +516,13 @@ pub struct MirLoweringOptions {
     pub imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
     /// Successfully bridged AIR bodies keyed by their concrete source definition.
     pub air_forward_bodies: Arc<FxHashMap<DefId, MirFunction>>,
-    /// Whether the range-walk guard may materialize the default `numerus` carrier's i64 edges.
+    /// Canonical integer range-edge guard contract for the default `numerus` carrier.
     ///
-    /// `Guard` is the default: avoid a trapping increment after the last representable value.
-    /// `Omit` serves targets unable to represent i64 edge constants. Sized integer walks use their
-    /// own representable edges regardless of this option; unbounded `inf` walks need no guard.
+    /// [`RangeGuardI64Edges::Guard`] is the single canonical observable MIR contract: range walks
+    /// guard increments against the `i64` carrier edges so the final representable value never
+    /// traps. Sized integer walks use their own representable edges regardless of this option;
+    /// unbounded `inf` walks need no guard. [`RangeGuardI64Edges::Omit`] is legacy plumbing kept
+    /// temporarily until the emitter protocol and cache-stamp flags are retired in #778.
     pub range_guard_i64_edges: RangeGuardI64Edges,
     /// Lower AIR-lane kernel declarations as host-callable functions.
     ///
@@ -529,14 +531,16 @@ pub struct MirLoweringOptions {
     pub air_lanes_as_host: bool,
 }
 
-/// Whether the default `numerus` (i64) range walk carries the carrier-edge
-/// increment guard; see [`MirLoweringOptions::range_guard_i64_edges`].
+/// Canonical integer range-edge guard mode for the default `numerus` (`i64`) carrier;
+/// see [`MirLoweringOptions::range_guard_i64_edges`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RangeGuardI64Edges {
-    /// Guard the default `numerus` walk at the `i64` carrier edges.
+    /// Canonical contract: guard the default `numerus` walk at the `i64` carrier edges.
     #[default]
     Guard,
-    /// Lower the default `numerus` walk unguarded when its target cannot hold i64 edge constants.
+    /// Legacy consumer-requested unguarded mode; retained temporarily until protocol and
+    /// cache-stamp retirement in #778. Consumers that cannot represent `i64` edge constants
+    /// adapt canonical guarded MIR downstream instead.
     Omit,
 }
 

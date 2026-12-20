@@ -21,9 +21,6 @@ fn capabilities_json() → string {
   "schema_versions": {
     "hir": 169,
     "mir": 2
-  },
-  "mir_options": {
-    "range_guard_i64_edges": false
   }
 }»
 }
