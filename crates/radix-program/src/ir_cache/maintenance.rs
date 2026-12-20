@@ -653,6 +653,24 @@ impl ManagedCache {
     ///
     /// Returns [`MaintenanceError`] if safety checks or filesystem operations fail.
     pub fn collect_garbage(&self) -> Result<GcReport, MaintenanceError> {
+        if let Some((v2, route)) = self.store.v2_parts() {
+            let protected = [route.clone()];
+            return match v2.collect_garbage_with_policy(self.budget, &protected, SystemTime::now())
+            {
+                Ok(super::V2GcOutcome::Completed(report)) => Ok(GcReport {
+                    bytes_before: report.bytes_before,
+                    bytes_after: report.bytes_after,
+                    generations_removed: report.generations_removed,
+                    blobs_removed: report.blobs_removed,
+                    tmp_files_removed: report.tmp_files_removed,
+                    pinned_generations_preserved: usize::from(report.over_budget_due_to_head),
+                    over_budget_due_to_pins: report.over_budget_due_to_head,
+                    unreadable_pins: 0,
+                }),
+                Ok(super::V2GcOutcome::DeferredContended) => Ok(GcReport::default()),
+                Err(error) => Err(v2_error_to_maintenance(error)),
+            };
+        }
         collect_garbage(&self.store, self.budget)
     }
 
@@ -662,6 +680,22 @@ impl ManagedCache {
     ///
     /// Returns [`MaintenanceError`] if safety checks or filesystem operations fail.
     pub fn clean(&self) -> Result<CleanReport, MaintenanceError> {
+        if let Some((v2, _route)) = self.store.v2_parts() {
+            return match v2.clean(self.budget.stale_tmp_age) {
+                Ok(super::V2CleanOutcome::Completed(report)) => Ok(CleanReport {
+                    bytes_before: report.bytes_before,
+                    bytes_after: report.bytes_after,
+                    head_removed: report.head_removed,
+                    generations_removed: report.generations_removed,
+                    blobs_removed: report.blobs_removed,
+                    tmp_files_removed: report.tmp_files_removed,
+                    pinned_generations_preserved: 0,
+                    unreadable_pins: 0,
+                }),
+                Ok(super::V2CleanOutcome::Busy) => Ok(CleanReport::default()),
+                Err(error) => Err(v2_error_to_maintenance(error)),
+            };
+        }
         clean_store(&self.store, self.budget.stale_tmp_age)
     }
 
@@ -702,6 +736,46 @@ impl ManagedCache {
         // An already-present verified blob consumes zero additional disk space.
         if let Ok(true) = self.store.blobs().has_verified(expected) {
             return Ok(None);
+        }
+        if let Some((v2, route)) = self.store.v2_parts() {
+            let protected = [route.clone()];
+            return match v2.reserve_budget(self.budget, incoming_bytes, &protected) {
+                Ok(reservation) => {
+                    // Mark cached accounting for refresh on the next admission check so repeated
+                    // writes never drift, while keeping the admission decision atomic under
+                    // `commit.lock`.
+                    drop(reservation.commit(incoming_bytes));
+                    Ok(None)
+                }
+                Err(super::V2StoreError::BudgetExceeded {
+                    current_bytes,
+                    incoming_bytes,
+                    max_bytes,
+                }) => match self.fault_policy {
+                    StoreFaultPolicy::FailOpen => {
+                        Ok(Some(CacheDegradationReason::BudgetExceeded {
+                            current_bytes,
+                            incoming_bytes,
+                            max_bytes,
+                        }))
+                    }
+                    StoreFaultPolicy::Strict => Err(MaintenanceError::BudgetExceeded {
+                        current_bytes,
+                        incoming_bytes,
+                        max_bytes,
+                    }),
+                },
+                Err(error) => {
+                    let maint = v2_error_to_maintenance(error);
+                    match self.fault_policy {
+                        StoreFaultPolicy::FailOpen => Ok(Some(CacheDegradationReason::IoFailure {
+                            operation: "v2 budget admission",
+                            detail: maint.to_string(),
+                        })),
+                        StoreFaultPolicy::Strict => Err(maint),
+                    }
+                }
+            };
         }
         let current_bytes = match measure_store_bytes_if_exists(self.store.root()) {
             Ok(bytes) => bytes,
@@ -833,6 +907,23 @@ pub fn collect_garbage_at(
     budget: StorageBudget,
     now: SystemTime,
 ) -> Result<GcReport, MaintenanceError> {
+    if let Some((v2, route)) = store.v2_parts() {
+        let protected = [route.clone()];
+        return match v2.collect_garbage_with_policy(budget, &protected, now) {
+            Ok(super::V2GcOutcome::Completed(report)) => Ok(GcReport {
+                bytes_before: report.bytes_before,
+                bytes_after: report.bytes_after,
+                generations_removed: report.generations_removed,
+                blobs_removed: report.blobs_removed,
+                tmp_files_removed: report.tmp_files_removed,
+                pinned_generations_preserved: usize::from(report.over_budget_due_to_head),
+                over_budget_due_to_pins: report.over_budget_due_to_head,
+                unreadable_pins: 0,
+            }),
+            Ok(super::V2GcOutcome::DeferredContended) => Ok(GcReport::default()),
+            Err(error) => Err(v2_error_to_maintenance(error)),
+        };
+    }
     let Some(canonical_root) = canonical_existing_root(store.root())? else {
         return Ok(GcReport::default());
     };
@@ -939,7 +1030,11 @@ pub fn maybe_collect_garbage(
     budget: StorageBudget,
     extra_bytes: u64,
 ) -> Option<GcReport> {
-    let current_bytes = measure_store_bytes_if_exists(store.root()).ok()?;
+    let current_bytes = if let Some((v2, _)) = store.v2_parts() {
+        v2.measure_bytes_if_exists().ok()?
+    } else {
+        measure_store_bytes_if_exists(store.root()).ok()?
+    };
     let high_water = budget.gc_high_water_bytes();
     if current_bytes.saturating_add(extra_bytes) < high_water {
         return None;
@@ -1179,7 +1274,7 @@ fn canonical_existing_root(root: &Path) -> Result<Option<PathBuf>, MaintenanceEr
     }
 }
 
-fn check_contained_dir(
+pub(super) fn check_contained_dir(
     path: &Path,
     canonical_root: &Path,
     expected_canonical: &Path,
@@ -1612,7 +1707,7 @@ pub(super) fn is_older_or_equal_age(
     now.duration_since(modified).is_ok_and(|age| age >= min_age)
 }
 
-fn is_valid_shard_name(name: &str) -> bool {
+pub(super) fn is_valid_shard_name(name: &str) -> bool {
     name.len() == SHARD_PREFIX_LEN
         && name
             .bytes()
@@ -1623,7 +1718,7 @@ fn has_extension(name: &str, ext: &str) -> bool {
     strip_extension(name, ext).is_some()
 }
 
-fn strip_extension<'a>(name: &'a str, ext: &str) -> Option<&'a str> {
+pub(super) fn strip_extension<'a>(name: &'a str, ext: &str) -> Option<&'a str> {
     let stem = name.strip_suffix(ext)?;
     stem.strip_suffix('.')
 }
@@ -1656,6 +1751,44 @@ fn classify_io_detail(operation: &'static str, detail: &str) -> CacheDegradation
             operation,
             detail: detail.to_owned(),
         }
+    }
+}
+
+fn v2_error_to_maintenance(error: super::V2StoreError) -> MaintenanceError {
+    match error {
+        super::V2StoreError::UnsafePath { path, detail } => {
+            MaintenanceError::UnsafePath { path, detail }
+        }
+        super::V2StoreError::BlobStore(err) => MaintenanceError::BlobStore(err),
+        super::V2StoreError::BudgetExceeded {
+            current_bytes,
+            incoming_bytes,
+            max_bytes,
+        } => MaintenanceError::BudgetExceeded {
+            current_bytes,
+            incoming_bytes,
+            max_bytes,
+        },
+        super::V2StoreError::ReadOnly { operation, detail } => {
+            MaintenanceError::ReadOnly { operation, detail }
+        }
+        super::V2StoreError::StorageExhausted { operation, detail } => {
+            MaintenanceError::StorageExhausted { operation, detail }
+        }
+        super::V2StoreError::Io {
+            path,
+            operation,
+            detail,
+        } => MaintenanceError::Io {
+            path,
+            operation,
+            detail,
+        },
+        other => MaintenanceError::Io {
+            path: PathBuf::new(),
+            operation: "v2 store",
+            detail: other.to_string(),
+        },
     }
 }
 

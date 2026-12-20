@@ -46,6 +46,7 @@ mod standalone_air;
 #[cfg(feature = "hir-fhir")]
 mod standalone_export;
 mod store_v2;
+mod store_v2_budget;
 mod template_deps;
 mod transport_reuse;
 #[cfg(feature = "hir-fhir")]
@@ -295,11 +296,19 @@ pub use standalone_export::{
     export_standalone_hir_document, export_standalone_hir_to_path, standalone_export_support,
 };
 pub use store_v2::{
-    CommitLockGuard, HeadPointerV2, LIFETIME_LOCK_FILE_NAME, LegacyV1Inspection,
-    LifetimeExclusiveLease, LifetimeSharedLease, STORE_V2_RELATIVE_ROOT, STORE_V2_SCHEMA_VERSION,
-    V2CleanOutcome, V2CleanReport, V2GcOutcome, V2GcReport, V2LockContentionStatus, V2LockProbe,
-    V2MissReason, V2OpenOutcome, V2Snapshot, V2SnapshotOutcome, V2SnapshotView, V2Store,
-    V2StoreError, clean_legacy_v1_store, inspect_legacy_v1_store,
+    BUDGET_STATE_FILE_NAME, CommitLockGuard, HEAD_EXTENSION, HEADS_DIR_NAME, HeadPointerV2,
+    LIFETIME_LOCK_FILE_NAME, LegacyV1Inspection, LifetimeExclusiveLease, LifetimeSharedLease,
+    OUTPUTS_DIR_NAME, ROUTE_AIR, ROUTE_CHECK, ROUTE_CLIF_MIR, ROUTE_DEFAULT, ROUTE_KIR, ROUTE_LIR,
+    ROUTE_RUN, ROUTE_TEST, ROUTE_WASM_BUILD, ROUTE_WASM_EMIT, STORE_V2_RELATIVE_ROOT,
+    STORE_V2_SCHEMA_VERSION, V2CleanOutcome, V2CleanReport, V2GcOutcome, V2GcReport, V2HeadRoute,
+    V2LockContentionStatus, V2LockProbe, V2MissReason, V2OpenOutcome, V2Snapshot,
+    V2SnapshotOutcome, V2SnapshotView, V2Store, V2StoreError, WASM_FRAGMENTS_DIR_NAME,
+    clean_legacy_v1_store, inspect_legacy_v1_store,
+};
+pub use store_v2_budget::{
+    ACCOUNTING_REFRESH_INTERVAL, MAX_TEMP_OVERSHOOT_BYTES_CAP, MAX_TEMP_OVERSHOOT_FRACTION_DENOM,
+    RESERVATION_STALE_AGE, V2BudgetReservation, V2BudgetState, V2PendingReservation, V2RouteUsage,
+    budget_overshoot_limit,
 };
 pub use template_deps::{
     ConcreteArgWitness, ModuleTemplateDeps, PackageTemplateDeps, ProviderTemplateBodies,

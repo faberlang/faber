@@ -350,9 +350,10 @@ fn build_m8_fixture(root: &Path) -> (PathBuf, PathBuf) {
 }
 
 fn find_cached_blob_path(pkg: &Path, source_path: &str) -> PathBuf {
-    let store_root = pkg.join("target/faber/ir/v1");
+    let store_root = pkg.join("target/faber/ir/v2");
     let head: serde_json::Value =
-        serde_json::from_slice(&fs::read(store_root.join("head.json")).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(store_root.join("heads/wasm-emit.json")).unwrap())
+            .unwrap();
     let gen_id = head["generation_id"].as_str().unwrap();
     let gen_json: serde_json::Value = serde_json::from_slice(
         &fs::read(

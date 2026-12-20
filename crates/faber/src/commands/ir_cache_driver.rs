@@ -54,13 +54,13 @@ use radix::program::ir_cache::{
     evaluate_combined_eligibility, evaluate_exact_hit, evaluate_module_transport_reuse,
     extract_all_module_demand_summaries_for_package, load_device_demand_record,
     load_diagnostic_replay_record, load_template_deps_record, load_validated_package_metadata,
-    maybe_collect_garbage, measure_store_bytes_if_exists, plan_device_demand_invalidation,
+    measure_store_bytes_if_exists, plan_device_demand_invalidation,
     publish_validated_package_with_all_metadata, read_reusable_module_blob,
     replay_diagnostics_for_hit,
 };
 use radix::program::ir_cache::{
     CacheControlMode, ImportBindingKind, NormaIdentity, ObservedImport, PackageInputFingerprint,
-    PackageInstanceId, STORE_RELATIVE_ROOT, Sha256Hex, WASM_TARGET_NAME,
+    PackageInstanceId, STORE_V2_RELATIVE_ROOT, Sha256Hex, V2HeadRoute, WASM_TARGET_NAME,
     scan_library_specifiers_in_bytes,
 };
 use radix::program::library::LibraryResolver;
@@ -223,9 +223,22 @@ impl PreparedCacheCapture {
     }
 }
 
-/// Package-local v1 IR cache root (`<package_root>/target/faber/ir/v1`).
+/// Package-local v2 IR cache root (`<package_root>/target/faber/ir/v2`).
+///
+/// All live CLI cache routes share this single store root, `blobs/`, `generations/`, two-lock
+/// contract (`lifetime.lock` + `commit.lock`), and unified budget accounting, isolated by named
+/// per-route heads under `heads/<route>.json`.
 pub(super) fn cache_store_root(package_root: &Path) -> PathBuf {
-    package_root.join(STORE_RELATIVE_ROOT)
+    package_root.join(STORE_V2_RELATIVE_ROOT)
+}
+
+/// Map a Wasm package route kind to its named v2 head route (`wasm-build` or `wasm-emit`).
+pub(super) fn v2_head_route_for_package_route(route: PackageRouteKind) -> V2HeadRoute {
+    match route {
+        PackageRouteKind::Build => V2HeadRoute::wasm_build(),
+        PackageRouteKind::Emit => V2HeadRoute::wasm_emit(),
+        PackageRouteKind::Other => V2HeadRoute::default_route(),
+    }
 }
 
 /// Concrete producer build identity derived from `FABER_BUILD_COMMIT`, if embedded and non-empty.
@@ -234,24 +247,6 @@ pub(super) fn producer_build_identity() -> Option<String> {
         .map(str::trim)
         .filter(|sha| !sha.is_empty())
         .map(|sha| format!("git:{sha}"))
-}
-
-/// Package-local v1 IR cache subtree isolated for `faber check` (`<package_root>/target/faber/ir/v1/check`).
-///
-/// Keeping `check` in its own subtree beside `generations/` and `outputs/` prevents `faber check`
-/// and `faber build`/`emit --target wasm` from clobbering each other's generation head pointer.
-#[cfg(feature = "hir-fhir")]
-pub(super) fn check_cache_store_root(package_root: &Path) -> PathBuf {
-    cache_store_root(package_root).join("check")
-}
-
-/// Package-local v1 IR cache subtree isolated for `faber test` (`<package_root>/target/faber/ir/v1/test`).
-///
-/// Keeping `test` in its own subtree beside `check/`, `generations/`, and `outputs/` ensures
-/// test-mode fingerprints (`include_proba: true`) never clobber `check` or `build`/`emit` heads.
-#[cfg(all(feature = "hir-fhir", feature = "run"))]
-pub(super) fn test_cache_store_root(package_root: &Path) -> PathBuf {
-    cache_store_root(package_root).join("test")
 }
 
 /// Pinned baseline generation metadata backing per-module transport reuse (`#338`).
@@ -625,11 +620,32 @@ pub(super) fn open_baseline_metadata_at(
     supports_rational: bool,
     allow_warning_bearing: bool,
 ) -> Option<PinnedTransportReuseBaseline> {
-    let store = GenerationStore::new(store_root.to_path_buf());
+    open_baseline_metadata_for_route(
+        store_root,
+        v2_head_route_for_package_route(route),
+        package_id,
+        route,
+        policy_digest,
+        supports_rational,
+        allow_warning_bearing,
+    )
+}
+
+#[cfg(feature = "hir-fhir")]
+pub(super) fn open_baseline_metadata_for_route(
+    store_root: &Path,
+    head_route: V2HeadRoute,
+    package_id: &PackageInstanceId,
+    route: PackageRouteKind,
+    policy_digest: &Sha256Hex,
+    supports_rational: bool,
+    allow_warning_bearing: bool,
+) -> Option<PinnedTransportReuseBaseline> {
+    let store = GenerationStore::for_v2_route(store_root.to_path_buf(), head_route);
     let managed = ManagedCache::new(
         store,
         CacheControlMode::Enabled,
-        StorageBudget::default(),
+        faber_cli::package::ir_cache_control::resolve_storage_budget_from_env(),
         StoreFaultPolicy::FailOpen,
     );
     let pinned = match managed.open_pinned_generation() {
@@ -1058,11 +1074,12 @@ pub(super) fn replay_cached_diagnostics_under_policy(
     config: &radix::Config,
     locale_pack: Option<&radix::module::locale::LocalePack>,
 ) -> Result<Option<ReplayedDiagnosticsBundle>, String> {
-    let store = GenerationStore::new(cache_store_root(package_root));
+    let store =
+        GenerationStore::for_v2_route(cache_store_root(package_root), V2HeadRoute::wasm_build());
     let managed = ManagedCache::new(
         store,
         CacheControlMode::Enabled,
-        StorageBudget::default(),
+        faber_cli::package::ir_cache_control::resolve_storage_budget_from_env(),
         StoreFaultPolicy::FailOpen,
     );
     let pinned = match managed.open_pinned_generation() {
@@ -1267,11 +1284,14 @@ fn evaluate_exact_hit_candidate(
     let reuse_request =
         build_reuse_request(true, ctx.target, ctx.route, ctx.package_mode, ctx.caps);
 
-    let store = GenerationStore::new(cache_store_root(&spec.package_root));
+    let store = GenerationStore::for_v2_route(
+        cache_store_root(&spec.package_root),
+        v2_head_route_for_package_route(ctx.route),
+    );
     let managed = ManagedCache::new(
         store,
         CacheControlMode::Enabled,
-        StorageBudget::default(),
+        faber_cli::package::ir_cache_control::resolve_storage_budget_from_env(),
         StoreFaultPolicy::FailOpen,
     );
     let pinned = match managed.open_pinned_generation_metadata() {
@@ -1835,53 +1855,20 @@ fn publish_after_cold_prepare_inner(
         frontend_skip_library_facts: capture.frontend_skip_library_facts.clone(),
     };
 
-    let store = GenerationStore::new(cache_store_root(&capture.spec.package_root));
+    let head_route = v2_head_route_for_package_route(route);
+    let store = GenerationStore::for_v2_route(
+        cache_store_root(&capture.spec.package_root),
+        head_route.clone(),
+    );
     let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
-    let mut output_bytes = super::clean::measure_outputs_bytes_if_exists(store.root()).unwrap_or(0);
-    let mut frag_bytes =
-        super::clean::measure_wasm_fragments_bytes_if_exists(store.root()).unwrap_or(0);
-    let mut extra_bytes = output_bytes.saturating_add(frag_bytes);
-    if ensure_publish_budget(
+    let v2_store = radix::program::ir_cache::V2Store::new(store.root());
+    let incoming_bytes = unique_digest_bytes(
         &store,
-        budget,
-        extra_bytes,
         publish_input.admission.emitted_module_digests.values(),
-    )
-    .is_err()
-    {
-        let incoming_bytes: u64 = publish_input
-            .admission
-            .emitted_module_digests
-            .values()
-            .fold(0u64, |acc, d| acc.saturating_add(d.byte_len));
-        let ir_bytes = measure_store_bytes_if_exists(store.root()).unwrap_or(0);
-        let frag_target = budget
-            .max_bytes
-            .saturating_sub(ir_bytes)
-            .saturating_sub(output_bytes)
-            .saturating_sub(incoming_bytes);
-        if let Ok(trimmed) = super::clean::trim_wasm_fragments_to_budget(store.root(), frag_target)
-        {
-            frag_bytes = trimmed;
-        }
-        let out_target = budget
-            .max_bytes
-            .saturating_sub(ir_bytes)
-            .saturating_sub(frag_bytes)
-            .saturating_sub(incoming_bytes);
-        if let Ok(trimmed) =
-            super::ir_cache_output::trim_outputs_to_budget(store.root(), out_target)
-        {
-            output_bytes = trimmed;
-        }
-        extra_bytes = output_bytes.saturating_add(frag_bytes);
-        ensure_publish_budget(
-            &store,
-            budget,
-            extra_bytes,
-            publish_input.admission.emitted_module_digests.values(),
-        )?;
-    }
+    );
+    let reservation = v2_store
+        .reserve_budget(budget, incoming_bytes, &[head_route])
+        .map_err(|err| err.to_string())?;
     let capture_ctx = InputCaptureContext {
         package: &package_id,
         spec: &capture.spec,
@@ -1912,7 +1899,7 @@ fn publish_after_cold_prepare_inner(
         capture.device_demand.as_ref(),
     )
     .map_err(|err| err.to_string())?;
-    drop(maybe_collect_garbage(&store, budget, extra_bytes));
+    drop(reservation.commit_rescan());
     phase_counts::record_ir_cache_published();
     let (adm_written, adm_deduped, adm_replaced) = match &result.admission_blob_outcome {
         radix::program::ir_cache::BlobPublishOutcome::Published { .. } => (1u64, 0u64, 0u64),
@@ -1940,7 +1927,7 @@ fn publish_after_cold_prepare_inner(
 
 /// Ensure `store` has room for `incoming_digests` under `budget` (accounting for `extra_bytes`
 /// from sibling cache subtrees such as `outputs/`), deduplicating already-present verified blobs
-/// and invoking [`collect_garbage`] once before refusing publication.
+/// and invoking unified GC once before refusing publication.
 #[cfg(feature = "hir-fhir")]
 pub(super) fn ensure_publish_budget<'a>(
     store: &GenerationStore,
@@ -1948,6 +1935,14 @@ pub(super) fn ensure_publish_budget<'a>(
     extra_bytes: u64,
     incoming_digests: impl IntoIterator<Item = &'a PayloadDigest>,
 ) -> Result<(), String> {
+    if let Some((v2, route)) = store.v2_parts() {
+        let incoming = unique_digest_bytes(store, incoming_digests);
+        let reservation = v2
+            .reserve_budget(budget, incoming, &[route.clone()])
+            .map_err(|err| err.to_string())?;
+        drop(reservation.commit_rescan());
+        return Ok(());
+    }
     let mut seen = BTreeSet::new();
     let mut unique_digests = Vec::new();
     let mut raw_incoming_bytes = 0u64;
@@ -1997,6 +1992,21 @@ pub(super) fn ensure_publish_budget<'a>(
         return Err("cache storage budget exceeded".to_owned());
     }
     Ok(())
+}
+
+#[cfg(feature = "hir-fhir")]
+fn unique_digest_bytes<'a>(
+    store: &GenerationStore,
+    incoming_digests: impl IntoIterator<Item = &'a PayloadDigest>,
+) -> u64 {
+    let mut seen = BTreeSet::new();
+    let mut unique = Vec::new();
+    for digest in incoming_digests {
+        if seen.insert(&digest.sha256) {
+            unique.push(digest);
+        }
+    }
+    estimate_new_blob_bytes(store, &unique)
 }
 
 #[cfg(feature = "hir-fhir")]

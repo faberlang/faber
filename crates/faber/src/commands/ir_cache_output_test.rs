@@ -118,7 +118,7 @@ fn output_key_binds_exact_key_emitter_sha_and_all_target_options() {
 #[test]
 fn round_trip_single_wasm_and_companion_browser_bundle_materializes_atomically() {
     let dir = tempfile::tempdir().unwrap();
-    let cache_root = dir.path().join("target/faber/ir/v1");
+    let cache_root = dir.path().join("target/faber/ir/v2");
     let mut opts = base_options();
     opts.browser_glue = true;
     let key = EmittedOutputKey::compute(
@@ -180,7 +180,7 @@ fn round_trip_single_wasm_and_companion_browser_bundle_materializes_atomically()
 #[test]
 fn round_trip_build_files_bundle_materializes_via_emitter_files() {
     let dir = tempfile::tempdir().unwrap();
-    let cache_root = dir.path().join("target/faber/ir/v1");
+    let cache_root = dir.path().join("target/faber/ir/v2");
     let mut opts = base_options();
     opts.verb = "build-files".to_owned();
     opts.files_bundle = true;
@@ -225,7 +225,7 @@ fn round_trip_build_files_bundle_materializes_via_emitter_files() {
 #[test]
 fn missing_or_corrupt_output_blob_fails_closed_and_republish_heals() {
     let dir = tempfile::tempdir().unwrap();
-    let cache_root = dir.path().join("target/faber/ir/v1");
+    let cache_root = dir.path().join("target/faber/ir/v2");
     let key = sample_key();
     let wasm_bytes = b"\0asm\x01\x00\x00\x00valid";
     let record = publish_emitted_output(
@@ -372,7 +372,7 @@ fn invalid_record_paths_digests_and_keys_fail_closed() {
 #[test]
 fn symlinked_index_file_fails_closed() {
     let dir = tempfile::tempdir().unwrap();
-    let cache_root = dir.path().join("target/faber/ir/v1");
+    let cache_root = dir.path().join("target/faber/ir/v2");
     let key = sample_key();
     publish_emitted_output(
         &cache_root,

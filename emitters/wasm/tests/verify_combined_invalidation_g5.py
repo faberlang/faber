@@ -622,7 +622,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
 
         # Verify device_demand_digest is persisted and fail-closed on blob corruption.
         g3_store = g3_pkg / CACHE_REL_ROOT
-        g3_head = json.loads((g3_store / "head.json").read_text(encoding="utf-8"))
+        g3_head = json.loads((g3_store / "heads" / "wasm-build.json").read_text(encoding="utf-8"))
         g3_gen = json.loads(
             (g3_store / "generations" / f"{g3_head['generation_id']}.json").read_text(encoding="utf-8")
         )

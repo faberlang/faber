@@ -21,8 +21,8 @@
 use radix::module::diagnostics::Diagnostic;
 use radix::program::ir_cache::{
     CacheControlMode, GenerationStore, HOST_MIR_PROFILE_PLAIN_HOST, HostMirCache,
-    HostMirCacheContext, ManagedCache, PackageInstanceId, STORE_RELATIVE_ROOT, StorageBudget,
-    StoreFaultPolicy,
+    HostMirCacheContext, ManagedCache, PackageInstanceId, STORE_V2_RELATIVE_ROOT, StoreFaultPolicy,
+    V2HeadRoute,
 };
 use std::ffi::OsString;
 use std::fs;
@@ -84,8 +84,8 @@ fn resolve_producer_build_identity(raw: Option<&str>) -> Option<String> {
 }
 
 /// Resolve package identity and construct an [`OwnedHostMirCacheContext`] backed by
-/// `<package_root>/target/faber/ir/v1`. Fails closed to `None` if discovery, manifest loading,
-/// or build identity fails so uncached compilation proceeds unaffected.
+/// `<package_root>/target/faber/ir/v2` (head `heads/clif-mir.json`). Fails closed to `None` if
+/// discovery, manifest loading, or build identity fails so uncached compilation proceeds unaffected.
 fn build_owned_host_mir_cache_context(input_path: &Path) -> Option<OwnedHostMirCacheContext> {
     let producer_build_identity =
         resolve_producer_build_identity(option_env!("FABER_BUILD_COMMIT"))?;
@@ -112,12 +112,13 @@ fn build_owned_host_mir_cache_context(input_path: &Path) -> Option<OwnedHostMirC
         )
     };
     let package = PackageInstanceId::new(&name, &version, "root").ok()?;
-    let store_root = spec.package_root.join(STORE_RELATIVE_ROOT);
-    let store = GenerationStore::new(store_root);
+    let store_root = spec.package_root.join(STORE_V2_RELATIVE_ROOT);
+    let store = GenerationStore::for_v2_route(store_root, V2HeadRoute::clif_mir());
+    let budget = super::ir_cache_control::resolve_storage_budget_from_env();
     let managed = ManagedCache::new(
         store,
         CacheControlMode::Enabled,
-        StorageBudget::default(),
+        budget,
         StoreFaultPolicy::FailOpen,
     );
     Some(OwnedHostMirCacheContext {

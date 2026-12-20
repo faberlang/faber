@@ -28,9 +28,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use radix::program::ir_cache::{
-    BLOB_EXTENSION, BLOBS_DIR_NAME, BlobReadOutcome, BlobStore, GenerationStore, PackageRouteKind,
-    PayloadDigest, PayloadEncoding, Sha256Hex, StorageBudget, collect_garbage,
-    measure_store_bytes_if_exists,
+    BLOB_EXTENSION, BLOBS_DIR_NAME, BlobReadOutcome, BlobStore, PackageRouteKind, PayloadDigest,
+    PayloadEncoding, Sha256Hex, V2HeadRoute, V2Store,
 };
 use serde::{Deserialize, Serialize};
 
@@ -502,86 +501,15 @@ pub(super) fn publish_emitted_output(
         incoming_bytes = incoming_bytes.saturating_add(bundle.len() as u64);
     }
     let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
-    let ir_bytes = measure_store_bytes_if_exists(cache_root).map_err(|err| err.to_string())?;
-    let mut out_bytes =
-        super::clean::measure_outputs_bytes_if_exists(cache_root).map_err(|err| err.to_string())?;
-    let mut frag_bytes =
-        super::clean::measure_wasm_fragments_bytes_if_exists(cache_root).unwrap_or(0);
-    if ir_bytes
-        .saturating_add(out_bytes)
-        .saturating_add(frag_bytes)
-        .saturating_add(incoming_bytes)
-        > budget.max_bytes
-    {
-        let store = GenerationStore::new(cache_root);
-        let gc_target = budget
-            .max_bytes
-            .saturating_sub(out_bytes)
-            .saturating_sub(frag_bytes)
-            .saturating_sub(incoming_bytes);
-        let mut ir_after =
-            collect_garbage(&store, StorageBudget::new(gc_target, budget.stale_tmp_age))
-                .map_or(ir_bytes, |report| report.bytes_after);
-        if ir_after
-            .saturating_add(out_bytes)
-            .saturating_add(frag_bytes)
-            .saturating_add(incoming_bytes)
-            > budget.max_bytes
-        {
-            let target_outputs = budget
-                .max_bytes
-                .saturating_sub(ir_after)
-                .saturating_sub(frag_bytes)
-                .saturating_sub(incoming_bytes);
-            if let Ok(trimmed) = trim_outputs_to_budget(cache_root, target_outputs) {
-                out_bytes = trimmed;
-            }
-        }
-        if ir_after
-            .saturating_add(out_bytes)
-            .saturating_add(frag_bytes)
-            .saturating_add(incoming_bytes)
-            > budget.max_bytes
-        {
-            let target_frags = budget
-                .max_bytes
-                .saturating_sub(ir_after)
-                .saturating_sub(out_bytes)
-                .saturating_sub(incoming_bytes);
-            if let Ok(trimmed) =
-                super::clean::trim_wasm_fragments_to_budget(cache_root, target_frags)
-            {
-                frag_bytes = trimmed;
-            }
-        }
-        if ir_after
-            .saturating_add(out_bytes)
-            .saturating_add(frag_bytes)
-            .saturating_add(incoming_bytes)
-            > budget.max_bytes
-        {
-            // Retry IR GC once with the newly freed sibling headroom.
-            let retry_target = budget
-                .max_bytes
-                .saturating_sub(out_bytes)
-                .saturating_sub(frag_bytes)
-                .saturating_sub(incoming_bytes);
-            if let Ok(report) = collect_garbage(
-                &store,
-                StorageBudget::new(retry_target, budget.stale_tmp_age),
-            ) {
-                ir_after = report.bytes_after;
-            }
-        }
-        if ir_after
-            .saturating_add(out_bytes)
-            .saturating_add(frag_bytes)
-            .saturating_add(incoming_bytes)
-            > budget.max_bytes
-        {
-            return Err("cache storage budget exceeded".to_owned());
-        }
-    }
+    let protected_route = match key.options.route {
+        PackageRouteKind::Build => V2HeadRoute::wasm_build(),
+        PackageRouteKind::Emit => V2HeadRoute::wasm_emit(),
+        PackageRouteKind::Other => V2HeadRoute::default_route(),
+    };
+    let v2_store = V2Store::new(cache_root);
+    let reservation = v2_store
+        .reserve_budget(budget, incoming_bytes, &[protected_route])
+        .map_err(|err| err.to_string())?;
 
     let blob_store = BlobStore::new(&outputs_root);
     let mut file_records = Vec::with_capacity(files.len());
@@ -628,6 +556,7 @@ pub(super) fn publish_emitted_output(
         .map_err(|err| format!("cannot serialize emitted output index: {err}"))?;
 
     write_index_atomically(&outputs_root, &key.digest, &pointer_json)?;
+    drop(reservation.commit_rescan());
     Ok(record)
 }
 
@@ -635,6 +564,7 @@ pub(super) fn publish_emitted_output(
 /// `<cache_root>/outputs` until total `outputs/` bytes are at or below `max_bytes`.
 ///
 /// Symlinks and unexpected files are never followed or removed. Returns the remaining byte count.
+#[cfg(test)]
 pub(super) fn trim_outputs_to_budget(cache_root: &Path, max_bytes: u64) -> Result<u64, String> {
     let outputs_root = outputs_store_root(cache_root);
     let canonical_root = match fs::canonicalize(&outputs_root) {
@@ -746,6 +676,7 @@ pub(super) fn trim_outputs_to_budget(cache_root: &Path, max_bytes: u64) -> Resul
     Ok(total_bytes)
 }
 
+#[cfg(test)]
 struct OutputIndexEntry {
     path: PathBuf,
     byte_len: u64,
@@ -753,6 +684,7 @@ struct OutputIndexEntry {
     referenced_digests: BTreeSet<String>,
 }
 
+#[cfg(test)]
 struct OutputBlobEntry {
     digest_hex: String,
     path: PathBuf,
@@ -760,6 +692,7 @@ struct OutputBlobEntry {
     modified: std::time::SystemTime,
 }
 
+#[cfg(test)]
 fn collect_output_index_entries(
     index_dir: &Path,
     canonical_root: &Path,
@@ -820,6 +753,7 @@ fn collect_output_index_entries(
     Ok(entries)
 }
 
+#[cfg(test)]
 fn collect_output_blob_entries(
     blobs_dir: &Path,
     canonical_root: &Path,
@@ -889,6 +823,7 @@ fn collect_output_blob_entries(
     Ok((blobs, shards))
 }
 
+#[cfg(test)]
 fn measure_flat_regular_bytes(dir: &Path, canonical_root: &Path) -> Result<u64, String> {
     let mut total = 0u64;
     let read_dir = fs::read_dir(dir).map_err(|err| format!("read `{}`: {err}", dir.display()))?;
@@ -913,6 +848,7 @@ fn measure_flat_regular_bytes(dir: &Path, canonical_root: &Path) -> Result<u64, 
     Ok(total)
 }
 
+#[cfg(test)]
 fn remove_output_regular_file(path: &Path) -> Result<bool, String> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,

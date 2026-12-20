@@ -607,7 +607,10 @@ fn try_serve_exact_hit_checks_metadata_before_reading_module_blobs() {
     .expect("cold publish succeeds");
 
     // Corrupt the cached module blob (NOT the admission record blob).
-    let store = GenerationStore::new(cache_store_root(&pkg));
+    let store = GenerationStore::for_v2_route(
+        cache_store_root(&pkg),
+        radix::program::ir_cache::V2HeadRoute::wasm_build(),
+    );
     let main_digest = capture.modules[0]
         .expected_digest
         .as_ref()
@@ -907,7 +910,10 @@ fn warning_bearing_driver_differential_locales_deny_warnings_and_fail_closed() {
     // Restore original source, then corrupt the diagnostic replay blob -> fail-closed miss.
     write_warning_diamond_package(&pkg, 0, "");
     assert!(matches!(try_serve_exact_hit(&ctx), ExactHitLookup::Hit(_)));
-    let store = GenerationStore::new(cache_store_root(&pkg));
+    let store = GenerationStore::for_v2_route(
+        cache_store_root(&pkg),
+        radix::program::ir_cache::V2HeadRoute::wasm_build(),
+    );
     let pinned = store.open_pinned_generation().unwrap().unwrap();
     let meta = load_validated_package_metadata(&pinned).unwrap();
     let replay_digest = meta
@@ -1205,7 +1211,10 @@ fn comptime_reads_fail_closed_gates_and_invalidation_plan() {
     )
     .expect("comptime chain publish should succeed");
 
-    let store = GenerationStore::new(cache_store_root(&pkg));
+    let store = GenerationStore::for_v2_route(
+        cache_store_root(&pkg),
+        radix::program::ir_cache::V2HeadRoute::wasm_build(),
+    );
     let pinned = store.open_pinned_generation().unwrap().unwrap();
     let meta = load_validated_package_metadata(&pinned).unwrap();
     let fold_entry = meta
@@ -1424,7 +1433,10 @@ fn template_deps_driver_persists_verifies_and_fails_closed_on_corruption() {
     };
     assert!(matches!(try_serve_exact_hit(&ctx), ExactHitLookup::Hit(_)));
 
-    let store = GenerationStore::new(cache_store_root(&pkg));
+    let store = GenerationStore::for_v2_route(
+        cache_store_root(&pkg),
+        radix::program::ir_cache::V2HeadRoute::wasm_build(),
+    );
     let pinned = store.open_pinned_generation().unwrap().unwrap();
     let meta = load_validated_package_metadata(&pinned).unwrap();
     let deps_digest = meta
@@ -1641,7 +1653,10 @@ fn device_demand_driver_persists_hits_and_fails_closed_on_policy_and_corruption(
         ExactHitLookup::Miss { .. }
     ));
 
-    let store = GenerationStore::new(cache_store_root(&pkg));
+    let store = GenerationStore::for_v2_route(
+        cache_store_root(&pkg),
+        radix::program::ir_cache::V2HeadRoute::wasm_build(),
+    );
     let pinned = store.open_pinned_generation().unwrap().unwrap();
     let meta = load_validated_package_metadata(&pinned).unwrap();
     let demand_digest = meta

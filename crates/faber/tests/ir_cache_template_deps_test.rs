@@ -231,7 +231,10 @@ functio ordinary_add(numerus a, numerus b) → numerus {
         "expected initial publish: {c1}"
     );
     {
-        let store = radix::program::ir_cache::GenerationStore::new(pkg.join("target/faber/ir/v1"));
+        let store = radix::program::ir_cache::GenerationStore::for_v2_route(
+            pkg.join("target/faber/ir/v2"),
+            radix::program::ir_cache::V2HeadRoute::wasm_emit(),
+        );
         let pinned = store.open_pinned_generation().unwrap().unwrap();
         let meta = radix::program::ir_cache::load_validated_package_metadata(&pinned).unwrap();
         let td =
@@ -447,8 +450,11 @@ fn computed_struct_key_and_conservative_miss_force_cold_path_with_zero_false_hit
 
     // 2. Replace persisted template deps blob with a ConservativeMiss snapshot (computed struct
     //    key). Both blob integrity mismatch and ConservativeMiss force the cold path cleanly.
-    let store_root = pkg.join("target/faber/ir/v1");
-    let store = GenerationStore::new(store_root.clone());
+    let store_root = pkg.join("target/faber/ir/v2");
+    let store = GenerationStore::for_v2_route(
+        store_root.clone(),
+        radix::program::ir_cache::V2HeadRoute::wasm_emit(),
+    );
     let pinned = store.open_pinned_generation().unwrap().unwrap();
     let meta = load_validated_package_metadata(&pinned).unwrap();
     let deps_digest = meta
@@ -572,7 +578,10 @@ functio ordinary_count() → numerus {
     // re-emitting cleanly at the wire level because `radix-hir-fhir` embeds imported struct
     // field defaults verbatim inside each importer's `FileInterface` table.
     {
-        let store = radix::program::ir_cache::GenerationStore::new(pkg.join("target/faber/ir/v1"));
+        let store = radix::program::ir_cache::GenerationStore::for_v2_route(
+            pkg.join("target/faber/ir/v2"),
+            radix::program::ir_cache::V2HeadRoute::wasm_emit(),
+        );
         let pinned = store.open_pinned_generation().unwrap().unwrap();
         let meta = radix::program::ir_cache::load_validated_package_metadata(&pinned).unwrap();
         let td =

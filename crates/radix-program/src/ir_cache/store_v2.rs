@@ -5,14 +5,21 @@
 //! v2 operations never mutate v1 — alternating old and new compiler invocations against the same
 //! checkout cannot corrupt either store.
 //!
-//! # On-disk layout (no `pins/` directory)
+//! # On-disk layout (no `pins/` directory, no nested `check/` or `test/` stores)
 //!
 //! - `lifetime.lock`: stable advisory lockfile, never unlinked or recreated while live.
 //! - `commit.lock`: stable advisory lockfile, never unlinked or recreated while live.
 //! - `blobs/` and `tmp/`: immutable content-addressed blobs and same-filesystem staging (shared
 //!   implementation with [`BlobStore`]).
 //! - `generations/<generation_id>.json`: immutable verified [`GenerationManifest`] files.
-//! - `head.json`: versioned [`HeadPointerV2`] stamped with [`STORE_V2_SCHEMA_VERSION`] (`2`).
+//! - `heads/<route>.json`: versioned per-route [`HeadPointerV2`] files stamped with
+//!   [`STORE_V2_SCHEMA_VERSION`] (`2`). Every CLI consumer (`wasm-build`, `wasm-emit`, `check`,
+//!   `test`, `run`, `clif-mir`, `air`, `lir`, `kir`) owns one named head while sharing `blobs/`,
+//!   `generations/`, locks, and unified budget accounting.
+//! - `outputs/`: emitted artifact blobs, index pointers, and staging (covered by unified GC).
+//! - `wasm-fragments/`: emitter-scoped Wasm L3 fragments (covered by unified GC).
+//! - `budget-state.json`: lightweight cached byte accounting, active reservations, and route LRU
+//!   timestamps (updated only on writes/reservations/GC — never read or written on warm reads).
 //!
 //! Pure v2 reads acquire `lifetime.lock` shared via a read-only file handle and perform **zero
 //! disk writes** — no `pins/*.json` creation, no temp files, no `sync_all`, no rename, and no
@@ -80,18 +87,19 @@ use super::generation_store::{
     read_contained_regular_utf8, same_file_identity, sync_dir_best_effort, validate_manifest_full,
     verify_staged_descriptor,
 };
-use super::maintenance::{
-    BlobFileEntry, FileEntry, GenerationFileEntry, inspect_contained_regular_file,
-    is_older_or_equal_age, remove_regular_file_if_present, scan_blobs_dir, scan_generations_dir,
-    scan_tmp_dir,
+use super::maintenance::{BlobFileEntry, is_older_or_equal_age};
+use super::store_v2_budget::{
+    V2BudgetReservation, V2BudgetState, V2PendingReservation, collect_head_manifest_map,
+    head_route_sort_key, read_budget_state_file, remove_dir_if_empty, remove_file_checked,
+    scan_heads_dir, scan_v2_store_entries, system_time_to_ms, write_budget_state_file,
 };
 use super::{
     ArtifactTier, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore, BlobStoreError,
     BlobVerifyOutcome, COMMIT_LOCK_FILE_NAME, CleanReport, CommitOutcome, CommitResult,
     GENERATIONS_DIR_NAME, GenerationId, GenerationManifest, GenerationStore, GenerationStoreError,
-    HEAD_FILE_NAME, LogicalModuleId, MaintenanceError, MergeConflictPolicy, ModuleArtifactRecord,
-    PayloadDigest, PayloadEncoding, STORE_RELATIVE_ROOT, StorageBudget, StoreContractError,
-    TMP_DIR_NAME, clean_store, measure_store_bytes_if_exists,
+    LogicalModuleId, MaintenanceError, MergeConflictPolicy, ModuleArtifactRecord, PayloadDigest,
+    PayloadEncoding, STORE_RELATIVE_ROOT, StorageBudget, StoreContractError, TMP_DIR_NAME,
+    clean_store, measure_store_bytes_if_exists,
 };
 
 /// Schema version of the v2 IR cache store namespace and head pointer contract.
@@ -108,12 +116,174 @@ pub const STORE_V2_RELATIVE_ROOT: &str = "target/faber/ir/v2";
 /// Never unlinked or recreated while live.
 pub const LIFETIME_LOCK_FILE_NAME: &str = "lifetime.lock";
 
+/// Directory under the v2 cache root holding named per-route head pointers (`heads/<route>.json`).
+pub const HEADS_DIR_NAME: &str = "heads";
+
+/// Filename extension appended to named per-route head pointer files.
+pub const HEAD_EXTENSION: &str = "json";
+
+/// Directory under the v2 cache root holding emitted artifact blobs, index entries, and staging.
+pub const OUTPUTS_DIR_NAME: &str = "outputs";
+
+/// Directory under the v2 cache root holding emitter-scoped Wasm L3 fragments.
+pub const WASM_FRAGMENTS_DIR_NAME: &str = "wasm-fragments";
+
+/// Filename of the lightweight cached byte-accounting and reservation ledger under the v2 root.
+pub const BUDGET_STATE_FILE_NAME: &str = "budget-state.json";
+
+/// Default route slug used by unparameterized [`V2Store`] methods (`heads/default.json`).
+pub const ROUTE_DEFAULT: &str = "default";
+/// Route slug for `faber build -t wasm` (`heads/wasm-build.json`).
+pub const ROUTE_WASM_BUILD: &str = "wasm-build";
+/// Route slug for `faber emit -t wasm` (`heads/wasm-emit.json`).
+pub const ROUTE_WASM_EMIT: &str = "wasm-emit";
+/// Route slug for `faber check` (`heads/check.json`).
+pub const ROUTE_CHECK: &str = "check";
+/// Route slug for `faber test` (`heads/test.json`).
+pub const ROUTE_TEST: &str = "test";
+/// Route slug for `faber run` (`heads/run.json`).
+pub const ROUTE_RUN: &str = "run";
+/// Route slug for `faber build -t clif` (`heads/clif-mir.json`).
+pub const ROUTE_CLIF_MIR: &str = "clif-mir";
+/// Route slug for `faber emit -t air` (`heads/air.json`).
+pub const ROUTE_AIR: &str = "air";
+/// Route slug for `faber emit -t lir` (`heads/lir.json`).
+pub const ROUTE_LIR: &str = "lir";
+/// Route slug for `faber emit -t kir` (`heads/kir.json`).
+pub const ROUTE_KIR: &str = "kir";
+
+const MAX_ROUTE_SLUG_LEN: usize = 64;
 const MAX_COMMIT_RETRIES: usize = 64;
 const LOCK_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 const LOCK_INITIAL_BACKOFF: Duration = Duration::from_micros(100);
 const LOCK_MAX_BACKOFF: Duration = Duration::from_millis(10);
 const RETRY_INITIAL_BACKOFF: Duration = Duration::from_micros(100);
 const RETRY_MAX_BACKOFF: Duration = Duration::from_millis(5);
+
+/// Validated route identifier naming one per-route head pointer under `<v2_root>/heads/<route>.json`.
+///
+/// A named head only locates a candidate generation for a consumer route; callers must still
+/// revalidate full route, target, policy, producer, and input identities before accepting a hit.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct V2HeadRoute(String);
+
+impl V2HeadRoute {
+    /// Validate and construct a [`V2HeadRoute`] slug.
+    ///
+    /// Allowed characters: ASCII lowercase letters, digits, `-`, and `_` (length `1..=64`).
+    /// Must start and end with an ASCII lowercase letter or digit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreContractError::InvalidIdentity`] if `slug` violates route naming rules.
+    pub fn new(slug: &str) -> Result<Self, StoreContractError> {
+        validate_route_slug(slug)?;
+        Ok(Self(slug.to_owned()))
+    }
+
+    /// Return the default route (`"default"`).
+    #[must_use]
+    pub fn default_route() -> Self {
+        Self(ROUTE_DEFAULT.to_owned())
+    }
+
+    /// Return the route for `faber build -t wasm` (`"wasm-build"`).
+    #[must_use]
+    pub fn wasm_build() -> Self {
+        Self(ROUTE_WASM_BUILD.to_owned())
+    }
+
+    /// Return the route for `faber emit -t wasm` (`"wasm-emit"`).
+    #[must_use]
+    pub fn wasm_emit() -> Self {
+        Self(ROUTE_WASM_EMIT.to_owned())
+    }
+
+    /// Return the route for `faber check` (`"check"`).
+    #[must_use]
+    pub fn check() -> Self {
+        Self(ROUTE_CHECK.to_owned())
+    }
+
+    /// Return the route for `faber test` (`"test"`).
+    #[must_use]
+    pub fn test() -> Self {
+        Self(ROUTE_TEST.to_owned())
+    }
+
+    /// Return the route for `faber run` (`"run"`).
+    #[must_use]
+    pub fn run() -> Self {
+        Self(ROUTE_RUN.to_owned())
+    }
+
+    /// Return the route for `faber build -t clif` (`"clif-mir"`).
+    #[must_use]
+    pub fn clif_mir() -> Self {
+        Self(ROUTE_CLIF_MIR.to_owned())
+    }
+
+    /// Return the route for `faber emit -t air` (`"air"`).
+    #[must_use]
+    pub fn air() -> Self {
+        Self(ROUTE_AIR.to_owned())
+    }
+
+    /// Return the route for `faber emit -t lir` (`"lir"`).
+    #[must_use]
+    pub fn lir() -> Self {
+        Self(ROUTE_LIR.to_owned())
+    }
+
+    /// Return the route for `faber emit -t kir` (`"kir"`).
+    #[must_use]
+    pub fn kir() -> Self {
+        Self(ROUTE_KIR.to_owned())
+    }
+
+    /// Borrow the validated route slug.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Return the head pointer filename (`<route>.json`).
+    #[must_use]
+    pub fn file_name(&self) -> String {
+        format!("{}.{HEAD_EXTENSION}", self.0)
+    }
+}
+
+impl fmt::Display for V2HeadRoute {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn validate_route_slug(slug: &str) -> Result<(), StoreContractError> {
+    if slug.is_empty() || slug.len() > MAX_ROUTE_SLUG_LEN {
+        return Err(StoreContractError::InvalidIdentity {
+            field: "head_v2.route",
+            detail: format!("route slug length must be in 1..={MAX_ROUTE_SLUG_LEN}"),
+        });
+    }
+    let bytes = slug.as_bytes();
+    let is_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    let is_body = |b: u8| is_alnum(b) || b == b'-' || b == b'_';
+    if !is_alnum(bytes[0])
+        || !is_alnum(bytes[bytes.len() - 1])
+        || !bytes.iter().copied().all(is_body)
+    {
+        return Err(StoreContractError::InvalidIdentity {
+            field: "head_v2.route",
+            detail: format!(
+                "route slug `{slug}` must use lowercase ASCII [a-z0-9_-] and start/end with [a-z0-9]"
+            ),
+        });
+    }
+    Ok(())
+}
 
 /// Atomically swapped v2 head pointer stamped with [`STORE_V2_SCHEMA_VERSION`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,10 +295,14 @@ pub struct HeadPointerV2 {
     pub sequence: u64,
     /// Content-addressed identifier of the currently published [`GenerationManifest`].
     pub generation_id: GenerationId,
+    /// Optional validated route slug verifying the head file matches its `heads/<route>.json`
+    /// location. When absent (for compatibility with v2.0 head JSON), location alone is checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
 }
 
 impl HeadPointerV2 {
-    /// Validate schema version, sequence number, and generation identifier.
+    /// Validate schema version, sequence number, generation identifier, and optional route slug.
     ///
     /// # Errors
     ///
@@ -144,6 +318,9 @@ impl HeadPointerV2 {
             return Err(StoreContractError::InvalidManifest {
                 detail: "v2 head pointer sequence must be >= 1".to_owned(),
             });
+        }
+        if let Some(route) = self.route.as_deref() {
+            validate_route_slug(route)?;
         }
         self.generation_id.validate("head_v2.generation_id")
     }
@@ -421,12 +598,18 @@ impl<'a> V2SnapshotOutcome<'a> {
 #[derive(Debug)]
 pub struct V2Snapshot {
     lifetime_lease: LifetimeSharedLease,
+    route: V2HeadRoute,
     sequence: u64,
     manifest: GenerationManifest,
     blobs: BlobStore,
 }
 
 impl V2Snapshot {
+    /// Return the named route head from which this snapshot was opened.
+    pub fn route(&self) -> &V2HeadRoute {
+        &self.route
+    }
+
     /// Return the pinned generation identifier.
     pub fn generation_id(&self) -> &GenerationId {
         &self.manifest.generation_id
@@ -471,12 +654,18 @@ impl V2Snapshot {
 #[derive(Debug)]
 pub struct V2SnapshotView<'a> {
     _lifetime_lease: &'a LifetimeSharedLease,
+    route: V2HeadRoute,
     sequence: u64,
     manifest: GenerationManifest,
     blobs: BlobStore,
 }
 
 impl V2SnapshotView<'_> {
+    /// Return the named route head from which this snapshot view was opened.
+    pub fn route(&self) -> &V2HeadRoute {
+        &self.route
+    }
+
     /// Return the generation identifier.
     pub fn generation_id(&self) -> &GenerationId {
         &self.manifest.generation_id
@@ -515,13 +704,22 @@ pub struct V2GcReport {
     pub bytes_before: u64,
     /// Remaining store bytes across cache-owned files after collection.
     pub bytes_after: u64,
+    /// Number of inactive named route heads evicted as atomic units.
+    pub heads_evicted: usize,
     /// Number of unreferenced generation manifests removed.
     pub generations_removed: usize,
     /// Number of unreferenced payload blobs removed.
     pub blobs_removed: usize,
-    /// Number of abandoned staging files removed from `tmp/`.
+    /// Number of emitted output files (index pointers or blobs) removed.
+    pub outputs_removed: usize,
+    /// Number of Wasm L3 fragment files removed.
+    pub fragments_removed: usize,
+    /// Number of abandoned staging files removed from `tmp/` and `outputs/tmp/`.
     pub tmp_files_removed: usize,
-    /// Whether `bytes_after` still exceeds [`StorageBudget::max_bytes`] due to the live head.
+    /// Active uncommitted reserved bytes counted toward the budget during this pass.
+    pub pending_reserved_bytes: u64,
+    /// Whether `bytes_after + pending_reserved_bytes` still exceeds [`StorageBudget::max_bytes`]
+    /// due to protected head(s) or reservations.
     pub over_budget_due_to_head: bool,
 }
 
@@ -541,13 +739,19 @@ pub struct V2CleanReport {
     pub bytes_before: u64,
     /// Remaining store bytes across cache-owned files after cleaning.
     pub bytes_after: u64,
-    /// Whether `head.json` was removed.
+    /// Whether at least one head pointer file was removed.
     pub head_removed: bool,
+    /// Number of named per-route head pointer files removed.
+    pub heads_removed: usize,
     /// Number of generation manifests removed.
     pub generations_removed: usize,
     /// Number of payload blobs removed.
     pub blobs_removed: usize,
-    /// Number of abandoned staging files removed from `tmp/`.
+    /// Number of emitted output files (index pointers or blobs) removed.
+    pub outputs_removed: usize,
+    /// Number of Wasm L3 fragment files removed.
+    pub fragments_removed: usize,
+    /// Number of abandoned staging files removed from `tmp/` and `outputs/tmp/`.
     pub tmp_files_removed: usize,
 }
 
@@ -628,6 +832,29 @@ pub enum V2StoreError {
         /// Staging directory where allocation failed.
         dir: PathBuf,
     },
+    /// Writing or admitting a payload would exceed [`StorageBudget::max_bytes`].
+    BudgetExceeded {
+        /// Effective used bytes (measured + active reservations) before admission.
+        current_bytes: u64,
+        /// Incoming payload byte estimate.
+        incoming_bytes: u64,
+        /// Configured byte ceiling.
+        max_bytes: u64,
+    },
+    /// Store root or injected fault reported a read-only filesystem or denied write access.
+    ReadOnly {
+        /// Short operation label.
+        operation: &'static str,
+        /// Error detail.
+        detail: String,
+    },
+    /// Store root or injected fault reported exhausted storage capacity.
+    StorageExhausted {
+        /// Short operation label.
+        operation: &'static str,
+        /// Error detail.
+        detail: String,
+    },
     /// Underlying filesystem I/O failure.
     Io {
         /// Path associated with the failed operation.
@@ -640,7 +867,7 @@ pub enum V2StoreError {
 }
 
 impl V2StoreError {
-    fn io(path: impl Into<PathBuf>, operation: &'static str, error: &io::Error) -> Self {
+    pub(super) fn io(path: impl Into<PathBuf>, operation: &'static str, error: &io::Error) -> Self {
         Self::Io {
             path: path.into(),
             operation,
@@ -648,7 +875,7 @@ impl V2StoreError {
         }
     }
 
-    fn from_generation_error(error: GenerationStoreError) -> Self {
+    pub(super) fn from_generation_error(error: GenerationStoreError) -> Self {
         match error {
             GenerationStoreError::InvalidContract(err) => Self::InvalidContract(err),
             GenerationStoreError::BlobStore(err) => Self::BlobStore(err),
@@ -685,18 +912,26 @@ impl V2StoreError {
         }
     }
 
-    fn from_maintenance_error(error: MaintenanceError) -> Self {
+    pub(super) fn from_maintenance_error(error: MaintenanceError) -> Self {
         match error {
             MaintenanceError::GenerationStore(err) => Self::from_generation_error(err),
             MaintenanceError::BlobStore(err) => Self::BlobStore(err),
             MaintenanceError::UnsafePath { path, detail } => Self::UnsafePath { path, detail },
-            MaintenanceError::BudgetExceeded { .. }
-            | MaintenanceError::ReadOnly { .. }
-            | MaintenanceError::StorageExhausted { .. } => Self::Io {
-                path: PathBuf::new(),
-                operation: "v2 maintenance",
-                detail: error.to_string(),
+            MaintenanceError::BudgetExceeded {
+                current_bytes,
+                incoming_bytes,
+                max_bytes,
+            } => Self::BudgetExceeded {
+                current_bytes,
+                incoming_bytes,
+                max_bytes,
             },
+            MaintenanceError::ReadOnly { operation, detail } => {
+                Self::ReadOnly { operation, detail }
+            }
+            MaintenanceError::StorageExhausted { operation, detail } => {
+                Self::StorageExhausted { operation, detail }
+            }
             MaintenanceError::Io {
                 path,
                 operation,
@@ -767,6 +1002,20 @@ impl fmt::Display for V2StoreError {
                 "failed to allocate unique v2 staging file in `{}`",
                 dir.display()
             ),
+            Self::BudgetExceeded {
+                current_bytes,
+                incoming_bytes,
+                max_bytes,
+            } => write!(
+                f,
+                "v2 cache budget exceeded: {current_bytes} + {incoming_bytes} > {max_bytes} bytes"
+            ),
+            Self::ReadOnly { operation, detail } => {
+                write!(f, "v2 cache read-only during {operation}: {detail}")
+            }
+            Self::StorageExhausted { operation, detail } => {
+                write!(f, "v2 cache storage exhausted during {operation}: {detail}")
+            }
             Self::Io {
                 path,
                 operation,
@@ -819,9 +1068,34 @@ impl V2Store {
         self.root.join(GENERATIONS_DIR_NAME)
     }
 
-    /// Return the `<v2_root>/head.json` pointer file path.
+    /// Return the `<v2_root>/heads` directory path holding named per-route head pointers.
+    pub fn heads_dir(&self) -> PathBuf {
+        self.root.join(HEADS_DIR_NAME)
+    }
+
+    /// Return the `<v2_root>/heads/<route>.json` pointer file path for `route`.
+    pub fn head_path_for(&self, route: &V2HeadRoute) -> PathBuf {
+        self.heads_dir().join(route.file_name())
+    }
+
+    /// Return the default route head pointer path (`<v2_root>/heads/default.json`).
     pub fn head_path(&self) -> PathBuf {
-        self.root.join(HEAD_FILE_NAME)
+        self.head_path_for(&V2HeadRoute::default_route())
+    }
+
+    /// Return the `<v2_root>/outputs` directory path.
+    pub fn outputs_dir(&self) -> PathBuf {
+        self.root.join(OUTPUTS_DIR_NAME)
+    }
+
+    /// Return the `<v2_root>/wasm-fragments` directory path.
+    pub fn wasm_fragments_dir(&self) -> PathBuf {
+        self.root.join(WASM_FRAGMENTS_DIR_NAME)
+    }
+
+    /// Return the `<v2_root>/budget-state.json` cached accounting ledger path.
+    pub fn budget_state_path(&self) -> PathBuf {
+        self.root.join(BUDGET_STATE_FILE_NAME)
     }
 
     /// Return the `<v2_root>/lifetime.lock` advisory lockfile path.
@@ -1069,14 +1343,29 @@ impl V2Store {
         self.publish_blob_bytes(bytes, encoding)
     }
 
-    /// Read and validate the current [`HeadPointerV2`] if present (zero disk writes).
+    /// Read and validate the current [`HeadPointerV2`] for the default route (`heads/default.json`)
+    /// with zero disk writes.
     ///
     /// # Errors
     ///
-    /// Returns [`V2StoreError`] if `head.json` is unsafe, malformed, uses an unsupported schema
-    /// version (including v1), or encounters an unexpected I/O error.
+    /// Returns [`V2StoreError`] if the head pointer is unsafe, malformed, uses an unsupported
+    /// schema version (including v1), or encounters an unexpected I/O error.
     pub fn read_head(&self) -> Result<Option<HeadPointerV2>, V2StoreError> {
-        match self.read_head_state()? {
+        self.read_head_for(&V2HeadRoute::default_route())
+    }
+
+    /// Read and validate the current [`HeadPointerV2`] for `route` (`heads/<route>.json`) with
+    /// zero disk writes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] if the head pointer is unsafe, malformed, mismatches `route`, uses
+    /// an unsupported schema version (including v1), or encounters an unexpected I/O error.
+    pub fn read_head_for(
+        &self,
+        route: &V2HeadRoute,
+    ) -> Result<Option<HeadPointerV2>, V2StoreError> {
+        match self.read_head_state_for(route)? {
             HeadV2State::Present(head) => Ok(Some(head)),
             HeadV2State::Missing => Ok(None),
             HeadV2State::Invalid(detail) => Err(V2StoreError::InvalidContract(
@@ -1084,6 +1373,40 @@ impl V2Store {
             )),
             HeadV2State::Unsafe { path, detail } => Err(V2StoreError::UnsafePath { path, detail }),
         }
+    }
+
+    /// List all valid named route heads currently present under `<v2_root>/heads/`.
+    ///
+    /// Performs zero disk writes. Invalid or corrupted head files are skipped so diagnostics and
+    /// GC remain resilient.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] on unsafe container paths or unexpected filesystem I/O errors.
+    pub fn list_heads(&self) -> Result<Vec<(V2HeadRoute, HeadPointerV2)>, V2StoreError> {
+        let Some(canonical_root) = canonical_existing_v2_root(&self.root)? else {
+            return Ok(Vec::new());
+        };
+        let entries = scan_heads_dir(&self.root, &canonical_root)?;
+        let mut heads = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if let Ok(Some(head)) = self.read_head_for(&entry.route) {
+                heads.push((entry.route, head));
+            }
+        }
+        Ok(heads)
+    }
+
+    /// Read the lightweight cached [`V2BudgetState`] if present (zero disk writes).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] if `budget-state.json` is unsafe or fails I/O.
+    pub fn read_budget_state(&self) -> Result<Option<V2BudgetState>, V2StoreError> {
+        let Some(canonical_root) = canonical_existing_v2_root(&self.root)? else {
+            return Ok(None);
+        };
+        read_budget_state_file(&self.root, &canonical_root)
     }
 
     /// Load and fully verify an immutable [`GenerationManifest`] by identifier (zero disk writes).
@@ -1108,7 +1431,7 @@ impl V2Store {
         }
     }
 
-    /// Open a zero-write v2 snapshot with full blob verification.
+    /// Open a zero-write v2 snapshot for the default route with full blob verification.
     ///
     /// Performs **zero** file creation, writes, `sync_all`, renames, or unlinks.
     ///
@@ -1116,10 +1439,22 @@ impl V2Store {
     ///
     /// Returns [`V2StoreError`] only for unexpected filesystem I/O failures.
     pub fn open_snapshot(&self) -> Result<V2OpenOutcome, V2StoreError> {
-        self.open_snapshot_inner(true)
+        self.open_snapshot_inner(&V2HeadRoute::default_route(), true)
     }
 
-    /// Open a zero-write v2 snapshot without streaming and hashing all referenced blobs up front.
+    /// Open a zero-write v2 snapshot for `route` with full blob verification.
+    ///
+    /// Performs **zero** file creation, writes, `sync_all`, renames, or unlinks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] only for unexpected filesystem I/O failures.
+    pub fn open_snapshot_for(&self, route: &V2HeadRoute) -> Result<V2OpenOutcome, V2StoreError> {
+        self.open_snapshot_inner(route, true)
+    }
+
+    /// Open a zero-write v2 snapshot for the default route without streaming and hashing all
+    /// referenced blobs up front.
     ///
     /// Callers must read needed payloads through [`V2Snapshot::read_artifact`]. Performs **zero**
     /// file creation, writes, `sync_all`, renames, or unlinks.
@@ -1128,14 +1463,24 @@ impl V2Store {
     ///
     /// Returns [`V2StoreError`] only for unexpected filesystem I/O failures.
     pub fn open_snapshot_metadata(&self) -> Result<V2OpenOutcome, V2StoreError> {
-        self.open_snapshot_inner(false)
+        self.open_snapshot_inner(&V2HeadRoute::default_route(), false)
     }
 
-    /// Open a zero-write snapshot view borrowing an existing [`LifetimeSharedLease`], with full
-    /// blob verification.
+    /// Open a zero-write v2 snapshot for `route` without streaming and hashing all referenced
+    /// blobs up front.
     ///
-    /// Ideal for session-scoped lookup -> lazy-reload -> publish workflows on the same thread or
-    /// process without acquiring additional lifetime locks.
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] only for unexpected filesystem I/O failures.
+    pub fn open_snapshot_metadata_for(
+        &self,
+        route: &V2HeadRoute,
+    ) -> Result<V2OpenOutcome, V2StoreError> {
+        self.open_snapshot_inner(route, false)
+    }
+
+    /// Open a zero-write snapshot view for the default route borrowing an existing
+    /// [`LifetimeSharedLease`], with full blob verification.
     ///
     /// # Errors
     ///
@@ -1144,10 +1489,24 @@ impl V2Store {
         &self,
         lease: &'a LifetimeSharedLease,
     ) -> Result<V2SnapshotOutcome<'a>, V2StoreError> {
-        self.open_snapshot_with_lease_inner(lease, true)
+        self.open_snapshot_with_lease_inner(lease, &V2HeadRoute::default_route(), true)
     }
 
-    /// Open a zero-write metadata-first snapshot view borrowing an existing
+    /// Open a zero-write snapshot view for `route` borrowing an existing [`LifetimeSharedLease`],
+    /// with full blob verification.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] only for unexpected filesystem I/O failures.
+    pub fn open_snapshot_for_with_lease<'a>(
+        &self,
+        lease: &'a LifetimeSharedLease,
+        route: &V2HeadRoute,
+    ) -> Result<V2SnapshotOutcome<'a>, V2StoreError> {
+        self.open_snapshot_with_lease_inner(lease, route, true)
+    }
+
+    /// Open a zero-write metadata-first snapshot view for the default route borrowing an existing
     /// [`LifetimeSharedLease`].
     ///
     /// # Errors
@@ -1157,10 +1516,28 @@ impl V2Store {
         &self,
         lease: &'a LifetimeSharedLease,
     ) -> Result<V2SnapshotOutcome<'a>, V2StoreError> {
-        self.open_snapshot_with_lease_inner(lease, false)
+        self.open_snapshot_with_lease_inner(lease, &V2HeadRoute::default_route(), false)
     }
 
-    fn open_snapshot_inner(&self, verify_blobs: bool) -> Result<V2OpenOutcome, V2StoreError> {
+    /// Open a zero-write metadata-first snapshot view for `route` borrowing an existing
+    /// [`LifetimeSharedLease`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] only for unexpected filesystem I/O failures.
+    pub fn open_snapshot_metadata_for_with_lease<'a>(
+        &self,
+        lease: &'a LifetimeSharedLease,
+        route: &V2HeadRoute,
+    ) -> Result<V2SnapshotOutcome<'a>, V2StoreError> {
+        self.open_snapshot_with_lease_inner(lease, route, false)
+    }
+
+    fn open_snapshot_inner(
+        &self,
+        route: &V2HeadRoute,
+        verify_blobs: bool,
+    ) -> Result<V2OpenOutcome, V2StoreError> {
         let lease = match self.acquire_lifetime_shared() {
             Ok(Some(lease)) => lease,
             Ok(None) => return Ok(V2OpenOutcome::Miss(V2MissReason::NoHead)),
@@ -1182,13 +1559,15 @@ impl V2Store {
             Err(error) => return Err(error),
         };
 
-        let (sequence, manifest) = match self.read_verified_head_and_manifest(verify_blobs)? {
-            HeadManifestLoad::Hit { sequence, manifest } => (sequence, manifest),
-            HeadManifestLoad::Miss(reason) => return Ok(V2OpenOutcome::Miss(reason)),
-        };
+        let (sequence, manifest) =
+            match self.read_verified_head_and_manifest(route, verify_blobs)? {
+                HeadManifestLoad::Hit { sequence, manifest } => (sequence, manifest),
+                HeadManifestLoad::Miss(reason) => return Ok(V2OpenOutcome::Miss(reason)),
+            };
 
         Ok(V2OpenOutcome::Hit(V2Snapshot {
             lifetime_lease: lease,
+            route: route.clone(),
             sequence,
             manifest,
             blobs: self.blobs.clone(),
@@ -1198,15 +1577,18 @@ impl V2Store {
     fn open_snapshot_with_lease_inner<'a>(
         &self,
         lease: &'a LifetimeSharedLease,
+        route: &V2HeadRoute,
         verify_blobs: bool,
     ) -> Result<V2SnapshotOutcome<'a>, V2StoreError> {
-        let (sequence, manifest) = match self.read_verified_head_and_manifest(verify_blobs)? {
-            HeadManifestLoad::Hit { sequence, manifest } => (sequence, manifest),
-            HeadManifestLoad::Miss(reason) => return Ok(V2SnapshotOutcome::Miss(reason)),
-        };
+        let (sequence, manifest) =
+            match self.read_verified_head_and_manifest(route, verify_blobs)? {
+                HeadManifestLoad::Hit { sequence, manifest } => (sequence, manifest),
+                HeadManifestLoad::Miss(reason) => return Ok(V2SnapshotOutcome::Miss(reason)),
+            };
 
         Ok(V2SnapshotOutcome::Hit(V2SnapshotView {
             _lifetime_lease: lease,
+            route: route.clone(),
             sequence,
             manifest,
             blobs: self.blobs.clone(),
@@ -1215,9 +1597,10 @@ impl V2Store {
 
     fn read_verified_head_and_manifest(
         &self,
+        route: &V2HeadRoute,
         verify_blobs: bool,
     ) -> Result<HeadManifestLoad, V2StoreError> {
-        let head = match self.read_head_state()? {
+        let head = match self.read_head_state_for(route)? {
             HeadV2State::Missing => return Ok(HeadManifestLoad::Miss(V2MissReason::NoHead)),
             HeadV2State::Invalid(detail) => {
                 return Ok(HeadManifestLoad::Miss(V2MissReason::InvalidHead { detail }));
@@ -1266,11 +1649,8 @@ impl V2Store {
         })
     }
 
-    /// Atomically commit a complete [`GenerationManifest`] as the new v2 store head.
-    ///
-    /// Acquires `lifetime.lock` shared, verifies blobs, writes the immutable generation manifest,
-    /// and acquires `commit.lock` exclusively solely for the brief head compare-and-swap. Never
-    /// creates `pins/*.json`.
+    /// Atomically commit a complete [`GenerationManifest`] to the default route head
+    /// (`heads/default.json`).
     ///
     /// # Errors
     ///
@@ -1280,19 +1660,35 @@ impl V2Store {
         &self,
         manifest: &GenerationManifest,
     ) -> Result<CommitResult, V2StoreError> {
+        self.commit_generation_for(&V2HeadRoute::default_route(), manifest)
+    }
+
+    /// Atomically commit a complete [`GenerationManifest`] to the named route head
+    /// (`heads/<route>.json`).
+    ///
+    /// Acquires `lifetime.lock` shared, verifies blobs, writes the immutable generation manifest,
+    /// and acquires `commit.lock` exclusively solely for the brief head compare-and-swap. Never
+    /// creates `pins/*.json`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] if validation, blob verification, manifest persistence, OS
+    /// locking, or safety checks fail.
+    pub fn commit_generation_for(
+        &self,
+        route: &V2HeadRoute,
+        manifest: &GenerationManifest,
+    ) -> Result<CommitResult, V2StoreError> {
         validate_manifest_full(manifest).map_err(V2StoreError::from_generation_error)?;
         if !self.root.exists() {
             self.verify_all_blobs(manifest)?;
         }
         let lease = self.acquire_lifetime_shared_for_write()?;
-        self.commit_generation_with_lease(&lease, manifest)
+        self.commit_generation_for_with_lease(&lease, route, manifest)
     }
 
-    /// Atomically commit a complete [`GenerationManifest`] while reusing an existing shared
-    /// [`LifetimeSharedLease`].
-    ///
-    /// Safe to call after reading a [`V2SnapshotView`] on the same lease (no lock upgrade, no
-    /// self-deadlock).
+    /// Atomically commit a complete [`GenerationManifest`] to the default route while reusing an
+    /// existing shared [`LifetimeSharedLease`].
     ///
     /// # Errors
     ///
@@ -1301,6 +1697,25 @@ impl V2Store {
     pub fn commit_generation_with_lease(
         &self,
         lease: &LifetimeSharedLease,
+        manifest: &GenerationManifest,
+    ) -> Result<CommitResult, V2StoreError> {
+        self.commit_generation_for_with_lease(lease, &V2HeadRoute::default_route(), manifest)
+    }
+
+    /// Atomically commit a complete [`GenerationManifest`] to `route` while reusing an existing
+    /// shared [`LifetimeSharedLease`].
+    ///
+    /// Safe to call after reading a [`V2SnapshotView`] on the same lease (no lock upgrade, no
+    /// self-deadlock).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] if validation, blob verification, manifest persistence, OS
+    /// locking, or safety checks fail.
+    pub fn commit_generation_for_with_lease(
+        &self,
+        lease: &LifetimeSharedLease,
+        route: &V2HeadRoute,
         manifest: &GenerationManifest,
     ) -> Result<CommitResult, V2StoreError> {
         validate_manifest_full(manifest).map_err(V2StoreError::from_generation_error)?;
@@ -1317,18 +1732,29 @@ impl V2Store {
         let result = self.swap_head_under_lock(
             canonical_root,
             &tmp_dir,
+            route,
             &manifest.generation_id,
             CommitOutcome::Committed,
         );
+        if result.is_ok() {
+            self.record_route_usage_if_budget_state_exists(canonical_root, &tmp_dir, route);
+        }
         drop(commit_guard);
         result
     }
 
-    /// Atomically merge `incoming` with the current v2 head when both share package, entry, and
-    /// derivation inputs digest, retrying optimistically on concurrent head advances.
+    /// Atomically merge `incoming` with the default route head (`heads/default.json`) when both
+    /// share package, entry, and derivation inputs digest, retrying optimistically on concurrent
+    /// head advances.
     ///
-    /// Acquires `lifetime.lock` shared through the entire retry loop and acquires `commit.lock`
-    /// exclusively only for each brief head compare-and-swap. Never creates `pins/*.json`.
+    /// # Missing or invalid head manifest behavior
+    ///
+    /// When the current head pointer is missing, fails validation/decoding, references a missing
+    /// or corrupt manifest, has a different `(package, entry, derivation_inputs_digest)`, or
+    /// references missing/corrupt non-incoming blobs, this method fails closed against the stale
+    /// state and replaces the head with `incoming` as [`CommitOutcome::Committed`]. Unsafe
+    /// filesystem paths (symlinks or containment escapes) always fail with
+    /// [`V2StoreError::UnsafePath`].
     ///
     /// # Errors
     ///
@@ -1339,15 +1765,34 @@ impl V2Store {
         incoming: &GenerationManifest,
         conflict_policy: MergeConflictPolicy,
     ) -> Result<CommitResult, V2StoreError> {
+        self.update_generation_for(&V2HeadRoute::default_route(), incoming, conflict_policy)
+    }
+
+    /// Atomically merge `incoming` with the named route head (`heads/<route>.json`) when both
+    /// share package, entry, and derivation inputs digest, retrying optimistically on concurrent
+    /// head advances.
+    ///
+    /// See [`Self::update_generation`] for explicit missing/invalid head manifest merge behavior.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] on validation, blob, conflict, retry exhaustion, locking, or
+    /// safety failures.
+    pub fn update_generation_for(
+        &self,
+        route: &V2HeadRoute,
+        incoming: &GenerationManifest,
+        conflict_policy: MergeConflictPolicy,
+    ) -> Result<CommitResult, V2StoreError> {
         validate_manifest_full(incoming).map_err(V2StoreError::from_generation_error)?;
         if !self.root.exists() {
             self.verify_all_blobs(incoming)?;
         }
         let lease = self.acquire_lifetime_shared_for_write()?;
-        self.update_generation_with_lease(&lease, incoming, conflict_policy)
+        self.update_generation_for_with_lease(&lease, route, incoming, conflict_policy)
     }
 
-    /// Atomically merge `incoming` into the current v2 head while reusing an existing shared
+    /// Atomically merge `incoming` into the default route head while reusing an existing shared
     /// [`LifetimeSharedLease`].
     ///
     /// # Errors
@@ -1357,6 +1802,35 @@ impl V2Store {
     pub fn update_generation_with_lease(
         &self,
         lease: &LifetimeSharedLease,
+        incoming: &GenerationManifest,
+        conflict_policy: MergeConflictPolicy,
+    ) -> Result<CommitResult, V2StoreError> {
+        self.update_generation_for_with_lease(
+            lease,
+            &V2HeadRoute::default_route(),
+            incoming,
+            conflict_policy,
+        )
+    }
+
+    /// Atomically merge `incoming` into the named route head while reusing an existing shared
+    /// [`LifetimeSharedLease`].
+    ///
+    /// # Missing or invalid head manifest behavior
+    ///
+    /// If the observed head is missing, invalid, references a missing or corrupt manifest, or
+    /// references missing/corrupt non-incoming blobs, the head is replaced with `incoming`
+    /// ([`CommitOutcome::Committed`]) rather than merging corrupt state. Symlinks and containment
+    /// escapes always fail with [`V2StoreError::UnsafePath`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] on validation, blob, conflict, retry exhaustion, locking, or
+    /// safety failures.
+    pub fn update_generation_for_with_lease(
+        &self,
+        lease: &LifetimeSharedLease,
+        route: &V2HeadRoute,
         incoming: &GenerationManifest,
         conflict_policy: MergeConflictPolicy,
     ) -> Result<CommitResult, V2StoreError> {
@@ -1376,7 +1850,7 @@ impl V2Store {
 
         let mut backoff = RETRY_INITIAL_BACKOFF;
         for _attempt in 0..MAX_COMMIT_RETRIES {
-            let observed = self.read_head_state()?;
+            let observed = self.read_head_state_for(route)?;
             if let HeadV2State::Unsafe { path, detail } = observed {
                 return Err(V2StoreError::UnsafePath { path, detail });
             }
@@ -1412,7 +1886,7 @@ impl V2Store {
             self.write_verified_manifest(canonical_root, &tmp_dir, &generations_dir, &candidate)?;
 
             let commit_guard = self.acquire_commit_lock(lease)?;
-            let current = self.read_head_state()?;
+            let current = self.read_head_state_for(route)?;
             if let HeadV2State::Unsafe { path, detail } = current {
                 drop(commit_guard);
                 return Err(V2StoreError::UnsafePath { path, detail });
@@ -1426,8 +1900,10 @@ impl V2Store {
                     schema_version: STORE_V2_SCHEMA_VERSION,
                     sequence: next_seq,
                     generation_id: candidate.generation_id.clone(),
+                    route: Some(route.as_str().to_owned()),
                 };
-                write_head_v2_file(&self.root, canonical_root, &tmp_dir, &new_head)?;
+                write_head_v2_file(&self.root, canonical_root, &tmp_dir, route, &new_head)?;
+                self.record_route_usage_if_budget_state_exists(canonical_root, &tmp_dir, route);
                 drop(commit_guard);
                 return Ok(CommitResult {
                     sequence: next_seq,
@@ -1446,11 +1922,240 @@ impl V2Store {
         })
     }
 
+    /// Remove one named route head file under exclusive lifetime + commit locks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] if path safety checks or file removal fail.
+    pub fn remove_head_for(
+        &self,
+        _lease: &LifetimeExclusiveLease,
+        _commit: &CommitLockGuard,
+        route: &V2HeadRoute,
+    ) -> Result<bool, V2StoreError> {
+        remove_file_checked(&self.head_path_for(route))
+    }
+
+    /// Atomically reserve `incoming_bytes` under the unified v2 budget across IR blobs,
+    /// `outputs/`, and `wasm-fragments/`.
+    ///
+    /// Oversize requests (`incoming_bytes > budget.max_bytes`) fail open immediately with
+    /// [`V2StoreError::BudgetExceeded`] without evicting live cache entries. When current usage
+    /// plus active reservations plus `incoming_bytes` would exceed `budget.max_bytes`, runs one
+    /// non-blocking unified GC pass (evicting inactive route heads outside `protected_routes` as
+    /// atomic units if needed) before re-checking admission under `commit.lock`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError::BudgetExceeded`] when space cannot be admitted, or another
+    /// [`V2StoreError`] on locking, safety, or I/O failures.
+    pub fn reserve_budget(
+        &self,
+        budget: StorageBudget,
+        incoming_bytes: u64,
+        protected_routes: &[V2HeadRoute],
+    ) -> Result<V2BudgetReservation, V2StoreError> {
+        self.reserve_budget_at(budget, incoming_bytes, protected_routes, SystemTime::now())
+    }
+
+    /// Variant of [`Self::reserve_budget`] accepting an explicit reference timestamp.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError::BudgetExceeded`] when space cannot be admitted, or another
+    /// [`V2StoreError`] on locking, safety, or I/O failures.
+    pub fn reserve_budget_at(
+        &self,
+        budget: StorageBudget,
+        incoming_bytes: u64,
+        protected_routes: &[V2HeadRoute],
+        now: SystemTime,
+    ) -> Result<V2BudgetReservation, V2StoreError> {
+        if incoming_bytes > budget.max_bytes {
+            return Err(V2StoreError::BudgetExceeded {
+                current_bytes: 0,
+                incoming_bytes,
+                max_bytes: budget.max_bytes,
+            });
+        }
+
+        // Fast attempt under shared lifetime.lock + exclusive commit.lock using cached state.
+        let fast = self.try_admit_reservation(budget, incoming_bytes, now, false)?;
+        if let Some(reservation) = fast {
+            return Ok(reservation);
+        }
+
+        // Over budget: release shared lease, attempt non-blocking exclusive GC, then re-try once.
+        drop(self.collect_garbage_with_policy(budget, protected_routes, now)?);
+
+        let now_after = SystemTime::now().max(now);
+        if let Some(reservation) =
+            self.try_admit_reservation(budget, incoming_bytes, now_after, true)?
+        {
+            return Ok(reservation);
+        }
+
+        let current_bytes = self.effective_used_bytes_best_effort(now_after);
+        Err(V2StoreError::BudgetExceeded {
+            current_bytes,
+            incoming_bytes,
+            max_bytes: budget.max_bytes,
+        })
+    }
+
+    fn try_admit_reservation(
+        &self,
+        budget: StorageBudget,
+        incoming_bytes: u64,
+        now: SystemTime,
+        force_rescan_if_missing: bool,
+    ) -> Result<Option<V2BudgetReservation>, V2StoreError> {
+        let lease = self.acquire_lifetime_shared_for_write()?;
+        let canonical_root = lease.canonical_root();
+        let tmp_dir = ensure_safe_dir(&self.root, canonical_root, &[TMP_DIR_NAME])
+            .map_err(V2StoreError::from_generation_error)?;
+        let commit_guard = self.acquire_commit_lock(&lease)?;
+
+        let now_ms = system_time_to_ms(now);
+        let mut state = read_budget_state_file(&self.root, canonical_root)?.unwrap_or_default();
+        let _pruned = state.prune_stale_reservations(now_ms);
+
+        // Avoid full tree rescans on every tiny write: rescan only when missing, stale, or when
+        // cached accounting indicates we would exceed budget (to avoid false eviction).
+        let needs_rescan = !state.is_fresh(now_ms)
+            || force_rescan_if_missing
+                && state
+                    .measured_bytes
+                    .saturating_add(state.pending_reserved_bytes())
+                    .saturating_add(incoming_bytes)
+                    > budget.max_bytes;
+        let mut refreshed = false;
+        if needs_rescan {
+            let snapshot = scan_v2_store_entries(&self.root, canonical_root)?;
+            state.measured_bytes = snapshot.total_bytes;
+            state.measured_at_ms = now_ms.max(1);
+            refreshed = true;
+        }
+
+        let mut effective_used = state
+            .measured_bytes
+            .saturating_add(state.pending_reserved_bytes());
+        if effective_used.saturating_add(incoming_bytes) > budget.max_bytes && !refreshed {
+            let snapshot = scan_v2_store_entries(&self.root, canonical_root)?;
+            state.measured_bytes = snapshot.total_bytes;
+            state.measured_at_ms = now_ms.max(1);
+            effective_used = state
+                .measured_bytes
+                .saturating_add(state.pending_reserved_bytes());
+        }
+
+        if effective_used.saturating_add(incoming_bytes) > budget.max_bytes {
+            if refreshed {
+                state.generation = state.generation.saturating_add(1);
+                drop(write_budget_state_file(
+                    &self.root,
+                    canonical_root,
+                    &tmp_dir,
+                    &state,
+                ));
+            }
+            drop(commit_guard);
+            drop(lease);
+            return Ok(None);
+        }
+
+        let id = state.next_reservation_id.max(1);
+        state.next_reservation_id = id.saturating_add(1);
+        state.reservations.push(V2PendingReservation {
+            id,
+            bytes: incoming_bytes,
+            owner_pid: std::process::id(),
+            created_ms: now_ms,
+        });
+        state.generation = state.generation.saturating_add(1);
+        write_budget_state_file(&self.root, canonical_root, &tmp_dir, &state)?;
+        drop(commit_guard);
+        drop(lease);
+
+        Ok(Some(V2BudgetReservation::new(
+            self.clone(),
+            id,
+            incoming_bytes,
+            budget.max_bytes,
+        )))
+    }
+
+    pub(super) fn finish_reservation(
+        &self,
+        id: u64,
+        actual_bytes_delta: Option<u64>,
+    ) -> Result<(), V2StoreError> {
+        let Some(lease) = self.acquire_lifetime_shared()? else {
+            return Ok(());
+        };
+        let canonical_root = lease.canonical_root();
+        let tmp_dir = ensure_safe_dir(&self.root, canonical_root, &[TMP_DIR_NAME])
+            .map_err(V2StoreError::from_generation_error)?;
+        let _commit_guard = self.acquire_commit_lock(&lease)?;
+        let Some(mut state) = read_budget_state_file(&self.root, canonical_root)? else {
+            return Ok(());
+        };
+        let before_len = state.reservations.len();
+        state.reservations.retain(|entry| entry.id != id);
+        if let Some(delta) = actual_bytes_delta {
+            state.measured_bytes = state.measured_bytes.saturating_add(delta);
+        } else {
+            state.measured_at_ms = 0;
+        }
+        if state.reservations.len() != before_len || actual_bytes_delta.is_none() {
+            state.generation = state.generation.saturating_add(1);
+            write_budget_state_file(&self.root, canonical_root, &tmp_dir, &state)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn release_reservation_best_effort(&self, id: u64) -> Result<(), V2StoreError> {
+        self.finish_reservation(id, Some(0))
+    }
+
+    fn effective_used_bytes_best_effort(&self, now: SystemTime) -> u64 {
+        let Ok(Some(canonical_root)) = canonical_existing_v2_root(&self.root) else {
+            return 0;
+        };
+        let Ok(Some(mut state)) = read_budget_state_file(&self.root, &canonical_root) else {
+            return 0;
+        };
+        state.prune_stale_reservations(system_time_to_ms(now));
+        state
+            .measured_bytes
+            .saturating_add(state.pending_reserved_bytes())
+    }
+
+    fn record_route_usage_if_budget_state_exists(
+        &self,
+        canonical_root: &Path,
+        tmp_dir: &Path,
+        route: &V2HeadRoute,
+    ) {
+        let Ok(Some(mut state)) = read_budget_state_file(&self.root, canonical_root) else {
+            return;
+        };
+        state.touch_route(route, system_time_to_ms(SystemTime::now()));
+        state.generation = state.generation.saturating_add(1);
+        drop(write_budget_state_file(
+            &self.root,
+            canonical_root,
+            tmp_dir,
+            &state,
+        ));
+    }
+
     /// Run non-blocking cache-scoped garbage collection against this v2 store.
     ///
-    /// Returns [`V2GcOutcome::DeferredContended`] cleanly without deleting anything if any reader,
-    /// publisher, or other maintainer holds `lifetime.lock`. Never unlinks `lifetime.lock` or
-    /// `commit.lock`.
+    /// Preserves the default route head (`heads/default.json`) and evicts any other inactive
+    /// route heads, unreferenced generations/blobs, `outputs/`, and `wasm-fragments/` needed to
+    /// meet `budget`. Returns [`V2GcOutcome::DeferredContended`] cleanly without deleting anything
+    /// if any reader, publisher, or other maintainer holds `lifetime.lock`.
     ///
     /// # Errors
     ///
@@ -1471,6 +2176,29 @@ impl V2Store {
         budget: StorageBudget,
         now: SystemTime,
     ) -> Result<V2GcOutcome, V2StoreError> {
+        let protected = [V2HeadRoute::default_route()];
+        self.collect_garbage_with_policy(budget, &protected, now)
+    }
+
+    /// Unified non-blocking garbage collection across all v2 subtrees (`heads/`, `generations/`,
+    /// `blobs/`, `outputs/`, `wasm-fragments/`, `tmp/`) honoring active reservations in
+    /// `budget-state.json`.
+    ///
+    /// Named route heads not listed in `protected_routes` may be evicted as atomic units
+    /// (head pointer + manifest + newly orphaned blobs) when needed to satisfy `budget`, ordered
+    /// oldest-first by recorded last-use timestamp then mtime. Shared blobs referenced by any
+    /// surviving head are preserved and counted once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V2StoreError`] if OS locking is unavailable, a symlink/containment escape is
+    /// detected, or an unexpected filesystem I/O error occurs.
+    pub fn collect_garbage_with_policy(
+        &self,
+        budget: StorageBudget,
+        protected_routes: &[V2HeadRoute],
+        now: SystemTime,
+    ) -> Result<V2GcOutcome, V2StoreError> {
         let Some(canonical_root) = canonical_existing_v2_root(&self.root)? else {
             return Ok(V2GcOutcome::Completed(V2GcReport::default()));
         };
@@ -1479,97 +2207,294 @@ impl V2Store {
         };
         let _commit_guard = self.acquire_commit_lock_exclusive(&lease)?;
 
-        let mut live_generations = BTreeSet::new();
-        let mut live_blobs = BTreeSet::new();
-        if let Ok(Some(head)) = self.read_head() {
-            live_generations.insert(head.generation_id.clone());
-            if let Ok(Some(manifest)) = self.load_manifest(&head.generation_id) {
-                for record in &manifest.artifacts {
-                    live_blobs.insert(record.payload_digest.sha256.clone());
-                }
-            }
-        }
+        let now_ms = system_time_to_ms(now);
+        let mut budget_state =
+            read_budget_state_file(&self.root, &canonical_root)?.unwrap_or_default();
+        let had_budget_state = self.budget_state_path().exists();
+        let _pruned = budget_state.prune_stale_reservations(now_ms);
+        let pending_reserved_bytes = budget_state.pending_reserved_bytes();
 
         let snapshot = scan_v2_store_entries(&self.root, &canonical_root)?;
         let bytes_before = snapshot.total_bytes;
         let mut bytes_after = bytes_before;
+        let over_target =
+            |bytes: u64| bytes.saturating_add(pending_reserved_bytes) > budget.max_bytes;
 
+        let mut head_map = collect_head_manifest_map(self, &snapshot.heads);
+        let mut live_generations: BTreeSet<GenerationId> = head_map
+            .values()
+            .map(|(head, _)| head.generation_id.clone())
+            .collect();
+        let mut live_blobs: BTreeSet<String> = head_map
+            .values()
+            .flat_map(|(_, digests)| digests.iter().cloned())
+            .collect();
+
+        // 1. Remove stale staging files in tmp/ and outputs/tmp/.
         let mut tmp_files_removed = 0usize;
-        for entry in &snapshot.tmp_files {
+        for entry in snapshot.tmp_files.iter().chain(&snapshot.output_tmp_files) {
             if is_older_or_equal_age(entry.modified, now, budget.stale_tmp_age)
-                && remove_regular_file_if_present(&entry.path)
-                    .map_err(V2StoreError::from_maintenance_error)?
+                && remove_file_checked(&entry.path)?
             {
                 tmp_files_removed += 1;
                 bytes_after = bytes_after.saturating_sub(entry.byte_len);
             }
         }
 
+        // 2. Remove unreferenced generation manifests oldest-first.
         let mut generations_removed = 0usize;
-        if bytes_after > budget.max_bytes {
-            let mut removable: Vec<&GenerationFileEntry> = snapshot
-                .generations
-                .iter()
-                .filter(|entry| !live_generations.contains(&entry.id))
-                .collect();
-            removable.sort_by(|left, right| {
+        let mut surviving_generations = Vec::new();
+        if over_target(bytes_after) {
+            let mut gen_entries = snapshot.generations;
+            gen_entries.sort_by(|left, right| {
                 left.modified
                     .cmp(&right.modified)
                     .then_with(|| left.path.cmp(&right.path))
             });
-            for entry in removable {
-                if bytes_after <= budget.max_bytes {
-                    break;
-                }
-                if remove_regular_file_if_present(&entry.path)
-                    .map_err(V2StoreError::from_maintenance_error)?
+            for entry in gen_entries {
+                if over_target(bytes_after)
+                    && !live_generations.contains(&entry.id)
+                    && remove_file_checked(&entry.path)?
                 {
                     generations_removed += 1;
+                    bytes_after = bytes_after.saturating_sub(entry.byte_len);
+                } else {
+                    surviving_generations.push(entry);
+                }
+            }
+        } else {
+            surviving_generations = snapshot.generations;
+        }
+
+        // 3. Remove unreferenced shared IR/sidecar blobs oldest-first.
+        let mut blobs_removed = 0usize;
+        let mut surviving_blobs = Vec::new();
+        if over_target(bytes_after) {
+            let mut blob_entries = snapshot.blobs;
+            blob_entries.sort_by(|left, right| {
+                left.modified
+                    .cmp(&right.modified)
+                    .then_with(|| left.path.cmp(&right.path))
+            });
+            for entry in blob_entries {
+                if over_target(bytes_after)
+                    && !live_blobs.contains(entry.digest.as_str())
+                    && remove_file_checked(&entry.path)?
+                {
+                    blobs_removed += 1;
+                    bytes_after = bytes_after.saturating_sub(entry.byte_len);
+                } else {
+                    surviving_blobs.push(entry);
+                }
+            }
+        } else {
+            surviving_blobs = snapshot.blobs;
+        }
+
+        // 4. Remove unreferenced emitted-output blobs oldest-first.
+        let mut outputs_removed = 0usize;
+        let mut live_output_blobs: BTreeSet<String> = snapshot
+            .output_indexes
+            .iter()
+            .flat_map(|entry| entry.referenced_digests.iter().cloned())
+            .collect();
+        let mut surviving_output_blobs: Vec<BlobFileEntry> = Vec::new();
+        if over_target(bytes_after) {
+            let mut out_blob_entries = snapshot.output_blobs;
+            out_blob_entries.sort_by(|left, right| {
+                left.modified
+                    .cmp(&right.modified)
+                    .then_with(|| left.path.cmp(&right.path))
+            });
+            for entry in out_blob_entries {
+                if over_target(bytes_after)
+                    && !live_output_blobs.contains(entry.digest.as_str())
+                    && remove_file_checked(&entry.path)?
+                {
+                    outputs_removed += 1;
+                    bytes_after = bytes_after.saturating_sub(entry.byte_len);
+                } else {
+                    surviving_output_blobs.push(entry);
+                }
+            }
+        } else {
+            surviving_output_blobs = snapshot.output_blobs;
+        }
+
+        // 5. Evict oldest Wasm L3 fragments.
+        let mut fragments_removed = 0usize;
+        if over_target(bytes_after) {
+            let mut frag_entries = snapshot.fragments;
+            frag_entries.sort_by(|left, right| {
+                left.modified
+                    .cmp(&right.modified)
+                    .then_with(|| left.path.cmp(&right.path))
+            });
+            for entry in frag_entries {
+                if !over_target(bytes_after) {
+                    break;
+                }
+                if remove_file_checked(&entry.path)? {
+                    fragments_removed += 1;
                     bytes_after = bytes_after.saturating_sub(entry.byte_len);
                 }
             }
         }
 
-        let mut blobs_removed = 0usize;
-        if bytes_after > budget.max_bytes {
-            let mut removable: Vec<&BlobFileEntry> = snapshot
-                .blobs
-                .iter()
-                .filter(|entry| !live_blobs.contains(&entry.digest))
-                .collect();
-            removable.sort_by(|left, right| {
+        // 6. Evict oldest emitted-output index pointers and any newly orphaned output blobs.
+        if over_target(bytes_after) {
+            let mut idx_entries = snapshot.output_indexes;
+            idx_entries.sort_by(|left, right| {
                 left.modified
                     .cmp(&right.modified)
                     .then_with(|| left.path.cmp(&right.path))
             });
-            for entry in removable {
-                if bytes_after <= budget.max_bytes {
+            let mut dropped_index = false;
+            let mut next_live_output_blobs = BTreeSet::new();
+            for entry in idx_entries {
+                if over_target(bytes_after) && remove_file_checked(&entry.path)? {
+                    outputs_removed += 1;
+                    bytes_after = bytes_after.saturating_sub(entry.byte_len);
+                    dropped_index = true;
+                } else {
+                    next_live_output_blobs.extend(entry.referenced_digests);
+                }
+            }
+            if dropped_index {
+                live_output_blobs = next_live_output_blobs;
+                for entry in surviving_output_blobs {
+                    if !over_target(bytes_after) {
+                        break;
+                    }
+                    if !live_output_blobs.contains(entry.digest.as_str())
+                        && remove_file_checked(&entry.path)?
+                    {
+                        outputs_removed += 1;
+                        bytes_after = bytes_after.saturating_sub(entry.byte_len);
+                    }
+                }
+            }
+        }
+
+        // 7. Evict inactive named route heads as atomic units (oldest last-use/mtime first).
+        let mut heads_evicted = 0usize;
+        if over_target(bytes_after) {
+            let protected_set: BTreeSet<&str> =
+                protected_routes.iter().map(V2HeadRoute::as_str).collect();
+            let mut candidates = snapshot
+                .heads
+                .into_iter()
+                .filter(|entry| !protected_set.contains(entry.route.as_str()))
+                .collect::<Vec<_>>();
+            candidates.sort_by(|left, right| {
+                head_route_sort_key(left, &budget_state)
+                    .cmp(&head_route_sort_key(right, &budget_state))
+            });
+
+            for head_entry in candidates {
+                if !over_target(bytes_after) {
                     break;
                 }
-                if remove_regular_file_if_present(&entry.path)
-                    .map_err(V2StoreError::from_maintenance_error)?
-                {
-                    blobs_removed += 1;
-                    bytes_after = bytes_after.saturating_sub(entry.byte_len);
+                if !remove_file_checked(&head_entry.path)? {
+                    continue;
                 }
+                heads_evicted += 1;
+                bytes_after = bytes_after.saturating_sub(head_entry.byte_len);
+                head_map.remove(&head_entry.route);
+                budget_state
+                    .route_last_used
+                    .retain(|item| item.route != head_entry.route.as_str());
+
+                // Recompute live generation & blob sets across remaining heads (shared blobs
+                // referenced by any surviving head stay pinned and counted once).
+                live_generations = head_map
+                    .values()
+                    .map(|(head, _)| head.generation_id.clone())
+                    .collect();
+                live_blobs = head_map
+                    .values()
+                    .flat_map(|(_, digests)| digests.iter().cloned())
+                    .collect();
+
+                let mut next_gens = Vec::with_capacity(surviving_generations.len());
+                for gen_entry in surviving_generations {
+                    if !live_generations.contains(&gen_entry.id)
+                        && remove_file_checked(&gen_entry.path)?
+                    {
+                        generations_removed += 1;
+                        bytes_after = bytes_after.saturating_sub(gen_entry.byte_len);
+                    } else {
+                        next_gens.push(gen_entry);
+                    }
+                }
+                surviving_generations = next_gens;
+
+                let mut next_blobs = Vec::with_capacity(surviving_blobs.len());
+                for blob_entry in surviving_blobs {
+                    if !live_blobs.contains(blob_entry.digest.as_str())
+                        && remove_file_checked(&blob_entry.path)?
+                    {
+                        blobs_removed += 1;
+                        bytes_after = bytes_after.saturating_sub(blob_entry.byte_len);
+                    } else {
+                        next_blobs.push(blob_entry);
+                    }
+                }
+                surviving_blobs = next_blobs;
+            }
+        }
+
+        for dir in &snapshot.output_shard_dirs {
+            remove_dir_if_empty(dir);
+        }
+        for dir in &snapshot.output_dirs {
+            remove_dir_if_empty(dir);
+        }
+        for dir in &snapshot.fragment_emitter_dirs {
+            remove_dir_if_empty(dir);
+        }
+        if let Some(dir) = &snapshot.fragments_root_dir {
+            remove_dir_if_empty(dir);
+        }
+
+        if had_budget_state || pending_reserved_bytes > 0 {
+            let tmp_dir = ensure_safe_dir(&self.root, &canonical_root, &[TMP_DIR_NAME])
+                .map_err(V2StoreError::from_generation_error)?;
+            let new_state_bytes = snapshot.budget_state_bytes;
+            let content_bytes = bytes_after.saturating_sub(new_state_bytes);
+            budget_state.measured_bytes = content_bytes;
+            budget_state.measured_at_ms = now_ms.max(1);
+            budget_state.generation = budget_state.generation.saturating_add(1);
+            if let Ok(()) =
+                write_budget_state_file(&self.root, &canonical_root, &tmp_dir, &budget_state)
+            {
+                let written_len = fs::symlink_metadata(self.budget_state_path())
+                    .map_or(new_state_bytes, |meta| meta.len());
+                budget_state.measured_bytes = content_bytes.saturating_add(written_len);
+                bytes_after = budget_state.measured_bytes;
             }
         }
 
         Ok(V2GcOutcome::Completed(V2GcReport {
             bytes_before,
             bytes_after,
+            heads_evicted,
             generations_removed,
             blobs_removed,
+            outputs_removed,
+            fragments_removed,
             tmp_files_removed,
-            over_budget_due_to_head: bytes_after > budget.max_bytes,
+            pending_reserved_bytes,
+            over_budget_due_to_head: over_target(bytes_after),
         }))
     }
 
     /// Run explicit non-blocking clean against this v2 store.
     ///
+    /// Removes all named heads, generations, blobs, `outputs/`, `wasm-fragments/`, stale `tmp/`
+    /// entries, and `budget-state.json` while never unlinking `lifetime.lock` or `commit.lock`.
     /// Returns [`V2CleanOutcome::Busy`] cleanly without deleting any live data when any reader,
-    /// publisher, or other maintainer holds `lifetime.lock`. Never unlinks `lifetime.lock` or
-    /// `commit.lock`.
+    /// publisher, or other maintainer holds `lifetime.lock`.
     ///
     /// # Errors
     ///
@@ -1602,20 +2527,18 @@ impl V2Store {
         let bytes_before = snapshot.total_bytes;
         let mut bytes_after = bytes_before;
 
-        let mut head_removed = false;
-        if let Some(head_len) = snapshot.head_bytes
-            && remove_regular_file_if_present(&self.head_path())
-                .map_err(V2StoreError::from_maintenance_error)?
-        {
-            head_removed = true;
-            bytes_after = bytes_after.saturating_sub(head_len);
+        let mut heads_removed = 0usize;
+        for entry in &snapshot.heads {
+            if remove_file_checked(&entry.path)? {
+                heads_removed += 1;
+                bytes_after = bytes_after.saturating_sub(entry.byte_len);
+            }
         }
+        remove_dir_if_empty(&self.heads_dir());
 
         let mut generations_removed = 0usize;
         for entry in &snapshot.generations {
-            if remove_regular_file_if_present(&entry.path)
-                .map_err(V2StoreError::from_maintenance_error)?
-            {
+            if remove_file_checked(&entry.path)? {
                 generations_removed += 1;
                 bytes_after = bytes_after.saturating_sub(entry.byte_len);
             }
@@ -1623,31 +2546,70 @@ impl V2Store {
 
         let mut blobs_removed = 0usize;
         for entry in &snapshot.blobs {
-            if remove_regular_file_if_present(&entry.path)
-                .map_err(V2StoreError::from_maintenance_error)?
-            {
+            if remove_file_checked(&entry.path)? {
                 blobs_removed += 1;
                 bytes_after = bytes_after.saturating_sub(entry.byte_len);
             }
         }
 
+        let mut outputs_removed = 0usize;
+        for entry in &snapshot.output_indexes {
+            if remove_file_checked(&entry.path)? {
+                outputs_removed += 1;
+                bytes_after = bytes_after.saturating_sub(entry.byte_len);
+            }
+        }
+        for entry in &snapshot.output_blobs {
+            if remove_file_checked(&entry.path)? {
+                outputs_removed += 1;
+                bytes_after = bytes_after.saturating_sub(entry.byte_len);
+            }
+        }
+
+        let mut fragments_removed = 0usize;
+        for entry in &snapshot.fragments {
+            if remove_file_checked(&entry.path)? {
+                fragments_removed += 1;
+                bytes_after = bytes_after.saturating_sub(entry.byte_len);
+            }
+        }
+
         let mut tmp_files_removed = 0usize;
-        for entry in &snapshot.tmp_files {
+        for entry in snapshot.tmp_files.iter().chain(&snapshot.output_tmp_files) {
             if is_older_or_equal_age(entry.modified, now, stale_tmp_age)
-                && remove_regular_file_if_present(&entry.path)
-                    .map_err(V2StoreError::from_maintenance_error)?
+                && remove_file_checked(&entry.path)?
             {
                 tmp_files_removed += 1;
                 bytes_after = bytes_after.saturating_sub(entry.byte_len);
             }
         }
 
+        if snapshot.budget_state_bytes > 0 && remove_file_checked(&self.budget_state_path())? {
+            bytes_after = bytes_after.saturating_sub(snapshot.budget_state_bytes);
+        }
+
+        for dir in &snapshot.output_shard_dirs {
+            remove_dir_if_empty(dir);
+        }
+        for dir in &snapshot.output_dirs {
+            remove_dir_if_empty(dir);
+        }
+        for dir in &snapshot.fragment_emitter_dirs {
+            remove_dir_if_empty(dir);
+        }
+        if let Some(dir) = &snapshot.fragments_root_dir {
+            remove_dir_if_empty(dir);
+        }
+
         Ok(V2CleanOutcome::Completed(V2CleanReport {
             bytes_before,
             bytes_after,
-            head_removed,
+            head_removed: heads_removed > 0,
+            heads_removed,
             generations_removed,
             blobs_removed,
+            outputs_removed,
+            fragments_removed,
             tmp_files_removed,
         }))
     }
@@ -1755,10 +2717,11 @@ impl V2Store {
         &self,
         canonical_root: &Path,
         tmp_dir: &Path,
+        route: &V2HeadRoute,
         generation_id: &GenerationId,
         outcome: CommitOutcome,
     ) -> Result<CommitResult, V2StoreError> {
-        let current = self.read_head_state()?;
+        let current = self.read_head_state_for(route)?;
         let next_seq = match current {
             HeadV2State::Present(head) => {
                 if &head.generation_id == generation_id {
@@ -1780,8 +2743,9 @@ impl V2Store {
             schema_version: STORE_V2_SCHEMA_VERSION,
             sequence: next_seq,
             generation_id: generation_id.clone(),
+            route: Some(route.as_str().to_owned()),
         };
-        write_head_v2_file(&self.root, canonical_root, tmp_dir, &new_head)?;
+        write_head_v2_file(&self.root, canonical_root, tmp_dir, route, &new_head)?;
         Ok(CommitResult {
             sequence: next_seq,
             generation_id: generation_id.clone(),
@@ -1789,12 +2753,27 @@ impl V2Store {
         })
     }
 
-    fn read_head_state(&self) -> Result<HeadV2State, V2StoreError> {
+    fn read_head_state_for(&self, route: &V2HeadRoute) -> Result<HeadV2State, V2StoreError> {
         let Some(canonical_root) = canonical_existing_v2_root(&self.root)? else {
             return Ok(HeadV2State::Missing);
         };
-        let head_path = self.head_path();
-        let expected_canonical = canonical_root.join(HEAD_FILE_NAME);
+        let heads_dir = self.heads_dir();
+        let expected_heads_dir = canonical_root.join(HEADS_DIR_NAME);
+        if let Some(check) =
+            check_container_for_read(&heads_dir, &canonical_root, &expected_heads_dir)
+                .map_err(V2StoreError::from_generation_error)?
+        {
+            return match check {
+                ContainerCheck::Missing => Ok(HeadV2State::Missing),
+                ContainerCheck::Unsafe(detail) => Ok(HeadV2State::Unsafe {
+                    path: heads_dir,
+                    detail,
+                }),
+            };
+        }
+        let file_name = route.file_name();
+        let head_path = heads_dir.join(&file_name);
+        let expected_canonical = expected_heads_dir.join(&file_name);
         let text =
             match read_contained_regular_utf8(&head_path, &canonical_root, &expected_canonical)
                 .map_err(V2StoreError::from_generation_error)?
@@ -1810,7 +2789,17 @@ impl V2Store {
             };
 
         match HeadPointerV2::from_canonical_json(&text) {
-            Ok(head) => Ok(HeadV2State::Present(head)),
+            Ok(head) => {
+                if let Some(declared_route) = head.route.as_deref()
+                    && declared_route != route.as_str()
+                {
+                    return Ok(HeadV2State::Invalid(format!(
+                        "v2 head file route `{}` does not match declared route `{declared_route}`",
+                        route.as_str()
+                    )));
+                }
+                Ok(HeadV2State::Present(head))
+            }
             Err(error) => Ok(HeadV2State::Invalid(error.to_string())),
         }
     }
@@ -2045,14 +3034,6 @@ enum HeadManifestLoad {
         manifest: GenerationManifest,
     },
     Miss(V2MissReason),
-}
-
-struct V2StoreSnapshot {
-    head_bytes: Option<u64>,
-    generations: Vec<GenerationFileEntry>,
-    blobs: Vec<BlobFileEntry>,
-    tmp_files: Vec<FileEntry>,
-    total_bytes: u64,
 }
 
 fn read_artifact_checked(
@@ -2360,10 +3341,14 @@ fn write_head_v2_file(
     root: &Path,
     canonical_root: &Path,
     tmp_dir: &Path,
+    route: &V2HeadRoute,
     head: &HeadPointerV2,
 ) -> Result<(), V2StoreError> {
-    let head_path = root.join(HEAD_FILE_NAME);
-    let expected_canonical = canonical_root.join(HEAD_FILE_NAME);
+    let heads_dir = ensure_safe_dir(root, canonical_root, &[HEADS_DIR_NAME])
+        .map_err(V2StoreError::from_generation_error)?;
+    let file_name = route.file_name();
+    let head_path = heads_dir.join(&file_name);
+    let expected_canonical = canonical_root.join(HEADS_DIR_NAME).join(&file_name);
     if let Ok(meta) = fs::symlink_metadata(&head_path) {
         if meta.file_type().is_symlink() {
             return Err(V2StoreError::UnsafePath {
@@ -2412,64 +3397,8 @@ fn write_head_v2_file(
     fs::rename(&tmp_path, &head_path)
         .map_err(|error| V2StoreError::io(&head_path, "rename staging v2 head", &error))?;
     guard.disarm();
-    sync_dir_best_effort(root);
+    sync_dir_best_effort(&heads_dir);
     Ok(())
-}
-
-fn scan_v2_store_entries(
-    root: &Path,
-    canonical_root: &Path,
-) -> Result<V2StoreSnapshot, V2StoreError> {
-    let mut total_bytes: u64 = 0;
-
-    let head_path = root.join(HEAD_FILE_NAME);
-    let head_bytes = inspect_contained_regular_file(
-        &head_path,
-        canonical_root,
-        &canonical_root.join(HEAD_FILE_NAME),
-    )
-    .map_err(V2StoreError::from_maintenance_error)?
-    .map(|meta| meta.len());
-    if let Some(len) = head_bytes {
-        total_bytes = total_bytes.saturating_add(len);
-    }
-
-    for lock_name in [LIFETIME_LOCK_FILE_NAME, COMMIT_LOCK_FILE_NAME] {
-        let lock_path = root.join(lock_name);
-        if let Some(meta) = inspect_contained_regular_file(
-            &lock_path,
-            canonical_root,
-            &canonical_root.join(lock_name),
-        )
-        .map_err(V2StoreError::from_maintenance_error)?
-        {
-            total_bytes = total_bytes.saturating_add(meta.len());
-        }
-    }
-
-    let generations =
-        scan_generations_dir(root, canonical_root).map_err(V2StoreError::from_maintenance_error)?;
-    for entry in &generations {
-        total_bytes = total_bytes.saturating_add(entry.byte_len);
-    }
-    let blobs =
-        scan_blobs_dir(root, canonical_root).map_err(V2StoreError::from_maintenance_error)?;
-    for entry in &blobs {
-        total_bytes = total_bytes.saturating_add(entry.byte_len);
-    }
-    let tmp_files =
-        scan_tmp_dir(root, canonical_root).map_err(V2StoreError::from_maintenance_error)?;
-    for entry in &tmp_files {
-        total_bytes = total_bytes.saturating_add(entry.byte_len);
-    }
-
-    Ok(V2StoreSnapshot {
-        head_bytes,
-        generations,
-        blobs,
-        tmp_files,
-        total_bytes,
-    })
 }
 
 #[cfg(test)]

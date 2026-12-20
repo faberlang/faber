@@ -8,7 +8,7 @@ use std::process::Command;
 
 const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
 const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
-const STORE_REL: &str = "target/faber/ir/v1";
+const STORE_REL: &str = "target/faber/ir/v2";
 
 fn snapshot_tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {

@@ -16,11 +16,11 @@ mod imp {
     use radix::program::ir_cache::{
         CacheControlMode, CommandMode, DiagnosticCapPolicy, EffectivePolicyFingerprint,
         GenerationStore, LogicalModuleId, ModeAndLintPolicy, POLICY_FINGERPRINT_SCHEMA_VERSION,
-        PackageInstanceId, ProducerIdentity, ReaderPackFingerprint, STORE_RELATIVE_ROOT, Sha256Hex,
-        SourcePolicyInputs, StandaloneAirCacheError, StandaloneAirCacheOutcome,
+        PackageInstanceId, ProducerIdentity, ReaderPackFingerprint, STORE_V2_RELATIVE_ROOT,
+        Sha256Hex, SourcePolicyInputs, StandaloneAirCacheError, StandaloneAirCacheOutcome,
         StandaloneAirCacheRequest, StandaloneAirDependencyEvidence, StandaloneAirMode,
         StandaloneAirRoute, StandaloneAirTransformProfile, StoreFaultPolicy, TargetPolicyInputs,
-        TierLoweringPolicy, emit_or_load_standalone_air, normalize_source_path,
+        TierLoweringPolicy, V2HeadRoute, emit_or_load_standalone_air, normalize_source_path,
     };
 
     use super::super::{ir_cache_driver, phase_counts};
@@ -238,7 +238,7 @@ mod imp {
             .file_stem()
             .and_then(std::ffi::OsStr::to_str)
             .map(str::to_owned);
-        let store = GenerationStore::new(store_root);
+        let store = GenerationStore::for_v2_route(store_root, V2HeadRoute::air());
         let request = StandaloneAirCacheRequest {
             route: StandaloneAirRoute::Standalone,
             module,
@@ -329,7 +329,7 @@ mod imp {
         let relative = relative_module_path(abs_path, &spec.package_root)?;
         let source_path = normalize_source_path(&relative).ok()?;
         let module = LogicalModuleId::new(package_id, source_path).ok()?;
-        let store_root = spec.package_root.join(STORE_RELATIVE_ROOT);
+        let store_root = spec.package_root.join(STORE_V2_RELATIVE_ROOT);
         Some((store_root, module, edition))
     }
 

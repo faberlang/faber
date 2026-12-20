@@ -35,12 +35,11 @@ use radix::program::ir_cache::{
     PackageInputFingerprint, PackageInstanceId, PackageLinkKind, PackageLinkRecord,
     PackageRouteKind, PayloadDigest, PayloadEncoding, PersistedProviderBinding, PinnedGeneration,
     PreflightAdmissionFacts, ProducerIdentity, ProviderCarriageMode, ReaderPackFingerprint,
-    Sha256Hex, SourcePolicyInputs, StorageBudget, StoreFaultPolicy, TargetPolicyInputs,
-    TierLoweringPolicy, TierPolicy, TierProfile, ValidatedModuleDocument,
-    ValidatedPackagePublishInput, WASM_TARGET_NAME, WholePackageBuildOutcome,
-    WholePackageReuseRequest, evaluate_exact_hit, load_diagnostic_replay_record,
-    load_validated_package_metadata, publish_validated_package_with_diagnostic_replay,
-    read_reusable_module_blob,
+    Sha256Hex, SourcePolicyInputs, StoreFaultPolicy, TargetPolicyInputs, TierLoweringPolicy,
+    TierPolicy, TierProfile, V2HeadRoute, ValidatedModuleDocument, ValidatedPackagePublishInput,
+    WASM_TARGET_NAME, WholePackageBuildOutcome, WholePackageReuseRequest, evaluate_exact_hit,
+    load_diagnostic_replay_record, load_validated_package_metadata,
+    publish_validated_package_with_diagnostic_replay, read_reusable_module_blob,
 };
 use radix::services::CheckCommand;
 
@@ -51,12 +50,11 @@ use super::emitter_package::{
 };
 use super::emitter_plugin::{Capabilities, Tier, bundle};
 use super::ir_cache_driver::{
-    DEFAULT_PACKAGE_VERSION, TransportReuseSession, build_reuse_request,
-    capture_diagnostic_replay_record, check_cache_store_root, compiled_features,
-    ensure_publish_budget, observed_imports_from_fingerprint, open_baseline_metadata_at,
-    package_identity, pre_prepare_inputs_match, prescan_library_imports,
-    replay_diagnostic_list_for_skipped_units, replay_diagnostic_list_from_pinned,
-    resolve_norma_identity,
+    DEFAULT_PACKAGE_VERSION, TransportReuseSession, build_reuse_request, cache_store_root,
+    capture_diagnostic_replay_record, compiled_features, ensure_publish_budget,
+    observed_imports_from_fingerprint, open_baseline_metadata_for_route, package_identity,
+    pre_prepare_inputs_match, prescan_library_imports, replay_diagnostic_list_for_skipped_units,
+    replay_diagnostic_list_from_pinned, resolve_norma_identity,
 };
 use super::phase_counts;
 use faber_cli::package::{self, CheckTargetRefusalStep, KernelPolicy};
@@ -160,13 +158,15 @@ pub(super) fn try_cmd_check_package_cached(
         return true;
     }
 
-    let store_root = check_cache_store_root(&spec.package_root);
+    let store_root = cache_store_root(&spec.package_root);
+    let head_route = V2HeadRoute::check();
     let caps = synthetic_check_capabilities();
     let reuse_request = build_check_reuse_request(&caps, &config);
 
     // 1. Pre-analysis exact hit (0 module analyses, 0 HIR blob reads).
     if let Some(hit_diagnostics) = try_exact_check_hit(
         &store_root,
+        &head_route,
         &spec,
         &config,
         locale_pack.as_ref(),
@@ -188,6 +188,7 @@ pub(super) fn try_cmd_check_package_cached(
     // 2. Summary-backed frontend skip (F2) + demand-driven lazy reload (F6).
     match try_frontend_skip_check(
         &store_root,
+        &head_route,
         &spec,
         &input_path,
         &config,
@@ -203,7 +204,14 @@ pub(super) fn try_cmd_check_package_cached(
                 locale_pack.as_ref(),
             );
             if verdict.fatal_errors == 0 && cache_mode.allows_write() {
-                publish_check_incremental(&store_root, &hit, &config, &caps, &reuse_request);
+                publish_check_incremental(
+                    &store_root,
+                    &head_route,
+                    &hit,
+                    &config,
+                    &caps,
+                    &reuse_request,
+                );
             }
             drop(hit);
             complete_after_verdict(
@@ -281,6 +289,7 @@ pub(super) fn try_cmd_check_package_cached(
                 if warning_count == 0 || replay.is_some() {
                     if let Err(_reason) = publish_check_cold(
                         &store_root,
+                        &head_route,
                         &analyzed,
                         &config,
                         &caps,
@@ -391,23 +400,44 @@ pub(super) fn try_run_package_preflight_cached(
         });
         return Some(postprocess_check_diagnostics(diagnostics, config));
     }
-    let store_root = check_cache_store_root(&spec.package_root);
+    let store_root = cache_store_root(&spec.package_root);
+    let head_route = V2HeadRoute::run();
     let caps = synthetic_check_capabilities();
     let reuse_request = build_check_reuse_request(&caps, config);
 
-    if let Some(hit_diagnostics) =
-        try_exact_check_hit(&store_root, &spec, config, locale_pack, &reuse_request)
-    {
+    if let Some(hit_diagnostics) = try_exact_check_hit(
+        &store_root,
+        &head_route,
+        &spec,
+        config,
+        locale_pack,
+        &reuse_request,
+    ) {
         phase_counts::record_ir_cache_hit();
         return Some(hit_diagnostics);
     }
 
-    match try_frontend_skip_check(&store_root, &spec, input_path, config, locale_pack, &caps) {
+    match try_frontend_skip_check(
+        &store_root,
+        &head_route,
+        &spec,
+        input_path,
+        config,
+        locale_pack,
+        &caps,
+    ) {
         CheckSkipOutcome::Hit(hit) => {
             let diagnostics = hit.diagnostics.clone();
             let has_errors = diagnostics.iter().any(Diagnostic::is_error);
             if !has_errors && cache_mode.allows_write() {
-                publish_check_incremental(&store_root, &hit, config, &caps, &reuse_request);
+                publish_check_incremental(
+                    &store_root,
+                    &head_route,
+                    &hit,
+                    config,
+                    &caps,
+                    &reuse_request,
+                );
             }
             drop(hit);
             return Some(diagnostics);
@@ -459,6 +489,7 @@ pub(super) fn try_run_package_preflight_cached(
                 if warning_count == 0 || replay.is_some() {
                     if let Err(_reason) = publish_check_cold(
                         &store_root,
+                        &head_route,
                         &analyzed,
                         config,
                         &caps,
@@ -752,6 +783,7 @@ fn lower_replayed_spans_to_body_coords(diagnostics: &mut [Diagnostic], package_r
 
 fn try_exact_check_hit(
     store_root: &Path,
+    head_route: &V2HeadRoute,
     spec: &PackageSpec,
     config: &radix::Config,
     locale_pack: Option<&LocalePack>,
@@ -769,11 +801,11 @@ fn try_exact_check_hit(
         }
     };
 
-    let store = GenerationStore::new(store_root.to_path_buf());
+    let store = GenerationStore::for_v2_route(store_root.to_path_buf(), head_route.clone());
     let managed = ManagedCache::new(
         store,
         CacheControlMode::Enabled,
-        StorageBudget::default(),
+        faber_cli::package::ir_cache_control::resolve_storage_budget_from_env(),
         StoreFaultPolicy::FailOpen,
     );
     let pinned = match managed.open_pinned_generation_metadata() {
@@ -875,6 +907,7 @@ enum CheckSkipOutcome {
 
 fn try_frontend_skip_check(
     store_root: &Path,
+    head_route: &V2HeadRoute,
     spec: &PackageSpec,
     input_path: &Path,
     config: &radix::Config,
@@ -896,8 +929,9 @@ fn try_frontend_skip_check(
     let Ok(policy_digest) = live_policy.compute_digest() else {
         return CheckSkipOutcome::Fallback;
     };
-    let Some(baseline_meta) = open_baseline_metadata_at(
+    let Some(baseline_meta) = open_baseline_metadata_for_route(
         store_root,
+        head_route.clone(),
         &package_id,
         PackageRouteKind::Emit,
         &policy_digest,
@@ -1085,6 +1119,7 @@ pub(super) fn persisted_providers_for_bindings(
 #[allow(clippy::too_many_arguments)]
 fn publish_check_cold(
     store_root: &Path,
+    head_route: &V2HeadRoute,
     package: &AnalyzedProgram,
     config: &radix::Config,
     caps: &Capabilities,
@@ -1230,6 +1265,7 @@ fn publish_check_cold(
 
     publish_validated_check_generation(
         store_root,
+        head_route,
         &package_id,
         &package_name,
         package_kind,
@@ -1251,13 +1287,14 @@ fn publish_check_cold(
 
 fn publish_check_incremental(
     store_root: &Path,
+    head_route: &V2HeadRoute,
     hit: &CheckSkipHit,
     config: &radix::Config,
     caps: &Capabilities,
     reuse_request: &WholePackageReuseRequest,
 ) {
     if let Err(_reason) =
-        publish_check_incremental_inner(store_root, hit, config, caps, reuse_request)
+        publish_check_incremental_inner(store_root, head_route, hit, config, caps, reuse_request)
     {
         // Fail-open publication: cache errors never fail a valid check.
     }
@@ -1265,6 +1302,7 @@ fn publish_check_incremental(
 
 fn publish_check_incremental_inner(
     store_root: &Path,
+    head_route: &V2HeadRoute,
     hit: &CheckSkipHit,
     config: &radix::Config,
     caps: &Capabilities,
@@ -1460,6 +1498,7 @@ fn publish_check_incremental_inner(
 
     publish_validated_check_generation(
         store_root,
+        head_route,
         &package_id,
         &hit.package_name,
         hit.package_kind.clone(),
@@ -1482,6 +1521,7 @@ fn publish_check_incremental_inner(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn publish_validated_check_generation(
     store_root: &Path,
+    head_route: &V2HeadRoute,
     package_id: &PackageInstanceId,
     package_name: &str,
     package_kind: Option<String>,
@@ -1533,10 +1573,11 @@ pub(super) fn publish_validated_check_generation(
         admission,
         frontend_skip_library_facts,
     };
-    let store = GenerationStore::new(store_root.to_path_buf());
+    let store = GenerationStore::for_v2_route(store_root.to_path_buf(), head_route.clone());
+    let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
     ensure_publish_budget(
         &store,
-        StorageBudget::default(),
+        budget,
         0,
         publish_input.admission.emitted_module_digests.values(),
     )?;

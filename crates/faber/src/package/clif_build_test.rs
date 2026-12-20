@@ -943,7 +943,7 @@ main {
     // Default `Config::default().with_target(MirClif)` leaves `kernel_lowering = Device`.
     let config = radix::module::driver::Config::default()
         .with_target(radix::module::codegen::Target::MirClif);
-    let cache_root = pkg_root.join(STORE_RELATIVE_ROOT);
+    let cache_root = pkg_root.join(STORE_V2_RELATIVE_ROOT);
     let cache = open_host_mir_cache(&cache_root);
     let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
@@ -1022,7 +1022,7 @@ main {
 
     // A package containing a `@ kernel` must stay on Device lowering and remain refused.
     let kernel_pkg = dir.join("kernel-pkg");
-    let kernel_cache_root = kernel_pkg.join(STORE_RELATIVE_ROOT);
+    let kernel_cache_root = kernel_pkg.join(STORE_V2_RELATIVE_ROOT);
     write_clif_test_manifest(&kernel_pkg);
     fs::write(
         kernel_pkg.join("src").join("k.fab"),
