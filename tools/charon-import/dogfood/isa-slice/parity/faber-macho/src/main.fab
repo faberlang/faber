@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "./lib" let macho
+import from "./types"
+
+fn byte_hex(u8 b) → string {
+    let string hex ← "0123456789abcdef"
+    let int v ← b ↦ int
+    let string hi ← hex.slice(v / 16, v / 16 + 1) ⊥ "0"
+    let string lo ← hex.slice(v % 16, v % 16 + 1) ⊥ "0"
+    return hi + lo
+}
+
+fn dump_hex(string tag, list<u8> bs) → void {
+    mut list<string> parts ← []
+    for from bs let b {
+        parts.append(byte_hex(b))
+    }
+    console.out ⇇ "OBJ § len=§ hex=§\n"(tag, bs.length(), parts.join(""))
+}
+
+main {
+    dump_hex("empty", macho.emit_arm64_object(types.MachOInput {}))
+
+    dump_hex("text_only", macho.emit_arm64_object(types.MachOInput {
+        text ← [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6],
+        const_data ← [],
+        symbols ← [types.DefinedSymbol { f_name ← "_answer", section ← types.mk_SectionKind_Text(), offset ← 0, f_global ← true }],
+        text_relocs ← []
+    }))
+
+    dump_hex("full_relocs", macho.emit_arm64_object(types.MachOInput {
+        text ← [0x01, 0x00, 0x00, 0x90, 0x21, 0x00, 0x00, 0x91, 0x00, 0x00, 0x00, 0x94, 0xc0, 0x03, 0x5f, 0xd6],
+        const_data ← [0x68, 0x65, 0x6c, 0x6c, 0x6f],
+        symbols ← [
+            types.DefinedSymbol { f_name ← "_zeta", section ← types.mk_SectionKind_Text(), offset ← 0, f_global ← true },
+            types.DefinedSymbol { f_name ← "_helper", section ← types.mk_SectionKind_Text(), offset ← 12, f_global ← false },
+            types.DefinedSymbol { f_name ← "l_msg", section ← types.mk_SectionKind_Const(), offset ← 0, f_global ← false },
+            types.DefinedSymbol { f_name ← "_alpha", section ← types.mk_SectionKind_Const(), offset ← 3, f_global ← true }
+        ],
+        text_relocs ← [
+            types.TextReloc { offset ← 0, symbol ← "l_msg", kind ← types.mk_Arm64RelocKind_Page21() },
+            types.TextReloc { offset ← 4, symbol ← "l_msg", kind ← types.mk_Arm64RelocKind_PageOff12() },
+            types.TextReloc { offset ← 8, symbol ← "_ext_z", kind ← types.mk_Arm64RelocKind_Branch26() },
+            types.TextReloc { offset ← 8, symbol ← "_ext_a", kind ← types.mk_Arm64RelocKind_Branch26() },
+            types.TextReloc { offset ← 0, symbol ← "_ext_z", kind ← types.mk_Arm64RelocKind_Page21() }
+        ]
+    }))
+}

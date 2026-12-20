@@ -1,0 +1,17 @@
+[package]
+name = "isa-core-slice"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "isa-core-slice"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[locale]
+locale = "en"

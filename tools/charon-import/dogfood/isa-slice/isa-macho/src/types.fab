@@ -1,0 +1,181 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+const u8 N_SECT = 14
+
+@ public
+const u8 N_EXT = 1
+
+@ public
+const u8 N_UNDF = 0
+
+@ public
+const u32 MH_MAGIC_64 = 4277009103
+
+@ public
+const u32 CPU_TYPE_ARM64 = 16777228
+
+@ public
+const u32 CPU_SUBTYPE_ARM64_ALL = 0
+
+@ public
+const u32 MH_OBJECT = 1
+
+@ public
+const u32 LC_SEGMENT_64 = 25
+
+@ public
+const list<u8> Builtin = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+@ public
+const list<u8> emit_arm64_object_Builtin = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+@ public
+const u32 VM_PROT_ALL = 7
+
+@ public
+const list<u8> Builtin_2 = [95, 95, 116, 101, 120, 116]
+
+@ public
+const list<u8> Builtin_3 = [95, 95, 84, 69, 88, 84]
+
+@ public
+const u32 S_ATTR_PURE_INSTRUCTIONS = 2147483648
+
+@ public
+const u32 S_ATTR_SOME_INSTRUCTIONS = 1024
+
+@ public
+const list<u8> Builtin_4 = [95, 95, 99, 111, 110, 115, 116]
+
+@ public
+const u32 LC_BUILD_VERSION = 50
+
+@ public
+const u32 PLATFORM_MACOS = 1
+
+@ public
+const u32 MACOS_14_0 = 917504
+
+@ public
+const u32 LC_SYMTAB = 2
+
+@ public
+const list<u8> Builtin_5 = [111, 117, 116, 112, 117, 116, 32, 101, 120, 99, 101, 101, 100, 101, 100, 32, 112, 108, 97, 110, 110, 101, 100, 32, 111, 102, 102, 115, 101, 116]
+
+@ public
+class Tuple2_u8_u64 {
+    mut u8 f0 = 0
+    mut u64 f1 = 0
+}
+
+@ public
+class Tuple1_string {
+    mut string f0 = ""
+}
+
+@ public
+class Tuple2_u32_u32 {
+    mut u32 f0 = 0
+    mut u32 f1 = 0
+}
+
+@ public
+class Tuple2_u64_u64 {
+    mut u64 f0 = 0
+    mut u64 f1 = 0
+}
+
+@ public
+union Arm64RelocKind {
+    Branch26,
+    Page21,
+    PageOff12
+}
+
+@ public
+fn mk_Arm64RelocKind_Branch26() → Arm64RelocKind {
+    return variant Arm64RelocKind.Branch26
+}
+
+@ public
+fn mk_Arm64RelocKind_Page21() → Arm64RelocKind {
+    return variant Arm64RelocKind.Page21
+}
+
+@ public
+fn mk_Arm64RelocKind_PageOff12() → Arm64RelocKind {
+    return variant Arm64RelocKind.PageOff12
+}
+
+@ public
+union SectionKind {
+    Text,
+    Const
+}
+
+@ public
+fn mk_SectionKind_Text() → SectionKind {
+    return variant SectionKind.Text
+}
+
+@ public
+fn mk_SectionKind_Const() → SectionKind {
+    return variant SectionKind.Const
+}
+
+@ public
+class DefinedSymbol {
+    mut string f_name = ""
+    mut SectionKind section
+    mut u64 offset = 0
+    mut bool f_global = false
+}
+
+@ public
+class TextReloc {
+    mut u32 offset = 0
+    mut string symbol = ""
+    mut Arm64RelocKind kind
+}
+
+@ public
+class MachOInput {
+    mut list<u8> text = []
+    mut list<u8> const_data = []
+    mut list<DefinedSymbol> symbols = []
+    mut list<TextReloc> text_relocs = []
+}
+
+@ public
+class NListEntry {
+    mut u32 strx = 0
+    mut u8 n_type = 0
+    mut u8 n_sect = 0
+    mut u16 n_desc = 0
+    mut u64 n_value = 0
+}
+
+@ public
+union AssertKind {
+    Eq,
+    Ne,
+    Match
+}
+
+@ public
+fn mk_AssertKind_Eq() → AssertKind {
+    return variant AssertKind.Eq
+}
+
+@ public
+fn mk_AssertKind_Ne() → AssertKind {
+    return variant AssertKind.Ne
+}
+
+@ public
+fn mk_AssertKind_Match() → AssertKind {
+    return variant AssertKind.Match
+}

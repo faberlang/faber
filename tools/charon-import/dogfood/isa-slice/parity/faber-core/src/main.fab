@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:lir/types" let lir_types
+import from "./generated" let gen
+
+fn dump_steps(string tag, list<gen.CopyStep> steps) → void {
+    mut list<string> parts ← []
+    for from steps let st {
+        match st {
+            case Move let src, dst { parts.append("Move(§,§)"(src, dst)) }
+            case SaveToScratch let src { parts.append("Save(§)"(src)) }
+            case RestoreFromScratch let dst { parts.append("Restore(§)"(dst)) }
+        }
+    }
+    console.out ⇇ "RPC § §\n"(tag, parts.join(","))
+}
+
+main {
+    for from [[0, 0], [0, 1], [1, 1], [1, 8], [8, 8], [9, 8], [17, 16], [32, 16]] let p {
+        console.out ⇇ "ALIGN §,§ §\n"(p[0], p[1], gen.align_up(p[0] ↦ wrapping<u32>, p[1] ↦ wrapping<u32>))
+    }
+    console.out ⇇ "TRAP ProgramLogic §\n"(gen.trap_kind_code(lir_types.TrapKind.ProgramLogic))
+    console.out ⇇ "TRAP StoreOverflow §\n"(gen.trap_kind_code(lir_types.TrapKind.StoreOverflow))
+    console.out ⇇ "TRAP DivisionByZero §\n"(gen.trap_kind_code(lir_types.TrapKind.DivisionByZero))
+    console.out ⇇ "TRAP IndexOutOfBounds §\n"(gen.trap_kind_code(lir_types.TrapKind.IndexOutOfBounds))
+    console.out ⇇ "TRAP ConversionFailed §\n"(gen.trap_kind_code(lir_types.TrapKind.ConversionFailed))
+    console.out ⇇ "TRAP UnhandledError §\n"(gen.trap_kind_code(lir_types.TrapKind.UnhandledError))
+
+    dump_steps("empty", gen.resolve_parallel_copies([]))
+    dump_steps("self", gen.resolve_parallel_copies([gen.Tuple2_u32_u32 { f0 ← 4, f1 ← 4 }, gen.Tuple2_u32_u32 { f0 ← 9, f1 ← 9 }]))
+    dump_steps("chain", gen.resolve_parallel_copies([gen.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, gen.Tuple2_u32_u32 { f0 ← 8, f1 ← 16 }]))
+    dump_steps("swap", gen.resolve_parallel_copies([gen.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, gen.Tuple2_u32_u32 { f0 ← 8, f1 ← 0 }]))
+    dump_steps("cycle3", gen.resolve_parallel_copies([gen.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, gen.Tuple2_u32_u32 { f0 ← 8, f1 ← 16 }, gen.Tuple2_u32_u32 { f0 ← 16, f1 ← 0 }]))
+    dump_steps("mixed", gen.resolve_parallel_copies([gen.Tuple2_u32_u32 { f0 ← 1, f1 ← 1 }, gen.Tuple2_u32_u32 { f0 ← 0, f1 ← 8 }, gen.Tuple2_u32_u32 { f0 ← 8, f1 ← 0 }, gen.Tuple2_u32_u32 { f0 ← 16, f1 ← 24 }, gen.Tuple2_u32_u32 { f0 ← 24, f1 ← 32 }]))
+}
