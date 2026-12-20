@@ -13,6 +13,7 @@ use std::fmt;
 
 mod blob_store;
 mod declaration_summary;
+mod diagnostic_replay;
 mod digest;
 #[cfg(feature = "hir-fhir")]
 mod dual_export;
@@ -71,6 +72,17 @@ pub use declaration_summary::{
     SummaryTensorEdgePolicyRequirement, SummaryType, SummaryTypeParamConstraint,
     SummaryUnavailable, SummaryUnboundSizeParam, SummaryVisibility, SummaryWordPolicyParam,
     canonical_interface_identity_for_module, project_summaries_into_arenas,
+};
+pub use diagnostic_replay::{
+    DIAGNOSTIC_REPLAY_SCHEMA_VERSION, DiagnosticPolicyScopeMode, DiagnosticReplayArg,
+    DiagnosticReplayEligibility, DiagnosticReplayHit, DiagnosticReplayMissReason,
+    DiagnosticReplayOutcome, DiagnosticReplayPolicy, DiagnosticReplayRecord,
+    DiagnosticReplayRequest, DiagnosticStage, ModuleDiagnosticState, ProviderFailureState,
+    RecordedDeprecationState, RecordedDirectiveLevel, RecordedScopedPolicy,
+    RenderedReplayedDiagnostic, ReplayedDiagnosticFact, ReplayedSeverity, compute_line_col_1based,
+    deprecation_policy_digest, evaluate_warning_bearing_hit_eligibility,
+    load_diagnostic_replay_blob, publish_diagnostic_replay_blob,
+    render_replayed_diagnostics_with_pack, replay_diagnostics_for_hit,
 };
 
 pub use digest::{
