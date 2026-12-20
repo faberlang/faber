@@ -1,0 +1,931 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Repeatable opt-in Charon scale measurement runner (Issue #465, Epic #430).
+# Compares default structured LLBC, --no-code-duplication, and --ullbc under
+# identical explicit budgets using `tools/charon-extract/src/main.fab` for
+# bounded extraction and `tools/charon-import/src/main.fab` for separate
+# importer inspection. Keeps bulk LLBC outputs inside a disposable temp dir.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+const string SCHEMA_VERSION = "1"
+
+const int DEFAULT_TIMEOUT_MS = 120000
+
+const int DEFAULT_MAX_RSS_MIB = 4096
+
+const int DEFAULT_MAX_OUTPUT_BYTES = 536870912
+
+const int DEFAULT_INSPECT_MAX_BYTES = 67108864
+
+const int DEFAULT_INSPECT_MAX_DEPTH = 256
+
+const int DEFAULT_INSPECT_TIMEOUT_MS = 60000
+
+const int DEFAULT_INSPECT_MAX_RSS_MIB = 4096
+
+const int FORCED_STOP_MAX_OUTPUT_BYTES = 16777216
+
+const int DEFAULT_POLL_MS = 50
+
+const string MODE_DEFAULT = "default_structured"
+
+const string MODE_NO_CODE_DUP = "no_code_duplication"
+
+const string MODE_ULLBC = "ullbc"
+
+class RunnerOptions {
+    mut string out_report = ""
+    mut string work_dir = ""
+    mut bool keep_work_dir = false
+    mut bool control_only = false
+    mut int timeout_ms = DEFAULT_TIMEOUT_MS
+    mut int max_rss_mib = DEFAULT_MAX_RSS_MIB
+    mut int max_output_bytes = DEFAULT_MAX_OUTPUT_BYTES
+    mut int inspect_max_bytes = DEFAULT_INSPECT_MAX_BYTES
+    mut int inspect_max_depth = DEFAULT_INSPECT_MAX_DEPTH
+    mut int inspect_timeout_ms = DEFAULT_INSPECT_TIMEOUT_MS
+    mut int inspect_max_rss_mib = DEFAULT_INSPECT_MAX_RSS_MIB
+    mut int poll_interval_ms = DEFAULT_POLL_MS
+}
+
+class ModeSpec {
+    let string id
+    let string label
+    let string representation
+    let bool no_code_duplication
+    let bool ullbc
+    let list<string> extra_flags
+}
+
+class SuiteSpec {
+    let string id
+    let string label
+    let string crate_name
+    let string crate_path
+    let string manifest_mode
+    let list<string> roots
+    let string target_dir
+    let string cache_state
+    let int max_output_bytes
+}
+
+class ProbeResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn die(string message, int code) → never {
+    do {
+        console.warn_line("measure_scale: §"(message))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(code)
+}
+
+fn log_step(string message) → void {
+    do {
+        console.warn_line("[measure_scale] §"(message))
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn find_binary(string name) → string {
+    let value res ← process.capture(["/usr/bin/env", "which", name]) ⊥ null
+
+    if res ⊨ none {
+        die("required tool not found on PATH: §"(name), 69)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        die("required tool not found on PATH: §"(name), 69)
+    }
+
+    return out
+}
+
+fn find_python() → string {
+    if fs.exists("/usr/bin/python3") then return "/usr/bin/python3"
+
+    return find_binary("python3")
+}
+
+fn run_capture(list<string> argv) → ProbeResult {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        return ProbeResult { status ← -1, stdout ← "", stderr ← "spawn failed" }
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← value.get(res, "stdout") ↦ string ⊥ ""
+    let string err ← value.get(res, "stderr") ↦ string ⊥ ""
+    return ProbeResult { status ← status, stdout ← out, stderr ← err }
+}
+
+fn run_capture_with_env(list<string> argv, map<string, string> env_map, string cwd) → ProbeResult {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env_map }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        return ProbeResult { status ← -1, stdout ← "", stderr ← "spawn failed" }
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← value.get(res, "stdout") ↦ string ⊥ ""
+    let string err ← value.get(res, "stderr") ↦ string ⊥ ""
+    return ProbeResult { status ← status, stdout ← out, stderr ← err }
+}
+
+fn parse_pos_int(string raw, string flag) → int {
+    do {
+        let int n ↤ raw
+
+        if n ≼ 0 {
+            die("§ must be a positive integer (got §)"(flag, raw), 64)
+        }
+
+        return n
+    }
+    catch err {
+        let _ ? ← err
+        die("invalid integer for §: §"(flag, raw), 64)
+    }
+}
+
+fn need_value(list<string> args, int i, string flag) → string {
+    if i + 1 ≽ args.length() {
+        die("missing value for §"(flag), 64)
+    }
+
+    return args[i + 1]
+}
+
+fn apply_flag(mut RunnerOptions opts, string arg, list<string> args, int i) → int {
+    if arg ≡ "--out-report" {
+        opts.out_report ← need_value(args, i, arg)
+        return i + 2
+    }
+    elif arg ≡ "--work-dir" {
+        opts.work_dir ← need_value(args, i, arg)
+        return i + 2
+    }
+    elif arg ≡ "--keep-work-dir" {
+        opts.keep_work_dir ← true
+        return i + 1
+    }
+    elif arg ≡ "--control-only" {
+        opts.control_only ← true
+        return i + 1
+    }
+    elif arg ≡ "--timeout-ms" {
+        opts.timeout_ms ← parse_pos_int(need_value(args, i, arg), arg)
+        return i + 2
+    }
+    elif arg ≡ "--max-rss-mib" {
+        opts.max_rss_mib ← parse_pos_int(need_value(args, i, arg), arg)
+        return i + 2
+    }
+    elif arg ≡ "--max-output-bytes" {
+        opts.max_output_bytes ← parse_pos_int(need_value(args, i, arg), arg)
+        return i + 2
+    }
+
+    return -1
+}
+
+fn apply_inspect_flag(mut RunnerOptions opts, string arg, list<string> args, int i) → int {
+    if arg ≡ "--inspect-max-bytes" {
+        opts.inspect_max_bytes ← parse_pos_int(need_value(args, i, arg), arg)
+        return i + 2
+    }
+    elif arg ≡ "--inspect-max-depth" {
+        opts.inspect_max_depth ← parse_pos_int(need_value(args, i, arg), arg)
+        return i + 2
+    }
+    elif arg ≡ "--inspect-timeout-ms" {
+        opts.inspect_timeout_ms ← parse_pos_int(need_value(args, i, arg), arg)
+        return i + 2
+    }
+    elif arg ≡ "--inspect-max-rss-mib" {
+        opts.inspect_max_rss_mib ← parse_pos_int(need_value(args, i, arg), arg)
+        return i + 2
+    }
+
+    return -1
+}
+
+fn parse_args(list<string> args) → RunnerOptions {
+    mut RunnerOptions opts ← RunnerOptions {}
+    mut int i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if arg ≡ "--help" or arg ≡ "-h" {
+            do {
+                console.write_line("usage: measure_scale.fab --out-report <path> [--work-dir <dir>] [--keep-work-dir] [--control-only] [--timeout-ms <ms>] [--max-rss-mib <mib>] [--max-output-bytes <bytes>] [--inspect-max-bytes <bytes>] [--inspect-max-depth <n>] [--inspect-timeout-ms <ms>] [--inspect-max-rss-mib <mib>]")
+            }
+            catch err {
+                let _ ? ← err
+            }
+
+            process.exit_process(0)
+        }
+
+        let int next1 ← apply_flag(mut opts, arg, args, i)
+
+        if next1 ≽ 0 {
+            i ← next1
+            continue
+        }
+
+        let int next2 ← apply_inspect_flag(mut opts, arg, args, i)
+
+        if next2 ≽ 0 {
+            i ← next2
+            continue
+        }
+
+        die("unknown flag: §"(arg), 64)
+    }
+
+    if opts.out_report.length() ≡ 0 {
+        die("--out-report is required", 64)
+    }
+
+    return opts
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        return ""
+    }
+}
+
+fn parse_json_value(string raw) → value ∪ none {
+    if raw.trim().length() ≡ 0 then return null
+
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn get_val(value ∪ none obj, string key) → value ∪ none {
+    if obj ≡ null then return null
+
+    return value.get(obj, key)
+}
+
+fn get_str(value ∪ none obj, string key) → string ∪ none {
+    let value ∪ none v ← get_val(obj, key)
+
+    if v ≡ null then return null
+
+    do {
+        let string s ↤ v
+        return s
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn get_int(value ∪ none obj, string key) → int ∪ none {
+    let value ∪ none v ← get_val(obj, key)
+
+    if v ≡ null then return null
+
+    do {
+        let int n ↤ v
+        return n
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn get_bool(value ∪ none obj, string key) → bool ∪ none {
+    let value ∪ none v ← get_val(obj, key)
+
+    if v ≡ null then return null
+
+    do {
+        let bool b ↤ v
+        return b
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn opt_str_val(string ∪ none v) → value {
+    if v ≡ null then return null
+
+    return v ↦ value
+}
+
+fn opt_int_val(int ∪ none v) → value {
+    if v ≡ null then return null
+
+    return v ↦ value
+}
+
+fn opt_bool_val(bool ∪ none v) → value {
+    if v ≡ null then return null
+
+    return v ↦ value
+}
+
+fn string_list_val(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let item {
+        out.append(item ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn base_charon_flags(ModeSpec mode, list<string> roots) → list<string> {
+    mut list<string> flags ← ["cargo", "--sysroot", "default", "--no-dedup-serialized-ast", "--no-doc-comments", "--mir", "elaborated", "--format", "json"]
+
+    for from mode.extra_flags let extra {
+        flags.append(extra)
+    }
+
+    for from roots let root {
+        flags.append("--start-from")
+        flags.append(root)
+    }
+
+    return flags
+}
+
+fn mode_specs() → list<ModeSpec> {
+    return [ModeSpec { id ← MODE_DEFAULT, label ← "default structured LLBC", representation ← "structured_llbc", no_code_duplication ← false, ullbc ← false, extra_flags ← [] }, ModeSpec { id ← MODE_NO_CODE_DUP, label ← "structured LLBC (--no-code-duplication)", representation ← "structured_llbc", no_code_duplication ← true, ullbc ← false, extra_flags ← ["--no-code-duplication"] }, ModeSpec { id ← MODE_ULLBC, label ← "unstructured LLBC (--ullbc)", representation ← "unstructured_llbc", no_code_duplication ← false, ullbc ← true, extra_flags ← ["--ullbc"] }]
+}
+
+fn detect_git_revision() → string {
+    let ProbeResult res ← run_capture(["git", "rev-parse", "HEAD"])
+
+    if res.status ≡ 0 and res.stdout.trim().length() ≻ 0 {
+        return res.stdout.trim()
+    }
+
+    return "unknown"
+}
+
+fn detect_charon_version() → string {
+    let ProbeResult res ← run_capture(["charon", "version"])
+
+    if res.status ≡ 0 and res.stdout.trim().length() ≻ 0 {
+        return res.stdout.trim()
+    }
+
+    return "unknown"
+}
+
+fn detect_rustc_target(string toolchain) → string {
+    let ProbeResult res ← run_capture(["rustup", "run", toolchain, "rustc", "-vV"])
+
+    if res.status ≡ 0 {
+        for from res.stdout.split("\n") let line {
+            if line.starts_with("host: ") {
+                return line.slice(6, line.length()).trim() ⊥ "unknown"
+            }
+        }
+    }
+
+    return "unknown"
+}
+
+fn detect_os_arch() → string {
+    let ProbeResult u ← run_capture(["uname", "-sm"])
+
+    if u.status ≡ 0 and u.stdout.trim().length() ≻ 0 {
+        return u.stdout.trim()
+    }
+
+    return "unknown"
+}
+
+fn detect_rustc_version(string toolchain) → string {
+    let ProbeResult res ← run_capture(["rustup", "run", toolchain, "rustc", "--version"])
+
+    if res.status ≡ 0 and res.stdout.trim().length() ≻ 0 {
+        return res.stdout.trim()
+    }
+
+    return "unknown"
+}
+
+fn ensure_dir(string path) → void {
+    if fs.exists(path) then return
+
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        die("failed to create directory: §"(path), 73)
+    }
+}
+
+fn remove_tree_quiet(string path) → void {
+    if ¬ fs.exists(path) then return
+
+    do {
+        fs.remove_tree(path)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn remove_file_quiet(string path) → void {
+    if ¬ fs.exists(path) then return
+
+    do {
+        fs.delete(path)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+# Measures structural counts from a completed LLBC or ULLBC JSON file using a
+# streaming-safe offline Python helper so multi-hundred-MiB LLBC files do not
+# exceed `fsh`'s in-memory value-tree footprint. Timing is kept strictly separate
+# from both extraction and importer inspection metrics.
+fn measure_structure_json(string python_bin, string llbc_path) → value {
+    let string script ← «import json, os, sys↵p = sys.argv[1]↵size = os.path.getsize(p)↵with open(p, "r", encoding="utf-8") as f:↵    doc = json.load(f)↵t = doc.get("translated", {})↵funs = t.get("fun_decls", [])↵types = t.get("type_decls", [])↵globs = t.get("global_decls", [])↵ok_count = 0↵err_count = 0↵missing_count = 0↵local_bodies = 0↵foreign_bodies = 0↵opaque_bodies = 0↵intrinsic_bodies = 0↵other_bodies = 0↵is_ullbc = False↵blocks = 0↵stmts = 0↵loops = 0↵switches = 0↵err_reasons = {}↵↵def walk_stmt_container(node):↵    global stmts, loops, switches↵    stack = [node]↵    while stack:↵        cur = stack.pop()↵        if isinstance(cur, dict):↵            if "statements" in cur and isinstance(cur["statements"], list):↵                for s in cur["statements"]:↵                    stmts += 1↵                    if isinstance(s, dict) and isinstance(s.get("kind"), dict):↵                        k = s["kind"]↵                        if "Loop" in k:↵                            loops += 1↵                        elif "Switch" in k:↵                            switches += 1↵                        stack.append(k)↵            else:↵                for v in cur.values():↵                    if isinstance(v, (dict, list)):↵                        stack.append(v)↵        elif isinstance(cur, list):↵            for v in cur:↵                if isinstance(v, (dict, list)):↵                    stack.append(v)↵↵for item in funs:↵    if item is None:↵        missing_count += 1↵    elif isinstance(item, dict) and "Err" in item:↵        err_count += 1↵        r = item["Err"].get("reason", "unknown")↵        rk = r if isinstance(r, str) else next(iter(r), "unknown")↵        err_reasons[rk] = err_reasons.get(rk, 0) + 1↵    elif isinstance(item, dict) and "Ok" in item:↵        ok_count += 1↵        fn = item["Ok"]↵        is_local = bool(fn.get("item_meta", {}).get("is_local", False))↵        body = fn.get("body")↵        if isinstance(body, dict) and "Structured" in body:↵            if is_local:↵                local_bodies += 1↵            else:↵                foreign_bodies += 1↵            walk_stmt_container(body["Structured"].get("body"))↵        elif isinstance(body, dict) and "Unstructured" in body:↵            is_ullbc = True↵            if is_local:↵                local_bodies += 1↵            else:↵                foreign_bodies += 1↵            blks = body["Unstructured"].get("body", [])↵            blocks += len(blks)↵            for blk in blks:↵                if isinstance(blk, dict):↵                    stmts += len(blk.get("statements", []))↵                    term = blk.get("terminator")↵                    if isinstance(term, dict) and isinstance(term.get("kind"), dict):↵                        if "Switch" in term["kind"]:↵                            switches += 1↵        elif body == "Opaque" or (isinstance(body, dict) and "Opaque" in body):↵            opaque_bodies += 1↵        elif body == "Intrinsic" or (isinstance(body, dict) and "Intrinsic" in body):↵            intrinsic_bodies += 1↵        else:↵            other_bodies += 1↵↵out = {↵    "byte_length": size,↵    "charon_version": doc.get("charon_version"),↵    "representation": "unstructured_llbc" if is_ullbc else "structured_llbc",↵    "fun_decl_count": len(funs),↵    "ok_fun_count": ok_count,↵    "err_fun_count": err_count,↵    "missing_fun_count": missing_count,↵    "err_reasons": err_reasons,↵    "type_decl_count": len(types),↵    "global_decl_count": len(globs),↵    "local_body_count": local_bodies,↵    "foreign_body_count": foreign_bodies,↵    "opaque_body_count": opaque_bodies,↵    "intrinsic_body_count": intrinsic_bodies,↵    "other_body_count": other_bodies,↵    "block_count": blocks if is_ullbc else None,↵    "statement_count": stmts,↵    "loop_count": loops if not is_ullbc else None,↵    "switch_count": switches,↵}↵print(json.dumps(out, sort_keys=True, separators=(",", ":")))»
+    let ProbeResult res ← run_capture([python_bin, "-c", script, llbc_path])
+
+    if res.status ≢ 0 {
+        mut map<string, value> fallback ← empty
+        fallback["error"] ← res.stderr.trim() ↦ value
+        return fallback ↦ value
+    }
+
+    let value ∪ none parsed ← parse_json_value(res.stdout)
+
+    if parsed ≡ null {
+        mut map<string, value> fallback ← empty
+        fallback["error"] ← "failed to parse structure helper output" ↦ value
+        return fallback ↦ value
+    }
+
+    return parsed
+}
+
+fn build_extract_entry(value ∪ none report_doc, int wrapper_exit, list<string> charon_flags, string cache_state, int max_output_bytes, int max_rss_bytes, int timeout_ms, int poll_ms) → value {
+    let value ∪ none obs ← get_val(report_doc, "observed")
+    let value ∪ none arts ← get_val(report_doc, "artifacts")
+    let string ∪ none marker_path ← get_str(arts, "marker_path")
+    let string ∪ none unusable_path ← get_str(arts, "unusable_path")
+    mut map<string, value> budgets ← empty
+    budgets["max_wall_ms"] ← timeout_ms ↦ value
+    budgets["max_rss_bytes"] ← max_rss_bytes ↦ value
+    budgets["max_output_bytes"] ← max_output_bytes ↦ value
+    budgets["poll_interval_ms"] ← poll_ms ↦ value
+    mut map<string, value> out ← empty
+    out["cache_state"] ← cache_state ↦ value
+    out["flags"] ← string_list_val(charon_flags)
+    out["budgets"] ← budgets ↦ value
+    out["wrapper_exit_code"] ← wrapper_exit ↦ value
+    out["stop_reason"] ← opt_str_val(get_str(report_doc, "stop_reason"))
+    out["usable"] ← opt_bool_val(get_bool(report_doc, "usable"))
+    out["retry_performed"] ← opt_bool_val(get_bool(report_doc, "retry_performed"))
+    out["exit_code"] ← opt_int_val(get_int(obs, "exit_code"))
+    out["wall_time_ms"] ← opt_int_val(get_int(obs, "wall_time_ms"))
+    out["peak_rss_bytes"] ← opt_int_val(get_int(obs, "peak_rss_bytes"))
+    out["output_bytes"] ← opt_int_val(get_int(obs, "output_bytes"))
+    out["samples"] ← opt_int_val(get_int(obs, "samples"))
+    out["group_cleaned"] ← opt_bool_val(get_bool(obs, "group_cleaned"))
+    out["remaining_group_processes"] ← opt_int_val(get_int(obs, "remaining_group_processes"))
+    out["unusable_labeled"] ← (unusable_path ≢ null) ↦ value
+    out["marker_present"] ← (marker_path ≢ null) ↦ value
+    return out ↦ value
+}
+
+fn run_bounded_extraction(string fsh_bin, string repo_root, SuiteSpec suite, ModeSpec mode, string llbc_path, string report_path, RunnerOptions opts, int max_output_bytes) → value {
+    remove_file_quiet(llbc_path)
+    remove_file_quiet(report_path)
+    let list<string> charon_flags ← base_charon_flags(mode, suite.roots)
+    let int max_rss_bytes ← opts.max_rss_mib * 1048576
+    mut list<string> argv ← [fsh_bin, fs.join([repo_root, "tools/charon-extract/src/main.fab"]), "run", "--out", llbc_path, "--report", report_path, "--timeout-ms", "§"(opts.timeout_ms), "--max-rss-mib", "§"(opts.max_rss_mib), "--max-output-bytes", "§"(max_output_bytes), "--poll-interval-ms", "§"(opts.poll_interval_ms), "--", "charon"]
+
+    for from charon_flags let fl {
+        argv.append(fl)
+    }
+
+    argv.append("--dest-file")
+    argv.append("{out}")
+    argv.append("--")
+
+    if suite.manifest_mode ≡ "manifest" {
+        argv.append("--manifest-path")
+        argv.append(fs.join([repo_root, suite.crate_path, "Cargo.toml"]))
+        argv.append("--lib")
+    }
+    else {
+        argv.append("-p")
+        argv.append(suite.crate_name)
+        argv.append("--lib")
+    }
+
+    mut map<string, string> env_map ← empty
+    env_map["CARGO_TARGET_DIR"] ← suite.target_dir
+    let ProbeResult res ← run_capture_with_env(argv, env_map, repo_root)
+    let string report_raw ← read_text(report_path)
+    let value ∪ none report_doc ← parse_json_value(report_raw)
+    return build_extract_entry(report_doc, res.status, charon_flags, suite.cache_state, max_output_bytes, max_rss_bytes, opts.timeout_ms, opts.poll_interval_ms)
+}
+
+fn redact_message(string ∪ none msg, string work_dir, string repo_root) → string ∪ none {
+    if msg ≡ null then return null
+
+    mut string cleaned ← msg
+
+    if work_dir.length() ≻ 1 {
+        cleaned ← cleaned.replace(work_dir, "<work-dir>")
+    }
+
+    let string tmp_dir ← fs.temp_dir()
+
+    if tmp_dir.length() ≻ 1 {
+        cleaned ← cleaned.replace(tmp_dir, "<temp-dir>")
+    }
+
+    if repo_root.length() ≻ 1 {
+        cleaned ← cleaned.replace(repo_root, "<repo-root>")
+    }
+
+    let string home_dir ← fs.home()
+
+    if home_dir.length() ≻ 1 {
+        cleaned ← cleaned.replace(home_dir, "<home>")
+    }
+
+    return cleaned
+}
+
+fn build_inspection_entry(int input_bytes, int elapsed_ms, int res_status, value ∪ none report_doc, value ∪ none ok_doc, value ∪ none err_doc, RunnerOptions opts, string work_dir, string repo_root) → value {
+    let value ∪ none obs ← get_val(report_doc, "observed")
+    let string ∪ none mon_stop ← get_str(report_doc, "stop_reason")
+    let int ∪ none child_exit ← get_int(obs, "exit_code")
+    let int ∪ none mon_wall ← get_int(obs, "wall_time_ms")
+    let int ∪ none mon_rss ← get_int(obs, "peak_rss_bytes")
+    let value ∪ none inv ← get_val(ok_doc, "inventory")
+    let value ∪ none inv_counts ← get_val(inv, "counts")
+    mut string status ← "error"
+    mut string ∪ none decline_stage ← null
+    mut string ∪ none decline_reason ← null
+    mut string ∪ none decline_message ← null
+    let string stop_val ← mon_stop ⁇ ""
+    let bool ok_val ← get_bool(ok_doc, "ok") ⁇ false
+
+    if stop_val ≡ "completed" and res_status ≡ 0 and ok_val {
+        status ← "accepted"
+    }
+    elif stop_val ≡ "timeout" or stop_val ≡ "memory_limit" or stop_val ≡ "output_size_limit" {
+        status ← "stopped_by_budget"
+        decline_stage ← "monitor"
+        decline_reason ← mon_stop
+        decline_message ← redact_message(get_str(report_doc, "message"), work_dir, repo_root)
+    }
+    elif err_doc ≢ null {
+        status ← "declined"
+        decline_stage ← get_str(err_doc, "stage")
+        decline_reason ← get_str(err_doc, "reason")
+        decline_message ← redact_message(get_str(err_doc, "message"), work_dir, repo_root)
+    }
+
+    mut map<string, value> budgets ← empty
+    budgets["max_bytes"] ← opts.inspect_max_bytes ↦ value
+    budgets["max_depth"] ← opts.inspect_max_depth ↦ value
+    budgets["max_wall_ms"] ← opts.inspect_timeout_ms ↦ value
+    budgets["max_rss_bytes"] ← opts.inspect_max_rss_mib * 1048576 ↦ value
+    mut map<string, value> out ← empty
+    out["invoked"] ← true ↦ value
+    out["status"] ← status ↦ value
+    out["input_bytes"] ← input_bytes ↦ value
+    out["budgets"] ← budgets ↦ value
+    out["exit_code"] ← opt_int_val(child_exit)
+    out["monitor_stop_reason"] ← opt_str_val(mon_stop)
+    out["wall_time_ms"] ← mon_wall ⁇ elapsed_ms ↦ value
+    out["peak_rss_bytes"] ← opt_int_val(mon_rss)
+    out["decline_stage"] ← opt_str_val(decline_stage)
+    out["decline_reason"] ← opt_str_val(decline_reason)
+    out["decline_message"] ← opt_str_val(decline_message)
+    out["max_depth_seen"] ← opt_int_val(get_int(ok_doc, "max_depth_seen"))
+    out["fun_decl_count"] ← opt_int_val(get_int(ok_doc, "fun_decl_count"))
+    out["type_decl_count"] ← opt_int_val(get_int(ok_doc, "type_decl_count"))
+    out["global_decl_count"] ← opt_int_val(get_int(ok_doc, "global_decl_count"))
+    out["local_count"] ← opt_int_val(get_int(inv_counts, "local"))
+    out["foreign_count"] ← opt_int_val(get_int(inv_counts, "foreign"))
+    out["ok_count"] ← opt_int_val(get_int(inv_counts, "ok"))
+    out["skipped_count"] ← opt_int_val(get_int(inv_counts, "skipped"))
+    out["error_count"] ← opt_int_val(get_int(inv_counts, "error"))
+    out["resolved_roots"] ← get_val(ok_doc, "resolved_roots") ⁇ null
+    return out ↦ value
+}
+
+# Runs `tools/charon-import/src/main.fab inspect` separately under the same
+# Unix process-group resource monitor (`charon-extract`) so wall time, sampled
+# peak RSS, stop reason, and decline diagnostics are measured cleanly without
+# ever conflating extraction and importer metrics.
+fn run_bounded_inspection(string fsh_bin, string repo_root, string llbc_path, list<string> roots, string inspect_dir, string work_dir, string tag, RunnerOptions opts) → value {
+    ensure_dir(inspect_dir)
+    let string stdout_path ← fs.join([inspect_dir, "§.stdout.json"(tag)])
+    let string stderr_path ← fs.join([inspect_dir, "§.stderr.json"(tag)])
+    let string report_path ← fs.join([inspect_dir, "§.monitor.json"(tag)])
+    let string fresh_dest ← fs.join([inspect_dir, "§.fresh_dest"(tag)])
+    remove_file_quiet(stdout_path)
+    remove_file_quiet(stderr_path)
+    remove_file_quiet(report_path)
+    remove_tree_quiet(fresh_dest)
+    let int input_bytes ← fs.byte_length(llbc_path) ⊥ 0
+    let string sh_wrapper ← «out="$1"; err="$2"; shift 2; exec "$@" > "$out" 2> "$err"»
+    mut list<string> argv ← [fsh_bin, fs.join([repo_root, "tools/charon-extract/src/main.fab"]), "run", "--out", stdout_path, "--report", report_path, "--timeout-ms", "§"(opts.inspect_timeout_ms), "--max-rss-mib", "§"(opts.inspect_max_rss_mib), "--max-output-bytes", "§"(opts.max_output_bytes), "--poll-interval-ms", "§"(opts.poll_interval_ms), "--", "/bin/sh", "-c", sh_wrapper, "charon_inspect_wrap", "{out}", stderr_path, fsh_bin, fs.join([repo_root, "tools/charon-import/src/main.fab"]), "inspect", "--input", llbc_path]
+
+    for from roots let root {
+        argv.append("--root")
+        argv.append(root)
+    }
+
+    argv.append("--dest")
+    argv.append(fresh_dest)
+    argv.append("--max-bytes")
+    argv.append("§"(opts.inspect_max_bytes))
+    argv.append("--max-depth")
+    argv.append("§"(opts.inspect_max_depth))
+    let int t0 ← time.monotonic()
+    let ProbeResult res ← run_capture(argv)
+    let int t1 ← time.monotonic()
+    let int elapsed_ms ← (t1 - t0) / 1000000
+    let value ∪ none report_doc ← parse_json_value(read_text(report_path))
+    let value ∪ none ok_doc ← parse_json_value(read_text(stdout_path))
+    let value ∪ none err_doc ← parse_json_value(read_text(stderr_path))
+    return build_inspection_entry(input_bytes, elapsed_ms, res.status, report_doc, ok_doc, err_doc, opts, work_dir, repo_root)
+}
+
+fn skipped_inspection(int input_bytes, string reason) → value {
+    mut map<string, value> out ← empty
+    out["invoked"] ← false ↦ value
+    out["status"] ← "skipped" ↦ value
+    out["input_bytes"] ← input_bytes ↦ value
+    out["exit_code"] ← null
+    out["monitor_stop_reason"] ← null
+    out["wall_time_ms"] ← null
+    out["peak_rss_bytes"] ← null
+    out["decline_stage"] ← null
+    out["decline_reason"] ← reason ↦ value
+    out["decline_message"] ← null
+    out["max_depth_seen"] ← null
+    out["fun_decl_count"] ← null
+    out["type_decl_count"] ← null
+    out["global_decl_count"] ← null
+    out["local_count"] ← null
+    out["foreign_count"] ← null
+    out["ok_count"] ← null
+    out["skipped_count"] ← null
+    out["error_count"] ← null
+    out["resolved_roots"] ← null
+    return out ↦ value
+}
+
+fn run_single_case(string fsh_bin, string python_bin, string repo_root, SuiteSpec suite, ModeSpec mode, string work_dir, RunnerOptions opts) → value {
+    let string tag ← "§_§_§"(suite.id, suite.cache_state, mode.id)
+    log_step("running §"(tag))
+    let string llbc_dir ← fs.join([work_dir, "llbc"])
+    let string report_dir ← fs.join([work_dir, "reports"])
+    let string inspect_dir ← fs.join([work_dir, "inspect"])
+    ensure_dir(llbc_dir)
+    ensure_dir(report_dir)
+    ensure_dir(inspect_dir)
+    let string llbc_path ← fs.join([llbc_dir, "§.llbc.json"(tag)])
+    let string report_path ← fs.join([report_dir, "§.extract.json"(tag)])
+    let value extraction ← run_bounded_extraction(fsh_bin, repo_root, suite, mode, llbc_path, report_path, opts, suite.max_output_bytes)
+    let bool usable ← get_bool(extraction, "usable") ⁇ false
+    mut value structure ← null
+    mut value inspection ← null
+
+    if usable and fs.exists(llbc_path) {
+        structure ← measure_structure_json(python_bin, llbc_path)
+        inspection ← run_bounded_inspection(fsh_bin, repo_root, llbc_path, suite.roots, inspect_dir, work_dir, tag, opts)
+    }
+    else {
+        let int partial_bytes ← get_int(extraction, "output_bytes") ⁇ 0
+        let string stop ← get_str(extraction, "stop_reason") ⁇ "extraction_failed"
+        inspection ← skipped_inspection(partial_bytes, stop)
+    }
+
+    remove_file_quiet(llbc_path)
+    mut map<string, value> entry ← empty
+    entry["suite_id"] ← suite.id ↦ value
+    entry["label"] ← suite.label ↦ value
+    entry["crate_name"] ← suite.crate_name ↦ value
+    entry["crate_path"] ← suite.crate_path ↦ value
+    entry["roots"] ← string_list_val(suite.roots)
+    entry["mode"] ← mode.id ↦ value
+    entry["mode_label"] ← mode.label ↦ value
+    entry["representation"] ← mode.representation ↦ value
+    entry["no_code_duplication"] ← mode.no_code_duplication ↦ value
+    entry["ullbc"] ← mode.ullbc ↦ value
+    entry["cache_state"] ← suite.cache_state ↦ value
+    entry["extraction"] ← extraction
+    entry["structure"] ← structure
+    entry["inspection"] ← inspection
+    return entry ↦ value
+}
+
+fn build_recommendation() → value {
+    mut map<string, value> rec ← empty
+    rec["default_mode"] ← MODE_DEFAULT ↦ value
+    rec["summary"] ← "Keep default structured LLBC (--no-dedup-serialized-ast --no-doc-comments --mir elaborated --format json) for small pinned fixtures and current charon-import compatibility, add opt-in --no-code-duplication for larger emitter-sized extractions once the importer supports forward-break loop forms, and do not switch the importer to --ullbc." ↦ value
+    let list<string> rationale ← ["On radix_hir_faber::module::FaberCodegen::generate (warm cache), --no-code-duplication reduces output bytes by ~29% and structured statement count by ~49% at nearly identical peak RSS and faster wall time.", "Unstructured --ullbc saves only a modest additional byte margin over --no-code-duplication while discarding structured control flow and being explicitly declined by charon-import at stage=validate reason=unstructured_llbc_unsupported.", "Importer inspection in pure Faber currently dominates peak RSS on larger JSON inputs, so --max-bytes and process-group budgets are essential before calling charon-import on emitter-sized files (and exceed the default 64 MiB cap on FaberCodegen::generate across all three modes).", "Bounded extraction stops runaway output cleanly with stop_reason=output_size_limit, usable=false, retry_performed=false, and an unusable marker."]
+    rec["rationale"] ← string_list_val(rationale)
+    return rec ↦ value
+}
+
+fn build_monitoring_limitations() → value {
+    let list<string> notes ← ["RSS and output size are sampled estimates polled by tools/charon-extract/src/main.fab at poll_interval_ms intervals (hard_limits_enforced=false).", "RSS sums non-zombie processes matching the owned Unix PGID via `ps -axo pid=,pgid=,stat=,rss=` (KiB * 1024); shared pages may be double-counted.", "Structural statement, block, loop, switch, local-body, and opaque counts are computed offline by a separate Python helper after extraction finishes so they are never mixed into extraction or importer timings.", "Bulk LLBC outputs and temporary CARGO_TARGET_DIR directories live outside the repository and are cleaned up on exit unless --keep-work-dir is passed."]
+    return string_list_val(notes)
+}
+
+fn write_json_file(string path, string content) → void {
+    let string parent_dir ← fs.parent(path)
+
+    if parent_dir.length() ≻ 0 and parent_dir ≢ "." {
+        ensure_dir(parent_dir)
+    }
+
+    do {
+        fs.write_file_durably(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        die("failed to write report: §"(path), 73)
+    }
+}
+
+fn redact_check(string json_text) → void {
+    let list<string> forbidden ← ["/Users/", "/home/", "/var/folders/", "lanes/"]
+
+    for from forbidden let needle {
+        if json_text.contains(needle) {
+            die("refusing to write report containing private path substring: §"(needle), 70)
+        }
+    }
+
+    let string home_dir ← fs.home()
+
+    if home_dir.length() ≻ 1 and json_text.contains(home_dir) {
+        die("refusing to write report containing caller home directory", 70)
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+    let RunnerOptions opts ← parse_args(args)
+    let string fsh_bin ← find_binary("fsh")
+    let string python_bin ← find_python()
+    let string ? ← find_binary("charon")
+    let string repo_root ← process.cwd()
+    let string revision ← detect_git_revision()
+    let string charon_ver ← detect_charon_version()
+    let string rustc_toolchain ← "nightly-2026-11-25"
+    let string rustc_ver ← detect_rustc_version(rustc_toolchain)
+    let string target ← detect_rustc_target(rustc_toolchain)
+    let string os_arch ← detect_os_arch()
+    let bool owns_work_dir ← opts.work_dir.length() ≡ 0
+    let string work_dir ← when owns_work_dir then fs.join([fs.temp_dir(), "charon_scale_§"(process.pid())]) else opts.work_dir
+    ensure_dir(work_dir)
+    let string scalar_target ← fs.join([work_dir, "target_scalar"])
+    let string emitter_target ← fs.join([work_dir, "target_radix_hir_faber"])
+    ensure_dir(scalar_target)
+    ensure_dir(emitter_target)
+    let list<ModeSpec> modes ← mode_specs()
+    mut list<value> runs ← []
+    let SuiteSpec scalar_cold ← SuiteSpec { id ← "scalar_control", label ← "Control (cold build): fixtures/charon/scalar (add_pair, clamp_u8)", crate_name ← "charon_scalar_fixture", crate_path ← "fixtures/charon/scalar", manifest_mode ← "manifest", roots ← ["charon_scalar_fixture::add_pair", "charon_scalar_fixture::clamp_u8"], target_dir ← scalar_target, cache_state ← "cold", max_output_bytes ← opts.max_output_bytes }
+    runs.append(run_single_case(fsh_bin, python_bin, repo_root, scalar_cold, modes[0], work_dir, opts))
+    let SuiteSpec scalar_warm ← SuiteSpec { id ← "scalar_control", label ← "Control (warm): fixtures/charon/scalar (add_pair, clamp_u8)", crate_name ← "charon_scalar_fixture", crate_path ← "fixtures/charon/scalar", manifest_mode ← "manifest", roots ← ["charon_scalar_fixture::add_pair", "charon_scalar_fixture::clamp_u8"], target_dir ← scalar_target, cache_state ← "warm", max_output_bytes ← opts.max_output_bytes }
+
+    for from modes let mode {
+        runs.append(run_single_case(fsh_bin, python_bin, repo_root, scalar_warm, mode, work_dir, opts))
+    }
+
+    mut value forced_stop ← null
+
+    if ¬ opts.control_only {
+        let SuiteSpec small_cold ← SuiteSpec { id ← "radix_hir_faber_small_api", label ← "Single API (cold build): radix_hir_faber::module::empty_presentation", crate_name ← "radix-hir-faber", crate_path ← "crates/radix-hir-faber", manifest_mode ← "package", roots ← ["radix_hir_faber::module::empty_presentation"], target_dir ← emitter_target, cache_state ← "cold", max_output_bytes ← opts.max_output_bytes }
+        runs.append(run_single_case(fsh_bin, python_bin, repo_root, small_cold, modes[0], work_dir, opts))
+        let SuiteSpec small_warm ← SuiteSpec { id ← "radix_hir_faber_small_api", label ← "Single API (warm): radix_hir_faber::module::empty_presentation", crate_name ← "radix-hir-faber", crate_path ← "crates/radix-hir-faber", manifest_mode ← "package", roots ← ["radix_hir_faber::module::empty_presentation"], target_dir ← emitter_target, cache_state ← "warm", max_output_bytes ← opts.max_output_bytes }
+
+        for from modes let mode {
+            runs.append(run_single_case(fsh_bin, python_bin, repo_root, small_warm, mode, work_dir, opts))
+        }
+
+        let SuiteSpec large_warm ← SuiteSpec { id ← "radix_hir_faber_large_api", label ← "Larger selection (warm): radix_hir_faber::module::FaberCodegen::generate", crate_name ← "radix-hir-faber", crate_path ← "crates/radix-hir-faber", manifest_mode ← "package", roots ← ["radix_hir_faber::module::FaberCodegen::generate"], target_dir ← emitter_target, cache_state ← "warm", max_output_bytes ← opts.max_output_bytes }
+
+        for from modes let mode {
+            runs.append(run_single_case(fsh_bin, python_bin, repo_root, large_warm, mode, work_dir, opts))
+        }
+
+        let SuiteSpec forced_suite ← SuiteSpec { id ← "forced_low_budget_stop", label ← "Forced low-budget stop: radix_hir_faber::module::FaberCodegen::generate (16 MiB cap)", crate_name ← "radix-hir-faber", crate_path ← "crates/radix-hir-faber", manifest_mode ← "package", roots ← ["radix_hir_faber::module::FaberCodegen::generate"], target_dir ← emitter_target, cache_state ← "warm", max_output_bytes ← FORCED_STOP_MAX_OUTPUT_BYTES }
+        forced_stop ← run_single_case(fsh_bin, python_bin, repo_root, forced_suite, modes[0], work_dir, opts)
+    }
+
+    if owns_work_dir and ¬ opts.keep_work_dir {
+        remove_tree_quiet(work_dir)
+    }
+
+    mut map<string, value> toolchain ← empty
+    toolchain["charon_version"] ← charon_ver ↦ value
+    toolchain["rustc_toolchain"] ← rustc_toolchain ↦ value
+    toolchain["rustc_version"] ← rustc_ver ↦ value
+    toolchain["target"] ← target ↦ value
+    toolchain["host_os_arch"] ← os_arch ↦ value
+    toolchain["charon_release_tag"] ← "nightly-2026.12.19" ↦ value
+    mut map<string, value> scope ← empty
+    scope["repo_revision"] ← revision ↦ value
+    scope["control_crate"] ← "fixtures/charon/scalar" ↦ value
+    scope["emitter_crate"] ← "crates/radix-hir-faber" ↦ value
+    scope["small_roots"] ← string_list_val(["radix_hir_faber::module::empty_presentation"])
+    scope["large_roots"] ← string_list_val(["radix_hir_faber::module::FaberCodegen::generate"])
+    scope["build_profile"] ← "dev" ↦ value
+    scope["mir_stage"] ← "elaborated" ↦ value
+    scope["sysroot"] ← "default" ↦ value
+    scope["bulk_outputs_committed"] ← false ↦ value
+    mut map<string, value> budgets ← empty
+    budgets["extract_timeout_ms"] ← opts.timeout_ms ↦ value
+    budgets["extract_max_rss_bytes"] ← opts.max_rss_mib * 1048576 ↦ value
+    budgets["extract_max_output_bytes"] ← opts.max_output_bytes ↦ value
+    budgets["inspect_timeout_ms"] ← opts.inspect_timeout_ms ↦ value
+    budgets["inspect_max_rss_bytes"] ← opts.inspect_max_rss_mib * 1048576 ↦ value
+    budgets["inspect_max_bytes"] ← opts.inspect_max_bytes ↦ value
+    budgets["inspect_max_depth"] ← opts.inspect_max_depth ↦ value
+    budgets["forced_stop_max_output_bytes"] ← FORCED_STOP_MAX_OUTPUT_BYTES ↦ value
+    budgets["poll_interval_ms"] ← opts.poll_interval_ms ↦ value
+    mut map<string, value> report ← empty
+    report["schema_version"] ← SCHEMA_VERSION ↦ value
+    report["issue"] ← "#465" ↦ value
+    report["epic"] ← "#430" ↦ value
+    report["toolchain"] ← toolchain ↦ value
+    report["scope"] ← scope ↦ value
+    report["budgets"] ← budgets ↦ value
+    report["monitoring_limitations"] ← build_monitoring_limitations()
+    report["runs"] ← runs ↦ value
+    report["forced_stop"] ← forced_stop
+    report["recommendation"] ← build_recommendation()
+    mut string output_json ← ""
+
+    do {
+        let json doc ↤ report ↦ value
+        output_json ← json_codec.stringify(doc)
+    }
+    catch err {
+        let _ ? ← err
+        die("failed to serialize report JSON", 70)
+    }
+
+    redact_check(output_json)
+    write_json_file(opts.out_report, output_json + "\n")
+    log_step("wrote report to § (§ bytes)"(opts.out_report, output_json.length() + 1))
+}
