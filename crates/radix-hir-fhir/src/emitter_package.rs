@@ -18,6 +18,23 @@ pub struct EmitterPackage {
     pub modules: Vec<EmitterModule>,
     #[serde(deserialize_with = "required_option")]
     pub device: Option<String>,
+    /// Optional package-wide test focus and single-inventory summary (`--with-tests`).
+    #[serde(default)]
+    pub test_focus: Option<EmitterTestFocus>,
+}
+
+/// Optional package-wide `only` (`solum`) focus and single-inventory summary.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct EmitterTestFocus {
+    /// Whether package-wide `only` (`solum`) focus filtering is active across all units.
+    pub focused: bool,
+    /// Unique `safe_path`-valid `effective_unit_id()` values carrying at least one `only` case.
+    #[serde(default)]
+    pub focused_units: Vec<String>,
+    /// Total HIR test cases inventoried exactly once across all units in the package.
+    pub total_cases: usize,
+    /// Number of inventoried test cases carrying the `only` (`solum`) modifier.
+    pub focused_cases: usize,
 }
 
 /// A module identity and its local and external bindings.
@@ -206,6 +223,39 @@ impl EmitterPackage {
                     || !matches!(provider.visibility.as_str(), "public" | "private")
                 {
                     return Err("invalid provider binding".into());
+                }
+            }
+        }
+        if let Some(focus) = &self.test_focus {
+            if focus.focused_cases > focus.total_cases {
+                return Err("test_focus focused_cases exceeds total_cases".into());
+            }
+            if focus.focused_cases > 0 && focus.focused_units.is_empty() {
+                return Err("test_focus with focused_cases requires focused_units".into());
+            }
+            if focus.focused_cases == 0 && !focus.focused_units.is_empty() {
+                return Err(
+                    "test_focus focused_units must be empty when focused_cases is 0".into(),
+                );
+            }
+            if focus.focused_units.len() > focus.focused_cases {
+                return Err("test_focus focused_units exceeds focused_cases".into());
+            }
+            let effective_ids: HashSet<&str> = self
+                .modules
+                .iter()
+                .map(EmitterModule::effective_unit_id)
+                .collect();
+            let mut seen_focused = HashSet::new();
+            for unit_id in &focus.focused_units {
+                if !safe_path(unit_id) {
+                    return Err("invalid test_focus unit id".into());
+                }
+                if !seen_focused.insert(unit_id.as_str()) {
+                    return Err("duplicate test_focus unit id".into());
+                }
+                if !effective_ids.contains(unit_id.as_str()) {
+                    return Err("test_focus unit id does not name a module".into());
                 }
             }
         }

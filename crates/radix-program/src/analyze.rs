@@ -666,6 +666,21 @@ pub fn analyze_package_for_tests(
     proba_filter: Option<&TestSourceFilter>,
     seams: &AnalysisSeams,
 ) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
+    analyze_package_for_tests_retaining_library_cache(config, input, proba_filter, seams)
+        .map(|(package, _)| package)
+}
+
+/// Like [`analyze_package_for_tests`], retaining the analyzed library interface cache for
+/// downstream phases (such as package test-emission transport).
+///
+/// # Errors
+/// Returns the same analysis/setup failures as [`analyze_package_for_tests`].
+pub fn analyze_package_for_tests_retaining_library_cache(
+    config: &Config,
+    input: &Path,
+    proba_filter: Option<&TestSourceFilter>,
+    seams: &AnalysisSeams,
+) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     let config = effective_package_config(config, input, seams.locale_loader)?;
     let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
     apply_import_base_override(&config, &mut spec);
@@ -673,7 +688,15 @@ pub fn analyze_package_for_tests(
     let proba_filter = owned_filter.as_ref().or(proba_filter);
     let package_root = package_root_for_input(input);
     let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
-    analyze_package_spec(&config, spec, &library_resolver, true, proba_filter, seams)
+    analyze_package_spec_retaining_library_cache(
+        &config,
+        spec,
+        &library_resolver,
+        true,
+        proba_filter,
+        seams,
+        SourceSelection::Automatic,
+    )
 }
 
 /// Restrict discovery for a named test input, retaining existing excludes.

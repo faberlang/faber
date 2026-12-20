@@ -467,6 +467,37 @@ main {
     assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":\"tests/only.proba\",\"device\":null,\"modules\":[" + test_only_mod + "]}", limits) ≡ "entry"
     let string import_test ← "{\"source\":\"p.fab\",\"segments\":[\"p\"],\"document\":\"p.ir\",\"imports\":[{\"binding\":\"t\",\"source\":\"tests/only.proba\"}],\"providers\":[]}"
     assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + import_test + "," + test_only_mod + "]}", limits) ≡ "import"
+
+    # Package-wide test_focus metadata: omitted, null, unfocused, focused, forbid_only, and invalid rejections.
+    let string focus_mods ← "[" + a + "," + test_file_mod + "]"
+    assert check("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":null,\"modules\":" + focus_mods + "}", limits)
+    assert check("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":false,\"focused_units\":[],\"total_cases\":3,\"focused_cases\":0},\"modules\":" + focus_mods + "}", limits)
+    let string focus_wire ← "{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":true,\"focused_units\":[\"tests/b.proba\"],\"total_cases\":3,\"focused_cases\":1},\"modules\":" + focus_mods + "}"
+    assert check(focus_wire, limits)
+    assert check("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":true,\"focused_units\":[],\"total_cases\":2,\"focused_cases\":0},\"modules\":" + focus_mods + "}", limits)
+    assert check("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":false,\"focused_units\":[\"tests/b.proba\"],\"total_cases\":3,\"focused_cases\":1},\"modules\":" + focus_mods + "}", limits)
+
+    do {
+        let package.Package fpkg ← package.decode(focus_wire, limits)
+        let package.TestFocus ∪ none tf ← package.test_focus(fpkg)
+        assert tf ≢ null
+        if tf ≢ null {
+            assert tf.focused ≡ true
+            assert tf.total_cases ≡ 3
+            assert tf.focused_cases ≡ 1
+            assert tf.focused_units.length() ≡ 1
+            assert tf.focused_units[0] ≡ "tests/b.proba"
+        }
+    }
+    catch err { panic "test_focus metadata access failed" }
+
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":false,\"focused_units\":[],\"total_cases\":1,\"focused_cases\":2},\"modules\":" + focus_mods + "}", limits) ≡ "invalid"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":true,\"focused_units\":[],\"total_cases\":2,\"focused_cases\":1},\"modules\":" + focus_mods + "}", limits) ≡ "invalid"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":false,\"focused_units\":[\"tests/b.proba\"],\"total_cases\":2,\"focused_cases\":0},\"modules\":" + focus_mods + "}", limits) ≡ "invalid"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":true,\"focused_units\":[\"tests/b.proba\",\"a.fab\"],\"total_cases\":2,\"focused_cases\":1},\"modules\":" + focus_mods + "}", limits) ≡ "invalid"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":true,\"focused_units\":[\"tests/b.proba\",\"tests/b.proba\"],\"total_cases\":2,\"focused_cases\":2},\"modules\":" + focus_mods + "}", limits) ≡ "test_focus_unit_id"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":true,\"focused_units\":[\"missing.fab\"],\"total_cases\":2,\"focused_cases\":1},\"modules\":" + focus_mods + "}", limits) ≡ "test_focus_unit_id"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"test_focus\":{\"focused\":true,\"focused_units\":[\"src/a.fab::test\"],\"total_cases\":2,\"focused_cases\":1},\"modules\":" + focus_mods + "}", limits) ≡ "path"
 }
 
 +++ text stdout

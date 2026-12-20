@@ -302,10 +302,21 @@ fn resolve_hir_import_candidate<'a>(
 pub(super) fn select_local_provider_edges(
     package: &radix::program::analyze::AnalyzedProgram,
 ) -> Result<LocalProviderSelection, Failure> {
+    select_local_provider_edges_with_sources(package, None)
+}
+
+#[cfg_attr(not(any(test, feature = "hir-fhir")), allow(dead_code))]
+fn select_local_provider_edges_with_sources(
+    package: &radix::program::analyze::AnalyzedProgram,
+    source_overrides: Option<&BTreeMap<radix::program::analyze::ModuleId, String>>,
+) -> Result<LocalProviderSelection, Failure> {
     let root = &package.spec.package_root;
     let mut module_sources = BTreeMap::new();
     for (id, node) in &package.nodes {
-        let source = relative_package_source(root, &node.path)?;
+        let source = match source_overrides.and_then(|map| map.get(id)) {
+            Some(override_source) => override_source.clone(),
+            None => relative_package_source(root, &node.path)?,
+        };
         module_sources.insert(id, source);
     }
     let mut source_counts: BTreeMap<&str, usize> = BTreeMap::new();
@@ -1133,6 +1144,81 @@ pub(super) fn prepare_with_options_and_cache(
     )
 }
 
+/// Opt-in test-emission planning options for [`prepare_for_tests`].
+#[derive(Debug, Clone, Copy, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct TestEmissionPlanOptions {
+    /// Explicit CLI/caller focus request (`only` / `solum`).
+    pub(super) requested_focus: bool,
+    /// Suppress automatic activation of package-wide focus from source `only` marks.
+    pub(super) forbid_only: bool,
+}
+
+/// Stage a test-aware package transport directory and return the package-wide test plan.
+///
+/// Unlike [`prepare`], this analyzes via `analyze_package_for_tests_retaining_library_cache`,
+/// bypasses preflight and IR-cache reuse (partitioning belongs to `#829`), emits `kind`,
+/// `owner`, safe `unit_id`, and `test_focus` in `package.json`, and keeps `::test` spellings
+/// strictly off all transport paths (retained in [`radix::program::test_plan::TestUnitPlan::diagnostic_path`]).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn prepare_for_tests(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir_omit_edge_guard: Option<bool>,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
+    hir_layout: PackageHirLayout,
+    test_options: TestEmissionPlanOptions,
+) -> Result<
+    (
+        tempfile::TempDir,
+        radix::program::test_plan::PackageTestPlan,
+    ),
+    Failure,
+> {
+    let stream_hir_only = cfg!(feature = "hir-fhir")
+        && hir
+        && mir_omit_edge_guard.is_none()
+        && kir.is_none()
+        && !internal_ablation_disabled("FABER_INTERNAL_DISABLE_STREAM_STAGING");
+    let (temp, plan) = prepare_with_options_inner(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir_omit_edge_guard,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        carriage,
+        hir_layout,
+        stream_hir_only,
+        None,
+        Some(test_options),
+        #[cfg(feature = "hir-fhir")]
+        None,
+        #[cfg(feature = "hir-fhir")]
+        None,
+        #[cfg(feature = "hir-fhir")]
+        &mut write_document_with_digest,
+        #[cfg(not(feature = "hir-fhir"))]
+        &mut write_document,
+    )?;
+    let plan = plan.ok_or_else(|| source_error("missing package test plan"))?;
+    Ok((temp, plan))
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(
     not(any(test, feature = "hir-fhir", feature = "run")),
@@ -1181,6 +1267,7 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
         hir_layout,
         stream_hir_only,
         preflight_package,
+        None,
         #[cfg(feature = "hir-fhir")]
         cache_capture,
         #[cfg(feature = "hir-fhir")]
@@ -1190,6 +1277,7 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
         #[cfg(not(feature = "hir-fhir"))]
         &mut write_document,
     )
+    .map(|(temp, _)| temp)
 }
 
 #[cfg(test)]
@@ -1227,6 +1315,7 @@ pub(super) fn prepare_with_strategy_and_writer(
         hir_layout,
         stream_hir_only,
         None,
+        None,
         #[cfg(feature = "hir-fhir")]
         None,
         #[cfg(feature = "hir-fhir")]
@@ -1239,6 +1328,7 @@ pub(super) fn prepare_with_strategy_and_writer(
         #[cfg(not(feature = "hir-fhir"))]
         write_doc,
     )
+    .map(|(temp, _)| temp)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1263,10 +1353,11 @@ fn prepare_with_options_inner(
     hir_layout: PackageHirLayout,
     stream_hir_only: bool,
     preflight_package: Option<AnalyzedPreflightPackage>,
+    test_options: Option<TestEmissionPlanOptions>,
     #[cfg(feature = "hir-fhir")] cache_capture: Option<
         &mut super::ir_cache_driver::PreparedCacheCapture,
     >,
-    #[cfg(feature = "hir-fhir")] mut transport_reuse: Option<
+    #[cfg(feature = "hir-fhir")] transport_reuse: Option<
         &mut super::ir_cache_driver::TransportReuseSession,
     >,
     #[cfg(feature = "hir-fhir")] write_doc: &mut dyn FnMut(
@@ -1283,7 +1374,13 @@ fn prepare_with_options_inner(
         &str,
         &[(Tier, String)],
     ) -> Result<(), Failure>,
-) -> Result<tempfile::TempDir, Failure> {
+) -> Result<
+    (
+        tempfile::TempDir,
+        Option<radix::program::test_plan::PackageTestPlan>,
+    ),
+    Failure,
+> {
     let input = faber_cli::package::absolutize_path(Path::new(input));
     let config = package_analysis_config(&input, library_home);
     let prepare_key = PreflightPackageConfigKey::from_config(
@@ -1303,6 +1400,25 @@ fn prepare_with_options_inner(
             radix::module::diagnostics::render_plain(&diagnostic),
         )
     })?;
+    // Bypass preflight and IR cache reuse when test emission is enabled; cache partitioning
+    // is owned by #829.
+    let preflight_package = if test_options.is_some() {
+        None
+    } else {
+        preflight_package
+    };
+    #[cfg(feature = "hir-fhir")]
+    let cache_capture = if test_options.is_some() {
+        None
+    } else {
+        cache_capture
+    };
+    #[cfg(feature = "hir-fhir")]
+    let mut transport_reuse = if test_options.is_some() {
+        None
+    } else {
+        transport_reuse
+    };
     #[cfg(feature = "hir-fhir")]
     let (
         mut package,
@@ -1310,35 +1426,51 @@ fn prepare_with_options_inner(
         mut captured_frontend_skip,
         captured_comptime_reads,
         mut captured_template_deps,
-    ) = match preflight_package {
-        Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts_with_captures(),
-        Some(_) | None => {
-            if cache_capture.is_some()
-                && let Some(pkg_id) = super::ir_cache_driver::package_instance_id_for_input(&input)
-            {
-                let policy_digest = cache_capture
-                    .as_deref()
-                    .and_then(|capture| capture.policy_digest.clone());
-                phase_counts::measure_prepare(|| {
-                    radix::program::analyze::analyze_package_capturing_skip_comptime_and_template_deps(
-                        &config,
-                        &input,
-                        &faber_cli::package::faber_analysis_seams(),
-                        &pkg_id,
-                        policy_digest,
-                    )
-                })
-                .map_err(diagnostics)?
-            } else {
-                let (pkg, cache) = phase_counts::measure_prepare(|| {
-                    radix::program::analyze::analyze_package_retaining_library_cache(
-                        &config,
-                        &input,
-                        &faber_cli::package::faber_analysis_seams(),
-                    )
-                })
-                .map_err(diagnostics)?;
-                (pkg, cache, None, BTreeMap::new(), None)
+    ) = if test_options.is_some() {
+        let (pkg, cache) = phase_counts::measure_prepare(|| {
+            radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
+                &config,
+                &input,
+                None,
+                &faber_cli::package::faber_analysis_seams(),
+            )
+        })
+        .map_err(diagnostics)?;
+        (pkg, cache, None, BTreeMap::new(), None)
+    } else {
+        match preflight_package {
+            Some(reusable) if reusable.matches_key(&prepare_key) => {
+                reusable.into_parts_with_captures()
+            }
+            Some(_) | None => {
+                if cache_capture.is_some()
+                    && let Some(pkg_id) =
+                        super::ir_cache_driver::package_instance_id_for_input(&input)
+                {
+                    let policy_digest = cache_capture
+                        .as_deref()
+                        .and_then(|capture| capture.policy_digest.clone());
+                    phase_counts::measure_prepare(|| {
+                        radix::program::analyze::analyze_package_capturing_skip_comptime_and_template_deps(
+                            &config,
+                            &input,
+                            &faber_cli::package::faber_analysis_seams(),
+                            &pkg_id,
+                            policy_digest,
+                        )
+                    })
+                    .map_err(diagnostics)?
+                } else {
+                    let (pkg, cache) = phase_counts::measure_prepare(|| {
+                        radix::program::analyze::analyze_package_retaining_library_cache(
+                            &config,
+                            &input,
+                            &faber_cli::package::faber_analysis_seams(),
+                        )
+                    })
+                    .map_err(diagnostics)?;
+                    (pkg, cache, None, BTreeMap::new(), None)
+                }
             }
         }
     };
@@ -1354,16 +1486,28 @@ fn prepare_with_options_inner(
             super::ir_cache_driver::capture_template_deps(pkg_id, &package, policy_digest);
     }
     #[cfg(not(feature = "hir-fhir"))]
-    let (mut package, library_cache) = match preflight_package {
-        Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
-        Some(_) | None => phase_counts::measure_prepare(|| {
-            radix::program::analyze::analyze_package_retaining_library_cache(
+    let (mut package, library_cache) = if test_options.is_some() {
+        phase_counts::measure_prepare(|| {
+            radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
                 &config,
                 &input,
+                None,
                 &faber_cli::package::faber_analysis_seams(),
             )
         })
-        .map_err(diagnostics)?,
+        .map_err(diagnostics)?
+    } else {
+        match preflight_package {
+            Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
+            Some(_) | None => phase_counts::measure_prepare(|| {
+                radix::program::analyze::analyze_package_retaining_library_cache(
+                    &config,
+                    &input,
+                    &faber_cli::package::faber_analysis_seams(),
+                )
+            })
+            .map_err(diagnostics)?,
+        }
     };
     #[cfg(feature = "mir-clif")]
     radix::program::qualify::evaluate_emitter_initializers(&mut package, &config)
@@ -1441,27 +1585,73 @@ fn prepare_with_options_inner(
             captured_device_demand.as_ref(),
         );
     }
-    let entry = match package.entry.as_ref() {
-        Some(entry) => Some(relative(
-            &package
-                .nodes
-                .get(entry)
-                .ok_or_else(|| source_error("package entry is missing"))?
-                .path,
-        )?),
-        None if allow_entryless
-            && package.spec.manifest_backed
-            && !package.spec.explicit_file_input =>
-        {
-            let manifest = faber_cli::package::read_manifest(&root.join("faber.toml")).map_err(
-                |diagnostic| source_error(radix::module::diagnostics::render_plain(&diagnostic)),
-            )?;
-            if manifest.build.kind != "lib" || manifest.paths.entry.is_some() {
-                return Err(source_error("package has no entry module"));
+    let test_plan = test_options
+        .map(|opts| {
+            radix::program::test_plan::classify_and_plan_package_tests(
+                &package,
+                |path| relative(path).map_err(|failure| failure.message),
+                opts.requested_focus,
+                opts.forbid_only,
+            )
+            .map_err(source_error)
+        })
+        .transpose()?;
+    let test_sources_by_id = test_plan
+        .as_ref()
+        .map(radix::program::test_plan::PackageTestPlan::sources_by_id);
+    let entry = if let Some(plan) = &test_plan {
+        let entry_unit = package
+            .entry
+            .as_ref()
+            .and_then(|entry_id| plan.unit_for(entry_id));
+        match entry_unit {
+            Some(unit) if unit.kind == radix::program::test_plan::TestUnitKind::Module => {
+                Some(unit.source.clone())
             }
-            None
+            Some(_) | None if allow_entryless => {
+                if package.spec.manifest_backed && !package.spec.explicit_file_input {
+                    let manifest = faber_cli::package::read_manifest(&root.join("faber.toml"))
+                        .map_err(|diagnostic| {
+                            source_error(radix::module::diagnostics::render_plain(&diagnostic))
+                        })?;
+                    let is_entryless_lib =
+                        manifest.build.kind == "lib" && manifest.paths.entry.is_none();
+                    if !is_entryless_lib && !plan.has_test_units() {
+                        return Err(source_error("package has no entry module"));
+                    }
+                    None
+                } else if plan.has_test_units() {
+                    None
+                } else {
+                    return Err(source_error("package has no entry module"));
+                }
+            }
+            Some(_) | None => return Err(source_error("package has no entry module")),
         }
-        None => return Err(source_error("package has no entry module")),
+    } else {
+        match package.entry.as_ref() {
+            Some(entry) => Some(relative(
+                &package
+                    .nodes
+                    .get(entry)
+                    .ok_or_else(|| source_error("package entry is missing"))?
+                    .path,
+            )?),
+            None if allow_entryless
+                && package.spec.manifest_backed
+                && !package.spec.explicit_file_input =>
+            {
+                let manifest = faber_cli::package::read_manifest(&root.join("faber.toml"))
+                    .map_err(|diagnostic| {
+                        source_error(radix::module::diagnostics::render_plain(&diagnostic))
+                    })?;
+                if manifest.build.kind != "lib" || manifest.paths.entry.is_some() {
+                    return Err(source_error("package has no entry module"));
+                }
+                None
+            }
+            None => return Err(source_error("package has no entry module")),
+        }
     };
     let manifest = if package.spec.manifest_backed {
         Some(
@@ -1481,7 +1671,10 @@ fn prepare_with_options_inner(
     #[cfg(feature = "hir-fhir")]
     let local_selection =
         if (hir || !supports_rational) && carriage == PackageProviderCarriage::OmitLocalDocuments {
-            Some(select_local_provider_edges(&package)?)
+            Some(select_local_provider_edges_with_sources(
+                &package,
+                test_sources_by_id.as_ref(),
+            )?)
         } else {
             None
         };
@@ -1516,7 +1709,10 @@ fn prepare_with_options_inner(
     let disable_typed_rational =
         internal_ablation_disabled("FABER_INTERNAL_DISABLE_TYPED_RATIONAL");
     for (index, (id, node)) in package.nodes.iter().enumerate() {
-        let source = relative(&node.path)?;
+        let source = match test_sources_by_id.as_ref().and_then(|map| map.get(id)) {
+            Some(safe_source) => safe_source.clone(),
+            None => relative(&node.path)?,
+        };
         let document = if bfab_mode {
             format!("module-{index}.bfab")
         } else {
@@ -1532,7 +1728,10 @@ fn prepare_with_options_inner(
                 .nodes
                 .get(target)
                 .ok_or_else(|| source_error("package import target is missing"))?;
-            let target_source = relative(&target_node.path)?;
+            let target_source = match test_sources_by_id.as_ref().and_then(|map| map.get(target)) {
+                Some(safe_source) => safe_source.clone(),
+                None => relative(&target_node.path)?,
+            };
             #[cfg(feature = "hir-fhir")]
             if capture_enabled {
                 captured_local_links.push((source.clone(), binding.clone(), target_source.clone()));
@@ -1755,6 +1954,15 @@ fn prepare_with_options_inner(
             "source": source, "segments": id.segments,
             "document": document, "imports": imports, "providers": providers,
         });
+        if let Some(unit_plan) = test_plan.as_ref().and_then(|plan| plan.unit_for(id)) {
+            record["kind"] = serde_json::json!(unit_plan.kind.as_str());
+            if let Some(owner) = &unit_plan.owner {
+                record["owner"] = serde_json::json!(owner);
+            }
+            if unit_plan.kind != radix::program::test_plan::TestUnitKind::Module {
+                record["unit_id"] = serde_json::json!(unit_plan.unit_id);
+            }
+        }
         #[cfg(feature = "hir-fhir")]
         if let Some(digest) = module_digest {
             record["module_digest"] = serde_json::json!(digest);
@@ -1878,6 +2086,14 @@ fn prepare_with_options_inner(
     };
     let mut metadata = serde_json::json!({"version": 1, "manifest": manifest,
         "entry": entry, "modules": module_records, "device": device});
+    if let Some(plan) = &test_plan {
+        metadata["test_focus"] = serde_json::json!({
+            "focused": plan.focused,
+            "focused_units": plan.focused_units,
+            "total_cases": plan.total_cases,
+            "focused_cases": plan.focused_cases,
+        });
+    }
     if bfab_mode {
         metadata["hir_encoding"] = serde_json::json!("bfab");
         metadata["hir_bfab_version"] = serde_json::json!(handroll::bfab::FORMAT_VERSION);
@@ -1916,7 +2132,7 @@ fn prepare_with_options_inner(
         capture.template_deps = captured_template_deps;
         capture.device_demand = captured_device_demand;
     }
-    Ok(temp)
+    Ok((temp, test_plan))
 }
 
 /// Stage a package transport directory from a verified [`PinnedFrontendSkip`] (`#339`).

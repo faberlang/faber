@@ -64,3 +64,42 @@ fn self_import_renders_the_reader_pack_spelling() {
 fn no_public_names_render_no_import() {
     assert!(self_import_source_line("./metrics", &[], None).is_none());
 }
+
+#[test]
+fn safe_test_section_source_avoids_colons_and_collisions() {
+    use std::collections::BTreeSet;
+    let mut used = BTreeSet::new();
+    used.insert("src/metrics.fab".to_owned());
+
+    let first = super::safe_test_section_source("src/metrics.fab", &used);
+    assert_eq!(first, "src/metrics.__test__.fab");
+    assert!(!first.contains(':'));
+    used.insert(first);
+
+    let second = super::safe_test_section_source("src/metrics.fab", &used);
+    assert_eq!(second, "src/metrics.__test__-2.fab");
+    used.insert(second);
+
+    let third = super::safe_test_section_source("src/metrics.fab", &used);
+    assert_eq!(third, "src/metrics.__test__-3.fab");
+
+    let bare = super::safe_test_section_source("main.fab", &BTreeSet::new());
+    assert_eq!(bare, "main.__test__.fab");
+
+    let dotted = super::safe_test_section_source("src/math.v2.fab", &BTreeSet::new());
+    assert_eq!(dotted, "src/math.v2.__test__.fab");
+
+    let other = super::safe_test_section_source("src/unit", &BTreeSet::new());
+    assert_eq!(other, "src/unit.__test__");
+
+    let mut test_only_used = BTreeSet::new();
+    assert_eq!(
+        super::safe_unique_test_source("src/only.fab", &test_only_used),
+        "src/only.fab"
+    );
+    test_only_used.insert("src/only.fab".to_owned());
+    assert_eq!(
+        super::safe_unique_test_source("src/only.fab", &test_only_used),
+        "src/only.__test__.fab"
+    );
+}
