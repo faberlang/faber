@@ -10,8 +10,8 @@ use crate as root;
 use crate::{
     bits_words, cli_entry, complex, dec, dynamic, format_rt, inf, ins, interval, list, map,
     numeric, packed_byte_list, pages, producer, rational, regex_rt, rt_v1, rt_v1_collections,
-    rt_v1_containers, rt_v1_provider, sermo, tensor, tensor_bytes, tensor_routed, tensor_scaled,
-    tensor_topk, text, values, wide_limbs,
+    rt_v1_containers, rt_v1_provider, rt_v1_wide, sermo, tensor, tensor_bytes, tensor_routed,
+    tensor_scaled, tensor_topk, text, values, wide_limbs,
 };
 
 macro_rules! sym {
@@ -773,5 +773,28 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(rt_v1_containers, __faber_rt_v1_map_text),
         sym!(rt_v1_containers, __faber_rt_v1_list_to_set),
         sym!(rt_v1_containers, __faber_rt_v1_bounded_range_trap),
+        // Wide-limb fixed-width integer and bits facade (`rt_v1_wide`).
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_copy),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_from_i64),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_from_u64),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_from_i128),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_from_dec),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_binop),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_unop),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_bits_binop),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_bits_not),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_bits_shift),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_reinterpret),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_store),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_to_narrow_store),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_cmp),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_cmp_float),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_text),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_format),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_to_float),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_from_float),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_limbs_parse),
+        sym!(rt_v1_wide, __faber_rt_v1_wide_hi),
+        sym!(rt_v1_wide, __faber_rt_v1_parse_status),
     ]
 }

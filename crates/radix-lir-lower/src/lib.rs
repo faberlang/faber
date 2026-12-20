@@ -1170,7 +1170,14 @@ impl FnLowerer<'_> {
             MirConstant::Regex { .. } => Err(refuse("constant-regex", &self.name)),
             MirConstant::Function(_) => Err(refuse("constant-function", &self.name)),
             MirConstant::ShapeSize { .. } => Err(refuse("constant-shape-size", &self.name)),
-            MirConstant::Magnus(_) => Err(refuse("constant-magnus", &self.name)),
+            MirConstant::Magnus(digits) => {
+                if let Some(info) = expected
+                    && let Some(constant) = crate::wide::parse_magnus_for_i128(digits, info)
+                {
+                    return Ok((self.emit_const(insts, constant), info));
+                }
+                Err(refuse("constant-magnus", &self.name))
+            }
             MirConstant::Rational { .. } => Err(refuse("constant-rational", &self.name)),
             MirConstant::Decimal { .. } => Err(refuse("constant-decimal", &self.name)),
         }
@@ -1232,7 +1239,27 @@ impl FnLowerer<'_> {
                 };
             }
             ValueRepr::Never => return Err(refuse("never-value", &self.name)),
-            ValueRepr::Physical(_) | ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => {
+            ValueRepr::Physical(ref layout) => {
+                if let Some(wide_val) =
+                    self.try_lower_wide_value(value, layout, cursor, completed_blocks)?
+                {
+                    return Ok(wide_val);
+                }
+                return match &value.kind {
+                    MirValueKind::Operand(op) => {
+                        let val =
+                            self.lower_typed_operand(op, cursor, completed_blocks, Some(&repr))?;
+                        self.coerce_to_repr(val, &repr, cursor, completed_blocks)
+                    }
+                    MirValueKind::Binary { op, lhs, rhs } => {
+                        self.lower_handle_binary(*op, lhs, rhs, &repr, cursor, completed_blocks)
+                    }
+                    MirValueKind::Closure(_) => Err(refuse("closure-value", &self.name)),
+                    MirValueKind::TensorExtent { .. } => Err(refuse("tensor-extent", &self.name)),
+                    _ => Err(refuse("non-scalar-value-op", &self.name)),
+                };
+            }
+            ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => {
                 return match &value.kind {
                     MirValueKind::Operand(op) => {
                         let val =
@@ -1252,10 +1279,50 @@ impl FnLowerer<'_> {
 
         let (val, info) = match &value.kind {
             MirValueKind::Operand(op) => {
-                let (v, src_info) =
-                    self.lower_scalar_operand(op, cursor, completed_blocks, Some(dst_info))?;
-                let v = self.finish_scalar_to_dst(cursor, completed_blocks, v, src_info, dst_info);
-                (v, dst_info)
+                let lowered = self.lower_typed_operand(
+                    op,
+                    cursor,
+                    completed_blocks,
+                    Some(&ValueRepr::Scalar(dst_info)),
+                )?;
+                match lowered {
+                    LoweredValue::Scalar(v, src_info) => {
+                        let v = self.finish_scalar_to_dst(
+                            cursor,
+                            completed_blocks,
+                            v,
+                            src_info,
+                            dst_info,
+                        );
+                        (v, dst_info)
+                    }
+                    LoweredValue::Physical {
+                        addr: src_ptr,
+                        layout,
+                        ..
+                    } if crate::wide::wide_spec(&layout).is_some() && !dst_info.ty.is_float() => {
+                        let v = self.narrow_wide_to_scalar(
+                            src_ptr,
+                            dst_info,
+                            None,
+                            cursor,
+                            completed_blocks,
+                        )?;
+                        (v, dst_info)
+                    }
+                    other => {
+                        let LoweredValue::Scalar(v, info) = self.coerce_to_repr(
+                            other,
+                            &ValueRepr::Scalar(dst_info),
+                            cursor,
+                            completed_blocks,
+                        )?
+                        else {
+                            return Err(refuse("non-scalar-operand", &self.name));
+                        };
+                        (v, info)
+                    }
+                }
             }
             MirValueKind::Unary { op, operand } => {
                 let (src, src_info) =
@@ -1463,6 +1530,29 @@ impl FnLowerer<'_> {
     ) -> Result<(ValId, ScalarInfo), LowerError> {
         let base_op = op.without_word_route();
         if let Some(res) = self.try_lower_unit_enum_eq(
+            base_op,
+            lhs_op,
+            rhs_op,
+            dst_info,
+            cursor,
+            completed_blocks,
+        )? {
+            return Ok(res);
+        }
+        if let Some(res) =
+            self.try_lower_wide_cmp(base_op, lhs_op, rhs_op, dst_info, cursor, completed_blocks)?
+        {
+            return Ok(res);
+        }
+        if !matches!(
+            base_op,
+            MirBinOp::Eq
+                | MirBinOp::NotEq
+                | MirBinOp::Lt
+                | MirBinOp::Gt
+                | MirBinOp::LtEq
+                | MirBinOp::GtEq
+        ) && let Some(res) = self.try_lower_wide_binary_to_scalar(
             base_op,
             lhs_op,
             rhs_op,
@@ -3348,6 +3438,7 @@ mod layout;
 mod option;
 mod provider;
 mod runtime;
+mod wide;
 
 #[cfg(test)]
 #[path = "lib_test.rs"]

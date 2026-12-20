@@ -497,7 +497,7 @@ impl FnLowerer<'_> {
         }
         let wide = lhs_info.bit_width.max(rhs_info.bit_width);
         let Some(ty) = carrier_ty(wide) else {
-            return Err(refuse("wide-int-width", &self.name));
+            return self.wide_cmp_scalars(op, lhs, lhs_info, rhs, rhs_info, insts);
         };
         lhs = self.fit_extend(insts, lhs, lhs_info, ty);
         rhs = self.fit_extend(insts, rhs, rhs_info, ty);
@@ -536,7 +536,7 @@ impl FnLowerer<'_> {
         };
         let wide_bits = s_info.bit_width.max(u_info.bit_width);
         let Some(ty) = carrier_ty(wide_bits) else {
-            return Err(refuse("wide-int-width", &self.name));
+            return self.wide_cmp_scalars(op, lhs, lhs_info, rhs, rhs_info, insts);
         };
         let s_w = self.fit_extend(insts, signed, s_info, ty);
         let u_w = self.fit_extend(insts, unsigned, u_info, ty);
@@ -788,6 +788,9 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        if self.try_lower_wide_convert(destination, conv, args, cursor, completed)? {
+            return Ok(());
+        }
         if self.try_lower_extended_convert(destination, conv, args, cursor, completed)? {
             return Ok(());
         }
@@ -867,7 +870,7 @@ impl FnLowerer<'_> {
         Ok(())
     }
 
-    fn store_target_marker(&self, target_ty: TypeId, dst_info: ScalarInfo) -> String {
+    pub(crate) fn store_target_marker(&self, target_ty: TypeId, dst_info: ScalarInfo) -> String {
         let resolved = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
         match self.types.get(resolved) {
             Type::SizedNumeric(Primitive::Int | Primitive::Float, width)
@@ -1013,7 +1016,10 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn param_names(&self, params: &[radix_lexer::Symbol]) -> Result<Vec<String>, LowerError> {
+    pub(crate) fn param_names(
+        &self,
+        params: &[radix_lexer::Symbol],
+    ) -> Result<Vec<String>, LowerError> {
         if params.is_empty() {
             return Ok(Vec::new());
         }

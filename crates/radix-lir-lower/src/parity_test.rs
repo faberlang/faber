@@ -2635,10 +2635,14 @@ fn classified_refusals_name_the_construct() {
     ctx.interner = MirInterner::Borrowed(&interner);
     let mir =
         ValidatedMir::new(unary_const(wide, MirUnOp::Neg, MirConstant::Int(1)), ctx).expect("wide");
-    match lower_program(&mir).expect_err("wide") {
-        LowerError::Unsupported { feature, .. } => assert_eq!(feature, "wide-int-width"),
-        other => panic!("{other:?}"),
-    }
+    let program = lower_program(&mir).expect("signed[129] unary neg lowers to wide-limb LIR");
+    assert!(
+        program
+            .imports
+            .iter()
+            .any(|imp| imp.name == radix_abi::SYMBOL_WIDE_LIMBS_UNOP),
+        "expected wide_limbs_unop import for signed[129] neg"
+    );
     for (width, feature) in [
         (NumericWidth::Inf, "inf-int-width"),
         (NumericWidth::F16, "non-native-float-width"),

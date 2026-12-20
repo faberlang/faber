@@ -28,18 +28,18 @@ use radix_abi::{
     SYMBOL_MAP_CONTAINS, SYMBOL_MAP_DELETE, SYMBOL_MAP_DUPLICATE, SYMBOL_MAP_EQ, SYMBOL_MAP_GET,
     SYMBOL_MAP_GET_OPT_OUT, SYMBOL_MAP_IS_EMPTY, SYMBOL_MAP_KEYS, SYMBOL_MAP_LENGTH,
     SYMBOL_MAP_NEW, SYMBOL_MAP_PUT, SYMBOL_MAP_TEXT, SYMBOL_MAP_VALUES, SYMBOL_MATCH_END,
-    SYMBOL_MATCH_GROUP, SYMBOL_MATCH_NAMED, SYMBOL_MATCH_START, SYMBOL_MATCH_TEXT, SYMBOL_POW_F64,
-    SYMBOL_PROVIDER_CALL, SYMBOL_PROVIDER_CALL_F64_OR, SYMBOL_PROVIDER_CALL_I1_OR,
-    SYMBOL_PROVIDER_CALL_I64_OR, SYMBOL_PROVIDER_CALL_TEXT_OR, SYMBOL_READ_ALL, SYMBOL_REGEX_FIND,
-    SYMBOL_REGEX_FIND_ALL, SYMBOL_REGEX_FROM_TEXT, SYMBOL_REGEX_GET_TEXT,
-    SYMBOL_REGEX_LITERAL_1_PTR_TO_PTR, SYMBOL_REGEX_MATCHES, SYMBOL_REGEX_REPLACE,
-    SYMBOL_REGEX_REPLACE_EACH, SYMBOL_REGEX_SPLIT, SYMBOL_SERMO_MATERIALIZE_TEXT,
-    SYMBOL_SERMO_MATERIALIZE_VALOR, SYMBOL_SERMO_OPEN, SYMBOL_SERMO_RELEASE_STORAGE,
-    SYMBOL_SERMO_SET_OPENER, SYMBOL_SET_ADD, SYMBOL_SET_ALGEBRA, SYMBOL_SET_CONTAINS,
-    SYMBOL_SET_DELETE, SYMBOL_SET_DUPLICATE, SYMBOL_SET_NEW, SYMBOL_SET_SUBSET,
-    SYMBOL_TEXT_BYTE_LEN, SYMBOL_TEXT_BYTES_LIST, SYMBOL_TEXT_CMP, SYMBOL_TEXT_CONCAT,
-    SYMBOL_TEXT_CONTAINS, SYMBOL_TEXT_DUPLICATE, SYMBOL_TEXT_ENDS_WITH, SYMBOL_TEXT_EQ,
-    SYMBOL_TEXT_ESCAPE, SYMBOL_TEXT_F64, SYMBOL_TEXT_FIND, SYMBOL_TEXT_FROM_ASCII,
+    SYMBOL_MATCH_GROUP, SYMBOL_MATCH_NAMED, SYMBOL_MATCH_START, SYMBOL_MATCH_TEXT,
+    SYMBOL_PARSE_STATUS, SYMBOL_POW_F64, SYMBOL_PROVIDER_CALL, SYMBOL_PROVIDER_CALL_F64_OR,
+    SYMBOL_PROVIDER_CALL_I1_OR, SYMBOL_PROVIDER_CALL_I64_OR, SYMBOL_PROVIDER_CALL_TEXT_OR,
+    SYMBOL_READ_ALL, SYMBOL_REGEX_FIND, SYMBOL_REGEX_FIND_ALL, SYMBOL_REGEX_FROM_TEXT,
+    SYMBOL_REGEX_GET_TEXT, SYMBOL_REGEX_LITERAL_1_PTR_TO_PTR, SYMBOL_REGEX_MATCHES,
+    SYMBOL_REGEX_REPLACE, SYMBOL_REGEX_REPLACE_EACH, SYMBOL_REGEX_SPLIT,
+    SYMBOL_SERMO_MATERIALIZE_TEXT, SYMBOL_SERMO_MATERIALIZE_VALOR, SYMBOL_SERMO_OPEN,
+    SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_SET_OPENER, SYMBOL_SET_ADD, SYMBOL_SET_ALGEBRA,
+    SYMBOL_SET_CONTAINS, SYMBOL_SET_DELETE, SYMBOL_SET_DUPLICATE, SYMBOL_SET_NEW,
+    SYMBOL_SET_SUBSET, SYMBOL_TEXT_BYTE_LEN, SYMBOL_TEXT_BYTES_LIST, SYMBOL_TEXT_CMP,
+    SYMBOL_TEXT_CONCAT, SYMBOL_TEXT_CONTAINS, SYMBOL_TEXT_DUPLICATE, SYMBOL_TEXT_ENDS_WITH,
+    SYMBOL_TEXT_EQ, SYMBOL_TEXT_ESCAPE, SYMBOL_TEXT_F64, SYMBOL_TEXT_FIND, SYMBOL_TEXT_FROM_ASCII,
     SYMBOL_TEXT_FROM_BYTES, SYMBOL_TEXT_I1, SYMBOL_TEXT_I64, SYMBOL_TEXT_INDEX,
     SYMBOL_TEXT_INDEX_OPT, SYMBOL_TEXT_IS_EMPTY, SYMBOL_TEXT_JOIN_LIST, SYMBOL_TEXT_LENGTH,
     SYMBOL_TEXT_LOWERCASE, SYMBOL_TEXT_NE, SYMBOL_TEXT_PARSE_F64_STATUS,
@@ -50,10 +50,16 @@ use radix_abi::{
     SYMBOL_VALOR_ARRAY, SYMBOL_VALOR_ASCII, SYMBOL_VALOR_F64, SYMBOL_VALOR_GET_F64_OR,
     SYMBOL_VALOR_GET_I1_OR, SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR,
     SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_I1, SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP,
-    SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_OCTETI, SYMBOL_VALOR_TEXT, VALUE_KIND_F32, VALUE_KIND_F64,
-    VALUE_KIND_I1, VALUE_KIND_I8, VALUE_KIND_I16, VALUE_KIND_I32, VALUE_KIND_I64, VALUE_KIND_PTR,
-    VALUE_KIND_TEXT, VALUE_KIND_U8, VALUE_KIND_U16, VALUE_KIND_U32, VALUE_KIND_U64,
-    VALUE_KIND_VALOR,
+    SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_OCTETI, SYMBOL_VALOR_TEXT, SYMBOL_WIDE_BITS_BINOP,
+    SYMBOL_WIDE_BITS_NOT, SYMBOL_WIDE_BITS_SHIFT, SYMBOL_WIDE_HI, SYMBOL_WIDE_LIMBS_BINOP,
+    SYMBOL_WIDE_LIMBS_CMP, SYMBOL_WIDE_LIMBS_CMP_FLOAT, SYMBOL_WIDE_LIMBS_FORMAT,
+    SYMBOL_WIDE_LIMBS_FROM_DEC, SYMBOL_WIDE_LIMBS_FROM_FLOAT, SYMBOL_WIDE_LIMBS_FROM_I64,
+    SYMBOL_WIDE_LIMBS_FROM_I128, SYMBOL_WIDE_LIMBS_FROM_U64, SYMBOL_WIDE_LIMBS_PARSE,
+    SYMBOL_WIDE_LIMBS_REINTERPRET, SYMBOL_WIDE_LIMBS_STORE, SYMBOL_WIDE_LIMBS_TEXT,
+    SYMBOL_WIDE_LIMBS_TO_FLOAT, SYMBOL_WIDE_LIMBS_TO_NARROW_STORE, SYMBOL_WIDE_LIMBS_UNOP,
+    VALUE_KIND_F32, VALUE_KIND_F64, VALUE_KIND_I1, VALUE_KIND_I8, VALUE_KIND_I16, VALUE_KIND_I32,
+    VALUE_KIND_I64, VALUE_KIND_PTR, VALUE_KIND_TEXT, VALUE_KIND_U8, VALUE_KIND_U16, VALUE_KIND_U32,
+    VALUE_KIND_U64, VALUE_KIND_VALOR,
 };
 use radix_hir::DefId;
 use radix_lexer::Symbol;
@@ -244,6 +250,15 @@ pub(crate) enum AggregateLayoutKind {
     Union {
         payload_offset: u32,
         members: Vec<UnionMemberLayout>,
+    },
+    /// Fixed-width inline limb slot (`signed[129..=65535]`, `unsigned[129..=65535]`,
+    /// or `bits[65..=65535]`): `WideLimbsHeader` (8 bytes) followed by `ceil(bits / 64)`
+    /// little-endian `u64` limbs.
+    WideLimbs {
+        bits: u16,
+        signed: bool,
+        is_bits: bool,
+        policy: crate::wide::WideIntPolicy,
     },
 }
 
@@ -1097,6 +1112,143 @@ impl ImportTable {
         )
     }
 
+    pub(crate) fn wide_limbs_from_i64(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_FROM_I64,
+            vec![Ty::Ptr, Ty::I64, Ty::I32, Ty::I32, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_limbs_from_u64(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_FROM_U64,
+            vec![Ty::Ptr, Ty::I64, Ty::I32, Ty::I32, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_limbs_from_i128(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_FROM_I128,
+            vec![Ty::Ptr, Ty::I64, Ty::I64, Ty::I32, Ty::I32, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_limbs_from_dec(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_FROM_DEC,
+            vec![Ty::Ptr, Ty::Ptr, Ty::I64, Ty::I32, Ty::I32, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_limbs_binop(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_BINOP,
+            vec![Ty::Ptr, Ty::I32, Ty::Ptr, Ty::Ptr, Ty::I32, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_limbs_unop(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_UNOP,
+            vec![Ty::Ptr, Ty::I32, Ty::Ptr, Ty::I32, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_bits_binop(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_BITS_BINOP,
+            vec![Ty::Ptr, Ty::I32, Ty::Ptr, Ty::Ptr, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_bits_not(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_BITS_NOT,
+            vec![Ty::Ptr, Ty::Ptr, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_bits_shift(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_BITS_SHIFT,
+            vec![Ty::Ptr, Ty::I32, Ty::Ptr, Ty::I64, Ty::I64, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_limbs_reinterpret(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_REINTERPRET,
+            vec![Ty::Ptr, Ty::Ptr, Ty::I32, Ty::I32, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_limbs_store(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_STORE,
+            vec![
+                Ty::Ptr,
+                Ty::Ptr,
+                Ty::I32,
+                Ty::I32,
+                Ty::I32,
+                Ty::Ptr,
+                Ty::I64,
+            ],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_limbs_to_narrow_store(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_TO_NARROW_STORE,
+            vec![
+                Ty::Ptr,
+                Ty::I64,
+                Ty::I64,
+                Ty::I64,
+                Ty::I64,
+                Ty::I32,
+                Ty::Ptr,
+                Ty::I64,
+            ],
+            vec![Ty::I64],
+        )
+    }
+
+    pub(crate) fn wide_limbs_cmp(&mut self) -> ImportId {
+        self.intern(SYMBOL_WIDE_LIMBS_CMP, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I32])
+    }
+
+    pub(crate) fn wide_limbs_cmp_float(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_CMP_FLOAT,
+            vec![Ty::Ptr, Ty::F64],
+            vec![Ty::I32],
+        )
+    }
+
+    pub(crate) fn wide_limbs_text(&mut self) -> ImportId {
+        self.intern(SYMBOL_WIDE_LIMBS_TEXT, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn wide_limbs_format(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_FORMAT,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
     pub(crate) fn set_subset(&mut self) -> ImportId {
         self.intern(
             SYMBOL_SET_SUBSET,
@@ -1131,6 +1283,38 @@ impl ImportTable {
 
     pub(crate) fn bounded_range_trap(&mut self) -> ImportId {
         self.intern(SYMBOL_BOUNDED_ARRAY_TRAP, vec![Ty::Ptr], vec![])
+    }
+
+    pub(crate) fn wide_limbs_to_float(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_TO_FLOAT,
+            vec![Ty::Ptr, Ty::I32],
+            vec![Ty::F64],
+        )
+    }
+
+    pub(crate) fn wide_limbs_from_float(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_FROM_FLOAT,
+            vec![Ty::Ptr, Ty::F64, Ty::I32, Ty::I32, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_limbs_parse(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_WIDE_LIMBS_PARSE,
+            vec![Ty::Ptr, Ty::Ptr, Ty::I32, Ty::I32, Ty::I32],
+            vec![],
+        )
+    }
+
+    pub(crate) fn wide_hi(&mut self) -> ImportId {
+        self.intern(SYMBOL_WIDE_HI, vec![], vec![Ty::I64])
+    }
+
+    pub(crate) fn parse_status(&mut self) -> ImportId {
+        self.intern(SYMBOL_PARSE_STATUS, vec![], vec![Ty::I32])
     }
 }
 
@@ -1331,8 +1515,12 @@ fn classify_type_id(
         | Type::ModularWord(_)
         | Type::SaturatingWord(_)
         | Type::Bits(_) => {
-            let info = classify_scalar_type(types, ty_id, context)?;
-            Ok(ValueRepr::Scalar(info))
+            if let Some(wide_repr) = crate::wide::classify_wide_type(types.get(ty_id)) {
+                Ok(wide_repr)
+            } else {
+                let info = classify_scalar_type(types, ty_id, context)?;
+                Ok(ValueRepr::Scalar(info))
+            }
         }
         Type::Record(fields) => {
             classify_record(ctx, ty_id, fields, context, visiting, channel_handles)
