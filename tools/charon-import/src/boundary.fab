@@ -1,0 +1,1058 @@
++++ toml
+locale = "en"
+
++++ faber
+# Declarative crate-boundary stop lists and pre-imported Faber library bindings
+# for `charon-import` (Issue #664).
+# Stops LLBC traversal cleanly at boundary crates/modules and binds external
+# types, enum variants, constants, and functions directly onto pre-existing
+# Faber/Norma libraries (`shared:*`, `shared_kir:*`, `norma:*`, or custom
+# `library_home` packages) without re-translating foreign crate bodies.
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./index"
+
+@ public
+const string STAGE_BOUNDARY = "boundary"
+
+@ public
+const string BOUNDARY_FORMAT_V1 = "charon-import-boundary-v1"
+
+@ public
+const int BOUNDARY_SCHEMA_VERSION = 1
+
+@ public
+const string REASON_MISSING_MANIFEST = "missing_boundary_manifest"
+
+@ public
+const string REASON_INVALID_MANIFEST = "invalid_boundary_manifest"
+
+@ public
+const string REASON_DUPLICATE_SYMBOL = "boundary_duplicate_symbol"
+
+@ public
+const string REASON_INVALID_KIND = "boundary_invalid_kind"
+
+@ public
+const string REASON_UNMAPPED_CALL = "boundary_unmapped_call"
+
+@ public
+const string REASON_UNMAPPED_TYPE = "boundary_unmapped_type"
+
+@ public
+const string REASON_SIGNATURE_MISMATCH = "boundary_signature_mismatch"
+
+@ public
+const string REASON_AMBIGUOUS_BINDING = "boundary_ambiguous_binding"
+
+@ public
+class BoundaryBinding {
+    let string rust_crate
+    let string rust_symbol
+    let string kind
+    let string faber_module
+    let string faber_symbol
+    let list<string> params
+    let bool has_params
+    let string ∪ none ret
+    let list<string> variants
+    let string ∪ none norma_backing
+    let string status
+}
+
+@ public
+class BoundaryManifest {
+    let int schema_version
+    let string format
+    let string ∪ none package_name
+    let string ∪ none package_path
+    let string ∪ none provider
+    let list<string> stop_crates
+    let list<string> stop_modules
+    let list<BoundaryBinding> bindings
+    let list<string> shared_rust_symbols
+    let string sha256
+}
+
+@ public
+class BoundarySet {
+    let bool active
+    let list<BoundaryManifest> manifests
+    let list<string> stop_crates
+    let list<string> stop_modules
+    let map<string, BoundaryBinding> bindings_by_symbol
+    let map<string, bool> ambiguous_symbols
+    let map<string, string> manifest_digest_by_symbol
+    let string combined_sha256
+}
+
+@ public
+class BoundaryLoadResult {
+    let BoundaryManifest ∪ none manifest
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+@ public
+class BoundarySetLoadResult {
+    let BoundarySet ∪ none boundary_set
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+@ public
+class BoundaryMatch {
+    let bool is_boundary
+    let string ∪ none matched_prefix
+    let BoundaryBinding ∪ none binding
+    let bool ambiguous
+    let string ∪ none manifest_sha256
+}
+
+@ public
+class BoundarySigCheck {
+    let bool ok
+    let string reason
+    let string expected
+    let string actual
+    let string message
+}
+
+class BoundStrListResult {
+    let list<string> items
+    let bool present
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BoundBindingResult {
+    let BoundaryBinding ∪ none binding
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BoundBindingListResult {
+    let list<BoundaryBinding> bindings
+    let list<string> shared_symbols
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BoundMergeState {
+    mut list<BoundaryManifest> manifests = []
+    mut map<string, bool> crate_set = empty
+    mut map<string, bool> module_set = empty
+    mut map<string, BoundaryBinding> by_symbol = empty
+    mut map<string, bool> ambiguous = empty
+    mut map<string, string> digest_by_symbol = empty
+    mut list<string> manifest_digests = []
+}
+
+fn sha256_hex_text(string text) → string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        panic "charon-import: failed to compute boundary SHA-256 digest: §"(err)
+    }
+}
+
+fn opt_str_value(string ∪ none s) → value {
+    if s ≢ null then return s ↦ value
+
+    return null
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn is_blank(string s) → bool {
+    return s.trim().length() ≡ 0
+}
+
+fn load_fail(string reason, string ∪ none item, string message, int exit_code) → BoundaryLoadResult {
+    return BoundaryLoadResult { manifest ← null, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, reason, item, null, message), exit_code ← exit_code }
+}
+
+fn ascii_lower_str(string raw) → string {
+    let list<b8> bytes ↤ raw
+    mut list<b8> out ← []
+
+    for from bytes let rb {
+        let int b ← (rb ↦ u8) ↦ int
+        let int low ← when b ≽ 65 and b ≼ 90 then b + 32 else b
+        let u8 uv ↤ low ⊥ 0
+        out.append(uv ↦ b8)
+    }
+
+    do {
+        let string result ↤ out
+        return result
+    }
+    catch err {
+        let _ ? ← err
+        return raw
+    }
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn sorted_unique(list<string> items) → list<string> {
+    mut map<string, bool> seen ← empty
+    mut list<string> out ← []
+
+    for from items let item {
+        let string trimmed ← item.trim()
+
+        if trimmed.length() ≻ 0 and ¬ seen.has(trimmed) {
+            seen[trimmed] ← true
+            out.append(trimmed)
+        }
+    }
+
+    return sort via asc from out
+}
+
+@ public
+fn normalize_crate_name(string name) → string {
+    return name.trim().replace("-", "_")
+}
+
+@ public
+fn is_valid_binding_kind(string kind) → bool {
+    return kind ≡ "fn" or kind ≡ "struct" or kind ≡ "enum" or kind ≡ "union" or kind ≡ "const" or kind ≡ "type" or kind ≡ "trait" or kind ≡ "module"
+}
+
+@ public
+fn empty_boundary_set() → BoundarySet {
+    return BoundarySet { active ← false, manifests ← [], stop_crates ← [], stop_modules ← [], bindings_by_symbol ← empty, ambiguous_symbols ← empty, manifest_digest_by_symbol ← empty, combined_sha256 ← "" }
+}
+
+@ public
+fn faber_module_alias(string faber_module) → string {
+    mut string cleaned ← faber_module.trim().replace(":", "_")
+    cleaned ← cleaned.replace("/", "_")
+    cleaned ← cleaned.replace("-", "_")
+    cleaned ← cleaned.replace(".", "_")
+
+    if cleaned.length() ≡ 0 then return "boundary_lib"
+
+    return cleaned
+}
+
+fn read_opt_string(value obj, string key) → string ∪ none {
+    let value raw ← value.get(obj, key)
+
+    if raw ⊨ string {
+        return raw ↦ string ⊥ ""
+    }
+
+    return null
+}
+
+fn read_req_string(value obj, string key, string item_label, string field_desc) → BoundStrListResult {
+    let value raw ← value.get(obj, key)
+
+    if raw ⊭ string {
+        return BoundStrListResult { items ← [], present ← false, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary § requires non-empty string field `§`"(field_desc, key)) }
+    }
+
+    let string text ← (raw ↦ string ⊥ "").trim()
+
+    if text.length() ≡ 0 {
+        return BoundStrListResult { items ← [], present ← false, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary § field `§` must not be empty"(field_desc, key)) }
+    }
+
+    return BoundStrListResult { items ← [text], present ← true, error ← null }
+}
+
+fn read_str_list(value obj, string key, string item_label) → BoundStrListResult {
+    let value raw ← value.get(obj, key)
+
+    if raw ⊨ none {
+        return BoundStrListResult { items ← [], present ← false, error ← null }
+    }
+
+    if raw ⊭ list<value> {
+        return BoundStrListResult { items ← [], present ← true, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary field `§` must be a JSON string array"(key)) }
+    }
+
+    let list<value> vals ↤ raw ⊥ []
+    mut list<string> out ← []
+
+    for from vals let v {
+        if v ⊭ string {
+            return BoundStrListResult { items ← [], present ← true, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary field `§` entries must be strings"(key)) }
+        }
+
+        let string s ← v ↦ string ⊥ ""
+
+        if is_blank(s) {
+            return BoundStrListResult { items ← [], present ← true, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary field `§` entries must not be empty"(key)) }
+        }
+
+        out.append(s.trim())
+    }
+
+    return BoundStrListResult { items ← out, present ← true, error ← null }
+}
+
+fn check_schema_and_format(value tree, string source_label) → diagnostic.Diagnostic ∪ none {
+    let value sv ← value.get(tree, "schema_version")
+
+    if sv ⊭ int or sv ↦ int ⊥ -1 ≢ BOUNDARY_SCHEMA_VERSION {
+        return diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, source_label, null, "boundary manifest requires integer `schema_version` = §"(BOUNDARY_SCHEMA_VERSION))
+    }
+
+    let value fv ← value.get(tree, "format")
+
+    if fv ⊭ none {
+        if fv ⊭ string or fv ↦ string ⊥ "" ≢ BOUNDARY_FORMAT_V1 {
+            return diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, source_label, null, "boundary manifest `format` must be `§`"(BOUNDARY_FORMAT_V1))
+        }
+    }
+
+    return null
+}
+
+fn parse_binding_entry(value entry, int idx, string source_label) → BoundBindingResult {
+    let string label ← "§:bindings[§]"(source_label, idx)
+
+    if entry ⊭ map<string, value> {
+        return BoundBindingResult { binding ← null, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, label, null, "boundary binding entry must be a JSON object") }
+    }
+
+    let BoundStrListResult crate_res ← read_req_string(entry, "rust_crate", label, "binding")
+
+    if crate_res.error ≢ null then return BoundBindingResult { binding ← null, error ← crate_res.error }
+
+    let BoundStrListResult sym_res ← read_req_string(entry, "rust_symbol", label, "binding")
+
+    if sym_res.error ≢ null then return BoundBindingResult { binding ← null, error ← sym_res.error }
+
+    let BoundStrListResult kind_res ← read_req_string(entry, "kind", label, "binding")
+
+    if kind_res.error ≢ null then return BoundBindingResult { binding ← null, error ← kind_res.error }
+
+    let string kind ← kind_res.items[0]
+
+    if ¬ is_valid_binding_kind(kind) {
+        return BoundBindingResult { binding ← null, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_KIND, sym_res.items[0], null, "invalid boundary binding kind `§` for `§`"(kind, sym_res.items[0])) }
+    }
+
+    let BoundStrListResult mod_res ← read_req_string(entry, "faber_module", label, "binding")
+
+    if mod_res.error ≢ null then return BoundBindingResult { binding ← null, error ← mod_res.error }
+
+    let BoundStrListResult fsym_res ← read_req_string(entry, "faber_symbol", label, "binding")
+
+    if fsym_res.error ≢ null then return BoundBindingResult { binding ← null, error ← fsym_res.error }
+
+    let BoundStrListResult params_res ← read_str_list(entry, "params", label)
+
+    if params_res.error ≢ null then return BoundBindingResult { binding ← null, error ← params_res.error }
+
+    let BoundStrListResult variants_res ← read_str_list(entry, "variants", label)
+
+    if variants_res.error ≢ null then return BoundBindingResult { binding ← null, error ← variants_res.error }
+
+    let string status ← read_opt_string(entry, "status") ⁇ "bound"
+    let BoundaryBinding b ← BoundaryBinding { rust_crate ← crate_res.items[0], rust_symbol ← sym_res.items[0], kind ← kind, faber_module ← mod_res.items[0], faber_symbol ← fsym_res.items[0], params ← params_res.items, has_params ← params_res.present, ret ← read_opt_string(entry, "ret"), variants ← variants_res.items, norma_backing ← read_opt_string(entry, "norma_backing"), status ← status }
+    return BoundBindingResult { binding ← b, error ← null }
+}
+
+fn check_binding_uniqueness(BoundaryBinding b, bool allow_shared, mut map<string, bool> seen_symbols, mut map<string, bool> seen_tuples, mut map<string, bool> shared_set) → diagnostic.Diagnostic ∪ none {
+    let string tuple_key ← "§|§|§|§"(b.rust_symbol, b.kind, b.faber_module, b.faber_symbol)
+
+    if seen_tuples.has(tuple_key) {
+        return diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_DUPLICATE_SYMBOL, b.rust_symbol, null, "duplicate boundary binding for `§` -> `§.§`"(b.rust_symbol, b.faber_module, b.faber_symbol))
+    }
+
+    seen_tuples[tuple_key] ← true
+
+    if seen_symbols.has(b.rust_symbol) {
+        if ¬ allow_shared {
+            return diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_DUPLICATE_SYMBOL, b.rust_symbol, null, "duplicate `rust_symbol` in boundary manifest: `§`"(b.rust_symbol))
+        }
+
+        shared_set[b.rust_symbol] ← true
+    }
+
+    seen_symbols[b.rust_symbol] ← true
+    return null
+}
+
+fn parse_bindings_array(value tree, string source_label, bool allow_shared) → BoundBindingListResult {
+    let value raw ← value.get(tree, "bindings")
+
+    if raw ⊭ list<value> {
+        return BoundBindingListResult { bindings ← [], shared_symbols ← [], error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, source_label, null, "boundary manifest requires a `bindings` array") }
+    }
+
+    let list<value> entries ↤ raw ⊥ []
+    mut list<BoundaryBinding> out ← []
+    mut map<string, bool> seen_symbols ← empty
+    mut map<string, bool> seen_tuples ← empty
+    mut map<string, bool> shared_set ← empty
+    mut int idx ← 0
+
+    for from entries let entry {
+        let BoundBindingResult parsed ← parse_binding_entry(entry, idx, source_label)
+
+        if parsed.error ≢ null or parsed.binding ≡ null {
+            return BoundBindingListResult { bindings ← [], shared_symbols ← [], error ← parsed.error ⁇ diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, source_label, null, "invalid boundary binding") }
+        }
+
+        let BoundaryBinding b ← parsed.binding
+        let diagnostic.Diagnostic ∪ none dup_err ← check_binding_uniqueness(b, allow_shared, mut seen_symbols, mut seen_tuples, mut shared_set)
+
+        if dup_err ≢ null {
+            return BoundBindingListResult { bindings ← [], shared_symbols ← [], error ← dup_err }
+        }
+
+        out.append(b)
+        idx ↑
+    }
+
+    let list<string> shared_sorted ← sort via asc from shared_set.keys()
+    return BoundBindingListResult { bindings ← out, shared_symbols ← shared_sorted, error ← null }
+}
+
+fn collect_stop_crates(list<string> stop_crates, list<string> source_crates) → list<string> {
+    mut list<string> combined ← []
+
+    for from stop_crates let c {
+        combined.append(normalize_crate_name(c))
+    }
+
+    for from source_crates let c {
+        combined.append(normalize_crate_name(c))
+    }
+
+    return sorted_unique(combined)
+}
+
+fn canonical_json_digest(value tree) → string {
+    do {
+        let json doc ↤ tree
+        return sha256_hex_text(json_codec.stringify(doc))
+    }
+    catch err {
+        panic "charon-import: failed to serialize canonical boundary manifest: §"(err)
+    }
+}
+
+@ public
+fn parse_boundary_manifest_json(string raw, string source_label, bool allow_shared_rust_symbols) → BoundaryLoadResult {
+    mut value tree ← null
+
+    do {
+        let json doc ← json_codec.parse(raw)
+        tree ← doc ↦ value
+    }
+    catch err {
+        return load_fail(REASON_INVALID_MANIFEST, source_label, "failed to parse boundary manifest JSON: §"(err), diagnostic.EXIT_DATA_ERR)
+    }
+
+    if tree ⊭ map<string, value> {
+        return load_fail(REASON_INVALID_MANIFEST, source_label, "boundary manifest root must be a JSON object", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let diagnostic.Diagnostic ∪ none hdr_err ← check_schema_and_format(tree, source_label)
+
+    if hdr_err ≢ null {
+        return BoundaryLoadResult { manifest ← null, error ← hdr_err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let BoundStrListResult stop_c ← read_str_list(tree, "stop_crates", source_label)
+
+    if stop_c.error ≢ null then return BoundaryLoadResult { manifest ← null, error ← stop_c.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+
+    let BoundStrListResult src_c ← read_str_list(tree, "source_crates", source_label)
+
+    if src_c.error ≢ null then return BoundaryLoadResult { manifest ← null, error ← src_c.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+
+    let BoundStrListResult stop_m ← read_str_list(tree, "stop_modules", source_label)
+
+    if stop_m.error ≢ null then return BoundaryLoadResult { manifest ← null, error ← stop_m.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+
+    let BoundBindingListResult bindings_res ← parse_bindings_array(tree, source_label, allow_shared_rust_symbols)
+
+    if bindings_res.error ≢ null {
+        return BoundaryLoadResult { manifest ← null, error ← bindings_res.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let list<string> eff_crates ← collect_stop_crates(stop_c.items, src_c.items)
+    let list<string> eff_mods ← sorted_unique(stop_m.items)
+    let string digest ← canonical_json_digest(tree)
+    let string fmt ← read_opt_string(tree, "format") ⁇ BOUNDARY_FORMAT_V1
+    let BoundaryManifest m ← BoundaryManifest { schema_version ← BOUNDARY_SCHEMA_VERSION, format ← fmt, package_name ← read_opt_string(tree, "package"), package_path ← read_opt_string(tree, "package_path"), provider ← read_opt_string(tree, "provider"), stop_crates ← eff_crates, stop_modules ← eff_mods, bindings ← bindings_res.bindings, shared_rust_symbols ← bindings_res.shared_symbols, sha256 ← digest }
+    return BoundaryLoadResult { manifest ← m, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
+fn load_manifest_with_mode(string path, int max_bytes, bool allow_shared) → BoundaryLoadResult {
+    if ¬ fs.exists(path) or fs.is_directory(path) {
+        return load_fail(REASON_MISSING_MANIFEST, path, "boundary manifest does not exist or is a directory: §"(path), diagnostic.EXIT_NO_INPUT)
+    }
+
+    do {
+        let int sz ← fs.byte_length(path)
+
+        if sz ≻ max_bytes {
+            return load_fail(REASON_INVALID_MANIFEST, path, "boundary manifest exceeds --max-bytes limit (§ > §)"(sz, max_bytes), diagnostic.EXIT_DATA_ERR)
+        }
+
+        let string raw ← fs.read_file<string>(path)
+        return parse_boundary_manifest_json(raw, path, allow_shared)
+    }
+    catch err {
+        return load_fail(REASON_MISSING_MANIFEST, path, "failed to read boundary manifest: §"(err), diagnostic.EXIT_NO_INPUT)
+    }
+}
+
+@ public
+fn load_boundary_manifest(string path, int max_bytes) → BoundaryLoadResult {
+    return load_manifest_with_mode(path, max_bytes, false)
+}
+
+@ public
+fn load_boundary_catalog(string path, int max_bytes) → BoundaryLoadResult {
+    return load_manifest_with_mode(path, max_bytes, true)
+}
+
+fn merge_manifest_into_state(BoundaryManifest m, mut BoundMergeState st) → diagnostic.Diagnostic ∪ none {
+    st.manifests.append(m)
+    st.manifest_digests.append(m.sha256)
+
+    for from m.stop_crates let c {
+        st.crate_set[c] ← true
+    }
+
+    for from m.stop_modules let mod_p {
+        st.module_set[mod_p] ← true
+    }
+
+    for from m.shared_rust_symbols let sym {
+        st.ambiguous[sym] ← true
+    }
+
+    for from m.bindings let b {
+        if st.by_symbol.has(b.rust_symbol) {
+            return diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_DUPLICATE_SYMBOL, b.rust_symbol, null, "duplicate `rust_symbol` across boundary manifests: `§`"(b.rust_symbol))
+        }
+
+        st.by_symbol[b.rust_symbol] ← b
+        st.digest_by_symbol[b.rust_symbol] ← m.sha256
+    }
+
+    return null
+}
+
+@ public
+fn build_boundary_set(list<BoundaryManifest> manifests) → BoundarySetLoadResult {
+    if manifests.length() ≡ 0 {
+        return BoundarySetLoadResult { boundary_set ← empty_boundary_set(), error ← null, exit_code ← diagnostic.EXIT_OK }
+    }
+
+    mut BoundMergeState st ← BoundMergeState {}
+
+    for from manifests let m {
+        let diagnostic.Diagnostic ∪ none merr ← merge_manifest_into_state(m, mut st)
+
+        if merr ≢ null {
+            return BoundarySetLoadResult { boundary_set ← null, error ← merr, exit_code ← diagnostic.EXIT_DATA_ERR }
+        }
+    }
+
+    let list<string> sorted_digests ← sort via asc from st.manifest_digests
+    let string combined ← sha256_hex_text(sorted_digests.join("\n"))
+    let BoundarySet bs ← BoundarySet { active ← true, manifests ← st.manifests, stop_crates ← sort via asc from st.crate_set.keys(), stop_modules ← sort via asc from st.module_set.keys(), bindings_by_symbol ← st.by_symbol, ambiguous_symbols ← st.ambiguous, manifest_digest_by_symbol ← st.digest_by_symbol, combined_sha256 ← combined }
+    return BoundarySetLoadResult { boundary_set ← bs, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
+@ public
+fn load_boundary_set(list<string> paths, int max_bytes) → BoundarySetLoadResult {
+    if paths.length() ≡ 0 {
+        return BoundarySetLoadResult { boundary_set ← empty_boundary_set(), error ← null, exit_code ← diagnostic.EXIT_OK }
+    }
+
+    mut list<BoundaryManifest> loaded ← []
+
+    for from paths let path {
+        let BoundaryLoadResult res ← load_boundary_manifest(path, max_bytes)
+
+        if res.error ≢ null or res.manifest ≡ null {
+            return BoundarySetLoadResult { boundary_set ← null, error ← res.error ⁇ diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, path, null, "failed to load boundary manifest"), exit_code ← res.exit_code }
+        }
+
+        loaded.append(res.manifest)
+    }
+
+    return build_boundary_set(loaded)
+}
+
+fn first_path_crate(string rust_path) → string {
+    let list<string> parts ← rust_path.split("::")
+
+    if parts.length() ≡ 0 then return ""
+
+    return normalize_crate_name(parts[0])
+}
+
+fn find_matching_stop_prefix(BoundarySet bs, string rust_path) → string ∪ none {
+    for from bs.stop_modules let mod_p {
+        if rust_path ≡ mod_p or rust_path.starts_with(mod_p + "::") {
+            return mod_p
+        }
+    }
+
+    let string crate_head ← first_path_crate(rust_path)
+
+    for from bs.stop_crates let sc {
+        if crate_head ≡ sc then return sc
+    }
+
+    return null
+}
+
+@ public
+fn match_boundary_path(BoundarySet bs, string rust_path) → BoundaryMatch {
+    if ¬ bs.active or rust_path.length() ≡ 0 {
+        return BoundaryMatch { is_boundary ← false, matched_prefix ← null, binding ← null, ambiguous ← false, manifest_sha256 ← null }
+    }
+
+    let string ∪ none matched_prefix ← find_matching_stop_prefix(bs, rust_path)
+    let bool is_ambig ← bs.ambiguous_symbols.has(rust_path)
+    let bool has_binding ← bs.bindings_by_symbol.has(rust_path)
+
+    if matched_prefix ≡ null and ¬ has_binding and ¬ is_ambig {
+        return BoundaryMatch { is_boundary ← false, matched_prefix ← null, binding ← null, ambiguous ← false, manifest_sha256 ← null }
+    }
+
+    if is_ambig {
+        return BoundaryMatch { is_boundary ← true, matched_prefix ← matched_prefix, binding ← null, ambiguous ← true, manifest_sha256 ← null }
+    }
+
+    if has_binding {
+        let string ∪ none sha ← when bs.manifest_digest_by_symbol.has(rust_path) then bs.manifest_digest_by_symbol[rust_path] else null
+        return BoundaryMatch { is_boundary ← true, matched_prefix ← matched_prefix, binding ← bs.bindings_by_symbol[rust_path], ambiguous ← false, manifest_sha256 ← sha }
+    }
+
+    return BoundaryMatch { is_boundary ← true, matched_prefix ← matched_prefix, binding ← null, ambiguous ← false, manifest_sha256 ← null }
+}
+
+fn normalize_type_name(string raw_ty) → string {
+    let string t ← raw_ty.trim()
+
+    if t ≡ "void" or t ≡ "()" then return "()"
+
+    return t
+}
+
+fn decode_integer_name(value int_val) → string {
+    if int_val ⊭ map<string, value> then return "unknown"
+
+    let value sg ← value.get(int_val, "Signed")
+
+    if sg ⊨ string then return ascii_lower_str(sg ↦ string ⊥ "")
+
+    let value ug ← value.get(int_val, "Unsigned")
+
+    if ug ⊨ string then return ascii_lower_str(ug ↦ string ⊥ "")
+
+    return "unknown"
+}
+
+fn decode_scalar_name(value scalar_val) → string {
+    if scalar_val ⊨ string {
+        let string s ← scalar_val ↦ string ⊥ ""
+
+        if s ≡ "Bool" then return "bool"
+
+        if s ≡ "Char" then return "char"
+
+        return ascii_lower_str(s)
+    }
+
+    if scalar_val ⊭ map<string, value> then return "unknown"
+
+    let value int_val ← value.get(scalar_val, "Integer")
+
+    if int_val ⊭ none then return decode_integer_name(int_val)
+
+    let value fl_val ← value.get(scalar_val, "Float")
+
+    if fl_val ⊨ string then return ascii_lower_str(fl_val ↦ string ⊥ "")
+
+    return "unknown"
+}
+
+fn decode_adt_name(value adt_val, index.DeclIndex decl_index) → string {
+    let value builtin_val ← value.get(adt_val, "builtin")
+
+    if builtin_val ⊨ string and builtin_val ↦ string ⊥ "" ≡ "Tuple" {
+        let value types_val ← value.get(value.get(adt_val, "generics"), "types")
+
+        if types_val ⊨ list<value> {
+            let list<value> items ↤ types_val ⊥ []
+
+            if items.length() ≡ 0 then return "()"
+
+            mut list<string> parts ← []
+
+            for from items let t {
+                parts.append(decode_llbc_type_name(t, decl_index))
+            }
+
+            return "(§)"(parts.join(", "))
+        }
+
+        return "()"
+    }
+
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊨ int {
+        let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+        let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, tid)
+
+        if entry ≢ null and entry.path.length() ≻ 0 then return entry.path
+
+        return tid
+    }
+
+    return "adt"
+}
+
+fn decode_ref_type_name(value ref_val, index.DeclIndex decl_index) → string {
+    let list<value> parts ↤ ref_val ⊥ []
+    let string inner ← when parts.length() ≽ 2 then decode_llbc_type_name(parts[1], decl_index) else "unknown"
+    let bool is_mut ← parts.length() ≽ 3 and parts[2] ⊨ string and parts[2] ↦ string ⊥ "" ≡ "Mut"
+    return when is_mut then "&mut §"(inner) else "&§"(inner)
+}
+
+fn decode_compound_type_name(value raw, index.DeclIndex decl_index) → string {
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊨ map<string, value> then return decode_adt_name(adt_val, decl_index)
+
+    let value ref_val ← value.get(raw, "Ref")
+
+    if ref_val ⊨ list<value> then return decode_ref_type_name(ref_val, decl_index)
+
+    let value sl_val ← value.get(raw, "Slice")
+
+    if sl_val ⊭ none then return "[§]"(decode_llbc_type_name(sl_val, decl_index))
+
+    return "unknown"
+}
+
+@ public
+fn decode_llbc_type_name(value ty_val, index.DeclIndex decl_index) → string {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊨ none then return "()"
+
+    if raw ⊨ string {
+        let string s ← raw ↦ string ⊥ ""
+        return when s ≡ "Never" then "!" else s
+    }
+
+    if raw ⊭ map<string, value> then return "unknown"
+
+    let value scalar_val ← value.get(raw, "Scalar")
+
+    if scalar_val ⊭ none then return decode_scalar_name(scalar_val)
+
+    return decode_compound_type_name(raw, decl_index)
+}
+
+fn extract_actual_params(value sig_val, index.DeclIndex decl_index) → list<string> {
+    let value inputs_val ← value.get(sig_val, "inputs")
+    mut list<string> out ← []
+
+    if inputs_val ⊨ list<value> {
+        let list<value> items ↤ inputs_val ⊥ []
+
+        for from items let inp {
+            out.append(normalize_type_name(decode_llbc_type_name(inp, decl_index)))
+        }
+    }
+
+    return out
+}
+
+fn normalize_expected_params(list<string> params) → list<string> {
+    mut list<string> out ← []
+
+    for from params let p {
+        out.append(normalize_type_name(p))
+    }
+
+    return out
+}
+
+fn compare_fn_params(BoundaryBinding binding, list<string> exp_params, list<string> actual_params, string expected_sig, string actual_sig) → BoundarySigCheck ∪ none {
+    if ¬ binding.has_params then return null
+
+    if exp_params.length() ≢ actual_params.length() {
+        return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← expected_sig, actual ← actual_sig, message ← "boundary signature mismatch for `§`: expected `§` (§ param(s)), LLBC declares `§` (§ param(s))"(binding.rust_symbol, expected_sig, exp_params.length(), actual_sig, actual_params.length()) }
+    }
+
+    for exclusive exp_params.length() let i {
+        if exp_params[i] ≢ actual_params[i] {
+            return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← expected_sig, actual ← actual_sig, message ← "boundary signature mismatch for `§`: parameter § expected `§`, LLBC declares `§` (expected `§`, got `§`)"(binding.rust_symbol, i, exp_params[i], actual_params[i], expected_sig, actual_sig) }
+        }
+    }
+
+    return null
+}
+
+fn check_fn_binding_signature(BoundaryBinding binding, value ok_val, index.DeclIndex decl_index) → BoundarySigCheck {
+    let value sig_val ← value.get(ok_val, "signature")
+
+    if sig_val ⊭ map<string, value> {
+        return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
+    }
+
+    let list<string> actual_params ← extract_actual_params(sig_val, decl_index)
+    let string actual_ret ← normalize_type_name(decode_llbc_type_name(value.get(sig_val, "output"), decl_index))
+    let list<string> exp_params ← normalize_expected_params(binding.params)
+    let string exp_ret ← when binding.ret ≢ null then normalize_type_name(binding.ret) else actual_ret
+    let string actual_sig ← "fn(§) → §"(actual_params.join(", "), actual_ret)
+    let string expected_sig ← "fn(§) → §"(when binding.has_params then exp_params.join(", ") else actual_params.join(", "), exp_ret)
+    let BoundarySigCheck ∪ none param_err ← compare_fn_params(binding, exp_params, actual_params, expected_sig, actual_sig)
+
+    if param_err ≢ null then return param_err
+
+    if binding.ret ≢ null and exp_ret ≢ actual_ret {
+        return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← expected_sig, actual ← actual_sig, message ← "boundary signature mismatch for `§`: return expected `§`, LLBC declares `§` (expected `§`, got `§`)"(binding.rust_symbol, exp_ret, actual_ret, expected_sig, actual_sig) }
+    }
+
+    return BoundarySigCheck { ok ← true, reason ← "", expected ← expected_sig, actual ← actual_sig, message ← "" }
+}
+
+fn check_enum_binding_variants(BoundaryBinding binding, value ok_val) → BoundarySigCheck {
+    if binding.variants.length() ≡ 0 {
+        return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
+    }
+
+    let value enum_val ← value.get(value.get(ok_val, "kind"), "Enum")
+
+    if enum_val ⊭ list<value> {
+        return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
+    }
+
+    let list<value> raw_vars ↤ enum_val ⊥ []
+    mut list<string> actual_vars ← []
+
+    for from raw_vars let v {
+        let value nv ← value.get(v, "name")
+
+        if nv ⊨ string {
+            actual_vars.append(nv ↦ string ⊥ "")
+        }
+    }
+
+    let list<string> exp_sorted ← sorted_unique(binding.variants)
+    let list<string> act_sorted ← sorted_unique(actual_vars)
+
+    if exp_sorted.join(",") ≢ act_sorted.join(",") {
+        let string exp_s ← "enum { § }"(exp_sorted.join(", "))
+        let string act_s ← "enum { § }"(act_sorted.join(", "))
+        return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← exp_s, actual ← act_s, message ← "boundary enum variants mismatch for `§`: expected `§`, LLBC declares `§`"(binding.rust_symbol, exp_s, act_s) }
+    }
+
+    return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
+}
+
+@ public
+fn check_binding_signature(BoundaryBinding binding, value ok_val, index.DeclIndex decl_index) → BoundarySigCheck {
+    if binding.kind ≡ "fn" {
+        return check_fn_binding_signature(binding, ok_val, decl_index)
+    }
+
+    if binding.kind ≡ "enum" {
+        return check_enum_binding_variants(binding, ok_val)
+    }
+
+    return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
+}
+
+@ public
+fn boundary_manifest_to_value(BoundaryManifest m) → value {
+    mut map<string, value> obj ← empty
+    obj["schema_version"] ← m.schema_version ↦ value
+    obj["format"] ← m.format ↦ value
+    obj["package"] ← opt_str_value(m.package_name)
+    obj["package_path"] ← opt_str_value(m.package_path)
+    obj["provider"] ← opt_str_value(m.provider)
+    obj["stop_crates"] ← str_list_to_value(m.stop_crates)
+    obj["stop_modules"] ← str_list_to_value(m.stop_modules)
+    obj["binding_count"] ← m.bindings.length() ↦ value
+    obj["shared_rust_symbols"] ← str_list_to_value(m.shared_rust_symbols)
+    obj["sha256"] ← m.sha256 ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn boundary_set_to_value(BoundarySet bs) → value {
+    mut list<value> man_vals ← []
+
+    for from bs.manifests let m {
+        man_vals.append(boundary_manifest_to_value(m))
+    }
+
+    mut map<string, value> obj ← empty
+    obj["active"] ← bs.active ↦ value
+    obj["combined_sha256"] ← bs.combined_sha256 ↦ value
+    obj["stop_crates"] ← str_list_to_value(bs.stop_crates)
+    obj["stop_modules"] ← str_list_to_value(bs.stop_modules)
+    obj["binding_count"] ← bs.bindings_by_symbol.keys().length() ↦ value
+    obj["manifests"] ← man_vals ↦ value
+    return obj ↦ value
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./index"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse boundary test JSON: §"(err)
+    }
+}
+
+describe "boundary manifest loader and validator" {
+    test "parses valid manifest and computes canonical digest independent of key order" {
+        let string a ← «{"schema_version":1,"format":"charon-import-boundary-v1","stop_crates":["crate-a"],"stop_modules":["std::io"],"bindings":[{"rust_crate":"crate-a","rust_symbol":"crate_a::add","kind":"fn","faber_module":"crate_a:math","faber_symbol":"add","params":["i32","i32"],"ret":"i32"}]}»
+        let string b ← «{"bindings":[{"ret":"i32","params":["i32","i32"],"faber_symbol":"add","faber_module":"crate_a:math","kind":"fn","rust_symbol":"crate_a::add","rust_crate":"crate-a"}],"stop_modules":["std::io"],"stop_crates":["crate-a"],"format":"charon-import-boundary-v1","schema_version":1}»
+        let BoundaryLoadResult ra ← parse_boundary_manifest_json(a, "a.json", false)
+        let BoundaryLoadResult rb ← parse_boundary_manifest_json(b, "b.json", false)
+        assert ra.error ≡ null
+        assert rb.error ≡ null
+        assert ra.manifest ≢ null
+        assert rb.manifest ≢ null
+
+        if ra.manifest ≢ null and rb.manifest ≢ null {
+            assert ra.manifest.sha256 ≡ rb.manifest.sha256
+            assert ra.manifest.sha256.length() ≡ 64
+            assert ra.manifest.stop_crates.length() ≡ 1
+            assert ra.manifest.stop_crates[0] ≡ "crate_a"
+            assert ra.manifest.bindings[0].has_params
+        }
+    }
+
+    test "fails closed on malformed JSON, missing fields, invalid kind, and duplicate rust_symbol" {
+        let BoundaryLoadResult bad_json ← parse_boundary_manifest_json("{bad", "bad.json", false)
+        assert bad_json.error ≢ null
+
+        if bad_json.error ≢ null {
+            assert bad_json.error.reason ≡ REASON_INVALID_MANIFEST
+        }
+
+        let BoundaryLoadResult miss_field ← parse_boundary_manifest_json(«{"schema_version":1,"bindings":[{"rust_crate":"a","rust_symbol":"a::f","kind":"fn","faber_module":"a:m"}]}», "miss.json", false)
+        assert miss_field.error ≢ null
+
+        if miss_field.error ≢ null {
+            assert miss_field.error.reason ≡ REASON_INVALID_MANIFEST
+        }
+
+        let BoundaryLoadResult bad_kind ← parse_boundary_manifest_json(«{"schema_version":1,"bindings":[{"rust_crate":"a","rust_symbol":"a::f","kind":"macro","faber_module":"a:m","faber_symbol":"f"}]}», "kind.json", false)
+        assert bad_kind.error ≢ null
+
+        if bad_kind.error ≢ null {
+            assert bad_kind.error.reason ≡ REASON_INVALID_KIND
+        }
+
+        let BoundaryLoadResult dup_sym ← parse_boundary_manifest_json(«{"schema_version":1,"bindings":[{"rust_crate":"a","rust_symbol":"a::f","kind":"fn","faber_module":"a:m","faber_symbol":"f1"},{"rust_crate":"a","rust_symbol":"a::f","kind":"fn","faber_module":"a:m","faber_symbol":"f2"}]}», "dup.json", false)
+        assert dup_sym.error ≢ null
+
+        if dup_sym.error ≢ null {
+            assert dup_sym.error.reason ≡ REASON_DUPLICATE_SYMBOL
+        }
+    }
+
+    test "loads real tools/emitter-shared-kir/boundary.json via catalog mode" {
+        let BoundaryLoadResult res ← load_boundary_catalog("tools/emitter-shared-kir/boundary.json", 262144)
+        assert res.error ≡ null
+        assert res.manifest ≢ null
+
+        if res.manifest ≢ null {
+            assert res.manifest.format ≡ BOUNDARY_FORMAT_V1
+            assert (res.manifest.provider ⁇ "") ≡ "shared_kir"
+            assert res.manifest.bindings.length() ≽ 30
+            assert res.manifest.stop_crates.contains("radix_kir")
+            assert res.manifest.stop_crates.contains("radix_kir_math")
+            assert res.manifest.sha256.length() ≡ 64
+        }
+    }
+
+    test "matches stop crates/modules and validates LLBC signatures" {
+        let BoundaryLoadResult loaded ← parse_boundary_manifest_json(«{"schema_version":1,"stop_crates":["crate-a"],"stop_modules":["std::io"],"bindings":[{"rust_crate":"crate-a","rust_symbol":"crate_a::f","kind":"fn","faber_module":"crate_a:m","faber_symbol":"f","params":["i32","i32"],"ret":"i32"}]}», "m.json", false)
+        assert loaded.manifest ≢ null
+
+        if loaded.manifest ≢ null {
+            let BoundarySetLoadResult built ← build_boundary_set([loaded.manifest])
+            let BoundarySet ∪ none bs_opt ← built.boundary_set
+            assert bs_opt ≢ null
+
+            if bs_opt ≢ null {
+                let BoundarySet bs ← bs_opt
+                let BoundaryMatch hit ← match_boundary_path(bs, "crate_a::f")
+                assert hit.is_boundary
+                let BoundaryBinding ∪ none b_opt ← hit.binding
+                assert b_opt ≢ null
+                let BoundaryMatch unmapped ← match_boundary_path(bs, "crate_a::secret")
+                assert unmapped.is_boundary
+                assert unmapped.binding ≡ null
+                let BoundaryMatch std_io ← match_boundary_path(bs, "std::io::Write")
+                assert std_io.is_boundary
+                assert std_io.binding ≡ null
+                let BoundaryMatch local_hit ← match_boundary_path(bs, "crate_b::main")
+                assert ¬ local_hit.is_boundary
+
+                if b_opt ≢ null {
+                    let value good_doc ← parse_doc(«{"signature":{"inputs":[{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}],"output":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}}}»)
+                    let value bad_doc ← parse_doc(«{"signature":{"inputs":[{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}],"output":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}}}»)
+                    let index.DeclIndex empty_idx ← index.build_index(parse_doc(«{"translated":{"fun_decls":[],"type_decls":[],"global_decls":[]}}»))
+                    assert check_binding_signature(b_opt, good_doc, empty_idx).ok
+                    let BoundarySigCheck bad_chk ← check_binding_signature(b_opt, bad_doc, empty_idx)
+                    assert ¬ bad_chk.ok
+                    assert bad_chk.reason ≡ REASON_SIGNATURE_MISMATCH
+                }
+            }
+        }
+    }
+}

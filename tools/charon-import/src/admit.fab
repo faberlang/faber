@@ -29,6 +29,8 @@ import from "norma:json" let json_codec
 
 import from "norma:value"
 
+import from "./boundary"
+
 import from "./diagnostic"
 
 import from "./index"
@@ -105,6 +107,18 @@ const string REASON_UNKNOWN_TYPE = "unknown_type"
 const string REASON_UNKNOWN_OPERATION = "unknown_operation"
 
 @ public
+const string REASON_BOUNDARY_UNMAPPED_CALL = "boundary_unmapped_call"
+
+@ public
+const string REASON_BOUNDARY_UNMAPPED_TYPE = "boundary_unmapped_type"
+
+@ public
+const string REASON_BOUNDARY_SIGNATURE_MISMATCH = "boundary_signature_mismatch"
+
+@ public
+const string REASON_BOUNDARY_AMBIGUOUS = "boundary_ambiguous_binding"
+
+@ public
 class AdmissionPolicy {
     let string name
     let bool allow_scoped_iterator_borrows
@@ -143,6 +157,7 @@ class ItemContext {
     let map<string, value> raw_by_id
     let map<string, string> files
     let map<string, value> locals
+    let boundary.BoundarySet ∪ none boundaries = null
     mut map<string, bool> mut_borrows = empty
     mut map<string, bool> shared_borrows = empty
     mut map<string, bool> ref_locals = empty
@@ -2249,7 +2264,49 @@ fn indirect_node_verified_noncapturing(reach.ReachNode node, map<string, value> 
     return false
 }
 
+fn check_boundary_node(reach.ReachNode node, mut ItemContext ctx) → bool {
+    let string ipath ← ctx.item_path
+    let boundary.BoundarySet ∪ none bs ← ctx.boundaries
+
+    if bs ≡ null or ¬ bs.active {
+        let string reason ← when node.kind ≡ index.KIND_TYPE then REASON_BOUNDARY_UNMAPPED_TYPE else REASON_BOUNDARY_UNMAPPED_CALL
+        record_refusal(mut ctx, "boundary:unmapped", reason, "boundary item `§` (`§`) has no active boundary manifest"(ipath, node.typed_id), null)
+        return false
+    }
+
+    let boundary.BoundaryMatch bm ← boundary.match_boundary_path(bs, ipath)
+
+    if bm.ambiguous {
+        record_refusal(mut ctx, "boundary:ambiguous", REASON_BOUNDARY_AMBIGUOUS, "boundary item `§` (`§`) matches multiple bindings in boundary manifests"(ipath, node.typed_id), null)
+        return false
+    }
+
+    let boundary.BoundaryBinding ∪ none b ← bm.binding
+
+    if b ≡ null {
+        let string reason ← when node.kind ≡ index.KIND_TYPE then REASON_BOUNDARY_UNMAPPED_TYPE else REASON_BOUNDARY_UNMAPPED_CALL
+        let string pfx ← bm.matched_prefix ⁇ "unknown"
+        record_refusal(mut ctx, "boundary:unmapped:§"(pfx), reason, "unmapped boundary reference `§` (`§`) in stop-listed boundary `§` has no binding entry"(ipath, node.typed_id, pfx), null)
+        return false
+    }
+
+    if ctx.raw_by_id.has(node.typed_id) {
+        let boundary.BoundarySigCheck sig_chk ← boundary.check_binding_signature(b, ctx.raw_by_id[node.typed_id], ctx.decl_index)
+
+        if ¬ sig_chk.ok {
+            record_refusal(mut ctx, "boundary:signature:§"(ipath), REASON_BOUNDARY_SIGNATURE_MISMATCH, sig_chk.message, null)
+            return false
+        }
+    }
+
+    return false
+}
+
 fn check_reach_node_category(reach.ReachNode node, mut ItemContext ctx) → bool {
+    if node.category ≡ reach.CATEGORY_BOUNDARY {
+        return check_boundary_node(node, mut ctx)
+    }
+
     if node.category ≡ reach.CATEGORY_EXTERNAL_OBLIGATION {
         if policy_admits_adapter(ctx.policy, node.typed_id, node.path) then return true
 
@@ -2297,7 +2354,7 @@ fn resolve_item_path(reach.ReachNode node, index.DeclEntry ∪ none entry) → s
 }
 
 @ public
-fn admit_reachable(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph reach_graph, AdmissionPolicy policy) → AdmissionReport {
+fn admit_reachable_with_boundary(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph reach_graph, AdmissionPolicy policy, boundary.BoundarySet ∪ none boundaries) → AdmissionReport {
     let map<string, string> files ← build_file_table(llbc_tree)
     let map<string, value> raw_by_id ← build_raw_decl_map(llbc_tree)
     mut list<string> checked_items ← []
@@ -2318,7 +2375,7 @@ fn admit_reachable(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph
             }
         }
 
-        mut ItemContext ctx ← ItemContext { item_id ← node.typed_id, item_path ← item_path, item_source ← item_source, dependency_path ← node.root_path, policy ← policy, decl_index ← decl_index, raw_by_id ← raw_by_id, files ← files, locals ← locals }
+        mut ItemContext ctx ← ItemContext { item_id ← node.typed_id, item_path ← item_path, item_source ← item_source, dependency_path ← node.root_path, policy ← policy, decl_index ← decl_index, raw_by_id ← raw_by_id, files ← files, locals ← locals, boundaries ← boundaries }
         let bool keep_checking ← check_reach_node_category(node, mut ctx)
 
         if keep_checking and raw_by_id.has(node.typed_id) {
@@ -2354,6 +2411,11 @@ fn admit_reachable(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph
     }
 
     return AdmissionReport { admitted ← sorted_refusals.length() ≡ 0, policy_name ← policy.name, checked_items ← checked_items, refusals ← sorted_refusals, diagnostics ← diags }
+}
+
+@ public
+fn admit_reachable(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph reach_graph, AdmissionPolicy policy) → AdmissionReport {
+    return admit_reachable_with_boundary(llbc_tree, decl_index, reach_graph, policy, null)
 }
 
 fn source_to_value(diagnostic.SourceLocation ∪ none loc) → value {

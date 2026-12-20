@@ -18,6 +18,8 @@ class CliOptions {
     let string input
     let list<string> roots
     let list<string> exports
+    let list<string> boundaries = []
+    let string ∪ none library_home = null
     let string dest
     let string ∪ none record
     let string ∪ none package_name
@@ -49,6 +51,9 @@ class ArgBuilder {
     mut list<string> roots = []
     mut bool saw_root_flag = false
     mut list<string> exports = []
+    mut list<string> boundaries = []
+    mut string ∪ none library_home = null
+    mut bool has_library_home = false
     mut string dest = ""
     mut bool has_dest = false
     mut string ∪ none record = null
@@ -83,7 +88,7 @@ class ArgBuilder {
 
 @ public
 fn usage_text() → string {
-    return "usage: charon-import <inspect|translate|import> --input <llbc-json> --root <item> [--root <item>...] [--export <item>...] --dest <dir> [--record <provenance-json>] [--package-name <name>] [--profile <scalar|calendar|lexer|alignment|hamming|closure>] [--mode <strict|checked>] [--adapter-map <registry-json>] [--notice <path>] [--iter-borrow] [--elide-temps] [--inventory] [--allow-update] [--max-bytes <bytes>] [--max-depth <depth>] | charon-import diff --previous <dir> --candidate <dir> [--format <json|markdown>]"
+    return "usage: charon-import <inspect|reach|admit|translate|import> --input <llbc-json> --root <item> [--root <item>...] [--export <item>...] [--boundary <file.json>...] [--library-home <dir>] --dest <dir> [--record <provenance-json>] [--package-name <name>] [--profile <scalar|calendar|lexer|alignment|hamming|closure>] [--mode <strict|checked>] [--adapter-map <registry-json>] [--notice <path>] [--iter-borrow] [--elide-temps] [--inventory] [--allow-update] [--max-bytes <bytes>] [--max-depth <depth>] | charon-import diff --previous <dir> --candidate <dir> [--format <json|markdown>]"
 }
 
 fn is_blank(string s) → bool {
@@ -185,6 +190,30 @@ fn apply_export(mut ArgBuilder b, string value_text) → void {
     }
 
     b.exports.append(value_text)
+}
+
+fn apply_boundary(mut ArgBuilder b, string value_text) → void {
+    if is_blank(value_text) {
+        set_error(mut b, "invalid_arguments", null, "`--boundary` value must not be empty")
+        return
+    }
+
+    b.boundaries.append(value_text)
+}
+
+fn apply_library_home(mut ArgBuilder b, string value_text) → void {
+    if b.has_library_home {
+        set_error(mut b, "invalid_arguments", null, "duplicate `--library-home` flag")
+        return
+    }
+
+    if is_blank(value_text) {
+        set_error(mut b, "invalid_arguments", null, "`--library-home` value must not be empty")
+        return
+    }
+
+    b.library_home ← value_text
+    b.has_library_home ← true
 }
 
 fn apply_profile(mut ArgBuilder b, string value_text) → void {
@@ -362,6 +391,16 @@ fn apply_flag_value(mut ArgBuilder b, string flag, string value_text) → void {
         return
     }
 
+    if flag ≡ "--boundary" {
+        apply_boundary(mut b, value_text)
+        return
+    }
+
+    if flag ≡ "--library-home" {
+        apply_library_home(mut b, value_text)
+        return
+    }
+
     if flag ≡ "--dest" {
         apply_dest(mut b, value_text)
         return
@@ -421,11 +460,11 @@ fn apply_flag_value(mut ArgBuilder b, string flag, string value_text) → void {
 }
 
 fn is_value_flag(string arg) → bool {
-    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--export" or arg ≡ "--dest" or arg ≡ "--record" or arg ≡ "--package-name" or arg ≡ "--profile" or arg ≡ "--mode" or arg ≡ "--adapter-map" or arg ≡ "--notice" or arg ≡ "--previous" or arg ≡ "--candidate" or arg ≡ "--format" or arg ≡ "--max-bytes" or arg ≡ "--max-depth"
+    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--export" or arg ≡ "--boundary" or arg ≡ "--library-home" or arg ≡ "--dest" or arg ≡ "--record" or arg ≡ "--package-name" or arg ≡ "--profile" or arg ≡ "--mode" or arg ≡ "--adapter-map" or arg ≡ "--notice" or arg ≡ "--previous" or arg ≡ "--candidate" or arg ≡ "--format" or arg ≡ "--max-bytes" or arg ≡ "--max-depth"
 }
 
 fn split_inline_flag(string arg) → list<string> ∪ none {
-    let list<string> flags ← ["--input", "--root", "--export", "--dest", "--record", "--package-name", "--profile", "--mode", "--adapter-map", "--notice", "--previous", "--candidate", "--format", "--max-bytes", "--max-depth"]
+    let list<string> flags ← ["--input", "--root", "--export", "--boundary", "--library-home", "--dest", "--record", "--package-name", "--profile", "--mode", "--adapter-map", "--notice", "--previous", "--candidate", "--format", "--max-bytes", "--max-depth"]
 
     for from flags let flag {
         let string prefix ← flag + "="
@@ -526,16 +565,18 @@ fn finalize_builder(ArgBuilder b) → ParseResult {
         return fail_cli("empty_selection", null, "at least one non-empty `--root` item is required")
     }
 
-    if ¬ b.has_dest or is_blank(b.dest) {
+    let bool dest_optional ← b.command ≡ "reach" or b.command ≡ "admit"
+
+    if ¬ dest_optional and (¬ b.has_dest or is_blank(b.dest)) {
         return fail_cli("invalid_arguments", null, "missing required `--dest` path")
     }
 
-    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, exports ← b.exports, dest ← b.dest, record ← b.record, package_name ← b.package_name, profile ← b.profile, mode ← b.mode, adapter_map ← b.adapter_map, notice ← b.notice, previous ← b.previous, candidate ← b.candidate, format ← b.format, elide_temps ← b.elide_temps, iter_borrow ← b.iter_borrow, allow_update ← b.allow_update, write_inventory ← b.write_inventory, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
+    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, exports ← b.exports, boundaries ← b.boundaries, library_home ← b.library_home, dest ← b.dest, record ← b.record, package_name ← b.package_name, profile ← b.profile, mode ← b.mode, adapter_map ← b.adapter_map, notice ← b.notice, previous ← b.previous, candidate ← b.candidate, format ← b.format, elide_temps ← b.elide_temps, iter_borrow ← b.iter_borrow, allow_update ← b.allow_update, write_inventory ← b.write_inventory, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
     return ParseResult { options ← opts, error ← null }
 }
 
 fn is_supported_command(string cmd) → bool {
-    return cmd ≡ "inspect" or cmd ≡ "translate" or cmd ≡ "import" or cmd ≡ "diff"
+    return cmd ≡ "inspect" or cmd ≡ "reach" or cmd ≡ "admit" or cmd ≡ "translate" or cmd ≡ "import" or cmd ≡ "diff"
 }
 
 @ public
@@ -734,5 +775,25 @@ describe "CLI argument parsing" {
 
         let ParseResult dup_map ← parse_args(["translate", "--input", "a.json", "--root", "demo::f", "--dest", "out", "--adapter-map", "a.json", "--adapter-map", "b.json"])
         assert dup_map.error ⊭ none
+    }
+
+    test "parses repeatable --boundary, --library-home, reach, and admit subcommands" {
+        let ParseResult ok ← parse_args(["translate", "--input", "a.json", "--root", "crate_b::f", "--boundary", "b1.json", "--boundary=b2.json", "--library-home", "libhome", "--dest", "out"])
+        assert ok.error ⊨ none
+        assert ok.options ≢ null
+
+        if ok.options ≢ null {
+            assert ok.options.boundaries.length() ≡ 2
+            assert ok.options.boundaries[0] ≡ "b1.json"
+            assert ok.options.boundaries[1] ≡ "b2.json"
+            assert (ok.options.library_home ⁇ "") ≡ "libhome"
+        }
+
+        let ParseResult reach_ok ← parse_args(["reach", "--input", "a.json", "--root", "crate_b::f", "--boundary", "b1.json"])
+        assert reach_ok.error ⊨ none
+        let ParseResult admit_ok ← parse_args(["admit", "--input", "a.json", "--root", "crate_b::f", "--boundary", "b1.json"])
+        assert admit_ok.error ⊨ none
+        let ParseResult blank_bnd ← parse_args(["reach", "--input", "a.json", "--root", "crate_b::f", "--boundary", "   "])
+        assert blank_bnd.error ⊭ none
     }
 }

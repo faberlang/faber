@@ -19,6 +19,8 @@ import from "norma:value"
 
 import from "./adapter"
 
+import from "./boundary"
+
 import from "./diagnostic"
 
 import from "./naming"
@@ -227,6 +229,7 @@ class InventoryRequest {
     let bool allow_update
     let string ∪ none source_llbc_sha256
     let string ∪ none charon_version
+    let boundary.BoundarySet ∪ none boundaries = null
 }
 
 @ public
@@ -1402,6 +1405,32 @@ fn review_flag_to_value(ReviewFlag rf) → value {
     return obj ↦ value
 }
 
+fn build_boundaries_value(InventoryRequest req) → value {
+    let boundary.BoundarySet ∪ none bs ← req.boundaries
+
+    if (bs ≡ null or ¬ bs.active) and req.reach_graph.boundary_refs.length() ≡ 0 then return null
+
+    mut map<string, value> obj ← empty
+
+    if bs ≢ null {
+        obj["active"] ← bs.active ↦ value
+        obj["combined_sha256"] ← bs.combined_sha256 ↦ value
+        obj["manifests"] ← value.get(boundary.boundary_set_to_value(bs), "manifests")
+        obj["stop_crates"] ← value.get(boundary.boundary_set_to_value(bs), "stop_crates")
+        obj["stop_modules"] ← value.get(boundary.boundary_set_to_value(bs), "stop_modules")
+    }
+    else {
+        obj["active"] ← false ↦ value
+        obj["combined_sha256"] ← "" ↦ value
+        obj["manifests"] ← value.get(boundary.boundary_set_to_value(boundary.empty_boundary_set()), "manifests")
+        obj["stop_crates"] ← value.get(boundary.boundary_set_to_value(boundary.empty_boundary_set()), "stop_crates")
+        obj["stop_modules"] ← value.get(boundary.boundary_set_to_value(boundary.empty_boundary_set()), "stop_modules")
+    }
+
+    obj["bound_refs"] ← value.get(reach.reach_to_value(req.reach_graph), "boundary_refs")
+    return obj ↦ value
+}
+
 @ public
 fn build_inventory_json(InventoryRequest req, list<NoticeRecord> notices, list<ItemOriginMapping> mappings, list<ManagedFileEntry> files, list<ReviewFlag> flags) → string {
     mut list<value> notice_vals ← []
@@ -1455,6 +1484,8 @@ fn build_inventory_json(InventoryRequest req, list<NoticeRecord> notices, list<I
     counts["user"] ← user_count ↦ value
     counts["origins"] ← notices.length() ↦ value
     counts["items"] ← mappings.length() ↦ value
+    counts["boundary_refs"] ← req.reach_graph.boundary_refs.length() ↦ value
+    counts["boundary_manifests"] ← when req.boundaries ≢ null then req.boundaries.manifests.length() else 0 ↦ value
     counts["review_flags"] ← flags.length() ↦ value
     mut map<string, value> pkg ← empty
     pkg["name"] ← req.package_name ↦ value
@@ -1472,6 +1503,7 @@ fn build_inventory_json(InventoryRequest req, list<NoticeRecord> notices, list<I
     root["files"] ← file_vals ↦ value
     root["review_flags"] ← flag_vals ↦ value
     root["requires_review"] ← (flags.length() ≻ 0) ↦ value
+    root["boundaries"] ← build_boundaries_value(req)
     let adapter.AdapterResolutionReport ∪ none adp ← req.adapter_report
 
     if adp ≢ null {

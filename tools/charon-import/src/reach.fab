@@ -11,10 +11,15 @@ import from "norma:json" let json_codec
 
 import from "norma:value"
 
+import from "./boundary"
+
 import from "./index"
 
 @ public
 const string CATEGORY_BODY = "body"
+
+@ public
+const string CATEGORY_BOUNDARY = "boundary"
 
 @ public
 const string CATEGORY_EXTERNAL_OBLIGATION = "external_obligation"
@@ -66,6 +71,17 @@ class ReachEdge {
 }
 
 @ public
+class BoundaryRef {
+    let string typed_id
+    let string kind
+    let string rust_path
+    let bool mapped
+    let string ∪ none faber_module
+    let string ∪ none faber_symbol
+    let string ∪ none manifest_sha256
+}
+
+@ public
 class ReachCounts {
     let int body_count
     let int external_obligation_count
@@ -75,6 +91,8 @@ class ReachCounts {
     let int blocker_count
     let int node_count
     let int edge_count
+    let int boundary_count = 0
+    let int boundary_unmapped_count = 0
 }
 
 @ public
@@ -86,6 +104,7 @@ class ReachGraph {
     let list<ReachNode> blockers
     let ReachCounts counts
     let bool complete
+    let list<BoundaryRef> boundary_refs = []
 }
 
 class SyntheticNodeInfo {
@@ -121,6 +140,8 @@ class CountAcc {
     mut int intrinsic_count = 0
     mut int missing_definition_count = 0
     mut int unsupported_reference_count = 0
+    mut int boundary_count = 0
+    mut int boundary_unmapped_count = 0
     mut int blocker_count = 0
 }
 
@@ -712,7 +733,31 @@ fn classify_global_entry(index.DeclEntry entry) → NodeClass {
     return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_MISSING_DEFINITION, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← true, blocker_reason ← "missing_global_definition" }
 }
 
-fn classify_target(string typed_id, index.DeclIndex decl_index, map<string, SyntheticNodeInfo> synthetics) → NodeClass {
+fn classify_boundary_entry(index.DeclEntry entry, boundary.BoundarySet ∪ none bs, mut ReachState state) → NodeClass ∪ none {
+    if bs ≡ null or ¬ bs.active or entry.path.length() ≡ 0 then return null
+
+    let boundary.BoundaryMatch bm ← boundary.match_boundary_path(bs, entry.path)
+
+    if ¬ bm.is_boundary then return null
+
+    let boundary.BoundaryBinding ∪ none b ← bm.binding
+
+    if bm.ambiguous {
+        state.boundary_refs_by_id[entry.typed_id] ← BoundaryRef { typed_id ← entry.typed_id, kind ← entry.kind, rust_path ← entry.path, mapped ← false, faber_module ← null, faber_symbol ← null, manifest_sha256 ← null }
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_BOUNDARY, origin ← entry.origin, body_status ← "boundary_ambiguous", is_blocker ← true, blocker_reason ← boundary.REASON_AMBIGUOUS_BINDING }
+    }
+
+    if b ≢ null {
+        state.boundary_refs_by_id[entry.typed_id] ← BoundaryRef { typed_id ← entry.typed_id, kind ← entry.kind, rust_path ← entry.path, mapped ← true, faber_module ← b.faber_module, faber_symbol ← b.faber_symbol, manifest_sha256 ← bm.manifest_sha256 }
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_BOUNDARY, origin ← entry.origin, body_status ← "boundary", is_blocker ← false, blocker_reason ← null }
+    }
+
+    let string unmapped_reason ← when entry.kind ≡ index.KIND_TYPE then boundary.REASON_UNMAPPED_TYPE else boundary.REASON_UNMAPPED_CALL
+    state.boundary_refs_by_id[entry.typed_id] ← BoundaryRef { typed_id ← entry.typed_id, kind ← entry.kind, rust_path ← entry.path, mapped ← false, faber_module ← null, faber_symbol ← null, manifest_sha256 ← null }
+    return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_BOUNDARY, origin ← entry.origin, body_status ← "boundary_unmapped", is_blocker ← true, blocker_reason ← unmapped_reason }
+}
+
+fn classify_target(string typed_id, index.DeclIndex decl_index, map<string, SyntheticNodeInfo> synthetics, boundary.BoundarySet ∪ none bs, mut ReachState state) → NodeClass {
     if synthetics.has(typed_id) {
         let SyntheticNodeInfo info ← synthetics[typed_id]
         return NodeClass { kind ← info.kind, path ← info.path, category ← info.category, origin ← "unknown", body_status ← info.body_status, is_blocker ← info.is_blocker, blocker_reason ← info.blocker_reason }
@@ -723,6 +768,10 @@ fn classify_target(string typed_id, index.DeclIndex decl_index, map<string, Synt
     if entry ≡ null {
         return NodeClass { kind ← kind_from_typed_id(typed_id), path ← "", category ← CATEGORY_MISSING_DEFINITION, origin ← "unknown", body_status ← "missing", is_blocker ← true, blocker_reason ← "missing_declaration" }
     }
+
+    let NodeClass ∪ none bcls ← classify_boundary_entry(entry, bs, mut state)
+
+    if bcls ≢ null then return bcls
 
     if entry.status ≡ "missing" {
         return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_MISSING_DEFINITION, origin ← entry.origin, body_status ← "missing", is_blocker ← true, blocker_reason ← "missing_slot" }
@@ -767,6 +816,13 @@ fn tally_node(mut CountAcc acc, ReachNode node) → void {
     if node.category ≡ CATEGORY_BODY {
         acc.body_count ↑
     }
+    elif node.category ≡ CATEGORY_BOUNDARY {
+        acc.boundary_count ↑
+
+        if node.is_blocker {
+            acc.boundary_unmapped_count ↑
+        }
+    }
     elif node.category ≡ CATEGORY_EXTERNAL_OBLIGATION {
         acc.external_obligation_count ↑
     }
@@ -795,10 +851,11 @@ class ReachState {
     mut map<string, bool> edge_seen = empty
     mut list<ReachEdge> all_edges = []
     mut map<string, SyntheticNodeInfo> all_synthetics = empty
+    mut map<string, BoundaryRef> boundary_refs_by_id = empty
     mut list<string> queue = []
 }
 
-fn expand_current_node(string current_id, index.DeclIndex decl_index, map<string, value> raw_by_id, mut ReachState state) → void {
+fn expand_current_node(string current_id, index.DeclIndex decl_index, map<string, value> raw_by_id, boundary.BoundarySet ∪ none bs, mut ReachState state) → void {
     let ReachNode current_node ← state.nodes_by_id[current_id]
     let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, current_id)
 
@@ -826,7 +883,7 @@ fn expand_current_node(string current_id, index.DeclIndex decl_index, map<string
         }
 
         if ¬ state.visited.has(edge.to_id) {
-            let NodeClass tcls ← classify_target(edge.to_id, decl_index, state.all_synthetics)
+            let NodeClass tcls ← classify_target(edge.to_id, decl_index, state.all_synthetics, bs, mut state)
             let list<string> tpath ← copy_path_and_append(current_node.root_path, format_node_label(edge.to_id, tcls.path))
             state.visited[edge.to_id] ← true
             state.nodes_by_id[edge.to_id] ← make_node(edge.to_id, tcls, false, tpath)
@@ -861,21 +918,30 @@ fn finalize_reach_graph(list<string> roots, ReachState state) → ReachGraph {
         }
     }
 
+    let list<string> bref_keys ← sort via asc from state.boundary_refs_by_id.keys() let k {
+        return typed_id_sort_key(k)
+    }
+    mut list<BoundaryRef> brefs ← []
+
+    for from bref_keys let k {
+        brefs.append(state.boundary_refs_by_id[k])
+    }
+
     let list<ReachEdge> edges ← sort via asc from state.all_edges let e {
         return edge_sort_key(e)
     }
-    let ReachCounts counts ← ReachCounts { body_count ← acc.body_count, external_obligation_count ← acc.external_obligation_count, intrinsic_count ← acc.intrinsic_count, missing_definition_count ← acc.missing_definition_count, unsupported_reference_count ← acc.unsupported_reference_count, blocker_count ← acc.blocker_count, node_count ← nodes.length(), edge_count ← edges.length() }
-    return ReachGraph { roots ← roots, nodes ← nodes, edges ← edges, bodies ← bodies, blockers ← blockers, counts ← counts, complete ← blockers.length() ≡ 0 }
+    let ReachCounts counts ← ReachCounts { body_count ← acc.body_count, external_obligation_count ← acc.external_obligation_count, intrinsic_count ← acc.intrinsic_count, missing_definition_count ← acc.missing_definition_count, unsupported_reference_count ← acc.unsupported_reference_count, blocker_count ← acc.blocker_count, node_count ← nodes.length(), edge_count ← edges.length(), boundary_count ← acc.boundary_count, boundary_unmapped_count ← acc.boundary_unmapped_count }
+    return ReachGraph { roots ← roots, nodes ← nodes, edges ← edges, bodies ← bodies, blockers ← blockers, counts ← counts, complete ← blockers.length() ≡ 0, boundary_refs ← brefs }
 }
 
 @ public
-fn trace_reachable(value llbc_tree, index.DeclIndex decl_index, list<string> resolved_root_ids) → ReachGraph {
+fn trace_reachable_with_boundary(value llbc_tree, index.DeclIndex decl_index, list<string> resolved_root_ids, boundary.BoundarySet ∪ none boundaries) → ReachGraph {
     let map<string, value> raw_by_id ← build_raw_decl_map(llbc_tree)
     let list<string> roots ← unique_sorted_roots(resolved_root_ids)
     mut ReachState state ← ReachState {}
 
     for from roots let root_id {
-        let NodeClass cls ← classify_target(root_id, decl_index, state.all_synthetics)
+        let NodeClass cls ← classify_target(root_id, decl_index, state.all_synthetics, boundaries, mut state)
         let list<string> rpath ← [format_node_label(root_id, cls.path)]
         state.visited[root_id] ← true
         state.nodes_by_id[root_id] ← make_node(root_id, cls, true, rpath)
@@ -890,10 +956,15 @@ fn trace_reachable(value llbc_tree, index.DeclIndex decl_index, list<string> res
     for ∞ while head ≺ state.queue.length() {
         let string current_id ← state.queue[head]
         head ↑
-        expand_current_node(current_id, decl_index, raw_by_id, mut state)
+        expand_current_node(current_id, decl_index, raw_by_id, boundaries, mut state)
     }
 
     return finalize_reach_graph(roots, state)
+}
+
+@ public
+fn trace_reachable(value llbc_tree, index.DeclIndex decl_index, list<string> resolved_root_ids) → ReachGraph {
+    return trace_reachable_with_boundary(llbc_tree, decl_index, resolved_root_ids, null)
 }
 
 fn opt_str_value(string ∪ none s) → value {
@@ -936,6 +1007,18 @@ fn edge_to_value(ReachEdge edge) → value {
     return obj ↦ value
 }
 
+fn boundary_ref_to_value(BoundaryRef bref) → value {
+    mut map<string, value> obj ← empty
+    obj["typed_id"] ← bref.typed_id ↦ value
+    obj["kind"] ← bref.kind ↦ value
+    obj["rust_path"] ← bref.rust_path ↦ value
+    obj["mapped"] ← bref.mapped ↦ value
+    obj["faber_module"] ← opt_str_value(bref.faber_module)
+    obj["faber_symbol"] ← opt_str_value(bref.faber_symbol)
+    obj["manifest_sha256"] ← opt_str_value(bref.manifest_sha256)
+    return obj ↦ value
+}
+
 @ public
 fn reach_to_value(ReachGraph graph) → value {
     mut list<value> node_vals ← []
@@ -956,8 +1039,16 @@ fn reach_to_value(ReachGraph graph) → value {
         blocker_vals.append(node_to_value(b))
     }
 
+    mut list<value> bref_vals ← []
+
+    for from graph.boundary_refs let br {
+        bref_vals.append(boundary_ref_to_value(br))
+    }
+
     mut map<string, value> counts ← empty
     counts["body"] ← graph.counts.body_count ↦ value
+    counts["boundary"] ← graph.counts.boundary_count ↦ value
+    counts["boundary_unmapped"] ← graph.counts.boundary_unmapped_count ↦ value
     counts["external_obligation"] ← graph.counts.external_obligation_count ↦ value
     counts["intrinsic"] ← graph.counts.intrinsic_count ↦ value
     counts["missing_definition"] ← graph.counts.missing_definition_count ↦ value
@@ -971,6 +1062,7 @@ fn reach_to_value(ReachGraph graph) → value {
     obj["edges"] ← edge_vals ↦ value
     obj["bodies"] ← str_list_to_value(graph.bodies)
     obj["blockers"] ← blocker_vals ↦ value
+    obj["boundary_refs"] ← bref_vals ↦ value
     obj["counts"] ← counts ↦ value
     obj["complete"] ← graph.complete ↦ value
     return obj ↦ value

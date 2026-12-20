@@ -12,6 +12,8 @@ locale = "en"
 
 import from "norma:value"
 
+import from "./boundary"
+
 import from "./diagnostic"
 
 import from "./index"
@@ -96,6 +98,7 @@ class CallLowerCtx {
     let naming.ItemNameTable item_names
     let index.DeclIndex decl_index
     let map<string, CallFunSig> sigs
+    let map<string, string> bound_callees
     let map<string, string> files
     let diagnostic.SourceLocation ∪ none fn_source
     mut map<string, CallLocalState> states
@@ -598,6 +601,49 @@ fn compute_topo_order(list<string> roots, map<string, list<string>> adj, index.D
     return state
 }
 
+fn collect_bound_callees_and_imports(reach.ReachGraph graph, mut map<string, string> bound_callees, mut map<string, string> bound_imports) → void {
+    for from graph.boundary_refs let br {
+        if br.mapped and br.kind ≡ index.KIND_FUN and br.faber_module ≢ null and br.faber_symbol ≢ null {
+            let string alias ← boundary.faber_module_alias(br.faber_module)
+            bound_imports[br.faber_module] ← alias
+            bound_callees[br.typed_id] ← "§.§"(alias, br.faber_symbol)
+        }
+    }
+}
+
+fn collect_bound_sigs(map<string, string> bound_callees, value llbc_tree, index.DeclIndex decl_index, map<string, string> files, mut map<string, CallFunSig> sigs) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> diags ← []
+    let list<string> bound_ids ← sort via asc from bound_callees.keys()
+
+    for from bound_ids let fid {
+        let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fid)
+
+        if entry ≡ null {
+            diags.append(lower_diag("unresolved_callee", fid, null, "bound callee `§` is missing from LLBC declarations"(fid)))
+            continue
+        }
+
+        let value ∪ none ok_val ← find_fun_decl_obj(llbc_tree, entry)
+
+        if ok_val ≡ null {
+            diags.append(lower_diag("unresolved_callee", fid, null, "could not locate LLBC declaration payload for bound callee `§`"(fid)))
+            continue
+        }
+
+        let diagnostic.SourceLocation ∪ none fn_src ← lower_scalar.extract_source_location(value.get(ok_val, "item_meta"), files)
+        let SigDecodeResult sres ← decode_fun_sig(ok_val, fid, fn_src)
+
+        if sres.error ≢ null {
+            diags.append(sres.error)
+        }
+        elif sres.sig ≢ null {
+            sigs[fid] ← sres.sig
+        }
+    }
+
+    return diags
+}
+
 fn collect_sigs(list<string> fun_ids, value llbc_tree, index.DeclIndex decl_index, map<string, string> files, mut map<string, CallFunSig> sigs) → list<diagnostic.Diagnostic> {
     mut list<diagnostic.Diagnostic> diags ← []
 
@@ -938,13 +984,14 @@ fn lower_call_stmt(mut CallLowerCtx ctx, value call_payload, diagnostic.SourceLo
         return lower_diag("unresolved_callee", ctx.typed_id, source, "missing resolved callee id")
     }
 
+    let bool is_bound ← ctx.bound_callees.has(callee_id)
     let index.DeclEntry ∪ none callee_entry ← index.lookup_entry(ctx.decl_index, callee_id)
 
-    if ¬ is_structured_fun_entry(callee_entry) or ¬ ctx.sigs.has(callee_id) {
+    if (¬ is_bound and ¬ is_structured_fun_entry(callee_entry)) or ¬ ctx.sigs.has(callee_id) {
         return lower_diag("unresolved_callee", callee_id, source, "callee `§` is missing or has no structured body"(callee_id))
     }
 
-    let string ∪ none callee_name ← naming.lookup_item_name(ctx.item_names, callee_id)
+    let string ∪ none callee_name ← when is_bound then ctx.bound_callees[callee_id] else naming.lookup_item_name(ctx.item_names, callee_id)
 
     if callee_name ≡ null {
         return lower_diag("missing_item_name", callee_id, source, "item name table is missing entry for callee `§`"(callee_id))
@@ -1208,7 +1255,7 @@ fn verify_required_slots(map<string, CallLocalState> states, int arg_count, stri
     return null
 }
 
-fn init_call_ctx(value ok_val, string typed_id, CallFunSig sig, naming.ItemNameTable item_names, index.DeclIndex decl_index, map<string, CallFunSig> sigs, map<string, string> files, diagnostic.SourceLocation ∪ none fn_source, string locale) → CallBodyInitResult {
+fn init_call_ctx(value ok_val, string typed_id, CallFunSig sig, naming.ItemNameTable item_names, index.DeclIndex decl_index, map<string, CallFunSig> sigs, map<string, string> bound_callees, map<string, string> files, diagnostic.SourceLocation ∪ none fn_source, string locale) → CallBodyInitResult {
     let value struct_val ← value.get(value.get(ok_val, "body"), "Structured")
 
     if struct_val ⊭ map<string, value> {
@@ -1254,7 +1301,7 @@ fn init_call_ctx(value ok_val, string typed_id, CallFunSig sig, naming.ItemNameT
     let list<int> sorted_ids ← sort via asc from raw_ids let id {
         return pad_sort_num(id)
     }
-    return CallBodyInitResult { ctx ← CallLowerCtx { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig.output, body_names ← body_names, item_names ← item_names, decl_index ← decl_index, sigs ← sigs, files ← files, fn_source ← fn_source, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false }, error ← null }
+    return CallBodyInitResult { ctx ← CallLowerCtx { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig.output, body_names ← body_names, item_names ← item_names, decl_index ← decl_index, sigs ← sigs, bound_callees ← bound_callees, files ← files, fn_source ← fn_source, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false }, error ← null }
 }
 
 fn lower_body_block(mut CallLowerCtx ctx, value ok_val, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
@@ -1307,7 +1354,7 @@ fn build_lowered_call_fn(CallLowerCtx ctx, string faber_name, bool is_public, st
     return LoweredCallFn { typed_id ← ctx.typed_id, faber_name ← faber_name, is_public ← is_public, origin ← origin, params ← params, locals ← locals, return_ty ← ctx.return_ty, return_slot_name ← ret_slot_name, stmts ← ctx.stmts, body_names ← ctx.body_names }
 }
 
-fn lower_one_function(string fun_id, bool is_public, value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, map<string, CallFunSig> sigs, map<string, string> files, string locale) → FnLowerResult {
+fn lower_one_function(string fun_id, bool is_public, value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, map<string, CallFunSig> sigs, map<string, string> bound_callees, map<string, string> files, string locale) → FnLowerResult {
     let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fun_id)
 
     if entry ≡ null or ¬ is_structured_fun_entry(entry) {
@@ -1327,7 +1374,7 @@ fn lower_one_function(string fun_id, bool is_public, value llbc_tree, index.Decl
     }
 
     let diagnostic.SourceLocation ∪ none fn_src ← lower_scalar.extract_source_location(value.get(ok_val, "item_meta"), files)
-    let CallBodyInitResult init_res ← init_call_ctx(ok_val, fun_id, sigs[fun_id], item_names, decl_index, sigs, files, fn_src, locale)
+    let CallBodyInitResult init_res ← init_call_ctx(ok_val, fun_id, sigs[fun_id], item_names, decl_index, sigs, bound_callees, files, fn_src, locale)
 
     if init_res.error ≢ null then return FnLowerResult { func ← null, error ← init_res.error }
 
@@ -1534,12 +1581,19 @@ fn render_call_function(LoweredCallFn func, map<string, bool> item_name_set, str
 }
 
 @ public
-fn render_call_module(list<LoweredCallFn> funcs, naming.ItemNameTable item_names, string locale) → string {
+fn render_call_module_with_imports(list<LoweredCallFn> funcs, naming.ItemNameTable item_names, map<string, string> bound_imports, string locale) → string {
     let string eff_locale ← normalize_locale(locale)
     mut map<string, bool> item_name_set ← empty
 
     for from item_names.by_faber_name.keys() let k {
         item_name_set[k] ← true
+    }
+
+    mut list<string> import_lines ← []
+    let list<string> mod_specs ← sort via asc from bound_imports.keys()
+
+    for from mod_specs let mod_spec {
+        import_lines.append(«import from "§" let §»(mod_spec, bound_imports[mod_spec]))
     }
 
     mut list<string> blocks ← []
@@ -1549,18 +1603,24 @@ fn render_call_module(list<LoweredCallFn> funcs, naming.ItemNameTable item_names
     }
 
     let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵»
+    let string imports_block ← when import_lines.length() ≻ 0 then "§\n\n"(import_lines.join("\n\n")) else ""
 
-    if blocks.length() ≡ 0 then return header
+    if blocks.length() ≡ 0 then return "§§"(header, imports_block)
 
-    return "§§\n"(header, blocks.join("\n\n"))
+    return "§§§\n"(header, imports_block, blocks.join("\n\n"))
 }
 
 @ public
-fn lower_call_unit(value llbc_tree, index.DeclIndex decl_index, list<string> selected_root_ids, string locale) → LoweredCallUnit {
+fn render_call_module(list<LoweredCallFn> funcs, naming.ItemNameTable item_names, string locale) → string {
+    return render_call_module_with_imports(funcs, item_names, empty, locale)
+}
+
+@ public
+fn lower_call_unit_with_boundary(value llbc_tree, index.DeclIndex decl_index, list<string> selected_root_ids, string locale, boundary.BoundarySet ∪ none boundaries) → LoweredCallUnit {
     let string eff_locale ← normalize_locale(locale)
     let list<string> roots ← unique_sorted_roots(selected_root_ids)
     let naming.ItemNameTable item_names ← naming.allocate_item_names(decl_index, roots, eff_locale)
-    let reach.ReachGraph reach_graph ← reach.trace_reachable(llbc_tree, decl_index, roots)
+    let reach.ReachGraph reach_graph ← reach.trace_reachable_with_boundary(llbc_tree, decl_index, roots, boundaries)
 
     if roots.length() ≡ 0 {
         return unit_fail(roots, item_names, reach_graph, [lower_diag("empty_selection", null, null, "no root functions selected for lowering")])
@@ -1580,6 +1640,9 @@ fn lower_call_unit(value llbc_tree, index.DeclIndex decl_index, list<string> sel
         return unit_fail(roots, item_names, reach_graph, [topo.cycle_error])
     }
 
+    mut map<string, string> bound_callees ← empty
+    mut map<string, string> bound_imports ← empty
+    collect_bound_callees_and_imports(reach_graph, mut bound_callees, mut bound_imports)
     mut map<string, CallFunSig> sigs ← empty
     let list<diagnostic.Diagnostic> sig_diags ← collect_sigs(topo.order, llbc_tree, decl_index, files, mut sigs)
 
@@ -1587,10 +1650,21 @@ fn lower_call_unit(value llbc_tree, index.DeclIndex decl_index, list<string> sel
         return unit_fail(roots, item_names, reach_graph, sig_diags)
     }
 
-    return lower_ordered_functions(roots, topo.order, llbc_tree, decl_index, item_names, reach_graph, sigs, files, eff_locale)
+    let list<diagnostic.Diagnostic> bsig_diags ← collect_bound_sigs(bound_callees, llbc_tree, decl_index, files, mut sigs)
+
+    if bsig_diags.length() ≻ 0 {
+        return unit_fail(roots, item_names, reach_graph, bsig_diags)
+    }
+
+    return lower_ordered_functions(roots, topo.order, llbc_tree, decl_index, item_names, reach_graph, sigs, bound_callees, bound_imports, files, eff_locale)
 }
 
-fn lower_ordered_functions(list<string> roots, list<string> ordered_ids, value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, reach.ReachGraph reach_graph, map<string, CallFunSig> sigs, map<string, string> files, string locale) → LoweredCallUnit {
+@ public
+fn lower_call_unit(value llbc_tree, index.DeclIndex decl_index, list<string> selected_root_ids, string locale) → LoweredCallUnit {
+    return lower_call_unit_with_boundary(llbc_tree, decl_index, selected_root_ids, locale, null)
+}
+
+fn lower_ordered_functions(list<string> roots, list<string> ordered_ids, value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, reach.ReachGraph reach_graph, map<string, CallFunSig> sigs, map<string, string> bound_callees, map<string, string> bound_imports, map<string, string> files, string locale) → LoweredCallUnit {
     mut map<string, bool> root_set ← empty
 
     for from roots let r {
@@ -1600,7 +1674,7 @@ fn lower_ordered_functions(list<string> roots, list<string> ordered_ids, value l
     mut list<LoweredCallFn> lowered ← []
 
     for from ordered_ids let fid {
-        let FnLowerResult fres ← lower_one_function(fid, root_set.has(fid), llbc_tree, decl_index, item_names, sigs, files, locale)
+        let FnLowerResult fres ← lower_one_function(fid, root_set.has(fid), llbc_tree, decl_index, item_names, sigs, bound_callees, files, locale)
 
         if fres.error ≢ null {
             return unit_fail(roots, item_names, reach_graph, [fres.error])
@@ -1611,12 +1685,14 @@ fn lower_ordered_functions(list<string> roots, list<string> ordered_ids, value l
         }
     }
 
-    let string source_out ← render_call_module(lowered, item_names, locale)
+    let string source_out ← render_call_module_with_imports(lowered, item_names, bound_imports, locale)
     return LoweredCallUnit { ok ← true, roots ← roots, functions ← lowered, item_names ← item_names, reach_graph ← reach_graph, faber_source ← source_out, diagnostics ← [] }
 }
 
 +++ faber test
 import from "norma:json" let json_codec
+
+import from "./boundary"
 
 import from "./diagnostic"
 

@@ -1,0 +1,81 @@
+{
+  "bindings": [
+    {
+      "faber_module": "crate_a:math",
+      "faber_symbol": "Point",
+      "kind": "struct",
+      "norma_backing": "none",
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::Point",
+      "status": "bound"
+    },
+    {
+      "faber_module": "crate_a:math",
+      "faber_symbol": "Direction",
+      "kind": "enum",
+      "norma_backing": "none",
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::Direction",
+      "status": "bound",
+      "variants": [
+        "North",
+        "South",
+        "East",
+        "West"
+      ]
+    },
+    {
+      "faber_module": "crate_a:math",
+      "faber_symbol": "scale_add",
+      "kind": "fn",
+      "norma_backing": "none",
+      "params": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "ret": "i32",
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::scale_add",
+      "status": "bound"
+    },
+    {
+      "faber_module": "crate_a:math",
+      "faber_symbol": "clamp_i32",
+      "kind": "fn",
+      "norma_backing": "none",
+      "params": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "ret": "i32",
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::clamp_i32",
+      "status": "bound"
+    },
+    {
+      "faber_module": "crate_a:math",
+      "faber_symbol": "mismatch_target",
+      "kind": "fn",
+      "norma_backing": "none",
+      "params": [
+        "i32",
+        "i32"
+      ],
+      "ret": "i32",
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::mismatch_target",
+      "status": "bound"
+    }
+  ],
+  "format": "charon-import-boundary-v1",
+  "package": "crate-a-lib",
+  "package_path": "fixtures/charon/boundary/faber_lib/crate_a",
+  "provider": "crate_a",
+  "schema_version": 1,
+  "stop_crates": [
+    "crate_a"
+  ],
+  "stop_modules": []
+}

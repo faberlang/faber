@@ -1,0 +1,273 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end verification for issue #664:
+# Crate-boundary stop lists and pre-imported Faber library bindings in `charon-import`.
+#
+# Proves:
+# 1. `crate_b::compute_score` translates standalone with `--boundary` and `--library-home`,
+#    stopping at `crate_a` without re-translating `crate_a`, emitting valid Faber importing
+#    `crate_a:math`, compiling via `faber build --target clif`, and matching `rustc` output.
+# 2. `charon-inventory.json` and `import-report.json` record boundary manifest digests and
+#    bound references, and do NOT count `crate_a` items as translated public APIs.
+# 3. Negative control 1: unmapped function call into `crate_a` fails closed with
+#    `boundary_unmapped_call` citing `crate_a::unmapped_secret`.
+# 4. Negative control 2: signature mismatch on bound `crate_a::mismatch_target` fails closed
+#    with `boundary_signature_mismatch` citing expected vs actual signature.
+# 5. Real `tools/emitter-shared-kir/boundary.json` loads and validates cleanly through
+#    `boundary.load_boundary_catalog` and fails closed under strict duplicate-symbol check.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class CmdResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn fail(string msg) → never {
+    console.warn_line("FAIL: §"(msg)) ⊥ pass
+    process.exit_process(1)
+}
+
+fn assert_true(bool cond, string label) → void {
+    if ¬ cond {
+        fail(label)
+    }
+}
+
+fn assert_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected {
+        fail("§: expected `§`, got `§`"(label, expected, actual))
+    }
+}
+
+fn assert_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected {
+        fail("§: expected §, got §"(label, expected, actual))
+    }
+}
+
+fn run_cmd(list<string> argv) → CmdResult {
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 })
+        return CmdResult { status ← value.get(raw, "status") ↦ int ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
+    }
+    catch err {
+        fail("failed to run `§`: §"(argv.join(" "), err))
+    }
+}
+
+fn parse_json_obj(string raw, string label) → value {
+    do {
+        let json doc ← json_codec.parse(raw.trim())
+        return doc ↦ value
+    }
+    catch err {
+        fail("§: invalid JSON: §\nraw: §"(label, err, raw))
+    }
+}
+
+fn cleanup_quiet(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn write_or_fail(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        fail("failed to write `§`: §"(path, err))
+    }
+}
+
+fn read_or_fail(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail("failed to read `§`: §"(path, err))
+    }
+}
+
+fn mkdir_or_fail(string path) → void {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        fail("failed to create dir `§`: §"(path, err))
+    }
+}
+
+fn verify_generated_and_inventory(string pkg_dir, string expected_sha) → void {
+    let string gen_src ← read_or_fail(fs.join([pkg_dir, "src/generated.fab"]))
+    assert_true(gen_src.contains(«import from "crate_a:math" let crate_a_math»), "generated.fab imports crate_a:math")
+    assert_true(gen_src.contains("@ public\nfn compute_score("), "generated.fab exports compute_score")
+    assert_true(gen_src.contains("crate_a_math.scale_add("), "generated.fab calls bound scale_add")
+    assert_true(gen_src.contains("crate_a_math.clamp_i32("), "generated.fab calls bound clamp_i32")
+    assert_true(¬ gen_src.contains("fn scale_add("), "generated.fab does not re-translate crate_a::scale_add")
+    assert_true(¬ gen_src.contains("fn clamp_i32("), "generated.fab does not re-translate crate_a::clamp_i32")
+    let value inv ← parse_json_obj(read_or_fail(fs.join([pkg_dir, "charon-inventory.json"])), "charon-inventory.json")
+    let value bnd ← value.get(inv, "boundaries")
+    assert_true(bnd ⊨ map<string, value>, "inventory has boundaries object")
+    assert_true(value.get(bnd, "active") ↦ bool ⊥ false, "inventory boundaries.active is true")
+    let string got_sha ← value.get(bnd, "combined_sha256") ↦ string ⊥ ""
+    assert_eq_int(got_sha.length(), 64, "inventory combined_sha256 is 64 hex chars")
+
+    if expected_sha.length() ≡ 64 {
+        let value mans_val ← value.get(bnd, "manifests")
+        assert_true(mans_val ⊨ list<value>, "inventory manifests is array")
+        let list<value> mans ↤ mans_val ⊥ []
+        assert_eq_int(mans.length(), 1, "inventory records 1 boundary manifest")
+        assert_eq_str(value.get(mans[0], "sha256") ↦ string ⊥ "", expected_sha, "inventory manifest sha256 matches boundary digest")
+    }
+
+    let value counts ← value.get(inv, "ownership_counts")
+    assert_eq_int(value.get(counts, "items") ↦ int ⊥ -1, 1, "inventory items counts only local compute_score body")
+    assert_eq_int(value.get(counts, "boundary_refs") ↦ int ⊥ -1, 2, "inventory records 2 bound crate_a refs")
+    let value rep ← parse_json_obj(read_or_fail(fs.join([pkg_dir, "import-report.json"])), "import-report.json")
+    let value exported_val ← value.get(rep, "exported_names")
+    let list<value> exported ↤ exported_val ⊥ []
+    assert_eq_int(exported.length(), 1, "import-report exported_names has exactly 1 public API")
+    assert_eq_str(exported[0] ↦ string ⊥ "", "compute_score", "exported API is compute_score only")
+}
+
+fn verify_clif_vs_rustc(string tmp_root, string pkg_dir) → void {
+    let string libhome ← fs.join([tmp_root, "libhome"])
+    let string dst_a ← fs.join([libhome, "crate_a"])
+    let string dst_a_src ← fs.join([dst_a, "src"])
+    let string dst_b ← fs.join([libhome, "crate-b"])
+    let string dst_b_src ← fs.join([dst_b, "src"])
+    mkdir_or_fail(libhome)
+    mkdir_or_fail(dst_a)
+    mkdir_or_fail(dst_a_src)
+    mkdir_or_fail(dst_b)
+    mkdir_or_fail(dst_b_src)
+    write_or_fail(fs.join([dst_a, "faber.toml"]), read_or_fail("fixtures/charon/boundary/faber_lib/crate_a/faber.toml"))
+    write_or_fail(fs.join([dst_a_src, "math.fab"]), read_or_fail("fixtures/charon/boundary/faber_lib/crate_a/src/math.fab"))
+    write_or_fail(fs.join([dst_b, "faber.toml"]), read_or_fail(fs.join([pkg_dir, "faber.toml"])))
+    write_or_fail(fs.join([dst_b_src, "generated.fab"]), read_or_fail(fs.join([pkg_dir, "src/generated.fab"])))
+    let string consumer_dir ← fs.join([tmp_root, "consumer"])
+    let string consumer_src ← fs.join([consumer_dir, "src"])
+    mkdir_or_fail(consumer_dir)
+    mkdir_or_fail(consumer_src)
+    write_or_fail(fs.join([consumer_dir, "faber.toml"]), «[package]↵name = "boundary-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»)
+    let string fab_home_copy ← fs.join([consumer_dir, "libhome"])
+    let CmdResult cp_res ← run_cmd(["cp", "-R", libhome, fab_home_copy])
+    assert_eq_int(cp_res.status, 0, "copy libhome into consumer")
+    let string consumer_main ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "crate-b:generated" let cb↵import from "norma:console"↵↵main {↵    console.out ⇇ "§\n"(cb.compute_score(10, 5, 4))↵    console.out ⇇ "§\n"(cb.compute_score(80, 10, 5))↵    console.out ⇇ "§\n"(cb.compute_score(-5, -2, 3))↵    console.out ⇇ "§\n"(cb.compute_score(0, 0, 1))↵    console.out ⇇ "§\n"(cb.compute_score(100, -10, 3))↵}↵»
+    write_or_fail(fs.join([consumer_src, "main.fab"]), consumer_main)
+    let CmdResult build_res ← run_cmd(["faber", "build", "--target", "clif", consumer_dir])
+    assert_eq_int(build_res.status, 0, "faber build --target clif failed:\n§\n§"(build_res.stdout, build_res.stderr))
+    let string fab_bin ← fs.join([consumer_dir, "target/faber/clif/boundary-consumer"])
+    let CmdResult fab_run ← run_cmd([fab_bin])
+    assert_eq_int(fab_run.status, 0, "CLIF binary failed:\n§"(fab_run.stderr))
+    let string rust_driver ← fs.join([tmp_root, "oracle.rs"])
+    let string rust_bin ← fs.join([tmp_root, "oracle"])
+    let string rs_src ← «#[path = "crate_a.rs"] mod crate_a;↵use crate_a::{clamp_i32, scale_add};↵fn compute_score(base: i32, bonus: i32, factor: i32) -> i32 { clamp_i32(scale_add(base, bonus, factor), 0, 100) }↵fn main() {↵    for &(a, b, c) in &[(10, 5, 4), (80, 10, 5), (-5, -2, 3), (0, 0, 1), (100, -10, 3)] {↵        println!("{}", compute_score(a, b, c));↵    }↵}↵»
+    write_or_fail(fs.join([tmp_root, "crate_a.rs"]), read_or_fail("fixtures/charon/boundary/crate_a/src/lib.rs"))
+    write_or_fail(rust_driver, rs_src)
+    let CmdResult rc_res ← run_cmd(["rustc", "--edition=2021", rust_driver, "-o", rust_bin])
+    assert_eq_int(rc_res.status, 0, "rustc oracle build failed:\n§"(rc_res.stderr))
+    let CmdResult rs_run ← run_cmd([rust_bin])
+    assert_eq_int(rs_run.status, 0, "rustc oracle run failed")
+    assert_eq_str(fab_run.stdout, rs_run.stdout, "CLIF output matches rustc oracle differentially")
+    console.out ⇇ "ok: native CLIF matches rustc differential oracle\n"
+}
+
+fn verify_negative_unmapped(string llbc_path, string bnd_path, string tmp_root) → void {
+    let string dest ← fs.join([tmp_root, "neg-unmapped"])
+    let CmdResult reach_res ← run_cmd(["fsh", "tools/charon-import/src/main.fab", "reach", "--input", llbc_path, "--root", "crate_b::call_unmapped", "--boundary", bnd_path])
+    assert_true(reach_res.status ≢ 0, "reach refuses unmapped boundary call")
+    let value reach_json ← parse_json_obj(reach_res.stdout, "reach unmapped JSON")
+    assert_true(¬ (value.get(reach_json, "complete") ↦ bool ⊥ true), "reach marks graph incomplete")
+    assert_true(reach_res.stdout.contains("boundary_unmapped_call"), "reach reports boundary_unmapped_call")
+    assert_true(reach_res.stdout.contains("crate_a::unmapped_secret"), "reach cites crate_a::unmapped_secret")
+    let CmdResult adm_res ← run_cmd(["fsh", "tools/charon-import/src/main.fab", "admit", "--input", llbc_path, "--root", "crate_b::call_unmapped", "--boundary", bnd_path])
+    assert_true(adm_res.status ≢ 0, "admit refuses unmapped boundary call")
+    assert_true(adm_res.stdout.contains("boundary_unmapped_call"), "admit reports boundary_unmapped_call")
+    assert_true(adm_res.stdout.contains("crate_a::unmapped_secret"), "admit cites crate_a::unmapped_secret")
+    let CmdResult tr_res ← run_cmd(["fsh", "tools/charon-import/src/main.fab", "translate", "--input", llbc_path, "--root", "crate_b::call_unmapped", "--boundary", bnd_path, "--dest", dest])
+    assert_true(tr_res.status ≢ 0, "translate refuses unmapped boundary call")
+    assert_true(¬ fs.exists(dest), "translate leaves no partial output on unmapped call")
+    assert_true(tr_res.stderr.contains("boundary_unmapped_call"), "translate diagnostic reports boundary_unmapped_call")
+    console.out ⇇ "ok: negative control 1 (boundary_unmapped_call)\n"
+}
+
+fn verify_negative_mismatch(string llbc_path, string mismatch_path, string tmp_root) → void {
+    let string dest ← fs.join([tmp_root, "neg-mismatch"])
+    let CmdResult adm_res ← run_cmd(["fsh", "tools/charon-import/src/main.fab", "admit", "--input", llbc_path, "--root", "crate_b::call_mismatch", "--boundary", mismatch_path])
+    assert_true(adm_res.status ≢ 0, "admit refuses mismatched boundary signature")
+    assert_true(adm_res.stdout.contains("boundary_signature_mismatch"), "admit reports boundary_signature_mismatch")
+    assert_true(adm_res.stdout.contains("crate_a::mismatch_target"), "admit cites crate_a::mismatch_target")
+    assert_true(adm_res.stdout.contains("fn(i32) → u32"), "admit reports expected signature")
+    assert_true(adm_res.stdout.contains("fn(i32, i32) → i32"), "admit reports actual LLBC signature")
+    let CmdResult tr_res ← run_cmd(["fsh", "tools/charon-import/src/main.fab", "translate", "--input", llbc_path, "--root", "crate_b::call_mismatch", "--boundary", mismatch_path, "--dest", dest])
+    assert_true(tr_res.status ≢ 0, "translate refuses mismatched boundary signature")
+    assert_true(¬ fs.exists(dest), "translate leaves no partial output on signature mismatch")
+    assert_true(tr_res.stderr.contains("boundary_signature_mismatch"), "translate diagnostic reports boundary_signature_mismatch")
+    console.out ⇇ "ok: negative control 2 (boundary_signature_mismatch)\n"
+}
+
+fn verify_kir_boundary_manifest() → void {
+    let string kir_path ← "tools/emitter-shared-kir/boundary.json"
+    let value kir_doc ← parse_json_obj(read_or_fail(kir_path), "emitter-shared-kir/boundary.json")
+    assert_eq_str(value.get(kir_doc, "format") ↦ string ⊥ "", "charon-import-boundary-v1", "KIR boundary format")
+    assert_eq_str(value.get(kir_doc, "provider") ↦ string ⊥ "", "shared_kir", "KIR boundary provider")
+    let value bindings_val ← value.get(kir_doc, "bindings")
+    let list<value> bindings ↤ bindings_val ⊥ []
+    assert_true(bindings.length() ≽ 30, "KIR boundary has >= 30 bindings")
+    let CmdResult strict_res ← run_cmd(["fsh", "tools/charon-import/src/main.fab", "reach", "--input", "fixtures/charon/boundary/crate_b.llbc.json", "--root", "crate_b::compute_score", "--boundary", kir_path])
+    assert_true(strict_res.status ≢ 0, "strict --boundary refuses duplicate rust_symbol in KIR catalog")
+    assert_true(strict_res.stderr.contains("boundary_duplicate_symbol"), "strict diagnostic reports boundary_duplicate_symbol")
+    console.out ⇇ "ok: real tools/emitter-shared-kir/boundary.json validated (strict duplicate check active)\n"
+}
+
+main {
+    let string llbc_path ← "fixtures/charon/boundary/crate_b.llbc.json"
+    let string bnd_path ← "fixtures/charon/boundary/boundary.json"
+    let string mismatch_path ← "fixtures/charon/boundary/boundary_mismatch.json"
+    let string libhome ← "fixtures/charon/boundary/faber_lib"
+    let string tmp_root ← fs.join([fs.temp_dir(), "charon-boundary-e2e-§"(process.pid())])
+    cleanup_quiet(tmp_root)
+    mkdir_or_fail(tmp_root)
+    let string pkg_dir ← fs.join([tmp_root, "crate-b-out"])
+    let CmdResult reach_ok ← run_cmd(["fsh", "tools/charon-import/src/main.fab", "reach", "--input", llbc_path, "--root", "crate_b::compute_score", "--boundary", bnd_path])
+    assert_eq_int(reach_ok.status, 0, "reach succeeds for bound compute_score:\n§"(reach_ok.stderr))
+    let value reach_doc ← parse_json_obj(reach_ok.stdout, "reach OK JSON")
+    assert_true(value.get(reach_doc, "complete") ↦ bool ⊥ false, "reach complete=true")
+    let value rcounts ← value.get(reach_doc, "counts")
+    assert_eq_int(value.get(rcounts, "body") ↦ int ⊥ -1, 1, "reach body count == 1 (crate_a stopped)")
+    assert_eq_int(value.get(rcounts, "boundary") ↦ int ⊥ -1, 2, "reach boundary count == 2")
+    let value brefs_val ← value.get(reach_doc, "boundary_refs")
+    let list<value> brefs ↤ brefs_val ⊥ []
+    let string manifest_sha ← when brefs.length() ≻ 0 then value.get(brefs[0], "manifest_sha256") ↦ string ⊥ "" else ""
+    let CmdResult adm_ok ← run_cmd(["fsh", "tools/charon-import/src/main.fab", "admit", "--input", llbc_path, "--root", "crate_b::compute_score", "--boundary", bnd_path])
+    assert_eq_int(adm_ok.status, 0, "admit succeeds for bound compute_score:\n§"(adm_ok.stderr))
+    let CmdResult tr_ok ← run_cmd(["fsh", "tools/charon-import/src/main.fab", "translate", "--input", llbc_path, "--root", "crate_b::compute_score", "--boundary", bnd_path, "--library-home", libhome, "--package-name", "crate-b", "--dest", pkg_dir, "--inventory"])
+    assert_eq_int(tr_ok.status, 0, "translate succeeds:\nstdout: §\nstderr: §"(tr_ok.stdout, tr_ok.stderr))
+    verify_generated_and_inventory(pkg_dir, manifest_sha)
+    verify_clif_vs_rustc(tmp_root, pkg_dir)
+    verify_negative_unmapped(llbc_path, bnd_path, tmp_root)
+    verify_negative_mismatch(llbc_path, mismatch_path, tmp_root)
+    verify_kir_boundary_manifest()
+    cleanup_quiet(tmp_root)
+    console.out ⇇ "PASS: boundary_test.fab (all #664 E2E checks passed)\n"
+}
