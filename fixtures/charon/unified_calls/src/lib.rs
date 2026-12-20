@@ -85,11 +85,16 @@ pub fn btree_map_for_ref(m: &BTreeMap<i64, i64>) -> Vec<(i64, i64)> {
     out
 }
 
-pub fn btree_map_iter_filter_map_collect(m: &BTreeMap<i64, i64>, min_val: i64) -> Vec<i64> {
-    m.iter()
-        .filter(|(_k, v)| **v >= min_val)
-        .map(|(k, v)| *k + *v)
-        .collect()
+pub fn btree_map_iter_filter_sum(m: &BTreeMap<i64, i64>, min_val: i64) -> i64 {
+    let mut sum = 0;
+    for (k, v) in m.iter().filter(|(_k, v)| **v >= min_val) {
+        sum += *k + *v;
+    }
+    sum
+}
+
+pub fn btree_map_iter_map_collect(m: &BTreeMap<i64, i64>) -> Vec<i64> {
+    m.iter().map(|(k, v)| *k + *v).collect()
 }
 
 pub fn btree_map_into_iter_map_collect(m: BTreeMap<i64, i64>) -> Vec<i64> {
