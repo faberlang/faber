@@ -9,7 +9,9 @@
 use crate::diagnostics::{
     convert_ide_diagnostic, file_path_for_uri, inspect_document, uri_for_file_path,
 };
-use crate::index::{DocumentIndex, convert_symbol_kind};
+use crate::index::{
+    DocumentIndex, WorkspaceCacheMetrics, WorkspaceSemanticCache, convert_symbol_kind,
+};
 use crate::position::{LineIndex, apply_range_edit, range_for_text_span};
 use crate::protocol::{
     DiagnosticOptions, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
@@ -26,15 +28,16 @@ use crate::protocol::{
 use radix_ide::{
     IrStage, IrViewProvider, IrViewRequest, LineIndex as IdeLineIndex, SemanticTokenModifiers,
     SemanticTokenType, UnsupportedIrViewProvider, WorkspaceLocation, WorkspaceSession,
-    encode_lsp_semantic_tokens, semantic_tokens_for_document,
+    encode_lsp_semantic_tokens, normalize_workspace_path, semantic_tokens_for_document,
 };
 use radix_module::driver::Config;
 use radix_module::locale::LocalePack;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{BufRead, Write};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Runtime configuration injected by the CLI host into [`Server`].
@@ -131,6 +134,7 @@ pub struct Server {
     next_generation: u64,
     documents: BTreeMap<String, DocumentSnapshot>,
     workspace: WorkspaceSession,
+    semantic_cache: WorkspaceSemanticCache,
 }
 
 impl Server {
@@ -147,7 +151,20 @@ impl Server {
             next_generation: 0,
             documents: BTreeMap::new(),
             workspace,
+            semantic_cache: WorkspaceSemanticCache::new(),
         }
+    }
+
+    /// Borrow cumulative and latest-edit workspace semantic cache metrics.
+    #[must_use]
+    pub const fn cache_metrics(&self) -> &WorkspaceCacheMetrics {
+        self.semantic_cache.metrics()
+    }
+
+    /// Borrow the in-memory workspace semantic summary cache.
+    #[must_use]
+    pub const fn semantic_cache(&self) -> &WorkspaceSemanticCache {
+        &self.semantic_cache
     }
 
     /// Return the process exit code once `exit` has been handled, or `None` while running.
@@ -264,15 +281,22 @@ impl Server {
                 }
                 self.lifecycle = LifecycleState::Initialized;
                 if let Some(init_params) = parse_params::<InitializeParams>(params) {
+                    let mut root_set = false;
                     if let Some(root_uri) = init_params.root_uri
                         && let Some(root_path) = file_path_for_uri(&root_uri)
                     {
                         self.workspace.add_root(&root_path);
+                        self.semantic_cache.set_root(root_path);
+                        root_set = true;
                     }
                     if let Some(folders) = init_params.workspace_folders {
                         for folder in folders {
                             if let Some(root_path) = file_path_for_uri(&folder.uri) {
                                 self.workspace.add_root(&root_path);
+                                if !root_set {
+                                    self.semantic_cache.set_root(root_path);
+                                    root_set = true;
+                                }
                             }
                         }
                     }
@@ -454,12 +478,55 @@ impl Server {
         };
         let uri = close.text_document.uri;
         self.documents.remove(&uri);
+        let mut outgoing = vec![publish_diagnostics_notification(
+            uri.clone(),
+            None,
+            Vec::new(),
+        )];
         if self.config.discover_workspace_imports
             && let Some(path) = file_path_for_uri(&uri)
         {
-            self.workspace.remove_overlay(&path);
+            let norm_path = normalize_workspace_path(&path);
+            let dependents = self.semantic_cache.direct_dependents(&norm_path);
+            self.workspace.remove_overlay(&norm_path);
+            self.semantic_cache.remove(&norm_path);
+            for dep_path in dependents {
+                let Some(dep_uri) = self.semantic_cache.entry(&dep_path).map(|e| e.uri.clone())
+                else {
+                    continue;
+                };
+                let Some((dep_version, dep_generation, dep_text)) = self
+                    .documents
+                    .get(&dep_uri)
+                    .map(|doc| (doc.version, doc.generation, doc.text.clone()))
+                else {
+                    continue;
+                };
+                let (dep_diags, dep_index) =
+                    self.analyze_workspace_document(&dep_uri, &dep_path, &dep_text);
+                let updated = self.semantic_cache.extract_module_summary(
+                    &dep_path,
+                    &dep_uri,
+                    &dep_text,
+                    &self.config.compiler_config,
+                    self.workspace.overlays(),
+                    &dep_diags,
+                    Some(&dep_index),
+                );
+                self.semantic_cache.insert(updated);
+                let result = AnalysisResult {
+                    uri: dep_uri,
+                    version: dep_version,
+                    generation: dep_generation,
+                    diagnostics: dep_diags,
+                    index: Some(dep_index),
+                };
+                if let Some(msg) = self.commit_analysis(result) {
+                    outgoing.push(msg);
+                }
+            }
         }
-        vec![publish_diagnostics_notification(uri, None, Vec::new())]
+        outgoing
     }
 
     fn handle_pull_diagnostic(&self, id: RequestId, params: Option<Value>) -> Vec<OutgoingMessage> {
@@ -838,34 +905,21 @@ impl Server {
         })
     }
 
-    fn check_and_publish(
+    fn analyze_workspace_document(
         &mut self,
         uri: &str,
-        version: i32,
-        generation: u64,
+        path: &Path,
         text: &str,
-    ) -> Vec<OutgoingMessage> {
-        let (diagnostics, index) = if self.config.discover_workspace_imports
-            && let Some(path) = file_path_for_uri(uri)
-        {
-            self.workspace.set_overlay(&path, text.to_owned());
-            if let Ok((raw, analysis)) = self.workspace.analyze_file(&path) {
-                let line_index = LineIndex::new(raw);
-                let diagnostics = analysis
-                    .diagnostics
-                    .iter()
-                    .map(|diag| convert_ide_diagnostic(&line_index, diag))
-                    .collect();
-                let index = DocumentIndex::from_ide(raw, analysis.index.clone());
-                (diagnostics, index)
-            } else {
-                inspect_document(
-                    uri,
-                    text,
-                    &self.config.compiler_config,
-                    self.config.diagnostics_pack.as_ref(),
-                )
-            }
+    ) -> (Vec<LspDiagnostic>, DocumentIndex) {
+        if let Ok((raw, analysis)) = self.workspace.analyze_file(path) {
+            let line_index = LineIndex::new(raw);
+            let diagnostics = analysis
+                .diagnostics
+                .iter()
+                .map(|diag| convert_ide_diagnostic(&line_index, diag))
+                .collect();
+            let index = DocumentIndex::from_ide(raw, analysis.index.clone());
+            (diagnostics, index)
         } else {
             inspect_document(
                 uri,
@@ -873,15 +927,197 @@ impl Server {
                 &self.config.compiler_config,
                 self.config.diagnostics_pack.as_ref(),
             )
+        }
+    }
+
+    fn check_and_publish(
+        &mut self,
+        uri: &str,
+        version: i32,
+        generation: u64,
+        text: &str,
+    ) -> Vec<OutgoingMessage> {
+        if !self.config.discover_workspace_imports {
+            let (diagnostics, index) = inspect_document(
+                uri,
+                text,
+                &self.config.compiler_config,
+                self.config.diagnostics_pack.as_ref(),
+            );
+            let result = AnalysisResult {
+                uri: uri.to_owned(),
+                version,
+                generation,
+                diagnostics,
+                index: Some(index),
+            };
+            return self.commit_analysis(result).into_iter().collect();
+        }
+
+        let Some(path) = file_path_for_uri(uri) else {
+            let (diagnostics, index) = inspect_document(
+                uri,
+                text,
+                &self.config.compiler_config,
+                self.config.diagnostics_pack.as_ref(),
+            );
+            let result = AnalysisResult {
+                uri: uri.to_owned(),
+                version,
+                generation,
+                diagnostics,
+                index: Some(index),
+            };
+            return self.commit_analysis(result).into_iter().collect();
         };
-        let result = AnalysisResult {
+
+        let norm_path = normalize_workspace_path(&path);
+        self.workspace.set_overlay(&norm_path, text.to_owned());
+
+        let (diagnostics, index) = self.analyze_workspace_document(uri, &norm_path, text);
+        let fresh_entry = self.semantic_cache.extract_module_summary(
+            &norm_path,
+            uri,
+            text,
+            &self.config.compiler_config,
+            self.workspace.overlays(),
+            &diagnostics,
+            Some(&index),
+        );
+
+        let digest_hit = self.semantic_cache.entry(&norm_path).is_some_and(|prev| {
+            prev.is_provable()
+                && fresh_entry.is_provable()
+                && prev.semantic_digest() == fresh_entry.semantic_digest()
+                && prev.export_names == fresh_entry.export_names
+        });
+
+        let baseline = self.semantic_cache.entries().clone();
+        let mut current = baseline.clone();
+        current.insert(norm_path.clone(), fresh_entry.clone());
+        let mut live_plan = self.semantic_cache.plan(&baseline, &current);
+
+        let mut outgoing = Vec::new();
+        let dirty_result = AnalysisResult {
             uri: uri.to_owned(),
             version,
             generation,
             diagnostics,
             index: Some(index),
         };
-        self.commit_analysis(result).into_iter().collect()
+        if let Some(msg) = self.commit_analysis(dirty_result) {
+            outgoing.push(msg);
+        }
+
+        let mut reanalyzed_uris = vec![uri.to_owned()];
+        let mut skipped_uris = Vec::new();
+        let mut saw_fallback = !fresh_entry.is_provable();
+        let mut visited = BTreeSet::new();
+        visited.insert(norm_path);
+
+        // Walk remaining open modules in provider-before-consumer topological order,
+        // skipping any unaffected unit whose `frontend_analysis` prediction is `Hit`.
+        loop {
+            let next_module = live_plan.topological_order.iter().find_map(|module_id| {
+                let (candidate_path, candidate_entry) = current
+                    .iter()
+                    .find(|(_, entry)| entry.logical_id == *module_id)?;
+                if visited.contains(candidate_path) {
+                    return None;
+                }
+                Some((
+                    module_id.clone(),
+                    candidate_path.clone(),
+                    candidate_entry.uri.clone(),
+                ))
+            });
+            let Some((module_id, other_path, other_uri)) = next_module else {
+                break;
+            };
+            visited.insert(other_path.clone());
+
+            let Some((other_version, other_generation, other_text)) = self
+                .documents
+                .get(&other_uri)
+                .map(|doc| (doc.version, doc.generation, doc.text.clone()))
+            else {
+                continue;
+            };
+
+            let unit_plan = live_plan.units.get(&module_id);
+            let is_hit = unit_plan.is_some_and(|plan| plan.frontend_analysis.is_hit());
+            if is_hit {
+                skipped_uris.push(other_uri);
+                continue;
+            }
+
+            if unit_plan.is_some_and(|plan| plan.in_cycle || !plan.exported_facts_provable) {
+                saw_fallback = true;
+            }
+
+            let (other_diags, other_index) =
+                self.analyze_workspace_document(&other_uri, &other_path, &other_text);
+            let updated_other = self.semantic_cache.extract_module_summary(
+                &other_path,
+                &other_uri,
+                &other_text,
+                &self.config.compiler_config,
+                self.workspace.overlays(),
+                &other_diags,
+                Some(&other_index),
+            );
+            let previous_other = current.insert(other_path, updated_other.clone());
+            let facts_shifted = previous_other.is_none_or(|prev| {
+                !(prev.is_provable()
+                    && updated_other.is_provable()
+                    && prev.semantic_digest() == updated_other.semantic_digest()
+                    && prev.export_names == updated_other.export_names
+                    && prev.import_contract_digest == updated_other.import_contract_digest)
+            });
+            if !updated_other.is_provable() {
+                saw_fallback = true;
+            }
+            if facts_shifted {
+                live_plan = self.semantic_cache.plan(&baseline, &current);
+            }
+
+            reanalyzed_uris.push(other_uri.clone());
+            let other_result = AnalysisResult {
+                uri: other_uri,
+                version: other_version,
+                generation: other_generation,
+                diagnostics: other_diags,
+                index: Some(other_index),
+            };
+            if let Some(msg) = self.commit_analysis(other_result) {
+                outgoing.push(msg);
+            }
+        }
+
+        for entry in current.into_values() {
+            self.semantic_cache.insert(entry);
+        }
+
+        let metrics = self.semantic_cache.metrics_mut();
+        if digest_hit {
+            metrics.digest_hits = metrics.digest_hits.saturating_add(1);
+        } else {
+            metrics.digest_misses = metrics.digest_misses.saturating_add(1);
+        }
+        metrics.reanalyzed_modules = metrics
+            .reanalyzed_modules
+            .saturating_add(reanalyzed_uris.len() as u64);
+        metrics.skipped_modules = metrics
+            .skipped_modules
+            .saturating_add(skipped_uris.len() as u64);
+        if saw_fallback {
+            metrics.full_fallbacks = metrics.full_fallbacks.saturating_add(1);
+        }
+        metrics.last_reanalyzed_uris = reanalyzed_uris;
+        metrics.last_skipped_uris = skipped_uris;
+        metrics.last_plan = Some(live_plan);
+
+        outgoing
     }
 }
 
