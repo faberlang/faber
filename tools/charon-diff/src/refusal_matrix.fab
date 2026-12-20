@@ -1,0 +1,301 @@
++++ toml
+locale = "en"
+
++++ faber
+# refusal_matrix.fab — Refusal and differential control matrix helpers and JSON receipt builder.
+#
+# Preserves `blocked` and `refused` counts strictly separately from `passed` and `failed`
+# so refused controls can never inflate behavioral pass counts.
+
+import from "norma:json"
+
+import from "norma:value"
+
+@ public
+class RefusalEntry {
+    let string root
+    let string stage
+    let bool admitted
+    let list<string> reasons
+    let list<string> operations
+    let string lower_stage
+    let string lower_reason
+    let string lower_message
+    let int refused_count
+    let bool blocked
+}
+
+@ public
+class MatrixSummary {
+    let int total_controls
+    let int passed
+    let int failed
+    let int blocked
+    let int refused
+}
+
+@ public
+class MatrixReceipt {
+    let string fixture_llbc
+    let string fixture_provenance
+    let bool rust_overflow_checks
+    let bool diff_passed
+    let bool corruption_detected
+    let string corruption_verdict
+    let MatrixSummary summary
+    let list<value> differential_cases
+    let list<RefusalEntry> refusals
+}
+
+@ public
+fn list_contains(list<string> items, string target) → bool {
+    for from items let item {
+        if item ≡ target then return true
+    }
+
+    return false
+}
+
+@ public
+fn collect_unique_reasons(list<value> refusal_objs) → list<string> {
+    mut list<string> out ← []
+
+    for from refusal_objs let obj {
+        let string reason ← value.get(obj, "reason") ↦ string ⊥ ""
+
+        if reason ≢ "" and ¬ list_contains(out, reason) {
+            out.append(reason)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn collect_unique_operations(list<value> refusal_objs) → list<string> {
+    mut list<string> out ← []
+
+    for from refusal_objs let obj {
+        let string op ← value.get(obj, "operation") ↦ string ⊥ ""
+
+        if op ≢ "" and ¬ list_contains(out, op) {
+            out.append(op)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn build_refusal_entry(string root, bool admitted, list<value> refusal_objs, bool lower_ok, string lower_reason, string lower_message) → RefusalEntry {
+    let list<string> reasons ← collect_unique_reasons(refusal_objs)
+    let list<string> ops ← collect_unique_operations(refusal_objs)
+    let int refused_count ← refusal_objs.length()
+    let bool blocked ← ¬ admitted or ¬ lower_ok
+    mut string stage ← "admit"
+
+    if admitted and ¬ lower_ok {
+        stage ← "lower"
+    }
+    elif admitted and lower_ok {
+        stage ← "admitted"
+    }
+
+    mut string lower_stage ← "lower"
+
+    if lower_ok {
+        lower_stage ← "ok"
+    }
+
+    return RefusalEntry { root ← root, stage ← stage, admitted ← admitted, reasons ← reasons, operations ← ops, lower_stage ← lower_stage, lower_reason ← lower_reason, lower_message ← lower_message, refused_count ← refused_count, blocked ← blocked }
+}
+
+@ public
+fn summarize_matrix(int diff_passed_count, int diff_failed_count, list<RefusalEntry> refusals) → MatrixSummary {
+    mut int blocked ← 0
+    mut int refused ← 0
+
+    for from refusals let entry {
+        if entry.blocked {
+            blocked ↑
+        }
+
+        if entry.refused_count ≻ 0 {
+            refused ↑
+        }
+    }
+
+    let int total_controls ← diff_passed_count + diff_failed_count + blocked
+    return MatrixSummary { total_controls ← total_controls, passed ← diff_passed_count, failed ← diff_failed_count, blocked ← blocked, refused ← refused }
+}
+
+@ public
+fn corrupt_trapping_to_wrapping(string faber_source) → string ⇥ string {
+    if ¬ faber_source.contains("trapping<u32>") {
+        throw "cannot corrupt source: expected `trapping<u32>` store in lowered checked_add_u32"
+    }
+
+    return faber_source.replace("trapping<u32>", "wrapping<u32>")
+}
+
+@ public
+fn validate_corruption_detection(value report, string target_case_id, string expected_verdict) → bool {
+    let bool passed ← value.get(report, "passed") ↦ bool ⊥ true
+
+    if passed then return false
+
+    let value raw_cases ← value.get(report, "cases")
+
+    if raw_cases ⊭ list<value> then return false
+
+    let list<value> cases ↤ raw_cases ⊥ []
+
+    for from cases let item {
+        let string id ← value.get(item, "case_id") ↦ string ⊥ ""
+
+        if id ≡ target_case_id {
+            let string verdict ← value.get(item, "verdict") ↦ string ⊥ ""
+            let value faber_side ← value.get(item, "faber")
+            let string faber_cls ← value.get(faber_side, "classification") ↦ string ⊥ ""
+            return verdict ≡ expected_verdict and faber_cls ≡ expected_verdict
+        }
+    }
+
+    return false
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn refusal_entry_to_value(RefusalEntry entry) → value {
+    mut map<string, value> obj ← empty
+    obj["root"] ← entry.root ↦ value
+    obj["stage"] ← entry.stage ↦ value
+    obj["admitted"] ← entry.admitted ↦ value
+    obj["reasons"] ← str_list_to_value(entry.reasons)
+    obj["operations"] ← str_list_to_value(entry.operations)
+    obj["lower_stage"] ← entry.lower_stage ↦ value
+    obj["lower_reason"] ← entry.lower_reason ↦ value
+    obj["lower_message"] ← entry.lower_message ↦ value
+    obj["refused_count"] ← entry.refused_count ↦ value
+    obj["blocked"] ← entry.blocked ↦ value
+    return obj ↦ value
+}
+
+fn summary_to_value(MatrixSummary summary) → value {
+    mut map<string, value> obj ← empty
+    obj["total_controls"] ← summary.total_controls ↦ value
+    obj["passed"] ← summary.passed ↦ value
+    obj["failed"] ← summary.failed ↦ value
+    obj["blocked"] ← summary.blocked ↦ value
+    obj["refused"] ← summary.refused ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn render_matrix_receipt_json(MatrixReceipt receipt) → string ⇥ string {
+    mut list<value> refusal_items ← []
+
+    for from receipt.refusals let entry {
+        refusal_items.append(refusal_entry_to_value(entry))
+    }
+
+    mut map<string, value> root ← empty
+    root["schema_version"] ← 1 ↦ value
+    root["fixture_llbc"] ← receipt.fixture_llbc ↦ value
+    root["fixture_provenance"] ← receipt.fixture_provenance ↦ value
+    root["rust_overflow_checks"] ← receipt.rust_overflow_checks ↦ value
+    root["diff_passed"] ← receipt.diff_passed ↦ value
+    root["corruption_detected"] ← receipt.corruption_detected ↦ value
+    root["corruption_verdict"] ← receipt.corruption_verdict ↦ value
+    root["summary"] ← summary_to_value(receipt.summary)
+    root["differential_cases"] ← receipt.differential_cases ↦ value
+    root["refusals"] ← refusal_items ↦ value
+
+    do {
+        let json doc ← (root ↦ value) ↦ json
+        return json.stringify_pretty(doc, 2) + "\n"
+    }
+    catch err {
+        throw "failed to serialize matrix receipt: §"(err)
+    }
+}
+
++++ faber test
+import from "norma:json"
+
+import from "norma:value"
+
+fn parse_val(string raw) → value {
+    do {
+        let json doc ← json.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+describe "refusal_matrix" {
+    test "keeps blocked and refused counts separate from passed and failed" {
+        let value r1 ← parse_val(«{"reason":"opaque_foreign_call","operation":"call:opaque_function"}»)
+        let value r2 ← parse_val(«{"reason":"shared_mutation","operation":"type:interior_mutability:core::cell::Cell"}»)
+        let RefusalEntry e1 ← build_refusal_entry("pkg::shift_left_u32", false, [r1], false, "unsupported_binary_op", "unsupported binary operator `Lt`")
+        let RefusalEntry e2 ← build_refusal_entry("pkg::aliased_collection", false, [r2, r2], false, "unsupported_type", "unsupported non-scalar type `Ref`")
+        let MatrixSummary s ← summarize_matrix(6, 0, [e1, e2])
+        assert s.passed ≡ 6
+        assert s.failed ≡ 0
+        assert s.blocked ≡ 2
+        assert s.refused ≡ 2
+        assert s.total_controls ≡ 8
+        assert e1.stage ≡ "admit"
+        assert e2.reasons.length() ≡ 1
+        assert e2.refused_count ≡ 2
+    }
+
+    test "corrupt_trapping_to_wrapping rewrites trapping store and fails closed when absent" {
+        let string src ← "let trapping<u32> chk ← a + b"
+        let string mutated ← corrupt_trapping_to_wrapping(src) ⊥ ""
+        assert mutated ≡ "let wrapping<u32> chk ← a + b"
+        mut bool threw ← false
+
+        do {
+            let string ? ← corrupt_trapping_to_wrapping("let u32 chk ← a + b")
+        }
+        catch err {
+            let _ ? ← err
+            threw ← true
+        }
+
+        assert threw
+    }
+
+    test "validate_corruption_detection requires failed report and matching verdict" {
+        let value bad_report ← parse_val(«{"passed":false,"cases":[{"case_id":"checked_add_overflow","verdict":"unexpected_success","faber":{"classification":"unexpected_success"}}]}»)
+        let value pass_report ← parse_val(«{"passed":true,"cases":[{"case_id":"checked_add_overflow","verdict":"pass","faber":{"classification":"execution_failure"}}]}»)
+        assert validate_corruption_detection(bad_report, "checked_add_overflow", "unexpected_success")
+        assert ¬ validate_corruption_detection(pass_report, "checked_add_overflow", "unexpected_success")
+        assert ¬ validate_corruption_detection(bad_report, "checked_add_overflow", "wrong_output")
+    }
+
+    test "render_matrix_receipt_json emits parseable sorted-key JSON" {
+        let value r1 ← parse_val(«{"reason":"nontrivial_drop","operation":"stmt:Drop"}»)
+        let RefusalEntry e1 ← build_refusal_entry("pkg::observable_drop", false, [r1], false, "unsupported_type", "unsupported non-scalar type `Ref`")
+        let MatrixSummary s ← summarize_matrix(6, 0, [e1])
+        let MatrixReceipt rec ← MatrixReceipt { fixture_llbc ← "fixtures/charon/controls/controls.llbc.json", fixture_provenance ← "fixtures/charon/controls/provenance.json", rust_overflow_checks ← true, diff_passed ← true, corruption_detected ← true, corruption_verdict ← "unexpected_success", summary ← s, differential_cases ← [], refusals ← [e1] }
+        let string encoded ← render_matrix_receipt_json(rec) ⊥ ""
+        let value decoded ← parse_val(encoded)
+        assert (value.get(decoded, "schema_version") ↦ int ⊥ -1) ≡ 1
+        assert value.get(decoded, "corruption_detected") ↦ bool ⊥ false
+        let value sum ← value.get(decoded, "summary")
+        assert (value.get(sum, "passed") ↦ int ⊥ -1) ≡ 6
+        assert (value.get(sum, "blocked") ↦ int ⊥ -1) ≡ 1
+    }
+}
