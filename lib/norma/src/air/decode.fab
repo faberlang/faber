@@ -759,10 +759,10 @@ fn decode_type_payload(sexp.Tree tree, int id) → types.AirType ⇥ types.Codec
 
         if types.is_valid_width(head) then return variant types.AirType.Width { marker ← head }
 
-        throw unsupported("unknown type head " + head)
+        throw unsupported("unknown type head: " + head)
     }
 
-    throw unsupported("unknown type head " + head)
+    throw unsupported("unknown type head: " + head)
 }
 
 fn decode_type_element(sexp.Tree tree, int id) → types.TypeElement ⇥ types.CodecError {
@@ -1066,7 +1066,7 @@ fn decode_literal(sexp.Tree tree, int id) → ir.AirLiteral ⇥ types.CodecError
         return variant ir.AirLiteral.Nil
     }
 
-    throw unsupported("unknown literal head " + head)
+    throw unsupported("unknown literal head: " + head)
 }
 
 fn decode_field_key(sexp.Tree tree, int id) → ir.FieldKey ⇥ types.CodecError {
@@ -1470,7 +1470,7 @@ fn decode_axis_size(sexp.Tree tree, int id, bool allow_runtime) → ir.AxisSize 
 
     if head ≡ "parameter" and n ≡ 2 then return variant ir.AxisSize.Parameter { name ← w_str(tree, w_child(tree, id, 1, "axis size"), "axis size") }
 
-    throw malformed("unknown axis size head " + head)
+    throw malformed("unknown axis size head: " + head)
 }
 
 fn decode_group_width(sexp.Tree tree, int id) → ir.GroupWidth ⇥ types.CodecError {
@@ -1514,7 +1514,7 @@ fn decode_group_width(sexp.Tree tree, int id) → ir.GroupWidth ⇥ types.CodecE
         return variant ir.GroupWidth.Quotient { coefficient ← coeff, factors ← factors }
     }
 
-    throw malformed("unknown group-width head " + head)
+    throw malformed("unknown group-width head: " + head)
 }
 
 fn decode_scaled_orientation(sexp.Tree tree, int field_id) → ir.ScaledOrientation ⇥ types.CodecError {
@@ -1729,7 +1729,7 @@ fn decode_pattern(sexp.Tree tree, int id, mut FnBuilder builder) → int ⇥ typ
         return builder.add_pattern(variant ir.AirPattern.Literal { literal ← lit })
     }
 
-    throw malformed("unknown pattern head " + head)
+    throw malformed("unknown pattern head: " + head)
 }
 
 fn decode_expr(sexp.Tree tree, int id, int fn_source, list<types.OriginEntry> origins, mut FnBuilder builder) → int ⇥ types.CodecError {
@@ -1970,7 +1970,7 @@ fn decode_expr(sexp.Tree tree, int id, int fn_source, list<types.OriginEntry> or
         return builder.add_expr(variant ir.AirExpr.ShapeSize { shape ← shape, axis ← axis })
     }
 
-    throw unsupported("unknown expression head " + head)
+    throw unsupported("unknown expression head: " + head)
 }
 
 fn decode_block(sexp.Tree tree, int id, int fn_source, list<types.OriginEntry> origins, mut FnBuilder builder) → int ⇥ types.CodecError {
