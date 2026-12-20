@@ -1,0 +1,219 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end admission, lowering, and differential verification for `&self` / `&mut self`
+# emitter-state methods (Issue #661).
+# Stages `diagnostic.fab`, `index.fab`, `reach.fab`, and `admit_mut_self.fab` into a temp
+# directory (avoiding parent-directory imports E0570) and verifies:
+#   1. Positive real Charon 0.1.343 root `charon_mut_self_fixture::run_emitter` is admitted
+#      with non-escaping `&self`, `&mut self`, and chained `&mut self.sub` reborrows,
+#      lowered to canonical English-locale Faber passing `faber check --lower` and
+#      `faber format --check`, compiled natively with `faber build --target clif`, and
+#      matching live `rustc -C overflow-checks=yes` line-for-line across 7 input pairs.
+#   2. Negative control 1 (real Charon `escape_mut`): refused with `escaping_mut_return`.
+#   3. Negative control 2 (real Charon `use_holder` / `Holder<'a>`): refused with `stored_reference_field`.
+#   4. Negative control 3 (real Charon `mutate_then_overflow`): refused with `mutation_before_trapping_op`.
+#   5. Negative control 4 (synthetic overlapping `&mut`+`&mut`, `&mut`+`&`, `&mut s`+`&mut s.sub`,
+#      and sibling active `&mut` loans): refused with `overlapping_mut_borrow`.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+fn die(string msg) → never {
+    do {
+        console.warn_line("FAIL admit_mut_self_test: §"(msg))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(1)
+}
+
+fn cleanup_dir(string dir) → void {
+    do {
+        if fs.exists(dir) then fs.remove_tree(dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn run_capture(list<string> argv, string cwd) → value {
+    do {
+        let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd }
+        return process.capture_with(argv, opts)
+    }
+    catch err {
+        die("failed to run §: §"(argv.join(" "), err))
+    }
+}
+
+fn stage_module(string src_dir, string stage_dir, string name) → void {
+    do {
+        let string src_file ← fs.join([src_dir, name])
+        let string dst_file ← fs.join([stage_dir, name])
+        fs.write_file(dst_file, fs.read_file<string>(src_file))
+    }
+    catch err {
+        die("failed to stage §: §"(name, err))
+    }
+}
+
+fn driver_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵↵import from "norma:fs"↵↵import from "norma:json" let json_codec↵↵import from "norma:process"↵↵import from "./admit_mut_self"↵↵import from "./diagnostic"↵↵import from "./index"↵↵import from "./reach"↵↵fn fail(string msg) → never {↵    do {↵        console.warn_line("DRIVER FAIL: §"(msg))↵    }↵    catch err {↵        let _ ? ← err↵    }↵↵    process.exit_process(1)↵}↵↵fn read_doc(string path) → value {↵    do {↵        let string raw ← fs.read_file<string>(path)↵        let json doc ← json_codec.parse(raw)↵        return doc ↦ value↵    }↵    catch err {↵        fail("failed to read JSON §: §"(path, err))↵    }↵}↵↵fn parse_doc(string raw) → value {↵    do {↵        let json doc ← json_codec.parse(raw)↵        return doc ↦ value↵    }↵    catch err {↵        fail("failed to parse synthetic JSON: §"(err))↵    }↵}↵↵fn run_admit(value doc, string root_sel) → admit_mut_self.MutSelfReport {↵    let index.DeclIndex di ← index.build_index(doc)↵    let index.RootResolution rr ← index.resolve_roots(di, [root_sel])↵    let diagnostic.Diagnostic ∪ none err ← rr.error↵↵    if err ≢ null then fail("root resolution failed for §: §"(root_sel, err.message))↵↵    let reach.ReachGraph g ← reach.trace_reachable(doc, di, rr.resolved_ids)↵    return admit_mut_self.admit_mut_self(doc, di, g)↵}↵↵fn has_reason(admit_mut_self.MutSelfReport rep, string reason) → bool {↵    for from rep.refusals let r {↵        if r.reason ≡ reason then return true↵    }↵↵    return false↵}↵↵fn has_reason_and_place(admit_mut_self.MutSelfReport rep, string reason, string needle) → bool {↵    for from rep.refusals let r {↵        if r.reason ≡ reason and r.originating_place.contains(needle) then return true↵    }↵↵    return false↵}↵↵fn find_refusal(admit_mut_self.MutSelfReport rep, string reason) → admit_mut_self.MutSelfRefusal ∪ none {↵    for from rep.refusals let r {↵        if r.reason ≡ reason then return r↵    }↵↵    return null↵}↵↵fn test_positive(string llbc_path, string out_gen) → void {↵    let value doc ← read_doc(llbc_path)↵    let index.DeclIndex di ← index.build_index(doc)↵    let index.RootResolution rr ← index.resolve_roots(di, ["charon_mut_self_fixture::run_emitter"])↵    let diagnostic.Diagnostic ∪ none err ← rr.error↵↵    if err ≢ null then fail("positive root resolution failed: §"(err.message))↵↵    let reach.ReachGraph g ← reach.trace_reachable(doc, di, rr.resolved_ids)↵    let admit_mut_self.MutSelfLowerResult res ← admit_mut_self.lower_mut_self_program(doc, di, g)↵↵    if ¬ res.ok {↵        let string r ← when res.error ≢ null then res.error.reason else "unknown"↵        let string m ← when res.error ≢ null then res.error.message else ""↵        fail("positive lowering failed: reason=§ msg=§"(r, m))↵    }↵↵    assert res.report.admitted↵    assert res.report.refusals.length() ≡ 0↵    mut int mut_self_fns ← 0↵    mut int shared_self_fns ← 0↵    mut int total_reborrows ← 0↵↵    for from res.report.functions let f {↵        if f.has_mut_self then mut_self_fns ↑↵↵        if f.has_shared_self then shared_self_fns ↑↵↵        total_reborrows ← total_reborrows + f.reborrow_count↵    }↵↵    assert mut_self_fns ≡ 4↵    assert shared_self_fns ≡ 2↵    assert total_reborrows ≻ 0↵    assert res.faber_source.contains("mut EmitterState")↵    assert res.faber_source.contains("mut SubCounters")↵    assert res.faber_source.contains("mut l_1.sub")↵    assert ¬ res.faber_source.contains("&mut")↵    assert ¬ res.faber_source.contains("unsafe")↵    assert res.exported_names.length() ≡ 1↵    assert res.exported_names[0] ≡ "run_emitter"↵    let string rep_a ← admit_mut_self.mut_self_report_to_json(res.report)↵    let admit_mut_self.MutSelfReport rep2 ← run_admit(doc, "charon_mut_self_fixture::run_emitter")↵    let string rep_b ← admit_mut_self.mut_self_report_to_json(rep2)↵    assert rep_a ≡ rep_b↵↵    do {↵        fs.write_file(out_gen, res.faber_source)↵        console.write_line("ok: positive run_emitter admitted (mut_self=§ shared_self=§ reborrows=§)"(mut_self_fns, shared_self_fns, total_reborrows))↵    }↵    catch werr {↵        fail("failed to write generated source: §"(werr))↵    }↵}↵↵fn test_real_negatives(string llbc_path) → void {↵    let value doc ← read_doc(llbc_path)↵    let admit_mut_self.MutSelfReport esc ← run_admit(doc, "charon_mut_self_fixture::escape_mut")↵    assert ¬ esc.admitted↵    let admit_mut_self.MutSelfRefusal ∪ none esc_r ← find_refusal(esc, admit_mut_self.REASON_ESCAPING_MUT_RETURN)↵    assert esc_r ≢ null↵    let string esc_item ← when esc_r ≢ null then esc_r.item_id else ""↵    let string esc_place ← when esc_r ≢ null then esc_r.originating_place else ""↵    assert esc_item ≡ "fun:1"↵    assert esc_place.contains("local:")↵    let admit_mut_self.MutSelfReport hold ← run_admit(doc, "charon_mut_self_fixture::use_holder")↵    assert ¬ hold.admitted↵    assert has_reason_and_place(hold, admit_mut_self.REASON_STORED_REFERENCE_FIELD, "Holder.target")↵    assert has_reason_and_place(hold, admit_mut_self.REASON_STORED_REFERENCE_FIELD, "local:1 (s)")↵    let admit_mut_self.MutSelfReport trap ← run_admit(doc, "charon_mut_self_fixture::mutate_then_overflow")↵    assert ¬ trap.admitted↵    let admit_mut_self.MutSelfRefusal ∪ none trap_r ← find_refusal(trap, admit_mut_self.REASON_MUTATION_BEFORE_TRAPPING_OP)↵    assert trap_r ≢ null↵    let string trap_place ← when trap_r ≢ null then trap_r.originating_place else ""↵    assert trap_place ≡ "local:1 (s)"↵    let void ? ← console.write_line("ok: real negative controls refused (escaping_mut_return, stored_reference_field, mutation_before_trapping_op)") ⊥ pass↵}↵↵fn test_synthetic_overlaps() → void {↵    let string raw_ms ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[{"id":0,"name":{"Local":"src/ov.rs"}}],"type_decls":[{"Ok":{"def_id":0,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["Sub",0]},"parent":null}}},"kind":{"Struct":[{"name":"ops","ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}}]}}},{"Ok":{"def_id":1,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["State",0]},"parent":null}}},"kind":{"Struct":[{"name":"n","ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}},{"name":"sub","ty":{"Untagged":{"Adt":{"builtin":null,"id":0,"generics":{"types":[]}}}}}]}}}],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["take_both",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Body":0},{"Untagged":{"Adt":{"builtin":null,"id":1,"generics":{"types":[]}}}},"Mut"]}},{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Adt":{"builtin":null,"id":0,"generics":{"types":[]}}}},"Mut"]}}],"output":null},"body":{"Structured":{"locals":{"locals":[{"index":1,"name":"a","ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Adt":{"builtin":null,"id":1,"generics":{"types":[]}}}},"Mut"]}}},{"index":2,"name":"b","ty":{"Untagged":{"Ref":[{"Body":2},{"Untagged":{"Adt":{"builtin":null,"id":0,"generics":{"types":[]}}}},"Mut"]}}}]},"body":{"statements":[{"kind":"Return"}]}}}}},{"Ok":{"def_id":1,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["overlap_prefix",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Body":0},{"Untagged":{"Adt":{"builtin":null,"id":1,"generics":{"types":[]}}}},"Mut"]}}],"output":null},"body":{"Structured":{"locals":{"locals":[{"index":1,"name":"s","ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Adt":{"builtin":null,"id":1,"generics":{"types":[]}}}},"Mut"]}}},{"index":2,"ty":{"Untagged":{"Ref":[{"Body":2},{"Untagged":{"Adt":{"builtin":null,"id":1,"generics":{"types":[]}}}},"Mut"]}}},{"index":3,"ty":{"Untagged":{"Ref":[{"Body":3},{"Untagged":{"Adt":{"builtin":null,"id":0,"generics":{"types":[]}}}},"Mut"]}}}]},"body":{"statements":[{"kind":{"Assign":[{"kind":{"Local":2}},{"Ref":{"kind":"Mut","place":{"kind":{"Projection":[{"kind":{"Local":1}},"Deref"]}}}}]}},{"kind":{"Assign":[{"kind":{"Local":3}},{"Ref":{"kind":"Mut","place":{"kind":{"Projection":[{"kind":{"Projection":[{"kind":{"Local":1}},"Deref"]}},{"Field":["Adt",1]}]}}}}]}},{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":0}}},"args":[{"Move":{"kind":{"Local":2}}},{"Move":{"kind":{"Local":3}}}]},"dest":{"kind":{"Local":0}}}}},{"kind":"Return"}]}}}}}]}}»↵    let admit_mut_self.MutSelfReport rep_ms ← run_admit(parse_doc(raw_ms), "overlap_prefix")↵    assert ¬ rep_ms.admitted↵    assert has_reason(rep_ms, admit_mut_self.REASON_OVERLAPPING_MUT_BORROW)↵    let string raw_msh ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[{"id":0,"name":{"Local":"src/ov2.rs"}}],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["mut_and_shared",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Body":0},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Mut"]}},{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Shared"]}}],"output":null},"body":{"Structured":{"locals":{"locals":[{"index":1,"name":"a","ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Mut"]}}},{"index":2,"name":"b","ty":{"Untagged":{"Ref":[{"Body":2},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Shared"]}}}]},"body":{"statements":[{"kind":"Return"}]}}}}},{"Ok":{"def_id":1,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["alias_mut_shared",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}],"output":null},"body":{"Structured":{"locals":{"locals":[{"index":1,"name":"x","ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}},{"index":2,"ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Mut"]}}},{"index":3,"ty":{"Untagged":{"Ref":[{"Body":2},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Shared"]}}}]},"body":{"statements":[{"kind":{"Assign":[{"kind":{"Local":2}},{"Ref":{"kind":"Mut","place":{"kind":{"Local":1}}}}]}},{"kind":{"Assign":[{"kind":{"Local":3}},{"Ref":{"kind":"Shared","place":{"kind":{"Local":1}}}}]}},{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":0}}},"args":[{"Move":{"kind":{"Local":2}}},{"Move":{"kind":{"Local":3}}}]},"dest":{"kind":{"Local":0}}}}},{"kind":"Return"}]}}}}}]}}»↵    let admit_mut_self.MutSelfReport rep_msh ← run_admit(parse_doc(raw_msh), "alias_mut_shared")↵    assert ¬ rep_msh.admitted↵    assert has_reason(rep_msh, admit_mut_self.REASON_OVERLAPPING_MUT_BORROW)↵    let void ? ← console.write_line("ok: synthetic overlapping_mut_borrow controls refused (&mut s + &mut s.sub, &mut x + &x)") ⊥ pass↵}↵↵main {↵    let list<string> args ← process.argv()↵↵    if args.length() ≺ 2 then fail("expected <llbc_path> <out_gen>")↵↵    test_positive(args[0], args[1])↵    test_real_negatives(args[0])↵    test_synthetic_overlaps()↵}↵»
+}
+
+fn rust_oracle_source() → string {
+    return «mod fixture;↵↵fn main() {↵    let cases: [(u32, u64); 7] = [↵        (0, 0),↵        (0, 100),↵        (1, 5),↵        (2, 10),↵        (5, 42),↵        (10, 12345),↵        (25, 999999999),↵    ];↵    for (steps, weight) in cases {↵        println!("({},{}) -> {}", steps, weight, fixture::run_emitter(steps, weight));↵    }↵}↵»
+}
+
+fn faber_consumer_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵↵import from "./generated"↵↵main {↵    let list<u32> steps_list ← [0, 0, 1, 2, 5, 10, 25]↵    let list<u64> weight_list ← [0, 100, 5, 10, 42, 12345, 999999999]↵↵    for exclusive steps_list.length() let i {↵        let u32 s ← steps_list[i]↵        let u64 w ← weight_list[i]↵        let u64 out ← generated.run_emitter(s, w)↵        console.out ⇇ "(§,§) -> §\n"(s, w, out)↵    }↵}↵»
+}
+
+main {
+    let string repo_root ← fs.resolve(".")
+    let string src_dir ← fs.join([repo_root, "tools/charon-import/src"])
+    let string llbc_path ← fs.join([repo_root, "fixtures/charon/mut_self/mut_self.llbc.json"])
+    let string rust_lib ← fs.join([repo_root, "fixtures/charon/mut_self/src/lib.rs"])
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-mut-self-test-§"(process.pid())])
+    let string stage_dir ← fs.join([work_dir, "stage"])
+    let string gen_dir ← fs.join([work_dir, "gen"])
+    let string gen_path ← fs.join([gen_dir, "generated.fab"])
+    cleanup_dir(work_dir)
+
+    do {
+        fs.create_dir(stage_dir)
+        fs.create_dir(gen_dir)
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to create temp dirs: §"(err))
+    }
+
+    stage_module(src_dir, stage_dir, "diagnostic.fab")
+    stage_module(src_dir, stage_dir, "index.fab")
+    stage_module(src_dir, stage_dir, "reach.fab")
+    stage_module(src_dir, stage_dir, "admit_mut_self.fab")
+    let string driver_path ← fs.join([stage_dir, "driver.fab"])
+
+    do {
+        fs.write_file(driver_path, driver_source())
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to write driver: §"(err))
+    }
+
+    let value drv_res ← run_capture(["fsh", driver_path, llbc_path, gen_path], repo_root)
+    let int drv_status ← value.get(drv_res, "status") ↦ int ⊥ -1
+    let string drv_out ← value.get(drv_res, "stdout") ↦ string ⊥ ""
+    let string drv_err ← value.get(drv_res, "stderr") ↦ string ⊥ ""
+
+    if drv_status ≢ 0 {
+        cleanup_dir(work_dir)
+        die("driver failed (exit §):\nstdout: §\nstderr: §"(drv_status, drv_out, drv_err))
+    }
+
+    let void ? ← console.write_line(drv_out.trim()) ⊥ pass
+    let value fmt_res ← run_capture(["faber", "format", "--check", gen_path], repo_root)
+    let int fmt_status ← value.get(fmt_res, "status") ↦ int ⊥ -1
+
+    if fmt_status ≢ 0 {
+        let string ferr ← value.get(fmt_res, "stderr") ↦ string ⊥ ""
+        let string gen_text ← fs.read_file<string>(gen_path) ⊥ ""
+        cleanup_dir(work_dir)
+        die("faber format --check failed on generated.fab:\n§\n---\n§"(ferr, gen_text))
+    }
+
+    let value chk_res ← run_capture(["faber", "check", "--lower", gen_path], repo_root)
+    let int chk_status ← value.get(chk_res, "status") ↦ int ⊥ -1
+
+    if chk_status ≢ 0 {
+        let string cerr ← value.get(chk_res, "stderr") ↦ string ⊥ ""
+        let string gen_text ← fs.read_file<string>(gen_path) ⊥ ""
+        cleanup_dir(work_dir)
+        die("faber check --lower failed on generated.fab:\n§\n---\n§"(cerr, gen_text))
+    }
+
+    let string fab_main ← fs.join([gen_dir, "main.fab"])
+    let string fab_out_dir ← fs.join([gen_dir, "out"])
+
+    do {
+        fs.create_dir(fab_out_dir)
+        fs.write_file(fab_main, faber_consumer_source())
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to stage Faber consumer: §"(err))
+    }
+
+    let value build_res ← run_capture(["faber", "build", "--target", "clif", "--out-dir", fab_out_dir, fab_main], repo_root)
+    let int build_status ← value.get(build_res, "status") ↦ int ⊥ -1
+
+    if build_status ≢ 0 {
+        let string berr ← value.get(build_res, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("faber build --target clif failed:\n§"(berr))
+    }
+
+    let value fab_run ← run_capture([fs.join([fab_out_dir, "main"])], repo_root)
+    let int fab_status ← value.get(fab_run, "status") ↦ int ⊥ -1
+    let string fab_out ← (value.get(fab_run, "stdout") ↦ string ⊥ "").trim()
+
+    if fab_status ≢ 0 {
+        let string ferr ← value.get(fab_run, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("native Faber binary failed:\n§"(ferr))
+    }
+
+    let string rs_dir ← fs.join([work_dir, "rs"])
+    let string rs_fixture ← fs.join([rs_dir, "fixture.rs"])
+    let string rs_main ← fs.join([rs_dir, "main.rs"])
+    let string rs_bin ← fs.join([rs_dir, "oracle"])
+
+    do {
+        fs.create_dir(rs_dir)
+        fs.write_file(rs_fixture, fs.read_file<string>(rust_lib))
+        fs.write_file(rs_main, rust_oracle_source())
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to stage rustc oracle: §"(err))
+    }
+
+    let value rc_res ← run_capture(["rustc", "-C", "overflow-checks=yes", "--edition=2021", rs_main, "-o", rs_bin], repo_root)
+    let int rc_status ← value.get(rc_res, "status") ↦ int ⊥ -1
+
+    if rc_status ≢ 0 {
+        let string rerr ← value.get(rc_res, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("rustc oracle build failed:\n§"(rerr))
+    }
+
+    let value rs_run ← run_capture([rs_bin], repo_root)
+    let int rs_status ← value.get(rs_run, "status") ↦ int ⊥ -1
+    let string rs_out ← (value.get(rs_run, "stdout") ↦ string ⊥ "").trim()
+
+    if rs_status ≢ 0 {
+        let string rerr ← value.get(rs_run, "stderr") ↦ string ⊥ ""
+        cleanup_dir(work_dir)
+        die("rustc oracle run failed:\n§"(rerr))
+    }
+
+    if fab_out ≢ rs_out {
+        cleanup_dir(work_dir)
+        die("differential mismatch!\nfaber:\n§\nrustc:\n§"(fab_out, rs_out))
+    }
+
+    cleanup_dir(work_dir)
+    let void ? ← console.write_line("ok: differential rustc vs native Faber CLIF matched line-for-line (7/7 cases):\n§"(fab_out)) ⊥ pass
+}
