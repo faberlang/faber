@@ -554,6 +554,7 @@ fn ensure_synthetic_union(mut TypeRegistry reg, int def_id, string rpath, string
         let LoweredVariant v1 ← LoweredVariant { variant_id ← 1, discriminant ← "1", rust_name ← v1_name, faber_name ← v1_name, kind ← when v1f.length() ≻ 0 then "tuple" else "unit", fields ← v1f }
         let LoweredAdt adt ← LoweredAdt { def_id ← def_id, typed_id ← "type:§"(def_id), rust_path ← rpath, faber_name ← fname, adt_kind ← "enum", struct_kind ← "named", is_public ← true, is_recursive ← false, module_key ← "types", fields ← [], variants ← [v0, v1] }
         reg.by_faber_name[fname] ← adt
+        reg.used_names[fname] ← true
         reg.adts.append(adt)
     }
 

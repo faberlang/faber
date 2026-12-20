@@ -376,9 +376,13 @@ fn emit_single_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> 
     return EmitUnitResult { ok ← true, modules ← mods, exported_names ← exported, is_multi_module ← false, primary_source ← src, diagnostics ← [] }
 }
 
-fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> adts, list<string> mod_keys, list<string> exported) → EmitUnitResult {
+fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> adts, list<string> mod_keys, list<string> exported, string library_provider) → EmitUnitResult {
     # Shared types/tuples/globals live in `src/types.fab` when cross-module imports would otherwise cycle;
-    # functions are grouped strictly by their Rust submodule (`src/<mod>.fab`) with relative imports.
+    # functions are grouped strictly by their Rust submodule (`src/<mod>.fab`) with relative imports
+    # (or `<provider>:<mod>` imports with provider-prefixed aliases when `library_provider` is set).
+    let bool use_prov ← library_provider.length() ≻ 0
+    let string alias_prefix ← when use_prov then (library_provider.replace("-", "_") + "_") else ""
+    let string types_alias ← when use_prov then (alias_prefix + "types") else "types"
     let bool has_shared_types ← adts.length() ≻ 0 or cenv.types.tuple_classes.length() ≻ 0 or cenv.globals.globals.length() ≻ 0
     mut list<EmittedModule> out_mods ← []
     mut map<string, string> type_quals ← empty
@@ -388,7 +392,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
 
     if has_shared_types {
         mut list<string> t_body ← []
-        type_quals["__tuple__"] ← "types"
+        type_quals["__tuple__"] ← types_alias
 
         for from cenv.globals.globals let g {
             if g.emit_as_const {
@@ -401,7 +405,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
         }
 
         for from adts let adt {
-            type_quals["§"(adt.def_id)] ← "types"
+            type_quals["§"(adt.def_id)] ← types_alias
             append_block(mut t_body, type_lower.render_adt_decl(adt, empty_quals))
 
             if adt.adt_kind ≡ "enum" {
@@ -476,25 +480,30 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
             append_block(mut mlines, [bi])
         }
 
-        let string imp_prefix ← when cenv.self_provider.length() ≻ 0 then "§:"(cenv.self_provider) else "./"
-
-        if has_shared_types and fn_text.contains("types.") {
-            append_block(mut mlines, [«import from "§types"»(imp_prefix)])
+        if has_shared_types and fn_text.contains("§."(types_alias)) {
+            if use_prov {
+                append_block(mut mlines, [«import from "§:types" let §»(library_provider, types_alias)])
+            }
+            else {
+                append_block(mut mlines, [«import from "./types"»])
+            }
         }
 
         mut map<string, bool> imported_mods ← empty
+        let string self_fq ← alias_prefix + safe_mk
 
-        for from mfuncs let f {
-            for from f.called_fun_ids let cid {
-                let string ckey ← "§"(cid)
+        for from mod_keys let omk {
+            let string safe_omk ← when omk ≡ "types" then "types_ops" else omk
+            let string fq ← alias_prefix + safe_omk
 
-                if cenv.fn_qualifiers.has(ckey) {
-                    let string fq ← cenv.fn_qualifiers[ckey]
+            if fq.length() ≻ 0 and fq ≢ self_fq and ¬ imported_mods.has(fq) and fn_text.contains("§."(fq)) {
+                imported_mods[fq] ← true
 
-                    if fq.length() ≻ 0 and fq ≢ safe_mk and ¬ imported_mods.has(fq) {
-                        imported_mods[fq] ← true
-                        append_block(mut mlines, [«import from "§§"»(imp_prefix, fq)])
-                    }
+                if use_prov {
+                    append_block(mut mlines, [«import from "§:§" let §»(library_provider, safe_omk, fq)])
+                }
+                else {
+                    append_block(mut mlines, [«import from "./§"»(safe_omk)])
                 }
             }
         }
@@ -522,6 +531,14 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
 
 @ public
 fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, bool prefer_multi_module) → EmitUnitResult {
+    return emit_lowered_unit_with_provider(mut cenv, root_fun_ids, prefer_multi_module, "")
+}
+
+@ public
+fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, bool prefer_multi_module, string library_provider) → EmitUnitResult {
+    let bool use_prov ← library_provider.length() ≻ 0
+    let string alias_prefix ← when use_prov then (library_provider.replace("-", "_") + "_") else ""
+    let string types_alias ← when use_prov then (alias_prefix + "types") else "types"
     mut list<string> exported ← []
     mut bool prequalified ← false
 
@@ -556,9 +573,13 @@ fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, b
             mut map<string, string> pre_tq ← empty
             mut map<string, string> pre_gq ← empty
             mut map<string, string> pre_fq ← empty
-            pre_tq["__tuple__"] ← "types"
-            pre_tq["*"] ← "types"
-            pre_gq["*"] ← "types"
+            pre_tq["__tuple__"] ← types_alias
+            pre_tq["*"] ← types_alias
+            pre_gq["*"] ← types_alias
+
+            if use_prov {
+                pre_fq["__prefix__"] ← alias_prefix
+            }
 
             for from cenv.ir.fun_paths.keys() let fid_k {
                 let string rp ← cenv.ir.fun_paths[fid_k]
@@ -582,7 +603,7 @@ fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, b
 
                 let string fmk ← type_lower.module_key_from_segments(msegs)
                 let string safe_fmk ← when fmk ≡ "types" then "types_ops" else fmk
-                pre_fq[fid_k] ← safe_fmk
+                pre_fq[fid_k] ← alias_prefix + safe_fmk
             }
 
             cenv.type_qualifiers ← pre_tq
@@ -610,28 +631,32 @@ fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, b
 
     if prefer_multi_module and mod_keys.length() ≻ 1 {
         if prequalified {
-            return emit_multi_module(cenv, adts, mod_keys, sorted_exports)
+            return emit_multi_module(cenv, adts, mod_keys, sorted_exports, library_provider)
         }
 
-        # Re-lower functions with `types.` qualification populated for every ADT, tuple class,
-        # and global placed in `src/types.fab` so all body references resolve via `import from "./types"`.
+        # Re-lower functions with `types.` (or `<provider>_types.`) qualification populated for every ADT, tuple class,
+        # and global placed in `src/types.fab` so all body references resolve cleanly.
         mut map<string, string> t_quals ← empty
         mut map<string, string> g_quals ← empty
         mut map<string, string> f_quals ← empty
-        t_quals["__tuple__"] ← "types"
+        t_quals["__tuple__"] ← types_alias
+
+        if use_prov {
+            f_quals["__prefix__"] ← alias_prefix
+        }
 
         for from adts let adt {
-            t_quals["§"(adt.def_id)] ← "types"
+            t_quals["§"(adt.def_id)] ← types_alias
         }
 
         for from cenv.globals.globals let g {
-            g_quals["§"(g.def_id)] ← "types"
+            g_quals["§"(g.def_id)] ← types_alias
         }
 
         for from cenv.fun_order let fn_item {
             let string fmk ← when fn_item.module_key.length() ≻ 0 then fn_item.module_key else "lib"
             let string safe_fmk ← when fmk ≡ "types" then "types_ops" else fmk
-            f_quals["§"(fn_item.def_id)] ← safe_fmk
+            f_quals["§"(fn_item.def_id)] ← alias_prefix + safe_fmk
         }
 
         cenv.type_qualifiers ← t_quals
@@ -651,7 +676,7 @@ fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, b
             }
         }
 
-        return emit_multi_module(cenv, adts, mod_keys, sorted_exports)
+        return emit_multi_module(cenv, adts, mod_keys, sorted_exports, library_provider)
     }
 
     return emit_single_module(cenv, adts, sorted_exports)

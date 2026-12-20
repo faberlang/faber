@@ -916,12 +916,8 @@ fn run_unified_translate(cli.CliOptions opts, validate.ValidatedInput summary, v
     let string pkg_name ← package_emit.derive_package_name(opts.package_name, src_id.crate_name, opts.roots)
     cenv.boundaries ← boundaries
     cenv.types.boundaries ← boundaries
-
-    if opts.package_name ≢ null {
-        cenv.self_provider ← pkg_name
-    }
-
-    let emit_faber.EmitUnitResult emitted_ir ← emit_faber.emit_lowered_unit(mut cenv, root_fids, true)
+    let string lib_prov ← opts.library_provider ⁇ ""
+    let emit_faber.EmitUnitResult emitted_ir ← emit_faber.emit_lowered_unit_with_provider(mut cenv, root_fids, true, lib_prov)
 
     if ¬ emitted_ir.ok {
         let diagnostic.Diagnostic diag ← when emitted_ir.diagnostics.length() ≻ 0 then emitted_ir.diagnostics[0] else diagnostic.make_diagnostic("lower", "lowering_failed", opts.roots[0], null, "unified lowering core failed")

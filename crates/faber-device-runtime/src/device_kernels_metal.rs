@@ -649,25 +649,53 @@ pub mod replay {
     use std::cell::Cell;
     use std::path::{Path, PathBuf};
 
-    thread_local! { static REPLAY: Cell<bool> = const { Cell::new(false) }; }
+    thread_local! {
+        static REPLAY: Cell<bool> = const { Cell::new(false) };
+        #[cfg(test)]
+        static REPLAY_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
 
     pub fn active() -> bool {
         REPLAY.get()
     }
 
     pub fn path() -> PathBuf {
+        #[cfg(test)]
+        if let Some(override_path) = REPLAY_PATH.with(|slot| slot.borrow().clone()) {
+            return override_path;
+        }
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/metal-emitter/faber-emit-metal")
     }
 
-    pub struct Guard(bool);
+    pub struct Guard {
+        previous_active: bool,
+        #[cfg(test)]
+        previous_path: Option<PathBuf>,
+    }
 
     pub fn enter() -> Guard {
-        Guard(REPLAY.replace(true))
+        Guard {
+            previous_active: REPLAY.replace(true),
+            #[cfg(test)]
+            previous_path: REPLAY_PATH.with(|slot| slot.borrow_mut().take()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn enter_path(override_path: PathBuf) -> Guard {
+        Guard {
+            previous_active: REPLAY.replace(true),
+            previous_path: REPLAY_PATH.with(|slot| slot.borrow_mut().replace(override_path)),
+        }
     }
 
     impl Drop for Guard {
         fn drop(&mut self) {
-            REPLAY.set(self.0);
+            REPLAY.set(self.previous_active);
+            #[cfg(test)]
+            REPLAY_PATH.with(|slot| {
+                *slot.borrow_mut() = self.previous_path.take();
+            });
         }
     }
 }

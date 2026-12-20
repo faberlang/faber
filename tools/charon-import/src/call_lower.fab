@@ -214,7 +214,7 @@ fn is_fmt_arguments_ctor(string p) → string ∪ none {
 
         if m ≡ "new_const" then return "new_const"
 
-        if m ≡ "from_str" then return "from_str"
+        if m ≡ "from_str" or m ≡ "from_str_nonconst" then return "from_str"
     }
 
     if p.contains("fmt::") and m ≡ "new" {
@@ -288,7 +288,7 @@ fn is_box_path(string p) → bool {
 }
 
 fn is_iter_path(string p) → bool {
-    return p.contains("core::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("core::slice::iter::") or p.contains("core::array::iter::") or p.contains("core::ops::range::")
+    return p.contains("core::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("core::slice::iter::") or p.contains("core::array::iter::") or p.contains("core::ops::range::") or p.contains("core::str::iter::")
 }
 
 fn is_mem_path(string p) → bool {
@@ -316,7 +316,7 @@ fn is_int_intrinsic_op(string p) → string ∪ none {
 
     if m ≡ "saturating_add" or m ≡ "saturating_sub" or m ≡ "saturating_mul" or m ≡ "div_ceil" then return m
 
-    if m ≡ "cast_signed" or m ≡ "cast_unsigned" or m ≡ "leading_zeros" or m ≡ "trailing_zeros" or m ≡ "count_ones" or m ≡ "swap_bytes" then return m
+    if m ≡ "cast_signed" or m ≡ "cast_unsigned" or m ≡ "leading_zeros" or m ≡ "trailing_zeros" or m ≡ "count_ones" or m ≡ "swap_bytes" or m ≡ "pow" then return m
 
     return null
 }
@@ -399,12 +399,12 @@ fn classify_external_call(string raw_path, string fn_kind) → CallPlan {
         return CallPlan { category ← "hash_set", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
     }
 
-    if is_string_or_str_path(p) {
-        return CallPlan { category ← "string", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
-    }
-
     if is_iter_path(p) {
         return CallPlan { category ← "iter", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_string_or_str_path(p) {
+        return CallPlan { category ← "string", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
     }
 
     if is_vec_or_slice_path(p) {
@@ -690,6 +690,18 @@ fn lower_int_op(CallRequest req, string op) → CallOutcome {
             return assign_or_ignore(req, "((§) / (§) + (when ((§) % (§)) ≢ 0 then 1 else 0)) ↦ §"(args[0], args[1], args[0], args[1], dty), [], false)
         }
 
+        if op ≡ "pow" {
+            if dty ≡ "u128" {
+                return assign_or_ignore(req, "ci_pow_u128((§) ↦ wrapping<u128>, (§) ↦ wrapping<u32>)"(args[0], args[1]), ["int_pow"], false)
+            }
+
+            if dty ≡ "u64" or dty ≡ "u32" or dty ≡ "u16" or dty ≡ "u8" {
+                return assign_or_ignore(req, "ci_pow_u128((§) ↦ wrapping<u128>, (§) ↦ wrapping<u32>) ↦ wrapping<§>"(args[0], args[1], dty), ["int_pow"], false)
+            }
+
+            return assign_or_ignore(req, "ci_pow_i128((§) ↦ wrapping<i128>, (§) ↦ wrapping<u32>) ↦ wrapping<§>"(args[0], args[1], dty), ["int_pow"], false)
+        }
+
         if op ≡ "checked_add" or op ≡ "checked_sub" or op ≡ "checked_mul" or op ≡ "checked_shl" or op ≡ "checked_shr" {
             mut string ety ← "i64"
 
@@ -928,6 +940,26 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
 
     if op ≡ "clear" and args.length() ≽ 1 {
         return ok_lines_outcome(["§§ ← []"(sp, args[0])], [], false)
+    }
+
+    if op ≡ "reverse" and args.length() ≽ 1 {
+        let string xs ← args[0]
+        return ok_lines_outcome(["§if true {"(sp), "§    mut int __ri ← 0"(sp), "§    mut int __rj ← §.length() - 1"(sp, xs), "§    for ∞ while __ri ≺ __rj {"(sp), "§        let _ __sw ← §[__ri]"(sp, xs), "§        §[__ri] ← §[__rj]"(sp, xs, xs), "§        §[__rj] ← __sw"(sp, xs), "§        __ri ↑"(sp), "§        __rj ↓"(sp), "§    }"(sp), "§}"(sp)], [], false)
+    }
+
+    if op ≡ "remove" and args.length() ≽ 2 {
+        let string xs ← args[0]
+        let string idx_e ← args[1]
+        let int rid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let string iv ← "__rm_i_§"(rid)
+        let string vv ← "__rm_v_§"(rid)
+        let string jv ← "__rm_j_§"(rid)
+
+        if req.dest_expr ≢ null {
+            return ok_lines_outcome(["§let int § ← (§) ↦ int ⊥ 0"(sp, iv, idx_e), "§let _ § ← §[§]"(sp, vv, xs, iv), "§mut int § ← §"(sp, jv, iv), "§for ∞ while § + 1 ≺ §.length() {"(sp, jv, xs), "§    §[§] ← §[§ + 1]"(sp, xs, jv, xs, jv), "§    § ↑"(sp, jv), "§}"(sp), "§let _ ? ← §.remove_last()"(sp, xs), "§§ ← §"(sp, req.dest_expr, vv)], [], false)
+        }
+
+        return ok_lines_outcome(["§let int § ← (§) ↦ int ⊥ 0"(sp, iv, idx_e), "§mut int § ← §"(sp, jv, iv), "§for ∞ while § + 1 ≺ §.length() {"(sp, jv, xs), "§    §[§] ← §[§ + 1]"(sp, xs, jv, xs, jv), "§    § ↑"(sp, jv), "§}"(sp), "§let _ ? ← §.remove_last()"(sp, xs)], [], false)
     }
 
     if op ≡ "resize" and args.length() ≽ 3 {
@@ -1615,6 +1647,39 @@ fn emit_needed_runtime_helpers(map<string, bool> needed) → list<string> {
         out.append("    let b64 m ← (mag ↦ b64) ∧ ((0x7fff_ffff_ffff_ffff ↦ u64) ↦ b64)")
         out.append("    let b64 s ← (sgn ↦ b64) ∧ ((0x8000_0000_0000_0000 ↦ u64) ↦ b64)")
         out.append("    return (m ∨ s) ↦ f64")
+        out.append("}")
+    }
+
+    if needed.get("int_pow") ⁇ false {
+        out.append("fn ci_pow_u128(u128 base, u32 exp) → u128 {")
+        out.append("    mut u128 acc ← 1")
+        out.append("    mut u128 b ← base")
+        out.append("    mut u32 e ← exp")
+        out.append("    for ∞ while e ≻ 0 {")
+        out.append("        if e % 2 ≡ 1 {")
+        out.append("            acc ← (acc * b) ↦ wrapping<u128>")
+        out.append("        }")
+        out.append("        e ← e / 2")
+        out.append("        if e ≻ 0 {")
+        out.append("            b ← (b * b) ↦ wrapping<u128>")
+        out.append("        }")
+        out.append("    }")
+        out.append("    return acc")
+        out.append("}")
+        out.append("fn ci_pow_i128(i128 base, u32 exp) → i128 {")
+        out.append("    mut i128 acc ← 1")
+        out.append("    mut i128 b ← base")
+        out.append("    mut u32 e ← exp")
+        out.append("    for ∞ while e ≻ 0 {")
+        out.append("        if e % 2 ≡ 1 {")
+        out.append("            acc ← (acc * b) ↦ wrapping<i128>")
+        out.append("        }")
+        out.append("        e ← e / 2")
+        out.append("        if e ≻ 0 {")
+        out.append("            b ← (b * b) ↦ wrapping<i128>")
+        out.append("        }")
+        out.append("    }")
+        out.append("    return acc")
         out.append("}")
     }
 
