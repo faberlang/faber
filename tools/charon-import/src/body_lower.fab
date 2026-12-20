@@ -656,13 +656,20 @@ fn lower_operand_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrOperand 
 
             if tr.error ≡ null and tr.ty ≢ null and cenv.types.by_def_id.has("§"(tr.ty.def_id)) {
                 let type_lower.LoweredAdt adt ← cenv.types.by_def_id["§"(tr.ty.def_id)]
+                let string qname ← qualify_type(ctx, tr.ty)
 
                 if adt.adt_kind ≡ "struct" {
-                    return "§ {}"(adt.faber_name)
+                    return "§ {}"(qname)
                 }
 
                 for from adt.variants let v {
                     if v.variant_id ≡ ce.variant_id {
+                        let string akey ← "§"(adt.def_id)
+
+                        if ctx.type_qualifiers.has(akey) and ctx.type_qualifiers[akey].length() ≻ 0 {
+                            return "§.mk_§_§()"(ctx.type_qualifiers[akey], adt.faber_name, v.faber_name)
+                        }
+
                         return "variant §"(v.faber_name)
                     }
                 }
@@ -1090,11 +1097,19 @@ fn lower_assign_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace lhs
 
                     for from adt.variants let v {
                         if v.variant_id ≡ vid {
+                            let bool is_qualified ← ctx.type_qualifiers.has(akey) and ctx.type_qualifiers[akey].length() ≻ 0
+
                             if v.fields.length() ≡ 0 {
-                                rhs_expr ← "variant §"(v.faber_name)
+                                if is_qualified {
+                                    rhs_expr ← "§.mk_§_§()"(ctx.type_qualifiers[akey], adt.faber_name, v.faber_name)
+                                }
+                                else {
+                                    rhs_expr ← "variant §"(v.faber_name)
+                                }
                             }
                             else {
                                 mut list<string> finits ← []
+                                mut list<string> arg_exprs ← []
                                 mut int i ← 0
 
                                 for from v.fields let f {
@@ -1104,12 +1119,18 @@ fn lower_assign_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace lhs
                                         if e ≡ null then return []
 
                                         finits.append("§ ← §"(f.faber_name, e))
+                                        arg_exprs.append(e)
                                     }
 
                                     i ↑
                                 }
 
-                                rhs_expr ← "variant § { § }"(v.faber_name, finits.join(", "))
+                                if is_qualified {
+                                    rhs_expr ← "§.mk_§_§(§)"(ctx.type_qualifiers[akey], adt.faber_name, v.faber_name, arg_exprs.join(", "))
+                                }
+                                else {
+                                    rhs_expr ← "variant § { § }"(v.faber_name, finits.join(", "))
+                                }
                             }
                         }
                     }
@@ -1219,7 +1240,8 @@ fn dispatch_external_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCall
 
             if dt_opt ≢ null and dt_opt.tuple_elems.length() ≽ 1 {
                 let string ov_name ← "ov§"(ci.dest.local_id)
-                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§let trapping<§> § ← (§) § (§)"(sp, ety, ov_name, a0, op_sym, a1), "§§ ← § { f0 ← §, f1 ← false }"(sp, dst, dt_opt.faber_type, ov_name)], error ← null }
+                let string qtuple ← qualify_type(ctx, dt_opt)
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§let trapping<§> § ← (§) § (§)"(sp, ety, ov_name, a0, op_sym, a1), "§§ ← § { f0 ← §, f1 ← false }"(sp, dst, qtuple, ov_name)], error ← null }
             }
 
             # Tuple-with-empty-generics fallback: store result directly via alias on `.f0`.
@@ -1423,8 +1445,14 @@ fn lower_call_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInfo ci
 
             mut string cname ← callee.faber_name
 
-            if ctx.fn_qualifiers.has(ckey) and ctx.fn_qualifiers[ckey].length() ≻ 0 {
-                cname ← "§.§"(ctx.fn_qualifiers[ckey], cname)
+            if ctx.fn_qualifiers.has(ckey) {
+                let string fq ← ctx.fn_qualifiers[ckey]
+                let string raw_cmk ← when ctx.module_key.length() ≻ 0 then ctx.module_key else "lib"
+                let string safe_cmk ← when raw_cmk ≡ "types" then "types_ops" else raw_cmk
+
+                if fq.length() ≻ 0 and fq ≢ safe_cmk {
+                    cname ← "§.§"(fq, cname)
+                }
             }
 
             let string call_expr ← "§(§)"(cname, arg_exprs.join(", "))

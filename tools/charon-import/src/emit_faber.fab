@@ -199,6 +199,30 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
         for from adts let adt {
             type_quals["§"(adt.def_id)] ← "types"
             append_block(mut tlines, type_lower.render_adt_decl(adt, empty_quals))
+
+            if adt.adt_kind ≡ "enum" {
+                for from adt.variants let v {
+                    mut list<string> ctor_params ← []
+                    mut list<string> ctor_inits ← []
+
+                    for from v.fields let f {
+                        ctor_params.append("§ §"(f.ty.faber_type, f.faber_name))
+                        ctor_inits.append("§ ← §"(f.faber_name, f.faber_name))
+                    }
+
+                    mut list<string> ctor_lines ← ["@ public", "fn mk_§_§(§) → § {"(adt.faber_name, v.faber_name, ctor_params.join(", "), adt.faber_name)]
+
+                    if ctor_inits.length() ≡ 0 {
+                        ctor_lines.append("    return variant §"(v.faber_name))
+                    }
+                    else {
+                        ctor_lines.append("    return variant § { § }"(v.faber_name, ctor_inits.join(", ")))
+                    }
+
+                    ctor_lines.append("}")
+                    append_block(mut tlines, ctor_lines)
+                }
+            }
         }
 
         for from cenv.globals.globals let g {
@@ -230,6 +254,23 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
 
         if has_shared_types {
             append_block(mut mlines, [«import from "./types"»])
+        }
+
+        mut map<string, bool> imported_mods ← empty
+
+        for from mfuncs let f {
+            for from f.called_fun_ids let cid {
+                let string ckey ← "§"(cid)
+
+                if cenv.fn_qualifiers.has(ckey) {
+                    let string fq ← cenv.fn_qualifiers[ckey]
+
+                    if fq.length() ≻ 0 and fq ≢ safe_mk and ¬ imported_mods.has(fq) {
+                        imported_mods[fq] ← true
+                        append_block(mut mlines, [«import from "./§"»(fq)])
+                    }
+                }
+            }
         }
 
         for from mfuncs let f {
@@ -276,6 +317,7 @@ fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, b
         # and global placed in `src/types.fab` so all body references resolve via `import from "./types"`.
         mut map<string, string> t_quals ← empty
         mut map<string, string> g_quals ← empty
+        mut map<string, string> f_quals ← empty
         t_quals["__tuple__"] ← "types"
 
         for from adts let adt {
@@ -286,8 +328,15 @@ fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, b
             g_quals["§"(g.def_id)] ← "types"
         }
 
+        for from cenv.fun_order let fn_item {
+            let string fmk ← when fn_item.module_key.length() ≻ 0 then fn_item.module_key else "lib"
+            let string safe_fmk ← when fmk ≡ "types" then "types_ops" else fmk
+            f_quals["§"(fn_item.def_id)] ← safe_fmk
+        }
+
         cenv.type_qualifiers ← t_quals
         cenv.global_qualifiers ← g_quals
+        cenv.fn_qualifiers ← f_quals
         cenv.lowered_funs ← empty
         cenv.sig_stubs ← empty
         cenv.lowering_funs ← empty
