@@ -42,6 +42,8 @@ import from "./boundary"
 
 import from "./calendar_import"
 
+import from "./call_lower"
+
 import from "./cli"
 
 import from "./decl_table"
@@ -882,6 +884,10 @@ fn should_try_unified_core(cli.CliOptions opts, diagnostic.Diagnostic scalar_dia
                     }
                 }
             }
+        }
+
+        if call_lower.is_admitted_stdlib_call_path(msg) or call_lower.is_nondeterministic_hash_iter_path(msg) {
+            return true
         }
     }
 

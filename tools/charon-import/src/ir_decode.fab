@@ -84,6 +84,7 @@ class IrTypeDecl {
     let bool is_repr_transparent
     let bool is_repr_unsupported
     let bool has_drop_glue
+    let list<IrType> inst_type_args
 }
 
 @ public
@@ -558,6 +559,75 @@ fn find_impl_owner_in_name(value name_node) → string {
 }
 
 @ public
+fn strip_inst_suffix(string path) → string {
+    mut string p ← path
+
+    for exclusive 4 {
+        if p.ends_with("::Instantiated") {
+            p ← p.slice(0, p.length() - 14) ⊥ p
+        }
+        elif p.ends_with("::unknown") {
+            p ← p.slice(0, p.length() - 9) ⊥ p
+        }
+        elif p.ends_with("::inst") {
+            p ← p.slice(0, p.length() - 6) ⊥ p
+        }
+        elif p.ends_with("::Builtin") {
+            p ← p.slice(0, p.length() - 9) ⊥ p
+        }
+        else {
+            return p
+        }
+    }
+
+    return p
+}
+
+fn extract_inst_type_args(value name_node) → list<IrType> {
+    mut value cur ← name_node
+
+    for exclusive 32 {
+        let value u ← unwrap_node(cur)
+
+        if u ⊭ map<string, value> {
+            return []
+        }
+
+        let value elem ← unwrap_node(value.get(u, "elem"))
+
+        if elem ⊨ map<string, value> {
+            let value inst_v ← unwrap_node(value.get(elem, "Instantiated"))
+
+            if inst_v ⊨ map<string, value> {
+                let value sb ← unwrap_node(value.get(inst_v, "skip_binder"))
+
+                if sb ⊨ map<string, value> {
+                    mut list<IrType> out ← []
+
+                    for from as_list(value.get(sb, "types")) let ta {
+                        out.append(decode_type(ta))
+                    }
+
+                    if out.length() ≻ 0 {
+                        return out
+                    }
+                }
+            }
+        }
+
+        let value parent ← value.get(u, "parent")
+
+        if parent ⊨ none {
+            return []
+        }
+
+        cur ← parent
+    }
+
+    return []
+}
+
+@ public
 fn format_segments_path(list<string> segs) → string {
     if segs.length() ≡ 0 then return ""
 
@@ -808,10 +878,10 @@ fn decode_type(value ty_node) → IrType {
         }
     }
 
-    let value slc ← value.get(u, "Slice")
+    let value slc ← unwrap_node(value.get(u, "Slice"))
 
     if slc ⊭ none {
-        let IrType et ← decode_type(slc)
+        let IrType et ← when slc ⊨ list<value> and as_list(slc).length() ≻ 0 then decode_type(as_list(slc)[0]) else decode_type(slc)
         return IrType { kind ← "slice", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← [et], const_args ← [], elem ← et, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "Slice", is_generic ← et.is_generic }
     }
 
@@ -1241,8 +1311,10 @@ fn decode_type_decl(value decl_ok, map<string, string> files, IrDropIndex drops)
         }
     }
 
+    let value name_val ← value.get(unwrap_node(value.get(decl_ok, "item_meta")), "name")
+    let list<IrType> inst_targs ← extract_inst_type_args(name_val)
     let bool has_drop ← drops.custom_drop_type_ids.has("§"(meta.def_id)) or drops.custom_drop_type_paths.has(meta.rust_path)
-    return IrTypeDecl { meta ← meta, kind ← kind, has_generics ← has_gen, fields ← fields, variants ← variants, attrs ← attrs, is_repr_transparent ← repr_transparent, is_repr_unsupported ← repr_unsupported, has_drop_glue ← has_drop }
+    return IrTypeDecl { meta ← meta, kind ← kind, has_generics ← has_gen, fields ← fields, variants ← variants, attrs ← attrs, is_repr_transparent ← repr_transparent, is_repr_unsupported ← repr_unsupported, has_drop_glue ← has_drop, inst_type_args ← inst_targs }
 }
 
 @ public

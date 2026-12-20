@@ -1579,6 +1579,8 @@ fn child_ns_id_for_key(string parent_key, string key, int fallback_ns) → int {
 @ public
 fn child_ns_id_for_array_elem(string key, int arr_idx, int fallback_ns) → int {
     if key ≡ "Array" {
+        if fallback_ns ≡ NS_ID_CONST_EXPR then return NS_ID_CONST_EXPR
+
         if arr_idx ≡ 0 then return NS_ID_TYPE
 
         if arr_idx ≡ 1 then return NS_ID_CONST_EXPR

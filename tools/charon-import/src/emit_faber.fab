@@ -10,6 +10,8 @@ locale = "en"
 
 import from "./body_lower"
 
+import from "./call_lower"
+
 import from "./diagnostic"
 
 import from "./global_lower"
@@ -143,7 +145,7 @@ fn file_header() → list<string> {
 
 fn emit_single_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> adts, list<string> exported) → EmitUnitResult {
     mut list<string> lines ← file_header()
-    mut map<string, string> empty_quals ← empty
+    let map<string, string> empty_quals ← empty
 
     for from cenv.globals.globals let g {
         if g.emit_as_const {
@@ -165,6 +167,9 @@ fn emit_single_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> 
         }
     }
 
+    let list<string> helpers ← call_lower.emit_needed_runtime_helpers(cenv.runtime_helpers)
+    append_block(mut lines, helpers)
+
     for from cenv.fun_order let f {
         append_block(mut lines, render_fn_decl(f, empty_quals))
     }
@@ -180,7 +185,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
     let bool has_shared_types ← adts.length() ≻ 0 or cenv.types.tuple_classes.length() ≻ 0 or cenv.globals.globals.length() ≻ 0
     mut list<EmittedModule> out_mods ← []
     mut map<string, string> type_quals ← empty
-    mut map<string, string> empty_quals ← empty
+    let map<string, string> empty_quals ← empty
 
     if has_shared_types {
         mut list<string> tlines ← file_header()
@@ -213,10 +218,10 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
                     mut list<string> ctor_lines ← ["@ public", "fn mk_§_§(§) → § {"(adt.faber_name, v.faber_name, ctor_params.join(", "), adt.faber_name)]
 
                     if ctor_inits.length() ≡ 0 {
-                        ctor_lines.append("    return variant §"(v.faber_name))
+                        ctor_lines.append("    return variant §.§"(adt.faber_name, v.faber_name))
                     }
                     else {
-                        ctor_lines.append("    return variant § { § }"(v.faber_name, ctor_inits.join(", ")))
+                        ctor_lines.append("    return variant §.§ { § }"(adt.faber_name, v.faber_name, ctor_inits.join(", ")))
                     }
 
                     ctor_lines.append("}")
@@ -251,8 +256,15 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
 
         let string safe_mk ← when mk ≡ "types" then "types_ops" else mk
         mut list<string> mlines ← file_header()
+        mut list<string> fn_blocks ← []
 
-        if has_shared_types {
+        for from mfuncs let f {
+            append_block(mut fn_blocks, render_fn_decl(f, type_quals))
+        }
+
+        let string fn_text ← fn_blocks.join("\n")
+
+        if has_shared_types and fn_text.contains("types.") {
             append_block(mut mlines, [«import from "./types"»])
         }
 
@@ -273,9 +285,11 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
             }
         }
 
-        for from mfuncs let f {
-            append_block(mut mlines, render_fn_decl(f, type_quals))
+        if fn_text.contains("fmt_hex_") or fn_text.contains("fmt_zero_pad") or fn_text.contains("fmt_debug_") or fn_text.contains("fmt_char_") or fn_text.contains("ci_") {
+            append_block(mut mlines, call_lower.emit_needed_runtime_helpers(cenv.runtime_helpers))
         }
+
+        append_block(mut mlines, fn_blocks)
 
         let string src ← mlines.join("\n") + "\n"
         out_mods.append(EmittedModule { rel_path ← "src/§.fab"(safe_mk), module_key ← safe_mk, source ← src })

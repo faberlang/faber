@@ -1,0 +1,215 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end CLI verification for the unified call lowerer (Issue #741).
+# Uses the native CLIF `charon-import` binary (overridable via `CHARON_IMPORT_BIN`)
+# to verify through the live CLI entry point:
+#   - `core::fmt` lowering (`fmt_mov`, `fmt_display_types`, `fmt_hex_variants`,
+#     `fmt_debug_values`, `write_hex_padded`, `writeln_hex_braces`, `emit_ptx_snippet`,
+#     and left-to-right `fmt_eval_order`)
+#   - `core::fmt` fail-closed refusals (`bad_custom_display`, `bad_format_spec_center`,
+#     `bad_format_spec_prec`)
+#   - `Result` / `Option` `?` propagation (`res_chain`, `opt_chain`) and exact CLIF parity
+#   - Cross-type `?` residual refusal (`res_convert_unsupported`)
+#   - Nondeterministic `HashMap` / `HashSet` iteration refusals (`neg_hash_map_iter`,
+#     `neg_hash_set_iter`)
+#   - `#430` strict scalar `controls` refusal preservation.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 }) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command: §"(argv.join(" "))
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn require_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn expect_translate_ok(string bin, list<string> args, string dest, string label) → void ⇥ string {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≢ 0 {
+        throw "§ translate failed (exit §):\nstdout: §\nstderr: §"(label, res.status, res.stdout, res.stderr)
+    }
+
+    let json doc ← json_codec.parse(res.stdout.trim())
+    let value obj ← doc ↦ value
+    require_true(value.get(obj, "ok") ↦ bool ⊥ false, label + " ok")
+    require_true(value.get(obj, "verified") ↦ bool ⊥ false, label + " verified")
+}
+
+fn expect_refused(string bin, list<string> args, string dest, string expected_reason, string label) → void ⇥ string {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≡ 0 {
+        throw "§ unexpectedly succeeded:\nstdout: §"(label, res.stdout)
+    }
+
+    require_true(¬ fs.exists(dest), label + " left no partial dest")
+    let json doc ← json_codec.parse(res.stderr.trim())
+    let value obj ← doc ↦ value
+    let string got ← value.get(obj, "reason") ↦ string ⊥ ""
+    require_true(got ≡ expected_reason, "§ expected reason `§`, got `§`"(label, expected_reason, got))
+}
+
+fn cleanup_temp(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn resolve_bin(string work_dir) → string ⇥ string {
+    let string env_bin ← process.read_env("CHARON_IMPORT_BIN") ⁇ ""
+
+    if env_bin.length() ≻ 0 {
+        return env_bin
+    }
+
+    let string bin_dir ← fs.join([work_dir, "bin"])
+
+    do {
+        fs.create_dir(bin_dir)
+    }
+    catch err {
+        throw "failed to create bin dir: §"(err)
+    }
+
+    let RunResult built ← run_cmd(["faber", "build", "--target", "clif", "--out-dir", bin_dir, "tools/charon-import/src/main.fab"])
+
+    if built.status ≢ 0 {
+        throw "failed to build native charon-import:\n§"(built.stderr)
+    }
+
+    return fs.join([bin_dir, "charon-import"])
+}
+
+fn run_parity_driver(string driver_path, string source, string expected, string label) → void ⇥ string {
+    do {
+        fs.write_file(driver_path, source)
+    }
+    catch err {
+        throw "failed to write driver §: §"(driver_path, err)
+    }
+
+    let RunResult res ← run_cmd(["fsh", driver_path])
+
+    if res.status ≢ 0 {
+        throw "§ CLIF run failed (exit §): §"(label, res.status, res.stderr)
+    }
+
+    let string got ← res.stdout.trim()
+    require_true(got ≡ expected, "§ parity expected `§`, got `§`"(label, expected, got))
+}
+
+fn main_run() → void ⇥ string {
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-741-test-§"(process.pid())])
+    cleanup_temp(work_dir)
+
+    do {
+        fs.create_dir(work_dir)
+    }
+    catch err {
+        throw "failed to create work dir: §"(err)
+    }
+
+    do {
+        let string bin ← resolve_bin(work_dir)
+        let string fmt_llbc ← "fixtures/charon/fmt_write/fmt_write.llbc.json"
+        let string try_llbc ← "fixtures/charon/control_flow/try_chain.llbc.json"
+        let string hash_llbc ← "fixtures/charon/iter_closures/neg_indirect_hash.llbc.json"
+        let string ctrl_llbc ← "fixtures/charon/controls/controls.llbc.json"
+
+        # 1. Positive `core::fmt` lowering through live CLI
+        expect_translate_ok(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::fmt_mov", "--profile", "unified"], fs.join([work_dir, "fmt_mov"]), "fmt_mov")
+        expect_translate_ok(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::fmt_display_types", "--profile", "unified"], fs.join([work_dir, "fmt_display_types"]), "fmt_display_types")
+        expect_translate_ok(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::fmt_hex_variants", "--profile", "unified"], fs.join([work_dir, "fmt_hex_variants"]), "fmt_hex_variants")
+        expect_translate_ok(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::fmt_debug_values", "--profile", "unified"], fs.join([work_dir, "fmt_debug_values"]), "fmt_debug_values")
+        expect_translate_ok(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::write_hex_padded", "--profile", "unified"], fs.join([work_dir, "write_hex_padded"]), "write_hex_padded")
+        expect_translate_ok(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::writeln_hex_braces", "--profile", "unified"], fs.join([work_dir, "writeln_hex_braces"]), "writeln_hex_braces")
+        expect_translate_ok(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::emit_ptx_snippet", "--profile", "unified"], fs.join([work_dir, "emit_ptx_snippet"]), "emit_ptx_snippet")
+        expect_translate_ok(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::fmt_eval_order", "--profile", "unified"], fs.join([work_dir, "fmt_eval_order"]), "fmt_eval_order")
+
+        # 2. Negative `core::fmt` fail-closed refusals
+        expect_refused(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::bad_custom_display", "--profile", "unified"], fs.join([work_dir, "bad_display"]), "unsupported_custom_formatter", "bad_custom_display")
+        expect_refused(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::bad_format_spec_center", "--profile", "unified"], fs.join([work_dir, "bad_center"]), "unsupported_format_spec", "bad_format_spec_center")
+        expect_refused(bin, ["--input", fmt_llbc, "--root", "charon_fmt_write_fixture::bad_format_spec_prec", "--profile", "unified"], fs.join([work_dir, "bad_prec"]), "unsupported_format_spec", "bad_format_spec_prec")
+
+        # 3. `?` propagation (`Result` / `Option`) + cross-type residual refusal
+        expect_translate_ok(bin, ["--input", try_llbc, "--root", "charon_control_flow_fixture::res_chain", "--profile", "unified"], fs.join([work_dir, "res_chain"]), "res_chain")
+        expect_translate_ok(bin, ["--input", try_llbc, "--root", "charon_control_flow_fixture::opt_chain", "--profile", "unified"], fs.join([work_dir, "opt_chain"]), "opt_chain")
+        expect_refused(bin, ["--input", try_llbc, "--root", "charon_control_flow_fixture::res_convert_unsupported", "--profile", "unified"], fs.join([work_dir, "res_conv"]), "unsupported_try_residual", "res_convert_unsupported")
+
+        # 4. Nondeterministic HashMap/HashSet iteration refusals
+        expect_refused(bin, ["--input", hash_llbc, "--root", "charon_iter_closures_fixture::neg_hash_map_iter", "--profile", "unified"], fs.join([work_dir, "neg_hmap"]), "nondeterministic_iteration_forbidden", "neg_hash_map_iter")
+        expect_refused(bin, ["--input", hash_llbc, "--root", "charon_iter_closures_fixture::neg_hash_set_iter", "--profile", "unified"], fs.join([work_dir, "neg_hset"]), "nondeterministic_iteration_forbidden", "neg_hash_set_iter")
+
+        # 5. Preserve `#430` strict scalar `controls` refusal
+        expect_refused(bin, ["--input", ctrl_llbc, "--root", "charon_controls_fixture::wrapping_add_u32", "--mode", "strict"], fs.join([work_dir, "ctrl_wrap"]), "opaque_foreign_call", "controls_strict_wrapping_add")
+
+        # 6. CLIF runtime parity across `fmt_write` (including left-to-right eval order) & `?` chains
+        let string drv_src ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./fmt_mov/src/generated" let fm↵import from "./fmt_hex_variants/src/generated" let fh↵import from "./fmt_debug_values/src/generated" let fd↵import from "./write_hex_padded/src/lib" let whp↵import from "./writeln_hex_braces/src/lib" let whb↵import from "./emit_ptx_snippet/src/lib" let ptx↵import from "./fmt_eval_order/src/lib" let eo↵import from "./res_chain/src/lib" let rc↵import from "./res_chain/src/types" let rt↵import from "./opt_chain/src/lib" let oc↵↵fn show_res(rt.Result_i64_ErrCode r) → string {↵    match r {↵        case rt.Result_i64_ErrCode.Ok let v { return "Ok(§)"(v) }↵        case rt.Result_i64_ErrCode.Err let e {↵            match e {↵                case rt.ErrCode.Neg { return "Err(Neg)" }↵                case rt.ErrCode.Zero { return "Err(Zero)" }↵                case rt.ErrCode.Big { return "Err(Big)" }↵            }↵        }↵    }↵}↵↵fn show_opt(i64 ∪ none o) → string {↵    if o ≢ null { return "Some(§)"(o) }↵    return "None"↵}↵↵main {↵    console.out ⇇ "fm=§\n"(fm.fmt_mov(7, -42))↵    console.out ⇇ "fh=§\n"(fh.fmt_hex_variants(48879, 42))↵    console.out ⇇ "fd=§\n"(fd.fmt_debug_values("a\"b\nc", "hi", -5, true, 10))↵    mut string b1 ← ""↵    whp.write_hex_padded(mut b1, 0x1a2b)↵    console.out ⇇ "whp=§\n"(b1)↵    mut string b2 ← ""↵    whb.writeln_hex_braces(mut b2, 0xab, 0xcd)↵    console.out ⇇ "whb=§"(b2)↵    mut string b3 ← ""↵    ptx.emit_ptx_snippet(mut b3, "L0", 2, 0x42)↵    console.out ⇇ "ptx=§"(b3)↵    mut string log ← ""↵    let string e ← eo.fmt_eval_order(mut log, 3, 7)↵    console.out ⇇ "eo=§ log=§\n"(e, log)↵    console.out ⇇ "rc=§,§,§,§\n"(show_res(rc.res_chain(-1)), show_res(rc.res_chain(0)), show_res(rc.res_chain(5)), show_res(rc.res_chain(60)))↵    console.out ⇇ "oc=§,§,§,§\n"(show_opt(oc.opt_chain(-1)), show_opt(oc.opt_chain(0)), show_opt(oc.opt_chain(5)), show_opt(oc.opt_chain(60)))↵}↵»
+        let string expected ← "fm=mov.u32 %r7, -42;\nfh=beef BEEF 0042\nfd=\"a\\\"b\\nc\" \"hi\" -5 true '\\n'\nwhp=0x00001a2b\nwhb=0xAB (00cd) {braces}\nptx=L0: {\n  mov.u32 %r2, 0x00000042; // \"L0\"\n}\neo=4:8 log=[3][7]\nrc=Err(Neg),Err(Zero),Ok(27),Err(Big)\noc=None,Some(36),Some(256),None"
+        run_parity_driver(fs.join([work_dir, "driver.fab"]), drv_src, expected, "unified_calls_parity")
+        cleanup_temp(work_dir)
+    }
+    catch err {
+        cleanup_temp(work_dir)
+        throw err
+    }
+}
+
+main {
+    do {
+        main_run()
+        console.out ⇇ "unified_calls_test: PASS\n"
+    }
+    catch err {
+        console.warn_line("unified_calls_test: FAIL: §"(err))
+        process.exit_process(1)
+    }
+}
