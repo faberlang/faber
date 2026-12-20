@@ -1,6 +1,7 @@
 //! Unit tests for the opt-in v1 IR cache exact-hit driver helpers.
 
 use super::*;
+use faber_cli::package::ir_cache_control::ir_cache_requested_value;
 
 #[test]
 fn env_opt_in_parses_truthy_and_falsy_values() {
@@ -157,8 +158,13 @@ fn diamond_with_norma_console_publishes_and_serves_hit() {
     )
     .unwrap();
     finalize_initial_snapshot(&mut capture, pre.as_ref(), PackageRouteKind::Emit, &caps);
-    let published =
-        publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture);
+    let published = publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    );
     assert!(
         published.is_ok(),
         "expected cold publish to succeed: {:?}",
@@ -250,9 +256,14 @@ fn publish_rejects_tampered_module_bytes_after_prepare() {
     bytes.push(b' ');
     std::fs::write(&doc_path, &bytes).unwrap();
 
-    let err =
-        publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
-            .expect_err("tampered module bytes must be rejected");
+    let err = publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    )
+    .expect_err("tampered module bytes must be rejected");
     assert!(
         err.contains("length mismatch") || err.contains("digest mismatch"),
         "{err}"
@@ -279,9 +290,14 @@ fn publish_rejects_symlinked_module_document_after_prepare() {
     std::os::unix::fs::symlink(&outside, &link_tmp).unwrap();
     std::fs::rename(&link_tmp, &doc_path).unwrap();
 
-    let err =
-        publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
-            .expect_err("symlinked module document must be rejected");
+    let err = publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    )
+    .expect_err("symlinked module document must be rejected");
     assert!(err.contains("symlink"), "{err}");
     assert!(!cache_store_root(&pkg).exists());
 }
@@ -297,9 +313,14 @@ fn publish_rejects_missing_expected_digest() {
     finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
     capture.modules[0].expected_digest = None;
 
-    let err =
-        publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
-            .expect_err("missing pre-plugin digest must be rejected");
+    let err = publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    )
+    .expect_err("missing pre-plugin digest must be rejected");
     assert!(err.contains("missing pre-plugin payload digest"), "{err}");
     assert!(!cache_store_root(&pkg).exists());
 }
@@ -576,8 +597,14 @@ fn try_serve_exact_hit_checks_metadata_before_reading_module_blobs() {
 
     let (temp, pre, mut capture, caps) = prepare_simple_pkg(&pkg, None);
     finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
-    publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
-        .expect("cold publish succeeds");
+    publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    )
+    .expect("cold publish succeeds");
 
     // Corrupt the cached module blob (NOT the admission record blob).
     let store = GenerationStore::new(cache_store_root(&pkg));
@@ -750,9 +777,14 @@ fn warning_bearing_driver_differential_locales_deny_warnings_and_fail_closed() {
         "warning-bearing cold capture must attach DiagnosticReplayRecord"
     );
     finalize_initial_snapshot(&mut capture, pre.as_ref(), PackageRouteKind::Emit, &caps);
-    let published =
-        publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
-            .expect("warning-bearing publish should succeed with replay record");
+    let published = publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    )
+    .expect("warning-bearing publish should succeed with replay record");
 
     // 1. Warm exact hit renders pack-less plain warnings identically to clean.
     let ctx = ExactHitContext {
@@ -844,6 +876,7 @@ fn warning_bearing_driver_differential_locales_deny_warnings_and_fail_closed() {
             PackageRouteKind::Emit,
             &caps,
             &err_capture,
+            CacheControlMode::Enabled,
         )
         .is_err()
     );
@@ -859,6 +892,7 @@ fn warning_bearing_driver_differential_locales_deny_warnings_and_fail_closed() {
             PackageRouteKind::Emit,
             &caps,
             &no_replay_capture,
+            CacheControlMode::Enabled,
         )
         .is_err()
     );
@@ -1011,8 +1045,13 @@ fn exact_hit_reuses_across_identical_homes_and_invalidates_on_change_or_collisio
 
     let (temp, pre, mut capture, caps) = prepare_simple_pkg(&pkg, Some(&home_a));
     finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
-    let published =
-        publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture);
+    let published = publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    );
     assert!(
         published.is_ok(),
         "expected publish under home_a: {:?}",
@@ -1157,8 +1196,14 @@ fn comptime_reads_fail_closed_gates_and_invalidation_plan() {
     )
     .unwrap();
     finalize_initial_snapshot(&mut capture, pre.as_ref(), PackageRouteKind::Emit, &caps);
-    publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
-        .expect("comptime chain publish should succeed");
+    publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    )
+    .expect("comptime chain publish should succeed");
 
     let store = GenerationStore::new(cache_store_root(&pkg));
     let pinned = store.open_pinned_generation().unwrap().unwrap();
@@ -1358,8 +1403,14 @@ fn template_deps_driver_persists_verifies_and_fails_closed_on_corruption() {
         capture.warning_count
     );
     finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
-    publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
-        .expect("publish with template deps");
+    publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    )
+    .expect("publish with template deps");
 
     let ctx = ExactHitContext {
         input: pkg_str,
@@ -1555,8 +1606,14 @@ fn device_demand_driver_persists_hits_and_fails_closed_on_policy_and_corruption(
     assert!(demand.verify_digest());
 
     finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
-    publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
-        .expect("publish with device demand");
+    publish_after_cold_prepare_checked(
+        temp.path(),
+        PackageRouteKind::Emit,
+        &caps,
+        &capture,
+        CacheControlMode::Enabled,
+    )
+    .expect("publish with device demand");
 
     let ctx = ExactHitContext {
         input: pkg_str,

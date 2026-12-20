@@ -61,6 +61,7 @@ mod go_run_test;
 mod hir_inspect_test;
 #[cfg(feature = "run")]
 mod init_cold_start_test;
+mod ir_cache_bypass_test;
 mod ir_cache_check_test;
 mod ir_cache_comptime_reads_test;
 mod ir_cache_exact_hit_test;

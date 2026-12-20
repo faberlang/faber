@@ -113,9 +113,12 @@ pub(super) struct RunMetadata {
 /// Standard reporting macros may panic on a failed output stream write. The package analysis
 /// adapter can resume a worker panic, and device-dispatcher opening is outside proba's runner
 /// unwind catcher; this entry point does not intercept either.
-pub(super) fn cmd_test(args: &TestArgs) {
+pub(super) fn cmd_test(
+    args: &TestArgs,
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) {
     #[cfg(feature = "hir-fhir")]
-    install_test_ir_cache(args);
+    install_test_ir_cache(args, ir_cache_mode);
     #[cfg(feature = "device-runtime")]
     {
         faber_cli::device_cli::test_cmd::cmd_test(args);
@@ -128,9 +131,13 @@ pub(super) fn cmd_test(args: &TestArgs) {
 }
 
 #[cfg(feature = "hir-fhir")]
-fn install_test_ir_cache(args: &TestArgs) {
+fn install_test_ir_cache(
+    args: &TestArgs,
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) {
     let input_path = package::absolutize_path(&args.path);
-    let Some(cache_mode) = super::test_ir_cache::test_cache_mode(args, &input_path) else {
+    let Some(cache_mode) = super::test_ir_cache::test_cache_mode(ir_cache_mode, args, &input_path)
+    else {
         return;
     };
     super::phase_counts::begin_from_env("test", "clif");

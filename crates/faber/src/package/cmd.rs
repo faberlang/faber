@@ -281,6 +281,7 @@ pub fn cmd_build(
     safe: bool,
     deterministic: bool,
     no_package: bool,
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) {
     let setup = resolve_build_setup(&command, no_package);
     let (config, locale_pack) = resolve_build_config(&command, &setup, safe, deterministic);
@@ -292,6 +293,7 @@ pub fn cmd_build(
         target: setup.target,
         is_package: setup.is_package,
         postprocess: BuildPostprocess { format, linter },
+        ir_cache_mode,
     };
 
     if let Some(route) = package_build_route(context.is_package, context.target) {
@@ -322,7 +324,13 @@ pub fn cmd_build(
         crate::library::configure_embedded_library_home_if_unset();
     }
     let result = if context.is_package {
-        package_compile_result(&config, context.input_path, context.target, &[])
+        package_compile_result(
+            &config,
+            context.input_path,
+            context.target,
+            &[],
+            context.ir_cache_mode,
+        )
     } else {
         let compiler = radix::module::Compiler::new(config.clone());
         let compile_path = |path: &Path| {
@@ -596,6 +604,7 @@ struct BuildContext<'a> {
     target: Target,
     is_package: bool,
     postprocess: BuildPostprocess,
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 }
 
 /// Postprocessing requests carried by a build route.
@@ -2134,10 +2143,16 @@ pub(super) fn package_compile_result(
     input_path: &Path,
     target: Target,
     argumenta: &[String],
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> CompileResult {
     #[cfg(feature = "mir-clif")]
     if target == Target::MirClif {
-        return super::clif_build::compile_package_clif(config, input_path, argumenta);
+        return super::clif_build::compile_package_clif(
+            config,
+            input_path,
+            argumenta,
+            ir_cache_mode,
+        );
     }
     if let Some(result) = compile_wasm_result(config, input_path, target, true) {
         return result;
@@ -2207,7 +2222,7 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
             };
         }
     };
-    package_compile_result(&config, &path, Target::MirClif, &[])
+    package_compile_result(&config, &path, Target::MirClif, &[], None)
 }
 
 /// Emit Metal Shading Language source from a package entry and its linked imports.
@@ -2333,7 +2348,7 @@ pub fn compile_package_input(
     );
     // The package emitter owns built-in routing, including the Clif object lane.
     (
-        package_compile_result(&config, &path, target, &[]),
+        package_compile_result(&config, &path, target, &[], None),
         locale_pack,
     )
 }

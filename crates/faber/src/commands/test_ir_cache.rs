@@ -44,23 +44,25 @@ use super::emitter_package::{
 };
 use super::emitter_plugin::{Capabilities, Tier, bundle};
 use super::ir_cache_driver::{
-    TransportReuseSession, active_cache_mode_from_env,
-    capture_diagnostic_replay_record_for_diagnostics, observed_imports_from_fingerprint,
-    package_identity, pre_prepare_inputs_match, prescan_library_imports,
-    replay_diagnostic_list_from_pinned, resolve_norma_identity, test_cache_store_root,
+    TransportReuseSession, capture_diagnostic_replay_record_for_diagnostics,
+    observed_imports_from_fingerprint, package_identity, pre_prepare_inputs_match,
+    prescan_library_imports, replay_diagnostic_list_from_pinned, resolve_norma_identity,
+    test_cache_store_root,
 };
 use super::phase_counts;
 use faber_cli::package;
 
 /// Resolve whether this `faber test` invocation should enter the opt-in IR cache preflight seam.
 ///
-/// Returns `None` when `FABER_IR_CACHE` is disabled or when the invocation is standalone
-/// (`--no-package`, manifestless directory, or explicit standalone file input).
+/// Consumes the dispatch-resolved `cache_mode` and returns `None` when disabled or when the
+/// invocation is standalone (`--no-package`, manifestless directory, or explicit standalone file
+/// input).
 pub(super) fn test_cache_mode(
+    cache_mode: Option<CacheControlMode>,
     args: &crate::cli::TestArgs,
     input_path: &Path,
 ) -> Option<CacheControlMode> {
-    let env_mode = active_cache_mode_from_env()?;
+    let mode = cache_mode?;
     if args.routing.no_package {
         return None;
     }
@@ -76,10 +78,7 @@ pub(super) fn test_cache_mode(
     if spec.explicit_file_input {
         return None;
     }
-    if args.no_ir_cache {
-        return Some(CacheControlMode::Bypass);
-    }
-    Some(env_mode)
+    Some(mode)
 }
 
 /// Run package test analysis through the opt-in `<pkg>/target/faber/ir/v1/test/` preflight cache.

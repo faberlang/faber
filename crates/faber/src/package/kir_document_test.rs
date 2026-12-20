@@ -14,7 +14,7 @@ use radix::program::ir_cache::{
     STORE_RELATIVE_ROOT, SUPPORTED_KIR_PROFILES, StorageBudget, StoreFaultPolicy,
 };
 
-use super::{emit_documents, emit_documents_with_cache_mode, resolve_cache_mode_from_values};
+use super::{emit_documents, emit_documents_with_cache_mode};
 
 const HELPER_SOURCE_V1: &str =
     "@ public\nfn shared_scale(f32 hi) \u{2192} f32 \u{2234} (hi * hi) / hi\n";
@@ -136,39 +136,6 @@ fn decode_and_assert_profile(doc: &str, profile: &str) {
 
 fn store_root(pkg_root: &Path) -> std::path::PathBuf {
     pkg_root.join(STORE_RELATIVE_ROOT)
-}
-
-#[test]
-fn cache_mode_env_parsing_respects_opt_in_and_bypass() {
-    for off in [
-        None,
-        Some(""),
-        Some("0"),
-        Some("false"),
-        Some("no"),
-        Some("off"),
-    ] {
-        assert_eq!(resolve_cache_mode_from_values(off, None), None);
-        assert_eq!(resolve_cache_mode_from_values(off, Some("1")), None);
-    }
-    for on in [Some("1"), Some("true"), Some(" YES "), Some("On")] {
-        assert_eq!(
-            resolve_cache_mode_from_values(on, None),
-            Some(CacheControlMode::Enabled)
-        );
-        assert_eq!(
-            resolve_cache_mode_from_values(on, Some("0")),
-            Some(CacheControlMode::Enabled)
-        );
-        assert_eq!(
-            resolve_cache_mode_from_values(on, Some("1")),
-            Some(CacheControlMode::Bypass)
-        );
-        assert_eq!(
-            resolve_cache_mode_from_values(on, Some(" TRUE ")),
-            Some(CacheControlMode::Bypass)
-        );
-    }
 }
 
 #[test]

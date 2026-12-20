@@ -48,6 +48,7 @@ mod imp {
         args: &crate::cli::EmitArgs,
         diagnostic_policy: &DiagnosticPolicy,
         kernel: KernelPolicy,
+        cache_mode: Option<CacheControlMode>,
     ) {
         if args.kir_target.is_some()
             || args.format
@@ -87,7 +88,7 @@ mod imp {
             cmd_refresh_portable_lir_cache(args, path, diagnostic_policy, kernel);
             return;
         }
-        cmd_emit_portable_lir_document(args, diagnostic_policy, kernel);
+        cmd_emit_portable_lir_document(args, diagnostic_policy, kernel, cache_mode);
     }
 
     fn build_lir_config(
@@ -127,6 +128,7 @@ mod imp {
         args: &crate::cli::EmitArgs,
         diagnostic_policy: &DiagnosticPolicy,
         kernel: KernelPolicy,
+        cache_mode: Option<CacheControlMode>,
     ) {
         super::super::configure_embedded_library_fallback_if_needed(true);
         let (name, source) = super::super::read_source(&args.input);
@@ -136,7 +138,6 @@ mod imp {
             .filter(|s| s.as_str() != "-")
             .map(Path::new);
         let config = build_lir_config(args, path, diagnostic_policy, kernel);
-        let cache_mode = ir_cache_driver::active_cache_mode_from_env();
         let emitted = if let Some(file_path) = path {
             let route = if has_stamped_lir_cache(&source) {
                 HostLirRoute::Portable
@@ -854,6 +855,7 @@ mod imp {
         _args: &crate::cli::EmitArgs,
         _diagnostic_policy: &DiagnosticPolicy,
         _kernel: KernelPolicy,
+        _cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
     ) {
         eprintln!("error: `emit --target lir` requires the `lir` feature");
         exit_status::exit_unavailable();
