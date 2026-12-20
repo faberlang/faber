@@ -127,6 +127,28 @@ pub(super) fn audit_cache(package_root: &Path) -> CacheDoctorReport {
         }
     }
 
+    let mut ancestor = package_root.to_path_buf();
+    for component in STORE_V2_RELATIVE_ROOT.split('/') {
+        ancestor.push(component);
+        if component == "v2" {
+            break;
+        }
+        match fs::symlink_metadata(&ancestor) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                report.root_unsafe = true;
+                report.push(
+                    DoctorSeverity::Error,
+                    "root",
+                    Some(&ancestor),
+                    "refusing symlink in v2 cache ancestor path".to_owned(),
+                );
+                report.finalize();
+                return report;
+            }
+            Ok(_) | Err(_) => {}
+        }
+    }
+
     let root_meta = match fs::symlink_metadata(&v2_root) {
         Ok(meta) => meta,
         Err(err) if err.kind() == ErrorKind::NotFound => {
@@ -179,6 +201,19 @@ pub(super) fn audit_cache(package_root: &Path) -> CacheDoctorReport {
             return report;
         }
     };
+    if let Ok(canonical_pkg) = fs::canonicalize(package_root)
+        && !canonical_root.starts_with(&canonical_pkg)
+    {
+        report.root_unsafe = true;
+        report.push(
+            DoctorSeverity::Error,
+            "root",
+            Some(&v2_root),
+            "v2 cache root escapes canonical package root".to_owned(),
+        );
+        report.finalize();
+        return report;
+    }
     report.exists = true;
 
     if let Err(err) = fs::read_dir(&v2_root) {
@@ -311,7 +346,15 @@ fn check_lock_status(
     detail: Option<String>,
 ) {
     match status {
-        V2LockContentionStatus::Missing | V2LockContentionStatus::Available => {}
+        V2LockContentionStatus::Available => {}
+        V2LockContentionStatus::Missing => {
+            report.push(
+                DoctorSeverity::Warning,
+                "locks",
+                None,
+                format!("{name} is missing inside existing v2 cache root"),
+            );
+        }
         V2LockContentionStatus::Contended => {
             report.push(
                 DoctorSeverity::Info,

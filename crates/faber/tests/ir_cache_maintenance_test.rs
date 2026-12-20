@@ -826,6 +826,77 @@ fn warm_hit_routes_perform_zero_cache_writes_even_on_read_only_v2_store() {
 }
 
 #[test]
+fn cache_gc_cli_evicts_unreferenced_generations_and_reports_savings() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin_dir = dir.path().join("bin");
+    let pkg = dir.path().join("pkg");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    write_minimal_package(&pkg);
+
+    let root = cache_root(&pkg);
+    let store = V2Store::new(&root);
+    let pkg_id = PackageInstanceId::new("gc_cli_demo", "0.1.0", "root").unwrap();
+    let profile = TierProfile {
+        schema_version: 1,
+        provider_carriage: ProviderCarriageMode::IncludeCarried,
+        policy: TierPolicy::Hir {
+            host_float_widen: false,
+            init_mode: HirInitMode::Eager,
+        },
+    };
+    for seed in 1u8..=3u8 {
+        let payload = vec![seed; 4096];
+        let (digest, _) = store
+            .publish_blob_bytes(&payload, PayloadEncoding::Text)
+            .unwrap();
+        let module = LogicalModuleId::new(pkg_id.clone(), "src/main.fab").unwrap();
+        let record = ModuleArtifactRecord {
+            module: module.clone(),
+            display_name: Some("src/main.fab".to_owned()),
+            tier: ArtifactTier::Hir,
+            profile: profile.clone(),
+            derivation_key: DerivationKey::parse("k", Sha256Hex::of_bytes(&[seed]).as_str())
+                .unwrap(),
+            payload_digest: digest,
+            metadata_digest: None,
+        };
+        let manifest = GenerationManifest::build(
+            pkg_id.clone(),
+            EntryMetadata {
+                entry_module: Some(module),
+                edition: "balbus".to_owned(),
+                package_kind: Some("bin".to_owned()),
+            },
+            Sha256Hex::of_bytes(&[seed]),
+            vec![record],
+            Vec::new(),
+        )
+        .unwrap();
+        store
+            .commit_generation_for(&V2HeadRoute::wasm_build(), &manifest)
+            .unwrap();
+    }
+
+    let before = store.measure_bytes_if_exists().unwrap();
+    let gc = faber_cmd(&plugin_dir)
+        .env(INTERNAL_MAX_BYTES_ENV, "1")
+        .args(["cache", "gc", "--json"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(
+        gc.status.success(),
+        "cache gc failed: {}",
+        String::from_utf8_lossy(&gc.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&gc.stdout).unwrap();
+    assert_eq!(json["status"], "completed");
+    assert_eq!(json["bytes_before"].as_u64().unwrap(), before);
+    assert!(json["bytes_after"].as_u64().unwrap() < before);
+    assert!(json["generations_removed"].as_u64().unwrap() >= 2);
+}
+
+#[test]
 fn opportunistic_gc_keeps_store_bounded_and_fails_open_on_readonly_root() {
     let dir = tempfile::tempdir().unwrap();
     let root = cache_root(dir.path());

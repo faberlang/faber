@@ -301,3 +301,41 @@ fn doctor_detects_corrupt_blob_bad_head_orphan_stage_and_bad_budget() {
         report.findings
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn doctor_flags_missing_lockfiles_and_symlinked_ancestor_dirs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = tmp.path().join("pkg");
+    let store_root = pkg.join(STORE_V2_RELATIVE_ROOT);
+    fs::create_dir_all(&store_root).unwrap();
+
+    let missing_locks = audit_cache(&pkg);
+    assert!(missing_locks.exists);
+    assert!(
+        missing_locks
+            .findings
+            .iter()
+            .any(|f| f.area == "locks" && f.severity == DoctorSeverity::Warning),
+        "expected missing lock warning: {:?}",
+        missing_locks.findings
+    );
+
+    let sym_pkg = tmp.path().join("sym-pkg");
+    let outside = tmp.path().join("outside-ir");
+    fs::create_dir_all(outside.join("v2")).unwrap();
+    fs::create_dir_all(sym_pkg.join("target/faber")).unwrap();
+    std::os::unix::fs::symlink(&outside, sym_pkg.join("target/faber/ir")).unwrap();
+
+    let sym_report = audit_cache(&sym_pkg);
+    assert!(sym_report.root_unsafe);
+    assert!(!sym_report.healthy);
+    assert!(
+        sym_report
+            .findings
+            .iter()
+            .any(|f| f.area == "root" && f.severity == DoctorSeverity::Error),
+        "expected symlinked ancestor error: {:?}",
+        sym_report.findings
+    );
+}
