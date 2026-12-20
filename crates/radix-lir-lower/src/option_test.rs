@@ -93,7 +93,7 @@ fn assert_decoded_scalar_parity(
     let checked = validate(&decoded).expect("decoded LIR validates");
 
     let mut noop = NoopHost;
-    let out = run(&checked, FuncId(0), &[], &mut noop).expect("oracle run");
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut noop).expect("oracle run");
     assert_eq!(out, Outcome::Returned(vec![expected]));
     assert!(
         scalar_matches_clif(clif_val, &expected),
@@ -447,7 +447,7 @@ fn option_unwrap_none_traps_program_logic() {
     let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode");
     let checked = validate(&decoded).expect("validate");
     let mut noop = NoopHost;
-    let out = run(&checked, FuncId(0), &[], &mut noop).expect("oracle run");
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut noop).expect("oracle run");
     assert!(
         matches!(
             out,
@@ -660,7 +660,7 @@ fn option_coalesce_scalar_nil_and_short_circuit_parity() {
             let checked = validate(&decoded).expect("decoded LIR validates");
             let mut noop = NoopHost;
             assert_eq!(
-                run(&checked, FuncId(0), &[], &mut noop).expect("oracle run"),
+                run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut noop).expect("oracle run"),
                 Outcome::Returned(vec![Scalar::I64(expected)])
             );
 

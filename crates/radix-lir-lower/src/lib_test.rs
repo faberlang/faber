@@ -101,7 +101,7 @@ fn lowers_trapping_add_and_executes_on_oracle() {
         run(
             &lir_output,
             FuncId(0),
-            &[Scalar::I64(20), Scalar::I64(22)],
+            &[Scalar::Ptr(0), Scalar::I64(20), Scalar::I64(22)],
             &mut host
         )
         .expect("oracle run"),
@@ -111,7 +111,7 @@ fn lowers_trapping_add_and_executes_on_oracle() {
         run(
             &lir_output,
             FuncId(0),
-            &[Scalar::I64(i64::MAX), Scalar::I64(1)],
+            &[Scalar::Ptr(0), Scalar::I64(i64::MAX), Scalar::I64(1)],
             &mut host
         )
         .expect("oracle trap"),
@@ -197,11 +197,23 @@ fn trapping_neg_traps_on_i64_min_and_saturating_mul_is_refused() {
     let lir_output = validate(&lir).expect("valid neg lir");
     let mut host = NoopHost;
     assert_eq!(
-        run(&lir_output, FuncId(0), &[Scalar::I64(5)], &mut host).expect("neg 5"),
+        run(
+            &lir_output,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(5)],
+            &mut host
+        )
+        .expect("neg 5"),
         Outcome::Returned(vec![Scalar::I64(-5)])
     );
     assert_eq!(
-        run(&lir_output, FuncId(0), &[Scalar::I64(i64::MIN)], &mut host).expect("neg MIN"),
+        run(
+            &lir_output,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(i64::MIN)],
+            &mut host
+        )
+        .expect("neg MIN"),
         Outcome::Trapped {
             kind: TrapKind::StoreOverflow,
             site: 0,
@@ -290,7 +302,7 @@ fn trapping_neg_traps_on_i64_min_and_saturating_mul_is_refused() {
         run(
             &checked,
             FuncId(0),
-            &[Scalar::I32(100_000), Scalar::I32(100_000)],
+            &[Scalar::Ptr(0), Scalar::I32(100_000), Scalar::I32(100_000)],
             &mut host
         )
         .expect("sat mul"),
@@ -547,9 +559,13 @@ fn run_shift(
     let mut host = NoopHost;
     for (value, count, expected) in cases {
         assert_eq!(
-            run(&checked, FuncId(0), &[*value, *count], &mut host).unwrap_or_else(|err| panic!(
-                "oracle run failed for {value:?}, {count:?}: {err:?}"
-            )),
+            run(
+                &checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), *value, *count],
+                &mut host
+            )
+            .unwrap_or_else(|err| panic!("oracle run failed for {value:?}, {count:?}: {err:?}")),
             *expected,
             "unexpected outcome for {op:?}({value:?}, {count:?})"
         );
@@ -641,9 +657,13 @@ fn widening_shr() {
         ),
     ] {
         assert_eq!(
-            run(&signed_checked, FuncId(0), &[value, count], &mut host).unwrap_or_else(
-                |err| panic!("oracle run failed for {value:?}, {count:?}: {err:?}")
-            ),
+            run(
+                &signed_checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), value, count],
+                &mut host
+            )
+            .unwrap_or_else(|err| panic!("oracle run failed for {value:?}, {count:?}: {err:?}")),
             expected,
             "unexpected signed widening Shr outcome for ({value:?}, {count:?})"
         );
@@ -675,9 +695,13 @@ fn widening_shr() {
         ),
     ] {
         assert_eq!(
-            run(&unsigned_checked, FuncId(0), &[value, count], &mut host).unwrap_or_else(
-                |err| panic!("oracle run failed for {value:?}, {count:?}: {err:?}")
-            ),
+            run(
+                &unsigned_checked,
+                FuncId(0),
+                &[Scalar::Ptr(0), value, count],
+                &mut host
+            )
+            .unwrap_or_else(|err| panic!("oracle run failed for {value:?}, {count:?}: {err:?}")),
             expected,
             "unexpected unsigned widening Shr outcome for ({value:?}, {count:?})"
         );
@@ -768,7 +792,13 @@ fn widening_signed_shl() {
         let checked = validate(&lir).expect("valid shift lir");
         for (value, count, expected) in cases {
             assert_eq!(
-                run(&checked, FuncId(0), &[value, count], &mut NoopHost).unwrap(),
+                run(
+                    &checked,
+                    FuncId(0),
+                    &[Scalar::Ptr(0), value, count],
+                    &mut NoopHost
+                )
+                .unwrap(),
                 expected,
                 "{value:?} << {count:?}"
             );
@@ -1152,14 +1182,26 @@ fn unsigned_neg_respects_trapping_and_saturating_policies() {
     let trap_prog = lower_program(&trap_input).expect("lower trap u64 neg");
     let trap_checked = validate(&trap_prog).expect("valid lir");
     assert_eq!(
-        run(&trap_checked, FuncId(0), &[Scalar::I64(5)], &mut host).expect("trap -u64(5)"),
+        run(
+            &trap_checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(5)],
+            &mut host
+        )
+        .expect("trap -u64(5)"),
         Outcome::Trapped {
             kind: TrapKind::StoreOverflow,
             site: 0,
         }
     );
     assert_eq!(
-        run(&trap_checked, FuncId(0), &[Scalar::I64(0)], &mut host).expect("-u64(0)"),
+        run(
+            &trap_checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(0)],
+            &mut host
+        )
+        .expect("-u64(0)"),
         Outcome::Returned(vec![Scalar::I64(0)])
     );
 
@@ -1171,11 +1213,23 @@ fn unsigned_neg_respects_trapping_and_saturating_policies() {
     let sat_prog = lower_program(&sat_input).expect("lower sat u64 neg");
     let sat_checked = validate(&sat_prog).expect("valid lir");
     assert_eq!(
-        run(&sat_checked, FuncId(0), &[Scalar::I64(5)], &mut host).expect("sat -u64(5)"),
+        run(
+            &sat_checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(5)],
+            &mut host
+        )
+        .expect("sat -u64(5)"),
         Outcome::Returned(vec![Scalar::I64(0)])
     );
     assert_eq!(
-        run(&sat_checked, FuncId(0), &[Scalar::I64(0)], &mut host).expect("sat -u64(0)"),
+        run(
+            &sat_checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(0)],
+            &mut host
+        )
+        .expect("sat -u64(0)"),
         Outcome::Returned(vec![Scalar::I64(0)])
     );
 }
@@ -1200,7 +1254,7 @@ fn signed_min_div_neg_one_respects_trapping_wrapping_and_saturating_policies() {
         run(
             &trap_checked,
             FuncId(0),
-            &[Scalar::I32(i32::MIN), Scalar::I32(-1)],
+            &[Scalar::Ptr(0), Scalar::I32(i32::MIN), Scalar::I32(-1)],
             &mut host
         )
         .expect("trap min / -1"),
@@ -1221,7 +1275,7 @@ fn signed_min_div_neg_one_respects_trapping_wrapping_and_saturating_policies() {
         run(
             &wrap_checked,
             FuncId(0),
-            &[Scalar::I32(i32::MIN), Scalar::I32(-1)],
+            &[Scalar::Ptr(0), Scalar::I32(i32::MIN), Scalar::I32(-1)],
             &mut host
         )
         .expect("wrap min / -1"),
@@ -1239,7 +1293,7 @@ fn signed_min_div_neg_one_respects_trapping_wrapping_and_saturating_policies() {
         run(
             &sat_checked,
             FuncId(0),
-            &[Scalar::I32(i32::MIN), Scalar::I32(-1)],
+            &[Scalar::Ptr(0), Scalar::I32(i32::MIN), Scalar::I32(-1)],
             &mut host
         )
         .expect("sat min / -1"),

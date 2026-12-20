@@ -1183,7 +1183,7 @@ fn assert_parity(types: &TypeTable, program: MirProgram) {
     let mir = ValidatedMir::new(program, ctx).expect("validated mir");
     let lir = lower_program(&mir).expect("lower");
     let lir = validate(&lir).expect("lir validate");
-    let lir_out = run(&lir, FuncId(0), &[], &mut NoopHost).expect("oracle");
+    let lir_out = run(&lir, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
     match lir_out {
         Outcome::Returned(scalars) => {
             if clif_jit::in_trap_child() {
@@ -1380,7 +1380,7 @@ fn assert_returned(types: &TypeTable, program: MirProgram, scalar: Scalar) {
     let lir = lower_program(&mir).expect("lower");
     let lir = validate(&lir).expect("lir validate");
     assert_eq!(
-        run(&lir, FuncId(0), &[], &mut NoopHost).expect("oracle"),
+        run(&lir, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle"),
         Outcome::Returned(vec![scalar])
     );
 }
@@ -1393,7 +1393,7 @@ fn assert_overflow_trap(types: &TypeTable, program: MirProgram) {
     if !clif_jit::in_trap_child() {
         let lir = lower_program(&mir).expect("lower");
         let lir = validate(&lir).expect("lir validate");
-        let lir_out = run(&lir, FuncId(0), &[], &mut NoopHost).expect("oracle");
+        let lir_out = run(&lir, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
         assert!(
             matches!(
                 lir_out,
@@ -1421,7 +1421,7 @@ fn assert_narrow_assign_overflow_trap(types: &TypeTable, program: MirProgram) {
     let mir = ValidatedMir::new(program, ctx).expect("validated mir");
     let lir = lower_program(&mir).expect("lower");
     let lir = validate(&lir).expect("lir validate");
-    let lir_out = run(&lir, FuncId(0), &[], &mut NoopHost).expect("oracle");
+    let lir_out = run(&lir, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
     assert!(
         matches!(
             lir_out,
@@ -1456,7 +1456,8 @@ fn parity_relu_cmp_shl_and_narrow() {
             .expect("validated mir");
         let lir = lower_program(&mir).expect("lower");
         let lir = validate(&lir).expect("lir validate");
-        let Outcome::Returned(scalars) = run(&lir, FuncId(0), &[], &mut NoopHost).expect("oracle")
+        let Outcome::Returned(scalars) =
+            run(&lir, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle")
         else {
             panic!("expected returned f64 for Relu({operand:?})");
         };
@@ -2986,7 +2987,8 @@ fn widening_signed_neg() {
                 stored_slot_ty(&lir.functions[1], SlotId(1)),
                 expected_carrier
             );
-            let lir_out = run(&checked, FuncId(0), &[], &mut NoopHost).expect("oracle");
+            let lir_out =
+                run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
             assert_eq!(lir_out, Outcome::Returned(vec![expected_scalar]));
             let clif_out = clif_jit::eval_value(&mir, &interner, MirFunctionId(0));
             assert!(
@@ -3022,7 +3024,7 @@ fn widening_signed_neg() {
     let lir = lower_program(&mir).expect("lower");
     let checked = validate(&lir).expect("lir validate");
     assert_eq!(stored_slot_ty(&lir.functions[1], SlotId(1)), Ty::I8);
-    let lir_out = run(&checked, FuncId(0), &[], &mut NoopHost).expect("oracle");
+    let lir_out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
     assert!(
         matches!(
             lir_out,
@@ -3183,7 +3185,7 @@ fn parity_widened_binary_arithmetic() {
             expected_carrier,
             "destination slot store width mismatch for {op:?}"
         );
-        let lir_out = run(&checked, FuncId(0), &[], &mut NoopHost).expect("oracle");
+        let lir_out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
         assert_eq!(lir_out, Outcome::Returned(vec![expected]));
         let clif_out = clif_jit::eval_value(&mir, &interner, MirFunctionId(0));
         assert!(
@@ -3281,7 +3283,7 @@ fn parity_widened_binary_arithmetic() {
     let sat_lir = lower_program(&sat_mir).expect("lower");
     let sat_checked = validate(&sat_lir).expect("lir validate");
     assert_eq!(stored_slot_ty(&sat_lir.functions[1], SlotId(2)), Ty::I32);
-    let sat_out = run(&sat_checked, FuncId(0), &[], &mut NoopHost).expect("oracle");
+    let sat_out = run(&sat_checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
     assert_eq!(sat_out, Outcome::Returned(vec![Scalar::I32(i32::MAX)]));
 
     let trap_program = place_bin_program(
@@ -3299,7 +3301,7 @@ fn parity_widened_binary_arithmetic() {
     let lir = lower_program(&mir).expect("lower");
     let checked = validate(&lir).expect("lir validate");
     assert_eq!(stored_slot_ty(&lir.functions[1], SlotId(2)), Ty::I32);
-    let lir_out = run(&checked, FuncId(0), &[], &mut NoopHost).expect("oracle");
+    let lir_out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
     assert!(
         matches!(
             lir_out,
@@ -3489,7 +3491,7 @@ fn parity_widened_call_destinations() {
                 if dst == f64_ty { Ty::F64 } else { Ty::I64 }
             );
             assert_eq!(
-                run(&checked, FuncId(0), &[], &mut NoopHost).expect("oracle"),
+                run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle"),
                 Outcome::Returned(vec![expected])
             );
             assert!(values_match(clif_out, &expected));

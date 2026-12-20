@@ -261,9 +261,21 @@ pub fn validate(program: &Program) -> Result<ValidatedLir<'_>, Vec<ValidationErr
     }
 
     let mut imports = HashMap::new();
+    let mut import_sigs: HashMap<&str, &crate::types::Sig> = HashMap::new();
     for imp in &program.imports {
         if imports.insert(imp.id, imp).is_some() {
             errors.push(ValidationError::DuplicateImport(imp.id));
+        }
+        if let Some(prev_sig) = import_sigs.get(imp.name.as_str()) {
+            if *prev_sig != &imp.sig {
+                errors.push(ValidationError::TypeMismatch {
+                    func: imp.name.clone(),
+                    block: BlockId(0),
+                    detail: format!("conflicting signature for import `{}`", imp.name),
+                });
+            }
+        } else {
+            import_sigs.insert(imp.name.as_str(), &imp.sig);
         }
         if imp.sig.rets.len() > 1 {
             errors.push(ValidationError::TooManyReturns {

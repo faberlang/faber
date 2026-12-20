@@ -115,7 +115,9 @@ fn decode_lowered(validated: &ValidatedMir<'_>) -> Program {
 fn assert_i64_parity(validated: &ValidatedMir<'_>, fn_idx: u32, args: &[i64], expected: i64) {
     let lir = decode_lowered(validated);
     let checked = validate(&lir).expect("validate decoded LIR");
-    let lir_args: Vec<Scalar> = args.iter().map(|&n| Scalar::I64(n)).collect();
+    let mut lir_args = Vec::with_capacity(args.len() + 1);
+    lir_args.push(Scalar::Ptr(0));
+    lir_args.extend(args.iter().map(|&n| Scalar::I64(n)));
     let mut noop = NoopHost;
     let out = run(&checked, FuncId(fn_idx), &lir_args, &mut noop).expect("LIR oracle");
     assert_eq!(
@@ -741,7 +743,7 @@ fn payload_enum_shared_field_variant_projection_and_wrong_variant_trap() {
     let lir = decode_lowered(&validated);
     let checked = validate(&lir).expect("validate decoded LIR");
     let mut noop = NoopHost;
-    let trap_out = run(&checked, FuncId(1), &[], &mut noop).expect("oracle run");
+    let trap_out = run(&checked, FuncId(1), &[Scalar::Ptr(0)], &mut noop).expect("oracle run");
     assert!(matches!(
         trap_out,
         Outcome::Trapped {
@@ -1069,7 +1071,7 @@ fn general_union_widen_type_check_narrow_nullable_coalesce_and_trap() {
     let lir = decode_lowered(&validated);
     let checked = validate(&lir).expect("validate decoded LIR");
     let mut noop = NoopHost;
-    let trap_out = run(&checked, FuncId(2), &[], &mut noop).expect("oracle run");
+    let trap_out = run(&checked, FuncId(2), &[Scalar::Ptr(0)], &mut noop).expect("oracle run");
     assert!(matches!(
         trap_out,
         Outcome::Trapped {

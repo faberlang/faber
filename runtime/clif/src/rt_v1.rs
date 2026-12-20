@@ -1,0 +1,838 @@
+//! Versioned `faber-rt-v1` C ABI facade over `runtime/clif` and `faber-leaf`.
+//!
+//! `radix-lir-lower` emits neutral `__faber_rt_v1_*` imports with an explicit
+//! leading `arena: *const Arena` parameter (`LowerConfig::canonical()`). This
+//! module adapts those contracts directly onto `runtime/clif`'s existing arena,
+//! trap, text, list, map, dynamic-value (`Present`), and `sermo` machinery with
+//! no global mutable state and no duplicate runtime implementation.
+//!
+//! # Static Handle Layout Parity
+//!
+//! * **Text (`HandleKind::Text`)**: `[len: i64 (LE), utf8_bytes...]` (8-byte
+//!   aligned), matching `radix-lir-lower`'s `DataTable::intern_text` byte-for-byte
+//!   with `runtime/clif/src/text.rs`'s inline text layout (`word0 >= 0`).
+//! * **Bytes (`HandleKind::Bytes`)**: `[len: i64 (LE), raw_bytes...]` (8-byte
+//!   aligned), matching `DataTable::intern_bytes`.
+//! * **ASCII (`HandleKind::Ascii`)**: NUL-terminated `[ascii_bytes..., 0u8]`
+//!   (1-byte aligned), matching `DataTable::intern_ascii`.
+
+use std::ffi::{CStr, c_char};
+use std::io::Write;
+
+use radix_runtime_contract::trap::{
+    ABORT_LINE_PREFIX, TrapKind, abort_exit_status, arithmetic_fault_for_text, exit_status,
+    trap_line,
+};
+
+use crate::arena::{Arena, ArenaPointer};
+use crate::list::{
+    __faber_clif_v1_list_get, __faber_clif_v1_list_len, __faber_clif_v1_list_new,
+    __faber_clif_v1_list_push, __faber_clif_v1_list_set, List, list_new_from, list_ref,
+};
+use crate::map::{__faber_clif_v1_map_get, __faber_clif_v1_map_new, __faber_clif_v1_map_set, Map};
+use crate::sermo::{
+    __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_materialize_text,
+    __faber_clif_v1_sermo_materialize_valor, __faber_clif_v1_sermo_open,
+    __faber_clif_v1_sermo_set_opener_valor,
+};
+use crate::text::{
+    __faber_clif_v1_text_concat, __faber_clif_v1_text_eq, __faber_clif_v1_text_from_i64,
+    empty_text_handle, text_bytes, text_new, text_str,
+};
+use crate::values::{
+    Present, TAG_BITS, TAG_BOOL, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INS, TAG_INT, TAG_LEDGER,
+    TAG_LIST, TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TEXT, TAG_U64, TAG_WIDE_INT, is_bits_tag,
+    is_float_tag,
+};
+use crate::{
+    __faber_clif_v1_main, __faber_clif_v1_text_from_bool, __faber_clif_v1_text_from_f64,
+    __faber_clif_v1_trap_float_store, __faber_clif_v1_trap_store, __faber_clif_v1_trap_store_wide,
+    Incipit, emit, flush,
+};
+
+// Mirrors `radix_abi::TRAP_KIND_*` (runtime crates cannot depend on `radix-abi`).
+pub(crate) const TRAP_KIND_PROGRAM_LOGIC: i32 = 0;
+pub(crate) const TRAP_KIND_CONVERSION: i32 = 1;
+pub(crate) const TRAP_KIND_ABORT: i32 = 2;
+
+// Mirrors `radix_abi::VALOR_CLASS_*`.
+pub(crate) const VALOR_CLASS_NIHIL: i32 = 1;
+pub(crate) const VALOR_CLASS_BIVALENS: i32 = 2;
+pub(crate) const VALOR_CLASS_NUMERUS: i32 = 3;
+pub(crate) const VALOR_CLASS_FRACTUS: i32 = 4;
+pub(crate) const VALOR_CLASS_TEXTUS: i32 = 5;
+pub(crate) const VALOR_CLASS_OCTETI: i32 = 6;
+pub(crate) const VALOR_CLASS_LISTA: i32 = 7;
+pub(crate) const VALOR_CLASS_TABULA: i32 = 8;
+pub(crate) const VALOR_CLASS_INSTANS: i32 = 9;
+pub(crate) const VALOR_CLASS_GENUS: i32 = 10;
+
+/// Arena-owned `faber-rt-v1` array wrapper preserving the declared `VALUE_KIND_*`
+/// element tag alongside the underlying [`List`] without altering `List`'s ABI layout.
+#[repr(C)]
+pub struct RtArray {
+    elem_tag: i32,
+    list: *mut List,
+}
+
+/// Arena-owned `faber-rt-v1` map wrapper preserving declared `VALUE_KIND_*` key and
+/// value tags alongside the underlying [`Map`].
+#[repr(C)]
+pub struct RtMap {
+    key_tag: i32,
+    val_tag: i32,
+    map: *mut Map,
+}
+
+/// Map `radix_abi::VALUE_KIND_*` wire codes to `runtime/clif`'s internal `TAG_*`.
+const fn value_kind_to_tag(value_kind: i32) -> i32 {
+    match value_kind {
+        1 => TAG_BOOL,
+        5 | 13 => TAG_FLOAT32,
+        6 => TAG_FLOAT,
+        12 => TAG_U64,
+        14 | 18 => TAG_TEXT,
+        15 | 16 => TAG_OPT,
+        17 => TAG_INS,
+        19 => TAG_INF,
+        _ => TAG_INT,
+    }
+}
+
+/// Format a `faber-rt-v1` trap line and its matching sysexits exit code without exiting.
+pub(crate) fn format_trap_outcome(message: &str, kind: i32) -> (String, i32) {
+    match kind {
+        TRAP_KIND_ABORT => (
+            format!("{ABORT_LINE_PREFIX}{message}"),
+            abort_exit_status(message),
+        ),
+        TRAP_KIND_CONVERSION => {
+            let line = arithmetic_fault_for_text(message)
+                .map_or_else(|| trap_line(message), |trap| trap.line());
+            (line, exit_status(TrapKind::Conversion))
+        }
+        TRAP_KIND_PROGRAM_LOGIC => {
+            let line = arithmetic_fault_for_text(message)
+                .map_or_else(|| trap_line(message), |trap| trap.line());
+            (line, exit_status(TrapKind::ProgramLogic))
+        }
+        _ => {
+            let line = arithmetic_fault_for_text(message)
+                .map_or_else(|| trap_line(message), |trap| trap.line());
+            (line, exit_status(TrapKind::ProgramLogic))
+        }
+    }
+}
+
+/// Format a `Term::Trap { kind, site }` diagnostic line and exit code without exiting.
+pub(crate) fn format_trap_kind_site(kind: i32, site: i32) -> (String, i32) {
+    let msg = format!("trap kind={kind} site={site}");
+    format_trap_outcome(&msg, kind)
+}
+
+fn exit_with_formatted_trap(line: &str, code: i32) -> ! {
+    flush();
+    let mut stderr = std::io::stderr().lock();
+    if writeln!(stderr, "{line}").is_ok() {
+        drop(stderr.flush());
+    }
+    std::process::exit(code);
+}
+
+unsafe fn ascii_bytes<'a>(ptr: *const u8) -> &'a [u8] {
+    if ptr.is_null() {
+        return &[];
+    }
+    unsafe { CStr::from_ptr(ptr.cast::<c_char>()) }.to_bytes()
+}
+
+unsafe fn length_prefixed_bytes<'a>(handle: *const u8) -> &'a [u8] {
+    if handle.is_null() {
+        return &[];
+    }
+    let len = unsafe { std::ptr::read_unaligned(handle.cast::<i64>()) };
+    if len <= 0 {
+        return &[];
+    }
+    let Ok(len_usize) = usize::try_from(len) else {
+        return &[];
+    };
+    unsafe { std::slice::from_raw_parts(handle.add(size_of::<i64>()), len_usize) }
+}
+
+fn channel_to_id(channel: *mut u8) -> i64 {
+    i64::try_from(channel.addr()).unwrap_or(0)
+}
+
+fn id_to_channel(handle: i64) -> *mut u8 {
+    match usize::try_from(handle) {
+        Ok(addr) => std::ptr::without_provenance_mut(addr),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Startup, lifecycle, and traps
+// ---------------------------------------------------------------------------
+
+/// `faber-rt-v1` startup adapter over [`__faber_clif_v1_main`].
+///
+/// # Safety
+///
+/// `argument_values` addresses `argument_count` C strings (or is null) and
+/// `incipit` is the program's emitted entry function.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_main(
+    argument_count: i32,
+    argument_values: *const *const c_char,
+    incipit: Incipit,
+) -> i32 {
+    unsafe { __faber_clif_v1_main(argument_count, argument_values, incipit) }
+}
+
+/// Report a `faber-rt-v1` trap with a text handle and exit with its sysexits class.
+///
+/// # Safety
+///
+/// `message` is null or addresses a well-formed inline/view text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_trap(
+    _arena: *const Arena,
+    message: *const u8,
+    kind: i32,
+) -> ! {
+    let text = if message.is_null() {
+        String::new()
+    } else {
+        text_str(unsafe { text_bytes(message) }).into_owned()
+    };
+    let (line, code) = format_trap_outcome(&text, kind);
+    exit_with_formatted_trap(&line, code);
+}
+
+/// Report a `Term::Trap { kind, site }` failure and exit with its sysexits class.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_trap_kind_site(_arena: *const Arena, kind: i32, site: i32) -> ! {
+    let (line, code) = format_trap_kind_site(kind, site);
+    exit_with_formatted_trap(&line, code);
+}
+
+/// Report a failed implicit integer store through [`__faber_clif_v1_trap_store`].
+///
+/// # Safety
+///
+/// `suffix` is null or points to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_trap_store(
+    arena: *const Arena,
+    value: i64,
+    suffix: *const u8,
+    length: i64,
+    unsigned_slot: i8,
+) -> ! {
+    unsafe { __faber_clif_v1_trap_store(arena, value, suffix, length, unsigned_slot) }
+}
+
+/// Report a failed wide (`i128` split into `(low, high)`) implicit integer store
+/// through [`__faber_clif_v1_trap_store_wide`].
+///
+/// # Safety
+///
+/// `suffix` is null or points to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_trap_store_wide(
+    arena: *const Arena,
+    low: i64,
+    high: i64,
+    suffix: *const u8,
+    length: i64,
+    unsigned_slot: i8,
+) -> ! {
+    unsafe { __faber_clif_v1_trap_store_wide(arena, low, high, suffix, length, unsigned_slot) }
+}
+
+/// Report a failed implicit float store through [`__faber_clif_v1_trap_float_store`].
+///
+/// # Safety
+///
+/// `suffix` is null or points to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_trap_float_store(
+    arena: *const Arena,
+    value: f64,
+    suffix: *const u8,
+    length: i64,
+) -> ! {
+    unsafe { __faber_clif_v1_trap_float_store(arena, value, suffix, length) }
+}
+
+/// Write one text line to stdout.
+///
+/// # Safety
+///
+/// `handle` is null or addresses a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_write_nota_text(_arena: *const Arena, handle: *const u8) {
+    if handle.is_null() {
+        emit(0, "");
+        return;
+    }
+    emit(0, &text_str(unsafe { text_bytes(handle) }));
+}
+
+// ---------------------------------------------------------------------------
+// Text, ASCII, and formatting
+// ---------------------------------------------------------------------------
+
+/// Text content equality (`[len: i64, utf8_bytes...]` or `TextView` handles).
+///
+/// # Safety
+///
+/// Both handles address well-formed text handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_text_eq(
+    arena: *const Arena,
+    lhs: *const u8,
+    rhs: *const u8,
+) -> i8 {
+    unsafe { __faber_clif_v1_text_eq(arena, lhs, rhs) }
+}
+
+/// Text content inequality.
+///
+/// # Safety
+///
+/// Both handles address well-formed text handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_text_ne(
+    arena: *const Arena,
+    lhs: *const u8,
+    rhs: *const u8,
+) -> i8 {
+    i8::from(unsafe { __faber_clif_v1_text_eq(arena, lhs, rhs) } == 0)
+}
+
+/// NUL-terminated ASCII content equality.
+///
+/// # Safety
+///
+/// Each pointer is null or references a NUL-terminated byte sequence.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_ascii_eq(
+    _arena: *const Arena,
+    lhs: *const u8,
+    rhs: *const u8,
+) -> i8 {
+    i8::from(unsafe { ascii_bytes(lhs) == ascii_bytes(rhs) })
+}
+
+/// NUL-terminated ASCII content inequality.
+///
+/// # Safety
+///
+/// Each pointer is null or references a NUL-terminated byte sequence.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_ascii_ne(
+    _arena: *const Arena,
+    lhs: *const u8,
+    rhs: *const u8,
+) -> i8 {
+    i8::from(unsafe { ascii_bytes(lhs) != ascii_bytes(rhs) })
+}
+
+/// Concatenate two text handles into an arena-allocated text handle.
+///
+/// # Safety
+///
+/// `arena` is live and both handles address well-formed text handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_text_concat(
+    arena: *const Arena,
+    lhs: *const u8,
+    rhs: *const u8,
+) -> *const u8 {
+    unsafe { __faber_clif_v1_text_concat(arena, lhs, rhs) }
+}
+
+/// Format a signed 64-bit integer as an arena-allocated text handle.
+///
+/// # Safety
+///
+/// `arena` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_text_i64(arena: *const Arena, value: i64) -> *const u8 {
+    unsafe { __faber_clif_v1_text_from_i64(arena, value) }
+}
+
+/// Format a 64-bit float as an arena-allocated text handle.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_text_f64(arena: *const Arena, value: f64) -> *const u8 {
+    __faber_clif_v1_text_from_f64(arena, value, 0)
+}
+
+/// Format a boolean byte as an arena-allocated text handle using the arena's display tokens.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_text_i1(arena: *const Arena, value: i8) -> *const u8 {
+    __faber_clif_v1_text_from_bool(arena, value)
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic `valor` boxing, predicates, and fallback extraction
+// ---------------------------------------------------------------------------
+
+/// Box a signed 64-bit integer into an arena-owned `Present`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_valor_i64(arena: *const Arena, value: i64) -> *mut Present {
+    arena.put(Present {
+        tag: TAG_INT,
+        bits: value,
+    })
+}
+
+/// Box a 64-bit float into an arena-owned `Present`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_valor_f64(arena: *const Arena, value: f64) -> *mut Present {
+    arena.put(Present {
+        tag: TAG_FLOAT,
+        bits: value.to_bits().cast_signed(),
+    })
+}
+
+/// Box a boolean byte into an arena-owned `Present`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_valor_i1(arena: *const Arena, value: i8) -> *mut Present {
+    arena.put(Present {
+        tag: TAG_BOOL,
+        bits: i64::from(value != 0),
+    })
+}
+
+/// Box a text handle into an arena-owned `Present`.
+///
+/// # Safety
+///
+/// `handle` addresses a well-formed text handle with lifetime covering the arena.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_text(
+    arena: *const Arena,
+    handle: *const u8,
+) -> *mut Present {
+    arena.put(Present {
+        tag: TAG_TEXT,
+        bits: i64::try_from(handle.addr()).unwrap_or(0),
+    })
+}
+
+/// Box a NUL-terminated ASCII pointer into an arena-owned `Present` holding a text handle.
+///
+/// # Safety
+///
+/// `ptr` is null or references a NUL-terminated byte sequence.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_ascii(
+    arena: *const Arena,
+    ptr: *const u8,
+) -> *mut Present {
+    let text = text_new(arena, unsafe { ascii_bytes(ptr) });
+    arena.put(Present {
+        tag: TAG_TEXT,
+        bits: i64::try_from(text.addr()).unwrap_or(0),
+    })
+}
+
+/// Box a length-prefixed byte handle (`[len: i64 (LE), raw_bytes...]`) into a `TAG_LIST`
+/// of `TAG_BITS` byte cells, matching `runtime/clif`'s `lista<b8>` convention.
+///
+/// # Safety
+///
+/// `handle` is null or addresses a valid `[len: i64, bytes...]` buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_octeti(
+    arena: *const Arena,
+    handle: *const u8,
+) -> *mut Present {
+    let raw = unsafe { length_prefixed_bytes(handle) };
+    let cells: Vec<(i32, i64)> = raw.iter().map(|&b| (TAG_BITS, i64::from(b))).collect();
+    let list = list_new_from(arena, &cells);
+    arena.put(Present {
+        tag: TAG_LIST,
+        bits: i64::try_from(list.addr()).unwrap_or(0),
+    })
+}
+
+/// Box an [`RtArray`] handle into an arena-owned `Present` carrying its underlying [`List`].
+///
+/// # Safety
+///
+/// `handle` is a live [`RtArray`] allocated in `arena`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_array(
+    arena: *const Arena,
+    handle: *const RtArray,
+) -> *mut Present {
+    let arr = unsafe { &*handle };
+    arena.put(Present {
+        tag: TAG_LIST,
+        bits: i64::try_from(arr.list.addr()).unwrap_or(0),
+    })
+}
+
+/// Box an [`RtMap`] handle into an arena-owned `Present` carrying its underlying [`Map`].
+///
+/// # Safety
+///
+/// `handle` is a live [`RtMap`] allocated in `arena`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_map(
+    arena: *const Arena,
+    handle: *const RtMap,
+) -> *mut Present {
+    let map = unsafe { &*handle };
+    arena.put(Present {
+        tag: TAG_MAP,
+        bits: i64::try_from(map.map.addr()).unwrap_or(0),
+    })
+}
+
+/// Return the null sentinel representing `nihil` (`none`).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_valor_nihil(_arena: *const Arena) -> *mut Present {
+    std::ptr::null_mut()
+}
+
+/// Dynamic type predicate matching `radix_abi::VALOR_CLASS_*`.
+///
+/// # Safety
+///
+/// `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_is(
+    _arena: *const Arena,
+    val: *const Present,
+    class_code: i32,
+    _origin_tag: i32,
+) -> i8 {
+    let Some(present) = (unsafe { val.as_ref() }) else {
+        return i8::from(class_code == VALOR_CLASS_NIHIL);
+    };
+    let matches = match class_code {
+        VALOR_CLASS_NIHIL => false,
+        VALOR_CLASS_BIVALENS => present.tag == TAG_BOOL,
+        VALOR_CLASS_NUMERUS => matches!(present.tag, TAG_INT | TAG_U64 | TAG_INF | TAG_WIDE_INT),
+        VALOR_CLASS_FRACTUS => is_float_tag(present.tag),
+        VALOR_CLASS_TEXTUS => present.tag == TAG_TEXT,
+        VALOR_CLASS_OCTETI => {
+            if present.tag == TAG_LIST {
+                let ptr = usize::try_from(present.bits).unwrap_or(0);
+                let list_ptr = std::ptr::with_exposed_provenance::<List>(ptr);
+                let list = unsafe { list_ref(list_ptr) };
+                list.items.iter().all(|&(tag, _)| is_bits_tag(tag))
+            } else {
+                false
+            }
+        }
+        VALOR_CLASS_LISTA => present.tag == TAG_LIST,
+        VALOR_CLASS_TABULA => matches!(present.tag, TAG_MAP | TAG_LEDGER),
+        VALOR_CLASS_INSTANS => present.tag == TAG_INS,
+        VALOR_CLASS_GENUS => present.tag == TAG_STRUCT,
+        _ => false,
+    };
+    i8::from(matches)
+}
+
+/// Extract an `i64` from `val`, or return `fallback` on null or mismatched tag.
+///
+/// # Safety
+///
+/// `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_i64_or(
+    _arena: *const Arena,
+    val: *const Present,
+    fallback: i64,
+) -> i64 {
+    match unsafe { val.as_ref() } {
+        Some(p) if p.tag == TAG_INT => p.bits,
+        Some(p) if p.tag == TAG_U64 && p.bits >= 0 => p.bits,
+        _ => fallback,
+    }
+}
+
+/// Extract an `f64` from `val`, or return `fallback` on null or mismatched tag.
+///
+/// # Safety
+///
+/// `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_f64_or(
+    _arena: *const Arena,
+    val: *const Present,
+    fallback: f64,
+) -> f64 {
+    match unsafe { val.as_ref() } {
+        Some(p) if is_float_tag(p.tag) => f64::from_bits(p.bits.cast_unsigned()),
+        _ => fallback,
+    }
+}
+
+/// Extract a boolean byte from `val`, or return `fallback` on null or mismatched tag.
+///
+/// # Safety
+///
+/// `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_i1_or(
+    _arena: *const Arena,
+    val: *const Present,
+    fallback: i8,
+) -> i8 {
+    match unsafe { val.as_ref() } {
+        Some(p) if p.tag == TAG_BOOL => i8::from(p.bits != 0),
+        _ => fallback,
+    }
+}
+
+/// Extract a text handle from `val`, or return `fallback` on null or mismatched tag.
+///
+/// # Safety
+///
+/// `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_text_or(
+    _arena: *const Arena,
+    val: *const Present,
+    fallback: *const u8,
+) -> *const u8 {
+    match unsafe { val.as_ref() } {
+        Some(p) if p.tag == TAG_TEXT => {
+            std::ptr::with_exposed_provenance(usize::try_from(p.bits).unwrap_or(0))
+        }
+        _ => fallback,
+    }
+}
+
+/// Extract a map handle from `val`, or return `fallback` on null or mismatched tag.
+///
+/// # Safety
+///
+/// `arena` is live and `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
+    arena: *const Arena,
+    val: *const Present,
+    fallback: *mut RtMap,
+) -> *mut RtMap {
+    let Some(p) = (unsafe { val.as_ref() }) else {
+        return fallback;
+    };
+    if !matches!(p.tag, TAG_MAP | TAG_LEDGER) {
+        return fallback;
+    }
+    let map_ptr =
+        std::ptr::with_exposed_provenance_mut::<Map>(usize::try_from(p.bits).unwrap_or(0));
+    let (key_tag, val_tag) = unsafe { &*map_ptr }
+        .entries
+        .first()
+        .map_or((TAG_TEXT, TAG_OPT), |&(kt, _, vt, _)| (kt, vt));
+    arena.put(RtMap {
+        key_tag,
+        val_tag,
+        map: map_ptr,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Arrays
+// ---------------------------------------------------------------------------
+
+/// Allocate a new empty arena-owned [`RtArray`] carrying `elem_kind` (`VALUE_KIND_*`).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_array_new(arena: *const Arena, elem_kind: i32) -> *mut RtArray {
+    let list = __faber_clif_v1_list_new(arena);
+    arena.put(RtArray {
+        elem_tag: value_kind_to_tag(elem_kind),
+        list,
+    })
+}
+
+/// Append one element word to `handle`, returning `handle`.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` addresses a live [`RtArray`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_array_push(
+    arena: *const Arena,
+    handle: *mut RtArray,
+    val: i64,
+) -> *mut RtArray {
+    let arr = unsafe { &*handle };
+    unsafe { __faber_clif_v1_list_push(arena, arr.list, arr.elem_tag, val) };
+    handle
+}
+
+/// Return the live element count of `handle`.
+///
+/// # Safety
+///
+/// `handle` addresses a live [`RtArray`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_array_length(
+    arena: *const Arena,
+    handle: *const RtArray,
+) -> i64 {
+    let arr = unsafe { &*handle };
+    unsafe { __faber_clif_v1_list_len(arena, arr.list) }
+}
+
+/// Return the raw element word at `idx`, trapping on out-of-bounds access.
+///
+/// # Safety
+///
+/// `handle` addresses a live [`RtArray`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_array_get(
+    arena: *const Arena,
+    handle: *const RtArray,
+    idx: i64,
+) -> i64 {
+    let arr = unsafe { &*handle };
+    unsafe { __faber_clif_v1_list_get(arena, arr.list, idx) }
+}
+
+/// Overwrite the element word at `idx`, trapping on out-of-bounds access.
+///
+/// # Safety
+///
+/// `handle` addresses a live [`RtArray`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_array_set(
+    arena: *const Arena,
+    handle: *mut RtArray,
+    idx: i64,
+    val: i64,
+) {
+    let arr = unsafe { &*handle };
+    unsafe { __faber_clif_v1_list_set(arena, arr.list, idx, arr.elem_tag, val) };
+}
+
+// ---------------------------------------------------------------------------
+// Maps
+// ---------------------------------------------------------------------------
+
+/// Allocate a new empty arena-owned [`RtMap`] with `key_kind` and `val_kind` (`VALUE_KIND_*`).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_map_new(
+    arena: *const Arena,
+    key_kind: i32,
+    val_kind: i32,
+) -> *mut RtMap {
+    let map = __faber_clif_v1_map_new(arena, 0);
+    arena.put(RtMap {
+        key_tag: value_kind_to_tag(key_kind),
+        val_tag: value_kind_to_tag(val_kind),
+        map,
+    })
+}
+
+/// Insert or replace `(key, val)` in `handle`, returning `handle`.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` addresses a live [`RtMap`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_map_put(
+    arena: *const Arena,
+    handle: *mut RtMap,
+    key: i64,
+    val: i64,
+) -> *mut RtMap {
+    let map = unsafe { &*handle };
+    unsafe { __faber_clif_v1_map_set(arena, map.map, map.key_tag, key, map.val_tag, val) };
+    handle
+}
+
+/// Look up `key` in `handle`, trapping if missing.
+///
+/// # Safety
+///
+/// `handle` addresses a live [`RtMap`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_map_get(
+    arena: *const Arena,
+    handle: *const RtMap,
+    key: i64,
+) -> i64 {
+    let map = unsafe { &*handle };
+    unsafe { __faber_clif_v1_map_get(arena, map.map, map.key_tag, key) }
+}
+
+// ---------------------------------------------------------------------------
+// Conversations (`sermo`)
+// ---------------------------------------------------------------------------
+
+/// Open a `sermo` conversation handle for `route_text` (a `[len: i64, utf8_bytes...]` handle).
+/// Returns null on an invalid or unknown route.
+///
+/// # Safety
+///
+/// `arena` is live and `route_text` is null or addresses a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_sermo_open(
+    arena: *const Arena,
+    route_text: *const u8,
+) -> *mut u8 {
+    if route_text.is_null() {
+        return std::ptr::null_mut();
+    }
+    let bytes = unsafe { text_bytes(route_text) };
+    let Ok(len) = i64::try_from(bytes.len()) else {
+        return std::ptr::null_mut();
+    };
+    let id = unsafe { __faber_clif_v1_sermo_open(arena, bytes.as_ptr(), len) };
+    id_to_channel(id)
+}
+
+/// Replace the opening payload on `channel` with a boxed `Present` value.
+///
+/// # Safety
+///
+/// `payload` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_sermo_set_opener(
+    arena: *const Arena,
+    channel: *mut u8,
+    payload: *const Present,
+) {
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(arena, channel_to_id(channel), payload) };
+}
+
+/// Materialize a conversation reply as a text handle (empty text on fault/unknown handle).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_materialize_text(
+    arena: *const Arena,
+    channel: *mut u8,
+) -> *const u8 {
+    __faber_clif_v1_sermo_materialize_text(arena, channel_to_id(channel), empty_text_handle())
+}
+
+/// Materialize a conversation reply as a boxed `Present` (null on nihil/fault/unknown handle).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_materialize_valor(
+    arena: *const Arena,
+    channel: *mut u8,
+) -> *mut Present {
+    __faber_clif_v1_sermo_materialize_valor(arena, channel_to_id(channel), std::ptr::null_mut())
+}
+
+/// Close a conversation and release any attached storage.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_release_storage(arena: *const Arena, channel: *mut u8) {
+    if __faber_clif_v1_sermo_close(arena, channel_to_id(channel)) == 0 {
+        return;
+    }
+}
+
+#[cfg(test)]
+#[path = "rt_v1_test.rs"]
+mod rt_v1_test;

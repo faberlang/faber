@@ -110,11 +110,11 @@ impl PortableLirProfile {
         }
     }
 
-    /// Fixed default `clif-host` profile matching the service's default lowering settings.
+    /// Fixed default `clif-host` profile matching the service's canonical lowering settings.
     #[must_use]
     pub fn clif_host() -> Self {
         Self::clif_host_with_options(
-            LowerConfig::default(),
+            LowerConfig::canonical(),
             crate::driver::DeviceMode::default().infers_local_kernel_helpers(),
         )
     }
@@ -222,7 +222,7 @@ pub fn emit_portable_lir_document(
     config: Config,
 ) -> Result<PortableLirOutput, Vec<String>> {
     let analyzed = analyze_for_portable_lir(name, raw_source, config)?;
-    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::default(), analyzed.infer_kernel_helpers);
+    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::canonical(), analyzed.infer_kernel_helpers);
     if let Ok(split) = split_frontmatter(raw_source)
         && split.has_program
         && let Some(cached_payload) =
@@ -270,7 +270,7 @@ pub fn refresh_portable_lir_cache(
             "error: `{name}` cannot compute a portable LIR freshness stamp for imports outside the portable contract"
         )]);
     };
-    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::default(), analyzed.infer_kernel_helpers);
+    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::canonical(), analyzed.infer_kernel_helpers);
     if try_reuse_fresh_lir_section(&split, &profile, Some(digests.as_slice())).is_some() {
         return Ok(PortableLirOutput { text: source.to_owned(), diagnostics: analyzed.diagnostics });
     }
@@ -341,7 +341,7 @@ fn try_reuse_fresh_lir_section<'a>(
 /// Returns human-readable error lines when `radix-lir-lower` refuses an unsupported
 /// MIR construct or when `radix-lir` validation fails.
 pub fn lower_validated_mir_to_lir_document(validated: &crate::mir::ValidatedMir<'_>) -> Result<String, Vec<String>> {
-    let program = match lower_program_with_config(validated, LowerConfig::default()) {
+    let program = match lower_program_with_config(validated, LowerConfig::canonical()) {
         Ok(program) => program,
         Err(error) => return Err(vec![format!("error: {error}")]),
     };
@@ -368,7 +368,7 @@ fn lower_and_encode_lir(analyzed: &AnalyzedForLir) -> Result<String, Vec<String>
                 .collect());
         }
     };
-    let program = match lower_program_with_config(&lowered.validated, LowerConfig::default()) {
+    let program = match lower_program_with_config(&lowered.validated, LowerConfig::canonical()) {
         Ok(program) => program,
         Err(error) => return Err(vec![format!("error: {error}")]),
     };

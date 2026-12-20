@@ -343,7 +343,7 @@ fn portable_lir_freshness_stamp_covers_schema_target_body_and_digests() {
     );
 
     let mut arena = default_profile.clone();
-    arena.thread_arena = true;
+    arena.thread_arena = !arena.thread_arena;
     assert_ne!(base, super::portable_lir_freshness_stamp_for_profile(&arena, "main {}\n", &a));
 
     let mut helpers = default_profile;
