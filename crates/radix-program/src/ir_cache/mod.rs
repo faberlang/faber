@@ -183,7 +183,7 @@ pub use input_fingerprint::{
     InputFingerprintError, InputMismatchReason, InputRevalidationOutcome, LibraryHomePolicy,
     LibrarySearchRootSnapshot, LockedProviderRootSnapshot, NegativeLookupRecord, NormaIdentity,
     ObservedImport, PackageInputFingerprint, ResolvedImportRecord, SelectedLibrarySnapshot,
-    TemplateMountSnapshot,
+    TemplateMountSnapshot, scan_library_specifiers_in_bytes,
 };
 pub use invalidation_plan::{
     AuditOutcome, AuditReport, INVALIDATION_PLAN_SCHEMA_VERSION, InvalidationPlan,

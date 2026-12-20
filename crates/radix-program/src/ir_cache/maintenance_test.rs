@@ -13,9 +13,10 @@ use super::{
 };
 use crate::ir_cache::{
     ArtifactTier, BlobReadOutcome, COMMIT_LOCK_FILE_NAME, DerivationKey, EntryMetadata,
-    GenerationManifest, GenerationStore, HirInitMode, LogicalModuleId, MergeConflictPolicy,
-    ModuleArtifactRecord, PINS_DIR_NAME, PackageInstanceId, PayloadEncoding, ProviderCarriageMode,
-    STORE_RELATIVE_ROOT, Sha256Hex, TMP_DIR_NAME, TierPolicy, TierProfile,
+    GenerationManifest, GenerationMissReason, GenerationOpenOutcome, GenerationStore,
+    GenerationStoreError, HirInitMode, LogicalModuleId, MergeConflictPolicy, ModuleArtifactRecord,
+    PINS_DIR_NAME, PackageInstanceId, PayloadEncoding, ProviderCarriageMode, STORE_RELATIVE_ROOT,
+    Sha256Hex, TMP_DIR_NAME, TierPolicy, TierProfile,
 };
 
 fn make_workspace() -> (TempDir, PathBuf, GenerationStore) {
@@ -822,4 +823,160 @@ fn read_only_cache_directory_fails_open_without_aborting_or_corrupting() {
         pinned.read_artifact(&art).expect("read after rw"),
         BlobReadOutcome::Hit(b"good cached payload".to_vec())
     );
+}
+
+#[test]
+fn concurrent_commit_and_update_with_gc_and_clean_never_dangle_head() {
+    // Part 1: Concurrent `commit_generation` + `update_generation` vs `collect_garbage_at` (budget 0).
+    // `collect_garbage_at` never deletes `head.json`, so once both threads finish, head (if any)
+    // must always open as a fully valid pinned generation — never MissingManifest or InvalidBlob.
+    for round in 0..16 {
+        let (_dir, _store_root, store) = make_workspace();
+        let pkg = app_package();
+        let inputs_seed = format!("gc-race-round-{round}");
+        let main_art = make_artifact(
+            &store,
+            &pkg,
+            "src/main.fab",
+            format!("gc-main-{round}").as_bytes(),
+            format!("(hir gc main {round})").as_bytes(),
+        );
+        let util_art = make_artifact(
+            &store,
+            &pkg,
+            "src/util.fab",
+            format!("gc-util-{round}").as_bytes(),
+            format!("(hir gc util {round})").as_bytes(),
+        );
+        let m_main = make_manifest(&pkg, "src/main.fab", inputs_seed.as_bytes(), vec![main_art]);
+        let m_util = make_manifest(&pkg, "src/main.fab", inputs_seed.as_bytes(), vec![util_art]);
+
+        let barrier = Arc::new(Barrier::new(3));
+        let commit_store = store.clone();
+        let commit_barrier = Arc::clone(&barrier);
+        let commit_handle = thread::spawn(move || {
+            commit_barrier.wait();
+            commit_store.commit_generation(&m_main)
+        });
+
+        let update_store = store.clone();
+        let update_barrier = Arc::clone(&barrier);
+        let update_handle = thread::spawn(move || {
+            update_barrier.wait();
+            update_store.update_generation(&m_util, MergeConflictPolicy::FailOnConflict)
+        });
+
+        let gc_store = store.clone();
+        let gc_barrier = Arc::clone(&barrier);
+        let gc_handle = thread::spawn(move || {
+            gc_barrier.wait();
+            for _ in 0..4 {
+                let _ = collect_garbage_at(
+                    &gc_store,
+                    StorageBudget::new(0, Duration::from_secs(60)),
+                    SystemTime::now(),
+                )
+                .expect("gc succeeds");
+            }
+        });
+
+        let commit_res = commit_handle.join().expect("commit thread panicked");
+        let update_res = update_handle.join().expect("update thread panicked");
+        gc_handle.join().expect("gc thread panicked");
+
+        for res in [commit_res, update_res] {
+            if let Err(err) = res {
+                assert!(
+                    matches!(err, GenerationStoreError::MissingOrCorruptBlob { .. }),
+                    "unexpected commit/update error under concurrent GC: {err:?}"
+                );
+            }
+        }
+
+        match store
+            .open_pinned_generation_outcome()
+            .expect("open after gc race")
+        {
+            GenerationOpenOutcome::Pinned(_)
+            | GenerationOpenOutcome::Miss(GenerationMissReason::NoHead) => {}
+            GenerationOpenOutcome::Miss(other) => {
+                panic!("round {round}: head.json dangled after concurrent GC: {other:?}");
+            }
+        }
+    }
+
+    // Part 2: Concurrent `commit_generation` + `update_generation` vs `clean_store_at`.
+    // After threads settle, head must either be fully valid (`Pinned`) or absent (`NoHead`).
+    for round in 0..16 {
+        let (_dir, _store_root, store) = make_workspace();
+        let pkg = app_package();
+        let inputs_seed = format!("clean-race-round-{round}");
+        let main_art = make_artifact(
+            &store,
+            &pkg,
+            "src/main.fab",
+            format!("clean-main-{round}").as_bytes(),
+            format!("(hir clean main {round})").as_bytes(),
+        );
+        let util_art = make_artifact(
+            &store,
+            &pkg,
+            "src/util.fab",
+            format!("clean-util-{round}").as_bytes(),
+            format!("(hir clean util {round})").as_bytes(),
+        );
+        let m_main = make_manifest(&pkg, "src/main.fab", inputs_seed.as_bytes(), vec![main_art]);
+        let m_util = make_manifest(&pkg, "src/main.fab", inputs_seed.as_bytes(), vec![util_art]);
+
+        let barrier = Arc::new(Barrier::new(3));
+        let commit_store = store.clone();
+        let commit_barrier = Arc::clone(&barrier);
+        let commit_handle = thread::spawn(move || {
+            commit_barrier.wait();
+            commit_store.commit_generation(&m_main)
+        });
+
+        let update_store = store.clone();
+        let update_barrier = Arc::clone(&barrier);
+        let update_handle = thread::spawn(move || {
+            update_barrier.wait();
+            update_store.update_generation(&m_util, MergeConflictPolicy::FailOnConflict)
+        });
+
+        let clean_store_handle = {
+            let store = store.clone();
+            let barrier = Arc::clone(&barrier);
+            thread::spawn(move || {
+                barrier.wait();
+                for _ in 0..4 {
+                    let _ = clean_store_at(&store, Duration::from_secs(60), SystemTime::now())
+                        .expect("clean succeeds");
+                }
+            })
+        };
+
+        let commit_res = commit_handle.join().expect("commit thread panicked");
+        let update_res = update_handle.join().expect("update thread panicked");
+        clean_store_handle.join().expect("clean thread panicked");
+
+        for res in [commit_res, update_res] {
+            if let Err(err) = res {
+                assert!(
+                    matches!(err, GenerationStoreError::MissingOrCorruptBlob { .. }),
+                    "unexpected commit/update error under concurrent clean: {err:?}"
+                );
+            }
+        }
+
+        match store
+            .open_pinned_generation_outcome()
+            .expect("open after clean race")
+        {
+            GenerationOpenOutcome::Pinned(_)
+            | GenerationOpenOutcome::Miss(GenerationMissReason::NoHead) => {}
+            GenerationOpenOutcome::Miss(other) => {
+                panic!("round {round}: head.json dangled after concurrent clean: {other:?}");
+            }
+        }
+    }
 }

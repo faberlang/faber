@@ -4,14 +4,21 @@ use crate::{PassConfig, SemanticError, SemanticErrorKind, WarningKind};
 use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
-fn analyze_en(source: &str) -> Vec<SemanticError> {
+fn analyze_en_fixture(source: &str) -> crate::test_support::AnalyzedFixture {
     let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
         .expect("load English locale pack");
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(pack);
     analyze_source_with_config(source, config)
-        .diagnostics
-        .clone()
+}
+
+fn analyze_en(source: &str) -> Vec<SemanticError> {
+    analyze_en_fixture(source).diagnostics.clone()
+}
+
+fn assert_no_errors(diagnostics: &[SemanticError]) {
+    let errors: Vec<&SemanticError> = diagnostics.iter().filter(|diag| diag.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 fn findings(diagnostics: &[SemanticError]) -> Vec<&SemanticError> {
@@ -298,4 +305,245 @@ fn floats(f64 n) → f64 {
 }
 ",
     );
+}
+
+#[test]
+fn unbounded_loop_with_coordinates_is_silent() {
+    let source = r"
+fn with_coord(int n) → int {
+    mut int total ← 0
+    mut int j ← 0
+    for ∞ while j ≺ n {
+        total ← total + j
+        j ↑
+    }
+    return total
+}
+";
+    let mut fixture = analyze_en_fixture(source);
+    assert_no_errors(&fixture.result.diagnostics);
+    let mut hir = fixture.result.hir.clone().expect("HIR present");
+    let before = super::unit_step_loop::check(
+        &hir,
+        &fixture.result.resolver,
+        &fixture.result.types,
+        &fixture.interner,
+        None,
+    );
+    assert_eq!(findings(&before).len(), 1, "{before:?}");
+
+    let coord_sym = fixture.interner.intern("i");
+    let coord_def = radix_hir::DefId(99_999);
+    let mut attached = false;
+    for item in &mut hir.items {
+        if let radix_hir::HirItemKind::Function(func) = &mut item.kind
+            && let Some(body) = &mut func.body
+        {
+            for stmt in &mut body.statements {
+                if let radix_hir::HirStatementKind::Expr(expr) = &mut stmt.kind
+                    && let radix_hir::HirExpressionKind::For { coordinates, .. } = &mut expr.kind
+                {
+                    coordinates.push((coord_def, coord_sym));
+                    attached = true;
+                }
+            }
+        }
+    }
+    assert!(attached, "expected lowered For loop");
+    let after = super::unit_step_loop::check(
+        &hir,
+        &fixture.result.resolver,
+        &fixture.result.types,
+        &fixture.interner,
+        None,
+    );
+    assert!(findings(&after).is_empty(), "{after:?}");
+}
+
+#[test]
+fn narrow_and_ranged_integer_counters_are_silent() {
+    let source = r"
+fn narrow_u8() → int {
+    mut u8 j ← 0
+    mut int total ← 0
+    for ∞ while j ≼ 255 {
+        total ← total + j
+        j ↑
+    }
+    return total
+}
+
+fn narrow_i32(i32 n) → int {
+    mut i32 j ← 0
+    mut int total ← 0
+    for ∞ while j ≺ n {
+        total ← total + j
+        j ↑
+    }
+    return total
+}
+
+fn narrow_i8(i8 n) → int {
+    mut i8 j ← 0
+    mut int total ← 0
+    for ∞ while j ≺ n {
+        total ← total + j
+        j ↑
+    }
+    return total
+}
+
+fn narrow_u16(u16 n) → int {
+    mut u16 j ← 0
+    mut int total ← 0
+    for ∞ while j ≺ n {
+        total ← total + j
+        j ↑
+    }
+    return total
+}
+
+fn ranged_counter() → int {
+    mut trapping<i64, 0 … 10> j ← 0
+    mut int total ← 0
+    for ∞ while j ≺ 10 {
+        total ← total + j
+        j ↑
+    }
+    return total
+}
+";
+    let diagnostics = analyze_en(source);
+    assert_no_errors(&diagnostics);
+    assert!(findings(&diagnostics).is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn plain_int_i64_and_alias_counters_still_warn() {
+    let source = r"
+type Count = int
+
+fn sized_i64(int n) → int {
+    mut i64 j ← 0
+    mut int total ← 0
+    for ∞ while j ≺ n {
+        total ← total + j
+        j ↑
+    }
+    return total
+}
+
+fn aliased(int n) → int {
+    mut Count k ← 0
+    mut int total ← 0
+    for ∞ while k ≺ n {
+        total ← total + k
+        k ↑
+    }
+    return total
+}
+";
+    let diagnostics = analyze_en(source);
+    assert_no_errors(&diagnostics);
+    assert_suggestions(
+        &diagnostics,
+        &[
+            ("j", "for exclusive n let j"),
+            ("k", "for exclusive n let k"),
+        ],
+    );
+}
+
+#[test]
+fn unannotated_mut_method_args_are_silent_and_readonly_method_warns() {
+    let source = r"
+class Bumper {
+    fn bump(mut int x) → void {
+        x ↑
+    }
+
+    fn read(int x) → int {
+        return x
+    }
+}
+
+interface IBumper {
+    fn bump(mut int x) → void
+}
+
+fn method_writes_counter(Bumper b, int n) → int {
+    mut int j ← 0
+    for ∞ while j ≺ n {
+        b.bump(j)
+        j ↑
+    }
+    return j
+}
+
+fn method_writes_end(Bumper b, int n) → int {
+    mut int end ← n
+    mut int j ← 0
+    for ∞ while j ≺ end {
+        b.bump(end)
+        j ↑
+    }
+    return j
+}
+
+fn interface_writes_counter(IBumper b, int n) → int {
+    mut int j ← 0
+    for ∞ while j ≺ n {
+        b.bump(j)
+        j ↑
+    }
+    return j
+}
+
+fn generic_bound_method_is_conservative<T implements IBumper>(T b, int n) → int {
+    mut int j ← 0
+    for ∞ while j ≺ n {
+        b.bump(j)
+        j ↑
+    }
+    return j
+}
+
+fn readonly_method_still_warns(Bumper b, int n) → int {
+    mut int total ← 0
+    mut int m ← 0
+    for ∞ while m ≺ n {
+        total ← total + b.read(m)
+        m ↑
+    }
+    return total
+}
+";
+    let diagnostics = analyze_en(source);
+    let errors: Vec<&SemanticError> = diagnostics.iter().filter(|diag| diag.is_error()).collect();
+    assert_eq!(errors.len(), 3, "{errors:?}");
+    assert!(
+        errors
+            .iter()
+            .all(|diag| diag.diagnostic_id == Some(DiagnosticId::CallMarkerMissing)),
+        "{errors:?}"
+    );
+    assert_suggestions(&diagnostics, &[("m", "for exclusive n let m")]);
+}
+
+#[test]
+fn intrinsic_method_in_loop_body_still_warns() {
+    let source = r"
+fn collect(int n) → int {
+    mut list<int> xs ← []
+    mut int j ← 0
+    for ∞ while j ≺ n {
+        xs.append(j)
+        j ↑
+    }
+    return xs.length()
+}
+";
+    let diagnostics = analyze_en(source);
+    assert_no_errors(&diagnostics);
+    assert_suggestions(&diagnostics, &[("j", "for exclusive n let j")]);
 }

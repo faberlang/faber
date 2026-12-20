@@ -435,6 +435,142 @@ fn verify_unexpanded_control(string fsh_bin, string importer_entry, string unexp
     expect_true(res.stderr.contains("opaque_foreign_call"), "unexpanded diagnostic reports opaque_foreign_call")
 }
 
+fn verify_dead_local_write_control(string fsh_bin, string importer_entry, string exp_llbc, string tmp_dir) → void ⇥ string {
+    let string raw ← read_text(exp_llbc)
+    mut value root ← null
+
+    do {
+        let json doc ← json_codec.parse(raw)
+        root ← doc ↦ value
+    }
+    catch err {
+        throw "failed to parse expanded LLBC for dead_local_write test: §"(err)
+    }
+
+    let value translated ← value.get(root, "translated")
+    let value fds_val ← value.get(translated, "fun_decls")
+    let list<value> fds ↤ fds_val ⊥ []
+    mut list<value> next_fds ← []
+    mut bool patched ← false
+
+    for from fds let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊨ map<string, value> and value.get(ok_val, "def_id") ↦ int ⊥ -1 ≡ 0 {
+            let map<string, value> ok_map ↤ ok_val ⊥ empty
+            let value body_val ← value.get(ok_val, "body")
+            let map<string, value> body_map ↤ body_val ⊥ empty
+            let value struct_val ← value.get(body_map, "Structured")
+            let map<string, value> struct_map ↤ struct_val ⊥ empty
+            let value inner_val ← value.get(struct_map, "body")
+            let map<string, value> inner_body ↤ inner_val ⊥ empty
+            let value stmts_val ← inner_body["statements"]
+            let list<value> stmts ↤ stmts_val ⊥ []
+            mut list<value> next_stmts ← []
+
+            for exclusive stmts.length() let idx {
+                if idx ≡ 3 {
+                    mut map<string, value> sd_kind ← empty
+                    sd_kind["StorageDead"] ← 3 ↦ value
+                    mut map<string, value> sd_stmt ← empty
+                    sd_stmt["id"] ← 9999 ↦ value
+                    sd_stmt["kind"] ← sd_kind ↦ value
+                    next_stmts.append(sd_stmt ↦ value)
+                    patched ← true
+                }
+
+                next_stmts.append(stmts[idx])
+            }
+
+            mut map<string, value> next_inner ← empty
+
+            for from inner_body.keys() let k {
+                if k ≡ "statements" {
+                    next_inner[k] ← next_stmts ↦ value
+                }
+                else {
+                    next_inner[k] ← inner_body[k]
+                }
+            }
+
+            mut map<string, value> next_struct ← empty
+
+            for from struct_map.keys() let k {
+                if k ≡ "body" {
+                    next_struct[k] ← next_inner ↦ value
+                }
+                else {
+                    next_struct[k] ← struct_map[k]
+                }
+            }
+
+            mut map<string, value> next_body ← empty
+
+            for from body_map.keys() let k {
+                if k ≡ "Structured" {
+                    next_body[k] ← next_struct ↦ value
+                }
+                else {
+                    next_body[k] ← body_map[k]
+                }
+            }
+
+            mut map<string, value> next_ok ← empty
+
+            for from ok_map.keys() let k {
+                if k ≡ "body" {
+                    next_ok[k] ← next_body ↦ value
+                }
+                else {
+                    next_ok[k] ← ok_map[k]
+                }
+            }
+
+            mut map<string, value> wrapped ← empty
+            wrapped["Ok"] ← next_ok ↦ value
+            next_fds.append(wrapped ↦ value)
+            continue
+        }
+
+        next_fds.append(entry)
+    }
+
+    expect_true(patched, "injected StorageDead before Assign in days_in_year")
+    let map<string, value> t_map ↤ translated ⊥ empty
+    mut map<string, value> next_t ← empty
+
+    for from t_map.keys() let k {
+        if k ≡ "fun_decls" {
+            next_t[k] ← next_fds ↦ value
+        }
+        else {
+            next_t[k] ← t_map[k]
+        }
+    }
+
+    let map<string, value> r_map ↤ root ⊥ empty
+    mut map<string, value> next_r ← empty
+
+    for from r_map.keys() let k {
+        if k ≡ "translated" {
+            next_r[k] ← next_t ↦ value
+        }
+        else {
+            next_r[k] ← r_map[k]
+        }
+    }
+
+    let string patched_llbc ← fs.join([tmp_dir, "dead-local-write.llbc.json"])
+    let value mv ← next_r ↦ value
+    let json out_doc ↤ mv
+    write_text(patched_llbc, json_codec.stringify(out_doc))
+    let string dead_dest ← fs.join([tmp_dir, "dead-local-out"])
+    let RunResult res ← run_cmd_default([fsh_bin, importer_entry, "--input", patched_llbc, "--root", "time_core::util::days_in_year", "--dest", dead_dest], tmp_dir)
+    expect_eq_int(res.status, 65, "dead_local_write fixture exits 65")
+    expect_true(¬ fs.exists(dead_dest) and ¬ fs.is_symlink(dead_dest), "dead_local_write fixture leaves no partial output package")
+    expect_true(res.stderr.contains("dead_local_write"), "dead_local_write diagnostic emitted on call-bearing body")
+}
+
 fn run_all(string repo_root) → void ⇥ string {
     let string faber_bin ← find_binary("faber")
     let string fsh_bin ← find_binary("fsh")
@@ -491,7 +627,8 @@ fn run_all(string repo_root) → void ⇥ string {
         verify_charon_diff_protocol(fsh_bin, repo_root, tmp_dir)
         let CompareResult mut_cmp ← verify_mutated_constant_control(faber_bin, pkg_dir, rust_run.stdout, tmp_dir, restricted_env)
         verify_unexpanded_control(fsh_bin, importer_entry, unexp_llbc, unexp_prov, tmp_dir)
-        console.out ⇇ "PASS calendar_validation: order=§ rows=§ boundaries=§ mutated_first_diff=line § (rust=«§» vs faber=«§») unexpanded=refused(2)\n"(EXPECTED_ORDER, cmp.row_count, boundary_count, mut_cmp.first_diff_line, mut_cmp.first_rust, mut_cmp.first_faber)
+        verify_dead_local_write_control(fsh_bin, importer_entry, exp_llbc, tmp_dir)
+        console.out ⇇ "PASS calendar_validation: order=§ rows=§ boundaries=§ mutated_first_diff=line § (rust=«§» vs faber=«§») unexpanded=refused(2) dead_local_write=refused\n"(EXPECTED_ORDER, cmp.row_count, boundary_count, mut_cmp.first_diff_line, mut_cmp.first_rust, mut_cmp.first_faber)
         cleanup_dir(tmp_dir)
     }
     catch err {

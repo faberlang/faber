@@ -1477,6 +1477,7 @@ pub fn analyze_with_cli(
         diagnostics.extend(lint_findings);
         diagnostics.extend(passes::unit_step_loop::check(
             &hir,
+            &resolver,
             &types,
             interner,
             config.locale_pack.as_ref(),
