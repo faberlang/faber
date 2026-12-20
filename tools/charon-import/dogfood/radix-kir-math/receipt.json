@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "issue": 744,
+  "crate": "radix-kir-math",
+  "charon_version": "0.1.343",
+  "extraction_profile": "charon-clean",
+  "extraction_has_errors": false,
+  "extraction_bodies": 199,
+  "llbc_byte_length": 8568702,
+  "llbc_sha256": "c9a0f88a5e5a6fb4bc445525708fcc5c6298faa7ad4e987574c7ebfe59152009",
+  "mechanically_lowered": 128,
+  "hand_edited": 0,
+  "roots": [
+    "radix_kir_math::<impl>::expand_f32",
+    "radix_kir_math::<impl>::expand_f64",
+    "radix_kir_math::f32::sincos",
+    "radix_kir_math::circular::sincos",
+    "radix_kir_math::ir::<impl>::output_tys"
+  ],
+  "exported_names": [
+    "circular_sincos",
+    "expand_f32",
+    "expand_f64",
+    "output_tys",
+    "sincos"
+  ],
+  "report_sha256": "6bd594a3eaa843e15180ea017a11d152fb090e6525b0cb2232e1901075ce261c",
+  "peak_rss_bytes": 518864896,
+  "peak_rss_mib": 494.83,
+  "peak_memory_footprint_bytes": 512623816,
+  "rss_limit_bytes": 524288000,
+  "wall_time_seconds": 8.8,
+  "generated_fab_bytes": 258366,
+  "generated_module_count": 7,
+  "largest_generated_file": {
+    "path": "src/f32.fab",
+    "byte_length": 117633
+  },
+  "parity": {
+    "harness": "parity/verify_parity.sh",
+    "lines_compared": 3516,
+    "diffs": 0,
+    "f32_expansions": 11,
+    "f32_sincos": 1,
+    "f64_expansions": 7,
+    "f64_none": 4,
+    "circular_sincos": 1,
+    "negative_control": "passed (deliberate 1-bit ConstFloat mutation detected with non-zero diff)"
+  }
+}

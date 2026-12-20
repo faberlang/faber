@@ -253,7 +253,7 @@ fn sha256_hex_text(string text) → string {
 }
 
 fn utf8_byte_length(string text) → int {
-    let list<b8> raw ↤ text
+    ref list<b8> raw ← text.bytes()
     return raw.length()
 }
 
@@ -1067,23 +1067,9 @@ fn emit_verified_package(EmitRequest req) → EmitResult {
 
     let list<string> exported ← collect_exported_names(req.item_names)
     let string manifest ← render_library_manifest(req.package_name, req.locale, req.tool_settings.faber_targets)
-    mut list<GeneratedFileDigest> raw_digests ← [GeneratedFileDigest { path ← MANIFEST_FILE_NAME, byte_length ← utf8_byte_length(manifest), sha256 ← sha256_hex_text(manifest) }]
-
-    if req.extra_files.length() ≻ 0 {
-        for from req.extra_files let ef {
-            raw_digests.append(GeneratedFileDigest { path ← ef.rel_path, byte_length ← utf8_byte_length(ef.content), sha256 ← sha256_hex_text(ef.content) })
-        }
-    }
-    else {
-        raw_digests.append(GeneratedFileDigest { path ← GENERATED_REL, byte_length ← utf8_byte_length(req.generated_source), sha256 ← sha256_hex_text(req.generated_source) })
-    }
-
-    let list<GeneratedFileDigest> file_digests ← sort_file_digests(raw_digests)
-    let string report_json ← build_import_report_json(req, file_digests)
-    let string inventory_json ← build_inventory_json(req, file_digests)
-    let string report_sha256 ← sha256_hex_text(report_json)
+    let GeneratedFileDigest manifest_digest ← GeneratedFileDigest { path ← MANIFEST_FILE_NAME, byte_length ← utf8_byte_length(manifest), sha256 ← sha256_hex_text(manifest) }
     let StageLocation loc ← pick_stage_location(clean_dest)
-    let string ∪ none write_err ← write_staged_files(loc.stage_dir, manifest, req.generated_source, report_json, inventory_json, req.extra_files)
+    let string ∪ none write_err ← write_staged_files(loc.stage_dir, manifest, req.generated_source, "{}", "{}", req.extra_files)
 
     if write_err ≢ null {
         cleanup_dir(loc.stage_dir)
@@ -1092,7 +1078,7 @@ fn emit_verified_package(EmitRequest req) → EmitResult {
 
     let string faber_bin ← when req.faber_bin ≢ null then req.faber_bin else "faber"
     run_faber_format(faber_bin, loc.stage_dir)
-    mut list<GeneratedFileDigest> final_digests ← [GeneratedFileDigest { path ← MANIFEST_FILE_NAME, byte_length ← utf8_byte_length(manifest), sha256 ← sha256_hex_text(manifest) }]
+    mut list<GeneratedFileDigest> final_digests ← [manifest_digest]
 
     do {
         if req.extra_files.length() ≻ 0 {
@@ -1108,7 +1094,6 @@ fn emit_verified_package(EmitRequest req) → EmitResult {
     }
     catch read_err {
         let _ ? ← read_err
-        final_digests ← copy file_digests
     }
 
     let list<GeneratedFileDigest> sorted_final ← sort_file_digests(final_digests)

@@ -348,6 +348,74 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
 @ public
 fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, bool prefer_multi_module) → EmitUnitResult {
     mut list<string> exported ← []
+    mut bool prequalified ← false
+
+    if prefer_multi_module {
+        mut map<string, bool> root_mods ← empty
+
+        for from root_fun_ids let fid {
+            let string rp ← cenv.ir.fun_paths.get("§"(fid)) ⁇ ""
+            let list<string> segs ← rp.split("::")
+            mut list<string> msegs ← []
+
+            if segs.length() ≻ 2 {
+                mut int si ← 1
+
+                for ∞ while si ≺ segs.length() - 1 {
+                    let string s ← segs[si]
+                    let bool is_noise ← s.starts_with("impl") or s.starts_with("<impl") or s ≡ "inst" or s ≡ "Global" or s ≡ "constant" or s.starts_with("{")
+
+                    if ¬ is_noise {
+                        msegs.append(s)
+                    }
+
+                    si ↑
+                }
+            }
+
+            let string mk ← type_lower.module_key_from_segments(msegs)
+            root_mods[mk] ← true
+        }
+
+        if root_mods.length() ≻ 1 {
+            mut map<string, string> pre_tq ← empty
+            mut map<string, string> pre_gq ← empty
+            mut map<string, string> pre_fq ← empty
+            pre_tq["__tuple__"] ← "types"
+            pre_tq["*"] ← "types"
+            pre_gq["*"] ← "types"
+
+            for from cenv.ir.fun_paths.keys() let fid_k {
+                let string rp ← cenv.ir.fun_paths[fid_k]
+                let list<string> segs ← rp.split("::")
+                mut list<string> msegs ← []
+
+                if segs.length() ≻ 2 {
+                    mut int si ← 1
+
+                    for ∞ while si ≺ segs.length() - 1 {
+                        let string s ← segs[si]
+                        let bool is_noise ← s.starts_with("impl") or s.starts_with("<impl") or s ≡ "inst" or s ≡ "Global" or s ≡ "constant" or s.starts_with("{")
+
+                        if ¬ is_noise {
+                            msegs.append(s)
+                        }
+
+                        si ↑
+                    }
+                }
+
+                let string fmk ← type_lower.module_key_from_segments(msegs)
+                let string safe_fmk ← when fmk ≡ "types" then "types_ops" else fmk
+                pre_fq[fid_k] ← safe_fmk
+            }
+
+            cenv.type_qualifiers ← pre_tq
+            cenv.global_qualifiers ← pre_gq
+            cenv.fn_qualifiers ← pre_fq
+            prequalified ← true
+        }
+    }
 
     for from root_fun_ids let fid {
         let body_lower.FnLowerResult res ← body_lower.ensure_fun_lowered(mut cenv, fid)
@@ -366,6 +434,10 @@ fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, b
     let list<string> sorted_exports ← sort via asc from exported
 
     if prefer_multi_module and mod_keys.length() ≻ 1 {
+        if prequalified {
+            return emit_multi_module(cenv, adts, mod_keys, sorted_exports)
+        }
+
         # Re-lower functions with `types.` qualification populated for every ADT, tuple class,
         # and global placed in `src/types.fab` so all body references resolve via `import from "./types"`.
         mut map<string, string> t_quals ← empty

@@ -1,0 +1,104 @@
+{
+  "bindings": [
+    {
+      "faber_module": "radix_kir_math/types",
+      "faber_symbol": "Function",
+      "kind": "union",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::Function",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir_math/types",
+      "faber_symbol": "V",
+      "kind": "struct",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::V",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir_math/types",
+      "faber_symbol": "Cmp",
+      "kind": "union",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::ir::Cmp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir_math/types",
+      "faber_symbol": "Op",
+      "kind": "union",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::ir::Op",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir_math/types",
+      "faber_symbol": "Prog",
+      "kind": "struct",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::ir::Prog",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir_math/types",
+      "faber_symbol": "Ty",
+      "kind": "union",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::ir::Ty",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir_math/lib",
+      "faber_symbol": "expand_f32",
+      "kind": "fn",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::Function::expand_f32",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir_math/lib",
+      "faber_symbol": "expand_f64",
+      "kind": "fn",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::Function::expand_f64",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir_math/f32",
+      "faber_symbol": "sincos",
+      "kind": "fn",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::f32::sincos",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir_math/circular",
+      "faber_symbol": "circular_sincos",
+      "kind": "fn",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::circular::sincos",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir_math/ir",
+      "faber_symbol": "output_tys",
+      "kind": "fn",
+      "rust_crate": "radix-kir-math",
+      "rust_symbol": "radix_kir_math::ir::Prog::output_tys",
+      "status": "bound"
+    }
+  ],
+  "consumers": [
+    "#745",
+    "#747"
+  ],
+  "format": "charon-import-boundary-v1",
+  "package": "radix-kir-math",
+  "package_path": "tools/charon-import/dogfood/radix-kir-math",
+  "provider": "radix_kir_math",
+  "schema_version": 1,
+  "source_crates": [
+    "radix-kir-math"
+  ]
+}

@@ -142,6 +142,10 @@ class TypeRegistry {
     mut map<string, string> foreign_imports = empty
     mut map<string, string> foreign_binding_kinds = empty
     mut map<string, bool> foreign_enum_is_unit = empty
+    mut map<string, FaberType> scalar_cache = empty
+    let list<FaberType> empty_tuple_elems = []
+    let FaberType unit_ty
+    let FaberType never_ty
 }
 
 @ public
@@ -163,7 +167,10 @@ class TarjanState {
 @ public
 fn new_registry(int pointer_width) → TypeRegistry {
     let int pw ← when pointer_width ≻ 0 then pointer_width else 64
-    return TypeRegistry { pointer_width ← pw, adts ← [], by_def_id ← empty, by_faber_name ← empty, tuple_classes ← [], tuple_by_name ← empty, scc_groups ← [], used_names ← empty, visit_state ← empty, allow_raw_ptr_local ← empty, diagnostics ← [], has_failed_id ← empty }
+    let list<FaberType> et ← []
+    let FaberType ut ← FaberType { kind ← "unit", faber_type ← "void", rust_type ← "()", def_id ← -1, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← true, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← true, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← et, module_key ← "" }
+    let FaberType nt ← FaberType { kind ← "never", faber_type ← "never", rust_type ← "!", def_id ← -1, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← true, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← true, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← et, module_key ← "" }
+    return TypeRegistry { pointer_width ← pw, adts ← [], by_def_id ← empty, by_faber_name ← empty, tuple_classes ← [], tuple_by_name ← empty, scc_groups ← [], used_names ← empty, visit_state ← empty, allow_raw_ptr_local ← empty, diagnostics ← [], has_failed_id ← empty, empty_tuple_elems ← et, unit_ty ← ut, never_ty ← nt }
 }
 
 @ public
@@ -194,7 +201,31 @@ fn is_interior_mutable_path(string path) → bool {
 fn sanitize_ident(string raw, string fallback) → string {
     if raw.length() ≡ 0 then return fallback
 
-    let list<b8> bytes ↤ raw
+    ref list<b8> bytes ← raw.bytes()
+    let int blen ← bytes.length()
+    mut bool needs_clean ← false
+    let int first_b ← (bytes[0] ↦ u8) ↦ int
+
+    if first_b ≽ 48 and first_b ≼ 57 {
+        needs_clean ← true
+    }
+    else {
+        mut int ci ← 0
+
+        for ∞ while ci ≺ blen {
+            let int b ← (bytes[ci] ↦ u8) ↦ int
+
+            if ¬ ((b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57) or b ≡ 95) {
+                needs_clean ← true
+                break
+            }
+
+            ci ↑
+        }
+    }
+
+    if ¬ needs_clean then return raw
+
     mut list<b8> out ← []
 
     for from bytes let rb {
@@ -214,10 +245,7 @@ fn sanitize_ident(string raw, string fallback) → string {
 
     if cleaned.length() ≡ 0 then return fallback
 
-    let list<b8> cb ↤ cleaned
-    let int first ← (cb[0] ↦ u8) ↦ int
-
-    if first ≽ 48 and first ≼ 57 {
+    if first_b ≽ 48 and first_b ≼ 57 {
         return "v_" + cleaned
     }
 
@@ -424,6 +452,11 @@ fn is_infallible_path(string path) → bool {
     return p ≡ "core::convert::Infallible" or p ≡ "std::convert::Infallible"
 }
 
+fn is_try_from_int_error_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "core::num::error::TryFromIntError" or p ≡ "std::num::error::TryFromIntError"
+}
+
 fn is_box_builtin(ir_decode.IrType ir_ty, string path) → bool {
     let string p ← strip_adt_path(path)
     return ir_ty.builtin ≡ "Box" or p ≡ "alloc::boxed::Box" or p ≡ "std::boxed::Box"
@@ -542,17 +575,22 @@ fn ensure_synthetic_union(mut TypeRegistry reg, int def_id, string rpath, string
 @ public
 fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir_ty, bool allow_raw_ptr, string item_ctx) → TypeLowerResult {
     if ir_ty.kind ≡ "unit" {
-        return TypeLowerResult { ty ← unit_type(), error ← null }
+        return TypeLowerResult { ty ← reg.unit_ty, error ← null }
     }
 
     if ir_ty.kind ≡ "never" {
-        return TypeLowerResult { ty ← never_type(), error ← null }
+        return TypeLowerResult { ty ← reg.never_ty, error ← null }
     }
 
     if ir_ty.kind ≡ "scalar" {
+        if reg.scalar_cache.has(ir_ty.scalar_name) {
+            return TypeLowerResult { ty ← reg.scalar_cache[ir_ty.scalar_name], error ← null }
+        }
+
         let FaberType ∪ none sc ← lower_scalar_name(ir_ty.scalar_name, reg.pointer_width)
 
         if sc ≢ null {
+            reg.scalar_cache[ir_ty.scalar_name] ← sc
             return TypeLowerResult { ty ← sc, error ← null }
         }
 
@@ -609,8 +647,46 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
     if ir_ty.kind ≡ "ref" and ir_ty.elem ≢ null {
         let ir_decode.IrType inner_ir ← ir_ty.elem
 
-        if inner_ir.kind ≡ "scalar" and inner_ir.scalar_name ≡ "str" {
-            return TypeLowerResult { ty ← make_scalar_type("str", "string", "&str", false, false, false, false, true, 0), error ← null }
+        if inner_ir.kind ≡ "scalar" {
+            let string ck ← when ir_ty.is_mut then "rm:§"(inner_ir.scalar_name) else "rs:§"(inner_ir.scalar_name)
+
+            if reg.scalar_cache.has(ck) {
+                return TypeLowerResult { ty ← reg.scalar_cache[ck], error ← null }
+            }
+
+            if inner_ir.scalar_name ≡ "str" {
+                let FaberType st ← make_scalar_type("str", "string", "&str", false, false, false, false, true, 0)
+                reg.scalar_cache[ck] ← st
+                return TypeLowerResult { ty ← st, error ← null }
+            }
+
+            let TypeLowerResult inner_sc ← lower_type(mut env, mut reg, inner_ir, allow_raw_ptr, item_ctx)
+
+            if inner_sc.error ≡ null and inner_sc.ty ≢ null {
+                let FaberType it ← inner_sc.ty
+                let FaberType rft ← FaberType { kind ← it.kind, faber_type ← it.faber_type, rust_type ← when ir_ty.is_mut then "&mut §"(it.rust_type) else "&§"(it.rust_type), def_id ← it.def_id, is_unsigned ← it.is_unsigned, is_float ← it.is_float, is_bool ← it.is_bool, is_char ← it.is_char, is_str ← it.is_str, is_unit ← it.is_unit, is_never ← it.is_never, is_mut ← ir_ty.is_mut, is_boxed ← it.is_boxed, is_ref ← true, is_copy ← false, bit_width ← it.bit_width, array_len ← it.array_len, elem_type ← it.elem_type, tuple_elems ← it.tuple_elems, module_key ← it.module_key }
+                reg.scalar_cache[ck] ← rft
+                return TypeLowerResult { ty ← rft, error ← null }
+            }
+        }
+
+        if inner_ir.kind ≡ "adt" and inner_ir.adt_def_id ≽ 0 and inner_ir.type_args.length() ≡ 0 {
+            let string ack ← when ir_ty.is_mut then "am:§"(inner_ir.adt_def_id) else "as:§"(inner_ir.adt_def_id)
+
+            if reg.scalar_cache.has(ack) {
+                return TypeLowerResult { ty ← reg.scalar_cache[ack], error ← null }
+            }
+
+            let TypeLowerResult inner_a ← lower_type(mut env, mut reg, inner_ir, allow_raw_ptr, item_ctx)
+
+            if inner_a.error ≢ null then return inner_a
+
+            if inner_a.ty ≢ null {
+                let FaberType it ← inner_a.ty
+                let FaberType rft ← FaberType { kind ← it.kind, faber_type ← it.faber_type, rust_type ← when ir_ty.is_mut then "&mut §"(it.rust_type) else "&§"(it.rust_type), def_id ← it.def_id, is_unsigned ← it.is_unsigned, is_float ← it.is_float, is_bool ← it.is_bool, is_char ← it.is_char, is_str ← it.is_str, is_unit ← it.is_unit, is_never ← it.is_never, is_mut ← ir_ty.is_mut, is_boxed ← it.is_boxed, is_ref ← true, is_copy ← false, bit_width ← it.bit_width, array_len ← it.array_len, elem_type ← it.elem_type, tuple_elems ← it.tuple_elems, module_key ← it.module_key }
+                reg.scalar_cache[ack] ← rft
+                return TypeLowerResult { ty ← rft, error ← null }
+            }
         }
 
         let TypeLowerResult inner ← lower_type(mut env, mut reg, inner_ir, allow_raw_ptr, item_ctx)
@@ -663,6 +739,10 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
 
         if is_infallible_path(tpath) {
             return TypeLowerResult { ty ← never_type(), error ← null }
+        }
+
+        if is_try_from_int_error_path(tpath) {
+            return TypeLowerResult { ty ← make_scalar_type("str", "string", tpath, false, false, false, false, true, 0), error ← null }
         }
 
         if is_fmt_carrier_path(tpath) {
@@ -839,8 +919,16 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
         let string dkey ← "§"(ir_ty.adt_def_id)
 
         if reg.by_def_id.has(dkey) {
+            let string ak ← "a:§"(ir_ty.adt_def_id)
+
+            if reg.scalar_cache.has(ak) {
+                return TypeLowerResult { ty ← reg.scalar_cache[ak], error ← null }
+            }
+
             let LoweredAdt adt ← reg.by_def_id[dkey]
-            return TypeLowerResult { ty ← FaberType { kind ← adt.adt_kind, faber_type ← adt.faber_name, rust_type ← adt.rust_path, def_id ← adt.def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← [], module_key ← adt.module_key }, error ← null }
+            let FaberType aft ← FaberType { kind ← adt.adt_kind, faber_type ← adt.faber_name, rust_type ← adt.rust_path, def_id ← adt.def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← reg.empty_tuple_elems, module_key ← adt.module_key }
+            reg.scalar_cache[ak] ← aft
+            return TypeLowerResult { ty ← aft, error ← null }
         }
 
         if reg.foreign_adts.has(dkey) {
@@ -1509,6 +1597,14 @@ fn qualify_type_name(FaberType ty, map<string, string> qualifier_by_def_id) → 
 
         if qualifier_by_def_id.has(dkey) {
             let string q ← qualifier_by_def_id[dkey]
+
+            if q.length() ≻ 0 {
+                return "§.§"(q, ty.faber_type)
+            }
+        }
+
+        if (ty.kind ≡ "struct" or ty.kind ≡ "enum" or ty.kind ≡ "union" or ty.kind ≡ "alias") and ¬ ty.faber_type.contains(".") and qualifier_by_def_id.has("*") {
+            let string q ← qualifier_by_def_id["*"]
 
             if q.length() ≻ 0 {
                 return "§.§"(q, ty.faber_type)

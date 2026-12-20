@@ -135,7 +135,7 @@ fn load_fail(string stage, string reason, diagnostic.SourceLocation ∪ none sou
 }
 
 fn ascii_lower(string s) → string {
-    let list<b8> src ↤ s
+    ref list<b8> src ← s.bytes()
     mut list<b8> out ← []
 
     for from src let raw_byte {

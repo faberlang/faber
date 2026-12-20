@@ -609,13 +609,147 @@ fn ensure_global_lowered(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry ty
 
     let string mod_key ← type_lower.module_key_from_segments(gd.meta.module_segments)
     let string fname ← alloc_global_name(mut reg, gd.meta.short_name, mod_key, def_id)
-    let bool is_scalar_const ← fty.kind ≡ "scalar" or fty.is_bool or fty.is_char or fty.is_float or fty.is_str or (fty.kind ≡ "array" and fty.elem_type ≢ null and (fty.elem_type.kind ≡ "scalar" or fty.elem_type.is_bool or fty.elem_type.is_char or fty.elem_type.is_float or fty.elem_type.is_str))
+    let bool is_scalar_const ← (fty.kind ≡ "scalar" and ¬ fty.is_float) or fty.is_bool or fty.is_char or fty.is_str or (fty.kind ≡ "array" and fty.elem_type ≢ null and ((fty.elem_type.kind ≡ "scalar" and ¬ fty.elem_type.is_float) or fty.elem_type.is_bool or fty.elem_type.is_char or fty.elem_type.is_str))
     let LoweredGlobal lowered ← LoweredGlobal { def_id ← def_id, typed_id ← gd.meta.typed_id, rust_path ← rpath, faber_name ← fname, module_key ← mod_key, global_kind ← gd.global_kind, ty ← fty, val ← ev, is_public ← gd.meta.is_public, emit_as_const ← is_scalar_const, deps ← er.deps }
     reg.visit_state[gkey] ← 2
     reg.by_def_id[gkey] ← lowered
     reg.by_faber_name[fname] ← lowered
     reg.globals.append(lowered)
     return GlobalLowerResult { entry ← lowered, error ← null }
+}
+
+fn render_enum_discriminant(int disc, type_lower.FaberType expected_ty, type_lower.TypeRegistry types, map<string, string> qualifier_by_def_id) → string ∪ none {
+    let string akey ← "§"(expected_ty.def_id)
+
+    if ¬ types.by_def_id.has(akey) then return null
+
+    let type_lower.LoweredAdt adt ← types.by_def_id[akey]
+    let string qname ← when qualifier_by_def_id.has(akey) and qualifier_by_def_id[akey].length() ≻ 0 then "§.§"(qualifier_by_def_id[akey], adt.faber_name) else adt.faber_name
+
+    for from adt.variants let v {
+        let int vd ← v.discriminant ↦ int ⊥ -2
+
+        if vd ≡ disc or v.variant_id ≡ disc {
+            return "variant §.§"(qname, v.faber_name)
+        }
+    }
+
+    return null
+}
+
+fn byte_elem_val(GlobalConstVal el) → int {
+    if el.kind ≡ "bool" {
+        return when el.bool_val then 1 else 0
+    }
+
+    if el.kind ≡ "int" or el.kind ≡ "uint" {
+        let int v ← el.text ↦ int ⊥ -1
+
+        if v ≽ 0 and v ≼ 255 then return v
+    }
+
+    return -1
+}
+
+fn is_raw_byte_elems(list<GlobalConstVal> elems) → bool {
+    if elems.length() ≡ 0 then return false
+
+    for from elems let el {
+        if byte_elem_val(el) ≺ 0 then return false
+    }
+
+    return true
+}
+
+fn const_byte_size(type_lower.FaberType ∪ none ty) → int {
+    if ty ≡ null then return -1
+
+    if ty.is_bool or ty.kind ≡ "enum" then return 1
+
+    if ty.kind ≡ "scalar" or ty.is_float {
+        if ty.bit_width ≡ 8 then return 1
+
+        if ty.bit_width ≡ 16 then return 2
+
+        if ty.bit_width ≡ 32 then return 4
+
+        if ty.bit_width ≡ 64 then return 8
+    }
+
+    if ty.kind ≡ "tuple" {
+        mut int total ← 0
+
+        for from ty.tuple_elems let te {
+            let int sz ← const_byte_size(te)
+
+            if sz ≼ 0 then return -1
+
+            total ← total + sz
+        }
+
+        return total
+    }
+
+    return -1
+}
+
+fn read_le_u64(list<GlobalConstVal> elems, int offset, int width) → u64 {
+    mut u64 acc ← 0
+    mut int i ← width - 1
+
+    for ∞ while i ≽ 0 {
+        let int b ← byte_elem_val(elems[offset + i])
+        acc ← acc * 256 + (b ↦ u64 ⊥ 0)
+        i ↓
+    }
+
+    return acc
+}
+
+fn render_le_bytes_as_type(list<GlobalConstVal> elems, int offset, type_lower.FaberType ty, type_lower.TypeRegistry types, map<string, string> qualifier_by_def_id) → string ∪ none {
+    if ty.is_bool {
+        return when byte_elem_val(elems[offset]) ≡ 0 then "false" else "true"
+    }
+
+    if ty.kind ≡ "enum" {
+        return render_enum_discriminant(byte_elem_val(elems[offset]), ty, types, qualifier_by_def_id)
+    }
+
+    if ty.is_float and ty.bit_width ≡ 32 {
+        let u64 bits ← read_le_u64(elems, offset, 4)
+        return "((§ ↦ u32) ↦ b32) ↦ f32"(bits)
+    }
+
+    if ty.is_float and ty.bit_width ≡ 64 {
+        let u64 bits ← read_le_u64(elems, offset, 8)
+        return "((§ ↦ u64) ↦ b64) ↦ f64"(bits)
+    }
+
+    if ty.kind ≡ "scalar" and (ty.bit_width ≡ 8 or ty.bit_width ≡ 16 or ty.bit_width ≡ 32 or ty.bit_width ≡ 64) {
+        let u64 bits ← read_le_u64(elems, offset, ty.bit_width / 8)
+        return "§"(bits)
+    }
+
+    if ty.kind ≡ "tuple" {
+        mut list<string> finits ← []
+        mut int cur ← offset
+        mut int fi ← 0
+
+        for from ty.tuple_elems let te {
+            let int sz ← const_byte_size(te)
+            let string ∪ none fv ← render_le_bytes_as_type(elems, cur, te, types, qualifier_by_def_id)
+
+            if sz ≼ 0 or fv ≡ null then return null
+
+            finits.append("f§ ← §"(fi, fv))
+            cur ← cur + sz
+            fi ↑
+        }
+
+        return "§ { § }"(ty.faber_type, finits.join(", "))
+    }
+
+    return null
 }
 
 @ public
@@ -625,6 +759,12 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
     }
 
     if val.kind ≡ "bool" {
+        if expected_ty ≢ null and expected_ty.kind ≡ "enum" {
+            let string ∪ none ev ← render_enum_discriminant(when val.bool_val then 1 else 0, expected_ty, types, qualifier_by_def_id)
+
+            if ev ≢ null then return ev
+        }
+
         return when val.bool_val then "true" else "false"
     }
 
@@ -637,6 +777,17 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
     }
 
     if val.kind ≡ "int" or val.kind ≡ "uint" {
+        if expected_ty ≢ null and expected_ty.is_bool {
+            return when val.text ≡ "0" or val.text ≡ "" then "false" else "true"
+        }
+
+        if expected_ty ≢ null and expected_ty.kind ≡ "enum" {
+            let int disc ← val.text ↦ int ⊥ -1
+            let string ∪ none ev ← render_enum_discriminant(disc, expected_ty, types, qualifier_by_def_id)
+
+            if ev ≢ null then return ev
+        }
+
         if val.text.length() ≻ 0 then return val.text
 
         return "0"
@@ -667,8 +818,38 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
     }
 
     if val.kind ≡ "array" {
-        mut list<string> parts ← []
+        if expected_ty ≢ null and expected_ty.kind ≡ "enum" and val.elems.length() ≡ 1 {
+            return render_const_val(val.elems[0], expected_ty, types, qualifier_by_def_id)
+        }
+
         let type_lower.FaberType ∪ none elem_ty ← when expected_ty ≢ null then expected_ty.elem_type else null
+
+        if elem_ty ≢ null and is_raw_byte_elems(val.elems) {
+            let int esz ← const_byte_size(elem_ty)
+            let bool want_unpack ← elem_ty.is_float or elem_ty.kind ≡ "tuple" or (expected_ty ≢ null and expected_ty.array_len ≽ 0 and esz ≻ 1 and val.elems.length() ≡ expected_ty.array_len * esz)
+
+            if want_unpack and esz ≻ 1 and val.elems.length() % esz ≡ 0 {
+                mut list<string> unpacked ← []
+                mut int off ← 0
+                mut bool ok_all ← true
+
+                for ∞ while off ≺ val.elems.length() {
+                    let string ∪ none uv ← render_le_bytes_as_type(val.elems, off, elem_ty, types, qualifier_by_def_id)
+
+                    if uv ≡ null {
+                        ok_all ← false
+                        break
+                    }
+
+                    unpacked.append(uv)
+                    off ← off + esz
+                }
+
+                if ok_all then return "[§]"(unpacked.join(", "))
+            }
+        }
+
+        mut list<string> parts ← []
 
         for from val.elems let el {
             parts.append(render_const_val(el, elem_ty, types, qualifier_by_def_id))
@@ -730,7 +911,7 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
         }
     }
 
-    if val.kind ≡ "tuple" and expected_ty ≢ null and expected_ty.kind ≡ "tuple" {
+    if (val.kind ≡ "tuple" or val.kind ≡ "adt") and expected_ty ≢ null and expected_ty.kind ≡ "tuple" {
         mut list<string> finits ← []
         mut int i ← 0
 

@@ -1,0 +1,165 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "./circular"
+
+import from "./f32"
+
+import from "./ir"
+
+import from "./lib"
+
+import from "./types"
+
+fn fmt_ty(types.Ty t) → string {
+    match t {
+        case F32 { return "F32" }
+        case F64 { return "F64" }
+        case U32 { return "U32" }
+        case I32 { return "I32" }
+        case U64 { return "U64" }
+        case Bool { return "Bool" }
+    }
+}
+
+fn fmt_cmp(types.Cmp c) → string {
+    match c {
+        case types.Cmp.Eq { return "Eq" }
+        case types.Cmp.Ne { return "Ne" }
+        case types.Cmp.Lt { return "Lt" }
+        case types.Cmp.Le { return "Le" }
+        case types.Cmp.Gt { return "Gt" }
+        case types.Cmp.Ge { return "Ge" }
+    }
+}
+
+fn hex_u64(u64 v) → string {
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    mut list<string> chars ← []
+    mut u64 cur ← v
+
+    for exclusive 16 {
+        let int d ← (cur % 16) ↦ int ⊥ 0
+        chars.append(digits[d])
+        cur ← cur / 16
+    }
+
+    mut string out ← "0x"
+    mut int i ← 15
+
+    for ∞ while i ≽ 0 {
+        out ← out + chars[i]
+        i ↓
+    }
+
+    return out
+}
+
+fn fmt_v(types.V v) → string {
+    return "v§"(v.f0)
+}
+
+fn fmt_op(types.Op op) → string {
+    match op {
+        case Input let n { return "Input(§)"(n) }
+        case ConstFloat let b { return "ConstFloat(§)"(hex_u64(b)) }
+        case ConstInt let b { return "ConstInt(§)"(hex_u64(b)) }
+        case Add let a, b { return "Add(§,§)"(fmt_v(a), fmt_v(b)) }
+        case Sub let a, b { return "Sub(§,§)"(fmt_v(a), fmt_v(b)) }
+        case Mul let a, b { return "Mul(§,§)"(fmt_v(a), fmt_v(b)) }
+        case Div let a, b { return "Div(§,§)"(fmt_v(a), fmt_v(b)) }
+        case Fma let a, b, c { return "Fma(§,§,§)"(fmt_v(a), fmt_v(b), fmt_v(c)) }
+        case Neg let a { return "Neg(§)"(fmt_v(a)) }
+        case Abs let a { return "Abs(§)"(fmt_v(a)) }
+        case Sqrt let a { return "Sqrt(§)"(fmt_v(a)) }
+        case RoundEven let a { return "RoundEven(§)"(fmt_v(a)) }
+        case MulLo let a, b { return "MulLo(§,§)"(fmt_v(a), fmt_v(b)) }
+        case MulHi let a, b { return "MulHi(§,§)"(fmt_v(a), fmt_v(b)) }
+        case And let a, b { return "And(§,§)"(fmt_v(a), fmt_v(b)) }
+        case Or let a, b { return "Or(§,§)"(fmt_v(a), fmt_v(b)) }
+        case Xor let a, b { return "Xor(§,§)"(fmt_v(a), fmt_v(b)) }
+        case Not let a { return "Not(§)"(fmt_v(a)) }
+        case Shl let a, b { return "Shl(§,§)"(fmt_v(a), fmt_v(b)) }
+        case Shr let a, b { return "Shr(§,§)"(fmt_v(a), fmt_v(b)) }
+        case Cmp let c, a, b { return "Cmp(§,§,§)"(fmt_cmp(c), fmt_v(a), fmt_v(b)) }
+        case Select let c, a, b { return "Select(§,§,§)"(fmt_v(c), fmt_v(a), fmt_v(b)) }
+        case Convert let a, t { return "Convert(§,§)"(fmt_v(a), fmt_ty(t)) }
+        case Bitcast let a, t { return "Bitcast(§,§)"(fmt_v(a), fmt_ty(t)) }
+        case Guard let c, n { return "Guard(§,§)"(fmt_v(c), n) }
+    }
+}
+
+fn dump_prog(string label, types.Prog p) → void {
+    mut list<string> inputs ← []
+
+    for from p.inputs let t {
+        inputs.append(fmt_ty(t))
+    }
+
+    mut list<string> outputs ← []
+
+    for from p.outputs let v {
+        outputs.append(fmt_v(v))
+    }
+
+    mut list<string> out_tys ← []
+
+    for from ir.output_tys(p) let t {
+        out_tys.append(fmt_ty(t))
+    }
+
+    console.write_line("PROG §"(label)) ⊥ pass
+    console.write_line("  inputs: §"(inputs.join(","))) ⊥ pass
+    console.write_line("  outputs: §"(outputs.join(","))) ⊥ pass
+    console.write_line("  output_tys: §"(out_tys.join(","))) ⊥ pass
+    console.write_line("  ops: §"(p.ops.length())) ⊥ pass
+    mut int i ← 0
+
+    for from p.ops let op {
+        console.write_line("    §: § : §"(i, fmt_op(op), fmt_ty(p.tys[i]))) ⊥ pass
+        i ↑
+    }
+}
+
+fn fn_name(types.Function f) → string {
+    match f {
+        case Exp { return "exp" }
+        case Exp2 { return "exp2" }
+        case Log { return "log" }
+        case Log2 { return "log2" }
+        case Sin { return "sin" }
+        case Cos { return "cos" }
+        case Tanh { return "tanh" }
+        case Erf { return "erf" }
+        case Pow { return "pow" }
+        case Rsqrt { return "rsqrt" }
+        case Atan2 { return "atan2" }
+    }
+}
+
+fn run() → void {
+    let list<types.Function> all_fns ← [variant types.Function.Exp, variant types.Function.Exp2, variant types.Function.Log, variant types.Function.Log2, variant types.Function.Sin, variant types.Function.Cos, variant types.Function.Tanh, variant types.Function.Erf, variant types.Function.Pow, variant types.Function.Rsqrt, variant types.Function.Atan2]
+
+    for from all_fns let f {
+        dump_prog("f32::§"(fn_name(f)), lib.expand_f32(f))
+    }
+
+    for from all_fns let f {
+        let types.Prog ∪ none p ← lib.expand_f64(f)
+
+        if p ≢ null {
+            dump_prog("f64::§"(fn_name(f)), p)
+        }
+        else {
+            console.write_line("NONE f64::§"(fn_name(f))) ⊥ pass
+        }
+    }
+
+    dump_prog("f32::sincos", f32.sincos())
+    dump_prog("circular::sincos", circular.circular_sincos())
+}
+
+run()

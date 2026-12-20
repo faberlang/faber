@@ -152,7 +152,7 @@ fn is_ascii_digit(int b) → bool {
 fn is_path_like(string raw) → bool {
     if raw.contains("/") or raw.contains("\\") then return true
 
-    let list<b8> src ↤ raw
+    ref list<b8> src ← raw.bytes()
 
     if src.length() ≽ 2 {
         let int b0 ← (src[0] ↦ u8) ↦ int
@@ -199,7 +199,7 @@ fn finish_sanitized_bytes(list<b8> raw) → string {
 fn sanitize_identifier(string raw) → string {
     if is_path_like(raw) then return "item"
 
-    let list<b8> src ↤ raw
+    ref list<b8> src ← raw.bytes()
     mut list<b8> out ← []
     mut bool last_underscore ← true
 

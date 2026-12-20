@@ -1,0 +1,2249 @@
++++ toml
+locale = "en"
+
++++ faber
+# Zero-DOM `JsonTape` -> `ir_decode.IrFunDecl` decoder for low-RSS scaling.
+# Decodes function declarations directly from a reused flat `JsonTape` and
+# resolves `Deduplicated<T>` backrefs lazily into tiny typed per-namespace
+# caches, eliminating per-declaration `map<string, value>` / `list<value>` bloat.
+
+import from "./decl_table"
+
+import from "./dedup"
+
+import from "./ir_decode"
+
+import from "./json_tape"
+
+@ public
+class TapeDecodeCache {
+    mut map<string, ir_decode.IrType> type_cache
+    mut map<string, ir_decode.IrType> scalar_type_cache
+    mut map<string, ir_decode.IrTraitRef> trait_ref_cache
+    mut map<string, ir_decode.IrConstExpr> const_cache
+    mut map<string, bool> in_progress
+    mut list<json_tape.JsonTape> scratch_tapes
+    mut int scratch_depth
+    mut bool uw_is_dedup
+    mut int uw_dedup_id
+    mut int uw_val_id
+    mut int uw_node
+    let list<ir_decode.IrType> empty_tys
+    let list<string> empty_strs
+    let list<ir_decode.IrTraitRef> empty_trefs
+    let list<ir_decode.IrConstExpr> empty_ces
+    let list<ir_decode.IrProj> empty_projs
+    let list<ir_decode.IrOperand> empty_ops
+    let list<ir_decode.IrSwitchBranch> empty_branches
+    let list<ir_decode.IrStmt> empty_stmts
+    let ir_decode.IrType unit_ty
+    let ir_decode.IrType never_ty
+    let ir_decode.IrType invalid_ty
+    let ir_decode.IrScalarLit unknown_lit
+    let ir_decode.IrTraitRef empty_tref
+}
+
+@ public
+fn new_cache() → TapeDecodeCache {
+    let list<ir_decode.IrType> etys ← []
+    let list<string> estrs ← []
+    let list<ir_decode.IrTraitRef> etrefs ← []
+    let list<ir_decode.IrConstExpr> eces ← []
+    let list<ir_decode.IrProj> eprojs ← []
+    let list<ir_decode.IrOperand> eops ← []
+    let list<ir_decode.IrSwitchBranch> ebrs ← []
+    let list<ir_decode.IrStmt> estmts ← []
+    let ir_decode.IrType uty ← ir_decode.IrType { kind ← "unit", scalar_name ← "", adt_def_id ← -1, builtin ← "Tuple", type_args ← etys, const_args ← estrs, elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "Tuple", is_generic ← false }
+    let ir_decode.IrType nty ← ir_decode.IrType { kind ← "never", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← etys, const_args ← estrs, elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "Never", is_generic ← false }
+    let ir_decode.IrType ity ← ir_decode.IrType { kind ← "unknown", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← etys, const_args ← estrs, elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "invalid", is_generic ← false }
+    let ir_decode.IrScalarLit ulit ← ir_decode.IrScalarLit { kind ← "unknown", scalar_name ← "", text ← "", bits_text ← "", bool_val ← false, char_code ← 0 }
+    let ir_decode.IrTraitRef etr ← ir_decode.IrTraitRef { kind ← "unknown", impl_id ← -1, trait_id ← -1, clause_db ← 0, clause_id ← -1, trait_type_args ← etys, impl_type_args ← etys, impl_trait_refs ← etrefs }
+    let list<json_tape.JsonTape> pool ← [json_tape.new_tape(), json_tape.new_tape(), json_tape.new_tape(), json_tape.new_tape()]
+    return TapeDecodeCache { type_cache ← empty, scalar_type_cache ← empty, trait_ref_cache ← empty, const_cache ← empty, in_progress ← empty, scratch_tapes ← pool, scratch_depth ← 0, uw_is_dedup ← false, uw_dedup_id ← -1, uw_val_id ← -1, uw_node ← -1, empty_tys ← etys, empty_strs ← estrs, empty_trefs ← etrefs, empty_ces ← eces, empty_projs ← eprojs, empty_ops ← eops, empty_branches ← ebrs, empty_stmts ← estmts, unit_ty ← uty, never_ty ← nty, invalid_ty ← ity, unknown_lit ← ulit, empty_tref ← etr }
+}
+
+fn acquire_tape(mut TapeDecodeCache cache) → int {
+    let int idx ← cache.scratch_depth
+    cache.scratch_depth ← idx + 1
+
+    if idx ≽ cache.scratch_tapes.length() {
+        cache.scratch_tapes.append(json_tape.new_tape())
+    }
+
+    return idx
+}
+
+fn release_tape(mut TapeDecodeCache cache) → void {
+    if cache.scratch_depth ≻ 0 {
+        cache.scratch_depth ← cache.scratch_depth - 1
+    }
+}
+
+fn unwrap_node(json_tape.JsonTape t, int raw_node) → int {
+    mut int cur ← raw_node
+
+    for exclusive 16 {
+        if ¬ json_tape.is_obj(t, cur) or json_tape.obj_len(t, cur) ≢ 1 {
+            return cur
+        }
+
+        let int u ← json_tape.obj_get(t, cur, "Untagged")
+
+        if u ≽ 0 {
+            cur ← u
+            continue
+        }
+
+        let int v ← json_tape.obj_get(t, cur, "Value")
+
+        if v ≽ 0 and json_tape.is_arr(t, v) and json_tape.arr_len(t, v) ≡ 2 {
+            cur ← json_tape.arr_get(t, v, 1)
+            continue
+        }
+
+        if json_tape.obj_get(t, cur, "Deduplicated") ≽ 0 {
+            return -1
+        }
+
+        return cur
+    }
+
+    return cur
+}
+
+fn unwrap_dedup_into(mut TapeDecodeCache cache, json_tape.JsonTape t, int raw_node) → void {
+    mut int cur ← raw_node
+    mut int val_id ← -1
+
+    for exclusive 16 {
+        if ¬ json_tape.is_obj(t, cur) or json_tape.obj_len(t, cur) ≢ 1 {
+            cache.uw_is_dedup ← false
+            cache.uw_dedup_id ← -1
+            cache.uw_val_id ← val_id
+            cache.uw_node ← cur
+            return
+        }
+
+        let int u ← json_tape.obj_get(t, cur, "Untagged")
+
+        if u ≽ 0 {
+            cur ← u
+            continue
+        }
+
+        let int v ← json_tape.obj_get(t, cur, "Value")
+
+        if v ≽ 0 and json_tape.is_arr(t, v) and json_tape.arr_len(t, v) ≡ 2 {
+            val_id ← json_tape.as_int(t, json_tape.arr_get(t, v, 0), -1)
+            cur ← json_tape.arr_get(t, v, 1)
+            continue
+        }
+
+        let int d ← json_tape.obj_get(t, cur, "Deduplicated")
+
+        if d ≽ 0 {
+            cache.uw_is_dedup ← true
+            cache.uw_dedup_id ← json_tape.as_int(t, d, -1)
+            cache.uw_val_id ← val_id
+            cache.uw_node ← -1
+            return
+        }
+
+        cache.uw_is_dedup ← false
+        cache.uw_dedup_id ← -1
+        cache.uw_val_id ← val_id
+        cache.uw_node ← cur
+        return
+    }
+
+    cache.uw_is_dedup ← false
+    cache.uw_dedup_id ← -1
+    cache.uw_val_id ← val_id
+    cache.uw_node ← cur
+}
+
+fn unknown_ty(TapeDecodeCache cache, string raw_kind) → ir_decode.IrType {
+    if raw_kind ≡ "invalid" then return cache.invalid_ty
+
+    return ir_decode.IrType { kind ← "unknown", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← cache.empty_tys, const_args ← cache.empty_strs, elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← raw_kind, is_generic ← false }
+}
+
+fn scalar_ty(mut TapeDecodeCache cache, string sname) → ir_decode.IrType {
+    if cache.scalar_type_cache.has(sname) then return cache.scalar_type_cache[sname]
+
+    let ir_decode.IrType res ← ir_decode.IrType { kind ← "scalar", scalar_name ← sname, adt_def_id ← -1, builtin ← "", type_args ← cache.empty_tys, const_args ← cache.empty_strs, elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "Scalar", is_generic ← false }
+    cache.scalar_type_cache[sname] ← res
+    return res
+}
+
+fn decode_scalar_name_t(json_tape.JsonTape t, int raw_node) → string {
+    let int u ← unwrap_node(t, raw_node)
+
+    if u ≺ 0 then return ""
+
+    if json_tape.is_str(t, u) {
+        let string s ← json_tape.as_str(t, u, "")
+
+        if s ≡ "Bool" then return "bool"
+
+        if s ≡ "Char" then return "char"
+
+        return s.lowercase()
+    }
+
+    if ¬ json_tape.is_obj(t, u) then return ""
+
+    let int int_v ← json_tape.obj_get(t, u, "Integer")
+
+    if int_v ≽ 0 {
+        let int iu ← unwrap_node(t, int_v)
+
+        if iu ≽ 0 and json_tape.is_obj(t, iu) {
+            let int sg ← json_tape.obj_get(t, iu, "Signed")
+
+            if sg ≽ 0 then return json_tape.as_str(t, sg, "").lowercase()
+
+            let int ug ← json_tape.obj_get(t, iu, "Unsigned")
+
+            if ug ≽ 0 then return json_tape.as_str(t, ug, "").lowercase()
+        }
+    }
+
+    let int fl_v ← json_tape.obj_get(t, u, "Float")
+
+    if fl_v ≽ 0 then return json_tape.as_str(t, fl_v, "").lowercase()
+
+    return ""
+}
+
+fn parse_decl_into(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, string typed_id) → int {
+    let string ∪ none full ← decl_table.ensure_cached_text(mut tbl)
+
+    if full ≢ null {
+        if ¬ decl_table.locate_decl_ok_slice(mut tbl, typed_id) then return -1
+
+        json_tape.set_cont_bytes(mut t, tbl.cached_cont_bytes)
+        return json_tape.parse_range_into(mut t, full, tbl.tmp_off, tbl.tmp_len, true)
+    }
+
+    let string ∪ none slice ← decl_table.read_decl_ok_slice_text(mut tbl, typed_id)
+
+    if slice ≡ null then return -1
+
+    json_tape.set_cont_bytes(mut t, [])
+    return json_tape.parse_into(mut t, slice, true)
+}
+
+fn parse_dedup_into(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, int ns_id, int did) → int {
+    let string ∪ none full ← decl_table.ensure_cached_text(mut tbl)
+
+    if full ≢ null {
+        if ¬ decl_table.locate_dedup_slice(mut tbl, ns_id, did) then return -1
+
+        json_tape.set_cont_bytes(mut t, tbl.cached_cont_bytes)
+        return json_tape.parse_range_into(mut t, full, tbl.tmp_off, tbl.tmp_len, true)
+    }
+
+    let string ∪ none slice ← decl_table.read_dedup_slice_text(mut tbl, ns_id, did)
+
+    if slice ≡ null then return -1
+
+    json_tape.set_cont_bytes(mut t, [])
+    return json_tape.parse_into(mut t, slice, true)
+}
+
+fn decode_scalar_lit_resolved(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrScalarLit {
+    unwrap_dedup_into(mut cache, t, raw_node)
+
+    if cache.uw_is_dedup {
+        let int did ← cache.uw_dedup_id
+        let int tidx ← acquire_tape(mut cache)
+        mut json_tape.JsonTape dt ← cache.scratch_tapes[tidx]
+        let int root ← parse_dedup_into(mut dt, mut tbl, dedup.NS_ID_CONST_EXPR, did)
+        cache.scratch_tapes[tidx] ← dt
+
+        if root ≺ 0 {
+            release_tape(mut cache)
+            return cache.unknown_lit
+        }
+
+        let ir_decode.IrScalarLit res ← decode_scalar_lit_resolved(mut cache, mut tbl, dt, root)
+        release_tape(mut cache)
+        return res
+    }
+
+    return decode_scalar_lit_t(cache, t, cache.uw_node)
+}
+
+fn decode_scalar_lit_t(TapeDecodeCache cache, json_tape.JsonTape t, int raw_node) → ir_decode.IrScalarLit {
+    mut int u ← unwrap_node(t, raw_node)
+
+    if u ≺ 0 then return cache.unknown_lit
+
+    if json_tape.is_bool(t, u) {
+        let bool b ← json_tape.as_bool(t, u, false)
+        return ir_decode.IrScalarLit { kind ← "bool", scalar_name ← "bool", text ← when b then "true" else "false", bits_text ← "", bool_val ← b, char_code ← 0 }
+    }
+
+    if ¬ json_tape.is_obj(t, u) then return cache.unknown_lit
+
+    let int inner_kind ← json_tape.obj_get(t, u, "kind")
+
+    if inner_kind ≽ 0 {
+        let int ku ← unwrap_node(t, inner_kind)
+
+        if ku ≺ 0 or ¬ json_tape.is_obj(t, ku) then return cache.unknown_lit
+
+        u ← ku
+    }
+
+    let int disc_raw ← json_tape.obj_get(t, u, "Discriminant")
+
+    if disc_raw ≽ 0 {
+        let int disc_n ← unwrap_node(t, disc_raw)
+
+        if disc_n ≽ 0 and json_tape.is_arr(t, disc_n) and json_tape.arr_len(t, disc_n) ≽ 2 {
+            let int vid ← json_tape.as_int(t, json_tape.arr_get(t, disc_n, 1), 0)
+            return ir_decode.IrScalarLit { kind ← "discriminant", scalar_name ← "isize", text ← "§"(vid), bits_text ← "", bool_val ← false, char_code ← 0 }
+        }
+    }
+
+    let int bv ← json_tape.obj_get(t, u, "Bool")
+
+    if bv ≽ 0 {
+        let bool b ← json_tape.as_bool(t, bv, false)
+        return ir_decode.IrScalarLit { kind ← "bool", scalar_name ← "bool", text ← when b then "true" else "false", bits_text ← "", bool_val ← b, char_code ← 0 }
+    }
+
+    let int cv ← json_tape.obj_get(t, u, "Char")
+
+    if cv ≽ 0 {
+        let int code ← json_tape.as_int(t, cv, -1)
+
+        if code ≽ 0 {
+            return ir_decode.IrScalarLit { kind ← "char", scalar_name ← "char", text ← "§"(code), bits_text ← "", bool_val ← false, char_code ← code }
+        }
+
+        let string cs ← json_tape.as_str(t, cv, "")
+        mut int cp ← 0
+
+        if cs.length() ≻ 0 {
+            ref list<b8> raw ← cs.bytes()
+            cp ← (raw[0] ↦ u8) ↦ int
+        }
+
+        return ir_decode.IrScalarLit { kind ← "char", scalar_name ← "char", text ← "§"(cp), bits_text ← "", bool_val ← false, char_code ← cp }
+    }
+
+    let int sv ← json_tape.obj_get(t, u, "Str")
+
+    if sv ≽ 0 {
+        return ir_decode.IrScalarLit { kind ← "str", scalar_name ← "str", text ← json_tape.as_str(t, sv, ""), bits_text ← "", bool_val ← false, char_code ← 0 }
+    }
+
+    let int bsv ← json_tape.obj_get(t, u, "ByteStr")
+
+    if bsv ≽ 0 and json_tape.is_arr(t, bsv) {
+        mut list<string> parts ← []
+        mut int cur ← json_tape.arr_first(t, bsv)
+
+        for ∞ while cur ≽ 0 {
+            parts.append("§"(json_tape.as_int(t, cur, 0)))
+            cur ← json_tape.elem_next(t, cur)
+        }
+
+        return ir_decode.IrScalarLit { kind ← "byte_str", scalar_name ← "byte_str", text ← parts.join(","), bits_text ← "", bool_val ← false, char_code ← 0 }
+    }
+
+    let int fl_raw ← json_tape.obj_get(t, u, "Float")
+
+    if fl_raw ≽ 0 {
+        let int fl ← unwrap_node(t, fl_raw)
+
+        if fl ≽ 0 and json_tape.is_obj(t, fl) {
+            let string fty ← json_tape.as_str(t, json_tape.obj_get(t, fl, "ty"), "F64").lowercase()
+            let string fval ← json_tape.as_str(t, json_tape.obj_get(t, fl, "value"), "0")
+            let string fbits ← json_tape.as_str(t, json_tape.obj_get(t, fl, "bits"), "")
+            return ir_decode.IrScalarLit { kind ← "float", scalar_name ← fty, text ← fval, bits_text ← fbits, bool_val ← false, char_code ← 0 }
+        }
+    }
+
+    let int iv_raw ← json_tape.obj_get(t, u, "Integer")
+
+    if iv_raw ≽ 0 {
+        let int iv ← unwrap_node(t, iv_raw)
+
+        if iv ≽ 0 and json_tape.is_obj(t, iv) {
+            let int sg ← json_tape.obj_get(t, iv, "Signed")
+
+            if sg ≽ 0 and json_tape.is_arr(t, sg) and json_tape.arr_len(t, sg) ≡ 2 {
+                let string sname ← json_tape.as_str(t, json_tape.arr_get(t, sg, 0), "I32").lowercase()
+                let string txt ← json_tape.as_str(t, json_tape.arr_get(t, sg, 1), "0")
+                return ir_decode.IrScalarLit { kind ← "int", scalar_name ← sname, text ← txt, bits_text ← "", bool_val ← false, char_code ← 0 }
+            }
+
+            let int ug ← json_tape.obj_get(t, iv, "Unsigned")
+
+            if ug ≽ 0 and json_tape.is_arr(t, ug) and json_tape.arr_len(t, ug) ≡ 2 {
+                let string sname ← json_tape.as_str(t, json_tape.arr_get(t, ug, 0), "U32").lowercase()
+                let string txt ← json_tape.as_str(t, json_tape.arr_get(t, ug, 1), "0")
+                return ir_decode.IrScalarLit { kind ← "uint", scalar_name ← sname, text ← txt, bits_text ← "", bool_val ← false, char_code ← 0 }
+            }
+        }
+    }
+
+    let int si_raw ← json_tape.obj_get(t, u, "SignedInteger")
+
+    if si_raw ≽ 0 {
+        let int si ← unwrap_node(t, si_raw)
+
+        if si ≽ 0 and json_tape.is_obj(t, si) {
+            let string k ← json_tape.obj_first_key(t, si)
+
+            if k.length() ≻ 0 {
+                return ir_decode.IrScalarLit { kind ← "int", scalar_name ← k.lowercase(), text ← json_tape.as_str(t, json_tape.obj_first_val(t, si), "0"), bits_text ← "", bool_val ← false, char_code ← 0 }
+            }
+        }
+    }
+
+    let int ui_raw ← json_tape.obj_get(t, u, "UnsignedInteger")
+
+    if ui_raw ≽ 0 {
+        let int ui ← unwrap_node(t, ui_raw)
+
+        if ui ≽ 0 and json_tape.is_obj(t, ui) {
+            let string k ← json_tape.obj_first_key(t, ui)
+
+            if k.length() ≻ 0 {
+                return ir_decode.IrScalarLit { kind ← "uint", scalar_name ← k.lowercase(), text ← json_tape.as_str(t, json_tape.obj_first_val(t, ui), "0"), bits_text ← "", bool_val ← false, char_code ← 0 }
+            }
+        }
+    }
+
+    return cache.unknown_lit
+}
+
+fn decode_adt_builtin_t(json_tape.JsonTape t, int raw_node) → string {
+    let int u ← unwrap_node(t, raw_node)
+
+    if u ≺ 0 or json_tape.is_null(t, u) then return ""
+
+    if json_tape.is_str(t, u) then return json_tape.as_str(t, u, "")
+
+    if json_tape.is_obj(t, u) then return json_tape.obj_first_key(t, u)
+
+    return ""
+}
+
+fn extract_const_len_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → int {
+    let ir_decode.IrConstExpr ce ← decode_const_expr_t(mut cache, mut tbl, t, raw_node)
+
+    if ce.lit ≢ null and (ce.lit.kind ≡ "uint" or ce.lit.kind ≡ "int") {
+        return ce.lit.text ↦ int ⊥ -1
+    }
+
+    return -1
+}
+
+fn decode_type_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrType {
+    unwrap_dedup_into(mut cache, t, raw_node)
+
+    if cache.uw_is_dedup {
+        let int did ← cache.uw_dedup_id
+        let string ck ← "§"(did)
+
+        if cache.type_cache.has(ck) then return cache.type_cache[ck]
+
+        let string pk ← "t:§"(did)
+
+        if cache.in_progress.get(pk) ⁇ false then return unknown_ty(cache, "cyclic")
+
+        let int tidx ← acquire_tape(mut cache)
+        mut json_tape.JsonTape dt ← cache.scratch_tapes[tidx]
+        let int root ← parse_dedup_into(mut dt, mut tbl, dedup.NS_ID_TYPE, did)
+        cache.scratch_tapes[tidx] ← dt
+
+        if root ≺ 0 {
+            release_tape(mut cache)
+            return unknown_ty(cache, "invalid_dedup")
+        }
+
+        cache.in_progress[pk] ← true
+        let ir_decode.IrType res ← decode_type_t(mut cache, mut tbl, dt, root)
+        cache.in_progress[pk] ← false
+        cache.type_cache[ck] ← res
+        release_tape(mut cache)
+        return res
+    }
+
+    let int vid ← cache.uw_val_id
+    let int u ← cache.uw_node
+    let ir_decode.IrType res ← decode_type_inner(mut cache, mut tbl, t, u)
+
+    if vid ≽ 0 {
+        cache.type_cache["§"(vid)] ← res
+    }
+
+    return res
+}
+
+fn decode_type_inner(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int u) → ir_decode.IrType {
+    if u ≺ 0 then return cache.invalid_ty
+
+    if json_tape.is_str(t, u) {
+        let string s ← json_tape.as_str(t, u, "")
+
+        if s ≡ "Never" then return cache.never_ty
+
+        return unknown_ty(cache, s)
+    }
+
+    if ¬ json_tape.is_obj(t, u) then return cache.invalid_ty
+
+    let int sc ← json_tape.obj_get(t, u, "Scalar")
+
+    if sc ≽ 0 {
+        let string sname ← decode_scalar_name_t(t, sc)
+
+        if sname.length() ≻ 0 then return scalar_ty(mut cache, sname)
+
+        return unknown_ty(cache, "Scalar")
+    }
+
+    let int adt_raw ← json_tape.obj_get(t, u, "Adt")
+
+    if adt_raw ≽ 0 {
+        let int adt ← unwrap_node(t, adt_raw)
+
+        if adt ≽ 0 and json_tape.is_obj(t, adt) {
+            let string builtin ← decode_adt_builtin_t(t, json_tape.obj_get(t, adt, "builtin"))
+            let int adt_id ← json_tape.as_int(t, json_tape.obj_get(t, adt, "id"), -1)
+            let int gens_raw ← json_tape.obj_get(t, adt, "generics")
+            let int gens ← unwrap_node(t, gens_raw)
+            mut list<ir_decode.IrType> targs ← cache.empty_tys
+            mut list<string> cargs ← cache.empty_strs
+            mut bool has_gen ← false
+
+            if gens ≽ 0 and json_tape.is_obj(t, gens) {
+                let int types_arr ← json_tape.obj_get(t, gens, "types")
+                mut int cur ← json_tape.arr_first(t, types_arr)
+
+                if cur ≽ 0 {
+                    mut list<ir_decode.IrType> built_t ← []
+
+                    for ∞ while cur ≽ 0 {
+                        let ir_decode.IrType dt ← decode_type_t(mut cache, mut tbl, t, cur)
+
+                        if dt.is_generic {
+                            has_gen ← true
+                        }
+
+                        built_t.append(dt)
+                        cur ← json_tape.elem_next(t, cur)
+                    }
+
+                    targs ← built_t
+                }
+
+                let int cg_arr ← json_tape.obj_get(t, gens, "const_generics")
+                mut int cg_cur ← json_tape.arr_first(t, cg_arr)
+
+                if cg_cur ≽ 0 {
+                    mut list<string> built_c ← []
+
+                    for ∞ while cg_cur ≽ 0 {
+                        let int n ← extract_const_len_t(mut cache, mut tbl, t, cg_cur)
+                        built_c.append(when n ≽ 0 then "§"(n) else "?")
+                        cg_cur ← json_tape.elem_next(t, cg_cur)
+                    }
+
+                    cargs ← built_c
+                }
+            }
+
+            if builtin ≡ "Tuple" {
+                if targs.length() ≡ 0 {
+                    return cache.unit_ty
+                }
+
+                return ir_decode.IrType { kind ← "tuple", scalar_name ← "", adt_def_id ← -1, builtin ← "Tuple", type_args ← targs, const_args ← cache.empty_strs, elem ← null, array_len ← targs.length(), has_array_len ← true, is_mut ← false, raw_kind ← "Tuple", is_generic ← has_gen }
+            }
+
+            if builtin ≡ "Array" and targs.length() ≡ 1 {
+                let int alen ← when cargs.length() ≡ 1 then cargs[0] ↦ int ⊥ -1 else -1
+                return ir_decode.IrType { kind ← "array", scalar_name ← "", adt_def_id ← -1, builtin ← "Array", type_args ← targs, const_args ← cargs, elem ← targs[0], array_len ← alen, has_array_len ← alen ≽ 0, is_mut ← false, raw_kind ← "Array", is_generic ← has_gen }
+            }
+
+            if builtin ≡ "Slice" and targs.length() ≡ 1 {
+                return ir_decode.IrType { kind ← "slice", scalar_name ← "", adt_def_id ← -1, builtin ← "Slice", type_args ← targs, const_args ← cache.empty_strs, elem ← targs[0], array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "Slice", is_generic ← has_gen }
+            }
+
+            if builtin ≡ "Str" then return scalar_ty(mut cache, "str")
+
+            return ir_decode.IrType { kind ← "adt", scalar_name ← "", adt_def_id ← adt_id, builtin ← builtin, type_args ← targs, const_args ← cargs, elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "Adt", is_generic ← has_gen }
+        }
+    }
+
+    let int arr_raw ← json_tape.obj_get(t, u, "Array")
+
+    if arr_raw ≽ 0 {
+        let int arr ← unwrap_node(t, arr_raw)
+
+        if arr ≽ 0 and json_tape.is_arr(t, arr) and json_tape.arr_len(t, arr) ≽ 2 {
+            let ir_decode.IrType et ← decode_type_t(mut cache, mut tbl, t, json_tape.arr_get(t, arr, 0))
+            let int alen ← extract_const_len_t(mut cache, mut tbl, t, json_tape.arr_get(t, arr, 1))
+            return ir_decode.IrType { kind ← "array", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← [et], const_args ← cache.empty_strs, elem ← et, array_len ← alen, has_array_len ← alen ≽ 0, is_mut ← false, raw_kind ← "Array", is_generic ← et.is_generic }
+        }
+    }
+
+    let int slc_raw ← json_tape.obj_get(t, u, "Slice")
+
+    if slc_raw ≽ 0 {
+        let int slc ← unwrap_node(t, slc_raw)
+        let int elem_node ← when json_tape.is_arr(t, slc) and json_tape.arr_len(t, slc) ≻ 0 then json_tape.arr_get(t, slc, 0) else slc
+        let ir_decode.IrType et ← decode_type_t(mut cache, mut tbl, t, elem_node)
+        return ir_decode.IrType { kind ← "slice", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← [et], const_args ← cache.empty_strs, elem ← et, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "Slice", is_generic ← et.is_generic }
+    }
+
+    let int ref_raw ← json_tape.obj_get(t, u, "Ref")
+
+    if ref_raw ≽ 0 {
+        let int ref_n ← unwrap_node(t, ref_raw)
+
+        if ref_n ≽ 0 and json_tape.is_arr(t, ref_n) and json_tape.arr_len(t, ref_n) ≽ 3 {
+            let ir_decode.IrType inner ← decode_type_t(mut cache, mut tbl, t, json_tape.arr_get(t, ref_n, 1))
+            let string rk ← json_tape.as_str(t, json_tape.arr_get(t, ref_n, 2), "Shared")
+            return ir_decode.IrType { kind ← "ref", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← cache.empty_tys, const_args ← cache.empty_strs, elem ← inner, array_len ← 0, has_array_len ← false, is_mut ← rk ≡ "Mut", raw_kind ← "Ref", is_generic ← inner.is_generic }
+        }
+    }
+
+    let int rp_raw ← json_tape.obj_get(t, u, "RawPtr")
+
+    if rp_raw ≽ 0 {
+        let int rp ← unwrap_node(t, rp_raw)
+
+        if rp ≽ 0 and json_tape.is_arr(t, rp) and json_tape.arr_len(t, rp) ≽ 2 {
+            let ir_decode.IrType inner ← decode_type_t(mut cache, mut tbl, t, json_tape.arr_get(t, rp, 0))
+            let string pk ← json_tape.as_str(t, json_tape.arr_get(t, rp, 1), "Shared")
+            return ir_decode.IrType { kind ← "raw_ptr", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← cache.empty_tys, const_args ← cache.empty_strs, elem ← inner, array_len ← 0, has_array_len ← false, is_mut ← pk ≡ "Mut", raw_kind ← "RawPtr", is_generic ← inner.is_generic }
+        }
+    }
+
+    let int lit_raw ← json_tape.obj_get(t, u, "Literal")
+
+    if lit_raw ≽ 0 and json_tape.as_str(t, lit_raw, "") ≡ "Str" then return scalar_ty(mut cache, "str")
+
+    let int tvar_raw ← json_tape.obj_get(t, u, "TypeVar")
+
+    if tvar_raw ≽ 0 {
+        let int tvar ← unwrap_node(t, tvar_raw)
+        mut int tv_db ← 0
+        mut int tv_idx ← 0
+
+        if tvar ≽ 0 and json_tape.is_obj(t, tvar) {
+            let int bound ← unwrap_node(t, json_tape.obj_get(t, tvar, "Bound"))
+
+            if bound ≽ 0 and json_tape.is_arr(t, bound) and json_tape.arr_len(t, bound) ≽ 2 {
+                tv_db ← json_tape.as_int(t, json_tape.arr_get(t, bound, 0), 0)
+                tv_idx ← json_tape.as_int(t, json_tape.arr_get(t, bound, 1), 0)
+            }
+        }
+
+        return ir_decode.IrType { kind ← "type_var", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← cache.empty_tys, const_args ← cache.empty_strs, elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "TypeVar", is_generic ← true, type_var_db ← tv_db, type_var_index ← tv_idx }
+    }
+
+    let int dyn_raw ← json_tape.obj_get(t, u, "DynTrait")
+
+    if dyn_raw ≽ 0 {
+        let int dyn_n ← unwrap_node(t, dyn_raw)
+        mut int tid ← -1
+
+        if dyn_n ≽ 0 and json_tape.is_obj(t, dyn_n) {
+            let int binder ← json_tape.obj_get(t, dyn_n, "binder")
+            let int params ← when binder ≽ 0 then json_tape.obj_get(t, binder, "params") else json_tape.obj_get(t, dyn_n, "predicates")
+            let int p0 ← json_tape.arr_get(t, json_tape.obj_get(t, params, "trait_clauses"), 0)
+
+            if p0 ≽ 0 {
+                let int tr_u ← json_tape.obj_get(t, p0, "trait_")
+                let int tr ← unwrap_node(t, when tr_u ≽ 0 then tr_u else json_tape.obj_get(t, p0, "trait"))
+                let int sb ← unwrap_node(t, json_tape.obj_get(t, tr, "skip_binder"))
+                tid ← json_tape.as_int(t, json_tape.obj_get(t, sb, "id"), -1)
+            }
+        }
+
+        return ir_decode.IrType { kind ← "dyn_trait", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← cache.empty_tys, const_args ← cache.empty_strs, elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "DynTrait", is_generic ← false, is_dyn_trait ← true, dyn_trait_id ← tid }
+    }
+
+    return unknown_ty(cache, json_tape.obj_first_key(t, u))
+}
+
+fn empty_const(TapeDecodeCache cache, string raw_kind) → ir_decode.IrConstExpr {
+    return ir_decode.IrConstExpr { kind ← "unknown", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← null, raw_kind ← raw_kind }
+}
+
+fn decode_const_expr_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrConstExpr {
+    unwrap_dedup_into(mut cache, t, raw_node)
+
+    if cache.uw_is_dedup {
+        let int did ← cache.uw_dedup_id
+        let string ck ← "§"(did)
+
+        if cache.const_cache.has(ck) then return cache.const_cache[ck]
+
+        let string pk ← "c:§"(did)
+
+        if cache.in_progress.get(pk) ⁇ false then return empty_const(cache, "cyclic")
+
+        let int tidx ← acquire_tape(mut cache)
+        mut json_tape.JsonTape dt ← cache.scratch_tapes[tidx]
+        let int root ← parse_dedup_into(mut dt, mut tbl, dedup.NS_ID_CONST_EXPR, did)
+        cache.scratch_tapes[tidx] ← dt
+
+        if root ≺ 0 {
+            release_tape(mut cache)
+            return empty_const(cache, "invalid_dedup")
+        }
+
+        cache.in_progress[pk] ← true
+        let ir_decode.IrConstExpr res ← decode_const_expr_t(mut cache, mut tbl, dt, root)
+        cache.in_progress[pk] ← false
+        cache.const_cache[ck] ← res
+        release_tape(mut cache)
+        return res
+    }
+
+    let int vid ← cache.uw_val_id
+    let int u ← cache.uw_node
+    let ir_decode.IrConstExpr res ← decode_const_inner(mut cache, mut tbl, t, u)
+
+    if vid ≽ 0 {
+        cache.const_cache["§"(vid)] ← res
+    }
+
+    return res
+}
+
+fn decode_const_inner(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int u) → ir_decode.IrConstExpr {
+    if u ≺ 0 or ¬ json_tape.is_obj(t, u) then return empty_const(cache, "invalid")
+
+    let int ty_raw ← json_tape.obj_get(t, u, "ty")
+    let ir_decode.IrType ∪ none ty ← when ty_raw ≽ 0 then decode_type_t(mut cache, mut tbl, t, ty_raw) else null
+    let int kind_raw ← json_tape.obj_get(t, u, "kind")
+    let int kind ← unwrap_node(t, kind_raw)
+
+    if kind ≺ 0 or ¬ json_tape.is_obj(t, kind) {
+        let ir_decode.IrScalarLit dlit ← decode_scalar_lit_t(cache, t, u)
+
+        if dlit.kind ≢ "unknown" {
+            return ir_decode.IrConstExpr { kind ← "literal", lit ← dlit, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "Literal" }
+        }
+
+        return empty_const(cache, "missing_kind")
+    }
+
+    let int lit_n ← json_tape.obj_get(t, kind, "Literal")
+
+    if lit_n ≽ 0 {
+        return ir_decode.IrConstExpr { kind ← "literal", lit ← decode_scalar_lit_resolved(mut cache, mut tbl, t, lit_n), global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "Literal" }
+    }
+
+    let ir_decode.IrScalarLit ilit ← decode_scalar_lit_t(cache, t, kind)
+
+    if ilit.kind ≢ "unknown" {
+        return ir_decode.IrConstExpr { kind ← "literal", lit ← ilit, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "Literal" }
+    }
+
+    let int glb_raw ← json_tape.obj_get(t, kind, "Global")
+
+    if glb_raw ≽ 0 {
+        let int g0 ← unwrap_node(t, glb_raw)
+        let int g1 ← json_tape.obj_get(t, g0, "Global")
+        let int g ← when g1 ≽ 0 then unwrap_node(t, g1) else g0
+        return ir_decode.IrConstExpr { kind ← "global", lit ← null, global_def_id ← json_tape.as_int(t, json_tape.obj_get(t, g, "id"), -1), fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "Global" }
+    }
+
+    let int arr_n ← unwrap_node(t, json_tape.obj_get(t, kind, "Array"))
+
+    if arr_n ≽ 0 and json_tape.is_arr(t, arr_n) {
+        mut list<ir_decode.IrConstExpr> elems ← []
+        mut int cur ← json_tape.arr_first(t, arr_n)
+
+        for ∞ while cur ≽ 0 {
+            elems.append(decode_const_expr_t(mut cache, mut tbl, t, cur))
+            cur ← json_tape.elem_next(t, cur)
+        }
+
+        return ir_decode.IrConstExpr { kind ← "array", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← elems, ty ← ty, raw_kind ← "Array" }
+    }
+
+    let int rv ← unwrap_node(t, json_tape.obj_get(t, kind, "Ref"))
+
+    if rv ≽ 0 {
+        let int ri ← when json_tape.is_arr(t, rv) and json_tape.arr_len(t, rv) ≽ 1 then json_tape.arr_get(t, rv, 0) else rv
+        return ir_decode.IrConstExpr { kind ← "ref", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [decode_const_expr_t(mut cache, mut tbl, t, ri)], ty ← ty, raw_kind ← "Ref" }
+    }
+
+    let int pv ← unwrap_node(t, json_tape.obj_get(t, kind, "Ptr"))
+
+    if pv ≽ 0 and json_tape.is_arr(t, pv) and json_tape.arr_len(t, pv) ≽ 2 {
+        return ir_decode.IrConstExpr { kind ← "ref", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [decode_const_expr_t(mut cache, mut tbl, t, json_tape.arr_get(t, pv, 1))], ty ← ty, raw_kind ← "Ptr" }
+    }
+
+    let int cv ← unwrap_node(t, json_tape.obj_get(t, kind, "Cast"))
+
+    if cv ≽ 0 and json_tape.is_arr(t, cv) and json_tape.arr_len(t, cv) ≽ 1 {
+        let ir_decode.IrConstExpr sub ← decode_const_expr_t(mut cache, mut tbl, t, json_tape.arr_get(t, cv, 0))
+        return ir_decode.IrConstExpr { kind ← sub.kind, lit ← sub.lit, global_def_id ← sub.global_def_id, fun_def_id ← sub.fun_def_id, adt_def_id ← sub.adt_def_id, variant_id ← sub.variant_id, elements ← sub.elements, ty ← ty, raw_kind ← "Cast" }
+    }
+
+    let int rep ← unwrap_node(t, json_tape.obj_get(t, kind, "Repeat"))
+
+    if rep ≽ 0 and json_tape.is_obj(t, rep) {
+        let int val_n ← json_tape.obj_get(t, rep, "value")
+        let int cnt ← extract_const_len_t(mut cache, mut tbl, t, json_tape.obj_get(t, rep, "count"))
+
+        if val_n ≽ 0 and cnt ≽ 0 and cnt ≼ 4096 {
+            let ir_decode.IrConstExpr elem_ce ← decode_const_expr_t(mut cache, mut tbl, t, val_n)
+            mut list<ir_decode.IrConstExpr> elems ← []
+
+            for exclusive cnt {
+                elems.append(elem_ce)
+            }
+
+            return ir_decode.IrConstExpr { kind ← "array", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← elems, ty ← ty, raw_kind ← "Repeat" }
+        }
+    }
+
+    let int adt_n ← unwrap_node(t, json_tape.obj_get(t, kind, "Adt"))
+
+    if adt_n ≽ 0 and json_tape.is_arr(t, adt_n) {
+        let int vid ← when json_tape.arr_len(t, adt_n) ≽ 1 then json_tape.as_int(t, json_tape.arr_get(t, adt_n, 0), 0) else 0
+        mut list<ir_decode.IrConstExpr> fields ← []
+
+        if json_tape.arr_len(t, adt_n) ≽ 2 {
+            let int flist ← unwrap_node(t, json_tape.arr_get(t, adt_n, 1))
+            mut int fcur ← json_tape.arr_first(t, flist)
+
+            for ∞ while fcur ≽ 0 {
+                fields.append(decode_const_expr_t(mut cache, mut tbl, t, fcur))
+                fcur ← json_tape.elem_next(t, fcur)
+            }
+        }
+
+        let int adt_id ← when ty ≢ null then ty.adt_def_id else -1
+        return ir_decode.IrConstExpr { kind ← "adt", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← adt_id, variant_id ← vid, elements ← fields, ty ← ty, raw_kind ← "Adt" }
+    }
+
+    let int call_n ← unwrap_node(t, json_tape.obj_get(t, kind, "Call"))
+
+    if call_n ≽ 0 and json_tape.is_arr(t, call_n) {
+        mut int fid ← -1
+
+        if json_tape.arr_len(t, call_n) ≽ 1 {
+            let int fp ← unwrap_node(t, json_tape.arr_get(t, call_n, 0))
+            let int fpk ← unwrap_node(t, json_tape.obj_get(t, fp, "kind"))
+
+            if fpk ≽ 0 and json_tape.is_obj(t, fpk) {
+                fid ← json_tape.as_int(t, json_tape.obj_get(t, fpk, "Fun"), -1)
+            }
+        }
+
+        return ir_decode.IrConstExpr { kind ← "call", lit ← null, global_def_id ← -1, fun_def_id ← fid, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "Call" }
+    }
+
+    let int proj_n ← unwrap_node(t, json_tape.obj_get(t, kind, "Projection"))
+
+    if proj_n ≽ 0 and json_tape.is_arr(t, proj_n) and json_tape.arr_len(t, proj_n) ≽ 1 {
+        let ir_decode.IrConstExpr sub ← decode_const_expr_t(mut cache, mut tbl, t, json_tape.arr_get(t, proj_n, 0))
+        return ir_decode.IrConstExpr { kind ← sub.kind, lit ← sub.lit, global_def_id ← sub.global_def_id, fun_def_id ← sub.fun_def_id, adt_def_id ← sub.adt_def_id, variant_id ← sub.variant_id, elements ← sub.elements, ty ← ty, raw_kind ← "Projection" }
+    }
+
+    let int raw_mem ← json_tape.obj_get(t, kind, "RawMemory")
+
+    if raw_mem ≽ 0 {
+        return ir_decode.IrConstExpr { kind ← "raw_memory", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "RawMemory" }
+    }
+
+    let int fn_ptr ← json_tape.obj_get(t, kind, "FnPtr")
+
+    if fn_ptr ≽ 0 {
+        return ir_decode.IrConstExpr { kind ← "fn_ptr", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "FnPtr" }
+    }
+
+    return ir_decode.IrConstExpr { kind ← "unknown", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← json_tape.obj_first_key(t, kind) }
+}
+
+fn decode_trait_ref_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrTraitRef {
+    unwrap_dedup_into(mut cache, t, raw_node)
+
+    if cache.uw_is_dedup {
+        let int did ← cache.uw_dedup_id
+        let string ck ← "§"(did)
+
+        if cache.trait_ref_cache.has(ck) then return cache.trait_ref_cache[ck]
+
+        let string pk ← "r:§"(did)
+
+        if cache.in_progress.get(pk) ⁇ false then return cache.empty_tref
+
+        let int tidx ← acquire_tape(mut cache)
+        mut json_tape.JsonTape dt ← cache.scratch_tapes[tidx]
+        let int root ← parse_dedup_into(mut dt, mut tbl, dedup.NS_ID_TRAIT_REF, did)
+        cache.scratch_tapes[tidx] ← dt
+
+        if root ≺ 0 {
+            release_tape(mut cache)
+            return cache.empty_tref
+        }
+
+        cache.in_progress[pk] ← true
+        let ir_decode.IrTraitRef res ← decode_trait_ref_t(mut cache, mut tbl, dt, root)
+        cache.in_progress[pk] ← false
+        cache.trait_ref_cache[ck] ← res
+        release_tape(mut cache)
+        return res
+    }
+
+    let int vid ← cache.uw_val_id
+    let int u ← cache.uw_node
+    let ir_decode.IrTraitRef res ← decode_trait_ref_inner(mut cache, mut tbl, t, u)
+
+    if vid ≽ 0 {
+        cache.trait_ref_cache["§"(vid)] ← res
+    }
+
+    return res
+}
+
+fn decode_trait_ref_inner(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_u) → ir_decode.IrTraitRef {
+    if raw_u ≺ 0 or ¬ json_tape.is_obj(t, raw_u) then return cache.empty_tref
+
+    let int u ← raw_u
+    let int sb_outer ← json_tape.obj_get(t, u, "skip_binder")
+
+    if sb_outer ≽ 0 {
+        return decode_trait_ref_t(mut cache, mut tbl, t, sb_outer)
+    }
+
+    let int kind_n ← unwrap_node(t, json_tape.obj_get(t, u, "kind"))
+
+    if kind_n ≺ 0 then return cache.empty_tref
+
+    mut string kind ← "unknown"
+    mut int impl_id ← -1
+    mut int trait_id ← -1
+    mut int clause_db ← 0
+    mut int clause_id ← -1
+    mut list<ir_decode.IrType> t_targs ← cache.empty_tys
+    mut list<ir_decode.IrType> i_targs ← cache.empty_tys
+    let int tdr_raw ← json_tape.obj_get(t, u, "trait_decl_ref")
+
+    if tdr_raw ≽ 0 {
+        unwrap_dedup_into(mut cache, t, tdr_raw)
+        let bool tdr_is_dedup ← cache.uw_is_dedup
+        let int tdr_did ← cache.uw_dedup_id
+        let int tdr ← cache.uw_node
+
+        if tdr_is_dedup {
+            let int tidx ← acquire_tape(mut cache)
+            mut json_tape.JsonTape ddt ← cache.scratch_tapes[tidx]
+            let int root ← parse_dedup_into(mut ddt, mut tbl, dedup.NS_ID_TRAIT_DECL_REF, tdr_did)
+            cache.scratch_tapes[tidx] ← ddt
+
+            if root ≽ 0 {
+                let int sb_raw ← json_tape.obj_get(ddt, root, "skip_binder")
+                let int sb ← when sb_raw ≽ 0 then unwrap_node(ddt, sb_raw) else root
+                trait_id ← json_tape.as_int(ddt, json_tape.obj_get(ddt, sb, "id"), -1)
+            }
+
+            release_tape(mut cache)
+        }
+        else {
+            let int sb_raw ← json_tape.obj_get(t, tdr, "skip_binder")
+            let int sb ← when sb_raw ≽ 0 then unwrap_node(t, sb_raw) else tdr
+            trait_id ← json_tape.as_int(t, json_tape.obj_get(t, sb, "id"), -1)
+            let int tgens ← unwrap_node(t, json_tape.obj_get(t, sb, "generics"))
+            mut int cur ← json_tape.arr_first(t, json_tape.obj_get(t, tgens, "types"))
+
+            if cur ≽ 0 {
+                mut list<ir_decode.IrType> built ← []
+
+                for ∞ while cur ≽ 0 {
+                    built.append(decode_type_t(mut cache, mut tbl, t, cur))
+                    cur ← json_tape.elem_next(t, cur)
+                }
+
+                t_targs ← built
+            }
+        }
+    }
+
+    let int ti_n ← unwrap_node(t, json_tape.obj_get(t, kind_n, "TraitImpl"))
+
+    if ti_n ≽ 0 and json_tape.is_obj(t, ti_n) {
+        kind ← "trait_impl"
+        impl_id ← json_tape.as_int(t, json_tape.obj_get(t, ti_n, "id"), -1)
+        let int igens ← unwrap_node(t, json_tape.obj_get(t, ti_n, "generics"))
+        mut int cur ← json_tape.arr_first(t, json_tape.obj_get(t, igens, "types"))
+
+        if cur ≽ 0 {
+            mut list<ir_decode.IrType> built ← []
+
+            for ∞ while cur ≽ 0 {
+                built.append(decode_type_t(mut cache, mut tbl, t, cur))
+                cur ← json_tape.elem_next(t, cur)
+            }
+
+            i_targs ← built
+        }
+    }
+    else {
+        let int cl_n ← unwrap_node(t, json_tape.obj_get(t, kind_n, "Clause"))
+
+        if cl_n ≽ 0 and json_tape.is_arr(t, cl_n) and json_tape.arr_len(t, cl_n) ≽ 1 {
+            kind ← "clause"
+            let int b_n ← unwrap_node(t, json_tape.obj_get(t, json_tape.arr_get(t, cl_n, 0), "Bound"))
+
+            if b_n ≽ 0 and json_tape.is_arr(t, b_n) and json_tape.arr_len(t, b_n) ≽ 2 {
+                clause_db ← json_tape.as_int(t, json_tape.arr_get(t, b_n, 0), 0)
+                clause_id ← json_tape.as_int(t, json_tape.arr_get(t, b_n, 1), -1)
+            }
+            elif json_tape.arr_len(t, cl_n) ≽ 2 {
+                clause_id ← json_tape.as_int(t, json_tape.arr_get(t, cl_n, 1), -1)
+            }
+        }
+        elif json_tape.obj_get(t, kind_n, "Dyn") ≽ 0 {
+            kind ← "dyn"
+        }
+        elif json_tape.obj_get(t, kind_n, "BuiltinOrAuto") ≽ 0 {
+            kind ← "builtin_or_auto"
+        }
+    }
+
+    return ir_decode.IrTraitRef { kind ← kind, impl_id ← impl_id, trait_id ← trait_id, clause_db ← clause_db, clause_id ← clause_id, trait_type_args ← t_targs, impl_type_args ← i_targs, impl_trait_refs ← cache.empty_trefs }
+}
+
+fn decode_place_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrPlace {
+    let int u ← unwrap_node(t, raw_node)
+
+    if u ≺ 0 or ¬ json_tape.is_obj(t, u) {
+        return ir_decode.IrPlace { kind ← "invalid", local_id ← -1, global_def_id ← -1, projs ← cache.empty_projs, ty ← cache.invalid_ty, valid ← false }
+    }
+
+    let ir_decode.IrType ty ← decode_type_t(mut cache, mut tbl, t, json_tape.obj_get(t, u, "ty"))
+    let int kind ← unwrap_node(t, json_tape.obj_get(t, u, "kind"))
+
+    if kind ≺ 0 or ¬ json_tape.is_obj(t, kind) {
+        return ir_decode.IrPlace { kind ← "invalid", local_id ← -1, global_def_id ← -1, projs ← cache.empty_projs, ty ← ty, valid ← false }
+    }
+
+    let int loc_v ← json_tape.obj_get(t, kind, "Local")
+
+    if loc_v ≽ 0 {
+        return ir_decode.IrPlace { kind ← "local", local_id ← json_tape.as_int(t, loc_v, -1), global_def_id ← -1, projs ← cache.empty_projs, ty ← ty, valid ← true }
+    }
+
+    let int glb_raw ← json_tape.obj_get(t, kind, "Global")
+
+    if glb_raw ≽ 0 {
+        let int g0 ← unwrap_node(t, glb_raw)
+        let int g1 ← json_tape.obj_get(t, g0, "Global")
+        let int g ← when g1 ≽ 0 then unwrap_node(t, g1) else g0
+        return ir_decode.IrPlace { kind ← "global", local_id ← -1, global_def_id ← json_tape.as_int(t, json_tape.obj_get(t, g, "id"), -1), projs ← cache.empty_projs, ty ← ty, valid ← true }
+    }
+
+    let int proj_n ← unwrap_node(t, json_tape.obj_get(t, kind, "Projection"))
+
+    if proj_n ≽ 0 and json_tape.is_arr(t, proj_n) and json_tape.arr_len(t, proj_n) ≡ 2 {
+        let ir_decode.IrPlace base ← decode_place_t(mut cache, mut tbl, t, json_tape.arr_get(t, proj_n, 0))
+        mut list<ir_decode.IrProj> projs ← []
+
+        if base.projs.length() ≻ 0 {
+            projs ← copy base.projs
+        }
+        let int pe ← unwrap_node(t, json_tape.arr_get(t, proj_n, 1))
+
+        if json_tape.is_str(t, pe) and json_tape.as_str(t, pe, "") ≡ "Deref" {
+            projs.append(ir_decode.IrProj { kind ← "deref", field_index ← -1, variant_id ← -1, adt_def_id ← -1, is_variant_field ← false, index_op ← null })
+        }
+        elif json_tape.is_obj(t, pe) {
+            let int fv ← unwrap_node(t, json_tape.obj_get(t, pe, "Field"))
+
+            if fv ≽ 0 and json_tape.is_arr(t, fv) and json_tape.arr_len(t, fv) ≡ 2 {
+                let int fkind ← unwrap_node(t, json_tape.arr_get(t, fv, 0))
+                let int fidx ← json_tape.as_int(t, json_tape.arr_get(t, fv, 1), 0)
+                mut int adt_id ← -1
+                mut int vid ← -1
+                mut bool is_var ← false
+
+                if json_tape.is_num(t, fkind) or json_tape.is_str(t, fkind) {
+                    let int parsed_vid ← json_tape.as_int(t, fkind, -1)
+
+                    if parsed_vid ≽ 0 {
+                        vid ← parsed_vid
+                        is_var ← true
+                        adt_id ← base.ty.adt_def_id
+                    }
+                }
+                elif json_tape.is_obj(t, fkind) {
+                    let int adt_k ← unwrap_node(t, json_tape.obj_get(t, fkind, "Adt"))
+
+                    if adt_k ≽ 0 and json_tape.is_arr(t, adt_k) and json_tape.arr_len(t, adt_k) ≽ 1 {
+                        let int a0 ← unwrap_node(t, json_tape.arr_get(t, adt_k, 0))
+                        adt_id ← when json_tape.is_obj(t, a0) then json_tape.as_int(t, json_tape.obj_get(t, a0, "id"), -1) else json_tape.as_int(t, a0, -1)
+
+                        if json_tape.arr_len(t, adt_k) ≽ 2 and ¬ json_tape.is_null(t, json_tape.arr_get(t, adt_k, 1)) {
+                            vid ← json_tape.as_int(t, json_tape.arr_get(t, adt_k, 1), -1)
+                            is_var ← vid ≽ 0
+                        }
+                    }
+                }
+
+                projs.append(ir_decode.IrProj { kind ← "field", field_index ← fidx, variant_id ← vid, adt_def_id ← adt_id, is_variant_field ← is_var, index_op ← null })
+            }
+            else {
+                let int idx_n ← unwrap_node(t, json_tape.obj_get(t, pe, "Index"))
+
+                if idx_n ≽ 0 {
+                    mut int op_n ← idx_n
+
+                    if json_tape.is_obj(t, idx_n) {
+                        let int off_n ← json_tape.obj_get(t, idx_n, "offset")
+
+                        if off_n ≽ 0 {
+                            op_n ← off_n
+                        }
+                    }
+                    elif json_tape.is_arr(t, idx_n) and json_tape.arr_len(t, idx_n) ≽ 1 {
+                        op_n ← json_tape.arr_get(t, idx_n, 0)
+                    }
+
+                    projs.append(ir_decode.IrProj { kind ← "index", field_index ← -1, variant_id ← -1, adt_def_id ← -1, is_variant_field ← false, index_op ← decode_operand_t(mut cache, mut tbl, t, op_n) })
+                }
+            }
+        }
+
+        return ir_decode.IrPlace { kind ← base.kind, local_id ← base.local_id, global_def_id ← base.global_def_id, projs ← projs, ty ← ty, valid ← base.valid }
+    }
+
+    return ir_decode.IrPlace { kind ← json_tape.obj_first_key(t, kind), local_id ← -1, global_def_id ← -1, projs ← cache.empty_projs, ty ← ty, valid ← false }
+}
+
+fn decode_operand_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrOperand {
+    let int u ← unwrap_node(t, raw_node)
+
+    if u ≺ 0 or ¬ json_tape.is_obj(t, u) {
+        return ir_decode.IrOperand { kind ← "unknown", place ← null, const_val ← null, ty ← null }
+    }
+
+    let int cp ← json_tape.obj_get(t, u, "Copy")
+
+    if cp ≽ 0 {
+        let int cu ← unwrap_node(t, cp)
+        let int pn ← when json_tape.is_arr(t, cu) and json_tape.arr_len(t, cu) ≽ 1 then json_tape.arr_get(t, cu, 0) else cu
+        let ir_decode.IrPlace p ← decode_place_t(mut cache, mut tbl, t, pn)
+        return ir_decode.IrOperand { kind ← "copy", place ← p, const_val ← null, ty ← p.ty }
+    }
+
+    let int mv ← json_tape.obj_get(t, u, "Move")
+
+    if mv ≽ 0 {
+        let int mu ← unwrap_node(t, mv)
+        let int pn ← when json_tape.is_arr(t, mu) and json_tape.arr_len(t, mu) ≽ 1 then json_tape.arr_get(t, mu, 0) else mu
+        let ir_decode.IrPlace p ← decode_place_t(mut cache, mut tbl, t, pn)
+        return ir_decode.IrOperand { kind ← "move", place ← p, const_val ← null, ty ← p.ty }
+    }
+
+    let int rd ← json_tape.obj_get(t, u, "Read")
+
+    if rd ≽ 0 {
+        let int ru ← unwrap_node(t, rd)
+        let int pn ← when json_tape.is_arr(t, ru) and json_tape.arr_len(t, ru) ≽ 1 then json_tape.arr_get(t, ru, 0) else ru
+        let ir_decode.IrPlace p ← decode_place_t(mut cache, mut tbl, t, pn)
+        return ir_decode.IrOperand { kind ← "copy", place ← p, const_val ← null, ty ← p.ty }
+    }
+
+    let int cs ← json_tape.obj_get(t, u, "Const")
+
+    if cs ≽ 0 {
+        let ir_decode.IrConstExpr ce ← decode_const_expr_t(mut cache, mut tbl, t, cs)
+        return ir_decode.IrOperand { kind ← "const", place ← null, const_val ← ce, ty ← ce.ty }
+    }
+
+    return ir_decode.IrOperand { kind ← json_tape.obj_first_key(t, u), place ← null, const_val ← null, ty ← null }
+}
+
+fn decode_rvalue_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrRvalue {
+    let int u ← unwrap_node(t, raw_node)
+
+    if u ≺ 0 or ¬ json_tape.is_obj(t, u) {
+        return ir_decode.IrRvalue { kind ← "unknown", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← null }
+    }
+
+    let int use_v ← json_tape.obj_get(t, u, "Use")
+
+    if use_v ≽ 0 {
+        let int uu ← unwrap_node(t, use_v)
+        let int op_n ← when json_tape.is_arr(t, uu) and json_tape.arr_len(t, uu) ≽ 1 then json_tape.arr_get(t, uu, 0) else uu
+        let ir_decode.IrOperand op ← decode_operand_t(mut cache, mut tbl, t, op_n)
+        return ir_decode.IrRvalue { kind ← "use", op1 ← op, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← op.ty }
+    }
+
+    let int uo_n ← unwrap_node(t, json_tape.obj_get(t, u, "UnaryOp"))
+
+    if uo_n ≽ 0 and json_tape.is_arr(t, uo_n) and json_tape.arr_len(t, uo_n) ≡ 2 {
+        let int un_u ← unwrap_node(t, json_tape.arr_get(t, uo_n, 0))
+        let ir_decode.IrOperand op ← decode_operand_t(mut cache, mut tbl, t, json_tape.arr_get(t, uo_n, 1))
+        mut string uname ← "unknown"
+        mut string ckind ← ""
+        mut ir_decode.IrType ∪ none cty ← null
+        mut int vtable_impl_id ← -1
+
+        if json_tape.is_str(t, un_u) {
+            uname ← json_tape.as_str(t, un_u, "")
+        }
+        elif json_tape.is_obj(t, un_u) {
+            let int cast_v ← unwrap_node(t, json_tape.obj_get(t, un_u, "Cast"))
+
+            if cast_v ≽ 0 and json_tape.is_obj(t, cast_v) {
+                uname ← "Cast"
+                ckind ← json_tape.obj_first_key(t, cast_v)
+
+                if ckind ≡ "Scalar" {
+                    let int sv ← json_tape.obj_get(t, cast_v, "Scalar")
+                    let string sname ← decode_scalar_name_t(t, sv)
+                    cty ← when sname.length() ≻ 0 then scalar_ty(mut cache, sname) else decode_type_t(mut cache, mut tbl, t, sv)
+                }
+                elif ckind ≡ "Unsize" {
+                    let int uv ← json_tape.obj_get(t, cast_v, "Unsize")
+
+                    if json_tape.arr_len(t, uv) ≽ 1 {
+                        cty ← decode_type_t(mut cache, mut tbl, t, json_tape.arr_get(t, uv, 0))
+                    }
+
+                    if json_tape.arr_len(t, uv) ≽ 2 {
+                        let int mu ← unwrap_node(t, json_tape.arr_get(t, uv, 1))
+                        let int vts ← json_tape.obj_get(t, mu, "VTable")
+
+                        if vts ≽ 0 and json_tape.arr_len(t, vts) ≻ 0 {
+                            let ir_decode.IrTraitRef vtr ← decode_trait_ref_t(mut cache, mut tbl, t, json_tape.arr_get(t, vts, 0))
+
+                            if vtr.kind ≡ "trait_impl" and vtr.impl_id ≽ 0 {
+                                vtable_impl_id ← vtr.impl_id
+                            }
+                        }
+                    }
+                }
+                elif ckind ≡ "Transmute" {
+                    let int tv ← json_tape.obj_get(t, cast_v, "Transmute")
+
+                    if json_tape.arr_len(t, tv) ≽ 2 {
+                        cty ← decode_type_t(mut cache, mut tbl, t, json_tape.arr_get(t, tv, 1))
+                    }
+                }
+            }
+            else {
+                uname ← json_tape.obj_first_key(t, un_u)
+            }
+        }
+
+        return ir_decode.IrRvalue { kind ← "unary", op1 ← op, op2 ← null, binop ← "", unop ← uname, cast_ty ← cty, cast_kind ← ckind, adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← cty ⁇ op.ty, vtable_trait_impl_id ← vtable_impl_id }
+    }
+
+    let int bo_n ← unwrap_node(t, json_tape.obj_get(t, u, "BinaryOp"))
+
+    if bo_n ≽ 0 and json_tape.is_arr(t, bo_n) and json_tape.arr_len(t, bo_n) ≡ 3 {
+        let int b0 ← unwrap_node(t, json_tape.arr_get(t, bo_n, 0))
+        let string bname ← when json_tape.is_str(t, b0) then json_tape.as_str(t, b0, "") else json_tape.obj_first_key(t, b0)
+        let ir_decode.IrOperand lhs ← decode_operand_t(mut cache, mut tbl, t, json_tape.arr_get(t, bo_n, 1))
+        let ir_decode.IrOperand rhs ← decode_operand_t(mut cache, mut tbl, t, json_tape.arr_get(t, bo_n, 2))
+        return ir_decode.IrRvalue { kind ← "binary", op1 ← lhs, op2 ← rhs, binop ← bname, unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← lhs.ty }
+    }
+
+    let int ref_n ← unwrap_node(t, json_tape.obj_get(t, u, "Ref"))
+
+    if ref_n ≽ 0 and json_tape.is_obj(t, ref_n) {
+        let ir_decode.IrPlace p ← decode_place_t(mut cache, mut tbl, t, json_tape.obj_get(t, ref_n, "place"))
+        let string rk ← json_tape.as_str(t, json_tape.obj_get(t, ref_n, "kind"), "Shared")
+        return ir_decode.IrRvalue { kind ← "ref", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← p, is_mut_ref ← rk ≡ "Mut", ref_kind ← rk, repeat_len ← null, result_ty ← p.ty }
+    }
+
+    let int rp_n ← unwrap_node(t, json_tape.obj_get(t, u, "RawPtr"))
+
+    if rp_n ≽ 0 and json_tape.is_obj(t, rp_n) {
+        let ir_decode.IrPlace p ← decode_place_t(mut cache, mut tbl, t, json_tape.obj_get(t, rp_n, "place"))
+        let string pk ← json_tape.as_str(t, json_tape.obj_get(t, rp_n, "kind"), "Shared")
+        return ir_decode.IrRvalue { kind ← "raw_ptr", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← p, is_mut_ref ← pk ≡ "Mut", ref_kind ← pk, repeat_len ← null, result_ty ← p.ty }
+    }
+
+    let int disc_n ← json_tape.obj_get(t, u, "Discriminant")
+
+    if disc_n ≽ 0 {
+        let ir_decode.IrPlace p ← decode_place_t(mut cache, mut tbl, t, disc_n)
+        let ir_decode.IrType isize_ty ← scalar_ty(mut cache, "isize")
+        return ir_decode.IrRvalue { kind ← "discriminant", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← p.ty.adt_def_id, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← p, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← isize_ty }
+    }
+
+    let int rep_n ← unwrap_node(t, json_tape.obj_get(t, u, "Repeat"))
+
+    if rep_n ≽ 0 and json_tape.is_arr(t, rep_n) and json_tape.arr_len(t, rep_n) ≽ 2 {
+        let ir_decode.IrOperand elem ← decode_operand_t(mut cache, mut tbl, t, json_tape.arr_get(t, rep_n, 0))
+        let ir_decode.IrConstExpr len_ce ← decode_const_expr_t(mut cache, mut tbl, t, json_tape.arr_get(t, rep_n, 1))
+        return ir_decode.IrRvalue { kind ← "repeat", op1 ← elem, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← len_ce, result_ty ← null }
+    }
+
+    let int agg_n ← unwrap_node(t, json_tape.obj_get(t, u, "Aggregate"))
+
+    if agg_n ≽ 0 and json_tape.is_arr(t, agg_n) and json_tape.arr_len(t, agg_n) ≡ 2 {
+        let int ak ← unwrap_node(t, json_tape.arr_get(t, agg_n, 0))
+        mut string akind ← "unknown"
+        mut int adt_id ← -1
+        mut int vid ← -1
+        mut list<ir_decode.IrOperand> ops ← cache.empty_ops
+        mut int cur ← json_tape.arr_first(t, json_tape.arr_get(t, agg_n, 1))
+
+        if cur ≽ 0 {
+            mut list<ir_decode.IrOperand> built_o ← []
+
+            for ∞ while cur ≽ 0 {
+                built_o.append(decode_operand_t(mut cache, mut tbl, t, cur))
+                cur ← json_tape.elem_next(t, cur)
+            }
+
+            ops ← built_o
+        }
+
+        if json_tape.is_obj(t, ak) {
+            if json_tape.obj_get(t, ak, "Array") ≽ 0 {
+                akind ← "array"
+            }
+            else {
+                let int adt_k ← unwrap_node(t, json_tape.obj_get(t, ak, "Adt"))
+
+                if adt_k ≽ 0 and json_tape.is_arr(t, adt_k) and json_tape.arr_len(t, adt_k) ≽ 1 {
+                    let int tref ← unwrap_node(t, json_tape.arr_get(t, adt_k, 0))
+
+                    if json_tape.is_obj(t, tref) {
+                        let string bi ← decode_adt_builtin_t(t, json_tape.obj_get(t, tref, "builtin"))
+
+                        if bi ≡ "Tuple" {
+                            akind ← "tuple"
+                        }
+                        elif bi ≡ "Array" {
+                            akind ← "array"
+                        }
+                        else {
+                            akind ← "adt"
+                            adt_id ← json_tape.as_int(t, json_tape.obj_get(t, tref, "id"), -1)
+                        }
+                    }
+                    else {
+                        akind ← "adt"
+                        adt_id ← json_tape.as_int(t, tref, -1)
+                    }
+
+                    if json_tape.arr_len(t, adt_k) ≽ 2 and ¬ json_tape.is_null(t, json_tape.arr_get(t, adt_k, 1)) {
+                        vid ← json_tape.as_int(t, json_tape.arr_get(t, adt_k, 1), -1)
+                    }
+                }
+                elif adt_k ≽ 0 and json_tape.is_obj(t, adt_k) {
+                    akind ← "adt"
+                    let int tref ← unwrap_node(t, json_tape.obj_get(t, adt_k, "id"))
+                    let int tid ← json_tape.obj_get(t, tref, "Adt")
+
+                    if tid ≽ 0 {
+                        adt_id ← json_tape.as_int(t, tid, -1)
+                    }
+                    elif json_tape.obj_first_key(t, tref) ≡ "Tuple" {
+                        akind ← "tuple"
+                    }
+
+                    let int vv ← json_tape.obj_get(t, adt_k, "variant_id")
+
+                    if vv ≽ 0 {
+                        vid ← json_tape.as_int(t, vv, -1)
+                    }
+                }
+            }
+        }
+        elif json_tape.is_str(t, ak) {
+            akind ← json_tape.as_str(t, ak, "").lowercase()
+        }
+
+        return ir_decode.IrRvalue { kind ← "aggregate", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← adt_id, variant_id ← vid, agg_kind ← akind, agg_ops ← ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← null }
+    }
+
+    return ir_decode.IrRvalue { kind ← json_tape.obj_first_key(t, u), op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← cache.empty_ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← null }
+}
+
+fn empty_stmt(TapeDecodeCache cache, int sid, string kind, string raw_kind) → ir_decode.IrStmt {
+    return ir_decode.IrStmt { id ← sid, kind ← kind, lhs ← null, rhs ← null, call ← null, cond ← null, expected_bool ← true, switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← raw_kind }
+}
+
+fn decode_call_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrCallInfo {
+    let int cu ← unwrap_node(t, raw_node)
+    mut string fn_kind ← "unknown"
+    mut int fid ← -1
+    mut string iname ← ""
+    mut int tr_id ← -1
+    mut int tr_method_id ← -1
+    mut ir_decode.IrTraitRef ∪ none tr_ref ← null
+    mut list<ir_decode.IrTraitRef> call_trefs ← cache.empty_trefs
+    mut list<ir_decode.IrOperand> args ← cache.empty_ops
+    mut list<ir_decode.IrType> targs ← cache.empty_tys
+    let int inner ← unwrap_node(t, json_tape.obj_get(t, cu, "call"))
+
+    if inner ≽ 0 and json_tape.is_obj(t, inner) {
+        let int fp ← unwrap_node(t, json_tape.obj_get(t, inner, "func"))
+
+        if fp ≽ 0 and json_tape.is_obj(t, fp) {
+            let int reg ← unwrap_node(t, json_tape.obj_get(t, fp, "Regular"))
+
+            if reg ≽ 0 and json_tape.is_obj(t, reg) {
+                let int fk ← unwrap_node(t, json_tape.obj_get(t, reg, "kind"))
+
+                if fk ≽ 0 and json_tape.is_obj(t, fk) {
+                    let int fun_v ← json_tape.obj_get(t, fk, "Fun")
+                    let int bi_v ← unwrap_node(t, json_tape.obj_get(t, fk, "Builtin"))
+                    let int tr_v ← unwrap_node(t, json_tape.obj_get(t, fk, "TraitMethod"))
+                    let int trait_v ← unwrap_node(t, json_tape.obj_get(t, fk, "Trait"))
+
+                    if fun_v ≽ 0 {
+                        fn_kind ← "fun"
+                        fid ← json_tape.as_int(t, fun_v, -1)
+                    }
+                    elif bi_v ≽ 0 {
+                        fn_kind ← "builtin"
+                        iname ← when json_tape.is_str(t, bi_v) then json_tape.as_str(t, bi_v, "") else json_tape.obj_first_key(t, bi_v)
+                    }
+                    elif trait_v ≽ 0 and json_tape.is_arr(t, trait_v) and json_tape.arr_len(t, trait_v) ≽ 1 {
+                        fn_kind ← "trait_method"
+                        let ir_decode.IrTraitRef dtr ← decode_trait_ref_t(mut cache, mut tbl, t, json_tape.arr_get(t, trait_v, 0))
+                        tr_ref ← dtr
+                        tr_id ← dtr.trait_id
+
+                        if json_tape.arr_len(t, trait_v) ≽ 2 {
+                            tr_method_id ← json_tape.as_int(t, json_tape.arr_get(t, trait_v, 1), -1)
+                        }
+                    }
+                    elif tr_v ≽ 0 and json_tape.is_arr(t, tr_v) and json_tape.arr_len(t, tr_v) ≽ 2 {
+                        fn_kind ← "trait_method"
+                        tr_ref ← decode_trait_ref_t(mut cache, mut tbl, t, json_tape.arr_get(t, tr_v, 0))
+                        iname ← json_tape.as_str(t, json_tape.arr_get(t, tr_v, 1), "")
+
+                        if json_tape.arr_len(t, tr_v) ≽ 3 {
+                            tr_method_id ← json_tape.as_int(t, json_tape.arr_get(t, tr_v, 2), -1)
+                        }
+                    }
+                    else {
+                        fn_kind ← json_tape.obj_first_key(t, fk)
+                    }
+                }
+
+                let int gens ← unwrap_node(t, json_tape.obj_get(t, reg, "generics"))
+
+                if gens ≽ 0 and json_tape.is_obj(t, gens) {
+                    mut int tcur ← json_tape.arr_first(t, json_tape.obj_get(t, gens, "types"))
+
+                    if tcur ≽ 0 {
+                        mut list<ir_decode.IrType> built_t ← []
+
+                        for ∞ while tcur ≽ 0 {
+                            built_t.append(decode_type_t(mut cache, mut tbl, t, tcur))
+                            tcur ← json_tape.elem_next(t, tcur)
+                        }
+
+                        targs ← built_t
+                    }
+
+                    mut int rcur ← json_tape.arr_first(t, json_tape.obj_get(t, gens, "trait_refs"))
+
+                    if rcur ≽ 0 {
+                        mut list<ir_decode.IrTraitRef> built_r ← []
+
+                        for ∞ while rcur ≽ 0 {
+                            built_r.append(decode_trait_ref_t(mut cache, mut tbl, t, rcur))
+                            rcur ← json_tape.elem_next(t, rcur)
+                        }
+
+                        call_trefs ← built_r
+                    }
+                }
+            }
+            elif json_tape.obj_get(t, fp, "FnOpMove") ≽ 0 {
+                fn_kind ← "fn_ptr"
+            }
+        }
+
+        mut int acur ← json_tape.arr_first(t, json_tape.obj_get(t, inner, "args"))
+
+        if acur ≽ 0 {
+            mut list<ir_decode.IrOperand> built_a ← []
+
+            for ∞ while acur ≽ 0 {
+                built_a.append(decode_operand_t(mut cache, mut tbl, t, acur))
+                acur ← json_tape.elem_next(t, acur)
+            }
+
+            args ← built_a
+        }
+    }
+
+    let int dest_v ← json_tape.obj_get(t, cu, "dest")
+    let ir_decode.IrPlace ∪ none dest ← when dest_v ≽ 0 then decode_place_t(mut cache, mut tbl, t, dest_v) else null
+    let bool has_unwind ← json_tape.obj_get(t, cu, "on_unwind") ≽ 0 and ¬ json_tape.is_null(t, json_tape.obj_get(t, cu, "on_unwind"))
+    return ir_decode.IrCallInfo { fn_kind ← fn_kind, fun_def_id ← fid, intrinsic_name ← iname, trait_ref_id ← tr_id, args ← args, type_args ← targs, dest ← dest, has_unwind ← has_unwind, trait_method_id ← tr_method_id, trait_ref ← tr_ref, trait_refs ← call_trefs }
+}
+
+fn decode_switch_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int sid, int raw_node) → ir_decode.IrStmt {
+    let int u ← unwrap_node(t, raw_node)
+    let int data ← unwrap_node(t, json_tape.obj_get(t, u, "data"))
+    mut list<ir_decode.IrBlock> block_list ← []
+    mut map<string, ir_decode.IrBlock> block_by_id ← empty
+    mut int bcur ← json_tape.arr_first(t, json_tape.obj_get(t, u, "branches"))
+
+    for ∞ while bcur ≽ 0 {
+        let ir_decode.IrBlock blk ← decode_block_t(mut cache, mut tbl, t, bcur)
+        block_list.append(blk)
+        block_by_id["§"(blk.id)] ← blk
+        bcur ← json_tape.elem_next(t, bcur)
+    }
+
+    mut ir_decode.IrOperand ∪ none scr_op ← null
+    mut ir_decode.IrPlace ∪ none scr_place ← null
+    mut list<ir_decode.IrSwitchBranch> branches ← []
+    mut ir_decode.IrBlock ∪ none fb ← null
+
+    if data ≽ 0 and json_tape.is_obj(t, data) {
+        let int scr ← unwrap_node(t, json_tape.obj_get(t, data, "scrutinee"))
+
+        if scr ≽ 0 and json_tape.is_obj(t, scr) {
+            let int sv ← json_tape.obj_get(t, scr, "Value")
+            let int sd ← json_tape.obj_get(t, scr, "Discriminant")
+
+            if sv ≽ 0 {
+                scr_op ← decode_operand_t(mut cache, mut tbl, t, sv)
+            }
+            elif sd ≽ 0 {
+                scr_place ← decode_place_t(mut cache, mut tbl, t, sd)
+            }
+        }
+
+        let int fb_v ← json_tape.obj_get(t, data, "fallback")
+
+        if fb_v ≽ 0 and ¬ json_tape.is_null(t, fb_v) {
+            let int fbid ← json_tape.as_int(t, fb_v, -1)
+
+            if fbid ≽ 0 and fbid ≺ block_list.length() {
+                fb ← block_list[fbid]
+            }
+            elif block_by_id.has("§"(fbid)) {
+                fb ← block_by_id["§"(fbid)]
+            }
+        }
+
+        mut map<string, list<ir_decode.IrScalarLit>> vals_by_bid ← empty
+        mut list<string> bid_order ← []
+        mut map<string, ir_decode.IrBlock> target_by_key ← empty
+        mut int ecur ← json_tape.arr_first(t, json_tape.obj_get(t, data, "branches"))
+
+        for ∞ while ecur ≽ 0 {
+            if json_tape.is_arr(t, ecur) and json_tape.arr_len(t, ecur) ≡ 2 {
+                let ir_decode.IrScalarLit lit ← decode_scalar_lit_resolved(mut cache, mut tbl, t, json_tape.arr_get(t, ecur, 0))
+                let int bid ← json_tape.as_int(t, json_tape.arr_get(t, ecur, 1), -1)
+                let string bkey ← "§"(bid)
+
+                if ¬ vals_by_bid.has(bkey) {
+                    vals_by_bid[bkey] ← []
+                    bid_order.append(bkey)
+
+                    if bid ≽ 0 and bid ≺ block_list.length() {
+                        target_by_key[bkey] ← block_list[bid]
+                    }
+                    elif block_by_id.has(bkey) {
+                        target_by_key[bkey] ← block_by_id[bkey]
+                    }
+                }
+
+                mut list<ir_decode.IrScalarLit> cur_l ← copy vals_by_bid[bkey]
+                cur_l.append(lit)
+                vals_by_bid[bkey] ← cur_l
+            }
+
+            ecur ← json_tape.elem_next(t, ecur)
+        }
+
+        for from bid_order let bkey {
+            if target_by_key.has(bkey) {
+                branches.append(ir_decode.IrSwitchBranch { values ← vals_by_bid[bkey], block ← target_by_key[bkey] })
+            }
+        }
+    }
+
+    return ir_decode.IrStmt { id ← sid, kind ← "switch", lhs ← null, rhs ← null, call ← null, cond ← scr_op, expected_bool ← true, switch_place ← scr_place, branches ← branches, fallback ← fb, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Switch" }
+}
+
+fn decode_stmt_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrStmt {
+    let int u ← unwrap_node(t, raw_node)
+    let int sid ← json_tape.as_int(t, json_tape.obj_get(t, u, "id"), -1)
+    let int kind ← unwrap_node(t, json_tape.obj_get(t, u, "kind"))
+
+    if json_tape.is_str(t, kind) {
+        let string ks ← json_tape.as_str(t, kind, "")
+
+        if ks ≡ "Return" then return empty_stmt(cache, sid, "return", ks)
+
+        if ks ≡ "Panic" then return empty_stmt(cache, sid, "panic", ks)
+
+        if ks ≡ "UnwindResume" then return empty_stmt(cache, sid, "unwind_resume", ks)
+
+        if ks ≡ "Nop" then return empty_stmt(cache, sid, "nop", ks)
+
+        if ks ≡ "UndefinedBehavior" then return empty_stmt(cache, sid, "ub", ks)
+
+        return empty_stmt(cache, sid, ks.lowercase(), ks)
+    }
+
+    if ¬ json_tape.is_obj(t, kind) then return empty_stmt(cache, sid, "unknown", "invalid")
+
+    let int assign_n ← unwrap_node(t, json_tape.obj_get(t, kind, "Assign"))
+
+    if assign_n ≽ 0 and json_tape.is_arr(t, assign_n) and json_tape.arr_len(t, assign_n) ≡ 2 {
+        return ir_decode.IrStmt { id ← sid, kind ← "assign", lhs ← decode_place_t(mut cache, mut tbl, t, json_tape.arr_get(t, assign_n, 0)), rhs ← decode_rvalue_t(mut cache, mut tbl, t, json_tape.arr_get(t, assign_n, 1)), call ← null, cond ← null, expected_bool ← true, switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Assign" }
+    }
+
+    let int call_n ← json_tape.obj_get(t, kind, "Call")
+
+    if call_n ≽ 0 {
+        return ir_decode.IrStmt { id ← sid, kind ← "call", lhs ← null, rhs ← null, call ← decode_call_t(mut cache, mut tbl, t, call_n), cond ← null, expected_bool ← true, switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Call" }
+    }
+
+    let int sw_n ← json_tape.obj_get(t, kind, "Switch")
+
+    if sw_n ≽ 0 then return decode_switch_t(mut cache, mut tbl, t, sid, sw_n)
+
+    let int loop_n ← json_tape.obj_get(t, kind, "Loop")
+
+    if loop_n ≽ 0 {
+        return ir_decode.IrStmt { id ← sid, kind ← "loop", lhs ← null, rhs ← null, call ← null, cond ← null, expected_bool ← true, switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← decode_block_t(mut cache, mut tbl, t, loop_n), jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Loop" }
+    }
+
+    let int brk_n ← json_tape.obj_get(t, kind, "Break")
+
+    if brk_n ≽ 0 {
+        return ir_decode.IrStmt { id ← sid, kind ← "break", lhs ← null, rhs ← null, call ← null, cond ← null, expected_bool ← true, switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← json_tape.as_int(t, brk_n, 0), storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Break" }
+    }
+
+    let int cnt_n ← json_tape.obj_get(t, kind, "Continue")
+
+    if cnt_n ≽ 0 {
+        return ir_decode.IrStmt { id ← sid, kind ← "continue", lhs ← null, rhs ← null, call ← null, cond ← null, expected_bool ← true, switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← json_tape.as_int(t, cnt_n, 0), storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Continue" }
+    }
+
+    let int assert_n ← unwrap_node(t, json_tape.obj_get(t, kind, "Assert"))
+
+    if assert_n ≽ 0 and json_tape.is_obj(t, assert_n) {
+        let int cond_n ← json_tape.obj_get(t, assert_n, "cond")
+
+        if cond_n ≽ 0 {
+            return ir_decode.IrStmt { id ← sid, kind ← "assert", lhs ← null, rhs ← null, call ← null, cond ← decode_operand_t(mut cache, mut tbl, t, cond_n), expected_bool ← json_tape.as_bool(t, json_tape.obj_get(t, assert_n, "expected"), true), switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Assert" }
+        }
+
+        return empty_stmt(cache, sid, "assert_check", "Assert")
+    }
+
+    let int sl_n ← json_tape.obj_get(t, kind, "StorageLive")
+
+    if sl_n ≽ 0 {
+        return ir_decode.IrStmt { id ← sid, kind ← "storage_live", lhs ← null, rhs ← null, call ← null, cond ← null, expected_bool ← true, switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← json_tape.as_int(t, sl_n, -1), drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "StorageLive" }
+    }
+
+    let int sd_n ← json_tape.obj_get(t, kind, "StorageDead")
+
+    if sd_n ≽ 0 {
+        return ir_decode.IrStmt { id ← sid, kind ← "storage_dead", lhs ← null, rhs ← null, call ← null, cond ← null, expected_bool ← true, switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← json_tape.as_int(t, sd_n, -1), drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "StorageDead" }
+    }
+
+    if json_tape.obj_get(t, kind, "PlaceMention") ≽ 0 then return empty_stmt(cache, sid, "place_mention", "PlaceMention")
+
+    let int drop_n ← unwrap_node(t, json_tape.obj_get(t, kind, "Drop"))
+
+    if drop_n ≽ 0 and json_tape.is_obj(t, drop_n) {
+        let int dp_n ← json_tape.obj_get(t, drop_n, "place")
+        let ir_decode.IrPlace ∪ none dp ← when dp_n ≽ 0 then decode_place_t(mut cache, mut tbl, t, dp_n) else null
+        return ir_decode.IrStmt { id ← sid, kind ← "drop", lhs ← null, rhs ← null, call ← null, cond ← null, expected_bool ← true, switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← dp, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Drop" }
+    }
+
+    if json_tape.obj_get(t, kind, "Panic") ≽ 0 or json_tape.obj_get(t, kind, "Abort") ≽ 0 {
+        return empty_stmt(cache, sid, "panic", "Panic")
+    }
+
+    return empty_stmt(cache, sid, "unknown", json_tape.obj_first_key(t, kind))
+}
+
+fn decode_block_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrBlock {
+    let int u ← unwrap_node(t, raw_node)
+
+    if u ≺ 0 or ¬ json_tape.is_obj(t, u) then return ir_decode.IrBlock { id ← -1, stmts ← cache.empty_stmts }
+
+    let int bid ← json_tape.as_int(t, json_tape.obj_get(t, u, "id"), -1)
+    mut list<ir_decode.IrStmt> stmts ← []
+    mut int scur ← json_tape.arr_first(t, json_tape.obj_get(t, u, "statements"))
+
+    for ∞ while scur ≽ 0 {
+        let int su ← unwrap_node(t, scur)
+        let int sk ← unwrap_node(t, json_tape.obj_get(t, su, "kind"))
+
+        if sk ≽ 0 and json_tape.is_obj(t, sk) and json_tape.obj_len(t, sk) ≡ 0 {
+            scur ← json_tape.elem_next(t, scur)
+            continue
+        }
+
+        stmts.append(decode_stmt_t(mut cache, mut tbl, t, scur))
+        scur ← json_tape.elem_next(t, scur)
+    }
+
+    return ir_decode.IrBlock { id ← bid, stmts ← stmts }
+}
+
+fn has_generics_t(json_tape.JsonTape t, int decl_ok) → bool {
+    let int gens ← unwrap_node(t, json_tape.obj_get(t, decl_ok, "generics"))
+
+    if gens ≺ 0 or ¬ json_tape.is_obj(t, gens) then return false
+
+    if json_tape.arr_len(t, json_tape.obj_get(t, gens, "types")) ≻ 0 then return true
+
+    if json_tape.arr_len(t, json_tape.obj_get(t, gens, "const_generics")) ≻ 0 then return true
+
+    if json_tape.arr_len(t, json_tape.obj_get(t, gens, "type_var_groups")) ≻ 0 then return true
+
+    if json_tape.arr_len(t, json_tape.obj_get(t, gens, "const_var_groups")) ≻ 0 then return true
+
+    return false
+}
+
+@ public
+fn decode_fun_decl_from_table(mut TapeDecodeCache cache, mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, int def_id, string rust_path, bool is_local) → ir_decode.IrFunDecl ∪ none {
+    let int root ← parse_decl_into(mut t, mut tbl, "fun:§"(def_id))
+
+    if root ≺ 0 then return null
+
+    let int ok ← json_tape.obj_get(t, root, "Ok")
+
+    if ok ≺ 0 or ¬ json_tape.is_obj(t, ok) then return null
+    let int imeta ← unwrap_node(t, json_tape.obj_get(t, ok, "item_meta"))
+    let int attr ← unwrap_node(t, json_tape.obj_get(t, imeta, "attr_info"))
+    let bool is_pub ← json_tape.as_bool(t, json_tape.obj_get(t, attr, "public"), false)
+    let string opacity ← json_tape.as_str(t, json_tape.obj_get(t, imeta, "opacity"), "Transparent")
+    let list<string> segs ← rust_path.split("::")
+    mut list<string> mod_segs ← []
+
+    if segs.length() ≻ 2 {
+        mut int si ← 1
+
+        for ∞ while si ≺ segs.length() - 1 {
+            let string s ← segs[si]
+            let bool is_noise ← s.starts_with("impl") or s.starts_with("<impl") or s ≡ "inst" or s ≡ "Global" or s ≡ "constant" or s.starts_with("{")
+
+            if ¬ is_noise {
+                mod_segs.append(s)
+            }
+
+            si ↑
+        }
+    }
+
+    let string sname ← when segs.length() ≻ 0 then segs[segs.length() - 1] else "fun_§"(def_id)
+    let ir_decode.IrMeta meta ← ir_decode.IrMeta { def_id ← def_id, typed_id ← "fun:§"(def_id), rust_path ← rust_path, module_segments ← mod_segs, short_name ← sname, is_local ← is_local, is_public ← is_pub, opacity ← opacity, span ← null, impl_owner_name ← "" }
+    let int sig ← unwrap_node(t, json_tape.obj_get(t, ok, "signature"))
+    mut list<ir_decode.IrType> inputs ← []
+    mut ir_decode.IrType output ← unknown_ty(cache, "missing")
+    mut bool is_unsafe ← false
+
+    if sig ≽ 0 and json_tape.is_obj(t, sig) {
+        is_unsafe ← json_tape.as_bool(t, json_tape.obj_get(t, sig, "is_unsafe"), false)
+        mut int icur ← json_tape.arr_first(t, json_tape.obj_get(t, sig, "inputs"))
+
+        for ∞ while icur ≽ 0 {
+            inputs.append(decode_type_t(mut cache, mut tbl, t, icur))
+            icur ← json_tape.elem_next(t, icur)
+        }
+
+        let int out_v ← json_tape.obj_get(t, sig, "output")
+
+        if out_v ≽ 0 and ¬ json_tape.is_null(t, out_v) {
+            output ← decode_type_t(mut cache, mut tbl, t, out_v)
+        }
+    }
+
+    let bool has_gen ← has_generics_t(t, ok)
+    mut list<string> gen_ty_names ← []
+    mut int gen_tc_count ← 0
+    let int fgens ← unwrap_node(t, json_tape.obj_get(t, ok, "generics"))
+
+    if fgens ≽ 0 and json_tape.is_obj(t, fgens) {
+        mut int tcur ← json_tape.arr_first(t, json_tape.obj_get(t, fgens, "types"))
+
+        for ∞ while tcur ≽ 0 {
+            let int tpu ← unwrap_node(t, tcur)
+            gen_ty_names.append(json_tape.as_str(t, json_tape.obj_get(t, tpu, "name"), "T"))
+            tcur ← json_tape.elem_next(t, tcur)
+        }
+
+        gen_tc_count ← json_tape.arr_len(t, json_tape.obj_get(t, fgens, "trait_clauses"))
+    }
+
+    mut int arg_count ← inputs.length()
+    mut list<ir_decode.IrLocal> locals ← []
+    mut ir_decode.IrBlock ∪ none body ← null
+    let int body_v ← unwrap_node(t, json_tape.obj_get(t, ok, "body"))
+
+    if body_v ≽ 0 and json_tape.is_obj(t, body_v) {
+        let int structured ← unwrap_node(t, json_tape.obj_get(t, body_v, "Structured"))
+
+        if structured ≽ 0 and json_tape.is_obj(t, structured) {
+            let int locs_obj ← unwrap_node(t, json_tape.obj_get(t, structured, "locals"))
+
+            if locs_obj ≽ 0 and json_tape.is_obj(t, locs_obj) {
+                arg_count ← json_tape.as_int(t, json_tape.obj_get(t, locs_obj, "arg_count"), inputs.length())
+                mut int li ← 0
+                mut int lcur ← json_tape.arr_first(t, json_tape.obj_get(t, locs_obj, "locals"))
+
+                for ∞ while lcur ≽ 0 {
+                    let int lu ← unwrap_node(t, lcur)
+                    let int idx ← json_tape.as_int(t, json_tape.obj_get(t, lu, "index"), li)
+                    let int rn ← json_tape.obj_get(t, lu, "name")
+                    let string ∪ none rname ← when rn ≽ 0 and json_tape.is_str(t, rn) then json_tape.as_str(t, rn, "") else null
+                    let ir_decode.IrType lty ← decode_type_t(mut cache, mut tbl, t, json_tape.obj_get(t, lu, "ty"))
+                    locals.append(ir_decode.IrLocal { index ← idx, rust_name ← rname, ty ← lty })
+                    li ↑
+                    lcur ← json_tape.elem_next(t, lcur)
+                }
+            }
+
+            let int bnode ← json_tape.obj_get(t, structured, "body")
+
+            if bnode ≽ 0 {
+                body ← decode_block_t(mut cache, mut tbl, t, bnode)
+            }
+        }
+    }
+
+    return ir_decode.IrFunDecl { meta ← meta, inputs ← inputs, output ← output, is_unsafe ← is_unsafe, has_generics ← has_gen, arg_count ← arg_count, locals ← locals, body ← body, generic_type_names ← gen_ty_names, generic_trait_clause_count ← gen_tc_count }
+}
+
+fn make_meta_from_path(string kind, int def_id, string rust_path, bool is_local, json_tape.JsonTape t, int ok) → ir_decode.IrMeta {
+    let int imeta ← unwrap_node(t, json_tape.obj_get(t, ok, "item_meta"))
+    let int attr ← unwrap_node(t, json_tape.obj_get(t, imeta, "attr_info"))
+    let bool is_pub ← json_tape.as_bool(t, json_tape.obj_get(t, attr, "public"), false)
+    let string opacity ← json_tape.as_str(t, json_tape.obj_get(t, imeta, "opacity"), "Transparent")
+    let list<string> segs ← rust_path.split("::")
+    mut list<string> mod_segs ← []
+
+    if segs.length() ≻ 2 {
+        mut int si ← 1
+
+        for ∞ while si ≺ segs.length() - 1 {
+            let string s ← segs[si]
+            let bool is_noise ← s.starts_with("impl") or s.starts_with("<impl") or s ≡ "inst" or s ≡ "Global" or s ≡ "constant" or s.starts_with("{")
+
+            if ¬ is_noise {
+                mod_segs.append(s)
+            }
+
+            si ↑
+        }
+    }
+
+    let string sname ← when segs.length() ≻ 0 then segs[segs.length() - 1] else "§_§"(kind, def_id)
+    return ir_decode.IrMeta { def_id ← def_id, typed_id ← "§:§"(kind, def_id), rust_path ← rust_path, module_segments ← mod_segs, short_name ← sname, is_local ← is_local, is_public ← is_pub, opacity ← opacity, span ← null, impl_owner_name ← "" }
+}
+
+fn decode_field_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int fnode, int idx) → ir_decode.IrField {
+    let int fu ← unwrap_node(t, fnode)
+    let bool is_pos ← json_tape.as_bool(t, json_tape.obj_get(t, fu, "is_positional"), false)
+    let int nm ← json_tape.obj_get(t, fu, "name")
+    let bool has_name ← nm ≽ 0 and json_tape.is_str(t, nm)
+    let string fname ← when has_name then json_tape.as_str(t, nm, "f§"(idx)) else "f§"(idx)
+    let ir_decode.IrType fty ← decode_type_t(mut cache, mut tbl, t, json_tape.obj_get(t, fu, "ty"))
+    return ir_decode.IrField { index ← idx, rust_name ← fname, is_positional ← is_pos or ¬ has_name, ty ← fty }
+}
+
+fn decode_disc_str_t(TapeDecodeCache cache, json_tape.JsonTape t, int dnode) → string {
+    let int du ← unwrap_node(t, dnode)
+
+    if du ≺ 0 or json_tape.is_null(t, du) then return ""
+
+    let ir_decode.IrScalarLit lit ← decode_scalar_lit_t(cache, t, du)
+
+    if lit.kind ≡ "int" or lit.kind ≡ "uint" then return lit.text
+
+    return json_tape.as_str(t, du, "")
+}
+
+@ public
+fn build_env_from_table(mut decl_table.DeclTable tbl) → ir_decode.IrEnv {
+    let map<string, string> files ← decl_table.get_files_map(mut tbl)
+    mut map<string, string> fun_paths ← empty
+    mut map<string, string> type_paths ← empty
+    mut map<string, string> global_paths ← empty
+    mut map<string, bool> fun_is_local ← empty
+    mut map<string, bool> fun_has_body ← empty
+    mut list<int> type_ids ← []
+    mut list<string> type_rpaths ← []
+    mut list<bool> type_local ← []
+    mut list<int> global_ids ← []
+    mut list<string> global_rpaths ← []
+    mut list<bool> global_local ← []
+    mut list<int> trait_decl_ids ← []
+    mut list<string> trait_decl_paths ← []
+    mut list<bool> trait_decl_local ← []
+    mut list<int> trait_impl_ids ← []
+    mut list<bool> trait_impl_local ← []
+
+    for from tbl.headers let h {
+        let string k ← "§"(h.id)
+
+        if h.kind ≡ "fun" {
+            fun_paths[k] ← h.path
+            fun_is_local[k] ← h.origin ≡ "local"
+            fun_has_body[k] ← h.body_status ≡ "structured"
+        }
+        elif h.kind ≡ "type" {
+            type_paths[k] ← h.path
+            type_ids.append(h.id)
+            type_rpaths.append(h.path)
+            type_local.append(h.origin ≡ "local")
+        }
+        elif h.kind ≡ "global" {
+            global_paths[k] ← h.path
+            global_ids.append(h.id)
+            global_rpaths.append(h.path)
+            global_local.append(h.origin ≡ "local")
+        }
+        elif h.kind ≡ "trait_decl" {
+            trait_decl_ids.append(h.id)
+            trait_decl_paths.append(h.path)
+            trait_decl_local.append(h.origin ≡ "local")
+        }
+        elif h.kind ≡ "trait_impl" {
+            trait_impl_ids.append(h.id)
+            trait_impl_local.append(h.origin ≡ "local")
+        }
+    }
+
+    mut TapeDecodeCache cache ← new_cache()
+    mut json_tape.JsonTape t ← json_tape.new_tape()
+    mut map<string, string> tpaths ← empty
+    mut map<string, bool> tis_loc ← empty
+    mut map<string, list<string>> tmethods ← empty
+    mut map<string, bool> drop_trait_ids ← empty
+    mut int tdi ← 0
+
+    for from trait_decl_ids let tid {
+        let string tk ← "§"(tid)
+        let string path ← trait_decl_paths[tdi]
+        tpaths[tk] ← path
+        tis_loc[tk] ← trait_decl_local[tdi]
+
+        if path ≡ "core::ops::drop::Drop" or path ≡ "std::ops::Drop" or path ≡ "core::ops::Drop" {
+            drop_trait_ids[tk] ← true
+        }
+
+        mut list<string> mnames ← []
+        let int root ← parse_decl_into(mut t, mut tbl, "trait_decl:§"(tid))
+
+        if root ≽ 0 {
+            let int ok ← json_tape.obj_get(t, root, "Ok")
+
+            if ok ≽ 0 and json_tape.is_obj(t, ok) {
+                mut int mi ← 0
+                mut int mcur ← json_tape.arr_first(t, json_tape.obj_get(t, ok, "methods"))
+
+                for ∞ while mcur ≽ 0 {
+                    let int mu ← unwrap_node(t, mcur)
+                    let int sb ← unwrap_node(t, json_tape.obj_get(t, mu, "skip_binder"))
+                    let string mname ← when sb ≽ 0 and json_tape.is_obj(t, sb) then json_tape.as_str(t, json_tape.obj_get(t, sb, "name"), "method_§"(mi)) else "method_§"(mi)
+                    mnames.append(mname)
+                    mi ↑
+                    mcur ← json_tape.elem_next(t, mcur)
+                }
+            }
+        }
+
+        tmethods[tk] ← mnames
+        tdi ↑
+    }
+
+    mut map<string, int> itrait ← empty
+    mut map<string, bool> iis_loc ← empty
+    mut map<string, list<int>> imethods ← empty
+    mut map<string, ir_decode.IrType> iself ← empty
+    mut map<string, list<int>> by_trait ← empty
+    mut map<string, bool> custom_ids ← empty
+    mut map<string, bool> custom_paths ← empty
+    mut int tii ← 0
+
+    for from trait_impl_ids let iid {
+        let string ik ← "§"(iid)
+        iis_loc[ik] ← trait_impl_local[tii]
+        mut int trait_id ← -1
+        mut list<int> mfids ← []
+        mut ir_decode.IrType ∪ none self_ty ← null
+        let int root ← parse_decl_into(mut t, mut tbl, "trait_impl:§"(iid))
+
+        if root ≽ 0 {
+            let int ok ← json_tape.obj_get(t, root, "Ok")
+
+            if ok ≽ 0 and json_tape.is_obj(t, ok) {
+                unwrap_dedup_into(mut cache, t, json_tape.obj_get(t, ok, "impl_trait"))
+                let bool it_is_dedup ← cache.uw_is_dedup
+                let int it_did ← cache.uw_dedup_id
+                let int it_node ← cache.uw_node
+
+                if it_is_dedup {
+                    let int tidx ← acquire_tape(mut cache)
+                    mut json_tape.JsonTape idt ← cache.scratch_tapes[tidx]
+                    let int iroot ← parse_dedup_into(mut idt, mut tbl, dedup.NS_ID_TRAIT_DECL_REF, it_did)
+                    cache.scratch_tapes[tidx] ← idt
+
+                    if iroot ≽ 0 {
+                        let int iun ← unwrap_node(idt, iroot)
+
+                        if iun ≽ 0 and json_tape.is_obj(idt, iun) {
+                            trait_id ← json_tape.as_int(idt, json_tape.obj_get(idt, iun, "id"), -1)
+                            let int gens ← unwrap_node(idt, json_tape.obj_get(idt, iun, "generics"))
+
+                            if gens ≽ 0 and json_tape.is_obj(idt, gens) {
+                                let int t0 ← json_tape.arr_first(idt, json_tape.obj_get(idt, gens, "types"))
+
+                                if t0 ≽ 0 {
+                                    self_ty ← decode_type_t(mut cache, mut tbl, idt, t0)
+                                }
+                            }
+                        }
+                    }
+
+                    release_tape(mut cache)
+                }
+                elif it_node ≽ 0 and json_tape.is_obj(t, it_node) {
+                    trait_id ← json_tape.as_int(t, json_tape.obj_get(t, it_node, "id"), -1)
+                    let int gens ← unwrap_node(t, json_tape.obj_get(t, it_node, "generics"))
+
+                    if gens ≽ 0 and json_tape.is_obj(t, gens) {
+                        let int t0 ← json_tape.arr_first(t, json_tape.obj_get(t, gens, "types"))
+
+                        if t0 ≽ 0 {
+                            self_ty ← decode_type_t(mut cache, mut tbl, t, t0)
+                        }
+                    }
+                }
+
+                mut int mcur ← json_tape.arr_first(t, json_tape.obj_get(t, ok, "methods"))
+
+                for ∞ while mcur ≽ 0 {
+                    let int mu ← unwrap_node(t, mcur)
+                    let int sb ← unwrap_node(t, json_tape.obj_get(t, mu, "skip_binder"))
+                    let int fid ← when sb ≽ 0 and json_tape.is_obj(t, sb) then json_tape.as_int(t, json_tape.obj_get(t, sb, "id"), -1) else -1
+                    mfids.append(fid)
+                    mcur ← json_tape.elem_next(t, mcur)
+                }
+            }
+        }
+
+        itrait[ik] ← trait_id
+        imethods[ik] ← mfids
+
+        if self_ty ≢ null {
+            iself[ik] ← self_ty
+
+            if drop_trait_ids.has("§"(trait_id)) and self_ty.kind ≡ "adt" and self_ty.adt_def_id ≽ 0 {
+                let string tkey ← "§"(self_ty.adt_def_id)
+                custom_ids[tkey] ← true
+
+                if type_paths.has(tkey) {
+                    custom_paths[type_paths[tkey]] ← true
+                }
+            }
+        }
+
+        let string bk ← "§"(trait_id)
+        mut list<int> lst ← []
+
+        if by_trait.has(bk) {
+            lst ← copy by_trait[bk]
+        }
+
+        lst.append(iid)
+        by_trait[bk] ← lst
+        tii ↑
+    }
+
+    let ir_decode.IrDropIndex drops ← ir_decode.IrDropIndex { drop_trait_ids ← drop_trait_ids, custom_drop_type_ids ← custom_ids, custom_drop_type_paths ← custom_paths }
+    let ir_decode.IrTraitIndex traits ← ir_decode.IrTraitIndex { trait_paths ← tpaths, trait_is_local ← tis_loc, trait_method_names ← tmethods, impl_trait_ids ← itrait, impl_is_local ← iis_loc, impl_method_fun_ids ← imethods, impl_self_tys ← iself, impls_by_trait ← by_trait }
+    mut map<string, ir_decode.IrTypeDecl> type_cache ← empty
+    mut int tyi ← 0
+
+    for from type_ids let tid {
+        let string tkey ← "§"(tid)
+        let string rpath ← type_rpaths[tyi]
+        let bool is_loc ← type_local[tyi]
+
+        if rpath.ends_with("::unknown") {
+            tyi ↑
+            continue
+        }
+
+        let int root ← parse_decl_into(mut t, mut tbl, "type:§"(tid))
+
+        if root ≽ 0 {
+            let int ok ← json_tape.obj_get(t, root, "Ok")
+
+            if ok ≽ 0 and json_tape.is_obj(t, ok) {
+                let ir_decode.IrMeta meta ← make_meta_from_path("type", tid, rpath, is_loc, t, ok)
+                let bool has_gen ← has_generics_t(t, ok)
+                let int kind_v ← unwrap_node(t, json_tape.obj_get(t, ok, "kind"))
+                mut string tkind ← "opaque"
+                mut list<ir_decode.IrField> fields ← []
+                mut list<ir_decode.IrVariant> variants ← []
+
+                if kind_v ≽ 0 and json_tape.is_obj(t, kind_v) {
+                    let int st ← unwrap_node(t, json_tape.obj_get(t, kind_v, "Struct"))
+                    let int en ← unwrap_node(t, json_tape.obj_get(t, kind_v, "Enum"))
+                    let int un ← unwrap_node(t, json_tape.obj_get(t, kind_v, "Union"))
+                    let int al ← json_tape.obj_get(t, kind_v, "Alias")
+
+                    if st ≽ 0 and json_tape.is_arr(t, st) {
+                        tkind ← "struct"
+                        mut int fi ← 0
+                        mut int fcur ← json_tape.arr_first(t, st)
+
+                        for ∞ while fcur ≽ 0 {
+                            fields.append(decode_field_t(mut cache, mut tbl, t, fcur, fi))
+                            fi ↑
+                            fcur ← json_tape.elem_next(t, fcur)
+                        }
+                    }
+                    elif en ≽ 0 and json_tape.is_arr(t, en) {
+                        tkind ← "enum"
+                        mut int vi ← 0
+                        mut int vcur ← json_tape.arr_first(t, en)
+
+                        for ∞ while vcur ≽ 0 {
+                            let int vu ← unwrap_node(t, vcur)
+                            let int vid ← json_tape.as_int(t, json_tape.obj_get(t, vu, "id"), vi)
+                            let string vname ← json_tape.as_str(t, json_tape.obj_get(t, vu, "name"), "Variant§"(vi))
+                            let string disc ← decode_disc_str_t(cache, t, json_tape.obj_get(t, vu, "discriminant"))
+                            mut list<ir_decode.IrField> vfields ← []
+                            mut int vfi ← 0
+                            mut int vfcur ← json_tape.arr_first(t, unwrap_node(t, json_tape.obj_get(t, vu, "fields")))
+
+                            for ∞ while vfcur ≽ 0 {
+                                vfields.append(decode_field_t(mut cache, mut tbl, t, vfcur, vfi))
+                                vfi ↑
+                                vfcur ← json_tape.elem_next(t, vfcur)
+                            }
+
+                            variants.append(ir_decode.IrVariant { variant_id ← vid, discriminant ← disc, rust_name ← vname, fields ← vfields })
+                            vi ↑
+                            vcur ← json_tape.elem_next(t, vcur)
+                        }
+                    }
+                    elif un ≽ 0 and json_tape.is_arr(t, un) {
+                        tkind ← "union"
+                        mut int fi ← 0
+                        mut int fcur ← json_tape.arr_first(t, un)
+
+                        for ∞ while fcur ≽ 0 {
+                            fields.append(decode_field_t(mut cache, mut tbl, t, fcur, fi))
+                            fi ↑
+                            fcur ← json_tape.elem_next(t, fcur)
+                        }
+                    }
+                    elif al ≽ 0 {
+                        tkind ← "alias"
+                        fields.append(ir_decode.IrField { index ← 0, rust_name ← "aliased", is_positional ← true, ty ← decode_type_t(mut cache, mut tbl, t, al) })
+                    }
+                }
+
+                let bool has_drop ← custom_ids.has(tkey) or custom_paths.has(rpath)
+                type_cache[tkey] ← ir_decode.IrTypeDecl { meta ← meta, kind ← tkind, has_generics ← has_gen, fields ← fields, variants ← variants, attrs ← [], is_repr_transparent ← false, is_repr_unsupported ← false, has_drop_glue ← has_drop, inst_type_args ← [] }
+            }
+        }
+
+        tyi ↑
+    }
+
+    mut map<string, ir_decode.IrGlobalDecl> global_cache ← empty
+    mut int gi ← 0
+
+    for from global_ids let gid {
+        let string gkey ← "§"(gid)
+        let string rpath ← global_rpaths[gi]
+        let bool is_loc ← global_local[gi]
+        let int root ← parse_decl_into(mut t, mut tbl, "global:§"(gid))
+
+        if root ≽ 0 {
+            let int ok ← json_tape.obj_get(t, root, "Ok")
+
+            if ok ≽ 0 and json_tape.is_obj(t, ok) {
+                let ir_decode.IrMeta meta ← make_meta_from_path("global", gid, rpath, is_loc, t, ok)
+                let int gk ← unwrap_node(t, json_tape.obj_get(t, ok, "global_kind"))
+                mut string global_kind ← "named_const"
+                mut bool is_mut ← false
+                mut bool is_safe ← true
+                mut bool is_tl ← false
+
+                if gk ≽ 0 and json_tape.is_str(t, gk) {
+                    let string gs ← json_tape.as_str(t, gk, "")
+
+                    if gs ≡ "NamedConst" {
+                        global_kind ← "named_const"
+                    }
+                    elif gs ≡ "AnonConst" {
+                        global_kind ← "anon_const"
+                    }
+                    elif gs ≡ "VTable" {
+                        global_kind ← "vtable"
+                    }
+                    else {
+                        global_kind ← gs.lowercase()
+                    }
+                }
+                elif gk ≽ 0 and json_tape.is_obj(t, gk) {
+                    let int st ← unwrap_node(t, json_tape.obj_get(t, gk, "Static"))
+
+                    if st ≽ 0 and json_tape.is_obj(t, st) {
+                        global_kind ← "static"
+                        is_mut ← json_tape.as_bool(t, json_tape.obj_get(t, st, "is_mut"), false)
+                        is_safe ← json_tape.as_bool(t, json_tape.obj_get(t, st, "is_safe"), true)
+                        is_tl ← json_tape.as_bool(t, json_tape.obj_get(t, st, "is_thread_local"), false)
+                    }
+                }
+
+                let ir_decode.IrType gty ← decode_type_t(mut cache, mut tbl, t, json_tape.obj_get(t, ok, "ty"))
+                let int val_n ← json_tape.obj_get(t, ok, "value")
+                let ir_decode.IrConstExpr ∪ none ce ← when val_n ≽ 0 and ¬ json_tape.is_null(t, val_n) then decode_const_expr_t(mut cache, mut tbl, t, val_n) else null
+                let int init_n ← json_tape.obj_get(t, ok, "init")
+                mut int init_fid ← -1
+                mut bool has_init ← false
+
+                if init_n ≽ 0 and ¬ json_tape.is_null(t, init_n) {
+                    let int parsed ← json_tape.as_int(t, init_n, -1)
+
+                    if parsed ≽ 0 {
+                        init_fid ← parsed
+                        has_init ← true
+                    }
+                }
+
+                global_cache[gkey] ← ir_decode.IrGlobalDecl { meta ← meta, global_kind ← global_kind, is_mut ← is_mut, is_safe ← is_safe, is_thread_local ← is_tl, ty ← gty, val ← ce, init_fun_id ← init_fid, has_init_fun ← has_init }
+            }
+        }
+
+        gi ↑
+    }
+
+    let int pw ← when tbl.pointer_width ≻ 0 then tbl.pointer_width else 64
+    return ir_decode.IrEnv { crate_name ← tbl.crate_name, target ← tbl.target, pointer_width ← pw, overflow_checks ← tbl.overflow_checks, charon_version ← tbl.charon_version, files ← files, drops ← drops, traits ← traits, trait_decl_cache ← empty, trait_impl_cache ← empty, type_cache ← type_cache, global_cache ← global_cache, fun_cache ← empty, fun_paths ← fun_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← tbl, fallback_tree ← null }
+}

@@ -260,7 +260,7 @@ fn is_string_or_str_path(string p) → bool {
 }
 
 fn is_vec_or_slice_path(string p) → bool {
-    return p.contains("alloc::vec::") or p.contains("std::vec::") or p.contains("core::slice::") or p.contains("alloc::slice::")
+    return p.contains("alloc::vec::") or p.contains("std::vec::") or p.contains("core::slice::") or p.contains("alloc::slice::") or p.contains("core::array::")
 }
 
 fn is_btree_map_path(string p) → bool {
@@ -284,7 +284,7 @@ fn is_box_path(string p) → bool {
 }
 
 fn is_iter_path(string p) → bool {
-    return p.contains("core::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("core::slice::iter::") or p.contains("core::ops::range::")
+    return p.contains("core::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("core::slice::iter::") or p.contains("core::array::iter::") or p.contains("core::ops::range::")
 }
 
 fn is_mem_path(string p) → bool {
@@ -399,12 +399,12 @@ fn classify_external_call(string raw_path, string fn_kind) → CallPlan {
         return CallPlan { category ← "string", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
     }
 
-    if is_vec_or_slice_path(p) {
-        return CallPlan { category ← "vec_slice", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
-    }
-
     if is_iter_path(p) {
         return CallPlan { category ← "iter", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
+    }
+
+    if is_vec_or_slice_path(p) {
+        return CallPlan { category ← "vec_slice", op ← method_tail_of(p), is_admitted ← true, fail_closed ← false, fail_reason ← "" }
     }
 
     if is_mem_path(p) {
@@ -725,8 +725,11 @@ fn lower_float_op(CallRequest req, string op) → CallOutcome {
     if args.length() ≺ 1 then return unhandled_outcome()
 
     if op ≡ "to_bits" {
-        let string bty ← when dty ≡ "u32" then "b32" else "b64"
-        return assign_or_ignore(req, "((§) ↦ §) ↦ §"(args[0], bty, dty), [], false)
+        if dty ≡ "u32" {
+            return assign_or_ignore(req, "((§) ↦ b32) ↦ u32"(args[0]), [], false)
+        }
+
+        return assign_or_ignore(req, "ci_f64_to_bits(§)"(args[0]), ["float_bytes"], false)
     }
 
     if op ≡ "from_bits" {
@@ -759,7 +762,7 @@ fn lower_float_op(CallRequest req, string op) → CallOutcome {
 
     if op ≡ "is_sign_negative" {
         let bool is_f32 ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≡ 32
-        return assign_or_ignore(req, when is_f32 then "(((((§) ↦ b32) ↦ u32) ⇒ 31) ≢ 0)"(args[0]) else "(((((§) ↦ b64) ↦ u64) ⇒ 63) ≢ 0)"(args[0]), [], false)
+        return assign_or_ignore(req, when is_f32 then "(((((§) ↦ b32) ↦ u32) ⇒ 31) ≢ 0)"(args[0]) else "((ci_f64_to_bits(§) ⇒ 63) ≢ 0)"(args[0]), when is_f32 then [] else ["float_bytes"], false)
     }
 
     if op ≡ "min" and args.length() ≽ 2 {
@@ -924,11 +927,11 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "get" and args.length() ≽ 2 {
-        return assign_or_ignore(req, "§.get((§) ↦ wrapping<int>)"(args[0], args[1]), [], false)
+        return assign_or_ignore(req, "§.get((§) ↦ int ⊥ 0)"(args[0], args[1]), [], false)
     }
 
     if (op ≡ "index" or op ≡ "index_mut") and args.length() ≽ 2 {
-        return assign_or_ignore(req, "§[(§) ↦ wrapping<int>]"(args[0], args[1]), [], false)
+        return assign_or_ignore(req, "§[(§) ↦ int ⊥ 0]"(args[0], args[1]), [], false)
     }
 
     if op ≡ "deref" or op ≡ "deref_mut" or op ≡ "as_slice" or op ≡ "as_mut_slice" {
@@ -1099,9 +1102,9 @@ fn lower_opt_res_op(CallRequest req, string op) → CallOutcome {
 
     if op ≡ "is_none" then return assign_or_ignore(req, "((§) ≡ null)"(args[0]), [], false)
 
-    if op ≡ "is_ok" then return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok { § ← true }"(sp, req.dest_expr ⁇ "_"), "§    case Err { § ← false }"(sp, req.dest_expr ⁇ "_"), "§}"(sp)], [], false)
+    if op ≡ "is_ok" then return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __okv {"(sp), "§        let _ ? ← __okv"(sp), "§        § ← true"(sp, req.dest_expr ⁇ "_"), "§    }"(sp), "§    case Err let __erv {"(sp), "§        let _ ? ← __erv"(sp), "§        § ← false"(sp, req.dest_expr ⁇ "_"), "§    }"(sp), "§}"(sp)], [], false)
 
-    if op ≡ "is_err" then return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok { § ← false }"(sp, req.dest_expr ⁇ "_"), "§    case Err { § ← true }"(sp, req.dest_expr ⁇ "_"), "§}"(sp)], [], false)
+    if op ≡ "is_err" then return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __okv {"(sp), "§        let _ ? ← __okv"(sp), "§        § ← false"(sp, req.dest_expr ⁇ "_"), "§    }"(sp), "§    case Err let __erv {"(sp), "§        let _ ? ← __erv"(sp), "§        § ← true"(sp, req.dest_expr ⁇ "_"), "§    }"(sp), "§}"(sp)], [], false)
 
     if op ≡ "cloned" or op ≡ "copied" or op ≡ "as_ref" or op ≡ "as_deref" or op ≡ "clone" {
         return ok_alias_outcome(args[0])
@@ -1112,11 +1115,11 @@ fn lower_opt_res_op(CallRequest req, string op) → CallOutcome {
         let bool is_opt ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].kind ≡ "option"
 
         if is_opt and req.dest_expr ≢ null {
-            return ok_lines_outcome(["§if (§) ≡ null { panic § }"(sp, args[0], msg), "§§ ← (§)!"(sp, req.dest_expr, args[0])], [], true)
+            return ok_lines_outcome(["§if (§) ≡ null { panic § } else { § ← § }"(sp, args[0], msg, req.dest_expr, args[0])], [], true)
         }
 
         if req.dest_expr ≢ null {
-            return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __uv { § ← __uv }"(sp, req.dest_expr), "§    case Err { panic § }"(sp, msg), "§}"(sp)], [], true)
+            return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __uv { § ← __uv }"(sp, req.dest_expr), "§    case Err let __erv {"(sp), "§        let _ ? ← __erv"(sp), "§        panic §"(sp, msg), "§    }"(sp), "§}"(sp)], [], true)
         }
 
         return ok_lines_outcome(["§if (§) ≡ null { panic § }"(sp, args[0], msg)], [], true)
@@ -1130,7 +1133,7 @@ fn lower_opt_res_op(CallRequest req, string op) → CallOutcome {
         }
 
         if req.dest_expr ≢ null {
-            return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __uv { § ← __uv }"(sp, req.dest_expr), "§    case Err { § ← § }"(sp, req.dest_expr, args[1]), "§}"(sp)], [], false)
+            return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __uv { § ← __uv }"(sp, req.dest_expr), "§    case Err let __erv {"(sp), "§        let _ ? ← __erv"(sp), "§        § ← §"(sp, req.dest_expr, args[1]), "§    }"(sp), "§}"(sp)], [], false)
         }
     }
 
@@ -1143,20 +1146,20 @@ fn lower_opt_res_op(CallRequest req, string op) → CallOutcome {
         }
 
         if req.dest_expr ≢ null {
-            return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __uv { § ← __uv }"(sp, req.dest_expr), "§    case Err { § ← § }"(sp, req.dest_expr, when dv.length() ≻ 0 then dv else "0"), "§}"(sp)], [], false)
+            return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __uv { § ← __uv }"(sp, req.dest_expr), "§    case Err let __erv {"(sp), "§        let _ ? ← __erv"(sp), "§        § ← §"(sp, req.dest_expr, when dv.length() ≻ 0 then dv else "0"), "§    }"(sp), "§}"(sp)], [], false)
         }
     }
 
     if op ≡ "ok_or" and args.length() ≽ 2 and req.dest_expr ≢ null {
-        return ok_lines_outcome(["§if (§) ≢ null {"(sp, args[0]), "§    § ← variant Ok { f0 ← (§)! }"(sp, req.dest_expr, args[0]), "§} else {"(sp), "§    § ← variant Err { f0 ← § }"(sp, req.dest_expr, args[1]), "§}"(sp)], [], false)
+        return ok_lines_outcome(["§if (§) ≢ null {"(sp, args[0]), "§    § ← variant Ok { f0 ← § }"(sp, req.dest_expr, args[0]), "§} else {"(sp), "§    § ← variant Err { f0 ← § }"(sp, req.dest_expr, args[1]), "§}"(sp)], [], false)
     }
 
     if op ≡ "ok" and req.dest_expr ≢ null {
-        return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __ov { § ← __ov }"(sp, req.dest_expr), "§    case Err { § ← null }"(sp, req.dest_expr), "§}"(sp)], [], false)
+        return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __ov { § ← __ov }"(sp, req.dest_expr), "§    case Err let __erv {"(sp), "§        let _ ? ← __erv"(sp), "§        § ← null"(sp, req.dest_expr), "§    }"(sp), "§}"(sp)], [], false)
     }
 
     if op ≡ "err" and req.dest_expr ≢ null {
-        return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok { § ← null }"(sp, req.dest_expr), "§    case Err let __ev { § ← __ev }"(sp, req.dest_expr), "§}"(sp)], [], false)
+        return ok_lines_outcome(["§match § {"(sp, args[0]), "§    case Ok let __okv {"(sp), "§        let _ ? ← __okv"(sp), "§        § ← null"(sp, req.dest_expr), "§    }"(sp), "§    case Err let __ev { § ← __ev }"(sp, req.dest_expr), "§}"(sp)], [], false)
     }
 
     return unhandled_outcome()
@@ -1187,8 +1190,54 @@ fn lower_common_trait_op(CallRequest req, string op) → CallOutcome {
         return assign_or_ignore(req, "when (§) ≺ (§) then (§) else when (§) ≻ (§) then (§) else (§)"(args[0], args[1], args[1], args[0], args[2], args[2], args[0]), [], false)
     }
 
-    if op ≡ "clone" or op ≡ "from" or op ≡ "into" or op ≡ "deref" or op ≡ "deref_mut" or op ≡ "as_ref" {
+    if op ≡ "from" or op ≡ "into" {
+        if req.dest_ty ≢ null and req.arg_tys.length() ≽ 1 {
+            let type_lower.FaberType src_t ← req.arg_tys[0]
+            let type_lower.FaberType dst_t ← req.dest_ty
+            let bool src_num ← src_t.kind ≡ "scalar" or src_t.is_float
+            let bool dst_num ← dst_t.kind ≡ "scalar" or dst_t.is_float
+
+            if src_num and dst_num and src_t.faber_type ≢ dst_t.faber_type {
+                return assign_or_ignore(req, "(§) ↦ §"(args[0], dst_t.faber_type), [], false)
+            }
+        }
+
         return assign_or_ignore(req, args[0], [], false)
+    }
+
+    if op ≡ "clone" or op ≡ "deref" or op ≡ "deref_mut" or op ≡ "as_ref" {
+        return assign_or_ignore(req, args[0], [], false)
+    }
+
+    if op ≡ "try_from" and req.dest_expr ≢ null and req.dest_ty ≢ null and req.dest_ty.kind ≡ "result" and req.dest_ty.tuple_elems.length() ≽ 1 {
+        let string sp ← req.indent
+        let type_lower.FaberType ok_ty ← req.dest_ty.tuple_elems[0]
+        let string rname ← req.dest_ty.faber_type
+        let string qpfx ← req.type_qual_prefix
+        let string ok_expr ← when qpfx.length() ≻ 0 then "§.mk_§_Ok(__tfv)"(qpfx, rname) else "variant §.Ok { f0 ← __tfv }"(rname)
+        let string err_expr ← when qpfx.length() ≻ 0 then "§.mk_§_Err(\"TryFromIntError\")"(qpfx, rname) else "variant §.Err { f0 ← \"TryFromIntError\" }"(rname)
+        mut string cond ← "true"
+
+        if ok_ty.faber_type ≡ "u32" {
+            cond ← "(§) ≽ 0 and (§) ≼ 4294967295"(args[0], args[0])
+        }
+        elif ok_ty.faber_type ≡ "u16" {
+            cond ← "(§) ≽ 0 and (§) ≼ 65535"(args[0], args[0])
+        }
+        elif ok_ty.faber_type ≡ "u8" {
+            cond ← "(§) ≽ 0 and (§) ≼ 255"(args[0], args[0])
+        }
+        elif ok_ty.faber_type ≡ "i32" {
+            cond ← "(§) ≽ -2147483648 and (§) ≼ 2147483647"(args[0], args[0])
+        }
+        elif ok_ty.faber_type ≡ "i16" {
+            cond ← "(§) ≽ -32768 and (§) ≼ 32767"(args[0], args[0])
+        }
+        elif ok_ty.faber_type ≡ "i8" {
+            cond ← "(§) ≽ -128 and (§) ≼ 127"(args[0], args[0])
+        }
+
+        return ok_lines_outcome(["§if § {"(sp, cond), "§    let § __tfv ← (§) ↦ § ⊥ 0"(sp, ok_ty.faber_type, args[0], ok_ty.faber_type), "§    § ← §"(sp, req.dest_expr, ok_expr), "§} else {"(sp), "§    § ← §"(sp, req.dest_expr, err_expr), "§}"(sp)], [], false)
     }
 
     if op ≡ "default" {
@@ -1376,24 +1425,24 @@ fn emit_needed_runtime_helpers(map<string, bool> needed) → list<string> {
 
     if needed.get("int_bits") ⁇ false {
         out.append("fn ci_leading_zeros(u64 v, int bits) → u32 {")
-        out.append("    if v ≡ 0 then return bits ↦ u32")
+        out.append("    if v ≡ 0 then return bits ↦ u32 ⊥ 0")
         out.append("    mut u64 n ← v")
         out.append("    mut int cnt ← 0")
         out.append("    for ∞ while n ≻ 0 {")
         out.append("        cnt ↑")
         out.append("        n ← n / 2")
         out.append("    }")
-        out.append("    return (bits - cnt) ↦ u32")
+        out.append("    return (bits - cnt) ↦ u32 ⊥ 0")
         out.append("}")
         out.append("fn ci_trailing_zeros(u64 v, int bits) → u32 {")
-        out.append("    if v ≡ 0 then return bits ↦ u32")
+        out.append("    if v ≡ 0 then return bits ↦ u32 ⊥ 0")
         out.append("    mut u64 n ← v")
         out.append("    mut int tz ← 0")
         out.append("    for ∞ while (n % 2) ≡ 0 {")
         out.append("        tz ↑")
         out.append("        n ← n / 2")
         out.append("    }")
-        out.append("    return tz ↦ u32")
+        out.append("    return tz ↦ u32 ⊥ 0")
         out.append("}")
         out.append("fn ci_count_ones(u64 v, int bits) → u32 {")
         out.append("    mut u64 n ← v")
@@ -1404,7 +1453,7 @@ fn emit_needed_runtime_helpers(map<string, bool> needed) → list<string> {
         out.append("        n ← n / 2")
         out.append("        i ↑")
         out.append("    }")
-        out.append("    return ones ↦ u32")
+        out.append("    return ones ↦ u32 ⊥ 0")
         out.append("}")
         out.append("fn ci_swap_bytes(u64 v, int bits) → u64 {")
         out.append("    let int nbytes ← bits / 8")
@@ -1427,14 +1476,22 @@ fn emit_needed_runtime_helpers(map<string, bool> needed) → list<string> {
         out.append("    let list<u8> b ← ci_f32_to_le_bytes(x)")
         out.append("    return [b[3], b[2], b[1], b[0]]")
         out.append("}")
-        out.append("fn ci_f64_to_le_bytes(f64 x) → list<u8> {")
-        out.append("    mut u64 bits ← (x ↦ b64) ↦ u64")
-        out.append("    mut list<u8> out ← []")
-        out.append("    for exclusive 8 {")
-        out.append("        out.append((bits % 256) ↦ u8)")
-        out.append("        bits ← bits / 256")
+        out.append("fn ci_f64_to_bits(f64 x) → u64 {")
+        out.append("    let b64 w ← x ↦ b64")
+        out.append("    let list<b8> bs ← w ↦ list<b8> via le")
+        out.append("    mut u64 bits ← 0")
+        out.append("    mut int i ← 7")
+        out.append("    for ∞ while i ≽ 0 {")
+        out.append("        let u64 byte_v ← (bs[i] ↦ u8) ↦ u64")
+        out.append("        bits ← (bits * 256) + byte_v")
+        out.append("        i ↓")
         out.append("    }")
-        out.append("    return out")
+        out.append("    return bits")
+        out.append("}")
+        out.append("fn ci_f64_to_le_bytes(f64 x) → list<u8> {")
+        out.append("    let b64 w ← x ↦ b64")
+        out.append("    let list<b8> bs ← w ↦ list<b8> via le")
+        out.append("    return [bs[0] ↦ u8, bs[1] ↦ u8, bs[2] ↦ u8, bs[3] ↦ u8, bs[4] ↦ u8, bs[5] ↦ u8, bs[6] ↦ u8, bs[7] ↦ u8]")
         out.append("}")
         out.append("fn ci_f64_to_be_bytes(f64 x) → list<u8> {")
         out.append("    let list<u8> b ← ci_f64_to_le_bytes(x)")

@@ -1,0 +1,4665 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./types"
+
+import from "./ir"
+
+@ public
+fn clamp_above(mut types.Builder b, types.V x, f32 bound) → types.V {
+    mut types.V t0
+    mut types.V bound_2
+    mut f32 t6 ← 0.0
+    mut types.V past
+    mut types.V t9
+    mut types.V t10
+    mut types.V t12
+    mut types.V t13
+    mut types.V t14
+    t6 ← bound
+    bound_2 ← ir.fn_f32(mut b, t6)
+    t9 ← x
+    t10 ← bound_2
+    past ← ir.gt(mut b, t9, t10)
+    t12 ← past
+    t13 ← bound_2
+    t14 ← x
+    t0 ← ir.select(mut b, t12, t13, t14)
+    return t0
+}
+
+@ public
+fn clamp_below(mut types.Builder b, types.V x, f32 bound) → types.V {
+    mut types.V t0
+    mut types.V bound_2
+    mut f32 t6 ← 0.0
+    mut types.V past
+    mut types.V t9
+    mut types.V t10
+    mut types.V t12
+    mut types.V t13
+    mut types.V t14
+    t6 ← bound
+    bound_2 ← ir.fn_f32(mut b, t6)
+    t9 ← x
+    t10 ← bound_2
+    past ← ir.lt(mut b, t9, t10)
+    t12 ← past
+    t13 ← bound_2
+    t14 ← x
+    t0 ← ir.select(mut b, t12, t13, t14)
+    return t0
+}
+
+@ public
+fn horner(mut types.Builder b, types.V x, list<f32> coeffs) → types.V {
+    mut types.V t0
+    mut types.V acc
+    mut f32 t6 ← 0.0
+    mut u64 t7 ← 0
+    mut u64 t8 ← 0
+    mut u64 t10 ← 0
+    mut list<u64> t17
+    mut u64 t18 ← 0
+    mut u64 t19 ← 0
+    mut u64 t21 ← 0
+    mut f32 ∪ none t23 ← null
+    mut f32 c ← 0.0
+    mut types.V c_2
+    mut f32 t29 ← 0.0
+    mut types.V t30
+    mut types.V t32
+    mut types.V t33
+    mut types.V t34
+    t8 ← coeffs.length() ↦ wrapping<u64>
+    t10 ← ((t8) - (1))
+    t7 ← t10
+    t6 ← coeffs[t7]
+    acc ← ir.fn_f32(mut b, t6)
+    t19 ← coeffs.length() ↦ wrapping<u64>
+    t21 ← ((t19) - (1))
+    t18 ← t21
+    mut int __it_idx_1 ← 0
+    mut int __it_rev_2 ← ((coeffs.take((t18) ↦ int ⊥ 0) ⊥ [])).length()
+    for ∞ {
+        if __it_rev_2 ≻ 0 {
+            __it_rev_2 ↓
+            t23 ← ((coeffs.take((t18) ↦ int ⊥ 0) ⊥ []))[__it_rev_2]
+        } else {
+            t23 ← null
+        }
+        if (t23) ≡ null {
+            break
+        }
+        c ← t23
+        t29 ← c
+        c_2 ← ir.fn_f32(mut b, t29)
+        t32 ← acc
+        t33 ← x
+        t34 ← c_2
+        t30 ← ir.fma(mut b, t32, t33, t34)
+        acc ← t30
+        continue
+    }
+    t0 ← acc
+    return t0
+}
+
+@ public
+fn pow2(mut types.Builder b, types.V k) → types.V {
+    mut types.V t0
+    mut types.V bias
+    mut types.V biased
+    mut types.V t7
+    mut types.V t8
+    mut types.V l_bits
+    mut types.V t11
+    mut types.V t13
+    mut types.Ty t14
+    bias ← ir.fn_i32(mut b, 127)
+    t7 ← k
+    t8 ← bias
+    biased ← ir.add(mut b, t7, t8)
+    t11 ← biased
+    l_bits ← ir.shl_by(mut b, t11, 23)
+    t13 ← l_bits
+    t14 ← types.mk_Ty_F32()
+    t0 ← ir.bitcast(mut b, t13, t14)
+    return t0
+}
+
+@ public
+fn scale(mut types.Builder b, types.V p, types.V k) → types.V {
+    mut types.V t0
+    mut types.V k1
+    mut types.V t6
+    mut types.V k2
+    mut types.V t9
+    mut types.V t10
+    mut types.V s1
+    mut types.V t13
+    mut types.V s2
+    mut types.V t16
+    mut types.V l_half
+    mut types.V t19
+    mut types.V t20
+    mut types.V t22
+    mut types.V t23
+    t6 ← k
+    k1 ← ir.shr_by(mut b, t6, 1)
+    t9 ← k
+    t10 ← k1
+    k2 ← ir.sub(mut b, t9, t10)
+    t13 ← k1
+    s1 ← pow2(mut b, t13)
+    t16 ← k2
+    s2 ← pow2(mut b, t16)
+    t19 ← p
+    t20 ← s1
+    l_half ← ir.mul(mut b, t19, t20)
+    t22 ← l_half
+    t23 ← s2
+    t0 ← ir.mul(mut b, t22, t23)
+    return t0
+}
+
+@ public
+fn exp2() → types.Prog {
+    mut types.Prog t0
+    mut types.Builder b
+    mut list<types.Ty> t2 ← []
+    mut types.V x
+    mut types.V x_2
+    mut types.V t10
+    mut types.V x_3
+    mut types.V t14
+    mut types.V k
+    mut types.V t17
+    mut types.V r
+    mut types.V t20
+    mut types.V t21
+    mut types.V a
+    mut types.V t25
+    mut list<f32> t26 ← []
+    mut types.V one
+    mut types.V p
+    mut types.V t33
+    mut types.V t34
+    mut types.V t35
+    mut types.V ki
+    mut types.V t38
+    mut types.Ty t39
+    mut types.V result
+    mut types.V t43
+    mut types.V t44
+    mut types.Builder t45
+    mut list<types.V> t46 ← []
+    mut list<types.V> t49 ← []
+    mut types.V t50
+    mut list<f32> t51 ← []
+    mut list<types.Ty> t52 ← []
+    mut bool t53 ← false
+    t53 ← false
+    t52 ← types.f32_exp2_Builtin()
+    t2 ← t52
+    t53 ← true
+    b ← ir.new(t2)
+    x ← ir.input(b, 0)
+    t10 ← x
+    x_2 ← clamp_above(mut b, t10, ((1124139008 ↦ u32) ↦ b32) ↦ f32)
+    t14 ← x_2
+    x_3 ← clamp_below(mut b, t14, ((3273064448 ↦ u32) ↦ b32) ↦ f32)
+    t17 ← x_3
+    k ← ir.round_even(mut b, t17)
+    t20 ← x_3
+    t21 ← k
+    r ← ir.sub(mut b, t20, t21)
+    t25 ← r
+    t51 ← types.Builtin_6()
+    t26 ← t51
+    a ← horner(mut b, t25, t26)
+    one ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+    t33 ← r
+    t34 ← a
+    t35 ← one
+    p ← ir.fma(mut b, t33, t34, t35)
+    t38 ← k
+    t39 ← types.mk_Ty_I32()
+    ki ← ir.convert(mut b, t38, t39)
+    t43 ← p
+    t44 ← ki
+    result ← scale(mut b, t43, t44)
+    t53 ← false
+    t45 ← b
+    t50 ← result
+    t49 ← [t50]
+    t46 ← t49
+    t0 ← ir.finish(t45, t46)
+    t53 ← false
+    return t0
+    if ¬ (t53) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn log_parts(mut types.Builder b, types.V x) → types.LogParts {
+    mut types.LogParts t0
+    mut types.V min_normal
+    mut types.V subnormal
+    mut types.V t7
+    mut types.V t8
+    mut types.V scale_up
+    mut types.V scaled
+    mut types.V t13
+    mut types.V t14
+    mut types.V xs
+    mut types.V t17
+    mut types.V t18
+    mut types.V t19
+    mut types.V bias_sub
+    mut types.V zero
+    mut types.V correction
+    mut types.V t26
+    mut types.V t27
+    mut types.V t28
+    mut types.V l_bits
+    mut types.V t31
+    mut types.Ty t32
+    mut types.V sqrt_half
+    mut types.V d
+    mut types.V t37
+    mut types.V t38
+    mut types.V exponent
+    mut types.V t41
+    mut types.V shifted
+    mut types.V t44
+    mut types.V mantissa_bits
+    mut types.V t47
+    mut types.V t48
+    mut types.V m
+    mut types.V t51
+    mut types.Ty t52
+    mut types.V n_int
+    mut types.V t55
+    mut types.V t56
+    mut types.V n
+    mut types.V t59
+    mut types.Ty t60
+    mut types.V one
+    mut types.V f
+    mut types.V t65
+    mut types.V t66
+    mut types.V l_half
+    mut types.V ff
+    mut types.V t71
+    mut types.V t72
+    mut types.V hfsq
+    mut types.V t75
+    mut types.V t76
+    mut types.V q
+    mut types.V t79
+    mut list<f32> t80 ← []
+    mut types.V fq
+    mut types.V t85
+    mut types.V t86
+    mut types.V neg_hfsq
+    mut types.V t89
+    mut types.V tail
+    mut types.V t92
+    mut types.V t93
+    mut types.V t94
+    mut types.V neg_ff
+    mut types.V t97
+    mut types.V ff_err
+    mut types.V t100
+    mut types.V t101
+    mut types.V t102
+    mut types.V hfsq_err
+    mut types.V t105
+    mut types.V t106
+    mut types.V tail_2
+    mut types.V t109
+    mut types.V t110
+    mut types.V t111
+    mut types.V t112
+    mut types.V t113
+    mut list<f32> t114 ← []
+    min_normal ← ir.f32_bits(mut b, 8388608)
+    t7 ← x
+    t8 ← min_normal
+    subnormal ← ir.lt(mut b, t7, t8)
+    scale_up ← ir.fn_f32(mut b, ((1266679808 ↦ u32) ↦ b32) ↦ f32)
+    t13 ← x
+    t14 ← scale_up
+    scaled ← ir.mul(mut b, t13, t14)
+    t17 ← subnormal
+    t18 ← scaled
+    t19 ← x
+    xs ← ir.select(mut b, t17, t18, t19)
+    bias_sub ← ir.fn_i32(mut b, 24)
+    zero ← ir.fn_i32(mut b, 0)
+    t26 ← subnormal
+    t27 ← bias_sub
+    t28 ← zero
+    correction ← ir.select(mut b, t26, t27, t28)
+    t31 ← xs
+    t32 ← types.mk_Ty_I32()
+    l_bits ← ir.bitcast(mut b, t31, t32)
+    sqrt_half ← ir.fn_i32(mut b, 1060439283)
+    t37 ← l_bits
+    t38 ← sqrt_half
+    d ← ir.sub(mut b, t37, t38)
+    t41 ← d
+    exponent ← ir.shr_by(mut b, t41, 23)
+    t44 ← exponent
+    shifted ← ir.shl_by(mut b, t44, 23)
+    t47 ← l_bits
+    t48 ← shifted
+    mantissa_bits ← ir.sub(mut b, t47, t48)
+    t51 ← mantissa_bits
+    t52 ← types.mk_Ty_F32()
+    m ← ir.bitcast(mut b, t51, t52)
+    t55 ← exponent
+    t56 ← correction
+    n_int ← ir.sub(mut b, t55, t56)
+    t59 ← n_int
+    t60 ← types.mk_Ty_F32()
+    n ← ir.convert(mut b, t59, t60)
+    one ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+    t65 ← m
+    t66 ← one
+    f ← ir.sub(mut b, t65, t66)
+    l_half ← ir.fn_f32(mut b, ((1056964608 ↦ u32) ↦ b32) ↦ f32)
+    t71 ← f
+    t72 ← f
+    ff ← ir.mul(mut b, t71, t72)
+    t75 ← ff
+    t76 ← l_half
+    hfsq ← ir.mul(mut b, t75, t76)
+    t79 ← f
+    t114 ← types.f32_log_parts_Builtin()
+    t80 ← t114
+    q ← horner(mut b, t79, t80)
+    t85 ← f
+    t86 ← q
+    fq ← ir.mul(mut b, t85, t86)
+    t89 ← hfsq
+    neg_hfsq ← ir.neg(mut b, t89)
+    t92 ← ff
+    t93 ← fq
+    t94 ← neg_hfsq
+    tail ← ir.fma(mut b, t92, t93, t94)
+    t97 ← ff
+    neg_ff ← ir.neg(mut b, t97)
+    t100 ← f
+    t101 ← f
+    t102 ← neg_ff
+    ff_err ← ir.fma(mut b, t100, t101, t102)
+    t105 ← ff_err
+    t106 ← l_half
+    hfsq_err ← ir.mul(mut b, t105, t106)
+    t109 ← tail
+    t110 ← hfsq_err
+    tail_2 ← ir.sub(mut b, t109, t110)
+    t111 ← n
+    t112 ← f
+    t113 ← tail_2
+    t0 ← types.LogParts { n ← t111, f ← t112, tail ← t113 }
+    return t0
+}
+
+@ public
+fn ln2_hi() → f32 {
+    mut f32 t0 ← 0.0
+    t0 ← (((types.LN2_HI_BITS) ↦ u32) ↦ b32) ↦ f32
+    return t0
+}
+
+@ public
+fn ln2_lo() → f32 {
+    mut f32 t0 ← 0.0
+    mut f64 t1 ← 0.0
+    mut f64 t2 ← 0.0
+    mut f32 t3 ← 0.0
+    t3 ← ln2_hi()
+    t2 ← (t3) ↦ f64
+    t1 ← ((types.LN_2()) - (t2))
+    t0 ← (t1) ↦ f32
+    return t0
+}
+
+@ public
+fn fast_two_sum(mut types.Builder b, types.V a, types.V c) → types.Tuple2_V_V {
+    mut types.Tuple2_V_V t0
+    mut types.V s
+    mut types.V t6
+    mut types.V t7
+    mut types.V z
+    mut types.V t10
+    mut types.V t11
+    mut types.V err
+    mut types.V t14
+    mut types.V t15
+    mut types.V t16
+    mut types.V t17
+    t6 ← a
+    t7 ← c
+    s ← ir.add(mut b, t6, t7)
+    t10 ← s
+    t11 ← a
+    z ← ir.sub(mut b, t10, t11)
+    t14 ← c
+    t15 ← z
+    err ← ir.sub(mut b, t14, t15)
+    t16 ← s
+    t17 ← err
+    t0 ← types.Tuple2_V_V { f0 ← t16, f1 ← t17 }
+    return t0
+}
+
+@ public
+fn log_specials(mut types.Builder b, types.V x, types.V result) → types.V {
+    mut types.V t0
+    mut types.V zero
+    mut types.V l_inf
+    mut types.V neg_inf
+    mut types.V nan
+    mut types.V is_inf
+    mut types.V t14
+    mut types.V t15
+    mut types.V r
+    mut types.V t18
+    mut types.V t19
+    mut types.V t20
+    mut types.V is_zero
+    mut types.V t23
+    mut types.V t24
+    mut types.V r_2
+    mut types.V t27
+    mut types.V t28
+    mut types.V t29
+    mut types.V negative
+    mut types.V t32
+    mut types.V t33
+    mut types.V r_3
+    mut types.V t36
+    mut types.V t37
+    mut types.V t38
+    mut types.V is_nan
+    mut types.V t41
+    mut types.V t42
+    mut types.V t44
+    mut types.V t45
+    mut types.V t46
+    zero ← ir.fn_f32(mut b, ((0 ↦ u32) ↦ b32) ↦ f32)
+    l_inf ← ir.fn_f32(mut b, types.INFINITY())
+    neg_inf ← ir.fn_f32(mut b, types.NEG_INFINITY())
+    nan ← ir.f32_bits(mut b, 2143289344)
+    t14 ← x
+    t15 ← l_inf
+    is_inf ← ir.eq(mut b, t14, t15)
+    t18 ← is_inf
+    t19 ← l_inf
+    t20 ← result
+    r ← ir.select(mut b, t18, t19, t20)
+    t23 ← x
+    t24 ← zero
+    is_zero ← ir.eq(mut b, t23, t24)
+    t27 ← is_zero
+    t28 ← neg_inf
+    t29 ← r
+    r_2 ← ir.select(mut b, t27, t28, t29)
+    t32 ← x
+    t33 ← zero
+    negative ← ir.lt(mut b, t32, t33)
+    t36 ← negative
+    t37 ← nan
+    t38 ← r_2
+    r_3 ← ir.select(mut b, t36, t37, t38)
+    t41 ← x
+    t42 ← x
+    is_nan ← ir.ne(mut b, t41, t42)
+    t44 ← is_nan
+    t45 ← x
+    t46 ← r_3
+    t0 ← ir.select(mut b, t44, t45, t46)
+    return t0
+}
+
+@ public
+fn log() → types.Prog {
+    mut types.Prog t0
+    mut types.Builder b
+    mut list<types.Ty> t2 ← []
+    mut types.V x
+    mut types.LogParts parts
+    mut types.V t10
+    mut types.V hi
+    mut f32 t13 ← 0.0
+    mut types.V lo
+    mut f32 t16 ← 0.0
+    mut types.V big
+    mut types.V t19
+    mut types.V t20
+    mut types.V small
+    mut types.V t23
+    mut types.V t24
+    mut types.V s
+    mut types.V err
+    mut types.Tuple2_V_V t27
+    mut types.V t30
+    mut types.V t31
+    mut types.V low
+    mut types.V t34
+    mut types.V t35
+    mut types.V low_2
+    mut types.V t38
+    mut types.V t39
+    mut types.V result
+    mut types.V t42
+    mut types.V t43
+    mut types.V result_2
+    mut types.V t47
+    mut types.V t48
+    mut types.Builder t49
+    mut list<types.V> t50 ← []
+    mut list<types.V> t53 ← []
+    mut types.V t54
+    mut list<types.Ty> t55 ← []
+    mut bool t56 ← false
+    t56 ← false
+    t55 ← types.f32_log_Builtin()
+    t2 ← t55
+    t56 ← true
+    b ← ir.new(t2)
+    x ← ir.input(b, 0)
+    t10 ← x
+    parts ← log_parts(mut b, t10)
+    t13 ← ln2_hi()
+    hi ← ir.fn_f32(mut b, t13)
+    t16 ← ln2_lo()
+    lo ← ir.fn_f32(mut b, t16)
+    t19 ← parts.n
+    t20 ← hi
+    big ← ir.mul(mut b, t19, t20)
+    t23 ← parts.n
+    t24 ← lo
+    small ← ir.mul(mut b, t23, t24)
+    t30 ← big
+    t31 ← parts.f
+    t27 ← fast_two_sum(mut b, t30, t31)
+    s ← t27.f0
+    err ← t27.f1
+    t34 ← small
+    t35 ← parts.tail
+    low ← ir.add(mut b, t34, t35)
+    t38 ← low
+    t39 ← err
+    low_2 ← ir.add(mut b, t38, t39)
+    t42 ← s
+    t43 ← low_2
+    result ← ir.add(mut b, t42, t43)
+    t47 ← x
+    t48 ← result
+    result_2 ← log_specials(mut b, t47, t48)
+    t56 ← false
+    t49 ← b
+    t54 ← result_2
+    t53 ← [t54]
+    t50 ← t53
+    t0 ← ir.finish(t49, t50)
+    t56 ← false
+    return t0
+    if ¬ (t56) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn inv_ln2() → types.Tuple2_f32_f32 {
+    mut types.Tuple2_f32_f32 t0
+    mut f64 l_value ← 0.0
+    mut f32 hi ← 0.0
+    mut f64 t3 ← 0.0
+    mut f32 t4 ← 0.0
+    mut f32 t5 ← 0.0
+    mut f64 t6 ← 0.0
+    mut f64 t7 ← 0.0
+    mut f64 t8 ← 0.0
+    mut f32 t9 ← 0.0
+    l_value ← ((((4607182418800017408 ↦ u64) ↦ b64) ↦ f64) ÷ (types.LN_2()))
+    t3 ← l_value
+    hi ← (t3) ↦ f32
+    t4 ← hi
+    t7 ← l_value
+    t9 ← hi
+    t8 ← (t9) ↦ f64
+    t6 ← ((t7) - (t8))
+    t5 ← (t6) ↦ f32
+    t0 ← types.Tuple2_f32_f32 { f0 ← t4, f1 ← t5 }
+    return t0
+}
+
+@ public
+fn log2() → types.Prog {
+    mut types.Prog t0
+    mut types.Builder b
+    mut list<types.Ty> t2 ← []
+    mut types.V x
+    mut types.LogParts parts
+    mut types.V t10
+    mut types.V v_hi
+    mut types.V v_lo
+    mut types.Tuple2_V_V t13
+    mut types.V t16
+    mut types.V t17
+    mut f32 c_hi ← 0.0
+    mut f32 c_lo ← 0.0
+    mut types.Tuple2_f32_f32 t20
+    mut types.V c_hi_2
+    mut f32 t23 ← 0.0
+    mut types.V c_lo_2
+    mut f32 t26 ← 0.0
+    mut types.V p_hi
+    mut types.V t29
+    mut types.V t30
+    mut types.V neg_p_hi
+    mut types.V t33
+    mut types.V exact
+    mut types.V t36
+    mut types.V t37
+    mut types.V t38
+    mut types.V cross
+    mut types.V t41
+    mut types.V t42
+    mut types.V cross_2
+    mut types.V t45
+    mut types.V t46
+    mut types.V t47
+    mut types.V p_lo
+    mut types.V t50
+    mut types.V t51
+    mut types.V s
+    mut types.V err
+    mut types.Tuple2_V_V t54
+    mut types.V t57
+    mut types.V t58
+    mut types.V low
+    mut types.V t61
+    mut types.V t62
+    mut types.V result
+    mut types.V t65
+    mut types.V t66
+    mut types.V result_2
+    mut types.V t70
+    mut types.V t71
+    mut types.Builder t72
+    mut list<types.V> t73 ← []
+    mut list<types.V> t76 ← []
+    mut types.V t77
+    mut list<types.Ty> t78 ← []
+    mut bool t79 ← false
+    t79 ← false
+    t78 ← types.f32_log2_Builtin()
+    t2 ← t78
+    t79 ← true
+    b ← ir.new(t2)
+    x ← ir.input(b, 0)
+    t10 ← x
+    parts ← log_parts(mut b, t10)
+    t16 ← parts.f
+    t17 ← parts.tail
+    t13 ← fast_two_sum(mut b, t16, t17)
+    v_hi ← t13.f0
+    v_lo ← t13.f1
+    t20 ← inv_ln2()
+    c_hi ← t20.f0
+    c_lo ← t20.f1
+    t23 ← c_hi
+    c_hi_2 ← ir.fn_f32(mut b, t23)
+    t26 ← c_lo
+    c_lo_2 ← ir.fn_f32(mut b, t26)
+    t29 ← v_hi
+    t30 ← c_hi_2
+    p_hi ← ir.mul(mut b, t29, t30)
+    t33 ← p_hi
+    neg_p_hi ← ir.neg(mut b, t33)
+    t36 ← v_hi
+    t37 ← c_hi_2
+    t38 ← neg_p_hi
+    exact ← ir.fma(mut b, t36, t37, t38)
+    t41 ← v_lo
+    t42 ← c_hi_2
+    cross ← ir.mul(mut b, t41, t42)
+    t45 ← v_hi
+    t46 ← c_lo_2
+    t47 ← cross
+    cross_2 ← ir.fma(mut b, t45, t46, t47)
+    t50 ← exact
+    t51 ← cross_2
+    p_lo ← ir.add(mut b, t50, t51)
+    t57 ← parts.n
+    t58 ← p_hi
+    t54 ← fast_two_sum(mut b, t57, t58)
+    s ← t54.f0
+    err ← t54.f1
+    t61 ← err
+    t62 ← p_lo
+    low ← ir.add(mut b, t61, t62)
+    t65 ← s
+    t66 ← low
+    result ← ir.add(mut b, t65, t66)
+    t70 ← x
+    t71 ← result
+    result_2 ← log_specials(mut b, t70, t71)
+    t79 ← false
+    t72 ← b
+    t77 ← result_2
+    t76 ← [t77]
+    t73 ← t76
+    t0 ← ir.finish(t72, t73)
+    t79 ← false
+    return t0
+    if ¬ (t79) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn trig_reduce_large(mut types.Builder b, types.V abs_x) → types.Tuple2_V_V {
+    mut types.Tuple2_V_V t0
+    mut types.V x64
+    mut types.V t5
+    mut types.Ty t6
+    mut types.V quarter
+    mut types.V four
+    mut types.V hi
+    mut types.V lo
+    mut list<u32> t18 ← []
+    mut types.Tuple2_u64_u32 ∪ none t21 ← null
+    mut u64 j ← 0
+    mut u32 chunk ← 0
+    mut u64 exponent ← 0
+    mut u64 t27 ← 0
+    mut u64 t28 ← 0
+    mut u64 t29 ← 0
+    mut u64 t30 ← 0
+    mut u64 t31 ← 0
+    mut u64 t32 ← 0
+    mut u64 t33 ← 0
+    mut f64 scale ← 0.0
+    mut u64 t35 ← 0
+    mut u64 t36 ← 0
+    mut types.V c
+    mut f64 t39 ← 0.0
+    mut f64 t40 ← 0.0
+    mut u32 t41 ← 0
+    mut f64 t42 ← 0.0
+    mut types.V l_product
+    mut types.V t45
+    mut types.V t46
+    mut types.V scaled
+    mut types.V t49
+    mut types.V t50
+    mut types.V rounded
+    mut types.V t53
+    mut types.V term
+    mut types.V t56
+    mut types.V t57
+    mut types.V t58
+    mut types.V l_sum
+    mut types.V t61
+    mut types.V t62
+    mut types.V virtual_b
+    mut types.V t65
+    mut types.V t66
+    mut types.V a_part
+    mut types.V t69
+    mut types.V t70
+    mut types.V a_err
+    mut types.V t73
+    mut types.V t74
+    mut types.V b_err
+    mut types.V t77
+    mut types.V t78
+    mut types.V err
+    mut types.V t81
+    mut types.V t82
+    mut types.V t83
+    mut types.V t85
+    mut types.V t86
+    mut types.V t87
+    mut types.V k
+    mut types.V t90
+    mut types.V fraction
+    mut types.V t93
+    mut types.V t94
+    mut types.V fraction_2
+    mut types.V t97
+    mut types.V t98
+    mut types.V half_pi
+    mut types.V angle
+    mut types.V t103
+    mut types.V t104
+    mut types.V angle_2
+    mut types.V t107
+    mut types.Ty t108
+    mut types.V n
+    mut types.V t111
+    mut types.Ty t112
+    mut types.V t113
+    mut types.V t114
+    mut list<u32> t115 ← []
+    t5 ← abs_x
+    t6 ← types.mk_Ty_F64()
+    x64 ← ir.convert(mut b, t5, t6)
+    quarter ← ir.fn_f64(mut b, ((4598175219545276416 ↦ u64) ↦ b64) ↦ f64)
+    four ← ir.fn_f64(mut b, ((13839561654909534208 ↦ u64) ↦ b64) ↦ f64)
+    hi ← ir.fn_f64(mut b, ((0 ↦ u64) ↦ b64) ↦ f64)
+    lo ← ir.fn_f64(mut b, ((0 ↦ u64) ↦ b64) ↦ f64)
+    t115 ← types.f32_trig_reduce_large_Builtin
+    t18 ← t115
+    mut int __it_idx_1 ← 0
+    for ∞ {
+        if __it_idx_1 ≺ (t18).length() {
+            let _ __it_el_2 ← (t18)[__it_idx_1]
+            t21 ← types.Tuple2_u64_u32 { f0 ← __it_idx_1 ↦ u64 ⊥ 0, f1 ← __it_el_2 }
+            __it_idx_1 ↑
+        } else {
+            t21 ← null
+        }
+        if (t21) ≡ null {
+            break
+        }
+        j ← t21.f0
+        chunk ← t21.f1
+        t30 ← j
+        t29 ← (t30) ↦ wrapping<u64>
+        t31 ← ((t29) + (1))
+        t28 ← t31
+        t32 ← ((24) * (t28))
+        t27 ← t32
+        t33 ← ((1023) - (t27))
+        exponent ← t33
+        t36 ← exponent
+        t35 ← (((t36) ⇐ ((52) % 64)) ↦ wrapping<u64>)
+        scale ← (((t35) ↦ u64) ↦ b64) ↦ f64
+        t41 ← chunk
+        t40 ← (t41) ↦ f64
+        t42 ← scale
+        t39 ← ((t40) * (t42))
+        c ← ir.fn_f64(mut b, t39)
+        t45 ← x64
+        t46 ← c
+        l_product ← ir.mul(mut b, t45, t46)
+        t49 ← l_product
+        t50 ← quarter
+        scaled ← ir.mul(mut b, t49, t50)
+        t53 ← scaled
+        rounded ← ir.round_even(mut b, t53)
+        t56 ← four
+        t57 ← rounded
+        t58 ← l_product
+        term ← ir.fma(mut b, t56, t57, t58)
+        t61 ← hi
+        t62 ← term
+        l_sum ← ir.add(mut b, t61, t62)
+        t65 ← l_sum
+        t66 ← hi
+        virtual_b ← ir.sub(mut b, t65, t66)
+        t69 ← l_sum
+        t70 ← virtual_b
+        a_part ← ir.sub(mut b, t69, t70)
+        t73 ← hi
+        t74 ← a_part
+        a_err ← ir.sub(mut b, t73, t74)
+        t77 ← term
+        t78 ← virtual_b
+        b_err ← ir.sub(mut b, t77, t78)
+        t81 ← a_err
+        t82 ← b_err
+        err ← ir.add(mut b, t81, t82)
+        t85 ← lo
+        t86 ← err
+        t83 ← ir.add(mut b, t85, t86)
+        lo ← t83
+        t87 ← l_sum
+        hi ← t87
+        continue
+    }
+    t90 ← hi
+    k ← ir.round_even(mut b, t90)
+    t93 ← hi
+    t94 ← k
+    fraction ← ir.sub(mut b, t93, t94)
+    t97 ← fraction
+    t98 ← lo
+    fraction_2 ← ir.add(mut b, t97, t98)
+    half_pi ← ir.fn_f64(mut b, types.FRAC_PI_2())
+    t103 ← fraction_2
+    t104 ← half_pi
+    angle ← ir.mul(mut b, t103, t104)
+    t107 ← angle
+    t108 ← types.mk_Ty_F32()
+    angle_2 ← ir.convert(mut b, t107, t108)
+    t111 ← k
+    t112 ← types.mk_Ty_I32()
+    n ← ir.convert(mut b, t111, t112)
+    t113 ← n
+    t114 ← angle_2
+    t0 ← types.Tuple2_V_V { f0 ← t113, f1 ← t114 }
+    return t0
+}
+
+@ public
+fn trig_reduce_large_f32_call__cb_44(types.V cb1_c0, list<types.V> cb1_c1, mut types.Tuple2_Builder_V tupled_args) → types.V {
+    mut types.V t0
+    mut types.Builder b
+    mut types.V idx
+    mut types.V l_value
+    mut types.Tuple2_u64_V ∪ none t13 ← null
+    mut u64 n ← 0
+    mut types.V limb
+    mut types.V n_2
+    mut u32 t20 ← 0
+    mut u64 t21 ← 0
+    mut types.V matches
+    mut types.V t24
+    mut types.V t25
+    mut types.V t26
+    mut types.V t28
+    mut types.V t29
+    mut types.V t30
+    b ← tupled_args.f0
+    idx ← tupled_args.f1
+    l_value ← cb1_c0
+    mut int __it_idx_1 ← 0
+    for ∞ {
+        if __it_idx_1 ≺ (cb1_c1).length() {
+            let _ __it_el_2 ← (cb1_c1)[__it_idx_1]
+            t13 ← types.Tuple2_u64_V { f0 ← __it_idx_1 ↦ u64 ⊥ 0, f1 ← __it_el_2 }
+            __it_idx_1 ↑
+        } else {
+            t13 ← null
+        }
+        if (t13) ≡ null {
+            break
+        }
+        n ← t13.f0
+        limb ← t13.f1
+        t21 ← n
+        t20 ← (t21) ↦ wrapping<u32>
+        n_2 ← ir.fn_u32(mut b, t20)
+        t24 ← idx
+        t25 ← n_2
+        matches ← ir.eq(mut b, t24, t25)
+        t28 ← matches
+        t29 ← limb
+        t30 ← l_value
+        t26 ← ir.select(mut b, t28, t29, t30)
+        l_value ← t26
+        continue
+    }
+    t0 ← l_value
+    return t0
+}
+
+@ public
+fn trig_reduce_large_f32(mut types.Builder b, types.V abs_x) → types.Tuple2_V_V {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut types.Tuple2_V_V t0
+    mut types.V l_bits
+    mut types.V t5
+    mut types.Ty t6
+    mut types.V mask
+    mut types.V mantissa
+    mut types.V t11
+    mut types.V t12
+    mut types.V hidden
+    mut types.V mantissa_2
+    mut types.V t17
+    mut types.V t18
+    mut types.V exponent
+    mut types.V t21
+    mut types.V q_base
+    mut types.V q
+    mut types.V t26
+    mut types.V t27
+    mut types.V index
+    mut types.V t30
+    mut types.V mask_2
+    mut types.V shift
+    mut types.V t35
+    mut types.V t36
+    mut types.V thirty_two
+    mut types.V back
+    mut types.V t41
+    mut types.V t42
+    mut types.V zero
+    mut types.V one
+    mut types.V l_carry
+    mut list<types.V> limbs ← []
+    mut list<u32> t50 ← []
+    mut u32 ∪ none t52 ← null
+    mut u32 l_word ← 0
+    mut types.V l_word_2
+    mut u32 t58 ← 0
+    mut types.V lo
+    mut types.V t61
+    mut types.V t62
+    mut types.V hi
+    mut types.V t65
+    mut types.V t66
+    mut types.V l_sum
+    mut types.V t69
+    mut types.V t70
+    mut types.V overflow
+    mut types.V t73
+    mut types.V t74
+    mut types.V extra
+    mut types.V t77
+    mut types.V t78
+    mut types.V t79
+    mut types.V t80
+    mut types.V t82
+    mut types.V t83
+    mut types.V t86
+    mut types.V t89
+    mut types.V prev
+    mut types.V t95
+    mut types.V t96
+    mut types.V prev2
+    mut types.V t99
+    mut types.V t100
+    mut types.V next
+    mut types.V t103
+    mut types.V t104
+    mut types.V w0
+    mut types.Tuple2_Builder_V t107
+    mut types.V t109
+    mut types.V w1
+    mut types.Tuple2_Builder_V t112
+    mut types.V t114
+    mut types.V w2
+    mut types.Tuple2_Builder_V t117
+    mut types.V t119
+    mut types.V w3
+    mut types.Tuple2_Builder_V t122
+    mut types.V t124
+    mut types.V a
+    mut types.V t127
+    mut types.V t128
+    mut types.V c
+    mut types.V t131
+    mut types.V t132
+    mut types.V low
+    mut types.V t135
+    mut types.V t136
+    mut types.V a_2
+    mut types.V t139
+    mut types.V t140
+    mut types.V c_2
+    mut types.V t143
+    mut types.V t144
+    mut types.V high
+    mut types.V t147
+    mut types.V t148
+    mut types.V a_3
+    mut types.V t151
+    mut types.V t152
+    mut types.V c_3
+    mut types.V t155
+    mut types.V t156
+    mut types.V quadrant
+    mut types.V t159
+    mut types.V t160
+    mut types.V l_half
+    mut types.V up_bit
+    mut types.V t165
+    mut types.V t166
+    mut types.V up
+    mut types.V t169
+    mut types.V t170
+    mut types.V neg_low
+    mut types.V t173
+    mut types.V t174
+    mut types.V borrow
+    mut types.V t177
+    mut types.V t178
+    mut types.V borrow_2
+    mut types.V t181
+    mut types.V t182
+    mut types.V t183
+    mut types.V neg_high
+    mut types.V t186
+    mut types.V t187
+    mut types.V neg_high_2
+    mut types.V t190
+    mut types.V t191
+    mut types.V high_2
+    mut types.V t194
+    mut types.V t195
+    mut types.V t196
+    mut types.V low_2
+    mut types.V t199
+    mut types.V t200
+    mut types.V t201
+    mut types.V bump
+    mut types.V t204
+    mut types.V t205
+    mut types.V t206
+    mut types.V quadrant_2
+    mut types.V t209
+    mut types.V t210
+    mut types.V quadrant_3
+    mut types.V t213
+    mut types.Ty t214
+    mut types.V l_upper
+    mut types.V t217
+    mut types.V mask16
+    mut types.V l_lower
+    mut types.V t222
+    mut types.V t223
+    mut types.V tail
+    mut types.V t226
+    mut types.V l_upper_2
+    mut types.V t229
+    mut types.Ty t230
+    mut types.V l_lower_2
+    mut types.V t233
+    mut types.Ty t234
+    mut types.V tail_2
+    mut types.V t237
+    mut types.Ty t238
+    mut types.V l_upper_3
+    mut types.V t241
+    mut types.Ty t242
+    mut types.V l_lower_3
+    mut types.V t245
+    mut types.Ty t246
+    mut types.V tail_3
+    mut types.V t249
+    mut types.Ty t250
+    mut types.V scale16
+    mut f32 t253 ← 0.0
+    mut types.V scale32
+    mut f32 t256 ← 0.0
+    mut types.V scale48
+    mut f32 t259 ← 0.0
+    mut types.V a_4
+    mut types.V t262
+    mut types.V t263
+    mut types.V low_tail
+    mut types.V t266
+    mut types.V t267
+    mut types.V c_4
+    mut types.V t270
+    mut types.V t271
+    mut types.V t272
+    mut types.V fraction
+    mut types.V t275
+    mut types.V t276
+    mut types.V virtual_c
+    mut types.V t279
+    mut types.V t280
+    mut types.V virtual_a
+    mut types.V t283
+    mut types.V t284
+    mut types.V error_a
+    mut types.V t287
+    mut types.V t288
+    mut types.V error_c
+    mut types.V t291
+    mut types.V t292
+    mut types.V l_error
+    mut types.V t295
+    mut types.V t296
+    mut types.V pio2_hi
+    mut f32 t299 ← 0.0
+    mut u32 t300 ← 0
+    mut list<u32> t301 ← []
+    mut u64 t302 ← 0
+    mut types.V pio2_lo
+    mut f32 t305 ← 0.0
+    mut u32 t306 ← 0
+    mut list<u32> t307 ← []
+    mut u64 t308 ← 0
+    mut types.V correction
+    mut types.V t311
+    mut types.V t312
+    mut types.V correction_2
+    mut types.V t315
+    mut types.V t316
+    mut types.V t317
+    mut types.V angle
+    mut types.V t320
+    mut types.V t321
+    mut types.V t322
+    mut types.V neg
+    mut types.V t325
+    mut types.V angle_2
+    mut types.V t328
+    mut types.V t329
+    mut types.V t330
+    mut types.V t331
+    mut types.V t332
+    t5 ← abs_x
+    t6 ← types.mk_Ty_U32()
+    l_bits ← ir.bitcast(mut b, t5, t6)
+    mask ← ir.fn_u32(mut b, 8388607)
+    t11 ← l_bits
+    t12 ← mask
+    mantissa ← ir.fn_and(mut b, t11, t12)
+    hidden ← ir.fn_u32(mut b, 8388608)
+    t17 ← mantissa
+    t18 ← hidden
+    mantissa_2 ← ir.fn_or(mut b, t17, t18)
+    t21 ← l_bits
+    exponent ← ir.shr_by(mut b, t21, 23)
+    q_base ← ir.fn_u32(mut b, 342)
+    t26 ← q_base
+    t27 ← exponent
+    q ← ir.sub(mut b, t26, t27)
+    t30 ← q
+    index ← ir.shr_by(mut b, t30, 5)
+    mask_2 ← ir.fn_u32(mut b, 31)
+    t35 ← q
+    t36 ← mask_2
+    shift ← ir.fn_and(mut b, t35, t36)
+    thirty_two ← ir.fn_u32(mut b, 32)
+    t41 ← thirty_two
+    t42 ← shift
+    back ← ir.sub(mut b, t41, t42)
+    zero ← ir.fn_u32(mut b, 0)
+    one ← ir.fn_u32(mut b, 1)
+    l_carry ← zero
+    limbs ← []
+    for ∞ {
+        for ∞ {
+            t50 ← [1011060801, 3680671129, 4113882560, 4230436817, 1313084713, 2734261102]
+            mut int __it_idx_1 ← 0
+            for ∞ {
+                if __it_idx_1 ≺ (t50).length() {
+                    t52 ← (t50)[__it_idx_1]
+                    __it_idx_1 ↑
+                } else {
+                    t52 ← null
+                }
+                if (t52) ≡ null {
+                    break
+                }
+                l_word ← t52
+                t58 ← l_word
+                l_word_2 ← ir.fn_u32(mut b, t58)
+                t61 ← mantissa_2
+                t62 ← l_word_2
+                lo ← ir.mul_lo(mut b, t61, t62)
+                t65 ← mantissa_2
+                t66 ← l_word_2
+                hi ← ir.mul_hi(mut b, t65, t66)
+                t69 ← lo
+                t70 ← l_carry
+                l_sum ← ir.add(mut b, t69, t70)
+                t73 ← l_sum
+                t74 ← lo
+                overflow ← ir.lt(mut b, t73, t74)
+                t77 ← overflow
+                t78 ← one
+                t79 ← zero
+                extra ← ir.select(mut b, t77, t78, t79)
+                t82 ← hi
+                t83 ← extra
+                t80 ← ir.add(mut b, t82, t83)
+                l_carry ← t80
+                t86 ← l_sum
+                limbs.append(t86)
+                continue
+                __cf_brk ← true
+                __cf_lvl ← 0
+                break
+                continue
+            }
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+            t89 ← l_carry
+            limbs.append(t89)
+            t95 ← index
+            t96 ← one
+            prev ← ir.sub(mut b, t95, t96)
+            t99 ← prev
+            t100 ← one
+            prev2 ← ir.sub(mut b, t99, t100)
+            t103 ← index
+            t104 ← one
+            next ← ir.add(mut b, t103, t104)
+            t109 ← prev2
+            t107 ← types.Tuple2_Builder_V { f0 ← b, f1 ← t109 }
+            w0 ← trig_reduce_large_f32_call__cb_44(zero, limbs, mut t107)
+            t114 ← prev
+            t112 ← types.Tuple2_Builder_V { f0 ← b, f1 ← t114 }
+            w1 ← trig_reduce_large_f32_call__cb_44(zero, limbs, mut t112)
+            t119 ← index
+            t117 ← types.Tuple2_Builder_V { f0 ← b, f1 ← t119 }
+            w2 ← trig_reduce_large_f32_call__cb_44(zero, limbs, mut t117)
+            t124 ← next
+            t122 ← types.Tuple2_Builder_V { f0 ← b, f1 ← t124 }
+            w3 ← trig_reduce_large_f32_call__cb_44(zero, limbs, mut t122)
+            t127 ← w0
+            t128 ← shift
+            a ← ir.shr(mut b, t127, t128)
+            t131 ← w1
+            t132 ← back
+            c ← ir.shl(mut b, t131, t132)
+            t135 ← a
+            t136 ← c
+            low ← ir.fn_or(mut b, t135, t136)
+            t139 ← w1
+            t140 ← shift
+            a_2 ← ir.shr(mut b, t139, t140)
+            t143 ← w2
+            t144 ← back
+            c_2 ← ir.shl(mut b, t143, t144)
+            t147 ← a_2
+            t148 ← c_2
+            high ← ir.fn_or(mut b, t147, t148)
+            t151 ← w2
+            t152 ← shift
+            a_3 ← ir.shr(mut b, t151, t152)
+            t155 ← w3
+            t156 ← back
+            c_3 ← ir.shl(mut b, t155, t156)
+            t159 ← a_3
+            t160 ← c_3
+            quadrant ← ir.fn_or(mut b, t159, t160)
+            l_half ← ir.fn_u32(mut b, 2147483648)
+            t165 ← high
+            t166 ← l_half
+            up_bit ← ir.fn_and(mut b, t165, t166)
+            t169 ← up_bit
+            t170 ← zero
+            up ← ir.ne(mut b, t169, t170)
+            t173 ← zero
+            t174 ← low
+            neg_low ← ir.sub(mut b, t173, t174)
+            t177 ← low
+            t178 ← zero
+            borrow ← ir.ne(mut b, t177, t178)
+            t181 ← borrow
+            t182 ← one
+            t183 ← zero
+            borrow_2 ← ir.select(mut b, t181, t182, t183)
+            t186 ← zero
+            t187 ← high
+            neg_high ← ir.sub(mut b, t186, t187)
+            t190 ← neg_high
+            t191 ← borrow_2
+            neg_high_2 ← ir.sub(mut b, t190, t191)
+            t194 ← up
+            t195 ← neg_high_2
+            t196 ← high
+            high_2 ← ir.select(mut b, t194, t195, t196)
+            t199 ← up
+            t200 ← neg_low
+            t201 ← low
+            low_2 ← ir.select(mut b, t199, t200, t201)
+            t204 ← up
+            t205 ← one
+            t206 ← zero
+            bump ← ir.select(mut b, t204, t205, t206)
+            t209 ← quadrant
+            t210 ← bump
+            quadrant_2 ← ir.add(mut b, t209, t210)
+            t213 ← quadrant_2
+            t214 ← types.mk_Ty_I32()
+            quadrant_3 ← ir.bitcast(mut b, t213, t214)
+            t217 ← high_2
+            l_upper ← ir.shr_by(mut b, t217, 16)
+            mask16 ← ir.fn_u32(mut b, 65535)
+            t222 ← high_2
+            t223 ← mask16
+            l_lower ← ir.fn_and(mut b, t222, t223)
+            t226 ← low_2
+            tail ← ir.shr_by(mut b, t226, 16)
+            t229 ← l_upper
+            t230 ← types.mk_Ty_I32()
+            l_upper_2 ← ir.bitcast(mut b, t229, t230)
+            t233 ← l_lower
+            t234 ← types.mk_Ty_I32()
+            l_lower_2 ← ir.bitcast(mut b, t233, t234)
+            t237 ← tail
+            t238 ← types.mk_Ty_I32()
+            tail_2 ← ir.bitcast(mut b, t237, t238)
+            t241 ← l_upper_2
+            t242 ← types.mk_Ty_F32()
+            l_upper_3 ← ir.convert(mut b, t241, t242)
+            t245 ← l_lower_2
+            t246 ← types.mk_Ty_F32()
+            l_lower_3 ← ir.convert(mut b, t245, t246)
+            t249 ← tail_2
+            t250 ← types.mk_Ty_F32()
+            tail_3 ← ir.convert(mut b, t249, t250)
+            t253 ← ((((1065353216 ↦ u32) ↦ b32) ↦ f32) ÷ (((1199570944 ↦ u32) ↦ b32) ↦ f32))
+            scale16 ← ir.fn_f32(mut b, t253)
+            t256 ← ((((1065353216 ↦ u32) ↦ b32) ↦ f32) ÷ (((1333788672 ↦ u32) ↦ b32) ↦ f32))
+            scale32 ← ir.fn_f32(mut b, t256)
+            t259 ← ((((1065353216 ↦ u32) ↦ b32) ↦ f32) ÷ (((1468006400 ↦ u32) ↦ b32) ↦ f32))
+            scale48 ← ir.fn_f32(mut b, t259)
+            t262 ← l_upper_3
+            t263 ← scale16
+            a_4 ← ir.mul(mut b, t262, t263)
+            t266 ← tail_3
+            t267 ← scale48
+            low_tail ← ir.mul(mut b, t266, t267)
+            t270 ← l_lower_3
+            t271 ← scale32
+            t272 ← low_tail
+            c_4 ← ir.fma(mut b, t270, t271, t272)
+            t275 ← a_4
+            t276 ← c_4
+            fraction ← ir.add(mut b, t275, t276)
+            t279 ← fraction
+            t280 ← a_4
+            virtual_c ← ir.sub(mut b, t279, t280)
+            t283 ← fraction
+            t284 ← virtual_c
+            virtual_a ← ir.sub(mut b, t283, t284)
+            t287 ← a_4
+            t288 ← virtual_a
+            error_a ← ir.sub(mut b, t287, t288)
+            t291 ← c_4
+            t292 ← virtual_c
+            error_c ← ir.sub(mut b, t291, t292)
+            t295 ← error_a
+            t296 ← error_c
+            l_error ← ir.add(mut b, t295, t296)
+            t301 ← types.PIO2_PARTS
+            t302 ← 0
+            t300 ← t301[t302]
+            t299 ← (((t300) ↦ u32) ↦ b32) ↦ f32
+            pio2_hi ← ir.fn_f32(mut b, t299)
+            t307 ← types.PIO2_PARTS
+            t308 ← 1
+            t306 ← t307[t308]
+            t305 ← (((t306) ↦ u32) ↦ b32) ↦ f32
+            pio2_lo ← ir.fn_f32(mut b, t305)
+            t311 ← l_error
+            t312 ← pio2_hi
+            correction ← ir.mul(mut b, t311, t312)
+            t315 ← fraction
+            t316 ← pio2_lo
+            t317 ← correction
+            correction_2 ← ir.fma(mut b, t315, t316, t317)
+            t320 ← fraction
+            t321 ← pio2_hi
+            t322 ← correction_2
+            angle ← ir.fma(mut b, t320, t321, t322)
+            t325 ← angle
+            neg ← ir.neg(mut b, t325)
+            t328 ← up
+            t329 ← neg
+            t330 ← angle
+            angle_2 ← ir.select(mut b, t328, t329, t330)
+            t331 ← quadrant_3
+            t332 ← angle_2
+            t0 ← types.Tuple2_V_V { f0 ← t331, f1 ← t332 }
+            return t0
+            break
+        }
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+        break
+    }
+    panic "unreachable"
+}
+
+@ public
+fn cl_45_p3_fn483(bool cb3_c0, types.V cb3_c1, types.V cb3_c2, mut types.Tuple1_Builder tupled_args) → types.Tuple2_V_V {
+    mut types.Tuple2_V_V t0
+    mut types.Builder b
+    mut types.V n_slow
+    mut types.V r_slow
+    mut types.Tuple2_V_V t6
+    mut bool t7 ← false
+    mut types.V t9
+    mut types.V t11
+    mut types.V zero_i
+    mut types.V n_negated
+    mut types.V t16
+    mut types.V t17
+    mut types.V n_slow_2
+    mut types.V t20
+    mut types.V t21
+    mut types.V t22
+    mut types.V r_negated
+    mut types.V t25
+    mut types.V r_slow_2
+    mut types.V t28
+    mut types.V t29
+    mut types.V t30
+    mut types.V t31
+    mut types.V t32
+    b ← tupled_args.f0
+    t7 ← cb3_c0
+    if ¬ (t7) {
+        t11 ← cb3_c1
+        t6 ← trig_reduce_large(mut b, t11)
+    }
+    else {
+        t9 ← cb3_c1
+        t6 ← trig_reduce_large_f32(mut b, t9)
+    }
+    n_slow ← t6.f0
+    r_slow ← t6.f1
+    zero_i ← ir.fn_i32(mut b, 0)
+    t16 ← zero_i
+    t17 ← n_slow
+    n_negated ← ir.sub(mut b, t16, t17)
+    t20 ← cb3_c2
+    t21 ← n_negated
+    t22 ← n_slow
+    n_slow_2 ← ir.select(mut b, t20, t21, t22)
+    t25 ← r_slow
+    r_negated ← ir.neg(mut b, t25)
+    t28 ← cb3_c2
+    t29 ← r_negated
+    t30 ← r_slow
+    r_slow_2 ← ir.select(mut b, t28, t29, t30)
+    t31 ← n_slow_2
+    t32 ← r_slow_2
+    t0 ← types.Tuple2_V_V { f0 ← t31, f1 ← t32 }
+    return t0
+}
+
+@ public
+fn guarded__tup_V_V_trig_cb_45(mut types.Builder l_self, types.V cond, bool cb3_c0, types.V cb3_c1, types.V cb3_c2) → types.Tuple2_V_V {
+    mut types.Tuple2_V_V t0
+    mut types.Ty t6
+    mut types.V t8
+    mut types.Ty left_val
+    mut types.Ty right_val
+    mut bool t12 ← false
+    mut types.AssertKind kind
+    mut types.AssertKind t16
+    mut string ∪ none t21 ← null
+    mut u64 l_at ← 0
+    mut types.V t24
+    mut types.Op t26
+    mut types.V t27
+    mut types.Ty t28
+    mut types.Tuple2_V_V result
+    mut u32 len ← 0
+    mut types.Result_u32_string t34
+    mut u64 t35 ← 0
+    mut u64 t36 ← 0
+    mut u64 t37 ← 0
+    mut u64 t39 ← 0
+    mut u64 t40 ← 0
+    mut u64 t41 ← 0
+    mut types.Op t44
+    mut types.V t45
+    mut u32 t46 ← 0
+    mut u64 t49 ← 0
+    mut types.Ty t50
+    mut bool t51 ← false
+    for ∞ {
+        t51 ← false
+        t51 ← true
+        t8 ← cond
+        t6 ← ir.ty(l_self, t8)
+        t50 ← types.ir_guarded_Builtin()
+        left_val ← t6
+        right_val ← t50
+        t12 ← ((left_val) ≡ (right_val))
+        if ¬ (t12) {
+            kind ← types.mk_AssertKind_Eq()
+            t16 ← kind
+            t21 ← null
+            panic "runtime panic"
+        }
+        else {
+        }
+        l_at ← l_self.ops.length() ↦ wrapping<u64>
+        t27 ← cond
+        t26 ← types.mk_Op_Guard(t27, 0)
+        t28 ← types.mk_Ty_Bool()
+        t24 ← ir.push(mut l_self, t26, t28)
+        t51 ← false
+        mut types.Tuple1_Builder cb_arg_1 ← types.Tuple1_Builder { f0 ← l_self }
+        result ← cl_45_p3_fn483(cb3_c0, cb3_c1, cb3_c2, mut cb_arg_1)
+        t37 ← l_self.ops.length() ↦ wrapping<u64>
+        t39 ← l_at
+        t40 ← ((t37) - (t39))
+        t36 ← t40
+        t41 ← ((t36) - (1))
+        t35 ← t41
+        if (t35) ≽ 0 and (t35) ≼ 4294967295 {
+            let u32 __tfv ← (t35) ↦ u32 ⊥ 0
+            t34 ← types.mk_Result_u32_string_Ok(__tfv)
+        } else {
+            t34 ← types.mk_Result_u32_string_Err("TryFromIntError")
+        }
+        match t34 {
+            case Ok let __uv { len ← __uv }
+            case Err let __erv {
+                let _ ? ← __erv
+                panic "a short block"
+            }
+        }
+        t45 ← cond
+        t46 ← len
+        t44 ← types.mk_Op_Guard(t45, t46)
+        t49 ← l_at
+        l_self.ops[(t49) ↦ int ⊥ 0] ← t44
+        t0 ← result
+        return t0
+        break
+    }
+    if ¬ (t51) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn keep_zero_sign(mut types.Builder b, types.V x, types.V result) → types.V {
+    mut types.V t0
+    mut types.V zero
+    mut types.V is_zero
+    mut types.V t8
+    mut types.V t9
+    mut types.V t11
+    mut types.V t12
+    mut types.V t13
+    zero ← ir.fn_f32(mut b, ((0 ↦ u32) ↦ b32) ↦ f32)
+    t8 ← x
+    t9 ← zero
+    is_zero ← ir.eq(mut b, t8, t9)
+    t11 ← is_zero
+    t12 ← x
+    t13 ← result
+    t0 ← ir.select(mut b, t11, t12, t13)
+    return t0
+}
+
+@ public
+fn trig(list<bool> outputs, bool float_only) → types.Prog {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut types.Prog t0
+    mut types.Builder b
+    mut list<types.Ty> t4 ← []
+    mut types.V x
+    mut types.V abs_x
+    mut types.V t11
+    mut types.V two_over_pi
+    mut types.V t
+    mut types.V t16
+    mut types.V t17
+    mut types.V k
+    mut types.V t20
+    mut types.V neg_k
+    mut types.V t23
+    mut types.V r
+    mut u32 ∪ none t27 ← null
+    mut u32 part ← 0
+    mut types.V part_2
+    mut u32 t33 ← 0
+    mut types.V t34
+    mut types.V t36
+    mut types.V t37
+    mut types.V t38
+    mut types.V n_fast
+    mut types.V t41
+    mut types.Ty t42
+    mut types.V split
+    mut types.V large
+    mut types.V t47
+    mut types.V t48
+    mut types.V zero_f
+    mut types.V negative
+    mut types.V t53
+    mut types.V t54
+    mut types.V n_slow
+    mut types.V r_slow
+    mut types.Tuple2_V_V t57
+    mut types.V t59
+    mut types.V n
+    mut types.V t66
+    mut types.V t67
+    mut types.V t68
+    mut types.V r_2
+    mut types.V t71
+    mut types.V t72
+    mut types.V t73
+    mut types.V y
+    mut types.V t76
+    mut types.V t77
+    mut types.V s
+    mut types.V t81
+    mut list<f32> t82 ← []
+    mut types.V r_cubed
+    mut types.V t87
+    mut types.V t88
+    mut types.V sin_r
+    mut types.V t91
+    mut types.V t92
+    mut types.V t93
+    mut types.V q
+    mut types.V t97
+    mut list<f32> t98 ← []
+    mut types.V y_squared
+    mut types.V t103
+    mut types.V t104
+    mut types.V l_half
+    mut types.V half_y
+    mut types.V t109
+    mut types.V t110
+    mut types.V one
+    mut types.V base
+    mut types.V t115
+    mut types.V t116
+    mut types.V cos_r
+    mut types.V t119
+    mut types.V t120
+    mut types.V t121
+    mut list<types.V> results ← []
+    mut u64 t123 ← 0
+    mut list<bool> t126 ← []
+    mut bool ∪ none t128 ← null
+    mut bool cosine ← false
+    mut types.V n_2
+    mut bool t133 ← false
+    mut types.V one_2
+    mut types.V t137
+    mut types.V t138
+    mut types.V one_i
+    mut types.V two_i
+    mut types.V zero_i
+    mut types.V odd_bits
+    mut types.V t147
+    mut types.V t148
+    mut types.V odd
+    mut types.V t151
+    mut types.V t152
+    mut types.V flip_bits
+    mut types.V t155
+    mut types.V t156
+    mut types.V flip
+    mut types.V t159
+    mut types.V t160
+    mut types.V magnitude
+    mut types.V t163
+    mut types.V t164
+    mut types.V t165
+    mut types.V negated
+    mut types.V t168
+    mut types.V result
+    mut types.V t171
+    mut types.V t172
+    mut types.V t173
+    mut types.V result_2
+    mut bool t175 ← false
+    mut types.V t178
+    mut types.V t179
+    mut types.V result_3
+    mut bool t181 ← false
+    mut types.V l_inf
+    mut types.V is_inf
+    mut types.V t186
+    mut types.V t187
+    mut types.V nan
+    mut types.V t191
+    mut types.V t192
+    mut types.V t193
+    mut types.V t196
+    mut types.Builder t197
+    mut list<f32> t202 ← []
+    mut list<f32> t203 ← []
+    mut list<types.Ty> t204 ← []
+    mut bool t205 ← false
+    mut bool t206 ← false
+    t206 ← false
+    t205 ← false
+    t204 ← types.f32_trig_Builtin()
+    t4 ← t204
+    t206 ← true
+    b ← ir.new(t4)
+    for ∞ {
+        x ← ir.input(b, 0)
+        t11 ← x
+        abs_x ← ir.abs(mut b, t11)
+        two_over_pi ← ir.fn_f32(mut b, types.TWO_OVER_PI())
+        t16 ← x
+        t17 ← two_over_pi
+        t ← ir.mul(mut b, t16, t17)
+        t20 ← t
+        k ← ir.round_even(mut b, t20)
+        t23 ← k
+        neg_k ← ir.neg(mut b, t23)
+        r ← x
+        mut int __it_idx_1 ← 0
+        for ∞ {
+            if __it_idx_1 ≺ (types.PIO2_PARTS).length() {
+                t27 ← (types.PIO2_PARTS)[__it_idx_1]
+                __it_idx_1 ↑
+            } else {
+                t27 ← null
+            }
+            if (t27) ≡ null {
+                break
+            }
+            part ← t27
+            t33 ← part
+            part_2 ← ir.f32_bits(mut b, t33)
+            t36 ← neg_k
+            t37 ← part_2
+            t38 ← r
+            t34 ← ir.fma(mut b, t36, t37, t38)
+            r ← t34
+            continue
+            __cf_brk ← true
+            __cf_lvl ← 0
+            break
+            continue
+        }
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+        t41 ← k
+        t42 ← types.mk_Ty_I32()
+        n_fast ← ir.convert(mut b, t41, t42)
+        split ← ir.fn_f32(mut b, types.TRIG_SPLIT())
+        t47 ← abs_x
+        t48 ← split
+        large ← ir.ge(mut b, t47, t48)
+        zero_f ← ir.fn_f32(mut b, ((0 ↦ u32) ↦ b32) ↦ f32)
+        t53 ← x
+        t54 ← zero_f
+        negative ← ir.lt(mut b, t53, t54)
+        t59 ← large
+        t57 ← guarded__tup_V_V_trig_cb_45(mut b, t59, float_only, abs_x, negative)
+        n_slow ← t57.f0
+        r_slow ← t57.f1
+        t66 ← large
+        t67 ← n_slow
+        t68 ← n_fast
+        n ← ir.select(mut b, t66, t67, t68)
+        t71 ← large
+        t72 ← r_slow
+        t73 ← r
+        r_2 ← ir.select(mut b, t71, t72, t73)
+        t76 ← r_2
+        t77 ← r_2
+        y ← ir.mul(mut b, t76, t77)
+        t81 ← y
+        t203 ← types.Builtin_16()
+        t82 ← t203
+        s ← horner(mut b, t81, t82)
+        t87 ← r_2
+        t88 ← y
+        r_cubed ← ir.mul(mut b, t87, t88)
+        t91 ← r_cubed
+        t92 ← s
+        t93 ← r_2
+        sin_r ← ir.fma(mut b, t91, t92, t93)
+        t97 ← y
+        t202 ← types.Builtin_18()
+        t98 ← t202
+        q ← horner(mut b, t97, t98)
+        t103 ← y
+        t104 ← y
+        y_squared ← ir.mul(mut b, t103, t104)
+        l_half ← ir.fn_f32(mut b, ((1056964608 ↦ u32) ↦ b32) ↦ f32)
+        t109 ← y
+        t110 ← l_half
+        half_y ← ir.mul(mut b, t109, t110)
+        one ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+        t115 ← one
+        t116 ← half_y
+        base ← ir.sub(mut b, t115, t116)
+        t119 ← y_squared
+        t120 ← q
+        t121 ← base
+        cos_r ← ir.fma(mut b, t119, t120, t121)
+        t123 ← outputs.length() ↦ wrapping<u64>
+        results ← []
+        for ∞ {
+            t126 ← outputs
+            mut int __it_idx_3 ← 0
+            for ∞ {
+                if __it_idx_3 ≺ (t126).length() {
+                    t128 ← (t126)[__it_idx_3]
+                    __it_idx_3 ↑
+                } else {
+                    t128 ← null
+                }
+                if (t128) ≡ null {
+                    break
+                }
+                cosine ← t128
+                t133 ← cosine
+                if ¬ (t133) {
+                    n_2 ← n
+                }
+                else {
+                    one_2 ← ir.fn_i32(mut b, 1)
+                    t137 ← n
+                    t138 ← one_2
+                    n_2 ← ir.add(mut b, t137, t138)
+                }
+                one_i ← ir.fn_i32(mut b, 1)
+                two_i ← ir.fn_i32(mut b, 2)
+                zero_i ← ir.fn_i32(mut b, 0)
+                t147 ← n_2
+                t148 ← one_i
+                odd_bits ← ir.fn_and(mut b, t147, t148)
+                t151 ← odd_bits
+                t152 ← zero_i
+                odd ← ir.ne(mut b, t151, t152)
+                t155 ← n_2
+                t156 ← two_i
+                flip_bits ← ir.fn_and(mut b, t155, t156)
+                t159 ← flip_bits
+                t160 ← zero_i
+                flip ← ir.ne(mut b, t159, t160)
+                t163 ← odd
+                t164 ← cos_r
+                t165 ← sin_r
+                magnitude ← ir.select(mut b, t163, t164, t165)
+                t168 ← magnitude
+                negated ← ir.neg(mut b, t168)
+                t171 ← flip
+                t172 ← negated
+                t173 ← magnitude
+                result ← ir.select(mut b, t171, t172, t173)
+                t175 ← cosine
+                if ¬ (t175) {
+                    t178 ← x
+                    t179 ← result
+                    result_2 ← keep_zero_sign(mut b, t178, t179)
+                }
+                else {
+                    result_2 ← result
+                }
+                t181 ← float_only
+                if ¬ (t181) {
+                    result_3 ← result_2
+                }
+                else {
+                    l_inf ← ir.fn_f32(mut b, types.INFINITY())
+                    t186 ← abs_x
+                    t187 ← l_inf
+                    is_inf ← ir.eq(mut b, t186, t187)
+                    nan ← ir.fn_f32(mut b, types.NAN())
+                    t191 ← is_inf
+                    t192 ← nan
+                    t193 ← result_2
+                    result_3 ← ir.select(mut b, t191, t192, t193)
+                }
+                t196 ← result_3
+                results.append(t196)
+                continue
+            }
+            t206 ← false
+            t205 ← true
+            t197 ← b
+            t205 ← false
+            t0 ← ir.finish(t197, results)
+            t205 ← false
+            t206 ← false
+            return t0
+            if ¬ (t205) {
+            }
+            else {
+            }
+            break
+        }
+        break
+    }
+    if ¬ (t206) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn sin() → types.Prog {
+    mut types.Prog t0
+    mut list<bool> t1 ← []
+    mut list<bool> t4 ← []
+    t4 ← types.f32_sin_Builtin
+    t1 ← t4
+    t0 ← trig(t1, false)
+    return t0
+}
+
+@ public
+fn cos() → types.Prog {
+    mut types.Prog t0
+    mut list<bool> t1 ← []
+    mut list<bool> t4 ← []
+    t4 ← types.f32_cos_Builtin
+    t1 ← t4
+    t0 ← trig(t1, false)
+    return t0
+}
+
+@ public
+fn exp_clamped_df(mut types.Builder b, types.V x, types.V ∪ none x_lo) → types.V {
+    mut types.V t0
+    mut types.V log2e
+    mut types.V t
+    mut types.V t8
+    mut types.V t9
+    mut types.V k
+    mut types.V t12
+    mut types.V hi
+    mut f32 t15 ← 0.0
+    mut types.V lo
+    mut f32 t18 ← 0.0
+    mut types.V nk
+    mut types.V t21
+    mut types.V r1
+    mut types.V t24
+    mut types.V t25
+    mut types.V t26
+    mut types.V r
+    mut types.V t29
+    mut types.V t30
+    mut types.V t31
+    mut types.V r_2
+    mut types.V x_lo_2
+    mut types.V t35
+    mut types.V t36
+    mut types.V q
+    mut types.V t39
+    mut list<f32> t40 ← []
+    mut types.V one
+    mut types.V a
+    mut types.V t47
+    mut types.V t48
+    mut types.V t49
+    mut types.V p
+    mut types.V t52
+    mut types.V t53
+    mut types.V t54
+    mut types.V ki
+    mut types.V t57
+    mut types.Ty t58
+    mut types.V t60
+    mut types.V t61
+    mut list<f32> t62 ← []
+    log2e ← ir.fn_f32(mut b, types.LOG2E())
+    t8 ← x
+    t9 ← log2e
+    t ← ir.mul(mut b, t8, t9)
+    t12 ← t
+    k ← ir.round_even(mut b, t12)
+    t15 ← ln2_hi()
+    hi ← ir.fn_f32(mut b, t15)
+    t18 ← ln2_lo()
+    lo ← ir.fn_f32(mut b, t18)
+    t21 ← k
+    nk ← ir.neg(mut b, t21)
+    t24 ← nk
+    t25 ← hi
+    t26 ← x
+    r1 ← ir.fma(mut b, t24, t25, t26)
+    t29 ← nk
+    t30 ← lo
+    t31 ← r1
+    r ← ir.fma(mut b, t29, t30, t31)
+    if (x_lo) ≡ null {
+        r_2 ← r
+    }
+    else {
+        x_lo_2 ← x_lo
+        t35 ← r
+        t36 ← x_lo_2
+        r_2 ← ir.add(mut b, t35, t36)
+    }
+    t39 ← r_2
+    t62 ← types.f32_exp_clamped_df_Builtin()
+    t40 ← t62
+    q ← horner(mut b, t39, t40)
+    one ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+    t47 ← r_2
+    t48 ← q
+    t49 ← one
+    a ← ir.fma(mut b, t47, t48, t49)
+    t52 ← r_2
+    t53 ← a
+    t54 ← one
+    p ← ir.fma(mut b, t52, t53, t54)
+    t57 ← k
+    t58 ← types.mk_Ty_I32()
+    ki ← ir.convert(mut b, t57, t58)
+    t60 ← p
+    t61 ← ki
+    t0 ← scale(mut b, t60, t61)
+    return t0
+}
+
+@ public
+fn exp_clamped(mut types.Builder b, types.V x) → types.V {
+    mut types.V t0
+    mut types.V t4
+    mut types.V ∪ none t5 ← null
+    t4 ← x
+    t5 ← null
+    t0 ← exp_clamped_df(mut b, t4, t5)
+    return t0
+}
+
+@ public
+fn cl_41_p3_fn474(types.V cb3_c0, types.V cb3_c1, mut types.Tuple1_Builder tupled_args) → types.V {
+    mut types.V t0
+    mut types.Builder b
+    mut types.V ax
+    mut types.V t6
+    mut types.V two
+    mut types.V doubled
+    mut types.V t11
+    mut types.V t12
+    mut types.V e
+    mut types.V t15
+    mut types.V one
+    mut types.V denominator
+    mut types.V t20
+    mut types.V t21
+    mut types.V q
+    mut types.V t24
+    mut types.V t25
+    mut types.V magnitude
+    mut types.V t28
+    mut types.V t29
+    mut types.V negated
+    mut types.V t32
+    mut types.V zero
+    mut types.V negative
+    mut types.V t37
+    mut types.V t38
+    mut types.V t40
+    mut types.V t41
+    mut types.V t42
+    b ← tupled_args.f0
+    t6 ← cb3_c0
+    ax ← clamp_above(mut b, t6, ((1092616192 ↦ u32) ↦ b32) ↦ f32)
+    two ← ir.fn_f32(mut b, ((1073741824 ↦ u32) ↦ b32) ↦ f32)
+    t11 ← ax
+    t12 ← two
+    doubled ← ir.mul(mut b, t11, t12)
+    t15 ← doubled
+    e ← exp_clamped(mut b, t15)
+    one ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+    t20 ← e
+    t21 ← one
+    denominator ← ir.add(mut b, t20, t21)
+    t24 ← two
+    t25 ← denominator
+    q ← ir.div(mut b, t24, t25)
+    t28 ← one
+    t29 ← q
+    magnitude ← ir.sub(mut b, t28, t29)
+    t32 ← magnitude
+    negated ← ir.neg(mut b, t32)
+    zero ← ir.fn_f32(mut b, ((0 ↦ u32) ↦ b32) ↦ f32)
+    t37 ← cb3_c1
+    t38 ← zero
+    negative ← ir.lt(mut b, t37, t38)
+    t40 ← negative
+    t41 ← negated
+    t42 ← magnitude
+    t0 ← ir.select(mut b, t40, t41, t42)
+    return t0
+}
+
+@ public
+fn guarded__V_tanh_cb_41(mut types.Builder l_self, types.V cond, types.V cb3_c0, types.V cb3_c1) → types.V {
+    mut types.V t0
+    mut types.Ty t6
+    mut types.V t8
+    mut types.Ty left_val
+    mut types.Ty right_val
+    mut bool t12 ← false
+    mut types.AssertKind kind
+    mut types.AssertKind t16
+    mut string ∪ none t21 ← null
+    mut u64 l_at ← 0
+    mut types.V t24
+    mut types.Op t26
+    mut types.V t27
+    mut types.Ty t28
+    mut types.V result
+    mut u32 len ← 0
+    mut types.Result_u32_string t34
+    mut u64 t35 ← 0
+    mut u64 t36 ← 0
+    mut u64 t37 ← 0
+    mut u64 t39 ← 0
+    mut u64 t40 ← 0
+    mut u64 t41 ← 0
+    mut types.Op t44
+    mut types.V t45
+    mut u32 t46 ← 0
+    mut u64 t49 ← 0
+    mut types.Ty t50
+    mut bool t51 ← false
+    for ∞ {
+        t51 ← false
+        t51 ← true
+        t8 ← cond
+        t6 ← ir.ty(l_self, t8)
+        t50 ← types.ir_guarded_Builtin()
+        left_val ← t6
+        right_val ← t50
+        t12 ← ((left_val) ≡ (right_val))
+        if ¬ (t12) {
+            kind ← types.mk_AssertKind_Eq()
+            t16 ← kind
+            t21 ← null
+            panic "runtime panic"
+        }
+        else {
+        }
+        l_at ← l_self.ops.length() ↦ wrapping<u64>
+        t27 ← cond
+        t26 ← types.mk_Op_Guard(t27, 0)
+        t28 ← types.mk_Ty_Bool()
+        t24 ← ir.push(mut l_self, t26, t28)
+        t51 ← false
+        mut types.Tuple1_Builder cb_arg_1 ← types.Tuple1_Builder { f0 ← l_self }
+        result ← cl_41_p3_fn474(cb3_c0, cb3_c1, mut cb_arg_1)
+        t37 ← l_self.ops.length() ↦ wrapping<u64>
+        t39 ← l_at
+        t40 ← ((t37) - (t39))
+        t36 ← t40
+        t41 ← ((t36) - (1))
+        t35 ← t41
+        if (t35) ≽ 0 and (t35) ≼ 4294967295 {
+            let u32 __tfv ← (t35) ↦ u32 ⊥ 0
+            t34 ← types.mk_Result_u32_string_Ok(__tfv)
+        } else {
+            t34 ← types.mk_Result_u32_string_Err("TryFromIntError")
+        }
+        match t34 {
+            case Ok let __uv { len ← __uv }
+            case Err let __erv {
+                let _ ? ← __erv
+                panic "a short block"
+            }
+        }
+        t45 ← cond
+        t46 ← len
+        t44 ← types.mk_Op_Guard(t45, t46)
+        t49 ← l_at
+        l_self.ops[(t49) ↦ int ⊥ 0] ← t44
+        t0 ← result
+        return t0
+        break
+    }
+    if ¬ (t51) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn tanh() → types.Prog {
+    mut types.Prog t0
+    mut types.Builder b
+    mut list<types.Ty> t2 ← []
+    mut types.V x
+    mut types.V abs_x
+    mut types.V t9
+    mut types.V y
+    mut types.V t12
+    mut types.V t13
+    mut types.V p
+    mut types.V t17
+    mut list<f32> t18 ← []
+    mut types.V cube
+    mut types.V t23
+    mut types.V t24
+    mut types.V small
+    mut types.V t27
+    mut types.V t28
+    mut types.V t29
+    mut types.V edge
+    mut types.V is_small
+    mut types.V t34
+    mut types.V t35
+    mut types.V large_cond
+    mut types.V t38
+    mut types.V large
+    mut types.V t41
+    mut types.V result
+    mut types.V t47
+    mut types.V t48
+    mut types.V t49
+    mut types.V result_2
+    mut types.V t53
+    mut types.V t54
+    mut types.Builder t55
+    mut list<types.V> t56 ← []
+    mut list<types.V> t59 ← []
+    mut types.V t60
+    mut list<f32> t61 ← []
+    mut list<types.Ty> t62 ← []
+    mut bool t63 ← false
+    t63 ← false
+    t62 ← types.f32_tanh_Builtin()
+    t2 ← t62
+    t63 ← true
+    b ← ir.new(t2)
+    x ← ir.input(b, 0)
+    t9 ← x
+    abs_x ← ir.abs(mut b, t9)
+    t12 ← x
+    t13 ← x
+    y ← ir.mul(mut b, t12, t13)
+    t17 ← y
+    t61 ← types.Builtin_21()
+    t18 ← t61
+    p ← horner(mut b, t17, t18)
+    t23 ← x
+    t24 ← y
+    cube ← ir.mul(mut b, t23, t24)
+    t27 ← cube
+    t28 ← p
+    t29 ← x
+    small ← ir.fma(mut b, t27, t28, t29)
+    edge ← ir.fn_f32(mut b, ((1057803469 ↦ u32) ↦ b32) ↦ f32)
+    t34 ← abs_x
+    t35 ← edge
+    is_small ← ir.lt(mut b, t34, t35)
+    t38 ← is_small
+    large_cond ← ir.fn_not(mut b, t38)
+    t41 ← large_cond
+    large ← guarded__V_tanh_cb_41(mut b, t41, abs_x, x)
+    t47 ← large_cond
+    t48 ← large
+    t49 ← small
+    result ← ir.select(mut b, t47, t48, t49)
+    t53 ← x
+    t54 ← result
+    result_2 ← keep_zero_sign(mut b, t53, t54)
+    t63 ← false
+    t55 ← b
+    t60 ← result_2
+    t59 ← [t60]
+    t56 ← t59
+    t0 ← ir.finish(t55, t56)
+    t63 ← false
+    return t0
+    if ¬ (t63) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn two_over_sqrt_pi() → types.Tuple2_f32_f32 {
+    mut types.Tuple2_f32_f32 t0
+    mut f64 l_value ← 0.0
+    mut f64 t2 ← 0.0
+    mut f32 hi ← 0.0
+    mut f64 t4 ← 0.0
+    mut f32 t5 ← 0.0
+    mut f32 t6 ← 0.0
+    mut f64 t7 ← 0.0
+    mut f64 t8 ← 0.0
+    mut f64 t9 ← 0.0
+    mut f32 t10 ← 0.0
+    t2 ← √ (types.PI())
+    l_value ← ((((4611686018427387904 ↦ u64) ↦ b64) ↦ f64) ÷ (t2))
+    t4 ← l_value
+    hi ← (t4) ↦ f32
+    t5 ← hi
+    t8 ← l_value
+    t10 ← hi
+    t9 ← (t10) ↦ f64
+    t7 ← ((t8) - (t9))
+    t6 ← (t7) ↦ f32
+    t0 ← types.Tuple2_f32_f32 { f0 ← t5, f1 ← t6 }
+    return t0
+}
+
+@ public
+fn cl_42_p3_fn475(types.V cb3_c0, types.V cb3_c1, types.V cb3_c2, mut types.Tuple1_Builder tupled_args) → types.V {
+    mut types.V t0
+    mut types.Builder b
+    mut types.V ax
+    mut types.V t6
+    mut types.V u
+    mut types.V t9
+    mut types.V t10
+    mut types.V neg_u
+    mut types.V t13
+    mut types.V u_err
+    mut types.V t16
+    mut types.V t17
+    mut types.V t18
+    mut types.V neg_u_err
+    mut types.V t21
+    mut types.V e
+    mut types.V t24
+    mut types.V ∪ none t25 ← null
+    mut types.V t26
+    mut types.V one_and_a_half
+    mut types.V two
+    mut types.V shifted
+    mut types.V t33
+    mut types.V t34
+    mut types.V ta
+    mut types.V t37
+    mut types.V t38
+    mut types.V three
+    mut types.V tb
+    mut types.V t43
+    mut types.V t44
+    mut types.V ga
+    mut types.V t47
+    mut list<f32> t48 ← []
+    mut types.V gb
+    mut types.V t53
+    mut list<f32> t54 ← []
+    mut types.V below_two
+    mut types.V t59
+    mut types.V t60
+    mut types.V g
+    mut types.V t63
+    mut types.V t64
+    mut types.V t65
+    mut types.V erfc
+    mut types.V t68
+    mut types.V t69
+    mut types.V magnitude
+    mut types.V t72
+    mut types.V t73
+    mut types.V negated
+    mut types.V t76
+    mut types.V zero
+    mut types.V negative
+    mut types.V t81
+    mut types.V t82
+    mut types.V t84
+    mut types.V t85
+    mut types.V t86
+    mut list<f32> t87 ← []
+    mut list<f32> t88 ← []
+    b ← tupled_args.f0
+    t6 ← cb3_c0
+    ax ← clamp_above(mut b, t6, ((1082130432 ↦ u32) ↦ b32) ↦ f32)
+    t9 ← ax
+    t10 ← ax
+    u ← ir.mul(mut b, t9, t10)
+    t13 ← u
+    neg_u ← ir.neg(mut b, t13)
+    t16 ← ax
+    t17 ← ax
+    t18 ← neg_u
+    u_err ← ir.fma(mut b, t16, t17, t18)
+    t21 ← u_err
+    neg_u_err ← ir.neg(mut b, t21)
+    t24 ← neg_u
+    t26 ← neg_u_err
+    t25 ← t26
+    e ← exp_clamped_df(mut b, t24, t25)
+    one_and_a_half ← ir.fn_f32(mut b, ((1069547520 ↦ u32) ↦ b32) ↦ f32)
+    two ← ir.fn_f32(mut b, ((1073741824 ↦ u32) ↦ b32) ↦ f32)
+    t33 ← ax
+    t34 ← one_and_a_half
+    shifted ← ir.sub(mut b, t33, t34)
+    t37 ← shifted
+    t38 ← two
+    ta ← ir.mul(mut b, t37, t38)
+    three ← ir.fn_f32(mut b, ((1077936128 ↦ u32) ↦ b32) ↦ f32)
+    t43 ← ax
+    t44 ← three
+    tb ← ir.sub(mut b, t43, t44)
+    t47 ← ta
+    t88 ← types.f32_erf_builtin_Builtin()
+    t48 ← t88
+    ga ← horner(mut b, t47, t48)
+    t53 ← tb
+    t87 ← types.Builtin_27()
+    t54 ← t87
+    gb ← horner(mut b, t53, t54)
+    t59 ← ax
+    t60 ← two
+    below_two ← ir.lt(mut b, t59, t60)
+    t63 ← below_two
+    t64 ← ga
+    t65 ← gb
+    g ← ir.select(mut b, t63, t64, t65)
+    t68 ← e
+    t69 ← g
+    erfc ← ir.mul(mut b, t68, t69)
+    t72 ← cb3_c1
+    t73 ← erfc
+    magnitude ← ir.sub(mut b, t72, t73)
+    t76 ← magnitude
+    negated ← ir.neg(mut b, t76)
+    zero ← ir.fn_f32(mut b, ((0 ↦ u32) ↦ b32) ↦ f32)
+    t81 ← cb3_c2
+    t82 ← zero
+    negative ← ir.lt(mut b, t81, t82)
+    t84 ← negative
+    t85 ← negated
+    t86 ← magnitude
+    t0 ← ir.select(mut b, t84, t85, t86)
+    return t0
+}
+
+@ public
+fn guarded__V_erf_cb_42(mut types.Builder l_self, types.V cond, types.V cb3_c0, types.V cb3_c1, types.V cb3_c2) → types.V {
+    mut types.V t0
+    mut types.Ty t6
+    mut types.V t8
+    mut types.Ty left_val
+    mut types.Ty right_val
+    mut bool t12 ← false
+    mut types.AssertKind kind
+    mut types.AssertKind t16
+    mut string ∪ none t21 ← null
+    mut u64 l_at ← 0
+    mut types.V t24
+    mut types.Op t26
+    mut types.V t27
+    mut types.Ty t28
+    mut types.V result
+    mut u32 len ← 0
+    mut types.Result_u32_string t34
+    mut u64 t35 ← 0
+    mut u64 t36 ← 0
+    mut u64 t37 ← 0
+    mut u64 t39 ← 0
+    mut u64 t40 ← 0
+    mut u64 t41 ← 0
+    mut types.Op t44
+    mut types.V t45
+    mut u32 t46 ← 0
+    mut u64 t49 ← 0
+    mut types.Ty t50
+    mut bool t51 ← false
+    for ∞ {
+        t51 ← false
+        t51 ← true
+        t8 ← cond
+        t6 ← ir.ty(l_self, t8)
+        t50 ← types.ir_guarded_Builtin()
+        left_val ← t6
+        right_val ← t50
+        t12 ← ((left_val) ≡ (right_val))
+        if ¬ (t12) {
+            kind ← types.mk_AssertKind_Eq()
+            t16 ← kind
+            t21 ← null
+            panic "runtime panic"
+        }
+        else {
+        }
+        l_at ← l_self.ops.length() ↦ wrapping<u64>
+        t27 ← cond
+        t26 ← types.mk_Op_Guard(t27, 0)
+        t28 ← types.mk_Ty_Bool()
+        t24 ← ir.push(mut l_self, t26, t28)
+        t51 ← false
+        mut types.Tuple1_Builder cb_arg_1 ← types.Tuple1_Builder { f0 ← l_self }
+        result ← cl_42_p3_fn475(cb3_c0, cb3_c1, cb3_c2, mut cb_arg_1)
+        t37 ← l_self.ops.length() ↦ wrapping<u64>
+        t39 ← l_at
+        t40 ← ((t37) - (t39))
+        t36 ← t40
+        t41 ← ((t36) - (1))
+        t35 ← t41
+        if (t35) ≽ 0 and (t35) ≼ 4294967295 {
+            let u32 __tfv ← (t35) ↦ u32 ⊥ 0
+            t34 ← types.mk_Result_u32_string_Ok(__tfv)
+        } else {
+            t34 ← types.mk_Result_u32_string_Err("TryFromIntError")
+        }
+        match t34 {
+            case Ok let __uv { len ← __uv }
+            case Err let __erv {
+                let _ ? ← __erv
+                panic "a short block"
+            }
+        }
+        t45 ← cond
+        t46 ← len
+        t44 ← types.mk_Op_Guard(t45, t46)
+        t49 ← l_at
+        l_self.ops[(t49) ↦ int ⊥ 0] ← t44
+        t0 ← result
+        return t0
+        break
+    }
+    if ¬ (t51) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn erf() → types.Prog {
+    mut types.Prog t0
+    mut types.Builder b
+    mut list<types.Ty> t2 ← []
+    mut types.V x
+    mut types.V abs_x
+    mut types.V t9
+    mut types.V y
+    mut types.V t12
+    mut types.V t13
+    mut types.V q
+    mut types.V t17
+    mut list<f32> t18 ← []
+    mut types.V yq
+    mut types.V t23
+    mut types.V t24
+    mut types.V l_rest
+    mut types.V t27
+    mut types.V t28
+    mut f32 c0_hi ← 0.0
+    mut f32 c0_lo ← 0.0
+    mut types.Tuple2_f32_f32 t31
+    mut types.V c0_hi_2
+    mut f32 t34 ← 0.0
+    mut types.V c0_lo_2
+    mut f32 t37 ← 0.0
+    mut types.V acc
+    mut types.V t40
+    mut types.V t41
+    mut types.V t42
+    mut types.V small
+    mut types.V t45
+    mut types.V t46
+    mut types.V t47
+    mut types.V one
+    mut types.V is_small
+    mut types.V t52
+    mut types.V t53
+    mut types.V not_small
+    mut types.V t56
+    mut types.V large
+    mut types.V t59
+    mut types.V result
+    mut types.V t66
+    mut types.V t67
+    mut types.V t68
+    mut types.V result_2
+    mut types.V t72
+    mut types.V t73
+    mut types.Builder t74
+    mut list<types.V> t75 ← []
+    mut list<types.V> t78 ← []
+    mut types.V t79
+    mut list<f32> t80 ← []
+    mut list<types.Ty> t81 ← []
+    mut bool t82 ← false
+    t82 ← false
+    t81 ← types.f32_erf_Builtin()
+    t2 ← t81
+    t82 ← true
+    b ← ir.new(t2)
+    x ← ir.input(b, 0)
+    t9 ← x
+    abs_x ← ir.abs(mut b, t9)
+    t12 ← x
+    t13 ← x
+    y ← ir.mul(mut b, t12, t13)
+    t17 ← y
+    t80 ← types.Builtin_24()
+    t18 ← t80
+    q ← horner(mut b, t17, t18)
+    t23 ← y
+    t24 ← q
+    yq ← ir.mul(mut b, t23, t24)
+    t27 ← x
+    t28 ← yq
+    l_rest ← ir.mul(mut b, t27, t28)
+    t31 ← two_over_sqrt_pi()
+    c0_hi ← t31.f0
+    c0_lo ← t31.f1
+    t34 ← c0_hi
+    c0_hi_2 ← ir.fn_f32(mut b, t34)
+    t37 ← c0_lo
+    c0_lo_2 ← ir.fn_f32(mut b, t37)
+    t40 ← x
+    t41 ← c0_lo_2
+    t42 ← l_rest
+    acc ← ir.fma(mut b, t40, t41, t42)
+    t45 ← x
+    t46 ← c0_hi_2
+    t47 ← acc
+    small ← ir.fma(mut b, t45, t46, t47)
+    one ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+    t52 ← abs_x
+    t53 ← one
+    is_small ← ir.lt(mut b, t52, t53)
+    t56 ← is_small
+    not_small ← ir.fn_not(mut b, t56)
+    t59 ← not_small
+    large ← guarded__V_erf_cb_42(mut b, t59, abs_x, one, x)
+    t66 ← not_small
+    t67 ← large
+    t68 ← small
+    result ← ir.select(mut b, t66, t67, t68)
+    t72 ← x
+    t73 ← result
+    result_2 ← keep_zero_sign(mut b, t72, t73)
+    t82 ← false
+    t74 ← b
+    t79 ← result_2
+    t78 ← [t79]
+    t75 ← t78
+    t0 ← ir.finish(t74, t75)
+    t82 ← false
+    return t0
+    if ¬ (t82) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn two_over_ln2() → types.Tuple2_f32_f32 {
+    mut types.Tuple2_f32_f32 t0
+    mut f64 l_value ← 0.0
+    mut f32 hi ← 0.0
+    mut f64 t3 ← 0.0
+    mut f32 t4 ← 0.0
+    mut f32 t5 ← 0.0
+    mut f64 t6 ← 0.0
+    mut f64 t7 ← 0.0
+    mut f64 t8 ← 0.0
+    mut f32 t9 ← 0.0
+    l_value ← ((((4611686018427387904 ↦ u64) ↦ b64) ↦ f64) ÷ (types.LN_2()))
+    t3 ← l_value
+    hi ← (t3) ↦ f32
+    t4 ← hi
+    t7 ← l_value
+    t9 ← hi
+    t8 ← (t9) ↦ f64
+    t6 ← ((t7) - (t8))
+    t5 ← (t6) ↦ f32
+    t0 ← types.Tuple2_f32_f32 { f0 ← t4, f1 ← t5 }
+    return t0
+}
+
+@ public
+fn one_third() → types.Tuple2_f32_f32 {
+    mut types.Tuple2_f32_f32 t0
+    mut f32 hi ← 0.0
+    mut f64 l_value ← 0.0
+    mut f32 t3 ← 0.0
+    mut f32 t4 ← 0.0
+    mut f64 t5 ← 0.0
+    mut f64 t6 ← 0.0
+    mut f64 t7 ← 0.0
+    mut f32 t8 ← 0.0
+    hi ← ((((1065353216 ↦ u32) ↦ b32) ↦ f32) ÷ (((1077936128 ↦ u32) ↦ b32) ↦ f32))
+    l_value ← ((((4607182418800017408 ↦ u64) ↦ b64) ↦ f64) ÷ (((4613937818241073152 ↦ u64) ↦ b64) ↦ f64))
+    t3 ← hi
+    t6 ← l_value
+    t8 ← hi
+    t7 ← (t8) ↦ f64
+    t5 ← ((t6) - (t7))
+    t4 ← (t5) ↦ f32
+    t0 ← types.Tuple2_f32_f32 { f0 ← t3, f1 ← t4 }
+    return t0
+}
+
+@ public
+fn log2_df(mut types.Builder b, types.V x) → types.Tuple2_V_V {
+    mut types.Tuple2_V_V t0
+    mut types.LogParts parts
+    mut types.V t5
+    mut types.V two
+    mut types.V one
+    mut types.V d
+    mut types.V d_lo
+    mut types.Tuple2_V_V t12
+    mut types.V t14
+    mut types.V t15
+    mut types.V s_hi
+    mut types.V t18
+    mut types.V t19
+    mut types.V neg_s_hi
+    mut types.V t22
+    mut types.V rem
+    mut types.V t25
+    mut types.V t26
+    mut types.V t27
+    mut types.V rem_2
+    mut types.V t30
+    mut types.V t31
+    mut types.V t32
+    mut types.V rcp
+    mut types.V t35
+    mut types.V t36
+    mut types.V s_lo
+    mut types.V t39
+    mut types.V t40
+    mut f32 k_hi ← 0.0
+    mut f32 k_lo ← 0.0
+    mut types.Tuple2_f32_f32 t43
+    mut types.V k_hi_2
+    mut f32 t46 ← 0.0
+    mut types.V k_lo_2
+    mut f32 t49 ← 0.0
+    mut types.V u_hi
+    mut types.V t52
+    mut types.V t53
+    mut types.V neg_u_hi
+    mut types.V t56
+    mut types.V u_err
+    mut types.V t59
+    mut types.V t60
+    mut types.V t61
+    mut types.V u_klo
+    mut types.V t64
+    mut types.V t65
+    mut types.V u_slo
+    mut types.V t68
+    mut types.V t69
+    mut types.V u_lo
+    mut types.V t72
+    mut types.V t73
+    mut types.V u_lo_2
+    mut types.V t76
+    mut types.V t77
+    mut types.V z_hi
+    mut types.V t80
+    mut types.V t81
+    mut types.V neg_z_hi
+    mut types.V t84
+    mut types.V z_err
+    mut types.V t87
+    mut types.V t88
+    mut types.V t89
+    mut types.V cross
+    mut types.V t92
+    mut types.V t93
+    mut types.V cross2
+    mut types.V t96
+    mut types.V t97
+    mut types.V z_lo
+    mut types.V t100
+    mut types.V t101
+    mut types.V q_hi
+    mut types.V t104
+    mut types.V t105
+    mut types.V neg_q_hi
+    mut types.V t108
+    mut types.V q_err
+    mut types.V t111
+    mut types.V t112
+    mut types.V t113
+    mut types.V q_ulo
+    mut types.V t116
+    mut types.V t117
+    mut types.V q_zlo
+    mut types.V t120
+    mut types.V t121
+    mut types.V q_lo
+    mut types.V t124
+    mut types.V t125
+    mut types.V q_lo_2
+    mut types.V t128
+    mut types.V t129
+    mut f32 c_hi ← 0.0
+    mut f32 c_lo ← 0.0
+    mut types.Tuple2_f32_f32 t132
+    mut types.V c_hi_2
+    mut f32 t135 ← 0.0
+    mut types.V c_lo_2
+    mut f32 t138 ← 0.0
+    mut types.V t_hi
+    mut types.V t141
+    mut types.V t142
+    mut types.V neg_t_hi
+    mut types.V t145
+    mut types.V t_err
+    mut types.V t148
+    mut types.V t149
+    mut types.V t150
+    mut types.V t_qlo
+    mut types.V t153
+    mut types.V t154
+    mut types.V t_clo
+    mut types.V t157
+    mut types.V t158
+    mut types.V t_lo
+    mut types.V t161
+    mut types.V t162
+    mut types.V t_lo_2
+    mut types.V t165
+    mut types.V t166
+    mut types.V zz
+    mut types.V t169
+    mut types.V t170
+    mut types.V neg_zz
+    mut types.V t173
+    mut types.V zz_err
+    mut types.V t176
+    mut types.V t177
+    mut types.V t178
+    mut types.V z_cross
+    mut types.V t181
+    mut types.V t182
+    mut types.V z_cross_2
+    mut types.V t185
+    mut types.V t186
+    mut types.V zz_err_2
+    mut types.V t189
+    mut types.V t190
+    mut types.V v
+    mut types.V t193
+    mut list<f32> t194 ← []
+    mut types.V w0_hi
+    mut types.V t199
+    mut types.V t200
+    mut types.V neg_w0_hi
+    mut types.V t203
+    mut types.V w0_err
+    mut types.V t206
+    mut types.V t207
+    mut types.V t208
+    mut types.V w0_zerr
+    mut types.V t211
+    mut types.V t212
+    mut types.V w0_lo
+    mut types.V t215
+    mut types.V t216
+    mut types.V w_hi
+    mut types.V t219
+    mut types.V t220
+    mut types.V neg_w_hi
+    mut types.V t223
+    mut types.V w_err
+    mut types.V t226
+    mut types.V t227
+    mut types.V t228
+    mut types.V w_u_lo
+    mut types.V t231
+    mut types.V t232
+    mut types.V w_zv_lo
+    mut types.V t235
+    mut types.V t236
+    mut types.V w_lo
+    mut types.V t239
+    mut types.V t240
+    mut types.V w_lo_2
+    mut types.V t243
+    mut types.V t244
+    mut types.V a_hi
+    mut types.V a_err
+    mut types.Tuple2_V_V t247
+    mut types.V t249
+    mut types.V t250
+    mut types.V frac
+    mut types.V frac_err
+    mut types.Tuple2_V_V t253
+    mut types.V t255
+    mut types.V t256
+    mut types.V low
+    mut types.V t259
+    mut types.V t260
+    mut types.V low_2
+    mut types.V t263
+    mut types.V t264
+    mut types.V low_3
+    mut types.V t267
+    mut types.V t268
+    mut types.V low_4
+    mut types.V t271
+    mut types.V t272
+    mut types.V hi
+    mut types.V n_err
+    mut types.Tuple2_V_V t275
+    mut types.V t277
+    mut types.V t278
+    mut types.V lo
+    mut types.V t281
+    mut types.V t282
+    mut types.V t283
+    mut types.V t284
+    mut list<f32> t285 ← []
+    t5 ← x
+    parts ← log_parts(mut b, t5)
+    two ← ir.fn_f32(mut b, ((1073741824 ↦ u32) ↦ b32) ↦ f32)
+    one ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+    t14 ← two
+    t15 ← parts.f
+    t12 ← fast_two_sum(mut b, t14, t15)
+    d ← t12.f0
+    d_lo ← t12.f1
+    t18 ← parts.f
+    t19 ← d
+    s_hi ← ir.div(mut b, t18, t19)
+    t22 ← s_hi
+    neg_s_hi ← ir.neg(mut b, t22)
+    t25 ← neg_s_hi
+    t26 ← d
+    t27 ← parts.f
+    rem ← ir.fma(mut b, t25, t26, t27)
+    t30 ← neg_s_hi
+    t31 ← d_lo
+    t32 ← rem
+    rem_2 ← ir.fma(mut b, t30, t31, t32)
+    t35 ← one
+    t36 ← d
+    rcp ← ir.div(mut b, t35, t36)
+    t39 ← rem_2
+    t40 ← rcp
+    s_lo ← ir.mul(mut b, t39, t40)
+    t43 ← two_over_ln2()
+    k_hi ← t43.f0
+    k_lo ← t43.f1
+    t46 ← k_hi
+    k_hi_2 ← ir.fn_f32(mut b, t46)
+    t49 ← k_lo
+    k_lo_2 ← ir.fn_f32(mut b, t49)
+    t52 ← s_hi
+    t53 ← k_hi_2
+    u_hi ← ir.mul(mut b, t52, t53)
+    t56 ← u_hi
+    neg_u_hi ← ir.neg(mut b, t56)
+    t59 ← s_hi
+    t60 ← k_hi_2
+    t61 ← neg_u_hi
+    u_err ← ir.fma(mut b, t59, t60, t61)
+    t64 ← k_lo_2
+    t65 ← s_hi
+    u_klo ← ir.mul(mut b, t64, t65)
+    t68 ← k_hi_2
+    t69 ← s_lo
+    u_slo ← ir.mul(mut b, t68, t69)
+    t72 ← u_err
+    t73 ← u_klo
+    u_lo ← ir.add(mut b, t72, t73)
+    t76 ← u_lo
+    t77 ← u_slo
+    u_lo_2 ← ir.add(mut b, t76, t77)
+    t80 ← s_hi
+    t81 ← s_hi
+    z_hi ← ir.mul(mut b, t80, t81)
+    t84 ← z_hi
+    neg_z_hi ← ir.neg(mut b, t84)
+    t87 ← s_hi
+    t88 ← s_hi
+    t89 ← neg_z_hi
+    z_err ← ir.fma(mut b, t87, t88, t89)
+    t92 ← s_hi
+    t93 ← s_lo
+    cross ← ir.mul(mut b, t92, t93)
+    t96 ← cross
+    t97 ← cross
+    cross2 ← ir.add(mut b, t96, t97)
+    t100 ← z_err
+    t101 ← cross2
+    z_lo ← ir.add(mut b, t100, t101)
+    t104 ← u_hi
+    t105 ← z_hi
+    q_hi ← ir.mul(mut b, t104, t105)
+    t108 ← q_hi
+    neg_q_hi ← ir.neg(mut b, t108)
+    t111 ← u_hi
+    t112 ← z_hi
+    t113 ← neg_q_hi
+    q_err ← ir.fma(mut b, t111, t112, t113)
+    t116 ← u_lo_2
+    t117 ← z_hi
+    q_ulo ← ir.mul(mut b, t116, t117)
+    t120 ← u_hi
+    t121 ← z_lo
+    q_zlo ← ir.mul(mut b, t120, t121)
+    t124 ← q_err
+    t125 ← q_ulo
+    q_lo ← ir.add(mut b, t124, t125)
+    t128 ← q_lo
+    t129 ← q_zlo
+    q_lo_2 ← ir.add(mut b, t128, t129)
+    t132 ← one_third()
+    c_hi ← t132.f0
+    c_lo ← t132.f1
+    t135 ← c_hi
+    c_hi_2 ← ir.fn_f32(mut b, t135)
+    t138 ← c_lo
+    c_lo_2 ← ir.fn_f32(mut b, t138)
+    t141 ← q_hi
+    t142 ← c_hi_2
+    t_hi ← ir.mul(mut b, t141, t142)
+    t145 ← t_hi
+    neg_t_hi ← ir.neg(mut b, t145)
+    t148 ← q_hi
+    t149 ← c_hi_2
+    t150 ← neg_t_hi
+    t_err ← ir.fma(mut b, t148, t149, t150)
+    t153 ← q_lo_2
+    t154 ← c_hi_2
+    t_qlo ← ir.mul(mut b, t153, t154)
+    t157 ← q_hi
+    t158 ← c_lo_2
+    t_clo ← ir.mul(mut b, t157, t158)
+    t161 ← t_err
+    t162 ← t_qlo
+    t_lo ← ir.add(mut b, t161, t162)
+    t165 ← t_lo
+    t166 ← t_clo
+    t_lo_2 ← ir.add(mut b, t165, t166)
+    t169 ← z_hi
+    t170 ← z_hi
+    zz ← ir.mul(mut b, t169, t170)
+    t173 ← zz
+    neg_zz ← ir.neg(mut b, t173)
+    t176 ← z_hi
+    t177 ← z_hi
+    t178 ← neg_zz
+    zz_err ← ir.fma(mut b, t176, t177, t178)
+    t181 ← z_hi
+    t182 ← z_lo
+    z_cross ← ir.mul(mut b, t181, t182)
+    t185 ← z_cross
+    t186 ← z_cross
+    z_cross_2 ← ir.add(mut b, t185, t186)
+    t189 ← zz_err
+    t190 ← z_cross_2
+    zz_err_2 ← ir.add(mut b, t189, t190)
+    t193 ← z_hi
+    t285 ← types.f32_log2_df_Builtin()
+    t194 ← t285
+    v ← horner(mut b, t193, t194)
+    t199 ← zz
+    t200 ← v
+    w0_hi ← ir.mul(mut b, t199, t200)
+    t203 ← w0_hi
+    neg_w0_hi ← ir.neg(mut b, t203)
+    t206 ← zz
+    t207 ← v
+    t208 ← neg_w0_hi
+    w0_err ← ir.fma(mut b, t206, t207, t208)
+    t211 ← zz_err_2
+    t212 ← v
+    w0_zerr ← ir.mul(mut b, t211, t212)
+    t215 ← w0_err
+    t216 ← w0_zerr
+    w0_lo ← ir.add(mut b, t215, t216)
+    t219 ← w0_hi
+    t220 ← u_hi
+    w_hi ← ir.mul(mut b, t219, t220)
+    t223 ← w_hi
+    neg_w_hi ← ir.neg(mut b, t223)
+    t226 ← w0_hi
+    t227 ← u_hi
+    t228 ← neg_w_hi
+    w_err ← ir.fma(mut b, t226, t227, t228)
+    t231 ← w0_hi
+    t232 ← u_lo_2
+    w_u_lo ← ir.mul(mut b, t231, t232)
+    t235 ← w0_lo
+    t236 ← u_hi
+    w_zv_lo ← ir.mul(mut b, t235, t236)
+    t239 ← w_err
+    t240 ← w_u_lo
+    w_lo ← ir.add(mut b, t239, t240)
+    t243 ← w_lo
+    t244 ← w_zv_lo
+    w_lo_2 ← ir.add(mut b, t243, t244)
+    t249 ← u_hi
+    t250 ← t_hi
+    t247 ← fast_two_sum(mut b, t249, t250)
+    a_hi ← t247.f0
+    a_err ← t247.f1
+    t255 ← a_hi
+    t256 ← w_hi
+    t253 ← fast_two_sum(mut b, t255, t256)
+    frac ← t253.f0
+    frac_err ← t253.f1
+    t259 ← u_lo_2
+    t260 ← t_lo_2
+    low ← ir.add(mut b, t259, t260)
+    t263 ← low
+    t264 ← w_lo_2
+    low_2 ← ir.add(mut b, t263, t264)
+    t267 ← low_2
+    t268 ← a_err
+    low_3 ← ir.add(mut b, t267, t268)
+    t271 ← low_3
+    t272 ← frac_err
+    low_4 ← ir.add(mut b, t271, t272)
+    t277 ← parts.n
+    t278 ← frac
+    t275 ← fast_two_sum(mut b, t277, t278)
+    hi ← t275.f0
+    n_err ← t275.f1
+    t281 ← n_err
+    t282 ← low_4
+    lo ← ir.add(mut b, t281, t282)
+    t283 ← hi
+    t284 ← lo
+    t0 ← types.Tuple2_V_V { f0 ← t283, f1 ← t284 }
+    return t0
+}
+
+@ public
+fn pow() → types.Prog {
+    mut types.Prog t0
+    mut types.Builder b
+    mut list<types.Ty> t2 ← []
+    mut types.V x
+    mut types.V y
+    mut types.Tuple2_V_V t7
+    mut types.V t8
+    mut types.V t10
+    mut types.V abs_x
+    mut types.V t14
+    mut types.V log2_hi
+    mut types.V log2_lo
+    mut types.Tuple2_V_V t17
+    mut types.V t20
+    mut types.V p_raw
+    mut types.V t23
+    mut types.V t24
+    mut types.V hi_bound
+    mut types.V lo_bound
+    mut types.V over
+    mut types.V t31
+    mut types.V t32
+    mut types.V under
+    mut types.V t35
+    mut types.V t36
+    mut types.V p_hi
+    mut types.V t39
+    mut types.V t40
+    mut types.V t41
+    mut types.V p_hi_2
+    mut types.V t44
+    mut types.V t45
+    mut types.V t46
+    mut types.V neg_p_raw
+    mut types.V t49
+    mut types.V p_err
+    mut types.V t52
+    mut types.V t53
+    mut types.V t54
+    mut types.V p_ylo
+    mut types.V t57
+    mut types.V t58
+    mut types.V p_lo
+    mut types.V t61
+    mut types.V t62
+    mut types.V clamped
+    mut types.V t65
+    mut types.V t66
+    mut types.V zero
+    mut types.V p_lo_2
+    mut types.V t71
+    mut types.V t72
+    mut types.V t73
+    mut types.V k
+    mut types.V t76
+    mut types.V r
+    mut types.V t79
+    mut types.V t80
+    mut types.V r_2
+    mut types.V t83
+    mut types.V t84
+    mut types.V a
+    mut types.V t88
+    mut list<f32> t89 ← []
+    mut types.V one
+    mut types.V p
+    mut types.V t96
+    mut types.V t97
+    mut types.V t98
+    mut types.V ki
+    mut types.V t101
+    mut types.Ty t102
+    mut types.V magnitude
+    mut types.V t106
+    mut types.V t107
+    mut types.V zero_2
+    mut types.V one_2
+    mut types.V l_half
+    mut types.V l_inf
+    mut types.V nan
+    mut types.V rounded
+    mut types.V t120
+    mut types.V y_int
+    mut types.V t123
+    mut types.V t124
+    mut types.V half_y
+    mut types.V t127
+    mut types.V t128
+    mut types.V half_rounded
+    mut types.V t131
+    mut types.V half_int
+    mut types.V t134
+    mut types.V t135
+    mut types.V not_half_int
+    mut types.V t138
+    mut types.V y_odd
+    mut types.V t141
+    mut types.V t142
+    mut types.V x_bits
+    mut types.V t145
+    mut types.Ty t146
+    mut types.V sign_bit
+    mut types.V sign
+    mut types.V t151
+    mut types.V t152
+    mut types.V zero_bits
+    mut types.V x_negative
+    mut types.V t157
+    mut types.V t158
+    mut types.V flip
+    mut types.V t161
+    mut types.V t162
+    mut types.V negated
+    mut types.V t165
+    mut types.V result
+    mut types.V t168
+    mut types.V t169
+    mut types.V t170
+    mut types.V x_below
+    mut types.V t173
+    mut types.V t174
+    mut types.V not_int
+    mut types.V t177
+    mut types.V bad
+    mut types.V t180
+    mut types.V t181
+    mut types.V result_2
+    mut types.V t184
+    mut types.V t185
+    mut types.V t186
+    mut types.V x_zero
+    mut types.V t189
+    mut types.V t190
+    mut types.V y_below
+    mut types.V t193
+    mut types.V t194
+    mut types.V zero_magnitude
+    mut types.V t197
+    mut types.V t198
+    mut types.V t199
+    mut types.V zero_negated
+    mut types.V t202
+    mut types.V zero_result
+    mut types.V t205
+    mut types.V t206
+    mut types.V t207
+    mut types.V result_3
+    mut types.V t210
+    mut types.V t211
+    mut types.V t212
+    mut types.V x_inf
+    mut types.V t215
+    mut types.V t216
+    mut types.V inf_magnitude
+    mut types.V t219
+    mut types.V t220
+    mut types.V t221
+    mut types.V inf_negated
+    mut types.V t224
+    mut types.V inf_result
+    mut types.V t227
+    mut types.V t228
+    mut types.V t229
+    mut types.V result_4
+    mut types.V t232
+    mut types.V t233
+    mut types.V t234
+    mut types.V x_nan
+    mut types.V t237
+    mut types.V t238
+    mut types.V y_nan
+    mut types.V t241
+    mut types.V t242
+    mut types.V any_nan
+    mut types.V t245
+    mut types.V t246
+    mut types.V result_5
+    mut types.V t249
+    mut types.V t250
+    mut types.V t251
+    mut types.V abs_y
+    mut types.V t254
+    mut types.V y_inf
+    mut types.V t257
+    mut types.V t258
+    mut types.V x_one
+    mut types.V t261
+    mut types.V t262
+    mut types.V one_inf
+    mut types.V t265
+    mut types.V t266
+    mut types.V result_6
+    mut types.V t269
+    mut types.V t270
+    mut types.V t271
+    mut types.V y_zero
+    mut types.V t274
+    mut types.V t275
+    mut types.V result_7
+    mut types.V t278
+    mut types.V t279
+    mut types.V t280
+    mut types.V x_is_one
+    mut types.V t283
+    mut types.V t284
+    mut types.V result_8
+    mut types.V t287
+    mut types.V t288
+    mut types.V t289
+    mut types.Builder t290
+    mut list<types.V> t291 ← []
+    mut list<types.V> t294 ← []
+    mut types.V t295
+    mut list<f32> t296 ← []
+    mut list<types.Ty> t297 ← []
+    mut bool t298 ← false
+    t298 ← false
+    t297 ← types.f32_pow_Builtin()
+    t2 ← t297
+    t298 ← true
+    b ← ir.new(t2)
+    t8 ← ir.input(b, 0)
+    t10 ← ir.input(b, 1)
+    t7 ← types.Tuple2_V_V { f0 ← t8, f1 ← t10 }
+    x ← t7.f0
+    y ← t7.f1
+    t14 ← x
+    abs_x ← ir.abs(mut b, t14)
+    t20 ← abs_x
+    t17 ← log2_df(mut b, t20)
+    log2_hi ← t17.f0
+    log2_lo ← t17.f1
+    t23 ← y
+    t24 ← log2_hi
+    p_raw ← ir.mul(mut b, t23, t24)
+    hi_bound ← ir.fn_f32(mut b, ((1124204544 ↦ u32) ↦ b32) ↦ f32)
+    lo_bound ← ir.fn_f32(mut b, ((3273654272 ↦ u32) ↦ b32) ↦ f32)
+    t31 ← p_raw
+    t32 ← hi_bound
+    over ← ir.gt(mut b, t31, t32)
+    t35 ← p_raw
+    t36 ← lo_bound
+    under ← ir.lt(mut b, t35, t36)
+    t39 ← over
+    t40 ← hi_bound
+    t41 ← p_raw
+    p_hi ← ir.select(mut b, t39, t40, t41)
+    t44 ← under
+    t45 ← lo_bound
+    t46 ← p_hi
+    p_hi_2 ← ir.select(mut b, t44, t45, t46)
+    t49 ← p_raw
+    neg_p_raw ← ir.neg(mut b, t49)
+    t52 ← y
+    t53 ← log2_hi
+    t54 ← neg_p_raw
+    p_err ← ir.fma(mut b, t52, t53, t54)
+    t57 ← y
+    t58 ← log2_lo
+    p_ylo ← ir.mul(mut b, t57, t58)
+    t61 ← p_err
+    t62 ← p_ylo
+    p_lo ← ir.add(mut b, t61, t62)
+    t65 ← over
+    t66 ← under
+    clamped ← ir.fn_or(mut b, t65, t66)
+    zero ← ir.fn_f32(mut b, ((0 ↦ u32) ↦ b32) ↦ f32)
+    t71 ← clamped
+    t72 ← zero
+    t73 ← p_lo
+    p_lo_2 ← ir.select(mut b, t71, t72, t73)
+    t76 ← p_hi_2
+    k ← ir.round_even(mut b, t76)
+    t79 ← p_hi_2
+    t80 ← k
+    r ← ir.sub(mut b, t79, t80)
+    t83 ← r
+    t84 ← p_lo_2
+    r_2 ← ir.add(mut b, t83, t84)
+    t88 ← r_2
+    t296 ← types.Builtin_30()
+    t89 ← t296
+    a ← horner(mut b, t88, t89)
+    one ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+    t96 ← r_2
+    t97 ← a
+    t98 ← one
+    p ← ir.fma(mut b, t96, t97, t98)
+    t101 ← k
+    t102 ← types.mk_Ty_I32()
+    ki ← ir.convert(mut b, t101, t102)
+    t106 ← p
+    t107 ← ki
+    magnitude ← scale(mut b, t106, t107)
+    zero_2 ← ir.fn_f32(mut b, ((0 ↦ u32) ↦ b32) ↦ f32)
+    one_2 ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+    l_half ← ir.fn_f32(mut b, ((1056964608 ↦ u32) ↦ b32) ↦ f32)
+    l_inf ← ir.fn_f32(mut b, types.INFINITY())
+    nan ← ir.f32_bits(mut b, 2143289344)
+    t120 ← y
+    rounded ← ir.round_even(mut b, t120)
+    t123 ← rounded
+    t124 ← y
+    y_int ← ir.eq(mut b, t123, t124)
+    t127 ← y
+    t128 ← l_half
+    half_y ← ir.mul(mut b, t127, t128)
+    t131 ← half_y
+    half_rounded ← ir.round_even(mut b, t131)
+    t134 ← half_rounded
+    t135 ← half_y
+    half_int ← ir.eq(mut b, t134, t135)
+    t138 ← half_int
+    not_half_int ← ir.fn_not(mut b, t138)
+    t141 ← y_int
+    t142 ← not_half_int
+    y_odd ← ir.fn_and(mut b, t141, t142)
+    t145 ← x
+    t146 ← types.mk_Ty_U32()
+    x_bits ← ir.bitcast(mut b, t145, t146)
+    sign_bit ← ir.fn_u32(mut b, 2147483648)
+    t151 ← x_bits
+    t152 ← sign_bit
+    sign ← ir.fn_and(mut b, t151, t152)
+    zero_bits ← ir.fn_u32(mut b, 0)
+    t157 ← sign
+    t158 ← zero_bits
+    x_negative ← ir.ne(mut b, t157, t158)
+    t161 ← x_negative
+    t162 ← y_odd
+    flip ← ir.fn_and(mut b, t161, t162)
+    t165 ← magnitude
+    negated ← ir.neg(mut b, t165)
+    t168 ← flip
+    t169 ← negated
+    t170 ← magnitude
+    result ← ir.select(mut b, t168, t169, t170)
+    t173 ← x
+    t174 ← zero_2
+    x_below ← ir.lt(mut b, t173, t174)
+    t177 ← y_int
+    not_int ← ir.fn_not(mut b, t177)
+    t180 ← x_below
+    t181 ← not_int
+    bad ← ir.fn_and(mut b, t180, t181)
+    t184 ← bad
+    t185 ← nan
+    t186 ← result
+    result_2 ← ir.select(mut b, t184, t185, t186)
+    t189 ← abs_x
+    t190 ← zero_2
+    x_zero ← ir.eq(mut b, t189, t190)
+    t193 ← y
+    t194 ← zero_2
+    y_below ← ir.lt(mut b, t193, t194)
+    t197 ← y_below
+    t198 ← l_inf
+    t199 ← zero_2
+    zero_magnitude ← ir.select(mut b, t197, t198, t199)
+    t202 ← zero_magnitude
+    zero_negated ← ir.neg(mut b, t202)
+    t205 ← flip
+    t206 ← zero_negated
+    t207 ← zero_magnitude
+    zero_result ← ir.select(mut b, t205, t206, t207)
+    t210 ← x_zero
+    t211 ← zero_result
+    t212 ← result_2
+    result_3 ← ir.select(mut b, t210, t211, t212)
+    t215 ← abs_x
+    t216 ← l_inf
+    x_inf ← ir.eq(mut b, t215, t216)
+    t219 ← y_below
+    t220 ← zero_2
+    t221 ← l_inf
+    inf_magnitude ← ir.select(mut b, t219, t220, t221)
+    t224 ← inf_magnitude
+    inf_negated ← ir.neg(mut b, t224)
+    t227 ← flip
+    t228 ← inf_negated
+    t229 ← inf_magnitude
+    inf_result ← ir.select(mut b, t227, t228, t229)
+    t232 ← x_inf
+    t233 ← inf_result
+    t234 ← result_3
+    result_4 ← ir.select(mut b, t232, t233, t234)
+    t237 ← x
+    t238 ← x
+    x_nan ← ir.ne(mut b, t237, t238)
+    t241 ← y
+    t242 ← y
+    y_nan ← ir.ne(mut b, t241, t242)
+    t245 ← x_nan
+    t246 ← y_nan
+    any_nan ← ir.fn_or(mut b, t245, t246)
+    t249 ← any_nan
+    t250 ← nan
+    t251 ← result_4
+    result_5 ← ir.select(mut b, t249, t250, t251)
+    t254 ← y
+    abs_y ← ir.abs(mut b, t254)
+    t257 ← abs_y
+    t258 ← l_inf
+    y_inf ← ir.eq(mut b, t257, t258)
+    t261 ← abs_x
+    t262 ← one_2
+    x_one ← ir.eq(mut b, t261, t262)
+    t265 ← x_one
+    t266 ← y_inf
+    one_inf ← ir.fn_and(mut b, t265, t266)
+    t269 ← one_inf
+    t270 ← one_2
+    t271 ← result_5
+    result_6 ← ir.select(mut b, t269, t270, t271)
+    t274 ← y
+    t275 ← zero_2
+    y_zero ← ir.eq(mut b, t274, t275)
+    t278 ← y_zero
+    t279 ← one_2
+    t280 ← result_6
+    result_7 ← ir.select(mut b, t278, t279, t280)
+    t283 ← x
+    t284 ← one_2
+    x_is_one ← ir.eq(mut b, t283, t284)
+    t287 ← x_is_one
+    t288 ← one_2
+    t289 ← result_7
+    result_8 ← ir.select(mut b, t287, t288, t289)
+    t298 ← false
+    t290 ← b
+    t295 ← result_8
+    t294 ← [t295]
+    t291 ← t294
+    t0 ← ir.finish(t290, t291)
+    t298 ← false
+    return t0
+    if ¬ (t298) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn rsqrt() → types.Prog {
+    mut types.Prog t0
+    mut types.Builder b
+    mut list<types.Ty> t2 ← []
+    mut types.V x
+    mut types.V root
+    mut types.V t9
+    mut types.V one
+    mut types.V result
+    mut types.V t14
+    mut types.V t15
+    mut types.Builder t16
+    mut list<types.V> t17 ← []
+    mut list<types.V> t20 ← []
+    mut types.V t21
+    mut list<types.Ty> t22 ← []
+    mut bool t23 ← false
+    t23 ← false
+    t22 ← types.f32_rsqrt_Builtin()
+    t2 ← t22
+    t23 ← true
+    b ← ir.new(t2)
+    x ← ir.input(b, 0)
+    t9 ← x
+    root ← ir.sqrt(mut b, t9)
+    one ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+    t14 ← one
+    t15 ← root
+    result ← ir.div(mut b, t14, t15)
+    t23 ← false
+    t16 ← b
+    t21 ← result
+    t20 ← [t21]
+    t17 ← t20
+    t0 ← ir.finish(t16, t17)
+    t23 ← false
+    return t0
+    if ¬ (t23) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn pio2_hi_lo() → types.Tuple2_f32_f32 {
+    mut types.Tuple2_f32_f32 t0
+    mut f64 l_value ← 0.0
+    mut f32 hi ← 0.0
+    mut f64 t3 ← 0.0
+    mut f32 t4 ← 0.0
+    mut f32 t5 ← 0.0
+    mut f64 t6 ← 0.0
+    mut f64 t7 ← 0.0
+    mut f64 t8 ← 0.0
+    mut f32 t9 ← 0.0
+    l_value ← types.FRAC_PI_2()
+    t3 ← l_value
+    hi ← (t3) ↦ f32
+    t4 ← hi
+    t7 ← l_value
+    t9 ← hi
+    t8 ← (t9) ↦ f64
+    t6 ← ((t7) - (t8))
+    t5 ← (t6) ↦ f32
+    t0 ← types.Tuple2_f32_f32 { f0 ← t4, f1 ← t5 }
+    return t0
+}
+
+@ public
+fn pi_hi_lo() → types.Tuple2_f32_f32 {
+    mut types.Tuple2_f32_f32 t0
+    mut f64 l_value ← 0.0
+    mut f32 hi ← 0.0
+    mut f64 t3 ← 0.0
+    mut f32 t4 ← 0.0
+    mut f32 t5 ← 0.0
+    mut f64 t6 ← 0.0
+    mut f64 t7 ← 0.0
+    mut f64 t8 ← 0.0
+    mut f32 t9 ← 0.0
+    l_value ← types.PI()
+    t3 ← l_value
+    hi ← (t3) ↦ f32
+    t4 ← hi
+    t7 ← l_value
+    t9 ← hi
+    t8 ← (t9) ↦ f64
+    t6 ← ((t7) - (t8))
+    t5 ← (t6) ↦ f32
+    t0 ← types.Tuple2_f32_f32 { f0 ← t4, f1 ← t5 }
+    return t0
+}
+
+@ public
+fn atan2() → types.Prog {
+    mut types.Prog t0
+    mut types.Builder b
+    mut list<types.Ty> t2 ← []
+    mut types.V y
+    mut types.V x
+    mut types.Tuple2_V_V t7
+    mut types.V t8
+    mut types.V t10
+    mut types.V ay
+    mut types.V t14
+    mut types.V ax
+    mut types.V t17
+    mut types.V swap
+    mut types.V t20
+    mut types.V t21
+    mut types.V larger
+    mut types.V t24
+    mut types.V t25
+    mut types.V t26
+    mut types.V smaller
+    mut types.V t29
+    mut types.V t30
+    mut types.V t31
+    mut types.V zero
+    mut types.V one
+    mut types.V l_ratio
+    mut types.V t38
+    mut types.V t39
+    mut types.V equal
+    mut types.V t42
+    mut types.V t43
+    mut types.V larger_zero
+    mut types.V t46
+    mut types.V t47
+    mut types.V tie
+    mut types.V t50
+    mut types.V t51
+    mut types.V t52
+    mut types.V t
+    mut types.V t55
+    mut types.V t56
+    mut types.V t57
+    mut types.V large_bits
+    mut types.V t60
+    mut types.Ty t61
+    mut types.V exponent_mask
+    mut types.V exponent
+    mut types.V t66
+    mut types.V t67
+    mut types.V scale_base
+    mut types.V scale_bits
+    mut types.V t72
+    mut types.V t73
+    mut types.V scale
+    mut types.V t76
+    mut types.Ty t77
+    mut types.V nl
+    mut types.V t80
+    mut types.V t81
+    mut types.V ns
+    mut types.V t84
+    mut types.V t85
+    mut types.V nt
+    mut types.V t88
+    mut types.V remainder
+    mut types.V t91
+    mut types.V t92
+    mut types.V t93
+    mut types.V nl_bits
+    mut types.V t96
+    mut types.Ty t97
+    mut types.V magic
+    mut types.V inv_bits
+    mut types.V t102
+    mut types.V t103
+    mut types.V inv
+    mut types.V t106
+    mut types.Ty t107
+    mut types.V neg_nl
+    mut types.V t110
+    mut list<i32> t111
+    mut list<i32> t112
+    mut list<i32> iter
+    mut i32 ∪ none t114 ← null
+    mut list<i32> t115
+    mut list<i32> t116
+    mut types.V err
+    mut types.V t119
+    mut types.V t120
+    mut types.V t121
+    mut types.V t122
+    mut types.V t124
+    mut types.V t125
+    mut types.V t126
+    mut types.V t_err
+    mut types.V t129
+    mut types.V t130
+    mut types.V l_min
+    mut types.V l_max
+    mut f32 t135 ← 0.0
+    mut types.V normal
+    mut types.V t138
+    mut types.V t139
+    mut types.V bounded
+    mut types.V t142
+    mut types.V t143
+    mut types.V valid
+    mut types.V t146
+    mut types.V t147
+    mut types.V correction_min
+    mut types.V large_ratio
+    mut types.V t152
+    mut types.V t153
+    mut types.V valid_2
+    mut types.V t156
+    mut types.V t157
+    mut types.V t_err_2
+    mut types.V t160
+    mut types.V t161
+    mut types.V t162
+    mut types.V z
+    mut types.V t165
+    mut types.V t166
+    mut types.V neg_z
+    mut types.V t169
+    mut types.V z_err
+    mut types.V t172
+    mut types.V t173
+    mut types.V t174
+    mut f32 last_hi ← 0.0
+    mut f32 last_lo ← 0.0
+    mut list<types.Tuple2_f32_f32> t177 ← []
+    mut u64 t178 ← 0
+    mut u64 t179 ← 0
+    mut list<types.Tuple2_f32_f32> t180 ← []
+    mut u64 t182 ← 0
+    mut types.V ph
+    mut f32 t185 ← 0.0
+    mut types.V pl
+    mut f32 t188 ← 0.0
+    mut list<u64> t195
+    mut u64 t196 ← 0
+    mut u64 t197 ← 0
+    mut list<types.Tuple2_f32_f32> t198 ← []
+    mut u64 t200 ← 0
+    mut types.Tuple2_f32_f32 ∪ none t202 ← null
+    mut f32 ch ← 0.0
+    mut f32 cl ← 0.0
+    mut types.V l_product
+    mut types.V t209
+    mut types.V t210
+    mut types.V neg_product
+    mut types.V t213
+    mut types.V product_err
+    mut types.V t216
+    mut types.V t217
+    mut types.V t218
+    mut types.V ch_2
+    mut f32 t221 ← 0.0
+    mut types.V l_sum
+    mut types.V t224
+    mut types.V t225
+    mut types.V back
+    mut types.V t228
+    mut types.V t229
+    mut types.V p_part
+    mut types.V t232
+    mut types.V t233
+    mut types.V p_err
+    mut types.V t236
+    mut types.V t237
+    mut types.V c_err
+    mut types.V t240
+    mut types.V t241
+    mut types.V add_err
+    mut types.V t244
+    mut types.V t245
+    mut types.V low
+    mut types.V t248
+    mut types.V t249
+    mut types.V t250
+    mut types.V low_2
+    mut types.V t253
+    mut types.V t254
+    mut types.V t255
+    mut types.V low_3
+    mut types.V t258
+    mut types.V t259
+    mut types.V cl_2
+    mut f32 t262 ← 0.0
+    mut types.V t263
+    mut types.V t265
+    mut types.V t266
+    mut types.V t267
+    mut types.V q
+    mut types.V t270
+    mut types.V t271
+    mut types.V nq
+    mut types.V t274
+    mut types.V q_err
+    mut types.V t277
+    mut types.V t278
+    mut types.V t279
+    mut types.V q_err_2
+    mut types.V t282
+    mut types.V t283
+    mut types.V t284
+    mut types.V q_err_3
+    mut types.V t287
+    mut types.V t288
+    mut types.V t289
+    mut types.V term
+    mut types.V t292
+    mut types.V t293
+    mut types.V neg_term
+    mut types.V t296
+    mut types.V term_err
+    mut types.V t299
+    mut types.V t300
+    mut types.V t301
+    mut types.V term_err_2
+    mut types.V t304
+    mut types.V t305
+    mut types.V t306
+    mut types.V a
+    mut types.V a_err
+    mut types.Tuple2_V_V t309
+    mut types.V t312
+    mut types.V t313
+    mut types.V a_err_2
+    mut types.V t316
+    mut types.V t317
+    mut types.V denom
+    mut types.V t320
+    mut types.V t321
+    mut types.V denom_bits
+    mut types.V t324
+    mut types.Ty t325
+    mut types.V inv_bits_2
+    mut types.V t328
+    mut types.V t329
+    mut types.V deriv
+    mut types.V t332
+    mut types.Ty t333
+    mut types.V neg_denom
+    mut types.V t336
+    mut list<i32> t337
+    mut list<i32> t338
+    mut list<i32> iter_3
+    mut i32 ∪ none t340 ← null
+    mut list<i32> t341
+    mut list<i32> t342
+    mut types.V err_2
+    mut types.V t345
+    mut types.V t346
+    mut types.V t347
+    mut types.V t348
+    mut types.V t350
+    mut types.V t351
+    mut types.V t352
+    mut types.V a_err_3
+    mut types.V t355
+    mut types.V t356
+    mut types.V t357
+    mut types.V x_bits
+    mut types.V t360
+    mut types.Ty t361
+    mut types.V sign_bit
+    mut types.V x_sign
+    mut types.V t366
+    mut types.V t367
+    mut types.V zero_bits
+    mut types.V x_negative
+    mut types.V t372
+    mut types.V t373
+    mut f32 pio2_hi ← 0.0
+    mut f32 pio2_lo ← 0.0
+    mut types.Tuple2_f32_f32 t376
+    mut f32 pi_hi ← 0.0
+    mut f32 pi_lo ← 0.0
+    mut types.Tuple2_f32_f32 t379
+    mut types.V phalf
+    mut f32 t382 ← 0.0
+    mut types.V phalf_lo
+    mut f32 t385 ← 0.0
+    mut types.V pi
+    mut f32 t388 ← 0.0
+    mut types.V pi_lo_2
+    mut f32 t391 ← 0.0
+    mut types.V base
+    mut types.V t394
+    mut types.V t395
+    mut types.V t396
+    mut types.V base_lo
+    mut types.V t399
+    mut types.V t400
+    mut types.V t401
+    mut types.V negate
+    mut types.V t404
+    mut types.V t405
+    mut types.V neg_a
+    mut types.V t408
+    mut types.V signed_a
+    mut types.V t411
+    mut types.V t412
+    mut types.V t413
+    mut types.V neg_err
+    mut types.V t416
+    mut types.V signed_err
+    mut types.V t419
+    mut types.V t420
+    mut types.V t421
+    mut types.V l_sum_2
+    mut types.V sum_err
+    mut types.Tuple2_V_V t424
+    mut types.V t427
+    mut types.V t428
+    mut types.V low_4
+    mut types.V t431
+    mut types.V t432
+    mut types.V low_5
+    mut types.V t435
+    mut types.V t436
+    mut types.V complemented
+    mut types.V t439
+    mut types.V t440
+    mut types.V plain
+    mut types.V t443
+    mut types.V t444
+    mut types.V complement_needed
+    mut types.V t447
+    mut types.V t448
+    mut types.V theta
+    mut types.V t451
+    mut types.V t452
+    mut types.V t453
+    mut types.V y_bits
+    mut types.V t456
+    mut types.Ty t457
+    mut types.V y_sign
+    mut types.V t460
+    mut types.V t461
+    mut types.V magnitude_bits
+    mut types.V t464
+    mut types.Ty t465
+    mut types.V signed_bits
+    mut types.V t468
+    mut types.V t469
+    mut types.V result
+    mut types.V t472
+    mut types.Ty t473
+    mut types.Builder t474
+    mut list<types.V> t475 ← []
+    mut list<types.V> t478 ← []
+    mut types.V t479
+    mut list<types.Tuple2_f32_f32> t480 ← []
+    mut list<types.Tuple2_f32_f32> t481 ← []
+    mut list<types.Tuple2_f32_f32> t482 ← []
+    mut list<types.Ty> t483 ← []
+    mut bool t484 ← false
+    t484 ← false
+    t483 ← types.f32_atan2_Builtin()
+    t2 ← t483
+    t484 ← true
+    b ← ir.new(t2)
+    t8 ← ir.input(b, 0)
+    t10 ← ir.input(b, 1)
+    t7 ← types.Tuple2_V_V { f0 ← t8, f1 ← t10 }
+    y ← t7.f0
+    x ← t7.f1
+    t14 ← y
+    ay ← ir.abs(mut b, t14)
+    t17 ← x
+    ax ← ir.abs(mut b, t17)
+    t20 ← ay
+    t21 ← ax
+    swap ← ir.gt(mut b, t20, t21)
+    t24 ← swap
+    t25 ← ay
+    t26 ← ax
+    larger ← ir.select(mut b, t24, t25, t26)
+    t29 ← swap
+    t30 ← ax
+    t31 ← ay
+    smaller ← ir.select(mut b, t29, t30, t31)
+    zero ← ir.fn_f32(mut b, ((0 ↦ u32) ↦ b32) ↦ f32)
+    one ← ir.fn_f32(mut b, ((1065353216 ↦ u32) ↦ b32) ↦ f32)
+    t38 ← smaller
+    t39 ← larger
+    l_ratio ← ir.div(mut b, t38, t39)
+    t42 ← smaller
+    t43 ← larger
+    equal ← ir.eq(mut b, t42, t43)
+    t46 ← larger
+    t47 ← zero
+    larger_zero ← ir.eq(mut b, t46, t47)
+    t50 ← larger_zero
+    t51 ← zero
+    t52 ← one
+    tie ← ir.select(mut b, t50, t51, t52)
+    t55 ← equal
+    t56 ← tie
+    t57 ← l_ratio
+    t ← ir.select(mut b, t55, t56, t57)
+    t60 ← larger
+    t61 ← types.mk_Ty_U32()
+    large_bits ← ir.bitcast(mut b, t60, t61)
+    exponent_mask ← ir.fn_u32(mut b, 2139095040)
+    t66 ← large_bits
+    t67 ← exponent_mask
+    exponent ← ir.fn_and(mut b, t66, t67)
+    scale_base ← ir.fn_u32(mut b, 2130706432)
+    t72 ← scale_base
+    t73 ← exponent
+    scale_bits ← ir.sub(mut b, t72, t73)
+    t76 ← scale_bits
+    t77 ← types.mk_Ty_F32()
+    scale ← ir.bitcast(mut b, t76, t77)
+    t80 ← larger
+    t81 ← scale
+    nl ← ir.mul(mut b, t80, t81)
+    t84 ← smaller
+    t85 ← scale
+    ns ← ir.mul(mut b, t84, t85)
+    t88 ← t
+    nt ← ir.neg(mut b, t88)
+    t91 ← nt
+    t92 ← nl
+    t93 ← ns
+    remainder ← ir.fma(mut b, t91, t92, t93)
+    t96 ← nl
+    t97 ← types.mk_Ty_U32()
+    nl_bits ← ir.bitcast(mut b, t96, t97)
+    magic ← ir.fn_u32(mut b, 2129859011)
+    t102 ← magic
+    t103 ← nl_bits
+    inv_bits ← ir.sub(mut b, t102, t103)
+    t106 ← inv_bits
+    t107 ← types.mk_Ty_F32()
+    inv ← ir.bitcast(mut b, t106, t107)
+    t110 ← nl
+    neg_nl ← ir.neg(mut b, t110)
+    mut int __it_cur_1 ← (0) ↦ int
+    let int __it_end_1 ← (3) ↦ int
+    for ∞ {
+        if __it_cur_1 ≺ __it_end_1 {
+            t114 ← __it_cur_1
+            __it_cur_1 ↑
+        } else {
+            t114 ← null
+        }
+        if (t114) ≡ null {
+            break
+        }
+        t119 ← neg_nl
+        t120 ← inv
+        t121 ← one
+        err ← ir.fma(mut b, t119, t120, t121)
+        t124 ← inv
+        t125 ← err
+        t126 ← inv
+        t122 ← ir.fma(mut b, t124, t125, t126)
+        inv ← t122
+        continue
+    }
+    t129 ← remainder
+    t130 ← inv
+    t_err ← ir.mul(mut b, t129, t130)
+    l_min ← ir.fn_f32(mut b, types.MIN_POSITIVE())
+    t135 ← (((2130706431) ↦ u32) ↦ b32) ↦ f32
+    l_max ← ir.fn_f32(mut b, t135)
+    t138 ← larger
+    t139 ← l_min
+    normal ← ir.ge(mut b, t138, t139)
+    t142 ← larger
+    t143 ← l_max
+    bounded ← ir.fn_le(mut b, t142, t143)
+    t146 ← normal
+    t147 ← bounded
+    valid ← ir.fn_and(mut b, t146, t147)
+    correction_min ← ir.fn_f32(mut b, ((786163455 ↦ u32) ↦ b32) ↦ f32)
+    t152 ← t
+    t153 ← correction_min
+    large_ratio ← ir.ge(mut b, t152, t153)
+    t156 ← valid
+    t157 ← large_ratio
+    valid_2 ← ir.fn_and(mut b, t156, t157)
+    t160 ← valid_2
+    t161 ← t_err
+    t162 ← zero
+    t_err_2 ← ir.select(mut b, t160, t161, t162)
+    t165 ← t
+    t166 ← t
+    z ← ir.mul(mut b, t165, t166)
+    t169 ← z
+    neg_z ← ir.neg(mut b, t169)
+    t172 ← t
+    t173 ← t
+    t174 ← neg_z
+    z_err ← ir.fma(mut b, t172, t173, t174)
+    t177 ← types.ATAN_P()
+    t482 ← types.Builtin_32()
+    t180 ← t482
+    t179 ← t180.length() ↦ wrapping<u64>
+    t182 ← ((t179) - (1))
+    t178 ← t182
+    last_hi ← t177[t178].f0
+    last_lo ← t177[t178].f1
+    t185 ← last_hi
+    ph ← ir.fn_f32(mut b, t185)
+    t188 ← last_lo
+    pl ← ir.fn_f32(mut b, t188)
+    t481 ← types.Builtin_33()
+    t480 ← types.Builtin_34()
+    t198 ← t480
+    t197 ← t198.length() ↦ wrapping<u64>
+    t200 ← ((t197) - (1))
+    t196 ← t200
+    mut int __it_idx_2 ← 0
+    mut int __it_rev_3 ← ((t481.take((t196) ↦ int ⊥ 0) ⊥ [])).length()
+    for ∞ {
+        if __it_rev_3 ≻ 0 {
+            __it_rev_3 ↓
+            t202 ← ((t481.take((t196) ↦ int ⊥ 0) ⊥ []))[__it_rev_3]
+        } else {
+            t202 ← null
+        }
+        if (t202) ≡ null {
+            break
+        }
+        ch ← t202.f0
+        cl ← t202.f1
+        t209 ← ph
+        t210 ← z
+        l_product ← ir.mul(mut b, t209, t210)
+        t213 ← l_product
+        neg_product ← ir.neg(mut b, t213)
+        t216 ← ph
+        t217 ← z
+        t218 ← neg_product
+        product_err ← ir.fma(mut b, t216, t217, t218)
+        t221 ← ch
+        ch_2 ← ir.fn_f32(mut b, t221)
+        t224 ← l_product
+        t225 ← ch_2
+        l_sum ← ir.add(mut b, t224, t225)
+        t228 ← l_sum
+        t229 ← l_product
+        back ← ir.sub(mut b, t228, t229)
+        t232 ← l_sum
+        t233 ← back
+        p_part ← ir.sub(mut b, t232, t233)
+        t236 ← l_product
+        t237 ← p_part
+        p_err ← ir.sub(mut b, t236, t237)
+        t240 ← ch_2
+        t241 ← back
+        c_err ← ir.sub(mut b, t240, t241)
+        t244 ← p_err
+        t245 ← c_err
+        add_err ← ir.add(mut b, t244, t245)
+        t248 ← pl
+        t249 ← z
+        t250 ← product_err
+        low ← ir.fma(mut b, t248, t249, t250)
+        t253 ← ph
+        t254 ← z_err
+        t255 ← low
+        low_2 ← ir.fma(mut b, t253, t254, t255)
+        t258 ← low_2
+        t259 ← add_err
+        low_3 ← ir.add(mut b, t258, t259)
+        t262 ← cl
+        cl_2 ← ir.fn_f32(mut b, t262)
+        t265 ← low_3
+        t266 ← cl_2
+        t263 ← ir.add(mut b, t265, t266)
+        pl ← t263
+        t267 ← l_sum
+        ph ← t267
+        continue
+    }
+    t270 ← z
+    t271 ← ph
+    q ← ir.mul(mut b, t270, t271)
+    t274 ← q
+    nq ← ir.neg(mut b, t274)
+    t277 ← z
+    t278 ← ph
+    t279 ← nq
+    q_err ← ir.fma(mut b, t277, t278, t279)
+    t282 ← z
+    t283 ← pl
+    t284 ← q_err
+    q_err_2 ← ir.fma(mut b, t282, t283, t284)
+    t287 ← z_err
+    t288 ← ph
+    t289 ← q_err_2
+    q_err_3 ← ir.fma(mut b, t287, t288, t289)
+    t292 ← t
+    t293 ← q
+    term ← ir.mul(mut b, t292, t293)
+    t296 ← term
+    neg_term ← ir.neg(mut b, t296)
+    t299 ← t
+    t300 ← q
+    t301 ← neg_term
+    term_err ← ir.fma(mut b, t299, t300, t301)
+    t304 ← t
+    t305 ← q_err_3
+    t306 ← term_err
+    term_err_2 ← ir.fma(mut b, t304, t305, t306)
+    t312 ← t
+    t313 ← term
+    t309 ← fast_two_sum(mut b, t312, t313)
+    a ← t309.f0
+    a_err ← t309.f1
+    t316 ← a_err
+    t317 ← term_err_2
+    a_err_2 ← ir.add(mut b, t316, t317)
+    t320 ← one
+    t321 ← z
+    denom ← ir.add(mut b, t320, t321)
+    t324 ← denom
+    t325 ← types.mk_Ty_U32()
+    denom_bits ← ir.bitcast(mut b, t324, t325)
+    t328 ← magic
+    t329 ← denom_bits
+    inv_bits_2 ← ir.sub(mut b, t328, t329)
+    t332 ← inv_bits_2
+    t333 ← types.mk_Ty_F32()
+    deriv ← ir.bitcast(mut b, t332, t333)
+    t336 ← denom
+    neg_denom ← ir.neg(mut b, t336)
+    mut int __it_cur_5 ← (0) ↦ int
+    let int __it_end_5 ← (3) ↦ int
+    for ∞ {
+        if __it_cur_5 ≺ __it_end_5 {
+            t340 ← __it_cur_5
+            __it_cur_5 ↑
+        } else {
+            t340 ← null
+        }
+        if (t340) ≡ null {
+            break
+        }
+        t345 ← neg_denom
+        t346 ← deriv
+        t347 ← one
+        err_2 ← ir.fma(mut b, t345, t346, t347)
+        t350 ← deriv
+        t351 ← err_2
+        t352 ← deriv
+        t348 ← ir.fma(mut b, t350, t351, t352)
+        deriv ← t348
+        continue
+    }
+    t355 ← t_err_2
+    t356 ← deriv
+    t357 ← a_err_2
+    a_err_3 ← ir.fma(mut b, t355, t356, t357)
+    t360 ← x
+    t361 ← types.mk_Ty_U32()
+    x_bits ← ir.bitcast(mut b, t360, t361)
+    sign_bit ← ir.fn_u32(mut b, 2147483648)
+    t366 ← x_bits
+    t367 ← sign_bit
+    x_sign ← ir.fn_and(mut b, t366, t367)
+    zero_bits ← ir.fn_u32(mut b, 0)
+    t372 ← x_sign
+    t373 ← zero_bits
+    x_negative ← ir.ne(mut b, t372, t373)
+    t376 ← pio2_hi_lo()
+    pio2_hi ← t376.f0
+    pio2_lo ← t376.f1
+    t379 ← pi_hi_lo()
+    pi_hi ← t379.f0
+    pi_lo ← t379.f1
+    t382 ← pio2_hi
+    phalf ← ir.fn_f32(mut b, t382)
+    t385 ← pio2_lo
+    phalf_lo ← ir.fn_f32(mut b, t385)
+    t388 ← pi_hi
+    pi ← ir.fn_f32(mut b, t388)
+    t391 ← pi_lo
+    pi_lo_2 ← ir.fn_f32(mut b, t391)
+    t394 ← swap
+    t395 ← phalf
+    t396 ← pi
+    base ← ir.select(mut b, t394, t395, t396)
+    t399 ← swap
+    t400 ← phalf_lo
+    t401 ← pi_lo_2
+    base_lo ← ir.select(mut b, t399, t400, t401)
+    t404 ← swap
+    t405 ← x_negative
+    negate ← ir.xor(mut b, t404, t405)
+    t408 ← a
+    neg_a ← ir.neg(mut b, t408)
+    t411 ← negate
+    t412 ← neg_a
+    t413 ← a
+    signed_a ← ir.select(mut b, t411, t412, t413)
+    t416 ← a_err_3
+    neg_err ← ir.neg(mut b, t416)
+    t419 ← negate
+    t420 ← neg_err
+    t421 ← a_err_3
+    signed_err ← ir.select(mut b, t419, t420, t421)
+    t427 ← base
+    t428 ← signed_a
+    t424 ← fast_two_sum(mut b, t427, t428)
+    l_sum_2 ← t424.f0
+    sum_err ← t424.f1
+    t431 ← sum_err
+    t432 ← base_lo
+    low_4 ← ir.add(mut b, t431, t432)
+    t435 ← low_4
+    t436 ← signed_err
+    low_5 ← ir.add(mut b, t435, t436)
+    t439 ← l_sum_2
+    t440 ← low_5
+    complemented ← ir.add(mut b, t439, t440)
+    t443 ← a
+    t444 ← a_err_3
+    plain ← ir.add(mut b, t443, t444)
+    t447 ← swap
+    t448 ← x_negative
+    complement_needed ← ir.fn_or(mut b, t447, t448)
+    t451 ← complement_needed
+    t452 ← complemented
+    t453 ← plain
+    theta ← ir.select(mut b, t451, t452, t453)
+    t456 ← y
+    t457 ← types.mk_Ty_U32()
+    y_bits ← ir.bitcast(mut b, t456, t457)
+    t460 ← y_bits
+    t461 ← sign_bit
+    y_sign ← ir.fn_and(mut b, t460, t461)
+    t464 ← theta
+    t465 ← types.mk_Ty_U32()
+    magnitude_bits ← ir.bitcast(mut b, t464, t465)
+    t468 ← magnitude_bits
+    t469 ← y_sign
+    signed_bits ← ir.fn_or(mut b, t468, t469)
+    t472 ← signed_bits
+    t473 ← types.mk_Ty_F32()
+    result ← ir.bitcast(mut b, t472, t473)
+    t484 ← false
+    t474 ← b
+    t479 ← result
+    t478 ← [t479]
+    t475 ← t478
+    t0 ← ir.finish(t474, t475)
+    t484 ← false
+    return t0
+    if ¬ (t484) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn exp() → types.Prog {
+    mut types.Prog t0
+    mut types.Builder b
+    mut list<types.Ty> t2 ← []
+    mut types.V x
+    mut types.V x_2
+    mut types.V t10
+    mut types.V x_3
+    mut types.V t14
+    mut types.V result
+    mut types.V t18
+    mut types.Builder t19
+    mut list<types.V> t20 ← []
+    mut list<types.V> t23 ← []
+    mut types.V t24
+    mut list<types.Ty> t25 ← []
+    mut bool t26 ← false
+    t26 ← false
+    t25 ← types.f32_exp_Builtin()
+    t2 ← t25
+    t26 ← true
+    b ← ir.new(t2)
+    x ← ir.input(b, 0)
+    t10 ← x
+    x_2 ← clamp_above(mut b, t10, ((1118961664 ↦ u32) ↦ b32) ↦ f32)
+    t14 ← x_2
+    x_3 ← clamp_below(mut b, t14, ((3268411392 ↦ u32) ↦ b32) ↦ f32)
+    t18 ← x_3
+    result ← exp_clamped(mut b, t18)
+    t26 ← false
+    t19 ← b
+    t24 ← result
+    t23 ← [t24]
+    t20 ← t23
+    t0 ← ir.finish(t19, t20)
+    t26 ← false
+    return t0
+    if ¬ (t26) {
+    }
+    else {
+    }
+    panic "unreachable"
+}
+
+@ public
+fn sincos() → types.Prog {
+    mut types.Prog t0
+    mut list<bool> t1 ← []
+    mut list<bool> t4 ← []
+    t4 ← types.f32_sincos_Builtin
+    t1 ← t4
+    t0 ← trig(t1, false)
+    return t0
+}

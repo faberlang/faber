@@ -324,6 +324,7 @@ class IntakeResult {
     let string files_json
     let diagnostic.Diagnostic ∪ none error
     let int exit_code
+    mut string ∪ none source_text = null
 }
 
 class PendingDecl {
@@ -2942,7 +2943,9 @@ fn scan_file_streaming(string path, IntakeOptions opts) → IntakeResult {
             let ref list<b8> raw_view ← file_text.bytes()
             ctx.direct_slice ← true
             scan_ref_bytes(mut ctx, raw_view)
-            return finalize_scan(ctx, path, opts)
+            mut IntakeResult fin ← finalize_scan(ctx, path, opts)
+            fin.source_text ← file_text
+            return fin
         }
     }
 

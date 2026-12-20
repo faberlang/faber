@@ -103,7 +103,7 @@ fn subst_ir_type(ir_decode.IrType ty, list<ir_decode.IrType> type_args) → ir_d
 @ public
 fn subst_ir_trait_ref(ir_decode.IrTraitRef tr, list<ir_decode.IrTraitRef> clause_subst, list<ir_decode.IrType> type_args) → ir_decode.IrTraitRef {
     if tr.kind ≡ "clause" {
-        if tr.clause_db ≡ 0 and tr.clause_id ≽ 0 and tr.clause_id ≺ clause_subst.length() {
+        if tr.clause_db ≡ 0 and tr.clause_id ≽ 0 and tr.clause_id ≺ clause_subst.length() and clause_subst[tr.clause_id].kind ≢ "unknown" {
             return clause_subst[tr.clause_id]
         }
 
