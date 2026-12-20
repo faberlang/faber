@@ -1,0 +1,676 @@
+{
+  "api_slice_vs_whole_crate": [
+    {
+      "crate": "time-core",
+      "supported_api_slice": [
+        "time_core::util::days_in_year",
+        "time_core::util::is_leap_year"
+      ],
+      "version": "0.1.9",
+      "whole_crate_imported": false,
+      "whole_crate_note": "Only 2 pure calendar functions (with 2 included core helpers) are imported; other modules such as unit conversions and formatting are not part of the supported slice. time-core 0.1.8 matches the same slice."
+    },
+    {
+      "crate": "strsim",
+      "supported_api_slice": [
+        "strsim::hamming"
+      ],
+      "version": "0.11.1",
+      "whole_crate_imported": false,
+      "whole_crate_note": "Only concrete monomorphized strsim::hamming (delegating to specialized generic_hamming::<Chars, Chars, char, char>) is imported; Levenshtein, Damerau-Levenshtein, Jaro, Jaro-Winkler, Sorensen-Dice, and unspecialized generic_hamming are not imported."
+    },
+    {
+      "crate": "radix-lexer",
+      "supported_api_slice": [
+        "radix_lexer::scan::is_trojan_bidi_control"
+      ],
+      "version": "0.84.0",
+      "whole_crate_imported": false,
+      "whole_crate_note": "Only the single scalar predicate is_trojan_bidi_control(char) -> bool is imported; the rest of the lexer crate is not imported."
+    }
+  ],
+  "epic": "#430",
+  "four_suite_subtotal": {
+    "behavior": {
+      "attempted": 2309690,
+      "denominator": 2309690,
+      "failed": 0,
+      "first_blocking_item": "controls:refused_aliased_collection",
+      "refused": 5,
+      "skipped": 0,
+      "succeeded": 2309685
+    },
+    "build": {
+      "attempted": 6,
+      "denominator": 12,
+      "failed": 0,
+      "refused": 0,
+      "skipped": 0,
+      "succeeded": 6
+    },
+    "extraction": {
+      "attempted": 12,
+      "denominator": 12,
+      "failed": 0,
+      "refused": 0,
+      "skipped": 0,
+      "succeeded": 12
+    },
+    "included_helper_count": 4,
+    "issue": 470,
+    "opaque_dependency_count": 23,
+    "requested_entry_points": 12,
+    "suites": [
+      "alignment",
+      "calendar",
+      "controls",
+      "lexer"
+    ],
+    "translation": {
+      "attempted": 12,
+      "denominator": 12,
+      "failed": 0,
+      "first_blocking_item": "controls:charon_controls_fixture::aliased_collection",
+      "refused": 6,
+      "skipped": 0,
+      "succeeded": 6
+    }
+  },
+  "issue": 471,
+  "remaining_blockers": [
+    {
+      "id": "unified_main_dispatch",
+      "summary": "tools/charon-import/src/main.fab currently routes translate/import only through admit.default_scalar_policy() and lower_calls; specialized flows (calendar_import.fab, hamming_import.fab, lexer_import.fab, alignment_import.fab, lower_closure.fab, elide_temps.fab, inventory.fab, revision_diff.fab) are invoked via dedicated scripts or staged library imports."
+    },
+    {
+      "id": "admit_on_unwind_ub_alignment",
+      "summary": "admit.fab refuses on_unwind:UndefinedBehavior as nontrivial_unwind on Charon 0.1.343 overflow-checked intrinsic calls, whereas lower_checked_arith.fab, lower_usize_counter.fab, alignment_import.fab, and lower_closure.fab admit it alongside explicit overflow assertions."
+    },
+    {
+      "id": "faber_rt_core_trap_abort",
+      "summary": "Optional Rust bootstrap verification (faber emit --target rust) requires a temporary harness shim defining trap::abort(&str) because crates/faber-rt-core omits trap::abort."
+    },
+    {
+      "id": "library_home_sibling_imports",
+      "summary": "Generated multi-file libraries (such as strsim-hamming with src/adts.fab + src/generated.fab + src/adapters/chars_cursor_adapter.fab) are staged directly under consumer src/<pkg>/ in hamming_validation_test.fab rather than resolved purely through [paths] library_home due to intra-package sibling import constraints (E0470)."
+    },
+    {
+      "id": "private_helper_naming_w0027",
+      "summary": "Generated and staged multi-module packages need ongoing cleanup for private helper naming/aliasing warnings (W0027) and uniform emitter formatting."
+    },
+    {
+      "id": "importer_memory_amplification",
+      "summary": "fsh/norma:json inspection amplifies JSON byte size by ~500x (4.7 MiB empty_presentation LLBC peaked at 2,324.8-2,377.1 MiB RSS in ~15.0 s); emitter-sized outputs (230-350 MiB) exceed the default 64 MiB --max-bytes cap and are rejected at intake."
+    }
+  ],
+  "scale_findings": {
+    "budgets": {
+      "extract_max_output_bytes": 536870912,
+      "extract_max_rss_bytes": 4294967296,
+      "extract_timeout_ms": 120000,
+      "forced_stop_max_output_bytes": 16777216,
+      "inspect_max_bytes": 67108864,
+      "inspect_max_depth": 256,
+      "poll_interval_ms": 50
+    },
+    "forced_low_budget_stop": {
+      "budget_output_bytes": 16777216,
+      "group_cleaned": true,
+      "inspection_invoked": false,
+      "observed_output_bytes": 46137313,
+      "peak_rss_bytes": 624787456,
+      "retry_performed": false,
+      "stop_reason": "output_size_limit",
+      "unusable_labeled": true,
+      "usable": false,
+      "wall_time_ms": 2814,
+      "wrapper_exit_code": 125
+    },
+    "issue": 465,
+    "receipt_path": "fixtures/charon/scale/measurements.json",
+    "runs": {
+      "empty_presentation_cold_default_structured": {
+        "extract_output_bytes": 4896137,
+        "extract_peak_rss_bytes": 1960411136,
+        "extract_wall_time_ms": 19799,
+        "fun_decl_count": 12,
+        "inspect_max_depth_seen": 73,
+        "inspect_peak_rss_bytes": 2481455104,
+        "inspect_status": "accepted",
+        "inspect_wall_time_ms": 14975,
+        "type_decl_count": 146
+      },
+      "empty_presentation_warm_default_structured": {
+        "extract_output_bytes": 4896137,
+        "extract_peak_rss_bytes": 460259328,
+        "extract_wall_time_ms": 767,
+        "inspect_max_depth_seen": 73,
+        "inspect_peak_rss_bytes": 2437693440,
+        "inspect_status": "accepted",
+        "inspect_wall_time_ms": 15080
+      },
+      "empty_presentation_warm_no_code_duplication": {
+        "extract_output_bytes": 4896137,
+        "extract_peak_rss_bytes": 458129408,
+        "extract_wall_time_ms": 760,
+        "inspect_max_depth_seen": 73,
+        "inspect_peak_rss_bytes": 2492596224,
+        "inspect_status": "accepted",
+        "inspect_wall_time_ms": 14946
+      },
+      "empty_presentation_warm_ullbc": {
+        "extract_output_bytes": 4895972,
+        "extract_peak_rss_bytes": 448348160,
+        "extract_wall_time_ms": 760,
+        "inspect_decline_reason": "unstructured_llbc_unsupported",
+        "inspect_peak_rss_bytes": 2317008896,
+        "inspect_status": "declined",
+        "inspect_wall_time_ms": 14512
+      },
+      "faber_codegen_generate_warm_default_structured": {
+        "extract_output_bytes": 367246633,
+        "extract_peak_rss_bytes": 635715584,
+        "extract_wall_time_ms": 3340,
+        "fun_decl_count": 1846,
+        "global_decl_count": 1435,
+        "inspect_decline_reason": "file_too_large",
+        "inspect_peak_rss_bytes": 162152448,
+        "inspect_status": "declined",
+        "inspect_wall_time_ms": 1117,
+        "loop_count": 151,
+        "statement_count": 220026,
+        "switch_count": 5869,
+        "type_decl_count": 626
+      },
+      "faber_codegen_generate_warm_no_code_duplication": {
+        "extract_output_bytes": 259962083,
+        "extract_peak_rss_bytes": 633094144,
+        "extract_wall_time_ms": 3076,
+        "inspect_decline_reason": "file_too_large",
+        "inspect_peak_rss_bytes": 161038336,
+        "inspect_status": "declined",
+        "inspect_wall_time_ms": 1104,
+        "loop_count": 1251,
+        "statement_count": 111405,
+        "switch_count": 2398
+      },
+      "faber_codegen_generate_warm_ullbc": {
+        "block_count": 20926,
+        "extract_output_bytes": 240797395,
+        "extract_peak_rss_bytes": 631767040,
+        "extract_wall_time_ms": 2809,
+        "inspect_decline_reason": "file_too_large",
+        "inspect_peak_rss_bytes": 161431552,
+        "inspect_status": "declined",
+        "inspect_wall_time_ms": 1195,
+        "statement_count": 80701,
+        "switch_count": 2093
+      },
+      "scalar_control_cold_default_structured": {
+        "extract_output_bytes": 68043,
+        "extract_peak_rss_bytes": 136282112,
+        "extract_wall_time_ms": 547,
+        "inspect_max_depth_seen": 42,
+        "inspect_peak_rss_bytes": 171687936,
+        "inspect_status": "accepted",
+        "inspect_wall_time_ms": 1353
+      },
+      "scalar_control_warm_default_structured": {
+        "extract_output_bytes": 68043,
+        "extract_peak_rss_bytes": 17268736,
+        "extract_wall_time_ms": 182,
+        "inspect_max_depth_seen": 42,
+        "inspect_peak_rss_bytes": 171606016,
+        "inspect_status": "accepted",
+        "inspect_wall_time_ms": 1332
+      }
+    }
+  },
+  "schema_version": 1,
+  "six_suite_total": {
+    "behavior": {
+      "attempted": 2309718,
+      "denominator": 2309718,
+      "failed": 0,
+      "first_blocking_item": "closures:refused_escaping_mutable_capture",
+      "refused": 7,
+      "skipped": 0,
+      "succeeded": 2309711
+    },
+    "build": {
+      "attempted": 8,
+      "denominator": 15,
+      "failed": 0,
+      "refused": 0,
+      "skipped": 0,
+      "succeeded": 8
+    },
+    "extraction": {
+      "attempted": 15,
+      "denominator": 15,
+      "failed": 0,
+      "refused": 0,
+      "skipped": 0,
+      "succeeded": 15
+    },
+    "included_helper_count": 8,
+    "issue": 471,
+    "opaque_dependency_count": 37,
+    "requested_entry_points": 15,
+    "suites": [
+      "alignment",
+      "calendar",
+      "closures",
+      "controls",
+      "hamming",
+      "lexer"
+    ],
+    "translation": {
+      "attempted": 15,
+      "denominator": 15,
+      "failed": 0,
+      "first_blocking_item": "closures:charon_closures_fixture::escaping_mutable_capture",
+      "refused": 7,
+      "skipped": 0,
+      "succeeded": 8
+    }
+  },
+  "suites": [
+    {
+      "behavior": {
+        "attempted": 65546,
+        "denominator": 65546,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 65546
+      },
+      "build": {
+        "attempted": 2,
+        "denominator": 2,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 2
+      },
+      "details": {
+        "macho_object_pairs": 4,
+        "trap_controls": 4,
+        "valid_cases": 65538
+      },
+      "extraction": {
+        "attempted": 2,
+        "denominator": 2,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 2
+      },
+      "included_helper_count": 0,
+      "issue": 453,
+      "opaque_dependency_count": 7,
+      "replay_llbc_bytes": 112582,
+      "requested_entry_points": 2,
+      "source_fixture": "fixtures/charon/alignment/alignment.llbc.json",
+      "source_provenance": "fixtures/charon/alignment/provenance.json",
+      "suite_id": "alignment",
+      "translation": {
+        "attempted": 2,
+        "denominator": 2,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 2
+      }
+    },
+    {
+      "behavior": {
+        "attempted": 20005,
+        "denominator": 20005,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 20005
+      },
+      "build": {
+        "attempted": 2,
+        "denominator": 2,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 2
+      },
+      "details": {
+        "extremes_tested": [
+          -2147483648,
+          -2000000000,
+          2000000000,
+          2147483647
+        ],
+        "range_tested": "-10000..=10000"
+      },
+      "extraction": {
+        "attempted": 2,
+        "denominator": 2,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 2
+      },
+      "included_helper_count": 2,
+      "issue": 450,
+      "opaque_dependency_count": 3,
+      "replay_llbc_bytes": 67558,
+      "requested_entry_points": 2,
+      "source_fixture": "fixtures/charon/calendar/expanded.llbc.json",
+      "source_provenance": "fixtures/charon/calendar/expanded.provenance.json",
+      "suite_id": "calendar",
+      "translation": {
+        "attempted": 2,
+        "denominator": 2,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 2
+      }
+    },
+    {
+      "behavior": {
+        "attempted": 8,
+        "denominator": 8,
+        "failed": 0,
+        "refused": 2,
+        "skipped": 0,
+        "succeeded": 6
+      },
+      "build": {
+        "attempted": 1,
+        "denominator": 2,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 1
+      },
+      "details": {
+        "clif_parity_inputs": [
+          -10,
+          0,
+          1,
+          7,
+          42,
+          100
+        ],
+        "refusal_reasons": [
+          "escaping_mutable_capture",
+          "non_empty_closure_env"
+        ],
+        "synthetic_control_note": "non_empty_closure_env is tested by injecting 1 captured i32 field into the positive noncapturing fixture."
+      },
+      "extraction": {
+        "attempted": 2,
+        "denominator": 2,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 2
+      },
+      "included_helper_count": 3,
+      "issue": 467,
+      "opaque_dependency_count": 7,
+      "replay_llbc_bytes": 104875,
+      "requested_entry_points": 2,
+      "source_fixture": "fixtures/charon/closures/noncapturing.llbc.json",
+      "source_provenance": "fixtures/charon/closures/provenance.json",
+      "suite_id": "closures",
+      "translation": {
+        "attempted": 2,
+        "denominator": 2,
+        "failed": 0,
+        "refused": 1,
+        "skipped": 0,
+        "succeeded": 1
+      }
+    },
+    {
+      "behavior": {
+        "attempted": 11,
+        "denominator": 11,
+        "failed": 0,
+        "refused": 5,
+        "skipped": 0,
+        "succeeded": 6
+      },
+      "build": {
+        "attempted": 1,
+        "denominator": 7,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 1
+      },
+      "details": {
+        "blocked_roots": [
+          "charon_controls_fixture::shift_left_u32",
+          "charon_controls_fixture::index_array",
+          "charon_controls_fixture::mutate_before_panic",
+          "charon_controls_fixture::aliased_collection",
+          "charon_controls_fixture::observable_drop"
+        ],
+        "differential_passed": 6,
+        "translation_probe_note": "lower_checked_arith_function lowers checked_add_u32 (1/7); wrapping_add_u32 is refused by the checked-arith-only probe while passing both wrapping differential cases."
+      },
+      "extraction": {
+        "attempted": 7,
+        "denominator": 7,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 7
+      },
+      "included_helper_count": 2,
+      "issue": 454,
+      "opaque_dependency_count": 12,
+      "replay_llbc_bytes": 250633,
+      "requested_entry_points": 7,
+      "source_fixture": "fixtures/charon/controls/controls.llbc.json",
+      "source_provenance": "fixtures/charon/controls/provenance.json",
+      "suite_id": "controls",
+      "translation": {
+        "attempted": 7,
+        "denominator": 7,
+        "failed": 0,
+        "refused": 6,
+        "skipped": 0,
+        "succeeded": 1
+      }
+    },
+    {
+      "behavior": {
+        "attempted": 20,
+        "denominator": 20,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 20
+      },
+      "build": {
+        "attempted": 1,
+        "denominator": 1,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 1
+      },
+      "details": {
+        "mutation_control_failed": 12,
+        "mutation_control_wrong_output": 12,
+        "non_body_foreign_breakdown": {
+          "intrinsic_declared": 1,
+          "opaque_declared": 6,
+          "opaque_referenced": 5,
+          "opaque_unreferenced": 1
+        }
+      },
+      "extraction": {
+        "attempted": 1,
+        "denominator": 1,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 1
+      },
+      "included_helper_count": 1,
+      "issue": 464,
+      "opaque_dependency_count": 7,
+      "replay_llbc_bytes": 195835,
+      "requested_entry_points": 1,
+      "source_fixture": "fixtures/charon/hamming/specialized.llbc.json",
+      "source_provenance": "fixtures/charon/hamming/specialized.provenance.json",
+      "suite_id": "hamming",
+      "translation": {
+        "attempted": 1,
+        "denominator": 1,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 1
+      }
+    },
+    {
+      "behavior": {
+        "attempted": 2224128,
+        "denominator": 2224128,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 2224128
+      },
+      "build": {
+        "attempted": 1,
+        "denominator": 1,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 1
+      },
+      "details": {
+        "accepted_scalars": 9,
+        "path_a_clif_scalars": 1112064,
+        "path_b_rust_bootstrap_scalars": 1112064
+      },
+      "extraction": {
+        "attempted": 1,
+        "denominator": 1,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 1
+      },
+      "included_helper_count": 0,
+      "issue": 452,
+      "opaque_dependency_count": 1,
+      "replay_llbc_bytes": 33865,
+      "requested_entry_points": 1,
+      "source_fixture": "fixtures/charon/lexer/bidi.llbc.json",
+      "source_provenance": "fixtures/charon/lexer/provenance.json",
+      "suite_id": "lexer",
+      "translation": {
+        "attempted": 1,
+        "denominator": 1,
+        "failed": 0,
+        "refused": 0,
+        "skipped": 0,
+        "succeeded": 1
+      }
+    }
+  ],
+  "temp_elision": {
+    "after_bindings": 15,
+    "after_sha256": "f33057c6ef5621eb92c04b1122fcea9148b6eece93618370da6c1b5464add94f",
+    "before_bindings": 23,
+    "before_sha256": "8c8a07279b7e87ef51d4937672931d49416468c9ef349742184f40b0a54b4b3a",
+    "calendar_rows_verified": 20005,
+    "elided": 8,
+    "issue": 466,
+    "negative_controls": 5,
+    "per_function": [
+      {
+        "after": 5,
+        "before": 7,
+        "elided": 2,
+        "name": "unsigned_abs",
+        "typed_id": "fun:2"
+      },
+      {
+        "after": 3,
+        "before": 4,
+        "elided": 1,
+        "name": "wrapping_mul",
+        "typed_id": "fun:3"
+      },
+      {
+        "after": 5,
+        "before": 9,
+        "elided": 4,
+        "name": "is_leap_year",
+        "typed_id": "fun:1"
+      },
+      {
+        "after": 2,
+        "before": 3,
+        "elided": 1,
+        "name": "days_in_year",
+        "typed_id": "fun:0"
+      }
+    ]
+  },
+  "toolchain": {
+    "charon_commit": "a6031c2cc17e5e9612bcaa7257c715e2d3d49a61",
+    "charon_release_tag": "nightly-2026.12.19",
+    "charon_version": "0.1.343",
+    "mir_stage": "elaborated",
+    "overflow_checks": true,
+    "pointer_width_bits": 64,
+    "rustc_toolchain": "nightly-2026-11-25",
+    "rustc_version": "rustc 1.102.0-nightly (739adecd4 2026-11-24)",
+    "target": "aarch64-apple-darwin"
+  },
+  "two_revision": {
+    "crate": "time-core",
+    "issue": 469,
+    "older_releases_evaluated": [
+      {
+        "reason": "tarball_missing_cargo_lock",
+        "version": "0.1.2"
+      },
+      {
+        "reason": "opaque_foreign_call_panic_const_rem",
+        "version": "0.1.3-0.1.6"
+      },
+      {
+        "reason": "read_operand_and_global_decls_unsupported",
+        "version": "0.1.7"
+      }
+    ],
+    "rev1": {
+      "crate_manifest_sha256_prefix": "e4fcb8945ac8",
+      "crate_source_sha256_prefix": "607982677c91",
+      "generated_fab_identical": true,
+      "raw_llbc_bytes": 74099,
+      "replay_llbc_bytes": 67558,
+      "replay_llbc_sha256_prefix": "8b64fcc2afd3",
+      "source_id": "time_core@0.1.9",
+      "upstream_commit": "5d8737c39b9170c36c99cfc1f9f49cf0c059c63a"
+    },
+    "rev2": {
+      "clif_parity_years": 14,
+      "crate_manifest_sha256_prefix": "d3aa5f1f016b",
+      "crate_source_sha256_prefix": "e318c8b45487",
+      "raw_llbc_bytes": 74102,
+      "replay_llbc_bytes": 67558,
+      "replay_llbc_sha256_prefix": "8b64fcc2afd3",
+      "source_id": "time_core@0.1.8",
+      "upstream_commit": "14da652cc731cbe86afbc5b99442f3a0cd747e60"
+    }
+  }
+}

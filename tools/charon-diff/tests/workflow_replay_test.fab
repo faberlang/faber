@@ -1,0 +1,770 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# workflow_replay_test.fab — End-to-end replay & matrix cross-check for Issue #471 (Epic #430).
+#
+# Replays the documented library-author workflow from `tools/charon-import/WORKFLOW.md`
+# inside a fresh temporary directory with Rust (`rustc`, `cargo`) and Charon (`charon`)
+# removed from PATH:
+#   1. Offline import of pinned LLBC fixtures (`calendar` via `calendar_import.fab`,
+#      `hamming` via staged `hamming_import.fab`, `closures` via staged `lower_closure.fab`).
+#   2. `faber check --lower` on generated package and consumer.
+#   3. Native CLIF build and execution (`faber build --target clif`) with restricted PATH
+#      explicitly asserting `which rustc`, `which cargo`, and `which charon` all exit non-zero.
+#   4. Revision comparison (`revision_diff.compare_revisions`) across fresh `time-core 0.1.9`
+#      and `0.1.8` packages.
+#   5. Deliberate failure controls:
+#        - unexpanded calendar LLBC rejected cleanly non-zero,
+#        - mutated generated constant (`366` -> `367`) caught by consumer check,
+#        - escaping mutable closure capture refused with `escaping_mutable_capture` (exit 65).
+#   6. Live count verification: executes the 6 real suites (`calendar`, `lexer`, `alignment`,
+#      `controls`, `hamming`, `closures`), aggregates live receipts via `stage_report.fab`,
+#      and asserts EVERY count in `tools/charon-import/matrix.json` and the headline rollup
+#      table in `tools/charon-import/SUPPORTED_SUBSET.md` matches live receipts exactly.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+class FixtureInventory {
+    let list<string> helpers
+    let list<string> opaques
+}
+
+fn require_true(bool cond, string label) → void {
+    if ¬ cond then panic "ASSERTION FAILED: §"(label)
+}
+
+fn require_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected §, got §)"(label, expected, actual)
+}
+
+fn require_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected `§`, got `§`)"(label, expected, actual)
+}
+
+fn write_text(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        panic "failed to write `§`: §"(path, err)
+    }
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        panic "failed to read `§`: §"(path, err)
+    }
+}
+
+fn create_dir_checked(string path) → void {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        if ¬ fs.is_directory(path) then panic "failed to create dir `§`: §"(path, err)
+    }
+}
+
+fn copy_checked(string src, string dst) → void {
+    do {
+        fs.copy(src, dst)
+    }
+    catch err {
+        panic "failed to copy `§` -> `§`: §"(src, dst, err)
+    }
+}
+
+fn cleanup_dir(string path) → void {
+    if ¬ fs.exists(path) then return
+
+    do {
+        fs.remove_tree(path)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn parse_json_text(string raw, string label) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse JSON (§): §"(label, err)
+    }
+}
+
+fn encode_json_value(value v) → string {
+    do {
+        let json doc ← v ↦ json
+        return json_codec.stringify_pretty(doc, 2) + "\n"
+    }
+    catch err {
+        panic "failed to encode JSON: §"(err)
+    }
+}
+
+fn run_cmd(list<string> argv, string cwd, int timeout_ms) → RunResult {
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { cwd ← cwd, timeout_ms ← timeout_ms })
+        return RunResult { status ← value.get(raw, "status") ↦ int ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
+    }
+    catch err {
+        panic "failed to spawn `§`: §"(argv.join(" "), err)
+    }
+}
+
+fn run_cmd_env(list<string> argv, string cwd, map<string, string> env, int timeout_ms) → RunResult {
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { cwd ← cwd, env ← env, timeout_ms ← timeout_ms })
+        return RunResult { status ← value.get(raw, "status") ↦ int ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
+    }
+    catch err {
+        panic "failed to spawn `§`: §"(argv.join(" "), err)
+    }
+}
+
+fn find_binary(string tool) → string {
+    let RunResult res ← run_cmd(["/usr/bin/env", "which", tool], ".", 10000)
+    let string out ← res.stdout.trim()
+    require_true(res.status ≡ 0 and out.length() ≻ 0, "locate binary `§`"(tool))
+    return out
+}
+
+fn make_restricted_env(string faber_bin, string fsh_bin, string work_dir) → map<string, string> {
+    let string bin_dir ← fs.join([work_dir, "restricted-bin"])
+    create_dir_checked(bin_dir)
+    let string faber_dst ← fs.join([bin_dir, "faber"])
+    let string fsh_dst ← fs.join([bin_dir, "fsh"])
+    copy_checked(faber_bin, faber_dst)
+    copy_checked(fsh_bin, fsh_dst)
+    let RunResult chm ← run_cmd(["/bin/chmod", "+x", faber_dst, fsh_dst], work_dir, 10000)
+    require_eq_int(chm.status, 0, "chmod restricted bin dir")
+    mut map<string, string> env ← empty
+    env["PATH"] ← "§:/usr/bin:/bin"(bin_dir)
+    env["HOME"] ← work_dir
+    env["TMPDIR"] ← fs.temp_dir()
+
+    for from ["rustc", "cargo", "charon"] let tool {
+        let RunResult probe ← run_cmd_env(["/usr/bin/which", tool], work_dir, env, 10000)
+        require_true(probe.status ≢ 0, "expected `§` absent from restricted PATH"(tool))
+    }
+
+    return env
+}
+
+fn stage_importer_dir(string repo_root, string stage_dir) → void {
+    create_dir_checked(stage_dir)
+    let string src_dir ← fs.join([repo_root, "tools", "charon-import", "src"])
+    let list<string> entries ← fs.list_dir(src_dir) ⊥ []
+
+    for from entries let name {
+        if name.ends_with(".fab") {
+            copy_checked(fs.join([src_dir, name]), fs.join([stage_dir, name]))
+        }
+    }
+}
+
+fn stage_aggregator(string repo_root, string stage_dir) → string {
+    create_dir_checked(stage_dir)
+    copy_checked(fs.join([repo_root, "tools", "charon-diff", "src", "stage_report.fab"]), fs.join([stage_dir, "stage_report.fab"]))
+    let string runner_path ← fs.join([stage_dir, "run_stage_report.fab"])
+    let string runner_src ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:fs"↵import from "norma:process"↵import from "./stage_report"↵↵main {↵    let list<string> args ← process.argv()↵    if args.length() ≺ 3 then panic "usage: run_stage_report <out_json> <out_md> <receipt...>"↵    let string out_json ← args[0]↵    let string out_md ← args[1]↵    mut list<string> paths ← []↵    for range 2 ‥ args.length() let i {↵        paths.append(args[i])↵    }↵    do {↵        let stage_report.AggregatedReport rep ← stage_report.load_and_aggregate(paths)↵        fs.write_file(out_json, stage_report.render_report_json(rep))↵        fs.write_file(out_md, stage_report.render_report_markdown(rep))↵        let int code ← stage_report.strict_exit_code(rep)↵        console.out ⇇ "exit=§\n"(code)↵        process.exit_process(code)↵    }↵    catch err {↵        panic "aggregator failed: §"(err)↵    }↵}↵»
+    write_text(runner_path, runner_src)
+    return runner_path
+}
+
+fn run_aggregator(string stage_dir, string runner_path, string out_json, string out_md, list<string> receipt_paths) → int {
+    mut list<string> argv ← ["fsh", runner_path, out_json, out_md]
+
+    for from receipt_paths let p {
+        argv.append(p)
+    }
+
+    let RunResult res ← run_cmd(argv, stage_dir, 60000)
+
+    if res.status ≢ 0 and res.status ≢ 1 {
+        panic "aggregator crashed (status §): §§"(res.status, res.stdout, res.stderr)
+    }
+
+    return res.status
+}
+
+fn get_str(value obj, string key) → string {
+    return value.get(obj, key) ↦ string ⊥ ""
+}
+
+fn get_int(value obj, string key) → int {
+    return value.get(obj, key) ↦ int ⊥ -1
+}
+
+fn get_bool(value obj, string key, bool fallback) → bool {
+    return value.get(obj, key) ↦ bool ⊥ fallback
+}
+
+fn list_contains(list<string> items, string target) → bool {
+    for from items let item {
+        if item ≡ target then return true
+    }
+
+    return false
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn make_entry_val(string item_id, string ext, string ext_r, string trn, string trn_r, string bld, string bld_r) → value {
+    mut map<string, value> obj ← empty
+    obj["item_id"] ← item_id ↦ value
+    obj["extraction"] ← ext ↦ value
+    obj["extraction_reason"] ← ext_r ↦ value
+    obj["translation"] ← trn ↦ value
+    obj["translation_reason"] ← trn_r ↦ value
+    obj["build"] ← bld ↦ value
+    obj["build_reason"] ← bld_r ↦ value
+    return obj ↦ value
+}
+
+fn make_case_val(string case_id, string path, string outcome, int count, string reason, string item) → value {
+    mut map<string, value> obj ← empty
+    obj["case_id"] ← case_id ↦ value
+    obj["path"] ← path ↦ value
+    obj["outcome"] ← outcome ↦ value
+    obj["count"] ← count ↦ value
+    obj["reason"] ← reason ↦ value
+    obj["item"] ← item ↦ value
+    return obj ↦ value
+}
+
+fn make_receipt_val(string suite_id, int issue, string fixture, string provenance, list<value> entries, list<string> helpers, list<string> opaques, list<value> cases) → value {
+    mut map<string, value> obj ← empty
+    obj["schema_version"] ← 1 ↦ value
+    obj["suite_id"] ← suite_id ↦ value
+    obj["issue"] ← issue ↦ value
+    obj["source_fixture"] ← fixture ↦ value
+    obj["source_provenance"] ← provenance ↦ value
+    obj["entry_points"] ← entries ↦ value
+    obj["included_helpers"] ← str_list_to_value(helpers)
+    obj["opaque_dependencies"] ← str_list_to_value(opaques)
+    obj["cases"] ← cases ↦ value
+    return obj ↦ value
+}
+
+fn decode_llbc_elem(value elem) → string {
+    if ¬ value.is_map(elem) then return ""
+
+    let value ident ← value.get(elem, "Ident")
+
+    if value.is_list(ident) {
+        let value first ← value.get_index(ident, 0)
+        return first ↦ string ⊥ ""
+    }
+
+    if value.get(elem, "Impl") ≢ null then return "Impl"
+
+    if value.get(elem, "Disambiguator") ≢ null {
+        return "#§"(value.get(elem, "Disambiguator") ↦ int ⊥ 0)
+    }
+
+    return ""
+}
+
+fn decode_llbc_name(value name_node) → string {
+    mut list<string> parts ← []
+    mut value cur ← name_node
+
+    for exclusive 64 {
+        if ¬ value.is_map(cur) then break
+
+        let value untagged ← value.get(cur, "Untagged")
+
+        if untagged ≢ null and value.is_map(untagged) {
+            cur ← untagged
+        }
+
+        let string seg ← decode_llbc_elem(value.get(cur, "elem"))
+
+        if seg ≢ "" {
+            parts.append(seg)
+        }
+
+        let value parent ← value.get(cur, "parent")
+
+        if parent ⊨ none or ¬ value.is_map(parent) then break
+
+        cur ← parent
+    }
+
+    mut list<string> rev ← []
+    let int total ← parts.length()
+
+    for exclusive total let i {
+        rev.append(parts[total - 1 - i])
+    }
+
+    return rev.join("::")
+}
+
+fn inspect_llbc_fixture(string llbc_path, list<string> requested_roots) → FixtureInventory {
+    let value root ← parse_json_text(read_text(llbc_path), llbc_path)
+    let value translated ← value.get(root, "translated")
+    let value raw_decls ← value.get(translated, "fun_decls")
+    let list<value> decls ↤ raw_decls ⊥ []
+    mut list<string> helpers ← []
+    mut list<string> opaques ← []
+
+    for from decls let raw {
+        let value fd ← value.get(raw, "Ok")
+
+        if fd ⊨ none or ¬ value.is_map(fd) then continue
+
+        let int def_id ← get_int(fd, "def_id")
+        let value meta ← value.get(fd, "item_meta")
+        let string opacity ← get_str(meta, "opacity")
+        let value body ← value.get(fd, "body")
+        let bool has_body ← value.is_map(body) and value.get(body, "Structured") ≢ null
+        let string item_name ← decode_llbc_name(value.get(meta, "name"))
+
+        if list_contains(requested_roots, item_name) then continue
+
+        let string tagged ← "§#§"(item_name, def_id)
+
+        if opacity ≡ "Foreign" or ¬ has_body {
+            opaques.append(tagged)
+        }
+        else {
+            helpers.append(tagged)
+        }
+    }
+
+    return FixtureInventory { helpers ← helpers, opaques ← opaques }
+}
+
+fn calendar_consumer_manifest() → string {
+    return «[package]↵name = "calendar-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»
+}
+
+fn calendar_consumer_main() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "time-core-calendar:generated" let { days_in_year, is_leap_year }↵↵main {↵    let list<i32> years ← [1900, 2000, 2023, 2024]↵    for from years let y {↵        console.out ⇇ "§: leap=§ days=§\n"(y, is_leap_year(y), days_in_year(y))↵    }↵}↵»
+}
+
+fn copy_calendar_pkg(string src_pkg, string dst_pkg, string gen_override) → void {
+    create_dir_checked(fs.join([dst_pkg, "src", "adapters"]))
+    copy_checked(fs.join([src_pkg, "faber.toml"]), fs.join([dst_pkg, "faber.toml"]))
+    copy_checked(fs.join([src_pkg, "import-report.json"]), fs.join([dst_pkg, "import-report.json"]))
+
+    if gen_override.length() ≻ 0 {
+        write_text(fs.join([dst_pkg, "src", "generated.fab"]), gen_override)
+    }
+    else {
+        copy_checked(fs.join([src_pkg, "src", "generated.fab"]), fs.join([dst_pkg, "src", "generated.fab"]))
+    }
+}
+
+fn replay_offline_workflow(string repo_root, string work_dir, string import_stage, map<string, string> restricted_env) → void {
+    let string r_faber ← fs.join([work_dir, "restricted-bin", "faber"])
+    let string r_fsh ← fs.join([work_dir, "restricted-bin", "fsh"])
+    let string cal_imp ← fs.join([repo_root, "tools", "charon-import", "src", "calendar_import.fab"])
+    let string rev1_llbc ← fs.join([repo_root, "fixtures", "charon", "calendar", "expanded.llbc.json"])
+    let string rev1_prov ← fs.join([repo_root, "fixtures", "charon", "calendar", "expanded.provenance.json"])
+    let string rev1_notice ← fs.join([repo_root, "fixtures", "charon", "calendar", "NOTICE"])
+    let string rev2_llbc ← fs.join([repo_root, "fixtures", "charon", "calendar-rev2", "expanded.llbc.json"])
+    let string rev2_prov ← fs.join([repo_root, "fixtures", "charon", "calendar-rev2", "expanded.provenance.json"])
+    let string rev2_notice ← fs.join([repo_root, "fixtures", "charon", "calendar-rev2", "NOTICE"])
+    let string unexp_llbc ← fs.join([repo_root, "fixtures", "charon", "calendar", "unexpanded.llbc.json"])
+    let string unexp_prov ← fs.join([repo_root, "fixtures", "charon", "calendar", "unexpanded.provenance.json"])
+    let string cal_rev1_dir ← fs.join([work_dir, "replay-cal-rev1"])
+    let string cal_rev2_dir ← fs.join([work_dir, "replay-cal-rev2"])
+
+    # 1. Offline import of calendar rev1 & rev2 with Rust + Charon absent from PATH
+    let RunResult imp1 ← run_cmd_env([r_fsh, cal_imp, "--input", rev1_llbc, "--record", rev1_prov, "--root", "time_core::util::days_in_year", "--export", "time_core::util::is_leap_year", "--package-name", "time-core-calendar", "--faber-bin", r_faber, "--dest", cal_rev1_dir], work_dir, restricted_env, 120000)
+    require_eq_int(imp1.status, 0, "restricted-PATH calendar_import rev1")
+    let RunResult imp2 ← run_cmd_env([r_fsh, cal_imp, "--input", rev2_llbc, "--record", rev2_prov, "--root", "time_core::util::days_in_year", "--export", "time_core::util::is_leap_year", "--package-name", "time-core-calendar", "--faber-bin", r_faber, "--dest", cal_rev2_dir], work_dir, restricted_env, 120000)
+    require_eq_int(imp2.status, 0, "restricted-PATH calendar_import rev2")
+
+    # 2. Check generated package with faber check --lower (no Rust/Charon)
+    let RunResult chk_pkg ← run_cmd_env([r_faber, "check", "--lower", cal_rev1_dir], work_dir, restricted_env, 60000)
+    require_eq_int(chk_pkg.status, 0, "restricted-PATH faber check --lower calendar pkg")
+
+    # 3. Build and run standalone native CLIF consumer (no Rust/Charon)
+    let string consumer_dir ← fs.join([work_dir, "cal-consumer"])
+    let string consumer_out ← fs.join([work_dir, "cal-consumer-out"])
+    copy_calendar_pkg(cal_rev1_dir, fs.join([consumer_dir, "libhome", "time-core-calendar"]), "")
+    create_dir_checked(fs.join([consumer_dir, "src"]))
+    write_text(fs.join([consumer_dir, "faber.toml"]), calendar_consumer_manifest())
+    write_text(fs.join([consumer_dir, "src", "main.fab"]), calendar_consumer_main())
+    let RunResult chk_con ← run_cmd_env([r_faber, "check", "--lower", consumer_dir], work_dir, restricted_env, 60000)
+    require_eq_int(chk_con.status, 0, "restricted-PATH faber check --lower consumer")
+    let RunResult bld_con ← run_cmd_env([r_faber, "build", "--target", "clif", "--out-dir", consumer_out, consumer_dir], work_dir, restricted_env, 60000)
+    require_eq_int(bld_con.status, 0, "restricted-PATH faber build --target clif consumer")
+    let string con_bin ← fs.join([consumer_out, "calendar-consumer"])
+    let RunResult run_con ← run_cmd_env([con_bin], work_dir, restricted_env, 30000)
+    require_eq_int(run_con.status, 0, "restricted-PATH native CLIF consumer exit")
+    let string expected_cal_out ← "1900: leap=false days=365\n2000: leap=true days=366\n2023: leap=false days=365\n2024: leap=true days=366\n"
+    require_eq_str(run_con.stdout, expected_cal_out, "restricted-PATH native CLIF consumer output")
+    let void ? ← console.write_line("ok 1/5 offline calendar import + check + native CLIF run (rustc/cargo/charon absent)") ⊥ pass
+
+    # 4. Replay hamming + closure imports + revision_diff + escaping capture refusal in staged driver
+    let string ham_llbc ← fs.join([repo_root, "fixtures", "charon", "hamming", "specialized.llbc.json"])
+    let string ham_prov ← fs.join([repo_root, "fixtures", "charon", "hamming", "specialized.provenance.json"])
+    let string ham_notice ← fs.join([repo_root, "fixtures", "charon", "hamming", "NOTICE"])
+    let string ham_dest ← fs.join([work_dir, "replay-hamming"])
+    let string clo_pos_llbc ← fs.join([repo_root, "fixtures", "charon", "closures", "noncapturing.llbc.json"])
+    let string clo_pos_prov ← fs.join([repo_root, "fixtures", "charon", "closures", "provenance.json"])
+    let string clo_neg_llbc ← fs.join([repo_root, "fixtures", "charon", "closures", "escaping_capture.llbc.json"])
+    let string clo_pos_dest ← fs.join([work_dir, "replay-closure-pos"])
+    let string clo_neg_dest ← fs.join([work_dir, "replay-closure-neg"])
+    let string staged_driver ← fs.join([import_stage, "workflow_driver.fab"])
+    let string drv_tpl ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:crypto"↵import from "norma:encoding"↵import from "norma:fs"↵import from "norma:json" let json_codec↵import from "norma:value"↵import from "./diagnostic"↵import from "./hamming_import"↵import from "./index"↵import from "./inventory"↵import from "./lower_closure"↵import from "./naming"↵import from "./package_emit"↵import from "./reach"↵import from "./revision_diff"↵↵const string CORE_NOTICE = «Rust standard library core crate (toolchain nightly-2026-11-25)↵Copyright (c) The Rust Project Developers↵Dual-licensed under MIT OR Apache-2.0.↵»↵↵fn sha256_text(string t) → string {↵    let list<b8> raw ↤ t↵    do {↵        let list<b8> d ← crypto.digest<via sha256>(raw)↵        return encoding.hex(d)↵    }↵    catch err {↵        panic "sha256 failed: §"(err)↵    }↵}↵↵fn read_text(string p) → string {↵    do {↵        return fs.read_file<string>(p)↵    }↵    catch err {↵        panic "read failed `§`: §"(p, err)↵    }↵}↵↵fn emit_rev_pkg(string dest, string version, string commit, string llbc_p, string prov_p, string notice_p, string imp_dir) → void {↵    do {↵        let json ldoc ← json_codec.parse(read_text(llbc_p))↵        let value tree ← ldoc ↦ value↵        let index.DeclIndex di ← index.build_index(tree)↵        let index.RootResolution rr ← index.resolve_roots(di, ["time_core::util::days_in_year"])↵        if rr.error ≢ null then panic "resolve failed"↵        let reach.ReachGraph g ← reach.trace_reachable(tree, di, rr.resolved_ids)↵        let naming.ItemNameTable names ← naming.allocate_item_names(di, rr.resolved_ids, "en")↵        let json pdoc ← json_codec.parse(read_text(prov_p))↵        let value pv ← pdoc ↦ value↵        let string nsha ← value.get(value.get(pv, "upstream_notice"), "notice_sha256") ↦ string ⊥ ""↵        let string lsha ← value.get(value.get(pv, "artifacts"), "replay_llbc_sha256") ↦ string ⊥ ""↵        let string ntxt ← read_text(notice_p)↵        let inventory.OriginNoticeInput tc ← inventory.OriginNoticeInput { origin_id ← "time-core@§"(version), crate_name ← "time-core", version ← version, revision ← commit, source_url ← "https://github.com/time-rs/time", license_id ← "MIT OR Apache-2.0", attribution ← "Copyright (c) Jacob Pratt et al.", notice_text ← ntxt, notice_rel_path ← null, expected_sha256 ← nsha, source_prefix ← "time_core" }↵        let inventory.OriginNoticeInput core ← inventory.OriginNoticeInput { origin_id ← "rust-core@nightly-2026-11-25", crate_name ← "core", version ← "nightly-2026-11-25", revision ← "nightly-2026-11-25", source_url ← "https://github.com/rust-lang/rust", license_id ← "MIT OR Apache-2.0", attribution ← "The Rust Project Developers", notice_text ← CORE_NOTICE, notice_rel_path ← null, expected_sha256 ← sha256_text(CORE_NOTICE), source_prefix ← "core" }↵        let string manifest ← package_emit.render_library_manifest("time-core-calendar", "en", ["clif"])↵        let string gen_src ← read_text(fs.join([imp_dir, "src", "generated.fab"]))↵        let list<inventory.GeneratedFileInput> gfiles ← [inventory.GeneratedFileInput { rel_path ← "faber.toml", content ← manifest, origin_id ← null }, inventory.GeneratedFileInput { rel_path ← "src/generated.fab", content ← gen_src, origin_id ← "time-core@§"(version) }]↵        let inventory.InventoryRequest ireq ← inventory.InventoryRequest { package_name ← "time-core-calendar", dest ← dest, locale ← "en", tool_name ← "charon-import", tool_version ← "0.1.0", origins ← [tc, core], generated_files ← gfiles, item_names ← names, reach_graph ← g, adapter_report ← null, explicit_item_origins ← empty, strict_provenance ← true, allow_update ← false, source_llbc_sha256 ← lsha, charon_version ← "0.1.343" }↵        let inventory.InventoryResult ires ← inventory.emit_package_with_inventory(ireq)↵        if ¬ ires.ok then panic "inventory emit failed"↵        fs.write_file(fs.join([dest, "import-report.json"]), read_text(fs.join([imp_dir, "import-report.json"])))↵    }↵    catch err {↵        panic "emit_rev_pkg failed: §"(err)↵    }↵}↵↵main {↵    let hamming_import.HammingImportOptions hopts ← hamming_import.HammingImportOptions { llbc_path ← "__HAM_LLBC__", provenance_path ← "__HAM_PROV__", notice_path ← "__HAM_NOTICE__", dest_dir ← "__HAM_DEST__", package_name ← "strsim-hamming", locale ← "en", max_bytes ← 262144, max_depth ← 128, expected_pointer_width ← 64, faber_bin ← "__FABER__" }↵    let hamming_import.HammingImportResult hres ← hamming_import.import_hamming_package(hopts)↵    if ¬ hres.ok then panic "hamming import failed"↵    if hres.generated_files.length() ≢ 5 or hres.foreign_calls.length() ≢ 9 then panic "hamming counts mismatch"↵↵    let lower_closure.ClosureImportResult cpos ← lower_closure.import_noncapturing_closure("__CLO_POS_LLBC__", "__CLO_POS_PROV__", "__CLO_POS_DEST__", "charon-closure-demo", "charon_closures_fixture::double_plus_one_twice", "__FABER__")↵    if ¬ cpos.ok then panic "closure pos import failed"↵↵    let lower_closure.ClosureImportResult cneg ← lower_closure.import_noncapturing_closure("__CLO_NEG_LLBC__", null, "__CLO_NEG_DEST__", "charon-closure-neg", "charon_closures_fixture::escaping_mutable_capture", "__FABER__")↵    if cneg.ok then panic "escaping closure must fail"↵    if cneg.error ≡ null or cneg.error.reason ≢ lower_closure.REASON_ESCAPING_MUTABLE_CAPTURE then panic "wrong closure refusal reason"↵    if cneg.exit_code ≢ diagnostic.EXIT_DATA_ERR then panic "wrong closure refusal exit code"↵    if fs.exists("__CLO_NEG_DEST__") then panic "partial closure pkg leaked"↵↵    emit_rev_pkg("__INV1__", "0.1.9", "5d8737c39b9170c36c99cfc1f9f49cf0c059c63a", "__R1_LLBC__", "__R1_PROV__", "__R1_NOTICE__", "__CAL1__")↵    emit_rev_pkg("__INV2__", "0.1.8", "14da652cc731cbe86afbc5b99442f3a0cd747e60", "__R2_LLBC__", "__R2_PROV__", "__R2_NOTICE__", "__CAL2__")↵    let revision_diff.RevisionDiffReport rep ← revision_diff.compare_revisions("__INV1__", "__INV2__", revision_diff.default_compare_options())↵    if ¬ rep.ok or ¬ rep.safe_to_apply or rep.conflicts.length() ≢ 0 then panic "revision diff failed"↵    if rep.modified_files.length() ≢ 0 then panic "0.1.9 vs 0.1.8 generated.fab should be identical"↵    console.out ⇇ "WORKFLOW_DRIVER_OK\n"↵}↵»
+    let string inv1 ← fs.join([work_dir, "inv-rev1"])
+    let string inv2 ← fs.join([work_dir, "inv-rev2"])
+    let string drv_src ← drv_tpl.replace("__HAM_LLBC__", ham_llbc).replace("__HAM_PROV__", ham_prov).replace("__HAM_NOTICE__", ham_notice).replace("__HAM_DEST__", ham_dest).replace("__CLO_POS_LLBC__", clo_pos_llbc).replace("__CLO_POS_PROV__", clo_pos_prov).replace("__CLO_POS_DEST__", clo_pos_dest).replace("__CLO_NEG_LLBC__", clo_neg_llbc).replace("__CLO_NEG_DEST__", clo_neg_dest).replace("__R1_LLBC__", rev1_llbc).replace("__R1_PROV__", rev1_prov).replace("__R1_NOTICE__", rev1_notice).replace("__CAL1__", cal_rev1_dir).replace("__R2_LLBC__", rev2_llbc).replace("__R2_PROV__", rev2_prov).replace("__R2_NOTICE__", rev2_notice).replace("__CAL2__", cal_rev2_dir).replace("__INV1__", inv1).replace("__INV2__", inv2).replace("__FABER__", r_faber)
+    write_text(staged_driver, drv_src)
+    let RunResult drv_res ← run_cmd_env([r_fsh, staged_driver], import_stage, restricted_env, 120000)
+    require_eq_int(drv_res.status, 0, "restricted-PATH staged workflow driver: §§"(drv_res.stderr, drv_res.stdout))
+    require_true(drv_res.stdout.contains("WORKFLOW_DRIVER_OK"), "workflow driver confirmed hamming + closures + revision_diff")
+    let void ? ← console.write_line("ok 2/5 offline hamming + closure import + two-revision diff verified (rustc/cargo/charon absent)") ⊥ pass
+
+    # 5. Deliberate failure controls
+    let string unexp_dest ← fs.join([work_dir, "unexp-cal-dest"])
+    let RunResult unexp_res ← run_cmd_env([r_fsh, cal_imp, "--input", unexp_llbc, "--record", unexp_prov, "--root", "time_core::util::days_in_year", "--package-name", "time-core-calendar", "--faber-bin", r_faber, "--dest", unexp_dest], work_dir, restricted_env, 60000)
+    require_true(unexp_res.status ≢ 0, "deliberate failure: unexpanded calendar LLBC must exit non-zero")
+    require_true(¬ fs.exists(unexp_dest), "deliberate failure: unexpanded LLBC must not leak dest")
+
+    let string mut_gen ← read_text(fs.join([cal_rev1_dir, "src", "generated.fab"]))
+    require_true(mut_gen.contains("366"), "mutation target 366 exists in generated.fab")
+    let string mut_con_dir ← fs.join([work_dir, "cal-consumer-mut"])
+    let string mut_con_out ← fs.join([work_dir, "cal-consumer-mut-out"])
+    copy_calendar_pkg(cal_rev1_dir, fs.join([mut_con_dir, "libhome", "time-core-calendar"]), mut_gen.replace("366", "367"))
+    create_dir_checked(fs.join([mut_con_dir, "src"]))
+    write_text(fs.join([mut_con_dir, "faber.toml"]), calendar_consumer_manifest())
+    write_text(fs.join([mut_con_dir, "src", "main.fab"]), calendar_consumer_main())
+    let RunResult mut_bld ← run_cmd_env([r_faber, "build", "--target", "clif", "--out-dir", mut_con_out, mut_con_dir], work_dir, restricted_env, 60000)
+    require_eq_int(mut_bld.status, 0, "mutated calendar consumer builds cleanly")
+    let RunResult mut_run ← run_cmd_env([fs.join([mut_con_out, "calendar-consumer"])], work_dir, restricted_env, 30000)
+    require_eq_int(mut_run.status, 0, "mutated calendar consumer runs")
+    require_true(mut_run.stdout ≢ expected_cal_out and mut_run.stdout.contains("days=367"), "deliberate failure: mutated constant detected as output mismatch")
+    let void ? ← console.write_line("ok 3/5 deliberate failure controls verified (unexpanded LLBC refused, mutated constant caught, escaping capture refused)") ⊥ pass
+}
+
+fn run_controls_probe(string import_stage, string repo_root, string work_dir) → value {
+    let string llbc_path ← fs.join([repo_root, "fixtures", "charon", "controls", "controls.llbc.json"])
+    let string out_path ← fs.join([work_dir, "controls_probe.json"])
+    let string probe_path ← fs.join([import_stage, "controls_probe_wf.fab"])
+    let string tpl ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:fs"↵import from "norma:json" let json_codec↵import from "./admit"↵import from "./index"↵import from "./lower_checked_arith"↵import from "./naming"↵import from "./reach"↵↵main {↵    do {↵        let string raw ← fs.read_file<string>("__LLBC__")↵        let json doc ← json_codec.parse(raw)↵        let value tree ← doc ↦ value↵        let index.DeclIndex di ← index.build_index(tree)↵        let admit.AdmissionPolicy policy ← admit.default_scalar_policy()↵        let list<string> roots ← [↵            "charon_controls_fixture::checked_add_u32",↵            "charon_controls_fixture::wrapping_add_u32",↵            "charon_controls_fixture::shift_left_u32",↵            "charon_controls_fixture::index_array",↵            "charon_controls_fixture::mutate_before_panic",↵            "charon_controls_fixture::aliased_collection",↵            "charon_controls_fixture::observable_drop"↵        ]↵        mut list<value> out_entries ← []↵        for from roots let root {↵            let index.RootResolution rr ← index.resolve_roots(di, [root])↵            if rr.error ≢ null then panic "resolve failed: §"(root)↵            let reach.ReachGraph g ← reach.trace_reachable(tree, di, rr.resolved_ids)↵            let admit.AdmissionReport ar ← admit.admit_reachable(tree, di, g, policy)↵            mut string first_admit_reason ← ""↵            if ar.refusals.length() ≻ 0 {↵                first_admit_reason ← ar.refusals[0].reason↵            }↵            let naming.ItemNameTable names ← naming.allocate_item_names(di, rr.resolved_ids, "en")↵            let lower_checked_arith.CheckedLowerResult lr ← lower_checked_arith.lower_checked_arith_function(tree, di, names, rr.resolved_ids[0], true)↵            mut string lower_reason ← ""↵            if lr.error ≢ null {↵                lower_reason ← lr.error.reason↵            }↵            mut map<string, value> e ← empty↵            e["root"] ← root ↦ value↵            e["first_admit_reason"] ← first_admit_reason ↦ value↵            e["lower_ok"] ← lr.ok ↦ value↵            e["lower_reason"] ← lower_reason ↦ value↵            out_entries.append(e ↦ value)↵        }↵        mut map<string, value> wrap ← empty↵        wrap["entries"] ← out_entries ↦ value↵        let json out_doc ← (wrap ↦ value) ↦ json↵        fs.write_file("__OUT__", json_codec.stringify_pretty(out_doc, 2) + "\n")↵    }↵    catch err {↵        panic "probe failed: §"(err)↵    }↵}↵»
+    write_text(probe_path, tpl.replace("__LLBC__", llbc_path).replace("__OUT__", out_path))
+    let RunResult res ← run_cmd(["fsh", probe_path], import_stage, 120000)
+    require_eq_int(res.status, 0, "controls probe exit")
+    return parse_json_text(read_text(out_path), "controls_probe.json")
+}
+
+fn parse_alignment_receipt_line(string stdout_text) → value {
+    for from stdout_text.split("\n") let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.starts_with("RECEIPT ") {
+            let string raw ← trimmed.slice(8, trimmed.length()) ⊥ ""
+            return parse_json_text(raw, "macho_alignment RECEIPT")
+        }
+    }
+
+    panic "macho_alignment_test.fab did not emit a RECEIPT line"
+}
+
+fn build_alignment_receipt(string repo_root, string out_path) → void {
+    let RunResult r_aln ← run_cmd(["fsh", fs.join([repo_root, "tools", "charon-diff", "tests", "macho_alignment_test.fab"])], repo_root, 180000)
+    require_eq_int(r_aln.status, 0, "macho_alignment_test.fab exit")
+    let value aln_rec ← parse_alignment_receipt_line(r_aln.stdout)
+    let int valid_cases ← get_int(aln_rec, "valid_cases")
+    let value raw_traps ← value.get(aln_rec, "trap_controls")
+    let value raw_pairs ← value.get(aln_rec, "object_pairs")
+    let list<value> traps ↤ raw_traps ⊥ []
+    let list<value> pairs ↤ raw_pairs ⊥ []
+    let FixtureInventory inv_aln ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "alignment", "alignment.llbc.json"]), ["charon_alignment_fixture::align_up_u32", "charon_alignment_fixture::align_up_u64"])
+    mut list<value> aln_cases ← [make_case_val("alignment_valid_65538", "differential_clif_vs_rustc", "succeeded", valid_cases, "", "charon_alignment_fixture::align_up_u32")]
+
+    for from traps let t {
+        let string out_s ← when get_bool(t, "match", false) then "succeeded" else "failed"
+        aln_cases.append(make_case_val("alignment_trap_§"(get_str(t, "case")), "trap_control", out_s, 1, "", "charon_alignment_fixture::align_up_u32"))
+    }
+
+    for from pairs let p {
+        let string fix ← get_str(p, "fixture").replace(".lir", "").replace("-", "_")
+        let string out_s ← when get_bool(p, "identical", false) then "succeeded" else "failed"
+        aln_cases.append(make_case_val("alignment_macho_§_§"(fix, get_str(p, "opt")), "macho_byte_compare", out_s, 1, "", "charon_alignment_fixture::align_up_u32"))
+    }
+
+    write_text(out_path, encode_json_value(make_receipt_val("alignment", 453, "fixtures/charon/alignment/alignment.llbc.json", "fixtures/charon/alignment/provenance.json", [make_entry_val("charon_alignment_fixture::align_up_u32", "succeeded", "", "succeeded", "", "succeeded", ""), make_entry_val("charon_alignment_fixture::align_up_u64", "succeeded", "", "succeeded", "", "succeeded", "")], inv_aln.helpers, inv_aln.opaques, aln_cases)))
+}
+
+fn build_controls_receipt(string repo_root, string import_stage, string work_dir, string out_path) → void {
+    let RunResult r_ctl ← run_cmd(["fsh", fs.join([repo_root, "tools", "charon-diff", "tests", "refusal_controls_test.fab"])], repo_root, 180000)
+    require_eq_int(r_ctl.status, 0, "refusal_controls_test.fab exit")
+    require_true(r_ctl.stdout.contains("passed=6 failed=0 blocked=5 refused=5 total_controls=11"), "controls summary line")
+    let value probe ← run_controls_probe(import_stage, repo_root, work_dir)
+    let value raw_probe_entries ← value.get(probe, "entries")
+    let list<value> probe_entries ↤ raw_probe_entries ⊥ []
+    let list<string> ctl_roots ← ["charon_controls_fixture::checked_add_u32", "charon_controls_fixture::wrapping_add_u32", "charon_controls_fixture::shift_left_u32", "charon_controls_fixture::index_array", "charon_controls_fixture::mutate_before_panic", "charon_controls_fixture::aliased_collection", "charon_controls_fixture::observable_drop"]
+    let list<string> blocked_roots ← ["charon_controls_fixture::shift_left_u32", "charon_controls_fixture::index_array", "charon_controls_fixture::mutate_before_panic", "charon_controls_fixture::aliased_collection", "charon_controls_fixture::observable_drop"]
+    let FixtureInventory inv_ctl ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "controls", "controls.llbc.json"]), ctl_roots)
+    mut list<value> ctl_entries ← []
+    mut list<value> ctl_cases ← [make_case_val("diff_checked_add_valid", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::checked_add_u32"), make_case_val("diff_checked_add_zero", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::checked_add_u32"), make_case_val("diff_checked_add_max_valid", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::checked_add_u32"), make_case_val("diff_checked_add_overflow", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::checked_add_u32"), make_case_val("diff_wrapping_add_valid", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::wrapping_add_u32"), make_case_val("diff_wrapping_add_overflow", "differential_clif_vs_rustc", "succeeded", 1, "", "charon_controls_fixture::wrapping_add_u32")]
+
+    for from probe_entries let pe {
+        let string root_name ← get_str(pe, "root")
+        let bool lower_ok ← get_bool(pe, "lower_ok", false)
+        let string trn ← when lower_ok then "succeeded" else "refused"
+        let string trn_r ← when lower_ok then "" else get_str(pe, "lower_reason")
+        let string bld ← when lower_ok then "succeeded" else "not_run"
+        ctl_entries.append(make_entry_val(root_name, "succeeded", "", trn, trn_r, bld, ""))
+
+        if list_contains(blocked_roots, root_name) {
+            let string short_name ← root_name.replace("charon_controls_fixture::", "")
+            ctl_cases.append(make_case_val("refused_§"(short_name), "admission_refusal", "refused", 1, get_str(pe, "first_admit_reason"), root_name))
+        }
+    }
+
+    write_text(out_path, encode_json_value(make_receipt_val("controls", 454, "fixtures/charon/controls/controls.llbc.json", "fixtures/charon/controls/provenance.json", ctl_entries, inv_ctl.helpers, inv_ctl.opaques, ctl_cases)))
+}
+
+fn build_closures_receipt(string repo_root, string out_path) → void {
+    let RunResult r_clo ← run_cmd(["fsh", fs.join([repo_root, "tools", "charon-import", "tests", "lower_closure_test.fab"])], repo_root, 120000)
+    require_eq_int(r_clo.status, 0, "lower_closure_test.fab exit")
+    require_true(r_clo.stdout.contains("NEGATIVE ESCAPING OK: reason=escaping_mutable_capture"), "closure escaping refusal")
+    require_true(r_clo.stdout.contains("NEGATIVE EXTRA-ENV OK: reason=non_empty_closure_env"), "closure extra-env refusal")
+    require_true(r_clo.stdout.contains("RUSTC == FABER CLIF PARITY OK:"), "closure parity ok")
+    let FixtureInventory inv_cp ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "closures", "noncapturing.llbc.json"]), ["charon_closures_fixture::double_plus_one_twice"])
+    let FixtureInventory inv_cn ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "closures", "escaping_capture.llbc.json"]), ["charon_closures_fixture::escaping_mutable_capture"])
+    mut list<string> clo_helpers ← []
+    mut list<string> clo_opaques ← []
+
+    for from inv_cp.helpers let h {
+        clo_helpers.append(h)
+    }
+
+    for from inv_cn.helpers let h {
+        clo_helpers.append(h)
+    }
+
+    for from inv_cp.opaques let o {
+        clo_opaques.append(o)
+    }
+
+    for from inv_cn.opaques let o {
+        clo_opaques.append(o)
+    }
+
+    let list<value> clo_cases ← [make_case_val("closure_parity_6", "differential_clif_vs_rustc", "succeeded", 6, "", "charon_closures_fixture::double_plus_one_twice"), make_case_val("refused_escaping_mutable_capture", "lower_closure_refusal", "refused", 1, "escaping_mutable_capture", "charon_closures_fixture::escaping_mutable_capture"), make_case_val("refused_non_empty_closure_env", "lower_closure_refusal", "refused", 1, "non_empty_closure_env", "charon_closures_fixture::double_plus_one_twice")]
+    write_text(out_path, encode_json_value(make_receipt_val("closures", 467, "fixtures/charon/closures/noncapturing.llbc.json", "fixtures/charon/closures/provenance.json", [make_entry_val("charon_closures_fixture::double_plus_one_twice", "succeeded", "", "succeeded", "", "succeeded", ""), make_entry_val("charon_closures_fixture::escaping_mutable_capture", "succeeded", "", "refused", "escaping_mutable_capture", "not_run", "")], clo_helpers, clo_opaques, clo_cases)))
+}
+
+fn build_all_six_receipts(string repo_root, string import_stage, string work_dir, string rec_dir) → list<string> {
+    create_dir_checked(rec_dir)
+    let string p_cal ← fs.join([rec_dir, "calendar.receipt.json"])
+    let string p_lex ← fs.join([rec_dir, "lexer.receipt.json"])
+    let string p_aln ← fs.join([rec_dir, "alignment.receipt.json"])
+    let string p_ctl ← fs.join([rec_dir, "controls.receipt.json"])
+    let string p_ham ← fs.join([rec_dir, "hamming.receipt.json"])
+    let string p_clo ← fs.join([rec_dir, "closures.receipt.json"])
+
+    # 1. Calendar (#450)
+    let RunResult r_cal ← run_cmd(["fsh", fs.join([repo_root, "tools", "charon-import", "tests", "calendar_validation_test.fab"])], repo_root, 180000)
+    require_eq_int(r_cal.status, 0, "calendar_validation_test.fab exit")
+    require_true(r_cal.stdout.contains("rows=20005"), "calendar rows=20005")
+    let FixtureInventory inv_cal ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "calendar", "expanded.llbc.json"]), ["time_core::util::days_in_year", "time_core::util::is_leap_year"])
+    write_text(p_cal, encode_json_value(make_receipt_val("calendar", 450, "fixtures/charon/calendar/expanded.llbc.json", "fixtures/charon/calendar/expanded.provenance.json", [make_entry_val("time_core::util::days_in_year", "succeeded", "", "succeeded", "", "succeeded", ""), make_entry_val("time_core::util::is_leap_year", "succeeded", "", "succeeded", "", "succeeded", "")], inv_cal.helpers, inv_cal.opaques, [make_case_val("calendar_rows_20005", "differential_clif_vs_rustc", "succeeded", 20005, "", "time_core::util::days_in_year")])))
+
+    # 2. Lexer (#452)
+    let RunResult r_lex ← run_cmd(["fsh", fs.join([repo_root, "tools", "charon-diff", "tests", "lexer_bidi_test.fab"])], repo_root, 180000)
+    require_eq_int(r_lex.status, 0, "lexer_bidi_test.fab exit")
+    require_true(r_lex.stdout.contains("ok path-a-clif: checked=1112064"), "lexer path A")
+    require_true(r_lex.stdout.contains("ok path-b-rust-bootstrap: checked=1112064"), "lexer path B")
+    let FixtureInventory inv_lex ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "lexer", "bidi.llbc.json"]), ["radix_lexer::scan::is_trojan_bidi_control"])
+    write_text(p_lex, encode_json_value(make_receipt_val("lexer", 452, "fixtures/charon/lexer/bidi.llbc.json", "fixtures/charon/lexer/provenance.json", [make_entry_val("radix_lexer::scan::is_trojan_bidi_control", "succeeded", "", "succeeded", "", "succeeded", "")], inv_lex.helpers, inv_lex.opaques, [make_case_val("lexer_clif_1112064", "path_a_clif", "succeeded", 1112064, "", "radix_lexer::scan::is_trojan_bidi_control"), make_case_val("lexer_rust_bootstrap_1112064", "path_b_rust_bootstrap", "succeeded", 1112064, "", "radix_lexer::scan::is_trojan_bidi_control")])))
+
+    # 3. Alignment (#453)
+    build_alignment_receipt(repo_root, p_aln)
+
+    # 4. Controls (#454)
+    build_controls_receipt(repo_root, import_stage, work_dir, p_ctl)
+
+    # 5. Hamming (#464)
+    let RunResult r_ham ← run_cmd(["fsh", fs.join([repo_root, "tools", "charon-diff", "tests", "hamming_validation_test.fab"])], repo_root, 180000)
+    require_eq_int(r_ham.status, 0, "hamming_validation_test.fab exit")
+    require_true(r_ham.stdout.contains("20/20 passed"), "hamming 20/20 passed")
+    require_true(r_ham.stdout.contains("mutation negative control detected"), "hamming mutation control")
+    let FixtureInventory inv_ham ← inspect_llbc_fixture(fs.join([repo_root, "fixtures", "charon", "hamming", "specialized.llbc.json"]), ["strsim::hamming"])
+    write_text(p_ham, encode_json_value(make_receipt_val("hamming", 464, "fixtures/charon/hamming/specialized.llbc.json", "fixtures/charon/hamming/specialized.provenance.json", [make_entry_val("strsim::hamming", "succeeded", "", "succeeded", "", "succeeded", "")], inv_ham.helpers, inv_ham.opaques, [make_case_val("hamming_differential_20", "differential_clif_vs_rustc", "succeeded", 20, "", "strsim::hamming")])))
+
+    # 6. Closures (#467)
+    build_closures_receipt(repo_root, p_clo)
+    return [p_cal, p_lex, p_aln, p_ctl, p_ham, p_clo]
+}
+
+fn verify_stage_eq(value live_stage, value pub_stage, string label) → void {
+    require_eq_int(get_int(live_stage, "denominator"), get_int(pub_stage, "denominator"), label + ".denominator")
+    require_eq_int(get_int(live_stage, "attempted"), get_int(pub_stage, "attempted"), label + ".attempted")
+    require_eq_int(get_int(live_stage, "succeeded"), get_int(pub_stage, "succeeded"), label + ".succeeded")
+    require_eq_int(get_int(live_stage, "refused"), get_int(pub_stage, "refused"), label + ".refused")
+    require_eq_int(get_int(live_stage, "failed"), get_int(pub_stage, "failed"), label + ".failed")
+    require_eq_int(get_int(live_stage, "skipped"), get_int(pub_stage, "skipped"), label + ".skipped")
+    let value pub_blocker ← value.get(pub_stage, "first_blocking_item")
+
+    if pub_blocker ⊨ string {
+        require_eq_str(get_str(live_stage, "first_blocking_item"), pub_blocker ↦ string ⊥ "", label + ".first_blocking_item")
+    }
+}
+
+fn verify_rollup_eq(value live_rep, value pub_rollup, string label) → void {
+    require_true(get_bool(live_rep, "all_passed", false), label + " all_passed")
+    require_true(get_bool(value.get(live_rep, "integrity"), "ok", false), label + " integrity.ok")
+    require_eq_int(get_int(live_rep, "requested_entry_points"), get_int(pub_rollup, "requested_entry_points"), label + ".requested_entry_points")
+    let value excl ← value.get(live_rep, "exclusions")
+    require_eq_int(get_int(excl, "included_helper_count"), get_int(pub_rollup, "included_helper_count"), label + ".included_helper_count")
+    require_eq_int(get_int(excl, "opaque_dependency_count"), get_int(pub_rollup, "opaque_dependency_count"), label + ".opaque_dependency_count")
+    let value ep_stages ← value.get(live_rep, "entry_point_stages")
+    verify_stage_eq(value.get(ep_stages, "extraction"), value.get(pub_rollup, "extraction"), label + ".extraction")
+    verify_stage_eq(value.get(ep_stages, "translation"), value.get(pub_rollup, "translation"), label + ".translation")
+    verify_stage_eq(value.get(ep_stages, "build"), value.get(pub_rollup, "build"), label + ".build")
+    verify_stage_eq(value.get(value.get(live_rep, "case_stages"), "behavior"), value.get(pub_rollup, "behavior"), label + ".behavior")
+}
+
+fn find_suite_summary(value rep, string suite_id) → value {
+    let value raw_suites ← value.get(rep, "suites")
+    let list<value> suites ↤ raw_suites ⊥ []
+
+    for from suites let s {
+        if get_str(s, "suite_id") ≡ suite_id then return s
+    }
+
+    panic "missing suite `§` in report"(suite_id)
+}
+
+fn format_commas(int n) → string {
+    let string raw ← n ↦ string
+    let int len ← raw.length()
+
+    if len ≼ 3 then return raw
+
+    mut list<string> parts ← []
+    mut int rem ← len % 3
+
+    if rem ≡ 0 {
+        rem ← 3
+    }
+
+    parts.append(raw.slice(0, rem) ⊥ "")
+    mut int pos ← rem
+
+    for ∞ while pos ≺ len {
+        parts.append(raw.slice(pos, pos + 3) ⊥ "")
+        pos ← pos + 3
+    }
+
+    return parts.join(",")
+}
+
+fn verify_published_counts(string repo_root, string agg_stage, string runner_path, string work_dir, string import_stage) → void {
+    let string rec_dir ← fs.join([work_dir, "receipts"])
+    let list<string> paths ← build_all_six_receipts(repo_root, import_stage, work_dir, rec_dir)
+    let void ? ← console.write_line("ok 4/5 collected 6 live suite receipts (calendar, lexer, alignment, controls, hamming, closures)") ⊥ pass
+
+    let string four_json ← fs.join([work_dir, "four_suite.json"])
+    let string four_md ← fs.join([work_dir, "four_suite.md"])
+    let int exit4 ← run_aggregator(agg_stage, runner_path, four_json, four_md, [paths[0], paths[1], paths[2], paths[3]])
+    require_eq_int(exit4, 0, "4-suite aggregator exit")
+    let value live4 ← parse_json_text(read_text(four_json), "four_suite.json")
+
+    let string six_json ← fs.join([work_dir, "six_suite.json"])
+    let string six_md ← fs.join([work_dir, "six_suite.md"])
+    let int exit6 ← run_aggregator(agg_stage, runner_path, six_json, six_md, paths)
+    require_eq_int(exit6, 0, "6-suite aggregator exit")
+    let value live6 ← parse_json_text(read_text(six_json), "six_suite.json")
+
+    let value matrix ← parse_json_text(read_text(fs.join([repo_root, "tools", "charon-import", "matrix.json"])), "matrix.json")
+    verify_rollup_eq(live4, value.get(matrix, "four_suite_subtotal"), "matrix.four_suite_subtotal")
+    verify_rollup_eq(live6, value.get(matrix, "six_suite_total"), "matrix.six_suite_total")
+
+    let value raw_pub_suites ← value.get(matrix, "suites")
+    let list<value> pub_suites ↤ raw_pub_suites ⊥ []
+    require_eq_int(pub_suites.length(), 6, "matrix.suites length")
+
+    for from pub_suites let ps {
+        let string sid ← get_str(ps, "suite_id")
+        let value ls ← find_suite_summary(live6, sid)
+        require_eq_int(get_int(ls, "issue"), get_int(ps, "issue"), sid + ".issue")
+        require_eq_int(get_int(ls, "requested_entry_points"), get_int(ps, "requested_entry_points"), sid + ".requested_entry_points")
+        let value lexcl ← value.get(ls, "exclusions")
+        require_eq_int(get_int(lexcl, "included_helper_count"), get_int(ps, "included_helper_count"), sid + ".included_helper_count")
+        require_eq_int(get_int(lexcl, "opaque_dependency_count"), get_int(ps, "opaque_dependency_count"), sid + ".opaque_dependency_count")
+        let value lstages ← value.get(ls, "stages")
+        verify_stage_eq(value.get(lstages, "extraction"), value.get(ps, "extraction"), sid + ".extraction")
+        verify_stage_eq(value.get(lstages, "translation"), value.get(ps, "translation"), sid + ".translation")
+        verify_stage_eq(value.get(lstages, "build"), value.get(ps, "build"), sid + ".build")
+        verify_stage_eq(value.get(lstages, "behavior"), value.get(ps, "behavior"), sid + ".behavior")
+    }
+
+    # Verify SUPPORTED_SUBSET.md headline rows match the exact live counts (zero drift)
+    let string md_doc ← read_text(fs.join([repo_root, "tools", "charon-import", "SUPPORTED_SUBSET.md"]))
+    let value b4 ← value.get(value.get(live4, "case_stages"), "behavior")
+    let value b6 ← value.get(value.get(live6, "case_stages"), "behavior")
+    let string row4 ← "| **4-suite `#470` subtotal** | 4 | § | § | § | §/§ | §/§ (+§ ref) | §/§ (§ att) | § / § / § / § (denom §) |"(get_int(live4, "requested_entry_points"), get_int(value.get(live4, "exclusions"), "included_helper_count"), get_int(value.get(live4, "exclusions"), "opaque_dependency_count"), get_int(value.get(value.get(live4, "entry_point_stages"), "extraction"), "succeeded"), get_int(value.get(value.get(live4, "entry_point_stages"), "extraction"), "denominator"), get_int(value.get(value.get(live4, "entry_point_stages"), "translation"), "succeeded"), get_int(value.get(value.get(live4, "entry_point_stages"), "translation"), "denominator"), get_int(value.get(value.get(live4, "entry_point_stages"), "translation"), "refused"), get_int(value.get(value.get(live4, "entry_point_stages"), "build"), "succeeded"), get_int(value.get(value.get(live4, "entry_point_stages"), "build"), "denominator"), get_int(value.get(value.get(live4, "entry_point_stages"), "build"), "attempted"), format_commas(get_int(b4, "succeeded")), format_commas(get_int(b4, "refused")), format_commas(get_int(b4, "failed")), format_commas(get_int(b4, "skipped")), format_commas(get_int(b4, "denominator")))
+    let string row6 ← "| **6-suite `#471` total** | 6 | § | § | § | §/§ | §/§ (+§ ref) | §/§ (§ att) | § / § / § / § (denom §) |"(get_int(live6, "requested_entry_points"), get_int(value.get(live6, "exclusions"), "included_helper_count"), get_int(value.get(live6, "exclusions"), "opaque_dependency_count"), get_int(value.get(value.get(live6, "entry_point_stages"), "extraction"), "succeeded"), get_int(value.get(value.get(live6, "entry_point_stages"), "extraction"), "denominator"), get_int(value.get(value.get(live6, "entry_point_stages"), "translation"), "succeeded"), get_int(value.get(value.get(live6, "entry_point_stages"), "translation"), "denominator"), get_int(value.get(value.get(live6, "entry_point_stages"), "translation"), "refused"), get_int(value.get(value.get(live6, "entry_point_stages"), "build"), "succeeded"), get_int(value.get(value.get(live6, "entry_point_stages"), "build"), "denominator"), get_int(value.get(value.get(live6, "entry_point_stages"), "build"), "attempted"), format_commas(get_int(b6, "succeeded")), format_commas(get_int(b6, "refused")), format_commas(get_int(b6, "failed")), format_commas(get_int(b6, "skipped")), format_commas(get_int(b6, "denominator")))
+    require_true(md_doc.contains(row4), "SUPPORTED_SUBSET.md 4-suite #470 row matches live report: " + row4)
+    require_true(md_doc.contains(row6), "SUPPORTED_SUBSET.md 6-suite #471 row matches live report: " + row6)
+    let void ? ← console.write_line("ok 5/5 matrix.json and SUPPORTED_SUBSET.md match live stage_report.fab counts exactly") ⊥ pass
+}
+
+main {
+    let string repo_root ← process.cwd()
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-workflow-replay-§-§"(process.pid(), time.monotonic())])
+    create_dir_checked(work_dir)
+
+    do {
+        let string faber_bin ← find_binary("faber")
+        let string fsh_bin ← find_binary("fsh")
+        let map<string, string> restricted_env ← make_restricted_env(faber_bin, fsh_bin, work_dir)
+        let string import_stage ← fs.join([work_dir, "import-stage"])
+        let string agg_stage ← fs.join([work_dir, "agg-stage"])
+        stage_importer_dir(repo_root, import_stage)
+        let string runner_path ← stage_aggregator(repo_root, agg_stage)
+        replay_offline_workflow(repo_root, work_dir, import_stage, restricted_env)
+        verify_published_counts(repo_root, agg_stage, runner_path, work_dir, import_stage)
+        cleanup_dir(work_dir)
+        let void ? ← console.write_line("workflow_replay_test: PASS") ⊥ pass
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        let void ? ← console.warn_line("workflow_replay_test: FAIL: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+}
