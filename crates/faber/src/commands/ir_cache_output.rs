@@ -28,8 +28,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use radix::program::ir_cache::{
-    BlobReadOutcome, BlobStore, GenerationStore, PackageRouteKind, PayloadDigest, PayloadEncoding,
-    Sha256Hex, StorageBudget, collect_garbage, measure_store_bytes_if_exists,
+    BLOB_EXTENSION, BLOBS_DIR_NAME, BlobReadOutcome, BlobStore, GenerationStore, PackageRouteKind,
+    PayloadDigest, PayloadEncoding, Sha256Hex, StorageBudget, collect_garbage,
+    measure_store_bytes_if_exists,
 };
 use serde::{Deserialize, Serialize};
 
@@ -500,12 +501,15 @@ pub(super) fn publish_emitted_output(
     if let Some(bundle) = bundle_stdout {
         incoming_bytes = incoming_bytes.saturating_add(bundle.len() as u64);
     }
-    let budget = StorageBudget::default();
+    let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
     let ir_bytes = measure_store_bytes_if_exists(cache_root).map_err(|err| err.to_string())?;
-    let out_bytes =
+    let mut out_bytes =
         super::clean::measure_outputs_bytes_if_exists(cache_root).map_err(|err| err.to_string())?;
+    let mut frag_bytes =
+        super::clean::measure_wasm_fragments_bytes_if_exists(cache_root).unwrap_or(0);
     if ir_bytes
         .saturating_add(out_bytes)
+        .saturating_add(frag_bytes)
         .saturating_add(incoming_bytes)
         > budget.max_bytes
     {
@@ -513,18 +517,68 @@ pub(super) fn publish_emitted_output(
         let gc_target = budget
             .max_bytes
             .saturating_sub(out_bytes)
+            .saturating_sub(frag_bytes)
             .saturating_sub(incoming_bytes);
-        let reclaimed_enough =
-            collect_garbage(&store, StorageBudget::new(gc_target, budget.stale_tmp_age)).is_ok_and(
-                |report| {
-                    report
-                        .bytes_after
-                        .saturating_add(out_bytes)
-                        .saturating_add(incoming_bytes)
-                        <= budget.max_bytes
-                },
-            );
-        if !reclaimed_enough {
+        let mut ir_after =
+            collect_garbage(&store, StorageBudget::new(gc_target, budget.stale_tmp_age))
+                .map_or(ir_bytes, |report| report.bytes_after);
+        if ir_after
+            .saturating_add(out_bytes)
+            .saturating_add(frag_bytes)
+            .saturating_add(incoming_bytes)
+            > budget.max_bytes
+        {
+            let target_outputs = budget
+                .max_bytes
+                .saturating_sub(ir_after)
+                .saturating_sub(frag_bytes)
+                .saturating_sub(incoming_bytes);
+            if let Ok(trimmed) = trim_outputs_to_budget(cache_root, target_outputs) {
+                out_bytes = trimmed;
+            }
+        }
+        if ir_after
+            .saturating_add(out_bytes)
+            .saturating_add(frag_bytes)
+            .saturating_add(incoming_bytes)
+            > budget.max_bytes
+        {
+            let target_frags = budget
+                .max_bytes
+                .saturating_sub(ir_after)
+                .saturating_sub(out_bytes)
+                .saturating_sub(incoming_bytes);
+            if let Ok(trimmed) =
+                super::clean::trim_wasm_fragments_to_budget(cache_root, target_frags)
+            {
+                frag_bytes = trimmed;
+            }
+        }
+        if ir_after
+            .saturating_add(out_bytes)
+            .saturating_add(frag_bytes)
+            .saturating_add(incoming_bytes)
+            > budget.max_bytes
+        {
+            // Retry IR GC once with the newly freed sibling headroom.
+            let retry_target = budget
+                .max_bytes
+                .saturating_sub(out_bytes)
+                .saturating_sub(frag_bytes)
+                .saturating_sub(incoming_bytes);
+            if let Ok(report) = collect_garbage(
+                &store,
+                StorageBudget::new(retry_target, budget.stale_tmp_age),
+            ) {
+                ir_after = report.bytes_after;
+            }
+        }
+        if ir_after
+            .saturating_add(out_bytes)
+            .saturating_add(frag_bytes)
+            .saturating_add(incoming_bytes)
+            > budget.max_bytes
+        {
             return Err("cache storage budget exceeded".to_owned());
         }
     }
@@ -575,6 +629,304 @@ pub(super) fn publish_emitted_output(
 
     write_index_atomically(&outputs_root, &key.digest, &pointer_json)?;
     Ok(record)
+}
+
+/// Evict oldest-mtime unreferenced blobs and then oldest-mtime index pointers under
+/// `<cache_root>/outputs` until total `outputs/` bytes are at or below `max_bytes`.
+///
+/// Symlinks and unexpected files are never followed or removed. Returns the remaining byte count.
+pub(super) fn trim_outputs_to_budget(cache_root: &Path, max_bytes: u64) -> Result<u64, String> {
+    let outputs_root = outputs_store_root(cache_root);
+    let canonical_root = match fs::canonicalize(&outputs_root) {
+        Ok(root) => root,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(err) => return Err(format!("canonicalize outputs store: {err}")),
+    };
+    let index_dir = outputs_root.join(OUTPUT_INDEX_DIR_NAME);
+    let expected_index_dir = canonical_root.join(OUTPUT_INDEX_DIR_NAME);
+    let has_index = check_contained_dir_exists(&index_dir, &canonical_root, &expected_index_dir)?;
+    let blobs_dir = outputs_root.join(BLOBS_DIR_NAME);
+    let expected_blobs_dir = canonical_root.join(BLOBS_DIR_NAME);
+    let has_blobs = check_contained_dir_exists(&blobs_dir, &canonical_root, &expected_blobs_dir)?;
+    let tmp_dir = outputs_root.join(OUTPUT_TMP_DIR_NAME);
+    let expected_tmp_dir = canonical_root.join(OUTPUT_TMP_DIR_NAME);
+    let has_tmp = check_contained_dir_exists(&tmp_dir, &canonical_root, &expected_tmp_dir)?;
+
+    let mut index_entries = if has_index {
+        collect_output_index_entries(&index_dir, &canonical_root, &outputs_root)?
+    } else {
+        Vec::new()
+    };
+    let (mut blob_entries, shard_dirs) = if has_blobs {
+        collect_output_blob_entries(&blobs_dir, &canonical_root)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let tmp_bytes = if has_tmp {
+        measure_flat_regular_bytes(&tmp_dir, &canonical_root)?
+    } else {
+        0
+    };
+
+    let mut total_bytes = tmp_bytes
+        .saturating_add(
+            index_entries
+                .iter()
+                .fold(0u64, |acc, entry| acc.saturating_add(entry.byte_len)),
+        )
+        .saturating_add(
+            blob_entries
+                .iter()
+                .fold(0u64, |acc, entry| acc.saturating_add(entry.byte_len)),
+        );
+    if total_bytes <= max_bytes {
+        return Ok(total_bytes);
+    }
+
+    let mut referenced = BTreeSet::new();
+    for entry in &index_entries {
+        referenced.extend(entry.referenced_digests.iter().cloned());
+    }
+
+    blob_entries.sort_by(|left, right| {
+        left.modified
+            .cmp(&right.modified)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    let mut kept_blobs = Vec::with_capacity(blob_entries.len());
+    for blob in blob_entries {
+        if total_bytes > max_bytes
+            && !referenced.contains(&blob.digest_hex)
+            && remove_output_regular_file(&blob.path)?
+        {
+            total_bytes = total_bytes.saturating_sub(blob.byte_len);
+        } else {
+            kept_blobs.push(blob);
+        }
+    }
+
+    if total_bytes > max_bytes {
+        index_entries.sort_by(|left, right| {
+            left.modified
+                .cmp(&right.modified)
+                .then_with(|| left.path.cmp(&right.path))
+        });
+        let mut live_referenced = BTreeSet::new();
+        let mut dropped_any = false;
+        let mut idx = 0usize;
+        while idx < index_entries.len() {
+            let entry = &index_entries[idx];
+            if total_bytes > max_bytes {
+                if remove_output_regular_file(&entry.path)? {
+                    total_bytes = total_bytes.saturating_sub(entry.byte_len);
+                    dropped_any = true;
+                }
+            } else {
+                live_referenced.extend(entry.referenced_digests.iter().cloned());
+            }
+            idx += 1;
+        }
+        if dropped_any {
+            for blob in kept_blobs {
+                if total_bytes <= max_bytes {
+                    break;
+                }
+                if !live_referenced.contains(&blob.digest_hex)
+                    && remove_output_regular_file(&blob.path)?
+                {
+                    total_bytes = total_bytes.saturating_sub(blob.byte_len);
+                }
+            }
+        }
+    }
+
+    for shard in shard_dirs {
+        drop(fs::remove_dir(shard));
+    }
+    Ok(total_bytes)
+}
+
+struct OutputIndexEntry {
+    path: PathBuf,
+    byte_len: u64,
+    modified: std::time::SystemTime,
+    referenced_digests: BTreeSet<String>,
+}
+
+struct OutputBlobEntry {
+    digest_hex: String,
+    path: PathBuf,
+    byte_len: u64,
+    modified: std::time::SystemTime,
+}
+
+fn collect_output_index_entries(
+    index_dir: &Path,
+    canonical_root: &Path,
+    outputs_root: &Path,
+) -> Result<Vec<OutputIndexEntry>, String> {
+    let mut entries = Vec::new();
+    let blob_store = BlobStore::new(outputs_root);
+    let read_dir =
+        fs::read_dir(index_dir).map_err(|err| format!("read `{}`: {err}", index_dir.display()))?;
+    for item in read_dir {
+        let Ok(entry) = item else {
+            continue;
+        };
+        let file_name = entry.file_name();
+        let Some(name_str) = file_name.to_str() else {
+            continue;
+        };
+        if !name_str
+            .strip_suffix(OUTPUT_INDEX_EXTENSION)
+            .is_some_and(|stem| stem.ends_with('.'))
+        {
+            continue;
+        }
+        let path = index_dir.join(&file_name);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            continue;
+        }
+        let expected_path = index_dir.join(&file_name);
+        let Ok(Some(raw)) = read_contained_regular_file(&path, canonical_root, &expected_path)
+        else {
+            continue;
+        };
+        let mut referenced_digests = BTreeSet::new();
+        if let Ok(pointer) = serde_json::from_slice::<OutputIndexPointer>(&raw) {
+            referenced_digests.insert(pointer.record_blob_digest.sha256.as_str().to_owned());
+            if let Ok(BlobReadOutcome::Hit(rec_bytes)) =
+                blob_store.read_verified(&pointer.record_blob_digest)
+                && let Ok(record) = serde_json::from_slice::<EmittedOutputRecord>(&rec_bytes)
+            {
+                for file in &record.files {
+                    referenced_digests.insert(file.digest.sha256.as_str().to_owned());
+                }
+                if let Some(bundle) = &record.bundle_stdout {
+                    referenced_digests.insert(bundle.sha256.as_str().to_owned());
+                }
+            }
+        }
+        entries.push(OutputIndexEntry {
+            path,
+            byte_len: meta.len(),
+            modified: meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+            referenced_digests,
+        });
+    }
+    Ok(entries)
+}
+
+fn collect_output_blob_entries(
+    blobs_dir: &Path,
+    canonical_root: &Path,
+) -> Result<(Vec<OutputBlobEntry>, Vec<PathBuf>), String> {
+    let mut blobs = Vec::new();
+    let mut shards = Vec::new();
+    let read_dir =
+        fs::read_dir(blobs_dir).map_err(|err| format!("read `{}`: {err}", blobs_dir.display()))?;
+    for item in read_dir {
+        let Ok(shard_entry) = item else {
+            continue;
+        };
+        let shard_name = shard_entry.file_name();
+        let Some(shard_str) = shard_name.to_str() else {
+            continue;
+        };
+        if shard_str.len() != 2
+            || !shard_str
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            continue;
+        }
+        let shard_dir = blobs_dir.join(&shard_name);
+        if !check_contained_dir_exists(&shard_dir, canonical_root, &shard_dir)? {
+            continue;
+        }
+        shards.push(shard_dir.clone());
+        let Ok(files) = fs::read_dir(&shard_dir) else {
+            continue;
+        };
+        for file_res in files {
+            let Ok(file_entry) = file_res else {
+                continue;
+            };
+            let file_name = file_entry.file_name();
+            let Some(name_str) = file_name.to_str() else {
+                continue;
+            };
+            let Some(stem) = name_str
+                .strip_suffix(BLOB_EXTENSION)
+                .and_then(|s| s.strip_suffix('.'))
+            else {
+                continue;
+            };
+            let path = shard_dir.join(&file_name);
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                continue;
+            }
+            let Ok(canonical) = fs::canonicalize(&path) else {
+                continue;
+            };
+            if !canonical.starts_with(canonical_root) || canonical != path {
+                continue;
+            }
+            blobs.push(OutputBlobEntry {
+                digest_hex: stem.to_owned(),
+                path,
+                byte_len: meta.len(),
+                modified: meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+            });
+        }
+    }
+    Ok((blobs, shards))
+}
+
+fn measure_flat_regular_bytes(dir: &Path, canonical_root: &Path) -> Result<u64, String> {
+    let mut total = 0u64;
+    let read_dir = fs::read_dir(dir).map_err(|err| format!("read `{}`: {err}", dir.display()))?;
+    for item in read_dir {
+        let Ok(entry) = item else {
+            continue;
+        };
+        let path = dir.join(entry.file_name());
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            continue;
+        }
+        let Ok(canonical) = fs::canonicalize(&path) else {
+            continue;
+        };
+        if canonical.starts_with(canonical_root) && canonical == path {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    Ok(total)
+}
+
+fn remove_output_regular_file(path: &Path) -> Result<bool, String> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(format!("lstat `{}`: {err}", path.display())),
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Ok(false);
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(format!("remove `{}`: {err}", path.display())),
+    }
 }
 
 /// Atomically materialize verified build outputs into `build_dir`.
@@ -651,6 +1003,65 @@ fn write_file_atomically(dest: &Path, bytes: &[u8], unix_mode: Option<u32>) -> R
             format!("cannot create `{}`: {error}", parent.display()),
         )
     })?;
+    if unix_mode.is_none() {
+        // Use `OpenOptions::create_new` so the OS applies the default `0o666 & !umask` mode
+        // matching cold `std::fs::write` output rather than `NamedTempFile`'s hardcoded `0o600`.
+        let pid = std::process::id();
+        let mut created = None;
+        for _ in 0..MAX_TEMP_CREATE_ATTEMPTS {
+            let seq = INDEX_STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
+            let candidate = parent.join(format!(".faber-emit-{pid}-{seq}.tmp"));
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(file) => {
+                    created = Some((candidate, file));
+                    break;
+                }
+                Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(Failure::new(
+                        faber_cli::exit_status::CANT_CREATE,
+                        format!(
+                            "cannot create build artifact in `{}`: {error}",
+                            parent.display()
+                        ),
+                    ));
+                }
+            }
+        }
+        let (tmp_path, mut tmp_file) = created.ok_or_else(|| {
+            Failure::new(
+                faber_cli::exit_status::CANT_CREATE,
+                format!(
+                    "cannot allocate temporary artifact file in `{}`",
+                    parent.display()
+                ),
+            )
+        })?;
+        let mut guard = StagingCleanup {
+            path: tmp_path.clone(),
+            active: true,
+        };
+        tmp_file.write_all(bytes).map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::CANT_CREATE,
+                format!("cannot write `{}`: {error}", dest.display()),
+            )
+        })?;
+        drop(tmp_file);
+        fs::rename(&tmp_path, dest).map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::CANT_CREATE,
+                format!("cannot publish `{}`: {error}", dest.display()),
+            )
+        })?;
+        guard.active = false;
+        phase_counts::record_persisted_write();
+        return Ok(());
+    }
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|error| {
         Failure::new(
             faber_cli::exit_status::CANT_CREATE,

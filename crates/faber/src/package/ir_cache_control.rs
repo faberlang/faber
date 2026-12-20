@@ -5,12 +5,43 @@
 //! downstream package and command consumer so lower-tier routes never re-read
 //! `FABER_IR_CACHE` or `FABER_IR_CACHE_BYPASS` directly.
 
-use radix::program::ir_cache::{CacheControlMode, IR_CACHE_BYPASS_ENV_VAR};
+use radix::program::ir_cache::{CacheControlMode, IR_CACHE_BYPASS_ENV_VAR, StorageBudget};
 
 /// Environment variable that opts an invocation into the v1 local IR cache.
 ///
 /// Accepted truthy values (trimmed, ASCII case-insensitive): `"1"`, `"true"`, `"yes"`, `"on"`.
 pub const IR_CACHE_ENV_VAR: &str = "FABER_IR_CACHE";
+
+/// Internal test-only environment variable overriding [`StorageBudget::max_bytes`] so verification
+/// harnesses can deterministically exercise GC eviction cycles without multi-hundred-MiB fixtures.
+///
+/// Not a user-facing configuration surface.
+#[doc(hidden)]
+pub const INTERNAL_TEST_MAX_BYTES_ENV_VAR: &str = "FABER_INTERNAL_TEST_IR_CACHE_MAX_BYTES";
+
+/// Parse an optional raw test-only storage budget byte limit, falling back to
+/// [`StorageBudget::default`] when unset, empty, zero, or invalid.
+#[doc(hidden)]
+pub fn resolve_storage_budget(raw: Option<&str>) -> StorageBudget {
+    let default = StorageBudget::default();
+    let Some(bytes) = raw
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|bytes| *bytes > 0)
+    else {
+        return default;
+    };
+    StorageBudget::new(bytes, default.stale_tmp_age)
+}
+
+/// Resolve the active [`StorageBudget`], honoring [`INTERNAL_TEST_MAX_BYTES_ENV_VAR`] for
+/// internal verification harnesses only.
+#[doc(hidden)]
+pub fn resolve_storage_budget_from_env() -> StorageBudget {
+    let raw = std::env::var(INTERNAL_TEST_MAX_BYTES_ENV_VAR).ok();
+    resolve_storage_budget(raw.as_deref())
+}
 
 /// Parse an optional raw `FABER_IR_CACHE` value using the same truthy set as
 /// [`CacheControlMode::from_env_value`].

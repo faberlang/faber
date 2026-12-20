@@ -139,6 +139,9 @@ pub use binding::{
 };
 /// Staged WebAssembly browser product builder owned by `browser_wasm`.
 pub use browser_wasm::{WasmBrowserProductBuild, build_wasm_browser_product};
+#[cfg(feature = "mir-clif")]
+#[doc(hidden)]
+pub use clif_build::take_last_host_mir_cache_hits;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 /// Forked per-case JIT execution of `faber test`, owned by `clif_cases`.
 pub use clif_cases::{

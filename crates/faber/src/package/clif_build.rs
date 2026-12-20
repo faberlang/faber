@@ -46,6 +46,18 @@ struct OwnedHostMirCacheContext {
     edition: String,
 }
 
+thread_local! {
+    static LAST_HOST_MIR_CACHE_HITS: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Take the plain-host MIR cache hit count recorded by the most recent
+/// [`compile_package_clif`] call on this thread (`None` when `HostMirCache` was not active).
+#[doc(hidden)]
+pub fn take_last_host_mir_cache_hits() -> Option<u64> {
+    LAST_HOST_MIR_CACHE_HITS.with(|cell| cell.replace(None))
+}
+
 impl OwnedHostMirCacheContext {
     fn as_context(&self) -> HostMirCacheContext<'_> {
         HostMirCacheContext {
@@ -137,13 +149,23 @@ pub(super) fn compile_package_clif(
     let cache_ctx = owned_cache
         .as_ref()
         .map(OwnedHostMirCacheContext::as_context);
-    radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
+    if cache_ctx.is_some() {
+        let _previous = radix::program::mir::take_local_host_mir_cache_hits();
+    }
+    let result = radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
         config,
         input_path,
         &super::mir::faber_mir_seams(),
         argumenta,
         cache_ctx.as_ref(),
-    )
+    );
+    let recorded_hits = if cache_ctx.is_some() {
+        Some(radix::program::mir::take_local_host_mir_cache_hits() as u64)
+    } else {
+        None
+    };
+    LAST_HOST_MIR_CACHE_HITS.with(|cell| cell.set(recorded_hits));
+    result
 }
 
 /// System C driver used on Unix hosts for linking the object and Rust runtime archive.

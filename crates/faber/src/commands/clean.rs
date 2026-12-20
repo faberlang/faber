@@ -18,7 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use radix::program::ir_cache::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, CleanHookReport, CleanReport, GenerationStore,
-    MaintenanceError, STORE_RELATIVE_ROOT, StorageBudget, clean_store_with_hook,
+    MaintenanceError, STORE_RELATIVE_ROOT, StorageBudget, clean_store_at_with_hook,
+    clean_store_with_hook,
 };
 
 /// Subdirectory under `target/faber/ir/v1` owning emitted artifact blobs, index entries, and staging.
@@ -30,7 +31,19 @@ pub(super) const OUTPUT_INDEX_DIR_NAME: &str = "index";
 /// Subdirectory under `outputs/` holding same-filesystem temporary files for index/blob swaps.
 pub(super) const OUTPUT_TMP_DIR_NAME: &str = "tmp";
 
+/// Subdirectory under `target/faber/ir/v1` owning L3 emitter-scoped Wasm module fragments.
+pub(super) const WASM_FRAGMENTS_DIR_NAME: &str = "wasm-fragments";
+
+/// Subdirectory under `target/faber/ir/v1` isolating the `faber check` generation store.
+pub(super) const CHECK_DIR_NAME: &str = "check";
+
+/// Subdirectory under `target/faber/ir/v1` isolating the `faber test` generation store.
+pub(super) const TEST_DIR_NAME: &str = "test";
+
 const OUTPUT_INDEX_EXTENSION: &str = "json";
+const WASM_FRAGMENT_EXTENSION: &str = "fwlf";
+const WASM_FRAGMENT_TMP_MARKER: &str = ".fwlf.tmp-";
+const SHA256_HEX_LEN: usize = 64;
 const SHARD_PREFIX_LEN: usize = 2;
 
 /// Execute `faber clean --ir-cache [PATH]`.
@@ -88,13 +101,233 @@ pub(super) fn clean_ir_cache_at(
 ) -> Result<CleanReport, MaintenanceError> {
     let store = GenerationStore::new(store_root);
     let report = clean_store_with_hook(&store, stale_tmp_age, |canonical_root, all_unpinned| {
-        let hook_report = clean_outputs_locked(canonical_root, all_unpinned, stale_tmp_age, now)?;
+        let mut total = CleanHookReport::default();
+        let outputs_report =
+            clean_outputs_locked(canonical_root, all_unpinned, stale_tmp_age, now)?;
+        total = combine_hook_reports(total, outputs_report);
+
+        let frags_report = clean_wasm_fragments_locked(canonical_root, all_unpinned)?;
+        total = combine_hook_reports(total, frags_report);
+
+        let check_report =
+            clean_child_store_locked(canonical_root, CHECK_DIR_NAME, stale_tmp_age, now)?;
+        total = combine_hook_reports(total, check_report);
+
+        let test_report =
+            clean_child_store_locked(canonical_root, TEST_DIR_NAME, stale_tmp_age, now)?;
+        total = combine_hook_reports(total, test_report);
+
         if all_unpinned {
             prune_empty_blobs_shards(canonical_root);
         }
-        Ok(hook_report)
+        Ok(total)
     })?;
     Ok(report)
+}
+
+fn combine_hook_reports(a: CleanHookReport, b: CleanHookReport) -> CleanHookReport {
+    CleanHookReport {
+        bytes_removed: a.bytes_removed.saturating_add(b.bytes_removed),
+        bytes_remaining: a.bytes_remaining.saturating_add(b.bytes_remaining),
+    }
+}
+
+/// Measure total bytes in `<cache_root>/wasm-fragments` without creating directories or following
+/// symlinks.
+pub(super) fn measure_wasm_fragments_bytes_if_exists(
+    cache_root: &Path,
+) -> Result<u64, MaintenanceError> {
+    let Some(canonical_root) = canonical_existing_root_if_dir(cache_root)? else {
+        return Ok(0);
+    };
+    let hook = clean_wasm_fragments_locked(&canonical_root, false)?;
+    Ok(hook.bytes_remaining)
+}
+
+/// Evict oldest-mtime L3 `.fwlf` (and `.fwlf.tmp-*`) files under `<cache_root>/wasm-fragments`
+/// until total fragment bytes are at or below `max_bytes`. Symlinks and unexpected files are never
+/// followed or removed. Returns the remaining fragment byte count.
+pub(super) fn trim_wasm_fragments_to_budget(
+    cache_root: &Path,
+    max_bytes: u64,
+) -> Result<u64, MaintenanceError> {
+    let Some(canonical_root) = canonical_existing_root_if_dir(cache_root)? else {
+        return Ok(0);
+    };
+    let frags_dir = canonical_root.join(WASM_FRAGMENTS_DIR_NAME);
+    if !check_contained_dir(&frags_dir, &canonical_root, &frags_dir)? {
+        return Ok(0);
+    }
+    let (mut entries, emitter_dirs) = collect_wasm_fragment_files(&frags_dir, &canonical_root)?;
+    let mut total_bytes: u64 = entries
+        .iter()
+        .fold(0u64, |acc, entry| acc.saturating_add(entry.byte_len));
+    if total_bytes <= max_bytes {
+        return Ok(total_bytes);
+    }
+    entries.sort_by(|left, right| {
+        left.modified
+            .cmp(&right.modified)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    for entry in entries {
+        if total_bytes <= max_bytes {
+            break;
+        }
+        if remove_regular_file_if_present(&entry.path)? {
+            total_bytes = total_bytes.saturating_sub(entry.byte_len);
+        }
+    }
+    for dir in emitter_dirs {
+        remove_dir_if_empty(&dir);
+    }
+    remove_dir_if_empty(&frags_dir);
+    Ok(total_bytes)
+}
+
+fn canonical_existing_root_if_dir(cache_root: &Path) -> Result<Option<PathBuf>, MaintenanceError> {
+    let meta = match fs::symlink_metadata(cache_root) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(io_error(cache_root, "lstat cache root", &err)),
+    };
+    if !meta.file_type().is_dir() && !meta.file_type().is_symlink() {
+        return Err(MaintenanceError::UnsafePath {
+            path: cache_root.to_path_buf(),
+            detail: "IR cache root is not a directory".to_owned(),
+        });
+    }
+    match fs::canonicalize(cache_root) {
+        Ok(path) => Ok(Some(path)),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(io_error(cache_root, "canonicalize cache root", &err)),
+    }
+}
+
+struct FragmentFileEntry {
+    path: PathBuf,
+    byte_len: u64,
+    modified: SystemTime,
+}
+
+fn collect_wasm_fragment_files(
+    frags_dir: &Path,
+    canonical_store_root: &Path,
+) -> Result<(Vec<FragmentFileEntry>, Vec<PathBuf>), MaintenanceError> {
+    let mut files = Vec::new();
+    let mut emitter_dirs = Vec::new();
+    let emitters =
+        fs::read_dir(frags_dir).map_err(|err| io_error(frags_dir, "read wasm-fragments", &err))?;
+    for emitter_res in emitters {
+        let emitter_entry = match emitter_res {
+            Ok(entry) => entry,
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => return Err(io_error(frags_dir, "iterate wasm-fragments", &err)),
+        };
+        let emitter_name = emitter_entry.file_name();
+        let Some(emitter_str) = emitter_name.to_str() else {
+            continue;
+        };
+        if !is_sha256_hex_name(emitter_str) {
+            continue;
+        }
+        let emitter_dir = frags_dir.join(&emitter_name);
+        if !check_contained_dir(&emitter_dir, canonical_store_root, &emitter_dir)? {
+            continue;
+        }
+        emitter_dirs.push(emitter_dir.clone());
+        let dir_entries = fs::read_dir(&emitter_dir)
+            .map_err(|err| io_error(&emitter_dir, "read wasm-fragments emitter dir", &err))?;
+        for file_res in dir_entries {
+            let file_entry = match file_res {
+                Ok(entry) => entry,
+                Err(err) if err.kind() == ErrorKind::NotFound => continue,
+                Err(err) => {
+                    return Err(io_error(
+                        &emitter_dir,
+                        "iterate wasm-fragments emitter dir",
+                        &err,
+                    ));
+                }
+            };
+            let file_name = file_entry.file_name();
+            let Some(name_str) = file_name.to_str() else {
+                continue;
+            };
+            if !is_wasm_fragment_file_name(name_str) {
+                continue;
+            }
+            let path = emitter_dir.join(&file_name);
+            let Some(meta) = inspect_contained_regular_file(&path, canonical_store_root, &path)?
+            else {
+                continue;
+            };
+            files.push(FragmentFileEntry {
+                path,
+                byte_len: meta.len(),
+                modified: meta.modified().unwrap_or(UNIX_EPOCH),
+            });
+        }
+    }
+    Ok((files, emitter_dirs))
+}
+
+fn clean_wasm_fragments_locked(
+    canonical_store_root: &Path,
+    all_unpinned: bool,
+) -> Result<CleanHookReport, MaintenanceError> {
+    let frags_dir = canonical_store_root.join(WASM_FRAGMENTS_DIR_NAME);
+    if !check_contained_dir(&frags_dir, canonical_store_root, &frags_dir)? {
+        return Ok(CleanHookReport::default());
+    }
+    let (files, emitter_dirs) = collect_wasm_fragment_files(&frags_dir, canonical_store_root)?;
+    let mut bytes_removed = 0u64;
+    let mut bytes_remaining = 0u64;
+    for file in files {
+        if all_unpinned && remove_regular_file_if_present(&file.path)? {
+            bytes_removed = bytes_removed.saturating_add(file.byte_len);
+        } else {
+            bytes_remaining = bytes_remaining.saturating_add(file.byte_len);
+        }
+    }
+    if all_unpinned {
+        for dir in emitter_dirs {
+            remove_dir_if_empty(&dir);
+        }
+        remove_dir_if_empty(&frags_dir);
+    }
+    Ok(CleanHookReport {
+        bytes_removed,
+        bytes_remaining,
+    })
+}
+
+fn clean_child_store_locked(
+    canonical_store_root: &Path,
+    child_name: &str,
+    stale_tmp_age: Duration,
+    now: SystemTime,
+) -> Result<CleanHookReport, MaintenanceError> {
+    let child_dir = canonical_store_root.join(child_name);
+    if !check_contained_dir(&child_dir, canonical_store_root, &child_dir)? {
+        return Ok(CleanHookReport::default());
+    }
+    let child_store = GenerationStore::new(&child_dir);
+    let report = clean_store_at_with_hook(
+        &child_store,
+        stale_tmp_age,
+        now,
+        |canonical_child, child_unpinned| {
+            if child_unpinned {
+                prune_empty_blobs_shards(canonical_child);
+            }
+            Ok(CleanHookReport::default())
+        },
+    )?;
+    Ok(CleanHookReport {
+        bytes_removed: report.bytes_before.saturating_sub(report.bytes_after),
+        bytes_remaining: report.bytes_after,
+    })
 }
 
 /// Measure total bytes in `<cache_root>/outputs` (`index/`, `blobs/`, and `tmp/`) without
@@ -430,6 +663,17 @@ fn is_valid_shard_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn is_sha256_hex_name(name: &str) -> bool {
+    name.len() == SHA256_HEX_LEN
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn is_wasm_fragment_file_name(name: &str) -> bool {
+    has_extension(name, WASM_FRAGMENT_EXTENSION) || name.contains(WASM_FRAGMENT_TMP_MARKER)
+}
+
 fn has_extension(name: &str, ext: &str) -> bool {
     name.strip_suffix(ext)
         .is_some_and(|stem| stem.ends_with('.'))
@@ -442,3 +686,7 @@ fn io_error(path: &Path, operation: &'static str, err: &std::io::Error) -> Maint
         detail: err.to_string(),
     }
 }
+
+#[cfg(test)]
+#[path = "clean_test.rs"]
+mod clean_test;

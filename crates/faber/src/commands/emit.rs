@@ -165,6 +165,19 @@ pub fn cmd_emit_kir(
     library_home: Option<&Path>,
     ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) {
+    super::phase_counts::begin_from_env("emit", "kir");
+    super::phase_counts::set_package_mode(true);
+    faber_cli::exit_status::set_before_exit_hook(super::phase_counts::finish_if_active);
+    match ir_cache_mode {
+        Some(radix::program::ir_cache::CacheControlMode::Enabled) => {
+            super::phase_counts::set_ir_cache_enabled(true);
+        }
+        Some(radix::program::ir_cache::CacheControlMode::Bypass) => {
+            super::phase_counts::set_ir_cache_enabled(true);
+            super::phase_counts::record_ir_cache_miss("bypassed");
+        }
+        None => {}
+    }
     let Some(input_path) = command
         .input
         .first()
@@ -182,10 +195,35 @@ pub fn cmd_emit_kir(
         profile,
         ir_cache_mode,
     ) {
-        Ok((text, _outcome)) => match command.output {
-            Some(path) => faber_cli::postprocess::write_text_artifact(&path, &text),
-            None => print!("{text}"),
-        },
+        Ok((text, outcome)) => {
+            if let Some(outcome) = outcome {
+                match outcome {
+                    radix::program::ir_cache::PackageKirComputeOutcome::CacheHit(_) => {
+                        super::phase_counts::record_ir_cache_hit();
+                    }
+                    radix::program::ir_cache::PackageKirComputeOutcome::Recomputed {
+                        miss_reason,
+                        persisted,
+                        ..
+                    } => {
+                        super::phase_counts::record_ir_cache_miss(miss_reason.to_string());
+                        if persisted {
+                            super::phase_counts::record_ir_cache_published();
+                        }
+                    }
+                }
+            } else if ir_cache_mode == Some(radix::program::ir_cache::CacheControlMode::Enabled) {
+                super::phase_counts::record_ir_cache_miss("package_kir_ineligible");
+            }
+            match command.output {
+                Some(path) => faber_cli::postprocess::write_text_artifact(&path, &text),
+                None => print!("{text}"),
+            }
+            let status = super::phase_counts::finish_if_active(0);
+            if status != 0 {
+                std::process::exit(status);
+            }
+        }
         Err(diagnostics) => {
             faber_cli::postprocess::print_diagnostics(
                 &diagnostics,

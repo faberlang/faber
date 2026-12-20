@@ -676,6 +676,19 @@ fn dispatch(command: Command) {
             let out_dir = args
                 .out_dir
                 .unwrap_or_else(|| std::path::PathBuf::from("."));
+            let effective_target = target.unwrap_or(crate::cli::FaberCliTarget::MirClif);
+            let track_clif_phases = effective_target == crate::cli::FaberCliTarget::MirClif;
+            if track_clif_phases {
+                phase_counts::begin_from_env("build", "clif");
+                phase_counts::set_package_mode(args.routing.package);
+                phase_counts::set_ir_cache_enabled(
+                    ir_cache_mode == Some(radix::program::ir_cache::CacheControlMode::Enabled),
+                );
+                if ir_cache_mode == Some(radix::program::ir_cache::CacheControlMode::Bypass) {
+                    phase_counts::record_ir_cache_miss("bypassed");
+                }
+                exit_status::set_before_exit_hook(phase_counts::finish_if_active);
+            }
             package::cmd_build(
                 BuildCommand {
                     device_mode: args.kernel.device_mode.to_compiler(),
@@ -685,9 +698,7 @@ fn dispatch(command: Command) {
                     package: args.routing.package,
                     release: args.release,
                     threads: args.threads,
-                    target: target
-                        .unwrap_or(crate::cli::FaberCliTarget::MirClif)
-                        .to_radix(),
+                    target: effective_target.to_radix(),
                     target_explicit,
                     diagnostic_policy,
                     locale: args.source.locale,
@@ -701,6 +712,24 @@ fn dispatch(command: Command) {
                 args.routing.no_package,
                 ir_cache_mode,
             );
+            if track_clif_phases {
+                #[cfg(feature = "mir-clif")]
+                if ir_cache_mode == Some(radix::program::ir_cache::CacheControlMode::Enabled) {
+                    match package::take_last_host_mir_cache_hits() {
+                        Some(0) => phase_counts::record_ir_cache_miss("host_mir_miss"),
+                        Some(hits) => {
+                            for _ in 0..hits {
+                                phase_counts::record_ir_cache_hit();
+                            }
+                        }
+                        None => phase_counts::record_ir_cache_miss("host_mir_ineligible"),
+                    }
+                }
+                let status = phase_counts::finish_if_active(0);
+                if status != 0 {
+                    std::process::exit(status);
+                }
+            }
         }
         Command::Clean(args) => clean::cmd_clean(&args),
         Command::Corpus(args) => cmd_corpus(&args),
