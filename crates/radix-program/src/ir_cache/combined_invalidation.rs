@@ -231,14 +231,14 @@ const ALLOWLIST_ENTRIES: &[AllowlistEntry] = &[
     AllowlistEntry {
         class: EligibilityClass::TemplateGenericAndFieldWalk,
         issue: "#346",
-        layer: AllowlistLayer::LibraryVerifiedPendingDriverWiring,
+        layer: AllowlistLayer::LiveCliAndLibrary,
         preconditions: "Complete TemplateDepRecord with concrete type/size/policy args, own body digest, transitive helper digests, and policy digest",
         fallback: "TemplateReuseVerdict::ConservativeMiss or Invalidated",
     },
     AllowlistEntry {
         class: EligibilityClass::StructAndParamDefaults,
         issue: "#346",
-        layer: AllowlistLayer::LibraryVerifiedPendingDriverWiring,
+        layer: AllowlistLayer::LiveCliAndLibrary,
         preconditions: "Complete default expression digest and transitive helper closure; ordinary non-defaulted callers stay unaffected",
         fallback: "TemplateReuseVerdict::ConservativeMiss or Invalidated",
     },

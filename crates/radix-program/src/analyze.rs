@@ -48,7 +48,8 @@ pub use analyze_frontend_skip::analyze_package_with_frontend_skip_and_lazy_reloa
 pub use analyze_frontend_skip::{
     CapturedFrontendSkipPackage, FrontendSkipAttempt, IncrementalPackageNode,
     IncrementalPackageProgram, SkippedProgramNode, analyze_package_capturing_frontend_skip,
-    analyze_package_with_frontend_skip, preflight_external_emitter_node,
+    analyze_package_capturing_frontend_skip_and_template_deps, analyze_package_with_frontend_skip,
+    preflight_external_emitter_node,
 };
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -888,6 +889,7 @@ pub fn analyze_package_capturing_comptime_reads(
         seams,
         SourceSelection::Automatic,
         None,
+        false,
         Some((root_package, &mut captured)),
     )?;
     Ok((program, library_cache, captured))
@@ -930,9 +932,83 @@ pub fn analyze_package_capturing_skip_and_comptime_reads(
         seams,
         SourceSelection::Automatic,
         Some((root_package, &mut captured_skip)),
+        false,
         Some((root_package, &mut captured_comptime)),
     )?;
     Ok((program, library_cache, captured_skip, captured_comptime))
+}
+
+/// Analyze a package capturing `#339` frontend-skip evidence (admitting G2-tracked local
+/// generics/defaults/field-walks when clean), per-module G1 linked compile-time read manifests
+/// (`#345`, `#601`), and a `#346` [`crate::ir_cache::PackageTemplateDeps`] snapshot (`#602`) in a
+/// single analysis pass.
+///
+/// Fails closed: if `PackageTemplateDeps` capture fails or records any conservative miss reason,
+/// `frontend_skip` is cleared to `None` while `comptime_reads` and `template_deps` are still
+/// returned so exact-hit and comptime checks keep their full fail-closed signal.
+///
+/// # Errors
+///
+/// Returns the exact same diagnostics as [`analyze_package_retaining_library_cache`].
+pub fn analyze_package_capturing_skip_comptime_and_template_deps(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+    root_package: &crate::ir_cache::PackageInstanceId,
+    policy_digest: Option<crate::ir_cache::Sha256Hex>,
+) -> Result<
+    (
+        AnalyzedProgram,
+        LibraryInterfaceCache,
+        Option<CapturedFrontendSkipPackage>,
+        BTreeMap<crate::ir_cache::LogicalModuleId, crate::ir_cache::ComptimeReadManifest>,
+        Option<crate::ir_cache::PackageTemplateDeps>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let config = effective_package_config(config, input, seams.locale_loader)?;
+    let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
+    apply_import_base_override(&config, &mut spec);
+    let package_root = package_root_for_input(input);
+    let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
+    let mut captured_skip: Option<CapturedFrontendSkipPackage> = None;
+    let mut captured_comptime = BTreeMap::new();
+    let (program, library_cache) = analyze_package_spec_with_captures(
+        &config,
+        spec,
+        &library_resolver,
+        false,
+        None,
+        None,
+        seams,
+        SourceSelection::Automatic,
+        Some((root_package, &mut captured_skip)),
+        true,
+        Some((root_package, &mut captured_comptime)),
+    )?;
+    let template_deps = if !program.diagnostics.iter().any(Diagnostic::is_error) {
+        crate::ir_cache::capture_template_deps_from_analyzed_program(
+            root_package.clone(),
+            &program,
+            policy_digest,
+        )
+        .ok()
+    } else {
+        None
+    };
+    let safe_for_skip = template_deps
+        .as_ref()
+        .is_some_and(|deps| !deps.has_conservative_miss());
+    if !safe_for_skip {
+        captured_skip = None;
+    }
+    Ok((
+        program,
+        library_cache,
+        captured_skip,
+        captured_comptime,
+        template_deps,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -950,6 +1026,36 @@ fn analyze_package_spec_with_optional_skip_capture(
         &mut Option<CapturedFrontendSkipPackage>,
     )>,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
+    analyze_package_spec_with_skip_mode(
+        config,
+        spec,
+        library_resolver,
+        include_proba,
+        proba_filter,
+        deadline,
+        seams,
+        selection,
+        capture_skip,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_package_spec_with_skip_mode(
+    config: &Config,
+    spec: PackageSpec,
+    library_resolver: &LibraryResolver,
+    include_proba: bool,
+    proba_filter: Option<&TestSourceFilter>,
+    deadline: Option<Instant>,
+    seams: &AnalysisSeams,
+    selection: SourceSelection,
+    capture_skip: Option<(
+        &crate::ir_cache::PackageInstanceId,
+        &mut Option<CapturedFrontendSkipPackage>,
+    )>,
+    allow_template_deps: bool,
+) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     analyze_package_spec_with_captures(
         config,
         spec,
@@ -960,6 +1066,7 @@ fn analyze_package_spec_with_optional_skip_capture(
         seams,
         selection,
         capture_skip,
+        allow_template_deps,
         None,
     )
 }
@@ -978,6 +1085,7 @@ fn analyze_package_spec_with_captures(
         &crate::ir_cache::PackageInstanceId,
         &mut Option<CapturedFrontendSkipPackage>,
     )>,
+    allow_template_deps: bool,
     #[cfg_attr(not(feature = "mir-clif"), allow(unused_mut, unused_variables))]
     mut capture_comptime: Option<(
         &crate::ir_cache::PackageInstanceId,
@@ -1863,6 +1971,7 @@ fn analyze_package_spec_with_captures(
             &program.nodes,
             library_resolver,
             &mut capture_lib_cache,
+            allow_template_deps,
         ) {
             *out = Some(captured);
         }

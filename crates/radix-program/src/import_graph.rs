@@ -889,7 +889,7 @@ fn resolve_template_import(spec: &PackageSpec, import_path: &str) -> Option<Path
 
 /// Choose the first existing candidate, preserving explicit extensions and normalizing lexically.
 /// `exists` follows symlinks but need not find a regular file; source loading owns read failures.
-fn resolve_module_candidates(base: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve_module_candidates(base: &Path) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if base.extension().is_some() {
         candidates.push(base.to_path_buf());
