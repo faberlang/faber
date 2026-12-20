@@ -588,21 +588,12 @@ fn emit_lockstep_load_item(
 fn emit_local_copy_slice(mut es.FnState st, mb.WasmModule mod, int lidx, bool push_back) → void {
     if push_back {
         st.local_get(lidx)
-        st.i64_const(0)
-        st.local_get(lidx)
-        st.call(mod.imp_array_length)
-        st.call(mod.imp_array_slice)
+        st.call(mod.imp_collection_copy)
         st.local_set(lidx)
         return
     }
 
-    let int copy_tmp ← st.alloc_local(-1, binary.VAL_I32)
-    st.local_set(copy_tmp)
-    st.local_get(copy_tmp)
-    st.i64_const(0)
-    st.local_get(copy_tmp)
-    st.call(mod.imp_array_length)
-    st.call(mod.imp_array_slice)
+    st.call(mod.imp_collection_copy)
 }
 
 @ public

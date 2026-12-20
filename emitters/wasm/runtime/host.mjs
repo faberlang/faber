@@ -26,6 +26,21 @@ function readFdSync(fd, buf, offset, length) {
   }
 }
 
+function writeFdSync(fd, buf) {
+  let off = 0;
+  while (off < buf.length) {
+    try {
+      off += fs.writeSync(fd, buf, off, buf.length - off);
+    } catch (err) {
+      if (err && (err.code === "EAGAIN" || err.code === "EWOULDBLOCK")) {
+        Atomics.wait(WAIT_BUF, 0, 0, 1);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 export function createNodeConsoleIO({ captureStdout = false, captureStderr = false } = {}) {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const one = Buffer.allocUnsafe(1);
@@ -88,13 +103,10 @@ export function createNodeConsoleIO({ captureStdout = false, captureStderr = fal
 
   if (!captureStdout) {
     io.writeStdout = (text) => {
-      process.stdout.write(text);
+      writeFdSync(1, Buffer.from(String(text), "utf8"));
     };
     io.writeBytes = (bytes) => {
-      let off = 0;
-      while (off < bytes.length) {
-        off += fs.writeSync(1, bytes, off, bytes.length - off);
-      }
+      writeFdSync(1, bytes);
     };
   }
 
@@ -109,7 +121,7 @@ export function createNodeConsoleIO({ captureStdout = false, captureStderr = fal
 
 function withNodeDefaults(options = {}) {
   if (options.io != null || options.stdin != null) return options;
-  const captureStdout = Boolean(options.onDiagnostic && !options.onStdout);
+  const captureStdout = Boolean(options.onStdout || options.onDiagnostic);
   const captureStderr = Boolean(options.onStderr);
   return { ...options, io: createNodeConsoleIO({ captureStdout, captureStderr }) };
 }

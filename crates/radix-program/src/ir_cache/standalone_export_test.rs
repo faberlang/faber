@@ -1113,6 +1113,36 @@ fn reports_support_precisely_and_protects_signed_destinations() {
         fs::read_to_string(&signed_path).expect("read signed file"),
         signed_content
     );
+    // Refuse overwriting an existing non-UTF-8 file (including corrupted signed targets).
+    let non_utf8_path = out_dir.path().join("corrupt_signed.fab");
+    let mut non_utf8_bytes = b"\xff\xfe+++ faber\nmain {}\n".to_vec();
+    non_utf8_bytes
+        .extend_from_slice(format!("\n+++ signature ed25519 sha256:{digest}\nAAAA\n").as_bytes());
+    fs::write(&non_utf8_path, &non_utf8_bytes).expect("write non-utf8 file");
+    assert!(matches!(
+        export_standalone_hir_to_path(&fixture.loaded, &req, &non_utf8_path),
+        Err(StandaloneExportError::IntegrityVerificationFailed(
+            crate::ir_cache::projection::ProjectionRefusalReason::InvalidUtf8 { valid_up_to: 0 }
+        ))
+    ));
+    assert_eq!(
+        fs::read(&non_utf8_path).expect("read non-utf8 file"),
+        non_utf8_bytes
+    );
+
+    let binary_path = out_dir.path().join("binary.fab");
+    let binary_bytes = vec![0x80, 0x81, 0x82, 0x83];
+    fs::write(&binary_path, &binary_bytes).expect("write binary file");
+    assert!(matches!(
+        export_standalone_hir_to_path(&fixture.loaded, &req, &binary_path),
+        Err(StandaloneExportError::IntegrityVerificationFailed(
+            crate::ir_cache::projection::ProjectionRefusalReason::InvalidUtf8 { valid_up_to: 0 }
+        ))
+    ));
+    assert_eq!(
+        fs::read(&binary_path).expect("read binary file"),
+        binary_bytes
+    );
     assert_no_temp_files(out_dir.path());
 }
 

@@ -222,6 +222,7 @@ def test_fixtures_parity():
             "json_and_instant",
             "patterns_optchain_assign",
             "tuples_and_extra_types",
+            "copy_containers",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -272,6 +273,35 @@ def test_refusal():
             f"[PASS] {name}.fab refused cleanly "
             f"(exit 2, issue={refusal['issue']}, category={refusal['category']})"
         )
+
+    # Decimal types must be refused explicitly rather than lowered as binary f64 (#579).
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        for label, body in [
+            ("decimal", "main {\n    let decimal x ← 1.5\n}\n"),
+            ("d64", "main {\n    let d64 x ← 1.5\n}\n"),
+            ("decimal_bits_32_4", "main {\n    let decimal[32, 4] x ← 1.5\n}\n"),
+            ("decimal_scale_8", "main {\n    let decimal[8] x ← 1.5\n}\n"),
+            ("decimal_param", "fn f(decimal x) → int { return 0 }\nmain {\n    let int y ← 0\n}\n"),
+            ("d64_field", "class Box {\n    let d64 val\n}\nmain {\n    let int y ← 0\n}\n"),
+        ]:
+            fab = tmp_dir / f"reject_{label}.fab"
+            fab.write_text(f'+++ toml\nlocale = "en"\n\n+++ faber\n{body}', encoding="utf-8")
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True)
+            if hir.returncode != 0:
+                raise RuntimeError(f"hir failed for {label}: rc={hir.returncode}\n{hir.stderr.decode()}")
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            assert em.returncode == 2, f"expected exit 2 for {label}, got {em.returncode}"
+            refusal = json.loads(em.stderr.decode().strip().splitlines()[-1])
+            assert refusal["kind"] == "refusal", (label, refusal)
+            assert refusal["target"] == "wasm", (label, refusal)
+            assert refusal["issue"] == "wasm_unsupported_type_not_yet", (label, refusal)
+            assert refusal["category"] == "not_yet", (label, refusal)
+            check_refusal_category(refusal)
+            print(
+                f"[PASS] {label} refused cleanly "
+                f"(exit 2, issue={refusal['issue']}, category={refusal['category']})"
+            )
 
 
 def test_browser_seams_and_fail_closed():
@@ -336,6 +366,29 @@ def test_console_io():
                 check=True,
             )
 
+        def run_host_on_stdout(wasm: pathlib.Path, stdin_text: str | None = None) -> tuple[str, str]:
+            # Pipe stdin through fd 0 (not options.stdin) so withNodeDefaults
+            # exercises createNodeConsoleIO with options.onStdout and no onDiagnostic.
+            cap_file = tmp_dir / "captured_stdout.txt"
+            script = f"""
+import fs from "node:fs";
+import {{ instantiateFaber }} from {json.dumps((RUNTIME_DIR / "host.mjs").as_uri())};
+const bytes = fs.readFileSync({json.dumps(str(wasm))});
+let out = "";
+const {{ exports }} = instantiateFaber(bytes, {{ onStdout: (s) => {{ out += s; }} }});
+(exports.incipit ?? exports.main)();
+fs.writeFileSync({json.dumps(str(cap_file))}, out, "utf8");
+"""
+            r = subprocess.run(
+                [NODE, "--input-type=module", "-e", script],
+                input=stdin_text,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            return cap_file.read_text(encoding="utf-8"), r.stdout
+
         def run_browser_stdin(wasm: pathlib.Path, stdin_text: str | None) -> str:
             stdin_opt = "" if stdin_text is None else f", stdin: {json.dumps(stdin_text)}"
             script = f"""
@@ -398,6 +451,31 @@ process.stdout.write(out);
         assert bytes_host == bytes_ref, f"bytes_io host mismatch:\nGOT:{bytes_host!r}\nEXP:{bytes_ref!r}"
         assert bytes_browser == bytes_ref, f"bytes_io browser mismatch:\nGOT:{bytes_browser!r}\nEXP:{bytes_ref!r}"
 
+        # 2b. host.mjs must honor options.onStdout even without options.onDiagnostic (#579)
+        captured_bytes, leaked_bytes = run_host_on_stdout(bytes_wasm, bytes_input)
+        assert leaked_bytes == "", f"host.mjs leaked stdout when onStdout was set: {leaked_bytes!r}"
+        assert captured_bytes == bytes_ref, f"host.mjs onStdout mismatch:\nGOT:{captured_bytes!r}\nEXP:{bytes_ref!r}"
+
+        # 2c. host.mjs CLI write_partial / write_bytes / write_line ordering (#579)
+        order_fab, order_wasm = compile_src(
+            "stdout_order",
+            '+++ toml\nlocale = "en"\n\n+++ faber\nimport from "norma:console"\n\n'
+            'main {\n'
+            '    let list<b8> b_tag ← [66, 58]\n'
+            '    for exclusive 20 let i {\n'
+            '        console.write_partial("P:§|"(i))\n'
+            '        console.write_bytes(b_tag)\n'
+            '        console.write_line("§"(i))\n'
+            '    }\n'
+            '}\n',
+        )
+        order_ref = subprocess.run([FABER, "run", str(order_fab)], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        order_cli = run_cli(order_wasm, "").stdout
+        order_cap, order_leaked = run_host_on_stdout(order_wasm)
+        assert order_cli == order_ref, f"stdout_order CLI mismatch:\nGOT:{order_cli!r}\nEXP:{order_ref!r}"
+        assert order_leaked == "", f"stdout_order leaked stdout when onStdout was set: {order_leaked!r}"
+        assert order_cap == order_ref, f"stdout_order onStdout mismatch:\nGOT:{order_cap!r}\nEXP:{order_ref!r}"
+
         # 3. write_partial without trailing newline + console.err ⇇ goes to stderr
         partial_fab, partial_wasm = compile_src(
             "partial_io",
@@ -414,6 +492,9 @@ process.stdout.write(out);
         assert partial_cli.stdout == partial_ref == "alpha-beta", f"partial_io mismatch:\nGOT:{partial_cli.stdout!r}\nEXP:{partial_ref!r}"
         assert partial_cli.stderr == "warn-msg\n", f"console.err stderr mismatch: {partial_cli.stderr!r}"
         assert run_browser_stdin(partial_wasm, "") == "alpha-beta"
+        partial_cap, partial_leaked = run_host_on_stdout(partial_wasm)
+        assert partial_leaked == "", f"partial_io leaked stdout when onStdout was set: {partial_leaked!r}"
+        assert partial_cap == "alpha-beta", f"partial_io onStdout mismatch: {partial_cap!r}"
 
         # 4. TTY predicates + tty_size + tty_raw + tty_key
         tty_fab, tty_wasm = compile_src(
@@ -2287,7 +2368,7 @@ def test_extra_types_corpus():
     corpus_root = WASM_DIR.parent.parent / "corpus"
     cases = [
         ("reference/keyword/iuncta/labeled-elements.fab", "native"),
-        ("behavior/tuple-display/a-tuple-prints-with-typed-elements/main.fab", "native"),
+        ("behavior/tuple-display/a-tuple-prints-with-typed-elements/main.fab", "refuse_decimal"),
         ("reference/type/complex/complex.fab", "native"),
         ("reference/concept/queue-stack/conversio-from-list.fab", "native"),
         ("behavior/queue-stack/queue-iteration-is-fifo-and-stack-iteration-is-top-first-lifo/main.fab", "native"),
@@ -2301,6 +2382,19 @@ def test_extra_types_corpus():
             fab = corpus_root / rel_path
             hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
             em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            if mode == "refuse_decimal":
+                assert em.returncode == 2, f"expected exit 2 for {rel_path}, got {em.returncode}"
+                refusal = json.loads(em.stderr.decode().strip().splitlines()[-1])
+                assert refusal["kind"] == "refusal", (rel_path, refusal)
+                assert refusal["target"] == "wasm", (rel_path, refusal)
+                assert refusal["issue"] == "wasm_unsupported_type_not_yet", (rel_path, refusal)
+                assert refusal["category"] == "not_yet", (rel_path, refusal)
+                check_refusal_category(refusal)
+                print(
+                    f"[PASS] extra-types/{rel_path} refused cleanly "
+                    f"(exit 2, issue={refusal['issue']}, category={refusal['category']})"
+                )
+                continue
             if em.returncode != 0:
                 raise RuntimeError(f"emit failed for {rel_path}: rc={em.returncode}\n{em.stderr.decode()}")
 
@@ -2461,6 +2555,122 @@ main {
         print(f"[PASS] failable regex.replace closure (#574) -> {len(em.stdout)}B .wasm (host.mjs & browser.mjs)")
 
 
+def test_copy_heap_and_text_store_read():
+    """Verify heap copy semantics (kind/order/cap) and invalid createTextStore.read handles (#575)."""
+    heap_src = """+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn overflow_h(heap<int, size 2> h0) → void ⇥ string {
+    mut heap<int, size 2> h ← copy h0
+    h.push(2)
+    h.push(3)
+}
+
+main {
+    mut heap<int, via desc> h ← empty
+    h.push(1)
+    h.push(5)
+    mut heap<int, via desc> h2 ← copy h
+    h2.push(9)
+    console.out ⇇ "heap: § § | § §\\n"(h.length(), h.pop(), h2.length(), h2.pop())
+
+    mut heap<int, size 2> bh ← empty
+    bh.push(1)
+
+    do {
+        overflow_h(bh)
+    }
+    catch err {
+        console.out ⇇ "hcap: §\\n"(err)
+    }
+
+    console.out ⇇ "bh_len: §\\n"(bh.length())
+}
+"""
+    expected = "heap: 2 5 | 3 9\nhcap: bounded collection push at capacity\nbh_len: 1\n"
+    with tempfile.TemporaryDirectory() as td:
+        fab = pathlib.Path(td) / "copy_heap.fab"
+        fab.write_text(heap_src, encoding="utf-8")
+        hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+        em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+        if em.returncode != 0:
+            raise RuntimeError(f"emit failed for copy_heap: rc={em.returncode}\n{em.stderr.decode()}")
+        wasm_path = pathlib.Path(td) / "copy_heap.wasm"
+        wasm_path.write_bytes(em.stdout)
+        out_host = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_path)
+        out_browser = run_node_wasm(RUNTIME_DIR / "browser.mjs", wasm_path)
+        assert out_host == expected, f"copy_heap host.mjs mismatch: got {out_host!r}, exp {expected!r}"
+        assert out_browser == expected, f"copy_heap browser.mjs mismatch: got {out_browser!r}, exp {expected!r}"
+        print(f"[PASS] heap copy (order/cap/independence) (#575) -> {len(em.stdout)}B .wasm (host.mjs & browser.mjs)")
+
+    js_check = f"""
+import assert from "node:assert/strict";
+import {{ buildFaberHost }} from {json.dumps((RUNTIME_DIR / "core.mjs").as_uri())};
+const host = buildFaberHost({{}});
+// Invalid handles must return "" rather than throwing ReferenceError in createTextStore.read.
+for (const bad of [-1, 1, 999999]) {{
+  assert.equal(host.texts.read(bad), "", `texts.read(${{bad}})`);
+}}
+assert.equal(host.texts.read(0), "");
+const id = host.texts.intern("hello");
+assert.equal(host.texts.read(id), "hello");
+assert.equal(host.texts.read(id + 1), "");
+// Verify __faber_rt_v1_collection_copy preserves metadata and handles 0 via a minimal wasm wrapper.
+const enc = (s) => [s.length, ...Buffer.from(s)];
+const sec = (t, b) => [t, b.length, ...b];
+const wasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  ...sec(1, [1, 0x60, 1, 0x7f, 1, 0x7f]),
+  ...sec(2, [1, ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_collection_copy"), 0x00, 0x00]),
+  ...sec(7, [1, ...enc("copy"), 0x00, 0x00]),
+]);
+const inst = host.instantiate(wasm);
+const copy = (inst.exports ?? inst.instance.exports).copy;
+assert.equal(copy(0), 0);
+const arrH = host.handles.alloc({{ kind: "array", elemKind: 1, items: [1n, 2n] }});
+const arrC = copy(arrH);
+assert.notEqual(arrC, arrH);
+assert.deepEqual(host.handles.get(arrC), {{ kind: "array", elemKind: 1, items: [1n, 2n] }});
+const mapH = host.handles.alloc({{ kind: "map", keyKind: 4, valKind: 1, entries: new Map([[1, 10n]]) }});
+const mapC = copy(mapH);
+assert.notEqual(mapC, mapH);
+assert.equal(host.handles.get(mapC).kind, "map");
+assert.equal(host.handles.get(mapC).keyKind, 4);
+assert.equal(host.handles.get(mapC).valKind, 1);
+assert.deepEqual(Array.from(host.handles.get(mapC).entries), [[1, 10n]]);
+const setH = host.handles.alloc({{ kind: "set", elemKind: 4, items: new Set([1, 2]) }});
+const setC = copy(setH);
+assert.notEqual(setC, setH);
+assert.equal(host.handles.get(setC).kind, "set");
+assert.equal(host.handles.get(setC).elemKind, 4);
+assert.deepEqual(Array.from(host.handles.get(setC).items), [1, 2]);
+const stH = host.handles.alloc({{ kind: "struct", genusId: 7, fields: [3n, arrH], fieldKinds: "ih" }});
+const stC = copy(stH);
+assert.notEqual(stC, stH);
+const stObj = host.handles.get(stC);
+assert.equal(stObj.kind, "struct");
+assert.equal(stObj.genusId, 7);
+assert.equal(stObj.fieldKinds, "ih");
+assert.notEqual(stObj.fields[1], arrH);
+const qH = host.handles.alloc({{ kind: "queue", elemKind: 1, cap: 4, items: [1n] }});
+const qC = copy(qH);
+assert.deepEqual(host.handles.get(qC), {{ kind: "queue", elemKind: 1, cap: 4, items: [1n] }});
+const sH = host.handles.alloc({{ kind: "stack", elemKind: 2, cap: 3, items: [1.5] }});
+const sC = copy(sH);
+assert.deepEqual(host.handles.get(sC), {{ kind: "stack", elemKind: 2, cap: 3, items: [1.5] }});
+const hH = host.handles.alloc({{ kind: "heap", elemKind: 1, cmpKind: 0, cap: 5, desc: true, items: [9n, 3n] }});
+const hC = copy(hH);
+assert.deepEqual(host.handles.get(hC), {{ kind: "heap", elemKind: 1, cmpKind: 0, cap: 5, desc: true, items: [9n, 3n] }});
+console.log("ok");
+"""
+    res = subprocess.run(["node", "--input-type=module", "-e", js_check], capture_output=True, text=True, check=True)
+    assert res.stdout.strip() == "ok", f"text_store_read check failed: {res.stdout!r} {res.stderr!r}"
+    print("[PASS] createTextStore.read invalid handles & collection_copy metadata (#575)")
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -2499,6 +2709,7 @@ if __name__ == "__main__":
     test_regex_replace_failable_closure()
     test_json_genus_corpus()
     test_extra_types_corpus()
+    test_copy_heap_and_text_store_read()
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()

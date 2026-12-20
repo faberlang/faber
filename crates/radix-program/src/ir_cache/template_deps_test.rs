@@ -691,3 +691,539 @@ fn unavailable_body_tampered_record_and_missing_baseline_emit_conservative_miss(
     let pkg_reloaded: PackageTemplateDeps = serde_json::from_str(&pkg_json).expect("pkg reload");
     assert_eq!(pkg_reloaded, pkg_deps);
 }
+
+#[test]
+fn body_hash_distinguishes_semantic_payloads_and_fails_closed_on_non_canonical_types() {
+    use radix_hir::{
+        HirArgMarker, HirPolicyDispatchArm, HirPolicyPattern, HirShapedConversion,
+        HirShapedConversionAssign,
+    };
+    use radix_module::hir::{
+        HirExpression, HirExpressionKind, HirId, HirLiteral, HirMatchArm, HirPattern,
+    };
+    use radix_module::lexer::Span;
+    use radix_types::shaped_compare::{
+        ShapedCompare, ShapedCompareOp, ShapedCompareOperands, ShapedCompareType, ShapedFamily,
+    };
+    use radix_types::{IndexExpr, Primitive, Type};
+
+    use super::hash_expr_body;
+    use crate::ir_cache::declaration_summary::canonical_interface_identity_for_module;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    write_pkg_files(
+        tmp.path(),
+        "payload_hash_pkg",
+        &[("main.fab", "incipit {}\n")],
+    );
+    let analyzed = analyze_temp_package(tmp.path());
+    let mut analysis = analyzed.entry_node().expect("entry").analysis.clone();
+
+    let s_p = analysis.interner.intern("P");
+    let s_q = analysis.interner.intern("Q");
+    let s_a = analysis.interner.intern("a");
+    let s_b = analysis.interner.intern("b");
+    let s_spec1 = analysis.interner.intern(".2f");
+    let s_spec2 = analysis.interner.intern(".4f");
+    let s_hint1 = analysis.interner.intern("wrap");
+    let s_hint2 = analysis.interner.intern("sat");
+
+    let ty_int = analysis.types.intern(Type::Primitive(Primitive::Int));
+    let ty_bool = analysis.types.intern(Type::Primitive(Primitive::Bool));
+    let ty_err = analysis.types.intern(Type::Error);
+    let idx_4 = analysis.types.intern_index(IndexExpr::Literal(4));
+    let idx_8 = analysis.types.intern_index(IndexExpr::Literal(8));
+
+    let pkg = test_package_id("payload_hash_pkg");
+    let logical = module_id(&pkg, "main.fab");
+    let identity = canonical_interface_identity_for_module(&logical);
+    let defs = BTreeMap::new();
+
+    let make_expr = |kind, ty| HirExpression {
+        id: HirId(0),
+        kind,
+        ty: Some(ty),
+        span: Span::new(0, 1),
+    };
+    let hash_one = |analysis: &radix_module::driver::AnalyzedModule, expr: &HirExpression| {
+        hash_expr_body(expr, analysis, &defs, &identity)
+            .expect("canonical hash")
+            .0
+    };
+
+    // 1. PolicyTest: param, member, negated.
+    let pt_base = make_expr(
+        HirExpressionKind::PolicyTest {
+            param: s_p,
+            member: s_a,
+            negated: false,
+            member_span: Span::new(0, 1),
+        },
+        ty_bool,
+    );
+    let pt_neg = make_expr(
+        HirExpressionKind::PolicyTest {
+            param: s_p,
+            member: s_a,
+            negated: true,
+            member_span: Span::new(0, 1),
+        },
+        ty_bool,
+    );
+    let pt_member = make_expr(
+        HirExpressionKind::PolicyTest {
+            param: s_p,
+            member: s_b,
+            negated: false,
+            member_span: Span::new(0, 1),
+        },
+        ty_bool,
+    );
+    let pt_param = make_expr(
+        HirExpressionKind::PolicyTest {
+            param: s_q,
+            member: s_a,
+            negated: false,
+            member_span: Span::new(0, 1),
+        },
+        ty_bool,
+    );
+    let pt_span = make_expr(
+        HirExpressionKind::PolicyTest {
+            param: s_p,
+            member: s_a,
+            negated: false,
+            member_span: Span::new(10, 15),
+        },
+        ty_bool,
+    );
+    let h_pt = hash_one(&analysis, &pt_base);
+    assert_eq!(
+        h_pt,
+        hash_one(&analysis, &pt_span),
+        "spans must not affect hash"
+    );
+    assert_ne!(h_pt, hash_one(&analysis, &pt_neg), "PolicyTest.negated");
+    assert_ne!(h_pt, hash_one(&analysis, &pt_member), "PolicyTest.member");
+    assert_ne!(h_pt, hash_one(&analysis, &pt_param), "PolicyTest.param");
+
+    // 2. PolicyDispatch: param, exhaustive, arm.pattern, arm.is_default, arm order.
+    let body_1 = make_expr(HirExpressionKind::Literal(HirLiteral::Int(1)), ty_int);
+    let body_2 = make_expr(HirExpressionKind::Literal(HirLiteral::Int(2)), ty_int);
+    let pd_base = make_expr(
+        HirExpressionKind::PolicyDispatch {
+            param: s_p,
+            param_span: Span::new(0, 1),
+            arms: vec![
+                HirPolicyDispatchArm {
+                    pattern: HirPolicyPattern::Member(s_a),
+                    is_default: false,
+                    body: body_1.clone(),
+                    span: Span::new(0, 1),
+                },
+                HirPolicyDispatchArm {
+                    pattern: HirPolicyPattern::Wildcard,
+                    is_default: true,
+                    body: body_2.clone(),
+                    span: Span::new(2, 3),
+                },
+            ],
+            exhaustive: false,
+        },
+        ty_int,
+    );
+    let pd_exhaustive = make_expr(
+        HirExpressionKind::PolicyDispatch {
+            param: s_p,
+            param_span: Span::new(0, 1),
+            arms: vec![
+                HirPolicyDispatchArm {
+                    pattern: HirPolicyPattern::Member(s_a),
+                    is_default: false,
+                    body: body_1.clone(),
+                    span: Span::new(0, 1),
+                },
+                HirPolicyDispatchArm {
+                    pattern: HirPolicyPattern::Wildcard,
+                    is_default: true,
+                    body: body_2.clone(),
+                    span: Span::new(2, 3),
+                },
+            ],
+            exhaustive: true,
+        },
+        ty_int,
+    );
+    let pd_pat = make_expr(
+        HirExpressionKind::PolicyDispatch {
+            param: s_p,
+            param_span: Span::new(0, 1),
+            arms: vec![
+                HirPolicyDispatchArm {
+                    pattern: HirPolicyPattern::Member(s_b),
+                    is_default: false,
+                    body: body_1.clone(),
+                    span: Span::new(0, 1),
+                },
+                HirPolicyDispatchArm {
+                    pattern: HirPolicyPattern::Wildcard,
+                    is_default: true,
+                    body: body_2.clone(),
+                    span: Span::new(2, 3),
+                },
+            ],
+            exhaustive: false,
+        },
+        ty_int,
+    );
+    let pd_default = make_expr(
+        HirExpressionKind::PolicyDispatch {
+            param: s_p,
+            param_span: Span::new(0, 1),
+            arms: vec![
+                HirPolicyDispatchArm {
+                    pattern: HirPolicyPattern::Member(s_a),
+                    is_default: false,
+                    body: body_1.clone(),
+                    span: Span::new(0, 1),
+                },
+                HirPolicyDispatchArm {
+                    pattern: HirPolicyPattern::Wildcard,
+                    is_default: false,
+                    body: body_2.clone(),
+                    span: Span::new(2, 3),
+                },
+            ],
+            exhaustive: false,
+        },
+        ty_int,
+    );
+    let pd_param = make_expr(
+        HirExpressionKind::PolicyDispatch {
+            param: s_q,
+            param_span: Span::new(0, 1),
+            arms: vec![
+                HirPolicyDispatchArm {
+                    pattern: HirPolicyPattern::Member(s_a),
+                    is_default: false,
+                    body: body_1.clone(),
+                    span: Span::new(0, 1),
+                },
+                HirPolicyDispatchArm {
+                    pattern: HirPolicyPattern::Wildcard,
+                    is_default: true,
+                    body: body_2.clone(),
+                    span: Span::new(2, 3),
+                },
+            ],
+            exhaustive: false,
+        },
+        ty_int,
+    );
+    let h_pd = hash_one(&analysis, &pd_base);
+    assert_ne!(
+        h_pd,
+        hash_one(&analysis, &pd_exhaustive),
+        "PolicyDispatch.exhaustive"
+    );
+    assert_ne!(
+        h_pd,
+        hash_one(&analysis, &pd_pat),
+        "PolicyDispatch.arm.pattern"
+    );
+    assert_ne!(
+        h_pd,
+        hash_one(&analysis, &pd_default),
+        "PolicyDispatch.arm.is_default"
+    );
+    assert_ne!(h_pd, hash_one(&analysis, &pd_param), "PolicyDispatch.param");
+
+    // 3. TypeCheck: positive, ty.
+    let tc_base = make_expr(
+        HirExpressionKind::TypeCheck {
+            positive: true,
+            expr: Box::new(body_1.clone()),
+            ty: ty_int,
+        },
+        ty_bool,
+    );
+    let tc_neg = make_expr(
+        HirExpressionKind::TypeCheck {
+            positive: false,
+            expr: Box::new(body_1.clone()),
+            ty: ty_int,
+        },
+        ty_bool,
+    );
+    let tc_ty = make_expr(
+        HirExpressionKind::TypeCheck {
+            positive: true,
+            expr: Box::new(body_1.clone()),
+            ty: ty_bool,
+        },
+        ty_bool,
+    );
+    assert_ne!(
+        hash_one(&analysis, &tc_base),
+        hash_one(&analysis, &tc_neg),
+        "TypeCheck.positive"
+    );
+    assert_ne!(
+        hash_one(&analysis, &tc_base),
+        hash_one(&analysis, &tc_ty),
+        "TypeCheck.ty"
+    );
+
+    // 4. Format: spec.
+    let fmt_1 = make_expr(
+        HirExpressionKind::Format {
+            value: Box::new(body_1.clone()),
+            spec: s_spec1,
+        },
+        ty_int,
+    );
+    let fmt_2 = make_expr(
+        HirExpressionKind::Format {
+            value: Box::new(body_1.clone()),
+            spec: s_spec2,
+        },
+        ty_int,
+    );
+    assert_ne!(
+        hash_one(&analysis, &fmt_1),
+        hash_one(&analysis, &fmt_2),
+        "Format.spec"
+    );
+
+    // 5. Marked: marker.
+    let mk_copy = make_expr(
+        HirExpressionKind::Marked {
+            marker: HirArgMarker::Copy,
+            expr: Box::new(body_1.clone()),
+        },
+        ty_int,
+    );
+    let mk_own = make_expr(
+        HirExpressionKind::Marked {
+            marker: HirArgMarker::Own,
+            expr: Box::new(body_1.clone()),
+        },
+        ty_int,
+    );
+    assert_ne!(
+        hash_one(&analysis, &mk_copy),
+        hash_one(&analysis, &mk_own),
+        "Marked.marker"
+    );
+
+    // 6. ShapedCompare: op, family, element, shape, broadcast.
+    let sc_base = make_expr(
+        HirExpressionKind::ShapedCompare(ShapedCompare {
+            op: ShapedCompareOp::Below,
+            ty: ShapedCompareType {
+                family: ShapedFamily::Vector,
+                element: ty_int,
+                shape: idx_4,
+            },
+            operands: ShapedCompareOperands::Shapes {
+                left: Box::new(body_1.clone()),
+                right: Box::new(body_2.clone()),
+            },
+        }),
+        ty_bool,
+    );
+    let sc_op = make_expr(
+        HirExpressionKind::ShapedCompare(ShapedCompare {
+            op: ShapedCompareOp::AboveEq,
+            ty: ShapedCompareType {
+                family: ShapedFamily::Vector,
+                element: ty_int,
+                shape: idx_4,
+            },
+            operands: ShapedCompareOperands::Shapes {
+                left: Box::new(body_1.clone()),
+                right: Box::new(body_2.clone()),
+            },
+        }),
+        ty_bool,
+    );
+    let sc_shape = make_expr(
+        HirExpressionKind::ShapedCompare(ShapedCompare {
+            op: ShapedCompareOp::Below,
+            ty: ShapedCompareType {
+                family: ShapedFamily::Vector,
+                element: ty_int,
+                shape: idx_8,
+            },
+            operands: ShapedCompareOperands::Shapes {
+                left: Box::new(body_1.clone()),
+                right: Box::new(body_2.clone()),
+            },
+        }),
+        ty_bool,
+    );
+    let sc_bcast = make_expr(
+        HirExpressionKind::ShapedCompare(ShapedCompare {
+            op: ShapedCompareOp::Below,
+            ty: ShapedCompareType {
+                family: ShapedFamily::Vector,
+                element: ty_int,
+                shape: idx_4,
+            },
+            operands: ShapedCompareOperands::ShapeScalar {
+                left: Box::new(body_1.clone()),
+                right: Box::new(body_2.clone()),
+            },
+        }),
+        ty_bool,
+    );
+    let h_sc = hash_one(&analysis, &sc_base);
+    assert_ne!(h_sc, hash_one(&analysis, &sc_op), "ShapedCompare.op");
+    assert_ne!(h_sc, hash_one(&analysis, &sc_shape), "ShapedCompare.shape");
+    assert_ne!(
+        h_sc,
+        hash_one(&analysis, &sc_bcast),
+        "ShapedCompare.broadcast"
+    );
+
+    // 7. ShapedConversion: target_element, params.
+    let sconv_base = make_expr(
+        HirExpressionKind::ShapedConversion(HirShapedConversion {
+            operator_span: Span::new(0, 1),
+            source: Box::new(body_1.clone()),
+            target_element: ty_int,
+            params: vec![s_hint1],
+            recovery: None,
+            span: Span::new(0, 1),
+        }),
+        ty_int,
+    );
+    let sconv_ty = make_expr(
+        HirExpressionKind::ShapedConversion(HirShapedConversion {
+            operator_span: Span::new(0, 1),
+            source: Box::new(body_1.clone()),
+            target_element: ty_bool,
+            params: vec![s_hint1],
+            recovery: None,
+            span: Span::new(0, 1),
+        }),
+        ty_int,
+    );
+    let sconv_param = make_expr(
+        HirExpressionKind::ShapedConversion(HirShapedConversion {
+            operator_span: Span::new(0, 1),
+            source: Box::new(body_1.clone()),
+            target_element: ty_int,
+            params: vec![s_hint2],
+            recovery: None,
+            span: Span::new(0, 1),
+        }),
+        ty_int,
+    );
+    assert_ne!(
+        hash_one(&analysis, &sconv_base),
+        hash_one(&analysis, &sconv_ty),
+        "ShapedConversion.target_element"
+    );
+    assert_ne!(
+        hash_one(&analysis, &sconv_base),
+        hash_one(&analysis, &sconv_param),
+        "ShapedConversion.params"
+    );
+
+    // 8. ShapedConversionAssign: params.
+    let sca_1 = make_expr(
+        HirExpressionKind::ShapedConversionAssign(HirShapedConversionAssign {
+            operator_span: Span::new(0, 1),
+            target: Box::new(body_1.clone()),
+            source: Box::new(body_2.clone()),
+            params: vec![s_hint1],
+            recovery: None,
+            span: Span::new(0, 1),
+        }),
+        ty_int,
+    );
+    let sca_2 = make_expr(
+        HirExpressionKind::ShapedConversionAssign(HirShapedConversionAssign {
+            operator_span: Span::new(0, 1),
+            target: Box::new(body_1.clone()),
+            source: Box::new(body_2.clone()),
+            params: vec![s_hint2],
+            recovery: None,
+            span: Span::new(0, 1),
+        }),
+        ty_int,
+    );
+    assert_ne!(
+        hash_one(&analysis, &sca_1),
+        hash_one(&analysis, &sca_2),
+        "ShapedConversionAssign.params"
+    );
+
+    // 9. Match: exhaustive & patterns.
+    let m_1 = make_expr(
+        HirExpressionKind::Match {
+            scrutinees: vec![body_1.clone()],
+            arms: vec![HirMatchArm {
+                patterns: vec![HirPattern::Literal(HirLiteral::Int(1))],
+                body: body_1.clone(),
+                span: Span::new(0, 1),
+            }],
+            exhaustive: false,
+        },
+        ty_int,
+    );
+    let m_ex = make_expr(
+        HirExpressionKind::Match {
+            scrutinees: vec![body_1.clone()],
+            arms: vec![HirMatchArm {
+                patterns: vec![HirPattern::Literal(HirLiteral::Int(1))],
+                body: body_1.clone(),
+                span: Span::new(0, 1),
+            }],
+            exhaustive: true,
+        },
+        ty_int,
+    );
+    let m_pat = make_expr(
+        HirExpressionKind::Match {
+            scrutinees: vec![body_1.clone()],
+            arms: vec![HirMatchArm {
+                patterns: vec![HirPattern::Literal(HirLiteral::Int(2))],
+                body: body_1.clone(),
+                span: Span::new(0, 1),
+            }],
+            exhaustive: false,
+        },
+        ty_int,
+    );
+    assert_ne!(
+        hash_one(&analysis, &m_1),
+        hash_one(&analysis, &m_ex),
+        "Match.exhaustive"
+    );
+    assert_ne!(
+        hash_one(&analysis, &m_1),
+        hash_one(&analysis, &m_pat),
+        "Match.patterns"
+    );
+
+    // 10. Non-canonicalizable type fails closed instead of falling back to Debug.
+    let bad_ty_expr = make_expr(HirExpressionKind::Literal(HirLiteral::Int(1)), ty_err);
+    assert!(
+        hash_expr_body(&bad_ty_expr, &analysis, &defs, &identity).is_err(),
+        "Type::Error must fail closed"
+    );
+    let err_tc = make_expr(
+        HirExpressionKind::TypeCheck {
+            positive: true,
+            expr: Box::new(body_1),
+            ty: ty_err,
+        },
+        ty_bool,
+    );
+    assert!(
+        hash_expr_body(&err_tc, &analysis, &defs, &identity).is_err(),
+        "TypeCheck with non-canonicalizable target type must fail closed"
+    );
+}

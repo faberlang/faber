@@ -80,6 +80,8 @@ use library_prune::{
     collect_tensor_edge_policy_callback_references, prune_unreachable_library_functions,
     scan_mir_function_body_references,
 };
+#[cfg(test)]
+pub(crate) use package::build_local_unit_host_mir_key_inputs_for_test;
 pub(crate) use package::plain_host_library_lowering;
 use package::remap_symbol;
 pub use package::take_local_host_mir_lowering_calls;
