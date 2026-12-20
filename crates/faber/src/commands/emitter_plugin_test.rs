@@ -1598,6 +1598,7 @@ fn lean_plugin_requesting_hir_and_air_caches_lean_model() {
                 rational: None,
                 preflight_package: None,
                 deferred_preflight: None,
+                cache_mode: None,
             },
             Tier::preparation_available,
             &canned_prepare,
@@ -2346,7 +2347,7 @@ fn wasm_browser_package_build_publishes_glue_and_refuses_unknown_import() {
                 true,
                 None,
                 false,
-                false,
+                None,
             )
             .unwrap();
             assert_eq!(artifact, out.join("pkg.wasm"));
@@ -2365,7 +2366,7 @@ fn wasm_browser_package_build_publishes_glue_and_refuses_unknown_import() {
                 true,
                 None,
                 false,
-                false,
+                None,
             )
             .unwrap();
             assert_eq!(artifact, out.join("browser.mjs"));
@@ -2389,7 +2390,7 @@ fn wasm_browser_package_build_publishes_glue_and_refuses_unknown_import() {
             true,
             None,
             false,
-            false,
+            None,
         )
         .unwrap_err();
         assert_eq!(error.status, faber_cli::exit_status::DATA_ERROR);

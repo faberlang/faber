@@ -574,18 +574,20 @@ fn dispatch(command: Command) {
     match command {
         Command::Build(mut args) => {
             use clap::ValueEnum;
+            let ir_cache_mode =
+                package::ir_cache_control::resolve_cache_mode_from_env(args.no_ir_cache);
             if !args.routing.no_package
                 && args
                     .target
                     .as_deref()
                     .is_none_or(|t| t.eq_ignore_ascii_case("wasm"))
             {
-                maybe_dispatch_wasm_browser_product(&args);
+                maybe_dispatch_wasm_browser_product(&args, ir_cache_mode);
             }
             let target = match args.target.as_deref() {
                 Some(name) => match crate::cli::FaberCliTarget::from_str(name, true) {
                     Ok(target) => Some(target),
-                    Err(_) => emitter_plugin::dispatch_build(&args),
+                    Err(_) => emitter_plugin::dispatch_build(&args, ir_cache_mode),
                 },
                 None => {
                     if !args.routing.no_package {
@@ -602,42 +604,42 @@ fn dispatch(command: Command) {
                                 }) =>
                             {
                                 args.target = Some("stablehlo".to_owned());
-                                emitter_plugin::dispatch_build(&args);
+                                emitter_plugin::dispatch_build(&args, ir_cache_mode);
                             }
                             Ok(Some(radix::module::codegen::Target::HirRust)) => {
                                 args.target = Some("rust".to_owned());
                                 args.routing.package = true;
-                                emitter_plugin::dispatch_build(&args);
+                                emitter_plugin::dispatch_build(&args, ir_cache_mode);
                             }
                             Ok(Some(radix::module::codegen::Target::MirWasm)) => {
                                 args.target = Some("wasm".to_owned());
                                 args.routing.package = true;
-                                emitter_plugin::dispatch_build(&args);
+                                emitter_plugin::dispatch_build(&args, ir_cache_mode);
                             }
                             Ok(Some(radix::module::codegen::Target::HirC)) => {
                                 args.target = Some("c".to_owned());
                                 args.routing.package = true;
-                                emitter_plugin::dispatch_build(&args);
+                                emitter_plugin::dispatch_build(&args, ir_cache_mode);
                             }
                             Ok(Some(radix::module::codegen::Target::HirTypeScript)) => {
                                 args.target = Some("ts".to_owned());
                                 args.routing.package = true;
-                                emitter_plugin::dispatch_build(&args);
+                                emitter_plugin::dispatch_build(&args, ir_cache_mode);
                             }
                             Ok(Some(radix::module::codegen::Target::HirGo)) => {
                                 args.target = Some("go".to_owned());
                                 args.routing.package = true;
-                                emitter_plugin::dispatch_build(&args);
+                                emitter_plugin::dispatch_build(&args, ir_cache_mode);
                             }
                             Ok(Some(radix::module::codegen::Target::HirSwift)) => {
                                 args.target = Some("swift".to_owned());
                                 args.routing.package = true;
-                                emitter_plugin::dispatch_build(&args);
+                                emitter_plugin::dispatch_build(&args, ir_cache_mode);
                             }
                             Ok(Some(radix::module::codegen::Target::HirPython)) => {
                                 args.target = Some("python".to_owned());
                                 args.routing.package = true;
-                                emitter_plugin::dispatch_build(&args);
+                                emitter_plugin::dispatch_build(&args, ir_cache_mode);
                             }
                             _ => {}
                         }
@@ -697,6 +699,7 @@ fn dispatch(command: Command) {
                 args.kernel.safe,
                 args.kernel.deterministic,
                 args.routing.no_package,
+                ir_cache_mode,
             );
         }
         Command::Clean(args) => clean::cmd_clean(&args),
@@ -732,11 +735,19 @@ fn dispatch(command: Command) {
             reject_reader_locale_without_package(args.source.locale.as_deref(), &args.input, false);
             cmd_cost(&args);
         }
-        Command::Check(args) => cmd_check(args),
+        Command::Check(args) => {
+            let ir_cache_mode =
+                package::ir_cache_control::resolve_cache_mode_from_env(args.no_ir_cache);
+            cmd_check(args, ir_cache_mode);
+        }
         Command::Init(args) => cmd_init(args),
         Command::Explain(args) => cmd_explain(args),
         #[cfg(feature = "run")]
-        Command::Run(args) => cmd_run(&args),
+        Command::Run(args) => {
+            let ir_cache_mode =
+                package::ir_cache_control::resolve_cache_mode_from_env(args.no_ir_cache);
+            cmd_run(&args, ir_cache_mode);
+        }
         #[cfg(not(feature = "run"))]
         Command::Run(_) => exit_runner_feature_unavailable("run"),
         Command::Shell(args) => shell::cmd_shell_from_raw("faber shell", &args.raw),
@@ -757,19 +768,25 @@ fn dispatch(command: Command) {
         }
         Command::Repl(_) => exit_interpreter_feature_unavailable("repl"),
         #[cfg(feature = "run")]
-        Command::Test(args) => cmd_test(&args),
+        Command::Test(args) => {
+            let ir_cache_mode =
+                package::ir_cache_control::resolve_cache_mode_from_env(args.no_ir_cache);
+            cmd_test(&args, ir_cache_mode);
+        }
         #[cfg(not(feature = "run"))]
         Command::Test(_) => exit_runner_feature_unavailable("test"),
         Command::Debug(args) => dispatch_debug_command(args.command),
         Command::Ir(args) => ir_export::cmd_ir(&args),
         Command::Emit(args) => {
+            let ir_cache_mode =
+                package::ir_cache_control::resolve_cache_mode_from_env(args.no_ir_cache);
             reject_mixed_stdin(&args.input, "emit");
             validate_diagnostic_args(&args.diagnostics);
             let target = match clap::ValueEnum::from_str(&args.target, true) {
                 Ok(target) => target,
                 // An unknown spelling dispatches to an external emitter after ordinary clap
                 // parsing, so emit options are validated once for both routes.
-                Err(_) => emitter_plugin::dispatch_emit(&args),
+                Err(_) => emitter_plugin::dispatch_emit(&args, ir_cache_mode),
             };
             reject_in_memory_engine(Some(target));
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
@@ -824,7 +841,7 @@ fn dispatch(command: Command) {
                     deterministic: args.kernel.deterministic,
                     providers: args.kernel.providers.map(crate::cli::Providers::choice),
                 };
-                emit_air::cmd_emit_portable_air(&args, &diagnostic_policy, kernel);
+                emit_air::cmd_emit_portable_air(&args, &diagnostic_policy, kernel, ir_cache_mode);
                 return;
             }
             if target == crate::cli::FaberCliTarget::LirDocument {
@@ -834,7 +851,7 @@ fn dispatch(command: Command) {
                     deterministic: args.kernel.deterministic,
                     providers: args.kernel.providers.map(crate::cli::Providers::choice),
                 };
-                emit_lir::cmd_emit_portable_lir(&args, &diagnostic_policy, kernel);
+                emit_lir::cmd_emit_portable_lir(&args, &diagnostic_policy, kernel, ir_cache_mode);
                 return;
             }
             if target == crate::cli::FaberCliTarget::MirDocument {
@@ -999,6 +1016,7 @@ fn dispatch(command: Command) {
                         providers: args.kernel.providers.map(crate::cli::Providers::choice),
                     },
                     args.library.library_home.as_deref(),
+                    ir_cache_mode,
                 );
                 #[cfg(not(all(feature = "run", feature = "kir")))]
                 {
@@ -1295,7 +1313,10 @@ fn warn_ignored_root_main(input: &std::path::Path, locale: Option<&str>) {
     }
 }
 
-fn cmd_check(args: crate::cli::CheckArgs) {
+fn cmd_check(
+    args: crate::cli::CheckArgs,
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) {
     reject_mixed_stdin(&args.input, "check");
     if let Some(message) = check_locale_without_package_error(
         args.source.locale.as_deref(),
@@ -1443,7 +1464,8 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             check_target_refusals
         };
         #[cfg(feature = "hir-fhir")]
-        let check_cache_mode = check_ir_cache::check_cache_mode(package_shaped, &args, stdin_input);
+        let check_cache_mode =
+            check_ir_cache::check_cache_mode(ir_cache_mode, package_shaped, &args, stdin_input);
         let check_command = CheckCommand {
             device_mode: kernel.device_mode,
             input: args.input,
@@ -2257,7 +2279,10 @@ pub(super) fn emit_corpus_target(
 ///
 /// Returns cleanly when the input has no `[product]` or requests TypeScript; otherwise runs
 /// the staged Wasm browser-app build and terminates with the build's exit status.
-fn maybe_dispatch_wasm_browser_product(args: &crate::cli::BuildArgs) {
+fn maybe_dispatch_wasm_browser_product(
+    args: &crate::cli::BuildArgs,
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) {
     let product_info =
         match faber_cli::package::manifest_product_for_input(std::path::Path::new(&args.input)) {
             Ok(Some(info)) => info,
@@ -2283,7 +2308,7 @@ fn maybe_dispatch_wasm_browser_product(args: &crate::cli::BuildArgs) {
                 library_home,
                 false,
                 false,
-                args.no_ir_cache,
+                ir_cache_mode,
             )
             .map_err(|failure| {
                 Box::new(

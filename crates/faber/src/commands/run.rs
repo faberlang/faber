@@ -64,7 +64,10 @@ use super::run_stats::{self, RunStatsArtifact};
 /// own the process can exit instead. Requested statistics writes may replace an execution status
 /// with a reporting failure. Denial-code names are validated, and `--deny-warnings` / `--deny`
 /// promote matching warnings to compile failures before any execution route launches.
-pub(super) fn cmd_run(args: &RunArgs) {
+pub(super) fn cmd_run(
+    args: &RunArgs,
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) {
     if matches!(args.target, Some(crate::cli::RunTarget::Interpreter)) {
         eprintln!(
             "error: `runner` is no longer a `faber run` target; the MIR interpreter is no longer available"
@@ -80,7 +83,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         )
     );
     #[cfg(feature = "hir-fhir")]
-    install_run_ir_cache(args);
+    install_run_ir_cache(args, ir_cache_mode);
     #[cfg(feature = "device-runtime")]
     if !external_emitter_run {
         faber_cli::device_cli::run_cmd::cmd_run(args);
@@ -187,13 +190,13 @@ pub(super) fn cmd_run(args: &RunArgs) {
     super::configure_embedded_library_fallback_if_needed(true);
     match args.target {
         Some(crate::cli::RunTarget::Go) => {
-            super::emitter_plugin::dispatch_external_run("go", args, &input_path)
+            super::emitter_plugin::dispatch_external_run("go", args, &input_path, ir_cache_mode)
         }
         Some(crate::cli::RunTarget::Swift) => {
-            super::emitter_plugin::dispatch_external_run("swift", args, &input_path)
+            super::emitter_plugin::dispatch_external_run("swift", args, &input_path, ir_cache_mode)
         }
         Some(crate::cli::RunTarget::Python) => {
-            super::emitter_plugin::dispatch_external_run("python", args, &input_path)
+            super::emitter_plugin::dispatch_external_run("python", args, &input_path, ir_cache_mode)
         }
         _ => {}
     }
@@ -218,13 +221,13 @@ pub(super) fn cmd_run(args: &RunArgs) {
         // are refused by the shared diagnostic path before interpretation begins.
         Some(crate::cli::RunTarget::Interpreter) => None,
         Some(crate::cli::RunTarget::Go) => {
-            super::emitter_plugin::dispatch_external_run("go", args, &input_path)
+            super::emitter_plugin::dispatch_external_run("go", args, &input_path, ir_cache_mode)
         }
         Some(crate::cli::RunTarget::Swift) => {
-            super::emitter_plugin::dispatch_external_run("swift", args, &input_path)
+            super::emitter_plugin::dispatch_external_run("swift", args, &input_path, ir_cache_mode)
         }
         Some(crate::cli::RunTarget::Python) => {
-            super::emitter_plugin::dispatch_external_run("python", args, &input_path)
+            super::emitter_plugin::dispatch_external_run("python", args, &input_path, ir_cache_mode)
         }
         #[cfg(feature = "mir-clif")]
         // Returning means a package-prepared unit (CLI entry, sibling imports) failed to prepare
@@ -1053,9 +1056,13 @@ pub(super) fn eprint_route_diagnostics(diagnostics: &[Diagnostic]) {
 }
 
 #[cfg(feature = "hir-fhir")]
-fn install_run_ir_cache(args: &RunArgs) {
+fn install_run_ir_cache(
+    args: &RunArgs,
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) {
     let input_path = package::absolutize_path(&args.path);
-    let Some(cache_mode) = super::check_ir_cache::run_cache_mode(args, &input_path) else {
+    let Some(cache_mode) = super::check_ir_cache::run_cache_mode(ir_cache_mode, args, &input_path)
+    else {
         return;
     };
     let target_spelling = match args.target {

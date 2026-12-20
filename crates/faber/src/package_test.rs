@@ -298,6 +298,7 @@ fn manifest_target_command_probe() {
             false,
             false,
             false,
+            None,
         ),
         other => panic!("unknown probe operation {other}"),
     }

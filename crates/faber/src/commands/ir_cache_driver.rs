@@ -75,43 +75,14 @@ use super::ir_cache_transport::{
 #[cfg(feature = "hir-fhir")]
 use super::phase_counts;
 
-/// Environment variable that opts an invocation into the v1 local IR cache.
-///
-/// Accepted truthy values (trimmed, ASCII case-insensitive): `"1"`, `"true"`, `"yes"`, `"on"`.
-pub(super) const IR_CACHE_ENV_VAR: &str = "FABER_IR_CACHE";
+#[cfg(test)]
+pub(super) use faber_cli::package::ir_cache_control::IR_CACHE_ENV_VAR;
 
 /// Default package version used when a package has no `faber.toml` manifest.
 pub(super) const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
 
 /// Default Faber source edition used when a package has no `faber.toml` manifest.
 pub(super) const DEFAULT_PACKAGE_EDITION: &str = "balbus";
-
-/// Parse an optional raw `FABER_IR_CACHE` value using the same truthy set as
-/// [`CacheControlMode::from_env_value`].
-pub(super) fn ir_cache_requested_value(value: Option<&str>) -> bool {
-    matches!(
-        value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref(),
-        Some("1" | "true" | "yes" | "on")
-    )
-}
-
-/// Whether `FABER_IR_CACHE` is set to a truthy value in the current environment.
-pub(super) fn ir_cache_requested_from_env() -> bool {
-    let raw = std::env::var(IR_CACHE_ENV_VAR).ok();
-    ir_cache_requested_value(raw.as_deref())
-}
-
-/// Resolve the active cache mode from `FABER_IR_CACHE` and `FABER_IR_CACHE_BYPASS`.
-///
-/// Returns `None` when `FABER_IR_CACHE` is unset or falsy so default CLI behavior is untouched.
-/// Returns `Some(CacheControlMode::Bypass)` when opted in and `FABER_IR_CACHE_BYPASS` is set,
-/// and `Some(CacheControlMode::Enabled)` otherwise.
-pub(super) fn active_cache_mode_from_env() -> Option<CacheControlMode> {
-    if !ir_cache_requested_from_env() {
-        return None;
-    }
-    Some(CacheControlMode::from_env())
-}
 
 /// Whether request-level CLI flags match the v1 exact-hit route candidate
 /// (Wasm whole-package `build` or `emit`, without stdin, `--library`, or `--cache`).
@@ -1660,8 +1631,9 @@ pub(super) fn publish_after_cold_prepare_with_key(
     route: PackageRouteKind,
     caps: &Capabilities,
     capture: &PreparedCacheCapture,
+    cache_mode: CacheControlMode,
 ) -> Option<(radix::program::ir_cache::ExactPackageKey, PathBuf)> {
-    publish_after_cold_prepare_inner(transport_dir, route, caps, capture)
+    publish_after_cold_prepare_inner(transport_dir, route, caps, capture, cache_mode)
         .ok()
         .map(|(_result, key, root)| (key, root))
 }
@@ -1673,8 +1645,9 @@ fn publish_after_cold_prepare_checked(
     route: PackageRouteKind,
     caps: &Capabilities,
     capture: &PreparedCacheCapture,
+    cache_mode: CacheControlMode,
 ) -> Result<PublishPackageResult, String> {
-    publish_after_cold_prepare_inner(transport_dir, route, caps, capture)
+    publish_after_cold_prepare_inner(transport_dir, route, caps, capture, cache_mode)
         .map(|(result, _key, _root)| result)
 }
 
@@ -1684,6 +1657,7 @@ fn publish_after_cold_prepare_inner(
     route: PackageRouteKind,
     caps: &Capabilities,
     capture: &PreparedCacheCapture,
+    cache_mode: CacheControlMode,
 ) -> Result<
     (
         PublishPackageResult,
@@ -1692,7 +1666,7 @@ fn publish_after_cold_prepare_inner(
     ),
     String,
 > {
-    if !CacheControlMode::from_env().allows_write() {
+    if !cache_mode.allows_write() {
         return Err("cache write bypassed".to_owned());
     }
     if capture.error_count > 0 || !capture.hir_validated {

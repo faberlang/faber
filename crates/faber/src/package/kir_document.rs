@@ -25,11 +25,6 @@ pub(super) use radix_kir_lower::kir_build::{
     group_options, resident_transpose_policy, shared_gemv_limit,
 };
 
-/// Environment variable that opts an invocation into the v1 local IR cache.
-///
-/// Accepted truthy values (trimmed, ASCII case-insensitive): `"1"`, `"true"`, `"yes"`, `"on"`.
-const IR_CACHE_ENV_VAR: &str = "FABER_IR_CACHE";
-
 /// Default Faber source edition used when a package has no `faber.toml` manifest.
 const DEFAULT_PACKAGE_EDITION: &str = "balbus";
 
@@ -41,18 +36,16 @@ struct PackageKirCacheRequest {
 }
 
 /// Emit the canonical KIR S-expression document of every device kernel for the
-/// selected target profile, in an IR-only `.fab` document.
+/// selected target profile, in an IR-only `.fab` document, without consulting the
+/// local IR cache.
 ///
 /// `profile` is a built-in KIR target id (`cranelift`, `metal`, `metal4`,
 /// `nvptx-sm80`, `amdgcn-gfx942`, `wgsl`); an unknown id is refused rather than
 /// mapped. The front-end identity is the caller's, so the document carries the
 /// selected profile's complete target descriptor, not the compiler's host target.
 ///
-/// When `FABER_IR_CACHE=1` is set (and `FABER_IR_CACHE_BYPASS` is not truthy),
-/// this function consults [`PackageKirCache`] under
-/// `<package_root>/target/faber/ir/v1` after analyzing and qualifying the package
-/// with G3 caller-driven device demand capture. Default runs without
-/// `FABER_IR_CACHE=1` stay completely untouched.
+/// CLI callers that want opt-in caching must resolve the mode once at command
+/// dispatch and call [`emit_documents_with_cache_mode`].
 ///
 /// # Errors
 /// Source/package diagnostics, device-program construction diagnostics, or a
@@ -63,11 +56,21 @@ pub fn emit_documents(
     input: &Path,
     profile: &str,
 ) -> Result<String, Vec<Diagnostic>> {
-    let cache_mode = active_cache_mode_from_env();
-    emit_documents_with_cache_mode(config, input, profile, cache_mode).map(|(doc, _)| doc)
+    emit_documents_with_cache_mode(config, input, profile, None).map(|(doc, _)| doc)
 }
 
-fn emit_documents_with_cache_mode(
+/// Emit the canonical KIR S-expression document using an explicit dispatch-resolved
+/// `cache_mode`.
+///
+/// Only `Some(CacheControlMode::Enabled)` consults [`PackageKirCache`] under
+/// `<package_root>/target/faber/ir/v1`; `None` and `Some(CacheControlMode::Bypass)`
+/// compile cold without touching the cache store.
+///
+/// # Errors
+/// Source/package diagnostics, device-program construction diagnostics, or a
+/// kernel the selected profile's lowering refuses. A refusal names the kernel
+/// and the reason as `E_DEVICE_UNSUPPORTED`; no partial document is returned.
+pub fn emit_documents_with_cache_mode(
     config: &Config,
     input: &Path,
     profile: &str,
@@ -668,26 +671,6 @@ fn producer_build_identity() -> Option<String> {
         .map(str::trim)
         .filter(|sha| !sha.is_empty())
         .map(|sha| format!("git:{sha}"))
-}
-
-fn resolve_cache_mode_from_values(
-    opt_in: Option<&str>,
-    bypass: Option<&str>,
-) -> Option<CacheControlMode> {
-    let opted_in = matches!(
-        opt_in.map(|raw| raw.trim().to_ascii_lowercase()).as_deref(),
-        Some("1" | "true" | "yes" | "on")
-    );
-    if !opted_in {
-        return None;
-    }
-    Some(CacheControlMode::from_env_value(bypass))
-}
-
-fn active_cache_mode_from_env() -> Option<CacheControlMode> {
-    let opt_in = std::env::var(IR_CACHE_ENV_VAR).ok();
-    let bypass = std::env::var(radix::program::ir_cache::IR_CACHE_BYPASS_ENV_VAR).ok();
-    resolve_cache_mode_from_values(opt_in.as_deref(), bypass.as_deref())
 }
 
 fn hash_len_prefixed(hasher: &mut handroll::Sha256, value: &str) {

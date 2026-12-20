@@ -871,27 +871,7 @@ main {
 }
 
 #[test]
-fn clif_ir_cache_env_and_build_identity_fail_closed() {
-    assert_eq!(resolve_ir_cache_mode(None, None), None);
-    assert_eq!(resolve_ir_cache_mode(Some(""), None), None);
-    assert_eq!(resolve_ir_cache_mode(Some("0"), None), None);
-    assert_eq!(resolve_ir_cache_mode(Some("false"), None), None);
-    assert_eq!(resolve_ir_cache_mode(Some("no"), None), None);
-    assert_eq!(resolve_ir_cache_mode(Some("off"), None), None);
-
-    for truthy in ["1", "true", "TRUE", " yes ", "On"] {
-        assert_eq!(
-            resolve_ir_cache_mode(Some(truthy), None),
-            Some(CacheControlMode::Enabled)
-        );
-        assert_eq!(
-            resolve_ir_cache_mode(Some(truthy), Some("0")),
-            Some(CacheControlMode::Enabled)
-        );
-        assert_eq!(resolve_ir_cache_mode(Some(truthy), Some("1")), None);
-        assert_eq!(resolve_ir_cache_mode(Some(truthy), Some(" true ")), None);
-    }
-
+fn clif_ir_cache_build_identity_fails_closed() {
     assert_eq!(resolve_producer_build_identity(None), None);
     assert_eq!(resolve_producer_build_identity(Some("")), None);
     assert_eq!(resolve_producer_build_identity(Some("   ")), None);

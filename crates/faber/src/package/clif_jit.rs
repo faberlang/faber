@@ -105,7 +105,7 @@ fn compile_jit(
     config = config.with_diagnostic_policy(diagnostic_policy.clone());
     config.import_base_override = import_base_override;
     let result: CompileResult = if is_package {
-        package_compile_result(&config, &input_path, target, program_args)
+        package_compile_result(&config, &input_path, target, program_args, None)
     } else {
         radix::program::emit::compile_file_clif(
             &config,

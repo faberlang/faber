@@ -163,6 +163,7 @@ pub fn cmd_emit_kir(
     profile: &str,
     kernel: faber_cli::package::KernelPolicy,
     library_home: Option<&Path>,
+    ir_cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) {
     let Some(input_path) = command
         .input
@@ -175,8 +176,13 @@ pub fn cmd_emit_kir(
     };
     let (config, diagnostic_pack) = kir_emit_config_and_pack(&command, library_home);
     let config = kernel.apply(config, Some(input_path));
-    match faber_cli::package::kir_document::emit_documents(&config, input_path, profile) {
-        Ok(text) => match command.output {
+    match faber_cli::package::kir_document::emit_documents_with_cache_mode(
+        &config,
+        input_path,
+        profile,
+        ir_cache_mode,
+    ) {
+        Ok((text, _outcome)) => match command.output {
             Some(path) => faber_cli::postprocess::write_text_artifact(&path, &text),
             None => print!("{text}"),
         },
