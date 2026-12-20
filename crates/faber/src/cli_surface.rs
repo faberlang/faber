@@ -850,3 +850,169 @@ fn parse_test_jobs(value: &str) -> Result<usize, String> {
         Ok(parsed)
     }
 }
+
+/// Out-of-place IR cache projection and standalone artifact export commands (`J2`/`J3`).
+#[derive(clap::Args, Debug)]
+pub struct IrArgs {
+    /// Selected IR export/strip command.
+    #[command(subcommand)]
+    pub command: IrCommand,
+}
+
+/// Out-of-place IR projection and standalone export subcommands.
+#[derive(Subcommand, Debug)]
+pub enum IrCommand {
+    /// Export a dual authored+IR `.fab` document strictly out of place
+    #[command(name = "export-dual")]
+    ExportDual(IrExportDualArgs),
+    /// Strip cached IR sections from a dual `.fab` document strictly out of place
+    #[command(name = "strip-dual")]
+    StripDual(IrStripDualArgs),
+    /// Export a strict standalone complete-carriage HIR `.fab` document from package cache state
+    #[command(name = "export-standalone")]
+    ExportStandalone(IrExportStandaloneArgs),
+}
+
+/// Artifact tier selector accepted by `faber ir export-standalone` for explicit refusal reporting.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum IrExportTier {
+    /// Portable HIR section (`+++ sexp hir`).
+    #[default]
+    Hir,
+    /// Internal-only `iface` tier (explicitly refused).
+    Iface,
+    /// AIR tier (explicitly refused on package standalone export).
+    Air,
+    /// MIR tier (explicitly refused on package standalone export).
+    Mir,
+    /// KIR tier (explicitly refused on package standalone export).
+    Kir,
+    /// LIR tier (explicitly refused on package standalone export).
+    Lir,
+}
+
+/// Route selector accepted by `faber ir export-standalone` for explicit refusal reporting.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum IrExportRoute {
+    /// Rehydrate validated transitive providers from a package cache record into standalone HIR.
+    #[default]
+    #[value(name = "package-cache-hir")]
+    PackageCacheHir,
+    /// Package-cache MIR standalone export (explicitly refused).
+    #[value(name = "package-cache-mir")]
+    PackageCacheMir,
+    /// Package-cache AIR standalone export (explicitly refused).
+    #[value(name = "package-cache-air")]
+    PackageCacheAir,
+    /// Package-cache LIR standalone export (explicitly refused).
+    #[value(name = "package-cache-lir")]
+    PackageCacheLir,
+    /// Package-cache KIR standalone export (explicitly refused).
+    #[value(name = "package-cache-kir")]
+    PackageCacheKir,
+    /// Internal `iface` tier export (explicitly refused).
+    #[value(name = "package-cache-iface")]
+    PackageCacheIface,
+    /// Renaming a reduced package document as standalone (explicitly refused).
+    #[value(name = "reduced-package-rename")]
+    ReducedPackageRename,
+}
+
+/// Arguments for `faber ir export-dual`.
+#[derive(clap::Args, Debug)]
+pub struct IrExportDualArgs {
+    /// Authored `.fab` source file (never modified in place).
+    #[arg(value_name = "SOURCE")]
+    pub input: PathBuf,
+
+    /// Separate out-of-place destination path for the dual `.fab` document.
+    #[arg(short = 'o', long = "output", value_name = "OUTPUT")]
+    pub output: PathBuf,
+
+    /// Optional pre-existing IR-only `.fab` document or raw canonical HIR S-expression file.
+    /// When omitted, neutral `IncludeCarried` HIR is analyzed from `SOURCE` without modifying it.
+    #[arg(long = "from-ir", value_name = "PATH")]
+    pub from_ir: Option<PathBuf>,
+
+    /// Optional output path for the JSON `ReversalMetadata` sidecar needed by `strip-dual`.
+    #[arg(long = "reversal", value_name = "PATH")]
+    pub reversal: Option<PathBuf>,
+
+    /// Allow replacing an existing `+++ sexp hir` section while retaining exact replaced bytes.
+    #[arg(long = "replace-existing")]
+    pub replace_existing: bool,
+
+    /// Explicitly opt in to stripping a terminal `+++ signature` trailer and emitting an unsigned
+    /// separate out-of-place copy. Default policy refuses signed inputs. Signatures are never
+    /// carried onto modified bytes.
+    #[arg(long = "allow-unsigned-copy")]
+    pub allow_unsigned_copy: bool,
+
+    /// Retain a full verbatim snapshot of the original bytes in reversal metadata instead of
+    /// minimal patch records.
+    #[arg(long = "full-original")]
+    pub full_original: bool,
+
+    /// Optional language edition override (`balbus` or `hyginus`).
+    #[arg(long = "edition", value_name = "EDITION")]
+    pub edition: Option<String>,
+
+    /// Reader locale policy override.
+    #[command(flatten)]
+    pub source: SourcePolicyArgs,
+
+    /// Library-home override for import resolution.
+    #[command(flatten)]
+    pub library: LibraryHomeArgs,
+}
+
+/// Arguments for `faber ir strip-dual`.
+#[derive(clap::Args, Debug)]
+pub struct IrStripDualArgs {
+    /// Dual `.fab` document containing cached IR sections (never modified in place).
+    #[arg(value_name = "DUAL")]
+    pub input: PathBuf,
+
+    /// Separate out-of-place destination path for the restored original bytes.
+    #[arg(short = 'o', long = "output", value_name = "OUTPUT")]
+    pub output: PathBuf,
+
+    /// Path to the JSON `ReversalMetadata` sidecar produced by `faber ir export-dual --reversal`.
+    /// Omitting this fails closed because exact original bytes cannot be proved without metadata.
+    #[arg(long = "reversal", value_name = "PATH")]
+    pub reversal: Option<PathBuf>,
+}
+
+/// Arguments for `faber ir export-standalone`.
+#[derive(clap::Args, Debug)]
+pub struct IrExportStandaloneArgs {
+    /// Package directory, `faber.toml`, or entry `.fab` file whose v1 IR cache store will be read.
+    #[arg(value_name = "PACKAGE")]
+    pub input: PathBuf,
+
+    /// Separate out-of-place destination path for the standalone IR-only HIR `.fab` artifact.
+    #[arg(short = 'o', long = "output", value_name = "OUTPUT")]
+    pub output: PathBuf,
+
+    /// Normalized package-relative source path of the root module to export
+    /// (defaults to the cached package's entry module).
+    #[arg(long = "root", value_name = "SOURCE_PATH")]
+    pub root: Option<String>,
+
+    /// Edition written into the emitted `+++ toml` header
+    /// (defaults to the cached package's recorded edition).
+    #[arg(long = "edition", value_name = "EDITION")]
+    pub edition: Option<String>,
+
+    /// Artifact tier to export (only `hir` is supported; others fail closed explicitly).
+    #[arg(long = "tier", value_enum, default_value_t = IrExportTier::Hir)]
+    pub tier: IrExportTier,
+
+    /// Export route to validate (only `package-cache-hir` is supported; others fail closed explicitly).
+    #[arg(long = "route", value_enum, default_value_t = IrExportRoute::PackageCacheHir)]
+    pub route: IrExportRoute,
+
+    /// Library-home override for resolving external providers.
+    #[command(flatten)]
+    pub library: LibraryHomeArgs,
+}

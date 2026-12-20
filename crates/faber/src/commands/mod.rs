@@ -103,6 +103,7 @@ mod ir_cache_transport;
 #[cfg(test)]
 #[path = "ir_cache_transport_test.rs"]
 mod ir_cache_transport_test;
+mod ir_export;
 pub(crate) mod ir_view;
 pub(crate) mod library_links;
 #[cfg(test)]
@@ -747,6 +748,7 @@ fn dispatch(command: Command) {
         #[cfg(not(feature = "run"))]
         Command::Test(_) => exit_runner_feature_unavailable("test"),
         Command::Debug(args) => dispatch_debug_command(args.command),
+        Command::Ir(args) => ir_export::cmd_ir(&args),
         Command::Emit(args) => {
             reject_mixed_stdin(&args.input, "emit");
             validate_diagnostic_args(&args.diagnostics);
