@@ -505,7 +505,29 @@ fn run_all(string repo_root) → void ⇥ string {
         run_negative_case(fsh_bin, driver_path, tmp_dir, "call_order", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn calls(i32 a) → i32 {↵    let i32 tmp_1 ← f(a)↵    let i32 tmp_2 ← g(a)↵    return tmp_1 + tmp_2↵}↵», "call_or_complex_rhs")
         run_negative_case(fsh_bin, driver_path, tmp_dir, "cross_branch", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn branch(bool flag, i32 x) → i32 {↵    let i32 tmp_1 ← x↵    if flag {↵        return tmp_1↵    }↵    return 0↵}↵», "cross_branch")
         run_negative_case(fsh_bin, driver_path, tmp_dir, "cast_lit", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn cast_lit(u64 x) → u64 {↵    let u64 cal_t2 ← 13835058121854156815↵    return ((x ↦ b64) ∧ (cal_t2 ↦ b64)) ↦ u64↵}↵», "cast_operand_literal")
-        console.out ⇇ "PASS elide_temps_test: bindings=§→§ (elided=§) sha256=§ calendar_rows=§ reassign=exact(7→15) negatives=5\n"(total_before, total_after, total_elided, sha_a, cmp_u_w.row_count)
+        run_negative_case(fsh_bin, driver_path, tmp_dir, "param_tmp", «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn param_tmp(i32 tmp_1) → i32 {↵    tmp_1 ← tmp_1 + 1↵    return tmp_1↵}↵», "user_visible")
+
+        # 8. Lexing guard: strings, comments, and .field accesses are preserved verbatim.
+        let string lex_in ← fs.join([tmp_dir, "lex-in.fab"])
+        let string lex_out ← fs.join([tmp_dir, "lex-out.fab"])
+        let string lex_rep ← fs.join([tmp_dir, "lex-rep.json"])
+        write_text(lex_in, «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn lex_guard(i32 x) → i32 {↵    let i32 tmp_1 ← x↵    return obj.tmp_1 + "tmp_1" + «tmp_1» + tmp_1 # tmp_1↵}↵»)
+        let RunResult lex_el ← run_cmd_default([fsh_bin, driver_path, lex_in, "none", lex_out, lex_rep], tmp_dir)
+        expect_eq_int(lex_el.status, 0, "lex guard elision run")
+        let string lex_rew ← read_text(lex_out)
+        expect_true(lex_rew.contains(«return obj.tmp_1 + "tmp_1" + «tmp_1» + x # tmp_1»), "lex guard preserves field/string/comment while rewriting variable")
+
+        # 9. Block parser tracks nested brace depth across for/match/elif blocks.
+        let string blk_in ← fs.join([tmp_dir, "blk-in.fab"])
+        let string blk_out ← fs.join([tmp_dir, "blk-out.fab"])
+        let string blk_rep ← fs.join([tmp_dir, "blk-rep.json"])
+        write_text(blk_in, «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn blk_depth(i32 x) → i32 {↵    for from xs let item {↵        if item ≡ 0 {↵            continue↵        }↵    }↵    match x {↵        case A {↵            return 1↵        }↵        case B {↵            return 2↵        }↵    }↵    if x ≡ 1 {↵        return 10↵    }↵    elif x ≡ 2 {↵        return 20↵    }↵    else {↵        return 30↵    }↵    return 0↵}↵»)
+        let RunResult blk_el ← run_cmd_default([fsh_bin, driver_path, blk_in, "none", blk_out, blk_rep], tmp_dir)
+        expect_eq_int(blk_el.status, 0, "nested block depth elision run: §§"(blk_el.stderr, blk_el.stdout))
+        let value blk_rep_obj ← parse_obj(read_text(blk_rep), "blk-rep.json")
+        expect_true(value.get(blk_rep_obj, "ok") ↦ bool ⊥ false, "nested block depth ok")
+        expect_true(¬ (value.get(blk_rep_obj, "changed") ↦ bool ⊥ true), "nested block depth unchanged")
+        console.out ⇇ "PASS elide_temps_test: bindings=§→§ (elided=§) sha256=§ calendar_rows=§ reassign=exact(7→15) negatives=6 lex=ok blocks=ok\n"(total_before, total_after, total_elided, sha_a, cmp_u_w.row_count)
         console.out ⇇ "§\n"(read_text(out_a_diff))
         cleanup_dir(tmp_dir)
     }

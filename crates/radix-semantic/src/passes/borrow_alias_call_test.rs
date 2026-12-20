@@ -539,6 +539,7 @@ fn imported_mutator_interface() -> crate::file_interface::FileInterface {
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 },
                 InterfaceParam {
                     ty: list_int(),
@@ -546,6 +547,7 @@ fn imported_mutator_interface() -> crate::file_interface::FileInterface {
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 },
             ],
             ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),

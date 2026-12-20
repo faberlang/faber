@@ -1320,3 +1320,121 @@ incipit { }
         "loop 1; trap at depth 1 costs 1 + 2"
     );
 }
+
+#[test]
+fn row_carried_reductions_count_structure_and_nest_body() {
+    let carry = (DefId(10), Symbol(10));
+    let if_expr = || {
+        expr(HirExpressionKind::If {
+            cond: boxed(HirExpressionKind::Literal(HirLiteral::Bool(true))),
+            then_block: block(vec![]),
+            then_catch: None,
+            else_block: None,
+        })
+    };
+    let carried_reduce = |init: HirExpression, nest: HirExpression| {
+        expr(HirExpressionKind::CarriedReduce {
+            init: Box::new(init),
+            carry: carry.clone(),
+            state_ty: None,
+            levels: 1,
+            nest: Box::new(nest),
+        })
+    };
+    let carried_reduction = |init: HirExpression, walk: HirExpression| {
+        expr(HirExpressionKind::CarriedReduction {
+            init: Box::new(init),
+            carry: carry.clone(),
+            walk: Box::new(walk),
+        })
+    };
+
+    assert_eq!(
+        score(vec![carried_reduce(lit(), lit())]),
+        1,
+        "depth-0 CarriedReduce charges one loop structure"
+    );
+    assert_eq!(
+        score(vec![carried_reduce(lit(), if_expr())]),
+        3,
+        "CarriedReduce charges 1 and nests its nest expr at depth 1 (if costs 1 + 1)"
+    );
+    assert_eq!(
+        score(vec![carried_reduce(if_expr(), lit())]),
+        2,
+        "CarriedReduce init stays at outer depth 0 (if 1 + carried 1)"
+    );
+
+    assert_eq!(
+        score(vec![carried_reduction(lit(), lit())]),
+        1,
+        "depth-0 CarriedReduction charges one loop structure"
+    );
+    assert_eq!(
+        score(vec![carried_reduction(lit(), if_expr())]),
+        3,
+        "CarriedReduction charges 1 and nests its walk expr at depth 1 (if costs 1 + 1)"
+    );
+    assert_eq!(
+        score(vec![carried_reduction(if_expr(), lit())]),
+        2,
+        "CarriedReduction init stays at outer depth 0 (if 1 + carried 1)"
+    );
+
+    let (module, interner) =
+        module_with_function("fold", block(vec![carried_reduce(lit(), if_expr())]));
+    let findings = complexity(&module, &interner, 1, DEFAULT_KERNEL_COMPLEXITY_BUDGET);
+    assert_eq!(findings.len(), 1);
+    let finding = find_complexity_warning(&findings);
+    assert_eq!(arg(finding, "score"), "3");
+    assert_eq!(arg(finding, "complexity_loops"), "1");
+    assert_eq!(arg(finding, "complexity_branches"), "1");
+    assert_eq!(arg(finding, "complexity_nesting"), "1");
+}
+
+#[test]
+fn carried_reductions_inside_closures_and_loops_charge_nesting() {
+    let carry = (DefId(10), Symbol(10));
+    let carried_reduce = expr(HirExpressionKind::CarriedReduce {
+        init: Box::new(lit()),
+        carry: carry.clone(),
+        state_ty: None,
+        levels: 1,
+        nest: Box::new(lit()),
+    });
+    let carried_reduction = expr(HirExpressionKind::CarriedReduction {
+        init: Box::new(lit()),
+        carry,
+        walk: Box::new(lit()),
+    });
+
+    assert_eq!(
+        score(vec![expr(HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates: Vec::new(),
+            binding: DefId(1),
+            binding_name: Symbol(1),
+            binding_ty: None,
+            iter: boxed(HirExpressionKind::Literal(HirLiteral::Nil)),
+            guard_prelude_len: 0,
+            guard: None,
+            filter: None,
+            body: block(vec![carried_reduce]),
+            mutable: false,
+            filum: None,
+        })]),
+        3,
+        "loop 1; nested CarriedReduce at depth 1 costs 1 + 1"
+    );
+
+    assert_eq!(
+        score(vec![expr(HirExpressionKind::Closure(
+            Vec::new(),
+            None,
+            None,
+            Box::new(carried_reduction),
+        ))]),
+        3,
+        "closure detects CarriedReduction as control flow (+1) and nests it at depth 1 (+2)"
+    );
+}

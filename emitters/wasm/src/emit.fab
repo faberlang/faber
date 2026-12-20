@@ -5061,6 +5061,8 @@ class WasmEmitter {
             let list<int> a2 ← hir.kids_or_empty(self.htree, aks[2])
 
             if a2.length() ≽ 5 and self.type_kind(self.expr_type(a2[4])) ≡ "fn" {
+                let int fn_ty_id ← self.expr_type(a2[4])
+                let ec.ClosureSig sig ← ec.parse_func_type_sig(self.htree, self.resolve_type_node(fn_ty_id))
                 self.mod.register_closure_imports()
                 let int re_loc ← st.alloc_local(-1, binary.VAL_I32)
                 let int txt_loc ← st.alloc_local(-1, binary.VAL_I32)
@@ -5077,7 +5079,7 @@ class WasmEmitter {
                 let int ln_loc ← st.alloc_local(-1, binary.VAL_I64)
                 let int rp_loc ← st.alloc_local(-1, binary.VAL_I32)
                 let int i_loc ← st.alloc_local(-1, binary.VAL_I64)
-                er.emit_replace_loop(mut st.code, tidx, re_loc, txt_loc, fn_loc, ms_loc, ln_loc, rp_loc, i_loc, self.mod.imp_regex_find_all, self.mod.imp_array_length, self.mod.imp_array_new, self.mod.imp_array_get, self.mod.imp_array_push, self.mod.imp_closure_env, self.mod.imp_closure_fn, self.mod.imp_regex_replace_each)
+                er.emit_replace_loop(mut st, self.mod, tidx, re_loc, txt_loc, fn_loc, ms_loc, ln_loc, rp_loc, i_loc, sig.is_failable)
                 return
             }
         }

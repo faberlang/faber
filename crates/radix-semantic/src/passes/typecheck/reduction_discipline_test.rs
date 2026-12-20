@@ -69,6 +69,7 @@ fn imported_fold_helpers_require_both_contract_flags() {
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 }],
                 ret: Box::new(f32_ty),
                 err: None,

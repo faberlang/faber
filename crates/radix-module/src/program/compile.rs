@@ -3482,6 +3482,7 @@ fn func_export_from_stmt(
             optional: param.sponte || param.default.is_some(),
             sponte: param.sponte,
             axis: param.mode == AstParamMode::Axis,
+            has_default: param.default.is_some(),
         });
     }
     let ret = match &decl.ret {
@@ -3599,6 +3600,7 @@ fn class_export_from_stmt(
                     optional: param.sponte || param.default.is_some(),
                     sponte: param.sponte,
                     axis: param.mode == AstParamMode::Axis,
+                    has_default: param.default.is_some(),
                 });
             }
             let ret = match &method.ret {
@@ -4330,6 +4332,7 @@ fn interface_type_from_type_expr(
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 });
             }
             let ret = interface_type_from_type_expr(&func.ret, interner, type_params, nominal_kinds, ctx)?;
@@ -4738,6 +4741,7 @@ fn interface_method_from_ast(
             optional: param.sponte || param.default.is_some(),
             sponte: param.sponte,
             axis: param.mode == AstParamMode::Axis,
+            has_default: param.default.is_some(),
         });
     }
     let ret = match &method.ret {
