@@ -235,13 +235,15 @@ pub mod services {
     /// with `hir-fhir`.
     #[cfg(feature = "hir-fhir")]
     pub use radix_module::services::{
-        PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirPackageDocument,
-        debug_portable_hir_payload, emit_executable_hir_document, emit_portable_hir_document,
+        PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirBfabDocument,
+        PreparedPortableHirPackageDocument, debug_portable_hir_payload,
+        emit_executable_hir_document, emit_portable_hir_document,
         emit_portable_hir_document_with_host_float_widen, encode_portable_hir_package_document,
         encode_portable_hir_package_document_compact,
         encode_portable_hir_package_document_with_omitted_providers,
         encode_portable_hir_package_document_with_omitted_providers_compact,
-        prepare_portable_hir_package_document, prepare_portable_hir_package_document_compact,
+        prepare_portable_hir_package_bfab, prepare_portable_hir_package_document,
+        prepare_portable_hir_package_document_compact,
         prepare_portable_hir_package_document_with_omitted_providers,
         prepare_portable_hir_package_document_with_omitted_providers_compact,
         refresh_portable_hir_cache, verify_portable_hir_cache,

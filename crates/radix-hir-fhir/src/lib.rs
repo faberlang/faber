@@ -61,8 +61,10 @@ mod error;
 pub mod package;
 /// Canonical S-expression primitives for portable HIR values.
 pub mod sexp;
-/// Whole-artifact S-expression codec and integrity boundary.
-pub use sexp::{decode_sexp, decode_sexp_with_external_defs, encode_sexp, encode_sexp_compact};
+/// Whole-artifact S-expression and experimental BFAB v1 codecs and integrity boundary.
+pub use sexp::{
+    decode_sexp, decode_sexp_with_external_defs, encode_bfab, encode_sexp, encode_sexp_compact,
+};
 mod shape;
 
 #[cfg(test)]

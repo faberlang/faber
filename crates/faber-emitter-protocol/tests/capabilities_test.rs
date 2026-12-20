@@ -155,3 +155,77 @@ fn package_compact_hir_rejects_non_boolean_and_preserves_schema_and_target_check
         .expect_err("target mismatch must fail closed");
     assert!(target_err.contains("wasm"), "{target_err}");
 }
+
+#[test]
+fn package_bfab_versions_defaults_empty_and_negotiates_independently() {
+    let legacy: Capabilities =
+        serde_json::from_str(&descriptor("")).expect("legacy descriptor without field");
+    assert!(legacy.package_bfab_versions.is_empty());
+    assert_eq!(legacy.negotiate_package_bfab_version(), None);
+    legacy.validate().expect("legacy descriptor validates");
+
+    let future_only: Capabilities =
+        serde_json::from_str(&descriptor(r#","package_bfab_versions":[2,99]"#))
+            .expect("future-only BFAB descriptor parses");
+    assert_eq!(future_only.package_bfab_versions, vec![2, 99]);
+    assert_eq!(future_only.negotiate_package_bfab_version(), None);
+    future_only
+        .validate()
+        .expect("future-only BFAB descriptor validates");
+
+    let mixed: Capabilities =
+        serde_json::from_str(&descriptor(r#","package_bfab_versions":[2,1,99]"#))
+            .expect("mixed BFAB descriptor parses");
+    assert_eq!(mixed.negotiate_package_bfab_version(), Some(1));
+
+    for omit in [false, true] {
+        for compact in [false, true] {
+            let extra = format!(
+                r#","package_omit_local_providers":{omit},"package_compact_hir":{compact},"package_bfab_versions":[1]"#
+            );
+            let caps: Capabilities =
+                serde_json::from_str(&descriptor(&extra)).expect("valid combination");
+            assert_eq!(caps.package_omit_local_providers, omit);
+            assert_eq!(caps.package_compact_hir, compact);
+            assert_eq!(caps.negotiate_package_bfab_version(), Some(1));
+            caps.validate().expect("combination validates");
+        }
+    }
+
+    let no_pkg = format!(
+        r#"{{"protocol_version":1,"target":"wasm","supports_package":false,"package_bfab_versions":[1],"input_tiers":[{{"tier":"hir","schema_version":{HIR_SCHEMA}}}]}}"#
+    );
+    let no_pkg_caps: Capabilities = serde_json::from_str(&no_pkg).expect("no package caps");
+    assert_eq!(no_pkg_caps.negotiate_package_bfab_version(), None);
+
+    let wrong_schema = format!(
+        r#"{{"protocol_version":1,"target":"wasm","supports_package":true,"package_bfab_versions":[1],"input_tiers":[{{"tier":"hir","schema_version":{}}}]}}"#,
+        HIR_SCHEMA + 1
+    );
+    let mismatched: Capabilities =
+        serde_json::from_str(&wrong_schema).expect("mismatched schema descriptor parses");
+    assert_eq!(mismatched.negotiate_package_bfab_version(), Some(1));
+    let err = mismatched
+        .validate()
+        .expect_err("schema mismatch must fail validation");
+    assert!(
+        err.contains("hir") && err.contains("schema version"),
+        "{err}"
+    );
+}
+
+#[test]
+fn package_bfab_versions_rejects_malformed_types() {
+    for bad in [
+        r#","package_bfab_versions":true"#,
+        r#","package_bfab_versions":"1""#,
+        r#","package_bfab_versions":["1"]"#,
+        r#","package_bfab_versions":[-1]"#,
+        r#","package_bfab_versions":[70000]"#,
+    ] {
+        assert!(
+            serde_json::from_str::<Capabilities>(&descriptor(bad)).is_err(),
+            "malformed package_bfab_versions must fail deserialization: {bad}"
+        );
+    }
+}

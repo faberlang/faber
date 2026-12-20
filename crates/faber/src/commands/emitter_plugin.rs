@@ -1169,15 +1169,22 @@ fn emit_with_artifact(
             } else {
                 super::emitter_package::PackageProviderCarriage::Full
             };
-            let hir_layout = if caps.package_compact_hir {
-                super::emitter_package::PackageHirLayout::Compact
+            let hir_only = requests(Tier::Hir) && !requests(Tier::Mir) && !requests(Tier::Kir);
+            let bfab_version = if hir_only && experimental_bfab_enabled() {
+                caps.negotiate_package_bfab_version()
             } else {
-                super::emitter_package::PackageHirLayout::Pretty
+                None
+            };
+            let hir_layout = match bfab_version {
+                Some(PACKAGE_BFAB_V1) => super::emitter_package::PackageHirLayout::BfabV1,
+                _ if caps.package_compact_hir => super::emitter_package::PackageHirLayout::Compact,
+                _ => super::emitter_package::PackageHirLayout::Pretty,
             };
             #[cfg(feature = "hir-fhir")]
             let mut pending_capture = deferred_preflight
                 .filter(|_| {
-                    caps.package_omit_local_providers
+                    bfab_version.is_none()
+                        && caps.package_omit_local_providers
                         && super::ir_cache_driver::is_hir_only_capabilities(&caps)
                 })
                 .map(|route| {
@@ -1771,6 +1778,10 @@ pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
         exit_with(faber_cli::exit_status::CANT_CREATE);
     }
     exit_with(0);
+}
+
+fn experimental_bfab_enabled() -> bool {
+    std::env::var_os("FABER_EXPERIMENTAL_BFAB").is_some_and(|value| value == "1")
 }
 
 fn wasm_browser_enabled(manifest: &faber_cli::package::FaberManifest) -> bool {
