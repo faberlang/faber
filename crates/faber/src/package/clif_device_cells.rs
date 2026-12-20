@@ -775,12 +775,12 @@ pub(super) unsafe extern "C" fn tensor_from_bytes(
     let kind = kind_from_code(arena, kind);
     let shape = extents_from_list(arena, shape);
     // SAFETY: caller holds the byte list live for the call.
-    let image: Vec<u8> = unsafe { list_cells(arena, bytes) }
-        .into_iter()
-        .map(|(_, bits)| {
-            u8::try_from(bits).unwrap_or_else(|_| trap(arena, "list<b8> element is not a byte"))
-        })
-        .collect();
+    let image = unsafe { faber_rt_clif::list_bytes(bytes) }.unwrap_or_else(|| {
+        trap(
+            arena,
+            radix_runtime_contract::trap::text::BYTES_ELEMENT_NOT_A_BYTE,
+        )
+    });
     with_bridge(arena, move |state| {
         collect_if_due(arena, state, &[]);
         // `i8`, `i16` and `u16` decode into the widened `i64` backing: their stored width is a

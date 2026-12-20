@@ -3498,3 +3498,127 @@ fn unchecked_tensor_index_reads_and_writes_contiguous_and_transposed_views() {
         999
     );
 }
+
+/// Parity check for the standalone `runtime/clif/src/tensor.rs` byte-decode path
+/// (`__faber_clif_v1_tensor_from_bytes`), which reads cells through `cells_of`
+/// and checks `count > image_len / width` (unlike the device bridge, which uses
+/// `faber_rt_clif::list_bytes` and requires exact byte-length equality).
+#[test]
+fn standalone_tensor_from_bytes_parity_and_length_contract() {
+    let arena = arena();
+    let tag_b8 = crate::TAG_BITS;
+
+    // Empty tensor decodes from empty bytes.
+    let empty_handle = unsafe {
+        __faber_clif_v1_tensor_from_bytes(
+            arena,
+            cell_list(arena, &[]),
+            shape_list(arena, &[0, 4]),
+            5, // U32
+            0,
+        )
+    };
+    assert_ne!(empty_handle, 0);
+    assert_eq!(
+        unsafe { __faber_clif_v1_tensor_length(arena, empty_handle) },
+        0
+    );
+
+    // U32 LE & BE with nontrivial bit patterns (including high bit set).
+    let u32_words: [u32; 3] = [0x0102_0304, 0xdead_beef, 0x8000_0001];
+    let u32_le: Vec<(i32, i64)> = u32_words
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .map(|b| (tag_b8, i64::from(b)))
+        .collect();
+    let u32_be: Vec<(i32, i64)> = u32_words
+        .iter()
+        .flat_map(|w| w.to_be_bytes())
+        .map(|b| (tag_b8, i64::from(b)))
+        .collect();
+    for (cells, flags) in [(u32_le, 0), (u32_be, 1)] {
+        let handle = unsafe {
+            __faber_clif_v1_tensor_from_bytes(
+                arena,
+                cell_list(arena, &cells),
+                shape_list(arena, &[3]),
+                5, // U32
+                flags,
+            )
+        };
+        assert_ne!(handle, 0);
+        for (i, &expected) in u32_words.iter().enumerate() {
+            let got = unsafe {
+                __faber_clif_v1_tensor_get(arena, handle, shape_list(arena, &[i as i64]))
+            };
+            assert_eq!(got as u32, expected, "u32 flags={flags} index={i}");
+        }
+    }
+
+    // F32 LE & BE with nontrivial bit patterns (-0.0, 1.5, -42.25, subnormal).
+    let f32_vals: [f32; 4] = [-0.0, 1.5, -42.25, f32::from_bits(0x0000_0001)];
+    let f32_le: Vec<(i32, i64)> = f32_vals
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .map(|b| (tag_b8, i64::from(b)))
+        .collect();
+    let f32_be: Vec<(i32, i64)> = f32_vals
+        .iter()
+        .flat_map(|v| v.to_be_bytes())
+        .map(|b| (tag_b8, i64::from(b)))
+        .collect();
+    for (cells, flags) in [(f32_le.clone(), 0), (f32_be, 1)] {
+        let handle = unsafe {
+            __faber_clif_v1_tensor_from_bytes(
+                arena,
+                cell_list(arena, &cells),
+                shape_list(arena, &[4]),
+                0, // F32
+                flags,
+            )
+        };
+        assert_ne!(handle, 0);
+        for (i, &expected) in f32_vals.iter().enumerate() {
+            let got_bits = unsafe {
+                __faber_clif_v1_tensor_get(arena, handle, shape_list(arena, &[i as i64]))
+            };
+            let got_f32 = f64::from_bits(got_bits as u64) as f32;
+            assert_eq!(
+                got_f32.to_bits(),
+                expected.to_bits(),
+                "f32 flags={flags} index={i}"
+            );
+        }
+    }
+
+    // Short input returns zero handle (recoverable length failure).
+    assert_eq!(
+        unsafe {
+            __faber_clif_v1_tensor_from_bytes(
+                arena,
+                cell_list(arena, &f32_le[..15]),
+                shape_list(arena, &[4]),
+                0, // F32
+                0,
+            )
+        },
+        0
+    );
+
+    // Distinct from the device bridge: standalone `tensor.rs` checks `count > image_len / width`,
+    // so trailing bytes do not return 0 here.
+    let mut long_bytes = f32_le;
+    long_bytes.push((tag_b8, 0xaa));
+    assert_ne!(
+        unsafe {
+            __faber_clif_v1_tensor_from_bytes(
+                arena,
+                cell_list(arena, &long_bytes),
+                shape_list(arena, &[4]),
+                0, // F32
+                0,
+            )
+        },
+        0
+    );
+}
