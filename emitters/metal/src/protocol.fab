@@ -1,13 +1,13 @@
 # External emitter protocol v1 helpers for `faber-emit-metal`.
 #
 # Public import: import from "./protocol" let protocol
-# Depends on: norma:console, norma:fs
+# Depends on: faber:emitter/protocol, faber:emitter/cli
 #
 # Owns capabilities JSON (including `kir_target_descriptor` matching
-# `radix_kir::Target::metal()`), JSON string escaping, stdin/file I/O,
-# and single-line structured refusal reporting on stderr.
-import from "norma:console"
-import from "norma:fs"
+# `radix_kir::Target::metal()`), JSON string escaping, and delegates
+# Protocol v1 refusal reporting and stdin/file I/O to `faber:emitter/*`.
+import from "faber:emitter/protocol" let proto
+import from "faber:emitter/cli"
 
 @ public {}
 class EmitError {
@@ -100,53 +100,15 @@ fn json_string(string s) → string {
 
 @ public {}
 fn read_all_stdin() → string {
-    mut list<string> lines ← empty
-
-    for ∞ {
-        let string ∪ none next ← console.read_line()
-
-        if next ⊨ none {
-            break
-        }
-
-        let string line ↤ next
-        lines.append("§\n"(line))
-    }
-
-    return lines.join("")
+    return cli.read_all_stdin()
 }
 
 @ public {}
 fn write_output(string output_path, string content) → void ⇥ string {
-    if output_path ≡ "" or output_path ≡ "-" {
-        do {
-            console.write_bytes(content ↦ list<b8>)
-        }
-        catch err {
-            let _ ? ← err
-            throw "failed to write stdout"
-        }
-
-        return
-    }
-
-    do {
-        fs.write_file(output_path, content)
-    }
-    catch err {
-        let _ ? ← err
-        throw "failed to write output file §"(output_path)
-    }
+    return cli.write_output(output_path, content)
 }
 
 @ public {}
 fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
-    let string line ← «{"kind":§{kind},"category":§{cat},"issue":§{issue},"target":"metal","shape":§{shape},"message":§{msg}}»(kind: json_string(kind), cat: json_string(category), issue: json_string(issue), shape: json_string(shape), msg: json_string(message))
-
-    do {
-        console.warn_line(line)
-    }
-    catch err {
-        let _ ? ← err
-    }
+    proto.write_refusal(proto.Refusal { kind ← kind, category ← category, code ← issue, target ← "metal", item ← shape, message ← message })
 }

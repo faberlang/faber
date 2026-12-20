@@ -29,6 +29,10 @@ class PublicEmitterTests(unittest.TestCase):
     def test_public_package(self):
         self.assertEqual(members(self.root, self.files), ["demo"])
 
+    def test_faber_stdlib_imports_allowed(self):
+        self.put("demo/src/main.fab", 'import from "faber:emitter/protocol"\nimport from "faber:emitter/cli"\nimport from "faber:emitter/writer"\nimport from "norma:console"')
+        self.assertEqual(members(self.root, self.files), ["demo"])
+
     def test_undeclared_or_cargo_source(self):
         for path in ("private/faber.toml", "demo/Cargo.toml", "demo/src/old.rs"):
             with self.subTest(path=path), self.assertRaises(ValueError):

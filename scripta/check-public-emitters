@@ -53,7 +53,7 @@ def members(root, files):
             raise ValueError(f"{rel}: undeclared or non-Faber emitter")
         if parts[1] == "src" and path.suffix == ".fab":
             for module in IMPORT.findall(path.read_text()):
-                if module.startswith("norma:"):
+                if module.startswith(("norma:", "faber:")):
                     continue
                 if not module.startswith(".") or not (path.parent / module).resolve().is_relative_to(ws / parts[0] / "src"):
                     raise ValueError(f"{rel}: import outside package: {module}")

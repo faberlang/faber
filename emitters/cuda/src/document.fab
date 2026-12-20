@@ -39,101 +39,6 @@ fn default_body_limits() → body.Limits {
     return body.Limits { nodes ← MAX_BODY_NODES, depth ← MAX_BODY_DEPTH }
 }
 
-fn is_sexp_kir_fence(string line) → bool {
-    let string trimmed ← line.trim()
-
-    if ¬ trimmed.starts_with("+++") {
-        return false
-    }
-
-    let string rest ← trimmed.slice(3, trimmed.length()) ⊥ ""
-    let list<string> parts ← rest.trim().split(" ")
-    mut list<string> words ← empty
-
-    for from parts let p {
-        if p ≢ "" {
-            words.append(p)
-        }
-    }
-
-    return words.length() ≽ 2 and words[0] ≡ "sexp" and words[1] ≡ "kir"
-}
-
-fn is_section_fence(string line) → bool {
-    let string trimmed ← line.trim()
-
-    if ¬ trimmed.starts_with("+++") {
-        return false
-    }
-
-    if trimmed ≡ "+++" {
-        return true
-    }
-
-    let string next ← trimmed.slice(3, 4) ⊥ ""
-    return next ≡ " " or next ≡ "\t"
-}
-
-@ public {}
-fn select_kir_section(string input) → string ⇥ protocol.EmitError {
-    mut string body_text ← input
-
-    if input.starts_with("#!") {
-        let int nl ← input.find("\n") ⁇ (-1)
-        body_text ← when nl ≽ 0 then input.slice(nl + 1, input.length()) ⊥ "" else ""
-    }
-
-    let string trimmed ← body_text.trim()
-
-    if trimmed ≡ "" {
-        throw protocol.section_error("input document is empty; expected `+++ sexp kir` section or `(kir ...)` S-expression")
-    }
-
-    if trimmed.starts_with("(kir") {
-        return trimmed
-    }
-
-    let list<string> lines ← body_text.split("\n")
-    mut bool saw_fence ← false
-    mut bool in_kir ← false
-    mut list<string> out ← empty
-
-    for from lines let raw {
-        let string line ← when raw.ends_with("\r") then raw.slice(0, raw.length() - 1) ⊥ raw else raw
-
-        if is_section_fence(line) {
-            saw_fence ← true
-
-            if in_kir {
-                break
-            }
-
-            if is_sexp_kir_fence(line) {
-                in_kir ← true
-            }
-
-            continue
-        }
-
-        if in_kir {
-            out.append("§\n"(line))
-        }
-    }
-
-    if ¬ in_kir {
-        let string msg ← when saw_fence then "document has no `+++ sexp kir` section" else "expected `+++ sexp kir` section or `(kir ...)` S-expression"
-        throw protocol.section_error(msg)
-    }
-
-    let string extracted ← out.join("").trim()
-
-    if extracted ≡ "" {
-        throw protocol.section_error("`+++ sexp kir` section is empty")
-    }
-
-    return extracted
-}
-
 fn target_error_reason(target.TargetError err) → string {
     match err {
         case target.TargetError.Malformed let reason {
@@ -155,10 +60,8 @@ fn target_error_reason(target.TargetError err) → string {
 }
 
 fn decode_kir_programs(string raw_doc) → list<kir.CheckedProgram> ⇥ protocol.EmitError {
-    let string section ← select_kir_section(raw_doc)
-
-    if ¬ section.starts_with("(kir") {
-        throw protocol.codec_error("expected top-level `(kir ...)` or `(kir-programs ...)` S-expression")
+    if raw_doc.trim() ≡ "" {
+        throw protocol.section_error("input document is empty; expected `+++ sexp kir` section or `(kir ...)` S-expression")
     }
 
     do {
@@ -174,7 +77,13 @@ fn decode_kir_programs(string raw_doc) → list<kir.CheckedProgram> ⇥ protocol
         return checked
     }
     catch err {
-        throw protocol.codec_error(target_error_reason(err))
+        let string reason ← target_error_reason(err)
+
+        if reason.contains("IR section") {
+            throw protocol.section_error(reason)
+        }
+
+        throw protocol.codec_error(reason)
     }
 }
 

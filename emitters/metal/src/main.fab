@@ -9,8 +9,9 @@ locale = "en"
 # Public CLI:
 #   faber-emit-metal capabilities | --capabilities
 #   faber-emit-metal emit [path|-] [-o|--output path] [--kir] [--json] [--module] [--taken name]...
+import from "faber:emitter/protocol" let proto
+import from "faber:emitter/cli"
 import from "norma:console"
-import from "norma:fs"
 import from "norma:process"
 import from "norma:sexp"
 import from "norma:kir"
@@ -111,17 +112,7 @@ fn parse_emit_args(list<string> args) → EmitArgs ⇥ string {
 }
 
 fn read_input(string path) → string ⇥ string {
-    if path ≡ "" or path ≡ "-" {
-        return protocol.read_all_stdin()
-    }
-
-    do {
-        return fs.read_file<string>(path)
-    }
-    catch err {
-        let _ ? ← err
-        throw "failed to read input file `§`"(path)
-    }
+    return cli.read_input(path)
 }
 
 fn target_error_reason(target.TargetError err) → string {
@@ -170,7 +161,7 @@ fn run_emit(EmitArgs opts) → void {
     }
     catch err {
         protocol.write_refusal("refusal", "io", "metal_io_error", "io", err)
-        process.exit_process(66)
+        process.exit_process(proto.EXIT_IO_ERROR)
     }
 
     mut list<kir.CheckedProgram> checked ← empty
@@ -180,7 +171,7 @@ fn run_emit(EmitArgs opts) → void {
     }
     catch err {
         protocol.write_refusal("refusal", "kir", "metal_kir_error", "kir", err)
-        process.exit_process(65)
+        process.exit_process(proto.EXIT_DATA_ERROR)
     }
 
     mut list<program.Program> progs ← empty
@@ -196,7 +187,7 @@ fn run_emit(EmitArgs opts) → void {
     }
     catch err {
         protocol.write_refusal("target_refusal", err.category, err.issue, err.shape, err.message)
-        process.exit_process(2)
+        process.exit_process(proto.EXIT_UNSUPPORTED)
     }
 
     mut string rendered ← ""
@@ -216,7 +207,7 @@ fn run_emit(EmitArgs opts) → void {
     }
     catch err {
         protocol.write_refusal("refusal", "io", "metal_io_error", "io", err)
-        process.exit_process(66)
+        process.exit_process(proto.EXIT_IO_ERROR)
     }
 }
 
@@ -225,7 +216,7 @@ main {
 
     if args.length() ≺ 1 {
         protocol.write_refusal("usage", "usage", "metal_usage_error", "cli", USAGE)
-        process.exit_process(64)
+        process.exit_process(proto.EXIT_USAGE)
     }
 
     let string cmd ← args[0]
@@ -236,15 +227,15 @@ main {
         }
         catch err {
             let _ ? ← err
-            process.exit_process(66)
+            process.exit_process(proto.EXIT_IO_ERROR)
         }
 
-        process.exit_process(0)
+        process.exit_process(proto.EXIT_OK)
     }
 
     if cmd ≢ "emit" {
         protocol.write_refusal("usage", "usage", "metal_usage_error", "cli", USAGE)
-        process.exit_process(64)
+        process.exit_process(proto.EXIT_USAGE)
     }
 
     mut _ opts ← EmitArgs { input_path ← "", output_path ← "", include_kir ← false, as_json ← false, as_module ← false, taken ← empty }
@@ -254,7 +245,7 @@ main {
     }
     catch err {
         protocol.write_refusal("usage", "usage", "metal_usage_error", "cli", err)
-        process.exit_process(64)
+        process.exit_process(proto.EXIT_USAGE)
     }
 
     run_emit(opts)

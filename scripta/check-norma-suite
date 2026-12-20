@@ -87,7 +87,7 @@ def input_streams(source: Path) -> set[str]:
 
 
 NORMA_ROUTE_RECORD = Path("corpus") / "norma" / "route-coverage.toml"
-_IMPORT_RE = re.compile(r'^(?:import from|importa ex)\s+"(norma:[^"]+)"(.*)$', re.M)
+_IMPORT_RE = re.compile(r'^(?:import from|importa ex)\s+"((?:norma|faber):[^"]+)"(.*)$', re.M)
 _QUALIFIED_CALL_RE = re.compile(r"\b(\w+)\.(\w+)\s*[(<]")
 _BARE_CALL_RE = re.compile(r"(?<![\w.])(\w+)\s*[(<]")
 
@@ -97,6 +97,8 @@ def _norma_imports(text: str) -> dict[str, str]:
     imports: dict[str, str] = {}
     for match in _IMPORT_RE.finditer(text):
         module, suffix = match.groups()
+        if module.startswith("faber:"):
+            module = "norma:" + module.removeprefix("faber:")
         suffix = suffix.strip()
         if suffix.startswith("public "):
             suffix = suffix[7:].strip()

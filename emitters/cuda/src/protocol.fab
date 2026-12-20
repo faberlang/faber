@@ -5,17 +5,17 @@ locale = "en"
 # External emitter protocol v1 helpers for `faber-emit-cuda`.
 #
 # Public import: import from "./protocol" let protocol
-# Depends on: norma:console, norma:fs
+# Depends on: faber:emitter/protocol, faber:emitter/cli
 #
 # Owns capabilities JSON (including `kir_target_descriptor` matching
-# `nvptx-sm80`), exit codes, JSON string escaping, stdin/file I/O, and
-# single-line structured refusal reporting on stderr.
+# `nvptx-sm80`), JSON string escaping, and CUDA-specific EmitError constructors,
+# delegating Protocol v1 constants, refusal envelopes, and I/O to `faber:emitter/*`.
 
-import from "norma:console"
-import from "norma:fs"
+import from "faber:emitter/protocol" let proto
+import from "faber:emitter/cli"
 
 @ public {}
-const int PROTOCOL_VERSION = 1
+const int PROTOCOL_VERSION = proto.PROTOCOL_MAJOR
 
 @ public {}
 const int KIR_SCHEMA_VERSION = 1
@@ -27,19 +27,19 @@ const string TARGET_NAME = "cuda"
 const string KIR_TARGET_ID = "nvptx-sm80"
 
 @ public {}
-const int EXIT_OK = 0
+const int EXIT_OK = proto.EXIT_OK
 
 @ public {}
-const int EXIT_TARGET_REFUSAL = 2
+const int EXIT_TARGET_REFUSAL = proto.EXIT_UNSUPPORTED
 
 @ public {}
-const int EXIT_USAGE = 64
+const int EXIT_USAGE = proto.EXIT_USAGE
 
 @ public {}
-const int EXIT_DATA_ERROR = 65
+const int EXIT_DATA_ERROR = proto.EXIT_DATA_ERROR
 
 @ public {}
-const int EXIT_IO_ERROR = 66
+const int EXIT_IO_ERROR = proto.EXIT_IO_ERROR
 
 @ public {}
 class EmitError {
@@ -193,53 +193,20 @@ fn json_string(string s) → string {
 
 @ public {}
 fn read_all_stdin() → string {
-    mut list<string> lines ← empty
-
-    for ∞ {
-        let string ∪ none next ← console.read_line()
-
-        if next ⊨ none {
-            break
-        }
-
-        let string line ↤ next
-        lines.append("§\n"(line))
-    }
-
-    return lines.join("")
+    return cli.read_all_stdin()
 }
 
 @ public {}
 fn write_output(string output_path, string content) → void ⇥ EmitError {
-    if output_path ≡ "" or output_path ≡ "-" {
-        do {
-            console.write_bytes(content ↦ list<b8>)
-        }
-        catch err {
-            let _ ? ← err
-            throw io_error("failed to write output: stdout write failed")
-        }
-
-        return
-    }
-
     do {
-        fs.write_file(output_path, content)
+        cli.write_output(output_path, content)
     }
     catch err {
-        let _ ? ← err
-        throw io_error("failed to write output `§`"(output_path))
+        throw io_error(err)
     }
 }
 
 @ public {}
 fn write_refusal(EmitError err) → void {
-    let string line ← «{"kind":§{kind},"category":§{cat},"issue":§{issue},"target":"cuda","shape":§{shape},"message":§{msg}}»(kind: json_string(err.kind), cat: json_string(err.category), issue: json_string(err.issue), shape: json_string(err.shape), msg: json_string(err.message))
-
-    do {
-        console.warn_line(line)
-    }
-    catch err2 {
-        let _ ? ← err2
-    }
+    proto.write_refusal(proto.Refusal { kind ← err.kind, category ← err.category, code ← err.issue, target ← TARGET_NAME, item ← err.shape, message ← err.message })
 }
