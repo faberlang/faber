@@ -271,10 +271,21 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     assert_eq!(cold_counts["ir_cache"]["exact_hits"], 0);
     assert_eq!(cold_counts["ir_cache"]["exact_misses"], 1);
     assert_eq!(cold_counts["ir_cache"]["generations_published"], 1);
+    assert_eq!(cold_counts["ir_cache"]["blobs_written"], 5);
+    assert_eq!(cold_counts["ir_cache"]["blobs_deduped"], 0);
+    assert_eq!(cold_counts["ir_cache"]["blobs_replaced_corrupt"], 0);
     assert_eq!(cold_counts["preflight"]["analyses"], 1);
     assert_eq!(cold_counts["prepare"]["analyses"], 0);
     assert_eq!(cold_counts["prepare"]["hir_snapshots_encoded"], 4);
     assert_eq!(cold_counts["prepare"]["hir_omitted_local_edges"], 4);
+    assert_eq!(cold_counts["transport"]["document_writes"], 4);
+    assert_eq!(cold_counts["transport"]["manifest_writes"], 1);
+    assert!(
+        cold_counts["transport"]["transport_bytes_written"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
     assert_eq!(cold_counts["plugin"]["launches"], 1);
 
     // 3. Warm opt-in run: skips BOTH preflight AND prepare/HIR encode, invokes plugin once.
@@ -306,6 +317,9 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     assert_eq!(warm_counts["ir_cache"]["exact_hits"], 1);
     assert_eq!(warm_counts["ir_cache"]["exact_misses"], 0);
     assert_eq!(warm_counts["ir_cache"]["generations_published"], 0);
+    assert_eq!(warm_counts["ir_cache"]["blobs_written"], 0);
+    assert_eq!(warm_counts["ir_cache"]["blobs_deduped"], 0);
+    assert_eq!(warm_counts["ir_cache"]["blobs_replaced_corrupt"], 0);
     assert_eq!(warm_counts["preflight"]["analyses"], 0);
     assert_eq!(warm_counts["preflight"]["modules_analyzed"], 0);
     assert_eq!(warm_counts["prepare"]["analyses"], 0);
@@ -313,6 +327,12 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     assert_eq!(warm_counts["prepare"]["hir_snapshots_encoded"], 0);
     assert_eq!(warm_counts["decodes"]["hir_document_decodes"], 0);
     assert_eq!(warm_counts["decodes"]["hir_artifact_validations"], 0);
+    assert_eq!(warm_counts["transport"]["document_writes"], 4);
+    assert_eq!(warm_counts["transport"]["manifest_writes"], 1);
+    assert_eq!(
+        warm_counts["transport"]["transport_bytes_written"],
+        cold_counts["transport"]["transport_bytes_written"]
+    );
     assert_eq!(warm_counts["plugin"]["launches"], 1);
     assert_eq!(count_lines(&sentinel), 3);
 
@@ -369,9 +389,14 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     );
     let bw = read_counts(&build_warm_counts);
     assert_eq!(bw["ir_cache"]["exact_hits"], 1);
+    assert_eq!(bw["ir_cache"]["blobs_written"], 0);
+    assert_eq!(bw["ir_cache"]["generations_published"], 0);
     assert_eq!(bw["preflight"]["analyses"], 0);
     assert_eq!(bw["prepare"]["analyses"], 0);
     assert_eq!(bw["prepare"]["hir_snapshots_encoded"], 0);
+    assert_eq!(bw["transport"]["document_writes"], 4);
+    assert_eq!(bw["transport"]["manifest_writes"], 1);
+    assert_eq!(bw["transport"]["persisted_writes"], 1);
     assert_eq!(bw["plugin"]["launches"], 1);
 }
 
@@ -928,4 +953,386 @@ fn preflight_error_never_invokes_plugin_and_never_serves_stale_cache() {
     assert_eq!(err_counts["preflight"]["analyses"], 1);
     assert_eq!(err_counts["prepare"]["analyses"], 0);
     assert_eq!(err_counts["plugin"]["launches"], 0);
+}
+
+#[test]
+fn same_mtime_same_length_source_edit_invalidates_warm_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let plugin_dir = dir.path().join("bin");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    write_diamond_package(&pkg, 2);
+
+    let dump1 = dir.path().join("dump-v1");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            dump_dir: Some(&dump1),
+            ..Default::default()
+        },
+    );
+    let cold = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(cold.status.success());
+
+    // Capture exact byte length and modification timestamp of src/shared.fab.
+    let shared_path = pkg.join("src/shared.fab");
+    let orig_meta = fs::metadata(&shared_path).unwrap();
+    let orig_len = orig_meta.len();
+    let orig_mtime = orig_meta.modified().unwrap();
+
+    // Edit `2` -> `7` (identical byte length) and restore the exact original mtime.
+    let orig_text = fs::read_to_string(&shared_path).unwrap();
+    let updated_text = orig_text.replace("return 2", "return 7");
+    assert_eq!(updated_text.len() as u64, orig_len);
+    fs::write(&shared_path, updated_text).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&shared_path)
+        .unwrap()
+        .set_modified(orig_mtime)
+        .unwrap();
+    let after_meta = fs::metadata(&shared_path).unwrap();
+    assert_eq!(after_meta.len(), orig_len);
+    assert_eq!(after_meta.modified().unwrap(), orig_mtime);
+
+    let dump2 = dir.path().join("dump-v2");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            dump_dir: Some(&dump2),
+            ..Default::default()
+        },
+    );
+    let miss_counts_path = dir.path().join("same-mtime-miss.json");
+    let miss = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &miss_counts_path)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(miss.status.success());
+    let mc = read_counts(&miss_counts_path);
+    assert_eq!(mc["ir_cache"]["exact_hits"], 0);
+    assert_eq!(mc["ir_cache"]["exact_misses"], 1);
+    assert_eq!(mc["ir_cache"]["generations_published"], 1);
+    assert_eq!(mc["preflight"]["analyses"], 1);
+    assert_eq!(mc["prepare"]["analyses"], 0);
+    assert_ne!(read_dir_bytes(&dump1), read_dir_bytes(&dump2));
+
+    // Following build hits warm cleanly and serves v2.
+    let dump3 = dir.path().join("dump-v3");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            dump_dir: Some(&dump3),
+            ..Default::default()
+        },
+    );
+    let warm_counts_path = dir.path().join("same-mtime-warm.json");
+    let warm = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &warm_counts_path)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(warm.status.success());
+    let wc = read_counts(&warm_counts_path);
+    assert_eq!(wc["ir_cache"]["exact_hits"], 1);
+    assert_eq!(wc["ir_cache"]["blobs_written"], 0);
+    assert_eq!(wc["preflight"]["analyses"], 0);
+    assert_eq!(wc["prepare"]["analyses"], 0);
+    assert_eq!(wc["prepare"]["hir_snapshots_encoded"], 0);
+    assert_transport_dir_equivalent(&read_dir_bytes(&dump3), &read_dir_bytes(&dump2));
+}
+
+#[test]
+fn interrupted_publication_dangling_tmp_files_do_not_break_cold_or_warm() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let plugin_dir = dir.path().join("bin");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    write_diamond_package(&pkg, 2);
+
+    // Seed dangling truncated files in target/faber/ir/v1/tmp before cold populate.
+    let tmp_dir = cache_root(&pkg).join("tmp");
+    fs::create_dir_all(&tmp_dir).unwrap();
+    fs::write(tmp_dir.join("aborted-blob.part"), b"(truncated").unwrap();
+    fs::write(
+        tmp_dir.join("aborted-head.json.tmp"),
+        b"{\"schema_version\":",
+    )
+    .unwrap();
+
+    let cold_dump = dir.path().join("dump-cold");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            dump_dir: Some(&cold_dump),
+            ..Default::default()
+        },
+    );
+    let cold_counts_path = dir.path().join("tmp-cold.json");
+    let cold = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &cold_counts_path)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(
+        cold.status.success(),
+        "cold with dangling tmp failed: {}",
+        String::from_utf8_lossy(&cold.stderr)
+    );
+    let cc = read_counts(&cold_counts_path);
+    assert_eq!(cc["ir_cache"]["generations_published"], 1);
+
+    // Add another dangling temp file before warm hit; warm hit must still succeed cleanly.
+    fs::write(tmp_dir.join("aborted-gen.json.tmp"), b"partial-generation").unwrap();
+    let warm_dump = dir.path().join("dump-warm");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            dump_dir: Some(&warm_dump),
+            ..Default::default()
+        },
+    );
+    let warm_counts_path = dir.path().join("tmp-warm.json");
+    let warm = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &warm_counts_path)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(warm.status.success());
+    let wc = read_counts(&warm_counts_path);
+    assert_eq!(wc["ir_cache"]["exact_hits"], 1);
+    assert_eq!(wc["ir_cache"]["blobs_written"], 0);
+    assert_eq!(wc["preflight"]["analyses"], 0);
+    assert_eq!(wc["prepare"]["analyses"], 0);
+    assert_eq!(wc["prepare"]["hir_snapshots_encoded"], 0);
+    assert_transport_dir_equivalent(&read_dir_bytes(&warm_dump), &read_dir_bytes(&cold_dump));
+}
+
+#[test]
+fn concurrent_cold_writers_converge_without_error_or_mixed_transport() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let plugin_dir = dir.path().join("bin");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    write_diamond_package(&pkg, 2);
+
+    // Mock plugin copies its transport directory to a per-PID folder so concurrent runs never clash.
+    let descriptor = format!(
+        r#"{{"protocol_version":1,"target":"wasm","supports_package":true,"supports_build":true,"output_extension":"wasm","package_omit_local_providers":true,"package_compact_hir":false,"supports_rational":false,"input_tiers":[{{"tier":"hir","schema_version":{}}}]}}"#,
+        radix_hir_fhir::SCHEMA_VERSION
+    );
+    let dumps_root = dir.path().join("dumps");
+    fs::create_dir_all(&dumps_root).unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then\n  printf '%s\\n' '{descriptor}'\nelse\n  d='{dumps}'/run-$$\n  mkdir -p \"$d\"\n  cp \"$2\"/* \"$d/\"\n  printf 'wasm-ok'\nfi\n",
+        dumps = dumps_root.display()
+    );
+    let plugin_path = plugin_dir.join("faber-emit-wasm");
+    fs::write(&plugin_path, script).unwrap();
+    fs::set_permissions(&plugin_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Launch 4 concurrent writers racing on an empty store.
+    let workers = 4;
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(workers));
+    let mut handles = Vec::new();
+    for idx in 0..workers {
+        let pkg = pkg.clone();
+        let plugin_dir = plugin_dir.clone();
+        let counts_path = dir.path().join(format!("worker-{idx}.json"));
+        let barrier = std::sync::Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            let out = faber_cmd(&plugin_dir)
+                .env(IR_CACHE_ENV, "1")
+                .env(PHASE_COUNTS_ENV, &counts_path)
+                .args(["emit", "--target", "wasm", "--package"])
+                .arg(&pkg)
+                .output()
+                .unwrap();
+            (out, read_counts(&counts_path))
+        }));
+    }
+    let mut first_stdout = None;
+    for handle in handles {
+        let (out, counts) = handle.join().unwrap();
+        assert!(
+            out.status.success(),
+            "concurrent writer failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stderr.is_empty());
+        if let Some(ref expected) = first_stdout {
+            assert_eq!(&out.stdout, expected);
+        } else {
+            first_stdout = Some(out.stdout);
+        }
+        assert_eq!(counts["plugin"]["launches"], 1);
+    }
+
+    // Every captured transport directory must be mutually equivalent.
+    let mut dump_dirs: Vec<_> = fs::read_dir(&dumps_root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    dump_dirs.sort();
+    assert_eq!(dump_dirs.len(), workers);
+    let baseline = read_dir_bytes(&dump_dirs[0]);
+    for dump in &dump_dirs[1..] {
+        assert_transport_dir_equivalent(&read_dir_bytes(dump), &baseline);
+    }
+
+    // Subsequent sequential run must hit warm with zero analyses/encodes/blob writes.
+    let warm_counts_path = dir.path().join("concurrent-warm.json");
+    let warm = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &warm_counts_path)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(warm.status.success());
+    let wc = read_counts(&warm_counts_path);
+    assert_eq!(wc["ir_cache"]["exact_hits"], 1);
+    assert_eq!(wc["ir_cache"]["blobs_written"], 0);
+    assert_eq!(wc["preflight"]["analyses"], 0);
+    assert_eq!(wc["prepare"]["analyses"], 0);
+    assert_eq!(wc["prepare"]["hir_snapshots_encoded"], 0);
+}
+
+#[test]
+fn clean_during_active_reader_preserves_pinned_generation_until_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let plugin_dir = dir.path().join("bin");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    write_diamond_package(&pkg, 2);
+
+    // Populate cache first with a normal plugin.
+    let cold_dump = dir.path().join("dump-cold");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            dump_dir: Some(&cold_dump),
+            ..Default::default()
+        },
+    );
+    let cold = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(cold.status.success());
+
+    // Replace plugin with one that signals `ready`, waits for `release`, then copies its transport dir.
+    let ready = dir.path().join("reader-ready");
+    let release = dir.path().join("reader-release");
+    let warm_dump = dir.path().join("dump-warm");
+    let descriptor = format!(
+        r#"{{"protocol_version":1,"target":"wasm","supports_package":true,"supports_build":true,"output_extension":"wasm","package_omit_local_providers":true,"package_compact_hir":false,"supports_rational":false,"input_tiers":[{{"tier":"hir","schema_version":{}}}]}}"#,
+        radix_hir_fhir::SCHEMA_VERSION
+    );
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then\n  printf '%s\\n' '{descriptor}'\nelse\n  printf 'ready\\n' > '{ready}'\n  while [ ! -f '{release}' ]; do sleep 0.02; done\n  mkdir -p '{warm_dump}'\n  cp \"$2\"/* '{warm_dump}/'\n  printf 'wasm-ok'\nfi\n",
+        ready = ready.display(),
+        release = release.display(),
+        warm_dump = warm_dump.display(),
+    );
+    let plugin_path = plugin_dir.join("faber-emit-wasm");
+    fs::write(&plugin_path, script).unwrap();
+    fs::set_permissions(&plugin_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let warm_counts_path = dir.path().join("clean-during-read.json");
+    let pkg_clone = pkg.clone();
+    let plugin_dir_clone = plugin_dir.clone();
+    let counts_clone = warm_counts_path.clone();
+    let reader = std::thread::spawn(move || {
+        faber_cmd(&plugin_dir_clone)
+            .env(IR_CACHE_ENV, "1")
+            .env(PHASE_COUNTS_ENV, &counts_clone)
+            .args(["emit", "--target", "wasm", "--package"])
+            .arg(&pkg_clone)
+            .output()
+            .unwrap()
+    });
+
+    // Wait until plugin is actively executing with a pinned generation.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !ready.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for plugin ready signal"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    let pins_dir = cache_root(&pkg).join("pins");
+    let active_pins: Vec<_> = fs::read_dir(&pins_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(
+        !active_pins.is_empty(),
+        "expected active reader pin while plugin runs"
+    );
+
+    // Run clean_store while the reader pin is active: pinned generation and head must survive.
+    let store = radix::program::ir_cache::GenerationStore::new(cache_root(&pkg));
+    let during = radix::program::ir_cache::clean_store(&store, std::time::Duration::ZERO).unwrap();
+    assert!(
+        during.pinned_generations_preserved >= 1,
+        "expected pinned generation preserved: {during:?}"
+    );
+    assert!(
+        !during.head_removed,
+        "pinned head generation must not be removed during active read: {during:?}"
+    );
+
+    // Release reader and verify clean hit with exact transport parity.
+    fs::write(&release, b"go").unwrap();
+    let warm = reader.join().unwrap();
+    assert!(
+        warm.status.success(),
+        "warm reader failed: {}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+    let wc = read_counts(&warm_counts_path);
+    assert_eq!(wc["ir_cache"]["exact_hits"], 1);
+    assert_eq!(wc["ir_cache"]["blobs_written"], 0);
+    assert_eq!(wc["preflight"]["analyses"], 0);
+    assert_eq!(wc["prepare"]["analyses"], 0);
+    assert_eq!(wc["prepare"]["hir_snapshots_encoded"], 0);
+    assert_transport_dir_equivalent(&read_dir_bytes(&warm_dump), &read_dir_bytes(&cold_dump));
+
+    // After reader exits, pin is removed and clean_store reclaims head and blobs.
+    let remaining_pins: Vec<_> = fs::read_dir(&pins_dir)
+        .map(|it| it.collect::<Result<Vec<_>, _>>().unwrap())
+        .unwrap_or_default();
+    assert!(
+        remaining_pins.is_empty(),
+        "expected no lingering pins after exit: {remaining_pins:?}"
+    );
+    let after = radix::program::ir_cache::clean_store(&store, std::time::Duration::ZERO).unwrap();
+    assert!(
+        after.head_removed,
+        "expected head reclaimed after unpin: {after:?}"
+    );
+    assert!(
+        after.blobs_removed >= 5,
+        "expected blobs reclaimed: {after:?}"
+    );
 }

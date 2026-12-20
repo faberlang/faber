@@ -131,6 +131,12 @@ pub(super) struct IrCacheCounts {
     pub(super) exact_misses: u64,
     /// Number of validated whole-package generations newly committed on a cold miss.
     pub(super) generations_published: u64,
+    /// Cache payload and admission blobs newly written or replaced atomically.
+    pub(super) blobs_written: u64,
+    /// Cache payload and admission blobs reused without rewriting (already present and verified).
+    pub(super) blobs_deduped: u64,
+    /// Corrupt cache payload or admission blobs replaced atomically.
+    pub(super) blobs_replaced_corrupt: u64,
     /// Last structured miss, bypass, or ineligibility reason observed, if any.
     pub(super) last_miss_reason: Option<String>,
 }
@@ -387,6 +393,15 @@ pub(super) fn record_ir_cache_miss(reason: impl Into<String>) {
 #[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
 pub(super) fn record_ir_cache_published() {
     update(|report| report.ir_cache.generations_published += 1);
+}
+
+#[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
+pub(super) fn record_ir_cache_blobs(written: u64, deduped: u64, replaced_corrupt: u64) {
+    update(|report| {
+        report.ir_cache.blobs_written += written;
+        report.ir_cache.blobs_deduped += deduped;
+        report.ir_cache.blobs_replaced_corrupt += replaced_corrupt;
+    });
 }
 
 /// Capture phase counts in-process for tests without writing to disk.

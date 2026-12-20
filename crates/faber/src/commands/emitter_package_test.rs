@@ -2592,3 +2592,6 @@ mod streaming_tests;
 
 #[path = "emitter_package_preflight_reuse_test.rs"]
 mod preflight_reuse_tests;
+
+#[path = "emitter_package_bfab_test.rs"]
+mod bfab_tests;

@@ -429,6 +429,9 @@ pub(crate) fn stage_pinned_transport_view(
             &module.artifact,
         )?;
         bytes_staged = bytes_staged.saturating_add(staged.byte_len);
+        super::phase_counts::record_document_write(
+            usize::try_from(staged.byte_len).unwrap_or(usize::MAX),
+        );
         staged_files.push(staged);
     }
 
@@ -442,6 +445,9 @@ pub(crate) fn stage_pinned_transport_view(
             &device.artifact,
         )?;
         bytes_staged = bytes_staged.saturating_add(staged.byte_len);
+        super::phase_counts::record_document_write(
+            usize::try_from(staged.byte_len).unwrap_or(usize::MAX),
+        );
         staged_files.push(staged);
     }
 
@@ -453,6 +459,7 @@ pub(crate) fn stage_pinned_transport_view(
         manifest_json.as_bytes(),
         "write package.json",
     )?;
+    super::phase_counts::record_manifest_write(manifest_json.len());
 
     Ok(PinnedTransportView {
         temp_dir,

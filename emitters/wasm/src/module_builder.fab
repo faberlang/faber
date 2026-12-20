@@ -285,6 +285,17 @@ class WasmModule {
     mut int imp_instant_text
     mut int imp_schema_register
     mut int imp_display_desc
+    mut int imp_console_read_line
+    mut int imp_console_read_all
+    mut int imp_console_read_bytes
+    mut int imp_console_write_bytes
+    mut int imp_console_write_partial
+    mut int imp_console_write_stderr
+    mut int imp_console_is_tty
+    mut int imp_console_tty_size
+    mut int imp_console_tty_raw
+    mut int imp_console_tty_key
+    mut int imp_route_call_typed
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -470,6 +481,7 @@ class WasmModule {
         self.register_display_imports()
         self.register_operator_imports()
         self.register_json_imports()
+        self.register_console_imports()
     }
 
     # Register before assigning function indices, only for programs that
@@ -588,6 +600,24 @@ class WasmModule {
         self.imp_inf_fuzzy_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_fuzzy_eq", [i32, i32], [i32])
         self.imp_f64_ldexp ← self.add_import("faber_rt_v1", "__faber_rt_v1_f64_ldexp", [f64, i64], [f64])
         self.imp_i64_pow ← self.add_import("faber_rt_v1", "__faber_rt_v1_i64_pow", [i64, i64, i32], [i64])
+    }
+
+    fn register_console_imports() → void {
+        if self.imp_console_read_line ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        self.imp_console_read_line ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_read_line", [], [i32])
+        self.imp_console_read_all ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_read_all", [], [i32])
+        self.imp_console_read_bytes ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_read_bytes", [i64], [i32])
+        self.imp_console_write_bytes ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_write_bytes", [i32], [])
+        self.imp_console_write_partial ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_write_partial", [i32], [])
+        self.imp_console_write_stderr ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_write_stderr", [i32], [])
+        self.imp_console_is_tty ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_is_tty", [i32], [i32])
+        self.imp_console_tty_size ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_tty_size", [], [i32])
+        self.imp_console_tty_raw ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_tty_raw", [i32], [])
+        self.imp_console_tty_key ← self.add_import("faber_rt_v1", "__faber_rt_v1_console_tty_key", [], [i32])
+        self.imp_route_call_typed ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_typed", [i32, i32, i64, i32], [i64])
     }
 
     fn reserve_table_slot() → int {
@@ -1039,6 +1069,17 @@ fn new_module() → WasmModule {
         imp_instant_from_text ← -1,
         imp_instant_text ← -1,
         imp_schema_register ← -1,
-        imp_display_desc ← -1
+        imp_display_desc ← -1,
+        imp_console_read_line ← -1,
+        imp_console_read_all ← -1,
+        imp_console_read_bytes ← -1,
+        imp_console_write_bytes ← -1,
+        imp_console_write_partial ← -1,
+        imp_console_write_stderr ← -1,
+        imp_console_is_tty ← -1,
+        imp_console_tty_size ← -1,
+        imp_console_tty_raw ← -1,
+        imp_console_tty_key ← -1,
+        imp_route_call_typed ← -1
     }
 }
