@@ -10,7 +10,9 @@
 use crate::aggregate::LoweredValue;
 use crate::layout::{AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr, peel_aliases};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
-use radix_lir::{Block, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, TrapKind, Ty, ValId};
+use radix_lir::{
+    AlignFact, Block, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, TrapKind, Ty, ValId,
+};
 use radix_mir::{
     MirBinOp, MirConstant, MirConversion, MirOperand, MirPlace, MirUnOp, MirValue, MirValueKind,
 };
@@ -176,29 +178,36 @@ fn is_float_ty(ty: &Type) -> bool {
     )
 }
 
-fn wide_radix_hint(params: &[String]) -> i32 {
-    for p in params {
-        match p.as_str() {
-            "bin" => return 2,
-            "oct" => return 8,
-            "hex" => return 16,
-            _ => {}
-        }
+fn wide_radix_hint(params: &[String]) -> Option<i32> {
+    if params.is_empty() {
+        return Some(10);
     }
-    10
+    if params.len() != 1 {
+        return None;
+    }
+    match params[0].as_str() {
+        "bin" => Some(2),
+        "oct" => Some(8),
+        "hex" => Some(16),
+        "dec" => Some(10),
+        _ => None,
+    }
 }
 
-fn wide_rounding_hint(params: &[String]) -> i32 {
-    for p in params {
-        match p.as_str() {
-            "floor" => return 0,
-            "ceil" => return 1,
-            "half_even" => return 2,
-            "trunc" => return 3,
-            _ => {}
-        }
+fn wide_rounding_hint(params: &[String]) -> Option<i32> {
+    if params.is_empty() {
+        return Some(3);
     }
-    3
+    if params.len() != 1 {
+        return None;
+    }
+    match params[0].as_str() {
+        "floor" => Some(0),
+        "ceil" => Some(1),
+        "half_even" => Some(2),
+        "trunc" => Some(3),
+        _ => None,
+    }
 }
 
 /// Parse a `MirConstant::Magnus` decimal string into a native `Ty::I128` constant.
@@ -966,7 +975,10 @@ impl FnLowerer<'_> {
                 addr,
                 offset: 8,
                 ty: Ty::I128,
-                flags: MemFlags::natural(),
+                flags: MemFlags {
+                    align: AlignFact::Bytes(8),
+                    volatile: false,
+                },
             },
         });
         val
@@ -1203,7 +1215,9 @@ impl FnLowerer<'_> {
                     kind: HandleKind::Text,
                 } => {
                     let names = self.param_names(&conv.params)?;
-                    let radix_v = self.wide_const_arg(&mut cursor.insts, wide_radix_hint(&names));
+                    let radix = wide_radix_hint(&names)
+                        .ok_or_else(|| refuse("runtime-call-convert", &self.name))?;
+                    let radix_v = self.wide_const_arg(&mut cursor.insts, radix);
                     let imp = self.imports.wide_limbs_parse();
                     self.call_rt_import_void(
                         &mut cursor.insts,
@@ -1214,7 +1228,9 @@ impl FnLowerer<'_> {
                 }
                 LoweredValue::Scalar(f, f_info) if f_info.ty.is_float() => {
                     let names = self.param_names(&conv.params)?;
-                    let mode_v = self.wide_const_arg(&mut cursor.insts, wide_rounding_hint(&names));
+                    let mode = wide_rounding_hint(&names)
+                        .ok_or_else(|| refuse("runtime-call-convert", &self.name))?;
+                    let mode_v = self.wide_const_arg(&mut cursor.insts, mode);
                     let f64_val = self.widen_scalar(&mut cursor.insts, f, f_info, Ty::F64);
                     let imp = self.imports.wide_limbs_from_float();
                     self.call_rt_import_void(

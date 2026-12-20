@@ -458,6 +458,27 @@ fn wide_bits_bitcasts_shifts_stores_formatting_and_conversions_lower_cleanly() {
         }),
         "expected wide-to-narrow trapping store suffix in data table"
     );
+    // Offset-8 i128 loads from 8-byte-aligned wide slots must declare Bytes(8), not Natural (16).
+    let has_i128_align8 = decoded.functions[0].blocks.iter().any(|b| {
+        b.insts.iter().any(|inst| {
+            matches!(
+                inst.op,
+                Op::Load {
+                    offset: 8,
+                    ty: Ty::I128,
+                    flags: MemFlags {
+                        align: radix_lir::AlignFact::Bytes(8),
+                        volatile: false,
+                    },
+                    ..
+                }
+            )
+        })
+    });
+    assert!(
+        has_i128_align8,
+        "expected offset-8 Ty::I128 load to carry AlignFact::Bytes(8)"
+    );
     let _ = SYMBOL_WIDE_HI;
 }
 
