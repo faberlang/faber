@@ -18,23 +18,36 @@ mod protocol {
         json: bool,
         batch_size: usize,
         metrics: &mut crate::receipt::KirEmitterMetrics,
+        session: Option<&mut crate::emitter_session::EmitterSession>,
     ) -> Result<String, String> {
         #[cfg(feature = "test-device")]
         if super::replay::active() {
-            return invoke_at(
+            return invoke_at_inner(
                 &super::replay::path(),
+                true,
                 profile,
                 document,
                 json,
                 batch_size,
                 metrics,
+                session,
             );
         }
         let path = {
             let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
-            discover("cuda")?
+            match discover("cuda") {
+                Ok(path) => path,
+                Err(error) => {
+                    if let Some(session) = session {
+                        session.invalidate(crate::emitter_session::EmitterBackend::Cuda);
+                    }
+                    return Err(error);
+                }
+            }
         };
-        invoke_at(&path, profile, document, json, batch_size, metrics)
+        invoke_at_inner(
+            &path, false, profile, document, json, batch_size, metrics, session,
+        )
     }
 
     pub fn invoke_at(
@@ -45,19 +58,63 @@ mod protocol {
         batch_size: usize,
         metrics: &mut crate::receipt::KirEmitterMetrics,
     ) -> Result<String, String> {
-        {
-            let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
-            metrics.capability_processes = metrics.capability_processes.saturating_add(1);
-            let caps = capabilities(path, "cuda").map_err(|e| e.to_string())?;
-            if caps.input_tiers.len() != 1
-                || caps.input_tiers[0].tier != Tier::Kir
-                || caps.kir_profile() != Some(profile)
-            {
-                return Err(format!(
-                    "CUDA emitter requires an incompatible KIR tier or profile for {profile}"
-                ));
-            }
-        }
+        invoke_at_inner(
+            path, false, profile, document, json, batch_size, metrics, None,
+        )
+    }
+
+    pub fn invoke_at_with_session(
+        path: &Path,
+        profile: &str,
+        document: String,
+        json: bool,
+        batch_size: usize,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+        session: &mut crate::emitter_session::EmitterSession,
+    ) -> Result<String, String> {
+        invoke_at_inner(
+            path,
+            false,
+            profile,
+            document,
+            json,
+            batch_size,
+            metrics,
+            Some(session),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn invoke_at_inner(
+        path: &Path,
+        replay: bool,
+        profile: &str,
+        document: String,
+        json: bool,
+        batch_size: usize,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+        session: Option<&mut crate::emitter_session::EmitterSession>,
+    ) -> Result<String, String> {
+        crate::emitter_session::ensure_capabilities(
+            session,
+            crate::emitter_session::EmitterBackend::Cuda,
+            path,
+            replay,
+            profile,
+            metrics,
+            || {
+                let caps = capabilities(path, "cuda").map_err(|e| e.to_string())?;
+                if caps.input_tiers.len() != 1
+                    || caps.input_tiers[0].tier != Tier::Kir
+                    || caps.kir_profile() != Some(profile)
+                {
+                    return Err(format!(
+                        "CUDA emitter requires an incompatible KIR tier or profile for {profile}"
+                    ));
+                }
+                Ok(())
+            },
+        )?;
         metrics.emit_processes = metrics.emit_processes.saturating_add(1);
         metrics.record_batch_size(batch_size);
         let _timer = crate::receipt::PhaseTimer::start(&mut metrics.child_invoke_ns);
@@ -119,7 +176,7 @@ pub fn module_with_metrics(
         let doc = radix_kir::program_codec::encode_programs(&items).map_err(|e| e.to_string())?;
         format!("+++ sexp kir\n{doc}\n")
     };
-    let text = protocol::invoke(&target.id.0, document, false, programs.len(), metrics)?;
+    let text = protocol::invoke(&target.id.0, document, false, programs.len(), metrics, None)?;
     let _timer = crate::receipt::PhaseTimer::start(&mut metrics.response_parse_validate_ns);
     validate_module_entries(
         programs
@@ -217,13 +274,31 @@ pub fn print_with_metrics(
     target: &Target,
     metrics: &mut crate::receipt::KirEmitterMetrics,
 ) -> Result<Printed, String> {
+    print_inner(program, target, metrics, None)
+}
+
+pub(crate) fn print_with_session(
+    program: &Program,
+    target: &Target,
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+    session: &mut crate::emitter_session::EmitterSession,
+) -> Result<Printed, String> {
+    print_inner(program, target, metrics, Some(session))
+}
+
+fn print_inner(
+    program: &Program,
+    target: &Target,
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+    session: Option<&mut crate::emitter_session::EmitterSession>,
+) -> Result<Printed, String> {
     let document = {
         let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
         let doc =
             radix_kir::program_codec::encode_program(program, target).map_err(|e| e.to_string())?;
         format!("+++ sexp kir\n{doc}\n")
     };
-    let text = protocol::invoke(&target.id.0, document, true, 1, metrics)?;
+    let text = protocol::invoke(&target.id.0, document, true, 1, metrics, session)?;
     let _timer = crate::receipt::PhaseTimer::start(&mut metrics.response_parse_validate_ns);
     let [reply]: [Response; 1] = serde_json::from_str(&text)
         .map_err(|e| format!("invalid CUDA emitter dispatch response: {e}"))?;

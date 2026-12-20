@@ -29,6 +29,9 @@ pub mod device_kernels_cuda;
 /// Metal external plugin invocation for KIR kernel printing.
 #[cfg(feature = "device")]
 pub mod device_kernels_metal;
+/// Session-scoped verified capability cache for CUDA and Metal KIR emitters.
+#[cfg(feature = "device")]
+pub(crate) mod emitter_session;
 /// Exit-status constants and diagnostic class tags shared with `faber`.
 pub mod exit_status;
 /// Product policy at the boundary between device selection and runtime admission.

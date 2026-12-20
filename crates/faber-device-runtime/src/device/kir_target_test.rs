@@ -1300,3 +1300,158 @@ fn absorb_keeps_reduction_tail_provenance_by_entry() {
     assert_eq!(units.reduction_tails.get("second"), Some(&4));
     assert_eq!(units.reduction_tails.get("untailored"), None);
 }
+
+#[cfg(feature = "device")]
+#[test]
+fn cuda_module_sink_reuses_verified_capabilities_across_programs() {
+    let _emitter = crate::device_kernels_cuda::replay::enter();
+    use radix_kir::{Determinism, KernelTier, ScalarType, Size, Target};
+    use radix_kir_lower::row_stats::{Epsilon, RowKind, RowParam, RowStatSpec, build_classes};
+    let spec = RowStatSpec {
+        name: "rms".into(),
+        kind: RowKind::RmsNorm,
+        params: vec![
+            RowParam::Input("b0".into(), ScalarType::F32),
+            RowParam::Gamma("b1".into(), ScalarType::F32),
+            RowParam::Output("b2".into(), ScalarType::F32),
+        ],
+        rows: Size::lit(8),
+        width: Size::lit(4096),
+        epsilon: Some(Epsilon::Literal(1e-5)),
+        scale: None,
+        determinism: Determinism::Bounded,
+    };
+    let target = Target::nvptx_sm80();
+    let programs = build_classes(&spec, &target, KernelTier::Default).expect("build CUDA classes");
+    assert!(
+        programs.len() > 1,
+        "expected multi-program CUDA session, got {}",
+        programs.len()
+    );
+
+    // Baseline standalone invocations validate identical output and dispatch metadata.
+    let mut standalone_outputs = Vec::new();
+    for program in &programs {
+        let printed =
+            crate::device_kernels_cuda::print(program, &target).expect("standalone CUDA print");
+        let record = radix_kir::DispatchRecord::new(program, &printed).expect("dispatch record");
+        standalone_outputs.push((
+            printed.artifact.text().expect("PTX text").to_owned(),
+            record,
+        ));
+    }
+
+    // Two independent sessions must each run capabilities once (no global cache leak).
+    let expected_emits = u64::try_from(programs.len()).expect("program count fits u64");
+    for _ in 0..2 {
+        let mut sink = super::ModuleSink::default();
+        let records =
+            super::print_programs(&programs, &target, &mut sink, None).expect("session print");
+        let (modules, isolated, metrics) = sink.finish_with_metrics().expect("finish sink");
+        assert!(isolated.is_empty());
+        assert_eq!(metrics.capability_processes, 1);
+        assert_eq!(metrics.emit_processes, expected_emits);
+        assert_eq!(metrics.emit_batch_sizes.get(&1), Some(&expected_emits));
+        assert_eq!(modules.len(), standalone_outputs.len());
+        for ((record, idx), (expected_ptx, expected_record)) in
+            records.iter().zip(&standalone_outputs)
+        {
+            assert_eq!(record, expected_record);
+            assert_eq!(
+                std::str::from_utf8(modules[*idx].source()).expect("PTX utf8"),
+                expected_ptx
+            );
+        }
+    }
+}
+
+#[cfg(feature = "mir-metal")]
+#[test]
+fn metal_module_sink_reuses_verified_capabilities_including_finalization() {
+    let _metal_emitter = crate::device_kernels_metal::replay::enter();
+    use super::super::image::{DeviceImageBackend, device_image_for_lowered};
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirClif);
+    crate::test_support::with_check_lowered_package_mir(
+        &config,
+        &acceptance("a1-rungs"),
+        |lowered| {
+            let (image, _, _) = device_image_for_lowered(lowered, DeviceImageBackend::Metal, None)
+                .expect("device image builds");
+            let units: Vec<radix_kir_lower::KernelUnit> =
+                image.kernels.iter().map(|(_, unit)| unit.clone()).collect();
+            let types = lowered.validated.validation().types.as_table();
+            let device = (
+                DeviceClass::Backend(DeviceBackend::Metal),
+                caps(0, 0, 32, 32 * 1024),
+            );
+            let mut baseline_msl: Option<Vec<u8>> = None;
+            let mut baseline_entries: Option<Vec<String>> = None;
+            let mut baseline_isolated: Option<
+                std::collections::BTreeMap<String, radix_device_core::runtime::ModuleSource>,
+            > = None;
+
+            // Two independent sessions must each run capabilities once across all
+            // row + GEMV per-program prints AND `emit_module` finalization, while
+            // leaving emit counts unchanged.
+            for _ in 0..2 {
+                let mut sink = super::super::ModuleSink::default();
+                let mut out = super::kir_row_units(
+                    &units,
+                    &image.emissions,
+                    types,
+                    lowered.validated.program().functions.as_slice(),
+                    &lowered.device_function_metadata,
+                    radix_kir::Determinism::Bounded,
+                    device,
+                    None,
+                    &mut sink,
+                )
+                .expect("row units print");
+                let gemv = super::super::kir_gemv_units(
+                    &units,
+                    &image.emissions,
+                    types,
+                    &lowered.device_function_metadata,
+                    radix_kir::Determinism::Bounded,
+                    device,
+                    None,
+                    &mut sink,
+                )
+                .expect("gemv units print");
+                assert!(!out.units.is_empty() && !gemv.units.is_empty());
+                out.absorb(gemv);
+                let class_count = out.prepared_class_programs();
+                assert!(class_count > 1, "expected multi-program Metal session");
+                assert_eq!(sink.metrics().capability_processes, 1);
+                assert_eq!(sink.metrics().emit_processes, class_count);
+
+                let (modules, isolated, metrics) =
+                    sink.finish_with_metrics().expect("finish Metal sink");
+                assert_eq!(metrics.capability_processes, 1);
+                assert_eq!(metrics.emit_processes, class_count + 1);
+                assert_eq!(metrics.emit_batch_sizes.get(&1), Some(&class_count));
+                assert_eq!(metrics.emit_batch_sizes.get(&class_count), Some(&1));
+
+                assert_eq!(modules.len(), 1);
+                if let Some(expected_msl) = &baseline_msl {
+                    assert_eq!(modules[0].source(), expected_msl.as_slice());
+                    assert_eq!(
+                        modules[0].entries(),
+                        baseline_entries.as_deref().unwrap_or(&[])
+                    );
+                    assert_eq!(
+                        Some(&isolated),
+                        baseline_isolated.as_ref(),
+                        "isolated modules must match across sessions"
+                    );
+                } else {
+                    baseline_msl = Some(modules[0].source().to_vec());
+                    baseline_entries = Some(modules[0].entries().to_vec());
+                    baseline_isolated = Some(isolated);
+                }
+            }
+        },
+    )
+    .expect("package lowers");
+}
