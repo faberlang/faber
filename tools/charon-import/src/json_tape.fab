@@ -475,7 +475,7 @@ fn parse_val_node(ref list<b8> bv, mut JsonTape t) → int {
 }
 
 @ public
-fn parse_range_into(mut JsonTape t, string text, int byte_start, int byte_len, bool skip_unused) → int {
+fn parse_range_into_ascii(mut JsonTape t, string text, int byte_start, int byte_len, bool skip_unused, bool is_ascii) → int {
     ref list<b8> bv ← text.bytes()
     let int end_pos ← byte_start + byte_len
 
@@ -483,7 +483,7 @@ fn parse_range_into(mut JsonTape t, string text, int byte_start, int byte_len, b
 
     t.src ← text
     t.byte_len ← end_pos
-    t.is_ascii ← bv.length() ≡ text.length()
+    t.is_ascii ← is_ascii
     t.skip_unused ← skip_unused
     t.pos ← byte_start
     t.ok ← true
@@ -494,6 +494,12 @@ fn parse_range_into(mut JsonTape t, string text, int byte_start, int byte_len, b
     if ¬ t.ok or t.pos ≢ end_pos then return -1
 
     return root
+}
+
+@ public
+fn parse_range_into(mut JsonTape t, string text, int byte_start, int byte_len, bool skip_unused) → int {
+    ref list<b8> bv ← text.bytes()
+    return parse_range_into_ascii(mut t, text, byte_start, byte_len, skip_unused, bv.length() ≡ text.length())
 }
 
 @ public

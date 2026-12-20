@@ -4,17 +4,17 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-import from "./circular"
+import from "radix-kir-math:circular" let radix_kir_math_circular
 
-import from "./f32"
+import from "radix-kir-math:f32" let radix_kir_math_f32
 
-import from "./ir"
+import from "radix-kir-math:ir" let radix_kir_math_ir
 
-import from "./lib"
+import from "radix-kir-math:lib" let radix_kir_math_lib
 
-import from "./types"
+import from "radix-kir-math:types" let radix_kir_math_types
 
-fn fmt_ty(types.Ty t) → string {
+fn fmt_ty(radix_kir_math_types.Ty t) → string {
     match t {
         case F32 { return "F32" }
         case F64 { return "F64" }
@@ -25,14 +25,14 @@ fn fmt_ty(types.Ty t) → string {
     }
 }
 
-fn fmt_cmp(types.Cmp c) → string {
+fn fmt_cmp(radix_kir_math_types.Cmp c) → string {
     match c {
-        case types.Cmp.Eq { return "Eq" }
-        case types.Cmp.Ne { return "Ne" }
-        case types.Cmp.Lt { return "Lt" }
-        case types.Cmp.Le { return "Le" }
-        case types.Cmp.Gt { return "Gt" }
-        case types.Cmp.Ge { return "Ge" }
+        case radix_kir_math_types.Cmp.Eq { return "Eq" }
+        case radix_kir_math_types.Cmp.Ne { return "Ne" }
+        case radix_kir_math_types.Cmp.Lt { return "Lt" }
+        case radix_kir_math_types.Cmp.Le { return "Le" }
+        case radix_kir_math_types.Cmp.Gt { return "Gt" }
+        case radix_kir_math_types.Cmp.Ge { return "Ge" }
     }
 }
 
@@ -58,11 +58,11 @@ fn hex_u64(u64 v) → string {
     return out
 }
 
-fn fmt_v(types.V v) → string {
+fn fmt_v(radix_kir_math_types.V v) → string {
     return "v§"(v.f0)
 }
 
-fn fmt_op(types.Op op) → string {
+fn fmt_op(radix_kir_math_types.Op op) → string {
     match op {
         case Input let n { return "Input(§)"(n) }
         case ConstFloat let b { return "ConstFloat(§)"(hex_u64(b)) }
@@ -92,7 +92,7 @@ fn fmt_op(types.Op op) → string {
     }
 }
 
-fn dump_prog(string label, types.Prog p) → void {
+fn dump_prog(string label, radix_kir_math_types.Prog p) → void {
     mut list<string> inputs ← []
 
     for from p.inputs let t {
@@ -107,7 +107,7 @@ fn dump_prog(string label, types.Prog p) → void {
 
     mut list<string> out_tys ← []
 
-    for from ir.output_tys(p) let t {
+    for from radix_kir_math_ir.output_tys(p) let t {
         out_tys.append(fmt_ty(t))
     }
 
@@ -124,7 +124,7 @@ fn dump_prog(string label, types.Prog p) → void {
     }
 }
 
-fn fn_name(types.Function f) → string {
+fn fn_name(radix_kir_math_types.Function f) → string {
     match f {
         case Exp { return "exp" }
         case Exp2 { return "exp2" }
@@ -141,14 +141,14 @@ fn fn_name(types.Function f) → string {
 }
 
 fn run() → void {
-    let list<types.Function> all_fns ← [variant types.Function.Exp, variant types.Function.Exp2, variant types.Function.Log, variant types.Function.Log2, variant types.Function.Sin, variant types.Function.Cos, variant types.Function.Tanh, variant types.Function.Erf, variant types.Function.Pow, variant types.Function.Rsqrt, variant types.Function.Atan2]
+    let list<radix_kir_math_types.Function> all_fns ← [variant radix_kir_math_types.Function.Exp, variant radix_kir_math_types.Function.Exp2, variant radix_kir_math_types.Function.Log, variant radix_kir_math_types.Function.Log2, variant radix_kir_math_types.Function.Sin, variant radix_kir_math_types.Function.Cos, variant radix_kir_math_types.Function.Tanh, variant radix_kir_math_types.Function.Erf, variant radix_kir_math_types.Function.Pow, variant radix_kir_math_types.Function.Rsqrt, variant radix_kir_math_types.Function.Atan2]
 
     for from all_fns let f {
-        dump_prog("f32::§"(fn_name(f)), lib.expand_f32(f))
+        dump_prog("f32::§"(fn_name(f)), radix_kir_math_lib.expand_f32(f))
     }
 
     for from all_fns let f {
-        let types.Prog ∪ none p ← lib.expand_f64(f)
+        let radix_kir_math_types.Prog ∪ none p ← radix_kir_math_lib.expand_f64(f)
 
         if p ≢ null {
             dump_prog("f64::§"(fn_name(f)), p)
@@ -158,8 +158,8 @@ fn run() → void {
         }
     }
 
-    dump_prog("f32::sincos", f32.sincos())
-    dump_prog("circular::sincos", circular.circular_sincos())
+    dump_prog("f32::sincos", radix_kir_math_f32.sincos())
+    dump_prog("circular::sincos", radix_kir_math_circular.circular_sincos())
 }
 
 run()

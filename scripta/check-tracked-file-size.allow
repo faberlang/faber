@@ -1392,3 +1392,7 @@
 # Generated English (en) locale grammar render: the default locale reads its own keyword terminals.
 # Exact render size.
 # 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+
+# Mechanically imported Tier-1 CUDA/PTX dogfood module (decimal_asm) and its verification report (#745); exact sizes.
+357777 tools/charon-import/dogfood/cuda-tier1/src/decimal_asm.fab
+551725 tools/charon-import/dogfood/cuda-tier1/import-report.json

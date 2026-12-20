@@ -1,0 +1,17 @@
+[package]
+name = "cuda-tier1"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "cuda-tier1"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[locale]
+locale = "en"

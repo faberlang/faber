@@ -1,0 +1,734 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir-math:types" let radix_kir_math_types
+
+@ public
+const list<u8> Builtin = [102, 54, 52]
+
+@ public
+const list<u8> Builtin_2 = [98, 49, 54]
+
+@ public
+const list<u8> Builtin_3 = [115, 56]
+
+@ public
+const list<u8> Builtin_4 = [117, 56]
+
+@ public
+const list<u8> Builtin_5 = [115, 49, 54]
+
+@ public
+const list<u8> Builtin_6 = [117, 49, 54]
+
+@ public
+const list<u8> Builtin_7 = [115, 51, 50]
+
+@ public
+const list<u8> Builtin_8 = [117, 51, 50]
+
+@ public
+const list<u8> Builtin_9 = [115, 54, 52]
+
+@ public
+const list<u8> Builtin_10 = [117, 54, 52]
+
+@ public
+const list<u8> Builtin_11 = [112, 114, 101, 100]
+
+@ public
+const list<u8> Builtin_12 = [98, 54, 52]
+
+@ public
+const list<u8> Builtin_13 = [102, 51, 50]
+
+@ public
+const list<u8> Builtin_14 = [102, 49, 54]
+
+@ public
+const list<u8> Builtin_15 = [98, 102, 49, 54]
+
+@ public
+const list<u8> Builtin_16 = [105, 56]
+
+@ public
+const list<u8> Builtin_17 = [105, 49, 54]
+
+@ public
+const list<u8> Builtin_18 = [105, 51, 50]
+
+@ public
+const list<u8> Builtin_19 = [105, 54, 52]
+
+@ public
+const list<u8> Builtin_20 = [98, 111, 111, 108]
+
+@ public
+const list<u8> Builtin_21 = [100, 101, 99, 105, 109, 97, 108, 49, 50, 56]
+
+@ public
+const list<u8> Builtin_22 = [37, 104]
+
+@ public
+const list<u8> Builtin_23 = [37, 114]
+
+@ public
+const list<u8> Builtin_24 = [37, 102]
+
+@ public
+const list<u8> Builtin_25 = [37, 114, 100]
+
+@ public
+const list<u8> Builtin_26 = [37, 102, 100]
+
+@ public
+const list<u8> Builtin_27 = [37, 112]
+
+@ public
+const list<u8> Builtin_28 = [46, 98, 49, 54]
+
+@ public
+const list<u8> Builtin_29 = [46, 98, 51, 50]
+
+@ public
+const list<u8> Builtin_30 = [46, 102, 51, 50]
+
+@ public
+const list<u8> Builtin_31 = [46, 98, 54, 52]
+
+@ public
+const list<u8> Builtin_32 = [46, 102, 54, 52]
+
+@ public
+const list<u8> Builtin_33 = [46, 112, 114, 101, 100]
+
+@ public
+const list<u8> Builtin_34 = [107, 105, 114, 95, 102, 109, 111, 100, 95, 102, 51, 50]
+
+@ public
+const string fmod_library_f32_Builtin = "kir_fmod_f32"
+
+@ public
+const list<u8> Builtin_35 = [107, 105, 114, 95, 102, 109, 111, 100, 95, 102, 54, 52]
+
+@ public
+const string fmod_library_Builtin = "kir_fmod_f64"
+
+@ public
+const u32 MAX_POWER = 38
+
+@ public
+const u32 Builtin_36 = 78
+
+@ public
+const u32 decimal_asm_power_table_Builtin = 78
+
+@ public
+const list<u8> Builtin_37 = [107, 105, 114, 95, 100, 101, 99, 95, 112, 111, 119, 49, 48]
+
+@ public
+const string Builtin_38 = "kir_dec_pow10"
+
+@ public
+const list<u8> Builtin_39 = [44, 10]
+
+@ public
+const list<u8> Builtin_40 = [10, 125, 59, 10]
+
+@ public
+const list<u8> Builtin_41 = [107, 105, 114, 95, 100, 101, 99, 95, 97, 100, 100]
+
+@ public
+const list<u8> Builtin_42 = [107, 105, 114, 95, 100, 101, 99, 95, 115, 117, 98]
+
+@ public
+const list<u8> Builtin_43 = [32, 32, 32, 32]
+
+@ public
+const list<u8> Builtin_44 = [97]
+
+@ public
+const list<u8> Builtin_45 = [98]
+
+@ public
+const u32 Builtin_46 = 38
+
+@ public
+const u32 decimal_asm_mulk_Builtin = 38
+
+@ public
+const list<u8> Builtin_47 = [48]
+
+@ public
+const string decimal_asm_pow10_Builtin = "kir_dec_pow10"
+
+@ public
+const list<u8> Builtin_48 = [58, 10]
+
+@ public
+const list<u8> Builtin_49 = [114, 101, 116, 59]
+
+@ public
+const list<u8> Builtin_50 = [46, 112, 97, 114, 97, 109, 32, 46, 97, 108, 105, 103, 110, 32, 56, 32, 46, 98, 56]
+
+@ public
+const string decimal_asm_dec_param_Builtin = ".param .align 8 .b8"
+
+@ public
+const list<u8> Builtin_51 = [114, 101, 116]
+
+@ public
+const list<u8> Builtin_52 = [10, 41, 10, 123, 10]
+
+@ public
+const list<u8> Builtin_53 = [125, 10]
+
+@ public
+const list<u8> Builtin_54 = [107, 105, 114, 95, 100, 101, 99, 95, 109, 117, 108]
+
+@ public
+const list<u8> Builtin_55 = [107, 105, 114, 95, 100, 101, 99, 95, 100, 105, 118]
+
+@ public
+const list<u8> Builtin_56 = [52, 50, 57, 52, 57, 54, 55, 50, 57, 53]
+
+@ public
+const list<u8> Builtin_57 = [107, 105, 114, 95, 100, 101, 99, 95, 105, 115, 113, 114, 116, 95, 117, 49, 50, 56]
+
+@ public
+const list<u8> Builtin_58 = [107, 105, 114, 95, 100, 101, 99, 95, 105, 115, 113, 114, 116, 95, 117, 50, 53, 54]
+
+@ public
+const list<u8> Builtin_59 = [108, 111, 119]
+
+@ public
+const list<u8> Builtin_60 = [104, 105, 103, 104]
+
+@ public
+const list<u8> Builtin_61 = [107, 105, 114, 95, 100, 101, 99, 95, 115, 113, 114, 116]
+
+@ public
+const u32 decimal_asm_decimal_sqrt_Builtin = 38
+
+@ public
+const list<u8> Builtin_62 = [107, 105, 114, 95, 100, 101, 99, 95, 110, 101, 103]
+
+@ public
+const list<u8> Builtin_63 = [107, 105, 114, 95, 100, 101, 99, 95, 102, 114, 111, 109, 95, 105, 110, 116]
+
+@ public
+const list<u8> Builtin_64 = [107, 105, 114, 95, 100, 101, 99, 95, 99, 109, 112]
+
+@ public
+const u32 MAX = 4294967295
+
+@ public
+const list<u8> Builtin_65 = [46, 112, 97, 114, 97, 109, 32, 46, 98, 51, 50, 32, 114, 101, 116]
+
+@ public
+const list<u8> Builtin_66 = [107, 105, 114, 95, 100, 101, 99, 95, 115, 116, 111, 114, 101]
+
+@ public
+const u32 decimal_asm_store_Builtin = 38
+
+@ public
+const list<u64> RECIPROCAL = [0, 1844674407370955161, 184467440737095516, 18446744073709551, 1844674407370955, 184467440737095, 18446744073709, 1844674407370, 184467440737, 18446744073]
+
+@ public
+const list<u8> Builtin_67 = [107, 105, 114, 95, 100, 101, 99, 95, 116, 111, 95, 105, 110, 116]
+
+@ public
+const u32 decimal_asm_to_integer_Builtin = 38
+
+@ public
+const list<u8> Builtin_68 = [46, 112, 97, 114, 97, 109, 32, 46, 98, 51, 50, 32, 109, 111, 100, 101]
+
+@ public
+const list<u8> Builtin_69 = [46, 112, 97, 114, 97, 109, 32, 46, 98, 51, 50, 32, 117, 110, 115, 105, 103, 110, 101, 100]
+
+@ public
+const list<u8> Builtin_70 = [12]
+
+@ public
+const list<u8> Builtin_71 = [98, 51, 50]
+
+@ public
+const list<u8> Builtin_75 = [101, 113]
+
+@ public
+const list<u8> Builtin_76 = [110, 101]
+
+@ public
+const list<u8> Builtin_77 = [110, 101, 117]
+
+@ public
+const list<u8> Builtin_78 = [108, 116]
+
+@ public
+const list<u8> Builtin_79 = [108, 101]
+
+@ public
+const list<u8> Builtin_80 = [103, 116]
+
+@ public
+const list<u8> Builtin_81 = [103, 101]
+
+@ public
+const list<u8> Builtin_83 = [105, 110, 116, 101, 114, 110, 97, 108, 32, 101, 114, 114, 111, 114, 58, 32, 101, 110, 116, 101, 114, 101, 100, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101, 32, 99, 111, 100, 101, 58, 32, 97, 32, 103, 117, 97, 114, 100, 32, 112, 114, 105, 110, 116, 115, 32, 97, 115, 32, 97, 32, 98, 114, 97, 110, 99, 104]
+
+@ public
+const list<u8> Builtin_84 = [105, 110, 116, 101, 114, 110, 97, 108, 32, 101, 114, 114, 111, 114, 58, 32, 101, 110, 116, 101, 114, 101, 100, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101, 32, 99, 111, 100, 101, 58, 32, 105, 110, 112, 117, 116, 115, 32, 97, 114, 101, 32, 116, 104, 101, 32, 99, 97, 108, 108, 101, 114, 39, 115, 32, 114, 101, 103, 105, 115, 116, 101, 114, 115]
+
+@ public
+class Tuple1_u32 {
+    mut u32 f0 = 0
+}
+
+@ public
+class Tuple1_u64 {
+    mut u64 f0 = 0
+}
+
+@ public
+class Tuple1_string {
+    mut string f0 = ""
+}
+
+@ public
+class Tuple2_u32_string {
+    mut u32 f0 = 0
+    mut string f1 = ""
+}
+
+@ public
+class Tuple2_u64_u64 {
+    mut u64 f0 = 0
+    mut u64 f1 = 0
+}
+
+@ public
+class Tuple2_D_D {
+    mut D f0
+    mut D f1
+}
+
+@ public
+class Tuple3_string_string_string {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut string f2 = ""
+}
+
+@ public
+class Tuple2_string_string {
+    mut string f0 = ""
+    mut string f1 = ""
+}
+
+@ public
+class Tuple4_string_string_string_string {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut string f2 = ""
+    mut string f3 = ""
+}
+
+@ public
+class Tuple3_string_string_u32 {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut u32 f2 = 0
+}
+
+@ public
+class Tuple2_W_string {
+    mut W f0
+    mut string f1 = ""
+}
+
+@ public
+class Tuple2_string_u64 {
+    mut string f0 = ""
+    mut u64 f1 = 0
+}
+
+@ public
+class Tuple2_string_u32 {
+    mut string f0 = ""
+    mut u32 f1 = 0
+}
+
+@ public
+class Tuple3_u32_u64_u64 {
+    mut u32 f0 = 0
+    mut u64 f1 = 0
+    mut u64 f2 = 0
+}
+
+@ public
+class Tuple3_string_u32_string {
+    mut string f0 = ""
+    mut u32 f1 = 0
+    mut string f2 = ""
+}
+
+@ public
+class Tuple3_string_u64_string {
+    mut string f0 = ""
+    mut u64 f1 = 0
+    mut string f2 = ""
+}
+
+@ public
+class Tuple3_string_string_u64 {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut u64 f2 = 0
+}
+
+@ public
+class Tuple5_string_string_string_string_string {
+    mut string f0 = ""
+    mut string f1 = ""
+    mut string f2 = ""
+    mut string f3 = ""
+    mut string f4 = ""
+}
+
+@ public
+class Tuple3_u32_string_string {
+    mut u32 f0 = 0
+    mut string f1 = ""
+    mut string f2 = ""
+}
+
+@ public
+class Tuple2_W_W {
+    mut W f0
+    mut W f1
+}
+
+@ public
+class Tuple2_u64_string {
+    mut u64 f0 = 0
+    mut string f1 = ""
+}
+
+@ public
+class Tuple3_W_W_string {
+    mut W f0
+    mut W f1
+    mut string f2 = ""
+}
+
+@ public
+class Tuple2_list_string__string {
+    mut list<string> f0 = []
+    mut string f1 = ""
+}
+
+@ public
+class Tuple2_string_radix_kir_math_types_Ty {
+    mut string f0 = ""
+    mut radix_kir_math_types.Ty f1
+}
+
+@ public
+class Tuple2_list_string__list_Tuple2_string_radix_kir_math_types_Ty_ {
+    mut list<string> f0 = []
+    mut list<Tuple2_string_radix_kir_math_types_Ty> f1 = []
+}
+
+@ public
+class Tuple1_radix_kir_math_types_Ty {
+    mut radix_kir_math_types.Ty f0
+}
+
+@ public
+class Tuple1_Ty {
+    mut Ty f0
+}
+
+@ public
+class Tuple2_u64_radix_kir_math_types_Op {
+    mut u64 f0 = 0
+    mut radix_kir_math_types.Op f1
+}
+
+@ public
+class Tuple1_Tuple2_u64_string {
+    let Tuple2_u64_string f0
+}
+
+@ public
+class Tuple2_i32_bool {
+    mut i32 f0 = 0
+    mut bool f1 = false
+}
+
+@ public
+class Tuple1_i32 {
+    mut i32 f0 = 0
+}
+
+@ public
+class Tuple2_i32_string {
+    mut i32 f0 = 0
+    mut string f1 = ""
+}
+
+@ public
+class Tuple1_radix_kir_math_types_V {
+    mut radix_kir_math_types.V f0
+}
+
+@ public
+class Tuple2_radix_kir_math_types_Cmp_bool {
+    mut radix_kir_math_types.Cmp f0
+    mut bool f1 = false
+}
+
+@ public
+class Tuple2_Ty_Ty {
+    mut Ty f0
+    mut Ty f1
+}
+
+@ public
+class Tuple2_Value_radix_kir_math_types_Ty {
+    mut Value f0
+    mut radix_kir_math_types.Ty f1
+}
+
+@ public
+class Tuple1_Tuple2_Value_radix_kir_math_types_Ty {
+    let Tuple2_Value_radix_kir_math_types_Ty f0
+}
+
+@ public
+class Asm {
+    mut string f_name = ""
+    mut string body = ""
+    mut u32 rd = 0
+    mut u32 r = 0
+    mut u32 p = 0
+    mut u32 labels = 0
+}
+
+@ public
+class W {
+    mut string lo = ""
+    mut string hi = ""
+}
+
+@ public
+class D {
+    mut W v
+    mut string scale = ""
+    mut string bad = ""
+}
+
+@ public
+union Ty {
+    F32,
+    F64,
+    F16,
+    Bf16,
+    I8,
+    U8,
+    I16,
+    U16,
+    I32,
+    U32,
+    I64,
+    U64,
+    Bool,
+    Decimal
+}
+
+@ public
+fn mk_Ty_F32() → Ty {
+    return variant Ty.F32
+}
+
+@ public
+fn mk_Ty_F64() → Ty {
+    return variant Ty.F64
+}
+
+@ public
+fn mk_Ty_F16() → Ty {
+    return variant Ty.F16
+}
+
+@ public
+fn mk_Ty_Bf16() → Ty {
+    return variant Ty.Bf16
+}
+
+@ public
+fn mk_Ty_I8() → Ty {
+    return variant Ty.I8
+}
+
+@ public
+fn mk_Ty_U8() → Ty {
+    return variant Ty.U8
+}
+
+@ public
+fn mk_Ty_I16() → Ty {
+    return variant Ty.I16
+}
+
+@ public
+fn mk_Ty_U16() → Ty {
+    return variant Ty.U16
+}
+
+@ public
+fn mk_Ty_I32() → Ty {
+    return variant Ty.I32
+}
+
+@ public
+fn mk_Ty_U32() → Ty {
+    return variant Ty.U32
+}
+
+@ public
+fn mk_Ty_I64() → Ty {
+    return variant Ty.I64
+}
+
+@ public
+fn mk_Ty_U64() → Ty {
+    return variant Ty.U64
+}
+
+@ public
+fn mk_Ty_Bool() → Ty {
+    return variant Ty.Bool
+}
+
+@ public
+fn mk_Ty_Decimal() → Ty {
+    return variant Ty.Decimal
+}
+
+@ public
+union Class {
+    Pred,
+    Half,
+    Word,
+    Float,
+    Double,
+    Wide
+}
+
+@ public
+fn mk_Class_Pred() → Class {
+    return variant Class.Pred
+}
+
+@ public
+fn mk_Class_Half() → Class {
+    return variant Class.Half
+}
+
+@ public
+fn mk_Class_Word() → Class {
+    return variant Class.Word
+}
+
+@ public
+fn mk_Class_Float() → Class {
+    return variant Class.Float
+}
+
+@ public
+fn mk_Class_Double() → Class {
+    return variant Class.Double
+}
+
+@ public
+fn mk_Class_Wide() → Class {
+    return variant Class.Wide
+}
+
+@ public
+class Value {
+    mut string reg = ""
+    mut Ty ty
+}
+
+@ public
+union Result_void_string {
+    Ok,
+    Err {
+        string f0
+    }
+}
+
+@ public
+fn mk_Result_void_string_Ok() → Result_void_string {
+    return variant Result_void_string.Ok
+}
+
+@ public
+fn mk_Result_void_string_Err(string f0) → Result_void_string {
+    return variant Result_void_string.Err { f0 ← f0 }
+}
+
+@ public
+union AssertKind {
+    Eq,
+    Ne,
+    Match
+}
+
+@ public
+fn mk_AssertKind_Eq() → AssertKind {
+    return variant AssertKind.Eq
+}
+
+@ public
+fn mk_AssertKind_Ne() → AssertKind {
+    return variant AssertKind.Ne
+}
+
+@ public
+fn mk_AssertKind_Match() → AssertKind {
+    return variant AssertKind.Match
+}
+
+@ public
+class expand_lines_Builtin {
+    mut list<u32> f0 = []
+}
+
+@ public
+fn expand_instruction_Builtin() → Ty {
+    return variant Ty.Bool
+}
+
+@ public
+fn Builtin_72() → Ty {
+    return variant Ty.Bool
+}
+
+@ public
+fn Builtin_73() → Ty {
+    return variant Ty.Bool
+}
+
+@ public
+fn Builtin_74() → Ty {
+    return variant Ty.Bool
+}
+
+@ public
+fn Builtin_82() → Ty {
+    return variant Ty.Bool
+}

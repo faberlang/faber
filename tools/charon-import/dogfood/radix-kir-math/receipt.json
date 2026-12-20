@@ -24,17 +24,17 @@
     "output_tys",
     "sincos"
   ],
-  "report_sha256": "336d1db8665f6c036aa0d678670cb7a781c12210e7978b99351007fe9f135ab3",
+  "report_sha256": "1d4b71ab9416316f595a3941cefc6757232cb344301bcde0f65cfed98274ba34",
   "peak_rss_bytes": 520929280,
   "peak_rss_mib": 496.8,
   "peak_memory_footprint_bytes": 514393288,
   "rss_limit_bytes": 524288000,
   "wall_time_seconds": 15.73,
-  "generated_fab_bytes": 258644,
+  "generated_fab_bytes": 327152,
   "generated_module_count": 7,
   "largest_generated_file": {
     "path": "src/f32.fab",
-    "byte_length": 117743
+    "byte_length": 153760
   },
   "parity": {
     "harness": "parity/verify_parity.sh",

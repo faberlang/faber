@@ -155,7 +155,7 @@ fn format_faber_string(string s) → string {
     return "\"§\""(escape_faber_string(s))
 }
 
-fn alloc_global_name(mut GlobalRegistry reg, string raw_short, string module_key, int def_id) → string {
+fn alloc_global_name(mut GlobalRegistry reg, mut type_lower.TypeRegistry types, string raw_short, string module_key, int def_id) → string {
     let string base ← type_lower.sanitize_ident(raw_short, "GLOBAL_§"(def_id))
     mut string cand ← base
 
@@ -163,16 +163,18 @@ fn alloc_global_name(mut GlobalRegistry reg, string raw_short, string module_key
         cand ← "G_" + cand
     }
 
-    if ¬ reg.used_names.has(cand) {
+    if ¬ reg.used_names.has(cand) and ¬ types.used_names.has(cand) {
         reg.used_names[cand] ← true
+        types.used_names[cand] ← true
         return cand
     }
 
     if module_key.length() ≻ 0 and module_key ≢ "lib" {
         let string scoped ← "§_§"(module_key, cand)
 
-        if ¬ reg.used_names.has(scoped) {
+        if ¬ reg.used_names.has(scoped) and ¬ types.used_names.has(scoped) {
             reg.used_names[scoped] ← true
+            types.used_names[scoped] ← true
             return scoped
         }
     }
@@ -182,8 +184,9 @@ fn alloc_global_name(mut GlobalRegistry reg, string raw_short, string module_key
     for ∞ {
         let string next ← "§_§"(cand, n)
 
-        if ¬ reg.used_names.has(next) {
+        if ¬ reg.used_names.has(next) and ¬ types.used_names.has(next) {
             reg.used_names[next] ← true
+            types.used_names[next] ← true
             return next
         }
 
@@ -578,6 +581,22 @@ fn ensure_global_lowered(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry ty
         }
     }
 
+    # Unwrap Charon's opaque `[MaybeUninit<u8>; 16]` fat-pointer backing global directly to its target global.
+    if gd.val ≢ null and gd.val.kind ≡ "global" and gd.val.raw_kind ≡ "RawMemoryPtr" and gd.val.global_def_id ≽ 0 {
+        reg.visit_state[gkey] ← 1
+        let GlobalLowerResult target_res ← ensure_global_lowered(mut env, mut types, mut reg, gd.val.global_def_id)
+        let LoweredGlobal ∪ none target_entry ← target_res.entry
+
+        if target_res.error ≢ null or target_entry ≡ null {
+            reg.visit_state[gkey] ← 0
+            return target_res
+        }
+
+        reg.visit_state[gkey] ← 2
+        reg.by_def_id[gkey] ← target_entry
+        return target_res
+    }
+
     let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut env, mut types, gd.ty, false, rpath)
     let type_lower.FaberType ∪ none fty_opt ← tr.ty
 
@@ -598,17 +617,47 @@ fn ensure_global_lowered(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry ty
         er ← eval_init_fun(mut env, mut types, mut reg, gd.init_fun_id, rpath, 0)
     }
 
-    let GlobalConstVal ∪ none ev ← er.val
+    let GlobalConstVal ∪ none ev_opt ← er.val
 
-    if er.error ≢ null or ev ≡ null {
+    if er.error ≢ null or ev_opt ≡ null {
         reg.visit_state[gkey] ← 0
         let diagnostic.Diagnostic diag ← er.error ⁇ ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, rpath, gd.meta.span, "failed to evaluate global `§`"(rpath))
         reg.diagnostics.append(diag)
         return GlobalLowerResult { entry ← null, error ← diag }
     }
 
+    mut GlobalConstVal ev ← copy ev_opt
+
+    # Coerce a `[u8; N]` byte-array backing value into a `string` constant when the global type is `&str`/`&&str`.
+    if fty.is_str and ev.kind ≡ "array" {
+        mut list<b8> sbytes ← []
+        mut bool all_u8 ← true
+
+        for from ev.elems let ge {
+            if ge.kind ≡ "uint" {
+                let int bv ← ge.text ↦ int ⊥ -1
+
+                if bv ≽ 0 and bv ≼ 255 {
+                    let u8 ub ← bv ↦ wrapping<u8>
+                    sbytes.append(ub ↦ b8)
+                }
+                else {
+                    all_u8 ← false
+                }
+            }
+            else {
+                all_u8 ← false
+            }
+        }
+
+        if all_u8 {
+            let string decoded_s ← sbytes ↦ string ⊥ ""
+            ev ← GlobalConstVal { kind ← "str", text ← decoded_s, bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← -1, variant_id ← -1, ref_global_id ← -1, elems ← [], field_names ← [], ty ← fty }
+        }
+    }
+
     let string mod_key ← type_lower.module_key_from_segments(gd.meta.module_segments)
-    let string fname ← alloc_global_name(mut reg, gd.meta.short_name, mod_key, def_id)
+    let string fname ← alloc_global_name(mut reg, mut types, gd.meta.short_name, mod_key, def_id)
     let bool is_scalar_const ← (fty.kind ≡ "scalar" and ¬ fty.is_float) or fty.is_bool or fty.is_char or fty.is_str or (fty.kind ≡ "array" and fty.elem_type ≢ null and ((fty.elem_type.kind ≡ "scalar" and ¬ fty.elem_type.is_float) or fty.elem_type.is_bool or fty.elem_type.is_char or fty.elem_type.is_str))
     let LoweredGlobal lowered ← LoweredGlobal { def_id ← def_id, typed_id ← gd.meta.typed_id, rust_path ← rpath, faber_name ← fname, module_key ← mod_key, global_kind ← gd.global_kind, ty ← fty, val ← ev, is_public ← gd.meta.is_public, emit_as_const ← is_scalar_const, deps ← er.deps }
     reg.visit_state[gkey] ← 2

@@ -1,0 +1,2425 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir-math:ir" let radix_kir_math_ir
+
+import from "radix-kir-math:types" let radix_kir_math_types
+
+import from "./types"
+
+import from "./expand_lines"
+
+import from "./types_ops"
+
+fn ci_hex_u32_raw(int v) → string {
+    if v ≡ 0 then return "0"
+
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    mut int n ← v
+    mut list<string> digits_out ← []
+
+    for ∞ while n ≻ 0 {
+        digits_out.append(digits[n % 16])
+        n ← n / 16
+    }
+
+    mut list<string> rev ← []
+    let int cnt ← digits_out.length()
+
+    for exclusive cnt let i { rev.append(digits_out[cnt - 1 - i]) }
+
+    return rev.join("")
+}
+
+fn fmt_zero_pad(string text, int width) → string {
+    if text.length() ≽ width then return text
+
+    mut list<string> p ← []
+
+    for exclusive (width - text.length()) { p.append("0") }
+
+    p.append(text)
+    return p.join("")
+}
+
+fn ci_hex_i64(int v) → string {
+    let i64 w ← v ↦ wrapping<i64>
+    let int vi ← w ↦ int
+
+    if vi ≽ 0 then return ci_hex_u32_raw(vi)
+
+    let int lo ← vi % 4294967296
+    let int hi ← ((vi - lo) / 4294967296) + 4294967296
+    return ci_hex_u32_raw(hi) + fmt_zero_pad(ci_hex_u32_raw(lo), 8)
+}
+
+fn ci_hex_u64(u64 v) → string {
+    let i64 s ← v ↦ wrapping<i64>
+    return ci_hex_i64(s ↦ int)
+}
+
+fn fmt_hex_lower(int v) → string { return ci_hex_i64(v) }
+
+fn fmt_hex_upper(int v) → string { return ci_hex_i64(v).uppercase() }
+
+fn ci_char_to_string(u32 cp) → string {
+    do {
+        let char ch ← cp ↦ char via code
+        return ch ↦ string
+    }
+    catch err {
+        let _ ? ← err
+        panic "invalid Unicode scalar"
+    }
+}
+
+fn fmt_char_display(u32 cp) → string { return ci_char_to_string(cp) }
+
+fn fmt_debug_str(string raw) → string {
+    mut list<string> parts ← [«"»]
+    let list<b8> bs ↤ raw
+    mut int start ← 0
+
+    for from bs at [i] let elem {
+        let int b ↤ elem ↦ u8
+
+        if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≡ 127 {
+            if i ≻ start { parts.append(bs[start ‥ i] ↦ string ⊥ "") }
+
+            if b ≡ 9 { parts.append("\\t") } elif b ≡ 10 { parts.append("\\n") } elif b ≡ 13 { parts.append("\\r") } elif b ≡ 34 { parts.append("\\\"") } elif b ≡ 92 { parts.append("\\\\") } else { parts.append("\\x" + fmt_zero_pad(ci_hex_u32_raw(b), 2)) }
+
+            start ← i + 1
+        }
+    }
+
+    if start ≺ bs.length() { parts.append(bs[start ‥ bs.length()] ↦ string ⊥ "") }
+
+    parts.append(«"»)
+    return parts.join("")
+}
+
+fn fmt_debug_char(u32 cp) → string {
+    let int v ↤ cp
+
+    if v ≡ 39 { return "'\\''" } elif v ≡ 92 { return "'\\\\'" } elif v ≡ 10 { return "'\\n'" } elif v ≡ 13 { return "'\\r'" } elif v ≡ 9 { return "'\\t'" }
+
+    return "'§'"(ci_char_to_string(cp))
+}
+
+fn ci_f32_to_le_bytes(f32 x) → list<u8> {
+    let u32 bits ← (x ↦ b32) ↦ u32
+    return [(bits % 256) ↦ u8, ((bits / 256) % 256) ↦ u8, ((bits / 65536) % 256) ↦ u8, ((bits / 16777216) % 256) ↦ u8]
+}
+
+fn ci_f32_to_be_bytes(f32 x) → list<u8> {
+    let list<u8> b ← ci_f32_to_le_bytes(x)
+    return [b[3], b[2], b[1], b[0]]
+}
+
+fn ci_f64_to_bits(f64 x) → u64 {
+    let b64 w ← x ↦ b64
+    let list<b8> bs ← w ↦ list<b8> via le
+    mut u64 bits ← 0
+    mut int i ← 7
+
+    for ∞ while i ≽ 0 {
+        let u64 byte_v ← (bs[i] ↦ u8) ↦ u64
+        bits ← (bits * 256) + byte_v
+        i ↓
+    }
+
+    return bits
+}
+
+fn ci_f64_to_le_bytes(f64 x) → list<u8> {
+    let b64 w ← x ↦ b64
+    let list<b8> bs ← w ↦ list<b8> via le
+    return [bs[0] ↦ u8, bs[1] ↦ u8, bs[2] ↦ u8, bs[3] ↦ u8, bs[4] ↦ u8, bs[5] ↦ u8, bs[6] ↦ u8, bs[7] ↦ u8]
+}
+
+fn ci_f64_to_be_bytes(f64 x) → list<u8> {
+    let list<u8> b ← ci_f64_to_le_bytes(x)
+    return [b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]]
+}
+
+fn ci_f32_copysign(f32 mag, f32 sgn) → f32 {
+    let b32 m ← (mag ↦ b32) ∧ ((0x7fff_ffff ↦ u32) ↦ b32)
+    let b32 s ← (sgn ↦ b32) ∧ ((0x8000_0000 ↦ u32) ↦ b32)
+    return (m ∨ s) ↦ f32
+}
+
+fn ci_f64_copysign(f64 mag, f64 sgn) → f64 {
+    let b64 m ← (mag ↦ b64) ∧ ((0x7fff_ffff_ffff_ffff ↦ u64) ↦ b64)
+    let b64 s ← (sgn ↦ b64) ∧ ((0x8000_0000_0000_0000 ↦ u64) ↦ b64)
+    return (m ∨ s) ↦ f64
+}
+
+fn ci_pow_u128(u128 base, u32 exp) → u128 {
+    mut u128 acc ← 1
+    mut u128 b ← base
+    mut u32 e ← exp
+
+    for ∞ while e ≻ 0 {
+        if e % 2 ≡ 1 {
+            acc ← (acc * b) ↦ wrapping<u128>
+        }
+
+        e ← e / 2
+
+        if e ≻ 0 {
+            b ← (b * b) ↦ wrapping<u128>
+        }
+    }
+
+    return acc
+}
+
+fn ci_pow_i128(i128 base, u32 exp) → i128 {
+    mut i128 acc ← 1
+    mut i128 b ← base
+    mut u32 e ← exp
+
+    for ∞ while e ≻ 0 {
+        if e % 2 ≡ 1 {
+            acc ← (acc * b) ↦ wrapping<i128>
+        }
+
+        e ← e / 2
+
+        if e ≻ 0 {
+            b ← (b * b) ↦ wrapping<i128>
+        }
+    }
+
+    return acc
+}
+
+@ public
+fn ty_of(radix_kir_math_types.Ty ty) → types.Ty {
+    mut types.Ty t0
+
+    for ∞ {
+        match ty {
+            case radix_kir_math_types.Ty.F32 {
+            }
+            case radix_kir_math_types.Ty.F64 {
+                t0 ← types.mk_Ty_F64()
+                break
+            }
+            case radix_kir_math_types.Ty.U32 {
+                t0 ← types.mk_Ty_U32()
+                break
+            }
+            case radix_kir_math_types.Ty.I32 {
+                t0 ← types.mk_Ty_I32()
+                break
+            }
+            case radix_kir_math_types.Ty.U64 {
+                t0 ← types.mk_Ty_U64()
+                break
+            }
+            case radix_kir_math_types.Ty.Bool {
+                t0 ← types.mk_Ty_Bool()
+                break
+            }
+        }
+
+        t0 ← types.mk_Ty_F32()
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_116_p0_fn812(mut types.expand_lines_Builtin cb0_c0, types.Tuple1_radix_kir_math_types_Ty tupled_args) → types.Value {
+    mut types.Value t0
+    mut radix_kir_math_types.Ty l_ty
+    mut types.Tuple1_Ty t5
+    mut types.Ty t6
+    mut radix_kir_math_types.Ty t7
+    l_ty ← tupled_args.f0
+    t7 ← l_ty
+    t6 ← ty_of(t7)
+    t5 ← types.Tuple1_Ty { f0 ← t6 }
+    t0 ← expand_lines.lines_call_mut(mut cb0_c0, t5)
+    return t0
+}
+
+@ public
+fn cl_112_p0_fn799(u64 cb0_c0, types.Tuple1_Tuple2_u64_string tupled_args) → bool {
+    mut bool t0 ← false
+    mut types.Tuple2_u64_string t3
+    mut u64 t5 ← 0
+    mut u64 t6 ← 0
+    t3 ← tupled_args.f0
+    t5 ← t3.f0
+    t6 ← cb0_c0
+    t0 ← ((t5) ≡ (t6))
+    return t0
+}
+
+@ public
+fn cl_118_p5_fn814(mut list<string> cb5_c0, types.Tuple1_string tupled_args) → void {
+    mut string l ← ""
+    mut string t5 ← ""
+    l ← tupled_args.f0
+    t5 ← l
+    cb5_c0.append(t5)
+    return
+}
+
+@ public
+fn cl_117_p4_fn813(mut i32 cb4_c0) → string {
+    mut string t0 ← ""
+    mut types.Tuple2_i32_bool t3
+    mut string t4 ← ""
+    let i32 ovw3 ← ((cb4_c0) + (1)) ↦ wrapping<i32>
+    let bool ovf3 ← (((1) ≻ 0 and ovw3 ≺ (cb4_c0)) or ((1) ≺ 0 and ovw3 ≻ (cb4_c0)))
+    t3 ← types.Tuple2_i32_bool { f0 ← ovw3, f1 ← ovf3 }
+    cb4_c0 ← t3.f0
+    t4 ← "$L_expand§"(cb4_c0)
+    t0 ← t4
+    return t0
+}
+
+@ public
+fn cl_115_p3_fn811(mut list<u32> cb3_c0, types.Tuple1_Ty tupled_args) → types.Value {
+    mut types.Value t0
+    mut types.Ty l_ty
+    mut types.Class l_class
+    mut types.Ty t5
+    mut u64 t6 ← 0
+    mut types.Class t7
+    mut u32 t8 ← 0
+    mut string t9 ← ""
+    mut string t10 ← ""
+    mut string t14 ← ""
+    mut types.Class t15
+    mut u64 t17 ← 0
+    mut types.Class t18
+    mut types.Ty t28
+    l_ty ← tupled_args.f0
+    t5 ← l_ty
+    l_class ← types_ops.fn_class(t5)
+    t7 ← l_class
+    t6 ← types_ops.index(t7)
+    t8 ← ((cb3_c0[(t6) ↦ int ⊥ 0]) + (1))
+    cb3_c0[(t6) ↦ int ⊥ 0] ← t8
+    t15 ← l_class
+    t14 ← types_ops.prefix(t15)
+    t18 ← l_class
+    t17 ← types_ops.index(t18)
+    t10 ← "§§"(t14, cb3_c0[(t17) ↦ int ⊥ 0])
+    t9 ← t10
+    t28 ← l_ty
+    t0 ← types_ops.types_new__String(t9, t28)
+    return t0
+}
+
+@ public
+fn instruction_call__cb_103(list<types.Value> cb1_c0, types.Tuple1_radix_kir_math_types_V tupled_args) → string {
+    mut string t0 ← ""
+    mut radix_kir_math_types.V v
+    mut u64 t5 ← 0
+    mut u32 t6 ← 0
+    v ← tupled_args.f0
+    t6 ← v.f0
+    t5 ← (t6) ↦ wrapping<u64>
+    t0 ← cb1_c0[(t5) ↦ int ⊥ 0].reg
+    return t0
+}
+
+@ public
+fn fn_bits(types.Ty ty) → string {
+    mut string t0 ← ""
+    mut bool t2 ← false
+
+    match ty {
+        case types.Ty.F64 {
+            t2 ← true
+        }
+        case types.Ty.U64 {
+            t2 ← true
+        }
+        default {
+            t2 ← false
+        }
+    }
+
+    for ∞ {
+        if ¬ (t2) {
+            t0 ← "b32"
+            break
+        }
+        else {
+        }
+
+        t0 ← "b64"
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn expand_instruction_call__cb_104(list<types.Value> cb1_c0, types.Tuple1_radix_kir_math_types_V tupled_args) → types.Ty {
+    mut types.Ty t0
+    mut radix_kir_math_types.V v
+    mut u64 t4 ← 0
+    mut u32 t5 ← 0
+    v ← tupled_args.f0
+    t5 ← v.f0
+    t4 ← (t5) ↦ wrapping<u64>
+    t0 ← cb1_c0[(t4) ↦ int ⊥ 0].ty
+    return t0
+}
+
+@ public
+fn instruction(radix_kir_math_types.Prog prog, u64 l_index, list<types.Value> regs, types.Value out) → string {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut string t0 ← ""
+    mut types.Ty l_ty
+    mut string o ← ""
+    mut string sfx ← ""
+    mut types.Ty t13
+    mut radix_kir_math_types.Op t14
+    mut u64 t16 ← 0
+    mut u64 l_bits ← 0
+    mut string t19 ← ""
+    mut types.Tuple2_string_string l_args
+    mut string t22 ← ""
+    mut string t23 ← ""
+    mut f32 t24 ← 0.0
+    mut u32 t25 ← 0
+    mut u64 t26 ← 0
+    mut string t27 ← ""
+    mut string t37 ← ""
+    mut types.Tuple2_string_string l_args_3
+    mut string t40 ← ""
+    mut string t41 ← ""
+    mut f64 t42 ← 0.0
+    mut u64 t43 ← 0
+    mut string t44 ← ""
+    mut u64 l_bits_2 ← 0
+    mut string t55 ← ""
+    mut types.Tuple2_string_u64 l_args_5
+    mut string t58 ← ""
+    mut string t69 ← ""
+    mut types.Tuple2_i32_string l_args_7
+    mut i32 t73 ← 0
+    mut u32 t74 ← 0
+    mut u64 t75 ← 0
+    mut string t76 ← ""
+    mut string t86 ← ""
+    mut types.Tuple2_u32_string l_args_9
+    mut u32 t90 ← 0
+    mut u64 t91 ← 0
+    mut string t92 ← ""
+    mut radix_kir_math_types.V a
+    mut radix_kir_math_types.V b
+    mut bool t106 ← false
+    mut types.Ty t107
+    mut string t108 ← ""
+    mut types.Tuple4_string_string_string_string l_args_11
+    mut string t111 ← ""
+    mut string t112 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t114
+    mut radix_kir_math_types.V t115
+    mut string t116 ← ""
+    mut string t117 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t119
+    mut radix_kir_math_types.V t120
+    mut string t121 ← ""
+    mut string t122 ← ""
+    mut radix_kir_math_types.V a_3
+    mut radix_kir_math_types.V b_3
+    mut bool t140 ← false
+    mut types.Ty t141
+    mut string t142 ← ""
+    mut types.Tuple4_string_string_string_string l_args_13
+    mut string t145 ← ""
+    mut string t146 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t148
+    mut radix_kir_math_types.V t149
+    mut string t150 ← ""
+    mut string t151 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t153
+    mut radix_kir_math_types.V t154
+    mut string t155 ← ""
+    mut string t156 ← ""
+    mut radix_kir_math_types.V a_5
+    mut radix_kir_math_types.V b_5
+    mut string t172 ← ""
+    mut types.Tuple4_string_string_string_string l_args_15
+    mut string t175 ← ""
+    mut string t176 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t178
+    mut radix_kir_math_types.V t179
+    mut string t180 ← ""
+    mut string t181 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t183
+    mut radix_kir_math_types.V t184
+    mut string t185 ← ""
+    mut string t186 ← ""
+    mut radix_kir_math_types.V a_6
+    mut radix_kir_math_types.V b_6
+    mut string t202 ← ""
+    mut types.Tuple4_string_string_string_string l_args_17
+    mut string t205 ← ""
+    mut string t206 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t208
+    mut radix_kir_math_types.V t209
+    mut string t210 ← ""
+    mut string t211 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t213
+    mut radix_kir_math_types.V t214
+    mut string t215 ← ""
+    mut string t216 ← ""
+    mut radix_kir_math_types.V a_7
+    mut radix_kir_math_types.V b_7
+    mut string t232 ← ""
+    mut types.Tuple4_string_string_string_string l_args_19
+    mut string t235 ← ""
+    mut string t236 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t238
+    mut radix_kir_math_types.V t239
+    mut string t240 ← ""
+    mut string t241 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t243
+    mut radix_kir_math_types.V t244
+    mut string t245 ← ""
+    mut string t246 ← ""
+    mut radix_kir_math_types.V a_8
+    mut radix_kir_math_types.V b_8
+    mut string t262 ← ""
+    mut types.Tuple4_string_string_string_string l_args_21
+    mut string t265 ← ""
+    mut string t266 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t268
+    mut radix_kir_math_types.V t269
+    mut string t270 ← ""
+    mut string t271 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t273
+    mut radix_kir_math_types.V t274
+    mut string t275 ← ""
+    mut string t276 ← ""
+    mut radix_kir_math_types.V a_9
+    mut radix_kir_math_types.V b_9
+    mut radix_kir_math_types.V c
+    mut string t293 ← ""
+    mut types.Tuple5_string_string_string_string_string l_args_23
+    mut string t296 ← ""
+    mut string t297 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t299
+    mut radix_kir_math_types.V t300
+    mut string t301 ← ""
+    mut string t302 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t304
+    mut radix_kir_math_types.V t305
+    mut string t306 ← ""
+    mut string t307 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t309
+    mut radix_kir_math_types.V t310
+    mut string t311 ← ""
+    mut string t312 ← ""
+    mut radix_kir_math_types.V a_10
+    mut string t329 ← ""
+    mut types.Tuple3_string_string_string l_args_25
+    mut string t332 ← ""
+    mut string t333 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t335
+    mut radix_kir_math_types.V t336
+    mut string t337 ← ""
+    mut string t338 ← ""
+    mut radix_kir_math_types.V a_11
+    mut string t351 ← ""
+    mut types.Tuple3_string_string_string l_args_27
+    mut string t354 ← ""
+    mut string t355 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t357
+    mut radix_kir_math_types.V t358
+    mut string t359 ← ""
+    mut string t360 ← ""
+    mut radix_kir_math_types.V a_12
+    mut string t373 ← ""
+    mut types.Tuple3_string_string_string l_args_29
+    mut string t376 ← ""
+    mut string t377 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t379
+    mut radix_kir_math_types.V t380
+    mut string t381 ← ""
+    mut string t382 ← ""
+    mut radix_kir_math_types.V a_13
+    mut string t395 ← ""
+    mut types.Tuple3_string_string_string l_args_31
+    mut string t398 ← ""
+    mut string t399 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t401
+    mut radix_kir_math_types.V t402
+    mut string t403 ← ""
+    mut string t404 ← ""
+    mut radix_kir_math_types.V a_14
+    mut radix_kir_math_types.V b_10
+    mut string t418 ← ""
+    mut types.Tuple4_string_string_string_string l_args_33
+    mut string t421 ← ""
+    mut string t422 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t424
+    mut radix_kir_math_types.V t425
+    mut string t426 ← ""
+    mut string t427 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t429
+    mut radix_kir_math_types.V t430
+    mut string t431 ← ""
+    mut string t432 ← ""
+    mut radix_kir_math_types.V a_15
+    mut radix_kir_math_types.V b_11
+    mut string t448 ← ""
+    mut types.Tuple4_string_string_string_string l_args_35
+    mut string t451 ← ""
+    mut string t452 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t454
+    mut radix_kir_math_types.V t455
+    mut string t456 ← ""
+    mut string t457 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t459
+    mut radix_kir_math_types.V t460
+    mut string t461 ← ""
+    mut string t462 ← ""
+    mut radix_kir_math_types.V a_16
+    mut radix_kir_math_types.V b_12
+    mut bool t480 ← false
+    mut string t483 ← ""
+    mut types.Tuple3_string_string_string l_args_37
+    mut string t486 ← ""
+    mut string t487 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t489
+    mut radix_kir_math_types.V t490
+    mut string t491 ← ""
+    mut string t492 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t494
+    mut radix_kir_math_types.V t495
+    mut string t496 ← ""
+    mut radix_kir_math_types.V a_18
+    mut radix_kir_math_types.V b_14
+    mut bool t512 ← false
+    mut string t515 ← ""
+    mut types.Tuple3_string_string_string l_args_39
+    mut string t518 ← ""
+    mut string t519 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t521
+    mut radix_kir_math_types.V t522
+    mut string t523 ← ""
+    mut string t524 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t526
+    mut radix_kir_math_types.V t527
+    mut string t528 ← ""
+    mut radix_kir_math_types.V a_20
+    mut radix_kir_math_types.V b_16
+    mut bool t544 ← false
+    mut string t547 ← ""
+    mut types.Tuple3_string_string_string l_args_41
+    mut string t550 ← ""
+    mut string t551 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t553
+    mut radix_kir_math_types.V t554
+    mut string t555 ← ""
+    mut string t556 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t558
+    mut radix_kir_math_types.V t559
+    mut string t560 ← ""
+    mut radix_kir_math_types.V a_22
+    mut radix_kir_math_types.V b_18
+    mut string t574 ← ""
+    mut types.Tuple4_string_string_string_string l_args_43
+    mut string t577 ← ""
+    mut string t578 ← ""
+    mut types.Ty t579
+    mut string t580 ← ""
+    mut string t581 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t583
+    mut radix_kir_math_types.V t584
+    mut string t585 ← ""
+    mut string t586 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t588
+    mut radix_kir_math_types.V t589
+    mut string t590 ← ""
+    mut radix_kir_math_types.V a_23
+    mut radix_kir_math_types.V b_19
+    mut string t606 ← ""
+    mut types.Tuple4_string_string_string_string l_args_45
+    mut string t609 ← ""
+    mut string t610 ← ""
+    mut types.Ty t611
+    mut string t612 ← ""
+    mut string t613 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t615
+    mut radix_kir_math_types.V t616
+    mut string t617 ← ""
+    mut string t618 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t620
+    mut radix_kir_math_types.V t621
+    mut string t622 ← ""
+    mut radix_kir_math_types.V a_24
+    mut radix_kir_math_types.V b_20
+    mut string t638 ← ""
+    mut types.Tuple4_string_string_string_string l_args_47
+    mut string t641 ← ""
+    mut string t642 ← ""
+    mut types.Ty t643
+    mut string t644 ← ""
+    mut string t645 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t647
+    mut radix_kir_math_types.V t648
+    mut string t649 ← ""
+    mut string t650 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t652
+    mut radix_kir_math_types.V t653
+    mut string t654 ← ""
+    mut radix_kir_math_types.V a_25
+    mut bool t670 ← false
+    mut string t673 ← ""
+    mut types.Tuple2_string_string l_args_49
+    mut string t676 ← ""
+    mut string t677 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t679
+    mut radix_kir_math_types.V t680
+    mut string t681 ← ""
+    mut radix_kir_math_types.V a_27
+    mut string t692 ← ""
+    mut types.Tuple3_string_string_string l_args_51
+    mut string t695 ← ""
+    mut string t696 ← ""
+    mut types.Ty t697
+    mut string t698 ← ""
+    mut string t699 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t701
+    mut radix_kir_math_types.V t702
+    mut string t703 ← ""
+    mut radix_kir_math_types.V a_28
+    mut radix_kir_math_types.V n
+    mut string t717 ← ""
+    mut types.Tuple4_string_string_string_string l_args_53
+    mut string t720 ← ""
+    mut string t721 ← ""
+    mut types.Ty t722
+    mut string t723 ← ""
+    mut string t724 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t726
+    mut radix_kir_math_types.V t727
+    mut string t728 ← ""
+    mut string t729 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t731
+    mut radix_kir_math_types.V t732
+    mut string t733 ← ""
+    mut radix_kir_math_types.V a_29
+    mut radix_kir_math_types.V n_2
+    mut string t749 ← ""
+    mut types.Tuple4_string_string_string_string l_args_55
+    mut string t752 ← ""
+    mut string t753 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t755
+    mut radix_kir_math_types.V t756
+    mut string t757 ← ""
+    mut string t758 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t760
+    mut radix_kir_math_types.V t761
+    mut string t762 ← ""
+    mut string t763 ← ""
+    mut radix_kir_math_types.Cmp op
+    mut radix_kir_math_types.V a_30
+    mut radix_kir_math_types.V b_21
+    mut types.Ty a_ty
+    mut types.Tuple1_radix_kir_math_types_V t782
+    mut radix_kir_math_types.V t783
+    mut string l_name ← ""
+    mut types.Tuple2_radix_kir_math_types_Cmp_bool t785
+    mut radix_kir_math_types.Cmp t786
+    mut bool t787 ← false
+    mut types.Ty t788
+    mut string t789 ← ""
+    mut string t790 ← ""
+    mut string t791 ← ""
+    mut string t792 ← ""
+    mut string t793 ← ""
+    mut string t794 ← ""
+    mut string t795 ← ""
+    mut types.Tuple5_string_string_string_string_string l_args_57
+    mut string t798 ← ""
+    mut string t799 ← ""
+    mut types.Ty t800
+    mut string t801 ← ""
+    mut string t802 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t804
+    mut radix_kir_math_types.V t805
+    mut string t806 ← ""
+    mut string t807 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t809
+    mut radix_kir_math_types.V t810
+    mut string t811 ← ""
+    mut string t812 ← ""
+    mut radix_kir_math_types.V c_2
+    mut radix_kir_math_types.V a_31
+    mut radix_kir_math_types.V b_22
+    mut bool t834 ← false
+    mut string t837 ← ""
+    mut types.Tuple4_string_string_string_string l_args_59
+    mut string t840 ← ""
+    mut string t841 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t843
+    mut radix_kir_math_types.V t844
+    mut string t845 ← ""
+    mut string t846 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t848
+    mut radix_kir_math_types.V t849
+    mut string t850 ← ""
+    mut string t851 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t853
+    mut radix_kir_math_types.V t854
+    mut string t855 ← ""
+    mut radix_kir_math_types.V c_4
+    mut radix_kir_math_types.V a_33
+    mut radix_kir_math_types.V b_24
+    mut string t872 ← ""
+    mut types.Tuple5_string_string_string_string_string l_args_61
+    mut string t875 ← ""
+    mut string t876 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t878
+    mut radix_kir_math_types.V t879
+    mut string t880 ← ""
+    mut string t881 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t883
+    mut radix_kir_math_types.V t884
+    mut string t885 ← ""
+    mut string t886 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t888
+    mut radix_kir_math_types.V t889
+    mut string t890 ← ""
+    mut string t891 ← ""
+    mut radix_kir_math_types.V a_34
+    mut types.Ty l_from
+    mut types.Tuple1_radix_kir_math_types_V t910
+    mut radix_kir_math_types.V t911
+    mut types.Tuple2_Ty_Ty t912
+    mut types.Ty t913
+    mut types.Ty t914
+    mut string t915 ← ""
+    mut types.Tuple3_string_string_string l_args_63
+    mut string t918 ← ""
+    mut string t919 ← ""
+    mut types.Ty t920
+    mut string t921 ← ""
+    mut string t922 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t924
+    mut radix_kir_math_types.V t925
+    mut string t926 ← ""
+    mut string t938 ← ""
+    mut types.Tuple2_string_string l_args_65
+    mut string t941 ← ""
+    mut string t942 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t944
+    mut radix_kir_math_types.V t945
+    mut string t946 ← ""
+    mut string t956 ← ""
+    mut types.Tuple2_string_string l_args_67
+    mut string t959 ← ""
+    mut string t960 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t962
+    mut radix_kir_math_types.V t963
+    mut string t964 ← ""
+    mut string t974 ← ""
+    mut types.Tuple2_string_string l_args_69
+    mut string t977 ← ""
+    mut string t978 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t980
+    mut radix_kir_math_types.V t981
+    mut string t982 ← ""
+    mut string t992 ← ""
+    mut types.Tuple2_string_string l_args_71
+    mut string t995 ← ""
+    mut string t996 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t998
+    mut radix_kir_math_types.V t999
+    mut string t1000 ← ""
+    mut string t1010 ← ""
+    mut types.Tuple2_string_string l_args_73
+    mut string t1013 ← ""
+    mut string t1014 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t1016
+    mut radix_kir_math_types.V t1017
+    mut string t1018 ← ""
+    mut string t1028 ← ""
+    mut types.Tuple2_string_string l_args_75
+    mut string t1031 ← ""
+    mut string t1032 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t1034
+    mut radix_kir_math_types.V t1035
+    mut string t1036 ← ""
+    mut string t1046 ← ""
+    mut types.Tuple2_string_string l_args_77
+    mut string t1049 ← ""
+    mut string t1050 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t1052
+    mut radix_kir_math_types.V t1053
+    mut string t1054 ← ""
+    mut string t1064 ← ""
+    mut types.Tuple2_string_string l_args_79
+    mut string t1067 ← ""
+    mut string t1068 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t1070
+    mut radix_kir_math_types.V t1071
+    mut string t1072 ← ""
+    mut types.Ty l_from_2
+    mut types.Ty to
+    mut radix_kir_math_types.V a_35
+    mut string t1098 ← ""
+    mut types.Tuple3_string_string_string l_args_83
+    mut string t1101 ← ""
+    mut string t1102 ← ""
+    mut types.Ty t1103
+    mut string t1104 ← ""
+    mut string t1105 ← ""
+    mut types.Tuple1_radix_kir_math_types_V t1107
+    mut radix_kir_math_types.V t1108
+    mut string t1109 ← ""
+    mut types.Ty t1122
+    mut types.Ty t1123
+    mut types.Ty t1124
+    mut types.Ty t1125
+    mut types.Ty t1126
+    mut string t1146 ← ""
+    l_ty ← out.ty
+    o ← out.reg
+    t13 ← l_ty
+    sfx ← types_ops.suffix(t13)
+    t16 ← l_index
+    t14 ← prog.ops[(t16) ↦ int ⊥ 0]
+
+    for ∞ {
+        for ∞ {
+            match t14 {
+                case radix_kir_math_types.Op.Input let v3_0_0 {
+                }
+                case radix_kir_math_types.Op.ConstFloat let v3_1_0 {
+                    for ∞ {
+                        l_bits ← v3_1_0
+
+                        match l_ty {
+                            case types.Ty.F32 {
+                                t26 ← l_bits
+                                t25 ← (t26) ↦ wrapping<u32>
+                                t24 ← (((t25) ↦ u32) ↦ b32) ↦ f32
+                                t23 ← types_ops.float_literal(t24)
+                                t22 ← t23
+                                t27 ← o
+                                l_args ← types.Tuple2_string_string { f0 ← t22, f1 ← t27 }
+                                t19 ← "mov.f32 §, §;"(l_args.f1, l_args.f0)
+                                t0 ← t19
+                                break
+                                __cf_brk ← true
+                                __cf_lvl ← 1
+                                break
+                            }
+                            default {
+                                t43 ← l_bits
+                                t42 ← (((t43) ↦ u64) ↦ b64) ↦ f64
+                                t41 ← types_ops.double_literal(t42)
+                                t40 ← t41
+                                t44 ← o
+                                l_args_3 ← types.Tuple2_string_string { f0 ← t40, f1 ← t44 }
+                                t37 ← "mov.f64 §, §;"(l_args_3.f1, l_args_3.f0)
+                                t0 ← t37
+                                break
+                                __cf_brk ← true
+                                __cf_lvl ← 1
+                                break
+                            }
+                        }
+
+                        break
+                    }
+
+                    if __cf_brk {
+                        if __cf_lvl ≡ 0 {
+                            __cf_brk ← false
+                            break
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if __cf_cont {
+                        if __cf_lvl ≡ 0 {
+                            __cf_cont ← false
+                            continue
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    break
+                }
+                case radix_kir_math_types.Op.ConstInt let v3_2_0 {
+                    l_bits_2 ← v3_2_0
+
+                    match l_ty {
+                        case types.Ty.I32 {
+                            t75 ← l_bits_2
+                            t74 ← (t75) ↦ wrapping<u32>
+                            t73 ← ((t74) ↦ b32) ↦ i32
+                            t76 ← o
+                            l_args_7 ← types.Tuple2_i32_string { f0 ← t73, f1 ← t76 }
+                            t69 ← "mov.s32 §, §;"(l_args_7.f1, l_args_7.f0)
+                            t0 ← t69
+                        }
+                        case types.Ty.U64 {
+                            t58 ← o
+                            l_args_5 ← types.Tuple2_string_u64 { f0 ← t58, f1 ← l_bits_2 }
+                            t55 ← "mov.u64 §, §;"(l_args_5.f0, l_args_5.f1)
+                            t0 ← t55
+                        }
+                        default {
+                            t91 ← l_bits_2
+                            t90 ← (t91) ↦ wrapping<u32>
+                            t92 ← o
+                            l_args_9 ← types.Tuple2_u32_string { f0 ← t90, f1 ← t92 }
+                            t86 ← "mov.u32 §, §;"(l_args_9.f1, l_args_9.f0)
+                            t0 ← t86
+                        }
+                    }
+
+                    break
+                }
+                case radix_kir_math_types.Op.Add let v3_3_0, v3_3_1 {
+                    t107 ← l_ty
+                    t106 ← types_ops.is_float(t107)
+
+                    if ¬ (t106) {
+                        a_5 ← v3_3_0
+                        b_5 ← v3_3_1
+                        t179 ← a_5
+                        t178 ← types.Tuple1_radix_kir_math_types_V { f0 ← t179 }
+                        t176 ← instruction_call__cb_103(regs, t178)
+                        t175 ← t176
+                        t184 ← b_5
+                        t183 ← types.Tuple1_radix_kir_math_types_V { f0 ← t184 }
+                        t181 ← instruction_call__cb_103(regs, t183)
+                        t180 ← t181
+                        t185 ← sfx
+                        t186 ← o
+                        l_args_15 ← types.Tuple4_string_string_string_string { f0 ← t175, f1 ← t180, f2 ← t185, f3 ← t186 }
+                        t172 ← "add.§ §, §, §;"(l_args_15.f2, l_args_15.f3, l_args_15.f0, l_args_15.f1)
+                        t0 ← t172
+                        break
+                    }
+                    else {
+                    }
+
+                    a ← v3_3_0
+                    b ← v3_3_1
+                    t115 ← a
+                    t114 ← types.Tuple1_radix_kir_math_types_V { f0 ← t115 }
+                    t112 ← instruction_call__cb_103(regs, t114)
+                    t111 ← t112
+                    t120 ← b
+                    t119 ← types.Tuple1_radix_kir_math_types_V { f0 ← t120 }
+                    t117 ← instruction_call__cb_103(regs, t119)
+                    t116 ← t117
+                    t121 ← sfx
+                    t122 ← o
+                    l_args_11 ← types.Tuple4_string_string_string_string { f0 ← t111, f1 ← t116, f2 ← t121, f3 ← t122 }
+                    t108 ← "add.rn.§ §, §, §;"(l_args_11.f2, l_args_11.f3, l_args_11.f0, l_args_11.f1)
+                    t0 ← t108
+                    break
+                }
+                case radix_kir_math_types.Op.Sub let v3_4_0, v3_4_1 {
+                    t141 ← l_ty
+                    t140 ← types_ops.is_float(t141)
+
+                    if ¬ (t140) {
+                        a_6 ← v3_4_0
+                        b_6 ← v3_4_1
+                        t209 ← a_6
+                        t208 ← types.Tuple1_radix_kir_math_types_V { f0 ← t209 }
+                        t206 ← instruction_call__cb_103(regs, t208)
+                        t205 ← t206
+                        t214 ← b_6
+                        t213 ← types.Tuple1_radix_kir_math_types_V { f0 ← t214 }
+                        t211 ← instruction_call__cb_103(regs, t213)
+                        t210 ← t211
+                        t215 ← sfx
+                        t216 ← o
+                        l_args_17 ← types.Tuple4_string_string_string_string { f0 ← t205, f1 ← t210, f2 ← t215, f3 ← t216 }
+                        t202 ← "sub.§ §, §, §;"(l_args_17.f2, l_args_17.f3, l_args_17.f0, l_args_17.f1)
+                        t0 ← t202
+                        break
+                    }
+                    else {
+                    }
+
+                    a_3 ← v3_4_0
+                    b_3 ← v3_4_1
+                    t149 ← a_3
+                    t148 ← types.Tuple1_radix_kir_math_types_V { f0 ← t149 }
+                    t146 ← instruction_call__cb_103(regs, t148)
+                    t145 ← t146
+                    t154 ← b_3
+                    t153 ← types.Tuple1_radix_kir_math_types_V { f0 ← t154 }
+                    t151 ← instruction_call__cb_103(regs, t153)
+                    t150 ← t151
+                    t155 ← sfx
+                    t156 ← o
+                    l_args_13 ← types.Tuple4_string_string_string_string { f0 ← t145, f1 ← t150, f2 ← t155, f3 ← t156 }
+                    t142 ← "sub.rn.§ §, §, §;"(l_args_13.f2, l_args_13.f3, l_args_13.f0, l_args_13.f1)
+                    t0 ← t142
+                    break
+                }
+                case radix_kir_math_types.Op.Mul let v3_5_0, v3_5_1 {
+                    a_7 ← v3_5_0
+                    b_7 ← v3_5_1
+                    t239 ← a_7
+                    t238 ← types.Tuple1_radix_kir_math_types_V { f0 ← t239 }
+                    t236 ← instruction_call__cb_103(regs, t238)
+                    t235 ← t236
+                    t244 ← b_7
+                    t243 ← types.Tuple1_radix_kir_math_types_V { f0 ← t244 }
+                    t241 ← instruction_call__cb_103(regs, t243)
+                    t240 ← t241
+                    t245 ← sfx
+                    t246 ← o
+                    l_args_19 ← types.Tuple4_string_string_string_string { f0 ← t235, f1 ← t240, f2 ← t245, f3 ← t246 }
+                    t232 ← "mul.rn.§ §, §, §;"(l_args_19.f2, l_args_19.f3, l_args_19.f0, l_args_19.f1)
+                    t0 ← t232
+                    break
+                }
+                case radix_kir_math_types.Op.Div let v3_6_0, v3_6_1 {
+                    a_8 ← v3_6_0
+                    b_8 ← v3_6_1
+                    t269 ← a_8
+                    t268 ← types.Tuple1_radix_kir_math_types_V { f0 ← t269 }
+                    t266 ← instruction_call__cb_103(regs, t268)
+                    t265 ← t266
+                    t274 ← b_8
+                    t273 ← types.Tuple1_radix_kir_math_types_V { f0 ← t274 }
+                    t271 ← instruction_call__cb_103(regs, t273)
+                    t270 ← t271
+                    t275 ← sfx
+                    t276 ← o
+                    l_args_21 ← types.Tuple4_string_string_string_string { f0 ← t265, f1 ← t270, f2 ← t275, f3 ← t276 }
+                    t262 ← "div.rn.§ §, §, §;"(l_args_21.f2, l_args_21.f3, l_args_21.f0, l_args_21.f1)
+                    t0 ← t262
+                    break
+                }
+                case radix_kir_math_types.Op.Fma let v3_7_0, v3_7_1, v3_7_2 {
+                    a_9 ← v3_7_0
+                    b_9 ← v3_7_1
+                    c ← v3_7_2
+                    t300 ← a_9
+                    t299 ← types.Tuple1_radix_kir_math_types_V { f0 ← t300 }
+                    t297 ← instruction_call__cb_103(regs, t299)
+                    t296 ← t297
+                    t305 ← b_9
+                    t304 ← types.Tuple1_radix_kir_math_types_V { f0 ← t305 }
+                    t302 ← instruction_call__cb_103(regs, t304)
+                    t301 ← t302
+                    t310 ← c
+                    t309 ← types.Tuple1_radix_kir_math_types_V { f0 ← t310 }
+                    t307 ← instruction_call__cb_103(regs, t309)
+                    t306 ← t307
+                    t311 ← sfx
+                    t312 ← o
+                    l_args_23 ← types.Tuple5_string_string_string_string_string { f0 ← t296, f1 ← t301, f2 ← t306, f3 ← t311, f4 ← t312 }
+                    t293 ← "fma.rn.§ §, §, §, §;"(l_args_23.f3, l_args_23.f4, l_args_23.f0, l_args_23.f1, l_args_23.f2)
+                    t0 ← t293
+                    break
+                }
+                case radix_kir_math_types.Op.Neg let v3_8_0 {
+                    a_10 ← v3_8_0
+                    t336 ← a_10
+                    t335 ← types.Tuple1_radix_kir_math_types_V { f0 ← t336 }
+                    t333 ← instruction_call__cb_103(regs, t335)
+                    t332 ← t333
+                    t337 ← sfx
+                    t338 ← o
+                    l_args_25 ← types.Tuple3_string_string_string { f0 ← t332, f1 ← t337, f2 ← t338 }
+                    t329 ← "neg.§ §, §;"(l_args_25.f1, l_args_25.f2, l_args_25.f0)
+                    t0 ← t329
+                    break
+                }
+                case radix_kir_math_types.Op.Abs let v3_9_0 {
+                    a_11 ← v3_9_0
+                    t358 ← a_11
+                    t357 ← types.Tuple1_radix_kir_math_types_V { f0 ← t358 }
+                    t355 ← instruction_call__cb_103(regs, t357)
+                    t354 ← t355
+                    t359 ← sfx
+                    t360 ← o
+                    l_args_27 ← types.Tuple3_string_string_string { f0 ← t354, f1 ← t359, f2 ← t360 }
+                    t351 ← "abs.§ §, §;"(l_args_27.f1, l_args_27.f2, l_args_27.f0)
+                    t0 ← t351
+                    break
+                }
+                case radix_kir_math_types.Op.Sqrt let v3_10_0 {
+                    a_12 ← v3_10_0
+                    t380 ← a_12
+                    t379 ← types.Tuple1_radix_kir_math_types_V { f0 ← t380 }
+                    t377 ← instruction_call__cb_103(regs, t379)
+                    t376 ← t377
+                    t381 ← sfx
+                    t382 ← o
+                    l_args_29 ← types.Tuple3_string_string_string { f0 ← t376, f1 ← t381, f2 ← t382 }
+                    t373 ← "sqrt.rn.§ §, §;"(l_args_29.f1, l_args_29.f2, l_args_29.f0)
+                    t0 ← t373
+                    break
+                }
+                case radix_kir_math_types.Op.RoundEven let v3_11_0 {
+                    a_13 ← v3_11_0
+                    t402 ← a_13
+                    t401 ← types.Tuple1_radix_kir_math_types_V { f0 ← t402 }
+                    t399 ← instruction_call__cb_103(regs, t401)
+                    t398 ← t399
+                    t403 ← sfx
+                    t404 ← o
+                    l_args_31 ← types.Tuple3_string_string_string { f0 ← t398, f1 ← t403, f2 ← t404 }
+                    t395 ← "cvt.rni.§.§ §, §;"(l_args_31.f1, l_args_31.f1, l_args_31.f2, l_args_31.f0)
+                    t0 ← t395
+                    break
+                }
+                case radix_kir_math_types.Op.MulLo let v3_12_0, v3_12_1 {
+                    a_14 ← v3_12_0
+                    b_10 ← v3_12_1
+                    t425 ← a_14
+                    t424 ← types.Tuple1_radix_kir_math_types_V { f0 ← t425 }
+                    t422 ← instruction_call__cb_103(regs, t424)
+                    t421 ← t422
+                    t430 ← b_10
+                    t429 ← types.Tuple1_radix_kir_math_types_V { f0 ← t430 }
+                    t427 ← instruction_call__cb_103(regs, t429)
+                    t426 ← t427
+                    t431 ← sfx
+                    t432 ← o
+                    l_args_33 ← types.Tuple4_string_string_string_string { f0 ← t421, f1 ← t426, f2 ← t431, f3 ← t432 }
+                    t418 ← "mul.lo.§ §, §, §;"(l_args_33.f2, l_args_33.f3, l_args_33.f0, l_args_33.f1)
+                    t0 ← t418
+                    break
+                }
+                case radix_kir_math_types.Op.MulHi let v3_13_0, v3_13_1 {
+                    a_15 ← v3_13_0
+                    b_11 ← v3_13_1
+                    t455 ← a_15
+                    t454 ← types.Tuple1_radix_kir_math_types_V { f0 ← t455 }
+                    t452 ← instruction_call__cb_103(regs, t454)
+                    t451 ← t452
+                    t460 ← b_11
+                    t459 ← types.Tuple1_radix_kir_math_types_V { f0 ← t460 }
+                    t457 ← instruction_call__cb_103(regs, t459)
+                    t456 ← t457
+                    t461 ← sfx
+                    t462 ← o
+                    l_args_35 ← types.Tuple4_string_string_string_string { f0 ← t451, f1 ← t456, f2 ← t461, f3 ← t462 }
+                    t448 ← "mul.hi.§ §, §, §;"(l_args_35.f2, l_args_35.f3, l_args_35.f0, l_args_35.f1)
+                    t0 ← t448
+                    break
+                }
+                case radix_kir_math_types.Op.And let v3_14_0, v3_14_1 {
+                    t1126 ← types.expand_instruction_Builtin()
+                    t480 ← ((l_ty) ≡ (t1126))
+
+                    if ¬ (t480) {
+                        a_22 ← v3_14_0
+                        b_18 ← v3_14_1
+                        t579 ← l_ty
+                        t578 ← fn_bits(t579)
+                        t577 ← t578
+                        t584 ← a_22
+                        t583 ← types.Tuple1_radix_kir_math_types_V { f0 ← t584 }
+                        t581 ← instruction_call__cb_103(regs, t583)
+                        t580 ← t581
+                        t589 ← b_18
+                        t588 ← types.Tuple1_radix_kir_math_types_V { f0 ← t589 }
+                        t586 ← instruction_call__cb_103(regs, t588)
+                        t585 ← t586
+                        t590 ← o
+                        l_args_43 ← types.Tuple4_string_string_string_string { f0 ← t577, f1 ← t580, f2 ← t585, f3 ← t590 }
+                        t574 ← "and.§ §, §, §;"(l_args_43.f0, l_args_43.f3, l_args_43.f1, l_args_43.f2)
+                        t0 ← t574
+                        break
+                    }
+                    else {
+                    }
+
+                    a_16 ← v3_14_0
+                    b_12 ← v3_14_1
+                    t490 ← a_16
+                    t489 ← types.Tuple1_radix_kir_math_types_V { f0 ← t490 }
+                    t487 ← instruction_call__cb_103(regs, t489)
+                    t486 ← t487
+                    t495 ← b_12
+                    t494 ← types.Tuple1_radix_kir_math_types_V { f0 ← t495 }
+                    t492 ← instruction_call__cb_103(regs, t494)
+                    t491 ← t492
+                    t496 ← o
+                    l_args_37 ← types.Tuple3_string_string_string { f0 ← t486, f1 ← t491, f2 ← t496 }
+                    t483 ← "and.pred §, §, §;"(l_args_37.f2, l_args_37.f0, l_args_37.f1)
+                    t0 ← t483
+                    break
+                }
+                case radix_kir_math_types.Op.Or let v3_15_0, v3_15_1 {
+                    t1125 ← types.Builtin_72()
+                    t512 ← ((l_ty) ≡ (t1125))
+
+                    if ¬ (t512) {
+                        a_23 ← v3_15_0
+                        b_19 ← v3_15_1
+                        t611 ← l_ty
+                        t610 ← fn_bits(t611)
+                        t609 ← t610
+                        t616 ← a_23
+                        t615 ← types.Tuple1_radix_kir_math_types_V { f0 ← t616 }
+                        t613 ← instruction_call__cb_103(regs, t615)
+                        t612 ← t613
+                        t621 ← b_19
+                        t620 ← types.Tuple1_radix_kir_math_types_V { f0 ← t621 }
+                        t618 ← instruction_call__cb_103(regs, t620)
+                        t617 ← t618
+                        t622 ← o
+                        l_args_45 ← types.Tuple4_string_string_string_string { f0 ← t609, f1 ← t612, f2 ← t617, f3 ← t622 }
+                        t606 ← "or.§ §, §, §;"(l_args_45.f0, l_args_45.f3, l_args_45.f1, l_args_45.f2)
+                        t0 ← t606
+                        break
+                    }
+                    else {
+                    }
+
+                    a_18 ← v3_15_0
+                    b_14 ← v3_15_1
+                    t522 ← a_18
+                    t521 ← types.Tuple1_radix_kir_math_types_V { f0 ← t522 }
+                    t519 ← instruction_call__cb_103(regs, t521)
+                    t518 ← t519
+                    t527 ← b_14
+                    t526 ← types.Tuple1_radix_kir_math_types_V { f0 ← t527 }
+                    t524 ← instruction_call__cb_103(regs, t526)
+                    t523 ← t524
+                    t528 ← o
+                    l_args_39 ← types.Tuple3_string_string_string { f0 ← t518, f1 ← t523, f2 ← t528 }
+                    t515 ← "or.pred §, §, §;"(l_args_39.f2, l_args_39.f0, l_args_39.f1)
+                    t0 ← t515
+                    break
+                }
+                case radix_kir_math_types.Op.Xor let v3_16_0, v3_16_1 {
+                    t1124 ← types.Builtin_73()
+                    t544 ← ((l_ty) ≡ (t1124))
+
+                    if ¬ (t544) {
+                        a_24 ← v3_16_0
+                        b_20 ← v3_16_1
+                        t643 ← l_ty
+                        t642 ← fn_bits(t643)
+                        t641 ← t642
+                        t648 ← a_24
+                        t647 ← types.Tuple1_radix_kir_math_types_V { f0 ← t648 }
+                        t645 ← instruction_call__cb_103(regs, t647)
+                        t644 ← t645
+                        t653 ← b_20
+                        t652 ← types.Tuple1_radix_kir_math_types_V { f0 ← t653 }
+                        t650 ← instruction_call__cb_103(regs, t652)
+                        t649 ← t650
+                        t654 ← o
+                        l_args_47 ← types.Tuple4_string_string_string_string { f0 ← t641, f1 ← t644, f2 ← t649, f3 ← t654 }
+                        t638 ← "xor.§ §, §, §;"(l_args_47.f0, l_args_47.f3, l_args_47.f1, l_args_47.f2)
+                        t0 ← t638
+                        break
+                    }
+                    else {
+                    }
+
+                    a_20 ← v3_16_0
+                    b_16 ← v3_16_1
+                    t554 ← a_20
+                    t553 ← types.Tuple1_radix_kir_math_types_V { f0 ← t554 }
+                    t551 ← instruction_call__cb_103(regs, t553)
+                    t550 ← t551
+                    t559 ← b_16
+                    t558 ← types.Tuple1_radix_kir_math_types_V { f0 ← t559 }
+                    t556 ← instruction_call__cb_103(regs, t558)
+                    t555 ← t556
+                    t560 ← o
+                    l_args_41 ← types.Tuple3_string_string_string { f0 ← t550, f1 ← t555, f2 ← t560 }
+                    t547 ← "xor.pred §, §, §;"(l_args_41.f2, l_args_41.f0, l_args_41.f1)
+                    t0 ← t547
+                    break
+                }
+                case radix_kir_math_types.Op.Not let v3_17_0 {
+                    t1123 ← types.Builtin_74()
+                    t670 ← ((l_ty) ≡ (t1123))
+
+                    if ¬ (t670) {
+                        a_27 ← v3_17_0
+                        t697 ← l_ty
+                        t696 ← fn_bits(t697)
+                        t695 ← t696
+                        t702 ← a_27
+                        t701 ← types.Tuple1_radix_kir_math_types_V { f0 ← t702 }
+                        t699 ← instruction_call__cb_103(regs, t701)
+                        t698 ← t699
+                        t703 ← o
+                        l_args_51 ← types.Tuple3_string_string_string { f0 ← t695, f1 ← t698, f2 ← t703 }
+                        t692 ← "not.§ §, §;"(l_args_51.f0, l_args_51.f2, l_args_51.f1)
+                        t0 ← t692
+                        break
+                    }
+                    else {
+                    }
+
+                    a_25 ← v3_17_0
+                    t680 ← a_25
+                    t679 ← types.Tuple1_radix_kir_math_types_V { f0 ← t680 }
+                    t677 ← instruction_call__cb_103(regs, t679)
+                    t676 ← t677
+                    t681 ← o
+                    l_args_49 ← types.Tuple2_string_string { f0 ← t676, f1 ← t681 }
+                    t673 ← "not.pred §, §;"(l_args_49.f1, l_args_49.f0)
+                    t0 ← t673
+                    break
+                }
+                case radix_kir_math_types.Op.Shl let v3_18_0, v3_18_1 {
+                    a_28 ← v3_18_0
+                    n ← v3_18_1
+                    t722 ← l_ty
+                    t721 ← fn_bits(t722)
+                    t720 ← t721
+                    t727 ← a_28
+                    t726 ← types.Tuple1_radix_kir_math_types_V { f0 ← t727 }
+                    t724 ← instruction_call__cb_103(regs, t726)
+                    t723 ← t724
+                    t732 ← n
+                    t731 ← types.Tuple1_radix_kir_math_types_V { f0 ← t732 }
+                    t729 ← instruction_call__cb_103(regs, t731)
+                    t728 ← t729
+                    t733 ← o
+                    l_args_53 ← types.Tuple4_string_string_string_string { f0 ← t720, f1 ← t723, f2 ← t728, f3 ← t733 }
+                    t717 ← "shl.§ §, §, §;"(l_args_53.f0, l_args_53.f3, l_args_53.f1, l_args_53.f2)
+                    t0 ← t717
+                    break
+                }
+                case radix_kir_math_types.Op.Shr let v3_19_0, v3_19_1 {
+                    a_29 ← v3_19_0
+                    n_2 ← v3_19_1
+                    t756 ← a_29
+                    t755 ← types.Tuple1_radix_kir_math_types_V { f0 ← t756 }
+                    t753 ← instruction_call__cb_103(regs, t755)
+                    t752 ← t753
+                    t761 ← n_2
+                    t760 ← types.Tuple1_radix_kir_math_types_V { f0 ← t761 }
+                    t758 ← instruction_call__cb_103(regs, t760)
+                    t757 ← t758
+                    t762 ← sfx
+                    t763 ← o
+                    l_args_55 ← types.Tuple4_string_string_string_string { f0 ← t752, f1 ← t757, f2 ← t762, f3 ← t763 }
+                    t749 ← "shr.§ §, §, §;"(l_args_55.f2, l_args_55.f3, l_args_55.f0, l_args_55.f1)
+                    t0 ← t749
+                    break
+                }
+                case radix_kir_math_types.Op.Cmp let v3_20_0, v3_20_1, v3_20_2 {
+                    op ← v3_20_0
+                    a_30 ← v3_20_1
+                    b_21 ← v3_20_2
+                    t783 ← a_30
+                    t782 ← types.Tuple1_radix_kir_math_types_V { f0 ← t783 }
+                    a_ty ← expand_instruction_call__cb_104(regs, t782)
+                    t786 ← op
+                    t788 ← a_ty
+                    t787 ← types_ops.is_float(t788)
+                    t785 ← types.Tuple2_radix_kir_math_types_Cmp_bool { f0 ← t786, f1 ← t787 }
+
+                    match t785.f0 {
+                        case radix_kir_math_types.Cmp.Eq {
+                            l_name ← "eq"
+                        }
+                        case radix_kir_math_types.Cmp.Ne {
+                            if ¬ (t785.f1) {
+                                t790 ← "ne"
+                                l_name ← t790
+                            }
+                            else {
+                                t789 ← "neu"
+                                l_name ← t789
+                            }
+                        }
+                        case radix_kir_math_types.Cmp.Lt {
+                            t791 ← "lt"
+                            l_name ← t791
+                        }
+                        case radix_kir_math_types.Cmp.Le {
+                            t792 ← "le"
+                            l_name ← t792
+                        }
+                        case radix_kir_math_types.Cmp.Gt {
+                            t793 ← "gt"
+                            l_name ← t793
+                        }
+                        case radix_kir_math_types.Cmp.Ge {
+                            t794 ← "ge"
+                            l_name ← t794
+                        }
+                    }
+
+                    t800 ← a_ty
+                    t799 ← types_ops.suffix(t800)
+                    t798 ← t799
+                    t805 ← a_30
+                    t804 ← types.Tuple1_radix_kir_math_types_V { f0 ← t805 }
+                    t802 ← instruction_call__cb_103(regs, t804)
+                    t801 ← t802
+                    t810 ← b_21
+                    t809 ← types.Tuple1_radix_kir_math_types_V { f0 ← t810 }
+                    t807 ← instruction_call__cb_103(regs, t809)
+                    t806 ← t807
+                    t811 ← l_name
+                    t812 ← o
+                    l_args_57 ← types.Tuple5_string_string_string_string_string { f0 ← t798, f1 ← t801, f2 ← t806, f3 ← t811, f4 ← t812 }
+                    t795 ← "setp.§.§ §, §, §;"(l_args_57.f3, l_args_57.f0, l_args_57.f4, l_args_57.f1, l_args_57.f2)
+                    t0 ← t795
+                    break
+                }
+                case radix_kir_math_types.Op.Select let v3_21_0, v3_21_1, v3_21_2 {
+                    t1122 ← types.Builtin_82()
+                    t834 ← ((l_ty) ≡ (t1122))
+
+                    if ¬ (t834) {
+                        c_4 ← v3_21_0
+                        a_33 ← v3_21_1
+                        b_24 ← v3_21_2
+                        t879 ← a_33
+                        t878 ← types.Tuple1_radix_kir_math_types_V { f0 ← t879 }
+                        t876 ← instruction_call__cb_103(regs, t878)
+                        t875 ← t876
+                        t884 ← b_24
+                        t883 ← types.Tuple1_radix_kir_math_types_V { f0 ← t884 }
+                        t881 ← instruction_call__cb_103(regs, t883)
+                        t880 ← t881
+                        t889 ← c_4
+                        t888 ← types.Tuple1_radix_kir_math_types_V { f0 ← t889 }
+                        t886 ← instruction_call__cb_103(regs, t888)
+                        t885 ← t886
+                        t890 ← sfx
+                        t891 ← o
+                        l_args_61 ← types.Tuple5_string_string_string_string_string { f0 ← t875, f1 ← t880, f2 ← t885, f3 ← t890, f4 ← t891 }
+                        t872 ← "selp.§ §, §, §, §;"(l_args_61.f3, l_args_61.f4, l_args_61.f0, l_args_61.f1, l_args_61.f2)
+                        t0 ← t872
+                        break
+                    }
+                    else {
+                    }
+
+                    c_2 ← v3_21_0
+                    a_31 ← v3_21_1
+                    b_22 ← v3_21_2
+                    t844 ← a_31
+                    t843 ← types.Tuple1_radix_kir_math_types_V { f0 ← t844 }
+                    t841 ← instruction_call__cb_103(regs, t843)
+                    t840 ← t841
+                    t849 ← b_22
+                    t848 ← types.Tuple1_radix_kir_math_types_V { f0 ← t849 }
+                    t846 ← instruction_call__cb_103(regs, t848)
+                    t845 ← t846
+                    t854 ← c_2
+                    t853 ← types.Tuple1_radix_kir_math_types_V { f0 ← t854 }
+                    t851 ← instruction_call__cb_103(regs, t853)
+                    t850 ← t851
+                    t855 ← o
+                    l_args_59 ← types.Tuple4_string_string_string_string { f0 ← t840, f1 ← t845, f2 ← t850, f3 ← t855 }
+                    t837 ← "xor.pred §, §, §;\nand.pred §, §, §;\nxor.pred §, §, §;"(l_args_59.f3, l_args_59.f0, l_args_59.f1, l_args_59.f3, l_args_59.f3, l_args_59.f2, l_args_59.f3, l_args_59.f3, l_args_59.f1)
+                    t0 ← t837
+                    break
+                }
+                case radix_kir_math_types.Op.Convert let v3_22_0, v3_22_1 {
+                    a_34 ← v3_22_0
+                    t911 ← a_34
+                    t910 ← types.Tuple1_radix_kir_math_types_V { f0 ← t911 }
+                    l_from ← expand_instruction_call__cb_104(regs, t910)
+
+                    for ∞ {
+                        t913 ← l_from
+                        t914 ← l_ty
+                        t912 ← types.Tuple2_Ty_Ty { f0 ← t913, f1 ← t914 }
+
+                        match t912.f1 {
+                            case types.Ty.F32 {
+                                match t912.f0 {
+                                    case types.Ty.F64 {
+                                        t1017 ← a_34
+                                        t1016 ← types.Tuple1_radix_kir_math_types_V { f0 ← t1017 }
+                                        t1014 ← instruction_call__cb_103(regs, t1016)
+                                        t1013 ← t1014
+                                        t1018 ← o
+                                        l_args_73 ← types.Tuple2_string_string { f0 ← t1013, f1 ← t1018 }
+                                        t1010 ← "cvt.rn.f32.f64 §, §;"(l_args_73.f1, l_args_73.f0)
+                                        t0 ← t1010
+                                        break
+                                    }
+                                    case types.Ty.I32 {
+                                        t945 ← a_34
+                                        t944 ← types.Tuple1_radix_kir_math_types_V { f0 ← t945 }
+                                        t942 ← instruction_call__cb_103(regs, t944)
+                                        t941 ← t942
+                                        t946 ← o
+                                        l_args_65 ← types.Tuple2_string_string { f0 ← t941, f1 ← t946 }
+                                        t938 ← "cvt.rn.f32.s32 §, §;"(l_args_65.f1, l_args_65.f0)
+                                        t0 ← t938
+                                        break
+                                    }
+                                    default {
+                                    }
+                                }
+                            }
+                            case types.Ty.F64 {
+                                match t912.f0 {
+                                    case types.Ty.F32 {
+                                        t999 ← a_34
+                                        t998 ← types.Tuple1_radix_kir_math_types_V { f0 ← t999 }
+                                        t996 ← instruction_call__cb_103(regs, t998)
+                                        t995 ← t996
+                                        t1000 ← o
+                                        l_args_71 ← types.Tuple2_string_string { f0 ← t995, f1 ← t1000 }
+                                        t992 ← "cvt.f64.f32 §, §;"(l_args_71.f1, l_args_71.f0)
+                                        t0 ← t992
+                                        break
+                                    }
+                                    case types.Ty.I32 {
+                                        t963 ← a_34
+                                        t962 ← types.Tuple1_radix_kir_math_types_V { f0 ← t963 }
+                                        t960 ← instruction_call__cb_103(regs, t962)
+                                        t959 ← t960
+                                        t964 ← o
+                                        l_args_67 ← types.Tuple2_string_string { f0 ← t959, f1 ← t964 }
+                                        t956 ← "cvt.rn.f64.s32 §, §;"(l_args_67.f1, l_args_67.f0)
+                                        t0 ← t956
+                                        break
+                                    }
+                                    case types.Ty.U32 {
+                                        t981 ← a_34
+                                        t980 ← types.Tuple1_radix_kir_math_types_V { f0 ← t981 }
+                                        t978 ← instruction_call__cb_103(regs, t980)
+                                        t977 ← t978
+                                        t982 ← o
+                                        l_args_69 ← types.Tuple2_string_string { f0 ← t977, f1 ← t982 }
+                                        t974 ← "cvt.rn.f64.u32 §, §;"(l_args_69.f1, l_args_69.f0)
+                                        t0 ← t974
+                                        break
+                                    }
+                                    default {
+                                    }
+                                }
+                            }
+                            case types.Ty.I32 {
+                                match t912.f0 {
+                                    case types.Ty.F32 {
+                                        t920 ← l_from
+                                        t919 ← types_ops.suffix(t920)
+                                        t918 ← t919
+                                        t925 ← a_34
+                                        t924 ← types.Tuple1_radix_kir_math_types_V { f0 ← t925 }
+                                        t922 ← instruction_call__cb_103(regs, t924)
+                                        t921 ← t922
+                                        t926 ← o
+                                        l_args_63 ← types.Tuple3_string_string_string { f0 ← t918, f1 ← t921, f2 ← t926 }
+                                        t915 ← "cvt.rni.s32.§ §, §;"(l_args_63.f0, l_args_63.f2, l_args_63.f1)
+                                        t0 ← t915
+                                        break
+                                    }
+                                    case types.Ty.F64 {
+                                        t920 ← l_from
+                                        t919 ← types_ops.suffix(t920)
+                                        t918 ← t919
+                                        t925 ← a_34
+                                        t924 ← types.Tuple1_radix_kir_math_types_V { f0 ← t925 }
+                                        t922 ← instruction_call__cb_103(regs, t924)
+                                        t921 ← t922
+                                        t926 ← o
+                                        l_args_63 ← types.Tuple3_string_string_string { f0 ← t918, f1 ← t921, f2 ← t926 }
+                                        t915 ← "cvt.rni.s32.§ §, §;"(l_args_63.f0, l_args_63.f2, l_args_63.f1)
+                                        t0 ← t915
+                                        break
+                                    }
+                                    default {
+                                    }
+                                }
+                            }
+                            case types.Ty.U64 {
+                                match t912.f0 {
+                                    case types.Ty.I32 {
+                                        t1053 ← a_34
+                                        t1052 ← types.Tuple1_radix_kir_math_types_V { f0 ← t1053 }
+                                        t1050 ← instruction_call__cb_103(regs, t1052)
+                                        t1049 ← t1050
+                                        t1054 ← o
+                                        l_args_77 ← types.Tuple2_string_string { f0 ← t1049, f1 ← t1054 }
+                                        t1046 ← "cvt.s64.s32 §, §;"(l_args_77.f1, l_args_77.f0)
+                                        t0 ← t1046
+                                        break
+                                    }
+                                    case types.Ty.U32 {
+                                        t1035 ← a_34
+                                        t1034 ← types.Tuple1_radix_kir_math_types_V { f0 ← t1035 }
+                                        t1032 ← instruction_call__cb_103(regs, t1034)
+                                        t1031 ← t1032
+                                        t1036 ← o
+                                        l_args_75 ← types.Tuple2_string_string { f0 ← t1031, f1 ← t1036 }
+                                        t1028 ← "cvt.u64.u32 §, §;"(l_args_75.f1, l_args_75.f0)
+                                        t0 ← t1028
+                                        break
+                                    }
+                                    default {
+                                    }
+                                }
+                            }
+                            default {
+                            }
+                        }
+
+                        for ∞ {
+                            match t912.f0 {
+                                case types.Ty.U64 {
+                                    match t912.f1 {
+                                        case types.Ty.I32 {
+                                        }
+                                        case types.Ty.U32 {
+                                        }
+                                        default {
+                                            break
+                                        }
+                                    }
+
+                                    t1071 ← a_34
+                                    t1070 ← types.Tuple1_radix_kir_math_types_V { f0 ← t1071 }
+                                    t1068 ← instruction_call__cb_103(regs, t1070)
+                                    t1067 ← t1068
+                                    t1072 ← o
+                                    l_args_79 ← types.Tuple2_string_string { f0 ← t1067, f1 ← t1072 }
+                                    t1064 ← "cvt.u32.u64 §, §;"(l_args_79.f1, l_args_79.f0)
+                                    t0 ← t1064
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                }
+                                default {
+                                }
+                            }
+
+                            break
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        l_from_2 ← t912.f0
+                        to ← t912.f1
+                        panic "runtime panic"
+                        break
+                    }
+
+                    if __cf_brk {
+                        if __cf_lvl ≡ 0 {
+                            __cf_brk ← false
+                            break
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if __cf_cont {
+                        if __cf_lvl ≡ 0 {
+                            __cf_cont ← false
+                            continue
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    break
+                }
+                case radix_kir_math_types.Op.Bitcast let v3_23_0, v3_23_1 {
+                    a_35 ← v3_23_0
+                    t1103 ← l_ty
+                    t1102 ← fn_bits(t1103)
+                    t1101 ← t1102
+                    t1108 ← a_35
+                    t1107 ← types.Tuple1_radix_kir_math_types_V { f0 ← t1108 }
+                    t1105 ← instruction_call__cb_103(regs, t1107)
+                    t1104 ← t1105
+                    t1109 ← o
+                    l_args_83 ← types.Tuple3_string_string_string { f0 ← t1101, f1 ← t1104, f2 ← t1109 }
+                    t1098 ← "mov.§ §, §;"(l_args_83.f0, l_args_83.f2, l_args_83.f1)
+                    t0 ← t1098
+                    break
+                }
+                case radix_kir_math_types.Op.Guard let v3_24_0, v3_24_1 {
+                    t1146 ← "internal error: entered unreachable code: a guard prints as a branch"
+                    panic "runtime panic"
+                }
+            }
+
+            panic "runtime panic"
+            break
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        return t0
+        break
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn cl_114_p0_fn800(list<types.Value> cb0_c0, types.Tuple1_radix_kir_math_types_V tupled_args) → types.Value {
+    mut types.Value t0
+    mut radix_kir_math_types.V v
+    mut types.Value t5
+    mut u64 t7 ← 0
+    mut u32 t8 ← 0
+    v ← tupled_args.f0
+    t8 ← v.f0
+    t7 ← (t8) ↦ wrapping<u64>
+    t5 ← cb0_c0[(t7) ↦ int ⊥ 0]
+    t0 ← types_ops.value_clone(t5)
+    return t0
+}
+
+@ public
+fn fn_lower__cb_115_117_118(radix_kir_math_types.Prog prog, list<types.Value> inputs, mut list<u32> cb3_c0, mut i32 cb4_c0, mut list<string> cb5_c0) → list<types.Value> {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut list<types.Value> t0 ← []
+    mut u64 t8 ← 0
+    mut u64 t11 ← 0
+    mut u64 left_val ← 0
+    mut u64 right_val ← 0
+    mut bool t15 ← false
+    mut u64 t16 ← 0
+    mut u64 t17 ← 0
+    mut types.AssertKind kind
+    mut types.AssertKind t19
+    mut string ∪ none t24 ← null
+    mut list<types.Value> regs ← []
+    mut u64 t26 ← 0
+    mut list<types.Tuple2_u64_string> l_open ← []
+    mut types.Tuple2_u64_radix_kir_math_types_Op ∪ none t36 ← null
+    mut u64 l_index ← 0
+    mut radix_kir_math_types.Op op
+    mut u64 ∪ none t41 ← null
+    mut u64 l_position ← 0
+    mut string l_name ← ""
+    mut types.Tuple2_u64_string t51
+    mut u64 t53 ← 0
+    mut types.Tuple1_string t56
+    mut string t57 ← ""
+    mut string t58 ← ""
+    mut types.Ty l_ty
+    mut radix_kir_math_types.Ty t70
+    mut radix_kir_math_types.Ty t71
+    mut u64 t73 ← 0
+    mut types.Value l_value
+    mut string l_name_2 ← ""
+    mut types.Tuple1_string t82
+    mut string t83 ← ""
+    mut string t84 ← ""
+    mut types.Tuple2_string_string l_args_3
+    mut types.Value t88
+    mut u64 t90 ← 0
+    mut u32 t91 ← 0
+    mut string t92 ← ""
+    mut types.Tuple2_u64_string t104
+    mut u64 t105 ← 0
+    mut u64 t106 ← 0
+    mut u64 t107 ← 0
+    mut u64 t108 ← 0
+    mut u64 t109 ← 0
+    mut u32 t110 ← 0
+    mut u64 t111 ← 0
+    mut string t112 ← ""
+    mut string t113 ← ""
+    mut types.Value t115
+    mut u64 t117 ← 0
+    mut u32 t118 ← 0
+    mut types.Ty t119
+    mut u64 t122 ← 0
+    mut u32 t123 ← 0
+    mut bool t126 ← false
+    mut types.Class t128
+    mut types.Ty t129
+    mut types.Value t130
+    mut u64 t132 ← 0
+    mut u32 t133 ← 0
+    mut types.Class t135
+    mut types.Ty t136
+    mut string t137 ← ""
+    mut types.Value t139
+    mut u64 t141 ← 0
+    mut u32 t142 ← 0
+    mut types.Ty t143
+    mut types.Value out
+    mut types.Tuple1_Ty t146
+    mut types.Ty t147
+    mut string t151 ← ""
+    mut string t153 ← ""
+    mut u64 t155 ← 0
+    mut string ∪ none t163 ← null
+    mut string text ← ""
+    mut types.Tuple1_string t169
+    mut string t170 ← ""
+    mut types.Value t174
+    mut list<types.Tuple2_u64_string> t176 ← []
+    mut types.Tuple2_u64_string ∪ none t178 ← null
+    mut string l_name_3 ← ""
+    mut types.Tuple1_string t184
+    mut string t185 ← ""
+    mut string t186 ← ""
+    mut bool t204 ← false
+    mut bool t205 ← false
+    t205 ← false
+    t204 ← false
+    t8 ← inputs.length() ↦ wrapping<u64>
+    t11 ← prog.inputs.length() ↦ wrapping<u64>
+    left_val ← t8
+    right_val ← t11
+    t16 ← left_val
+    t17 ← right_val
+    t15 ← ((t16) ≡ (t17))
+
+    if ¬ (t15) {
+        kind ← types.mk_AssertKind_Eq()
+        t19 ← kind
+        t24 ← null
+        panic "runtime panic"
+    }
+    else {
+    }
+
+    t26 ← prog.ops.length() ↦ wrapping<u64>
+    regs ← []
+    l_open ← []
+
+    for ∞ {
+        t205 ← true
+        mut int __it_idx_1 ← 0
+
+        for ∞ {
+            if __it_idx_1 ≺ (prog.ops).length() {
+                let _ __it_el_2 ← (prog.ops)[__it_idx_1]
+                t36 ← types.Tuple2_u64_radix_kir_math_types_Op { f0 ← __it_idx_1 ↦ u64 ⊥ 0, f1 ← __it_el_2 }
+                __it_idx_1 ↑
+            } else {
+                t36 ← null
+            }
+
+            if (t36) ≡ null {
+                break
+            }
+
+            l_index ← t36.f0
+            op ← t36.f1
+
+            for ∞ {
+                mut int __it_idx_3 ← 0
+                mut u64 ∪ none __pos_4 ← null
+                mut u64 __pi_4 ← 0
+
+                for from l_open let __pitv_4 {
+                    if cl_112_p0_fn799(l_index, types.Tuple1_Tuple2_u64_string { f0 ← __pitv_4 }) {
+                        __pos_4 ← __pi_4
+                        break
+                    }
+
+                    __pi_4 ↑
+                }
+
+                t41 ← __pos_4
+
+                if (t41) ≡ null {
+                    break
+                }
+
+                l_position ← t41
+                t53 ← l_position
+                let int __rm_i_51 ← (t53) ↦ int ⊥ 0
+                let _ __rm_v_51 ← l_open[__rm_i_51]
+                mut int __rm_j_51 ← __rm_i_51
+
+                for ∞ while __rm_j_51 + 1 ≺ l_open.length() {
+                    l_open[__rm_j_51] ← l_open[__rm_j_51 + 1]
+                    __rm_j_51 ↑
+                }
+
+                let _ ? ← l_open.remove_last()
+                t51 ← __rm_v_51
+                l_name ← t51.f1
+                t58 ← "§:"(l_name)
+                t57 ← t58
+                t56 ← types.Tuple1_string { f0 ← t57 }
+                cl_118_p5_fn814(mut cb5_c0, t56)
+                continue
+                __cf_brk ← true
+                __cf_lvl ← 1
+                break
+                continue
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            t73 ← l_index
+            t71 ← prog.tys[(t73) ↦ int ⊥ 0]
+            t70 ← t71
+            l_ty ← ty_of(t70)
+
+            for ∞ {
+                match op {
+                    case radix_kir_math_types.Op.Input let v4_0_0 {
+                        t123 ← v4_0_0
+                        t122 ← (t123) ↦ wrapping<u64>
+                        l_value ← types_ops.value_clone(inputs[t122])
+                        break
+                    }
+                    case radix_kir_math_types.Op.Bitcast let v4_23_0, v4_23_1 {
+                        t133 ← v4_23_0.f0
+                        t132 ← (t133) ↦ wrapping<u64>
+                        t130 ← regs[(t132) ↦ int ⊥ 0]
+                        t129 ← t130.ty
+                        t128 ← types_ops.fn_class(t129)
+                        t136 ← l_ty
+                        t135 ← types_ops.fn_class(t136)
+                        t126 ← ((t128) ≡ (t135))
+
+                        if ¬ (t126) {
+                        }
+                        else {
+                            t142 ← v4_23_0.f0
+                            t141 ← (t142) ↦ wrapping<u64>
+                            t139 ← regs[(t141) ↦ int ⊥ 0]
+                            t137 ← t139.reg
+                            t143 ← l_ty
+                            l_value ← types_ops.types_new__String(t137, t143)
+                            break
+                        }
+                    }
+                    case radix_kir_math_types.Op.Guard let v4_24_0, v4_24_1 {
+                        l_name_2 ← cl_117_p4_fn813(mut cb4_c0)
+                        t204 ← true
+                        t91 ← v4_24_0.f0
+                        t90 ← (t91) ↦ wrapping<u64>
+                        t88 ← regs[(t90) ↦ int ⊥ 0]
+                        t92 ← l_name_2
+                        l_args_3 ← types.Tuple2_string_string { f0 ← t88.reg, f1 ← t92 }
+                        t84 ← "@!§ bra §;"(l_args_3.f0, l_args_3.f1)
+                        t83 ← t84
+                        t82 ← types.Tuple1_string { f0 ← t83 }
+                        cl_118_p5_fn814(mut cb5_c0, t82)
+                        t107 ← l_index
+                        t108 ← ((t107) + (1))
+                        t106 ← t108
+                        t110 ← v4_24_1
+                        t109 ← (t110) ↦ wrapping<u64>
+                        t111 ← ((t106) + (t109))
+                        t105 ← t111
+                        t204 ← false
+                        t112 ← l_name_2
+                        t104 ← types.Tuple2_u64_string { f0 ← t105, f1 ← t112 }
+                        l_open.append(t104)
+                        t118 ← v4_24_0.f0
+                        t117 ← (t118) ↦ wrapping<u64>
+                        t115 ← regs[(t117) ↦ int ⊥ 0]
+                        t113 ← t115.reg
+                        t119 ← types.mk_Ty_Bool()
+                        l_value ← types_ops.types_new__String(t113, t119)
+                        t204 ← false
+                        break
+
+                        if ¬ (t204) {
+                        }
+                        else {
+                        }
+
+                        __cf_brk ← true
+                        __cf_lvl ← 1
+                        break
+                    }
+                    default {
+                    }
+                }
+
+                t147 ← l_ty
+                t146 ← types.Tuple1_Ty { f0 ← t147 }
+                out ← cl_115_p3_fn811(mut cb3_c0, t146)
+
+                for ∞ {
+                    t155 ← l_index
+                    t153 ← instruction(prog, t155, regs, out)
+                    t151 ← t153
+                    let list<string> __it_sp_5 ← (t151).split(ci_char_to_string(10))
+                    mut int __it_idx_5 ← 0
+
+                    for ∞ {
+                        if __it_idx_5 ≺ (__it_sp_5).length() {
+                            t163 ← (__it_sp_5)[__it_idx_5]
+                            __it_idx_5 ↑
+                        } else {
+                            t163 ← null
+                        }
+
+                        if (t163) ≡ null {
+                            break
+                        }
+                        else {
+                            text ← t163
+                            t170 ← text
+                            t169 ← types.Tuple1_string { f0 ← t170 }
+                            cl_118_p5_fn814(mut cb5_c0, t169)
+                        }
+
+                        continue
+                    }
+
+                    l_value ← out
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                    break
+                }
+
+                if __cf_brk {
+                    if __cf_lvl ≡ 0 {
+                        __cf_brk ← false
+                        break
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if __cf_cont {
+                    if __cf_lvl ≡ 0 {
+                        __cf_cont ← false
+                        continue
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                __cf_brk ← true
+                __cf_lvl ← 1
+                break
+                break
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            t174 ← l_value
+            regs.append(t174)
+            continue
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        t205 ← false
+        t176 ← l_open
+        mut int __it_idx_7 ← 0
+
+        for ∞ {
+            for ∞ {
+                if __it_idx_7 ≺ (t176).length() {
+                    t178 ← (t176)[__it_idx_7]
+                    __it_idx_7 ↑
+                } else {
+                    t178 ← null
+                }
+
+                if (t178) ≡ null {
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+
+                for ∞ {
+                    l_name_3 ← t178.f1
+                    t186 ← "§:"(l_name_3)
+                    t185 ← t186
+                    t184 ← types.Tuple1_string { f0 ← t185 }
+                    cl_118_p5_fn814(mut cb5_c0, t184)
+
+                    if (t178) ≡ null {
+                    }
+
+                    __cf_cont ← true
+                    __cf_lvl ← 1
+                    break
+                    break
+                }
+
+                if __cf_brk {
+                    if __cf_lvl ≡ 0 {
+                        __cf_brk ← false
+                        break
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if __cf_cont {
+                    if __cf_lvl ≡ 0 {
+                        __cf_cont ← false
+                        continue
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if (t178) ≡ null {
+                }
+
+                break
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            __cf_brk ← true
+            __cf_lvl ← 0
+            break
+            continue
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        mut int __it_idx_9 ← 0
+        mut list<types.Value> __col_10 ← []
+
+        for from prog.outputs let __itv_10 {
+            __col_10.append(cl_114_p0_fn800(regs, types.Tuple1_radix_kir_math_types_V { f0 ← __itv_10 }))
+        }
+
+        t0 ← __col_10
+        t205 ← false
+        return t0
+        break
+    }
+
+    if ¬ (t205) {
+    }
+    else {
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn cl_120_p0_fn815(types.Tuple1_Tuple2_Value_radix_kir_math_types_Ty tupled_args) → types.Tuple2_string_radix_kir_math_types_Ty {
+    mut types.Tuple2_string_radix_kir_math_types_Ty t0
+    mut types.Tuple2_Value_radix_kir_math_types_Ty t3
+    mut types.Value l_value
+    mut radix_kir_math_types.Ty l_ty
+    mut string t6 ← ""
+    mut radix_kir_math_types.Ty t7
+    t3 ← tupled_args.f0
+    l_value ← t3.f0
+    l_ty ← t3.f1
+    t6 ← l_value.reg
+    t7 ← l_ty
+    t0 ← types.Tuple2_string_radix_kir_math_types_Ty { f0 ← t6, f1 ← t7 }
+    return t0
+}
+
+@ public
+fn lines(radix_kir_math_types.Prog prog) → types.Tuple2_list_string__list_Tuple2_string_radix_kir_math_types_Ty_ {
+    mut types.Tuple2_list_string__list_Tuple2_string_radix_kir_math_types_Ty_ t0
+    mut list<u32> counts ← []
+    mut list<types.Value> inputs ← []
+    mut list<string> text ← []
+    mut i32 labels ← 0
+    mut list<types.Value> outputs ← []
+    mut list<types.Tuple2_string_radix_kir_math_types_Ty> outputs_2 ← []
+    mut list<types.Value> t37 ← []
+    mut list<radix_kir_math_types.Ty> t38 ← []
+    mut list<string> t41 ← []
+    mut list<types.Tuple2_string_radix_kir_math_types_Ty> t42 ← []
+    mut bool t43 ← false
+    t43 ← false
+    counts ← [0, 0, 0, 0, 0, 0]
+    mut int __it_idx_1 ← 0
+    mut types.expand_lines_Builtin __clcap_2 ← types.expand_lines_Builtin { f0 ← counts }
+    mut list<types.Value> __col_3 ← []
+
+    for from prog.inputs let __itv_3 {
+        __col_3.append(cl_116_p0_fn812(mut __clcap_2, types.Tuple1_radix_kir_math_types_Ty { f0 ← __itv_3 }))
+    }
+
+    inputs ← __col_3
+    text ← []
+    labels ← 0
+    outputs ← fn_lower__cb_115_117_118(prog, inputs, mut counts, mut labels, mut text)
+    t37 ← outputs
+    mut int __it_idx_4 ← 0
+    t43 ← true
+    t38 ← radix_kir_math_ir.output_tys(prog)
+    t43 ← false
+    t43 ← false
+    mut list<types.Tuple2_string_radix_kir_math_types_Ty> __col_5 ← []
+    let _ __zsrc_5 ← t38
+    mut int __zi_5 ← 0
+
+    for ∞ while __zi_5 ≺ t37.length() and __zi_5 ≺ __zsrc_5.length() {
+        __col_5.append(cl_120_p0_fn815(types.Tuple1_Tuple2_Value_radix_kir_math_types_Ty { f0 ← types.Tuple2_Value_radix_kir_math_types_Ty { f0 ← t37[__zi_5], f1 ← __zsrc_5[__zi_5] } }))
+        __zi_5 ↑
+    }
+
+    outputs_2 ← __col_5
+    t41 ← text
+    t42 ← outputs_2
+    t0 ← types.Tuple2_list_string__list_Tuple2_string_radix_kir_math_types_Ty_ { f0 ← t41, f1 ← t42 }
+    return t0
+
+    if ¬ (t43) {
+    }
+    else {
+    }
+
+    panic "unreachable"
+}

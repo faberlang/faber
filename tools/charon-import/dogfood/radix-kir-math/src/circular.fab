@@ -2,161 +2,161 @@
 locale = "en"
 
 +++ faber
-import from "./types"
+import from "radix-kir-math:types" let radix_kir_math_types
 
-import from "./ir"
+import from "radix-kir-math:ir" let radix_kir_math_ir
 
-import from "./f64"
+import from "radix-kir-math:f64" let radix_kir_math_f64
 
-import from "./wide"
+import from "radix-kir-math:wide" let radix_kir_math_wide
 
 @ public
-fn reduce_small(mut types.Builder b, types.V x) → types.Tuple3_V_V_V {
-    mut types.Tuple3_V_V_V t0
-    mut types.V two_over_pi
+fn reduce_small(mut radix_kir_math_types.Builder b, radix_kir_math_types.V x) → radix_kir_math_types.Tuple3_V_V_V {
+    mut radix_kir_math_types.Tuple3_V_V_V t0
+    mut radix_kir_math_types.V two_over_pi
     mut f64 t5 ← 0.0
-    mut types.V t
-    mut types.V t8
-    mut types.V t9
-    mut types.V k
-    mut types.V t12
-    mut types.V neg_k
-    mut types.V t15
-    mut types.V p1
+    mut radix_kir_math_types.V t
+    mut radix_kir_math_types.V t8
+    mut radix_kir_math_types.V t9
+    mut radix_kir_math_types.V k
+    mut radix_kir_math_types.V t12
+    mut radix_kir_math_types.V neg_k
+    mut radix_kir_math_types.V t15
+    mut radix_kir_math_types.V p1
     mut f64 t18 ← 0.0
-    mut types.V p2
+    mut radix_kir_math_types.V p2
     mut f64 t21 ← 0.0
-    mut types.V p3
+    mut radix_kir_math_types.V p3
     mut f64 t24 ← 0.0
-    mut types.V p4
+    mut radix_kir_math_types.V p4
     mut f64 t27 ← 0.0
-    mut types.V r1
-    mut types.V t30
-    mut types.V t31
-    mut types.V t32
-    mut types.V q2
-    mut types.V t35
-    mut types.V t36
-    mut types.V neg_q2
-    mut types.V t39
-    mut types.V h
-    mut types.V e1
-    mut types.Tuple2_V_V t42
-    mut types.V t44
-    mut types.V t45
-    mut types.V q3
-    mut types.V q3_err
-    mut types.Tuple2_V_V t48
-    mut types.V t50
-    mut types.V t51
-    mut types.V neg_q3
-    mut types.V t54
-    mut types.V h2
-    mut types.V e2
-    mut types.Tuple2_V_V t57
-    mut types.V t59
-    mut types.V t60
-    mut types.V q4
-    mut types.V t63
-    mut types.V t64
-    mut types.V lo
-    mut types.V t67
-    mut types.V t68
-    mut types.V lo_2
-    mut types.V t71
-    mut types.V t72
-    mut types.V lo_3
-    mut types.V t75
-    mut types.V t76
-    mut types.V r_hi
-    mut types.V r_lo
-    mut types.Tuple2_V_V t79
-    mut types.V t81
-    mut types.V t82
-    mut types.V t83
-    mut types.V t84
-    mut types.V t85
-    t5 ← (((types.circular_TWO_OVER_PI) ↦ u64) ↦ b64) ↦ f64
-    two_over_pi ← ir.fn_f64(mut b, t5)
+    mut radix_kir_math_types.V r1
+    mut radix_kir_math_types.V t30
+    mut radix_kir_math_types.V t31
+    mut radix_kir_math_types.V t32
+    mut radix_kir_math_types.V q2
+    mut radix_kir_math_types.V t35
+    mut radix_kir_math_types.V t36
+    mut radix_kir_math_types.V neg_q2
+    mut radix_kir_math_types.V t39
+    mut radix_kir_math_types.V h
+    mut radix_kir_math_types.V e1
+    mut radix_kir_math_types.Tuple2_V_V t42
+    mut radix_kir_math_types.V t44
+    mut radix_kir_math_types.V t45
+    mut radix_kir_math_types.V q3
+    mut radix_kir_math_types.V q3_err
+    mut radix_kir_math_types.Tuple2_V_V t48
+    mut radix_kir_math_types.V t50
+    mut radix_kir_math_types.V t51
+    mut radix_kir_math_types.V neg_q3
+    mut radix_kir_math_types.V t54
+    mut radix_kir_math_types.V h2
+    mut radix_kir_math_types.V e2
+    mut radix_kir_math_types.Tuple2_V_V t57
+    mut radix_kir_math_types.V t59
+    mut radix_kir_math_types.V t60
+    mut radix_kir_math_types.V q4
+    mut radix_kir_math_types.V t63
+    mut radix_kir_math_types.V t64
+    mut radix_kir_math_types.V lo
+    mut radix_kir_math_types.V t67
+    mut radix_kir_math_types.V t68
+    mut radix_kir_math_types.V lo_2
+    mut radix_kir_math_types.V t71
+    mut radix_kir_math_types.V t72
+    mut radix_kir_math_types.V lo_3
+    mut radix_kir_math_types.V t75
+    mut radix_kir_math_types.V t76
+    mut radix_kir_math_types.V r_hi
+    mut radix_kir_math_types.V r_lo
+    mut radix_kir_math_types.Tuple2_V_V t79
+    mut radix_kir_math_types.V t81
+    mut radix_kir_math_types.V t82
+    mut radix_kir_math_types.V t83
+    mut radix_kir_math_types.V t84
+    mut radix_kir_math_types.V t85
+    t5 ← ((radix_kir_math_types.circular_TWO_OVER_PI ↦ u64) ↦ b64) ↦ f64
+    two_over_pi ← radix_kir_math_ir.fn_f64(mut b, t5)
     t8 ← x
     t9 ← two_over_pi
-    t ← ir.mul(mut b, t8, t9)
+    t ← radix_kir_math_ir.mul(mut b, t8, t9)
     t12 ← t
-    k ← ir.round_even(mut b, t12)
+    k ← radix_kir_math_ir.round_even(mut b, t12)
     t15 ← k
-    neg_k ← ir.neg(mut b, t15)
-    t18 ← (((types.PIO2_1) ↦ u64) ↦ b64) ↦ f64
-    p1 ← ir.fn_f64(mut b, t18)
-    t21 ← (((types.PIO2_2) ↦ u64) ↦ b64) ↦ f64
-    p2 ← ir.fn_f64(mut b, t21)
-    t24 ← (((types.PIO2_3) ↦ u64) ↦ b64) ↦ f64
-    p3 ← ir.fn_f64(mut b, t24)
-    t27 ← (((types.PIO2_4) ↦ u64) ↦ b64) ↦ f64
-    p4 ← ir.fn_f64(mut b, t27)
+    neg_k ← radix_kir_math_ir.neg(mut b, t15)
+    t18 ← ((radix_kir_math_types.PIO2_1 ↦ u64) ↦ b64) ↦ f64
+    p1 ← radix_kir_math_ir.fn_f64(mut b, t18)
+    t21 ← ((radix_kir_math_types.PIO2_2 ↦ u64) ↦ b64) ↦ f64
+    p2 ← radix_kir_math_ir.fn_f64(mut b, t21)
+    t24 ← ((radix_kir_math_types.PIO2_3 ↦ u64) ↦ b64) ↦ f64
+    p3 ← radix_kir_math_ir.fn_f64(mut b, t24)
+    t27 ← ((radix_kir_math_types.PIO2_4 ↦ u64) ↦ b64) ↦ f64
+    p4 ← radix_kir_math_ir.fn_f64(mut b, t27)
     t30 ← neg_k
     t31 ← p1
     t32 ← x
-    r1 ← ir.fma(mut b, t30, t31, t32)
+    r1 ← radix_kir_math_ir.fma(mut b, t30, t31, t32)
     t35 ← k
     t36 ← p2
-    q2 ← ir.mul(mut b, t35, t36)
+    q2 ← radix_kir_math_ir.mul(mut b, t35, t36)
     t39 ← q2
-    neg_q2 ← ir.neg(mut b, t39)
+    neg_q2 ← radix_kir_math_ir.neg(mut b, t39)
     t44 ← r1
     t45 ← neg_q2
-    t42 ← f64.two_sum(mut b, t44, t45)
+    t42 ← radix_kir_math_f64.two_sum(mut b, t44, t45)
     h ← t42.f0
     e1 ← t42.f1
     t50 ← k
     t51 ← p3
-    t48 ← f64.two_prod(mut b, t50, t51)
+    t48 ← radix_kir_math_f64.two_prod(mut b, t50, t51)
     q3 ← t48.f0
     q3_err ← t48.f1
     t54 ← q3
-    neg_q3 ← ir.neg(mut b, t54)
+    neg_q3 ← radix_kir_math_ir.neg(mut b, t54)
     t59 ← h
     t60 ← neg_q3
-    t57 ← f64.two_sum(mut b, t59, t60)
+    t57 ← radix_kir_math_f64.two_sum(mut b, t59, t60)
     h2 ← t57.f0
     e2 ← t57.f1
     t63 ← k
     t64 ← p4
-    q4 ← ir.mul(mut b, t63, t64)
+    q4 ← radix_kir_math_ir.mul(mut b, t63, t64)
     t67 ← e1
     t68 ← e2
-    lo ← ir.add(mut b, t67, t68)
+    lo ← radix_kir_math_ir.add(mut b, t67, t68)
     t71 ← lo
     t72 ← q3_err
-    lo_2 ← ir.sub(mut b, t71, t72)
+    lo_2 ← radix_kir_math_ir.sub(mut b, t71, t72)
     t75 ← lo_2
     t76 ← q4
-    lo_3 ← ir.sub(mut b, t75, t76)
+    lo_3 ← radix_kir_math_ir.sub(mut b, t75, t76)
     t81 ← h2
     t82 ← lo_3
-    t79 ← f64.f64_fast_two_sum(mut b, t81, t82)
+    t79 ← radix_kir_math_f64.f64_fast_two_sum(mut b, t81, t82)
     r_hi ← t79.f0
     r_lo ← t79.f1
     t83 ← k
     t84 ← r_hi
     t85 ← r_lo
-    t0 ← types.Tuple3_V_V_V { f0 ← t83, f1 ← t84, f2 ← t85 }
+    t0 ← radix_kir_math_types.Tuple3_V_V_V { f0 ← t83, f1 ← t84, f2 ← t85 }
     return t0
 }
 
 @ public
-fn cl_34_p0_fn351(mut types.Builder cb0_c0, types.V cb0_c1, types.Tuple1_u32 tupled_args) → types.V {
-    mut types.V t0
+fn cl_34_p0_fn351(mut radix_kir_math_types.Builder cb0_c0, radix_kir_math_types.V cb0_c1, radix_kir_math_types.Tuple1_u32 tupled_args) → radix_kir_math_types.V {
+    mut radix_kir_math_types.V t0
     mut u32 k ← 0
-    mut types.V k_2
+    mut radix_kir_math_types.V k_2
     mut u32 t6 ← 0
-    mut types.V t8
-    mut types.V t9
+    mut radix_kir_math_types.V t8
+    mut radix_kir_math_types.V t9
     k ← tupled_args.f0
     t6 ← k
-    k_2 ← ir.fn_u32(mut cb0_c0, t6)
+    k_2 ← radix_kir_math_ir.fn_u32(mut cb0_c0, t6)
     t8 ← cb0_c1
     t9 ← k_2
-    t0 ← ir.eq(mut cb0_c0, t8, t9)
+    t0 ← radix_kir_math_ir.eq(mut cb0_c0, t8, t9)
     return t0
 }
 
@@ -172,12 +172,12 @@ fn fn_word(u64 index) → u64 {
 
     for ∞ {
         t3 ← index
-        t2 ← ((t3) ≡ (0))
+        t2 ← t3 ≡ 0
 
-        if ¬ (t2) {
-            t4 ← types.TWO_OVER_PI_WORDS
+        if ¬ t2 {
+            t4 ← radix_kir_math_types.TWO_OVER_PI_WORDS
             t6 ← index
-            t7 ← ((t6) - (1))
+            t7 ← t6 - 1
             t5 ← t7
             t0 ← t4[t5]
             break
@@ -193,45 +193,46 @@ fn fn_word(u64 index) → u64 {
 }
 
 @ public
-fn cl_36_p0_fn352(mut types.Builder cb0_c0, list<types.V> cb0_c1, types.Tuple1_u64 tupled_args) → types.V {
-    mut types.V t0
+fn cl_36_p0_fn352(mut radix_kir_math_types.Builder cb0_c0, list<radix_kir_math_types.V> cb0_c1, radix_kir_math_types.Tuple1_u64 tupled_args) → radix_kir_math_types.V {
+    mut radix_kir_math_types.V t0
     mut u64 j ← 0
-    mut types.V acc
+    mut radix_kir_math_types.V acc
     mut u64 t6 ← 0
     mut u64 t7 ← 0
     mut u64 t8 ← 0
     mut u64 t9 ← 0
-    mut types.Tuple2_u64_V ∪ none t18 ← null
+    mut radix_kir_math_types.Tuple2_u64_V ∪ none t18 ← null
     mut u64 k ← 0
-    mut types.V matches
-    mut types.V w
+    mut radix_kir_math_types.V matches
+    mut radix_kir_math_types.V w
     mut u64 t25 ← 0
     mut u64 t26 ← 0
     mut u64 t27 ← 0
     mut u64 t28 ← 0
     mut u64 t29 ← 0
-    mut types.V t30
-    mut types.V t32
-    mut types.V t33
-    mut types.V t34
+    mut radix_kir_math_types.V t30
+    mut radix_kir_math_types.V t32
+    mut radix_kir_math_types.V t33
+    mut radix_kir_math_types.V t34
     j ← tupled_args.f0
     t8 ← j
-    t9 ← ((16) + (t8))
+    t9 ← 16 + t8
     t7 ← t9
     t6 ← fn_word(t7)
-    acc ← ir.fn_u64(mut cb0_c0, t6)
+    acc ← radix_kir_math_ir.fn_u64(mut cb0_c0, t6)
     mut int __it_idx_1 ← 0
 
     for ∞ {
-        if __it_idx_1 ≺ (cb0_c1).length() and __it_idx_1 ≺ ((16) ↦ int ⊥ 0) {
-            let _ __it_el_2 ← (cb0_c1)[__it_idx_1]
-            t18 ← types.Tuple2_u64_V { f0 ← __it_idx_1 ↦ u64 ⊥ 0, f1 ← __it_el_2 }
+        if __it_idx_1 ≺ cb0_c1.length() and __it_idx_1 ≺ 16 ↦ int ⊥ 0 {
+            let _ __it_el_2 ← cb0_c1[__it_idx_1]
+            t18 ← radix_kir_math_types.Tuple2_u64_V { f0 ← __it_idx_1 ↦ u64 ⊥ 0, f1 ← __it_el_2 }
             __it_idx_1 ↑
-        } else {
+        }
+        else {
             t18 ← null
         }
 
-        if (t18) ≡ null {
+        if t18 ≡ null {
             break
         }
 
@@ -239,14 +240,14 @@ fn cl_36_p0_fn352(mut types.Builder cb0_c0, list<types.V> cb0_c1, types.Tuple1_u
         matches ← t18.f1
         t27 ← k
         t28 ← j
-        t29 ← ((t27) + (t28))
+        t29 ← t27 + t28
         t26 ← t29
         t25 ← fn_word(t26)
-        w ← ir.fn_u64(mut cb0_c0, t25)
+        w ← radix_kir_math_ir.fn_u64(mut cb0_c0, t25)
         t32 ← matches
         t33 ← w
         t34 ← acc
-        t30 ← ir.select(mut cb0_c0, t32, t33, t34)
+        t30 ← radix_kir_math_ir.select(mut cb0_c0, t32, t33, t34)
         acc ← t30
         continue
     }
@@ -256,100 +257,101 @@ fn cl_36_p0_fn352(mut types.Builder cb0_c0, list<types.V> cb0_c1, types.Tuple1_u
 }
 
 @ public
-fn add_carry(mut types.Builder b, types.V a, types.V c) → types.Tuple2_V_V {
-    mut types.Tuple2_V_V t0
-    mut types.V l_sum
-    mut types.V t6
-    mut types.V t7
-    mut types.V wrapped
-    mut types.V t10
-    mut types.V t11
-    mut types.V one
-    mut types.V zero
-    mut types.V t16
-    mut types.V t17
-    mut types.V t19
-    mut types.V t20
-    mut types.V t21
+fn add_carry(mut radix_kir_math_types.Builder b, radix_kir_math_types.V a, radix_kir_math_types.V c) → radix_kir_math_types.Tuple2_V_V {
+    mut radix_kir_math_types.Tuple2_V_V t0
+    mut radix_kir_math_types.V l_sum
+    mut radix_kir_math_types.V t6
+    mut radix_kir_math_types.V t7
+    mut radix_kir_math_types.V wrapped
+    mut radix_kir_math_types.V t10
+    mut radix_kir_math_types.V t11
+    mut radix_kir_math_types.V one
+    mut radix_kir_math_types.V zero
+    mut radix_kir_math_types.V t16
+    mut radix_kir_math_types.V t17
+    mut radix_kir_math_types.V t19
+    mut radix_kir_math_types.V t20
+    mut radix_kir_math_types.V t21
     t6 ← a
     t7 ← c
-    l_sum ← ir.add(mut b, t6, t7)
+    l_sum ← radix_kir_math_ir.add(mut b, t6, t7)
     t10 ← l_sum
     t11 ← a
-    wrapped ← ir.lt(mut b, t10, t11)
-    one ← ir.fn_u64(mut b, 1)
-    zero ← ir.fn_u64(mut b, 0)
+    wrapped ← radix_kir_math_ir.lt(mut b, t10, t11)
+    one ← radix_kir_math_ir.fn_u64(mut b, 1)
+    zero ← radix_kir_math_ir.fn_u64(mut b, 0)
     t16 ← l_sum
     t19 ← wrapped
     t20 ← one
     t21 ← zero
-    t17 ← ir.select(mut b, t19, t20, t21)
-    t0 ← types.Tuple2_V_V { f0 ← t16, f1 ← t17 }
+    t17 ← radix_kir_math_ir.select(mut b, t19, t20, t21)
+    t0 ← radix_kir_math_types.Tuple2_V_V { f0 ← t16, f1 ← t17 }
     return t0
 }
 
 @ public
-fn leading_zeros(mut types.Builder b, types.V x) → types.V {
+fn leading_zeros(mut radix_kir_math_types.Builder b, radix_kir_math_types.V x) → radix_kir_math_types.V {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
     mut int __cf_lvl ← 0
-    mut types.V t0
-    mut types.V zero
-    mut types.V l_count
-    mut types.V y
+    mut radix_kir_math_types.V t0
+    mut radix_kir_math_types.V zero
+    mut radix_kir_math_types.V l_count
+    mut radix_kir_math_types.V y
     mut list<u32> t9 ← []
     mut u32 ∪ none t11 ← null
     mut u32 l_step ← 0
-    mut types.V top
-    mut types.V t17
+    mut radix_kir_math_types.V top
+    mut radix_kir_math_types.V t17
     mut u32 t18 ← 0
     mut u32 t19 ← 0
     mut u32 t20 ← 0
-    mut types.V clear
-    mut types.V t23
-    mut types.V t24
-    mut types.V step_v
+    mut radix_kir_math_types.V clear
+    mut radix_kir_math_types.V t23
+    mut radix_kir_math_types.V t24
+    mut radix_kir_math_types.V step_v
     mut u32 t27 ← 0
-    mut types.V more
-    mut types.V t30
-    mut types.V t31
-    mut types.V t32
-    mut types.V t34
-    mut types.V t35
-    mut types.V t36
-    mut types.V moved
-    mut types.V t39
+    mut radix_kir_math_types.V more
+    mut radix_kir_math_types.V t30
+    mut radix_kir_math_types.V t31
+    mut radix_kir_math_types.V t32
+    mut radix_kir_math_types.V t34
+    mut radix_kir_math_types.V t35
+    mut radix_kir_math_types.V t36
+    mut radix_kir_math_types.V moved
+    mut radix_kir_math_types.V t39
     mut u32 t40 ← 0
-    mut types.V t41
-    mut types.V t43
-    mut types.V t44
-    mut types.V t45
-    mut types.V all_zero
-    mut types.V t48
-    mut types.V t49
-    mut types.V one
-    mut types.V plus
-    mut types.V t54
-    mut types.V t55
-    mut types.V t57
-    mut types.V t58
-    mut types.V t59
-    zero ← ir.fn_u64(mut b, 0)
-    l_count ← ir.fn_u32(mut b, 0)
+    mut radix_kir_math_types.V t41
+    mut radix_kir_math_types.V t43
+    mut radix_kir_math_types.V t44
+    mut radix_kir_math_types.V t45
+    mut radix_kir_math_types.V all_zero
+    mut radix_kir_math_types.V t48
+    mut radix_kir_math_types.V t49
+    mut radix_kir_math_types.V one
+    mut radix_kir_math_types.V plus
+    mut radix_kir_math_types.V t54
+    mut radix_kir_math_types.V t55
+    mut radix_kir_math_types.V t57
+    mut radix_kir_math_types.V t58
+    mut radix_kir_math_types.V t59
+    zero ← radix_kir_math_ir.fn_u64(mut b, 0)
+    l_count ← radix_kir_math_ir.fn_u32(mut b, 0)
     y ← x
     t9 ← [32, 16, 8, 4, 2, 1]
     mut int __it_idx_1 ← 0
 
     for ∞ {
         for ∞ {
-            if __it_idx_1 ≺ (t9).length() {
-                t11 ← (t9)[__it_idx_1]
+            if __it_idx_1 ≺ t9.length() {
+                t11 ← t9[__it_idx_1]
                 __it_idx_1 ↑
-            } else {
+            }
+            else {
                 t11 ← null
             }
 
-            if (t11) ≡ null {
+            if t11 ≡ null {
                 __cf_brk ← true
                 __cf_lvl ← 0
                 break
@@ -358,29 +360,29 @@ fn leading_zeros(mut types.Builder b, types.V x) → types.V {
             l_step ← t11
             t17 ← y
             t19 ← l_step
-            t20 ← ((64) - (t19))
+            t20 ← 64 - t19
             t18 ← t20
-            top ← ir.shr_by(mut b, t17, t18)
+            top ← radix_kir_math_ir.shr_by(mut b, t17, t18)
             t23 ← top
             t24 ← zero
-            clear ← ir.eq(mut b, t23, t24)
+            clear ← radix_kir_math_ir.eq(mut b, t23, t24)
             t27 ← l_step
-            step_v ← ir.fn_u32(mut b, t27)
+            step_v ← radix_kir_math_ir.fn_u32(mut b, t27)
             t30 ← l_count
             t31 ← step_v
-            more ← ir.add(mut b, t30, t31)
+            more ← radix_kir_math_ir.add(mut b, t30, t31)
             t34 ← clear
             t35 ← more
             t36 ← l_count
-            t32 ← ir.select(mut b, t34, t35, t36)
+            t32 ← radix_kir_math_ir.select(mut b, t34, t35, t36)
             l_count ← t32
             t39 ← y
             t40 ← l_step
-            moved ← ir.shl_by(mut b, t39, t40)
+            moved ← radix_kir_math_ir.shl_by(mut b, t39, t40)
             t43 ← clear
             t44 ← moved
             t45 ← y
-            t41 ← ir.select(mut b, t43, t44, t45)
+            t41 ← radix_kir_math_ir.select(mut b, t43, t44, t45)
             y ← t41
             __cf_cont ← true
             __cf_lvl ← 0
@@ -413,835 +415,824 @@ fn leading_zeros(mut types.Builder b, types.V x) → types.V {
 
     t48 ← y
     t49 ← zero
-    all_zero ← ir.eq(mut b, t48, t49)
-    one ← ir.fn_u32(mut b, 1)
+    all_zero ← radix_kir_math_ir.eq(mut b, t48, t49)
+    one ← radix_kir_math_ir.fn_u32(mut b, 1)
     t54 ← l_count
     t55 ← one
-    plus ← ir.add(mut b, t54, t55)
+    plus ← radix_kir_math_ir.add(mut b, t54, t55)
     t57 ← all_zero
     t58 ← plus
     t59 ← l_count
-    t0 ← ir.select(mut b, t57, t58, t59)
+    t0 ← radix_kir_math_ir.select(mut b, t57, t58, t59)
     return t0
 }
 
 @ public
-fn dd_of_u64(mut types.Builder b, types.V l_value) → types.Tuple2_V_V {
-    mut types.Tuple2_V_V t0
-    mut types.V high
-    mut types.V t5
-    mut types.V high_2
-    mut types.V t8
-    mut types.Ty t9
-    mut types.V mask
-    mut types.V low
-    mut types.V t14
-    mut types.V t15
-    mut types.V low_2
-    mut types.V t18
-    mut types.Ty t19
-    mut types.V high_3
-    mut types.V t22
-    mut types.Ty t23
-    mut types.V two32
-    mut types.V high_4
-    mut types.V t28
-    mut types.V t29
-    mut types.V low_3
-    mut types.V t32
-    mut types.Ty t33
-    mut types.V t35
-    mut types.V t36
+fn dd_of_u64(mut radix_kir_math_types.Builder b, radix_kir_math_types.V l_value) → radix_kir_math_types.Tuple2_V_V {
+    mut radix_kir_math_types.Tuple2_V_V t0
+    mut radix_kir_math_types.V high
+    mut radix_kir_math_types.V t5
+    mut radix_kir_math_types.V high_2
+    mut radix_kir_math_types.V t8
+    mut radix_kir_math_types.Ty t9
+    mut radix_kir_math_types.V mask
+    mut radix_kir_math_types.V low
+    mut radix_kir_math_types.V t14
+    mut radix_kir_math_types.V t15
+    mut radix_kir_math_types.V low_2
+    mut radix_kir_math_types.V t18
+    mut radix_kir_math_types.Ty t19
+    mut radix_kir_math_types.V high_3
+    mut radix_kir_math_types.V t22
+    mut radix_kir_math_types.Ty t23
+    mut radix_kir_math_types.V two32
+    mut radix_kir_math_types.V high_4
+    mut radix_kir_math_types.V t28
+    mut radix_kir_math_types.V t29
+    mut radix_kir_math_types.V low_3
+    mut radix_kir_math_types.V t32
+    mut radix_kir_math_types.Ty t33
+    mut radix_kir_math_types.V t35
+    mut radix_kir_math_types.V t36
     t5 ← l_value
-    high ← ir.shr_by(mut b, t5, 32)
+    high ← radix_kir_math_ir.shr_by(mut b, t5, 32)
     t8 ← high
-    t9 ← types.mk_Ty_U32()
-    high_2 ← ir.convert(mut b, t8, t9)
-    mask ← ir.fn_u64(mut b, 4294967295)
+    t9 ← radix_kir_math_types.mk_Ty_U32()
+    high_2 ← radix_kir_math_ir.convert(mut b, t8, t9)
+    mask ← radix_kir_math_ir.fn_u64(mut b, 4294967295)
     t14 ← l_value
     t15 ← mask
-    low ← ir.fn_and(mut b, t14, t15)
+    low ← radix_kir_math_ir.fn_and(mut b, t14, t15)
     t18 ← low
-    t19 ← types.mk_Ty_U32()
-    low_2 ← ir.convert(mut b, t18, t19)
+    t19 ← radix_kir_math_types.mk_Ty_U32()
+    low_2 ← radix_kir_math_ir.convert(mut b, t18, t19)
     t22 ← high_2
-    t23 ← types.mk_Ty_F64()
-    high_3 ← ir.convert(mut b, t22, t23)
-    two32 ← ir.fn_f64(mut b, ((4751297606875873280 ↦ u64) ↦ b64) ↦ f64)
+    t23 ← radix_kir_math_types.mk_Ty_F64()
+    high_3 ← radix_kir_math_ir.convert(mut b, t22, t23)
+    two32 ← radix_kir_math_ir.fn_f64(mut b, ((4751297606875873280 ↦ u64) ↦ b64) ↦ f64)
     t28 ← high_3
     t29 ← two32
-    high_4 ← ir.mul(mut b, t28, t29)
+    high_4 ← radix_kir_math_ir.mul(mut b, t28, t29)
     t32 ← low_2
-    t33 ← types.mk_Ty_F64()
-    low_3 ← ir.convert(mut b, t32, t33)
+    t33 ← radix_kir_math_types.mk_Ty_F64()
+    low_3 ← radix_kir_math_ir.convert(mut b, t32, t33)
     t35 ← high_4
     t36 ← low_3
-    t0 ← f64.two_sum(mut b, t35, t36)
+    t0 ← radix_kir_math_f64.two_sum(mut b, t35, t36)
     return t0
 }
 
 @ public
-fn reduce_large(mut types.Builder b, types.V abs_x) → types.Tuple3_V_V_V {
-    mut types.Tuple3_V_V_V t0
-    mut types.V l_bits
-    mut types.V t5
-    mut types.Ty t6
-    mut types.V exponent
-    mut types.V t9
-    mut types.V exponent_2
-    mut types.V t12
-    mut types.Ty t13
-    mut types.V mantissa_mask
-    mut types.V hidden
-    mut types.V fraction
-    mut types.V t20
-    mut types.V t21
-    mut types.V m
-    mut types.V t24
-    mut types.V t25
-    mut types.V offset
-    mut types.V t
-    mut types.V t30
-    mut types.V t31
-    mut types.V i0
-    mut types.V t34
-    mut types.V sixty_three
-    mut types.V u
-    mut types.V t39
-    mut types.V t40
-    mut list<types.V> is_index ← []
+fn reduce_large(mut radix_kir_math_types.Builder b, radix_kir_math_types.V abs_x) → radix_kir_math_types.Tuple3_V_V_V {
+    mut radix_kir_math_types.Tuple3_V_V_V t0
+    mut radix_kir_math_types.V l_bits
+    mut radix_kir_math_types.V t5
+    mut radix_kir_math_types.Ty t6
+    mut radix_kir_math_types.V exponent
+    mut radix_kir_math_types.V t9
+    mut radix_kir_math_types.V exponent_2
+    mut radix_kir_math_types.V t12
+    mut radix_kir_math_types.Ty t13
+    mut radix_kir_math_types.V mantissa_mask
+    mut radix_kir_math_types.V hidden
+    mut radix_kir_math_types.V fraction
+    mut radix_kir_math_types.V t20
+    mut radix_kir_math_types.V t21
+    mut radix_kir_math_types.V m
+    mut radix_kir_math_types.V t24
+    mut radix_kir_math_types.V t25
+    mut radix_kir_math_types.V offset
+    mut radix_kir_math_types.V t
+    mut radix_kir_math_types.V t30
+    mut radix_kir_math_types.V t31
+    mut radix_kir_math_types.V i0
+    mut radix_kir_math_types.V t34
+    mut radix_kir_math_types.V sixty_three
+    mut radix_kir_math_types.V u
+    mut radix_kir_math_types.V t39
+    mut radix_kir_math_types.V t40
+    mut list<radix_kir_math_types.V> is_index ← []
     mut list<u32> t43
-    mut list<types.V> l_words ← []
+    mut list<radix_kir_math_types.V> l_words ← []
     mut list<u64> t49
-    mut types.V wa
-    mut types.V wb
-    mut types.V wc
-    mut types.V wd
-    mut types.Tuple4_V_V_V_V t57
-    mut types.V t58
-    mut types.V t59
-    mut types.V t61
-    mut types.V t62
-    mut types.V t64
-    mut types.V t65
-    mut types.V t67
-    mut types.V t68
-    mut types.V lo_a
-    mut types.V t72
-    mut types.V t73
-    mut types.V lo_b
-    mut types.V t76
-    mut types.V t77
-    mut types.V hi_b
-    mut types.V t80
-    mut types.V t81
-    mut types.V lo_c
-    mut types.V t84
-    mut types.V t85
-    mut types.V hi_c
-    mut types.V t88
-    mut types.V t89
-    mut types.V hi_d
-    mut types.V t92
-    mut types.V t93
-    mut types.V limb1
-    mut types.V carry_1
-    mut types.Tuple2_V_V t96
-    mut types.V t98
-    mut types.V t99
-    mut types.V limb2
-    mut types.V carry_2a
-    mut types.Tuple2_V_V t102
-    mut types.V t104
-    mut types.V t105
-    mut types.V limb2_2
-    mut types.V carry_2b
-    mut types.Tuple2_V_V t108
-    mut types.V t110
-    mut types.V t111
-    mut types.V carry_2
-    mut types.V t114
-    mut types.V t115
-    mut types.V limb3
-    mut types.V t118
-    mut types.V t119
-    mut types.V limb3_2
-    mut types.V t122
-    mut types.V t123
-    mut types.V sixty_four
-    mut types.V back
-    mut types.V t128
-    mut types.V t129
-    mut types.V l0
-    mut types.V t132
-    mut types.V t133
-    mut types.V l1_hi
-    mut types.V t136
-    mut types.V t137
-    mut types.V l1_lo
-    mut types.V t140
-    mut types.V t141
-    mut types.V l1
-    mut types.V t144
-    mut types.V t145
-    mut types.V l2_hi
-    mut types.V t148
-    mut types.V t149
-    mut types.V l2_lo
-    mut types.V t152
-    mut types.V t153
-    mut types.V l2
-    mut types.V t156
-    mut types.V t157
-    mut types.V quadrant
-    mut types.V t160
-    mut types.V top
-    mut types.V t163
-    mut types.V next
-    mut types.V t166
-    mut types.V frac_a
-    mut types.V t169
-    mut types.V t170
-    mut types.V mid
-    mut types.V t173
-    mut types.V low_bits
-    mut types.V t176
-    mut types.V frac_b
-    mut types.V t179
-    mut types.V t180
-    mut types.V half_bit
-    mut types.V t183
-    mut types.V zero
-    mut types.V one
-    mut types.V up
-    mut types.V t190
-    mut types.V t191
-    mut types.V neg_b
-    mut types.V t194
-    mut types.V t195
-    mut types.V borrow_set
-    mut types.V t198
-    mut types.V t199
-    mut types.V borrow
-    mut types.V t202
-    mut types.V t203
-    mut types.V t204
-    mut types.V neg_a
-    mut types.V t207
-    mut types.V t208
-    mut types.V neg_a_2
-    mut types.V t211
-    mut types.V t212
-    mut types.V g_a
-    mut types.V t215
-    mut types.V t216
-    mut types.V t217
-    mut types.V g_b
-    mut types.V t220
-    mut types.V t221
-    mut types.V t222
-    mut types.V bump
-    mut types.V t225
-    mut types.V t226
-    mut types.V t227
-    mut types.V quadrant_2
-    mut types.V t230
-    mut types.V t231
-    mut types.V n
-    mut types.V t234
-    mut types.Ty t235
-    mut types.V a_zero
-    mut types.V t238
-    mut types.V t239
-    mut types.V na
-    mut types.V t242
-    mut types.V t243
-    mut types.V t244
-    mut types.V nb
-    mut types.V t247
-    mut types.V t248
-    mut types.V t249
-    mut types.V sixty_four_v
-    mut types.V zero_u
-    mut types.V base
-    mut types.V t256
-    mut types.V t257
-    mut types.V t258
-    mut types.V lz
-    mut types.V t261
-    mut types.V back_2
-    mut types.V t264
-    mut types.V t265
-    mut types.V sa_hi
-    mut types.V t268
-    mut types.V t269
-    mut types.V sa_lo
-    mut types.V t272
-    mut types.V t273
-    mut types.V sa
-    mut types.V t276
-    mut types.V t277
-    mut types.V sb
-    mut types.V t280
-    mut types.V t281
-    mut types.V lz_total
-    mut types.V t284
-    mut types.V t285
-    mut types.V s
-    mut types.V e
-    mut types.Tuple2_V_V t288
-    mut types.V t290
-    mut types.V d_hi
-    mut types.Tuple2_V_V t292
-    mut types.V t294
-    mut types.V two_m64
+    mut radix_kir_math_types.V wa
+    mut radix_kir_math_types.V wb
+    mut radix_kir_math_types.V wc
+    mut radix_kir_math_types.V wd
+    mut radix_kir_math_types.Tuple4_V_V_V_V t57
+    mut radix_kir_math_types.V t58
+    mut radix_kir_math_types.V t59
+    mut radix_kir_math_types.V t61
+    mut radix_kir_math_types.V t62
+    mut radix_kir_math_types.V t64
+    mut radix_kir_math_types.V t65
+    mut radix_kir_math_types.V t67
+    mut radix_kir_math_types.V t68
+    mut radix_kir_math_types.V lo_a
+    mut radix_kir_math_types.V t72
+    mut radix_kir_math_types.V t73
+    mut radix_kir_math_types.V lo_b
+    mut radix_kir_math_types.V t76
+    mut radix_kir_math_types.V t77
+    mut radix_kir_math_types.V hi_b
+    mut radix_kir_math_types.V t80
+    mut radix_kir_math_types.V t81
+    mut radix_kir_math_types.V lo_c
+    mut radix_kir_math_types.V t84
+    mut radix_kir_math_types.V t85
+    mut radix_kir_math_types.V hi_c
+    mut radix_kir_math_types.V t88
+    mut radix_kir_math_types.V t89
+    mut radix_kir_math_types.V hi_d
+    mut radix_kir_math_types.V t92
+    mut radix_kir_math_types.V t93
+    mut radix_kir_math_types.V limb1
+    mut radix_kir_math_types.V carry_1
+    mut radix_kir_math_types.Tuple2_V_V t96
+    mut radix_kir_math_types.V t98
+    mut radix_kir_math_types.V t99
+    mut radix_kir_math_types.V limb2
+    mut radix_kir_math_types.V carry_2a
+    mut radix_kir_math_types.Tuple2_V_V t102
+    mut radix_kir_math_types.V t104
+    mut radix_kir_math_types.V t105
+    mut radix_kir_math_types.V limb2_2
+    mut radix_kir_math_types.V carry_2b
+    mut radix_kir_math_types.Tuple2_V_V t108
+    mut radix_kir_math_types.V t110
+    mut radix_kir_math_types.V t111
+    mut radix_kir_math_types.V carry_2
+    mut radix_kir_math_types.V t114
+    mut radix_kir_math_types.V t115
+    mut radix_kir_math_types.V limb3
+    mut radix_kir_math_types.V t118
+    mut radix_kir_math_types.V t119
+    mut radix_kir_math_types.V limb3_2
+    mut radix_kir_math_types.V t122
+    mut radix_kir_math_types.V t123
+    mut radix_kir_math_types.V sixty_four
+    mut radix_kir_math_types.V back
+    mut radix_kir_math_types.V t128
+    mut radix_kir_math_types.V t129
+    mut radix_kir_math_types.V l0
+    mut radix_kir_math_types.V t132
+    mut radix_kir_math_types.V t133
+    mut radix_kir_math_types.V l1_hi
+    mut radix_kir_math_types.V t136
+    mut radix_kir_math_types.V t137
+    mut radix_kir_math_types.V l1_lo
+    mut radix_kir_math_types.V t140
+    mut radix_kir_math_types.V t141
+    mut radix_kir_math_types.V l1
+    mut radix_kir_math_types.V t144
+    mut radix_kir_math_types.V t145
+    mut radix_kir_math_types.V l2_hi
+    mut radix_kir_math_types.V t148
+    mut radix_kir_math_types.V t149
+    mut radix_kir_math_types.V l2_lo
+    mut radix_kir_math_types.V t152
+    mut radix_kir_math_types.V t153
+    mut radix_kir_math_types.V l2
+    mut radix_kir_math_types.V t156
+    mut radix_kir_math_types.V t157
+    mut radix_kir_math_types.V quadrant
+    mut radix_kir_math_types.V t160
+    mut radix_kir_math_types.V top
+    mut radix_kir_math_types.V t163
+    mut radix_kir_math_types.V next
+    mut radix_kir_math_types.V t166
+    mut radix_kir_math_types.V frac_a
+    mut radix_kir_math_types.V t169
+    mut radix_kir_math_types.V t170
+    mut radix_kir_math_types.V mid
+    mut radix_kir_math_types.V t173
+    mut radix_kir_math_types.V low_bits
+    mut radix_kir_math_types.V t176
+    mut radix_kir_math_types.V frac_b
+    mut radix_kir_math_types.V t179
+    mut radix_kir_math_types.V t180
+    mut radix_kir_math_types.V half_bit
+    mut radix_kir_math_types.V t183
+    mut radix_kir_math_types.V zero
+    mut radix_kir_math_types.V one
+    mut radix_kir_math_types.V up
+    mut radix_kir_math_types.V t190
+    mut radix_kir_math_types.V t191
+    mut radix_kir_math_types.V neg_b
+    mut radix_kir_math_types.V t194
+    mut radix_kir_math_types.V t195
+    mut radix_kir_math_types.V borrow_set
+    mut radix_kir_math_types.V t198
+    mut radix_kir_math_types.V t199
+    mut radix_kir_math_types.V borrow
+    mut radix_kir_math_types.V t202
+    mut radix_kir_math_types.V t203
+    mut radix_kir_math_types.V t204
+    mut radix_kir_math_types.V neg_a
+    mut radix_kir_math_types.V t207
+    mut radix_kir_math_types.V t208
+    mut radix_kir_math_types.V neg_a_2
+    mut radix_kir_math_types.V t211
+    mut radix_kir_math_types.V t212
+    mut radix_kir_math_types.V g_a
+    mut radix_kir_math_types.V t215
+    mut radix_kir_math_types.V t216
+    mut radix_kir_math_types.V t217
+    mut radix_kir_math_types.V g_b
+    mut radix_kir_math_types.V t220
+    mut radix_kir_math_types.V t221
+    mut radix_kir_math_types.V t222
+    mut radix_kir_math_types.V bump
+    mut radix_kir_math_types.V t225
+    mut radix_kir_math_types.V t226
+    mut radix_kir_math_types.V t227
+    mut radix_kir_math_types.V quadrant_2
+    mut radix_kir_math_types.V t230
+    mut radix_kir_math_types.V t231
+    mut radix_kir_math_types.V n
+    mut radix_kir_math_types.V t234
+    mut radix_kir_math_types.Ty t235
+    mut radix_kir_math_types.V a_zero
+    mut radix_kir_math_types.V t238
+    mut radix_kir_math_types.V t239
+    mut radix_kir_math_types.V na
+    mut radix_kir_math_types.V t242
+    mut radix_kir_math_types.V t243
+    mut radix_kir_math_types.V t244
+    mut radix_kir_math_types.V nb
+    mut radix_kir_math_types.V t247
+    mut radix_kir_math_types.V t248
+    mut radix_kir_math_types.V t249
+    mut radix_kir_math_types.V sixty_four_v
+    mut radix_kir_math_types.V zero_u
+    mut radix_kir_math_types.V base
+    mut radix_kir_math_types.V t256
+    mut radix_kir_math_types.V t257
+    mut radix_kir_math_types.V t258
+    mut radix_kir_math_types.V lz
+    mut radix_kir_math_types.V t261
+    mut radix_kir_math_types.V back_2
+    mut radix_kir_math_types.V t264
+    mut radix_kir_math_types.V t265
+    mut radix_kir_math_types.V sa_hi
+    mut radix_kir_math_types.V t268
+    mut radix_kir_math_types.V t269
+    mut radix_kir_math_types.V sa_lo
+    mut radix_kir_math_types.V t272
+    mut radix_kir_math_types.V t273
+    mut radix_kir_math_types.V sa
+    mut radix_kir_math_types.V t276
+    mut radix_kir_math_types.V t277
+    mut radix_kir_math_types.V sb
+    mut radix_kir_math_types.V t280
+    mut radix_kir_math_types.V t281
+    mut radix_kir_math_types.V lz_total
+    mut radix_kir_math_types.V t284
+    mut radix_kir_math_types.V t285
+    mut radix_kir_math_types.V s
+    mut radix_kir_math_types.V e
+    mut radix_kir_math_types.Tuple2_V_V t288
+    mut radix_kir_math_types.V t290
+    mut radix_kir_math_types.V d_hi
+    mut radix_kir_math_types.Tuple2_V_V t292
+    mut radix_kir_math_types.V t294
+    mut radix_kir_math_types.V two_m64
     mut f64 t297 ← 0.0
-    mut types.V tail
-    mut types.V t300
-    mut types.V t301
-    mut types.V s2
-    mut types.V e2
-    mut types.Tuple2_V_V t304
-    mut types.V t306
-    mut types.V t307
-    mut types.V lo
-    mut types.V t310
-    mut types.V t311
-    mut types.V f_hi
-    mut types.V f_lo
-    mut types.Tuple2_V_V t314
-    mut types.V t316
-    mut types.V t317
-    mut types.V pio2_hi
+    mut radix_kir_math_types.V tail
+    mut radix_kir_math_types.V t300
+    mut radix_kir_math_types.V t301
+    mut radix_kir_math_types.V s2
+    mut radix_kir_math_types.V e2
+    mut radix_kir_math_types.Tuple2_V_V t304
+    mut radix_kir_math_types.V t306
+    mut radix_kir_math_types.V t307
+    mut radix_kir_math_types.V lo
+    mut radix_kir_math_types.V t310
+    mut radix_kir_math_types.V t311
+    mut radix_kir_math_types.V f_hi
+    mut radix_kir_math_types.V f_lo
+    mut radix_kir_math_types.Tuple2_V_V t314
+    mut radix_kir_math_types.V t316
+    mut radix_kir_math_types.V t317
+    mut radix_kir_math_types.V pio2_hi
     mut f64 t320 ← 0.0
-    mut types.V pio2_lo
+    mut radix_kir_math_types.V pio2_lo
     mut f64 t323 ← 0.0
-    mut types.V p
-    mut types.V p_err
-    mut types.Tuple2_V_V t326
-    mut types.V t328
-    mut types.V t329
-    mut types.V cross
-    mut types.V t332
-    mut types.V t333
-    mut types.V cross_2
-    mut types.V t336
-    mut types.V t337
-    mut types.V t338
-    mut types.V low
-    mut types.V t341
-    mut types.V t342
-    mut types.V r_hi
-    mut types.V r_lo
-    mut types.Tuple2_V_V t345
-    mut types.V t347
-    mut types.V t348
-    mut types.V bias
-    mut types.V biased
-    mut types.V t353
-    mut types.V t354
-    mut types.V biased_2
-    mut types.V t357
-    mut types.Ty t358
-    mut types.V scale_bits
-    mut types.V t361
-    mut types.V scale
-    mut types.V t364
-    mut types.Ty t365
-    mut types.V r_hi_2
-    mut types.V t368
-    mut types.V t369
-    mut types.V r_lo_2
-    mut types.V t372
-    mut types.V t373
-    mut types.V r_hi_neg
-    mut types.V t376
-    mut types.V r_lo_neg
-    mut types.V t379
-    mut types.V r_hi_3
-    mut types.V t382
-    mut types.V t383
-    mut types.V t384
-    mut types.V r_lo_3
-    mut types.V t387
-    mut types.V t388
-    mut types.V t389
-    mut types.V t390
-    mut types.V t391
-    mut types.V t392
+    mut radix_kir_math_types.V p
+    mut radix_kir_math_types.V p_err
+    mut radix_kir_math_types.Tuple2_V_V t326
+    mut radix_kir_math_types.V t328
+    mut radix_kir_math_types.V t329
+    mut radix_kir_math_types.V cross
+    mut radix_kir_math_types.V t332
+    mut radix_kir_math_types.V t333
+    mut radix_kir_math_types.V cross_2
+    mut radix_kir_math_types.V t336
+    mut radix_kir_math_types.V t337
+    mut radix_kir_math_types.V t338
+    mut radix_kir_math_types.V low
+    mut radix_kir_math_types.V t341
+    mut radix_kir_math_types.V t342
+    mut radix_kir_math_types.V r_hi
+    mut radix_kir_math_types.V r_lo
+    mut radix_kir_math_types.Tuple2_V_V t345
+    mut radix_kir_math_types.V t347
+    mut radix_kir_math_types.V t348
+    mut radix_kir_math_types.V bias
+    mut radix_kir_math_types.V biased
+    mut radix_kir_math_types.V t353
+    mut radix_kir_math_types.V t354
+    mut radix_kir_math_types.V biased_2
+    mut radix_kir_math_types.V t357
+    mut radix_kir_math_types.Ty t358
+    mut radix_kir_math_types.V scale_bits
+    mut radix_kir_math_types.V t361
+    mut radix_kir_math_types.V scale
+    mut radix_kir_math_types.V t364
+    mut radix_kir_math_types.Ty t365
+    mut radix_kir_math_types.V r_hi_2
+    mut radix_kir_math_types.V t368
+    mut radix_kir_math_types.V t369
+    mut radix_kir_math_types.V r_lo_2
+    mut radix_kir_math_types.V t372
+    mut radix_kir_math_types.V t373
+    mut radix_kir_math_types.V r_hi_neg
+    mut radix_kir_math_types.V t376
+    mut radix_kir_math_types.V r_lo_neg
+    mut radix_kir_math_types.V t379
+    mut radix_kir_math_types.V r_hi_3
+    mut radix_kir_math_types.V t382
+    mut radix_kir_math_types.V t383
+    mut radix_kir_math_types.V t384
+    mut radix_kir_math_types.V r_lo_3
+    mut radix_kir_math_types.V t387
+    mut radix_kir_math_types.V t388
+    mut radix_kir_math_types.V t389
+    mut radix_kir_math_types.V t390
+    mut radix_kir_math_types.V t391
+    mut radix_kir_math_types.V t392
     t5 ← abs_x
-    t6 ← types.mk_Ty_U64()
-    l_bits ← ir.bitcast(mut b, t5, t6)
+    t6 ← radix_kir_math_types.mk_Ty_U64()
+    l_bits ← radix_kir_math_ir.bitcast(mut b, t5, t6)
     t9 ← l_bits
-    exponent ← ir.shr_by(mut b, t9, 52)
+    exponent ← radix_kir_math_ir.shr_by(mut b, t9, 52)
     t12 ← exponent
-    t13 ← types.mk_Ty_U32()
-    exponent_2 ← ir.convert(mut b, t12, t13)
-    mantissa_mask ← ir.fn_u64(mut b, 4503599627370495)
-    hidden ← ir.fn_u64(mut b, 4503599627370496)
+    t13 ← radix_kir_math_types.mk_Ty_U32()
+    exponent_2 ← radix_kir_math_ir.convert(mut b, t12, t13)
+    mantissa_mask ← radix_kir_math_ir.fn_u64(mut b, 4503599627370495)
+    hidden ← radix_kir_math_ir.fn_u64(mut b, 4503599627370496)
     t20 ← l_bits
     t21 ← mantissa_mask
-    fraction ← ir.fn_and(mut b, t20, t21)
+    fraction ← radix_kir_math_ir.fn_and(mut b, t20, t21)
     t24 ← fraction
     t25 ← hidden
-    m ← ir.fn_or(mut b, t24, t25)
-    offset ← ir.fn_u32(mut b, 1013)
+    m ← radix_kir_math_ir.fn_or(mut b, t24, t25)
+    offset ← radix_kir_math_ir.fn_u32(mut b, 1013)
     t30 ← exponent_2
     t31 ← offset
-    t ← ir.sub(mut b, t30, t31)
+    t ← radix_kir_math_ir.sub(mut b, t30, t31)
     t34 ← t
-    i0 ← ir.shr_by(mut b, t34, 6)
-    sixty_three ← ir.fn_u32(mut b, 63)
+    i0 ← radix_kir_math_ir.shr_by(mut b, t34, 6)
+    sixty_three ← radix_kir_math_ir.fn_u32(mut b, 63)
     t39 ← t
     t40 ← sixty_three
-    u ← ir.fn_and(mut b, t39, t40)
-    mut list<types.V> __col_1 ← []
-    mut int __itv_1 ← (0) ↦ int ⊥ 0
-    let int __itv_end_1 ← ((((16) ↦ int) + 1)) ↦ int ⊥ 0
+    u ← radix_kir_math_ir.fn_and(mut b, t39, t40)
+    mut list<radix_kir_math_types.V> __col_1 ← []
+    mut int __itv_1 ← 0 ↦ int ⊥ 0
+    let int __itv_end_1 ← ((16 ↦ int ⊥ 0) + 1) ↦ int ⊥ 0
 
     for ∞ while __itv_1 ≺ __itv_end_1 {
-        __col_1.append(cl_34_p0_fn351(mut b, i0, types.Tuple1_u32 { f0 ← (__itv_1) ↦ u32 ⊥ 0 }))
+        __col_1.append(cl_34_p0_fn351(mut b, i0, radix_kir_math_types.Tuple1_u32 { f0 ← __itv_1 ↦ u32 ⊥ 0 }))
         __itv_1 ↑
     }
 
     is_index ← __col_1
+    mut list<radix_kir_math_types.V> __col_2 ← []
+    mut int __itv_2 ← 0 ↦ int ⊥ 0
+    let int __itv_end_2 ← 4 ↦ int ⊥ 0
 
-    for ∞ {
-        for ∞ {
-            mut list<types.V> __col_2 ← []
-            mut int __itv_2 ← (0) ↦ int ⊥ 0
-            let int __itv_end_2 ← (4) ↦ int ⊥ 0
-
-            for ∞ while __itv_2 ≺ __itv_end_2 {
-                __col_2.append(cl_36_p0_fn352(mut b, is_index, types.Tuple1_u64 { f0 ← (__itv_2) ↦ u64 ⊥ 0 }))
-                __itv_2 ↑
-            }
-
-            l_words ← __col_2
-            t59 ← l_words[(0) ↦ int ⊥ 0]
-            t58 ← t59
-            t62 ← l_words[(1) ↦ int ⊥ 0]
-            t61 ← t62
-            t65 ← l_words[(2) ↦ int ⊥ 0]
-            t64 ← t65
-            t68 ← l_words[(3) ↦ int ⊥ 0]
-            t67 ← t68
-            t57 ← types.Tuple4_V_V_V_V { f0 ← t58, f1 ← t61, f2 ← t64, f3 ← t67 }
-            wa ← t57.f0
-            wb ← t57.f1
-            wc ← t57.f2
-            wd ← t57.f3
-            t72 ← m
-            t73 ← wa
-            lo_a ← ir.mul_lo(mut b, t72, t73)
-            t76 ← m
-            t77 ← wb
-            lo_b ← ir.mul_lo(mut b, t76, t77)
-            t80 ← m
-            t81 ← wb
-            hi_b ← ir.mul_hi(mut b, t80, t81)
-            t84 ← m
-            t85 ← wc
-            lo_c ← ir.mul_lo(mut b, t84, t85)
-            t88 ← m
-            t89 ← wc
-            hi_c ← ir.mul_hi(mut b, t88, t89)
-            t92 ← m
-            t93 ← wd
-            hi_d ← ir.mul_hi(mut b, t92, t93)
-            t98 ← lo_c
-            t99 ← hi_d
-            t96 ← add_carry(mut b, t98, t99)
-            limb1 ← t96.f0
-            carry_1 ← t96.f1
-            t104 ← hi_c
-            t105 ← lo_b
-            t102 ← add_carry(mut b, t104, t105)
-            limb2 ← t102.f0
-            carry_2a ← t102.f1
-            t110 ← limb2
-            t111 ← carry_1
-            t108 ← add_carry(mut b, t110, t111)
-            limb2_2 ← t108.f0
-            carry_2b ← t108.f1
-            t114 ← carry_2a
-            t115 ← carry_2b
-            carry_2 ← ir.add(mut b, t114, t115)
-            t118 ← hi_b
-            t119 ← lo_a
-            limb3 ← ir.add(mut b, t118, t119)
-            t122 ← limb3
-            t123 ← carry_2
-            limb3_2 ← ir.add(mut b, t122, t123)
-            sixty_four ← ir.fn_u32(mut b, 64)
-            t128 ← sixty_four
-            t129 ← u
-            back ← ir.sub(mut b, t128, t129)
-            t132 ← limb1
-            t133 ← u
-            l0 ← ir.shl(mut b, t132, t133)
-            t136 ← limb2_2
-            t137 ← u
-            l1_hi ← ir.shl(mut b, t136, t137)
-            t140 ← limb1
-            t141 ← back
-            l1_lo ← ir.shr(mut b, t140, t141)
-            t144 ← l1_hi
-            t145 ← l1_lo
-            l1 ← ir.fn_or(mut b, t144, t145)
-            t148 ← limb3_2
-            t149 ← u
-            l2_hi ← ir.shl(mut b, t148, t149)
-            t152 ← limb2_2
-            t153 ← back
-            l2_lo ← ir.shr(mut b, t152, t153)
-            t156 ← l2_hi
-            t157 ← l2_lo
-            l2 ← ir.fn_or(mut b, t156, t157)
-            t160 ← l2
-            quadrant ← ir.shr_by(mut b, t160, 62)
-            t163 ← l2
-            top ← ir.shl_by(mut b, t163, 2)
-            t166 ← l1
-            next ← ir.shr_by(mut b, t166, 62)
-            t169 ← top
-            t170 ← next
-            frac_a ← ir.fn_or(mut b, t169, t170)
-            t173 ← l1
-            mid ← ir.shl_by(mut b, t173, 2)
-            t176 ← l0
-            low_bits ← ir.shr_by(mut b, t176, 62)
-            t179 ← mid
-            t180 ← low_bits
-            frac_b ← ir.fn_or(mut b, t179, t180)
-            t183 ← frac_a
-            half_bit ← ir.shr_by(mut b, t183, 63)
-            zero ← ir.fn_u64(mut b, 0)
-            one ← ir.fn_u64(mut b, 1)
-            t190 ← half_bit
-            t191 ← zero
-            up ← ir.ne(mut b, t190, t191)
-            t194 ← zero
-            t195 ← frac_b
-            neg_b ← ir.sub(mut b, t194, t195)
-            t198 ← frac_b
-            t199 ← zero
-            borrow_set ← ir.ne(mut b, t198, t199)
-            t202 ← borrow_set
-            t203 ← one
-            t204 ← zero
-            borrow ← ir.select(mut b, t202, t203, t204)
-            t207 ← zero
-            t208 ← frac_a
-            neg_a ← ir.sub(mut b, t207, t208)
-            t211 ← neg_a
-            t212 ← borrow
-            neg_a_2 ← ir.sub(mut b, t211, t212)
-            t215 ← up
-            t216 ← neg_a_2
-            t217 ← frac_a
-            g_a ← ir.select(mut b, t215, t216, t217)
-            t220 ← up
-            t221 ← neg_b
-            t222 ← frac_b
-            g_b ← ir.select(mut b, t220, t221, t222)
-            t225 ← up
-            t226 ← one
-            t227 ← zero
-            bump ← ir.select(mut b, t225, t226, t227)
-            t230 ← quadrant
-            t231 ← bump
-            quadrant_2 ← ir.add(mut b, t230, t231)
-            t234 ← quadrant_2
-            t235 ← types.mk_Ty_I32()
-            n ← ir.convert(mut b, t234, t235)
-            t238 ← g_a
-            t239 ← zero
-            a_zero ← ir.eq(mut b, t238, t239)
-            t242 ← a_zero
-            t243 ← g_b
-            t244 ← g_a
-            na ← ir.select(mut b, t242, t243, t244)
-            t247 ← a_zero
-            t248 ← zero
-            t249 ← g_b
-            nb ← ir.select(mut b, t247, t248, t249)
-            sixty_four_v ← ir.fn_u32(mut b, 64)
-            zero_u ← ir.fn_u32(mut b, 0)
-            t256 ← a_zero
-            t257 ← sixty_four_v
-            t258 ← zero_u
-            base ← ir.select(mut b, t256, t257, t258)
-            t261 ← na
-            lz ← leading_zeros(mut b, t261)
-            t264 ← sixty_four_v
-            t265 ← lz
-            back_2 ← ir.sub(mut b, t264, t265)
-            t268 ← na
-            t269 ← lz
-            sa_hi ← ir.shl(mut b, t268, t269)
-            t272 ← nb
-            t273 ← back_2
-            sa_lo ← ir.shr(mut b, t272, t273)
-            t276 ← sa_hi
-            t277 ← sa_lo
-            sa ← ir.fn_or(mut b, t276, t277)
-            t280 ← nb
-            t281 ← lz
-            sb ← ir.shl(mut b, t280, t281)
-            t284 ← base
-            t285 ← lz
-            lz_total ← ir.add(mut b, t284, t285)
-            t290 ← sa
-            t288 ← dd_of_u64(mut b, t290)
-            s ← t288.f0
-            e ← t288.f1
-            t294 ← sb
-            t292 ← dd_of_u64(mut b, t294)
-            d_hi ← t292.f0
-            t297 ← ((((4607182418800017408 ↦ u64) ↦ b64) ↦ f64) ÷ (((4895412794951729152 ↦ u64) ↦ b64) ↦ f64))
-            two_m64 ← ir.fn_f64(mut b, t297)
-            t300 ← d_hi
-            t301 ← two_m64
-            tail ← ir.mul(mut b, t300, t301)
-            t306 ← s
-            t307 ← tail
-            t304 ← f64.two_sum(mut b, t306, t307)
-            s2 ← t304.f0
-            e2 ← t304.f1
-            t310 ← e
-            t311 ← e2
-            lo ← ir.add(mut b, t310, t311)
-            t316 ← s2
-            t317 ← lo
-            t314 ← f64.f64_fast_two_sum(mut b, t316, t317)
-            f_hi ← t314.f0
-            f_lo ← t314.f1
-            t320 ← (((types.PIO2_HI) ↦ u64) ↦ b64) ↦ f64
-            pio2_hi ← ir.fn_f64(mut b, t320)
-            t323 ← (((types.PIO2_LO) ↦ u64) ↦ b64) ↦ f64
-            pio2_lo ← ir.fn_f64(mut b, t323)
-            t328 ← f_hi
-            t329 ← pio2_hi
-            t326 ← f64.two_prod(mut b, t328, t329)
-            p ← t326.f0
-            p_err ← t326.f1
-            t332 ← f_lo
-            t333 ← pio2_hi
-            cross ← ir.mul(mut b, t332, t333)
-            t336 ← f_hi
-            t337 ← pio2_lo
-            t338 ← cross
-            cross_2 ← ir.fma(mut b, t336, t337, t338)
-            t341 ← p_err
-            t342 ← cross_2
-            low ← ir.add(mut b, t341, t342)
-            t347 ← p
-            t348 ← low
-            t345 ← f64.f64_fast_two_sum(mut b, t347, t348)
-            r_hi ← t345.f0
-            r_lo ← t345.f1
-            bias ← ir.fn_u32(mut b, 959)
-            t353 ← bias
-            t354 ← lz_total
-            biased ← ir.sub(mut b, t353, t354)
-            t357 ← biased
-            t358 ← types.mk_Ty_U64()
-            biased_2 ← ir.convert(mut b, t357, t358)
-            t361 ← biased_2
-            scale_bits ← ir.shl_by(mut b, t361, 52)
-            t364 ← scale_bits
-            t365 ← types.mk_Ty_F64()
-            scale ← ir.bitcast(mut b, t364, t365)
-            t368 ← r_hi
-            t369 ← scale
-            r_hi_2 ← ir.mul(mut b, t368, t369)
-            t372 ← r_lo
-            t373 ← scale
-            r_lo_2 ← ir.mul(mut b, t372, t373)
-            t376 ← r_hi_2
-            r_hi_neg ← ir.neg(mut b, t376)
-            t379 ← r_lo_2
-            r_lo_neg ← ir.neg(mut b, t379)
-            t382 ← up
-            t383 ← r_hi_neg
-            t384 ← r_hi_2
-            r_hi_3 ← ir.select(mut b, t382, t383, t384)
-            t387 ← up
-            t388 ← r_lo_neg
-            t389 ← r_lo_2
-            r_lo_3 ← ir.select(mut b, t387, t388, t389)
-            t390 ← n
-            t391 ← r_hi_3
-            t392 ← r_lo_3
-            t0 ← types.Tuple3_V_V_V { f0 ← t390, f1 ← t391, f2 ← t392 }
-            return t0
-            break
-        }
-
-        break
+    for ∞ while __itv_2 ≺ __itv_end_2 {
+        __col_2.append(cl_36_p0_fn352(mut b, is_index, radix_kir_math_types.Tuple1_u64 { f0 ← __itv_2 ↦ u64 ⊥ 0 }))
+        __itv_2 ↑
     }
 
-    panic "unreachable"
+    l_words ← __col_2
+    t59 ← l_words[0 ↦ int ⊥ 0]
+    t58 ← t59
+    t62 ← l_words[1 ↦ int ⊥ 0]
+    t61 ← t62
+    t65 ← l_words[2 ↦ int ⊥ 0]
+    t64 ← t65
+    t68 ← l_words[3 ↦ int ⊥ 0]
+    t67 ← t68
+    t57 ← radix_kir_math_types.Tuple4_V_V_V_V { f0 ← t58, f1 ← t61, f2 ← t64, f3 ← t67 }
+    wa ← t57.f0
+    wb ← t57.f1
+    wc ← t57.f2
+    wd ← t57.f3
+    t72 ← m
+    t73 ← wa
+    lo_a ← radix_kir_math_ir.mul_lo(mut b, t72, t73)
+    t76 ← m
+    t77 ← wb
+    lo_b ← radix_kir_math_ir.mul_lo(mut b, t76, t77)
+    t80 ← m
+    t81 ← wb
+    hi_b ← radix_kir_math_ir.mul_hi(mut b, t80, t81)
+    t84 ← m
+    t85 ← wc
+    lo_c ← radix_kir_math_ir.mul_lo(mut b, t84, t85)
+    t88 ← m
+    t89 ← wc
+    hi_c ← radix_kir_math_ir.mul_hi(mut b, t88, t89)
+    t92 ← m
+    t93 ← wd
+    hi_d ← radix_kir_math_ir.mul_hi(mut b, t92, t93)
+    t98 ← lo_c
+    t99 ← hi_d
+    t96 ← add_carry(mut b, t98, t99)
+    limb1 ← t96.f0
+    carry_1 ← t96.f1
+    t104 ← hi_c
+    t105 ← lo_b
+    t102 ← add_carry(mut b, t104, t105)
+    limb2 ← t102.f0
+    carry_2a ← t102.f1
+    t110 ← limb2
+    t111 ← carry_1
+    t108 ← add_carry(mut b, t110, t111)
+    limb2_2 ← t108.f0
+    carry_2b ← t108.f1
+    t114 ← carry_2a
+    t115 ← carry_2b
+    carry_2 ← radix_kir_math_ir.add(mut b, t114, t115)
+    t118 ← hi_b
+    t119 ← lo_a
+    limb3 ← radix_kir_math_ir.add(mut b, t118, t119)
+    t122 ← limb3
+    t123 ← carry_2
+    limb3_2 ← radix_kir_math_ir.add(mut b, t122, t123)
+    sixty_four ← radix_kir_math_ir.fn_u32(mut b, 64)
+    t128 ← sixty_four
+    t129 ← u
+    back ← radix_kir_math_ir.sub(mut b, t128, t129)
+    t132 ← limb1
+    t133 ← u
+    l0 ← radix_kir_math_ir.shl(mut b, t132, t133)
+    t136 ← limb2_2
+    t137 ← u
+    l1_hi ← radix_kir_math_ir.shl(mut b, t136, t137)
+    t140 ← limb1
+    t141 ← back
+    l1_lo ← radix_kir_math_ir.shr(mut b, t140, t141)
+    t144 ← l1_hi
+    t145 ← l1_lo
+    l1 ← radix_kir_math_ir.fn_or(mut b, t144, t145)
+    t148 ← limb3_2
+    t149 ← u
+    l2_hi ← radix_kir_math_ir.shl(mut b, t148, t149)
+    t152 ← limb2_2
+    t153 ← back
+    l2_lo ← radix_kir_math_ir.shr(mut b, t152, t153)
+    t156 ← l2_hi
+    t157 ← l2_lo
+    l2 ← radix_kir_math_ir.fn_or(mut b, t156, t157)
+    t160 ← l2
+    quadrant ← radix_kir_math_ir.shr_by(mut b, t160, 62)
+    t163 ← l2
+    top ← radix_kir_math_ir.shl_by(mut b, t163, 2)
+    t166 ← l1
+    next ← radix_kir_math_ir.shr_by(mut b, t166, 62)
+    t169 ← top
+    t170 ← next
+    frac_a ← radix_kir_math_ir.fn_or(mut b, t169, t170)
+    t173 ← l1
+    mid ← radix_kir_math_ir.shl_by(mut b, t173, 2)
+    t176 ← l0
+    low_bits ← radix_kir_math_ir.shr_by(mut b, t176, 62)
+    t179 ← mid
+    t180 ← low_bits
+    frac_b ← radix_kir_math_ir.fn_or(mut b, t179, t180)
+    t183 ← frac_a
+    half_bit ← radix_kir_math_ir.shr_by(mut b, t183, 63)
+    zero ← radix_kir_math_ir.fn_u64(mut b, 0)
+    one ← radix_kir_math_ir.fn_u64(mut b, 1)
+    t190 ← half_bit
+    t191 ← zero
+    up ← radix_kir_math_ir.ne(mut b, t190, t191)
+    t194 ← zero
+    t195 ← frac_b
+    neg_b ← radix_kir_math_ir.sub(mut b, t194, t195)
+    t198 ← frac_b
+    t199 ← zero
+    borrow_set ← radix_kir_math_ir.ne(mut b, t198, t199)
+    t202 ← borrow_set
+    t203 ← one
+    t204 ← zero
+    borrow ← radix_kir_math_ir.select(mut b, t202, t203, t204)
+    t207 ← zero
+    t208 ← frac_a
+    neg_a ← radix_kir_math_ir.sub(mut b, t207, t208)
+    t211 ← neg_a
+    t212 ← borrow
+    neg_a_2 ← radix_kir_math_ir.sub(mut b, t211, t212)
+    t215 ← up
+    t216 ← neg_a_2
+    t217 ← frac_a
+    g_a ← radix_kir_math_ir.select(mut b, t215, t216, t217)
+    t220 ← up
+    t221 ← neg_b
+    t222 ← frac_b
+    g_b ← radix_kir_math_ir.select(mut b, t220, t221, t222)
+    t225 ← up
+    t226 ← one
+    t227 ← zero
+    bump ← radix_kir_math_ir.select(mut b, t225, t226, t227)
+    t230 ← quadrant
+    t231 ← bump
+    quadrant_2 ← radix_kir_math_ir.add(mut b, t230, t231)
+    t234 ← quadrant_2
+    t235 ← radix_kir_math_types.mk_Ty_I32()
+    n ← radix_kir_math_ir.convert(mut b, t234, t235)
+    t238 ← g_a
+    t239 ← zero
+    a_zero ← radix_kir_math_ir.eq(mut b, t238, t239)
+    t242 ← a_zero
+    t243 ← g_b
+    t244 ← g_a
+    na ← radix_kir_math_ir.select(mut b, t242, t243, t244)
+    t247 ← a_zero
+    t248 ← zero
+    t249 ← g_b
+    nb ← radix_kir_math_ir.select(mut b, t247, t248, t249)
+    sixty_four_v ← radix_kir_math_ir.fn_u32(mut b, 64)
+    zero_u ← radix_kir_math_ir.fn_u32(mut b, 0)
+    t256 ← a_zero
+    t257 ← sixty_four_v
+    t258 ← zero_u
+    base ← radix_kir_math_ir.select(mut b, t256, t257, t258)
+    t261 ← na
+    lz ← leading_zeros(mut b, t261)
+    t264 ← sixty_four_v
+    t265 ← lz
+    back_2 ← radix_kir_math_ir.sub(mut b, t264, t265)
+    t268 ← na
+    t269 ← lz
+    sa_hi ← radix_kir_math_ir.shl(mut b, t268, t269)
+    t272 ← nb
+    t273 ← back_2
+    sa_lo ← radix_kir_math_ir.shr(mut b, t272, t273)
+    t276 ← sa_hi
+    t277 ← sa_lo
+    sa ← radix_kir_math_ir.fn_or(mut b, t276, t277)
+    t280 ← nb
+    t281 ← lz
+    sb ← radix_kir_math_ir.shl(mut b, t280, t281)
+    t284 ← base
+    t285 ← lz
+    lz_total ← radix_kir_math_ir.add(mut b, t284, t285)
+    t290 ← sa
+    t288 ← dd_of_u64(mut b, t290)
+    s ← t288.f0
+    e ← t288.f1
+    t294 ← sb
+    t292 ← dd_of_u64(mut b, t294)
+    d_hi ← t292.f0
+    t297 ← (((4607182418800017408 ↦ u64) ↦ b64) ↦ f64) ÷ (((4895412794951729152 ↦ u64) ↦ b64) ↦ f64)
+    two_m64 ← radix_kir_math_ir.fn_f64(mut b, t297)
+    t300 ← d_hi
+    t301 ← two_m64
+    tail ← radix_kir_math_ir.mul(mut b, t300, t301)
+    t306 ← s
+    t307 ← tail
+    t304 ← radix_kir_math_f64.two_sum(mut b, t306, t307)
+    s2 ← t304.f0
+    e2 ← t304.f1
+    t310 ← e
+    t311 ← e2
+    lo ← radix_kir_math_ir.add(mut b, t310, t311)
+    t316 ← s2
+    t317 ← lo
+    t314 ← radix_kir_math_f64.f64_fast_two_sum(mut b, t316, t317)
+    f_hi ← t314.f0
+    f_lo ← t314.f1
+    t320 ← ((radix_kir_math_types.PIO2_HI ↦ u64) ↦ b64) ↦ f64
+    pio2_hi ← radix_kir_math_ir.fn_f64(mut b, t320)
+    t323 ← ((radix_kir_math_types.PIO2_LO ↦ u64) ↦ b64) ↦ f64
+    pio2_lo ← radix_kir_math_ir.fn_f64(mut b, t323)
+    t328 ← f_hi
+    t329 ← pio2_hi
+    t326 ← radix_kir_math_f64.two_prod(mut b, t328, t329)
+    p ← t326.f0
+    p_err ← t326.f1
+    t332 ← f_lo
+    t333 ← pio2_hi
+    cross ← radix_kir_math_ir.mul(mut b, t332, t333)
+    t336 ← f_hi
+    t337 ← pio2_lo
+    t338 ← cross
+    cross_2 ← radix_kir_math_ir.fma(mut b, t336, t337, t338)
+    t341 ← p_err
+    t342 ← cross_2
+    low ← radix_kir_math_ir.add(mut b, t341, t342)
+    t347 ← p
+    t348 ← low
+    t345 ← radix_kir_math_f64.f64_fast_two_sum(mut b, t347, t348)
+    r_hi ← t345.f0
+    r_lo ← t345.f1
+    bias ← radix_kir_math_ir.fn_u32(mut b, 959)
+    t353 ← bias
+    t354 ← lz_total
+    biased ← radix_kir_math_ir.sub(mut b, t353, t354)
+    t357 ← biased
+    t358 ← radix_kir_math_types.mk_Ty_U64()
+    biased_2 ← radix_kir_math_ir.convert(mut b, t357, t358)
+    t361 ← biased_2
+    scale_bits ← radix_kir_math_ir.shl_by(mut b, t361, 52)
+    t364 ← scale_bits
+    t365 ← radix_kir_math_types.mk_Ty_F64()
+    scale ← radix_kir_math_ir.bitcast(mut b, t364, t365)
+    t368 ← r_hi
+    t369 ← scale
+    r_hi_2 ← radix_kir_math_ir.mul(mut b, t368, t369)
+    t372 ← r_lo
+    t373 ← scale
+    r_lo_2 ← radix_kir_math_ir.mul(mut b, t372, t373)
+    t376 ← r_hi_2
+    r_hi_neg ← radix_kir_math_ir.neg(mut b, t376)
+    t379 ← r_lo_2
+    r_lo_neg ← radix_kir_math_ir.neg(mut b, t379)
+    t382 ← up
+    t383 ← r_hi_neg
+    t384 ← r_hi_2
+    r_hi_3 ← radix_kir_math_ir.select(mut b, t382, t383, t384)
+    t387 ← up
+    t388 ← r_lo_neg
+    t389 ← r_lo_2
+    r_lo_3 ← radix_kir_math_ir.select(mut b, t387, t388, t389)
+    t390 ← n
+    t391 ← r_hi_3
+    t392 ← r_lo_3
+    t0 ← radix_kir_math_types.Tuple3_V_V_V { f0 ← t390, f1 ← t391, f2 ← t392 }
+    return t0
 }
 
 @ public
-fn cl_38_p3_fn408(types.V cb3_c0, types.V cb3_c1, mut types.Tuple1_Builder tupled_args) → types.Tuple3_V_V_V {
-    mut types.Tuple3_V_V_V t0
-    mut types.Builder b
-    mut types.V n
-    mut types.V r_hi
-    mut types.V r_lo
-    mut types.Tuple3_V_V_V t7
-    mut types.V t9
-    mut types.V zero_i
-    mut types.V n_negated
-    mut types.V t14
-    mut types.V t15
-    mut types.V n_2
-    mut types.V t18
-    mut types.V t19
-    mut types.V t20
-    mut types.V r_hi_negated
-    mut types.V t23
-    mut types.V r_hi_2
-    mut types.V t26
-    mut types.V t27
-    mut types.V t28
-    mut types.V r_lo_negated
-    mut types.V t31
-    mut types.V r_lo_2
-    mut types.V t34
-    mut types.V t35
-    mut types.V t36
-    mut types.V t37
-    mut types.V t38
-    mut types.V t39
+fn cl_38_p3_fn408(radix_kir_math_types.V cb3_c0, radix_kir_math_types.V cb3_c1, mut radix_kir_math_types.Tuple1_Builder tupled_args) → radix_kir_math_types.Tuple3_V_V_V {
+    mut radix_kir_math_types.Tuple3_V_V_V t0
+    mut radix_kir_math_types.Builder b
+    mut radix_kir_math_types.V n
+    mut radix_kir_math_types.V r_hi
+    mut radix_kir_math_types.V r_lo
+    mut radix_kir_math_types.Tuple3_V_V_V t7
+    mut radix_kir_math_types.V t9
+    mut radix_kir_math_types.V zero_i
+    mut radix_kir_math_types.V n_negated
+    mut radix_kir_math_types.V t14
+    mut radix_kir_math_types.V t15
+    mut radix_kir_math_types.V n_2
+    mut radix_kir_math_types.V t18
+    mut radix_kir_math_types.V t19
+    mut radix_kir_math_types.V t20
+    mut radix_kir_math_types.V r_hi_negated
+    mut radix_kir_math_types.V t23
+    mut radix_kir_math_types.V r_hi_2
+    mut radix_kir_math_types.V t26
+    mut radix_kir_math_types.V t27
+    mut radix_kir_math_types.V t28
+    mut radix_kir_math_types.V r_lo_negated
+    mut radix_kir_math_types.V t31
+    mut radix_kir_math_types.V r_lo_2
+    mut radix_kir_math_types.V t34
+    mut radix_kir_math_types.V t35
+    mut radix_kir_math_types.V t36
+    mut radix_kir_math_types.V t37
+    mut radix_kir_math_types.V t38
+    mut radix_kir_math_types.V t39
     b ← tupled_args.f0
     t9 ← cb3_c0
     t7 ← reduce_large(mut b, t9)
     n ← t7.f0
     r_hi ← t7.f1
     r_lo ← t7.f2
-    zero_i ← ir.fn_i32(mut b, 0)
+    zero_i ← radix_kir_math_ir.fn_i32(mut b, 0)
     t14 ← zero_i
     t15 ← n
-    n_negated ← ir.sub(mut b, t14, t15)
+    n_negated ← radix_kir_math_ir.sub(mut b, t14, t15)
     t18 ← cb3_c1
     t19 ← n_negated
     t20 ← n
-    n_2 ← ir.select(mut b, t18, t19, t20)
+    n_2 ← radix_kir_math_ir.select(mut b, t18, t19, t20)
     t23 ← r_hi
-    r_hi_negated ← ir.neg(mut b, t23)
+    r_hi_negated ← radix_kir_math_ir.neg(mut b, t23)
     t26 ← cb3_c1
     t27 ← r_hi_negated
     t28 ← r_hi
-    r_hi_2 ← ir.select(mut b, t26, t27, t28)
+    r_hi_2 ← radix_kir_math_ir.select(mut b, t26, t27, t28)
     t31 ← r_lo
-    r_lo_negated ← ir.neg(mut b, t31)
+    r_lo_negated ← radix_kir_math_ir.neg(mut b, t31)
     t34 ← cb3_c1
     t35 ← r_lo_negated
     t36 ← r_lo
-    r_lo_2 ← ir.select(mut b, t34, t35, t36)
+    r_lo_2 ← radix_kir_math_ir.select(mut b, t34, t35, t36)
     t37 ← n_2
     t38 ← r_hi_2
     t39 ← r_lo_2
-    t0 ← types.Tuple3_V_V_V { f0 ← t37, f1 ← t38, f2 ← t39 }
+    t0 ← radix_kir_math_types.Tuple3_V_V_V { f0 ← t37, f1 ← t38, f2 ← t39 }
     return t0
 }
 
 @ public
-fn guarded__tup_V_V_V_trig_cb_38(mut types.Builder l_self, types.V cond, types.V cb3_c0, types.V cb3_c1) → types.Tuple3_V_V_V {
-    mut types.Tuple3_V_V_V t0
-    mut types.Ty t6
-    mut types.V t8
-    mut types.Ty left_val
-    mut types.Ty right_val
+fn guarded__tup_V_V_V_trig_cb_38(mut radix_kir_math_types.Builder l_self, radix_kir_math_types.V cond, radix_kir_math_types.V cb3_c0, radix_kir_math_types.V cb3_c1) → radix_kir_math_types.Tuple3_V_V_V {
+    mut radix_kir_math_types.Tuple3_V_V_V t0
+    mut radix_kir_math_types.Ty t6
+    mut radix_kir_math_types.V t8
+    mut radix_kir_math_types.Ty left_val
+    mut radix_kir_math_types.Ty right_val
     mut bool t12 ← false
-    mut types.AssertKind kind
-    mut types.AssertKind t16
+    mut radix_kir_math_types.AssertKind kind
+    mut radix_kir_math_types.AssertKind t16
     mut string ∪ none t21 ← null
     mut u64 l_at ← 0
-    mut types.V t24
-    mut types.Op t26
-    mut types.V t27
-    mut types.Ty t28
-    mut types.Tuple3_V_V_V result
-    mut u32 len ← 0
-    mut types.Result_u32_string t34
+    mut radix_kir_math_types.V t24
+    mut radix_kir_math_types.Op t26
+    mut radix_kir_math_types.V t27
+    mut radix_kir_math_types.Ty t28
+    mut radix_kir_math_types.Tuple3_V_V_V result
+    mut u32 l_len ← 0
+    mut radix_kir_math_types.Result_u32_string t34
     mut u64 t35 ← 0
     mut u64 t36 ← 0
     mut u64 t37 ← 0
     mut u64 t39 ← 0
     mut u64 t40 ← 0
     mut u64 t41 ← 0
-    mut types.Op t44
-    mut types.V t45
+    mut radix_kir_math_types.Op t44
+    mut radix_kir_math_types.V t45
     mut u32 t46 ← 0
     mut u64 t49 ← 0
-    mut types.Ty t50
+    mut radix_kir_math_types.Ty t50
     mut bool t51 ← false
+    t51 ← false
+    t51 ← true
+    t8 ← cond
+    t6 ← radix_kir_math_ir.ty(l_self, t8)
+    t50 ← radix_kir_math_types.ir_guarded_Builtin()
+    left_val ← t6
+    right_val ← t50
+    t12 ← left_val ≡ right_val
 
-    for ∞ {
-        t51 ← false
-        t51 ← true
-        t8 ← cond
-        t6 ← ir.ty(l_self, t8)
-        t50 ← types.ir_guarded_Builtin()
-        left_val ← t6
-        right_val ← t50
-        t12 ← ((left_val) ≡ (right_val))
-
-        if ¬ (t12) {
-            kind ← types.mk_AssertKind_Eq()
-            t16 ← kind
-            t21 ← null
-            panic "runtime panic"
-        }
-        else {
-        }
-
-        l_at ← l_self.ops.length() ↦ wrapping<u64>
-        t27 ← cond
-        t26 ← types.mk_Op_Guard(t27, 0)
-        t28 ← types.mk_Ty_Bool()
-        t24 ← ir.push(mut l_self, t26, t28)
-        t51 ← false
-        mut types.Tuple1_Builder cb_arg_1 ← types.Tuple1_Builder { f0 ← l_self }
-        result ← cl_38_p3_fn408(cb3_c0, cb3_c1, mut cb_arg_1)
-        t37 ← l_self.ops.length() ↦ wrapping<u64>
-        t39 ← l_at
-        t40 ← ((t37) - (t39))
-        t36 ← t40
-        t41 ← ((t36) - (1))
-        t35 ← t41
-
-        if (t35) ≽ 0 and (t35) ≼ 4294967295 {
-            let u32 __tfv ← (t35) ↦ u32 ⊥ 0
-            t34 ← types.mk_Result_u32_string_Ok(__tfv)
-        } else {
-            t34 ← types.mk_Result_u32_string_Err("TryFromIntError")
-        }
-
-        match t34 {
-            case Ok let __uv { len ← __uv }
-            case Err let __erv {
-                let _ ? ← __erv
-                panic "a short block"
-            }
-        }
-
-        t45 ← cond
-        t46 ← len
-        t44 ← types.mk_Op_Guard(t45, t46)
-        t49 ← l_at
-        l_self.ops[(t49) ↦ int ⊥ 0] ← t44
-        t0 ← result
-        return t0
-        break
+    if ¬ t12 {
+        kind ← radix_kir_math_types.mk_AssertKind_Eq()
+        t16 ← kind
+        t21 ← null
+        panic "runtime panic"
+    }
+    else {
     }
 
-    if ¬ (t51) {
+    l_at ← l_self.ops.length() ↦ wrapping<u64>
+    t27 ← cond
+    t26 ← radix_kir_math_types.mk_Op_Guard(t27, 0)
+    t28 ← radix_kir_math_types.mk_Ty_Bool()
+    t24 ← radix_kir_math_ir.push(mut l_self, t26, t28)
+    t51 ← false
+    mut radix_kir_math_types.Tuple1_Builder cb_arg_1 ← radix_kir_math_types.Tuple1_Builder { f0 ← l_self }
+    result ← cl_38_p3_fn408(cb3_c0, cb3_c1, mut cb_arg_1)
+    t37 ← l_self.ops.length() ↦ wrapping<u64>
+    t39 ← l_at
+    t40 ← t37 - t39
+    t36 ← t40
+    t41 ← t36 - 1
+    t35 ← t41
+
+    if t35 ≽ 0 and t35 ≼ 4294967295 {
+        let u32 __tfv ← t35 ↦ u32 ⊥ 0
+        t34 ← radix_kir_math_types.mk_Result_u32_string_Ok(__tfv)
+    }
+    else {
+        t34 ← radix_kir_math_types.mk_Result_u32_string_Err("TryFromIntError")
+    }
+
+    match t34 {
+        case Ok let __uv {
+            l_len ← __uv
+        }
+        case Err let __erv {
+            let _ ? ← __erv
+            panic "a short block"
+        }
+    }
+
+    t45 ← cond
+    t46 ← l_len
+    t44 ← radix_kir_math_types.mk_Op_Guard(t45, t46)
+    t49 ← l_at
+    l_self.ops[t49 ↦ int ⊥ 0] ← t44
+    t0 ← result
+    return t0
+
+    if ¬ t51 {
     }
     else {
     }
@@ -1270,7 +1261,7 @@ fn sin_coefficients() → list<f64> {
     mut f64 t18 ← 0.0
     mut f64 a ← 0.0
     mut f64 c ← 0.0
-    mut types.Tuple2_f64_f64 t21
+    mut radix_kir_math_types.Tuple2_f64_f64 t21
     mut f64 t22 ← 0.0
     mut u32 t23 ← 0
     mut u32 t24 ← 0
@@ -1288,27 +1279,28 @@ fn sin_coefficients() → list<f64> {
     mut f64 t36 ← 0.0
     factorial ← ((4618441417868443648 ↦ u64) ↦ b64) ↦ f64
     coefficients ← []
-    mut int __it_cur_1 ← (0) ↦ int
-    let int __it_end_1 ← (10) ↦ int
+    mut int __it_cur_1 ← 0 ↦ int ⊥ 0
+    let int __it_end_1 ← 10 ↦ int ⊥ 0
 
     for ∞ {
         if __it_cur_1 ≺ __it_end_1 {
             t6 ← __it_cur_1
             __it_cur_1 ↑
-        } else {
+        }
+        else {
             t6 ← null
         }
 
-        if (t6) ≡ null {
+        if t6 ≡ null {
             break
         }
 
         j ← t6
         t13 ← j
-        t12 ← ((t13) % (2))
-        t11 ← ((t12) ≡ (0))
+        t12 ← t13 % 2
+        t11 ← t12 ≡ 0
 
-        if ¬ (t11) {
+        if ¬ t11 {
             sign ← ((4607182418800017408 ↦ u64) ↦ b64) ↦ f64
         }
         else {
@@ -1317,27 +1309,27 @@ fn sin_coefficients() → list<f64> {
 
         t17 ← sign
         t18 ← factorial
-        t16 ← ((t17) ÷ (t18))
+        t16 ← t17 ÷ t18
         coefficients.append(t16)
         t25 ← j
-        t26 ← ((2) * (t25))
+        t26 ← 2 * t25
         t24 ← t26
-        t27 ← ((t24) + (4))
+        t27 ← t24 + 4
         t23 ← t27
-        t22 ← (t23) ↦ f64
+        t22 ← t23 ↦ f64
         t31 ← j
-        t32 ← ((2) * (t31))
+        t32 ← 2 * t31
         t30 ← t32
-        t33 ← ((t30) + (5))
+        t33 ← t30 + 5
         t29 ← t33
-        t28 ← (t29) ↦ f64
-        t21 ← types.Tuple2_f64_f64 { f0 ← t22, f1 ← t28 }
+        t28 ← t29 ↦ f64
+        t21 ← radix_kir_math_types.Tuple2_f64_f64 { f0 ← t22, f1 ← t28 }
         a ← t21.f0
         c ← t21.f1
         t35 ← a
         t36 ← c
-        t34 ← ((t35) * (t36))
-        factorial ← ((factorial) * (t34))
+        t34 ← t35 * t36
+        factorial ← factorial * t34
         continue
     }
 
@@ -1366,7 +1358,7 @@ fn cos_coefficients() → list<f64> {
     mut f64 t18 ← 0.0
     mut f64 a ← 0.0
     mut f64 c ← 0.0
-    mut types.Tuple2_f64_f64 t21
+    mut radix_kir_math_types.Tuple2_f64_f64 t21
     mut f64 t22 ← 0.0
     mut u32 t23 ← 0
     mut u32 t24 ← 0
@@ -1384,27 +1376,28 @@ fn cos_coefficients() → list<f64> {
     mut f64 t36 ← 0.0
     factorial ← ((4627448617123184640 ↦ u64) ↦ b64) ↦ f64
     coefficients ← []
-    mut int __it_cur_1 ← (0) ↦ int
-    let int __it_end_1 ← (9) ↦ int
+    mut int __it_cur_1 ← 0 ↦ int ⊥ 0
+    let int __it_end_1 ← 9 ↦ int ⊥ 0
 
     for ∞ {
         if __it_cur_1 ≺ __it_end_1 {
             t6 ← __it_cur_1
             __it_cur_1 ↑
-        } else {
+        }
+        else {
             t6 ← null
         }
 
-        if (t6) ≡ null {
+        if t6 ≡ null {
             break
         }
 
         j ← t6
         t13 ← j
-        t12 ← ((t13) % (2))
-        t11 ← ((t12) ≡ (0))
+        t12 ← t13 % 2
+        t11 ← t12 ≡ 0
 
-        if ¬ (t11) {
+        if ¬ t11 {
             sign ← ((13830554455654793216 ↦ u64) ↦ b64) ↦ f64
         }
         else {
@@ -1413,27 +1406,27 @@ fn cos_coefficients() → list<f64> {
 
         t17 ← sign
         t18 ← factorial
-        t16 ← ((t17) ÷ (t18))
+        t16 ← t17 ÷ t18
         coefficients.append(t16)
         t25 ← j
-        t26 ← ((2) * (t25))
+        t26 ← 2 * t25
         t24 ← t26
-        t27 ← ((t24) + (5))
+        t27 ← t24 + 5
         t23 ← t27
-        t22 ← (t23) ↦ f64
+        t22 ← t23 ↦ f64
         t31 ← j
-        t32 ← ((2) * (t31))
+        t32 ← 2 * t31
         t30 ← t32
-        t33 ← ((t30) + (6))
+        t33 ← t30 + 6
         t29 ← t33
-        t28 ← (t29) ↦ f64
-        t21 ← types.Tuple2_f64_f64 { f0 ← t22, f1 ← t28 }
+        t28 ← t29 ↦ f64
+        t21 ← radix_kir_math_types.Tuple2_f64_f64 { f0 ← t22, f1 ← t28 }
         a ← t21.f0
         c ← t21.f1
         t35 ← a
         t36 ← c
-        t34 ← ((t35) * (t36))
-        factorial ← ((factorial) * (t34))
+        t34 ← t35 * t36
+        factorial ← factorial * t34
         continue
     }
 
@@ -1442,201 +1435,201 @@ fn cos_coefficients() → list<f64> {
 }
 
 @ public
-fn circular_trig(list<bool> outputs) → types.Prog {
-    mut types.Prog t0
-    mut types.Builder b
-    mut list<types.Ty> t3 ← []
-    mut types.V x
-    mut types.V abs_x
-    mut types.V t10
-    mut types.V k
-    mut types.V r_hi_fast
-    mut types.V r_lo_fast
-    mut types.Tuple3_V_V_V t14
-    mut types.V t17
-    mut types.V n_fast
-    mut types.V t20
-    mut types.Ty t21
-    mut types.V split
-    mut types.V large
-    mut types.V t26
-    mut types.V t27
-    mut types.V zero_f
-    mut types.V negative
-    mut types.V t32
-    mut types.V t33
-    mut types.V n_slow
-    mut types.V r_hi_slow
-    mut types.V r_lo_slow
-    mut types.Tuple3_V_V_V t37
-    mut types.V t39
-    mut types.V n
-    mut types.V t45
-    mut types.V t46
-    mut types.V t47
-    mut types.V r_hi
-    mut types.V t50
-    mut types.V t51
-    mut types.V t52
-    mut types.V r_lo
-    mut types.V t55
-    mut types.V t56
-    mut types.V t57
-    mut types.V y
-    mut types.V t60
-    mut types.V t61
-    mut types.V one
-    mut types.V l_half
-    mut types.V s
-    mut types.V t69
+fn circular_trig(list<bool> outputs) → radix_kir_math_types.Prog {
+    mut radix_kir_math_types.Prog t0
+    mut radix_kir_math_types.Builder b
+    mut list<radix_kir_math_types.Ty> t3 ← []
+    mut radix_kir_math_types.V x
+    mut radix_kir_math_types.V abs_x
+    mut radix_kir_math_types.V t10
+    mut radix_kir_math_types.V k
+    mut radix_kir_math_types.V r_hi_fast
+    mut radix_kir_math_types.V r_lo_fast
+    mut radix_kir_math_types.Tuple3_V_V_V t14
+    mut radix_kir_math_types.V t17
+    mut radix_kir_math_types.V n_fast
+    mut radix_kir_math_types.V t20
+    mut radix_kir_math_types.Ty t21
+    mut radix_kir_math_types.V split
+    mut radix_kir_math_types.V large
+    mut radix_kir_math_types.V t26
+    mut radix_kir_math_types.V t27
+    mut radix_kir_math_types.V zero_f
+    mut radix_kir_math_types.V negative
+    mut radix_kir_math_types.V t32
+    mut radix_kir_math_types.V t33
+    mut radix_kir_math_types.V n_slow
+    mut radix_kir_math_types.V r_hi_slow
+    mut radix_kir_math_types.V r_lo_slow
+    mut radix_kir_math_types.Tuple3_V_V_V t37
+    mut radix_kir_math_types.V t39
+    mut radix_kir_math_types.V n
+    mut radix_kir_math_types.V t45
+    mut radix_kir_math_types.V t46
+    mut radix_kir_math_types.V t47
+    mut radix_kir_math_types.V r_hi
+    mut radix_kir_math_types.V t50
+    mut radix_kir_math_types.V t51
+    mut radix_kir_math_types.V t52
+    mut radix_kir_math_types.V r_lo
+    mut radix_kir_math_types.V t55
+    mut radix_kir_math_types.V t56
+    mut radix_kir_math_types.V t57
+    mut radix_kir_math_types.V y
+    mut radix_kir_math_types.V t60
+    mut radix_kir_math_types.V t61
+    mut radix_kir_math_types.V one
+    mut radix_kir_math_types.V l_half
+    mut radix_kir_math_types.V s
+    mut radix_kir_math_types.V t69
     mut list<f64> t74 ← []
-    mut types.V r_cubed
-    mut types.V t77
-    mut types.V t78
-    mut types.V half_y
-    mut types.V t81
-    mut types.V t82
-    mut types.V cos_approx
-    mut types.V t85
-    mut types.V t86
-    mut types.V correction
-    mut types.V t89
-    mut types.V t90
-    mut types.V low
-    mut types.V t93
-    mut types.V t94
-    mut types.V t95
-    mut types.V sin_r
-    mut types.V t98
-    mut types.V t99
-    mut types.V neg_y
-    mut types.V t102
-    mut types.V y_err
-    mut types.V t105
-    mut types.V t106
-    mut types.V t107
-    mut types.V cross
-    mut types.V t110
-    mut types.V t111
-    mut types.V cross_twice
-    mut types.V t114
-    mut types.V t115
-    mut types.V y_lo
-    mut types.V t118
-    mut types.V t119
-    mut types.V q
-    mut types.V t123
+    mut radix_kir_math_types.V r_cubed
+    mut radix_kir_math_types.V t77
+    mut radix_kir_math_types.V t78
+    mut radix_kir_math_types.V half_y
+    mut radix_kir_math_types.V t81
+    mut radix_kir_math_types.V t82
+    mut radix_kir_math_types.V cos_approx
+    mut radix_kir_math_types.V t85
+    mut radix_kir_math_types.V t86
+    mut radix_kir_math_types.V correction
+    mut radix_kir_math_types.V t89
+    mut radix_kir_math_types.V t90
+    mut radix_kir_math_types.V low
+    mut radix_kir_math_types.V t93
+    mut radix_kir_math_types.V t94
+    mut radix_kir_math_types.V t95
+    mut radix_kir_math_types.V sin_r
+    mut radix_kir_math_types.V t98
+    mut radix_kir_math_types.V t99
+    mut radix_kir_math_types.V neg_y
+    mut radix_kir_math_types.V t102
+    mut radix_kir_math_types.V y_err
+    mut radix_kir_math_types.V t105
+    mut radix_kir_math_types.V t106
+    mut radix_kir_math_types.V t107
+    mut radix_kir_math_types.V cross
+    mut radix_kir_math_types.V t110
+    mut radix_kir_math_types.V t111
+    mut radix_kir_math_types.V cross_twice
+    mut radix_kir_math_types.V t114
+    mut radix_kir_math_types.V t115
+    mut radix_kir_math_types.V y_lo
+    mut radix_kir_math_types.V t118
+    mut radix_kir_math_types.V t119
+    mut radix_kir_math_types.V q
+    mut radix_kir_math_types.V t123
     mut list<f64> t128 ← []
-    mut types.V y_squared
-    mut types.V t131
-    mut types.V t132
-    mut types.V neg_half
-    mut types.V y_lo_half
-    mut types.V t137
-    mut types.V t138
-    mut types.V tail
-    mut types.V t141
-    mut types.V t142
-    mut types.V t143
-    mut types.V w
-    mut types.V t146
-    mut types.V t147
-    mut types.V one_minus_w
-    mut types.V t150
-    mut types.V t151
-    mut types.V rounding
-    mut types.V t154
-    mut types.V t155
-    mut types.V corr
-    mut types.V t158
-    mut types.V t159
-    mut types.V cos_r
-    mut types.V t162
-    mut types.V t163
-    mut list<types.V> results ← []
+    mut radix_kir_math_types.V y_squared
+    mut radix_kir_math_types.V t131
+    mut radix_kir_math_types.V t132
+    mut radix_kir_math_types.V neg_half
+    mut radix_kir_math_types.V y_lo_half
+    mut radix_kir_math_types.V t137
+    mut radix_kir_math_types.V t138
+    mut radix_kir_math_types.V tail
+    mut radix_kir_math_types.V t141
+    mut radix_kir_math_types.V t142
+    mut radix_kir_math_types.V t143
+    mut radix_kir_math_types.V w
+    mut radix_kir_math_types.V t146
+    mut radix_kir_math_types.V t147
+    mut radix_kir_math_types.V one_minus_w
+    mut radix_kir_math_types.V t150
+    mut radix_kir_math_types.V t151
+    mut radix_kir_math_types.V rounding
+    mut radix_kir_math_types.V t154
+    mut radix_kir_math_types.V t155
+    mut radix_kir_math_types.V corr
+    mut radix_kir_math_types.V t158
+    mut radix_kir_math_types.V t159
+    mut radix_kir_math_types.V cos_r
+    mut radix_kir_math_types.V t162
+    mut radix_kir_math_types.V t163
+    mut list<radix_kir_math_types.V> results ← []
     mut u64 t165 ← 0
     mut list<bool> t168 ← []
     mut bool ∪ none t170 ← null
     mut bool cosine ← false
-    mut types.V n_2
+    mut radix_kir_math_types.V n_2
     mut bool t175 ← false
-    mut types.V one_i
-    mut types.V t179
-    mut types.V t180
-    mut types.V one_i_2
-    mut types.V two_i
-    mut types.V zero_i
-    mut types.V odd_bits
-    mut types.V t189
-    mut types.V t190
-    mut types.V odd
-    mut types.V t193
-    mut types.V t194
-    mut types.V flip_bits
-    mut types.V t197
-    mut types.V t198
-    mut types.V flip
-    mut types.V t201
-    mut types.V t202
-    mut types.V magnitude
-    mut types.V t205
-    mut types.V t206
-    mut types.V t207
-    mut types.V negated
-    mut types.V t210
-    mut types.V result
-    mut types.V t213
-    mut types.V t214
-    mut types.V t215
-    mut types.V result_2
+    mut radix_kir_math_types.V one_i
+    mut radix_kir_math_types.V t179
+    mut radix_kir_math_types.V t180
+    mut radix_kir_math_types.V one_i_2
+    mut radix_kir_math_types.V two_i
+    mut radix_kir_math_types.V zero_i
+    mut radix_kir_math_types.V odd_bits
+    mut radix_kir_math_types.V t189
+    mut radix_kir_math_types.V t190
+    mut radix_kir_math_types.V odd
+    mut radix_kir_math_types.V t193
+    mut radix_kir_math_types.V t194
+    mut radix_kir_math_types.V flip_bits
+    mut radix_kir_math_types.V t197
+    mut radix_kir_math_types.V t198
+    mut radix_kir_math_types.V flip
+    mut radix_kir_math_types.V t201
+    mut radix_kir_math_types.V t202
+    mut radix_kir_math_types.V magnitude
+    mut radix_kir_math_types.V t205
+    mut radix_kir_math_types.V t206
+    mut radix_kir_math_types.V t207
+    mut radix_kir_math_types.V negated
+    mut radix_kir_math_types.V t210
+    mut radix_kir_math_types.V result
+    mut radix_kir_math_types.V t213
+    mut radix_kir_math_types.V t214
+    mut radix_kir_math_types.V t215
+    mut radix_kir_math_types.V result_2
     mut bool t217 ← false
-    mut types.V is_zero
-    mut types.V t220
-    mut types.V t221
-    mut types.V t223
-    mut types.V t224
-    mut types.V t225
-    mut types.V l_inf
-    mut types.V is_inf
-    mut types.V t230
-    mut types.V t231
-    mut types.V nan
-    mut types.V result_3
-    mut types.V t236
-    mut types.V t237
-    mut types.V t238
-    mut types.V t241
-    mut types.Builder t242
-    mut list<types.Ty> t247 ← []
+    mut radix_kir_math_types.V is_zero
+    mut radix_kir_math_types.V t220
+    mut radix_kir_math_types.V t221
+    mut radix_kir_math_types.V t223
+    mut radix_kir_math_types.V t224
+    mut radix_kir_math_types.V t225
+    mut radix_kir_math_types.V l_inf
+    mut radix_kir_math_types.V is_inf
+    mut radix_kir_math_types.V t230
+    mut radix_kir_math_types.V t231
+    mut radix_kir_math_types.V nan
+    mut radix_kir_math_types.V result_3
+    mut radix_kir_math_types.V t236
+    mut radix_kir_math_types.V t237
+    mut radix_kir_math_types.V t238
+    mut radix_kir_math_types.V t241
+    mut radix_kir_math_types.Builder t242
+    mut list<radix_kir_math_types.Ty> t247 ← []
     mut bool t248 ← false
     mut bool t249 ← false
     t249 ← false
     t248 ← false
-    t247 ← types.circular_trig_Builtin()
+    t247 ← radix_kir_math_types.circular_trig_Builtin()
     t3 ← t247
     t249 ← true
-    b ← ir.new(t3)
+    b ← radix_kir_math_ir.new(t3)
 
     for ∞ {
-        x ← ir.input(b, 0)
+        x ← radix_kir_math_ir.input(b, 0)
         t10 ← x
-        abs_x ← ir.abs(mut b, t10)
+        abs_x ← radix_kir_math_ir.abs(mut b, t10)
         t17 ← x
         t14 ← reduce_small(mut b, t17)
         k ← t14.f0
         r_hi_fast ← t14.f1
         r_lo_fast ← t14.f2
         t20 ← k
-        t21 ← types.mk_Ty_I32()
-        n_fast ← ir.convert(mut b, t20, t21)
-        split ← ir.fn_f64(mut b, types.SPLIT())
+        t21 ← radix_kir_math_types.mk_Ty_I32()
+        n_fast ← radix_kir_math_ir.convert(mut b, t20, t21)
+        split ← radix_kir_math_ir.fn_f64(mut b, radix_kir_math_types.SPLIT())
         t26 ← abs_x
         t27 ← split
-        large ← ir.ge(mut b, t26, t27)
-        zero_f ← ir.fn_f64(mut b, ((0 ↦ u64) ↦ b64) ↦ f64)
+        large ← radix_kir_math_ir.ge(mut b, t26, t27)
+        zero_f ← radix_kir_math_ir.fn_f64(mut b, ((0 ↦ u64) ↦ b64) ↦ f64)
         t32 ← x
         t33 ← zero_f
-        negative ← ir.lt(mut b, t32, t33)
+        negative ← radix_kir_math_ir.lt(mut b, t32, t33)
         t39 ← large
         t37 ← guarded__tup_V_V_V_trig_cb_38(mut b, t39, abs_x, negative)
         n_slow ← t37.f0
@@ -1645,187 +1638,183 @@ fn circular_trig(list<bool> outputs) → types.Prog {
         t45 ← large
         t46 ← n_slow
         t47 ← n_fast
-        n ← ir.select(mut b, t45, t46, t47)
+        n ← radix_kir_math_ir.select(mut b, t45, t46, t47)
         t50 ← large
         t51 ← r_hi_slow
         t52 ← r_hi_fast
-        r_hi ← ir.select(mut b, t50, t51, t52)
+        r_hi ← radix_kir_math_ir.select(mut b, t50, t51, t52)
         t55 ← large
         t56 ← r_lo_slow
         t57 ← r_lo_fast
-        r_lo ← ir.select(mut b, t55, t56, t57)
+        r_lo ← radix_kir_math_ir.select(mut b, t55, t56, t57)
         t60 ← r_hi
         t61 ← r_hi
-        y ← ir.mul(mut b, t60, t61)
-        one ← ir.fn_f64(mut b, ((4607182418800017408 ↦ u64) ↦ b64) ↦ f64)
-        l_half ← ir.fn_f64(mut b, ((4602678819172646912 ↦ u64) ↦ b64) ↦ f64)
+        y ← radix_kir_math_ir.mul(mut b, t60, t61)
+        one ← radix_kir_math_ir.fn_f64(mut b, ((4607182418800017408 ↦ u64) ↦ b64) ↦ f64)
+        l_half ← radix_kir_math_ir.fn_f64(mut b, ((4602678819172646912 ↦ u64) ↦ b64) ↦ f64)
         t69 ← y
         t74 ← sin_coefficients()
-        s ← wide.wide_horner(mut b, t69, t74)
+        s ← radix_kir_math_wide.wide_horner(mut b, t69, t74)
         t77 ← r_hi
         t78 ← y
-        r_cubed ← ir.mul(mut b, t77, t78)
+        r_cubed ← radix_kir_math_ir.mul(mut b, t77, t78)
         t81 ← l_half
         t82 ← y
-        half_y ← ir.mul(mut b, t81, t82)
+        half_y ← radix_kir_math_ir.mul(mut b, t81, t82)
         t85 ← one
         t86 ← half_y
-        cos_approx ← ir.sub(mut b, t85, t86)
+        cos_approx ← radix_kir_math_ir.sub(mut b, t85, t86)
         t89 ← r_lo
         t90 ← cos_approx
-        correction ← ir.mul(mut b, t89, t90)
+        correction ← radix_kir_math_ir.mul(mut b, t89, t90)
         t93 ← r_cubed
         t94 ← s
         t95 ← correction
-        low ← ir.fma(mut b, t93, t94, t95)
+        low ← radix_kir_math_ir.fma(mut b, t93, t94, t95)
         t98 ← r_hi
         t99 ← low
-        sin_r ← ir.add(mut b, t98, t99)
+        sin_r ← radix_kir_math_ir.add(mut b, t98, t99)
         t102 ← y
-        neg_y ← ir.neg(mut b, t102)
+        neg_y ← radix_kir_math_ir.neg(mut b, t102)
         t105 ← r_hi
         t106 ← r_hi
         t107 ← neg_y
-        y_err ← ir.fma(mut b, t105, t106, t107)
+        y_err ← radix_kir_math_ir.fma(mut b, t105, t106, t107)
         t110 ← r_hi
         t111 ← r_lo
-        cross ← ir.mul(mut b, t110, t111)
+        cross ← radix_kir_math_ir.mul(mut b, t110, t111)
         t114 ← cross
         t115 ← cross
-        cross_twice ← ir.add(mut b, t114, t115)
+        cross_twice ← radix_kir_math_ir.add(mut b, t114, t115)
         t118 ← y_err
         t119 ← cross_twice
-        y_lo ← ir.add(mut b, t118, t119)
+        y_lo ← radix_kir_math_ir.add(mut b, t118, t119)
         t123 ← y
         t128 ← cos_coefficients()
-        q ← wide.wide_horner(mut b, t123, t128)
+        q ← radix_kir_math_wide.wide_horner(mut b, t123, t128)
         t131 ← y
         t132 ← y
-        y_squared ← ir.mul(mut b, t131, t132)
-        neg_half ← ir.fn_f64(mut b, ((13826050856027422720 ↦ u64) ↦ b64) ↦ f64)
+        y_squared ← radix_kir_math_ir.mul(mut b, t131, t132)
+        neg_half ← radix_kir_math_ir.fn_f64(mut b, ((13826050856027422720 ↦ u64) ↦ b64) ↦ f64)
         t137 ← y_lo
         t138 ← neg_half
-        y_lo_half ← ir.mul(mut b, t137, t138)
+        y_lo_half ← radix_kir_math_ir.mul(mut b, t137, t138)
         t141 ← y_squared
         t142 ← q
         t143 ← y_lo_half
-        tail ← ir.fma(mut b, t141, t142, t143)
+        tail ← radix_kir_math_ir.fma(mut b, t141, t142, t143)
         t146 ← one
         t147 ← half_y
-        w ← ir.sub(mut b, t146, t147)
+        w ← radix_kir_math_ir.sub(mut b, t146, t147)
         t150 ← one
         t151 ← w
-        one_minus_w ← ir.sub(mut b, t150, t151)
+        one_minus_w ← radix_kir_math_ir.sub(mut b, t150, t151)
         t154 ← one_minus_w
         t155 ← half_y
-        rounding ← ir.sub(mut b, t154, t155)
+        rounding ← radix_kir_math_ir.sub(mut b, t154, t155)
         t158 ← rounding
         t159 ← tail
-        corr ← ir.add(mut b, t158, t159)
+        corr ← radix_kir_math_ir.add(mut b, t158, t159)
         t162 ← w
         t163 ← corr
-        cos_r ← ir.add(mut b, t162, t163)
+        cos_r ← radix_kir_math_ir.add(mut b, t162, t163)
         t165 ← outputs.length() ↦ wrapping<u64>
         results ← []
+        t168 ← outputs
+        mut int __it_idx_1 ← 0
 
         for ∞ {
-            t168 ← outputs
-            mut int __it_idx_1 ← 0
-
-            for ∞ {
-                if __it_idx_1 ≺ (t168).length() {
-                    t170 ← (t168)[__it_idx_1]
-                    __it_idx_1 ↑
-                } else {
-                    t170 ← null
-                }
-
-                if (t170) ≡ null {
-                    break
-                }
-
-                cosine ← t170
-                t175 ← cosine
-
-                if ¬ (t175) {
-                    n_2 ← n
-                }
-                else {
-                    one_i ← ir.fn_i32(mut b, 1)
-                    t179 ← n
-                    t180 ← one_i
-                    n_2 ← ir.add(mut b, t179, t180)
-                }
-
-                one_i_2 ← ir.fn_i32(mut b, 1)
-                two_i ← ir.fn_i32(mut b, 2)
-                zero_i ← ir.fn_i32(mut b, 0)
-                t189 ← n_2
-                t190 ← one_i_2
-                odd_bits ← ir.fn_and(mut b, t189, t190)
-                t193 ← odd_bits
-                t194 ← zero_i
-                odd ← ir.ne(mut b, t193, t194)
-                t197 ← n_2
-                t198 ← two_i
-                flip_bits ← ir.fn_and(mut b, t197, t198)
-                t201 ← flip_bits
-                t202 ← zero_i
-                flip ← ir.ne(mut b, t201, t202)
-                t205 ← odd
-                t206 ← cos_r
-                t207 ← sin_r
-                magnitude ← ir.select(mut b, t205, t206, t207)
-                t210 ← magnitude
-                negated ← ir.neg(mut b, t210)
-                t213 ← flip
-                t214 ← negated
-                t215 ← magnitude
-                result ← ir.select(mut b, t213, t214, t215)
-                t217 ← cosine
-
-                if ¬ (t217) {
-                    t220 ← x
-                    t221 ← zero_f
-                    is_zero ← ir.eq(mut b, t220, t221)
-                    t223 ← is_zero
-                    t224 ← x
-                    t225 ← result
-                    result_2 ← ir.select(mut b, t223, t224, t225)
-                }
-                else {
-                    result_2 ← result
-                }
-
-                l_inf ← ir.fn_f64(mut b, types.f64_INFINITY())
-                t230 ← abs_x
-                t231 ← l_inf
-                is_inf ← ir.eq(mut b, t230, t231)
-                nan ← ir.fn_f64(mut b, types.f64_NAN())
-                t236 ← is_inf
-                t237 ← nan
-                t238 ← result_2
-                result_3 ← ir.select(mut b, t236, t237, t238)
-                t241 ← result_3
-                results.append(t241)
-                continue
-            }
-
-            t249 ← false
-            t248 ← true
-            t242 ← b
-            t248 ← false
-            t0 ← ir.finish(t242, results)
-            t248 ← false
-            t249 ← false
-            return t0
-
-            if ¬ (t248) {
+            if __it_idx_1 ≺ t168.length() {
+                t170 ← t168[__it_idx_1]
+                __it_idx_1 ↑
             }
             else {
+                t170 ← null
             }
 
-            break
+            if t170 ≡ null {
+                break
+            }
+
+            cosine ← t170
+            t175 ← cosine
+
+            if ¬ t175 {
+                n_2 ← n
+            }
+            else {
+                one_i ← radix_kir_math_ir.fn_i32(mut b, 1)
+                t179 ← n
+                t180 ← one_i
+                n_2 ← radix_kir_math_ir.add(mut b, t179, t180)
+            }
+
+            one_i_2 ← radix_kir_math_ir.fn_i32(mut b, 1)
+            two_i ← radix_kir_math_ir.fn_i32(mut b, 2)
+            zero_i ← radix_kir_math_ir.fn_i32(mut b, 0)
+            t189 ← n_2
+            t190 ← one_i_2
+            odd_bits ← radix_kir_math_ir.fn_and(mut b, t189, t190)
+            t193 ← odd_bits
+            t194 ← zero_i
+            odd ← radix_kir_math_ir.ne(mut b, t193, t194)
+            t197 ← n_2
+            t198 ← two_i
+            flip_bits ← radix_kir_math_ir.fn_and(mut b, t197, t198)
+            t201 ← flip_bits
+            t202 ← zero_i
+            flip ← radix_kir_math_ir.ne(mut b, t201, t202)
+            t205 ← odd
+            t206 ← cos_r
+            t207 ← sin_r
+            magnitude ← radix_kir_math_ir.select(mut b, t205, t206, t207)
+            t210 ← magnitude
+            negated ← radix_kir_math_ir.neg(mut b, t210)
+            t213 ← flip
+            t214 ← negated
+            t215 ← magnitude
+            result ← radix_kir_math_ir.select(mut b, t213, t214, t215)
+            t217 ← cosine
+
+            if ¬ t217 {
+                t220 ← x
+                t221 ← zero_f
+                is_zero ← radix_kir_math_ir.eq(mut b, t220, t221)
+                t223 ← is_zero
+                t224 ← x
+                t225 ← result
+                result_2 ← radix_kir_math_ir.select(mut b, t223, t224, t225)
+            }
+            else {
+                result_2 ← result
+            }
+
+            l_inf ← radix_kir_math_ir.fn_f64(mut b, radix_kir_math_types.f64_INFINITY())
+            t230 ← abs_x
+            t231 ← l_inf
+            is_inf ← radix_kir_math_ir.eq(mut b, t230, t231)
+            nan ← radix_kir_math_ir.fn_f64(mut b, radix_kir_math_types.f64_NAN())
+            t236 ← is_inf
+            t237 ← nan
+            t238 ← result_2
+            result_3 ← radix_kir_math_ir.select(mut b, t236, t237, t238)
+            t241 ← result_3
+            results.append(t241)
+            continue
+        }
+
+        t249 ← false
+        t248 ← true
+        t242 ← b
+        t248 ← false
+        t0 ← radix_kir_math_ir.finish(t242, results)
+        t248 ← false
+        t249 ← false
+        return t0
+
+        if ¬ t248 {
+        }
+        else {
         }
 
         break
@@ -1833,7 +1822,7 @@ fn circular_trig(list<bool> outputs) → types.Prog {
         break
     }
 
-    if ¬ (t249) {
+    if ¬ t249 {
     }
     else {
     }
@@ -1842,33 +1831,33 @@ fn circular_trig(list<bool> outputs) → types.Prog {
 }
 
 @ public
-fn circular_sin() → types.Prog {
-    mut types.Prog t0
+fn circular_sin() → radix_kir_math_types.Prog {
+    mut radix_kir_math_types.Prog t0
     mut list<bool> t1 ← []
     mut list<bool> t4 ← []
-    t4 ← types.circular_sin_Builtin
+    t4 ← radix_kir_math_types.circular_sin_Builtin
     t1 ← t4
     t0 ← circular_trig(t1)
     return t0
 }
 
 @ public
-fn circular_cos() → types.Prog {
-    mut types.Prog t0
+fn circular_cos() → radix_kir_math_types.Prog {
+    mut radix_kir_math_types.Prog t0
     mut list<bool> t1 ← []
     mut list<bool> t4 ← []
-    t4 ← types.circular_cos_Builtin
+    t4 ← radix_kir_math_types.circular_cos_Builtin
     t1 ← t4
     t0 ← circular_trig(t1)
     return t0
 }
 
 @ public
-fn circular_sincos() → types.Prog {
-    mut types.Prog t0
+fn circular_sincos() → radix_kir_math_types.Prog {
+    mut radix_kir_math_types.Prog t0
     mut list<bool> t1 ← []
     mut list<bool> t4 ← []
-    t4 ← types.circular_sincos_Builtin
+    t4 ← radix_kir_math_types.circular_sincos_Builtin
     t1 ← t4
     t0 ← circular_trig(t1)
     return t0

@@ -121,6 +121,7 @@ class IterState {
     let list<int> map_cap_locals
     let list<bool> map_cap_mut
     let type_lower.FaberType ∪ none elem_ty = null
+    let string zip_src_expr = ""
 }
 
 @ public
@@ -353,7 +354,48 @@ fn add_unique_int(mut list<int> items, int v) → void {
     items.append(v)
 }
 
-fn alloc_local_name(mut FnCtx ctx, string ∪ none rust_name, int idx, bool is_param) → string {
+fn collect_callee_names_blk(mut CoreLowerEnv cenv, ir_decode.IrBlock blk, mut map<string, bool> out) → void {
+    for from blk.stmts let st {
+        if st.kind ≡ "call" and st.call ≢ null {
+            let ir_decode.IrCallInfo cinfo ← st.call
+
+            if cinfo.fun_def_id ≽ 0 {
+                let int cfid ← cinfo.fun_def_id
+                let string ckey ← "§"(cfid)
+
+                if cenv.fun_faber_names.has(ckey) {
+                    out[cenv.fun_faber_names[ckey]] ← true
+                }
+
+                if cenv.ir.fun_paths.has(ckey) {
+                    let list<string> segs ← cenv.ir.fun_paths[ckey].split("::")
+
+                    if segs.length() ≻ 0 {
+                        let string sname ← type_lower.sanitize_ident(segs[segs.length() - 1], "")
+
+                        if sname.length() ≻ 0 {
+                            out[sname] ← true
+                        }
+                    }
+                }
+            }
+        }
+        elif st.kind ≡ "loop" and st.loop_body ≢ null {
+            collect_callee_names_blk(mut cenv, st.loop_body, mut out)
+        }
+        elif st.kind ≡ "switch" {
+            for from st.branches let br {
+                collect_callee_names_blk(mut cenv, br.block, mut out)
+            }
+
+            if st.fallback ≢ null {
+                collect_callee_names_blk(mut cenv, st.fallback, mut out)
+            }
+        }
+    }
+}
+
+fn alloc_local_name(mut FnCtx ctx, string ∪ none rust_name, int idx, bool is_param, map<string, bool> callee_names) → string {
     mut string base ← ""
 
     if rust_name ≢ null and rust_name.length() ≻ 0 {
@@ -367,7 +409,7 @@ fn alloc_local_name(mut FnCtx ctx, string ∪ none rust_name, int idx, bool is_p
         base ← "t§"(idx)
     }
 
-    if naming.is_reserved_name(base, "en") {
+    if naming.is_reserved_name(base, "en") or callee_names.has(base) {
         base ← "l_" + base
     }
 
@@ -699,6 +741,19 @@ fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace pl
                     if pr.kind ≡ "field" {
                         expr ← "§.f§"(expr, pr.field_index)
                     }
+                    elif pr.kind ≡ "index" and pr.index_op ≢ null {
+                        let string ∪ none iexpr ← lower_operand_expr(mut cenv, mut ctx, pr.index_op, null)
+
+                        if iexpr ≡ null then return null
+
+                        expr ← "§[(§) ↦ int ⊥ 0]"(expr, iexpr)
+
+                        let type_lower.FaberType ∪ none el_ty ← cur_ty.elem_type
+
+                        if el_ty ≢ null {
+                            cur_ty ← el_ty
+                        }
+                    }
                 }
 
                 return expr
@@ -751,6 +806,17 @@ fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace pl
                             cur_ty ← ctr.ty
                         }
                     }
+                    elif troot.cb_param_index ≽ 0 {
+                        for from ctx.cb_bindings let cbb {
+                            if cbb.param_index ≡ troot.cb_param_index and fidx ≺ cbb.captures.length() {
+                                let type_lower.TypeLowerResult ctr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, cbb.captures[fidx].inner_ty, true, ctx.rust_path)
+
+                                if ctr.ty ≢ null {
+                                    cur_ty ← ctr.ty
+                                }
+                            }
+                        }
+                    }
 
                     mut int ri ← fpos + 1
 
@@ -776,6 +842,19 @@ fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace pl
 
                         if pr.kind ≡ "field" {
                             expr ← "§.f§"(expr, pr.field_index)
+                        }
+                        elif pr.kind ≡ "index" and pr.index_op ≢ null {
+                            let string ∪ none iexpr ← lower_operand_expr(mut cenv, mut ctx, pr.index_op, null)
+
+                            if iexpr ≡ null then return null
+
+                            expr ← "§[(§) ↦ int ⊥ 0]"(expr, iexpr)
+
+                            let type_lower.FaberType ∪ none el_ty ← cur_ty.elem_type
+
+                            if el_ty ≢ null {
+                                cur_ty ← el_ty
+                            }
                         }
 
                         ri ↑
@@ -1348,7 +1427,7 @@ fn lower_assign_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace lhs
         if ctx.locals.has(rkey) {
             let LocalSlot rslot ← ctx.locals[rkey]
 
-            if rslot.is_global_ref and ctx.in_branch_depth ≻ 0 and lhs.kind ≡ "local" and lhs.projs.length() ≡ 0 and ctx.locals.has(lkey) {
+            if rslot.is_global_ref and (ctx.in_branch_depth ≻ 0 or ctx.locals[lkey].is_declared) and lhs.kind ≡ "local" and lhs.projs.length() ≡ 0 and ctx.locals.has(lkey) {
                 let global_lower.GlobalLowerResult gr ← global_lower.ensure_global_lowered(mut cenv.ir, mut cenv.types, mut cenv.globals, rslot.global_ref_id)
 
                 if gr.error ≡ null and gr.entry ≢ null and gr.entry.val.kind ≡ "array" {
@@ -1482,7 +1561,7 @@ fn lower_assign_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace lhs
             }
 
             if target_slot.is_global_ref and all_projs_are_deref(rp.projs) {
-                if ctx.in_branch_depth ≻ 0 and ctx.locals[lkey].ty.is_str {
+                if (ctx.in_branch_depth ≻ 0 or ctx.locals[lkey].is_declared) and ctx.locals[lkey].ty.is_str {
                     let global_lower.GlobalLowerResult gr ← global_lower.ensure_global_lowered(mut cenv.ir, mut cenv.types, mut cenv.globals, target_slot.global_ref_id)
 
                     if gr.error ≡ null and gr.entry ≢ null and gr.entry.val.kind ≡ "array" {
@@ -1527,7 +1606,7 @@ fn lower_assign_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace lhs
                 return cenv.empty_strs
             }
 
-            if ctx.in_branch_depth ≻ 0 and target_slot.is_declared and ¬ target_slot.is_ref_alias and ¬ target_slot.has_alias and ¬ target_slot.is_global_ref and ¬ target_slot.is_param and target_slot.ty.is_str and all_projs_are_deref(rp.projs) and ctx.locals[lkey].ty.is_str {
+            if ¬ rhs.is_mut_ref and ctx.in_branch_depth ≻ 0 and target_slot.is_declared and ¬ target_slot.is_ref_alias and ¬ target_slot.has_alias and ¬ target_slot.is_global_ref and ¬ target_slot.is_param and target_slot.ty.is_str and all_projs_are_deref(rp.projs) and ctx.locals[lkey].ty.is_str {
                 mut LocalSlot dslot ← ctx.locals[lkey]
                 dslot.is_ref_alias ← false
                 dslot.is_global_ref ← false
@@ -1758,6 +1837,28 @@ fn lower_assign_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace lhs
             mut list<string> items ← []
 
             for from rhs.agg_ops let aop {
+                if (aop.kind ≡ "move" or aop.kind ≡ "copy") and aop.place ≢ null and aop.place.kind ≡ "local" and aop.place.projs.length() ≡ 0 {
+                    let string ek ← "§"(aop.place.local_id)
+
+                    if ctx.locals.has(ek) and ctx.locals[ek].has_tuple_elems {
+                        let LocalSlot tslot ← ctx.locals[ek]
+                        let type_lower.FaberType ∪ none ety ← when lhs_ty ≢ null and lhs_ty.elem_type ≢ null then lhs_ty.elem_type else tslot.ty
+
+                        if ety ≢ null and ety.kind ≡ "tuple" {
+                            mut list<string> flds ← []
+                            mut int fi ← 0
+
+                            for from tslot.tuple_elem_exprs let te {
+                                flds.append("f§ ← §"(fi, te))
+                                fi ↑
+                            }
+
+                            items.append("§ { § }"(qualify_type(ctx, ety), flds.join(", ")))
+                            continue
+                        }
+                    }
+                }
+
                 let string ∪ none e ← lower_operand_expr(mut cenv, mut ctx, aop, when lhs_ty ≢ null then lhs_ty.elem_type else null)
 
                 if e ≡ null then return cenv.empty_strs
@@ -2255,7 +2356,7 @@ fn find_iter_state(FnCtx ctx, ir_decode.IrOperand op) → IterState ∪ none {
 fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInfo ci, call_lower.CallPlan plan, int depth) → CallDispatchResult {
     let string sp ← indent_str(depth)
     let string op ← plan.op
-    let bool is_slice_iter ← plan.category ≡ "vec_slice" and (op ≡ "iter" or op ≡ "into_iter" or op ≡ "index" or op ≡ "index_mut")
+    let bool is_slice_iter ← (plan.category ≡ "vec_slice" and (op ≡ "iter" or op ≡ "into_iter" or op ≡ "index" or op ≡ "index_mut")) or (plan.category ≡ "string" and op ≡ "split")
     let bool is_btree_consumer ← (plan.category ≡ "btree_map" or plan.category ≡ "btree_set") and (op ≡ "next" or op ≡ "into_iter" or op ≡ "map" or op ≡ "filter" or op ≡ "collect")
 
     if plan.category ≢ "iter" and ¬ is_slice_iter and ¬ is_btree_consumer {
@@ -2270,7 +2371,7 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
         if rs ≢ null and re ≢ null {
             let string dkey ← "§"(ci.dest.local_id)
             mut LocalSlot rslot ← ctx.locals[dkey]
-            rslot.iter_state ← IterState { is_range ← true, is_range_to ← false, range_start ← rs, range_end ← "(((§) ↦ int) + 1)"(re), src_expr ← "", idx_var ← "", end_var ← "", reversed ← false, enumerated ← false, take_expr ← "", map_closure_type_id ← -1, map_call_fun_id ← -1, map_cap_locals ← [], map_cap_mut ← [] }
+            rslot.iter_state ← IterState { is_range ← true, is_range_to ← false, range_start ← rs, range_end ← "(((§) ↦ int ⊥ 0) + 1)"(re), src_expr ← "", idx_var ← "", end_var ← "", reversed ← false, enumerated ← false, take_expr ← "", map_closure_type_id ← -1, map_call_fun_id ← -1, map_cap_locals ← [], map_cap_mut ← [] }
             rslot.is_declared ← true
             ctx.locals[dkey] ← rslot
             return CallDispatchResult { handled ← true, ok ← true, lines ← [], error ← null }
@@ -2313,6 +2414,31 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
         return CallDispatchResult { handled ← false, ok ← false, lines ← [], error ← null }
     }
 
+    if op ≡ "split" and ci.args.length() ≽ 2 and ci.dest ≢ null {
+        let string ∪ none s0 ← lower_operand_expr(mut cenv, mut ctx, ci.args[0], null)
+        let string ∪ none s1 ← lower_operand_expr(mut cenv, mut ctx, ci.args[1], null)
+
+        if s0 ≢ null and s1 ≢ null {
+            let ir_decode.IrType ∪ none sep_ty ← ci.args[1].ty
+            let bool sep_is_char ← sep_ty ≢ null and sep_ty.kind ≡ "scalar" and sep_ty.scalar_name ≡ "char"
+            let string sep_expr ← when sep_is_char then "ci_char_to_string(§)"(s1) else s1
+
+            if sep_is_char {
+                cenv.runtime_helpers["fmt_helpers"] ← true
+            }
+
+            ctx.temp_seq ↑
+            let string iv ← "__it_idx_§"(ctx.temp_seq)
+            let string sv ← "__it_sp_§"(ctx.temp_seq)
+            let string dkey ← "§"(ci.dest.local_id)
+            mut LocalSlot dst_s ← ctx.locals[dkey]
+            dst_s.iter_state ← IterState { is_range ← false, is_range_to ← false, range_start ← "", range_end ← "", src_expr ← sv, idx_var ← iv, end_var ← "", reversed ← false, enumerated ← false, take_expr ← "", map_closure_type_id ← -1, map_call_fun_id ← -1, map_cap_locals ← [], map_cap_mut ← [] }
+            dst_s.is_declared ← true
+            ctx.locals[dkey] ← dst_s
+            return CallDispatchResult { handled ← true, ok ← true, lines ← ["§let list<string> § ← (§).split(§)"(sp, sv, s0, sep_expr), "§mut int § ← 0"(sp, iv)], error ← null }
+        }
+    }
+
     if (op ≡ "iter" or op ≡ "into_iter") and ci.args.length() ≽ 1 and ci.dest ≢ null {
         let string dkey ← "§"(ci.dest.local_id)
         let IterState ∪ none existing ← find_iter_state(ctx, ci.args[0])
@@ -2328,7 +2454,8 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
                 dst_s.iter_state ← IterState { is_range ← true, is_range_to ← false, range_start ← existing.range_start, range_end ← existing.range_end, src_expr ← "", idx_var ← iv, end_var ← ev, reversed ← existing.reversed, enumerated ← existing.enumerated, take_expr ← existing.take_expr, map_closure_type_id ← existing.map_closure_type_id, map_call_fun_id ← existing.map_call_fun_id, map_cap_locals ← mc, map_cap_mut ← mm }
                 dst_s.is_declared ← true
                 ctx.locals[dkey] ← dst_s
-                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§mut int § ← (§) ↦ int"(sp, iv, existing.range_start), "§let int § ← (§) ↦ int"(sp, ev, existing.range_end)], error ← null }
+                let string init_expr ← when existing.reversed then existing.range_end else existing.range_start
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§mut int § ← (§) ↦ int ⊥ 0"(sp, iv, init_expr), "§let int § ← (§) ↦ int ⊥ 0"(sp, ev, existing.range_end)], error ← null }
             }
 
             mut LocalSlot dst_s ← ctx.locals[dkey]
@@ -2385,7 +2512,7 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
             ctx.locals[dkey] ← dst_s
 
             if existing.is_range {
-                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§mut int § ← (§) ↦ int"(sp, iv, existing.range_end)], error ← null }
+                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§mut int § ← (§) ↦ int ⊥ 0"(sp, iv, existing.range_end)], error ← null }
             }
 
             return CallDispatchResult { handled ← true, ok ← true, lines ← ["§mut int § ← (§).length()"(sp, iv, existing.src_expr)], error ← null }
@@ -2402,6 +2529,22 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
             dst_s.is_declared ← true
             ctx.locals[dkey] ← dst_s
             return CallDispatchResult { handled ← true, ok ← true, lines ← [], error ← null }
+        }
+    }
+
+    if op ≡ "skip" and ci.args.length() ≽ 2 and ci.dest ≢ null {
+        let IterState ∪ none existing ← find_iter_state(ctx, ci.args[0])
+        let string ∪ none n_expr ← lower_operand_expr(mut cenv, mut ctx, ci.args[1], null)
+
+        if existing ≢ null and n_expr ≢ null {
+            let string dkey ← "§"(ci.dest.local_id)
+            let list<int> mc ← copy existing.map_cap_locals
+            let list<bool> mm ← copy existing.map_cap_mut
+            mut LocalSlot dst_s ← ctx.locals[dkey]
+            dst_s.iter_state ← IterState { is_range ← existing.is_range, is_range_to ← false, range_start ← existing.range_start, range_end ← existing.range_end, src_expr ← existing.src_expr, idx_var ← existing.idx_var, end_var ← existing.end_var, reversed ← existing.reversed, enumerated ← existing.enumerated, take_expr ← existing.take_expr, map_closure_type_id ← existing.map_closure_type_id, map_call_fun_id ← existing.map_call_fun_id, map_cap_locals ← mc, map_cap_mut ← mm }
+            dst_s.is_declared ← true
+            ctx.locals[dkey] ← dst_s
+            return CallDispatchResult { handled ← true, ok ← true, lines ← ["§§ ← § + ((§) ↦ int ⊥ 0)"(sp, existing.idx_var, existing.idx_var, n_expr)], error ← null }
         }
     }
 
@@ -2546,6 +2689,27 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
         }
     }
 
+    if op ≡ "zip" and ci.args.length() ≽ 2 and ci.dest ≢ null {
+        let IterState ∪ none existing ← find_iter_state(ctx, ci.args[0])
+        let IterState ∪ none rhs_iter ← find_iter_state(ctx, ci.args[1])
+        mut string ∪ none z_src ← when rhs_iter ≢ null then rhs_iter.src_expr else null
+
+        if z_src ≡ null {
+            z_src ← lower_operand_expr(mut cenv, mut ctx, ci.args[1], null)
+        }
+
+        if existing ≢ null and z_src ≢ null {
+            let string dkey ← "§"(ci.dest.local_id)
+            let list<int> mc ← copy existing.map_cap_locals
+            let list<bool> mm ← copy existing.map_cap_mut
+            mut LocalSlot dst_s ← ctx.locals[dkey]
+            dst_s.iter_state ← IterState { is_range ← existing.is_range, is_range_to ← false, range_start ← existing.range_start, range_end ← existing.range_end, src_expr ← existing.src_expr, idx_var ← existing.idx_var, end_var ← existing.end_var, reversed ← existing.reversed, enumerated ← existing.enumerated, take_expr ← existing.take_expr, map_closure_type_id ← existing.map_closure_type_id, map_call_fun_id ← existing.map_call_fun_id, map_cap_locals ← mc, map_cap_mut ← mm, elem_ty ← existing.elem_ty, zip_src_expr ← z_src }
+            dst_s.is_declared ← true
+            ctx.locals[dkey] ← dst_s
+            return CallDispatchResult { handled ← true, ok ← true, lines ← [], error ← null }
+        }
+    }
+
     if op ≡ "map" and ci.args.length() ≽ 2 and ci.dest ≢ null {
         let IterState ∪ none existing ← find_iter_state(ctx, ci.args[0])
         let int cl_lid ← resolve_arg_local_id(ctx, ci.args[1])
@@ -2557,7 +2721,7 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
             let list<int> mc ← copy cs.closure_cap_locals
             let list<bool> mm ← copy cs.closure_cap_mut
             mut LocalSlot dst_s ← ctx.locals[dkey]
-            dst_s.iter_state ← IterState { is_range ← existing.is_range, is_range_to ← false, range_start ← existing.range_start, range_end ← existing.range_end, src_expr ← existing.src_expr, idx_var ← existing.idx_var, end_var ← existing.end_var, reversed ← existing.reversed, enumerated ← existing.enumerated, take_expr ← existing.take_expr, map_closure_type_id ← cs.closure_type_id, map_call_fun_id ← cs.dyn_call_fun_id, map_cap_locals ← mc, map_cap_mut ← mm }
+            dst_s.iter_state ← IterState { is_range ← existing.is_range, is_range_to ← false, range_start ← existing.range_start, range_end ← existing.range_end, src_expr ← existing.src_expr, idx_var ← existing.idx_var, end_var ← existing.end_var, reversed ← existing.reversed, enumerated ← existing.enumerated, take_expr ← existing.take_expr, map_closure_type_id ← cs.closure_type_id, map_call_fun_id ← cs.dyn_call_fun_id, map_cap_locals ← mc, map_cap_mut ← mm, zip_src_expr ← existing.zip_src_expr }
             dst_s.is_declared ← true
             ctx.locals[dkey] ← dst_s
             return CallDispatchResult { handled ← true, ok ← true, lines ← [], error ← null }
@@ -2614,6 +2778,7 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
 
             let LoweredFn callee ← clr.func
             mut list<string> cap_args ← []
+            mut list<string> pre_lines ← []
             mut int ci_idx ← 0
 
             for from existing.map_cap_locals let cap_lid {
@@ -2622,7 +2787,42 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
 
                 if ctx.locals.has(ck) {
                     let LocalSlot cs ← ctx.locals[ck]
-                    cname ← when cs.has_alias then cs.expr_alias else cs.faber_name
+
+                    if cs.closure_type_id ≽ 0 and ¬ cs.is_active_closure_self and ci_idx ≺ callee.params.length() {
+                        let type_lower.LoweredAdt ∪ none cadt_opt ← lookup_adt_def(cenv, cs.closure_type_id)
+
+                        if cadt_opt ≢ null {
+                            let type_lower.LoweredAdt cadt ← cadt_opt
+                            ctx.temp_seq ↑
+                            let string cl_var ← "__clcap_§"(ctx.temp_seq)
+                            mut list<string> cf_inits ← []
+                            mut int cfi ← 0
+
+                            for from cs.closure_cap_locals let sub_lid {
+                                let string sk ← "§"(sub_lid)
+                                mut string sname ← "_"
+
+                                if ctx.locals.has(sk) {
+                                    let LocalSlot ss ← ctx.locals[sk]
+                                    sname ← when ss.has_alias then ss.expr_alias else ss.faber_name
+                                }
+
+                                let string fld_n ← when cfi ≺ cadt.fields.length() then cadt.fields[cfi].faber_name else "f§"(cfi)
+                                cf_inits.append("§ ← §"(fld_n, sname))
+                                cfi ↑
+                            }
+
+                            let string cty_q ← qualify_type(ctx, callee.params[ci_idx].ty)
+                            pre_lines.append("§mut § § ← § { § }"(sp, cty_q, cl_var, cty_q, cf_inits.join(", ")))
+                            cname ← cl_var
+                        }
+                        else {
+                            cname ← when cs.has_alias then cs.expr_alias else cs.faber_name
+                        }
+                    }
+                    else {
+                        cname ← when cs.has_alias then cs.expr_alias else cs.faber_name
+                    }
                 }
 
                 let bool is_m ← ci_idx ≺ callee.params.length() and callee.params[ci_idx].is_mut
@@ -2664,12 +2864,53 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
             let string init_expr ← when is_set_dst then "empty" else "[]"
             let string add_op ← when is_set_dst then "add" else "append"
 
-            if existing.is_range {
-                let string it_end ← "__itv_end_§"(ctx.temp_seq)
-                return CallDispatchResult { handled ← true, ok ← true, lines ← ["§mut § § ← §"(sp, col_ty, col, init_expr), "§mut int § ← (§) ↦ int ⊥ 0"(sp, itv, existing.range_start), "§let int § ← (§) ↦ int ⊥ 0"(sp, it_end, existing.range_end), "§for ∞ while § ≺ § {"(sp, itv, it_end), "§    §.§(§(§))"(sp, col, add_op, fn_name, call_args.join(", ")), "§    § ↑"(sp, itv), "§}"(sp), "§§ ← §"(sp, dst, col)], error ← null }
+            if existing.zip_src_expr.length() ≻ 0 {
+                let string z_var ← "__zsrc_§"(ctx.temp_seq)
+                let string z_idx ← "__zi_§"(ctx.temp_seq)
+                mut string z_pair ← "§[§], §[§]"(existing.src_expr, z_idx, z_var, z_idx)
+
+                if callee.params.length() ≻ cap_args.length() {
+                    let type_lower.FaberType last_pty ← callee.params[cap_args.length()].ty
+
+                    if last_pty.kind ≡ "tuple" and last_pty.tuple_elems.length() ≡ 1 and last_pty.tuple_elems[0].kind ≡ "tuple" and last_pty.tuple_elems[0].tuple_elems.length() ≡ 2 {
+                        let string outer_q ← qualify_type(ctx, last_pty)
+                        let string inner_q ← qualify_type(ctx, last_pty.tuple_elems[0])
+                        z_pair ← "§ { f0 ← § { f0 ← §[§], f1 ← §[§] } }"(outer_q, inner_q, existing.src_expr, z_idx, z_var, z_idx)
+                    }
+                    elif last_pty.kind ≡ "tuple" and last_pty.tuple_elems.length() ≡ 2 {
+                        z_pair ← "§ { f0 ← §[§], f1 ← §[§] }"(qualify_type(ctx, last_pty), existing.src_expr, z_idx, z_var, z_idx)
+                    }
+                }
+
+                mut list<string> z_args ← copy cap_args
+                z_args.append(z_pair)
+                mut list<string> z_out ← copy pre_lines
+
+                for from ["§mut § § ← §"(sp, col_ty, col, init_expr), "§let _ § ← §"(sp, z_var, existing.zip_src_expr), "§mut int § ← 0"(sp, z_idx), "§for ∞ while § ≺ §.length() and § ≺ §.length() {"(sp, z_idx, existing.src_expr, z_idx, z_var), "§    §.§(§(§))"(sp, col, add_op, fn_name, z_args.join(", ")), "§    § ↑"(sp, z_idx), "§}"(sp), "§§ ← §"(sp, dst, col)] let zl {
+                    z_out.append(zl)
+                }
+
+                return CallDispatchResult { handled ← true, ok ← true, lines ← z_out, error ← null }
             }
 
-            return CallDispatchResult { handled ← true, ok ← true, lines ← ["§mut § § ← §"(sp, col_ty, col, init_expr), "§for from § let § {"(sp, existing.src_expr, itv), "§    §.§(§(§))"(sp, col, add_op, fn_name, call_args.join(", ")), "§}"(sp), "§§ ← §"(sp, dst, col)], error ← null }
+            if existing.is_range {
+                let string it_end ← "__itv_end_§"(ctx.temp_seq)
+                mut list<string> r_out ← copy pre_lines
+
+                for from ["§mut § § ← §"(sp, col_ty, col, init_expr), "§mut int § ← (§) ↦ int ⊥ 0"(sp, itv, existing.range_start), "§let int § ← (§) ↦ int ⊥ 0"(sp, it_end, existing.range_end), "§for ∞ while § ≺ § {"(sp, itv, it_end), "§    §.§(§(§))"(sp, col, add_op, fn_name, call_args.join(", ")), "§    § ↑"(sp, itv), "§}"(sp), "§§ ← §"(sp, dst, col)] let rl {
+                    r_out.append(rl)
+                }
+
+                return CallDispatchResult { handled ← true, ok ← true, lines ← r_out, error ← null }
+            }
+
+            mut list<string> c_out ← copy pre_lines
+
+            for from ["§mut § § ← §"(sp, col_ty, col, init_expr), "§for from § let § {"(sp, existing.src_expr, itv), "§    §.§(§(§))"(sp, col, add_op, fn_name, call_args.join(", ")), "§}"(sp), "§§ ← §"(sp, dst, col)] let cl {
+                c_out.append(cl)
+            }
+
+            return CallDispatchResult { handled ← true, ok ← true, lines ← c_out, error ← null }
         }
     }
 
@@ -2683,7 +2924,7 @@ fn try_lower_iter_call(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallInf
 
             if existing.is_range {
                 if existing.reversed {
-                    return CallDispatchResult { handled ← true, ok ← true, lines ← ["§if § ≻ (§) ↦ int {"(sp, iv, existing.range_start), "§    § ↓"(sp, iv), "§    § ← §"(sp, dst, iv), "§} else {"(sp), "§    § ← null"(sp, dst), "§}"(sp)], error ← null }
+                    return CallDispatchResult { handled ← true, ok ← true, lines ← ["§if § ≻ (§) ↦ int ⊥ 0 {"(sp, iv, existing.range_start), "§    § ↓"(sp, iv), "§    § ← §"(sp, dst, iv), "§} else {"(sp), "§    § ← null"(sp, dst), "§}"(sp)], error ← null }
                 }
 
                 return CallDispatchResult { handled ← true, ok ← true, lines ← ["§if § ≺ § {"(sp, iv, existing.end_var), "§    § ← §"(sp, dst, iv), "§    § ↑"(sp, iv), "§} else {"(sp), "§    § ← null"(sp, dst), "§}"(sp)], error ← null }
@@ -3237,7 +3478,8 @@ fn format_callee_name(FnCtx ctx, LoweredFn callee) → string {
     let string safe_cmk ← when raw_cmk ≡ "types" then "types_ops" else raw_cmk
 
     if fq.length() ≻ 0 and fq ≢ safe_cmk {
-        return "§.§"(fq, callee.faber_name)
+        let string pfx ← ctx.fn_qualifiers.get("__prefix__") ⁇ ""
+        return "§§.§"(pfx, fq, callee.faber_name)
     }
 
     return callee.faber_name
@@ -3248,10 +3490,12 @@ fn format_fun_call_name(FnCtx ctx, int def_id, string faber_name) → string {
 
     if ctx.fn_qualifiers.has(ckey) {
         let string fq ← ctx.fn_qualifiers[ckey]
+        let string pfx ← ctx.fn_qualifiers.get("__prefix__") ⁇ ""
         let string raw_cmk ← when ctx.module_key.length() ≻ 0 then ctx.module_key else "lib"
         let string safe_cmk ← when raw_cmk ≡ "types" then "types_ops" else raw_cmk
+        let string self_fq ← pfx + safe_cmk
 
-        if fq.length() ≻ 0 and fq ≢ safe_cmk {
+        if fq.length() ≻ 0 and fq ≢ self_fq {
             return "§.§"(fq, faber_name)
         }
     }
@@ -3785,7 +4029,21 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
     if sw_adt_opt ≢ null {
         let type_lower.LoweredAdt adt ← sw_adt_opt
         let string falias ← foreign_alias_for(cenv, enum_def_id)
-        let string case_prefix ← when falias.length() ≻ 0 then "§.§."(falias, adt.faber_name) else ""
+        mut string tq ← when ctx.type_qualifiers.has("§"(enum_def_id)) then ctx.type_qualifiers["§"(enum_def_id)] else ""
+
+        if tq.length() ≡ 0 and ctx.type_qualifiers.has("*") {
+            tq ← ctx.type_qualifiers["*"]
+        }
+
+        mut string case_prefix ← "§."(adt.faber_name)
+
+        if falias.length() ≻ 0 {
+            case_prefix ← "§.§."(falias, adt.faber_name)
+        }
+        elif tq.length() ≻ 0 {
+            case_prefix ← "§.§."(tq, adt.faber_name)
+        }
+
         let string ekey ← "§"(enum_local_id)
 
         if adt.adt_kind ≡ "enum" and ctx.locals.has(ekey) {
@@ -3839,7 +4097,9 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
                     }
 
                     ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← v.variant_id, binder_prefix ← "", field_binders ← fbinders })
+                    ctx.in_branch_depth ↑
                     let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
+                    ctx.in_branch_depth ↓
                     mut list<VariantGuard> popped ← []
 
                     for exclusive ctx.guards.length() - 1 let gi {
@@ -3862,7 +4122,9 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
                         }
 
                         lines.append("§    case §§ {"(sp, case_prefix, v.faber_name))
+                        ctx.in_branch_depth ↑
                         let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
+                        ctx.in_branch_depth ↓
 
                         for from blines let bl {
                             lines.append(bl)
@@ -3875,7 +4137,9 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
 
             if st.fallback ≢ null and covered.length() ≺ adt.variants.length() {
                 lines.append("§    default {"(sp))
+                ctx.in_branch_depth ↑
                 let list<string> fblines ← lower_block(mut cenv, mut ctx, st.fallback, depth + 2)
+                ctx.in_branch_depth ↓
 
                 for from fblines let bl {
                     lines.append(bl)
@@ -3933,21 +4197,25 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
         }
 
         lines.append("§    case § {"(sp, lits.join(", ")))
+        ctx.in_branch_depth ↑
 
         for from lower_block(mut cenv, mut ctx, br.block, depth + 2) let bl {
             lines.append(bl)
         }
 
+        ctx.in_branch_depth ↓
         lines.append("§    }"(sp))
     }
 
     if st.fallback ≢ null {
         lines.append("§    default {"(sp))
+        ctx.in_branch_depth ↑
 
         for from lower_block(mut cenv, mut ctx, st.fallback, depth + 2) let bl {
             lines.append(bl)
         }
 
+        ctx.in_branch_depth ↓
         lines.append("§    }"(sp))
     }
 
@@ -3955,7 +4223,85 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
     return lines
 }
 
+fn has_jump_targeting_or_outer(ir_decode.IrBlock blk, int rel_depth) → bool {
+    for from blk.stmts let st {
+        if (st.kind ≡ "break" or st.kind ≡ "continue") and st.jump_depth ≽ rel_depth {
+            return true
+        }
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null {
+            if has_jump_targeting_or_outer(st.loop_body, rel_depth + 1) then return true
+        }
+
+        if st.kind ≡ "switch" {
+            for from st.branches let br {
+                if has_jump_targeting_or_outer(br.block, rel_depth) then return true
+            }
+
+            if st.fallback ≢ null {
+                if has_jump_targeting_or_outer(st.fallback, rel_depth) then return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn is_single_shot_loop(ir_decode.IrBlock body) → bool {
+    let int n ← body.stmts.length()
+
+    if n ≡ 0 then return false
+
+    let ir_decode.IrStmt last ← body.stmts[n - 1]
+
+    if last.kind ≢ "break" or last.jump_depth ≢ 0 then return false
+
+    mut int i ← 0
+
+    for ∞ while i ≺ n - 1 {
+        let ir_decode.IrStmt st ← body.stmts[i]
+
+        if (st.kind ≡ "break" or st.kind ≡ "continue") and st.jump_depth ≽ 0 {
+            return false
+        }
+
+        if st.kind ≡ "loop" and st.loop_body ≢ null {
+            if has_jump_targeting_or_outer(st.loop_body, 1) then return false
+        }
+
+        if st.kind ≡ "switch" {
+            for from st.branches let br {
+                if has_jump_targeting_or_outer(br.block, 0) then return false
+            }
+
+            if st.fallback ≢ null {
+                if has_jump_targeting_or_outer(st.fallback, 0) then return false
+            }
+        }
+
+        i ↑
+    }
+
+    return true
+}
+
 fn lower_loop_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrBlock body, int depth) → list<string> {
+    if is_single_shot_loop(body) {
+        mut list<string> flat ← []
+        let int n ← body.stmts.length()
+        mut int i ← 0
+
+        for ∞ while i ≺ n - 1 {
+            for from lower_stmt(mut cenv, mut ctx, body.stmts[i], depth) let fl {
+                flat.append(fl)
+            }
+
+            i ↑
+        }
+
+        return flat
+    }
+
     let string sp ← indent_str(depth)
     let int my_level ← ctx.loop_depth
     ctx.loop_depth ← my_level + 1
@@ -4191,9 +4537,15 @@ fn ensure_fun_lowered_spec(mut CoreLowerEnv cenv, int def_id, list<ir_decode.IrT
     }
 
     cenv.lowering_funs[fkey] ← true
+    mut map<string, string> fq_copy ← empty
+
+    if cenv.fn_qualifiers.has("__prefix__") {
+        fq_copy["__prefix__"] ← cenv.fn_qualifiers["__prefix__"]
+    }
+
     let map<string, string> tq_copy ← copy cenv.type_qualifiers
     let map<string, string> gq_copy ← copy cenv.global_qualifiers
-    mut FnCtx ctx ← FnCtx { def_id ← def_id, rust_path ← fd.meta.rust_path, faber_name ← fname, module_key ← mod_key, return_ty ← ret_ty, checked_mode ← cenv.checked_mode, strict_mode ← cenv.strict_mode, locals ← empty, local_order ← [], init_decls ← [], used_local_names ← empty, guards ← [], loop_depth ← 0, needs_cf_flags ← false, temp_seq ← 0, fun_name_ids ← empty, fun_names ← empty, fn_qualifiers ← empty, type_qualifiers ← tq_copy, global_qualifiers ← gq_copy, called_fun_ids ← [], used_global_ids ← [], used_type_ids ← [], diagnostics ← [], terminated ← false, saw_multilevel_jump ← false, wrote_mut_ref_param ← false, saw_panic_call ← false, type_subst ← type_args, trait_subst ← trait_refs, cb_bindings ← cb_bindings, active_closure_cb ← closure_cb }
+    mut FnCtx ctx ← FnCtx { def_id ← def_id, rust_path ← fd.meta.rust_path, faber_name ← fname, module_key ← mod_key, return_ty ← ret_ty, checked_mode ← cenv.checked_mode, strict_mode ← cenv.strict_mode, locals ← empty, local_order ← [], init_decls ← [], used_local_names ← empty, guards ← [], loop_depth ← 0, needs_cf_flags ← false, temp_seq ← 0, fun_name_ids ← empty, fun_names ← empty, fn_qualifiers ← fq_copy, type_qualifiers ← tq_copy, global_qualifiers ← gq_copy, called_fun_ids ← [], used_global_ids ← [], used_type_ids ← [], diagnostics ← [], terminated ← false, saw_multilevel_jump ← false, wrote_mut_ref_param ← false, saw_panic_call ← false, type_subst ← type_args, trait_subst ← trait_refs, cb_bindings ← cb_bindings, active_closure_cb ← closure_cb }
 
     if ret_ty.def_id ≽ 0 {
         add_unique_int(mut ctx.used_type_ids, ret_ty.def_id)
@@ -4204,6 +4556,9 @@ fn ensure_fun_lowered_spec(mut CoreLowerEnv cenv, int def_id, list<ir_decode.IrT
     for from cb_bindings let cb {
         cb_param_map["§"(cb.param_index)] ← cb
     }
+
+    mut map<string, bool> callee_names ← empty
+    collect_callee_names_blk(mut cenv, fbody, mut callee_names)
 
     for from fd.locals let loc {
         let bool is_param ← loc.index ≻ 0 and loc.index ≼ fd.arg_count
@@ -4263,7 +4618,7 @@ fn ensure_fun_lowered_spec(mut CoreLowerEnv cenv, int def_id, list<ir_decode.IrT
         }
 
         let type_lower.FaberType lty ← ltr.ty
-        let string lname ← alloc_local_name(mut ctx, loc.rust_name, loc.index, is_param)
+        let string lname ← alloc_local_name(mut ctx, loc.rust_name, loc.index, is_param, callee_names)
         mut bool init_mut ← is_param and eff_lty_ir.kind ≡ "ref" and eff_lty_ir.is_mut
 
         if is_param and eff_lty_ir.kind ≡ "tuple" {
@@ -4289,7 +4644,7 @@ fn ensure_fun_lowered_spec(mut CoreLowerEnv cenv, int def_id, list<ir_decode.IrT
         for from closure_cb.captures let cap {
             let type_lower.TypeLowerResult ctr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, cap.inner_ty, true, fd.meta.rust_path)
             let type_lower.FaberType cty ← ctr.ty ⁇ type_lower.unit_type()
-            stub_params.append(ParamSig { faber_name ← cap.faber_name, ty ← cty, is_mut ← cap.is_mut })
+            stub_params.append(ParamSig { faber_name ← cap.faber_name, ty ← cty, is_mut ← cap.is_mut or (closure_cb.call_trait_kind ≡ "fn_mut" and cap.inner_ty.kind ≡ "array") })
         }
 
         mut int cpi ← 2
@@ -4317,7 +4672,7 @@ fn ensure_fun_lowered_spec(mut CoreLowerEnv cenv, int def_id, list<ir_decode.IrT
                 for from cb.captures let cap {
                     let type_lower.TypeLowerResult ctr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, cap.inner_ty, true, fd.meta.rust_path)
                     let type_lower.FaberType cty ← ctr.ty ⁇ type_lower.unit_type()
-                    stub_params.append(ParamSig { faber_name ← cap.faber_name, ty ← cty, is_mut ← cap.is_mut })
+                    stub_params.append(ParamSig { faber_name ← cap.faber_name, ty ← cty, is_mut ← cap.is_mut or (cb.call_trait_kind ≡ "fn_mut" and cap.inner_ty.kind ≡ "array") })
                 }
             }
             elif ctx.locals.has(pkey) {
@@ -4387,7 +4742,7 @@ fn ensure_fun_lowered_spec(mut CoreLowerEnv cenv, int def_id, list<ir_decode.IrT
         for from closure_cb.captures let cap {
             let type_lower.TypeLowerResult ctr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, cap.inner_ty, true, fd.meta.rust_path)
             let type_lower.FaberType cty ← ctr.ty ⁇ type_lower.unit_type()
-            params.append(ParamSig { faber_name ← cap.faber_name, ty ← cty, is_mut ← cap.is_mut })
+            params.append(ParamSig { faber_name ← cap.faber_name, ty ← cty, is_mut ← cap.is_mut or (closure_cb.call_trait_kind ≡ "fn_mut" and cap.inner_ty.kind ≡ "array") })
         }
 
         mut int cpi ← 2
@@ -4415,7 +4770,7 @@ fn ensure_fun_lowered_spec(mut CoreLowerEnv cenv, int def_id, list<ir_decode.IrT
                 for from cb.captures let cap {
                     let type_lower.TypeLowerResult ctr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, cap.inner_ty, true, fd.meta.rust_path)
                     let type_lower.FaberType cty ← ctr.ty ⁇ type_lower.unit_type()
-                    params.append(ParamSig { faber_name ← cap.faber_name, ty ← cty, is_mut ← cap.is_mut })
+                    params.append(ParamSig { faber_name ← cap.faber_name, ty ← cty, is_mut ← cap.is_mut or (cb.call_trait_kind ≡ "fn_mut" and cap.inner_ty.kind ≡ "array") })
                 }
             }
             elif ctx.locals.has(pkey) {
