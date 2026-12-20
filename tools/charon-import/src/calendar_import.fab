@@ -1559,8 +1559,7 @@ fn run_calendar_import(CalendarImportOptions opts) → CalendarImportResult {
 
     let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵»
     let string generated_src ← "§§\n"(header, fn_blocks.join("\n\n"))
-    let value ∪ none record_tree ← package_emit.load_record_metadata(opts.record)
-    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
+    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, checked.record_tree)
     let string pkg_name ← package_emit.derive_package_name(opts.package_name, src_id.crate_name, opts.roots)
     let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", opts.max_bytes, opts.max_depth, policy.name)
     let list<package_emit.RootSelection> root_sels ← build_root_selections(opts.roots, resolution.resolved_ids)

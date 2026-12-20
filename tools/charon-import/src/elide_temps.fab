@@ -50,6 +50,7 @@ class IrStmt {
     let list<IrStmt> else_stmts
     let string ∪ none raw_text
     let OriginSpan ∪ none origin
+    let bool is_compiler_temp
 }
 
 @ public
@@ -217,32 +218,32 @@ fn origin_span(string file, int line, int column) → OriginSpan {
 }
 
 @ public
-fn make_decl_stmt(int stmt_id, string ty, string name, OriginSpan ∪ none origin) → IrStmt {
-    return IrStmt { stmt_id ← stmt_id, kind ← "decl", target_ty ← ty, target_name ← name, rhs_expr ← null, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin }
+fn make_decl_stmt(int stmt_id, string ty, string name, OriginSpan ∪ none origin, bool is_compiler_temp coalesce false) → IrStmt {
+    return IrStmt { stmt_id ← stmt_id, kind ← "decl", target_ty ← ty, target_name ← name, rhs_expr ← null, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin, is_compiler_temp ← is_compiler_temp }
 }
 
 @ public
-fn make_let_stmt(int stmt_id, string ty, string name, string rhs, OriginSpan ∪ none origin) → IrStmt {
-    return IrStmt { stmt_id ← stmt_id, kind ← "let", target_ty ← ty, target_name ← name, rhs_expr ← rhs, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin }
+fn make_let_stmt(int stmt_id, string ty, string name, string rhs, OriginSpan ∪ none origin, bool is_compiler_temp coalesce false) → IrStmt {
+    return IrStmt { stmt_id ← stmt_id, kind ← "let", target_ty ← ty, target_name ← name, rhs_expr ← rhs, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin, is_compiler_temp ← is_compiler_temp }
 }
 
 @ public
-fn make_assign_stmt(int stmt_id, string name, string rhs, OriginSpan ∪ none origin) → IrStmt {
-    return IrStmt { stmt_id ← stmt_id, kind ← "assign", target_ty ← null, target_name ← name, rhs_expr ← rhs, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin }
+fn make_assign_stmt(int stmt_id, string name, string rhs, OriginSpan ∪ none origin, bool is_compiler_temp coalesce false) → IrStmt {
+    return IrStmt { stmt_id ← stmt_id, kind ← "assign", target_ty ← null, target_name ← name, rhs_expr ← rhs, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin, is_compiler_temp ← is_compiler_temp }
 }
 
 @ public
 fn make_if_stmt(int stmt_id, string cond, list<IrStmt> then_stmts, list<IrStmt> else_stmts, OriginSpan ∪ none origin) → IrStmt {
-    return IrStmt { stmt_id ← stmt_id, kind ← "if", target_ty ← null, target_name ← null, rhs_expr ← null, cond_expr ← cond, then_stmts ← then_stmts, else_stmts ← else_stmts, raw_text ← null, origin ← origin }
+    return IrStmt { stmt_id ← stmt_id, kind ← "if", target_ty ← null, target_name ← null, rhs_expr ← null, cond_expr ← cond, then_stmts ← then_stmts, else_stmts ← else_stmts, raw_text ← null, origin ← origin, is_compiler_temp ← false }
 }
 
 @ public
 fn make_return_stmt(int stmt_id, string ∪ none expr, OriginSpan ∪ none origin) → IrStmt {
-    return IrStmt { stmt_id ← stmt_id, kind ← "return", target_ty ← null, target_name ← null, rhs_expr ← expr, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin }
+    return IrStmt { stmt_id ← stmt_id, kind ← "return", target_ty ← null, target_name ← null, rhs_expr ← expr, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin, is_compiler_temp ← false }
 }
 
 fn make_raw_stmt(int stmt_id, string text, OriginSpan ∪ none origin) → IrStmt {
-    return IrStmt { stmt_id ← stmt_id, kind ← "raw", target_ty ← null, target_name ← null, rhs_expr ← null, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← text, origin ← origin }
+    return IrStmt { stmt_id ← stmt_id, kind ← "raw", target_ty ← null, target_name ← null, rhs_expr ← null, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← text, origin ← origin, is_compiler_temp ← false }
 }
 
 fn sha256_hex(string text) → string {
@@ -358,13 +359,127 @@ fn chars_of(string text) → list<string> {
     return out
 }
 
+fn skip_double_quote(list<string> chars, int start) → int {
+    mut int i ← start + 1
+
+    for ∞ while i ≺ chars.length() {
+        let string ch ← chars[i]
+
+        if ch ≡ "\\" and i + 1 ≺ chars.length() {
+            i ← i + 2
+        }
+        elif ch ≡ «"» {
+            return i + 1
+        }
+        else {
+            i ↑
+        }
+    }
+
+    return i
+}
+
+fn skip_guillemet(list<string> chars, int start) → int {
+    mut int depth ← 1
+    mut int i ← start + 1
+
+    for ∞ while i ≺ chars.length() and depth ≻ 0 {
+        if chars[i] ≡ "«" {
+            depth ↑
+        }
+        elif chars[i] ≡ "»" {
+            depth ↓
+        }
+
+        i ↑
+    }
+
+    return i
+}
+
+fn skip_line_comment(list<string> chars, int start) → int {
+    mut int i ← start
+
+    for ∞ while i ≺ chars.length() and chars[i] ≢ "\n" {
+        i ↑
+    }
+
+    return i
+}
+
+fn skip_non_code_span(list<string> chars, int start) → int {
+    if start ≽ chars.length() then return start
+
+    let string ch ← chars[start]
+
+    if ch ≡ «"» then return skip_double_quote(chars, start)
+
+    if ch ≡ "«" then return skip_guillemet(chars, start)
+
+    if ch ≡ "#" then return skip_line_comment(chars, start)
+
+    return start
+}
+
+fn is_member_access_ident(list<string> chars, int start) → bool {
+    mut int k ← start - 1
+
+    for ∞ while k ≽ 0 and (chars[k] ≡ " " or chars[k] ≡ "\t") {
+        k ↓
+    }
+
+    if k ≺ 0 then return false
+
+    if chars[k] ≡ "." then return true
+
+    if (chars[k] ≡ "?" or chars[k] ≡ "!") and k ≡ start - 1 and k ≻ 0 {
+        let string prev ← chars[k - 1]
+        return is_ident_ch(prev) or prev ≡ ")" or prev ≡ "]"
+    }
+
+    return false
+}
+
+fn brace_delta(string line) → int {
+    let list<string> chars ← chars_of(line)
+    mut int delta ← 0
+    mut int i ← 0
+
+    for ∞ while i ≺ chars.length() {
+        let int skipped ← skip_non_code_span(chars, i)
+
+        if skipped ≻ i {
+            i ← skipped
+        }
+        elif chars[i] ≡ "{" {
+            delta ↑
+            i ↑
+        }
+        elif chars[i] ≡ "}" {
+            delta ↓
+            i ↑
+        }
+        else {
+            i ↑
+        }
+    }
+
+    return delta
+}
+
 fn extract_ident_tokens(string expr) → list<string> {
     let list<string> chars ← chars_of(expr)
     mut list<string> out ← []
     mut int i ← 0
 
     for ∞ while i ≺ chars.length() {
-        if is_ident_start_ch(chars[i]) {
+        let int skipped ← skip_non_code_span(chars, i)
+
+        if skipped ≻ i {
+            i ← skipped
+        }
+        elif is_ident_start_ch(chars[i]) {
+            let int start ← i
             mut list<string> parts ← [chars[i]]
             i ↑
 
@@ -373,7 +488,9 @@ fn extract_ident_tokens(string expr) → list<string> {
                 i ↑
             }
 
-            out.append(parts.join(""))
+            if ¬ is_member_access_ident(chars, start) {
+                out.append(parts.join(""))
+            }
         }
         else {
             i ↑
@@ -401,7 +518,16 @@ fn replace_ident_tokens(string expr, string target, string replacement) → stri
     mut int i ← 0
 
     for ∞ while i ≺ chars.length() {
-        if is_ident_start_ch(chars[i]) {
+        let int skipped ← skip_non_code_span(chars, i)
+
+        if skipped ≻ i {
+            for ∞ while i ≺ skipped {
+                out.append(chars[i])
+                i ↑
+            }
+        }
+        elif is_ident_start_ch(chars[i]) {
+            let int start ← i
             mut list<string> parts ← [chars[i]]
             i ↑
 
@@ -412,7 +538,7 @@ fn replace_ident_tokens(string expr, string target, string replacement) → stri
 
             let string tok ← parts.join("")
 
-            if tok ≡ target {
+            if tok ≡ target and ¬ is_member_access_ident(chars, start) {
                 out.append(replacement)
             }
             else {
@@ -433,7 +559,12 @@ fn ident_preceded_or_followed_by_cast(string expr, string name) → bool {
     mut int i ← 0
 
     for ∞ while i ≺ chars.length() {
-        if is_ident_start_ch(chars[i]) {
+        let int skipped ← skip_non_code_span(chars, i)
+
+        if skipped ≻ i {
+            i ← skipped
+        }
+        elif is_ident_start_ch(chars[i]) {
             let int start ← i
             mut list<string> parts ← [chars[i]]
             i ↑
@@ -445,7 +576,7 @@ fn ident_preceded_or_followed_by_cast(string expr, string name) → bool {
 
             let string tok ← parts.join("")
 
-            if tok ≡ name {
+            if tok ≡ name and ¬ is_member_access_ident(chars, start) {
                 mut int j ← i
 
                 for ∞ while j ≺ chars.length() and chars[j] ≡ " " {
@@ -767,6 +898,29 @@ fn has_intervening_hazard(list<IrStmt> stmts, int def_idx, int use_idx, list<str
     return null
 }
 
+fn collect_non_temp_stmts(list<IrStmt> stmts, mut map<string, bool> out) → void {
+    for from stmts let st {
+        if (st.kind ≡ "decl" or st.kind ≡ "let" or st.kind ≡ "assign") and st.target_name ≢ null and ¬ st.is_compiler_temp {
+            out[st.target_name] ← true
+        }
+        elif st.kind ≡ "if" {
+            collect_non_temp_stmts(st.then_stmts, mut out)
+            collect_non_temp_stmts(st.else_stmts, mut out)
+        }
+    }
+}
+
+fn collect_non_temp_names(list<IrParam> params, list<IrStmt> stmts) → map<string, bool> {
+    mut map<string, bool> out ← empty
+
+    for from params let p {
+        out[p.name] ← true
+    }
+
+    collect_non_temp_stmts(stmts, mut out)
+    return out
+}
+
 fn rewrite_use_stmt(IrStmt st, UseSite site, string target, string replacement, string rhs_kind) → IrStmt ∪ none {
     if site.in_cond {
         let string ∪ none cond ← st.cond_expr
@@ -782,7 +936,7 @@ fn rewrite_use_stmt(IrStmt st, UseSite site, string target, string replacement, 
         }
 
         let string updated ← replace_ident_tokens(cond, target, replacement)
-        return IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← updated, then_stmts ← st.then_stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin }
+        return IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← updated, then_stmts ← st.then_stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin, is_compiler_temp ← st.is_compiler_temp }
     }
 
     if site.in_return {
@@ -799,7 +953,7 @@ fn rewrite_use_stmt(IrStmt st, UseSite site, string target, string replacement, 
         }
 
         let string updated ← replace_ident_tokens(expr, target, replacement)
-        return IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← updated, cond_expr ← st.cond_expr, then_stmts ← st.then_stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin }
+        return IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← updated, cond_expr ← st.cond_expr, then_stmts ← st.then_stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin, is_compiler_temp ← st.is_compiler_temp }
     }
 
     if site.in_rhs {
@@ -816,7 +970,7 @@ fn rewrite_use_stmt(IrStmt st, UseSite site, string target, string replacement, 
         }
 
         let string updated ← replace_ident_tokens(expr, target, replacement)
-        return IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← updated, cond_expr ← st.cond_expr, then_stmts ← st.then_stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin }
+        return IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← updated, cond_expr ← st.cond_expr, then_stmts ← st.then_stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin, is_compiler_temp ← st.is_compiler_temp }
     }
 
     return null
@@ -843,7 +997,7 @@ fn clone_stmt_without_idx(list<IrStmt> stmts, int drop_idx, int replace_idx, IrS
     return out
 }
 
-fn try_elide_in_block(string fn_name, list<IrStmt> stmts, map<string, string> decl_tys, map<string, StmtCount> counts, bool collect_skips) → SinglePassOutcome {
+fn try_elide_in_block(string fn_name, list<IrStmt> stmts, map<string, string> decl_tys, map<string, StmtCount> counts, map<string, bool> non_temp_names, bool collect_skips) → SinglePassOutcome {
     mut list<SkipEvent> skips ← []
     mut int i ← 0
 
@@ -877,7 +1031,7 @@ fn try_elide_in_block(string fn_name, list<IrStmt> stmts, map<string, string> de
                         skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← protected_why })
                     }
                 }
-                elif ¬ is_compiler_temp_name(name) {
+                elif ¬ st.is_compiler_temp or non_temp_names.has(name) {
                     if collect_skips {
                         skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← "user_visible" })
                     }
@@ -947,8 +1101,8 @@ fn try_elide_in_block(string fn_name, list<IrStmt> stmts, map<string, string> de
     return SinglePassOutcome { stmts ← stmts, changed ← false, event ← null, skips ← skips }
 }
 
-fn try_elide_recursive(string fn_name, list<IrStmt> stmts, map<string, string> decl_tys, map<string, StmtCount> counts, bool collect_skips) → SinglePassOutcome {
-    let SinglePassOutcome top ← try_elide_in_block(fn_name, stmts, decl_tys, counts, collect_skips)
+fn try_elide_recursive(string fn_name, list<IrStmt> stmts, map<string, string> decl_tys, map<string, StmtCount> counts, map<string, bool> non_temp_names, bool collect_skips) → SinglePassOutcome {
+    let SinglePassOutcome top ← try_elide_in_block(fn_name, stmts, decl_tys, counts, non_temp_names, collect_skips)
 
     if top.changed then return top
 
@@ -959,11 +1113,11 @@ fn try_elide_recursive(string fn_name, list<IrStmt> stmts, map<string, string> d
         let IrStmt st ← stmts[i]
 
         if st.kind ≡ "if" {
-            let SinglePassOutcome t_res ← try_elide_recursive(fn_name, st.then_stmts, decl_tys, counts, collect_skips)
+            let SinglePassOutcome t_res ← try_elide_recursive(fn_name, st.then_stmts, decl_tys, counts, non_temp_names, collect_skips)
 
             if t_res.changed {
                 mut list<IrStmt> next_list ← copy stmts
-                next_list[i] ← IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← st.cond_expr, then_stmts ← t_res.stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin }
+                next_list[i] ← IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← st.cond_expr, then_stmts ← t_res.stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin, is_compiler_temp ← st.is_compiler_temp }
                 return SinglePassOutcome { stmts ← next_list, changed ← true, event ← t_res.event, skips ← skips }
             }
 
@@ -972,11 +1126,11 @@ fn try_elide_recursive(string fn_name, list<IrStmt> stmts, map<string, string> d
             }
 
             if st.else_stmts.length() ≻ 0 {
-                let SinglePassOutcome e_res ← try_elide_recursive(fn_name, st.else_stmts, decl_tys, counts, collect_skips)
+                let SinglePassOutcome e_res ← try_elide_recursive(fn_name, st.else_stmts, decl_tys, counts, non_temp_names, collect_skips)
 
                 if e_res.changed {
                     mut list<IrStmt> next_list ← copy stmts
-                    next_list[i] ← IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← st.cond_expr, then_stmts ← st.then_stmts, else_stmts ← e_res.stmts, raw_text ← st.raw_text, origin ← st.origin }
+                    next_list[i] ← IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← st.cond_expr, then_stmts ← st.then_stmts, else_stmts ← e_res.stmts, raw_text ← st.raw_text, origin ← st.origin, is_compiler_temp ← st.is_compiler_temp }
                     return SinglePassOutcome { stmts ← next_list, changed ← true, event ← e_res.event, skips ← skips }
                 }
 
@@ -992,11 +1146,11 @@ fn try_elide_recursive(string fn_name, list<IrStmt> stmts, map<string, string> d
     return SinglePassOutcome { stmts ← stmts, changed ← false, event ← null, skips ← skips }
 }
 
-fn prune_dead_temp_decls(list<IrStmt> stmts, map<string, StmtCount> counts) → list<IrStmt> {
+fn prune_dead_temp_decls(list<IrStmt> stmts, map<string, StmtCount> counts, map<string, bool> non_temp_names) → list<IrStmt> {
     mut list<IrStmt> out ← []
 
     for from stmts let st {
-        if st.kind ≡ "decl" and st.target_name ≢ null and is_compiler_temp_name(st.target_name) {
+        if st.kind ≡ "decl" and st.target_name ≢ null and st.is_compiler_temp and ¬ non_temp_names.has(st.target_name) {
             let StmtCount cnt ← when counts.has(st.target_name) then counts[st.target_name] else StmtCount { defs ← 0, reads ← 0 }
 
             if cnt.defs ≡ 0 and cnt.reads ≡ 0 {
@@ -1005,7 +1159,7 @@ fn prune_dead_temp_decls(list<IrStmt> stmts, map<string, StmtCount> counts) → 
         }
 
         if st.kind ≡ "if" {
-            out.append(IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← st.cond_expr, then_stmts ← prune_dead_temp_decls(st.then_stmts, counts), else_stmts ← prune_dead_temp_decls(st.else_stmts, counts), raw_text ← st.raw_text, origin ← st.origin })
+            out.append(IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← st.cond_expr, then_stmts ← prune_dead_temp_decls(st.then_stmts, counts, non_temp_names), else_stmts ← prune_dead_temp_decls(st.else_stmts, counts, non_temp_names), raw_text ← st.raw_text, origin ← st.origin, is_compiler_temp ← st.is_compiler_temp })
         }
         else {
             out.append(st)
@@ -1039,6 +1193,7 @@ fn count_fn_bindings(IrFn func) → BindingCounts {
 @ public
 fn elide_function_temps(IrFn func) → FnElisionOutcome {
     let BindingCounts before_cnt ← count_fn_bindings(func)
+    let map<string, bool> non_temp_names ← collect_non_temp_names(func.params, func.stmts)
     mut list<IrStmt> cur_stmts ← copy func.stmts
     mut list<ElisionEvent> events ← []
     mut int iter_idx ← 0
@@ -1048,7 +1203,7 @@ fn elide_function_temps(IrFn func) → FnElisionOutcome {
         mut map<string, StmtCount> counts ← empty
         collect_decl_types(cur_stmts, mut decl_tys)
         collect_def_read_counts(cur_stmts, mut counts)
-        let SinglePassOutcome res ← try_elide_recursive(func.faber_name, cur_stmts, decl_tys, counts, false)
+        let SinglePassOutcome res ← try_elide_recursive(func.faber_name, cur_stmts, decl_tys, counts, non_temp_names, false)
 
         if ¬ res.changed {
             break
@@ -1067,8 +1222,8 @@ fn elide_function_temps(IrFn func) → FnElisionOutcome {
     mut map<string, StmtCount> final_counts ← empty
     collect_decl_types(cur_stmts, mut final_decl_tys)
     collect_def_read_counts(cur_stmts, mut final_counts)
-    cur_stmts ← prune_dead_temp_decls(cur_stmts, final_counts)
-    let SinglePassOutcome skip_scan ← try_elide_recursive(func.faber_name, cur_stmts, final_decl_tys, final_counts, true)
+    cur_stmts ← prune_dead_temp_decls(cur_stmts, final_counts, non_temp_names)
+    let SinglePassOutcome skip_scan ← try_elide_recursive(func.faber_name, cur_stmts, final_decl_tys, final_counts, non_temp_names, true)
     let IrFn out_fn ← IrFn { typed_id ← func.typed_id, origin_path ← func.origin_path, faber_name ← func.faber_name, is_public ← func.is_public, params ← func.params, return_ty ← func.return_ty, fn_origin ← func.fn_origin, stmts ← cur_stmts }
     let BindingCounts after_cnt ← count_fn_bindings(out_fn)
     let int total_before ← before_cnt.mut_decls + before_cnt.let_bindings
@@ -1262,7 +1417,7 @@ fn parse_single_stmt(string trimmed, int stmt_id, OriginSpan ∪ none origin) �
         let SplitDeclOutcome dec ← split_type_and_name(rest)
 
         if dec.ok {
-            return make_decl_stmt(stmt_id, dec.ty, dec.name, origin)
+            return make_decl_stmt(stmt_id, dec.ty, dec.name, origin, is_compiler_temp_name(dec.name))
         }
     }
 
@@ -1275,7 +1430,7 @@ fn parse_single_stmt(string trimmed, int stmt_id, OriginSpan ∪ none origin) �
             let SplitDeclOutcome dec ← split_type_and_name(lhs)
 
             if dec.ok {
-                return make_let_stmt(stmt_id, dec.ty, dec.name, rhs, origin)
+                return make_let_stmt(stmt_id, dec.ty, dec.name, rhs, origin, is_compiler_temp_name(dec.name))
             }
         }
     }
@@ -1287,7 +1442,7 @@ fn parse_single_stmt(string trimmed, int stmt_id, OriginSpan ∪ none origin) �
         let string rhs ← str_drop(trimmed, assign_arrow + 1).trim()
 
         if is_simple_ident(target) {
-            return make_assign_stmt(stmt_id, target, rhs, origin)
+            return make_assign_stmt(stmt_id, target, rhs, origin, is_compiler_temp_name(target))
         }
     }
 
@@ -1298,6 +1453,7 @@ fn parse_block_stmts(list<string> lines, int start_idx, int next_stmt_id, string
     mut list<IrStmt> out ← []
     mut int i ← start_idx
     mut int sid ← next_stmt_id
+    mut int raw_depth ← 0
 
     for ∞ while i ≺ lines.length() {
         let string trimmed ← lines[i].trim()
@@ -1305,10 +1461,22 @@ fn parse_block_stmts(list<string> lines, int start_idx, int next_stmt_id, string
         if trimmed.length() ≡ 0 {
             i ↑
         }
+        elif raw_depth ≻ 0 {
+            let int delta ← brace_delta(trimmed)
+            out.append(make_raw_stmt(sid, trimmed, origin_span(source_file, line_offset + i + 1, 1)))
+            sid ↑
+            i ↑
+
+            if raw_depth + delta ≺ 0 {
+                return ParseBlockOutcome { stmts ← out, next_idx ← i, next_stmt_id ← sid, error ← null }
+            }
+
+            raw_depth ← raw_depth + delta
+        }
         elif trimmed ≡ "}" {
             return ParseBlockOutcome { stmts ← out, next_idx ← i + 1, next_stmt_id ← sid, error ← null }
         }
-        elif trimmed.starts_with("if ") and trimmed.ends_with("{") {
+        elif trimmed.starts_with("if ") and trimmed.ends_with("{") and brace_delta(trimmed) ≡ 1 {
             let int line_no ← line_offset + i + 1
             let string cond ← str_slice(trimmed, 3, trimmed.length() - 1).trim()
             let ParseBlockOutcome then_res ← parse_block_stmts(lines, i + 1, sid + 1, source_file, line_offset)
@@ -1342,7 +1510,19 @@ fn parse_block_stmts(list<string> lines, int start_idx, int next_stmt_id, string
             sid ← after_sid
         }
         else {
-            out.append(parse_single_stmt(trimmed, sid, origin_span(source_file, line_offset + i + 1, 1)))
+            let int delta ← brace_delta(trimmed)
+
+            if delta ≻ 0 {
+                out.append(make_raw_stmt(sid, trimmed, origin_span(source_file, line_offset + i + 1, 1)))
+                raw_depth ← delta
+            }
+            elif delta ≺ 0 {
+                return ParseBlockOutcome { stmts ← out, next_idx ← i + 1, next_stmt_id ← sid, error ← null }
+            }
+            else {
+                out.append(parse_single_stmt(trimmed, sid, origin_span(source_file, line_offset + i + 1, 1)))
+            }
+
             sid ↑
             i ↑
         }
@@ -1736,7 +1916,7 @@ describe "elide_temps conservative scalar temporary elision" {
         let OriginSpan s1 ← origin_span("demo.rs", 10, 4)
         let OriginSpan s2 ← origin_span("demo.rs", 11, 4)
         let OriginSpan s3 ← origin_span("demo.rs", 12, 4)
-        let IrFn func ← IrFn { typed_id ← "fun:1", origin_path ← "demo::id", faber_name ← "id", is_public ← true, params ← [IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← origin_span("demo.rs", 9, 0), stmts ← [make_decl_stmt(1, "i32", "tmp_2", s1), make_assign_stmt(2, "tmp_2", "x", s1), make_assign_stmt(3, "ret_0", "tmp_2", s2), make_return_stmt(4, "ret_0", s3)] }
+        let IrFn func ← IrFn { typed_id ← "fun:1", origin_path ← "demo::id", faber_name ← "id", is_public ← true, params ← [IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← origin_span("demo.rs", 9, 0), stmts ← [make_decl_stmt(1, "i32", "tmp_2", s1, true), make_assign_stmt(2, "tmp_2", "x", s1, true), make_assign_stmt(3, "ret_0", "tmp_2", s2, true), make_return_stmt(4, "ret_0", s3)] }
         let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
         assert res.ok
         assert res.total_elided ≡ 1
@@ -1759,7 +1939,7 @@ describe "elide_temps conservative scalar temporary elision" {
     }
 
     test "refuses to inline even anonymous tmp when RHS var is mutated before use" {
-        let IrFn func ← IrFn { typed_id ← "fun:3", origin_path ← "demo::reassign_tmp", faber_name ← "reassign_tmp", is_public ← true, params ← [IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_9", "x", null), make_assign_stmt(2, "x", "x + 1", null), make_return_stmt(3, "tmp_9 + x", null)] }
+        let IrFn func ← IrFn { typed_id ← "fun:3", origin_path ← "demo::reassign_tmp", faber_name ← "reassign_tmp", is_public ← true, params ← [IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_9", "x", null, true), make_assign_stmt(2, "x", "x + 1", null), make_return_stmt(3, "tmp_9 + x", null)] }
         let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
         assert res.ok
         assert ¬ res.changed
@@ -1772,7 +1952,7 @@ describe "elide_temps conservative scalar temporary elision" {
     }
 
     test "preserves wrapping, trapping, and saturating store boundaries" {
-        let IrFn func ← IrFn { typed_id ← "fun:4", origin_path ← "demo::stores", faber_name ← "stores", is_public ← true, params ← [IrParam { ty ← "u64", name ← "a" }], return_ty ← "u64", fn_origin ← null, stmts ← [make_let_stmt(1, "wrapping<u64>", "tmp_1", "a", null), make_let_stmt(2, "trapping<u64>", "tmp_2", "tmp_1", null), make_let_stmt(3, "saturating<u64>", "tmp_3", "tmp_2", null), make_return_stmt(4, "tmp_3", null)] }
+        let IrFn func ← IrFn { typed_id ← "fun:4", origin_path ← "demo::stores", faber_name ← "stores", is_public ← true, params ← [IrParam { ty ← "u64", name ← "a" }], return_ty ← "u64", fn_origin ← null, stmts ← [make_let_stmt(1, "wrapping<u64>", "tmp_1", "a", null, true), make_let_stmt(2, "trapping<u64>", "tmp_2", "tmp_1", null, true), make_let_stmt(3, "saturating<u64>", "tmp_3", "tmp_2", null, true), make_return_stmt(4, "tmp_3", null)] }
         let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
         assert res.ok
         assert ¬ res.changed
@@ -1783,7 +1963,7 @@ describe "elide_temps conservative scalar temporary elision" {
     }
 
     test "refuses to duplicate multi-use temp" {
-        let IrFn func ← IrFn { typed_id ← "fun:5", origin_path ← "demo::multi", faber_name ← "multi", is_public ← true, params ← [IrParam { ty ← "i32", name ← "a" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "a", null), make_return_stmt(2, "tmp_1 + tmp_1", null)] }
+        let IrFn func ← IrFn { typed_id ← "fun:5", origin_path ← "demo::multi", faber_name ← "multi", is_public ← true, params ← [IrParam { ty ← "i32", name ← "a" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "a", null, true), make_return_stmt(2, "tmp_1 + tmp_1", null)] }
         let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
         assert res.ok
         assert ¬ res.changed
@@ -1792,7 +1972,7 @@ describe "elide_temps conservative scalar temporary elision" {
     }
 
     test "refuses to reorder call result across another call" {
-        let IrFn func ← IrFn { typed_id ← "fun:6", origin_path ← "demo::calls", faber_name ← "calls", is_public ← true, params ← [IrParam { ty ← "i32", name ← "a" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "f(a)", null), make_let_stmt(2, "i32", "tmp_2", "g(a)", null), make_return_stmt(3, "tmp_1 + tmp_2", null)] }
+        let IrFn func ← IrFn { typed_id ← "fun:6", origin_path ← "demo::calls", faber_name ← "calls", is_public ← true, params ← [IrParam { ty ← "i32", name ← "a" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "f(a)", null, true), make_let_stmt(2, "i32", "tmp_2", "g(a)", null, true), make_return_stmt(3, "tmp_1 + tmp_2", null)] }
         let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
         assert res.ok
         assert ¬ res.changed
@@ -1802,7 +1982,7 @@ describe "elide_temps conservative scalar temporary elision" {
     }
 
     test "refuses cross-branch temp substitution" {
-        let IrFn func ← IrFn { typed_id ← "fun:7", origin_path ← "demo::branch", faber_name ← "branch", is_public ← true, params ← [IrParam { ty ← "bool", name ← "flag" }, IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "x", null), make_if_stmt(2, "flag", [make_return_stmt(3, "tmp_1", null)], [], null), make_return_stmt(4, "0", null)] }
+        let IrFn func ← IrFn { typed_id ← "fun:7", origin_path ← "demo::branch", faber_name ← "branch", is_public ← true, params ← [IrParam { ty ← "bool", name ← "flag" }, IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "x", null, true), make_if_stmt(2, "flag", [make_return_stmt(3, "tmp_1", null)], [], null), make_return_stmt(4, "0", null)] }
         let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
         assert res.ok
         assert ¬ res.changed
@@ -1811,11 +1991,41 @@ describe "elide_temps conservative scalar temporary elision" {
     }
 
     test "refuses literal temp feeding explicit cast operand" {
-        let IrFn func ← IrFn { typed_id ← "fun:8", origin_path ← "demo::cast_lit", faber_name ← "cast_lit", is_public ← true, params ← [IrParam { ty ← "u64", name ← "x" }], return_ty ← "u64", fn_origin ← null, stmts ← [make_let_stmt(1, "u64", "cal_t2", "13835058121854156815", null), make_return_stmt(2, "((x ↦ b64) ∧ (cal_t2 ↦ b64)) ↦ u64", null)] }
+        let IrFn func ← IrFn { typed_id ← "fun:8", origin_path ← "demo::cast_lit", faber_name ← "cast_lit", is_public ← true, params ← [IrParam { ty ← "u64", name ← "x" }], return_ty ← "u64", fn_origin ← null, stmts ← [make_let_stmt(1, "u64", "cal_t2", "13835058121854156815", null, true), make_return_stmt(2, "((x ↦ b64) ∧ (cal_t2 ↦ b64)) ↦ u64", null)] }
         let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
         assert res.ok
         assert ¬ res.changed
         assert res.total_elided ≡ 0
         assert res.skips[0].reason ≡ "cast_operand_literal"
+    }
+
+    test "skips strings, comments, and member accesses during token rewriting" {
+        let IrFn func ← IrFn { typed_id ← "fun:9", origin_path ← "demo::lex", faber_name ← "lex", is_public ← true, params ← [IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "x", null, true), make_return_stmt(2, «obj.tmp_1 + "tmp_1" + «tmp_1 «nested tmp_1»» + obj?tmp_1 + obj!tmp_1 + tmp_1 # tmp_1», null)] }
+        let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
+        assert res.ok
+        assert res.total_elided ≡ 1
+        assert res.after_source.contains(«return obj.tmp_1 + "tmp_1" + «tmp_1 «nested tmp_1»» + obj?tmp_1 + obj!tmp_1 + x # tmp_1»)
+    }
+
+    test "preserves user-visible variable named tmp_1 without compiler temp provenance" {
+        let IrFn func ← IrFn { typed_id ← "fun:10", origin_path ← "demo::user_tmp", faber_name ← "user_tmp", is_public ← true, params ← [IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "x", null), make_return_stmt(2, "tmp_1", null)] }
+        let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
+        assert res.ok
+        assert ¬ res.changed
+        assert res.total_elided ≡ 0
+        assert res.skips.length() ≡ 1
+        assert res.skips[0].temp_name ≡ "tmp_1"
+        assert res.skips[0].reason ≡ "user_visible"
+    }
+
+    test "parses functions containing for, match, and elif blocks without premature termination" {
+        let string src ← «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn control(i32 x) → i32 {↵    for from xs let item {↵        if item ≡ 0 {↵            continue↵        }↵    }↵    match x {↵        case A {↵            return 1↵        }↵        case B {↵            return 2↵        }↵    }↵    if x ≡ 1 {↵        return 10↵    }↵    elif x ≡ 2 {↵        return 20↵    }↵    else {↵        return 30↵    }↵    return 0↵}↵»
+        let ParseFnOutcome parsed ← parse_generated_faber(src, "src/generated.fab", empty)
+        assert parsed.error ≡ null
+        assert parsed.funcs.length() ≡ 1
+        assert parsed.funcs[0].faber_name ≡ "control"
+        let IrStmt last ← parsed.funcs[0].stmts[parsed.funcs[0].stmts.length() - 1]
+        assert last.kind ≡ "return"
+        assert (last.rhs_expr ⁇ "") ≡ "0"
     }
 }

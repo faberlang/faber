@@ -781,15 +781,13 @@ fn collect_and_verify_current_providers(
         .resolver
         .deprecated_io_console(&unit.interner)
         .is_some();
-    if !request.contract.file_interfaces.is_empty() {
-        let current_has_console = request.contract.file_interfaces.contains_key(CONSOLE);
-        if cached_uses_console != current_has_console {
-            return Err(UnitReconstructMissReason::ConsoleContractMismatch {
-                source_path: source_path.to_owned(),
-                cached_uses_console,
-                current_has_console,
-            });
-        }
+    let current_has_console = request.contract.file_interfaces.contains_key(CONSOLE);
+    if cached_uses_console != current_has_console {
+        return Err(UnitReconstructMissReason::ConsoleContractMismatch {
+            source_path: source_path.to_owned(),
+            cached_uses_console,
+            current_has_console,
+        });
     }
 
     let required = collect_required_provider_keys(&unit.hir, &unit.interner, &unit.resolver);

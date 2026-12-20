@@ -940,3 +940,178 @@ fn embedded_norma_fallback_binds_to_norma_identity_without_full_tree_scan() {
         "expected miss after console.fab mutation: {iface_outcome:?}"
     );
 }
+
+#[test]
+fn scan_library_specifiers_filters_comments_and_invalid_forms() {
+    let sample = br#"
+        # import from "ignored:comment" let x
+        import from "sublib:token" let token
+        importa ex "@org/pkg:deep/mod" mod
+        let url = "https://example.com"
+        let rel = "./local"
+        let parent = "../up"
+        let bad_double = "a:b:c"
+        let bad_dot = "a:../escape"
+        let escaped = "no\"sub:mod"
+    "#;
+    let found = super::scan_library_specifiers_in_bytes(sample);
+    assert!(found.contains("sublib:token"), "{found:?}");
+    assert!(found.contains("@org/pkg:deep/mod"), "{found:?}");
+    assert!(!found.contains("ignored:comment"), "{found:?}");
+    assert!(!found.contains("https://example.com"), "{found:?}");
+    assert!(!found.contains("./local"), "{found:?}");
+    assert!(!found.contains("../up"), "{found:?}");
+    assert!(!found.contains("a:b:c"), "{found:?}");
+    assert!(!found.contains("a:../escape"), "{found:?}");
+    assert!(!found.contains("sub:mod"), "{found:?}");
+}
+
+#[test]
+fn transitive_external_library_edit_invalidates_fingerprint() {
+    let (_pkg_dir, root) = make_package_dir();
+    let home_dir = TempDir::new().expect("home tempdir");
+    let home = home_dir.path();
+
+    make_library_provider(
+        home,
+        "extlib",
+        "badge",
+        b"import from \"sublib:token\" let token\n@ public\nfn badge() -> int { return token.val() }\n",
+    );
+    make_library_provider(
+        home,
+        "sublib",
+        "token",
+        b"importa ex \"deeplib:core\" core\n@ public\nfn val() -> int { return core.id() }\n",
+    );
+    make_library_provider(
+        home,
+        "deeplib",
+        "core",
+        b"@ public\nfn id() -> int { return 1 }\n",
+    );
+
+    let spec = discover_package(&root).expect("discover package");
+    let resolver = LibraryResolver::new(home);
+    let pkg = app_package();
+    let imports = vec![ObservedImport {
+        from_file: root.join("src/main.fab"),
+        specifier: "extlib:badge".to_owned(),
+        alias: "badge".to_owned(),
+        import_kind: ImportBindingKind::Named,
+    }];
+
+    let baseline = capture_simple(&pkg, &spec, &resolver, default_norma(), &imports);
+    assert!(baseline.selected_libraries.contains_key("extlib"));
+    assert!(baseline.selected_libraries.contains_key("sublib"));
+    assert!(baseline.selected_libraries.contains_key("deeplib"));
+
+    let unchanged = baseline
+        .revalidate(&InputCaptureContext {
+            package: &pkg,
+            spec: &spec,
+            library_resolver: &resolver,
+            include_proba: false,
+            norma_identity: default_norma(),
+            extra_package_files: &[],
+            parsed_files: &[],
+            observed_imports: &imports,
+        })
+        .expect("revalidate unchanged");
+    assert_eq!(unchanged, InputRevalidationOutcome::Hit);
+
+    // Editing a transitive external library source must invalidate the fingerprint.
+    write_file(
+        &home.join("sublib/src/token.fab"),
+        b"importa ex \"deeplib:core\" core\n@ public\nfn val() -> int { return core.id() + 1 }\n",
+    );
+    let sub_miss = baseline
+        .revalidate(&InputCaptureContext {
+            package: &pkg,
+            spec: &spec,
+            library_resolver: &resolver,
+            include_proba: false,
+            norma_identity: default_norma(),
+            extra_package_files: &[],
+            parsed_files: &[],
+            observed_imports: &imports,
+        })
+        .expect("revalidate after sublib edit");
+    match sub_miss {
+        InputRevalidationOutcome::Miss { reasons, .. } => {
+            assert!(
+                reasons.iter().any(|r| matches!(
+                    r,
+                    InputMismatchReason::LibraryChanged { provider, .. } if provider == "sublib"
+                )),
+                "expected LibraryChanged for sublib, got {reasons:?}"
+            );
+        }
+        InputRevalidationOutcome::Hit => panic!("expected miss after transitive sublib edit"),
+    }
+
+    // Editing a second-hop transitive library manifest must also invalidate.
+    let updated = capture_simple(&pkg, &spec, &resolver, default_norma(), &imports);
+    write_file(
+        &home.join("deeplib/faber.toml"),
+        b"[package]\nname = \"deeplib\"\nversion = \"0.2.0\"\nedition = \"balbus\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[library]\nprovider = \"deeplib\"\n",
+    );
+    let deep_miss = updated
+        .revalidate(&InputCaptureContext {
+            package: &pkg,
+            spec: &spec,
+            library_resolver: &resolver,
+            include_proba: false,
+            norma_identity: default_norma(),
+            extra_package_files: &[],
+            parsed_files: &[],
+            observed_imports: &imports,
+        })
+        .expect("revalidate after deeplib manifest edit");
+    match deep_miss {
+        InputRevalidationOutcome::Miss { reasons, .. } => {
+            assert!(
+                reasons.iter().any(|r| matches!(
+                    r,
+                    InputMismatchReason::LibraryChanged { provider, .. } if provider == "deeplib"
+                )),
+                "expected LibraryChanged for deeplib, got {reasons:?}"
+            );
+        }
+        InputRevalidationOutcome::Hit => panic!("expected miss after deeplib manifest edit"),
+    }
+}
+
+#[test]
+fn transitive_library_cycle_terminates_cleanly() {
+    let (_pkg_dir, root) = make_package_dir();
+    let home_dir = TempDir::new().expect("home tempdir");
+    let home = home_dir.path();
+
+    make_library_provider(
+        home,
+        "extlib",
+        "badge",
+        b"import from \"sublib:token\" let token\n@ public\nfn badge() -> int { return 1 }\n",
+    );
+    make_library_provider(
+        home,
+        "sublib",
+        "token",
+        b"import from \"extlib:badge\" let badge\n@ public\nfn token() -> int { return 2 }\n",
+    );
+
+    let spec = discover_package(&root).expect("discover package");
+    let resolver = LibraryResolver::new(home);
+    let pkg = app_package();
+    let imports = vec![ObservedImport {
+        from_file: root.join("src/main.fab"),
+        specifier: "extlib:badge".to_owned(),
+        alias: "badge".to_owned(),
+        import_kind: ImportBindingKind::Named,
+    }];
+
+    let fp = capture_simple(&pkg, &spec, &resolver, default_norma(), &imports);
+    assert!(fp.selected_libraries.contains_key("extlib"));
+    assert!(fp.selected_libraries.contains_key("sublib"));
+}

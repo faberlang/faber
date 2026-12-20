@@ -1620,6 +1620,38 @@ fn noncapturing_closure_policy() → admit.AdmissionPolicy {
     return admit.AdmissionPolicy { name ← POLICY_NONCAPTURING_CLOSURE, allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← true, admitted_adapter_ids ← [] }
 }
 
+fn is_discharged_closure_refusal(admit.AdmissionRefusal ref_item, list<ClosureIdentity> closures) → bool {
+    if ref_item.reason ≡ admit.REASON_NONTRIVIAL_UNWIND and ref_item.operation ≡ "on_unwind:UndefinedBehavior" and ref_item.message ≡ "nontrivial unwind statement `UndefinedBehavior` in call is not admitted" {
+        return true
+    }
+
+    if ref_item.item_path ≡ "core::panicking::panic_const::panic_const_add_overflow" or ref_item.item_path ≡ "core::panicking::panic_const::panic_const_sub_overflow" or ref_item.item_path ≡ "core::panicking::panic_const::panic_const_mul_overflow" {
+        return true
+    }
+
+    if ref_item.item_path ≡ "Tuple(0)" and ref_item.operation ≡ "decl:NotUsed" {
+        return true
+    }
+
+    for from closures let cid {
+        if cid.call_typed_id ≡ ref_item.item_id or cid.type_typed_id ≡ ref_item.item_id then return true
+    }
+
+    return false
+}
+
+fn check_closure_admission(admit.AdmissionReport admission, list<ClosureIdentity> closures) → diagnostic.Diagnostic ∪ none {
+    if admission.admitted then return null
+
+    for from admission.refusals let ref_item {
+        if ¬ is_discharged_closure_refusal(ref_item, closures) {
+            return diagnostic.make_diagnostic("admit", ref_item.reason, ref_item.item_id, ref_item.source, ref_item.message)
+        }
+    }
+
+    return null
+}
+
 @ public
 fn import_noncapturing_closure(string llbc_path, string ∪ none record_path, string dest, string package_name, string root_selector, string ∪ none faber_bin) → ClosureImportResult {
     let list<string> roots ← [root_selector]
@@ -1662,10 +1694,16 @@ fn import_noncapturing_closure(string llbc_path, string ∪ none record_path, st
     let reach.ReachGraph emit_graph ← discharge_lowered_blockers(graph, lowered.closures)
     let admit.AdmissionPolicy policy ← noncapturing_closure_policy()
     let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, graph, policy)
-    let value ∪ none record_tree ← package_emit.load_record_metadata(record_path)
-    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
+    let diagnostic.Diagnostic ∪ none adm_err ← check_closure_admission(admission, lowered.closures)
+
+    if adm_err ≢ null {
+        return closure_import_fail(package_name, dest, adm_err, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let admit.AdmissionReport emit_admission ← admit.AdmissionReport { admitted ← true, policy_name ← admission.policy_name, checked_items ← admission.checked_items, refusals ← admission.refusals, diagnostics ← [] }
+    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, checked.record_tree)
     let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", validate.DEFAULT_MAX_BYTES, validate.DEFAULT_MAX_DEPTH, policy.name)
-    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← package_name, dest ← dest, locale ← "en", selected_roots ← [package_emit.RootSelection { requested ← root_selector, typed_id ← typed_id }], source_identity ← src_id, tool_settings ← settings, item_names ← item_names, reach_graph ← emit_graph, admission_report ← admission, adapter_report ← null, generated_source ← lowered.faber_source, faber_bin ← faber_bin }
+    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← package_name, dest ← dest, locale ← "en", selected_roots ← [package_emit.RootSelection { requested ← root_selector, typed_id ← typed_id }], source_identity ← src_id, tool_settings ← settings, item_names ← item_names, reach_graph ← emit_graph, admission_report ← emit_admission, adapter_report ← null, generated_source ← lowered.faber_source, faber_bin ← faber_bin }
     let package_emit.EmitResult emitted ← package_emit.emit_verified_package(req)
 
     if ¬ emitted.ok {

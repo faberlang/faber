@@ -94,6 +94,7 @@ fn base_callable() -> InterfaceCallable {
             optional: false,
             sponte: false,
             axis: false,
+            has_default: false,
         }],
         ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
         err: None,
@@ -397,6 +398,7 @@ fn semantically_ordered_lists_invalidate_digest_when_reordered() {
             optional: false,
             sponte: false,
             axis: false,
+            has_default: false,
         },
         InterfaceParam {
             ty: InterfaceTypeSnapshot::Primitive(Primitive::String),
@@ -404,6 +406,7 @@ fn semantically_ordered_lists_invalidate_digest_when_reordered() {
             optional: false,
             sponte: false,
             axis: false,
+            has_default: false,
         },
     ];
     fn_a.insert(FileExport {
@@ -939,5 +942,45 @@ fn outcome_and_provenance_table_round_trip_canonical_json() {
             .expect("member loc")
             .start,
         Some(LineColumn { line: 3, column: 5 })
+    );
+}
+
+#[test]
+fn param_has_default_changes_semantic_digest() {
+    let mod_id = module_id("demo", "1.0.0", "root", "src/defaults.fab");
+    let mut iface_plain = FileInterface::new();
+    let mut callable = base_callable();
+    callable.params = vec![InterfaceParam {
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+        mode: SemanticParamMode::Owned,
+        optional: true,
+        sponte: true,
+        axis: false,
+        has_default: false,
+    }];
+    iface_plain.insert(FileExport {
+        name: "call".to_owned(),
+        kind: FileExportKind::Function(callable),
+    });
+    iface_plain
+        .function_param_names
+        .insert("call".to_owned(), vec!["x".to_owned()]);
+
+    let mut iface_defaulted = iface_plain.clone();
+    if let Some(FileExportKind::Function(c)) =
+        iface_defaulted.exports.get_mut("call").map(|e| &mut e.kind)
+    {
+        c.params[0].has_default = true;
+    }
+
+    let plain_summary = DeclarationSummary::from_file_interface(mod_id.clone(), &iface_plain)
+        .expect("build plain summary");
+    let defaulted_summary = DeclarationSummary::from_file_interface(mod_id, &iface_defaulted)
+        .expect("build defaulted summary");
+    let plain_digest = expect_provable(&plain_summary);
+    let defaulted_digest = expect_provable(&defaulted_summary);
+    assert_ne!(
+        plain_digest, defaulted_digest,
+        "param.has_default change must invalidate semantic digest"
     );
 }
