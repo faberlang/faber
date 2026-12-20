@@ -528,6 +528,11 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         radix_module::runtime_contract::display_tokens::DisplayTokens,
     > = HashMap::new();
 
+    let host_mir_lookup_session =
+        host_mir_cache.and_then(|ctx| ctx.cache.open_lookup_session().ok());
+    let mut pending_host_mir_publishes: Vec<(crate::ir_cache::HostMirCacheKeyInputs, Vec<u8>)> =
+        Vec::new();
+
     for unit in others.values_mut() {
         let unit_path = unit.path.clone();
         let imported_function_params = sibling_imported_function_params
@@ -637,6 +642,8 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                 &forward_roots,
                 &source_rewrites,
                 cache_ctx,
+                host_mir_lookup_session.as_ref(),
+                &mut pending_host_mir_publishes,
             )?
         } else {
             lower_unit_with_air_imports(
@@ -862,6 +869,19 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                 dispatch_function,
             });
         }
+    }
+
+    // Release the shared lifetime lease before publishing newly lowered siblings so `V2Store`
+    // two-lock ordering is strictly respected, then commit all missed siblings in one generation.
+    drop(host_mir_lookup_session);
+    if !pending_host_mir_publishes.is_empty()
+        && let Some(cache_ctx) = host_mir_cache
+    {
+        // Fail-open publication: cache write failures must not break lowering.
+        drop(cache_ctx.cache.publish_prevalidated_batch(
+            &pending_host_mir_publishes,
+            crate::ir_cache::PayloadEncoding::Bfab,
+        ));
     }
 
     // Lower linked library modules before the entry, so names and types can be
@@ -1864,6 +1884,8 @@ fn lower_local_unit_with_host_mir_cache<'a>(
     air_forward_roots: &handroll::FxHashSet<DefId>,
     source_rewrites: &SourceRewrites,
     cache_ctx: &crate::ir_cache::HostMirCacheContext<'_>,
+    lookup_session: Option<&crate::ir_cache::HostMirLookupSession>,
+    pending_publishes: &mut Vec<(crate::ir_cache::HostMirCacheKeyInputs, Vec<u8>)>,
 ) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
     let bundle = super::air_backward::prepare_with_roots(
         &mut unit.analysis,
@@ -1929,10 +1951,11 @@ fn lower_local_unit_with_host_mir_cache<'a>(
     };
 
     if let Some(inputs) = &key_inputs
+        && let Some(session) = lookup_session
         && let Ok(crate::ir_cache::HostMirDecodedLookupOutcome::Hit {
             value: reconstructed,
             ..
-        }) = cache_ctx.cache.lookup_decoded(
+        }) = session.lookup_decoded(
             inputs,
             crate::ir_cache::reconstruct_binary_plain_host_mir_unit,
         )
@@ -1956,19 +1979,14 @@ fn lower_local_unit_with_host_mir_cache<'a>(
         false,
     )?;
 
-    if let Some(inputs) = &key_inputs
+    if let Some(inputs) = key_inputs
         && crate::ir_cache::unserializable_mir_sidecar(&lowered).is_none()
         && let Ok(encoded) = crate::ir_cache::encode_binary_host_mir_bytes(
             lowered.validated.program(),
             lowered.validated.validation(),
         )
     {
-        // Fail-open publication: cache write failures must not break lowering.
-        drop(cache_ctx.cache.publish_prevalidated(
-            inputs,
-            &encoded,
-            crate::ir_cache::PayloadEncoding::Bfab,
-        ));
+        pending_publishes.push((inputs, encoded));
     }
 
     Ok(lowered)

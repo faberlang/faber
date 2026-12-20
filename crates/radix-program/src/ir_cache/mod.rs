@@ -173,11 +173,11 @@ pub use host_lir::{
 };
 pub use host_mir::{
     HOST_MIR_CACHE_SCHEMA_VERSION, HOST_MIR_DISPLAY_NAME, HOST_MIR_PROFILE_PLAIN_HOST,
-    HOST_MIR_WIRE_SCHEMA_VERSION, HostMirCache, HostMirCacheContext, HostMirCacheError,
-    HostMirCacheKey, HostMirCacheKeyError, HostMirCacheKeyInputs, HostMirCachedArtifact,
-    HostMirComputeOutcome, HostMirDecodedLookupOutcome, HostMirEligibility,
-    HostMirIneligibilityReason, HostMirLookupOutcome, HostMirLoweringPolicy, HostMirMissReason,
-    HostMirPublishOutcome, HostMirResolvedImport,
+    HOST_MIR_WIRE_SCHEMA_VERSION, HostMirBatchPublishOutcome, HostMirCache, HostMirCacheContext,
+    HostMirCacheError, HostMirCacheKey, HostMirCacheKeyError, HostMirCacheKeyInputs,
+    HostMirCachedArtifact, HostMirComputeOutcome, HostMirDecodedLookupOutcome, HostMirEligibility,
+    HostMirIneligibilityReason, HostMirLookupOutcome, HostMirLookupSession, HostMirLoweringPolicy,
+    HostMirMissReason, HostMirPublishOutcome, HostMirResolvedImport,
 };
 #[cfg(feature = "package-mir")]
 pub use host_mir::{
