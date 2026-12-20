@@ -2576,7 +2576,7 @@ impl FnLowerer<'_> {
 
         // 3. `complex` conversions
         if let Some(out) =
-            self.try_lower_complex_convert(&src_val, src_ty, dst_ty, &dst_repr, cursor)?
+            self.try_lower_complex_convert(&src_val, src_ty, dst_ty, &dst_repr, cursor, completed)?
         {
             self.write_optional_dest(destination, out, cursor, completed)?;
             return Ok(true);
@@ -2772,6 +2772,7 @@ impl FnLowerer<'_> {
         dst_ty: TypeId,
         dst_repr: &ValueRepr,
         cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
     ) -> Result<Option<LoweredValue>, LowerError> {
         let src_fmt = self.types.complex_float_format(src_ty);
         let dst_fmt = self.types.complex_float_format(dst_ty);
@@ -2855,6 +2856,7 @@ impl FnLowerer<'_> {
                 let be = self.emit_const(&mut cursor.insts, Constant::I32(0));
                 let imp = self.imports.complex_from_bytes();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[*ptr, pf, be], Ty::Ptr);
+                self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
                 Ok(Some(LoweredValue::Handle {
                     ptr: out,
                     kind: HandleKind::Complex,
@@ -2912,7 +2914,7 @@ impl FnLowerer<'_> {
                 let ptr = match src {
                     LoweredValue::Scalar(v, info) if info.ty.is_float() => {
                         let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::F64);
-                        if is_default {
+                        let out = if is_default {
                             let imp = self.imports.dec_from_float();
                             self.call_rt_import_val(&mut cursor.insts, imp, &[v64], Ty::Ptr)
                         } else {
@@ -2931,7 +2933,9 @@ impl FnLowerer<'_> {
                                 &[v64, bits, scale],
                                 Ty::Ptr,
                             )
-                        }
+                        };
+                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
+                        out
                     }
                     LoweredValue::Scalar(v, info) if matches!(info.policy, ScalarPolicy::Bits) => {
                         let raw = self.widen_scalar(&mut cursor.insts, v, info, Ty::I64);
@@ -2949,7 +2953,7 @@ impl FnLowerer<'_> {
                     }
                     LoweredValue::Scalar(v, info) => {
                         let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::I64);
-                        if is_default {
+                        let out = if is_default {
                             let imp = self.imports.dec_from_int();
                             self.call_rt_import_val(&mut cursor.insts, imp, &[v64], Ty::Ptr)
                         } else {
@@ -2968,13 +2972,15 @@ impl FnLowerer<'_> {
                                 &[v64, bits, scale],
                                 Ty::Ptr,
                             )
-                        }
+                        };
+                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
+                        out
                     }
                     LoweredValue::Handle {
                         ptr: txt,
                         kind: HandleKind::Text,
                     } => {
-                        if is_default {
+                        let out = if is_default {
                             let imp = self.imports.dec_from_text();
                             self.call_rt_import_val(&mut cursor.insts, imp, &[txt], Ty::Ptr)
                         } else {
@@ -2993,7 +2999,9 @@ impl FnLowerer<'_> {
                                 &[txt, bits, scale],
                                 Ty::Ptr,
                             )
-                        }
+                        };
+                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
+                        out
                     }
                     LoweredValue::Handle {
                         ptr: inf,
@@ -3002,7 +3010,7 @@ impl FnLowerer<'_> {
                         let txt_imp = self.imports.inf_text();
                         let txt =
                             self.call_rt_import_val(&mut cursor.insts, txt_imp, &[inf], Ty::Ptr);
-                        if is_default {
+                        let out = if is_default {
                             let imp = self.imports.dec_from_text();
                             self.call_rt_import_val(&mut cursor.insts, imp, &[txt], Ty::Ptr)
                         } else {
@@ -3021,11 +3029,12 @@ impl FnLowerer<'_> {
                                 &[txt, bits, scale],
                                 Ty::Ptr,
                             )
-                        }
+                        };
+                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
+                        out
                     }
                     _ => return Err(refuse("decimal-convert-src", &self.name)),
                 };
-                self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
                 LoweredValue::Handle {
                     ptr,
                     kind: HandleKind::Decimal,
@@ -3216,7 +3225,10 @@ impl FnLowerer<'_> {
                         let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::F64);
                         let mode = self.emit_const(&mut cursor.insts, Constant::I32(3));
                         let imp = self.imports.inf_from_float();
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[v64, mode], Ty::Ptr)
+                        let out =
+                            self.call_rt_import_val(&mut cursor.insts, imp, &[v64, mode], Ty::Ptr);
+                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
+                        out
                     }
                     LoweredValue::Scalar(v, info) => {
                         self.coerce_to_inf(LoweredValue::Scalar(v, info), &mut cursor.insts)?

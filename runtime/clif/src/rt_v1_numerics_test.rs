@@ -204,3 +204,44 @@ fn rt_v1_interval_combine_query_materialize_and_text() {
         });
     }
 }
+
+#[test]
+fn rt_v1_conversion_status_codes_for_failing_inf_dec_and_complex() {
+    unsafe {
+        with_run_arena(Vec::new(), |arena| {
+            let arena = arena.cast::<Arena>();
+
+            // float -> inf with NaN and +inf sets status 7 and returns null.
+            let nan_inf = __faber_rt_v1_inf_from_float(arena, f64::NAN, 3);
+            assert!(nan_inf.is_null());
+            assert_eq!(__faber_rt_v1_numeric_parse_status(arena), 7);
+            let pos_inf = __faber_rt_v1_inf_from_float(arena, f64::INFINITY, 3);
+            assert!(pos_inf.is_null());
+            assert_eq!(__faber_rt_v1_numeric_parse_status(arena), 7);
+
+            // Out-of-range inf -> i64 and negative inf -> u64 set status 6.
+            let huge = __faber_rt_v1_inf_digits(arena, mk_text(arena, "99999999999999999999999"));
+            assert_eq!(__faber_rt_v1_inf_to_int(arena, huge, i64::MIN, i64::MAX), 0);
+            assert_eq!(__faber_rt_v1_numeric_parse_status(arena), 6);
+            let neg = __faber_rt_v1_inf_int(arena, -1);
+            assert_eq!(__faber_rt_v1_inf_to_u64(arena, neg), 0);
+            assert_eq!(__faber_rt_v1_numeric_parse_status(arena), 6);
+
+            // Malformed text -> decimal sets status 1; out-of-range decimal -> i64 sets status 4.
+            let bad_dec = __faber_rt_v1_dec_from_text(arena, mk_text(arena, "not-a-dec"));
+            assert!(bad_dec.is_null());
+            assert_eq!(__faber_rt_v1_numeric_parse_status(arena), 1);
+            let big_dec = __faber_rt_v1_dec_from_text(arena, mk_text(arena, "1000"));
+            assert_eq!(__faber_rt_v1_numeric_parse_status(arena), 0);
+            assert_eq!(__faber_rt_v1_dec_to_int(arena, big_dec, 3, -100, 100), 0);
+            assert_eq!(__faber_rt_v1_numeric_parse_status(arena), 4);
+
+            // Wrong-length bytes -> complex sets status 1 and returns null.
+            let f64_fmt = (1 << 16) | (11 << 8) | 52;
+            let short = mk_text(arena, "x");
+            let bad_cpx = __faber_rt_v1_complex_from_bytes(arena, short, f64_fmt, 0);
+            assert!(bad_cpx.is_null());
+            assert_eq!(__faber_rt_v1_numeric_parse_status(arena), 1);
+        });
+    }
+}
