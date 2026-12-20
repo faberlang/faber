@@ -1,0 +1,223 @@
++++ toml
+locale = "en"
+
++++ faber
+# Cross-module MIR package resolution and entry HIR+MIR handle composition
+# over norma:ir/package and norma:ir/document.
+#
+# Keeps import closure strictly pure: does not import hir, kir, air, lir,
+# emitter, console, or process.
+import from "norma:ir/document"
+import from "norma:ir/package" let pkg
+import from "norma:mir/types"
+import from "norma:mir/ir"
+import from "norma:mir/arena"
+import from "norma:mir/decode" let decoder
+import from "norma:mir/validate" let validator
+
+@ public
+class MirModuleRef {
+    let string source
+    let string document
+    let list<string> segments
+    let string kind
+}
+
+@ public
+class ResolvedMirCall {
+    let pkg.MirTarget target
+    let arena.MirDocument document
+    let ir.MirFunction ∪ none function
+}
+
+@ public
+class ComposedUnit {
+    let pkg.DocumentHandle handle
+    let string path
+    let string tier
+    let document.Selection selection
+}
+
+@ public
+class EntryComposition {
+    let string entry_source
+    let pkg.DocumentHandle entry_handle
+    let document.Selection hir_selection
+    let document.Selection mir_selection
+    let arena.MirDocument mir_document
+}
+
+fn format_package_error(pkg.PackageError err) → string {
+    match err {
+        case pkg.PackageError.Invalid let reason then return reason
+        case pkg.PackageError.Version then return "unsupported package version"
+        case pkg.PackageError.Duplicate let kind then return "duplicate package " + kind
+        case pkg.PackageError.MissingTarget let kind then return "missing package " + kind
+        case pkg.PackageError.Path then return "invalid package path"
+        case pkg.PackageError.Limit let resource then return "package limit exceeded: " + resource
+    }
+}
+
+fn slice_selection(list<b8> raw, document.Selection sel) → list<b8> ⇥ string {
+    if sel.start ≺ 0 or sel.end ≺ sel.start or sel.end ≻ raw.length() then throw "invalid document selection range"
+
+    return raw[sel.start ‥ sel.end]
+}
+
+@ public
+fn list_modules(pkg.Package package) → list<MirModuleRef> ⇥ pkg.PackageError {
+    let list<pkg.ModuleHandle> handles ← pkg.modules(package)
+    mut list<MirModuleRef> out ← []
+
+    for from handles let mod {
+        let string source ← pkg.module_source(mod)
+        let string doc_path ← pkg.document_path(pkg.module_document(mod))
+        let list<string> segs ← pkg.module_segments(mod)
+        let string kind ← pkg.module_kind(mod)
+        out.append(MirModuleRef { source ← source, document ← doc_path, segments ← segs, kind ← kind })
+    }
+
+    return out
+}
+
+@ public
+fn provider_document(pkg.Package package, string provider, list<string> module) → pkg.DocumentHandle ⇥ pkg.PackageError {
+    return pkg.provider_document(package, provider, module)
+}
+
+@ public
+fn resolve_call_target(pkg.Package package, string owner, int caller_definition) → pkg.MirTarget ⇥ pkg.PackageError {
+    let pkg.MirHandle handle ← pkg.mir_handle(package, owner, caller_definition)
+    return pkg.resolve_link(package, owner, handle)
+}
+
+@ public
+fn resolve_nominal_target(pkg.Package package, string owner, int local_definition) → pkg.NominalTarget ⇥ pkg.PackageError {
+    let pkg.MirHandle handle ← pkg.mir_handle(package, owner, local_definition)
+    return pkg.resolve_nominal(package, owner, handle)
+}
+
+@ public
+fn select_unit(pkg.Package package, string owner, map<string, list<b8>> supplied, string tier, int max_doc_bytes, int max_sections) → ComposedUnit ⇥ string {
+    let pkg.DocumentHandle handle
+    let list<b8> raw
+
+    do {
+        handle ← pkg.document_handle(package, owner)
+        raw ← pkg.supplied_document(package, owner, supplied)
+    }
+    catch err {
+        throw format_package_error(err)
+    }
+
+    let document.Selection sel ← pkg.select_document(handle, raw, tier, max_doc_bytes, max_sections)
+    return ComposedUnit { handle ← handle, path ← pkg.document_path(handle), tier ← tier, selection ← sel }
+}
+
+@ public
+fn decode_document(pkg.Package package, string owner, map<string, list<b8>> supplied, int max_doc_bytes, int max_sections, types.MirLimits limits) → arena.MirDocument ⇥ string {
+    let pkg.DocumentHandle handle
+    let list<b8> raw
+
+    do {
+        handle ← pkg.document_handle(package, owner)
+        raw ← pkg.supplied_document(package, owner, supplied)
+    }
+    catch err {
+        throw format_package_error(err)
+    }
+
+    let document.Selection sel ← pkg.select_document(handle, raw, "mir", max_doc_bytes, max_sections)
+    let list<b8> slice ← slice_selection(raw, sel)
+    let arena.MirDocument doc
+
+    do {
+        doc ← decoder.decode_bounded(slice, limits)
+    }
+    catch err {
+        throw types.format_codec_error(err)
+    }
+
+    let list<validator.ValidationError> errs ← validator.validate(doc)
+
+    if errs.length() ≻ 0 then throw validator.format_error(errs[0])
+
+    return doc
+}
+
+@ public
+fn resolve_call(pkg.Package package, string owner, int caller_definition, map<string, list<b8>> supplied, int max_doc_bytes, int max_sections, types.MirLimits limits) → ResolvedMirCall ⇥ string {
+    let pkg.MirTarget target
+
+    do {
+        target ← resolve_call_target(package, owner, caller_definition)
+    }
+    catch err {
+        throw format_package_error(err)
+    }
+
+    let arena.MirDocument doc ← decode_document(package, target.document, supplied, max_doc_bytes, max_sections, limits)
+    let ir.MirFunction ∪ none func ← ir.find_function(arena.document_program(doc), target.function)
+    return ResolvedMirCall { target ← target, document ← doc, function ← func }
+}
+
+@ public
+fn compose_entry(pkg.Package package, map<string, list<b8>> supplied, int max_doc_bytes, int max_sections, types.MirLimits limits) → EntryComposition ⇥ string {
+    let value entry_val
+
+    do {
+        entry_val ← pkg.entry(package)
+    }
+    catch err {
+        throw format_package_error(err)
+    }
+
+    if entry_val ⊭ string then throw "package has no entry module"
+
+    let string entry_source ↤ entry_val ⊥ ""
+    let list<MirModuleRef> mods
+
+    do {
+        mods ← list_modules(package)
+    }
+    catch err {
+        throw format_package_error(err)
+    }
+
+    mut string entry_doc ← ""
+
+    for from mods let mod {
+        if mod.source ≡ entry_source then entry_doc ← mod.document
+    }
+
+    if entry_doc ≡ "" then throw "entry module document not found"
+
+    let pkg.DocumentHandle handle
+    let list<b8> raw
+
+    do {
+        handle ← pkg.document_handle(package, entry_doc)
+        raw ← pkg.supplied_document(package, entry_doc, supplied)
+    }
+    catch err {
+        throw format_package_error(err)
+    }
+
+    let document.Selection hir_sel ← pkg.select_document(handle, raw, "hir", max_doc_bytes, max_sections)
+    let document.Selection mir_sel ← pkg.select_document(handle, raw, "mir", max_doc_bytes, max_sections)
+    let list<b8> mir_slice ← slice_selection(raw, mir_sel)
+    let arena.MirDocument mir_doc
+
+    do {
+        mir_doc ← decoder.decode_bounded(mir_slice, limits)
+    }
+    catch err {
+        throw types.format_codec_error(err)
+    }
+
+    let list<validator.ValidationError> errs ← validator.validate(mir_doc)
+
+    if errs.length() ≻ 0 then throw validator.format_error(errs[0])
+
+    return EntryComposition { entry_source ← entry_source, entry_handle ← handle, hir_selection ← hir_sel, mir_selection ← mir_sel, mir_document ← mir_doc }
+}

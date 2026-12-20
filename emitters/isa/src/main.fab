@@ -13,6 +13,8 @@ import from "norma:process"
 
 import from "./aarch64"
 
+import from "./lir"
+
 import from "./macho"
 
 import from "./protocol"
@@ -54,7 +56,7 @@ main {
     let list<string> args ← process.argv()
 
     if args.length() ≺ 1 {
-        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [--opt <none|basic>] [path|-]>")
+        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [--opt <none|basic>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>")
         process.exit_process(64)
     }
 
@@ -73,12 +75,16 @@ main {
     }
 
     if cmd ≢ "emit" {
-        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [--opt <none|basic>] [path|-]>")
+        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [--opt <none|basic>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>")
         process.exit_process(64)
     }
 
     mut string arch ← detect_default_arch()
     mut bool opt_basic ← true
+    mut string tok_true ← "true"
+    mut string tok_false ← "false"
+    mut string tok_none ← "none"
+    mut string tok_tuple ← "tuple"
     mut string input_path ← ""
     mut int i ← 1
 
@@ -127,6 +133,58 @@ main {
 
             i ↑
         }
+        elif arg ≡ "--token-true" {
+            if i + 1 ≽ args.length() {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "`--token-true` requires a string value")
+                process.exit_process(64)
+            }
+
+            tok_true ← args[i + 1]
+            i ← i + 2
+        }
+        elif arg.starts_with("--token-true=") {
+            tok_true ← arg.slice(13, arg.length()) ⊥ tok_true
+            i ↑
+        }
+        elif arg ≡ "--token-false" {
+            if i + 1 ≽ args.length() {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "`--token-false` requires a string value")
+                process.exit_process(64)
+            }
+
+            tok_false ← args[i + 1]
+            i ← i + 2
+        }
+        elif arg.starts_with("--token-false=") {
+            tok_false ← arg.slice(14, arg.length()) ⊥ tok_false
+            i ↑
+        }
+        elif arg ≡ "--token-none" {
+            if i + 1 ≽ args.length() {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "`--token-none` requires a string value")
+                process.exit_process(64)
+            }
+
+            tok_none ← args[i + 1]
+            i ← i + 2
+        }
+        elif arg.starts_with("--token-none=") {
+            tok_none ← arg.slice(13, arg.length()) ⊥ tok_none
+            i ↑
+        }
+        elif arg ≡ "--token-tuple" {
+            if i + 1 ≽ args.length() {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "`--token-tuple` requires a string value")
+                process.exit_process(64)
+            }
+
+            tok_tuple ← args[i + 1]
+            i ← i + 2
+        }
+        elif arg.starts_with("--token-tuple=") {
+            tok_tuple ← arg.slice(14, arg.length()) ⊥ tok_tuple
+            i ↑
+        }
         elif arg.starts_with("-") and arg ≢ "-" {
             protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unknown flag: " + arg)
             process.exit_process(64)
@@ -153,11 +211,12 @@ main {
         process.exit_process(65)
     }
 
+    let lir.DisplayTokens tokens ← lir.DisplayTokens { true_tok ← tok_true, false_tok ← tok_false, none_tok ← tok_none, tuple_tok ← tok_tuple }
     mut list<int> obj_bytes ← []
 
     do {
-        if is_x86_64_arch(arch) then obj_bytes ← x86_64.compile_lir_sexp_to_elf(lir_payload, opt_basic)
-        else then obj_bytes ← aarch64.compile_lir_sexp_to_macho(lir_payload, opt_basic)
+        if is_x86_64_arch(arch) then obj_bytes ← x86_64.compile_lir_sexp_to_elf_with_tokens(lir_payload, opt_basic, tokens)
+        else then obj_bytes ← aarch64.compile_lir_sexp_to_macho_with_tokens(lir_payload, opt_basic, tokens)
     }
     catch err {
         protocol.write_refusal("refusal", "not_yet", "isa_unsupported_lir", "lir", err)

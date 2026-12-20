@@ -13,8 +13,10 @@ use serde::ser;
 
 mod arena_document;
 pub use arena_document::{
-    ARENA_SCHEMA_VERSION, decode_arena_validated, decode_self_contained, encode_arena_document,
+    ARENA_SCHEMA_VERSION, ArenaDocument, ArenaDocumentRef, decode_arena_validated,
+    decode_self_contained, encode_arena_document,
 };
+mod bounds_check;
 mod context;
 mod deserialize;
 mod metadata;
@@ -448,6 +450,14 @@ fn decode_validated_inner<'a>(
     })
     .map_err(DocumentError::Codec)?;
     context::check_arena(context.types.as_table(), bounds).map_err(DocumentError::Codec)?;
+    validate_decoded_program_after_arena_check(program, context, bounds)
+}
+
+fn validate_decoded_program_after_arena_check<'a>(
+    program: crate::MirProgram,
+    context: crate::MirValidationContext<'a>,
+    bounds: ReferenceBounds,
+) -> Result<crate::ValidatedMir<'a>, ValidatedDocumentError> {
     context::check_metadata(&context, bounds).map_err(DocumentError::Codec)?;
     if let Some(id) = context.layouts.invalid_type_reference(bounds.type_count) {
         return Err(DocumentError::Codec(CodecError {

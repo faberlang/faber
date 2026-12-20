@@ -255,6 +255,43 @@ pub fn print_diagnostics(
     print_explain_footer(diagnostics);
 }
 
+/// Render a pure warning-only diagnostic batch into the exact stderr string produced by
+/// [`print_diagnostics`] (including trailing newline), returning `None` for empty, error-bearing,
+/// fix-carrying, or host-refusal batches so L1 replay fails closed.
+pub fn render_warning_replay_text(
+    diagnostics: &[radix::module::diagnostics::Diagnostic],
+    mode: DiagnosticMode,
+    diagnostics_locale_pack: Option<&radix::module::locale::LocalePack>,
+) -> Option<String> {
+    if diagnostics.is_empty()
+        || diagnostics.iter().any(|diag| {
+            diag.is_error()
+                || diag.severity != radix::module::diagnostics::Severity::Warning
+                || !diag.fixes.is_empty()
+                || is_host_refusal(diag)
+        })
+    {
+        return None;
+    }
+    if mode != DiagnosticMode::Diagnostics {
+        let mut out = String::new();
+        for diag in diagnostics {
+            out.push_str(&render_normal(diag, diagnostics_locale_pack));
+            out.push('\n');
+        }
+        return Some(out);
+    }
+    let mut rendered = match diagnostics_locale_pack {
+        Some(pack) => {
+            radix::module::diagnostics::render_expanded_diagnostics_with_pack(diagnostics, pack)
+                .ok()?
+        }
+        None => radix::module::diagnostics::render_expanded_diagnostics(diagnostics),
+    };
+    rendered.push('\n');
+    Some(rendered)
+}
+
 /// Whether `diag` is a package refusal (`PKG001` with an issue) that has no
 /// reader-pack row. The shared expanded renderer prints no message for it, so
 /// its own message is the report.

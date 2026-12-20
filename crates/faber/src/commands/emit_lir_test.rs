@@ -187,6 +187,24 @@ fn emit_lir_links_norma_console_print_and_format() {
 
     assert!(document.starts_with("+++ sexp lir\n"), "{document}");
     assert!(document.contains("(schema 1)"), "{document}");
+    let decoded = radix_lir::sexp::decode(
+        document
+            .strip_prefix("+++ sexp lir\n")
+            .expect("standalone header"),
+    )
+    .expect("decode linked LIR");
+    assert!(
+        radix::services::PortableLirProfile::clif_host().thread_arena,
+        "canonical clif-host LIR profile must enable thread_arena"
+    );
+    assert!(
+        !decoded.imports.is_empty()
+            && decoded
+                .imports
+                .iter()
+                .all(|imp| imp.sig.params.first() == Some(&radix_lir::Ty::Ptr)),
+        "linked LIR imports must carry leading arena ptr"
+    );
     for expected in [
         "\"print\"",
         "\"sink\"",
@@ -628,6 +646,23 @@ fn host_lir_cache_route_invalidates_on_source_manifest_target_abi_and_policy_cha
         build_id.clone(),
     )
     .expect("manifest-backed package should be cache-eligible");
+    assert!(
+        key_inputs.lowering.thread_arena,
+        "HostLirCache Linked route must use canonical thread_arena: true"
+    );
+    let (_, portable_key_inputs) = capture_host_lir_key_context(
+        &main_path,
+        &base_config,
+        HostLirRoute::Portable,
+        &base_target,
+        None,
+        build_id.clone(),
+    )
+    .expect("portable route key context");
+    assert_eq!(
+        portable_key_inputs.lowering.thread_arena, key_inputs.lowering.thread_arena,
+        "Linked and Portable routes must share canonical thread_arena"
+    );
     assert!(
         !key_inputs.package_transport,
         "package_transport must remain disabled"

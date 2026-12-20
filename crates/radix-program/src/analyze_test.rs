@@ -1816,3 +1816,134 @@ fn rust_external_preflight_refuses_reference_field_maps_and_family_patterns() {
     assert!(preflight_external_emitter(&package, "rust", "faber-emit-rust").is_ok());
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// Regression guard for #892: local providers and library imports reuse their
+/// single completed analysis for provider carriage instead of re-entering
+/// `provider_unit_for_target` / `provider_unit_for_peeled_target`, while still
+/// populating nested provider trees on carried units.
+#[test]
+fn analyze_package_reuses_single_pass_analyses_for_provider_carriage() {
+    fn resolver(config: &Config, _: &Path) -> Result<LibraryResolver, Vec<Diagnostic>> {
+        Ok(LibraryResolver::new(config.library_home.as_ref().unwrap()))
+    }
+    let dir = temp_root("single-pass-provider-carriage");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "singlepasscarriage"
+version = "0.1.0"
+
+[locale]
+locale = "en"
+
+[paths]
+source = "."
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(
+        dir.join("shared.fab"),
+        r#"
+@ public
+fn tag() → string {
+  return "ok"
+}
+"#,
+    )
+    .expect("write shared");
+    fs::write(
+        dir.join("left.fab"),
+        r#"
+import from "./shared" shared
+
+@ public
+fn left_tag() → string {
+  return shared.tag()
+}
+"#,
+    )
+    .expect("write left");
+    fs::write(
+        dir.join("right.fab"),
+        r#"
+import from "./shared" shared
+
+@ public
+fn right_tag() → string {
+  return shared.tag()
+}
+"#,
+    )
+    .expect("write right");
+    let entry = dir.join("main.fab");
+    fs::write(
+        &entry,
+        r#"
+import from "norma:json"
+import from "./left" left
+import from "./right" right
+
+main {
+  print left.left_tag()
+  print right.right_tag()
+  print json.try_parse("1") ≢ null
+}
+"#,
+    )
+    .expect("write entry");
+
+    let config = Config::default()
+        .with_dev_locale_root()
+        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+    let seams = AnalysisSeams {
+        resolver_for_package: resolver,
+        ..test_seams()
+    };
+    let (result, counts) = phase_counts::measure(|| analyze_package(&config, &entry, &seams));
+    let package = result.expect("analyze package");
+
+    assert_eq!(counts.modules_analyzed, 4);
+    assert_eq!(
+        counts.provider_units_minted, 0,
+        "local and library imports must reuse their single-pass analysis"
+    );
+
+    let entry_unit = package.entry_node().expect("entry node");
+    for local_edge in ["./left", "./right"] {
+        let carried = entry_unit
+            .analysis
+            .provider_units
+            .get(local_edge)
+            .unwrap_or_else(|| panic!("missing carried provider {local_edge}"));
+        let guard = carried
+            .lock_unit()
+            .unwrap_or_else(|| panic!("provider {local_edge} failed"));
+        assert!(
+            matches!(
+                guard.nested.get("./shared"),
+                Some(CarriedProviderUnit::Unit(_))
+            ),
+            "{local_edge} must preserve nested ./shared provider"
+        );
+    }
+
+    let json_carried = entry_unit
+        .analysis
+        .provider_units
+        .get("norma:json")
+        .expect("missing carried norma:json provider");
+    let json_guard = json_carried
+        .lock_unit()
+        .expect("norma:json provider must be Unit");
+    assert!(
+        !json_guard.nested.is_empty(),
+        "norma:json carried provider must preserve nested library dependencies"
+    );
+    for (_, nested) in json_guard.nested.iter() {
+        assert!(matches!(nested, CarriedProviderUnit::Unit(_)));
+    }
+
+    fs::remove_dir_all(dir).unwrap();
+}

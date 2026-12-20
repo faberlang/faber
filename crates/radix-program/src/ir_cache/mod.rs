@@ -28,6 +28,7 @@ mod generation_store;
 mod hir_validation;
 mod host_lir;
 mod host_mir;
+mod host_mir_binary;
 mod identity;
 mod import_contract;
 mod input_fingerprint;
@@ -174,14 +175,21 @@ pub use host_mir::{
     HOST_MIR_CACHE_SCHEMA_VERSION, HOST_MIR_DISPLAY_NAME, HOST_MIR_PROFILE_PLAIN_HOST,
     HOST_MIR_WIRE_SCHEMA_VERSION, HostMirCache, HostMirCacheContext, HostMirCacheError,
     HostMirCacheKey, HostMirCacheKeyError, HostMirCacheKeyInputs, HostMirCachedArtifact,
-    HostMirComputeOutcome, HostMirEligibility, HostMirIneligibilityReason, HostMirLookupOutcome,
-    HostMirLoweringPolicy, HostMirMissReason, HostMirPublishOutcome, HostMirResolvedImport,
+    HostMirComputeOutcome, HostMirDecodedLookupOutcome, HostMirEligibility,
+    HostMirIneligibilityReason, HostMirLookupOutcome, HostMirLoweringPolicy, HostMirMissReason,
+    HostMirPublishOutcome, HostMirResolvedImport,
 };
 #[cfg(feature = "package-mir")]
 pub use host_mir::{
     check_local_unit_host_mir_eligibility, compute_imported_nominal_layouts_digest,
     compute_validated_hir_digest, reconstruct_plain_host_mir_unit, unserializable_mir_sidecar,
     validate_self_contained_mir_bytes,
+};
+pub use host_mir_binary::{HOST_MIR_BINARY_FORMAT_VERSION, HOST_MIR_BINARY_MAGIC};
+#[cfg(feature = "package-mir")]
+pub use host_mir_binary::{
+    decode_binary_host_mir_bytes, encode_binary_host_mir_bytes,
+    reconstruct_binary_plain_host_mir_unit, validate_binary_host_mir_bytes,
 };
 pub use identity::{
     ArtifactTier, HirInitMode, LogicalModuleId, PackageInstanceId, ProviderCarriageMode,
@@ -307,11 +315,11 @@ pub use standalone_export::{
 pub use store_v2::{
     BUDGET_STATE_FILE_NAME, CommitLockGuard, HEAD_EXTENSION, HEADS_DIR_NAME, HeadPointerV2,
     LIFETIME_LOCK_FILE_NAME, LegacyV1Inspection, LifetimeExclusiveLease, LifetimeSharedLease,
-    OUTPUTS_DIR_NAME, ROUTE_AIR, ROUTE_CHECK, ROUTE_CLIF_MIR, ROUTE_DEFAULT, ROUTE_KIR, ROUTE_LIR,
-    ROUTE_RUN, ROUTE_TEST, ROUTE_WASM_BUILD, ROUTE_WASM_EMIT, STORE_V2_RELATIVE_ROOT,
-    STORE_V2_SCHEMA_VERSION, V2CleanOutcome, V2CleanReport, V2GcOutcome, V2GcReport, V2HeadRoute,
-    V2LockContentionStatus, V2LockProbe, V2MissReason, V2OpenOutcome, V2Snapshot,
-    V2SnapshotOutcome, V2SnapshotView, V2Store, V2StoreError, V2StoreStatus,
+    OUTPUTS_DIR_NAME, ROUTE_AIR, ROUTE_CHECK, ROUTE_CLIF_BUILD, ROUTE_CLIF_MIR, ROUTE_DEFAULT,
+    ROUTE_KIR, ROUTE_LIR, ROUTE_RUN, ROUTE_TEST, ROUTE_WASM_BUILD, ROUTE_WASM_EMIT,
+    STORE_V2_RELATIVE_ROOT, STORE_V2_SCHEMA_VERSION, V2CleanOutcome, V2CleanReport, V2GcOutcome,
+    V2GcReport, V2HeadRoute, V2LockContentionStatus, V2LockProbe, V2MissReason, V2OpenOutcome,
+    V2Snapshot, V2SnapshotOutcome, V2SnapshotView, V2Store, V2StoreError, V2StoreStatus,
     WASM_FRAG_STAGE_DIR_PREFIX, WASM_FRAGMENTS_DIR_NAME, clean_legacy_v1_store,
     inspect_legacy_v1_store,
 };

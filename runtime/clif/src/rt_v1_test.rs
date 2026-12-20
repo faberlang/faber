@@ -1,0 +1,442 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use crate::arena::Arena;
+use crate::rt_v1::*;
+use crate::text::text_bytes;
+use crate::with_run_arena;
+
+/// Build an 8-byte-aligned `[len: i64 (LE), utf8_bytes...]` buffer matching
+/// `radix-lir-lower`'s `DataTable::intern_text` layout byte-for-byte.
+#[repr(C, align(8))]
+struct AlignedBuf {
+    data: Vec<u8>,
+}
+
+fn static_length_prefixed(payload: &[u8]) -> AlignedBuf {
+    let len = i64::try_from(payload.len()).expect("len fits i64");
+    let mut data = Vec::with_capacity(8 + payload.len());
+    data.extend_from_slice(&len.to_le_bytes());
+    data.extend_from_slice(payload);
+    // Keep 8-byte alignment explicitly guaranteed via Box<[u64]>?
+    // Vec<u8> may not be 8-byte aligned; tests verify through a properly aligned wrapper.
+    AlignedBuf { data }
+}
+
+fn with_aligned_static_buf<R>(payload: &[u8], f: impl FnOnce(*const u8) -> R) -> R {
+    let raw = static_length_prefixed(payload).data;
+    let words_len = raw.len().div_ceil(8);
+    let mut words = vec![0_u64; words_len];
+    let dst = words.as_mut_ptr().cast::<u8>();
+    unsafe {
+        std::ptr::copy_nonoverlapping(raw.as_ptr(), dst, raw.len());
+    }
+    assert_eq!(
+        dst.addr() % 8,
+        0,
+        "static text handle must be 8-byte aligned"
+    );
+    f(dst.cast_const())
+}
+
+/// Extract `SYMBOL_* = "__faber_rt_v1_*"` constants from `crates/radix-abi/src/lib.rs`.
+fn load_abi_symbol_map(repo_root: &Path) -> BTreeMap<String, String> {
+    let src = std::fs::read_to_string(repo_root.join("crates/radix-abi/src/lib.rs"))
+        .expect("read radix-abi/src/lib.rs");
+    let mut map = BTreeMap::new();
+    for line in src.lines() {
+        let trimmed = line.trim();
+        let Some((lhs, rhs)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let name = lhs.trim();
+        if !name.starts_with("SYMBOL_") {
+            continue;
+        }
+        let val = rhs.trim().trim_end_matches(',').trim_matches('"');
+        if val.starts_with("__faber_rt_v1_") {
+            map.insert(name.to_owned(), val.to_owned());
+        }
+    }
+    map
+}
+
+fn normalize_lir_ty(tok: &str) -> &'static str {
+    match tok.trim() {
+        "Ty::Ptr" => "ptr",
+        "Ty::I8" => "i8",
+        "Ty::I16" => "i16",
+        "Ty::I32" => "i32",
+        "Ty::I64" => "i64",
+        "Ty::F32" => "f32",
+        "Ty::F64" => "f64",
+        other => panic!("unexpected LIR ty token: {other}"),
+    }
+}
+
+fn normalize_rust_c_ty(tok: &str) -> &'static str {
+    let t = tok.trim();
+    if t.starts_with('*') || t == "Incipit" {
+        "ptr"
+    } else if t == "i8" {
+        "i8"
+    } else if t == "i16" {
+        "i16"
+    } else if t == "i32" {
+        "i32"
+    } else if t == "i64" {
+        "i64"
+    } else if t == "f32" {
+        "f32"
+    } else if t == "f64" {
+        "f64"
+    } else {
+        panic!("unexpected C ABI ty token: {t}")
+    }
+}
+
+fn parse_import_table_signatures(
+    repo_root: &Path,
+) -> BTreeMap<String, (Vec<&'static str>, Option<&'static str>)> {
+    let abi_map = load_abi_symbol_map(repo_root);
+    let src = std::fs::read_to_string(repo_root.join("crates/radix-lir-lower/src/layout.rs"))
+        .expect("read layout.rs");
+    let start = src.find("impl ImportTable").expect("impl ImportTable");
+    let rest = &src[start..];
+    let end = rest.find("\n}\n").expect("end of impl ImportTable");
+    let body = &rest[..end];
+
+    let mut result = BTreeMap::new();
+    let mut cursor = 0;
+    while let Some(pos) = body[cursor..].find("self.intern(") {
+        let abs = cursor + pos + "self.intern(".len();
+        let close = body[abs..]
+            .find(')')
+            .expect("closing paren for self.intern");
+        let call = &body[abs..abs + close];
+        cursor = abs + close + 1;
+
+        let compact: String = call.chars().filter(|c| !c.is_whitespace()).collect();
+        let Some((sym_const, after_sym)) = compact.split_once(",vec![") else {
+            continue;
+        };
+        let Some((params_raw, after_params)) = after_sym.split_once("],vec![") else {
+            panic!("unexpected self.intern format: {call}");
+        };
+        let rets_raw = after_params.trim_end_matches("],").trim_end_matches(']');
+
+        let sym_name = abi_map
+            .get(sym_const)
+            .unwrap_or_else(|| panic!("unknown symbol const {sym_const}"));
+        let mut params = vec!["ptr"]; // leading canonical `arena: *const Arena`
+        if !params_raw.is_empty() {
+            for p in params_raw.split(',').filter(|s| !s.is_empty()) {
+                params.push(normalize_lir_ty(p));
+            }
+        }
+        let ret = if rets_raw.is_empty() {
+            None
+        } else {
+            Some(normalize_lir_ty(rets_raw))
+        };
+        result.insert(sym_name.clone(), (params, ret));
+    }
+    result
+}
+
+fn parse_rt_v1_signatures(
+    repo_root: &Path,
+) -> BTreeMap<String, (Vec<&'static str>, Option<&'static str>)> {
+    let src = std::fs::read_to_string(repo_root.join("runtime/clif/src/rt_v1.rs"))
+        .expect("read rt_v1.rs");
+    let mut result = BTreeMap::new();
+    let lines: Vec<&str> = src.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let Some(rest) = line
+            .strip_prefix("pub extern \"C\" fn ")
+            .or_else(|| line.strip_prefix("pub unsafe extern \"C\" fn "))
+        else {
+            i += 1;
+            continue;
+        };
+        let mut sig = rest.to_owned();
+        while !sig.contains('{') {
+            i += 1;
+            sig.push(' ');
+            sig.push_str(lines[i].trim());
+        }
+        let (fn_name, after_name) = sig.split_once('(').expect("open paren");
+        let (params_raw, after_params) = after_name.split_once(')').expect("close paren");
+        let mut params = Vec::new();
+        for p in params_raw
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let (_, ty) = p.split_once(':').expect("param colon");
+            params.push(normalize_rust_c_ty(ty));
+        }
+        let ret_part = after_params.split('{').next().unwrap_or("").trim();
+        let ret = if let Some(ty) = ret_part.strip_prefix("->") {
+            let ty = ty.trim();
+            if ty == "!" {
+                None
+            } else {
+                Some(normalize_rust_c_ty(ty))
+            }
+        } else {
+            None
+        };
+        result.insert(fn_name.trim().to_owned(), (params, ret));
+        i += 1;
+    }
+    result
+}
+
+#[test]
+fn rt_v1_signatures_match_radix_lir_lower_import_table() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime/")
+        .parent()
+        .expect("repo root");
+    let imports = parse_import_table_signatures(repo_root);
+    let exports = parse_rt_v1_signatures(repo_root);
+    let table: BTreeMap<&str, *const u8> = crate::runtime_symbols().into_iter().collect();
+
+    assert!(
+        imports.len() >= 30,
+        "expected ImportTable to expose at least 30 symbols, found {}",
+        imports.len()
+    );
+    for (name, expected_sig) in &imports {
+        let actual_sig = exports
+            .get(name)
+            .unwrap_or_else(|| panic!("rt_v1.rs missing ImportTable symbol {name}"));
+        assert_eq!(actual_sig, expected_sig, "signature mismatch for {name}");
+        assert!(
+            table.contains_key(name.as_str()),
+            "runtime_symbols() missing {name}"
+        );
+    }
+}
+
+#[test]
+fn static_handle_layout_parity_for_text_ascii_and_bytes() {
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+
+    let long_a = "faber-rt-v1-long-static-buffer-".repeat(4);
+    let long_b = format!("{long_a}");
+    for (left, right) in [
+        ("", ""),
+        ("a", "a"),
+        ("hello", "hello"),
+        (long_a.as_str(), long_b.as_str()),
+    ] {
+        with_aligned_static_buf(left.as_bytes(), |lp| {
+            with_aligned_static_buf(right.as_bytes(), |rp| unsafe {
+                assert_eq!(__faber_rt_v1_text_eq(arena_ptr, lp, rp), 1);
+                assert_eq!(__faber_rt_v1_text_ne(arena_ptr, lp, rp), 0);
+            });
+        });
+    }
+
+    with_aligned_static_buf(b"hello ", |lp| {
+        with_aligned_static_buf(b"world", |rp| unsafe {
+            assert_eq!(__faber_rt_v1_text_eq(arena_ptr, lp, rp), 0);
+            assert_eq!(__faber_rt_v1_text_ne(arena_ptr, lp, rp), 1);
+            let joined = __faber_rt_v1_text_concat(arena_ptr, lp, rp);
+            assert_eq!(text_bytes(joined), b"hello world");
+
+            let boxed = __faber_rt_v1_valor_text(arena_ptr, joined);
+            assert_eq!(
+                __faber_rt_v1_valor_is(arena_ptr, boxed, VALOR_CLASS_TEXTUS, 0),
+                1
+            );
+            let unboxed = __faber_rt_v1_valor_get_text_or(arena_ptr, boxed, lp);
+            assert_eq!(text_bytes(unboxed), b"hello world");
+        });
+    });
+
+    unsafe {
+        let ascii_a = b"alpha\0";
+        let ascii_b = b"alpha\0";
+        let ascii_c = b"beta\0";
+        assert_eq!(
+            __faber_rt_v1_ascii_eq(arena_ptr, ascii_a.as_ptr(), ascii_b.as_ptr()),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_ascii_ne(arena_ptr, ascii_a.as_ptr(), ascii_b.as_ptr()),
+            0
+        );
+        assert_eq!(
+            __faber_rt_v1_ascii_eq(arena_ptr, ascii_a.as_ptr(), ascii_c.as_ptr()),
+            0
+        );
+        assert_eq!(
+            __faber_rt_v1_ascii_ne(arena_ptr, ascii_a.as_ptr(), ascii_c.as_ptr()),
+            1
+        );
+
+        let boxed_ascii = __faber_rt_v1_valor_ascii(arena_ptr, ascii_a.as_ptr());
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, boxed_ascii, VALOR_CLASS_TEXTUS, 0),
+            1
+        );
+        let ascii_text = __faber_rt_v1_valor_get_text_or(arena_ptr, boxed_ascii, std::ptr::null());
+        assert_eq!(text_bytes(ascii_text), b"alpha");
+    }
+
+    with_aligned_static_buf(&[0xDE, 0xAD, 0xBE, 0xEF], |bytes_ptr| unsafe {
+        let boxed_bytes = __faber_rt_v1_valor_octeti(arena_ptr, bytes_ptr);
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, boxed_bytes, VALOR_CLASS_OCTETI, 0),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, boxed_bytes, VALOR_CLASS_LISTA, 0),
+            1
+        );
+    });
+
+    drop(arena);
+}
+
+#[test]
+fn valor_array_map_formatting_and_ownership_inside_arena() {
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+
+    unsafe {
+        // Formatting helpers
+        assert_eq!(text_bytes(__faber_rt_v1_text_i64(arena_ptr, -42)), b"-42");
+        assert_eq!(text_bytes(__faber_rt_v1_text_f64(arena_ptr, 3.5)), b"3.5");
+        assert_eq!(text_bytes(__faber_rt_v1_text_i1(arena_ptr, 1)), b"true");
+        assert_eq!(text_bytes(__faber_rt_v1_text_i1(arena_ptr, 0)), b"false");
+
+        // Valor scalar round-trips & fallbacks
+        let nihil = __faber_rt_v1_valor_nihil(arena_ptr);
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, nihil, VALOR_CLASS_NIHIL, 0),
+            1
+        );
+        assert_eq!(__faber_rt_v1_valor_get_i64_or(arena_ptr, nihil, 77), 77);
+        assert_eq!(__faber_rt_v1_valor_get_f64_or(arena_ptr, nihil, 1.25), 1.25);
+        assert_eq!(__faber_rt_v1_valor_get_i1_or(arena_ptr, nihil, 1), 1);
+
+        let vi = __faber_rt_v1_valor_i64(arena_ptr, 123);
+        let vf = __faber_rt_v1_valor_f64(arena_ptr, 2.5);
+        let vb = __faber_rt_v1_valor_i1(arena_ptr, 1);
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, vi, VALOR_CLASS_NUMERUS, 0),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, vf, VALOR_CLASS_FRACTUS, 0),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, vb, VALOR_CLASS_BIVALENS, 0),
+            1
+        );
+        assert_eq!(__faber_rt_v1_valor_get_i64_or(arena_ptr, vi, -1), 123);
+        assert_eq!(__faber_rt_v1_valor_get_f64_or(arena_ptr, vf, -1.0), 2.5);
+        assert_eq!(__faber_rt_v1_valor_get_i1_or(arena_ptr, vb, 0), 1);
+        // Type mismatches fall back cleanly
+        assert_eq!(__faber_rt_v1_valor_get_i64_or(arena_ptr, vf, 99), 99);
+        assert_eq!(__faber_rt_v1_valor_get_f64_or(arena_ptr, vi, 9.5), 9.5);
+        assert_eq!(__faber_rt_v1_valor_get_i1_or(arena_ptr, vi, 0), 0);
+
+        // Array operations (VALUE_KIND_I64 = 4)
+        let arr = __faber_rt_v1_array_new(arena_ptr, 4);
+        assert_eq!(__faber_rt_v1_array_push(arena_ptr, arr, 10), arr);
+        assert_eq!(__faber_rt_v1_array_push(arena_ptr, arr, 20), arr);
+        assert_eq!(__faber_rt_v1_array_push(arena_ptr, arr, 30), arr);
+        assert_eq!(__faber_rt_v1_array_length(arena_ptr, arr), 3);
+        assert_eq!(__faber_rt_v1_array_get(arena_ptr, arr, 1), 20);
+        __faber_rt_v1_array_set(arena_ptr, arr, 1, 99);
+        assert_eq!(__faber_rt_v1_array_get(arena_ptr, arr, 1), 99);
+
+        let arr_val = __faber_rt_v1_valor_array(arena_ptr, arr);
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, arr_val, VALOR_CLASS_LISTA, 0),
+            1
+        );
+
+        // Map operations (VALUE_KIND_TEXT = 14, VALUE_KIND_I64 = 4)
+        let map = __faber_rt_v1_map_new(arena_ptr, 14, 4);
+        with_aligned_static_buf(b"key", |k1| {
+            with_aligned_static_buf(b"key", |k2| {
+                let k1_i64 = i64::try_from(k1.addr()).expect("addr fits i64");
+                let k2_i64 = i64::try_from(k2.addr()).expect("addr fits i64");
+                assert_eq!(__faber_rt_v1_map_put(arena_ptr, map, k1_i64, 42), map);
+                // Lookup with a distinct buffer proves content equality, not pointer equality.
+                assert_eq!(__faber_rt_v1_map_get(arena_ptr, map, k2_i64), 42);
+
+                let map_val = __faber_rt_v1_valor_map(arena_ptr, map);
+                assert_eq!(
+                    __faber_rt_v1_valor_is(arena_ptr, map_val, VALOR_CLASS_TABULA, 0),
+                    1
+                );
+                let recovered =
+                    __faber_rt_v1_valor_get_map_or(arena_ptr, map_val, std::ptr::null_mut());
+                assert!(!recovered.is_null());
+                assert_eq!(__faber_rt_v1_map_get(arena_ptr, recovered, k2_i64), 42);
+            });
+        });
+
+        // Verify earlier allocations remain valid until arena teardown.
+        assert_eq!(__faber_rt_v1_array_get(arena_ptr, arr, 0), 10);
+        assert_eq!(__faber_rt_v1_valor_get_i64_or(arena_ptr, vi, -1), 123);
+    }
+
+    drop(arena);
+}
+
+#[test]
+fn sermo_echo_roundtrip_and_trap_formatting() {
+    unsafe {
+        with_run_arena(Vec::new(), |raw_arena| {
+            let arena_ptr = raw_arena.cast::<Arena>();
+            with_aligned_static_buf(b"faber:echo", |route| {
+                with_aligned_static_buf(b"ping", |payload| {
+                    let ch = __faber_rt_v1_sermo_open(arena_ptr, route);
+                    assert!(!ch.is_null(), "built-in echo route must open");
+                    let boxed = __faber_rt_v1_valor_text(arena_ptr, payload);
+                    __faber_rt_v1_sermo_set_opener(arena_ptr, ch, boxed);
+                    let reply_text = __faber_rt_v1_sermo_materialize_text(arena_ptr, ch);
+                    assert_eq!(text_bytes(reply_text), b"ping");
+                    let reply_val = __faber_rt_v1_sermo_materialize_valor(arena_ptr, ch);
+                    assert_eq!(
+                        __faber_rt_v1_valor_is(arena_ptr, reply_val, VALOR_CLASS_TEXTUS, 0),
+                        1
+                    );
+                    let unboxed =
+                        __faber_rt_v1_valor_get_text_or(arena_ptr, reply_val, std::ptr::null());
+                    assert_eq!(text_bytes(unboxed), b"ping");
+                    __faber_rt_v1_sermo_release_storage(arena_ptr, ch);
+                });
+            });
+        });
+    }
+
+    let (logic_line, logic_code) = format_trap_outcome("bad index", TRAP_KIND_PROGRAM_LOGIC);
+    assert_eq!(logic_line, "error: bad index");
+    assert_eq!(logic_code, 70);
+
+    let (conv_line, conv_code) = format_trap_outcome("invalid int", TRAP_KIND_CONVERSION);
+    assert_eq!(conv_line, "error: invalid int");
+    assert_eq!(conv_code, 65);
+
+    let (abort_line, abort_code) = format_trap_outcome("fatal", TRAP_KIND_ABORT);
+    assert_eq!(abort_line, "abort: fatal");
+    assert_eq!(abort_code, 70);
+
+    let (site_line, site_code) = format_trap_kind_site(TRAP_KIND_PROGRAM_LOGIC, 7);
+    assert_eq!(site_line, "error: trap kind=0 site=7");
+    assert_eq!(site_code, 70);
+}

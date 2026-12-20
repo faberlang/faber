@@ -144,6 +144,11 @@ fn parse_air(list<b8> raw, sexp.Limits limits) → sexp.Tree ⇥ sexp.SexpError 
     return sexp.parse_profile(raw, limits, 1)
 }
 
+@ public
+fn parse_mir(list<b8> raw, sexp.Limits limits) → sexp.Tree ⇥ sexp.SexpError {
+    return sexp.parse_profile(raw, limits, 1)
+}
+
 # Read fields with string keys (the KIR object-entry representation).
 @ public
 fn string_field(sexp.Tree tree, int id, int start, string name, int max_fields) → int ⇥ WireError {

@@ -1026,10 +1026,22 @@ fn validate(program.Program prog) → list<ValidationError> {
     }
 
     mut map<int, program.Import> imports ← empty
+    mut map<string, types.Sig> import_sigs ← empty
 
     for from prog.imports let imp {
         if imports.has(imp.id) {
             errors.append(variant DuplicateImport { id ← imp.id })
+        }
+
+        let types.Sig ∪ none prev_sig ← import_sigs.get(imp.name)
+
+        if prev_sig ≢ null {
+            if ¬ ty_lists_eq(prev_sig.params, imp.sig.params) or ¬ ty_lists_eq(prev_sig.rets, imp.sig.rets) or types.cc_name(prev_sig.cc) ≢ types.cc_name(imp.sig.cc) {
+                errors.append(variant TypeMismatch { func ← imp.name, block ← 0, detail ← "conflicting signature for import `§`"(imp.name) })
+            }
+        }
+        else {
+            import_sigs[imp.name] ← imp.sig
         }
 
         imports[imp.id] ← imp

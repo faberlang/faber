@@ -1873,18 +1873,173 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
     return fn_len
 }
 
+const string PRIVATE_ENTRY_BODY_SYM = "__faber_entry_body"
+const string PROGRAM_ENTRY_SYM = "__faber_program_entry_v1"
+const string SET_DISPLAY_TOKENS_SYM = "__faber_clif_v1_set_display_tokens"
+const string RUNTIME_TRAP_SYM = "__faber_clif_v1_trap"
+const string MAIN_EXIT_TRAP_MSG = "main exit code outside 0..255"
+
+fn emit_bytes_to_stack(mut FuncEmitter fe, list<int> bytes, int off) → void {
+    let list<int> chunks ← lir.pack_u32_le_chunks(bytes)
+
+    for range 0 ‥ chunks.length() let ci {
+        fe.mov_imm64(SCRATCH0, chunks[ci])
+        fe.store_mem(4, RSP, off + ci * 4, SCRATCH0)
+    }
+}
+
+fn load_token_ptr(mut FuncEmitter fe, int reg, int off, int byte_len) → void {
+    if byte_len ≡ 0 then fe.xor_reg32(reg, reg)
+    else then fe.lea_mem(reg, RSP, off)
+}
+
+fn emit_entry_adapter(lir.LirFunc main_func, string private_sym, lir.DisplayTokens tokens, int base_byte_off, mut list<int> all_bytes, mut list<elf.TextReloc> all_relocs) → int ⇥ string {
+    let bool takes_arena ← main_func.param_tys.length() ≡ 1
+
+    if main_func.param_tys.length() ≻ 1 or (takes_arena and main_func.param_tys[0] ≢ "ptr") then throw "unsupported main entry parameter signature"
+
+    if main_func.ret_tys.length() ≻ 1 then throw "unsupported main entry return signature"
+
+    mut string ret_ty ← ""
+
+    if main_func.ret_tys.length() ≡ 1 {
+        ret_ty ← main_func.ret_tys[0]
+
+        if ret_ty ≢ "i64" and ret_ty ≢ "i32" then throw "unsupported main entry return type: " + ret_ty
+    }
+
+    let list<int> b_true ← lir.utf8_bytes(tokens.true_tok)
+    let list<int> b_false ← lir.utf8_bytes(tokens.false_tok)
+    let list<int> b_none ← lir.utf8_bytes(tokens.none_tok)
+    let list<int> b_tuple ← lir.utf8_bytes(tokens.tuple_tok)
+    let list<int> b_trap ← lir.utf8_bytes(MAIN_EXIT_TRAP_MSG)
+
+    # Reserve 32 bytes at [rsp, #0..32] for SysV AMD64 stack args 7..9 (`none_len`, `tuple_ptr`, `tuple_len`).
+    mut int cursor ← 32
+    let int off_true ← cursor
+
+    if b_true.length() ≻ 0 then cursor ← cursor + lir.align_up(b_true.length(), 4)
+
+    let int off_false ← cursor
+
+    if b_false.length() ≻ 0 then cursor ← cursor + lir.align_up(b_false.length(), 4)
+
+    let int off_none ← cursor
+
+    if b_none.length() ≻ 0 then cursor ← cursor + lir.align_up(b_none.length(), 4)
+
+    let int off_tuple ← cursor
+
+    if b_tuple.length() ≻ 0 then cursor ← cursor + lir.align_up(b_tuple.length(), 4)
+
+    let int off_trap ← cursor
+
+    if ret_ty.length() ≻ 0 then cursor ← cursor + lir.align_up(b_trap.length(), 4)
+
+    let int frame_size ← lir.align_up(cursor, 16)
+
+    mut FuncEmitter fe ← FuncEmitter { bytes ← [], label_names ← [], label_pos ← [], fixups ← [], relocs ← [] }
+
+    # Prologue: push rbp, rbx, r12 (3 pushes + return addr = 32 bytes -> 16-byte aligned).
+    fe.push(RBP)
+    fe.mov_reg(true, RBP, RSP)
+    fe.push(RBX)
+    fe.push(R12)
+    fe.sub_rsp_imm(frame_size)
+    fe.mov_reg(true, RBX, RDI)
+
+    # Install this entry's display tokens on the arena before calling the entry body.
+    emit_bytes_to_stack(mut fe, b_true, off_true)
+    emit_bytes_to_stack(mut fe, b_false, off_false)
+    emit_bytes_to_stack(mut fe, b_none, off_none)
+    emit_bytes_to_stack(mut fe, b_tuple, off_tuple)
+    fe.mov_reg(true, RDI, RBX)
+    load_token_ptr(mut fe, RSI, off_true, b_true.length())
+    fe.mov_imm64(RDX, b_true.length())
+    load_token_ptr(mut fe, RCX, off_false, b_false.length())
+    fe.mov_imm64(R8, b_false.length())
+    load_token_ptr(mut fe, R9, off_none, b_none.length())
+    fe.mov_imm64(R10, b_none.length())
+    fe.store_mem(8, RSP, 0, R10)
+    load_token_ptr(mut fe, R10, off_tuple, b_tuple.length())
+    fe.store_mem(8, RSP, 8, R10)
+    fe.mov_imm64(R10, b_tuple.length())
+    fe.store_mem(8, RSP, 16, R10)
+    fe.xor_reg32(RAX, RAX)
+    fe.call_symbol(base_byte_off, SET_DISPLAY_TOKENS_SYM)
+
+    # Invoke the private Faber entry body, threading `arena` when its signature expects it.
+    if takes_arena then fe.mov_reg(true, RDI, RBX)
+
+    fe.xor_reg32(RAX, RAX)
+    fe.call_symbol(base_byte_off, private_sym)
+
+    if ret_ty.length() ≡ 0 {
+        fe.xor_reg32(RAX, RAX)
+    }
+    else {
+        if ret_ty ≡ "i32" then fe.movsxd(RAX, RAX)
+
+        # Unsigned `> 255` matches signed `< 0 || > 255` in two's complement.
+        fe.cmp_imm(true, RAX, 255)
+        fe.jcc_label(COND_A, ".L_entry_trap")
+        fe.mov_reg(false, RAX, RAX)
+        fe.jmp_label(".L_entry_epilogue")
+        fe.bind(".L_entry_trap")
+        emit_bytes_to_stack(mut fe, b_trap, off_trap)
+        fe.mov_reg(true, RDI, RBX)
+        fe.lea_mem(RSI, RSP, off_trap)
+        fe.mov_imm64(RDX, b_trap.length())
+        fe.xor_reg32(RAX, RAX)
+        fe.call_symbol(base_byte_off, RUNTIME_TRAP_SYM)
+        fe.ud2()
+    }
+
+    fe.bind(".L_entry_epilogue")
+    fe.add_rsp_imm(frame_size)
+    fe.pop(R12)
+    fe.pop(RBX)
+    fe.pop(RBP)
+    fe.ret()
+    fe.patch_labels()
+    let int adapter_len ← fe.bytes.length()
+
+    for from fe.bytes let b {
+        all_bytes.append(b)
+    }
+
+    for from fe.relocs let r {
+        all_relocs.append(r)
+    }
+
+    return adapter_len
+}
+
 @ public
-fn compile_lir_sexp_to_elf(string payload, bool opt_basic) → list<int> ⇥ string {
+fn compile_lir_sexp_to_elf_with_tokens(string payload, bool opt_basic, lir.DisplayTokens tokens) → list<int> ⇥ string {
     mut lir.LirProgram prog ← lir.parse_program_sexp(payload)
+    let int main_idx ← lir.find_main_entry_idx(prog)
+    let string main_fid ← when main_idx ≽ 0 then prog.entry_fids[main_idx] else ""
     mut map<string, string> fn_sym_map ← {}
+    mut map<string, bool> fn_is_global ← {}
     mut map<string, int> used_names ← {}
 
     for from prog.funcs let f {
-        let string base ← when f.name.length() ≡ 0 then "faber_fn_" + f.id else lir.sanitize_symbol(f.name)
+        lir.reject_authored_section(f)
+
+        if main_fid.length() ≻ 0 and f.id ≡ main_fid {
+            fn_sym_map[f.id] ← PRIVATE_ENTRY_BODY_SYM
+            fn_is_global[f.id] ← false
+            continue
+        }
+
+        let string raw_base ← when f.name.length() ≡ 0 then "faber_fn_" + f.id else lir.sanitize_symbol(f.name)
+        let string base ← when lir.is_reserved_entry_symbol(raw_base) then "faber_user_" + raw_base else raw_base
         let int cnt ← when base ∈ used_names then used_names[base] else 0
         let string sym ← when cnt ≡ 0 then base else base + "_" + f.id
         used_names[base] ← cnt + 1
         fn_sym_map[f.id] ← sym
+        fn_is_global[f.id] ← true
     }
 
     mut list<int> all_bytes ← []
@@ -1906,15 +2061,36 @@ fn compile_lir_sexp_to_elf(string payload, bool opt_basic) → list<int> ⇥ str
         let int fn_len ← lower_function(mut f, opt_basic, base_off, fn_sym_map, mut all_bytes, mut all_relocs)
         fn_offsets[f.id] ← base_off
         fn_sizes[f.id] ← fn_len
-        defined.append(elf.DefinedSym { name ← sym, offset ← base_off, size ← fn_len, global ← true })
+        defined.append(elf.DefinedSym { name ← sym, offset ← base_off, size ← fn_len, global ← fn_is_global[f.id] })
     }
 
     for range 0 ‥ prog.entry_names.length() let idx {
+        if prog.entry_kinds[idx] ≡ "main" then continue
+
         let string ename ← lir.sanitize_symbol(prog.entry_names[idx])
+
+        if lir.is_reserved_entry_symbol(ename) then continue
+
         let string fid ← prog.entry_fids[idx]
 
         if fid ∈ fn_sym_map and ename ≢ fn_sym_map[fid] then defined.append(elf.DefinedSym { name ← ename, offset ← fn_offsets[fid], size ← fn_sizes[fid], global ← true })
     }
 
+    if main_idx ≽ 0 {
+        let int padded ← lir.align_up(all_bytes.length(), 16)
+
+        for ∞ while all_bytes.length() ≺ padded {
+            all_bytes.append(0x90)
+        }
+
+        let int main_fidx ← lir.find_func_idx_by_id(prog, main_fid)
+        let int adapter_off ← all_bytes.length()
+        let int adapter_len ← emit_entry_adapter(prog.funcs[main_fidx], PRIVATE_ENTRY_BODY_SYM, tokens, adapter_off, mut all_bytes, mut all_relocs)
+        defined.append(elf.DefinedSym { name ← PROGRAM_ENTRY_SYM, offset ← adapter_off, size ← adapter_len, global ← true })
+    }
+
     return elf.emit_x86_64_object(all_bytes, defined, all_relocs)
 }
+
+@ public
+fn compile_lir_sexp_to_elf(string payload, bool opt_basic) → list<int> ⇥ string ∴ compile_lir_sexp_to_elf_with_tokens(payload, opt_basic, lir.default_display_tokens())

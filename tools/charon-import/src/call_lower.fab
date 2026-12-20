@@ -92,6 +92,9 @@ class CallOutcome {
     let bool set_fmt_args
     let bool saw_panic
     let diagnostic.Diagnostic ∪ none error
+    let bool set_iter = false
+    let string iter_list_expr = ""
+    let string iter_idx_expr = ""
 }
 
 @ public
@@ -116,6 +119,7 @@ class CallRequest {
     let bool boundary_unmapped = false
     let bool boundary_ambiguous = false
     let list<bool> arg_is_mut = []
+    let string iter_pair_type = ""
 }
 
 @ public
@@ -1036,6 +1040,27 @@ fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
             let string vdecl ← when vty.length() ≻ 0 then "mut list<§> § ← []"(vty, vname) else "mut list<_> § ← []"(vname)
             return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §.keys()"(sp, kty, kname, args[0]), "§§"(sp, vdecl), "§for from § let § {"(sp, kname, vkname), "§    let _ § ← §.get(§)"(sp, vvname, args[0], vkname), "§    if § ≢ null { §.append(§) }"(sp, vvname, vname, vvname), "§}"(sp)], helpers_needed ← [], set_alias ← true, alias_expr ← vname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
         }
+
+        if (op ≡ "iter" or op ≡ "into_iter") and args.length() ≽ 1 {
+            let string kname ← "bm_keys_§"(sid)
+            let string pname ← "bm_pairs_§"(sid)
+            let string idxname ← "bm_idx_§"(sid)
+            let string vkname ← "bm_k_§"(sid)
+            let string vvname ← "bm_v_§"(sid)
+            let string k_faber ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then req.arg_tys[0].tuple_elems[0].faber_type else ""
+            let string v_faber ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 2 then req.arg_tys[0].tuple_elems[1].faber_type else ""
+            let string kty ← when k_faber.length() ≻ 0 then "list<§>"(k_faber) else "_"
+            mut string pair_name ← req.iter_pair_type
+
+            if pair_name.length() ≡ 0 and k_faber.length() ≻ 0 and v_faber.length() ≻ 0 {
+                pair_name ← "Tuple2_§_§"(type_lower.sanitize_ident(k_faber, "T"), type_lower.sanitize_ident(v_faber, "T"))
+            }
+
+            let string qpair ← when pair_name.length() ≻ 0 and req.type_qual_prefix.length() ≻ 0 then "§.§"(req.type_qual_prefix, pair_name) else pair_name
+            let string pdecl ← when qpair.length() ≻ 0 then "mut list<§> § ← []"(qpair, pname) else "mut list<_> § ← []"(pname)
+            let string ctor ← when qpair.length() ≻ 0 then "§ { f0 ← §, f1 ← § }"(qpair, vkname, vvname) else "{ f0 ← §, f1 ← § }"(vkname, vvname)
+            return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §.keys()"(sp, kty, kname, args[0]), "§§"(sp, pdecl), "§for from § let § {"(sp, kname, vkname), "§    let _ § ← §.get(§)"(sp, vvname, args[0], vkname), "§    if § ≢ null { §.append(§) }"(sp, vvname, pname, ctor), "§}"(sp), "§mut int § ← 0"(sp, idxname)], helpers_needed ← [], set_alias ← true, alias_expr ← pname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null, set_iter ← true, iter_list_expr ← pname, iter_idx_expr ← idxname }
+        }
     }
 
     return unhandled_outcome()
@@ -1089,8 +1114,9 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
 
     if is_btree and (op ≡ "iter" or op ≡ "into_iter") and args.length() ≽ 1 {
         let string sname ← "bs_items_§"(sid)
+        let string idxname ← "bs_idx_§"(sid)
         let string sty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(req.arg_tys[0].tuple_elems[0].faber_type) else "_"
-        return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §"(sp, sty, sname, args[0])], helpers_needed ← [], set_alias ← true, alias_expr ← sname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
+        return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §"(sp, sty, sname, args[0]), "§mut int § ← 0"(sp, idxname)], helpers_needed ← [], set_alias ← true, alias_expr ← sname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null, set_iter ← true, iter_list_expr ← sname, iter_idx_expr ← idxname }
     }
 
     return unhandled_outcome()

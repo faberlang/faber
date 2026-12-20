@@ -1,0 +1,201 @@
++++ toml
+locale = "en"
+
++++ faber
+# Conformance suite for canonical schema-2 (bare MirProgram) and schema-4
+# (self-contained arena) MIR decoding, validation, and cross-module package
+# resolution via `norma:mir` / `faber:mir`.
+import from "norma:mir" let mir
+import from "norma:mir/types" let types
+import from "norma:mir/ir" let ir
+import from "norma:mir/arena" let arena
+import from "norma:mir/decode" let decoder
+import from "norma:mir/validate" let validator
+import from "norma:mir/package" let package
+import from "norma:ir/document" let document
+import from "norma:ir/package" let pkg
+import from "norma:fs" let fs
+import from "norma:console"
+
+fn read_fixture(string name) → string {
+    mut string path ← name
+
+    if ¬ fs.exists(path) then path ← "corpus/norma/mir/decode/" + name
+
+    let string contents ← fs.read_file(path) ⊥ ""
+    assert contents.length() ≻ 0
+    return contents
+}
+
+fn strip_section_header(string raw) → string {
+    if raw.starts_with("+++ sexp mir\n") then return raw[13 ‥ raw.length()]
+
+    return raw
+}
+
+fn test_live_schema2(string raw_v2) → void {
+    let string body_v2 ← strip_section_header(raw_v2)
+    let types.MirLimits limits ← mir.default_limits()
+
+    do {
+        assert mir.SCHEMA_VERSION ≡ 2
+        assert mir.ARENA_SCHEMA_VERSION ≡ 4
+        assert types.default_limits().max_functions ≻ 0
+
+        let arena.MirDocument doc ← mir.decode(body_v2)
+        assert arena.document_schema_version(doc) ≡ 2
+        assert types.profile_name(arena.document_profile(doc)) ≡ "program-v2"
+
+        let ir.MirProgram prog ← mir.decode_program(body_v2)
+        let ir.MirProgram prog_b ← mir.decode_program_bounded(body_v2 ↦ list<b8>, limits)
+        let ir.MirProgram prog_d ← decoder.decode_program(body_v2)
+        let ir.MirProgram prog_db ← decoder.decode_program_bounded(body_v2 ↦ list<b8>, limits)
+        assert prog.functions.length() ≽ 2
+        assert prog_b.functions.length() ≡ prog.functions.length()
+        assert prog_d.functions.length() ≡ prog.functions.length()
+        assert prog_db.functions.length() ≡ prog.functions.length()
+
+        let list<validator.ValidationError> errs ← mir.validate(doc)
+        assert errs.length() ≡ 0
+        assert mir.validate_program(prog).length() ≡ 0
+        assert validator.validate(doc).length() ≡ 0
+        assert validator.validate_program(prog).length() ≡ 0
+
+        let validator.ValidatedMir proof ← mir.validate_proof(doc)
+        assert arena.document_program(proof.document).functions.length() ≡ prog.functions.length()
+        let validator.ValidatedMir proof2 ← validator.validate_proof(doc)
+        assert arena.document_schema_version(proof2.document) ≡ 2
+        let validator.ValidatedMir dproof ← mir.decode_validated(body_v2)
+        assert arena.document_program(dproof.document).functions.length() ≡ prog.functions.length()
+        let validator.ValidatedMir dbproof ← mir.decode_validated_bounded(body_v2 ↦ list<b8>, limits)
+        assert arena.document_schema_version(dbproof.document) ≡ 2
+
+        let ir.MirFunction f0 ← prog.functions[0]
+        let ir.MirFunction ∪ none found ← ir.find_function(prog, f0.id)
+        assert found ≢ null
+        let ir.MirBlock ∪ none bb0 ← ir.find_block(f0, 0)
+        assert bb0 ≢ null
+        assert ir.terminator_kind_name(bb0!terminator.kind).length() ≻ 0
+
+        if f0.params.length() ≻ 0 {
+            assert ir.param_mode_name(f0.params[0].mode).length() ≻ 0
+        }
+
+        mut bool saw_branch ← false
+
+        for from prog.functions let f {
+            for from f.blocks let b {
+                if ir.terminator_kind_name(b.terminator.kind) ≡ "branch" then saw_branch ← true
+            }
+        }
+
+        assert saw_branch
+    }
+    catch err {
+        panic "schema-2 decode/validate failed: §"(err)
+    }
+}
+
+fn test_live_schema4(string raw_v4) → void {
+    let string body_v4 ← strip_section_header(raw_v4)
+    let types.MirLimits limits ← mir.default_limits()
+
+    do {
+        let arena.MirDocument doc ← decoder.decode_bounded(body_v4 ↦ list<b8>, limits)
+        assert arena.document_schema_version(doc) ≡ 4
+        assert types.profile_name(arena.document_profile(doc)) ≡ "arena-v4"
+
+        let arena.ArenaDocument adoc ← mir.decode_arena(body_v4)
+        let arena.ArenaDocument adoc_b ← mir.decode_arena_bounded(body_v4 ↦ list<b8>, limits)
+        let arena.ArenaDocument adoc_d ← decoder.decode_arena(body_v4)
+        let arena.ArenaDocument adoc_db ← decoder.decode_arena_bounded(body_v4 ↦ list<b8>, limits)
+        assert adoc.program.functions.length() ≽ 2
+        assert adoc_b.types.types.length() ≡ adoc.types.types.length()
+        assert adoc_d.layouts.kinds.length() ≡ adoc.layouts.kinds.length()
+        assert adoc_db.program.functions.length() ≡ adoc.program.functions.length()
+        assert adoc.types.types.length() ≻ 10
+        assert adoc.layouts.kinds.length() ≻ 5
+        assert adoc.symbols ≢ null
+        assert arena.symbol_text(adoc, 0) ≢ null
+        assert arena.symbol_text(adoc, 999999) ≡ null
+        assert arena.type_tag(adoc, 0) ≢ null
+        assert arena.type_tag(adoc, 999999) ≡ null
+        assert arena.layout_for_type(adoc, 0) ≢ null
+        assert arena.layout_for_type(adoc, 999999) ≡ null
+
+        let list<validator.ValidationError> errs ← mir.validate_arena(adoc)
+        assert errs.length() ≡ 0
+        assert validator.validate_arena(adoc).length() ≡ 0
+        assert mir.validate(doc).length() ≡ 0
+    }
+    catch err {
+        panic "schema-4 decode/validate failed: §"(err)
+    }
+}
+
+fn test_package_composition(string raw_v2, string raw_v4) → void {
+    let string mir_v2_section ← "+++ sexp mir\n" + strip_section_header(raw_v2) + "\n"
+    let string hir_and_mir ← "+++ sexp hir\n(hir (format 1))\n" + mir_v2_section
+    let string provider_section ← "+++ sexp mir\n" + strip_section_header(raw_v4) + "\n"
+    let string mod_entry ← "{\"source\":\"main.fab\",\"segments\":[\"main\"],\"document\":\"main.ir\",\"imports\":[],\"providers\":[{\"binding\":\"ext\",\"selective\":false,\"provider\":\"extpkg\",\"module\":[\"math\"],\"visibility\":\"public\"}],\"mir_links\":{\"4096\":{\"document\":\"provider.ir\",\"definition\":8000,\"function\":0}},\"mir_nominals\":{\"4097\":{\"document\":\"provider.ir\",\"definition\":8001}}}"
+    let string mod_provider ← "{\"provider\":\"extpkg\",\"module\":[\"math\"],\"document\":\"provider.ir\"}"
+    let string pkg_wire ← "{\"version\":1,\"manifest\":null,\"entry\":\"main.fab\",\"device\":null,\"modules\":[" + mod_entry + "],\"mir_providers\":[" + mod_provider + "]}"
+    let pkg.Limits pkg_limits ← pkg.Limits { bytes ← 65536, modules ← 16, imports ← 16, providers ← 16 }
+    let types.MirLimits mir_limits ← mir.default_limits()
+
+    mut map<string, list<b8>> supplied ← empty
+    supplied.put("main.ir", hir_and_mir ↦ list<b8>)
+    supplied.put("provider.ir", provider_section ↦ list<b8>)
+
+    do {
+        let pkg.Package graph ← pkg.decode(pkg_wire, pkg_limits)
+        let list<package.MirModuleRef> mods ← package.list_modules(graph)
+        assert mods.length() ≡ 1
+        assert mods[0].source ≡ "main.fab"
+        assert mods[0].document ≡ "main.ir"
+
+        let pkg.DocumentHandle prov_doc ← package.provider_document(graph, "extpkg", ["math"])
+        assert pkg.document_path(prov_doc) ≡ "provider.ir"
+
+        let pkg.MirTarget link ← package.resolve_call_target(graph, "main.ir", 4096)
+        assert link.document ≡ "provider.ir"
+        assert link.definition ≡ 8000
+        assert link.function ≡ 0
+
+        let pkg.NominalTarget nom ← package.resolve_nominal_target(graph, "main.ir", 4097)
+        assert nom.document ≡ "provider.ir"
+        assert nom.definition ≡ 8001
+
+        let package.ComposedUnit unit ← package.select_unit(graph, "provider.ir", supplied, "mir", 1048576, 8)
+        assert unit.path ≡ "provider.ir"
+        assert unit.tier ≡ "mir"
+
+        let arena.MirDocument decoded_prov ← package.decode_document(graph, "provider.ir", supplied, 1048576, 8, mir_limits)
+        assert arena.document_schema_version(decoded_prov) ≡ 4
+
+        let package.ResolvedMirCall resolved ← package.resolve_call(graph, "main.ir", 4096, supplied, 1048576, 8, mir_limits)
+        assert resolved.target.document ≡ "provider.ir"
+        assert resolved.function ≢ null
+
+        let package.EntryComposition entry ← package.compose_entry(graph, supplied, 1048576, 8, mir_limits)
+        assert entry.entry_source ≡ "main.fab"
+        assert entry.hir_selection.tier ≡ "hir"
+        assert entry.mir_selection.tier ≡ "mir"
+        assert arena.document_schema_version(entry.mir_document) ≡ 2
+    }
+    catch err {
+        panic "mir/package composition failed: §"(err)
+    }
+}
+
+main {
+    let string raw_v2 ← read_fixture("basic_v2.mir")
+    let string raw_v4 ← read_fixture("rich_v4.mir")
+    test_live_schema2(raw_v2)
+    test_live_schema4(raw_v4)
+    test_package_composition(raw_v2, raw_v4)
+    console.out ⇇ "mir-decode ok\n"
+}
+
++++ text stdout
+mir-decode ok

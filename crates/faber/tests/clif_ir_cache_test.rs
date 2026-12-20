@@ -31,14 +31,85 @@ fn snapshot_tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-fn find_blob_files(root: &Path) -> Vec<PathBuf> {
+fn find_mir_blob_files(root: &Path) -> Vec<PathBuf> {
     let mut blobs: Vec<PathBuf> = snapshot_tree(root)
         .into_keys()
-        .filter(|rel| rel.components().any(|comp| comp.as_os_str() == "blobs"))
+        .filter(|rel| {
+            let mut comps = rel.components().map(|c| c.as_os_str());
+            comps.next() == Some(std::ffi::OsStr::new("blobs"))
+        })
         .map(|rel| root.join(rel))
         .collect();
     blobs.sort();
     blobs
+}
+
+fn find_output_blob_files(root: &Path) -> Vec<PathBuf> {
+    let outputs_blobs = root.join("outputs/blobs");
+    let mut blobs: Vec<PathBuf> = snapshot_tree(&outputs_blobs)
+        .into_keys()
+        .map(|rel| outputs_blobs.join(rel))
+        .collect();
+    blobs.sort();
+    blobs
+}
+
+fn find_output_index_files(root: &Path) -> Vec<PathBuf> {
+    let outputs_index = root.join("outputs/index");
+    let mut indexes: Vec<PathBuf> = snapshot_tree(&outputs_index)
+        .into_keys()
+        .map(|rel| outputs_index.join(rel))
+        .collect();
+    indexes.sort();
+    indexes
+}
+
+#[cfg(unix)]
+fn set_tree_mode(root: &Path, dir_mode: u32, file_mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fn walk(dir: &Path, dir_mode: u32, file_mode: u32) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, dir_mode, file_mode);
+                fs::set_permissions(&path, fs::Permissions::from_mode(dir_mode))
+                    .expect("chmod dir");
+            } else if path.is_file() {
+                fs::set_permissions(&path, fs::Permissions::from_mode(file_mode))
+                    .expect("chmod file");
+            }
+        }
+    }
+    if root.exists() {
+        walk(root, dir_mode, file_mode);
+        fs::set_permissions(root, fs::Permissions::from_mode(dir_mode)).expect("chmod root");
+    }
+}
+
+fn build_clif_with_phases(
+    pkg_root: &Path,
+    out_dir: &Path,
+    extra_args: &[&str],
+) -> (std::process::Output, serde_json::Value) {
+    let phase_dir = tempfile::tempdir().expect("phase tempdir");
+    let phase_file = phase_dir.path().join("phases.json");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
+    cmd.current_dir(pkg_root)
+        .env("FABER_PHASE_COUNTS_PATH", &phase_file)
+        .args(["build", "--target", "clif", "-o"])
+        .arg(out_dir)
+        .args(extra_args);
+    let output = cmd.output().expect("spawn faber build --target clif");
+    let phases: serde_json::Value = if phase_file.is_file() {
+        serde_json::from_slice(&fs::read(&phase_file).expect("read phase file"))
+            .expect("parse phase JSON")
+    } else {
+        serde_json::Value::Null
+    };
+    (output, phases)
 }
 
 fn count_object_files(dir: &Path) -> usize {
@@ -63,6 +134,17 @@ fn build_and_run_clif(
     ir_cache: Option<&str>,
     bypass: Option<&str>,
 ) -> String {
+    build_and_run_clif_expect_objects(pkg_root, out_dir, bin_name, ir_cache, bypass, Some(1))
+}
+
+fn build_and_run_clif_expect_objects(
+    pkg_root: &Path,
+    out_dir: &Path,
+    bin_name: &str,
+    ir_cache: Option<&str>,
+    bypass: Option<&str>,
+    expected_objects: Option<usize>,
+) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
     cmd.current_dir(pkg_root)
         .args(["build", "--target", "clif", "-o"])
@@ -77,11 +159,14 @@ fn build_and_run_clif(
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    assert_eq!(
-        count_object_files(out_dir),
-        1,
-        "whole-program CLIF build must emit exactly one object file"
-    );
+    if let Some(expected) = expected_objects {
+        assert_eq!(
+            count_object_files(out_dir),
+            expected,
+            "unexpected object file count in {}",
+            out_dir.display()
+        );
+    }
     let exe_name = if cfg!(windows) {
         format!("{bin_name}.exe")
     } else {
@@ -287,21 +372,28 @@ fn clif_build_ir_cache_opt_out_bypass_cold_warm_mixed_and_corrupt_recovery() {
         store.is_dir(),
         "default CLIF build must create target/faber/ir/v2"
     );
-    let cold_blobs = find_blob_files(&store);
+    let cold_mir_blobs = find_mir_blob_files(&store);
     assert_eq!(
-        cold_blobs.len(),
+        cold_mir_blobs.len(),
         3,
-        "expected 3 cached local sibling MIR blobs (shared, left, right), found {cold_blobs:?}"
+        "expected 3 cached local sibling MIR blobs (shared, left, right), found {cold_mir_blobs:?}"
+    );
+    let cold_output_indexes = find_output_index_files(&store);
+    assert_eq!(
+        cold_output_indexes.len(),
+        1,
+        "expected 1 L1 output index entry, found {cold_output_indexes:?}"
     );
     let cold_snapshot = snapshot_tree(&store);
 
-    // 4. Warm repeat (default-on): exact same store state (no new blobs or generations).
-    let warm = build_and_run_clif(
+    // 4. Warm repeat (default-on): L1 hit with zero object files and exact same store state.
+    let warm = build_and_run_clif_expect_objects(
         &pkg,
         &temp.path().join("out-warm"),
         "diamond",
         Some("1"),
         None,
+        Some(0),
     );
     assert_eq!(warm, clean_v1);
     let warm_snapshot = snapshot_tree(&store);
@@ -329,15 +421,18 @@ fn clif_build_ir_cache_opt_out_bypass_cold_warm_mixed_and_corrupt_recovery() {
         None,
     );
     assert_eq!(mixed, clean_v2);
-    let mixed_blobs = find_blob_files(&store);
+    let mixed_mir_blobs = find_mir_blob_files(&store);
     assert_eq!(
-        mixed_blobs.len(),
+        mixed_mir_blobs.len(),
         4,
-        "only edited shared.fab should publish a new blob (3 original + 1 updated = 4), found {mixed_blobs:?}"
+        "only edited shared.fab should publish a new MIR blob (3 original + 1 updated = 4), found {mixed_mir_blobs:?}"
     );
 
-    // 6. Corrupt cache recovery: truncate every cached blob on disk.
-    for blob in &mixed_blobs {
+    // 6. Corrupt cache recovery: truncate every cached MIR and L1 output blob on disk.
+    for blob in mixed_mir_blobs
+        .iter()
+        .chain(find_output_blob_files(&store).iter())
+    {
         fs::write(blob, b"(mir (schema 4) (program (truncated").expect("corrupt blob");
     }
     let recovered = build_and_run_clif(
@@ -549,5 +644,390 @@ main {
     assert!(
         !store.exists(),
         "refused kernel package must not create plain-host MIR cache store"
+    );
+}
+
+fn exe_file_name(bin_name: &str) -> String {
+    if cfg!(windows) {
+        format!("{bin_name}.exe")
+    } else {
+        bin_name.to_owned()
+    }
+}
+
+#[test]
+fn clif_l1_output_cache_cold_to_warm_exact_parity_and_phase_counts() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let pkg = temp.path().join("l1parity");
+    let store = pkg.join(STORE_REL);
+    write_diamond_package(&pkg, "l1parity", "item.base * 2");
+
+    let out_cold = temp.path().join("out-cold");
+    let (cold_out, cold_phases) = build_clif_with_phases(&pkg, &out_cold, &[]);
+    assert!(
+        cold_out.status.success(),
+        "cold build failed: {}",
+        String::from_utf8_lossy(&cold_out.stderr)
+    );
+    assert_eq!(count_object_files(&out_cold), 1);
+    assert_eq!(find_output_index_files(&store).len(), 1);
+    assert_eq!(cold_phases["ir_cache"]["exact_hits"].as_u64(), Some(0));
+
+    let exe_name = exe_file_name("l1parity");
+    let cold_exe = out_cold.join(&exe_name);
+    let cold_bytes = fs::read(&cold_exe).expect("read cold executable");
+    #[cfg(unix)]
+    let cold_mode = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(&cold_exe)
+            .expect("stat cold exe")
+            .permissions()
+            .mode()
+            & 0o7777
+    };
+    let cold_run = Command::new(&cold_exe).output().expect("run cold exe");
+    assert!(cold_run.status.success());
+
+    let store_before = snapshot_tree(&store);
+
+    // Warm L1 hit into a DIFFERENT output directory with the same executable basename.
+    let out_warm = temp.path().join("out-warm-different-dir");
+    let (warm_out, warm_phases) = build_clif_with_phases(&pkg, &out_warm, &[]);
+    assert!(
+        warm_out.status.success(),
+        "warm build failed: {}",
+        String::from_utf8_lossy(&warm_out.stderr)
+    );
+    assert_eq!(
+        count_object_files(&out_warm),
+        0,
+        "warm L1 hit must skip compilation/linking"
+    );
+    assert_eq!(warm_phases["ir_cache"]["exact_hits"].as_u64(), Some(1));
+    assert_eq!(
+        warm_phases["preflight"]["modules_analyzed"].as_u64(),
+        Some(0)
+    );
+    assert_eq!(warm_phases["prepare"]["modules_analyzed"].as_u64(), Some(0));
+
+    let warm_exe = out_warm.join(&exe_name);
+    let warm_bytes = fs::read(&warm_exe).expect("read warm executable");
+    assert_eq!(warm_bytes, cold_bytes, "warm L1 hit must be byte-exact");
+    assert_eq!(
+        warm_out.stderr, cold_out.stderr,
+        "warm L1 hit must replay identical warning stderr"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&warm_out.stdout).trim(),
+        warm_exe.display().to_string(),
+        "warm L1 hit must print destination executable path"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let warm_mode = fs::metadata(&warm_exe)
+            .expect("stat warm exe")
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(warm_mode, cold_mode, "warm L1 hit must preserve unix_mode");
+        assert_ne!(
+            warm_mode & 0o111,
+            0,
+            "warm L1 hit executable must remain executable"
+        );
+    }
+    let warm_run = Command::new(&warm_exe).output().expect("run warm exe");
+    assert_eq!(warm_run.status.code(), cold_run.status.code());
+    assert_eq!(warm_run.stdout, cold_run.stdout);
+    assert_eq!(
+        snapshot_tree(&store),
+        store_before,
+        "warm L1 hit must not mutate cache store"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn clif_l1_output_cache_readonly_store_and_independent_inode() {
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let pkg = temp.path().join("l1ro");
+    let store = pkg.join(STORE_REL);
+    write_diamond_package(&pkg, "l1ro", "item.base * 4");
+
+    let out_cold = temp.path().join("out-cold");
+    let (cold_out, _) = build_clif_with_phases(&pkg, &out_cold, &[]);
+    assert!(cold_out.status.success());
+    let exe_name = exe_file_name("l1ro");
+    let cold_bytes = fs::read(out_cold.join(&exe_name)).expect("read cold exe");
+    let blob_paths = find_output_blob_files(&store);
+    assert!(!blob_paths.is_empty());
+    let blobs_before: BTreeMap<PathBuf, Vec<u8>> = blob_paths
+        .iter()
+        .map(|p| (p.clone(), fs::read(p).expect("read blob")))
+        .collect();
+    let blob_inodes: Vec<(u64, u64)> = blob_paths
+        .iter()
+        .map(|p| {
+            let m = fs::metadata(p).expect("stat blob");
+            (m.dev(), m.ino())
+        })
+        .collect();
+
+    set_tree_mode(&store, 0o555, 0o444);
+
+    let out_warm = temp.path().join("out-warm-ro");
+    let (warm_out, warm_phases) = build_clif_with_phases(&pkg, &out_warm, &[]);
+    // Restore writable permissions before any panic/drop so tempdir cleanup succeeds.
+    set_tree_mode(&store, 0o755, 0o644);
+
+    assert!(
+        warm_out.status.success(),
+        "warm L1 hit failed against read-only store: {}",
+        String::from_utf8_lossy(&warm_out.stderr)
+    );
+    assert_eq!(warm_phases["ir_cache"]["exact_hits"].as_u64(), Some(1));
+    assert_eq!(count_object_files(&out_warm), 0);
+
+    let warm_exe = out_warm.join(&exe_name);
+    let warm_meta = fs::metadata(&warm_exe).expect("stat warm exe");
+    assert!(
+        !blob_inodes.contains(&(warm_meta.dev(), warm_meta.ino())),
+        "materialized executable must have an independent inode from every cache blob"
+    );
+    assert_eq!(fs::read(&warm_exe).expect("read warm exe"), cold_bytes);
+
+    // Mutate and chmod the materialized executable; cached L1 blobs must stay untouched.
+    fs::set_permissions(&warm_exe, fs::Permissions::from_mode(0o600)).expect("chmod warm exe");
+    fs::write(&warm_exe, b"corrupted user copy").expect("mutate warm exe");
+    for (path, expected) in &blobs_before {
+        assert_eq!(
+            &fs::read(path).expect("re-read blob"),
+            expected,
+            "mutating materialized executable must never mutate cached blob {}",
+            path.display()
+        );
+    }
+
+    // Subsequent warm hit must still return the original uncorrupted executable.
+    let out_warm2 = temp.path().join("out-warm-after-mutate");
+    let (warm2_out, warm2_phases) = build_clif_with_phases(&pkg, &out_warm2, &[]);
+    assert!(warm2_out.status.success());
+    assert_eq!(warm2_phases["ir_cache"]["exact_hits"].as_u64(), Some(1));
+    assert_eq!(
+        fs::read(out_warm2.join(&exe_name)).expect("read warm2"),
+        cold_bytes
+    );
+}
+
+#[test]
+fn clif_l1_output_cache_invalidations_and_no_ir_cache() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let pkg = temp.path().join("l1inv");
+    let store = pkg.join(STORE_REL);
+    write_diamond_package(&pkg, "l1inv", "item.base * 2");
+
+    // 1. Cold build seeds the cache.
+    let out_cold = temp.path().join("out-cold");
+    let (cold_out, _) = build_clif_with_phases(&pkg, &out_cold, &[]);
+    assert!(cold_out.status.success());
+    let seeded_snapshot = snapshot_tree(&store);
+
+    // 2. --no-ir-cache against seeded store must not hit L1 or mutate cache.
+    let out_bypass = temp.path().join("out-bypass");
+    let (bypass_out, bypass_phases) = build_clif_with_phases(&pkg, &out_bypass, &["--no-ir-cache"]);
+    assert!(bypass_out.status.success());
+    assert_eq!(
+        count_object_files(&out_bypass),
+        1,
+        "--no-ir-cache must bypass L1"
+    );
+    assert_eq!(bypass_phases["ir_cache"]["exact_hits"].as_u64(), Some(0));
+    assert_eq!(snapshot_tree(&store), seeded_snapshot);
+
+    // 3. Edit local .fab -> invalidates L1 (0 false hits).
+    write_diamond_package(&pkg, "l1inv", "item.base * 5");
+    let out_edit = temp.path().join("out-edit");
+    let (edit_out, _) = build_clif_with_phases(&pkg, &out_edit, &[]);
+    assert!(edit_out.status.success());
+    assert_eq!(
+        count_object_files(&out_edit),
+        1,
+        "local .fab edit must miss L1"
+    );
+    let edit_run = Command::new(out_edit.join(exe_file_name("l1inv")))
+        .output()
+        .expect("run edited exe");
+    assert_eq!(
+        String::from_utf8_lossy(&edit_run.stdout),
+        "23\n135\n20\n30\n25\n"
+    );
+
+    // 4. Edit faber.toml (version bump) -> invalidates L1.
+    let manifest_path = pkg.join("faber.toml");
+    let manifest_v2 = fs::read_to_string(&manifest_path)
+        .expect("read manifest")
+        .replace("version = \"1.0.0\"", "version = \"1.0.1\"");
+    fs::write(&manifest_path, manifest_v2).expect("write manifest v2");
+    let out_manifest = temp.path().join("out-manifest");
+    let (manifest_out, _) = build_clif_with_phases(&pkg, &out_manifest, &[]);
+    assert!(manifest_out.status.success());
+    assert_eq!(
+        count_object_files(&out_manifest),
+        1,
+        "faber.toml change must invalidate L1"
+    );
+
+    // 5. Corrupt L1 index JSON -> fails closed and rebuilds cleanly.
+    for idx in find_output_index_files(&store) {
+        fs::write(&idx, b"{corrupt json").expect("corrupt index");
+    }
+    let out_corrupt_idx = temp.path().join("out-corrupt-idx");
+    let (recover_out, _) = build_clif_with_phases(&pkg, &out_corrupt_idx, &[]);
+    assert!(recover_out.status.success());
+    assert_eq!(
+        count_object_files(&out_corrupt_idx),
+        1,
+        "corrupt L1 index must fail closed and rebuild"
+    );
+
+    // 6. Changing warning/diagnostic flags invalidates L1 key cleanly.
+    let out_diag = temp.path().join("out-diag");
+    let (diag_out, _) = build_clif_with_phases(&pkg, &out_diag, &["--deny-warnings"]);
+    assert!(diag_out.status.success());
+    assert_eq!(
+        count_object_files(&out_diag),
+        1,
+        "changing diagnostic policy flags must invalidate L1"
+    );
+}
+
+#[test]
+fn clif_l1_output_cache_invalidates_on_imported_library_edit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let lib_home = temp.path().join("libhome");
+    let lib_dir = lib_home.join("extlib");
+    let lib_src = lib_dir.join("src");
+    fs::create_dir_all(&lib_src).expect("create extlib src");
+    fs::write(
+        lib_dir.join("faber.toml"),
+        "[package]\nname = \"extlib\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[library]\nprovider = \"extlib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"fhir\"]\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write lib manifest");
+    fs::write(
+        lib_src.join("math.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn bump(int x) → int {\n    return x + 10\n}\n",
+    )
+    .expect("write extlib v1");
+
+    let pkg = temp.path().join("consumer");
+    fs::create_dir_all(pkg.join("src")).expect("create src");
+    fs::write(
+        pkg.join("faber.toml"),
+        format!(
+            "[package]\nname = \"consumer\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"{}\"\n\n[build]\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
+            lib_home.display()
+        ),
+    )
+    .expect("write consumer manifest");
+    fs::write(
+        pkg.join("src/main.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"extlib:math\" math\nimport from \"norma:console\" let console\n\nmain {\n    console.out ⇇ \"§\\n\"(math.bump(5))\n}\n",
+    )
+    .expect("write consumer main");
+
+    let run_build = |out: &Path| {
+        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+            .current_dir(&pkg)
+            .args(["build", "--target", "clif", "-o"])
+            .arg(out)
+            .output()
+            .expect("spawn consumer build");
+        assert!(
+            output.status.success(),
+            "consumer build failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let run = Command::new(out.join(exe_file_name("consumer")))
+            .output()
+            .expect("run consumer");
+        String::from_utf8_lossy(&run.stdout).into_owned()
+    };
+
+    let out1 = temp.path().join("out-1");
+    assert_eq!(run_build(&out1), "15\n");
+    assert_eq!(count_object_files(&out1), 1);
+
+    let out2 = temp.path().join("out-2");
+    assert_eq!(run_build(&out2), "15\n");
+    assert_eq!(count_object_files(&out2), 0, "repeat should hit L1");
+
+    // Edit imported library source -> must invalidate L1 with 0 false hits.
+    fs::write(
+        lib_src.join("math.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn bump(int x) → int {\n    return x + 99\n}\n",
+    )
+    .expect("write extlib v2");
+    let out3 = temp.path().join("out-3");
+    assert_eq!(run_build(&out3), "104\n");
+    assert_eq!(
+        count_object_files(&out3),
+        1,
+        "imported library edit must invalidate L1"
+    );
+}
+
+#[test]
+fn clif_l1_output_cache_doctor_healthy_and_clean_zero_bytes() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let pkg = temp.path().join("l1ops");
+    let store = pkg.join(STORE_REL);
+    write_diamond_package(&pkg, "l1ops", "item.base * 2");
+
+    let out_cold = temp.path().join("out-cold");
+    let (cold_out, _) = build_clif_with_phases(&pkg, &out_cold, &[]);
+    assert!(cold_out.status.success());
+    assert!(store.is_dir());
+
+    let doctor = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .current_dir(&pkg)
+        .args(["cache", "doctor", "--json"])
+        .arg(&pkg)
+        .output()
+        .expect("spawn faber cache doctor");
+    assert!(
+        doctor.status.success(),
+        "cache doctor failed: {}",
+        String::from_utf8_lossy(&doctor.stderr)
+    );
+    let doctor_json: serde_json::Value =
+        serde_json::from_slice(&doctor.stdout).expect("parse doctor JSON");
+    assert_eq!(doctor_json["healthy"].as_bool(), Some(true));
+    assert_eq!(doctor_json["error_count"].as_u64(), Some(0));
+    assert!(
+        doctor_json["checked_output_indexes"].as_u64().unwrap_or(0) >= 1,
+        "doctor must audit CLIF L1 output index: {doctor_json}"
+    );
+
+    let clean = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .current_dir(&pkg)
+        .args(["cache", "clean", "--json"])
+        .arg(&pkg)
+        .output()
+        .expect("spawn faber cache clean");
+    assert!(
+        clean.status.success(),
+        "cache clean failed: {}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
+    let clean_json: serde_json::Value =
+        serde_json::from_slice(&clean.stdout).expect("parse clean JSON");
+    assert_eq!(
+        clean_json["bytes_after"].as_u64(),
+        Some(0),
+        "cache clean must leave 0 B: {clean_json}"
     );
 }

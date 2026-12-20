@@ -108,7 +108,7 @@ fn assert_decoded_parity(
     );
 
     let mut noop = NoopHost;
-    let out = run(&checked, FuncId(0), &[], &mut noop).expect("oracle run");
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut noop).expect("oracle run");
     assert_eq!(out, Outcome::Returned(vec![expected]));
     assert!(
         clif_jit::values_match(clif_val, &expected),
@@ -147,7 +147,7 @@ fn assert_decoded_traps_overflow(
     );
 
     let mut noop = NoopHost;
-    let out = run(&checked, FuncId(0), &[], &mut noop).expect("oracle run");
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut noop).expect("oracle run");
     assert!(
         matches!(
             out,

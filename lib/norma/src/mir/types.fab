@@ -1,0 +1,166 @@
++++ toml
+locale = "en"
+
++++ faber
+# Types, spans, limits, and codec errors for canonical MIR schema-2 and
+# schema-4 documents.
+#
+# Matches crates/radix-mir/src/sexp.rs (SCHEMA_VERSION = 2) and
+# crates/radix-mir/src/sexp/serde_codec/arena_document.rs
+# (ARENA_SCHEMA_VERSION = 4).
+import from "norma:sexp"
+
+@ public
+const int SCHEMA_VERSION = 2
+
+@ public
+const int ARENA_SCHEMA_VERSION = 4
+
+@ public
+const int U32_MAX = 4294967295
+
+@ public
+const int U8_MAX = 255
+
+@ public
+const int U16_MAX = 65535
+
+@ public
+class MirLimits {
+    let sexp.Limits wire
+    let int max_functions
+    let int max_blocks
+    let int max_statements
+    let int max_locals
+    let int max_temps
+    let int max_types
+    let int max_indices
+    let int max_layouts
+    let int max_symbols
+    let int max_fields
+    let int max_depth
+}
+
+@ public
+class MirSpan {
+    let int start
+    let int end
+}
+
+@ public
+class MirTypeRef {
+    let int semantic
+    let int ∪ none layout
+}
+
+@ public
+enum MirDocumentProfile {
+    ProgramV2,
+    ArenaV4
+}
+
+@ public
+union CodecError {
+    Syntax {
+        int line
+        int column
+        int offset
+        string reason
+    },
+    InvalidEnvelope {
+        string reason
+    },
+    UnsupportedSchema {
+        int version
+    },
+    Malformed {
+        string reason
+    },
+    MissingField {
+        string name
+        string context
+    },
+    DuplicateField {
+        string name
+        string context
+    },
+    UnknownField {
+        string name
+        string context
+    },
+    WrongArity {
+        string context
+        int expected
+        int found
+    },
+    InvalidVariant {
+        string name
+        string context
+    },
+    OutOfRange {
+        string kind
+        string detail
+    },
+    DuplicateId {
+        string kind
+        int id
+    },
+    DanglingReference {
+        string kind
+        string detail
+    },
+    LimitExceeded {
+        string reason
+    }
+}
+
+@ public
+fn default_limits() → MirLimits {
+    return MirLimits { wire ← sexp.Limits { bytes ← 67108864, nodes ← 1048576, children ← 1048576, atom_bytes ← 65536, depth ← 192 }, max_functions ← 16384, max_blocks ← 65536, max_statements ← 131072, max_locals ← 65536, max_temps ← 131072, max_types ← 131072, max_indices ← 131072, max_layouts ← 131072, max_symbols ← 262144, max_fields ← 256, max_depth ← 192 }
+}
+
+@ public
+fn profile_name(MirDocumentProfile profile) → string {
+    match profile {
+        case MirDocumentProfile.ProgramV2 then return "program-v2"
+        case MirDocumentProfile.ArenaV4 then return "arena-v4"
+    }
+}
+
+@ public
+fn codec_error_name(CodecError err) → string {
+    match err {
+        case Syntax let ?, ?, ?, ? then return "syntax"
+        case InvalidEnvelope let ? then return "invalid-envelope"
+        case UnsupportedSchema let ? then return "unsupported-schema"
+        case Malformed let ? then return "malformed"
+        case MissingField let ?, ? then return "missing-field"
+        case DuplicateField let ?, ? then return "duplicate-field"
+        case UnknownField let ?, ? then return "unknown-field"
+        case WrongArity let ?, ?, ? then return "wrong-arity"
+        case InvalidVariant let ?, ? then return "invalid-variant"
+        case OutOfRange let ?, ? then return "out-of-range"
+        case DuplicateId let ?, ? then return "duplicate-id"
+        case DanglingReference let ?, ? then return "dangling-reference"
+        case LimitExceeded let ? then return "limit-exceeded"
+    }
+}
+
+@ public
+fn format_codec_error(CodecError err) → string {
+    match err {
+        case Syntax let line, column, offset, reason then return "line §, column § (offset §): §"(line, column, offset, reason)
+        case InvalidEnvelope let reason then return "invalid MIR envelope: §"(reason)
+        case UnsupportedSchema let version then return "unsupported MIR schema §"(version)
+        case Malformed let reason then return reason
+        case MissingField let name, context then return "missing MIR field § in §"(name, context)
+        case DuplicateField let name, context then return "duplicate MIR field § in §"(name, context)
+        case UnknownField let name, context then return "unknown MIR field § in §"(name, context)
+        case WrongArity let context, expected, found then return "wrong arity in §: expected §, found §"(context, expected, found)
+        case InvalidVariant let name, context then return "invalid MIR variant § in §"(name, context)
+        case OutOfRange let kind, detail then return "MIR § out of range: §"(kind, detail)
+        case DuplicateId let kind, id then return "duplicate MIR § id §"(kind, id)
+        case DanglingReference let kind, detail then return "dangling MIR § reference: §"(kind, detail)
+        case LimitExceeded let reason then return "MIR limit exceeded: §"(reason)
+    }
+}

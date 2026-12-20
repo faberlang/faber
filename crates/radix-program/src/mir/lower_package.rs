@@ -1907,11 +1907,13 @@ fn lower_local_unit_with_host_mir_cache<'a>(
     };
 
     if let Some(inputs) = &key_inputs
-        && let Ok(crate::ir_cache::HostMirLookupOutcome::Hit(artifact)) = cache_ctx
-            .cache
-            .lookup(inputs, crate::ir_cache::validate_self_contained_mir_bytes)
-        && let Ok(text) = std::str::from_utf8(&artifact.bytes)
-        && let Some(reconstructed) = crate::ir_cache::reconstruct_plain_host_mir_unit(text)
+        && let Ok(crate::ir_cache::HostMirDecodedLookupOutcome::Hit {
+            value: reconstructed,
+            ..
+        }) = cache_ctx.cache.lookup_decoded(
+            inputs,
+            crate::ir_cache::reconstruct_binary_plain_host_mir_unit,
+        )
         && verify_cached_unit_coherence(&reconstructed, &unit.analysis, unit_path, source_rewrites)
     {
         LOCAL_HOST_MIR_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1934,17 +1936,16 @@ fn lower_local_unit_with_host_mir_cache<'a>(
 
     if let Some(inputs) = &key_inputs
         && crate::ir_cache::unserializable_mir_sidecar(&lowered).is_none()
-        && let Ok(encoded) = radix_mir::sexp::serde_codec::encode_arena_document(
+        && let Ok(encoded) = crate::ir_cache::encode_binary_host_mir_bytes(
             lowered.validated.program(),
             lowered.validated.validation(),
         )
     {
         // Fail-open publication: cache write failures must not break lowering.
-        drop(cache_ctx.cache.publish(
+        drop(cache_ctx.cache.publish_prevalidated(
             inputs,
-            encoded.as_bytes(),
-            crate::ir_cache::PayloadEncoding::Text,
-            crate::ir_cache::validate_self_contained_mir_bytes,
+            &encoded,
+            crate::ir_cache::PayloadEncoding::Bfab,
         ));
     }
 

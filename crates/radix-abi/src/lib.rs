@@ -632,6 +632,17 @@ abi_string_family! {
         // `(ctx, invocation, status: i32) -> status`: consume a joined launch;
         // publish all staged outputs only on success, otherwise discard them.
         SYMBOL_NATIVE_TENSORS_FINISH = "__faber_rt_v1_native_tensors_finish",
+        // `(ctx, value: i64, suffix: ptr, length: i64, unsigned_slot: i8) -> !`:
+        // report a failed implicit integer store (`error: <value><suffix>`, adding
+        // the unsigned-slot note when `value < 0 && unsigned_slot != 0`) and exit 70.
+        SYMBOL_TRAP_STORE = "__faber_rt_v1_trap_store",
+        // `(ctx, low: i64, high: i64, suffix: ptr, length: i64, unsigned_slot: i8) -> !`:
+        // wide (`i128` split into `(low, high)`) variant of `SYMBOL_TRAP_STORE`.
+        SYMBOL_TRAP_STORE_WIDE = "__faber_rt_v1_trap_store_wide",
+        // `(ctx, value: f64, suffix: ptr, length: i64) -> !`:
+        // report a failed trapping-float store (`error: <display_fractus(value)><suffix>`)
+        // and exit 70.
+        SYMBOL_TRAP_FLOAT_STORE = "__faber_rt_v1_trap_float_store",
     }
 }
 

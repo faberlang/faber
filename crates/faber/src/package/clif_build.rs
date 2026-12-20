@@ -24,8 +24,10 @@ use radix::program::ir_cache::{
     HostMirCacheContext, ManagedCache, PackageInstanceId, STORE_V2_RELATIVE_ROOT, StoreFaultPolicy,
     V2HeadRoute,
 };
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,9 +48,26 @@ struct OwnedHostMirCacheContext {
     edition: String,
 }
 
+/// Summary of the most recent linked CLIF executable emitted by `cmd_build` on this thread.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClifBuildOutputSummary {
+    pub executable_path: PathBuf,
+    pub stem: String,
+    pub host_triple: String,
+    pub warning_count: usize,
+    pub error_count: usize,
+    pub has_diagnostics: bool,
+    pub is_package: bool,
+    /// Exact stderr text rendered for a warning-only build (with trailing newline), or `None`
+    /// when warning-free or not safely replayable.
+    pub rendered_warnings: Option<String>,
+}
+
 thread_local! {
-    static LAST_HOST_MIR_CACHE_HITS: std::cell::Cell<Option<u64>> =
-        const { std::cell::Cell::new(None) };
+    static LAST_HOST_MIR_CACHE_HITS: Cell<Option<u64>> = const { Cell::new(None) };
+    static LAST_CLIF_BUILD_OUTPUT: RefCell<Option<ClifBuildOutputSummary>> =
+        const { RefCell::new(None) };
 }
 
 /// Take the plain-host MIR cache hit count recorded by the most recent
@@ -56,6 +75,20 @@ thread_local! {
 #[doc(hidden)]
 pub fn take_last_host_mir_cache_hits() -> Option<u64> {
     LAST_HOST_MIR_CACHE_HITS.with(|cell| cell.replace(None))
+}
+
+/// Record the linked CLIF executable summary for the most recent `cmd_build` call on this thread.
+pub(super) fn set_last_clif_build_output_summary(summary: Option<ClifBuildOutputSummary>) {
+    LAST_CLIF_BUILD_OUTPUT.with(|cell| {
+        *cell.borrow_mut() = summary;
+    });
+}
+
+/// Take the linked CLIF executable summary recorded by the most recent `cmd_build` call on this
+/// thread (`None` when no CLIF link completed).
+#[doc(hidden)]
+pub fn take_last_clif_build_output_summary() -> Option<ClifBuildOutputSummary> {
+    LAST_CLIF_BUILD_OUTPUT.with(|cell| cell.borrow_mut().take())
 }
 
 impl OwnedHostMirCacheContext {
@@ -349,6 +382,153 @@ pub fn has_embedded_runtime() -> bool {
     host_clif_target_triple()
         .and_then(|host| embedded_runtime_for_host(PREBUILT_CLIF_RUNTIME, &host))
         .is_ok()
+}
+
+/// Return the canonical host triple and lowercase SHA-256 hex digest of the embedded
+/// `runtime/clif` archive bytes matching the current host.
+///
+/// # Errors
+///
+/// Returns `clif_runtime_archive_unavailable` when the current host is unsupported or this binary
+/// does not embed a matching `runtime/clif` archive.
+#[doc(hidden)]
+pub fn host_triple_and_runtime_digest() -> Result<(String, String), Diagnostic> {
+    let host = host_clif_target_triple()?;
+    let (_triple, bytes) = embedded_runtime_for_host(PREBUILT_CLIF_RUNTIME, &host)?;
+    Ok((host, handroll::sha256_hex(bytes)))
+}
+
+/// Return the host executable filename for `stem` (appending `.exe` on Windows MSVC when absent).
+///
+/// # Errors
+///
+/// Returns `clif_runtime_archive_unavailable` when the current host is unsupported.
+#[doc(hidden)]
+pub fn host_executable_file_name(stem: &str) -> Result<String, Diagnostic> {
+    let host = host_clif_target_triple()?;
+    Ok(executable_file_name(&host, stem))
+}
+
+/// Environment variables that can alter host C driver / linker selection or emitted native bytes.
+const LINKER_IDENTITY_ENV_VARS: &[&str] = &[
+    "FABER_CLIF_LINKER",
+    "SDKROOT",
+    "DEVELOPER_DIR",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "IPHONEOS_DEPLOYMENT_TARGET",
+    "LIBRARY_PATH",
+    "LD_LIBRARY_PATH",
+    "DYLD_LIBRARY_PATH",
+    "LIB",
+    "CL",
+    "LINK",
+];
+
+fn hash_len_prefixed(hasher: &mut handroll::Sha256, bytes: &[u8]) {
+    hasher.update(&(bytes.len() as u64).to_be_bytes());
+    hasher.update(bytes);
+}
+
+fn resolve_linker_executable_path(linker: &OsString) -> Result<PathBuf, Diagnostic> {
+    let as_path = Path::new(linker);
+    if as_path.components().count() > 1 || as_path.is_absolute() {
+        return fs::canonicalize(as_path).map_err(|error| {
+            issue(
+                format!(
+                    "cannot resolve configured linker '{}': {error}",
+                    as_path.display()
+                ),
+                "clif_link_failed",
+            )
+        });
+    }
+    let name = linker.to_string_lossy();
+    let path_env = std::env::var_os("PATH");
+    let Some(found) = crate::package::build_recipe::find_tool(&name, path_env.as_deref()) else {
+        return Err(issue(
+            format!("cannot locate linker '{name}' on PATH"),
+            "clif_link_failed",
+        ));
+    };
+    fs::canonicalize(&found).map_err(|error| {
+        issue(
+            format!("cannot resolve linker '{}': {error}", found.display()),
+            "clif_link_failed",
+        )
+    })
+}
+
+fn stream_file_sha256(path: &Path) -> Result<String, Diagnostic> {
+    let mut file = File::open(path).map_err(|error| {
+        issue(
+            format!(
+                "cannot open linker '{}' for hashing: {error}",
+                path.display()
+            ),
+            "clif_link_failed",
+        )
+    })?;
+    let mut hasher = handroll::Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buf).map_err(|error| {
+            issue(
+                format!(
+                    "cannot read linker '{}' for hashing: {error}",
+                    path.display()
+                ),
+                "clif_link_failed",
+            )
+        })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(hasher.finalize_hex())
+}
+
+/// Compute a deterministic SHA-256 identity binding the selected linker binary bytes, canonical
+/// path, platform link flags, host arch/OS, and linker-affecting environment variables.
+///
+/// # Errors
+///
+/// Returns `clif_link_failed` when the linker cannot be located or read for hashing (fail closed).
+#[doc(hidden)]
+pub fn linker_identity_digest(triple: &str) -> Result<String, Diagnostic> {
+    let linker = select_linker(triple);
+    let resolved_path = resolve_linker_executable_path(&linker)?;
+    let exe_sha256 = stream_file_sha256(&resolved_path)?;
+    let canonical_args = link_args_for_triple(
+        triple,
+        Path::new("<OBJ>"),
+        Path::new("<ARCHIVE>"),
+        Path::new("<EXE>"),
+    );
+
+    let mut hasher = handroll::Sha256::new();
+    hasher.update(b"faber.ir-cache.clif-linker-identity.v1\0");
+    hash_len_prefixed(&mut hasher, triple.as_bytes());
+    hash_len_prefixed(&mut hasher, std::env::consts::ARCH.as_bytes());
+    hash_len_prefixed(&mut hasher, std::env::consts::OS.as_bytes());
+    hash_len_prefixed(&mut hasher, linker.as_encoded_bytes());
+    hash_len_prefixed(&mut hasher, resolved_path.as_os_str().as_encoded_bytes());
+    hash_len_prefixed(&mut hasher, exe_sha256.as_bytes());
+    hasher.update(&(canonical_args.len() as u64).to_be_bytes());
+    for arg in &canonical_args {
+        hash_len_prefixed(&mut hasher, arg.as_encoded_bytes());
+    }
+    for var in LINKER_IDENTITY_ENV_VARS {
+        hash_len_prefixed(&mut hasher, var.as_bytes());
+        match std::env::var_os(var) {
+            Some(value) => {
+                hasher.update(&[1]);
+                hash_len_prefixed(&mut hasher, value.as_encoded_bytes());
+            }
+            None => hasher.update(&[0]),
+        }
+    }
+    Ok(hasher.finalize_hex())
 }
 
 /// Return the matching embedded `runtime/clif` archive staged in the shared cache.

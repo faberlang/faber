@@ -1,10 +1,12 @@
 //! Expansions that stay inside schema 1: narrow widths, overflow multiply, compares, converts.
 
 use super::{
-    Block, BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, carrier_ty, refuse,
-    zero_constant,
+    Block, BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, StoreTrapInfo, carrier_ty,
+    refuse, zero_constant,
 };
 use crate::aggregate::LoweredValue;
+use crate::layout::peel_aliases;
+use radix_hir::HirStoreSite;
 use radix_lir::{
     BitOp, BlockHint, BlockId, CmpOp, Constant, ConvertOp, Inst, IntOvfOp, Op, RoundingMode,
     SwitchCase, Term, TrapKind, Ty, ValId,
@@ -13,6 +15,7 @@ use radix_mir::{
     MirBinOp, MirBlockId, MirCallee, MirConstant, MirConversionFlavor, MirFunctionId, MirIntrinsic,
     MirOperand, MirPlace, MirRuntimeCall, MirSwitchCase,
 };
+use radix_types::{FloatPolicy, NumericWidth, Primitive, Type, TypeId};
 
 impl FnLowerer<'_> {
     pub(super) fn emit_tagged(&mut self, insts: &mut Vec<Inst>, ty: Ty, op: Op) -> ValId {
@@ -186,15 +189,27 @@ impl FnLowerer<'_> {
         val: ValId,
         info: ScalarInfo,
     ) {
-        let Some(cbits) = info.ty.int_bits() else {
+        self.emit_range_trap_with_store(cursor, completed, val, info, info, None);
+    }
+
+    pub(super) fn emit_range_trap_with_store(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        val: ValId,
+        val_info: ScalarInfo,
+        dst_info: ScalarInfo,
+        store_trap: Option<&StoreTrapInfo>,
+    ) {
+        let Some(cbits) = dst_info.ty.int_bits() else {
             return;
         };
-        if u32::from(info.bit_width) >= cbits {
+        if u32::from(dst_info.bit_width) >= cbits {
             return;
         }
-        let min = self.emit_const(&mut cursor.insts, width_min_constant(info));
-        let max = self.emit_const(&mut cursor.insts, width_max_constant(info));
-        let (lt_op, gt_op) = if info.is_signed_int() {
+        let min = self.emit_const(&mut cursor.insts, width_min_constant(dst_info));
+        let max = self.emit_const(&mut cursor.insts, width_max_constant(dst_info));
+        let (lt_op, gt_op) = if dst_info.is_signed_int() {
             (CmpOp::SLt, CmpOp::SGt)
         } else {
             (CmpOp::ULt, CmpOp::UGt)
@@ -202,7 +217,7 @@ impl FnLowerer<'_> {
         let below = self.emit_cmp(&mut cursor.insts, lt_op, val, min);
         let above = self.emit_cmp(&mut cursor.insts, gt_op, val, max);
         let out = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, below, above);
-        self.emit_trap_branch(cursor, completed, out, TrapKind::StoreOverflow);
+        self.emit_store_trap_branch(cursor, completed, out, val, val_info, store_trap);
     }
 
     pub(super) fn fit_extend(
@@ -261,13 +276,27 @@ impl FnLowerer<'_> {
         op_info: ScalarInfo,
         dst_info: ScalarInfo,
     ) -> ValId {
+        self.finish_scalar_to_dst_with_store(cursor, completed, val, op_info, dst_info, None)
+    }
+
+    pub(super) fn finish_scalar_to_dst_with_store(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        val: ValId,
+        op_info: ScalarInfo,
+        dst_info: ScalarInfo,
+        store_trap: Option<&StoreTrapInfo>,
+    ) -> ValId {
         if op_info.ty == dst_info.ty {
             if op_info.is_signed_int() != dst_info.is_signed_int() && op_info.ty.is_int() {
                 let zero = self.emit_const(&mut cursor.insts, zero_constant(op_info.ty));
                 let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, val, zero);
                 match dst_info.policy {
                     ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned => {
-                        self.emit_trap_branch(cursor, completed, neg, TrapKind::StoreOverflow);
+                        self.emit_store_trap_branch(
+                            cursor, completed, neg, val, op_info, store_trap,
+                        );
                     }
                     ScalarPolicy::SaturatingUnsigned => {
                         let clamped =
@@ -285,7 +314,9 @@ impl FnLowerer<'_> {
             }
             return match dst_info.policy {
                 ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned => {
-                    self.emit_range_trap(cursor, completed, val, dst_info);
+                    self.emit_range_trap_with_store(
+                        cursor, completed, val, op_info, dst_info, store_trap,
+                    );
                     self.canonicalize(&mut cursor.insts, val, dst_info)
                 }
                 ScalarPolicy::SaturatingSigned | ScalarPolicy::SaturatingUnsigned => {
@@ -317,7 +348,19 @@ impl FnLowerer<'_> {
                 let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, widened, zero);
                 match dst_info.policy {
                     ScalarPolicy::TrappingUnsigned => {
-                        self.emit_trap_branch(cursor, completed, neg, TrapKind::StoreOverflow);
+                        let widened_signed = ScalarInfo {
+                            ty: dst_info.ty,
+                            policy: ScalarPolicy::TrappingSigned,
+                            bit_width: op_info.bit_width,
+                        };
+                        self.emit_store_trap_branch(
+                            cursor,
+                            completed,
+                            neg,
+                            widened,
+                            widened_signed,
+                            store_trap,
+                        );
                     }
                     ScalarPolicy::SaturatingUnsigned => {
                         let clamped =
@@ -327,7 +370,7 @@ impl FnLowerer<'_> {
                     _ => {}
                 }
             }
-            return self.finish_scalar_to_dst(
+            return self.finish_scalar_to_dst_with_store(
                 cursor,
                 completed,
                 widened,
@@ -337,6 +380,7 @@ impl FnLowerer<'_> {
                     bit_width: dst_info.bit_width,
                 },
                 dst_info,
+                store_trap,
             );
         }
 
@@ -356,7 +400,7 @@ impl FnLowerer<'_> {
                     let above = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, val, hi_c);
                     self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, below, above)
                 };
-                self.emit_trap_branch(cursor, completed, oob, TrapKind::StoreOverflow);
+                self.emit_store_trap_branch(cursor, completed, oob, val, op_info, store_trap);
                 let narrowed =
                     self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, val, dst_info.ty);
                 self.canonicalize(&mut cursor.insts, narrowed, dst_info)
@@ -734,15 +778,47 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-convert", &self.name));
         };
         let (src, _) = self.lower_scalar_operand(arg, cursor, completed, Some(src_info))?;
+        let target_ty = conv.target_ty.semantic_id();
+        let store_trap = conv.store.as_ref().map(|site| StoreTrapInfo {
+            suffix: self.store_trap_suffix(site, target_ty, dst_info, true),
+            unsigned_slot: dst_info.is_unsigned(),
+        });
         let val = if !src_info.ty.is_float() && !dst_info.ty.is_float() {
-            self.finish_scalar_to_dst(cursor, completed, src, src_info, dst_info)
+            self.finish_scalar_to_dst_with_store(
+                cursor,
+                completed,
+                src,
+                src_info,
+                dst_info,
+                store_trap.as_ref(),
+            )
         } else {
             let val = self.emit_scalar_convert(&mut cursor.insts, src, src_info, dst_info, conv)?;
             if matches!(
                 dst_info.policy,
                 ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned
             ) {
-                self.emit_range_trap(cursor, completed, val, dst_info);
+                self.emit_range_trap_with_store(
+                    cursor,
+                    completed,
+                    val,
+                    dst_info,
+                    dst_info,
+                    store_trap.as_ref(),
+                );
+            } else if self.is_trapping_float_target(target_ty) {
+                let Some(site) = conv.store.as_ref() else {
+                    return Err(refuse("runtime-call-convert", &self.name));
+                };
+                let suffix = self.store_trap_suffix(site, target_ty, dst_info, false);
+                let (raw_val, raw_info) = if src_info.ty.is_float() {
+                    (src, src_info)
+                } else {
+                    (val, dst_info)
+                };
+                self.emit_trapping_float_store_check(
+                    cursor, completed, raw_val, raw_info, val, dst_info, &suffix,
+                );
             }
             val
         };
@@ -756,6 +832,86 @@ impl FnLowerer<'_> {
             )?;
         }
         Ok(())
+    }
+
+    fn store_target_marker(&self, target_ty: TypeId, dst_info: ScalarInfo) -> String {
+        let resolved = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
+        match self.types.get(resolved) {
+            Type::SizedNumeric(Primitive::Int | Primitive::Float, width)
+            | Type::ModularWord(width)
+            | Type::SaturatingWord(width)
+            | Type::PolicyFloat(_, width) => width.faber_marker().into_owned(),
+            Type::Primitive(Primitive::Int) => NumericWidth::I64.faber_marker().into_owned(),
+            Type::Primitive(Primitive::Float) => NumericWidth::F64.faber_marker().into_owned(),
+            _ => match dst_info.ty {
+                Ty::F32 => NumericWidth::F32.faber_marker().into_owned(),
+                Ty::F64 => NumericWidth::F64.faber_marker().into_owned(),
+                _ if dst_info.is_unsigned() => NumericWidth::UnsignedBits(dst_info.bit_width)
+                    .faber_marker()
+                    .into_owned(),
+                _ => NumericWidth::SignedBits(dst_info.bit_width)
+                    .faber_marker()
+                    .into_owned(),
+            },
+        }
+    }
+
+    fn store_trap_suffix(
+        &self,
+        site: &HirStoreSite,
+        target_ty: TypeId,
+        dst_info: ScalarInfo,
+        integer_overflow: bool,
+    ) -> String {
+        let slot = site
+            .slot
+            .and_then(|sym| self.interner.map(|interner| interner.resolve(sym)));
+        let ty_marker = self.store_target_marker(target_ty, dst_info);
+        let mut suffix = radix_mir::store_trap::store_trap_suffix(site, slot, &ty_marker, false);
+        if integer_overflow {
+            suffix.push_str(" (integer overflow)");
+        }
+        suffix
+    }
+
+    fn is_trapping_float_target(&self, target_ty: TypeId) -> bool {
+        let resolved = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
+        matches!(
+            self.types.get(resolved),
+            Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32 | NumericWidth::F64)
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_trapping_float_store_check(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        raw_val: ValId,
+        raw_info: ScalarInfo,
+        stored_val: ValId,
+        stored_info: ScalarInfo,
+        suffix: &str,
+    ) {
+        let (pos_inf, neg_inf) = if stored_info.ty == Ty::F32 {
+            (
+                Constant::F32(f32::INFINITY),
+                Constant::F32(f32::NEG_INFINITY),
+            )
+        } else {
+            (
+                Constant::F64(f64::INFINITY),
+                Constant::F64(f64::NEG_INFINITY),
+            )
+        };
+        let pos_inf_val = self.emit_const(&mut cursor.insts, pos_inf);
+        let neg_inf_val = self.emit_const(&mut cursor.insts, neg_inf);
+        let is_pos_inf = self.emit_cmp(&mut cursor.insts, CmpOp::FEq, stored_val, pos_inf_val);
+        let is_neg_inf = self.emit_cmp(&mut cursor.insts, CmpOp::FEq, stored_val, neg_inf_val);
+        let is_nan = self.emit_cmp(&mut cursor.insts, CmpOp::FNe, stored_val, stored_val);
+        let is_inf = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, is_pos_inf, is_neg_inf);
+        let failed = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, is_inf, is_nan);
+        self.emit_float_store_trap_branch(cursor, completed, failed, raw_val, raw_info, suffix);
     }
 
     fn emit_scalar_convert(

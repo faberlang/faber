@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Smoke-test real ISA object generation from a schema-1 LIR document."""
+"""Smoke- and native-entry-test real ISA object generation from schema-1 LIR documents."""
 
 import json
 import os
 from pathlib import Path
+import platform
+import shutil
 import subprocess
 import tempfile
 
@@ -12,9 +14,100 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = Path(os.environ.get("ISA", ROOT / "target" / "faber-emit-isa"))
 FIXTURE = ROOT / "tests" / "fixtures" / "add-checked.lir"
 
+ENTRY_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
-def run(*args, expected=0):
-    result = subprocess.run(args, input=FIXTURE.read_bytes(), capture_output=True, timeout=30)
+extern int32_t __faber_program_entry_v1(void *arena);
+
+static void *g_expected_arena = NULL;
+static char g_tok_true[256];
+static char g_tok_false[256];
+static char g_tok_none[256];
+static char g_tok_tuple[256];
+static int64_t g_len_true = -1;
+static int64_t g_len_false = -1;
+static int64_t g_len_none = -1;
+static int64_t g_len_tuple = -1;
+static int g_tokens_installed = 0;
+
+static void copy_tok(char *dst, size_t cap, int64_t *out_len, const uint8_t *ptr, int64_t len) {
+    *out_len = len;
+    if (len == 0) {
+        if (ptr != NULL) {
+            fprintf(stderr, "harness: expected null pointer for empty token\n");
+            exit(91);
+        }
+        dst[0] = '\0';
+        return;
+    }
+    if (len < 0 || (size_t)len >= cap || ptr == NULL) {
+        fprintf(stderr, "harness: invalid token slice len=%lld ptr=%p\n", (long long)len, (void *)ptr);
+        exit(92);
+    }
+    memcpy(dst, ptr, (size_t)len);
+    dst[len] = '\0';
+}
+
+void __faber_clif_v1_set_display_tokens(
+    void *arena,
+    const uint8_t *t_ptr, int64_t t_len,
+    const uint8_t *f_ptr, int64_t f_len,
+    const uint8_t *n_ptr, int64_t n_len,
+    const uint8_t *u_ptr, int64_t u_len
+) {
+    if (arena != g_expected_arena) {
+        fprintf(stderr, "harness: set_display_tokens arena mismatch\n");
+        exit(90);
+    }
+    copy_tok(g_tok_true, sizeof(g_tok_true), &g_len_true, t_ptr, t_len);
+    copy_tok(g_tok_false, sizeof(g_tok_false), &g_len_false, f_ptr, f_len);
+    copy_tok(g_tok_none, sizeof(g_tok_none), &g_len_none, n_ptr, n_len);
+    copy_tok(g_tok_tuple, sizeof(g_tok_tuple), &g_len_tuple, u_ptr, u_len);
+    g_tokens_installed = 1;
+}
+
+void __faber_clif_v1_trap(void *arena, const uint8_t *msg, int64_t len) {
+    if (arena != g_expected_arena) {
+        fprintf(stderr, "harness: trap arena mismatch\n");
+        exit(93);
+    }
+    if (g_tokens_installed) {
+        printf("tokens=%s|%s|%s|%s\n", g_tok_true, g_tok_false, g_tok_none, g_tok_tuple);
+        fflush(stdout);
+    }
+    if (msg != NULL && len > 0) {
+        fprintf(stderr, "error: ");
+        fwrite(msg, 1, (size_t)len, stderr);
+        fprintf(stderr, "\n");
+    }
+    fflush(stderr);
+    exit(70);
+}
+
+int main(int argc, char **argv) {
+    uintptr_t arena_val = 42;
+    if (argc > 1) {
+        arena_val = (uintptr_t)strtoull(argv[1], NULL, 10);
+    }
+    g_expected_arena = (void *)arena_val;
+    int32_t status = __faber_program_entry_v1(g_expected_arena);
+    if (!g_tokens_installed) {
+        fprintf(stderr, "harness: display tokens were not installed\n");
+        return 94;
+    }
+    printf("tokens=%s|%s|%s|%s\n", g_tok_true, g_tok_false, g_tok_none, g_tok_tuple);
+    fflush(stdout);
+    return status;
+}
+"""
+
+
+def run(*args, input_bytes=None, expected=0):
+    payload = FIXTURE.read_bytes() if input_bytes is None else input_bytes
+    result = subprocess.run(args, input=payload, capture_output=True, timeout=30)
     assert result.returncode == expected, (
         args,
         result.returncode,
@@ -22,6 +115,311 @@ def run(*args, expected=0):
         result.stderr.decode(errors="replace"),
     )
     return result
+
+
+def lir_main(name, params_sig, block_params, ret_spec, body="", extra_fns="", extra_entries=""):
+    return (
+        f"+++ sexp lir\n"
+        f'(lir (schema 1) (name "{name}")\n'
+        f'  (entries (entry main "main" fn0){extra_entries})\n'
+        f"  (functions\n"
+        f'    (fn fn0 "main" (sig (cc fast) (params{params_sig}) (rets{ret_spec}))\n'
+        f"      (block bb0{block_params}\n"
+        f"{body}"
+        f"      ))\n"
+        f"{extra_fns}"
+        f"  ))\n"
+    ).encode()
+
+
+def parse_nm(tool, obj_path):
+    out = subprocess.check_output([tool, str(obj_path)], text=True, timeout=30)
+    syms = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            syms[parts[1]] = parts[0]
+        elif len(parts) >= 3:
+            syms[parts[2]] = parts[1]
+    return syms
+
+
+def check_entry_symbols(obj_path, arch, expect_trap_ref, expect_user_main_mangled=False):
+    nm_tool = shutil.which("llvm-nm") or shutil.which("nm")
+    assert nm_tool is not None, "missing llvm-nm / nm"
+    syms = parse_nm(nm_tool, obj_path)
+    if arch == "aarch64-apple-darwin":
+        assert "_main" not in syms, f"Mach-O object must not define _main: {syms}"
+        assert "main" not in syms, f"Mach-O object must not define main: {syms}"
+        assert syms.get("___faber_program_entry_v1") == "T", syms
+        assert syms.get("___faber_entry_body") == "t", syms
+        assert syms.get("___faber_clif_v1_set_display_tokens") == "U", syms
+        if expect_trap_ref:
+            assert syms.get("___faber_clif_v1_trap") == "U", syms
+        if expect_user_main_mangled:
+            assert syms.get("_faber_user_main") == "T", syms
+    else:
+        assert "main" not in syms, f"ELF64 object must not define main: {syms}"
+        assert syms.get("__faber_program_entry_v1") == "T", syms
+        assert syms.get("__faber_entry_body") == "t", syms
+        assert syms.get("__faber_clif_v1_set_display_tokens") == "U", syms
+        if expect_trap_ref:
+            assert syms.get("__faber_clif_v1_trap") == "U", syms
+        if expect_user_main_mangled:
+            assert syms.get("faber_user_main") == "T", syms
+
+    objdump = shutil.which("llvm-objdump")
+    if objdump is not None:
+        dis = subprocess.check_output([objdump, "-dr", str(obj_path)], text=True, timeout=30)
+        if arch == "aarch64-apple-darwin":
+            assert "ARM64_RELOC_BRANCH26\t___faber_clif_v1_set_display_tokens" in dis, dis
+            assert "ARM64_RELOC_BRANCH26\t___faber_entry_body" in dis, dis
+            if expect_trap_ref:
+                assert "ARM64_RELOC_BRANCH26\t___faber_clif_v1_trap" in dis, dis
+        else:
+            assert "R_X86_64_PLT32\t__faber_clif_v1_set_display_tokens-0x4" in dis, dis
+            assert "R_X86_64_PLT32\t__faber_entry_body-0x4" in dis, dis
+            if expect_trap_ref:
+                assert "R_X86_64_PLT32\t__faber_clif_v1_trap-0x4" in dis, dis
+                assert "cmpq\t$0xff, %rax" in dis, dis
+                assert "ja\t" in dis, dis
+                assert "ud2" in dis, dis
+
+
+def test_entry_contracts(tmpdir):
+    nm_tool = shutil.which("llvm-nm") or shutil.which("nm")
+    cases = [
+        ("void_no_arena", lir_main("void_no_arena", "", "", "", "        (ret)\n"), False, 0, None, []),
+        ("void_arena", lir_main("void_arena", " ptr", " (params (v0 ptr))", "", "        (ret)\n"), False, 0, None, []),
+        (
+            "exit_i64_0",
+            lir_main(
+                "exit_i64_0",
+                " ptr",
+                " (params (v0 ptr))",
+                " i64",
+                "        (inst (res (v1 i64)) (const (i64 +0)))\n        (ret v1)\n",
+            ),
+            True,
+            0,
+            None,
+            [],
+        ),
+        (
+            "exit_i64_42",
+            lir_main(
+                "exit_i64_42",
+                " ptr",
+                " (params (v0 ptr))",
+                " i64",
+                "        (inst (res (v1 i64)) (const (i64 +42)))\n        (ret v1)\n",
+            ),
+            True,
+            42,
+            None,
+            [],
+        ),
+        (
+            "exit_i64_255",
+            lir_main(
+                "exit_i64_255",
+                " ptr",
+                " (params (v0 ptr))",
+                " i64",
+                "        (inst (res (v1 i64)) (const (i64 +255)))\n        (ret v1)\n",
+            ),
+            True,
+            255,
+            None,
+            [],
+        ),
+        (
+            "exit_i64_neg1",
+            lir_main(
+                "exit_i64_neg1",
+                " ptr",
+                " (params (v0 ptr))",
+                " i64",
+                "        (inst (res (v1 i64)) (const (i64 -1)))\n        (ret v1)\n",
+            ),
+            True,
+            70,
+            "error: main exit code outside 0..255",
+            [],
+        ),
+        (
+            "exit_i64_256",
+            lir_main(
+                "exit_i64_256",
+                " ptr",
+                " (params (v0 ptr))",
+                " i64",
+                "        (inst (res (v1 i64)) (const (i64 +256)))\n        (ret v1)\n",
+            ),
+            True,
+            70,
+            "error: main exit code outside 0..255",
+            [],
+        ),
+        (
+            "exit_i32_42",
+            lir_main(
+                "exit_i32_42",
+                " ptr",
+                " (params (v0 ptr))",
+                " i32",
+                "        (inst (res (v1 i32)) (const (i32 +42)))\n        (ret v1)\n",
+            ),
+            True,
+            42,
+            None,
+            [],
+        ),
+        (
+            "exit_i32_neg1",
+            lir_main(
+                "exit_i32_neg1",
+                " ptr",
+                " (params (v0 ptr))",
+                " i32",
+                "        (inst (res (v1 i32)) (const (i32 -1)))\n        (ret v1)\n",
+            ),
+            True,
+            70,
+            "error: main exit code outside 0..255",
+            [],
+        ),
+        (
+            "exit_i32_256",
+            lir_main(
+                "exit_i32_256",
+                " ptr",
+                " (params (v0 ptr))",
+                " i32",
+                "        (inst (res (v1 i32)) (const (i32 +256)))\n        (ret v1)\n",
+            ),
+            True,
+            70,
+            "error: main exit code outside 0..255",
+            [],
+        ),
+        (
+            "arena_threaded_to_body",
+            lir_main(
+                "arena_threaded_to_body",
+                " ptr",
+                " (params (v0 ptr))",
+                " i64",
+                "        (inst (res (v1 i64)) (convert bitcast v0 i64))\n        (ret v1)\n",
+            ),
+            True,
+            73,
+            None,
+            [],
+        ),
+        (
+            "user_export_named_main",
+            lir_main(
+                "user_export_named_main",
+                "",
+                "",
+                "",
+                "        (ret)\n",
+                extra_fns='    (fn fn1 "main" (sig (cc fast) (params) (rets i32))\n      (block bb0\n        (inst (res (v0 i32)) (const (i32 +7)))\n        (ret v0)))\n',
+                extra_entries=' (entry export "main" fn1)',
+            ),
+            False,
+            0,
+            None,
+            [],
+        ),
+    ]
+
+    token_cases = [
+        ("default_en", [], "true|false|none|tuple"),
+        (
+            "latin",
+            ["--token-true", "verum", "--token-false", "falsum", "--token-none", "nihil", "--token-tuple", "iuncta"],
+            "verum|falsum|nihil|iuncta",
+        ),
+        (
+            "utf8_ja",
+            ["--token-true", "真", "--token-false", "仮", "--token-none", "無", "--token-tuple", "組"],
+            "真|仮|無|組",
+        ),
+        (
+            "empty_token",
+            ["--token-true", "", "--token-false", "f", "--token-none", "n", "--token-tuple", "t"],
+            "|f|n|t",
+        ),
+    ]
+
+    host_arch = None
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        host_arch = "aarch64-apple-darwin"
+    elif platform.system() == "Linux" and platform.machine() in ("x86_64", "amd64"):
+        host_arch = "x86_64-unknown-linux-gnu"
+    can_run_native = host_arch is not None and shutil.which("cc") is not None
+    harness_obj = None
+    if can_run_native:
+        harness_c = tmpdir / "entry_harness.c"
+        harness_c.write_text(ENTRY_HARNESS_C)
+        harness_obj = tmpdir / "entry_harness.o"
+        subprocess.run(["cc", "-c", "-O2", "-o", str(harness_obj), str(harness_c)], check=True, timeout=30)
+
+    for arch in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+        for opt in ("none", "basic"):
+            for name, payload, has_ret, expected_rc, expected_err, extra_flags in cases:
+                res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, *extra_flags, input_bytes=payload)
+                obj_path = tmpdir / f"{name}-{arch}-{opt}.o"
+                obj_path.write_bytes(res.stdout)
+                check_entry_symbols(
+                    obj_path,
+                    arch,
+                    expect_trap_ref=has_ret,
+                    expect_user_main_mangled=(name == "user_export_named_main"),
+                )
+                if can_run_native and arch == host_arch:
+                    exe_path = tmpdir / f"{name}-{opt}"
+                    subprocess.run(["cc", "-o", str(exe_path), str(obj_path), str(harness_obj)], check=True, timeout=30)
+                    arena_arg = "73" if name == "arena_threaded_to_body" else "42"
+                    proc = subprocess.run([str(exe_path), arena_arg], capture_output=True, text=True, timeout=30)
+                    assert proc.returncode == expected_rc, (name, opt, proc.returncode, proc.stdout, proc.stderr)
+                    assert "tokens=true|false|none|tuple" in proc.stdout, (name, opt, proc.stdout)
+                    if expected_err is not None:
+                        assert proc.stderr.strip() == expected_err, (name, opt, proc.stderr)
+                    else:
+                        assert proc.stderr == "", (name, opt, proc.stderr)
+
+            for tok_name, tok_flags, expected_tokens in token_cases:
+                payload = lir_main(
+                    "tok_test",
+                    " ptr",
+                    " (params (v0 ptr))",
+                    " i64",
+                    "        (inst (res (v1 i64)) (const (i64 +19)))\n        (ret v1)\n",
+                )
+                res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, *tok_flags, input_bytes=payload)
+                obj_path = tmpdir / f"tok-{tok_name}-{arch}-{opt}.o"
+                obj_path.write_bytes(res.stdout)
+                check_entry_symbols(obj_path, arch, expect_trap_ref=True)
+                if can_run_native and arch == host_arch:
+                    exe_path = tmpdir / f"tok-{tok_name}-{opt}"
+                    subprocess.run(["cc", "-o", str(exe_path), str(obj_path), str(harness_obj)], check=True, timeout=30)
+                    proc = subprocess.run([str(exe_path), "42"], capture_output=True, text=True, timeout=30)
+                    assert proc.returncode == 19, (tok_name, opt, proc.returncode, proc.stdout, proc.stderr)
+                    assert proc.stdout.strip() == f"tokens={expected_tokens}", (tok_name, opt, proc.stdout)
+                    assert proc.stderr == "", (tok_name, opt, proc.stderr)
+
+    # Confirm non-main export fixture keeps its export symbol and does not synthesize the adapter.
+    for arch, exp_sym in [("aarch64-apple-darwin", "_add_checked"), ("x86_64-unknown-linux-gnu", "add_checked")]:
+        res = run(str(PLUGIN), "emit", "--arch", arch)
+        obj_path = tmpdir / f"add-checked-syms-{arch}.o"
+        obj_path.write_bytes(res.stdout)
+        syms = parse_nm(nm_tool, obj_path)
+        assert syms.get(exp_sym) == "T", syms
+        assert "main" not in syms and "_main" not in syms, syms
+        assert "__faber_program_entry_v1" not in syms and "___faber_program_entry_v1" not in syms, syms
 
 
 def main():
@@ -41,9 +439,14 @@ def main():
         ("unsupported-const-f64", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets f64)) (block bb0 (inst (res (v0 f64)) (const (f64 1.0))) (ret v0)))))', "unsupported const type: f64"),
         ("unsupported-term-switch", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (switch v0 (cases (1 (bb1))) (bb1))) (block bb1 (inst (res (v1 i32)) (const (i32 +0))) (ret v1)))))', "switch"),
         ("unsupported-data", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "data"),
+        ("unsupported-data-section", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', ".isr_vector"),
         ("unsupported-imports", b'(lir (schema 1) (name "n") (imports (import imp0 "ext" (sig (cc c) (params) (rets)))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "imports"),
         ("unsupported-cmp-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets i8)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 i8)) (cmp feq v0 v1)) (ret v2)))))', "float cmp"),
         ("unsupported-convert-sitofp", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets f64)) (block bb0 (params (v0 i32)) (inst (res (v1 f64)) (convert sitofp v0 f64)) (ret v1)))))', "sitofp"),
+        ("invalid-fn-section", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section "bad section") (block bb0 (ret)))))', "invalid linker section name"),
+        ("duplicate-main", b'(lir (schema 1) (name "n") (entries (entry main "a" fn0) (entry main "b" fn0)) (functions (fn fn0 "m" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "multiple main entries"),
+        ("bad-main-param", b'(lir (schema 1) (name "n") (entries (entry main "main" fn0)) (functions (fn fn0 "m" (sig (cc fast) (params i64) (rets)) (block bb0 (params (v0 i64)) (ret)))))', "unsupported main entry parameter"),
+        ("bad-main-ret", b'(lir (schema 1) (name "n") (entries (entry main "main" fn0)) (functions (fn fn0 "m" (sig (cc fast) (params) (rets i8)) (block bb0 (inst (res (v0 i8)) (const (i8 +0))) (ret v0)))))', "unsupported main entry return type"),
     ]
     for case_name, payload, needle in refusal_cases:
         refused = subprocess.run(
@@ -56,6 +459,69 @@ def main():
         refusal = json.loads(refused.stderr)
         assert refusal["issue"] == "isa_unsupported_lir", (case_name, refusal)
         assert needle in refusal["message"], (case_name, needle, refusal["message"])
+
+    # Authored (section ".ramfunc") on add-checked.lir must never silently drop placement
+    # (docs/design/lir-wire-v1.md §6.1 / #816 / #902).
+    baseline_bytes = FIXTURE.read_bytes()
+    sig_marker = b"(sig (cc fast) (params ptr i64 i64) (rets i64 i32))"
+    assert baseline_bytes.count(sig_marker) == 1, "fixture missing unique signature line"
+    sectioned_bytes = baseline_bytes.replace(
+        sig_marker,
+        sig_marker + b'\n      (section ".ramfunc")',
+        1,
+    )
+    data_section_payload = b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))'
+    for arch, magic, text_marker in [
+        ("aarch64-apple-darwin", b"\xcf\xfa\xed\xfe", b"__text"),
+        ("x86_64-unknown-linux-gnu", b"\x7fELF", b".text"),
+    ]:
+        for opt_mode in ["none", "basic"]:
+            base_res = subprocess.run(
+                [str(PLUGIN), "emit", "--arch", arch, "--opt", opt_mode],
+                input=baseline_bytes,
+                capture_output=True,
+                timeout=30,
+            )
+            assert base_res.returncode == 0, (arch, opt_mode, base_res.stderr.decode(errors="replace"))
+            assert base_res.stdout.startswith(magic), (arch, opt_mode, base_res.stdout[:16])
+            assert text_marker in base_res.stdout, (arch, opt_mode, text_marker)
+
+            sec_res = subprocess.run(
+                [str(PLUGIN), "emit", "--arch", arch, "--opt", opt_mode],
+                input=sectioned_bytes,
+                capture_output=True,
+                timeout=30,
+            )
+            assert sec_res.stdout != base_res.stdout, (arch, opt_mode, "authored section was silently dropped")
+            assert sec_res.returncode == 2 and not sec_res.stdout, (
+                arch,
+                opt_mode,
+                sec_res.returncode,
+                len(sec_res.stdout),
+                sec_res.stderr.decode(errors="replace"),
+            )
+            refusal = json.loads(sec_res.stderr)
+            assert refusal["kind"] == "refusal", (arch, opt_mode, refusal)
+            assert refusal["issue"] == "isa_unsupported_lir", (arch, opt_mode, refusal)
+            assert "fn0" in refusal["message"] and ".ramfunc" in refusal["message"], (arch, opt_mode, refusal)
+
+            dsec_res = subprocess.run(
+                [str(PLUGIN), "emit", "--arch", arch, "--opt", opt_mode],
+                input=data_section_payload,
+                capture_output=True,
+                timeout=30,
+            )
+            assert dsec_res.returncode == 2 and not dsec_res.stdout, (
+                arch,
+                opt_mode,
+                dsec_res.returncode,
+                len(dsec_res.stdout),
+                dsec_res.stderr.decode(errors="replace"),
+            )
+            drefusal = json.loads(dsec_res.stderr)
+            assert drefusal["kind"] == "refusal", (arch, opt_mode, drefusal)
+            assert drefusal["issue"] == "isa_unsupported_lir", (arch, opt_mode, drefusal)
+            assert "data0" in drefusal["message"] and ".isr_vector" in drefusal["message"], (arch, opt_mode, drefusal)
 
     with tempfile.TemporaryDirectory() as tmp:
         tmpdir = Path(tmp)
@@ -72,7 +538,9 @@ def main():
         assert macho.stdout.startswith(b"\xcf\xfa\xed\xfe"), macho.stdout[:16]
         assert b"__text" in macho.stdout, "Mach-O object has no __text section"
 
-    print("PASS ISA object generation (x86-64 ELF + AArch64 Mach-O)")
+        test_entry_contracts(tmpdir)
+
+    print("PASS ISA object generation + entry adapter contracts (x86-64 ELF + AArch64 Mach-O)")
 
 
 if __name__ == "__main__":
