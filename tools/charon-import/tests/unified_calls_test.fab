@@ -198,12 +198,20 @@ fn main_run() → void ⇥ string {
         let string bt_llbc ← "fixtures/charon/unified_calls/btree_ops.llbc.json"
         let string hb_llbc ← "fixtures/charon/unified_calls/hash_box_ops.llbc.json"
         let string fm_llbc ← "fixtures/charon/unified_calls/float_mem_ops.llbc.json"
+        let string si_llbc ← "fixtures/charon/unified_calls/str_iter_ops.llbc.json"
         expect_translate_ok(bin, ["--input", bt_llbc, "--root", "charon_unified_calls_fixture::btree_map_ops", "--profile", "unified"], fs.join([work_dir, "btree_map_ops"]), "btree_map_ops")
         expect_translate_ok(bin, ["--input", bt_llbc, "--root", "charon_unified_calls_fixture::btree_set_ops", "--profile", "unified"], fs.join([work_dir, "btree_set_ops"]), "btree_set_ops")
         expect_translate_ok(bin, ["--input", hb_llbc, "--root", "charon_unified_calls_fixture::hash_ops", "--profile", "unified"], fs.join([work_dir, "hash_ops"]), "hash_ops")
         expect_translate_ok(bin, ["--input", hb_llbc, "--root", "charon_unified_calls_fixture::box_ops", "--profile", "unified"], fs.join([work_dir, "box_ops"]), "box_ops")
         expect_translate_ok(bin, ["--input", fm_llbc, "--root", "charon_unified_calls_fixture::float_bit_ops", "--profile", "unified"], fs.join([work_dir, "float_bit_ops"]), "float_bit_ops")
         expect_translate_ok(bin, ["--input", fm_llbc, "--root", "charon_unified_calls_fixture::mem_ops", "--profile", "unified"], fs.join([work_dir, "mem_ops"]), "mem_ops")
+        expect_translate_ok(bin, ["--input", si_llbc, "--root", "charon_unified_calls_fixture::str_iter_ops", "--profile", "unified"], fs.join([work_dir, "str_iter_ops"]), "str_iter_ops")
+
+        let string si_src ← fs.read_file(fs.join([work_dir, "str_iter_ops", "src", "generated.fab"])) ⊥ ""
+        require_true(si_src.contains("fn ci_str_chars("), "str_iter_ops emits ci_str_chars helper")
+        require_true(si_src.contains("fn ci_str_bytes("), "str_iter_ops emits ci_str_bytes helper")
+        require_true(¬ si_src.contains(".chars()"), "str_iter_ops avoids nonexistent string.chars()")
+        require_true(¬ si_src.contains(".bytes()"), "str_iter_ops avoids nonexistent string.bytes()")
 
         let string bm_src ← fs.read_file(fs.join([work_dir, "btree_map_ops", "src", "generated.fab"])) ⊥ ""
         require_true(bm_src.contains("bm.put("), "btree_map_ops uses map.put")

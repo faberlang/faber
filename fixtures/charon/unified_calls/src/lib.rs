@@ -55,3 +55,8 @@ pub fn mem_ops(a: &mut i32, b: &mut i32) -> (i32, i32) {
     core::mem::swap(a, b);
     (old, taken)
 }
+
+pub fn str_iter_ops(s: &str) {
+    let _ = s.chars();
+    let _ = s.bytes();
+}

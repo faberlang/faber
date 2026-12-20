@@ -765,7 +765,7 @@ fn lower_string_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "bytes" and args.length() ≽ 1 {
-        return ok_alias_outcome("§.bytes()"(args[0]))
+        return CallOutcome { handled ← true, ok ← true, lines ← [], helpers_needed ← ["str_helpers"], set_alias ← true, alias_expr ← "ci_str_bytes(§)"(args[0]), set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
     }
 
     if op ≡ "eq" and args.length() ≽ 2 {
@@ -1343,9 +1343,47 @@ fn emit_needed_runtime_helpers(map<string, bool> needed) → list<string> {
     }
 
     if needed.get("str_helpers") ⁇ false {
+        out.append("fn ci_str_bytes(string s) → list<u8> {")
+        out.append("    let list<b8> bs ↤ s")
+        out.append("    mut list<u8> out ← []")
+        out.append("    for from bs let elem {")
+        out.append("        out.append(elem ↦ u8)")
+        out.append("    }")
+        out.append("    return out")
+        out.append("}")
         out.append("fn ci_str_chars(string s) → list<u32> {")
+        out.append("    let list<b8> bs ↤ s")
+        out.append("    let int n ← bs.length()")
         out.append("    mut list<u32> out ← []")
-        out.append("    for from s.chars() let ch { out.append((ch ↦ u32)) }")
+        out.append("    mut int i ← 0")
+        out.append("    for ∞ while i ≺ n {")
+        out.append("        let int b0 ↤ bs[i] ↦ u8")
+        out.append("        if b0 ≺ 0x80 {")
+        out.append("            out.append(b0 ↦ wrapping<u32>)")
+        out.append("            i ← i + 1")
+        out.append("        }")
+        out.append("        elif b0 ≺ 0xe0 and i + 1 ≺ n {")
+        out.append("            let int b1 ↤ bs[i + 1] ↦ u8")
+        out.append("            out.append(((b0 % 32) * 64 + (b1 % 64)) ↦ wrapping<u32>)")
+        out.append("            i ← i + 2")
+        out.append("        }")
+        out.append("        elif b0 ≺ 0xf0 and i + 2 ≺ n {")
+        out.append("            let int b1 ↤ bs[i + 1] ↦ u8")
+        out.append("            let int b2 ↤ bs[i + 2] ↦ u8")
+        out.append("            out.append(((b0 % 16) * 4096 + (b1 % 64) * 64 + (b2 % 64)) ↦ wrapping<u32>)")
+        out.append("            i ← i + 3")
+        out.append("        }")
+        out.append("        elif i + 3 ≺ n {")
+        out.append("            let int b1 ↤ bs[i + 1] ↦ u8")
+        out.append("            let int b2 ↤ bs[i + 2] ↦ u8")
+        out.append("            let int b3 ↤ bs[i + 3] ↦ u8")
+        out.append("            out.append(((b0 % 8) * 262144 + (b1 % 64) * 4096 + (b2 % 64) * 64 + (b3 % 64)) ↦ wrapping<u32>)")
+        out.append("            i ← i + 4")
+        out.append("        }")
+        out.append("        else {")
+        out.append("            i ← i + 1")
+        out.append("        }")
+        out.append("    }")
         out.append("    return out")
         out.append("}")
     }
