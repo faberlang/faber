@@ -32,11 +32,15 @@ use crate::ir_cache::{
     DeclarationSummary, FrontendSkipBaseline, FrontendSkipLibraryFacts, FrontendSkipMissReason,
     FrontendSkipModuleEvidence, ImportContractCaptureContext, ModuleArtifactRecord,
     ModuleRouteFacts, NormaIdentity, ObservedImport, PackageCheckSummary, PackageInputFingerprint,
-    PackageInstanceId, PersistedProviderBinding, ResolvedImportContract, RouteModuleOrigin,
-    Sha256Hex, TransportReuseEvidence, check_evidence_eligible, check_import_contract_eligible,
-    check_package_routes_for_non_device_skip, check_summary_eligible_for_non_device_skip,
-    compute_non_device_semantic_digest, has_hir_comptime_or_kernel, has_hir_param_defaults,
-    logical_module_id_for_source, summary_has_generic_or_default,
+    PackageInstanceId, PackageTemplateDeps, PersistedProviderBinding, ResolvedImportContract,
+    RouteModuleOrigin, Sha256Hex, TemplateReuseVerdict, TransportReuseEvidence,
+    check_evidence_eligible, check_evidence_eligible_with_template_deps,
+    check_import_contract_eligible, check_package_routes_for_non_device_skip,
+    check_package_routes_for_non_device_skip_with_template_deps,
+    check_summary_eligible_for_non_device_skip, compute_non_device_semantic_digest,
+    compute_non_device_semantic_digest_with_template_deps, evaluate_package_template_reuse,
+    has_hir_comptime_or_kernel, has_hir_param_defaults, logical_module_id_for_source,
+    project_template_deps_for_incremental, summary_has_generic_or_default,
     validate_external_inputs_unchanged,
 };
 use crate::library::{
@@ -115,6 +119,8 @@ pub struct IncrementalPackageProgram {
     pub fresh_evidence: BTreeMap<PathBuf, FrontendSkipModuleEvidence>,
     /// Verified library route facts and summaries for publishing the new generation.
     pub library_facts: FrontendSkipLibraryFacts,
+    /// Updated G2 template/field-walk/default dependency snapshot when active (`#346`, `#602`).
+    pub template_deps: Option<PackageTemplateDeps>,
 }
 
 /// Outcome of attempting summary-backed incremental package analysis.
@@ -213,6 +219,71 @@ pub fn analyze_package_capturing_frontend_skip(
         Some((root_package, &mut captured)),
     )?;
     Ok((program, library_cache, captured))
+}
+
+/// Analyze a package capturing both `#339` frontend-skip evidence (admitting G2-tracked local
+/// generics/defaults/field-walks when clean) and a complete `#346` [`PackageTemplateDeps`]
+/// snapshot (`#602`).
+///
+/// Fails closed: if `PackageTemplateDeps` capture fails or records any conservative miss reason
+/// (such as an unavailable template body, unresolved helper callee, indirect template reference, or
+/// computed struct key), `frontend_skip` is cleared to `None` while the returned
+/// `Option<PackageTemplateDeps>` still carries the miss snapshot so exact-hit lookups also take
+/// the cold path cleanly.
+///
+/// # Errors
+///
+/// Returns the exact same diagnostics as [`super::analyze_package_retaining_library_cache`].
+pub fn analyze_package_capturing_frontend_skip_and_template_deps(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+    root_package: &PackageInstanceId,
+    policy_digest: Option<Sha256Hex>,
+) -> Result<
+    (
+        AnalyzedProgram,
+        LibraryInterfaceCache,
+        Option<CapturedFrontendSkipPackage>,
+        Option<PackageTemplateDeps>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let mut captured: Option<CapturedFrontendSkipPackage> = None;
+    let config = effective_package_config(config, input, seams.locale_loader)?;
+    let mut spec = crate::discovery::discover_package(input).map_err(|diag| vec![*diag])?;
+    apply_import_base_override(&config, &mut spec);
+    let package_root = package_root_for_input(input);
+    let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
+    let (program, library_cache) = super::analyze_package_spec_with_skip_mode(
+        &config,
+        spec,
+        &library_resolver,
+        false,
+        None,
+        None,
+        seams,
+        SourceSelection::Automatic,
+        Some((root_package, &mut captured)),
+        true,
+    )?;
+    let template_deps = if !program.diagnostics.iter().any(Diagnostic::is_error) {
+        crate::ir_cache::capture_template_deps_from_analyzed_program(
+            root_package.clone(),
+            &program,
+            policy_digest,
+        )
+        .ok()
+    } else {
+        None
+    };
+    let safe_for_skip = template_deps
+        .as_ref()
+        .is_some_and(|deps| !deps.has_conservative_miss());
+    if !safe_for_skip {
+        captured = None;
+    }
+    Ok((program, library_cache, captured, template_deps))
 }
 
 /// Attempt summary-backed incremental package analysis against a verified baseline (F2, #339).
@@ -452,9 +523,29 @@ fn analyze_package_with_frontend_skip_inner(
     let mut contracts_for_check: Vec<ResolvedImportContract> = Vec::new();
     let mut has_device_kernels_by_source: BTreeMap<String, bool> =
         baseline.library_facts.library_has_device_kernels.clone();
+    let template_deps_enabled = baseline.template_deps.is_some();
+    if let Some(base_td) = &baseline.template_deps {
+        if let Err(err) = base_td.validate() {
+            return Ok(FrontendSkipAttempt::Fallback {
+                reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                    detail: err.to_string(),
+                },
+            });
+        }
+        if let Some(reason) = base_td.first_miss_reason() {
+            return Ok(FrontendSkipAttempt::Fallback {
+                reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                    detail: reason.to_string(),
+                },
+            });
+        }
+    }
+
     let mut fresh_count = 0usize;
     let mut skipped_count = 0usize;
     let mut reloaded_lazy_count = 0usize;
+    let mut edited_sources_with_local_imports = Vec::new();
+    let mut template_invalidated_sources: BTreeSet<String> = BTreeSet::new();
     let mut analyzed_nodes_for_route_fallback: BTreeMap<ModuleId, AnalyzedProgramNode> =
         BTreeMap::new();
 
@@ -516,6 +607,11 @@ fn analyze_package_with_frontend_skip_inner(
         // Verify every direct local provider preserves its verified SemanticInterfaceDigest.
         if can_skip {
             for target_source in local_edges.values() {
+                if template_invalidated_sources.contains(target_source) {
+                    can_skip = false;
+                    template_invalidated_sources.insert(source_path.clone());
+                    break;
+                }
                 #[cfg(feature = "hir-fhir")]
                 let is_reloaded = reloaded_lazy_sources.contains(target_source);
                 #[cfg(not(feature = "hir-fhir"))]
@@ -598,6 +694,109 @@ fn analyze_package_with_frontend_skip_inner(
             .collect();
         if can_skip && live_lib_paths != base_entry.evidence.route_facts.expanded_library_paths {
             can_skip = false;
+        }
+
+        // G2 (#346, #602): Evaluate projected template/field-walk/helper/default dependencies
+        // against freshly analyzed providers before permitting this unchanged consumer to skip.
+        if can_skip && let Some(base_td) = &baseline.template_deps {
+            let mut fresh_providers = BTreeMap::new();
+            for (id, node) in &nodes {
+                if let IncrementalPackageNode::Analyzed(analyzed) = node {
+                    fresh_providers.insert(
+                        id.clone(),
+                        (
+                            analyzed.path.as_path(),
+                            &analyzed.analysis,
+                            imports.local_edges(id),
+                            analyzed.expanded_library_imports.as_slice(),
+                        ),
+                    );
+                }
+            }
+            if !fresh_providers.is_empty() {
+                let projected = match project_template_deps_for_incremental(
+                    root_package,
+                    base_td,
+                    &spec.package_root,
+                    &fresh_providers,
+                    Some(&baseline.policy_digest),
+                ) {
+                    Ok(deps) => deps,
+                    Err(err) => {
+                        return Ok(FrontendSkipAttempt::Fallback {
+                            reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                                detail: err.to_string(),
+                            },
+                        });
+                    }
+                };
+                let verdicts = evaluate_package_template_reuse(Some(base_td), &projected);
+                if let Some(miss_detail) = verdicts.values().find_map(|verdict| match verdict {
+                    TemplateReuseVerdict::ConservativeMiss { reasons } => Some(
+                        reasons
+                            .first()
+                            .map_or_else(|| "conservative miss".to_owned(), ToString::to_string),
+                    ),
+                    TemplateReuseVerdict::Reusable | TemplateReuseVerdict::Invalidated { .. } => {
+                        None
+                    }
+                }) {
+                    return Ok(FrontendSkipAttempt::Fallback {
+                        reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                            detail: miss_detail,
+                        },
+                    });
+                }
+                let logical_id = match logical_module_id_for_source(root_package, &source_path) {
+                    Ok(id) => id,
+                    Err(err) => {
+                        return Ok(FrontendSkipAttempt::Fallback {
+                            reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                                detail: err.to_string(),
+                            },
+                        });
+                    }
+                };
+                let mut wire_default_providers: BTreeSet<String> = BTreeSet::new();
+                for (prov_logical, base_body) in &base_td.provider_bodies {
+                    if let Some(proj_body) = projected.provider_bodies.get(prov_logical)
+                        && base_body.struct_field_defaults != proj_body.struct_field_defaults
+                    {
+                        wire_default_providers.insert(prov_logical.source_path.clone());
+                    }
+                }
+                if local_edges
+                    .values()
+                    .any(|target| wire_default_providers.contains(target))
+                {
+                    can_skip = false;
+                    template_invalidated_sources.insert(source_path.clone());
+                }
+                if can_skip {
+                    match verdicts.get(&logical_id) {
+                        Some(TemplateReuseVerdict::Reusable) => {}
+                        Some(TemplateReuseVerdict::Invalidated { .. }) | None => {
+                            can_skip = false;
+                            template_invalidated_sources.insert(source_path.clone());
+                        }
+                        Some(TemplateReuseVerdict::ConservativeMiss { reasons }) => {
+                            let detail = reasons.first().map_or_else(
+                                || "conservative miss".to_owned(),
+                                ToString::to_string,
+                            );
+                            return Ok(FrontendSkipAttempt::Fallback {
+                                reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                                    detail,
+                                },
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if template_deps_enabled && !source_unchanged && !local_edges.is_empty() {
+            edited_sources_with_local_imports.push(source_path.clone());
         }
 
         if can_skip && let Some(_contract) = live_import_contract {
@@ -1024,9 +1223,15 @@ fn analyze_package_with_frontend_skip_inner(
                 &expanded_library_imports,
                 is_entry,
                 package_name.clone(),
+                template_deps_enabled,
             ) {
                 Ok(ev) => {
-                    if let Err(reason) = check_evidence_eligible(&ev) {
+                    let eligibility = if template_deps_enabled {
+                        check_evidence_eligible_with_template_deps(&ev)
+                    } else {
+                        check_evidence_eligible(&ev)
+                    };
+                    if let Err(reason) = eligibility {
                         if skipped_count > 0 || reloaded_lazy_count > 0 {
                             return Ok(FrontendSkipAttempt::Fallback { reason });
                         }
@@ -1134,10 +1339,15 @@ fn analyze_package_with_frontend_skip_inner(
             .chain(baseline.library_facts.library_summaries.iter().cloned())
             .collect(),
     };
-    let routes = match check_package_routes_for_non_device_skip(
-        &package_check,
-        &has_device_kernels_by_source,
-    ) {
+    let routes_res = if template_deps_enabled {
+        check_package_routes_for_non_device_skip_with_template_deps(
+            &package_check,
+            &has_device_kernels_by_source,
+        )
+    } else {
+        check_package_routes_for_non_device_skip(&package_check, &has_device_kernels_by_source)
+    };
+    let routes = match routes_res {
         Ok(table) => table,
         Err(reason) => return Ok(FrontendSkipAttempt::Fallback { reason }),
     };
@@ -1153,6 +1363,63 @@ fn analyze_package_with_frontend_skip_inner(
             ) => node.is_entry,
             None => false,
         });
+
+    // G2 (#346, #602): Recompute and verify updated PackageTemplateDeps before committing
+    // incremental results. If an edited consumer has local imports (so its template call set may
+    // have gained a computed struct key or new instantiation without a full provider graph), fail
+    // closed to the cold path so stale template deps are never persisted.
+    let updated_template_deps = if let Some(base_td) = &baseline.template_deps {
+        if !edited_sources_with_local_imports.is_empty() {
+            return Ok(FrontendSkipAttempt::Fallback {
+                reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                    detail: format!(
+                        "edited consumer `{}` requires full template dependency recapture",
+                        edited_sources_with_local_imports[0]
+                    ),
+                },
+            });
+        }
+        let mut fresh_providers = BTreeMap::new();
+        for (id, node) in &nodes {
+            if let IncrementalPackageNode::Analyzed(analyzed) = node {
+                fresh_providers.insert(
+                    id.clone(),
+                    (
+                        analyzed.path.as_path(),
+                        &analyzed.analysis,
+                        imports.local_edges(id),
+                        analyzed.expanded_library_imports.as_slice(),
+                    ),
+                );
+            }
+        }
+        let projected = match project_template_deps_for_incremental(
+            root_package,
+            base_td,
+            &spec.package_root,
+            &fresh_providers,
+            Some(&baseline.policy_digest),
+        ) {
+            Ok(deps) => deps,
+            Err(err) => {
+                return Ok(FrontendSkipAttempt::Fallback {
+                    reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                        detail: err.to_string(),
+                    },
+                });
+            }
+        };
+        if let Some(reason) = projected.first_miss_reason() {
+            return Ok(FrontendSkipAttempt::Fallback {
+                reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                    detail: reason.to_string(),
+                },
+            });
+        }
+        Some(projected)
+    } else {
+        None
+    };
 
     for node in nodes.values() {
         match node {
@@ -1177,6 +1444,7 @@ fn analyze_package_with_frontend_skip_inner(
             reloaded_lazy_count,
             fresh_evidence,
             library_facts: baseline.library_facts.clone(),
+            template_deps: updated_template_deps,
         },
     )))
 }
@@ -1198,6 +1466,7 @@ pub(super) fn capture_from_completed_program(
     nodes: &BTreeMap<ModuleId, AnalyzedProgramNode>,
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
+    allow_template_deps: bool,
 ) -> Result<CapturedFrontendSkipPackage, FrontendSkipMissReason> {
     let mut modules = BTreeMap::new();
     let mut lib_modules_by_path: BTreeMap<String, ModuleRouteFacts> = BTreeMap::new();
@@ -1230,8 +1499,13 @@ pub(super) fn capture_from_completed_program(
             &node.expanded_library_imports,
             node.is_entry,
             package_name.map(str::to_owned),
+            allow_template_deps,
         )?;
-        check_evidence_eligible(&evidence)?;
+        if allow_template_deps {
+            check_evidence_eligible_with_template_deps(&evidence)?;
+        } else {
+            check_evidence_eligible(&evidence)?;
+        }
         modules.insert(evidence.source_path.clone(), evidence);
 
         for lib_binding in &node.expanded_library_imports {
@@ -1362,6 +1636,7 @@ fn build_module_evidence(
     expanded_library_imports: &[LibraryImportBinding],
     is_entry: bool,
     package_name: Option<String>,
+    allow_template_deps: bool,
 ) -> Result<FrontendSkipModuleEvidence, FrontendSkipMissReason> {
     let source_path = relative_source_path(&spec.package_root, &file.path);
     let relative_path = portable_relative_path(&source_path);
@@ -1439,13 +1714,23 @@ fn build_module_evidence(
     let has_cli_metadata = route_facts.unsupported.has_cli_metadata;
     let is_test_root = route_facts.unsupported.is_test_root;
 
-    let semantic_digest = compute_non_device_semantic_digest(
-        &declaration_summary,
-        has_device_kernels,
-        has_nucleum_items,
-        has_comptime,
-        has_generic_or_default_decl,
-    )?;
+    let semantic_digest = if allow_template_deps {
+        compute_non_device_semantic_digest_with_template_deps(
+            &declaration_summary,
+            has_device_kernels,
+            has_nucleum_items,
+            has_comptime,
+            has_generic_or_default_decl,
+        )?
+    } else {
+        compute_non_device_semantic_digest(
+            &declaration_summary,
+            has_device_kernels,
+            has_nucleum_items,
+            has_comptime,
+            has_generic_or_default_decl,
+        )?
+    };
 
     let mut sorted_export_names = export_names.to_vec();
     sorted_export_names.sort();

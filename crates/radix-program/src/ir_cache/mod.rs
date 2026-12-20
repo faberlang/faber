@@ -135,11 +135,13 @@ pub use exact_hit::{
 pub use frontend_skip::{
     FRONTEND_SKIP_SCHEMA_VERSION, FrontendSkipBaseline, FrontendSkipBaselineModule,
     FrontendSkipLibraryFacts, FrontendSkipMissReason, FrontendSkipModuleEvidence,
-    check_evidence_eligible, check_import_contract_eligible,
-    check_package_routes_for_non_device_skip, check_summary_eligible_for_non_device_skip,
-    compute_non_device_semantic_digest, has_hir_comptime_or_kernel, has_hir_param_defaults,
-    logical_module_id_for_source, summary_has_generic_or_default,
-    validate_external_inputs_unchanged,
+    check_evidence_eligible, check_evidence_eligible_with_template_deps,
+    check_import_contract_eligible, check_package_routes_for_non_device_skip,
+    check_package_routes_for_non_device_skip_with_template_deps,
+    check_summary_eligible_for_non_device_skip, check_summary_eligible_with_template_deps,
+    compute_non_device_semantic_digest, compute_non_device_semantic_digest_with_template_deps,
+    has_hir_comptime_or_kernel, has_hir_param_defaults, logical_module_id_for_source,
+    summary_has_generic_or_default, validate_external_inputs_unchanged,
 };
 #[cfg(feature = "hir-fhir")]
 pub use hir_validation::{
@@ -230,10 +232,11 @@ pub use package_record::{
     LoadedPackageRecord, PACKAGE_JSON_VERSION, PACKAGE_RECORD_SCHEMA_VERSION,
     PackageManifestMetadata, PackageRecordMissReason, PersistedModuleEntry,
     PersistedPackageAdmissionRecord, PersistedPolicySummary, PersistedProviderBinding,
-    PreflightAdmissionFacts, PublishPackageError, PublishPackageResult, ValidatedModuleDocument,
-    ValidatedPackagePublishInput, load_diagnostic_replay_record, load_validated_package,
+    PreflightAdmissionFacts, PublishPackageError, PublishPackageResult, TEMPLATE_DEPS_DISPLAY_NAME,
+    TEMPLATE_DEPS_SOURCE_PATH, ValidatedModuleDocument, ValidatedPackagePublishInput,
+    load_diagnostic_replay_record, load_template_deps_record, load_validated_package,
     load_validated_package_metadata, publish_validated_package,
-    publish_validated_package_with_diagnostic_replay,
+    publish_validated_package_with_diagnostic_replay, publish_validated_package_with_metadata,
 };
 pub use policy_fingerprint::{
     CommandMode, DiagnosticCapPolicy, DiagnosticLevelPolicy, DiagnosticPolicyRule,
@@ -289,7 +292,7 @@ pub use template_deps::{
     TEMPLATE_DEPS_SCHEMA_VERSION, TemplateDepKind, TemplateDepRecord, TemplateDepsError,
     TemplateInstantiationKey, TemplateInvalidationReason, TemplateMissReason, TemplateReuseVerdict,
     capture_template_deps_from_analyzed_program, evaluate_module_template_reuse,
-    evaluate_package_template_reuse,
+    evaluate_package_template_reuse, project_template_deps_for_incremental,
 };
 pub use transport_reuse::{
     TRANSPORT_REUSE_SCHEMA_VERSION, TransportReuseEvidence, TransportReuseKey,

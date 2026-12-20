@@ -1472,3 +1472,115 @@ fn warning_bearing_generation_publishes_with_replay_and_fails_closed_on_corrupti
         assert!(load_validated_package(&pinned_corrupt).is_err());
     }
 }
+
+#[test]
+fn publish_and_load_persisted_template_deps_round_trip_and_fail_closed_on_corrupt_or_mismatch() {
+    use super::super::template_deps::{
+        ConcreteArgWitness, ModuleTemplateDeps, PackageTemplateDeps, TemplateDepKind,
+        TemplateDepRecord, TemplateInstantiationKey,
+    };
+    use super::{load_template_deps_record, publish_validated_package_with_metadata};
+
+    let fixture = Fixture::new(false);
+    let policy_digest = fixture.policy.compute_digest().expect("policy digest");
+    let consumer = LogicalModuleId::new(fixture.initial_input.package.clone(), "src/main.fab")
+        .expect("consumer");
+    let provider = LogicalModuleId::new(fixture.initial_input.package.clone(), "src/util.fab")
+        .expect("provider");
+    let key = TemplateInstantiationKey::build(
+        provider,
+        "apply_template".to_owned(),
+        None,
+        TemplateDepKind::GenericFunction,
+        vec![ConcreteArgWitness::Type("int".to_owned())],
+        Some(policy_digest.clone()),
+    )
+    .expect("key");
+    let rec = TemplateDepRecord::build(key, Sha256Hex::of_bytes(b"body-v1"), BTreeMap::new())
+        .expect("rec");
+    let mod_deps =
+        ModuleTemplateDeps::build(consumer.clone(), BTreeSet::new(), vec![rec], Vec::new())
+            .expect("mod_deps");
+    let mut modules = BTreeMap::new();
+    modules.insert(consumer, mod_deps);
+    let template_deps =
+        PackageTemplateDeps::build(Some(policy_digest), modules.clone(), BTreeMap::new())
+            .expect("template_deps");
+
+    let input = fixture.publish_input(MAIN_DOC, UTIL_DOC, true);
+    let outcome = WholePackageBuildOutcome {
+        error_count: 0,
+        warning_count: 0,
+        untracked_reads_observed: false,
+        untracked_reads_detail: None,
+    };
+
+    // Mismatched policy_digest on template_deps is refused on publish.
+    let bad_policy_deps = PackageTemplateDeps::build(
+        Some(Sha256Hex::of_bytes(b"other-policy")),
+        modules,
+        BTreeMap::new(),
+    )
+    .expect("bad_policy_deps");
+    assert!(matches!(
+        publish_validated_package_with_metadata(
+            &fixture.store,
+            &fixture.request,
+            &fixture.initial_input,
+            &fixture.ctx(),
+            &fixture.policy,
+            &fixture.policy,
+            &outcome,
+            &input,
+            None,
+            Some(&bad_policy_deps),
+        ),
+        Err(PublishPackageError::InvalidPackageMetadata { .. })
+    ));
+
+    // Valid template_deps publishes and round-trips identically.
+    publish_validated_package_with_metadata(
+        &fixture.store,
+        &fixture.request,
+        &fixture.initial_input,
+        &fixture.ctx(),
+        &fixture.policy,
+        &fixture.policy,
+        &outcome,
+        &input,
+        None,
+        Some(&template_deps),
+    )
+    .expect("publish with template deps");
+
+    let pinned = fixture
+        .store
+        .open_pinned_generation()
+        .expect("open")
+        .expect("pinned");
+    let loaded = load_validated_package(&pinned).expect("load package");
+    let deps_digest = loaded
+        .admission_record
+        .template_deps_digest
+        .clone()
+        .expect("template_deps_digest bound");
+    let loaded_deps = load_template_deps_record(&pinned, &loaded.admission_record)
+        .expect("load template deps")
+        .expect("template deps present");
+    assert_eq!(loaded_deps, template_deps);
+    drop(pinned);
+
+    // Corrupting the template deps blob forces metadata validation to fail closed.
+    let shard = &deps_digest.sha256.as_str()[..2];
+    let blob_path = fixture
+        .store
+        .root()
+        .join("blobs")
+        .join(shard)
+        .join(format!("{}.blob", deps_digest.sha256));
+    fs::write(&blob_path, b"corrupt-template-deps").expect("corrupt template deps blob");
+    if let Some(pinned_corrupt) = fixture.store.open_pinned_generation().expect("open") {
+        assert!(load_validated_package_metadata(&pinned_corrupt).is_err());
+        assert!(load_validated_package(&pinned_corrupt).is_err());
+    }
+}

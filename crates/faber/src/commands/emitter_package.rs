@@ -893,6 +893,8 @@ pub(super) struct AnalyzedPreflightPackage {
         radix::program::ir_cache::LogicalModuleId,
         radix::program::ir_cache::ComptimeReadManifest,
     >,
+    #[cfg(feature = "hir-fhir")]
+    template_deps: Option<radix::program::ir_cache::PackageTemplateDeps>,
 }
 
 impl AnalyzedPreflightPackage {
@@ -909,6 +911,8 @@ impl AnalyzedPreflightPackage {
             frontend_skip_package: None,
             #[cfg(feature = "hir-fhir")]
             comptime_reads: BTreeMap::new(),
+            #[cfg(feature = "hir-fhir")]
+            template_deps: None,
         }
     }
 
@@ -933,6 +937,15 @@ impl AnalyzedPreflightPackage {
         self
     }
 
+    #[cfg(feature = "hir-fhir")]
+    pub(super) fn with_template_deps(
+        mut self,
+        template_deps: Option<radix::program::ir_cache::PackageTemplateDeps>,
+    ) -> Self {
+        self.template_deps = template_deps;
+        self
+    }
+
     #[cfg_attr(
         not(any(test, feature = "hir-fhir", feature = "run")),
         allow(dead_code)
@@ -942,7 +955,7 @@ impl AnalyzedPreflightPackage {
     }
 
     #[cfg(feature = "hir-fhir")]
-    pub(super) fn into_parts_with_skip_and_comptime(
+    pub(super) fn into_parts_with_captures(
         self,
     ) -> (
         radix::program::analyze::AnalyzedProgram,
@@ -952,12 +965,14 @@ impl AnalyzedPreflightPackage {
             radix::program::ir_cache::LogicalModuleId,
             radix::program::ir_cache::ComptimeReadManifest,
         >,
+        Option<radix::program::ir_cache::PackageTemplateDeps>,
     ) {
         (
             self.package,
             self.library_cache,
             self.frontend_skip_package,
             self.comptime_reads,
+            self.template_deps,
         )
     }
 
@@ -1289,38 +1304,55 @@ fn prepare_with_options_inner(
         )
     })?;
     #[cfg(feature = "hir-fhir")]
-    let (mut package, library_cache, mut captured_frontend_skip, captured_comptime_reads) =
-        match preflight_package {
-            Some(reusable) if reusable.matches_key(&prepare_key) => {
-                reusable.into_parts_with_skip_and_comptime()
+    let (
+        mut package,
+        library_cache,
+        mut captured_frontend_skip,
+        captured_comptime_reads,
+        mut captured_template_deps,
+    ) = match preflight_package {
+        Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts_with_captures(),
+        Some(_) | None => {
+            if cache_capture.is_some()
+                && let Some(pkg_id) = super::ir_cache_driver::package_instance_id_for_input(&input)
+            {
+                let policy_digest = cache_capture
+                    .as_deref()
+                    .and_then(|capture| capture.policy_digest.clone());
+                phase_counts::measure_prepare(|| {
+                    radix::program::analyze::analyze_package_capturing_skip_comptime_and_template_deps(
+                        &config,
+                        &input,
+                        &faber_cli::package::faber_analysis_seams(),
+                        &pkg_id,
+                        policy_digest,
+                    )
+                })
+                .map_err(diagnostics)?
+            } else {
+                let (pkg, cache) = phase_counts::measure_prepare(|| {
+                    radix::program::analyze::analyze_package_retaining_library_cache(
+                        &config,
+                        &input,
+                        &faber_cli::package::faber_analysis_seams(),
+                    )
+                })
+                .map_err(diagnostics)?;
+                (pkg, cache, None, BTreeMap::new(), None)
             }
-            Some(_) | None => {
-                if cache_capture.is_some()
-                    && let Some(pkg_id) =
-                        super::ir_cache_driver::package_instance_id_for_input(&input)
-                {
-                    phase_counts::measure_prepare(|| {
-                        radix::program::analyze::analyze_package_capturing_skip_and_comptime_reads(
-                            &config,
-                            &input,
-                            &faber_cli::package::faber_analysis_seams(),
-                            &pkg_id,
-                        )
-                    })
-                    .map_err(diagnostics)?
-                } else {
-                    let (pkg, cache) = phase_counts::measure_prepare(|| {
-                        radix::program::analyze::analyze_package_retaining_library_cache(
-                            &config,
-                            &input,
-                            &faber_cli::package::faber_analysis_seams(),
-                        )
-                    })
-                    .map_err(diagnostics)?;
-                    (pkg, cache, None, BTreeMap::new())
-                }
-            }
-        };
+        }
+    };
+    #[cfg(feature = "hir-fhir")]
+    if cache_capture.is_some()
+        && captured_template_deps.is_none()
+        && let Some(pkg_id) = super::ir_cache_driver::package_instance_id_for_input(&input)
+    {
+        let policy_digest = cache_capture
+            .as_deref()
+            .and_then(|capture| capture.policy_digest.clone());
+        captured_template_deps =
+            super::ir_cache_driver::capture_template_deps(pkg_id, &package, policy_digest);
+    }
     #[cfg(not(feature = "hir-fhir"))]
     let (mut package, library_cache) = match preflight_package {
         Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
@@ -1867,6 +1899,7 @@ fn prepare_with_options_inner(
         capture.config = config;
         capture.frontend_skip_library_facts = captured_frontend_skip.map(|pkg| pkg.library_facts);
         capture.diagnostic_replay = captured_diagnostic_replay;
+        capture.template_deps = captured_template_deps;
     }
     Ok(temp)
 }
@@ -2245,6 +2278,7 @@ pub(super) fn prepare_from_incremental_package(
         capture.config = frontend_skip.config.clone();
         capture.frontend_skip_library_facts = Some(incremental.library_facts.clone());
         capture.diagnostic_replay = frontend_skip.diagnostic_replay.clone();
+        capture.template_deps = frontend_skip.template_deps.clone();
     }
     Ok(temp)
 }
