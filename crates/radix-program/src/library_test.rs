@@ -902,3 +902,320 @@ fn resolve_norma_uses_in_tree_after_embedded_cache_failure() {
         .expect("library");
     assert!(module.interface_path.exists());
 }
+
+fn write_en_fab_file(path: &Path, body: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent");
+    }
+    fs::write(
+        path,
+        format!("+++ toml\nlocale = \"en\"\n\n+++ faber\n{body}\n"),
+    )
+    .expect("write fab file");
+}
+
+fn write_lib_fixture(home: &Path, provider: &str) -> PathBuf {
+    let lib_root = home.join(provider);
+    fs::create_dir_all(lib_root.join("src/adapters")).expect("mkdir lib");
+    fs::write(
+        lib_root.join("faber.toml"),
+        format!(
+            "[package]\nname = \"{provider}\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"{provider}\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n\n[locale]\nlocale = \"en\"\n"
+        ),
+    )
+    .expect("write lib manifest");
+    lib_root
+}
+
+#[test]
+fn resolve_from_library_supports_relative_siblings_and_rejects_escapes() {
+    let root = temp_root("relative-library-imports");
+    let home = root.join("libhome");
+    let lib_root = write_lib_fixture(&home, "my_lib");
+
+    write_en_fab_file(
+        &lib_root.join("src/adts.fab"),
+        "@ public\ntype Tag { Ok, Err }\n",
+    );
+    write_en_fab_file(
+        &lib_root.join("src/adapters/chars_cursor_adapter.fab"),
+        "import from \"../adts\" let adts\n@ public\nfn step() → int { return 1 }\n",
+    );
+    write_en_fab_file(
+        &lib_root.join("src/generated.fab"),
+        "import from \"./adts\" let adts\nimport from \"./adapters/chars_cursor_adapter\" let chars_cursor\n",
+    );
+    write_en_fab_file(
+        &lib_root.join("outside.fab"),
+        "@ public\nfn nope() → int { return 0 }\n",
+    );
+    write_en_fab_file(&lib_root.join("src/helper.proba"), "fn t() → void { }\n");
+
+    let resolver = LibraryResolver::new(&home);
+    let generated = resolver
+        .resolve("my_lib:generated")
+        .expect("resolve generated")
+        .expect("some");
+
+    let adts = resolver
+        .resolve_from_library(&generated, "./adts")
+        .expect("resolve ./adts")
+        .expect("some");
+    assert_eq!(adts.package, "my_lib");
+    assert_eq!(adts.module_path, vec!["adts"]);
+    assert_eq!(adts.interface_path, lib_root.join("src/adts.fab"));
+
+    let adapter = resolver
+        .resolve_from_library(&generated, "./adapters/chars_cursor_adapter")
+        .expect("resolve ./adapters/chars_cursor_adapter")
+        .expect("some");
+    assert_eq!(adapter.package, "my_lib");
+    assert_eq!(
+        adapter.module_path,
+        vec!["adapters", "chars_cursor_adapter"]
+    );
+
+    let back_to_adts = resolver
+        .resolve_from_library(&adapter, "../adts")
+        .expect("resolve ../adts inside src root")
+        .expect("some");
+    assert_eq!(back_to_adts.package, "my_lib");
+    assert_eq!(back_to_adts.module_path, vec!["adts"]);
+
+    let missing = resolver
+        .resolve_from_library(&generated, "./missing")
+        .expect_err("missing sibling must error");
+    assert!(matches!(missing, LibraryResolveError::ModuleUnknown { .. }));
+
+    for escape in ["../outside", "../nonexistent", "../../outside"] {
+        let err = resolver
+            .resolve_from_library(&generated, escape)
+            .expect_err("escaping relative import must be rejected");
+        assert!(
+            matches!(err, LibraryResolveError::ProviderSpecifierInvalid { .. }),
+            "expected ProviderSpecifierInvalid for {escape}, got {err:?}"
+        );
+    }
+
+    let proba = resolver
+        .resolve_from_library(&generated, "./helper.proba")
+        .expect_err(".proba import must be rejected");
+    assert!(matches!(
+        proba,
+        LibraryResolveError::ProviderSpecifierInvalid { .. }
+    ));
+
+    #[cfg(unix)]
+    {
+        let link_path = lib_root.join("src/escape_link.fab");
+        std::os::unix::fs::symlink(lib_root.join("outside.fab"), &link_path)
+            .expect("create escape symlink");
+        let err = resolver
+            .resolve_from_library(&generated, "./escape_link")
+            .expect_err("symlink escaping src root must be rejected");
+        assert!(matches!(
+            err,
+            LibraryResolveError::ProviderSpecifierInvalid { .. }
+        ));
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn resolve_from_library_manifestless_nested_checkout_stays_in_own_src() {
+    let root = temp_root("manifestless-nested-lib");
+    let consumer = root.join("consumer");
+    let home = consumer.join("libhome");
+    let lib_src = home.join("plain/src");
+    fs::create_dir_all(consumer.join("src")).expect("mkdir consumer");
+    fs::create_dir_all(&lib_src).expect("mkdir lib");
+    fs::write(
+        consumer.join("faber.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write consumer manifest");
+    write_en_fab_file(
+        &consumer.join("src/sibling.fab"),
+        "@ public\nfn wrong() → int { return 0 }\n",
+    );
+    write_en_fab_file(
+        &lib_src.join("entry.fab"),
+        "import from \"./sibling\" let sibling\n",
+    );
+    write_en_fab_file(
+        &lib_src.join("sibling.fab"),
+        "@ public\nfn right() → int { return 1 }\n",
+    );
+    write_en_fab_file(
+        &home.join("plain/outside.fab"),
+        "@ public\nfn nope() → int { return 0 }\n",
+    );
+
+    let resolver = LibraryResolver::new(&home);
+    let entry = resolver
+        .resolve("plain:entry")
+        .expect("resolve plain:entry")
+        .expect("some");
+    let sibling = resolver
+        .resolve_from_library(&entry, "./sibling")
+        .expect("resolve ./sibling")
+        .expect("some");
+    assert_eq!(sibling.interface_path, lib_src.join("sibling.fab"));
+    assert_eq!(sibling.module_path, vec!["sibling"]);
+
+    let err = resolver
+        .resolve_from_library(&entry, "../outside")
+        .expect_err("escape from manifestless src root must fail");
+    assert!(matches!(
+        err,
+        LibraryResolveError::ProviderSpecifierInvalid { .. }
+    ));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn package_consumer_checks_and_lowers_multifile_library_home_package() {
+    let root = temp_root("multifile-libhome-consumer");
+    let home = root.join("libhome");
+    let consumer = root.join("consumer");
+    fs::create_dir_all(consumer.join("src")).expect("mkdir consumer");
+    let lib_root = write_lib_fixture(&home, "my_lib");
+
+    write_en_fab_file(
+        &lib_root.join("src/adts.fab"),
+        r#"
+@ public
+class Pair {
+    let int left
+    let int right
+}
+
+@ public
+fn make_pair(int a, int b) → Pair {
+    return Pair { left ← a, right ← b }
+}
+"#,
+    );
+    write_en_fab_file(
+        &lib_root.join("src/adapters/helper.fab"),
+        r#"
+@ public
+fn add_ints(int x, int y) → int {
+    return x + y
+}
+"#,
+    );
+    write_en_fab_file(
+        &lib_root.join("src/adapters/chars_cursor_adapter.fab"),
+        r#"
+import from "./helper" let helper
+import from "my_lib:adts" let adts
+
+@ public
+fn pair_sum(adts.Pair p) → int {
+    return helper.add_ints(p.left, p.right)
+}
+"#,
+    );
+    write_en_fab_file(
+        &lib_root.join("src/generated.fab"),
+        r#"
+import from "./adts" let adts
+import from "./adapters/chars_cursor_adapter" let chars_cursor
+
+@ public
+fn compute(int a, int b) → int {
+    let adts.Pair p ← adts.make_pair(a, b)
+    return chars_cursor.pair_sum(p)
+}
+"#,
+    );
+
+    fs::write(
+        consumer.join("faber.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"../libhome\"\n\n[build]\nkind = \"bin\"\ntarget = \"clif\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write consumer manifest");
+    write_en_fab_file(
+        &consumer.join("src/main.fab"),
+        r#"
+import from "my_lib:generated" let { compute }
+
+main {
+    let int value ← compute(20, 22)
+    print value
+}
+"#,
+    );
+
+    let config = Config::default()
+        .with_target(radix_module::codegen::Target::MirClif)
+        .with_library_home(home);
+    let (package, cache) = crate::analyze::analyze_package_retaining_library_cache(
+        &config,
+        &consumer,
+        &crate::test_support::test_analysis_seams(),
+    )
+    .unwrap_or_else(|diagnostics| panic!("analysis failed: {diagnostics:#?}"));
+    crate::mir::prepare_external_mir_package(package, &config, cache, false)
+        .unwrap_or_else(|diagnostics| panic!("MIR lowering failed: {diagnostics:#?}"));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn package_consumer_rejects_library_relative_path_escape() {
+    let root = temp_root("multifile-libhome-escape");
+    let home = root.join("libhome");
+    let consumer = root.join("consumer");
+    fs::create_dir_all(consumer.join("src")).expect("mkdir consumer");
+    let lib_root = write_lib_fixture(&home, "escape_lib");
+
+    write_en_fab_file(
+        &lib_root.join("outside.fab"),
+        "@ public\nfn secret() → int { return 7 }\n",
+    );
+    write_en_fab_file(
+        &lib_root.join("src/generated.fab"),
+        "import from \"../outside\" let outside\n@ public\nfn run() → int { return outside.secret() }\n",
+    );
+
+    fs::write(
+        consumer.join("faber.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"../libhome\"\n\n[build]\nkind = \"bin\"\ntarget = \"clif\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write consumer manifest");
+    write_en_fab_file(
+        &consumer.join("src/main.fab"),
+        "import from \"escape_lib:generated\" let { run }\nmain { print run() }\n",
+    );
+
+    let config = Config::default()
+        .with_target(radix_module::codegen::Target::MirClif)
+        .with_library_home(home);
+    let diagnostics = match crate::analyze::analyze_package_retaining_library_cache(
+        &config,
+        &consumer,
+        &crate::test_support::test_analysis_seams(),
+    ) {
+        Ok(_) => panic!("escaping import inside library_home package must fail"),
+        Err(diagnostics) => diagnostics,
+    };
+    assert!(
+        diagnostics.iter().any(|diag| {
+            diag.code.as_deref() == Some("E0470")
+                && diag.issue() == Some("invalid_library_specifier")
+                && diag
+                    .args
+                    .iter()
+                    .find(|arg| arg.name == "specifier")
+                    .map(|arg| arg.value.as_str())
+                    == Some("../outside")
+        }),
+        "expected E0470 invalid_library_specifier for ../outside, got {diagnostics:#?}"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
