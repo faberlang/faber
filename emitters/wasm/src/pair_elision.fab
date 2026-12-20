@@ -1218,6 +1218,10 @@ class PairAnalyzer {
                     self.walk_expr(hir.kid_at(self.htree, ks[9], 2), "condition", false)
                 }
 
+                if ¬hir.is_nil(self.htree, ks[10]) {
+                    self.walk_expr(ks[10], "condition", false)
+                }
+
                 self.walk_block(ks[11], "bare_use")
             }
             case "range" {

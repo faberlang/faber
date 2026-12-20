@@ -19,6 +19,14 @@ fn classify(int n) → string {
     }
 }
 
+fn fail_after() → int ⇥ string {
+    throw "after-loop"
+}
+
+fn step_ok(int i) → int ⇥ string {
+    return i
+}
+
 main {
     # 1. if / elif / else chains (both returning and mutating)
     console.write_line(«cls=§,§,§,§»(classify(-2), classify(0), classify(1), classify(9)))
@@ -73,4 +81,57 @@ main {
     console.write_line(«head=§»(lines[0]))
     console.write_line(«tail=§»(lines[1]))
     console.write_line(«raw=x\ny=§»(42))
+
+    # 4. break exits innermost breakable do/catch block; continue exits to loop
+    mut int brk_seen ← 0
+
+    for range 0 ‥ 5 let i {
+        do {
+            if i ≡ 2 then break
+
+            brk_seen ← brk_seen + 10 + step_ok(i)
+        }
+        catch err {
+            let _ ? ← err
+            brk_seen ← -1000
+        }
+    }
+
+    mut int nested_seen ← 0
+
+    for range 0 ‥ 5 let i {
+        do {
+            do {
+                if i ≡ 1 {
+                    nested_seen ← nested_seen + 100
+                    continue
+                }
+
+                if i ≡ 3 then break
+
+                nested_seen ← nested_seen + step_ok(i)
+            }
+            catch inner_err {
+                let _ ? ← inner_err
+                nested_seen ← -2000
+            }
+
+            let _ ? ← step_ok(i)
+        }
+        catch outer_err {
+            let _ ? ← outer_err
+            nested_seen ← -3000
+        }
+    }
+
+    mut string post_err ← "none"
+
+    do {
+        let _ ? ← fail_after()
+    }
+    catch err {
+        post_err ← err
+    }
+
+    console.write_line(«try_loop=§,§,§»(brk_seen, nested_seen, post_err))
 }

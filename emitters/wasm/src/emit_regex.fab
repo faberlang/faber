@@ -6,9 +6,13 @@ locale = "en"
 
 import from "./binary"
 
+import from "./emit_host_abi" let eha
+
 import from "./emit_state" let es
 
 import from "./module_builder" let mb
+
+import from "./units" let ug
 
 @ public
 fn display_elem_code(string kind) → int {
@@ -24,7 +28,7 @@ fn display_elem_code(string kind) → int {
 }
 
 @ public
-fn emit_replace_loop(mut es.FnState st, mb.WasmModule mod, int type_idx, int re_loc, int text_loc, int fn_loc, int matches_loc, int len_loc, int repls_loc, int i_loc, bool is_failable) → void {
+fn emit_replace_loop(list<ug.UnitInfo> units, int cur_unit, mut es.FnState st, mut mb.WasmModule mod, int type_idx, int re_loc, int text_loc, int fn_loc, int matches_loc, int len_loc, int repls_loc, int i_loc, bool is_failable) → void {
     st.local_get(re_loc)
     st.local_get(text_loc)
     st.call(mod.imp_regex_find_all)
@@ -66,6 +70,7 @@ fn emit_replace_loop(mut es.FnState st, mb.WasmModule mod, int type_idx, int re_
     st.op(binary.OP_CALL_INDIRECT)
     binary.write_u32(mut st.code, type_idx)
     binary.write_u32(mut st.code, 0)
+    eha.emit_restore_display_tokens(units, cur_unit, mut st, mut mod, binary.VAL_I32)
 
     if is_failable {
         es.emit_post_failable_check(mut st, mod, binary.VAL_I32)

@@ -2896,6 +2896,117 @@ console.log("ok");
     print("[PASS] struct fieldKinds slot-collision, map keyKind=4, and value(null)≡none parity (#577)")
 
 
+def test_issue_576_regressions():
+    """Regressions for #576: struct type-test genus_id and negative/neg-zero float-text option literals."""
+    import re
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+
+        # Fix 4: emit_type_test_pattern_cond must compare genus_id for distinct struct types.
+        src_tt = """+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Alpha {
+    let int a
+}
+
+class Beta {
+    let int b
+}
+
+fn classify(Alpha x) → string {
+    match x {
+        case Alpha { return "matched" }
+        case _ { return "missed" }
+    }
+}
+
+main {
+    let Alpha a ← Alpha { a ← 1 }
+    let Beta b ← Beta { b ← 2 }
+    console.write_line(«§,§»(classify(a), b.b))
+}
+"""
+        tt_fab = tmp_dir / "tt.fab"
+        tt_fab.write_text(src_tt, encoding="utf-8")
+        hir_tt = subprocess.run(
+            [FABER, "emit", "--target", "hir", str(tt_fab)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        m_alpha = re.search(r'\(form\s+(\d+)\s+\(named\s+\(def\s+user\s+\d+\)\s+\(path\s+"Alpha"\)\)', hir_tt)
+        m_beta = re.search(r'\(form\s+(\d+)\s+\(named\s+\(def\s+user\s+\d+\)\s+\(path\s+"Beta"\)\)', hir_tt)
+        assert m_alpha and m_beta, "could not find Alpha/Beta type ids in HIR"
+        alpha_ty, beta_ty = m_alpha.group(1), m_beta.group(1)
+
+        # Same struct type matches.
+        wasm_same = tmp_dir / "tt_same.wasm"
+        r_same = subprocess.run([PLUGIN, "emit", "-"], input=hir_tt.encode("utf-8"), capture_output=True)
+        assert r_same.returncode == 0, r_same.stderr.decode("utf-8", "replace")
+        wasm_same.write_bytes(r_same.stdout)
+        out_same = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_same)
+        assert out_same == "matched,2\n", f"expected same-struct match, got {out_same!r}"
+
+        # Distinct struct type MUST NOT match.
+        pat_alpha = f"(patterns (type-test {alpha_ty} #nil #nil))"
+        pat_beta = f"(patterns (type-test {beta_ty} #nil #nil))"
+        assert pat_alpha in hir_tt, f"missing {pat_alpha!r} in HIR"
+        hir_diff = hir_tt.replace(pat_alpha, pat_beta, 1)
+        wasm_diff = tmp_dir / "tt_diff.wasm"
+        r_diff = subprocess.run([PLUGIN, "emit", "-"], input=hir_diff.encode("utf-8"), capture_output=True)
+        assert r_diff.returncode == 0, r_diff.stderr.decode("utf-8", "replace")
+        wasm_diff.write_bytes(r_diff.stdout)
+        out_diff = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_diff)
+        assert out_diff == "missed,2\n", f"distinct struct type-test falsely matched: {out_diff!r}"
+
+        # Fix 5: emit_option_some_literal_op must decode float-text with parse_u64_bits_atom.
+        src_flt = """+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let float ∪ none a ← 0.0
+    let float ∪ none b ← 0.0
+    let float fa ← a ⁇ 9.0
+    let float fb ← b ⁇ 9.0
+    console.write_line(«§,§,§»(fa, fb, 1.0 / fb))
+}
+"""
+        flt_fab = tmp_dir / "flt.fab"
+        flt_fab.write_text(src_flt, encoding="utf-8")
+        hir_flt = subprocess.run(
+            [FABER, "emit", "--target", "hir", str(flt_fab)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        import struct
+
+        neg25_bits = struct.unpack("<Q", struct.pack("<d", -2.5))[0]
+        neg0_bits = struct.unpack("<Q", struct.pack("<d", -0.0))[0]
+        needle = '(literal (float-text (f64-bits 0) "0.0"))'
+        assert hir_flt.count(needle) >= 2, f"expected >=2 float-text 0.0 literals, found {hir_flt.count(needle)}"
+        hir_flt = hir_flt.replace(needle, f'(literal (float-text (f64-bits {neg25_bits}) "-2.5"))', 1)
+        hir_flt = hir_flt.replace(needle, f'(literal (float-text (f64-bits {neg0_bits}) "-0.0"))', 1)
+        wasm_flt = tmp_dir / "flt.wasm"
+        r_flt = subprocess.run([PLUGIN, "emit", "-"], input=hir_flt.encode("utf-8"), capture_output=True)
+        assert r_flt.returncode == 0, r_flt.stderr.decode("utf-8", "replace")
+        wasm_flt.write_bytes(r_flt.stdout)
+        out_flt = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_flt)
+        assert out_flt == "-2.5,-0.0,-inf\n", f"negative/-0.0 option float-text corrupted: {out_flt!r}"
+
+    print("[PASS] issue #576 regressions (struct type-test genus_id & negative/-0.0 option float-text)")
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -2936,6 +3047,7 @@ if __name__ == "__main__":
     test_extra_types_corpus()
     test_copy_heap_and_text_store_read()
     test_json_struct_map_and_option_some_null()
+    test_issue_576_regressions()
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()
