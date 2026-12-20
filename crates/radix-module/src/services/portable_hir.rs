@@ -27,25 +27,27 @@ pub struct PortableHirOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Encoded package HIR `.fab` document paired with the exact post-adaptation
-/// [`radix_hir_fhir::HirArtifact`] that was serialized into it.
+/// Encoded package HIR `.fab` document paired with the [`radix_hir_fhir::HirArtifact`]
+/// serialized into it.
 #[derive(Debug, Clone)]
 pub struct PreparedPortableHirPackageDocument {
-    /// Canonical IR-only `.fab` document (`+++ toml` + `+++ sexp hir`).
+    /// IR-only `.fab` document (`+++ toml` + `+++ sexp hir`).
     pub text: String,
-    /// Post-adaptation snapshot serialized into `text`, reflecting provider
-    /// omission, host-float widening, and canonical `analysis_stamp` zeroing.
+    /// Snapshot serialized into `text`, reflecting provider omission,
+    /// canonical `analysis_stamp` zeroing, and any requested post-decode
+    /// host-float adaptation.
     pub artifact: radix_hir_fhir::HirArtifact,
 }
 
-/// Encoded experimental BFAB v1 package HIR container paired with the exact
-/// post-adaptation [`radix_hir_fhir::HirArtifact`] serialized into it.
+/// Encoded experimental BFAB v1 package HIR container paired with the
+/// [`radix_hir_fhir::HirArtifact`] serialized into it.
 #[derive(Debug, Clone)]
 pub struct PreparedPortableHirBfabDocument {
     /// Raw BFAB v1 binary container bytes containing a single `"hir"` section.
     pub bytes: Vec<u8>,
-    /// Post-adaptation snapshot serialized into `bytes`, reflecting provider
-    /// omission, host-float widening, and canonical `analysis_stamp` zeroing.
+    /// Snapshot serialized into `bytes`, reflecting provider omission,
+    /// canonical `analysis_stamp` zeroing, and any requested post-decode
+    /// host-float adaptation.
     pub artifact: radix_hir_fhir::HirArtifact,
 }
 
@@ -107,7 +109,12 @@ pub fn emit_portable_hir_document(
     emit_portable_hir_document_with_host_float_widen(config, name, source, false)
 }
 
-/// Emit portable HIR with an optional host-float adaptation for an external emitter.
+/// Emit portable HIR, optionally running post-decode host-float adaptation
+/// for legacy external emitters that advertise `host_float_widen = true`.
+///
+/// Canonical HIR encoding never mutates the analyzed unit with host-float
+/// widening pre-encode; when `host_float_widen` is `true`, the encoded
+/// canonical document is decoded and adapted post-decode.
 ///
 /// # Errors
 /// Returns the same analysis and encoding diagnostics as portable HIR emission.
@@ -119,31 +126,28 @@ pub fn emit_portable_hir_document_with_host_float_widen(
 ) -> Result<PortableHirOutput, Vec<Diagnostic>> {
     let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
     let session = Session::new(config.clone().with_target(Target::HirFhir));
-    let (mut unit, contract) = analyze_prepared_program_with_contract(&session, name, source, false)?;
+    let (unit, contract) = analyze_prepared_program_with_contract(&session, name, source, false)?;
     validate_analyzed_for_portable_hir(name, &unit)?;
-    if host_float_widen {
-        crate::driver::widen_portable_host_floats(&mut unit, config);
-    }
-    let content_hash = if peeled.has_program {
-        portable_hir_imported_interface_digests(&unit.hir, &unit.interner, &contract).map_or_else(
-            || portable_hir_freshness_stamp(peeled.body, &[]),
-            |digests| portable_hir_freshness_stamp(peeled.body, &digests),
-        )
-    } else {
-        String::new()
-    };
+    let content_hash = portable_hir_content_hash(&peeled, &unit, &contract);
     let edition = peeled
         .frontmatter
         .as_ref()
         .and_then(crate::driver::FileFrontmatter::edition);
-    let text = encode_portable_hir_document(name, &unit, &content_hash, edition)?;
+    let canonical = encode_portable_hir_document(name, &unit, &content_hash, edition)?;
+    let text = if host_float_widen {
+        adapt_portable_hir_document_host_floats(name, &canonical, config)?
+    } else {
+        canonical
+    };
     Ok(PortableHirOutput { text, diagnostics: unit.diagnostics })
 }
 
 /// Prepare executable HIR for a standalone external emitter input.
 ///
-/// Unlike portable HIR, this evaluates compile-time initializers before encoding.
-/// Imported initializers require package preparation instead.
+/// Unlike low-level portable HIR emission, this evaluates compile-time
+/// initializers uniformly before encoding canonical HIR. Host-float widening,
+/// when requested by a legacy consumer, runs strictly post-decode after
+/// canonical HIR encoding.
 ///
 /// # Errors
 /// Returns analysis, initializer evaluation, or encoding diagnostics.
@@ -153,15 +157,177 @@ pub fn emit_executable_hir_document(
     source: &str,
     host_float_widen: bool,
 ) -> Result<PortableHirOutput, Vec<Diagnostic>> {
-    let session = Session::new(config.clone().with_target(Target::HirFhir));
-    let (mut unit, _) = analyze_prepared_program_with_contract(&session, name, source, false)?;
-    validate_analyzed_for_portable_hir(name, &unit)?;
-    crate::driver::evaluate_praefixum_for_importers(&mut unit, config, name, source)?;
-    if host_float_widen {
-        crate::driver::widen_portable_host_floats(&mut unit, config);
+    let (output, _) = emit_executable_hir_inner(config, name, source, host_float_widen, false)?;
+    Ok(output)
+}
+
+/// Prepare executable HIR for a standalone input, returning `Ok(None)` when
+/// deferred cross-module compile-time initializers require package linking.
+///
+/// # Errors
+/// Returns analysis, initializer evaluation, or encoding diagnostics.
+pub fn try_emit_executable_hir_document(
+    config: &Config,
+    name: &str,
+    source: &str,
+    host_float_widen: bool,
+) -> Result<Option<PortableHirOutput>, Vec<Diagnostic>> {
+    let (output, deferred) = emit_executable_hir_inner(config, name, source, host_float_widen, true)?;
+    Ok((!deferred).then_some(output))
+}
+
+fn emit_executable_hir_inner(
+    config: &Config,
+    name: &str,
+    source: &str,
+    host_float_widen: bool,
+    defer_imported: bool,
+) -> Result<(PortableHirOutput, bool), Vec<Diagnostic>> {
+    let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
+    let mut eval_config = config.clone().with_target(Target::HirFhir);
+    if defer_imported {
+        eval_config = eval_config.with_defer_imported_praefixum();
     }
-    let text = encode_portable_hir_document(name, &unit, "", None)?;
-    Ok(PortableHirOutput { text, diagnostics: unit.diagnostics })
+    let session = Session::new(eval_config.clone());
+    let (mut unit, contract) = analyze_prepared_program_with_contract(&session, name, source, false)?;
+    validate_analyzed_for_portable_hir(name, &unit)?;
+    crate::driver::evaluate_praefixum_for_importers(&mut unit, &eval_config, name, source)?;
+    if defer_imported && unit_or_providers_have_pending_comptime(&unit) {
+        return Ok((PortableHirOutput { text: String::new(), diagnostics: Vec::new() }, true));
+    }
+    let content_hash = portable_hir_content_hash(&peeled, &unit, &contract);
+    let edition = peeled
+        .frontmatter
+        .as_ref()
+        .and_then(crate::driver::FileFrontmatter::edition);
+    let canonical = encode_portable_hir_document(name, &unit, &content_hash, edition)?;
+    let text = if host_float_widen {
+        adapt_portable_hir_document_host_floats(name, &canonical, config)?
+    } else {
+        canonical
+    };
+    Ok((PortableHirOutput { text, diagnostics: unit.diagnostics }, false))
+}
+
+fn portable_hir_content_hash(
+    peeled: &crate::driver::PeeledSource<'_>,
+    unit: &AnalyzedModule,
+    contract: &ModuleImportContract,
+) -> String {
+    if peeled.has_program {
+        portable_hir_imported_interface_digests(&unit.hir, &unit.interner, contract).map_or_else(
+            || portable_hir_freshness_stamp(peeled.body, &[]),
+            |digests| portable_hir_freshness_stamp(peeled.body, &digests),
+        )
+    } else {
+        String::new()
+    }
+}
+
+fn unit_or_providers_have_pending_comptime(unit: &AnalyzedModule) -> bool {
+    if crate::semantic::passes::comptime::evaluation_order(&unit.hir, &unit.types).is_ok_and(|sites| !sites.is_empty())
+    {
+        return true;
+    }
+    provider_view_has_pending_comptime(&unit.provider_units, &mut BTreeSet::new())
+}
+
+fn provider_view_has_pending_comptime(view: &ProviderUnitView, visited: &mut BTreeSet<usize>) -> bool {
+    for carried in view.units.values() {
+        let CarriedProviderUnit::Unit(shared) = carried else {
+            continue;
+        };
+        if !visited.insert(std::sync::Arc::as_ptr(shared) as usize) {
+            continue;
+        }
+        let guard = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if crate::semantic::passes::comptime::evaluation_order(&guard.hir, &guard.types)
+            .is_ok_and(|sites| !sites.is_empty())
+            || provider_view_has_pending_comptime(&guard.nested, visited)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Apply legacy host-float widening to a decoded canonical HIR artifact.
+///
+/// Reconstructs unit-local arenas from `artifact`, runs host-float literal
+/// folding, device-helper specialization, and `f64` host widening (preserving
+/// kernel and device-helper arithmetic), and re-serializes the adapted snapshot
+/// without mutating canonical HIR bytes, caches, or caller-owned arenas.
+///
+/// # Errors
+/// Returns diagnostics if reconstructing the decoded artifact fails.
+pub fn adapt_decoded_hir_host_floats(
+    artifact: radix_hir_fhir::HirArtifact,
+    config: &Config,
+) -> Result<radix_hir_fhir::HirArtifact, Vec<Diagnostic>> {
+    let source_identity = artifact.source_identity.clone();
+    let portable_policy = artifact.portable_policy.clone();
+    let mut unit = crate::hir::artifact::reconstruct_unit(artifact).map_err(|error| {
+        vec![
+            Diagnostic::error(format!(
+                "failed to reconstruct canonical HIR for host-float adaptation: {error}"
+            ))
+            .with_phase(DiagnosticPhase::Tool)
+            .with_file(source_identity.relative_path.clone()),
+        ]
+    })?;
+    unit.portable_policy = portable_policy;
+    crate::driver::widen_portable_host_floats(&mut unit, config);
+    let mut adapted =
+        crate::hir::serialize::from_analyzed(&unit, &source_identity.content_hash, &source_identity.relative_path);
+    adapted.analysis_stamp = 0;
+    Ok(adapted)
+}
+
+/// Decode a canonical portable HIR `.fab` document, apply post-decode
+/// host-float widening, and return the consumer-adapted `.fab` document.
+///
+/// Canonical HIR documents are never mutated in place; the returned document
+/// carries a fresh payload digest for its adapted `+++ sexp hir` section and
+/// preserves any frontmatter `edition`.
+///
+/// # Errors
+/// Returns diagnostics if frontmatter parsing, canonical HIR decoding,
+/// post-decode adaptation, or re-encoding fails.
+pub fn adapt_portable_hir_document_host_floats(
+    name: &str,
+    document: &str,
+    config: &Config,
+) -> Result<String, Vec<Diagnostic>> {
+    let split = split_frontmatter(document).map_err(|error| {
+        vec![source_load_diagnostic(
+            name,
+            &crate::driver::SourceLoadError::Frontmatter(name.to_owned(), error),
+        )]
+    })?;
+    let Some(hir_section) = split.hir_section() else {
+        return Err(vec![
+            Diagnostic::error("portable HIR document is missing `+++ sexp hir` section")
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned()),
+        ]);
+    };
+    let artifact = radix_hir_fhir::decode_sexp(hir_section.content).map_err(|error| {
+        vec![
+            Diagnostic::error(format!("failed to decode canonical portable HIR: {error}"))
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned()),
+        ]
+    })?;
+    let adapted = adapt_decoded_hir_host_floats(artifact, config)?;
+    let payload = encode_hir_artifact_payload(name, &adapted, SexpLayout::Pretty)?;
+    let edition = peel_raw_source(name, document).ok().and_then(|peeled| {
+        peeled
+            .frontmatter
+            .and_then(|fm| fm.edition().map(str::to_owned))
+    });
+    Ok(format_ir_only_document(edition.as_deref(), &payload))
 }
 
 /// Encode an already analyzed unit as an IR-only `.fab` document with carried providers.
@@ -258,22 +424,13 @@ fn prepare_portable_hir_package_document_with_layout(
     layout: SexpLayout,
 ) -> Result<PreparedPortableHirPackageDocument, Vec<Diagnostic>> {
     validate_analyzed_for_portable_hir(name, unit)?;
-    let mut unit = unit.clone();
+    let relative_path = portable_relative_path(name);
+    let mut artifact = crate::hir::serialize::from_analyzed(unit, "", &relative_path);
+    artifact.analysis_stamp = 0;
     if host_float_widen {
-        // AnalyzedModule::clone shares provider handles; detach their arenas before
-        // adaptation so this tier cannot mutate the package graph or MIR input.
-        unit.provider_units = clone_provider_graph(&unit.provider_units, &mut std::collections::HashMap::new());
-        crate::driver::widen_portable_host_floats(&mut unit, config);
+        artifact = adapt_decoded_hir_host_floats(artifact, config)?;
     }
-    let (payload, artifact) = build_and_encode_canonical_payload(
-        name,
-        &unit,
-        "",
-        &portable_relative_path(name),
-        ProviderCarriageMode::IncludeCarried,
-        None,
-        layout,
-    )?;
+    let payload = encode_hir_artifact_payload(name, &artifact, layout)?;
     Ok(PreparedPortableHirPackageDocument { text: format_ir_only_document(None, &payload), artifact })
 }
 
@@ -391,19 +548,14 @@ fn prepare_portable_hir_package_document_with_omitted_providers_and_layout(
         unit.provider_units = retain_non_omitted_top_level_providers(&unit.provider_units, omitted_providers);
     }
     validate_analyzed_for_portable_hir(name, &unit)?;
+    let relative_path = portable_relative_path(name);
+    let mut artifact =
+        crate::hir::serialize::from_analyzed_with_omitted_providers(&unit, "", &relative_path, omitted_providers);
+    artifact.analysis_stamp = 0;
     if host_float_widen {
-        unit.provider_units = clone_provider_graph(&unit.provider_units, &mut std::collections::HashMap::new());
-        crate::driver::widen_portable_host_floats(&mut unit, config);
+        artifact = adapt_decoded_hir_host_floats(artifact, config)?;
     }
-    let (payload, artifact) = build_and_encode_canonical_payload(
-        name,
-        &unit,
-        "",
-        &portable_relative_path(name),
-        ProviderCarriageMode::IncludeCarried,
-        Some(omitted_providers),
-        layout,
-    )?;
+    let payload = encode_hir_artifact_payload(name, &artifact, layout)?;
     Ok(PreparedPortableHirPackageDocument { text: format_ir_only_document(None, &payload), artifact })
 }
 
@@ -411,8 +563,9 @@ fn prepare_portable_hir_package_document_with_omitted_providers_and_layout(
 /// bypassing intermediate S-expression text generation.
 ///
 /// Mirrors the exact admission checks, optional top-level local provider omission,
-/// host-float cloning/widening, and canonical `analysis_stamp` zeroing of the text
-/// package document helpers. The shared `unit` and its provider arenas are never mutated.
+/// canonical `analysis_stamp` zeroing, and optional post-decode host-float adaptation
+/// of the text package document helpers. The shared `unit` and its provider arenas are
+/// never mutated.
 ///
 /// # Errors
 /// Returns diagnostics if the analyzed module, any retained provider, or BFAB encoding fails.
@@ -430,10 +583,6 @@ pub fn prepare_portable_hir_package_bfab(
         unit.provider_units = retain_non_omitted_top_level_providers(&unit.provider_units, omitted);
     }
     validate_analyzed_for_portable_hir(name, &unit)?;
-    if host_float_widen {
-        unit.provider_units = clone_provider_graph(&unit.provider_units, &mut std::collections::HashMap::new());
-        crate::driver::widen_portable_host_floats(&mut unit, config);
-    }
     let relative_path = portable_relative_path(name);
     let mut artifact = match omitted_providers {
         Some(omitted) => {
@@ -442,6 +591,9 @@ pub fn prepare_portable_hir_package_bfab(
         None => crate::hir::serialize::from_analyzed(&unit, "", &relative_path),
     };
     artifact.analysis_stamp = 0;
+    if host_float_widen {
+        artifact = adapt_decoded_hir_host_floats(artifact, config)?;
+    }
     let bytes = radix_hir_fhir::encode_bfab(&artifact).map_err(|error| {
         vec![
             Diagnostic::error(format!("failed to encode experimental BFAB portable HIR: {error}"))
@@ -464,56 +616,6 @@ fn retain_non_omitted_top_level_providers(
         retained.insert(import_path, carried.clone());
     }
     retained
-}
-
-fn clone_provider_graph(
-    view: &ProviderUnitView,
-    copies: &mut std::collections::HashMap<usize, std::sync::Arc<std::sync::Mutex<crate::driver::ProviderUnit>>>,
-) -> ProviderUnitView {
-    use std::sync::{Arc, Mutex};
-    let mut cloned = ProviderUnitView::default();
-    for (path, carried) in &view.units {
-        let result = match carried {
-            CarriedProviderUnit::Failed { message } => CarriedProviderUnit::Failed { message: message.clone() },
-            CarriedProviderUnit::Unit(shared) => {
-                let key = Arc::as_ptr(shared) as usize;
-                if let Some(existing) = copies.get(&key) {
-                    CarriedProviderUnit::Unit(existing.clone())
-                } else {
-                    let (copy, nested) = {
-                        let unit = shared
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        (
-                            crate::driver::ProviderUnit {
-                                hir: unit.hir.clone(),
-                                types: unit.types.clone(),
-                                interner: unit.interner.clone(),
-                                resolver: unit.resolver.clone(),
-                                tensor_edge_policies: unit.tensor_edge_policies.clone(),
-                                radix_lanes: unit.radix_lanes.clone(),
-                                kernel_eligibility: unit.kernel_eligibility.clone(),
-                                shape_obligations: unit.shape_obligations.clone(),
-                                diagnostics: unit.diagnostics.clone(),
-                                nested: ProviderUnitView::default(),
-                                local_constant_facts: unit.local_constant_facts.clone(),
-                            },
-                            unit.nested.clone(),
-                        )
-                    };
-                    let copy = Arc::new(Mutex::new(copy));
-                    copies.insert(key, copy.clone());
-                    let nested = clone_provider_graph(&nested, copies);
-                    copy.lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .nested = nested;
-                    CarriedProviderUnit::Unit(copy)
-                }
-            }
-        };
-        cloned.insert(path, result);
-    }
-    cloned
 }
 
 /// Produce the canonical S-expression HIR payload for source-mode `faber debug hir`.
@@ -796,9 +898,18 @@ fn build_and_encode_canonical_payload(
     if carriage == ProviderCarriageMode::OmitCarried {
         artifact.provider_units.clear();
     }
+    let payload = encode_hir_artifact_payload(name, &artifact, layout)?;
+    Ok((payload, artifact))
+}
+
+fn encode_hir_artifact_payload(
+    name: &str,
+    artifact: &radix_hir_fhir::HirArtifact,
+    layout: SexpLayout,
+) -> Result<String, Vec<Diagnostic>> {
     let mut payload = match layout {
-        SexpLayout::Pretty => radix_hir_fhir::encode_sexp(&artifact),
-        SexpLayout::Compact => radix_hir_fhir::encode_sexp_compact(&artifact),
+        SexpLayout::Pretty => radix_hir_fhir::encode_sexp(artifact),
+        SexpLayout::Compact => radix_hir_fhir::encode_sexp_compact(artifact),
     }
     .map_err(|error| {
         vec![
@@ -810,7 +921,7 @@ fn build_and_encode_canonical_payload(
     if !payload.ends_with('\n') {
         payload.push('\n');
     }
-    Ok((payload, artifact))
+    Ok(payload)
 }
 
 fn format_ir_only_document(edition: Option<&str>, payload: &str) -> String {
