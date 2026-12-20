@@ -1,0 +1,977 @@
++++ toml
+locale = "en"
+
++++ faber
+# Deterministic Faber item and local identifier allocation for `charon-import` (Issue #443).
+# Allocates collision-free, keyword-safe, path-leak-free Faber identifiers from
+# resolved declaration and local identities, keeping public API names disjoint
+# from temporary bindings and emitting a stable bidirectional mapping.
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./index"
+
+@ public
+const string DEFAULT_LOCALE = "en"
+
+@ public
+const string ROLE_RETURN = "return"
+
+@ public
+const string ROLE_PARAM = "param"
+
+@ public
+const string ROLE_LOCAL = "local"
+
+@ public
+const string ROLE_TEMP = "temp"
+
+@ public
+class ItemNameEntry {
+    let string typed_id
+    let string kind
+    let string origin_path
+    let string requested_short_name
+    let string faber_name
+    let bool is_public_export
+    let bool renamed
+    let string ∪ none rename_reason
+}
+
+@ public
+class ItemNameTable {
+    let string locale
+    let list<ItemNameEntry> entries
+    let map<string, ItemNameEntry> by_typed_id
+    let map<string, string> by_faber_name
+    let list<ItemNameEntry> exported_renames
+}
+
+@ public
+class LocalNameEntry {
+    let int local_id
+    let string ∪ none origin_name
+    let string role
+    let string faber_name
+    let bool renamed
+    let string ∪ none rename_reason
+}
+
+@ public
+class BodyNameTable {
+    let string owner_typed_id
+    let list<LocalNameEntry> entries
+    let map<string, LocalNameEntry> by_local_id
+    let map<string, int> by_faber_name
+}
+
+class ItemCandidate {
+    let index.DeclEntry entry
+    let string requested_short
+    let list<string> raw_segments
+    let list<string> safe_segments
+    mut string candidate
+    mut string ∪ none reason
+}
+
+class RawLocal {
+    let int local_id
+    let string ∪ none origin_name
+    let string role
+}
+
+class LocalCandidate {
+    let int local_id
+    let string ∪ none origin_name
+    let string role
+    mut string candidate
+    mut string ∪ none reason
+}
+
+# Exact [keywords] and [types] surface spellings from `locale/en/pack.toml`.
+fn faber_en_pack_words() → list<string> {
+    return ["ArithmeticFault", "ConversionFault", "IndexFault", "MapFault", "NaN", "RangeFault", "air", "alias", "all", "allow", "allowed", "and", "annotation", "answer", "any", "argmax", "argmin", "args", "as", "asc", "ascii", "assert", "async", "async_setup", "async_teardown", "at", "atomic", "await", "axis", "backward", "batch", "be", "bench", "between", "bin", "binding", "bits", "bool", "bound_resource_binding", "break", "call", "capture", "carry", "case", "catch", "causal", "ceil", "census", "channel", "clamp", "class", "cli", "closing", "coalesce", "code", "column", "command", "commands", "complex", "comptime", "const", "continue", "contract", "conversion", "copy", "count", "cursor", "debug", "decimal", "default", "deny", "deprecated", "desc", "describe", "description", "device", "do", "each", "elif", "eligible", "else", "embed", "empty", "enum", "error", "errors", "exclusive", "exit", "expect_failure", "external", "faber", "false", "field", "filter", "first", "flaky", "float", "floor", "fn", "for", "forma", "format", "fragment", "fragment_output", "frame", "from", "full", "future", "generator", "global", "guard", "half", "half_even", "heap", "hex", "hir-direct", "if", "implements", "import", "inclusive", "instant", "int", "interface", "interleaved", "internal", "is", "json", "kernel", "lambda", "lane", "le", "ledger", "let", "line", "list", "long", "lower", "main", "map", "match", "matrix", "max", "meta", "methodus", "min", "mir", "module", "mut", "name", "never", "none", "not", "note", "null", "object", "oct", "only", "only_in", "open", "operand", "option", "optional", "options", "or", "order", "ordering", "own", "page", "pages", "panic", "param", "pass", "per", "pipeline", "print", "private", "product", "protected", "public", "pure", "queue", "radix", "range", "ratio", "rational", "read", "readonly", "receive", "record", "reduce", "ref", "reflect", "regex", "reject", "relaxed", "rename", "repeat", "replace", "require", "resource_binding", "rest", "retired", "return", "reverse", "role", "route", "saturating", "scan", "schema", "self", "send", "series", "set", "setup", "shader_contract", "shared", "short", "signed", "since", "sinking", "size", "skip", "sort", "sparse", "spread", "stack", "static", "step", "stop", "stream", "string", "sum", "switch", "tag", "target", "teardown", "tensor", "test", "then", "thread", "throw", "throws", "tier", "timeout", "todo", "total", "trap", "trapped", "trapping", "true", "trunc", "tuple", "type", "union", "unknown", "unsafe", "unsigned", "unstable", "until", "upper", "value", "variant", "varying", "vector", "version", "vertex_layout", "via", "visibility", "void", "warn", "when", "while", "with", "within", "word", "words", "wrap", "wrapping", "wrapping_ty", "write", "yield"]
+}
+
+# Built-in scalar, vector, decimal, bit-width, and unbounded integer spellings.
+fn faber_scalar_shorthands() → list<string> {
+    return ["i8", "i16", "i32", "i64", "i128", "i256", "i512", "u8", "u16", "u32", "u64", "u128", "u256", "u512", "f16", "bf16", "f32", "f64", "tf32", "cf32", "cf64", "d64", "b8", "b16", "b32", "b64", "b128", "b256", "b512", "inf"]
+}
+
+# Strict, reserved, and weak Rust keywords.
+fn rust_keyword_list() → list<string> {
+    return ["Self", "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate", "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "macro_rules", "match", "mod", "move", "mut", "override", "priv", "pub", "raw", "ref", "return", "safe", "self", "static", "struct", "super", "trait", "true", "try", "type", "typeof", "union", "unsafe", "unsized", "use", "virtual", "where", "while", "yield"]
+}
+
+fn normalize_locale(string locale) → string {
+    let string trimmed ← locale.trim()
+    let string eff ← when trimmed.length() ≡ 0 then DEFAULT_LOCALE else trimmed
+
+    if eff ≢ DEFAULT_LOCALE {
+        panic "charon-import: unsupported reader locale `§` (only `en` is supported)"(eff)
+    }
+
+    return eff
+}
+
+fn build_reserved_set(string locale) → map<string, bool> {
+    let string ? ← normalize_locale(locale)
+    mut map<string, bool> reserved ← empty
+
+    for from faber_en_pack_words() let w {
+        reserved[w] ← true
+    }
+
+    for from faber_scalar_shorthands() let w {
+        reserved[w] ← true
+    }
+
+    for from rust_keyword_list() let w {
+        reserved[w] ← true
+    }
+
+    return reserved
+}
+
+@ public
+fn is_reserved_name(string name, string locale) → bool {
+    let map<string, bool> reserved ← build_reserved_set(locale)
+    return reserved.has(name)
+}
+
+fn is_ascii_alpha(int b) → bool {
+    return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
+}
+
+fn is_ascii_digit(int b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn is_path_like(string raw) → bool {
+    if raw.contains("/") or raw.contains("\\") then return true
+
+    let list<b8> src ↤ raw
+
+    if src.length() ≽ 2 {
+        let int b0 ← (src[0] ↦ u8) ↦ int
+        let int b1 ← (src[1] ↦ u8) ↦ int
+
+        if is_ascii_alpha(b0) and b1 ≡ 58 then return true
+    }
+
+    return false
+}
+
+fn is_compiler_generated_segment(string raw) → bool {
+    return raw.contains("<") or raw.contains(">") or raw.contains("{") or raw.contains("}") or raw.contains("#")
+}
+
+fn has_reserved_temp_prefix(string name) → bool {
+    return name.starts_with("tmp_") or name.starts_with("ret_")
+}
+
+fn trim_trailing_underscore(list<b8> raw) → list<b8> {
+    if raw.length() ≡ 0 then return raw
+
+    let int last_b ← (raw[raw.length() - 1] ↦ u8) ↦ int
+
+    if last_b ≢ 95 then return raw
+
+    return raw.take(raw.length() - 1) ⊥ raw
+}
+
+fn finish_sanitized_bytes(list<b8> raw) → string {
+    let list<b8> trimmed ← trim_trailing_underscore(raw)
+
+    if trimmed.length() ≡ 0 then return "item"
+
+    let int first_b ← (trimmed[0] ↦ u8) ↦ int
+    let string rendered ← trimmed ↦ string ⊥ "item"
+
+    if is_ascii_digit(first_b) then return "n_" + rendered
+
+    return rendered
+}
+
+@ public
+fn sanitize_identifier(string raw) → string {
+    if is_path_like(raw) then return "item"
+
+    let list<b8> src ↤ raw
+    mut list<b8> out ← []
+    mut bool last_underscore ← true
+
+    for from src let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+
+        if is_ascii_alpha(b) or is_ascii_digit(b) {
+            out.append(raw_byte)
+            last_underscore ← false
+        }
+        elif ¬ last_underscore {
+            out.append((95 ↦ u8 ⊥ 0) ↦ b8)
+            last_underscore ← true
+        }
+    }
+
+    return finish_sanitized_bytes(out)
+}
+
+fn sanitize_segment(string raw) → string {
+    if is_path_like(raw) then return "item"
+
+    return sanitize_identifier(raw)
+}
+
+fn pad_sort_num(int n) → string {
+    let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
+    mut string zeros ← ""
+
+    for exclusive 20 - digits.length() {
+        zeros ← zeros + "0"
+    }
+
+    if n ≺ 0 {
+        return "0§§"(zeros, digits)
+    }
+
+    return "1§§"(zeros, digits)
+}
+
+fn kind_rank(string kind) → int {
+    if kind ≡ index.KIND_FUN then return 0
+
+    if kind ≡ index.KIND_TYPE then return 1
+
+    return 2
+}
+
+fn resolve_item_segments(index.DeclEntry entry) → list<string> {
+    if entry.name_segments.length() ≻ 0 then return entry.name_segments
+
+    if entry.path.length() ≻ 0 {
+        if is_path_like(entry.path) then return [entry.path]
+
+        return entry.path.split("::")
+    }
+
+    return []
+}
+
+fn leaf_or_empty(list<string> segments) → string {
+    if segments.length() ≡ 0 then return ""
+
+    return segments[segments.length() - 1]
+}
+
+fn sanitize_all_segments(list<string> raw_segments) → list<string> {
+    mut list<string> out ← []
+
+    for from raw_segments let seg {
+        out.append(sanitize_segment(seg))
+    }
+
+    return out
+}
+
+fn join_suffix(list<string> segments, int depth) → string {
+    let int len ← segments.length()
+
+    if len ≡ 0 then return "item"
+
+    let int take_count ← when depth ≻ len then len else depth
+    let int start ← len - take_count
+    mut list<string> parts ← []
+    mut int i ← start
+
+    for ∞ while i ≺ len {
+        parts.append(segments[i])
+        i ↑
+    }
+
+    let string joined ← parts.join("_")
+    return sanitize_identifier(joined)
+}
+
+fn guard_item_name(string raw_name, map<string, bool> reserved) → string {
+    mut string name ← raw_name
+
+    if name.length() ≡ 0 {
+        name ← "item"
+    }
+
+    if has_reserved_temp_prefix(name) {
+        return "item_" + name
+    }
+
+    if reserved.has(name) {
+        return "kw_" + name
+    }
+
+    return name
+}
+
+fn initial_item_reason(string raw_leaf, string sanitized, map<string, bool> reserved) → string ∪ none {
+    if raw_leaf.length() ≡ 0 then return "empty_name"
+
+    if is_path_like(raw_leaf) then return "path_sanitized"
+
+    if is_compiler_generated_segment(raw_leaf) then return "compiler_generated"
+
+    if sanitized ≢ raw_leaf then return "sanitized"
+
+    if has_reserved_temp_prefix(sanitized) then return "reserved_temp_prefix"
+
+    if reserved.has(sanitized) then return "reserved_keyword"
+
+    return null
+}
+
+fn make_item_candidate(index.DeclEntry entry, map<string, bool> reserved) → ItemCandidate {
+    let list<string> raw_segs ← resolve_item_segments(entry)
+    let list<string> safe_segs ← sanitize_all_segments(raw_segs)
+    let string raw_leaf ← leaf_or_empty(raw_segs)
+    let string san_leaf ← when safe_segs.length() ≻ 0 then safe_segs[safe_segs.length() - 1] else "item"
+    let string cand ← guard_item_name(san_leaf, reserved)
+    let string ∪ none reason ← initial_item_reason(raw_leaf, san_leaf, reserved)
+    return ItemCandidate { entry ← entry, requested_short ← raw_leaf, raw_segments ← raw_segs, safe_segments ← safe_segs, candidate ← cand, reason ← reason }
+}
+
+fn count_item_candidates(list<ItemCandidate> items) → map<string, int> {
+    mut map<string, int> counts ← empty
+
+    for from items let item {
+        let int prev ← when counts.has(item.candidate) then counts[item.candidate] else 0
+        counts[item.candidate] ← prev + 1
+    }
+
+    return counts
+}
+
+fn any_expandable_collision(list<ItemCandidate> items, map<string, int> counts, int depth) → bool {
+    for from items let item {
+        if counts[item.candidate] ≻ 1 and item.safe_segments.length() ≽ depth {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn expand_colliding_items(mut list<ItemCandidate> items, map<string, bool> reserved) → void {
+    mut int depth ← 2
+    mut map<string, int> counts ← count_item_candidates(items)
+
+    for ∞ while any_expandable_collision(items, counts, depth) {
+        mut int i ← 0
+
+        for ∞ while i ≺ items.length() {
+            let string prev_cand ← items[i].candidate
+
+            if counts[prev_cand] ≻ 1 {
+                let string expanded ← guard_item_name(join_suffix(items[i].safe_segments, depth), reserved)
+                items[i].candidate ← expanded
+
+                if items[i].reason ≡ null {
+                    items[i].reason ← "collision"
+                }
+            }
+
+            i ↑
+        }
+
+        counts ← count_item_candidates(items)
+        depth ↑
+    }
+}
+
+fn finalize_unique_items(mut list<ItemCandidate> items, map<string, bool> reserved) → void {
+    let map<string, int> post_counts ← count_item_candidates(items)
+    mut map<string, bool> used ← empty
+    mut int i ← 0
+
+    for ∞ while i ≺ items.length() {
+        let string base ← items[i].candidate
+        let bool still_dup ← post_counts[base] ≻ 1
+        mut string chosen ← base
+
+        if still_dup or used.has(chosen) {
+            let string with_id ← guard_item_name("§_§_§"(base, items[i].entry.kind, items[i].entry.id), reserved)
+            chosen ← with_id
+            mut int attempt ← 1
+
+            for ∞ while used.has(chosen) {
+                chosen ← guard_item_name("§_§"(with_id, attempt), reserved)
+                attempt ↑
+            }
+
+            items[i].candidate ← chosen
+
+            if items[i].reason ≡ null {
+                items[i].reason ← "collision"
+            }
+        }
+
+        used[chosen] ← true
+        i ↑
+    }
+}
+
+fn sanitize_origin_path(index.DeclEntry entry) → string {
+    if entry.path.length() ≻ 0 then return entry.path
+
+    if entry.name_segments.length() ≻ 0 then return entry.name_segments.join("::")
+
+    return entry.typed_id
+}
+
+@ public
+fn allocate_item_names(index.DeclIndex decl_index, list<string> selected_root_ids, string locale) → ItemNameTable {
+    let string eff_locale ← normalize_locale(locale)
+    let map<string, bool> reserved ← build_reserved_set(eff_locale)
+    mut map<string, bool> root_set ← empty
+
+    for from selected_root_ids let rid {
+        root_set[rid] ← true
+    }
+
+    mut list<index.DeclEntry> ok_entries ← []
+
+    for from decl_index.entries let entry {
+        if entry.status ≡ "ok" {
+            ok_entries.append(entry)
+        }
+    }
+
+    let list<index.DeclEntry> ordered ← sort via asc from ok_entries let r {
+        return "§|§|§"(kind_rank(r.kind), pad_sort_num(r.id), pad_sort_num(r.slot_index))
+    }
+    mut list<ItemCandidate> candidates ← []
+
+    for from ordered let entry {
+        candidates.append(make_item_candidate(entry, reserved))
+    }
+
+    expand_colliding_items(mut candidates, reserved)
+    finalize_unique_items(mut candidates, reserved)
+    mut list<ItemNameEntry> entries ← []
+    mut map<string, ItemNameEntry> by_typed_id ← empty
+    mut map<string, string> by_faber_name ← empty
+    mut list<ItemNameEntry> exported_renames ← []
+
+    for from candidates let c {
+        let string origin_path ← sanitize_origin_path(c.entry)
+        let bool is_export ← root_set.has(c.entry.typed_id)
+        let bool did_rename ← c.candidate ≢ c.requested_short
+        let string ∪ none final_reason ← when did_rename then c.reason ⁇ "sanitized" else null
+        let ItemNameEntry row ← ItemNameEntry { typed_id ← c.entry.typed_id, kind ← c.entry.kind, origin_path ← origin_path, requested_short_name ← c.requested_short, faber_name ← c.candidate, is_public_export ← is_export, renamed ← did_rename, rename_reason ← final_reason }
+        entries.append(row)
+        by_typed_id[row.typed_id] ← row
+        by_faber_name[row.faber_name] ← row.typed_id
+
+        if is_export and did_rename {
+            exported_renames.append(row)
+        }
+    }
+
+    return ItemNameTable { locale ← eff_locale, entries ← entries, by_typed_id ← by_typed_id, by_faber_name ← by_faber_name, exported_renames ← exported_renames }
+}
+
+@ public
+fn lookup_item_entry(ItemNameTable table, string typed_id) → ItemNameEntry ∪ none {
+    if ¬ table.by_typed_id.has(typed_id) then return null
+
+    return table.by_typed_id[typed_id]
+}
+
+@ public
+fn lookup_item_name(ItemNameTable table, string typed_id) → string ∪ none {
+    let ItemNameEntry ∪ none found ← lookup_item_entry(table, typed_id)
+
+    if found ≡ null then return null
+
+    return found.faber_name
+}
+
+@ public
+fn lookup_origin_id(ItemNameTable table, string faber_name) → string ∪ none {
+    if ¬ table.by_faber_name.has(faber_name) then return null
+
+    return table.by_faber_name[faber_name]
+}
+
+fn classify_local_role(int local_id, int arg_count, string ∪ none origin_name) → string {
+    if local_id ≡ 0 then return ROLE_RETURN
+
+    if local_id ≽ 1 and local_id ≼ arg_count then return ROLE_PARAM
+
+    if origin_name ≡ null or origin_name.length() ≡ 0 then return ROLE_TEMP
+
+    return ROLE_LOCAL
+}
+
+fn extract_local_list(value locals_spec) → list<value> {
+    if locals_spec ⊨ map<string, value> {
+        let value list_val ← value.get(locals_spec, "locals")
+
+        if list_val ⊨ list<value> {
+            let list<value> items ↤ list_val ⊥ []
+            return items
+        }
+
+        return []
+    }
+
+    if locals_spec ⊨ list<value> {
+        let list<value> items ↤ locals_spec ⊥ []
+        return items
+    }
+
+    return []
+}
+
+fn parse_one_raw_local(value item, int pos, int arg_count) → RawLocal ∪ none {
+    if item ⊭ map<string, value> then return null
+
+    let value idx_val ← value.get(item, "index")
+    let int local_id ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+    let value name_val ← value.get(item, "name")
+    let string ∪ none origin_name ← when name_val ⊨ string then name_val ↦ string ⊥ "" else null
+    let string role ← classify_local_role(local_id, arg_count, origin_name)
+    return RawLocal { local_id ← local_id, origin_name ← origin_name, role ← role }
+}
+
+fn parse_raw_locals(value locals_spec) → list<RawLocal> {
+    let value arg_val ← when locals_spec ⊨ map<string, value> then value.get(locals_spec, "arg_count") else null
+    let int arg_count ← when arg_val ⊨ int then arg_val ↦ int ⊥ 0 else 0
+    let list<value> raw_list ← extract_local_list(locals_spec)
+    mut list<RawLocal> parsed ← []
+    mut int pos ← 0
+
+    for from raw_list let item {
+        let RawLocal ∪ none rec ← parse_one_raw_local(item, pos, arg_count)
+
+        if rec ≢ null {
+            parsed.append(rec)
+        }
+
+        pos ↑
+    }
+
+    return sort via asc from parsed let r {
+        return pad_sort_num(r.local_id)
+    }
+}
+
+fn role_prefix(string role) → string {
+    if role ≡ ROLE_PARAM then return "p_"
+
+    return "l_"
+}
+
+fn make_named_local_candidate(RawLocal raw, string orig, map<string, bool> reserved, map<string, string> item_names) → LocalCandidate {
+    let string prefix ← role_prefix(raw.role)
+
+    if is_path_like(orig) {
+        return LocalCandidate { local_id ← raw.local_id, origin_name ← orig, role ← raw.role, candidate ← prefix + "path", reason ← "path_sanitized" }
+    }
+
+    mut string san ← sanitize_identifier(orig)
+    mut string ∪ none reason ← null
+
+    if is_compiler_generated_segment(orig) {
+        reason ← "compiler_generated"
+    }
+    elif san ≢ orig {
+        reason ← "sanitized"
+    }
+
+    if has_reserved_temp_prefix(san) {
+        san ← prefix + san
+        reason ← "reserved_temp_prefix"
+    }
+    elif reserved.has(san) {
+        san ← prefix + san
+        reason ← "reserved_keyword"
+    }
+    elif item_names.has(san) {
+        san ← prefix + san
+        reason ← "item_collision"
+    }
+
+    return LocalCandidate { local_id ← raw.local_id, origin_name ← orig, role ← raw.role, candidate ← san, reason ← reason }
+}
+
+fn make_local_candidate(RawLocal raw, map<string, bool> reserved, map<string, string> item_names) → LocalCandidate {
+    let string ∪ none orig ← raw.origin_name
+
+    if raw.role ≡ ROLE_RETURN {
+        let bool has_orig ← orig ≢ null and orig.length() ≻ 0
+        let string ∪ none why ← when has_orig then "return_slot" else null
+        return LocalCandidate { local_id ← raw.local_id, origin_name ← orig, role ← raw.role, candidate ← "ret_§"(raw.local_id), reason ← why }
+    }
+
+    if raw.role ≡ ROLE_TEMP {
+        return LocalCandidate { local_id ← raw.local_id, origin_name ← null, role ← raw.role, candidate ← "tmp_§"(raw.local_id), reason ← null }
+    }
+
+    if orig ≡ null or orig.length() ≡ 0 {
+        return LocalCandidate { local_id ← raw.local_id, origin_name ← orig, role ← raw.role, candidate ← "arg_§"(raw.local_id), reason ← "unnamed_param" }
+    }
+
+    return make_named_local_candidate(raw, orig, reserved, item_names)
+}
+
+fn count_local_candidates(list<LocalCandidate> locals) → map<string, int> {
+    mut map<string, int> counts ← empty
+
+    for from locals let l {
+        let int prev ← when counts.has(l.candidate) then counts[l.candidate] else 0
+        counts[l.candidate] ← prev + 1
+    }
+
+    return counts
+}
+
+fn disambiguate_locals(mut list<LocalCandidate> locals, map<string, bool> reserved, map<string, string> item_names) → void {
+    let map<string, int> counts ← count_local_candidates(locals)
+    mut map<string, bool> used ← empty
+    mut int i ← 0
+
+    for ∞ while i ≺ locals.length() {
+        let string base ← locals[i].candidate
+        let bool shadowed ← counts[base] ≻ 1
+        mut string chosen ← base
+
+        if shadowed or used.has(chosen) {
+            let string suffix_base ← "§_§"(base, locals[i].local_id)
+            chosen ← suffix_base
+            mut int attempt ← 1
+
+            for ∞ while used.has(chosen) or reserved.has(chosen) or item_names.has(chosen) {
+                chosen ← "§_s§"(suffix_base, attempt)
+                attempt ↑
+            }
+
+            locals[i].candidate ← chosen
+
+            if locals[i].reason ≡ null {
+                locals[i].reason ← "shadowed"
+            }
+        }
+
+        used[chosen] ← true
+        i ↑
+    }
+}
+
+@ public
+fn allocate_body_names(string owner_typed_id, value locals_spec, ItemNameTable item_table, string locale) → BodyNameTable {
+    let string eff_locale ← normalize_locale(locale)
+    let map<string, bool> reserved ← build_reserved_set(eff_locale)
+    let list<RawLocal> raw_locals ← parse_raw_locals(locals_spec)
+    mut list<LocalCandidate> candidates ← []
+
+    for from raw_locals let raw {
+        candidates.append(make_local_candidate(raw, reserved, item_table.by_faber_name))
+    }
+
+    disambiguate_locals(mut candidates, reserved, item_table.by_faber_name)
+    mut list<LocalNameEntry> entries ← []
+    mut map<string, LocalNameEntry> by_local_id ← empty
+    mut map<string, int> by_faber_name ← empty
+
+    for from candidates let c {
+        let string ∪ none orig ← c.origin_name
+        let bool did_rename ← when orig ≢ null and orig.length() ≻ 0 then c.candidate ≢ orig else c.role ≡ ROLE_PARAM
+        let string ∪ none final_reason ← when did_rename then c.reason ⁇ "sanitized" else null
+        let LocalNameEntry row ← LocalNameEntry { local_id ← c.local_id, origin_name ← orig, role ← c.role, faber_name ← c.candidate, renamed ← did_rename, rename_reason ← final_reason }
+        entries.append(row)
+        by_local_id["§"(row.local_id)] ← row
+        by_faber_name[row.faber_name] ← row.local_id
+    }
+
+    return BodyNameTable { owner_typed_id ← owner_typed_id, entries ← entries, by_local_id ← by_local_id, by_faber_name ← by_faber_name }
+}
+
+@ public
+fn lookup_local_name(BodyNameTable body_table, int local_id) → string ∪ none {
+    let string key ← "§"(local_id)
+
+    if ¬ body_table.by_local_id.has(key) then return null
+
+    return body_table.by_local_id[key].faber_name
+}
+
+@ public
+fn lookup_origin_local_id(BodyNameTable body_table, string faber_name) → int ∪ none {
+    if ¬ body_table.by_faber_name.has(faber_name) then return null
+
+    return body_table.by_faber_name[faber_name]
+}
+
+fn opt_str_value(string ∪ none s) → value {
+    if s ≢ null then return s ↦ value
+
+    return null
+}
+
+fn item_entry_to_value(ItemNameEntry e) → value {
+    mut map<string, value> obj ← empty
+    obj["typed_id"] ← e.typed_id ↦ value
+    obj["kind"] ← e.kind ↦ value
+    obj["origin_path"] ← e.origin_path ↦ value
+    obj["requested_short_name"] ← e.requested_short_name ↦ value
+    obj["faber_name"] ← e.faber_name ↦ value
+    obj["is_public_export"] ← e.is_public_export ↦ value
+    obj["renamed"] ← e.renamed ↦ value
+    obj["rename_reason"] ← opt_str_value(e.rename_reason)
+    return obj ↦ value
+}
+
+@ public
+fn name_mapping_to_value(ItemNameTable table) → value {
+    mut list<value> entry_vals ← []
+
+    for from table.entries let e {
+        entry_vals.append(item_entry_to_value(e))
+    }
+
+    mut list<value> rename_vals ← []
+
+    for from table.exported_renames let e {
+        rename_vals.append(item_entry_to_value(e))
+    }
+
+    mut map<string, value> forward ← empty
+    mut map<string, value> reverse_map ← empty
+
+    for from table.entries let e {
+        forward[e.typed_id] ← e.faber_name ↦ value
+        reverse_map[e.faber_name] ← e.typed_id ↦ value
+    }
+
+    mut map<string, value> root ← empty
+    root["locale"] ← table.locale ↦ value
+    root["items"] ← entry_vals ↦ value
+    root["exported_renames"] ← rename_vals ↦ value
+    root["id_to_name"] ← forward ↦ value
+    root["name_to_id"] ← reverse_map ↦ value
+    return root ↦ value
+}
+
+@ public
+fn name_mapping_to_json(ItemNameTable table) → string {
+    do {
+        let json doc ↤ name_mapping_to_value(table)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize name mapping JSON: §"(err)
+    }
+}
+
+fn local_entry_to_value(LocalNameEntry e) → value {
+    mut map<string, value> obj ← empty
+    obj["local_id"] ← e.local_id ↦ value
+    obj["origin_name"] ← opt_str_value(e.origin_name)
+    obj["role"] ← e.role ↦ value
+    obj["faber_name"] ← e.faber_name ↦ value
+    obj["renamed"] ← e.renamed ↦ value
+    obj["rename_reason"] ← opt_str_value(e.rename_reason)
+    return obj ↦ value
+}
+
+@ public
+fn body_mapping_to_value(BodyNameTable table) → value {
+    mut list<value> entry_vals ← []
+    mut map<string, value> forward ← empty
+    mut map<string, value> reverse_map ← empty
+
+    for from table.entries let e {
+        entry_vals.append(local_entry_to_value(e))
+        forward["§"(e.local_id)] ← e.faber_name ↦ value
+        reverse_map[e.faber_name] ← e.local_id ↦ value
+    }
+
+    mut map<string, value> root ← empty
+    root["owner_typed_id"] ← table.owner_typed_id ↦ value
+    root["locals"] ← entry_vals ↦ value
+    root["local_to_name"] ← forward ↦ value
+    root["name_to_local"] ← reverse_map ↦ value
+    return root ↦ value
+}
+
+@ public
+fn body_mapping_to_json(BodyNameTable table) → string {
+    do {
+        let json doc ↤ body_mapping_to_value(table)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize body name mapping JSON: §"(err)
+    }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./index"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+describe "deterministic naming" {
+    test "disambiguates colliding module functions, keyword names, and compiler-generated segments" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [],
+    "trait_decls": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["compute", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["alpha", 0]}, "parent": null}}}}}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, "generics": {}, "body": {"Structured": {}}}},
+      {"Ok": {"def_id": 2, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["compute", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["beta", 0]}, "parent": null}}}}}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, "generics": {}, "body": {"Structured": {}}}},
+      {"Ok": {"def_id": 3, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["match", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["alpha", 0]}, "parent": null}}}}}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, "generics": {}, "body": {"Structured": {}}}},
+      {"Ok": {"def_id": 4, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["from", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["beta", 0]}, "parent": null}}}}}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, "generics": {}, "body": {"Structured": {}}}},
+      {"Ok": {"def_id": 5, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["{closure#0}", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["alpha", 0]}, "parent": null}}}}}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, "generics": {}, "body": {"Structured": {}}}},
+      {"Ok": {"def_id": 6, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["norm", 0]}, "parent": {"Untagged": {"elem": {"Impl": {"Inherent": {"ty": {"Untagged": {"Scalar": {"Float": "F64"}}}}}}, "parent": {"Untagged": {"elem": {"Ident": ["math", 0]}, "parent": null}}}}}}}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Float": "F64"}}}}, "generics": {}, "body": {"Structured": {}}}},
+      {"Ok": {"def_id": 7, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["norm", 0]}, "parent": {"Untagged": {"elem": {"Impl": {"Inherent": {"ty": {"Untagged": {"Scalar": {"Float": "F64"}}}}}}, "parent": {"Untagged": {"elem": {"Ident": ["math", 0]}, "parent": null}}}}}}}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Float": "F64"}}}}, "generics": {}, "body": {"Structured": {}}}},
+      {"Ok": {"def_id": 8, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["add", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["alpha", 0]}, "parent": null}}}}}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, "generics": {}, "body": {"Structured": {}}}},
+      {"Ok": {"def_id": 9, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["tmp_secret", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["alpha", 0]}, "parent": null}}}}}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, "generics": {}, "body": {"Structured": {}}}}
+    ]
+  }
+}»
+        let index.DeclIndex idx ← index.build_index(parse_doc(raw))
+        let ItemNameTable tbl ← allocate_item_names(idx, ["fun:1", "fun:2", "fun:3", "fun:8"], "en")
+        assert (lookup_item_name(tbl, "fun:1") ⁇ "") ≡ "alpha_compute"
+        assert (lookup_item_name(tbl, "fun:2") ⁇ "") ≡ "beta_compute"
+        assert (lookup_item_name(tbl, "fun:3") ⁇ "") ≡ "kw_match"
+        assert (lookup_item_name(tbl, "fun:4") ⁇ "") ≡ "kw_from"
+        assert (lookup_item_name(tbl, "fun:5") ⁇ "") ≡ "closure_0"
+        assert (lookup_item_name(tbl, "fun:6") ⁇ "") ≡ "math_impl_f64_norm_fun_6"
+        assert (lookup_item_name(tbl, "fun:7") ⁇ "") ≡ "math_impl_f64_norm_fun_7"
+        assert (lookup_item_name(tbl, "fun:8") ⁇ "") ≡ "add"
+        assert (lookup_item_name(tbl, "fun:9") ⁇ "") ≡ "item_tmp_secret"
+        assert (lookup_origin_id(tbl, "alpha_compute") ⁇ "") ≡ "fun:1"
+        assert (lookup_origin_id(tbl, "beta_compute") ⁇ "") ≡ "fun:2"
+        assert (lookup_origin_id(tbl, "kw_match") ⁇ "") ≡ "fun:3"
+        assert tbl.exported_renames.length() ≡ 3
+        let ItemNameEntry ∪ none e8 ← lookup_item_entry(tbl, "fun:8")
+        assert e8 ≢ null
+
+        if e8 ≢ null {
+            assert ¬ e8.renamed
+            assert e8.rename_reason ⊨ none
+        }
+
+        let ItemNameEntry ∪ none e3 ← lookup_item_entry(tbl, "fun:3")
+        assert e3 ≢ null
+
+        if e3 ≢ null {
+            assert e3.renamed
+            assert e3.is_public_export
+            assert (e3.rename_reason ⁇ "") ≡ "reserved_keyword"
+        }
+
+        let ItemNameEntry ∪ none e5 ← lookup_item_entry(tbl, "fun:5")
+        assert e5 ≢ null
+
+        if e5 ≢ null {
+            assert (e5.rename_reason ⁇ "") ≡ "compiler_generated"
+        }
+
+        let string json_a ← name_mapping_to_json(tbl)
+        let ItemNameTable tbl_b ← allocate_item_names(idx, ["fun:8", "fun:3", "fun:2", "fun:1"], "en")
+        assert name_mapping_to_json(tbl_b) ≡ json_a
+    }
+
+    test "handles shadowed locals, return slot, keyword params, item collisions, and unnamed temporaries" {
+        let string idx_raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [],
+    "trait_decls": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["helper", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {}}}}
+    ]
+  }
+}»
+        let index.DeclIndex idx ← index.build_index(parse_doc(idx_raw))
+        let ItemNameTable items ← allocate_item_names(idx, ["fun:1"], "en")
+        let value locals_spec ← parse_doc(«{
+  "arg_count": 2,
+  "locals": [
+    {"index": 4, "name": null},
+    {"index": 0, "name": null},
+    {"index": 2, "name": "x"},
+    {"index": 1, "name": "match"},
+    {"index": 3, "name": "x"},
+    {"index": 5, "name": "helper"},
+    {"index": 6, "name": "tmp_user"}
+  ]
+}»)
+        let BodyNameTable body ← allocate_body_names("fun:1", locals_spec, items, "en")
+        assert (lookup_local_name(body, 0) ⁇ "") ≡ "ret_0"
+        assert (lookup_local_name(body, 1) ⁇ "") ≡ "p_match"
+        assert (lookup_local_name(body, 2) ⁇ "") ≡ "x_2"
+        assert (lookup_local_name(body, 3) ⁇ "") ≡ "x_3"
+        assert (lookup_local_name(body, 4) ⁇ "") ≡ "tmp_4"
+        assert (lookup_local_name(body, 5) ⁇ "") ≡ "l_helper"
+        assert (lookup_local_name(body, 6) ⁇ "") ≡ "l_tmp_user"
+        assert (lookup_origin_local_id(body, "x_2") ⁇ -1) ≡ 2
+        assert (lookup_origin_local_id(body, "x_3") ⁇ -1) ≡ 3
+        assert (lookup_origin_local_id(body, "tmp_4") ⁇ -1) ≡ 4
+        assert body.by_local_id["4"].role ≡ ROLE_TEMP
+        assert body.by_local_id["0"].role ≡ ROLE_RETURN
+        assert body.by_local_id["1"].role ≡ ROLE_PARAM
+        assert body.by_local_id["2"].role ≡ ROLE_PARAM
+        assert body.by_local_id["3"].role ≡ ROLE_LOCAL
+        assert (body.by_local_id["3"].rename_reason ⁇ "") ≡ "shadowed"
+        assert (body.by_local_id["5"].rename_reason ⁇ "") ≡ "item_collision"
+        assert (body.by_local_id["6"].rename_reason ⁇ "") ≡ "reserved_temp_prefix"
+    }
+
+    test "never leaks absolute or Windows filesystem paths into allocated names" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [],
+    "trait_decls": [],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["/Users/alice/secret/mod.rs", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {}}}},
+      {"Ok": {"def_id": 2, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["C:\\Users\\bob\\lib.rs", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {}}}}
+    ]
+  }
+}»
+        let index.DeclIndex idx ← index.build_index(parse_doc(raw))
+        let ItemNameTable tbl ← allocate_item_names(idx, ["fun:1", "fun:2"], "en")
+        let string n1 ← lookup_item_name(tbl, "fun:1") ⁇ ""
+        let string n2 ← lookup_item_name(tbl, "fun:2") ⁇ ""
+        assert ¬ n1.contains("alice")
+        assert ¬ n1.contains("secret")
+        assert ¬ n1.contains("Users")
+        assert ¬ n2.contains("bob")
+        assert ¬ n2.contains("Users")
+        assert n1 ≢ n2
+        assert (tbl.by_typed_id["fun:1"].rename_reason ⁇ "") ≡ "path_sanitized"
+        assert (tbl.by_typed_id["fun:2"].rename_reason ⁇ "") ≡ "path_sanitized"
+    }
+}
