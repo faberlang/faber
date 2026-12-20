@@ -1693,52 +1693,104 @@ pub fn synthetic_library_item_def_id(
     DefId(0x8000_0000 | ((hasher.finish() & 0x7fff_ffff) as u32))
 }
 
-/// The generated-Rust call path of a function: `linked_crate` (or `crate` for `None`), sanitized
-/// module segments, then the exported name unchanged. The item name must already be usable by
-/// emission; only crate/module segments pass through the shared sanitizer.
-fn library_generated_call_path_with_crate(
-    module: &ResolvedLibraryModule,
-    exported_name: &str,
-    linked_crate: Option<&str>,
-) -> String {
+/// Target-neutral identity string for a re-exported library module:
+/// `<package>:<segment>/<segment>`, matching Faber's provider import grammar.
+///
+/// Contains no Rust crate names, `::` separators, or target identifier
+/// sanitization; target consumers derive their own path syntax downstream.
+fn library_reexport_identity(module: &ResolvedLibraryModule) -> String {
+    format!("{}:{}", module.package, module.module_path.join("/"))
+}
+
+/// Parse a target-neutral `<package>:<segment>/<segment>` re-export identity.
+///
+/// Returns `None` for empty packages, missing or repeated `:` separators
+/// (including Rust `::` paths), or empty path segments.
+#[must_use]
+pub fn parse_library_reexport_identity(target: &str) -> Option<LibraryIdentity> {
+    let (package, module_part) = target.split_once(':')?;
+    if package.is_empty() || module_part.contains(':') {
+        return None;
+    }
+    let module_path = if module_part.is_empty() {
+        Vec::new()
+    } else {
+        let segments: Vec<String> = module_part.split('/').map(str::to_owned).collect();
+        if segments.iter().any(String::is_empty) {
+            return None;
+        }
+        segments
+    };
+    let provider = if package == "norma" {
+        LibraryProvider::Builtin(package.to_owned())
+    } else {
+        LibraryProvider::Package(package.to_owned())
+    };
+    Some(LibraryIdentity {
+        provider,
+        module_path,
+    })
+}
+
+/// Borrow the package/provider spelling carried by a target-neutral [`LibraryIdentity`].
+fn library_identity_package(identity: &LibraryIdentity) -> &str {
+    match &identity.provider {
+        LibraryProvider::Builtin(package) | LibraryProvider::Package(package) => package.as_str(),
+    }
+}
+
+/// Derive a generated-Rust module path strictly from target-neutral library identity.
+///
+/// Uses `linked_crate` (sanitized) when provided, otherwise `crate` with scoped
+/// package prefixes from [`library_identity_module_segments`].
+#[must_use]
+pub fn rust_library_module_path(identity: &LibraryIdentity, linked_crate: Option<&str>) -> String {
     let mut path = match linked_crate {
         Some(crate_name) => rust_ident(crate_name),
         None => String::from("crate"),
     };
     let segments = if linked_crate.is_some() {
-        module.module_path.clone()
+        identity.module_path.clone()
     } else {
-        library_module_segments_for_module(module)
+        library_identity_module_segments(identity)
     };
     for segment in &segments {
         path.push_str("::");
         path.push_str(&rust_ident(segment));
     }
-    path.push_str("::");
-    path.push_str(exported_name);
     path
 }
 
-/// The generated-Rust path of a re-exported module namespace: linked crate
-/// (or `crate`) plus sanitized module segments, without a trailing item.
-fn library_reexport_path_with_crate(
-    module: &ResolvedLibraryModule,
-    linked_crate: Option<&str>,
-) -> String {
-    let mut path = match linked_crate {
-        Some(crate_name) => rust_ident(crate_name),
-        None => String::from("crate"),
-    };
-    let segments = if linked_crate.is_some() {
-        module.module_path.clone()
-    } else {
-        library_module_segments_for_module(module)
-    };
-    for segment in &segments {
-        path.push_str("::");
-        path.push_str(&rust_ident(segment));
+/// Derive a generated-Rust item path strictly from a target-neutral [`LibraryItem`].
+///
+/// Only functions carry a generated call path today; type-like items return
+/// `None` and keep declaration-local handling.
+#[must_use]
+pub fn rust_library_item_path(item: &LibraryItem, linked_crate: Option<&str>) -> Option<String> {
+    if item.kind != LibraryItemKind::Function {
+        return None;
     }
-    path
+    let mut path = rust_library_module_path(&item.identity, linked_crate);
+    path.push_str("::");
+    path.push_str(&item.exported_name);
+    Some(path)
+}
+
+/// Derive a generated-Rust namespace path from a neutral `reexports` entry.
+///
+/// Returns `None` when `target` is not a valid target-neutral
+/// `<package>:<segment>/<segment>` identity.
+#[must_use]
+pub fn rust_library_reexport_path(
+    target: &str,
+    linked_library_crates: Option<&BTreeMap<String, String>>,
+) -> Option<String> {
+    let identity = parse_library_reexport_identity(target)?;
+    let package = library_identity_package(&identity);
+    let linked_crate = linked_library_crates
+        .and_then(|map| map.get(package))
+        .map(String::as_str);
+    Some(rust_library_module_path(&identity, linked_crate))
 }
 
 /// Sanitize a Faber name for use as a Rust path segment.
@@ -2324,13 +2376,26 @@ pub(crate) fn with_library_cached_analysis_and_locale_mut<T>(
 /// Unscoped providers (`norma` and legacy flat checkouts) retain their raw `module_path`.
 #[must_use]
 pub fn library_module_segments_for_module(module: &ResolvedLibraryModule) -> Vec<String> {
-    if let Some(prefix) = scoped_package_module_segment(&module.package) {
-        let mut segments = Vec::with_capacity(module.module_path.len() + 1);
+    library_package_module_segments(&module.package, &module.module_path)
+}
+
+/// Ordered module segments for an inlined library [`LibraryIdentity`].
+///
+/// Matches [`library_module_segments_for_module`] using only target-neutral
+/// provenance fields so downstream consumers never need the resolver struct.
+#[must_use]
+pub fn library_identity_module_segments(identity: &LibraryIdentity) -> Vec<String> {
+    library_package_module_segments(library_identity_package(identity), &identity.module_path)
+}
+
+fn library_package_module_segments(package: &str, module_path: &[String]) -> Vec<String> {
+    if let Some(prefix) = scoped_package_module_segment(package) {
+        let mut segments = Vec::with_capacity(module_path.len() + 1);
         segments.push(prefix);
-        segments.extend(module.module_path.iter().cloned());
+        segments.extend(module_path.iter().cloned());
         segments
     } else {
-        module.module_path.clone()
+        module_path.to_vec()
     }
 }
 
@@ -3237,18 +3302,18 @@ pub fn attach_library_provenance(
     attach_library_provenance_with_links(analysis, imports, library_resolver, library_cache, None)
 }
 
-/// Attach library provenance with optional external Rust-crate roots for generated paths.
+/// Attach target-neutral library provenance to an analyzed module.
 ///
 /// Uses [`attach_library_provenance`]'s analysis/import coherence and acyclic-closure contract.
-/// `linked_library_crates` maps provider spellings to linked Rust crate names. `None`, an empty
-/// map, or a missing provider entry uses `crate`; a present entry supplies the root for function
-/// call paths and public child-module re-export paths. Crate/module segments are sanitized, but
-/// exported function names are appended unchanged. This records paths, not proof of linkability.
+/// `_linked_library_crates` is ignored during canonical HIR construction: `reexports` carry
+/// target-neutral `<package>:<segment>/<segment>` identities and all four legacy Rust-runtime
+/// fields stay `None` / empty / `false`. Rust consumers derive crate-qualified paths downstream
+/// via [`rust_library_item_path`] and [`rust_library_reexport_path`].
 ///
 /// Performs syntax-level cache queries, not on-demand semantic analysis. Function failure facts
 /// come from declared alternate exits or an `ad` body scan; async defaults false if no extracted
 /// callable is cached. Registry insertions overwrite equal keys, do not clear unrelated rows,
-/// and are not transactional on error. Re-export roots use the child provider's map entry.
+/// and are not transactional on error.
 ///
 /// # Errors
 ///
@@ -3260,7 +3325,7 @@ pub fn attach_library_provenance_with_links(
     imports: &[LibraryImportBinding],
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
-    linked_library_crates: Option<&BTreeMap<String, String>>,
+    _linked_library_crates: Option<&BTreeMap<String, String>>,
 ) -> Result<(), Diagnostic> {
     if imports.is_empty() {
         return Ok(());
@@ -3269,7 +3334,6 @@ pub fn attach_library_provenance_with_links(
     let (hir_items, hir_import_bindings) = library_hir_name_index(analysis);
     for import in imports {
         let identity = library_identity(&import.module);
-        let linked_crate = linked_library_crates.and_then(|map| map.get(&import.module.package));
         let interface_items = library_interface_items(import, library_cache)?;
         let exported_members =
             library_interface_export_surface(import, library_resolver, library_cache)?;
@@ -3293,12 +3357,9 @@ pub fn attach_library_provenance_with_links(
                 .exports
                 .insert(binding_def_id, exported_members.keys().cloned().collect());
             for child_import in public_library_imports(import, library_resolver, library_cache)? {
-                let child_crate = linked_library_crates
-                    .and_then(|map| map.get(&child_import.module.package))
-                    .map(String::as_str);
                 analysis.libraries.reexports.insert(
                     (binding_def_id, child_import.binding),
-                    library_reexport_path_with_crate(&child_import.module, child_crate),
+                    library_reexport_identity(&child_import.module),
                 );
             }
         } else if has_namespace_binding {
@@ -3312,11 +3373,6 @@ pub fn attach_library_provenance_with_links(
         }
 
         for interface_item in interface_items {
-            let rust_runtime_type = library_item_runtime_path_with_crate(
-                &import.module,
-                &interface_item,
-                linked_crate.map(String::as_str),
-            );
             let def_id = lookup_library_item_def_id(
                 &hir_items,
                 &interface_item.exported_name,
@@ -3344,7 +3400,7 @@ pub fn attach_library_provenance_with_links(
                     kind: interface_item.kind,
                     is_failable: interface_item.is_failable,
                     is_async: interface_item.is_async,
-                    rust_runtime_type,
+                    rust_runtime_type: None,
                     elide_rust_decl: false,
                 },
             );
@@ -3479,25 +3535,6 @@ fn public_library_imports(
         return Err(error);
     }
     Ok(imports)
-}
-
-/// The Rust runtime path for an imported item, when it has one.
-///
-/// Only functions carry a generated call path today; type-like items return
-/// `None` and keep declaration-local handling.
-fn library_item_runtime_path_with_crate(
-    module: &ResolvedLibraryModule,
-    item: &LibraryInterfaceItem,
-    linked_crate: Option<&str>,
-) -> Option<String> {
-    if item.kind == LibraryItemKind::Function {
-        return Some(library_generated_call_path_with_crate(
-            module,
-            &item.exported_name,
-            linked_crate,
-        ));
-    }
-    None
 }
 
 /// The HIR definition of `local_name` when the analyzed unit defines an

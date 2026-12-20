@@ -1219,3 +1219,204 @@ fn package_consumer_rejects_library_relative_path_escape() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn canonical_library_provenance_omits_rust_mappings_and_reexport_syntax() {
+    let root = temp_root("canonical-provenance-neutral");
+    let home = root.join("libhome");
+    let consumer = root.join("consumer");
+    fs::create_dir_all(consumer.join("src")).expect("mkdir consumer");
+    let lib_root = write_lib_fixture(&home, "my-lib");
+
+    write_en_fab_file(
+        &lib_root.join("src/child_mod.fab"),
+        "@ public\nfn leaf_fn() → int { return 1 }\n",
+    );
+    write_en_fab_file(
+        &lib_root.join("src/facade.fab"),
+        r#"
+import from "./child_mod" public let child_mod
+
+@ public
+fn run() → int {
+    return child_mod.leaf_fn()
+}
+
+@ public
+class Boxed {
+    let int value
+}
+"#,
+    );
+
+    fs::write(
+        consumer.join("faber.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"../libhome\"\n\n[build]\nkind = \"bin\"\ntarget = \"clif\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write consumer manifest");
+    write_en_fab_file(
+        &consumer.join("src/main.fab"),
+        r#"
+import from "my-lib:facade" let facade
+
+main {
+    print facade.run()
+}
+"#,
+    );
+
+    let config = Config::default()
+        .with_target(radix_module::codegen::Target::MirClif)
+        .with_library_home(home);
+    let (mut package, mut cache) = crate::analyze::analyze_package_retaining_library_cache(
+        &config,
+        &consumer,
+        &crate::test_support::test_analysis_seams(),
+    )
+    .unwrap_or_else(|diagnostics| panic!("analysis failed: {diagnostics:#?}"));
+
+    // Re-attach provenance with a linked Rust crate map to prove the HIR registry
+    // remains target-neutral regardless of caller-supplied crate mappings.
+    let linked = BTreeMap::from([("my-lib".to_owned(), "my-lib-rs".to_owned())]);
+    let entry_id = package.entry.clone().expect("entry id");
+    let entry_node = package.nodes.get_mut(&entry_id).expect("entry node");
+    let resolver = LibraryResolver::new(root.join("libhome"));
+    attach_library_provenance_with_links(
+        &mut entry_node.analysis,
+        &entry_node.expanded_library_imports,
+        &resolver,
+        &mut cache,
+        Some(&linked),
+    )
+    .expect("attach provenance with links");
+
+    let libs = &entry_node.analysis.libraries;
+    assert!(!libs.bindings.is_empty());
+    assert!(!libs.items.is_empty());
+    assert!(!libs.reexports.is_empty());
+
+    for binding in libs.bindings.values() {
+        assert_eq!(binding.rust_runtime_module, None);
+        assert!(binding.rust_runtime_methods.is_empty());
+    }
+    for item in libs.items.values() {
+        assert_eq!(item.rust_runtime_type, None);
+        assert!(!item.elide_rust_decl);
+    }
+    for target in libs.reexports.values() {
+        assert!(
+            !target.contains("::"),
+            "canonical reexport must not use Rust `::` syntax: {target}"
+        );
+        assert!(
+            parse_library_reexport_identity(target).is_some(),
+            "canonical reexport must parse as neutral identity: {target}"
+        );
+    }
+
+    let reexport_target = libs
+        .reexports
+        .iter()
+        .find_map(|((_, name), target)| (name == "child_mod").then_some(target.as_str()))
+        .expect("child_mod reexport");
+    assert_eq!(reexport_target, "my-lib:child_mod");
+    assert_eq!(
+        rust_library_reexport_path(reexport_target, None).as_deref(),
+        Some("crate::child_mod")
+    );
+    assert_eq!(
+        rust_library_reexport_path(reexport_target, Some(&linked)).as_deref(),
+        Some("my_lib_rs::child_mod")
+    );
+
+    let run_item = libs
+        .items
+        .values()
+        .find(|item| item.exported_name == "run" && item.kind == LibraryItemKind::Function)
+        .expect("run function item");
+    assert_eq!(
+        rust_library_item_path(run_item, None).as_deref(),
+        Some("crate::facade::run")
+    );
+    assert_eq!(
+        rust_library_item_path(run_item, Some("my-lib-rs")).as_deref(),
+        Some("my_lib_rs::facade::run")
+    );
+
+    let boxed_item = libs
+        .items
+        .values()
+        .find(|item| item.exported_name == "Boxed" && item.kind == LibraryItemKind::Struct)
+        .expect("Boxed struct item");
+    assert_eq!(rust_library_item_path(boxed_item, None), None);
+    assert_eq!(rust_library_item_path(boxed_item, Some("my-lib-rs")), None);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rust_library_path_helpers_derive_paths_from_neutral_identity_and_reject_rust_syntax() {
+    let norma = LibraryIdentity {
+        provider: LibraryProvider::Builtin("norma".to_owned()),
+        module_path: vec!["http".to_owned(), "my-response".to_owned()],
+    };
+    assert_eq!(
+        rust_library_module_path(&norma, None),
+        "crate::http::my_response"
+    );
+    assert_eq!(
+        rust_library_module_path(&norma, Some("norma-rt")),
+        "norma_rt::http::my_response"
+    );
+
+    let scoped = LibraryIdentity {
+        provider: LibraryProvider::Package("@foo/util".to_owned()),
+        module_path: vec!["math".to_owned()],
+    };
+    let scoped_prefix = scoped_package_module_segment("@foo/util").expect("scoped prefix");
+    assert_eq!(
+        rust_library_module_path(&scoped, None),
+        format!("crate::{}::math", rust_ident(&scoped_prefix))
+    );
+    assert_eq!(
+        rust_library_module_path(&scoped, Some("foo_util")),
+        "foo_util::math"
+    );
+
+    assert_eq!(
+        parse_library_reexport_identity("norma:http/response"),
+        Some(LibraryIdentity {
+            provider: LibraryProvider::Builtin("norma".to_owned()),
+            module_path: vec!["http".to_owned(), "response".to_owned()],
+        })
+    );
+    assert_eq!(
+        parse_library_reexport_identity("@foo/util:math/vec"),
+        Some(LibraryIdentity {
+            provider: LibraryProvider::Package("@foo/util".to_owned()),
+            module_path: vec!["math".to_owned(), "vec".to_owned()],
+        })
+    );
+    assert_eq!(
+        parse_library_reexport_identity("pkg:"),
+        Some(LibraryIdentity {
+            provider: LibraryProvider::Package("pkg".to_owned()),
+            module_path: Vec::new(),
+        })
+    );
+
+    for bad in [
+        "crate::http::response",
+        "norma_rt::http",
+        "no_separator",
+        ":missing_pkg",
+        "pkg:a//b",
+        "pkg:trailing/",
+    ] {
+        assert_eq!(
+            parse_library_reexport_identity(bad),
+            None,
+            "expected None for {bad:?}"
+        );
+    }
+}

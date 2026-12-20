@@ -101,3 +101,51 @@ fn sexp_libraries_reject_duplicates_and_bad_rows() {
         );
     }
 }
+
+#[test]
+fn sexp_libraries_canonical_encoding_uses_neutral_reexports_and_empty_legacy_slots() {
+    let mut registry = LibraryRegistry::default();
+    let id = DefId(10001);
+    let identity = LibraryIdentity {
+        provider: LibraryProvider::Builtin("norma".into()),
+        module_path: vec!["http".into(), "response".into()],
+    };
+    registry.bindings.insert(
+        id,
+        LibraryBinding {
+            local_def_id: id,
+            identity: identity.clone(),
+            rust_runtime_module: None,
+            rust_runtime_methods: std::collections::BTreeMap::new(),
+        },
+    );
+    registry.items.insert(
+        id,
+        LibraryItem {
+            def_id: id,
+            identity,
+            exported_name: "fetch".into(),
+            kind: LibraryItemKind::Function,
+            is_failable: false,
+            is_async: true,
+            rust_runtime_type: None,
+            elide_rust_decl: false,
+        },
+    );
+    registry
+        .reexports
+        .insert((id, "response".into()), "norma:http/response".into());
+
+    let encoded = encode_libraries(&registry).unwrap().to_string_compact();
+    assert!(
+        !encoded.contains("::"),
+        "canonical libraries section must not contain Rust `::` paths: {encoded}"
+    );
+    assert!(encoded.contains("nil (methods)"));
+    assert!(encoded.contains("#t nil #f"));
+    assert!(encoded.contains("\"norma:http/response\""));
+    assert_eq!(
+        decode_libraries(&parse_text(&encoded).unwrap()).unwrap(),
+        registry
+    );
+}
