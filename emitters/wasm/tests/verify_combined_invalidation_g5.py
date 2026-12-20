@@ -28,6 +28,7 @@ import json
 import os
 import pathlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -137,6 +138,39 @@ def _phase_metrics(phases: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _snapshot_output_tree(out_dir: pathlib.Path) -> dict[str, tuple[str, int]]:
+    """Capture relative path -> (sha256, POSIX permission mode) for all files under `out_dir`."""
+    snapshot: dict[str, tuple[str, int]] = {}
+    if not out_dir.exists():
+        return snapshot
+    for root, dirs, files in os.walk(out_dir):
+        dirs.sort()
+        for name in sorted(files):
+            fp = pathlib.Path(root) / name
+            rel = fp.relative_to(out_dir).as_posix()
+            mode = stat.S_IMODE(os.lstat(fp).st_mode)
+            if fp.is_symlink():
+                snapshot[rel] = (f"symlink:{os.readlink(fp)}", mode)
+            else:
+                snapshot[rel] = (hashlib.sha256(fp.read_bytes()).hexdigest(), mode)
+    return snapshot
+
+
+def _ref_cache_clean(ref_pkg: pathlib.Path, ref_phases: dict[str, Any]) -> bool:
+    """Assert the forced `--no-ir-cache` oracle performed zero cache operations and created no store."""
+    if (ref_pkg / CACHE_REL_ROOT).exists():
+        return False
+    m = _phase_metrics(ref_phases)
+    return (
+        m["exact_hits"] == 0
+        and m["skipped"] == 0
+        and m["reloaded"] == 0
+        and m["reused"] == 0
+        and m["generations_published"] == 0
+        and m["blobs_written"] == 0
+    )
+
+
 def _find_first_wasm(out_dir: pathlib.Path) -> pathlib.Path | None:
     if not out_dir.exists():
         return None
@@ -241,19 +275,21 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
 
             ref_vendor, ref_pkg = sync_clean_ref()
             cand_args = args_fn(cand_vendor, cand_pkg, cand_out)
-            ref_args = args_fn(ref_vendor, ref_pkg, ref_out)
+            ref_args = [*args_fn(ref_vendor, ref_pkg, ref_out), "--no-ir-cache"]
 
             cand_res = _run_faber(
                 faber_bin, cand_args, cand_pkg, home_dir, env_cand, phase_cand
             )
             ref_res = _run_faber(
-                faber_bin, ref_args, ref_pkg, home_dir, {}, phase_ref
+                faber_bin, ref_args, ref_pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_ref
             )
 
             cand_wasm = _find_first_wasm(cand_out) if expect_wasm else None
             ref_wasm = _find_first_wasm(ref_out) if expect_wasm else None
             cand_sha = _sha256_file(cand_wasm) if cand_wasm else None
             ref_sha = _sha256_file(ref_wasm) if ref_wasm else None
+            cand_tree = _snapshot_output_tree(cand_out)
+            ref_tree = _snapshot_output_tree(ref_out)
 
             norm_cand = _norm_diag_signature(
                 cand_res["stderr"],
@@ -263,10 +299,22 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
                 ref_res["stderr"],
                 [(tmp / "reference", "<ROOT>"), (ref_out, "<OUT>")],
             )
+            norm_cand_out = _norm_diag_signature(
+                cand_res["stdout"],
+                [(cand_root, "<ROOT>"), (cand_out, "<OUT>")],
+            )
+            norm_ref_out = _norm_diag_signature(
+                ref_res["stdout"],
+                [(tmp / "reference", "<ROOT>"), (ref_out, "<OUT>")],
+            )
 
             metrics = _phase_metrics(cand_res["phases"])
+            ref_metrics = _phase_metrics(ref_res["phases"])
+            ref_clean = _ref_cache_clean(ref_pkg, ref_res["phases"])
             exit_match = cand_res["exit_code"] == ref_res["exit_code"]
-            wasm_match = (not expect_wasm) or (cand_sha == ref_sha)
+            wasm_match = (not expect_wasm) or (cand_sha is not None and cand_sha == ref_sha)
+            tree_match = (not expect_wasm) or (cand_tree == ref_tree)
+            stdout_match = norm_cand_out == norm_ref_out
             diag_match = norm_cand == norm_ref
             exit_ok = expect_exit is None or cand_res["exit_code"] == expect_exit
             hit_ok = (
@@ -277,12 +325,23 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
 
             step_false_hit = (
                 (metrics["exact_hits"] > 0 or metrics["skipped"] > 0 or metrics["reloaded"] > 0)
-                and (not exit_match or not wasm_match or not diag_match)
+                and (not exit_match or not wasm_match or not tree_match or not stdout_match or not diag_match)
             )
             if step_false_hit:
                 false_hits += 1
 
-            ok = exit_match and wasm_match and diag_match and exit_ok and hit_ok and pub_ok and not step_false_hit
+            ok = (
+                exit_match
+                and wasm_match
+                and tree_match
+                and stdout_match
+                and diag_match
+                and exit_ok
+                and hit_ok
+                and pub_ok
+                and ref_clean
+                and not step_false_hit
+            )
             entry = {
                 "step": name,
                 "category": category,
@@ -290,14 +349,22 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
                 "false_hit": step_false_hit,
                 "cand_exit": cand_res["exit_code"],
                 "ref_exit": ref_res["exit_code"],
+                "ref_cache_clean": ref_clean,
                 "wasm_match": wasm_match,
+                "tree_match": tree_match,
+                "stdout_match": stdout_match,
                 "wasm_sha12": cand_sha[:12] if cand_sha else None,
+                "ref_wasm_sha12": ref_sha[:12] if ref_sha else None,
                 "diag_match": diag_match,
                 "metrics": metrics,
+                "ref_metrics": ref_metrics,
             }
             if not ok:
                 entry["cand_stderr"] = norm_cand
                 entry["ref_stderr"] = norm_ref
+                if not stdout_match:
+                    entry["cand_stdout"] = norm_cand_out
+                    entry["ref_stdout"] = norm_ref_out
             results.append(entry)
             return entry
 
@@ -321,35 +388,62 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             expect_exact_hit=True, expect_exit=0,
         )
 
-        # 3. F2 leaf body edit
+        # 3. F2 leaf body edit (semantic edit changing observable wasm output)
         leaf_orig = orig_sources[leaf_rel]
         if "return 13" in leaf_orig:
             leaf_edit = leaf_orig.replace("return 13", "return 14", 1)
         elif "redde 13" in leaf_orig:
             leaf_edit = leaf_orig.replace("redde 13", "redde 14", 1)
         else:
-            leaf_edit = leaf_orig + "\n# body touch\n"
+            raise RuntimeError(f"cannot apply semantic leaf edit to {leaf_rel}")
         _write_text(cand_pkg / leaf_rel, leaf_edit)
-        run_step(
+        leaf_step = run_step(
             "03_leaf_body_edit", "f2", build_wasm_args, {IR_CACHE_ENV: "1"},
             expect_exact_hit=False, expect_exit=0,
         )
+        leaf_sha = leaf_step["wasm_sha12"]
+        leaf_step["oracle_output_changed"] = leaf_step["ref_wasm_sha12"] != baseline_sha
+        if not leaf_step["oracle_output_changed"]:
+            leaf_step["ok"] = False
 
-        # 4. F6 mid-tier helper edit
+        # 4. F6 mid-tier helper edit (semantic edit changing observable wasm output)
         helper_orig = orig_sources[helper_rel]
-        _write_text(cand_pkg / helper_rel, helper_orig + "\n# helper body edit\n")
-        run_step(
+        if "helper_leaf.leaf_base(0)" in helper_orig:
+            helper_edit = helper_orig.replace(
+                "helper_leaf.leaf_base(0)",
+                "helper_leaf.leaf_base(0) + 1",
+                1,
+            )
+        else:
+            raise RuntimeError(f"cannot apply semantic mid edit to {helper_rel}")
+        _write_text(cand_pkg / helper_rel, helper_edit)
+        mid_step = run_step(
             "04_mid_helper_edit", "f6", build_wasm_args, {IR_CACHE_ENV: "1"},
             expect_exact_hit=False, expect_exit=0,
         )
+        mid_sha = mid_step["wasm_sha12"]
+        mid_step["oracle_output_changed"] = mid_step["ref_wasm_sha12"] != leaf_sha
+        if not mid_step["oracle_output_changed"]:
+            mid_step["ok"] = False
 
-        # 5. F6 root edit
+        # 5. F6 root edit (semantic edit changing observable wasm output)
         main_orig = orig_sources[main_rel]
-        _write_text(cand_pkg / main_rel, main_orig + "\n# root edit\n")
-        run_step(
+        if 'console.out ⇇ "§\\n"(total)' in main_orig:
+            main_edit = main_orig.replace(
+                'console.out ⇇ "§\\n"(total)',
+                'console.out ⇇ "§\\n"(total + 5)',
+                1,
+            )
+        else:
+            raise RuntimeError(f"cannot apply semantic root edit to {main_rel}")
+        _write_text(cand_pkg / main_rel, main_edit)
+        root_step = run_step(
             "05_root_edit", "f6", build_wasm_args, {IR_CACHE_ENV: "1"},
             expect_exact_hit=False, expect_exit=0,
         )
+        root_step["oracle_output_changed"] = root_step["ref_wasm_sha12"] != mid_sha
+        if not root_step["oracle_output_changed"]:
+            root_step["ok"] = False
 
         # 6. Edit + revert back to exact baseline
         _write_text(cand_pkg / leaf_rel, leaf_orig)
@@ -440,9 +534,10 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
                 shutil.rmtree(ref_out)
             cand_out.mkdir(parents=True)
             ref_out.mkdir(parents=True)
-            ref_g3 = tmp / "g3_device_ref"
-            if ref_g3.exists():
-                shutil.rmtree(ref_g3)
+            ref_g3_root = tmp / "g3_device_ref_root"
+            if ref_g3_root.exists():
+                shutil.rmtree(ref_g3_root)
+            ref_g3 = ref_g3_root / g3_pkg.name
             _copy_tree(g3_pkg, ref_g3)
             ref_cache = ref_g3 / CACHE_REL_ROOT
             if ref_cache.exists():
@@ -457,31 +552,49 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             )
             ref_res = _run_faber(
                 faber_bin,
-                ["build", "-t", "wasm", "--package", "-o", str(ref_out), str(ref_g3)],
+                ["build", "-t", "wasm", "--package", "-o", str(ref_out), str(ref_g3), "--no-ir-cache"],
                 ref_g3,
                 home_dir,
-                {},
+                {IR_CACHE_ENV: "1"},
                 phase_ref,
             )
             cand_wasm = _find_first_wasm(cand_out)
             ref_wasm = _find_first_wasm(ref_out)
             cand_sha = _sha256_file(cand_wasm) if cand_wasm else None
             ref_sha = _sha256_file(ref_wasm) if ref_wasm else None
+            cand_tree = _snapshot_output_tree(cand_out)
+            ref_tree = _snapshot_output_tree(ref_out)
             norm_cand = _norm_diag_signature(cand_res["stderr"], [(g3_pkg, "<ROOT>"), (cand_out, "<OUT>")])
             norm_ref = _norm_diag_signature(ref_res["stderr"], [(ref_g3, "<ROOT>"), (ref_out, "<OUT>")])
+            norm_cand_out = _norm_diag_signature(cand_res["stdout"], [(g3_pkg, "<ROOT>"), (cand_out, "<OUT>")])
+            norm_ref_out = _norm_diag_signature(ref_res["stdout"], [(ref_g3, "<ROOT>"), (ref_out, "<OUT>")])
             metrics = _phase_metrics(cand_res["phases"])
+            ref_metrics = _phase_metrics(ref_res["phases"])
+            ref_clean = _ref_cache_clean(ref_g3, ref_res["phases"])
             exit_match = cand_res["exit_code"] == ref_res["exit_code"]
-            wasm_match = cand_sha == ref_sha
+            wasm_match = cand_sha is not None and cand_sha == ref_sha
+            tree_match = cand_tree == ref_tree
+            stdout_match = norm_cand_out == norm_ref_out
             diag_match = norm_cand == norm_ref
             hit_ok = (metrics["exact_hits"] > 0) == expect_exact_hit
             pub_ok = (not expect_no_publish) or (metrics["generations_published"] == 0)
             step_false_hit = (
                 (metrics["exact_hits"] > 0 or metrics["skipped"] > 0 or metrics["reloaded"] > 0)
-                and (not exit_match or not wasm_match or not diag_match)
+                and (not exit_match or not wasm_match or not tree_match or not stdout_match or not diag_match)
             )
             if step_false_hit:
                 false_hits += 1
-            ok = exit_match and wasm_match and diag_match and hit_ok and pub_ok and not step_false_hit
+            ok = (
+                exit_match
+                and wasm_match
+                and tree_match
+                and stdout_match
+                and diag_match
+                and hit_ok
+                and pub_ok
+                and ref_clean
+                and not step_false_hit
+            )
             entry: dict[str, Any] = {
                 "step": name,
                 "category": "g3_live",
@@ -489,10 +602,14 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
                 "false_hit": step_false_hit,
                 "cand_exit": cand_res["exit_code"],
                 "ref_exit": ref_res["exit_code"],
+                "ref_cache_clean": ref_clean,
                 "wasm_match": wasm_match,
+                "tree_match": tree_match,
+                "stdout_match": stdout_match,
                 "wasm_sha12": cand_sha[:12] if cand_sha else None,
                 "diag_match": diag_match,
                 "metrics": metrics,
+                "ref_metrics": ref_metrics,
             }
             if not ok:
                 entry["cand_stderr"] = norm_cand

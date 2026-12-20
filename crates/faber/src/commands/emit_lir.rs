@@ -130,6 +130,12 @@ mod imp {
         kernel: KernelPolicy,
         cache_mode: Option<CacheControlMode>,
     ) {
+        phase_counts::begin_from_env("emit", "lir");
+        phase_counts::set_package_mode(false);
+        exit_status::set_before_exit_hook(phase_counts::finish_if_active);
+        if cache_mode == Some(CacheControlMode::Bypass) {
+            phase_counts::set_ir_cache_enabled(true);
+        }
         super::super::configure_embedded_library_fallback_if_needed(true);
         let (name, source) = super::super::read_source(&args.input);
         let path = args
@@ -184,6 +190,10 @@ mod imp {
                         eprintln!("error: failed to write LIR document: {error}");
                         exit_status::exit_cant_create();
                     }
+                }
+                let status = phase_counts::finish_if_active(0);
+                if status != 0 {
+                    std::process::exit(status);
                 }
             }
             Err(messages) => {

@@ -1836,14 +1836,52 @@ fn publish_after_cold_prepare_inner(
     };
 
     let store = GenerationStore::new(cache_store_root(&capture.spec.package_root));
-    let budget = StorageBudget::default();
-    let output_bytes = super::clean::measure_outputs_bytes_if_exists(store.root()).unwrap_or(0);
-    ensure_publish_budget(
+    let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
+    let mut output_bytes = super::clean::measure_outputs_bytes_if_exists(store.root()).unwrap_or(0);
+    let mut frag_bytes =
+        super::clean::measure_wasm_fragments_bytes_if_exists(store.root()).unwrap_or(0);
+    let mut extra_bytes = output_bytes.saturating_add(frag_bytes);
+    if ensure_publish_budget(
         &store,
         budget,
-        output_bytes,
+        extra_bytes,
         publish_input.admission.emitted_module_digests.values(),
-    )?;
+    )
+    .is_err()
+    {
+        let incoming_bytes: u64 = publish_input
+            .admission
+            .emitted_module_digests
+            .values()
+            .fold(0u64, |acc, d| acc.saturating_add(d.byte_len));
+        let ir_bytes = measure_store_bytes_if_exists(store.root()).unwrap_or(0);
+        let frag_target = budget
+            .max_bytes
+            .saturating_sub(ir_bytes)
+            .saturating_sub(output_bytes)
+            .saturating_sub(incoming_bytes);
+        if let Ok(trimmed) = super::clean::trim_wasm_fragments_to_budget(store.root(), frag_target)
+        {
+            frag_bytes = trimmed;
+        }
+        let out_target = budget
+            .max_bytes
+            .saturating_sub(ir_bytes)
+            .saturating_sub(frag_bytes)
+            .saturating_sub(incoming_bytes);
+        if let Ok(trimmed) =
+            super::ir_cache_output::trim_outputs_to_budget(store.root(), out_target)
+        {
+            output_bytes = trimmed;
+        }
+        extra_bytes = output_bytes.saturating_add(frag_bytes);
+        ensure_publish_budget(
+            &store,
+            budget,
+            extra_bytes,
+            publish_input.admission.emitted_module_digests.values(),
+        )?;
+    }
     let capture_ctx = InputCaptureContext {
         package: &package_id,
         spec: &capture.spec,
@@ -1874,7 +1912,7 @@ fn publish_after_cold_prepare_inner(
         capture.device_demand.as_ref(),
     )
     .map_err(|err| err.to_string())?;
-    drop(maybe_collect_garbage(&store, budget, output_bytes));
+    drop(maybe_collect_garbage(&store, budget, extra_bytes));
     phase_counts::record_ir_cache_published();
     let (adm_written, adm_deduped, adm_replaced) = match &result.admission_blob_outcome {
         radix::program::ir_cache::BlobPublishOutcome::Published { .. } => (1u64, 0u64, 0u64),
