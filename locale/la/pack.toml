@@ -8684,3 +8684,11 @@ help = "move iterum `filum` extra functionem `{arena}` aut `{arena}` remove"
 [diagnostics.E1976]
 message = "`fac machina` intra corpus `{arena}` non licet"
 help = "move truncum `fac machina` extra functionem `{arena}` aut `{arena}` remove"
+
+[diagnostics.E1977]
+message = "sectio `{section}` post caudam `+++ signature` sequi non potest"
+help = "serva caudas `+++ signature` terminales ut solae sectiones `+++ signature` sequantur"
+
+[diagnostics.E1978]
+message = "documentum caudam `+++ signature` ferens mutari non potest"
+help = "signaturas aperte remove aut exemplum non signatum extra locum scribe antequam sectiones mutes"

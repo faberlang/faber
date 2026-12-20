@@ -1,0 +1,96 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Box {
+    mut int n
+    mut list<int> xs
+}
+
+fn overflow_q(queue<int, [2]> q0) → void ⇥ string {
+    mut queue<int, [2]> q ← copy q0
+    q.append(2)
+    q.append(3)
+}
+
+fn overflow_s(stack<int, [2]> s0) → void ⇥ string {
+    mut stack<int, [2]> s ← copy s0
+    s.append(2)
+    s.append(3)
+}
+
+main {
+    # list copy
+    let list<int> xs ← [1, 2]
+    mut list<int> xs2 ← copy xs
+    xs2.append(3)
+    console.out ⇇ "list: § | §\n"(xs, xs2)
+
+    # map copy (flat and nested)
+    let map<string, int> m ← { "a": 1 }
+    mut map<string, int> m2 ← copy m
+    m2["b"] ← 2
+    console.out ⇇ "map: § §\n"(m.length(), m2.length())
+    mut map<string, list<int>> mn ← empty
+    mn["k"] ← [1]
+    mut map<string, list<int>> mn2 ← copy mn
+    mn2["k"].append(2)
+    console.out ⇇ "map_nested: § §\n"(mn["k"].length(), mn2["k"].length())
+
+    # set copy
+    mut set<string> s ← empty
+    s.add("a")
+    mut set<string> s2 ← copy s
+    s2.add("b")
+    console.out ⇇ "set: § §\n"(s.length(), s2.length())
+
+    # struct copy (scalar and nested list field, structural eq preserved)
+    let Box b ← Box { n ← 1, xs ← [10] }
+    mut Box b2 ← copy b
+    let bool eq_before ← b ≡ b2
+    b2.n ← 2
+    b2.xs.append(20)
+    console.out ⇇ "struct: § § § § §\n"(eq_before, b.n, b2.n, b.xs.length(), b2.xs.length())
+
+    # queue copy (FIFO order and bounded capacity)
+    mut queue<int> q ← empty
+    q.append(1)
+    q.append(2)
+    mut queue<int> q2 ← copy q
+    q2.append(3)
+    console.out ⇇ "queue: § §\n"(q.remove_first(), q2.remove_first())
+    console.out ⇇ "queue_len: § §\n"(q.length(), q2.length())
+    mut queue<int, [2]> bq ← empty
+    bq.append(1)
+
+    do {
+        overflow_q(bq)
+    }
+    catch err {
+        console.out ⇇ "qcap: §\n"(err)
+    }
+
+    console.out ⇇ "bq_len: §\n"(bq.length())
+
+    # stack copy (LIFO order and bounded capacity)
+    mut stack<int> st ← empty
+    st.append(1)
+    st.append(2)
+    mut stack<int> st2 ← copy st
+    st2.append(3)
+    console.out ⇇ "stack: § §\n"(st.remove_last(), st2.remove_last())
+    console.out ⇇ "stack_len: § §\n"(st.length(), st2.length())
+    mut stack<int, [2]> bs ← empty
+    bs.append(1)
+
+    do {
+        overflow_s(bs)
+    }
+    catch err {
+        console.out ⇇ "scap: §\n"(err)
+    }
+
+    console.out ⇇ "bs_len: §\n"(bs.length())
+}

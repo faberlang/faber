@@ -1045,8 +1045,12 @@ class WasmEmitter {
                 if self.type_head(ty_id) ≡ "ref" {
                     let int rnid ← self.resolve_type_node(ty_id)
 
-                    if hir.atom_text(self.htree, hir.kid_at(self.htree, rnid, 1)) ≡ "copy" {
-                        el.emit_local_copy_slice(mut st, self.mod, lidx, false)
+                    if hir.kid_count(self.htree, rnid) ≽ 3 and hir.atom_text(self.htree, hir.kid_at(self.htree, rnid, 1)) ≡ "copy" {
+                        let int inner_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, rnid, 2))
+
+                        if eet.is_copyable_kind(self.type_kind(inner_ty)) {
+                            el.emit_local_copy_slice(mut st, self.mod, lidx, false)
+                        }
                     }
                 }
             }
@@ -1070,13 +1074,17 @@ class WasmEmitter {
 
             st.local_set(lidx)
 
-            # A copy binding owns its list. Mutable reference parameters still
+            # A copy binding owns its container. Mutable reference parameters still
             # receive the original handle for element writeback.
             if self.type_head(ty_id) ≡ "ref" {
                 let int rnid ← self.resolve_type_node(ty_id)
 
-                if hir.atom_text(self.htree, hir.kid_at(self.htree, rnid, 1)) ≡ "copy" {
-                    el.emit_local_copy_slice(mut st, self.mod, lidx, true)
+                if hir.kid_count(self.htree, rnid) ≽ 3 and hir.atom_text(self.htree, hir.kid_at(self.htree, rnid, 1)) ≡ "copy" {
+                    let int inner_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, rnid, 2))
+
+                    if eet.is_copyable_kind(self.type_kind(inner_ty)) {
+                        el.emit_local_copy_slice(mut st, self.mod, lidx, true)
+                    }
                 }
             }
         }

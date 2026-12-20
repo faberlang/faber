@@ -10,7 +10,8 @@ use crate::diagnostics::{
     convert_ide_diagnostic, file_path_for_uri, inspect_document, uri_for_file_path,
 };
 use crate::index::{
-    DocumentIndex, WorkspaceCacheMetrics, WorkspaceSemanticCache, convert_symbol_kind,
+    CachedModuleSummary, DocumentIndex, WorkspaceCacheMetrics, WorkspaceSemanticCache,
+    convert_symbol_kind,
 };
 use crate::position::{LineIndex, apply_range_edit, range_for_text_span};
 use crate::protocol::{
@@ -37,7 +38,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Runtime configuration injected by the CLI host into [`Server`].
@@ -487,44 +488,27 @@ impl Server {
             && let Some(path) = file_path_for_uri(&uri)
         {
             let norm_path = normalize_workspace_path(&path);
-            let dependents = self.semantic_cache.direct_dependents(&norm_path);
+            let baseline = self.semantic_cache.entries().clone();
             self.workspace.remove_overlay(&norm_path);
             self.semantic_cache.remove(&norm_path);
-            for dep_path in dependents {
-                let Some(dep_uri) = self.semantic_cache.entry(&dep_path).map(|e| e.uri.clone())
-                else {
-                    continue;
-                };
-                let Some((dep_version, dep_generation, dep_text)) = self
-                    .documents
-                    .get(&dep_uri)
-                    .map(|doc| (doc.version, doc.generation, doc.text.clone()))
-                else {
-                    continue;
-                };
-                let (dep_diags, dep_index) =
-                    self.analyze_workspace_document(&dep_uri, &dep_path, &dep_text);
-                let updated = self.semantic_cache.extract_module_summary(
-                    &dep_path,
-                    &dep_uri,
-                    &dep_text,
-                    &self.config.compiler_config,
-                    self.workspace.overlays(),
-                    &dep_diags,
-                    Some(&dep_index),
+            let mut current = self.semantic_cache.entries().clone();
+            let live_plan = self.semantic_cache.plan(&baseline, &current);
+            let mut invalidated_paths = BTreeSet::new();
+            invalidated_paths.insert(norm_path);
+            let (dep_outgoing, _reanalyzed, _skipped, _saw_fallback, _plan) = self
+                .propagate_workspace_updates(
+                    &baseline,
+                    &mut current,
+                    live_plan,
+                    BTreeSet::new(),
+                    invalidated_paths,
+                    Vec::new(),
+                    false,
                 );
-                self.semantic_cache.insert(updated);
-                let result = AnalysisResult {
-                    uri: dep_uri,
-                    version: dep_version,
-                    generation: dep_generation,
-                    diagnostics: dep_diags,
-                    index: Some(dep_index),
-                };
-                if let Some(msg) = self.commit_analysis(result) {
-                    outgoing.push(msg);
-                }
+            for entry in current.into_values() {
+                self.semantic_cache.insert(entry);
             }
+            outgoing.extend(dep_outgoing);
         }
         outgoing
     }
@@ -985,17 +969,21 @@ impl Server {
             Some(&index),
         );
 
-        let digest_hit = self.semantic_cache.entry(&norm_path).is_some_and(|prev| {
+        let prev_entry = self.semantic_cache.entry(&norm_path).cloned();
+        let digest_hit = prev_entry.as_ref().is_some_and(|prev| {
             prev.is_provable()
                 && fresh_entry.is_provable()
                 && prev.semantic_digest() == fresh_entry.semantic_digest()
                 && prev.export_names == fresh_entry.export_names
         });
+        let dirty_facts_shifted = prev_entry
+            .as_ref()
+            .is_none_or(|prev| module_facts_shifted(prev, &fresh_entry));
 
         let baseline = self.semantic_cache.entries().clone();
         let mut current = baseline.clone();
         current.insert(norm_path.clone(), fresh_entry.clone());
-        let mut live_plan = self.semantic_cache.plan(&baseline, &current);
+        let live_plan = self.semantic_cache.plan(&baseline, &current);
 
         let mut outgoing = Vec::new();
         let dirty_result = AnalysisResult {
@@ -1009,14 +997,75 @@ impl Server {
             outgoing.push(msg);
         }
 
-        let mut reanalyzed_uris = vec![uri.to_owned()];
-        let mut skipped_uris = Vec::new();
-        let mut saw_fallback = !fresh_entry.is_provable();
         let mut visited = BTreeSet::new();
-        visited.insert(norm_path);
+        visited.insert(norm_path.clone());
+        let mut invalidated_paths = BTreeSet::new();
+        if dirty_facts_shifted {
+            invalidated_paths.insert(norm_path);
+        }
+        let (dep_outgoing, reanalyzed_uris, skipped_uris, saw_fallback, final_plan) = self
+            .propagate_workspace_updates(
+                &baseline,
+                &mut current,
+                live_plan,
+                visited,
+                invalidated_paths,
+                vec![uri.to_owned()],
+                !fresh_entry.is_provable(),
+            );
+        outgoing.extend(dep_outgoing);
+
+        for entry in current.into_values() {
+            self.semantic_cache.insert(entry);
+        }
+
+        let metrics = self.semantic_cache.metrics_mut();
+        if digest_hit {
+            metrics.digest_hits = metrics.digest_hits.saturating_add(1);
+        } else {
+            metrics.digest_misses = metrics.digest_misses.saturating_add(1);
+        }
+        metrics.reanalyzed_modules = metrics
+            .reanalyzed_modules
+            .saturating_add(reanalyzed_uris.len() as u64);
+        metrics.skipped_modules = metrics
+            .skipped_modules
+            .saturating_add(skipped_uris.len() as u64);
+        if saw_fallback {
+            metrics.full_fallbacks = metrics.full_fallbacks.saturating_add(1);
+        }
+        metrics.last_reanalyzed_uris = reanalyzed_uris;
+        metrics.last_skipped_uris = skipped_uris;
+        metrics.last_plan = Some(final_plan);
+
+        outgoing
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn propagate_workspace_updates(
+        &mut self,
+        baseline: &BTreeMap<PathBuf, CachedModuleSummary>,
+        current: &mut BTreeMap<PathBuf, CachedModuleSummary>,
+        mut live_plan: radix_program::ir_cache::InvalidationPlan,
+        mut visited: BTreeSet<PathBuf>,
+        mut invalidated_paths: BTreeSet<PathBuf>,
+        mut reanalyzed_uris: Vec<String>,
+        mut saw_fallback: bool,
+    ) -> (
+        Vec<OutgoingMessage>,
+        Vec<String>,
+        Vec<String>,
+        bool,
+        radix_program::ir_cache::InvalidationPlan,
+    ) {
+        let mut outgoing = Vec::new();
+        let mut skipped_uris = Vec::new();
 
         // Walk remaining open modules in provider-before-consumer topological order,
-        // skipping any unaffected unit whose `frontend_analysis` prediction is `Hit`.
+        // skipping only unaffected units whose `frontend_analysis` prediction is `Hit`
+        // AND none of whose dependencies were transitively invalidated during this edit.
+        // Transitive invalidation is required because a provider's own semantic digest
+        // names imported nominal types without embedding their structural field layouts.
         loop {
             let next_module = live_plan.topological_order.iter().find_map(|module_id| {
                 let (candidate_path, candidate_entry) = current
@@ -1045,7 +1094,11 @@ impl Server {
             };
 
             let unit_plan = live_plan.units.get(&module_id);
-            let is_hit = unit_plan.is_some_and(|plan| plan.frontend_analysis.is_hit());
+            let transitive_dep_invalidated = current
+                .get(&other_path)
+                .is_some_and(|entry| entry_depends_on_any(entry, &invalidated_paths));
+            let is_hit = !transitive_dep_invalidated
+                && unit_plan.is_some_and(|plan| plan.frontend_analysis.is_hit());
             if is_hit {
                 skipped_uris.push(other_uri);
                 continue;
@@ -1066,19 +1119,18 @@ impl Server {
                 &other_diags,
                 Some(&other_index),
             );
-            let previous_other = current.insert(other_path, updated_other.clone());
-            let facts_shifted = previous_other.is_none_or(|prev| {
-                !(prev.is_provable()
-                    && updated_other.is_provable()
-                    && prev.semantic_digest() == updated_other.semantic_digest()
-                    && prev.export_names == updated_other.export_names
-                    && prev.import_contract_digest == updated_other.import_contract_digest)
-            });
+            let previous_other = current.insert(other_path.clone(), updated_other.clone());
+            let facts_shifted = previous_other
+                .as_ref()
+                .is_none_or(|prev| module_facts_shifted(prev, &updated_other));
+            if transitive_dep_invalidated || facts_shifted {
+                invalidated_paths.insert(other_path);
+            }
             if !updated_other.is_provable() {
                 saw_fallback = true;
             }
             if facts_shifted {
-                live_plan = self.semantic_cache.plan(&baseline, &current);
+                live_plan = self.semantic_cache.plan(baseline, current);
             }
 
             reanalyzed_uris.push(other_uri.clone());
@@ -1094,31 +1146,29 @@ impl Server {
             }
         }
 
-        for entry in current.into_values() {
-            self.semantic_cache.insert(entry);
-        }
-
-        let metrics = self.semantic_cache.metrics_mut();
-        if digest_hit {
-            metrics.digest_hits = metrics.digest_hits.saturating_add(1);
-        } else {
-            metrics.digest_misses = metrics.digest_misses.saturating_add(1);
-        }
-        metrics.reanalyzed_modules = metrics
-            .reanalyzed_modules
-            .saturating_add(reanalyzed_uris.len() as u64);
-        metrics.skipped_modules = metrics
-            .skipped_modules
-            .saturating_add(skipped_uris.len() as u64);
-        if saw_fallback {
-            metrics.full_fallbacks = metrics.full_fallbacks.saturating_add(1);
-        }
-        metrics.last_reanalyzed_uris = reanalyzed_uris;
-        metrics.last_skipped_uris = skipped_uris;
-        metrics.last_plan = Some(live_plan);
-
-        outgoing
+        (
+            outgoing,
+            reanalyzed_uris,
+            skipped_uris,
+            saw_fallback,
+            live_plan,
+        )
     }
+}
+
+fn module_facts_shifted(prev: &CachedModuleSummary, next: &CachedModuleSummary) -> bool {
+    !(prev.is_provable()
+        && next.is_provable()
+        && prev.semantic_digest() == next.semantic_digest()
+        && prev.export_names == next.export_names
+        && prev.import_contract_digest == next.import_contract_digest)
+}
+
+fn entry_depends_on_any(entry: &CachedModuleSummary, paths: &BTreeSet<PathBuf>) -> bool {
+    entry
+        .local_dep_paths
+        .values()
+        .any(|dep_path| paths.contains(dep_path))
 }
 
 fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> Option<T> {

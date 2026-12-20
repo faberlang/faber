@@ -222,6 +222,7 @@ def test_fixtures_parity():
             "json_and_instant",
             "patterns_optchain_assign",
             "tuples_and_extra_types",
+            "copy_containers",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -2554,6 +2555,347 @@ main {
         print(f"[PASS] failable regex.replace closure (#574) -> {len(em.stdout)}B .wasm (host.mjs & browser.mjs)")
 
 
+def test_copy_heap_and_text_store_read():
+    """Verify heap copy semantics (kind/order/cap) and invalid createTextStore.read handles (#575)."""
+    heap_src = """+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn overflow_h(heap<int, size 2> h0) → void ⇥ string {
+    mut heap<int, size 2> h ← copy h0
+    h.push(2)
+    h.push(3)
+}
+
+main {
+    mut heap<int, via desc> h ← empty
+    h.push(1)
+    h.push(5)
+    mut heap<int, via desc> h2 ← copy h
+    h2.push(9)
+    console.out ⇇ "heap: § § | § §\\n"(h.length(), h.pop(), h2.length(), h2.pop())
+
+    mut heap<int, size 2> bh ← empty
+    bh.push(1)
+
+    do {
+        overflow_h(bh)
+    }
+    catch err {
+        console.out ⇇ "hcap: §\\n"(err)
+    }
+
+    console.out ⇇ "bh_len: §\\n"(bh.length())
+}
+"""
+    expected = "heap: 2 5 | 3 9\nhcap: bounded collection push at capacity\nbh_len: 1\n"
+    with tempfile.TemporaryDirectory() as td:
+        fab = pathlib.Path(td) / "copy_heap.fab"
+        fab.write_text(heap_src, encoding="utf-8")
+        hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+        em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+        if em.returncode != 0:
+            raise RuntimeError(f"emit failed for copy_heap: rc={em.returncode}\n{em.stderr.decode()}")
+        wasm_path = pathlib.Path(td) / "copy_heap.wasm"
+        wasm_path.write_bytes(em.stdout)
+        out_host = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_path)
+        out_browser = run_node_wasm(RUNTIME_DIR / "browser.mjs", wasm_path)
+        assert out_host == expected, f"copy_heap host.mjs mismatch: got {out_host!r}, exp {expected!r}"
+        assert out_browser == expected, f"copy_heap browser.mjs mismatch: got {out_browser!r}, exp {expected!r}"
+        print(f"[PASS] heap copy (order/cap/independence) (#575) -> {len(em.stdout)}B .wasm (host.mjs & browser.mjs)")
+
+    js_check = f"""
+import assert from "node:assert/strict";
+import {{ buildFaberHost }} from {json.dumps((RUNTIME_DIR / "core.mjs").as_uri())};
+const host = buildFaberHost({{}});
+// Invalid handles must return "" rather than throwing ReferenceError in createTextStore.read.
+for (const bad of [-1, 1, 999999]) {{
+  assert.equal(host.texts.read(bad), "", `texts.read(${{bad}})`);
+}}
+assert.equal(host.texts.read(0), "");
+const id = host.texts.intern("hello");
+assert.equal(host.texts.read(id), "hello");
+assert.equal(host.texts.read(id + 1), "");
+// Verify __faber_rt_v1_collection_copy preserves metadata and handles 0 via a minimal wasm wrapper.
+const enc = (s) => [s.length, ...Buffer.from(s)];
+const sec = (t, b) => [t, b.length, ...b];
+const wasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  ...sec(1, [1, 0x60, 1, 0x7f, 1, 0x7f]),
+  ...sec(2, [1, ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_collection_copy"), 0x00, 0x00]),
+  ...sec(7, [1, ...enc("copy"), 0x00, 0x00]),
+]);
+const inst = host.instantiate(wasm);
+const copy = (inst.exports ?? inst.instance.exports).copy;
+assert.equal(copy(0), 0);
+const arrH = host.handles.alloc({{ kind: "array", elemKind: 1, items: [1n, 2n] }});
+const arrC = copy(arrH);
+assert.notEqual(arrC, arrH);
+assert.deepEqual(host.handles.get(arrC), {{ kind: "array", elemKind: 1, items: [1n, 2n] }});
+const mapH = host.handles.alloc({{ kind: "map", keyKind: 4, valKind: 1, entries: new Map([[1, 10n]]) }});
+const mapC = copy(mapH);
+assert.notEqual(mapC, mapH);
+assert.equal(host.handles.get(mapC).kind, "map");
+assert.equal(host.handles.get(mapC).keyKind, 4);
+assert.equal(host.handles.get(mapC).valKind, 1);
+assert.deepEqual(Array.from(host.handles.get(mapC).entries), [[1, 10n]]);
+const setH = host.handles.alloc({{ kind: "set", elemKind: 4, items: new Set([1, 2]) }});
+const setC = copy(setH);
+assert.notEqual(setC, setH);
+assert.equal(host.handles.get(setC).kind, "set");
+assert.equal(host.handles.get(setC).elemKind, 4);
+assert.deepEqual(Array.from(host.handles.get(setC).items), [1, 2]);
+const stH = host.handles.alloc({{ kind: "struct", genusId: 7, fields: [3n, arrH], fieldKinds: "ih" }});
+const stC = copy(stH);
+assert.notEqual(stC, stH);
+const stObj = host.handles.get(stC);
+assert.equal(stObj.kind, "struct");
+assert.equal(stObj.genusId, 7);
+assert.equal(stObj.fieldKinds, "ih");
+assert.notEqual(stObj.fields[1], arrH);
+const qH = host.handles.alloc({{ kind: "queue", elemKind: 1, cap: 4, items: [1n] }});
+const qC = copy(qH);
+assert.deepEqual(host.handles.get(qC), {{ kind: "queue", elemKind: 1, cap: 4, items: [1n] }});
+const sH = host.handles.alloc({{ kind: "stack", elemKind: 2, cap: 3, items: [1.5] }});
+const sC = copy(sH);
+assert.deepEqual(host.handles.get(sC), {{ kind: "stack", elemKind: 2, cap: 3, items: [1.5] }});
+const hH = host.handles.alloc({{ kind: "heap", elemKind: 1, cmpKind: 0, cap: 5, desc: true, items: [9n, 3n] }});
+const hC = copy(hH);
+assert.deepEqual(host.handles.get(hC), {{ kind: "heap", elemKind: 1, cmpKind: 0, cap: 5, desc: true, items: [9n, 3n] }});
+console.log("ok");
+"""
+    res = subprocess.run(["node", "--input-type=module", "-e", js_check], capture_output=True, text=True, check=True)
+    assert res.stdout.strip() == "ok", f"text_store_read check failed: {res.stdout!r} {res.stderr!r}"
+    print("[PASS] createTextStore.read invalid handles & collection_copy metadata (#575)")
+
+
+def test_json_struct_map_and_option_some_null():
+    """Verify JSON-decoded struct fieldKinds, map keyKind, and Some(Value::Null) (#577)."""
+    fab_src = """+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:json"
+
+@ json
+class Inner {
+    let int code
+}
+
+@ json
+class Item {
+    let int id
+    let f64 score
+    let bool ok
+    let string label
+    let Inner inner
+}
+
+main {
+    let int ∪ none n1 ← null
+    let int ∪ none n2 ← null
+    console.out ⇇ "nulls: § §\\n"(n1 ⊨ none, n2 ⊨ none)
+
+    let value v_null ← null
+    let value ∪ none ov_null ← v_null
+    let value ∪ none ov_abs ← null
+    console.out ⇇ "val_null: § § §\\n"(ov_null ⊨ none, ov_null ⊭ none, ov_null ≡ ov_abs)
+
+    let json doc1 ← json.parse(«{"id":1,"score":1.5,"ok":true,"label":"a","inner":{"code":7}}») ⊥ {}
+    let json doc1_copy ← json.parse(«{"id":1,"score":1.5,"ok":true,"label":"a","inner":{"code":7}}») ⊥ {}
+    let json doc2 ← json.parse(«{"id":2,"score":1.5,"ok":true,"label":"a","inner":{"code":7}}») ⊥ {}
+    let json doc_score ← json.parse(«{"id":1,"score":2.5,"ok":true,"label":"a","inner":{"code":7}}») ⊥ {}
+    let json doc_bool ← json.parse(«{"id":1,"score":1.5,"ok":false,"label":"a","inner":{"code":7}}») ⊥ {}
+    let json doc_label ← json.parse(«{"id":1,"score":1.5,"ok":true,"label":"b","inner":{"code":7}}») ⊥ {}
+    let json doc_inner ← json.parse(«{"id":1,"score":1.5,"ok":true,"label":"a","inner":{"code":8}}») ⊥ {}
+
+    let Item fallback ← Item { id ← -1, score ← 0.0, ok ← false, label ← "", inner ← Inner { code ← -1 } }
+    let Item a ← doc1 ↦ Item ⊥ fallback
+    let Item b ← doc1_copy ↦ Item ⊥ fallback
+    let Item c ← doc2 ↦ Item ⊥ fallback
+    let Item d_score ← doc_score ↦ Item ⊥ fallback
+    let Item d_bool ← doc_bool ↦ Item ⊥ fallback
+    let Item d_label ← doc_label ↦ Item ⊥ fallback
+    let Item d_inner ← doc_inner ↦ Item ⊥ fallback
+    let Item lit_same ← Item { id ← 1, score ← 1.5, ok ← true, label ← "a", inner ← Inner { code ← 7 } }
+
+    console.out ⇇ "eq_same: §\\n"(a ≡ b)
+    console.out ⇇ "eq_lit: §\\n"(a ≡ lit_same)
+    console.out ⇇ "eq_diff_id: §\\n"(a ≡ c)
+    console.out ⇇ "eq_diff_score: §\\n"(a ≡ d_score)
+    console.out ⇇ "eq_diff_bool: §\\n"(a ≡ d_bool)
+    console.out ⇇ "eq_diff_label: §\\n"(a ≡ d_label)
+    console.out ⇇ "eq_diff_inner: §\\n"(a ≡ d_inner)
+
+    let json mdoc ← json.parse(«{"zeta":3,"alpha":1,"middle":2}») ⊥ {}
+    let map<string, int> m ← mdoc ↦ map<string, int> ⊥ empty
+    let list<string> ks ← m.keys()
+    let list<int> order ← ks.argsort()
+    console.out ⇇ "keys: § § §\\n"(ks[order[0]], ks[order[1]], ks[order[2]])
+}
+"""
+    expected = (
+        "nulls: true true\n"
+        "val_null: true false true\n"
+        "eq_same: true\n"
+        "eq_lit: true\n"
+        "eq_diff_id: false\n"
+        "eq_diff_score: false\n"
+        "eq_diff_bool: false\n"
+        "eq_diff_label: false\n"
+        "eq_diff_inner: false\n"
+        "keys: alpha middle zeta\n"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        fab = pathlib.Path(td) / "json_577.fab"
+        fab.write_text(fab_src, encoding="utf-8")
+        hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+        em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+        if em.returncode != 0:
+            raise RuntimeError(f"emit failed for json_577: rc={em.returncode}\n{em.stderr.decode()}")
+        wasm_path = pathlib.Path(td) / "json_577.wasm"
+        wasm_path.write_bytes(em.stdout)
+        out_host = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_path)
+        out_browser = run_node_wasm(RUNTIME_DIR / "browser.mjs", wasm_path)
+        assert out_host == expected, f"json_577 host.mjs mismatch: got {out_host!r}, exp {expected!r}"
+        assert out_browser == expected, f"json_577 browser.mjs mismatch: got {out_browser!r}, exp {expected!r}"
+        print(f"[PASS] JSON struct ≡ & map.keys().argsort() (#577) -> {len(em.stdout)}B .wasm (host.mjs & browser.mjs)")
+
+    js_check = f"""
+import assert from "node:assert/strict";
+import {{ buildFaberHost }} from {json.dumps((RUNTIME_DIR / "core.mjs").as_uri())};
+const host = buildFaberHost({{}});
+const enc = (s) => [s.length, ...Buffer.from(s)];
+const uleb = (n) => {{ const o = []; do {{ let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; o.push(b); }} while (n); return o; }};
+const sec = (t, b) => [t, ...uleb(b.length), ...b];
+const wasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  ...sec(1, [
+    7,
+    0x60, 0, 1, 0x7f,                   // 0: () -> i32
+    0x60, 2, 0x7e, 0x7f, 1, 0x7f,       // 1: (i64, i32) -> i32
+    0x60, 1, 0x7f, 1, 0x7f,             // 2: (i32) -> i32
+    0x60, 1, 0x7f, 1, 0x7e,             // 3: (i32) -> i64
+    0x60, 2, 0x7f, 0x7f, 1, 0x7f,       // 4: (i32, i32) -> i32
+    0x60, 3, 0x7f, 0x7f, 0x7f, 0,       // 5: (i32, i32, i32) -> ()
+    0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7e, // 6: (i32, i32, i32) -> i64
+  ]),
+  ...sec(2, [
+    8,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_val_null"), 0x00, 0,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_option_some"), 0x00, 1,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_option_none"), 0x00, 2,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_option_is_present"), 0x00, 2,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_option_get"), 0x00, 3,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_aggregate_eq"), 0x00, 4,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_schema_register"), 0x00, 5,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_val_to_desc"), 0x00, 6,
+  ]),
+  ...sec(7, [
+    8,
+    ...enc("val_null"), 0x00, 0,
+    ...enc("opt_some"), 0x00, 1,
+    ...enc("opt_none"), 0x00, 2,
+    ...enc("opt_present"), 0x00, 3,
+    ...enc("opt_get"), 0x00, 4,
+    ...enc("agg_eq"), 0x00, 5,
+    ...enc("schema_reg"), 0x00, 6,
+    ...enc("val_to_desc"), 0x00, 7,
+  ]),
+]);
+const inst = host.instantiate(wasm);
+const ex = inst.exports ?? inst.instance.exports;
+
+// 1. Allocate two equal option(none) handles at slots 1 and 2 BEFORE decoding structs.
+const none1 = ex.opt_none(1);
+const none2 = ex.opt_none(1);
+assert.equal(none1, 1);
+assert.equal(none2, 2);
+assert.equal(ex.agg_eq(none1, none2), 1);
+
+// Register schema with (int, f64, bool, str, opt:int, rec:99) fields.
+const nameH = host.texts.intern("Item");
+const specH = host.texts.intern(
+  [
+    "id\\tid\\t0\\ti64",
+    "score\\tscore\\t0\\tf64",
+    "ok\\tok\\t0\\tbool",
+    "label\\tlabel\\t0\\tstr",
+    "extra\\textra\\t1\\ti64",
+    "inner\\tinner\\t0\\trec:99",
+  ].join("\\n")
+);
+const innerNameH = host.texts.intern("Inner");
+const innerSpecH = host.texts.intern("code\\tcode\\t0\\ti64");
+ex.schema_reg(99, innerNameH, innerSpecH);
+ex.schema_reg(42, nameH, specH);
+
+const mkDoc = (id) =>
+  host.handles.alloc({{
+    kind: "json",
+    v: {{
+      tag: "map",
+      v: new Map([
+        ["id", {{ tag: "int", v: BigInt(id) }}],
+        ["score", {{ tag: "float", v: 1.5 }}],
+        ["ok", {{ tag: "bool", v: true }}],
+        ["label", {{ tag: "string", v: "a" }}],
+        ["extra", {{ tag: "null" }}],
+        ["inner", {{ tag: "map", v: new Map([["code", {{ tag: "int", v: 7n }}]]) }}],
+      ]),
+    }},
+  }});
+
+const descH = host.texts.intern("rec:42");
+const st1 = Number(ex.val_to_desc(mkDoc(1), descH, 1));
+const st2 = Number(ex.val_to_desc(mkDoc(2), descH, 1));
+const st1Copy = Number(ex.val_to_desc(mkDoc(1), descH, 1));
+assert.equal(host.handles.get(st1).fieldKinds, "ifsshh");
+assert.equal(host.handles.get(st2).fieldKinds, "ifsshh");
+// Without fieldKinds, id=1n and id=2n collide with none1 (slot 1) and none2 (slot 2) -> false positive!
+assert.equal(ex.agg_eq(st1, st2), 0);
+assert.equal(ex.agg_eq(st1, st1Copy), 1);
+
+// 2. JSON-decoded map must have keyKind === 4 (string).
+const mapDoc = host.handles.alloc({{
+  kind: "json",
+  v: {{
+    tag: "map",
+    v: new Map([
+      ["zeta", {{ tag: "int", v: 3n }}],
+      ["alpha", {{ tag: "int", v: 1n }}],
+    ]),
+  }},
+}});
+const mapH = Number(ex.val_to_desc(mapDoc, host.texts.intern("map:i64"), 1));
+assert.equal(host.handles.get(mapH).keyKind, 4);
+
+// 3. __faber_rt_v1_option_some collapses value(null) to none (matching clif-jit Value::Nil parity)
+// while keeping non-null value payloads present.
+const nullVal = ex.val_null();
+const someNull = ex.opt_some(BigInt(nullVal), 3);
+const noneVal = ex.opt_none(3);
+assert.equal(host.handles.get(someNull).present, false);
+assert.equal(ex.opt_present(someNull), 0);
+assert.equal(ex.opt_present(noneVal), 0);
+assert.equal(ex.agg_eq(someNull, noneVal), 1);
+assert.equal(ex.agg_eq(noneVal, someNull), 1);
+const nonNullVal = host.handles.alloc({{ kind: "value", v: {{ tag: "int", v: 7n }} }});
+const someNonNull = ex.opt_some(BigInt(nonNullVal), 3);
+assert.equal(host.handles.get(someNonNull).present, true);
+assert.equal(ex.opt_present(someNonNull), 1);
+assert.equal(Number(ex.opt_get(someNonNull)), nonNullVal);
+assert.equal(ex.agg_eq(someNonNull, noneVal), 0);
+console.log("ok");
+"""
+    res = subprocess.run(["node", "--input-type=module", "-e", js_check], capture_output=True, text=True, check=True)
+    assert res.stdout.strip() == "ok", f"json_577 runtime check failed: {res.stdout!r} {res.stderr!r}"
+    print("[PASS] struct fieldKinds slot-collision, map keyKind=4, and value(null)≡none parity (#577)")
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -2592,6 +2934,8 @@ if __name__ == "__main__":
     test_regex_replace_failable_closure()
     test_json_genus_corpus()
     test_extra_types_corpus()
+    test_copy_heap_and_text_store_read()
+    test_json_struct_map_and_option_some_null()
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()
