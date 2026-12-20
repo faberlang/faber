@@ -930,3 +930,488 @@ fn server_advertises_and_serves_semantic_tokens_for_en_and_la_documents() {
     // First token is `+++ toml` on line 0, col 0, len 8.
     assert_eq!(&res.data[0..3], &[0, 0, 8]);
 }
+
+struct TempWorkspace {
+    dir: std::path::PathBuf,
+    canonical_dir: std::path::PathBuf,
+}
+
+impl TempWorkspace {
+    fn new(label: &str) -> Self {
+        let unique = format!(
+            "radix-lsp-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&dir).expect("create temp workspace dir");
+        let canonical_dir = std::fs::canonicalize(&dir).expect("canonicalize workspace dir");
+        Self { dir, canonical_dir }
+    }
+
+    fn write(&self, rel: &str, text: &str) -> String {
+        let path = self.dir.join(rel);
+        std::fs::write(&path, text).expect("write workspace file");
+        let canonical = std::fs::canonicalize(&path).expect("canonicalize file");
+        crate::diagnostics::uri_for_file_path(&canonical)
+    }
+
+    fn root_uri(&self) -> String {
+        crate::diagnostics::uri_for_file_path(&self.canonical_dir)
+    }
+}
+
+impl Drop for TempWorkspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn initialize_workspace_server(root_uri: &str) -> Server {
+    let mut server = Server::new(ServerConfig::default());
+    let init = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "rootUri": root_uri,
+            "capabilities": {}
+        }
+    });
+    let replies = server.handle_raw_message(&init.to_string());
+    assert_eq!(replies.len(), 1);
+    let initialized = json!({
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {}
+    });
+    assert!(
+        server
+            .handle_raw_message(&initialized.to_string())
+            .is_empty()
+    );
+    server
+}
+
+fn did_open(
+    server: &mut Server,
+    uri: &str,
+    version: i32,
+    text: &str,
+) -> Vec<PublishDiagnosticsParams> {
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "faber",
+                "version": version,
+                "text": text
+            }
+        }
+    });
+    extract_all_publish_diagnostics(&server.handle_raw_message(&msg.to_string()))
+}
+
+fn did_change(
+    server: &mut Server,
+    uri: &str,
+    version: i32,
+    text: &str,
+) -> Vec<PublishDiagnosticsParams> {
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+            "textDocument": { "uri": uri, "version": version },
+            "contentChanges": [{ "text": text }]
+        }
+    });
+    extract_all_publish_diagnostics(&server.handle_raw_message(&msg.to_string()))
+}
+
+fn extract_all_publish_diagnostics(messages: &[OutgoingMessage]) -> Vec<PublishDiagnosticsParams> {
+    messages
+        .iter()
+        .filter_map(|msg| match msg {
+            OutgoingMessage::Notification(notif)
+                if notif.method == "textDocument/publishDiagnostics" =>
+            {
+                Some(
+                    serde_json::from_value(notif.params.clone())
+                        .expect("decode publishDiagnostics params"),
+                )
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn has_error(diags: &[crate::protocol::LspDiagnostic]) -> bool {
+    diags
+        .iter()
+        .any(|diag| diag.severity == Some(DiagnosticSeverity::Error))
+}
+
+#[test]
+fn workspace_body_only_edit_skips_dependents_and_unrelated_modules() {
+    let ws = TempWorkspace::new("body-skip");
+    let math_v1 = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
+    let main_src = "import from \"./math\" let math\nmain {\n    let int ? ← math.triple(7)\n}\n";
+    let util_src = "@ public\nfn one() → int {\n    return 1\n}\n";
+
+    let math_uri = ws.write("math.fab", math_v1);
+    let main_uri = ws.write("main.fab", main_src);
+    let util_uri = ws.write("util.fab", util_src);
+
+    let mut server = initialize_workspace_server(&ws.root_uri());
+    let open_math = did_open(&mut server, &math_uri, 1, math_v1);
+    let open_main = did_open(&mut server, &main_uri, 1, main_src);
+    let open_util = did_open(&mut server, &util_uri, 1, util_src);
+    assert!(open_math.iter().all(|p| p.diagnostics.is_empty()));
+    assert!(open_main.iter().all(|p| p.diagnostics.is_empty()));
+    assert!(open_util.iter().all(|p| p.diagnostics.is_empty()));
+
+    let hits_before = server.cache_metrics().digest_hits;
+    let skipped_before = server.cache_metrics().skipped_modules;
+
+    let math_v2 = "# Body-only change with extra blank line.\n\n@ public\nfn triple(int n) → int {\n    return n + n + n\n}\n";
+    let published = did_change(&mut server, &math_uri, 2, math_v2);
+
+    assert_eq!(published.len(), 1, "only edited document should publish");
+    assert_eq!(published[0].uri, math_uri);
+    assert!(published[0].diagnostics.is_empty());
+
+    let metrics = server.cache_metrics();
+    assert_eq!(metrics.digest_hits, hits_before + 1);
+    assert_eq!(metrics.last_reanalyzed_uris, vec![math_uri.clone()]);
+    assert!(
+        metrics.last_skipped_uris.contains(&main_uri),
+        "dependent main.fab should be skipped on body-only edit, got {:?}",
+        metrics.last_skipped_uris
+    );
+    assert!(
+        metrics.last_skipped_uris.contains(&util_uri),
+        "unrelated util.fab should be skipped on body-only edit, got {:?}",
+        metrics.last_skipped_uris
+    );
+    assert_eq!(metrics.skipped_modules, skipped_before + 2);
+
+    let plan = metrics.last_plan.as_ref().expect("invalidation plan");
+    assert_eq!(plan.summary.frontend_hits, 2);
+    assert_eq!(plan.summary.frontend_misses, 1);
+
+    // Diagnostic equivalence against a fresh server analyzing the edited workspace state.
+    let mut fresh = initialize_workspace_server(&ws.root_uri());
+    let fresh_math = did_open(&mut fresh, &math_uri, 1, math_v2);
+    let fresh_main = did_open(&mut fresh, &main_uri, 1, main_src);
+    let fresh_util = did_open(&mut fresh, &util_uri, 1, util_src);
+    assert_eq!(
+        server.document(&math_uri).expect("math doc").diagnostics,
+        fresh_math[0].diagnostics
+    );
+    assert_eq!(
+        server.document(&main_uri).expect("main doc").diagnostics,
+        fresh_main[0].diagnostics
+    );
+    assert_eq!(
+        server.document(&util_uri).expect("util doc").diagnostics,
+        fresh_util[0].diagnostics
+    );
+}
+
+#[test]
+fn workspace_signature_edit_invalidates_dependents_and_revert_clears_diagnostics() {
+    let ws = TempWorkspace::new("sig-edit");
+    let math_v1 = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
+    let main_src = "import from \"./math\" let math\nmain {\n    let int ? ← math.triple(7)\n}\n";
+    let util_src = "@ public\nfn one() → int {\n    return 1\n}\n";
+
+    let math_uri = ws.write("math.fab", math_v1);
+    let main_uri = ws.write("main.fab", main_src);
+    let util_uri = ws.write("util.fab", util_src);
+
+    let mut server = initialize_workspace_server(&ws.root_uri());
+    did_open(&mut server, &math_uri, 1, math_v1);
+    did_open(&mut server, &main_uri, 1, main_src);
+    did_open(&mut server, &util_uri, 1, util_src);
+
+    // Signature change breaks main.fab's call site while leaving util.fab unaffected.
+    let math_v2 = "@ public\nfn triple(int n, int factor) → int {\n    return n * factor\n}\n";
+    let changed = did_change(&mut server, &math_uri, 2, math_v2);
+    let main_pub = changed
+        .iter()
+        .find(|p| p.uri == main_uri)
+        .expect("main.fab must republish diagnostics");
+    assert!(
+        has_error(&main_pub.diagnostics),
+        "expected error diagnostic in main.fab after signature change, got {:?}",
+        main_pub.diagnostics
+    );
+    assert!(has_error(
+        &server.document(&main_uri).expect("main doc").diagnostics
+    ));
+    let metrics = server.cache_metrics();
+    assert!(metrics.last_reanalyzed_uris.contains(&math_uri));
+    assert!(metrics.last_reanalyzed_uris.contains(&main_uri));
+    assert!(metrics.last_skipped_uris.contains(&util_uri));
+    assert!(!changed.iter().any(|p| p.uri == util_uri));
+
+    // Revert math.fab to original signature -> no stale diagnostics remain in main.fab.
+    let reverted = did_change(&mut server, &math_uri, 3, math_v1);
+    let main_reverted = reverted
+        .iter()
+        .find(|p| p.uri == main_uri)
+        .expect("main.fab must republish on revert");
+    assert!(
+        main_reverted.diagnostics.is_empty(),
+        "expected clean diagnostics after revert, got {:?}",
+        main_reverted.diagnostics
+    );
+    assert!(
+        server
+            .document(&main_uri)
+            .expect("main doc")
+            .diagnostics
+            .is_empty()
+    );
+    assert!(server.cache_metrics().last_skipped_uris.contains(&util_uri));
+}
+
+#[test]
+fn workspace_added_and_removed_export_invalidates_dependents() {
+    let ws = TempWorkspace::new("export-change");
+    let math_v1 = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
+    let main_src = "import from \"./math\" let { triple }\nmain {\n    let int ? ← triple(7)\n}\n";
+    let util_src = "@ public\nfn one() → int {\n    return 1\n}\n";
+
+    let math_uri = ws.write("math.fab", math_v1);
+    let main_uri = ws.write("main.fab", main_src);
+    let util_uri = ws.write("util.fab", util_src);
+
+    let mut server = initialize_workspace_server(&ws.root_uri());
+    did_open(&mut server, &math_uri, 1, math_v1);
+    did_open(&mut server, &main_uri, 1, main_src);
+    did_open(&mut server, &util_uri, 1, util_src);
+
+    // Removing the exported visibility invalidates main.fab.
+    let math_removed = "fn triple(int n) → int {\n    return n * 3\n}\n";
+    let removed_pub = did_change(&mut server, &math_uri, 2, math_removed);
+    let main_err = removed_pub
+        .iter()
+        .find(|p| p.uri == main_uri)
+        .expect("main.fab must update on removed export");
+    assert!(has_error(&main_err.diagnostics));
+    assert!(server.cache_metrics().last_skipped_uris.contains(&util_uri));
+
+    // Restoring triple and adding a new export quad invalidates main.fab and restores clean state.
+    let math_added = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n\n@ public\nfn quad(int n) → int {\n    return n * 4\n}\n";
+    let added_pub = did_change(&mut server, &math_uri, 3, math_added);
+    let main_clean = added_pub
+        .iter()
+        .find(|p| p.uri == main_uri)
+        .expect("main.fab must update on added export");
+    assert!(
+        main_clean.diagnostics.is_empty(),
+        "expected clean diagnostics after restoring export, got {:?}",
+        main_clean.diagnostics
+    );
+    assert!(server.cache_metrics().last_skipped_uris.contains(&util_uri));
+}
+
+#[test]
+fn workspace_syntax_error_fails_closed_and_recovers_on_revert() {
+    let ws = TempWorkspace::new("syntax-error");
+    let math_v1 = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
+    let main_src = "import from \"./math\" let math\nmain {\n    let int ? ← math.triple(7)\n}\n";
+    let util_src = "@ public\nfn one() → int {\n    return 1\n}\n";
+
+    let math_uri = ws.write("math.fab", math_v1);
+    let main_uri = ws.write("main.fab", main_src);
+    let util_uri = ws.write("util.fab", util_src);
+
+    let mut server = initialize_workspace_server(&ws.root_uri());
+    did_open(&mut server, &math_uri, 1, math_v1);
+    did_open(&mut server, &main_uri, 1, main_src);
+    did_open(&mut server, &util_uri, 1, util_src);
+
+    let fallbacks_before = server.cache_metrics().full_fallbacks;
+
+    let broken = "@ public\nfn triple(int n → int {\n    return n * 3\n}\n";
+    let broken_pub = did_change(&mut server, &math_uri, 2, broken);
+    assert!(
+        broken_pub
+            .iter()
+            .any(|p| p.uri == math_uri && has_error(&p.diagnostics))
+    );
+    assert!(
+        server.cache_metrics().full_fallbacks > fallbacks_before,
+        "syntax error must trigger fail-closed fallback"
+    );
+    assert!(
+        server
+            .cache_metrics()
+            .last_reanalyzed_uris
+            .contains(&main_uri),
+        "dependent main.fab must re-analyze when provider has syntax error"
+    );
+    assert!(
+        server
+            .document(&util_uri)
+            .expect("util doc")
+            .diagnostics
+            .is_empty()
+    );
+
+    let math_path = crate::diagnostics::file_path_for_uri(&math_uri).expect("math path");
+    assert!(
+        !server
+            .semantic_cache()
+            .entry(&math_path)
+            .expect("math cached")
+            .is_provable()
+    );
+
+    // Revert fixes both math.fab and main.fab with zero stale diagnostics.
+    let recovered = did_change(&mut server, &math_uri, 3, math_v1);
+    assert!(
+        recovered
+            .iter()
+            .any(|p| p.uri == main_uri && p.diagnostics.is_empty())
+    );
+    assert!(
+        server
+            .document(&math_uri)
+            .expect("math doc")
+            .diagnostics
+            .is_empty()
+    );
+    assert!(
+        server
+            .document(&main_uri)
+            .expect("main doc")
+            .diagnostics
+            .is_empty()
+    );
+    assert!(
+        server
+            .semantic_cache()
+            .entry(&math_path)
+            .expect("math cached")
+            .is_provable()
+    );
+}
+
+#[test]
+fn workspace_cross_file_rename_sequence_has_no_stale_diagnostics() {
+    let ws = TempWorkspace::new("cross-rename");
+    let math_v1 = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
+    let main_v1 = "import from \"./math\" let math\nmain {\n    let int ? ← math.triple(7)\n}\n";
+    let util_src = "@ public\nfn one() → int {\n    return 1\n}\n";
+
+    let math_uri = ws.write("math.fab", math_v1);
+    let main_uri = ws.write("main.fab", main_v1);
+    let util_uri = ws.write("util.fab", util_src);
+
+    let mut server = initialize_workspace_server(&ws.root_uri());
+    did_open(&mut server, &math_uri, 1, math_v1);
+    did_open(&mut server, &main_uri, 1, main_v1);
+    did_open(&mut server, &util_uri, 1, util_src);
+
+    // Step 1: rename provider export.
+    let math_v2 = "@ public\nfn tripled(int n) → int {\n    return n * 3\n}\n";
+    let step1 = did_change(&mut server, &math_uri, 2, math_v2);
+    assert!(
+        step1
+            .iter()
+            .any(|p| p.uri == main_uri && has_error(&p.diagnostics))
+    );
+    assert!(server.cache_metrics().last_skipped_uris.contains(&util_uri));
+
+    // Step 2: rename caller site.
+    let main_v2 = "import from \"./math\" let math\nmain {\n    let int ? ← math.tripled(7)\n}\n";
+    let step2 = did_change(&mut server, &main_uri, 2, main_v2);
+    assert!(
+        step2
+            .iter()
+            .any(|p| p.uri == main_uri && p.diagnostics.is_empty())
+    );
+    assert!(server.cache_metrics().last_skipped_uris.contains(&math_uri));
+    assert!(server.cache_metrics().last_skipped_uris.contains(&util_uri));
+
+    for uri in [&math_uri, &main_uri, &util_uri] {
+        assert!(
+            server
+                .document(uri)
+                .expect("doc present")
+                .diagnostics
+                .is_empty(),
+            "stale diagnostics remained on {uri}"
+        );
+    }
+}
+
+#[test]
+fn workspace_unsupported_generic_export_and_cycle_fail_closed() {
+    let ws = TempWorkspace::new("fail-closed");
+    let gen_v1 = "@ public\nfn id<T>(T value) → T {\n    return value\n}\n";
+    let gen_v2 = "@ public\nfn id<T>(T value) → T {\n    let T copy ← value\n    return copy\n}\n";
+    let caller_src = "import from \"./gen\" let gen\nmain {\n    let int ? ← gen.id(7)\n}\n";
+
+    let gen_uri = ws.write("gen.fab", gen_v1);
+    let caller_uri = ws.write("caller.fab", caller_src);
+
+    let mut server = initialize_workspace_server(&ws.root_uri());
+    did_open(&mut server, &gen_uri, 1, gen_v1);
+    did_open(&mut server, &caller_uri, 1, caller_src);
+
+    let gen_path = crate::diagnostics::file_path_for_uri(&gen_uri).expect("gen path");
+    assert!(
+        !server
+            .semantic_cache()
+            .entry(&gen_path)
+            .expect("gen cached")
+            .is_provable(),
+        "generic export must fail closed and never produce a provable skip digest"
+    );
+
+    did_change(&mut server, &gen_uri, 2, gen_v2);
+    assert!(
+        server
+            .cache_metrics()
+            .last_reanalyzed_uris
+            .contains(&caller_uri),
+        "caller of unprovable generic provider must be conservatively re-analyzed"
+    );
+
+    // Cycle check: a.fab <-> b.fab.
+    let ws_cycle = TempWorkspace::new("cycle");
+    let a_v1 = "import from \"./b\" let b\n@ public\nfn fa(int n) → int {\n    if n ≤ 0 { return 0 }\n    return b.fb(n - 1)\n}\n";
+    let a_v2 = "import from \"./b\" let b\n@ public\nfn fa(int n) → int {\n    if n ≤ 0 { return 0 }\n    let int prev ← n - 1\n    return b.fb(prev)\n}\n";
+    let b_src = "import from \"./a\" let a\n@ public\nfn fb(int n) → int {\n    if n ≤ 0 { return 0 }\n    return a.fa(n - 1)\n}\n";
+
+    let a_uri = ws_cycle.write("a.fab", a_v1);
+    let b_uri = ws_cycle.write("b.fab", b_src);
+
+    let mut cycle_server = initialize_workspace_server(&ws_cycle.root_uri());
+    did_open(&mut cycle_server, &a_uri, 1, a_v1);
+    did_open(&mut cycle_server, &b_uri, 1, b_src);
+
+    let fallbacks_before = cycle_server.cache_metrics().full_fallbacks;
+    did_change(&mut cycle_server, &a_uri, 2, a_v2);
+    assert!(
+        cycle_server
+            .cache_metrics()
+            .last_reanalyzed_uris
+            .contains(&b_uri),
+        "cycle member b.fab must never be skipped when a.fab changes"
+    );
+    assert!(
+        cycle_server.cache_metrics().full_fallbacks > fallbacks_before,
+        "import cycle must record fail-closed fallback"
+    );
+}

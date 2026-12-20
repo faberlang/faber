@@ -503,3 +503,114 @@ fn test_suite_loop_binder_uses_exact_span() {
     );
     assert_eq!(index.references(uri, source, usage, true).len(), 2);
 }
+
+#[test]
+fn semantic_cache_digest_is_location_free_and_fails_closed_on_warnings() {
+    use crate::index::WorkspaceSemanticCache;
+    use std::collections::BTreeMap;
+
+    let unique = format!(
+        "radix-lsp-digest-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    );
+    let dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let file = dir.join("math.fab");
+
+    let base_src = "\
+@ public
+fn alpha(int x) → int {
+    return x + 1
+}
+
+@ public
+fn beta(int y) → int {
+    return y * 2
+}
+";
+    let moved_src = "\
+# Reordered with extra comments and blank lines.
+
+@ public
+fn beta(int y) → int {
+    return y + y
+}
+
+
+# Different body below.
+@ public
+fn alpha(int x) → int {
+    let int tmp ← x
+    return tmp + 1
+}
+";
+    let sig_changed_src = "\
+@ public
+fn alpha(int x, int delta) → int {
+    return x + delta
+}
+
+@ public
+fn beta(int y) → int {
+    return y * 2
+}
+";
+    let warning_src = "\
+@ public
+fn alpha(int x) → int {
+    let int unused ← 0
+    return x + 1
+}
+";
+
+    let canonical_dir = std::fs::canonicalize(&dir).expect("canonicalize dir");
+    let mut cache = WorkspaceSemanticCache::new();
+    cache.set_root(canonical_dir);
+    let config = Config::default();
+
+    let extract = |src: &str| {
+        std::fs::write(&file, src).expect("write fixture");
+        let canonical_file = std::fs::canonicalize(&file).expect("canonicalize file");
+        let uri = crate::diagnostics::uri_for_file_path(&canonical_file);
+        let (diags, idx) = inspect_document(&uri, src, &config, None);
+        let overlays = BTreeMap::from([(canonical_file.clone(), src.to_owned())]);
+        cache.extract_module_summary(
+            &canonical_file,
+            &uri,
+            src,
+            &config,
+            &overlays,
+            &diags,
+            Some(&idx),
+        )
+    };
+
+    let base_entry = extract(base_src);
+    let moved_entry = extract(moved_src);
+    let sig_entry = extract(sig_changed_src);
+    let warn_entry = extract(warning_src);
+
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(base_entry.is_provable(), "{base_entry:?}");
+    assert!(moved_entry.is_provable(), "{moved_entry:?}");
+    assert_eq!(
+        base_entry.semantic_digest(),
+        moved_entry.semantic_digest(),
+        "blank lines, comments, body-only edits, and reordering must preserve semantic digest"
+    );
+    assert!(sig_entry.is_provable(), "{sig_entry:?}");
+    assert_ne!(
+        base_entry.semantic_digest(),
+        sig_entry.semantic_digest(),
+        "signature edits must change semantic digest"
+    );
+    assert!(
+        !warn_entry.is_provable(),
+        "warning-bearing modules must fail closed"
+    );
+}

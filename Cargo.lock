@@ -1738,6 +1738,7 @@ version = "0.84.0"
 dependencies = [
  "radix-ide",
  "radix-module",
+ "radix-program",
  "serde",
  "serde_json",
 ]
