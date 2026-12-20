@@ -768,7 +768,51 @@ impl FrontendSkipBaseline {
         entries: &[PersistedModuleEntry],
         library_facts: Option<&FrontendSkipLibraryFacts>,
     ) -> Result<Self, FrontendSkipMissReason> {
-        if !warning_free || !hir_validated {
+        Self::from_pinned_record_with_replay(
+            pinned,
+            input_fingerprint,
+            policy_digest,
+            encoding,
+            hir_schema_version,
+            wire_shape_hash,
+            host_float_widen,
+            supports_rational,
+            warning_free,
+            false,
+            hir_validated,
+            rational_checked,
+            rational_supported,
+            entries,
+            library_facts,
+        )
+    }
+
+    /// Like [`Self::from_pinned_record`], allowing a warning-bearing baseline only when
+    /// `diagnostic_replay_verified` proves a complete, validated replay record is bound (`#600`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrontendSkipMissReason`] if the baseline lacks evidence, failed admission, has
+    /// tampered digests, or disagrees with live wire parameters.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_pinned_record_with_replay(
+        pinned: &PinnedGeneration,
+        input_fingerprint: &PackageInputFingerprint,
+        policy_digest: &Sha256Hex,
+        encoding: PayloadEncoding,
+        hir_schema_version: u32,
+        wire_shape_hash: u64,
+        host_float_widen: bool,
+        supports_rational: bool,
+        warning_free: bool,
+        diagnostic_replay_verified: bool,
+        hir_validated: bool,
+        rational_checked: bool,
+        rational_supported: bool,
+        entries: &[PersistedModuleEntry],
+        library_facts: Option<&FrontendSkipLibraryFacts>,
+    ) -> Result<Self, FrontendSkipMissReason> {
+        if (!warning_free && !diagnostic_replay_verified) || !hir_validated {
             return Err(FrontendSkipMissReason::WarningBearingBuild);
         }
         if !supports_rational && (!rational_checked || rational_supported) {

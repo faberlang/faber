@@ -33,21 +33,25 @@ use radix::program::discovery::PackageSpec;
 #[cfg(feature = "hir-fhir")]
 use radix::program::ir_cache::{
     ArtifactTier, BlobVerifyOutcome, CacheOpOutcome, CommandMode, DiagnosticCapPolicy,
-    EffectivePolicyFingerprint, ExactHitVerdict, FrontendSkipBaseline, FrontendSkipLibraryFacts,
-    FrontendSkipModuleEvidence, GenerationStore, HirInitMode, ImportBindingKind,
-    InputCaptureContext, LogicalModuleId, ManagedCache, ModeAndLintPolicy, NegotiatedCapabilities,
-    NormaIdentity, ObservedImport, POLICY_FINGERPRINT_SCHEMA_VERSION, PackageInputFingerprint,
-    PackageInstanceId, PackageLinkKind, PackageLinkRecord, PackageRouteKind, PayloadDigest,
-    PayloadEncoding, PersistedProviderBinding, PreflightAdmissionFacts, ProducerIdentity,
-    ProviderCarriageMode, PublishPackageResult, ReaderPackFingerprint, STORE_RELATIVE_ROOT,
+    DiagnosticPolicyScopeMode, DiagnosticReplayOutcome, DiagnosticReplayPolicy,
+    DiagnosticReplayRecord, DiagnosticReplayRequest, DiagnosticStage, EffectivePolicyFingerprint,
+    ExactHitVerdict, FrontendSkipBaseline, FrontendSkipLibraryFacts, FrontendSkipModuleEvidence,
+    GenerationStore, HirInitMode, ImportBindingKind, InputCaptureContext, LogicalModuleId,
+    ManagedCache, ModeAndLintPolicy, ModuleDiagnosticState, NegotiatedCapabilities, NormaIdentity,
+    ObservedImport, POLICY_FINGERPRINT_SCHEMA_VERSION, PackageInputFingerprint, PackageInstanceId,
+    PackageLinkKind, PackageLinkRecord, PackageRouteKind, PayloadDigest, PayloadEncoding,
+    PersistedProviderBinding, PreflightAdmissionFacts, ProducerIdentity, ProviderCarriageMode,
+    ProviderFailureState, PublishPackageResult, ReaderPackFingerprint, RecordedDeprecationState,
+    RecordedDirectiveLevel, RecordedScopedPolicy, ReplayedDiagnosticFact, STORE_RELATIVE_ROOT,
     Sha256Hex, SourcePolicyInputs, StorageBudget, StoreFaultPolicy, TargetPolicyInputs,
     TierLoweringPolicy, TierPolicy, TierProfile, TierSchemaSpec, TransportReuseEvidence,
     TransportReuseKey, TransportReuseVerdict, ValidatedModuleDocument,
     ValidatedPackagePublishInput, WholePackageBuildOutcome, WholePackageReuseRequest,
     collect_garbage, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
-    evaluate_exact_hit, evaluate_module_transport_reuse, load_validated_package_metadata,
-    measure_store_bytes_if_exists, publish_validated_package, read_reusable_module_blob,
-    scan_library_specifiers_in_bytes,
+    evaluate_exact_hit, evaluate_module_transport_reuse, load_diagnostic_replay_record,
+    load_validated_package_metadata, measure_store_bytes_if_exists,
+    publish_validated_package_with_diagnostic_replay, read_reusable_module_blob,
+    replay_diagnostics_for_hit, scan_library_specifiers_in_bytes,
 };
 use radix::program::ir_cache::{CacheControlMode, WASM_TARGET_NAME};
 #[cfg(feature = "hir-fhir")]
@@ -134,16 +138,25 @@ pub(super) struct ExactHitContext<'a> {
     pub(super) browser_output: Option<&'a Path>,
 }
 
+/// Verified exact whole-package hit with freshly rendered diagnostic replay output (`#600`).
+#[cfg(feature = "hir-fhir")]
+pub(super) struct ServedExactHit {
+    pub(super) view: PinnedTransportView,
+    pub(super) rendered_diagnostics: Vec<String>,
+}
+
 /// Outcome of attempting to serve a pre-preflight exact IR cache hit.
 #[cfg(feature = "hir-fhir")]
 #[allow(dead_code)]
 pub(super) enum ExactHitLookup {
     /// Verified generation pinned and staged into an isolated plugin transport view.
-    Hit(PinnedTransportView),
+    Hit(ServedExactHit),
     /// Cache cannot satisfy this request; pin (if any) has been released.
     Miss { reason: String },
     /// An output path collides with a cached module or library interface path.
     Collision(Failure),
+    /// Cached warnings were promoted to errors under the active diagnostic policy.
+    DiagnosticFailure(Failure),
 }
 
 /// Full input/policy snapshot taken before `prepare_with_options` begins.
@@ -187,6 +200,7 @@ pub(super) struct PreparedCacheCapture {
     pub(super) initial_input: Option<PackageInputFingerprint>,
     pub(super) initial_policy: Option<EffectivePolicyFingerprint>,
     pub(super) frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
+    pub(super) diagnostic_replay: Option<DiagnosticReplayRecord>,
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -219,6 +233,7 @@ impl PreparedCacheCapture {
             initial_input: None,
             initial_policy: None,
             frontend_skip_library_facts: None,
+            diagnostic_replay: None,
         }
     }
 }
@@ -323,6 +338,7 @@ impl TransportReuseSession {
             route,
             &policy_digest,
             caps.supports_rational,
+            false,
         );
         Some(Self {
             baseline,
@@ -420,6 +436,7 @@ fn open_baseline_metadata(
     route: PackageRouteKind,
     policy_digest: &Sha256Hex,
     supports_rational: bool,
+    allow_warning_bearing: bool,
 ) -> Option<PinnedTransportReuseBaseline> {
     let store = GenerationStore::new(cache_store_root(package_root));
     let managed = ManagedCache::new(
@@ -442,14 +459,19 @@ fn open_baseline_metadata(
         }
     };
     let record = &metadata.admission_record;
+    let warning_ok = if allow_warning_bearing {
+        (record.admission.warning_free && record.admission.warning_count == 0)
+            || record.diagnostic_replay_digest.is_some()
+    } else {
+        record.admission.warning_free && record.admission.warning_count == 0
+    };
     if record.exact_key.package != *package_id
         || record.manifest_metadata.target != WASM_TARGET_NAME
         || record.manifest_metadata.route != route
         || record.policy.digest != *policy_digest
         || record.exact_key.capabilities.supports_rational != supports_rational
-        || !record.admission.warning_free
+        || !warning_ok
         || record.admission.error_count > 0
-        || record.admission.warning_count > 0
         || !record.admission.hir_validated
     {
         drop(pinned);
@@ -486,17 +508,21 @@ pub(super) enum ExactHitOrOutput {
     /// Verified emitted artifact bundle ready to materialize without launching the plugin (`#606`).
     OutputHit {
         verified: super::ir_cache_output::VerifiedEmittedOutput,
+        rendered_diagnostics: Vec<String>,
     },
     /// L2 IR exact hit staged into an isolated plugin transport view (output cache missed).
     TransportHit {
         view: PinnedTransportView,
         exact_key: radix::program::ir_cache::ExactPackageKey,
         package_root: PathBuf,
+        rendered_diagnostics: Vec<String>,
     },
     /// Cache cannot satisfy this request; pin (if any) has been released.
     Miss { reason: String },
     /// An output path collides with a cached module or library interface path.
     Collision(Failure),
+    /// Cached warnings were promoted to errors under the active diagnostic policy.
+    DiagnosticFailure(Failure),
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -506,20 +532,314 @@ enum ExactHitCandidate {
         pinned: radix::program::ir_cache::PinnedGeneration,
         metadata: radix::program::ir_cache::LoadedPackageMetadata,
         exact_key: radix::program::ir_cache::ExactPackageKey,
+        rendered_diagnostics: Vec<String>,
     },
     Miss {
         reason: String,
     },
     Collision(Failure),
+    DiagnosticFailure(Failure),
+}
+
+/// Capture a complete, locale-independent [`DiagnosticReplayRecord`] from a completed,
+/// error-free cold package analysis (`#348`, `#600`).
+///
+/// Returns `None` when the package is warning-free, carries any error or unpreserved fix, uses
+/// a policy/scope that may have suppressed diagnostics, or cannot attribute every diagnostic to
+/// a readable UTF-8 package module source buffer.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn capture_diagnostic_replay_record(
+    package: &radix::program::analyze::AnalyzedProgram,
+    config: &radix::Config,
+    relative_source: impl Fn(&Path) -> Result<String, Failure>,
+) -> Option<DiagnosticReplayRecord> {
+    if package.diagnostics.is_empty() {
+        return None;
+    }
+    if package
+        .diagnostics
+        .iter()
+        .any(|diag| diag.is_error() || !diag.fixes.is_empty())
+    {
+        return None;
+    }
+    let producer_policy = DiagnosticReplayPolicy::from_config(config);
+    if producer_policy.may_suppress() {
+        return None;
+    }
+
+    let mut modules = BTreeMap::new();
+    let mut sources_by_rel = BTreeMap::new();
+    let mut path_to_rel = BTreeMap::new();
+    for node in package.nodes.values() {
+        let rel = relative_source(&node.path).ok()?;
+        let source_text = std::fs::read_to_string(&node.path).ok()?;
+        let scoped_policies: Vec<RecordedScopedPolicy> = node
+            .analysis
+            .scoped_policies
+            .iter()
+            .map(RecordedScopedPolicy::from_semantic)
+            .collect();
+        if scoped_policies
+            .iter()
+            .any(|scope| scope.level == RecordedDirectiveLevel::Allow)
+        {
+            return None;
+        }
+        let has_deprecated_decls = source_text.contains("@ faber deprecated");
+        let deprecation = RecordedDeprecationState::build(
+            &producer_policy.edition,
+            Vec::new(),
+            has_deprecated_decls,
+        );
+        let source_sha256 = Sha256Hex::of_bytes(source_text.as_bytes());
+        let body_byte_offset = radix::module::driver::peel_raw_source(&rel, &source_text)
+            .ok()?
+            .body_byte_offset;
+        path_to_rel.insert(
+            node.path.display().to_string(),
+            (rel.clone(), body_byte_offset),
+        );
+        path_to_rel.insert(
+            faber_cli::package::absolutize_path(&node.path)
+                .display()
+                .to_string(),
+            (rel.clone(), body_byte_offset),
+        );
+        sources_by_rel.insert(rel.clone(), source_text);
+        modules.insert(
+            rel.clone(),
+            ModuleDiagnosticState {
+                source_path: rel,
+                source_sha256,
+                scoped_policies,
+                deprecation,
+            },
+        );
+    }
+
+    let mut facts = Vec::with_capacity(package.diagnostics.len());
+    for (idx, diag) in package.diagnostics.iter().enumerate() {
+        let (rel_path, body_byte_offset) = path_to_rel
+            .get(&diag.file)
+            .or_else(|| {
+                let abs = faber_cli::package::absolutize_path(Path::new(&diag.file));
+                path_to_rel.get(&abs.display().to_string())
+            })
+            .cloned()?;
+        let source_text = sources_by_rel.get(&rel_path).map(String::as_str)?;
+        // Compiler diagnostics carry body-relative byte spans (after frontmatter peeling) while
+        // `diag.line` is already adjusted to physical 1-based file coordinates. Lift body-relative
+        // spans to raw-file byte coordinates so replay verifies and renders against exact raw
+        // source bytes (failing closed if neither matches `diag.line`).
+        let mut raw_diag = diag.clone();
+        if let Some(span) = diag.span {
+            let lifted = span
+                .start
+                .checked_add(body_byte_offset)
+                .zip(span.end.checked_add(body_byte_offset))
+                .map(|(start, end)| radix::module::diagnostics::Span::new(start, end));
+            let matches_line = |candidate: radix::module::diagnostics::Span| -> bool {
+                let end = usize::try_from(candidate.end).unwrap_or(usize::MAX);
+                let start = usize::try_from(candidate.start).unwrap_or(usize::MAX);
+                if end > source_text.len()
+                    || !source_text.is_char_boundary(start)
+                    || !source_text.is_char_boundary(end)
+                {
+                    return false;
+                }
+                let (actual_line, _) =
+                    radix::program::ir_cache::compute_line_col_1based(source_text, candidate.start);
+                diag.line.is_none_or(|expected| expected == actual_line)
+            };
+            if let Some(raw_span) = lifted
+                && body_byte_offset > 0
+                && matches_line(raw_span)
+            {
+                raw_diag.span = Some(raw_span);
+            } else if !matches_line(span) {
+                return None;
+            }
+        }
+        let baseline_severity = if raw_diag.diagnostic_id()
+            == Some(radix::module::diagnostics::DiagnosticId::DeprecatedApiUse)
+        {
+            radix::module::diagnostics::DiagnosticId::DeprecatedApiUse.severity()
+        } else {
+            raw_diag.severity
+        };
+        let fact = ReplayedDiagnosticFact::from_diagnostic(
+            u32::try_from(idx).ok()?,
+            DiagnosticStage::from_phase(raw_diag.phase),
+            &raw_diag,
+            baseline_severity,
+            Some(rel_path),
+            Some(source_text),
+        );
+        if fact
+            .reconstruct_diagnostic(baseline_severity, Some(source_text))
+            .is_err()
+        {
+            return None;
+        }
+        facts.push(fact);
+    }
+
+    let record = DiagnosticReplayRecord::build(
+        producer_policy,
+        DiagnosticPolicyScopeMode::DeprecatedOnlyWithScopes,
+        true,
+        0,
+        modules,
+        ProviderFailureState::clean(),
+        facts,
+    )
+    .ok()?;
+    if !record.is_warning_bearing() || record.error_count() > 0 {
+        return None;
+    }
+    Some(record)
+}
+
+/// Rendered replay outcome produced by verifying a persisted [`DiagnosticReplayRecord`].
+#[cfg(feature = "hir-fhir")]
+pub(super) struct ReplayedDiagnosticsBundle {
+    pub(super) rendered_plain: Vec<String>,
+    pub(super) has_errors: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) error_count: usize,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) warning_count: usize,
+}
+
+#[cfg(feature = "hir-fhir")]
+fn replay_diagnostics_from_pinned(
+    pinned: &radix::program::ir_cache::PinnedGeneration,
+    admission_record: &radix::program::ir_cache::PersistedPackageAdmissionRecord,
+    package_root: &Path,
+    config: &radix::Config,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+    require_fix_preservation: bool,
+) -> Result<Option<ReplayedDiagnosticsBundle>, String> {
+    let record = match load_diagnostic_replay_record(pinned, admission_record) {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            if !admission_record.admission.warning_free
+                || admission_record.admission.warning_count > 0
+            {
+                return Err(
+                    "warning-bearing cached generation is missing its diagnostic replay record"
+                        .to_owned(),
+                );
+            }
+            return Ok(None);
+        }
+        Err(reason) => return Err(reason.to_string()),
+    };
+    let mut live_sources = BTreeMap::new();
+    for source_path in record.modules.keys() {
+        let full_path = package_root.join(source_path);
+        let text = std::fs::read_to_string(&full_path)
+            .map_err(|err| format!("cannot read `{source_path}` for diagnostic replay: {err}"))?;
+        live_sources.insert(source_path.clone(), text);
+    }
+    let live_policy = DiagnosticReplayPolicy::from_config(config);
+    let clean_failures = ProviderFailureState::clean();
+    let request = DiagnosticReplayRequest {
+        live_policy: &live_policy,
+        live_sources: &live_sources,
+        live_provider_failures: &clean_failures,
+        live_deprecation_states: None,
+        live_scoped_policies: None,
+        require_fix_preservation,
+    };
+    match replay_diagnostics_for_hit(&record, &request, locale_pack) {
+        DiagnosticReplayOutcome::Hit(hit) => {
+            let rendered_plain = if locale_pack.is_some() {
+                hit.rendered.into_iter().map(|r| r.plain).collect()
+            } else {
+                hit.diagnostics
+                    .iter()
+                    .map(radix::module::diagnostics::render_plain)
+                    .collect()
+            };
+            Ok(Some(ReplayedDiagnosticsBundle {
+                rendered_plain,
+                has_errors: hit.has_errors,
+                error_count: hit.error_count,
+                warning_count: hit.warning_count,
+            }))
+        }
+        DiagnosticReplayOutcome::Miss(reasons) => {
+            let reason = reasons.first().map_or_else(
+                || "diagnostic replay mismatch".to_owned(),
+                ToString::to_string,
+            );
+            Err(reason)
+        }
+    }
+}
+
+/// Evaluate diagnostic replay for the current head generation of `package_root` under a caller-
+/// supplied `config` and diagnostics `locale_pack` (`#348`, `#600`).
+///
+/// Allows testing `--deny-warnings` promotion and `en`/`la` locale re-rendering directly against
+/// persisted warning-bearing cache state while failing closed on any missing or invalid record.
+#[cfg(all(test, feature = "hir-fhir"))]
+pub(super) fn replay_cached_diagnostics_under_policy(
+    package_root: &Path,
+    config: &radix::Config,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) -> Result<Option<ReplayedDiagnosticsBundle>, String> {
+    let store = GenerationStore::new(cache_store_root(package_root));
+    let managed = ManagedCache::new(
+        store,
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::FailOpen,
+    );
+    let pinned = match managed.open_pinned_generation() {
+        Ok(CacheOpOutcome::Completed(Some(pinned))) => pinned,
+        Ok(CacheOpOutcome::Completed(None)) => return Err("no cached generation".to_owned()),
+        Ok(CacheOpOutcome::Degraded(reason)) => return Err(reason.to_string()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let metadata = load_validated_package_metadata(&pinned).map_err(|err| err.to_string())?;
+    let result = replay_diagnostics_from_pinned(
+        &pinned,
+        &metadata.admission_record,
+        package_root,
+        config,
+        locale_pack,
+        true,
+    );
+    drop(pinned);
+    result
 }
 
 /// Attempt to serve a verified exact whole-package hit before preflight analysis.
 #[cfg(feature = "hir-fhir")]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
-    match evaluate_exact_hit_candidate(ctx) {
+    let input_path = faber_cli::package::absolutize_path(Path::new(ctx.input));
+    let config = build_analysis_config(&input_path, ctx.library_home);
+    try_serve_exact_hit_with_config(ctx, &config, None)
+}
+
+/// Attempt to serve a verified exact whole-package hit using an explicit analysis `config` and
+/// optional diagnostics [`radix::module::locale::LocalePack`] for fresh warning rendering (`#600`).
+#[cfg(feature = "hir-fhir")]
+pub(super) fn try_serve_exact_hit_with_config(
+    ctx: &ExactHitContext<'_>,
+    config: &radix::Config,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) -> ExactHitLookup {
+    match evaluate_exact_hit_candidate(ctx, config, locale_pack) {
         ExactHitCandidate::Ready {
-            pinned, metadata, ..
+            pinned,
+            metadata,
+            rendered_diagnostics,
+            ..
         } => {
             let transport_spec = match build_transport_spec(&pinned, &metadata.admission_record) {
                 Ok(spec) => spec,
@@ -529,7 +849,10 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
                 }
             };
             match stage_pinned_transport_view(pinned, &transport_spec) {
-                Ok(view) => ExactHitLookup::Hit(view),
+                Ok(view) => ExactHitLookup::Hit(ServedExactHit {
+                    view,
+                    rendered_diagnostics,
+                }),
                 Err(error) => ExactHitLookup::Miss {
                     reason: error.to_string(),
                 },
@@ -537,26 +860,35 @@ pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
         }
         ExactHitCandidate::Miss { reason } => ExactHitLookup::Miss { reason },
         ExactHitCandidate::Collision(failure) => ExactHitLookup::Collision(failure),
+        ExactHitCandidate::DiagnosticFailure(failure) => ExactHitLookup::DiagnosticFailure(failure),
     }
 }
 
 /// Attempt to serve a verified L1 emitted-output hit before staging transport files (`#606`),
 /// falling back to a verified L2 IR transport hit or cold miss when absent/corrupt/mismatched.
+/// Both `OutputHit` and `TransportHit` carry freshly replayed warning diagnostics (`#600`).
 #[cfg(feature = "hir-fhir")]
 pub(super) fn try_serve_exact_hit_or_output(
     ctx: &ExactHitContext<'_>,
     output_lookup: Option<&OutputCacheLookup<'_>>,
 ) -> ExactHitOrOutput {
-    let (spec, pinned, metadata, exact_key) = match evaluate_exact_hit_candidate(ctx) {
-        ExactHitCandidate::Ready {
-            spec,
-            pinned,
-            metadata,
-            exact_key,
-        } => (spec, pinned, metadata, exact_key),
-        ExactHitCandidate::Miss { reason } => return ExactHitOrOutput::Miss { reason },
-        ExactHitCandidate::Collision(failure) => return ExactHitOrOutput::Collision(failure),
-    };
+    let input_path = faber_cli::package::absolutize_path(Path::new(ctx.input));
+    let config = build_analysis_config(&input_path, ctx.library_home);
+    let (spec, pinned, metadata, exact_key, rendered_diagnostics) =
+        match evaluate_exact_hit_candidate(ctx, &config, None) {
+            ExactHitCandidate::Ready {
+                spec,
+                pinned,
+                metadata,
+                exact_key,
+                rendered_diagnostics,
+            } => (spec, pinned, metadata, exact_key, rendered_diagnostics),
+            ExactHitCandidate::Miss { reason } => return ExactHitOrOutput::Miss { reason },
+            ExactHitCandidate::Collision(failure) => return ExactHitOrOutput::Collision(failure),
+            ExactHitCandidate::DiagnosticFailure(failure) => {
+                return ExactHitOrOutput::DiagnosticFailure(failure);
+            }
+        };
 
     if let Some(lookup) = output_lookup
         && let Ok(output_key) = super::ir_cache_output::EmittedOutputKey::compute(
@@ -570,7 +902,10 @@ pub(super) fn try_serve_exact_hit_or_output(
         )
     {
         drop(pinned);
-        return ExactHitOrOutput::OutputHit { verified };
+        return ExactHitOrOutput::OutputHit {
+            verified,
+            rendered_diagnostics,
+        };
     }
 
     let transport_spec = match build_transport_spec(&pinned, &metadata.admission_record) {
@@ -586,6 +921,7 @@ pub(super) fn try_serve_exact_hit_or_output(
             view,
             exact_key,
             package_root: spec.package_root,
+            rendered_diagnostics,
         },
         Err(error) => ExactHitOrOutput::Miss {
             reason: error.to_string(),
@@ -594,7 +930,11 @@ pub(super) fn try_serve_exact_hit_or_output(
 }
 
 #[cfg(feature = "hir-fhir")]
-fn evaluate_exact_hit_candidate(ctx: &ExactHitContext<'_>) -> ExactHitCandidate {
+fn evaluate_exact_hit_candidate(
+    ctx: &ExactHitContext<'_>,
+    config: &radix::Config,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) -> ExactHitCandidate {
     if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false) {
         return ExactHitCandidate::Miss {
             reason: "unsupported v1 target or route".to_owned(),
@@ -629,9 +969,8 @@ fn evaluate_exact_hit_candidate(ctx: &ExactHitContext<'_>) -> ExactHitCandidate 
         Err(reason) => return ExactHitCandidate::Miss { reason },
     };
 
-    let config = build_analysis_config(&input_path, ctx.library_home);
     let resolver =
-        match faber_cli::package::library_resolver_for_package(&config, &spec.package_root) {
+        match faber_cli::package::library_resolver_for_package(config, &spec.package_root) {
             Ok(resolver) => resolver,
             Err(diags) => {
                 return ExactHitCandidate::Miss {
@@ -646,7 +985,7 @@ fn evaluate_exact_hit_candidate(ctx: &ExactHitContext<'_>) -> ExactHitCandidate 
         Ok(identity) => identity,
         Err(reason) => return ExactHitCandidate::Miss { reason },
     };
-    let live_policy = match build_effective_policy(ctx.route, &edition, ctx.caps, &config) {
+    let live_policy = match build_effective_policy(ctx.route, &edition, ctx.caps, config) {
         Ok(policy) => policy,
         Err(reason) => return ExactHitCandidate::Miss { reason },
     };
@@ -724,6 +1063,29 @@ fn evaluate_exact_hit_candidate(ctx: &ExactHitContext<'_>) -> ExactHitCandidate 
         }
     };
 
+    let rendered_diagnostics = match replay_diagnostics_from_pinned(
+        &pinned,
+        &metadata.admission_record,
+        &spec.package_root,
+        config,
+        locale_pack,
+        true,
+    ) {
+        Ok(Some(bundle)) if bundle.has_errors => {
+            drop(pinned);
+            return ExactHitCandidate::DiagnosticFailure(Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                bundle.rendered_plain.join("\n"),
+            ));
+        }
+        Ok(Some(bundle)) => bundle.rendered_plain,
+        Ok(None) => Vec::new(),
+        Err(reason) => {
+            drop(pinned);
+            return ExactHitCandidate::Miss { reason };
+        }
+    };
+
     if let Err(failure) = check_cached_output_collisions(
         &spec.package_root,
         &metadata.admission_record.manifest_metadata.modules,
@@ -740,6 +1102,7 @@ fn evaluate_exact_hit_candidate(ctx: &ExactHitContext<'_>) -> ExactHitCandidate 
         pinned,
         metadata,
         exact_key,
+        rendered_diagnostics,
     }
 }
 
@@ -878,7 +1241,8 @@ pub(super) fn finalize_initial_snapshot(
     let Some(pre) = pre else {
         return;
     };
-    if capture.error_count > 0 || capture.warning_count > 0 {
+    if capture.error_count > 0 || (capture.warning_count > 0 && capture.diagnostic_replay.is_none())
+    {
         return;
     }
     let Ok(package_id) = PackageInstanceId::new(
@@ -967,10 +1331,16 @@ fn publish_after_cold_prepare_inner(
     if !CacheControlMode::from_env().allows_write() {
         return Err("cache write bypassed".to_owned());
     }
-    if capture.error_count > 0 || capture.warning_count > 0 || !capture.hir_validated {
+    if capture.error_count > 0 || !capture.hir_validated {
         return Err(format!(
             "ineligible outcome: errors={} warnings={} hir_validated={}",
             capture.error_count, capture.warning_count, capture.hir_validated
+        ));
+    }
+    if capture.warning_count > 0 && capture.diagnostic_replay.is_none() {
+        return Err(format!(
+            "ineligible outcome: warnings={} without verified diagnostic replay record",
+            capture.warning_count
         ));
     }
     let (Some(initial_input), Some(initial_policy)) =
@@ -1048,9 +1418,9 @@ fn publish_after_cold_prepare_inner(
     }
 
     let admission = PreflightAdmissionFacts {
-        warning_free: true,
+        warning_free: capture.warning_count == 0,
         error_count: 0,
-        warning_count: 0,
+        warning_count: capture.warning_count as u64,
         hir_validated: capture.hir_validated,
         rational_checked: capture.rational_checked,
         rational_supported: caps.supports_rational,
@@ -1085,8 +1455,13 @@ fn publish_after_cold_prepare_inner(
         parsed_files: &[],
         observed_imports: &capture.observed_imports,
     };
-    let outcome = WholePackageBuildOutcome::clean();
-    let result = publish_validated_package(
+    let outcome = WholePackageBuildOutcome {
+        error_count: 0,
+        warning_count: capture.warning_count,
+        untracked_reads_observed: false,
+        untracked_reads_detail: None,
+    };
+    let result = publish_validated_package_with_diagnostic_replay(
         &store,
         &reuse_request,
         initial_input,
@@ -1095,6 +1470,7 @@ fn publish_after_cold_prepare_inner(
         &current_policy,
         &outcome,
         &publish_input,
+        capture.diagnostic_replay.as_ref(),
     )
     .map_err(|err| err.to_string())?;
     phase_counts::record_ir_cache_published();
@@ -1711,6 +2087,8 @@ pub(super) struct PinnedFrontendSkip {
     pub(super) package_kind: Option<String>,
     pub(super) edition: String,
     pub(super) config: radix::Config,
+    pub(super) replayed_diagnostics: Vec<String>,
+    pub(super) diagnostic_replay: Option<DiagnosticReplayRecord>,
 }
 
 /// Outcome of attempting summary-backed frontend skipping (`#339`).
@@ -1812,13 +2190,24 @@ pub(super) fn try_analyze_with_frontend_skip(
         ctx.route,
         &policy_digest,
         ctx.caps.supports_rational,
+        true,
     ) else {
         return Ok(FrontendSkipLookup::Fallback {
             reason: "no compatible pinned baseline generation".to_owned(),
         });
     };
     let record = &baseline_meta.admission_record;
-    let baseline = match FrontendSkipBaseline::from_pinned_record(
+    let baseline_replay = match load_diagnostic_replay_record(&baseline_meta.pinned, record) {
+        Ok(replay) => replay,
+        Err(reason) => {
+            drop(baseline_meta);
+            return Ok(FrontendSkipLookup::Fallback {
+                reason: reason.to_string(),
+            });
+        }
+    };
+    let baseline_replay_verified = baseline_replay.is_some();
+    let baseline = match FrontendSkipBaseline::from_pinned_record_with_replay(
         &baseline_meta.pinned,
         &record.input_fingerprint,
         &policy_digest,
@@ -1828,6 +2217,7 @@ pub(super) fn try_analyze_with_frontend_skip(
         ctx.caps.host_float_widen,
         ctx.caps.supports_rational,
         record.admission.warning_free,
+        baseline_replay_verified,
         record.admission.hir_validated,
         record.admission.rational_checked,
         record.admission.rational_supported,
@@ -1932,6 +2322,23 @@ pub(super) fn try_analyze_with_frontend_skip(
         }
     }
 
+    let (replayed_diagnostics, updated_replay) = match replay_diagnostics_for_skipped_units(
+        baseline_replay.as_ref(),
+        &incremental,
+        &config,
+        None,
+    ) {
+        Ok(pair) => pair,
+        Err(SkippedReplayError::Fallback(reason)) => {
+            drop(baseline_meta);
+            return Ok(FrontendSkipLookup::Fallback { reason });
+        }
+        Err(SkippedReplayError::PromotedError(failure)) => {
+            drop(baseline_meta);
+            return Err(failure);
+        }
+    };
+
     let package_version = if spec.manifest_backed {
         faber_cli::package::read_manifest(&spec.package_root.join("faber.toml")).map_or_else(
             |_| DEFAULT_PACKAGE_VERSION.to_owned(),
@@ -1949,7 +2356,208 @@ pub(super) fn try_analyze_with_frontend_skip(
         package_kind,
         edition,
         config,
+        replayed_diagnostics,
+        diagnostic_replay: updated_replay,
     })))
+}
+
+#[cfg(feature = "hir-fhir")]
+enum SkippedReplayError {
+    Fallback(String),
+    PromotedError(Failure),
+}
+
+#[cfg(feature = "hir-fhir")]
+fn replay_diagnostics_for_skipped_units(
+    baseline_replay: Option<&DiagnosticReplayRecord>,
+    incremental: &radix::program::analyze::IncrementalPackageProgram,
+    config: &radix::Config,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) -> Result<(Vec<String>, Option<DiagnosticReplayRecord>), SkippedReplayError> {
+    use radix::program::analyze::IncrementalPackageNode;
+
+    let Some(baseline_record) = baseline_replay else {
+        return Ok((Vec::new(), None));
+    };
+    if !baseline_record.suppressed_facts_complete
+        || baseline_record.provider_failures.has_failures()
+        || baseline_record
+            .provider_failures
+            .untracked_dependencies_observed
+        || baseline_record.error_count() > 0
+    {
+        return Err(SkippedReplayError::Fallback(
+            "baseline diagnostic replay record is incomplete".to_owned(),
+        ));
+    }
+    let live_policy = DiagnosticReplayPolicy::from_config(config);
+    if live_policy.may_suppress() {
+        return Err(SkippedReplayError::Fallback(
+            "live diagnostic policy may suppress warnings".to_owned(),
+        ));
+    }
+    if baseline_record.producer_policy.edition != live_policy.edition
+        || !baseline_record
+            .producer_policy
+            .lint_budgets_match(&live_policy)
+    {
+        return Err(SkippedReplayError::Fallback(
+            "baseline diagnostic replay policy mismatch".to_owned(),
+        ));
+    }
+
+    let root = &incremental.spec.package_root;
+    let mut skipped_sources = BTreeSet::new();
+    let mut skipped_live_sources = BTreeMap::new();
+    let mut all_modules = BTreeMap::new();
+
+    for node in incremental.nodes.values() {
+        let (path, is_skipped, scoped_policies) = match node {
+            IncrementalPackageNode::Skipped(skipped)
+            | IncrementalPackageNode::ReloadedLazy(skipped) => (&skipped.path, true, None),
+            IncrementalPackageNode::Analyzed(analyzed) => (
+                &analyzed.path,
+                false,
+                Some(&analyzed.analysis.scoped_policies),
+            ),
+        };
+        let Ok(rel_path) = path.strip_prefix(root) else {
+            return Err(SkippedReplayError::Fallback(
+                "incremental module path escapes package root".to_owned(),
+            ));
+        };
+        let rel = rel_path.to_string_lossy().replace('\\', "/");
+        let source_text = std::fs::read_to_string(path).map_err(|err| {
+            SkippedReplayError::Fallback(format!(
+                "cannot read `{rel}` for diagnostic replay: {err}"
+            ))
+        })?;
+        if is_skipped {
+            let Some(base_state) = baseline_record.modules.get(&rel) else {
+                return Err(SkippedReplayError::Fallback(format!(
+                    "baseline diagnostic replay missing skipped module `{rel}`"
+                )));
+            };
+            skipped_sources.insert(rel.clone());
+            skipped_live_sources.insert(rel.clone(), source_text);
+            all_modules.insert(rel, base_state.clone());
+        } else {
+            let recorded_scopes: Vec<RecordedScopedPolicy> = scoped_policies
+                .into_iter()
+                .flatten()
+                .map(RecordedScopedPolicy::from_semantic)
+                .collect();
+            if recorded_scopes
+                .iter()
+                .any(|scope| scope.level == RecordedDirectiveLevel::Allow)
+            {
+                return Err(SkippedReplayError::Fallback(format!(
+                    "fresh module `{rel}` introduces scoped allow directive"
+                )));
+            }
+            let has_deprecated_decls = source_text.contains("@ faber deprecated");
+            let deprecation = RecordedDeprecationState::build(
+                &live_policy.edition,
+                Vec::new(),
+                has_deprecated_decls,
+            );
+            all_modules.insert(
+                rel.clone(),
+                ModuleDiagnosticState {
+                    source_path: rel,
+                    source_sha256: Sha256Hex::of_bytes(source_text.as_bytes()),
+                    scoped_policies: recorded_scopes,
+                    deprecation,
+                },
+            );
+        }
+    }
+
+    // Refuse fail-closed if any baseline diagnostic lacks single-module attribution.
+    let mut skipped_facts = Vec::new();
+    let mut skipped_modules_map = BTreeMap::new();
+    for rel in &skipped_sources {
+        if let Some(state) = all_modules.get(rel) {
+            skipped_modules_map.insert(rel.clone(), state.clone());
+        }
+    }
+    for fact in &baseline_record.diagnostics {
+        let Some(source_path) = &fact.source_path else {
+            return Err(SkippedReplayError::Fallback(
+                "baseline diagnostic lacks module attribution".to_owned(),
+            ));
+        };
+        if skipped_sources.contains(source_path) {
+            let mut reindexed = fact.clone();
+            reindexed.order_index = u32::try_from(skipped_facts.len()).map_err(|_| {
+                SkippedReplayError::Fallback("diagnostic replay index overflow".to_owned())
+            })?;
+            skipped_facts.push(reindexed);
+        }
+    }
+    if skipped_facts.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+
+    let skipped_record = DiagnosticReplayRecord::build(
+        baseline_record.producer_policy.clone(),
+        baseline_record.policy_scope_mode,
+        true,
+        0,
+        skipped_modules_map,
+        ProviderFailureState::clean(),
+        skipped_facts.clone(),
+    )
+    .map_err(|err| SkippedReplayError::Fallback(err.to_string()))?;
+
+    let clean_failures = ProviderFailureState::clean();
+    let request = DiagnosticReplayRequest {
+        live_policy: &live_policy,
+        live_sources: &skipped_live_sources,
+        live_provider_failures: &clean_failures,
+        live_deprecation_states: None,
+        live_scoped_policies: None,
+        require_fix_preservation: true,
+    };
+    let (rendered_plain, has_errors) =
+        match replay_diagnostics_for_hit(&skipped_record, &request, locale_pack) {
+            DiagnosticReplayOutcome::Hit(hit) => {
+                let rendered: Vec<String> = if locale_pack.is_some() {
+                    hit.rendered.into_iter().map(|r| r.plain).collect()
+                } else {
+                    hit.diagnostics
+                        .iter()
+                        .map(radix::module::diagnostics::render_plain)
+                        .collect()
+                };
+                (rendered, hit.has_errors)
+            }
+            DiagnosticReplayOutcome::Miss(reasons) => {
+                let reason = reasons.first().map_or_else(
+                    || "diagnostic replay mismatch".to_owned(),
+                    ToString::to_string,
+                );
+                return Err(SkippedReplayError::Fallback(reason));
+            }
+        };
+    if has_errors {
+        return Err(SkippedReplayError::PromotedError(Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            rendered_plain.join("\n"),
+        )));
+    }
+
+    let updated_record = DiagnosticReplayRecord::build(
+        live_policy,
+        baseline_record.policy_scope_mode,
+        true,
+        0,
+        all_modules,
+        ProviderFailureState::clean(),
+        skipped_facts,
+    )
+    .map_err(|err| SkippedReplayError::Fallback(err.to_string()))?;
+    Ok((rendered_plain, Some(updated_record)))
 }
 
 #[cfg(test)]

@@ -636,3 +636,255 @@ fn try_serve_exact_hit_checks_metadata_before_reading_module_blobs() {
         _ => panic!("expected Miss on corrupt module blob"),
     }
 }
+
+#[cfg(feature = "hir-fhir")]
+fn write_warning_diamond_package(root: &Path, complexity_budget: u32, extra_shared_lead: &str) {
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        root.join("faber.toml"),
+        format!(
+            "[package]\nname = \"warndiamond\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[check]\ncomplexity-budget = {complexity_budget}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("shared.fab"),
+        format!(
+            "{extra_shared_lead}+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(int n) → int {{\n  if n ≻ 0 {{ return n + 1 }}\n  if n ≺ 0 {{ return n - 1 }}\n  return 2\n}}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("left.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → int { return shared.base(2) + 1 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("right.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → int { return shared.base(3) + 3 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("main.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let int total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n",
+    )
+    .unwrap();
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn warning_bearing_driver_differential_locales_deny_warnings_and_fail_closed() {
+    use radix::module::diagnostics::{render_plain, render_plain_with_pack};
+    use radix::module::driver::DiagnosticPolicy;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    write_warning_diamond_package(&pkg, 0, "");
+    let pkg_str = pkg.to_str().unwrap();
+
+    let en_pack = faber_cli::package::embedded_conversion_locale_pack("en").unwrap();
+    let la_pack = faber_cli::package::embedded_conversion_locale_pack("la").unwrap();
+    let base_config = build_analysis_config(&pkg, None);
+
+    // Forced-clean reference analysis for plain, en, and la rendering.
+    let clean = radix::program::analyze::analyze_package(
+        &base_config,
+        &pkg,
+        &faber_cli::package::faber_analysis_seams(),
+    )
+    .unwrap();
+    assert!(!clean.diagnostics.is_empty(), "expected W0046 warning");
+    assert!(clean.diagnostics.iter().all(|d| !d.is_error()));
+    assert!(
+        clean.diagnostics.iter().any(|d| d.code == Some("W0046")),
+        "expected W0046 diagnostic code"
+    );
+    let clean_plain: Vec<String> = clean.diagnostics.iter().map(render_plain).collect();
+    let clean_en: Vec<String> = clean
+        .diagnostics
+        .iter()
+        .map(|d| render_plain_with_pack(d, &en_pack).unwrap())
+        .collect();
+    let clean_la: Vec<String> = clean
+        .diagnostics
+        .iter()
+        .map(|d| render_plain_with_pack(d, &la_pack).unwrap())
+        .collect();
+    assert_ne!(
+        clean_en, clean_la,
+        "en and la locale packs must render distinct warning text"
+    );
+
+    // Cold publish through driver helpers.
+    let caps = sample_caps(true, false, false, radix_hir_fhir::SCHEMA_VERSION);
+    let pre = snapshot_pre_prepare(pkg_str, PackageRouteKind::Emit, &caps, None);
+    assert!(pre.is_some());
+    let mut capture = PreparedCacheCapture::empty_placeholder();
+    let temp = super::super::emitter_package::prepare_with_options_and_cache(
+        pkg_str,
+        None,
+        true,
+        caps.host_float_widen,
+        None,
+        None,
+        None,
+        None,
+        false,
+        "wasm",
+        caps.supports_rational,
+        super::super::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+        super::super::emitter_package::PackageHirLayout::Pretty,
+        Some(&mut capture),
+    )
+    .unwrap();
+    assert!(capture.warning_count > 0);
+    assert!(
+        capture.diagnostic_replay.is_some(),
+        "warning-bearing cold capture must attach DiagnosticReplayRecord"
+    );
+    finalize_initial_snapshot(&mut capture, pre.as_ref(), PackageRouteKind::Emit, &caps);
+    let published =
+        publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
+            .expect("warning-bearing publish should succeed with replay record");
+
+    // 1. Warm exact hit renders pack-less plain warnings identically to clean.
+    let ctx = ExactHitContext {
+        input: pkg_str,
+        target: "wasm",
+        route: PackageRouteKind::Emit,
+        package_mode: true,
+        caps: &caps,
+        library_home: None,
+        build_output: None,
+        browser_output: None,
+    };
+    let served_plain = match try_serve_exact_hit(&ctx) {
+        ExactHitLookup::Hit(served) => served,
+        ExactHitLookup::Miss { reason } => {
+            panic!("expected warm exact hit for warning-bearing package, got miss: {reason}");
+        }
+        ExactHitLookup::Collision(f) => panic!("unexpected collision: {}", f.message),
+        ExactHitLookup::DiagnosticFailure(f) => panic!("unexpected diag failure: {}", f.message),
+    };
+    assert_eq!(served_plain.rendered_diagnostics, clean_plain);
+
+    // 2. Locale switch en -> la replays fresh localized warnings with zero stale English prose.
+    let ExactHitLookup::Hit(served_en) =
+        try_serve_exact_hit_with_config(&ctx, &base_config, Some(&en_pack))
+    else {
+        panic!("expected exact hit with en pack");
+    };
+    assert_eq!(served_en.rendered_diagnostics, clean_en);
+
+    let ExactHitLookup::Hit(served_la) =
+        try_serve_exact_hit_with_config(&ctx, &base_config, Some(&la_pack))
+    else {
+        panic!("expected exact hit with la pack");
+    };
+    assert_eq!(served_la.rendered_diagnostics, clean_la);
+    assert_ne!(
+        served_la.rendered_diagnostics,
+        served_en.rendered_diagnostics
+    );
+
+    // 3. --deny-warnings: exact-hit lookup fails closed on policy digest mismatch, and policy
+    // replay promotes cached W0046 warnings to Severity::Error matching clean deny-warnings.
+    let deny_config = base_config
+        .clone()
+        .with_diagnostic_policy(DiagnosticPolicy::deny_warnings());
+    assert!(
+        matches!(
+            try_serve_exact_hit_with_config(&ctx, &deny_config, Some(&en_pack)),
+            ExactHitLookup::Miss { .. }
+        ),
+        "deny-warnings policy transition must never silently serve a warning-only exact hit"
+    );
+
+    let mut clean_deny_diags = radix::program::analyze::analyze_package(
+        &deny_config,
+        &pkg,
+        &faber_cli::package::faber_analysis_seams(),
+    )
+    .unwrap()
+    .diagnostics;
+    radix::program::analyze::apply_remaining_diagnostic_policy(
+        &mut clean_deny_diags,
+        &deny_config.diagnostic_policy,
+    );
+    let clean_deny_en: Vec<String> = clean_deny_diags
+        .iter()
+        .map(|d| render_plain_with_pack(d, &en_pack).unwrap())
+        .collect();
+    let promoted = replay_cached_diagnostics_under_policy(&pkg, &deny_config, Some(&en_pack))
+        .expect("policy replay succeeds")
+        .expect("replay bundle present");
+    assert!(promoted.has_errors);
+    assert_eq!(
+        promoted.error_count,
+        clean_deny_diags.iter().filter(|d| d.is_error()).count()
+    );
+    assert_eq!(promoted.warning_count, 0);
+    assert_eq!(promoted.rendered_plain, clean_deny_en);
+
+    // 4. Error-bearing capture and incomplete replay capture are strictly refused.
+    let mut err_capture = PreparedCacheCapture::empty_placeholder();
+    err_capture.error_count = 1;
+    err_capture.warning_count = 0;
+    err_capture.hir_validated = true;
+    assert!(
+        publish_after_cold_prepare_checked(
+            temp.path(),
+            PackageRouteKind::Emit,
+            &caps,
+            &err_capture,
+        )
+        .is_err()
+    );
+
+    let mut no_replay_capture = PreparedCacheCapture::empty_placeholder();
+    no_replay_capture.error_count = 0;
+    no_replay_capture.warning_count = 1;
+    no_replay_capture.hir_validated = true;
+    no_replay_capture.diagnostic_replay = None;
+    assert!(
+        publish_after_cold_prepare_checked(
+            temp.path(),
+            PackageRouteKind::Emit,
+            &caps,
+            &no_replay_capture,
+        )
+        .is_err()
+    );
+
+    // 5. Coordinate shift (leading blank line) misses fail-closed.
+    write_warning_diamond_package(&pkg, 0, "\n");
+    assert!(matches!(
+        try_serve_exact_hit(&ctx),
+        ExactHitLookup::Miss { .. }
+    ));
+
+    // Restore original source, then corrupt the diagnostic replay blob -> fail-closed miss.
+    write_warning_diamond_package(&pkg, 0, "");
+    assert!(matches!(try_serve_exact_hit(&ctx), ExactHitLookup::Hit(_)));
+    let store = GenerationStore::new(cache_store_root(&pkg));
+    let pinned = store.open_pinned_generation().unwrap().unwrap();
+    let meta = load_validated_package_metadata(&pinned).unwrap();
+    let replay_digest = meta
+        .admission_record
+        .diagnostic_replay_digest
+        .clone()
+        .expect("diagnostic replay digest persisted");
+    drop(pinned);
+    let _ = published;
+    let shard = &replay_digest.sha256.as_str()[..2];
+    let blob_path = cache_store_root(&pkg)
+        .join("blobs")
+        .join(shard)
+        .join(format!("{}.blob", replay_digest.sha256));
+    std::fs::write(&blob_path, b"corrupt-json").unwrap();
+    assert!(matches!(
+        try_serve_exact_hit(&ctx),
+        ExactHitLookup::Miss { .. }
+    ));
+}

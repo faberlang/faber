@@ -1804,7 +1804,7 @@ fn analyze_package_spec_with_captures(
     }
 
     if let Some((root_package, out)) = capture_skip
-        && program.diagnostics.is_empty()
+        && !program.diagnostics.iter().any(Diagnostic::is_error)
         && !include_proba
     {
         let mut capture_lib_cache = library_cache;

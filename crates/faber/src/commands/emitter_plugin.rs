@@ -1220,8 +1220,10 @@ fn emit_with_artifact(
                     },
                     output_lookup.as_ref(),
                 ) {
-                    super::ir_cache_driver::ExactHitOrOutput::OutputHit { verified } => {
-                        phase_counts::record_ir_cache_hit();
+                    super::ir_cache_driver::ExactHitOrOutput::OutputHit {
+                        verified,
+                        rendered_diagnostics,
+                    } => {
                         if let Some(dir) = build_dir {
                             let materialized = super::ir_cache_output::materialize_build_output(
                                 &verified,
@@ -1229,6 +1231,10 @@ fn emit_with_artifact(
                                 target,
                                 extension.unwrap_or_default(),
                             )?;
+                            for line in &rendered_diagnostics {
+                                eprintln!("{line}");
+                            }
+                            phase_counts::record_ir_cache_hit();
                             return Ok(EmitArtifact {
                                 path: Some(materialized),
                                 browser_materialized: browser_output.is_some(),
@@ -1236,18 +1242,27 @@ fn emit_with_artifact(
                             });
                         }
                         super::ir_cache_output::materialize_emit_output(&verified, output)?;
+                        for line in &rendered_diagnostics {
+                            eprintln!("{line}");
+                        }
+                        phase_counts::record_ir_cache_hit();
                         return Ok(EmitArtifact::plain(None));
                     }
                     super::ir_cache_driver::ExactHitOrOutput::TransportHit {
                         view,
                         exact_key,
                         package_root,
+                        rendered_diagnostics,
                     } => {
+                        for line in &rendered_diagnostics {
+                            eprintln!("{line}");
+                        }
                         phase_counts::record_ir_cache_hit();
                         l2_output_publish_target = Some((exact_key, package_root));
                         (Some(PackageTransport::Pinned(view)), None, None, None)
                     }
-                    super::ir_cache_driver::ExactHitOrOutput::Collision(failure) => {
+                    super::ir_cache_driver::ExactHitOrOutput::Collision(failure)
+                    | super::ir_cache_driver::ExactHitOrOutput::DiagnosticFailure(failure) => {
                         return Err(failure);
                     }
                     super::ir_cache_driver::ExactHitOrOutput::Miss { reason } => {
@@ -1287,6 +1302,9 @@ fn emit_with_artifact(
                         };
                         match skip_attempt {
                             super::ir_cache_driver::FrontendSkipLookup::Hit(pinned_skip) => {
+                                for line in &pinned_skip.replayed_diagnostics {
+                                    eprintln!("{line}");
+                                }
                                 (None, Some(pinned_skip), None, pre)
                             }
                             super::ir_cache_driver::FrontendSkipLookup::Fallback { reason } => {
