@@ -12,11 +12,17 @@ import from "norma:fs"
 
 import from "norma:process"
 
+import from "./admit"
+
 import from "./cli"
 
 import from "./diagnostic"
 
 import from "./index"
+
+import from "./lower_calls"
+
+import from "./package_emit"
 
 import from "./reach"
 
@@ -33,6 +39,70 @@ fn validate_destination_fresh(string dest) → diagnostic.Diagnostic ∪ none {
     }
 
     return null
+}
+
+fn build_root_selections(list<string> requested_roots, list<string> resolved_ids) → list<package_emit.RootSelection> {
+    mut list<package_emit.RootSelection> out ← []
+    let int count ← requested_roots.length() ⊓ resolved_ids.length()
+
+    for exclusive count let i {
+        out.append(package_emit.RootSelection { requested ← requested_roots[i], typed_id ← resolved_ids[i] })
+    }
+
+    return out
+}
+
+fn file_paths_of(list<package_emit.GeneratedFileDigest> digests) → list<string> {
+    mut list<string> paths ← []
+
+    for from digests let d {
+        paths.append(d.path)
+    }
+
+    return paths
+}
+
+fn run_translate(cli.CliOptions opts, validate.ValidatedInput summary, value llbc_tree, index.DeclIndex decl_index, list<string> resolved_ids) → never {
+    let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolved_ids)
+    let admit.AdmissionPolicy policy ← admit.default_scalar_policy()
+    let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, graph, policy)
+
+    if ¬ admission.admitted {
+        let diagnostic.Diagnostic diag ← when admission.diagnostics.length() ≻ 0 then admission.diagnostics[0] else diagnostic.make_diagnostic("admit", "admission_refused", opts.roots[0], null, "input program refused by admission policy `§`"(policy.name))
+        fail_and_exit(diag, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let lower_calls.LoweredCallUnit lowered ← lower_calls.lower_call_unit(llbc_tree, decl_index, resolved_ids, "en")
+
+    if ¬ lowered.ok {
+        let diagnostic.Diagnostic diag ← when lowered.diagnostics.length() ≻ 0 then lowered.diagnostics[0] else diagnostic.make_diagnostic("lower", "lowering_failed", opts.roots[0], null, "failed to lower selected roots")
+        fail_and_exit(diag, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let value ∪ none record_tree ← package_emit.load_record_metadata(opts.record)
+    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
+    let string pkg_name ← package_emit.derive_package_name(opts.package_name, src_id.crate_name, opts.roots)
+    let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", opts.max_bytes, opts.max_depth, policy.name)
+    let list<package_emit.RootSelection> root_sels ← build_root_selections(opts.roots, resolved_ids)
+    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← pkg_name, dest ← opts.dest, locale ← "en", selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← lowered.item_names, reach_graph ← lowered.reach_graph, admission_report ← admission, adapter_report ← null, generated_source ← lowered.faber_source, faber_bin ← null }
+    let package_emit.EmitResult emitted ← package_emit.emit_verified_package(req)
+
+    if ¬ emitted.ok {
+        let diagnostic.Diagnostic diag ← when emitted.error ≢ null then emitted.error else diagnostic.make_diagnostic("emit", "emit_failed", pkg_name, null, "failed to emit verified library package")
+        fail_and_exit(diag, emitted.exit_code)
+    }
+
+    let string envelope ← diagnostic.translate_success_to_json(opts.command, emitted.package_name, emitted.dest, emitted.report_path, opts.roots, resolved_ids, emitted.exported_names, file_paths_of(emitted.generated_files), emitted.report_sha256)
+
+    do {
+        console.write_line(envelope)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+
+    process.exit_process(diagnostic.EXIT_OK)
 }
 
 main {
@@ -91,8 +161,7 @@ main {
     }
 
     if opts.command ≡ "translate" or opts.command ≡ "import" {
-        let diagnostic.Diagnostic unimpl ← diagnostic.make_diagnostic("translate", "not_implemented", opts.roots[0], null, "LLBC translation is not implemented in this standalone entry point")
-        fail_and_exit(unimpl, diagnostic.EXIT_NOT_IMPLEMENTED)
+        run_translate(opts, summary, llbc_tree, decl_index, resolution.resolved_ids)
     }
 
     let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolution.resolved_ids)

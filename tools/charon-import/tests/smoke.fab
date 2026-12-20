@@ -254,12 +254,29 @@ fn verify_cases(string fsh_bin, string entry_path, string llbc_fixture, string r
     expect_eq_int(list_entries(existing_dest).length(), 1, "occupied dest entry count")
 
     let RunResult translate_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", record_fixture], tmp_dir, env)
-    assert_diagnostic(translate_res, 2, "translate", "not_implemented", "charon_scalar_fixture::add_pair", false, "translate unimplemented")
-    expect_absent(fresh_dest, "translate unimplemented")
+    assert_diagnostic(translate_res, 65, "admit", "nontrivial_unwind", "fun:0", true, "translate scalar refused")
+    expect_absent(fresh_dest, "translate scalar refused")
 
     let RunResult import_res ← run_entry(fsh_bin, entry_path, ["import", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--record", record_fixture], tmp_dir, env)
-    assert_diagnostic(import_res, 2, "translate", "not_implemented", "charon_scalar_fixture::add_pair", false, "import unimplemented")
-    expect_absent(fresh_dest, "import unimplemented")
+    assert_diagnostic(import_res, 65, "admit", "nontrivial_unwind", "fun:0", true, "import scalar refused")
+    expect_absent(fresh_dest, "import scalar refused")
+
+    let string admitted_llbc ← fs.join([tmp_dir, "admitted-smoke.llbc.json"])
+    let string smoke_dest ← fs.join([tmp_dir, "smoke-pkg"])
+    write_text(admitted_llbc, «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[{"id":0,"name":{"Local":"src/lib.rs"}}],"fun_decls":[{"Ok":{"body":{"Structured":{"arg_count":1,"body":{"span":{"Untagged":{"data":{"beg":{"col":0,"line":1},"end":{"col":1,"line":1},"file_id":0},"span_kind":"User"}},"statements":[{"id":0,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"Use":[{"Copy":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{}]},"Yes"]}]}},{"id":99,"kind":"Return"}]},"locals":{"arg_count":1,"locals":[{"index":0,"name":null,"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"index":1,"name":"x","ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}}]},"span":{"Untagged":{"data":{"beg":{"col":0,"line":1},"end":{"col":1,"line":1},"file_id":0},"span_kind":"User"}}}},"def_id":0,"generics":{"const_var_groups":[],"region_var_groups":[],"trait_clauses":[],"type_var_groups":[]},"item_meta":{"attr_info":{"attributes":[],"public":true},"is_local":true,"name":{"Untagged":{"elem":{"Ident":["id_i32",0]},"parent":{"Untagged":{"elem":{"Ident":["smoke_demo",0]},"parent":null}}}},"opacity":"Public","span":{"Untagged":{"data":{"beg":{"col":0,"line":1},"end":{"col":1,"line":1},"file_id":0},"span_kind":"User"}}},"signature":{"inputs":[{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}],"output":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"regions_hierarchy":[]}}}],"global_decls":[],"runtime_checks":{"contract_checks":false,"overflow_checks":true,"ub_checks":true},"target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"type_decls":[]}}»)
+    let RunResult ok_translate_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", admitted_llbc, "--root", "smoke_demo::id_i32", "--dest", smoke_dest], tmp_dir, env)
+    expect_eq_int(ok_translate_res.status, 0, "translate admitted status")
+    let value ok_tr_obj ← parse_object(ok_translate_res.stdout, "translate admitted")
+    expect_eq_str(value.require_string(ok_tr_obj, "stage"), "verify", "translate admitted stage")
+    expect_eq_str(value.require_string(ok_tr_obj, "package_name"), "smoke-demo", "translate admitted package_name")
+
+    if ¬ (value.get(ok_tr_obj, "verified") ↦ bool ⊥ false) {
+        throw "translate admitted: expected verified=true"
+    }
+
+    if ¬ fs.exists(fs.join([smoke_dest, "faber.toml"])) or ¬ fs.exists(fs.join([smoke_dest, "src/generated.fab"])) or ¬ fs.exists(fs.join([smoke_dest, "import-report.json"])) {
+        throw "translate admitted: expected emitted library package files"
+    }
 }
 
 fn cleanup_temp(string tmp_dir) → void {
@@ -296,15 +313,22 @@ main {
 
     do {
         let string fsh_bin ← find_fsh_binary()
+        let string faber_bin ← (value.get(process.capture(["/usr/bin/env", "which", "faber"]) ⊥ null, "stdout") ↦ string ⊥ "").trim()
+
+        if faber_bin.length() ≡ 0 {
+            throw "could not locate `faber` binary"
+        }
+
         fs.create_dir(tmp_dir)
         fs.create_dir(restricted_bin)
         fs.create_link(fsh_bin, fs.join([restricted_bin, "fsh"]))
+        fs.create_link(faber_bin, fs.join([restricted_bin, "faber"]))
         mut map<string, string> restricted_env ← empty
         restricted_env["PATH"] ← restricted_bin + ":/usr/bin:/bin"
         check_tool_absent("cargo", tmp_dir, restricted_env)
         check_tool_absent("charon", tmp_dir, restricted_env)
         verify_cases(fs.join([restricted_bin, "fsh"]), selected_entry, llbc_fixture, record_fixture, tmp_dir, restricted_env)
-        console.write_line("ok: charon-import offline smoke tests passed (10 cases, cargo/charon absent)")
+        console.write_line("ok: charon-import offline smoke tests passed (11 cases, cargo/charon absent)")
     }
     catch err {
         console.warn_line("FAIL: §"(err))
