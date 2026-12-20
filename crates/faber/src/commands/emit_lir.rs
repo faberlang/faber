@@ -9,11 +9,39 @@ use radix::module::driver::DiagnosticPolicy;
 
 #[cfg(feature = "lir")]
 mod imp {
-    use std::path::Path;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
 
     use faber_cli::package;
+    use radix::program::ir_cache::{
+        CacheControlMode, GenerationStore, HOST_LIR_CACHE_SCHEMA_VERSION,
+        HOST_LIR_DEFAULT_LAYOUT_VERSION, HostLirAbiProfile, HostLirCache, HostLirCacheError,
+        HostLirCacheKeyInputs, HostLirComputeOutcome, HostLirEndian, HostLirLoweringSettings,
+        InputCaptureContext, LogicalModuleId, ManagedCache, PackageInputFingerprint,
+        PayloadEncoding, ReaderPackFingerprint, Sha256Hex, StorageBudget, StoreFaultPolicy,
+    };
 
+    use super::super::{ir_cache_driver, phase_counts};
     use super::*;
+
+    /// Emission sub-route participating in the `HostLirCache` lowering settings so
+    /// linked-package and stamped-portable outputs never share a cache key.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum HostLirRoute {
+        Linked,
+        Portable,
+    }
+
+    impl HostLirRoute {
+        const fn as_str(self) -> &'static str {
+            match self {
+                Self::Linked => "linked",
+                Self::Portable => "portable",
+            }
+        }
+    }
+
+    const DIAG_POLICY_DOMAIN_V1: &[u8] = b"faber.host-lir.diag-policy.v1\0";
 
     /// Handle `faber emit --target lir [--cache] <file.fab>`.
     pub(crate) fn cmd_emit_portable_lir(
@@ -108,11 +136,37 @@ mod imp {
             .filter(|s| s.as_str() != "-")
             .map(Path::new);
         let config = build_lir_config(args, path, diagnostic_policy, kernel);
-        let emitted = if let Some(file_path) = path
-            && !has_stamped_lir_cache(&source)
-        {
-            emit_linked_lir_document(file_path, config)
+        let cache_mode = ir_cache_driver::active_cache_mode_from_env();
+        let emitted = if let Some(file_path) = path {
+            let route = if has_stamped_lir_cache(&source) {
+                HostLirRoute::Portable
+            } else {
+                HostLirRoute::Linked
+            };
+            let target = radix_lir::Target::clif_host();
+            let compute_config = config.clone();
+            let explicit_locale = args.source.locale.as_deref();
+            emit_lir_with_host_cache(
+                cache_mode,
+                file_path,
+                &config,
+                route,
+                &target,
+                explicit_locale,
+                ir_cache_driver::producer_build_identity(),
+                None,
+                || match route {
+                    HostLirRoute::Linked => emit_linked_lir_document(file_path, compute_config),
+                    HostLirRoute::Portable => {
+                        radix::services::emit_portable_lir_document(&name, &source, compute_config)
+                            .map(|o| o.text)
+                    }
+                },
+            )
         } else {
+            if cache_mode == Some(CacheControlMode::Bypass) {
+                phase_counts::record_ir_cache_miss("bypassed");
+            }
             radix::services::emit_portable_lir_document(&name, &source, config).map(|o| o.text)
         };
         match emitted {
@@ -160,6 +214,565 @@ mod imp {
                 .iter()
                 .map(radix::module::diagnostics::render_plain)
                 .collect()),
+        }
+    }
+
+    /// Decode and structurally validate a standalone `+++ sexp lir` payload before reuse or commit.
+    pub(super) fn validate_lir_sexp_bytes(bytes: &[u8]) -> Result<(), String> {
+        let text = std::str::from_utf8(bytes).map_err(|err| format!("invalid UTF-8: {err}"))?;
+        let payload = text
+            .strip_prefix("+++ sexp lir\n")
+            .ok_or_else(|| "missing standalone `+++ sexp lir` header".to_owned())?;
+        let program = radix_lir::sexp::decode(payload).map_err(|err| err.to_string())?;
+        radix_lir::validate(&program).map_err(|errors| {
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+        Ok(())
+    }
+
+    /// Construct a [`HostLirAbiProfile`] directly from a concrete `radix_lir::Target`.
+    pub(super) fn host_lir_abi_profile_for_target(target: &radix_lir::Target) -> HostLirAbiProfile {
+        let endian = match target.endian {
+            radix_lir::Endian::Little => HostLirEndian::Little,
+            radix_lir::Endian::Big => HostLirEndian::Big,
+        };
+        let features: BTreeSet<String> = target
+            .features
+            .iter()
+            .map(|feature| feature.name().to_owned())
+            .collect();
+        HostLirAbiProfile {
+            ptr_bytes: target.ptr_bytes,
+            endian,
+            stack_align: target.stack_align,
+            red_zone_bytes: target.red_zone_bytes,
+            simd_bytes: target.simd_bytes,
+            max_fast_returns: target.max_fast_returns,
+            call_conv: radix_lir::CallConv::FaberFast.name().to_owned(),
+            layout_version: HOST_LIR_DEFAULT_LAYOUT_VERSION,
+            features,
+        }
+    }
+
+    fn canonical_device_mode_name(mode: radix::module::driver::DeviceMode) -> &'static str {
+        match mode {
+            radix::module::driver::DeviceMode::Explicit => "explicit",
+            radix::module::driver::DeviceMode::Eligible => "eligible",
+        }
+    }
+
+    fn canonical_kernel_lowering_name(
+        lowering: radix::module::driver::KernelLowering,
+    ) -> &'static str {
+        match lowering {
+            radix::module::driver::KernelLowering::Device => "device",
+            radix::module::driver::KernelLowering::Host => "host",
+        }
+    }
+
+    fn canonical_cross_module_specialize_name(
+        policy: radix::module::driver::CrossModuleNumericSpecializePolicy,
+    ) -> &'static str {
+        match policy {
+            radix::module::driver::CrossModuleNumericSpecializePolicy::RefuseAndPrune => {
+                "refuse_and_prune"
+            }
+            radix::module::driver::CrossModuleNumericSpecializePolicy::RefuseAndKeepTemplates => {
+                "refuse_and_keep_templates"
+            }
+            radix::module::driver::CrossModuleNumericSpecializePolicy::DeferToPackage => {
+                "defer_to_package"
+            }
+        }
+    }
+
+    fn hash_len_prefixed(hasher: &mut handroll::Sha256, value: &str) {
+        hasher.update(&(value.len() as u64).to_be_bytes());
+        hasher.update(value.as_bytes());
+    }
+
+    fn canonical_diagnostic_policy_digest(policy: &DiagnosticPolicy) -> String {
+        use radix::module::driver::{CapLevel, DiagnosticLevel};
+        let mut hasher = handroll::Sha256::new();
+        hasher.update(DIAG_POLICY_DOMAIN_V1);
+        hasher.update(&[
+            u8::from(policy.deny_warnings),
+            u8::from(policy.deny_deprecated),
+            match policy.cap {
+                None => 0,
+                Some(CapLevel::Allow) => 1,
+                Some(CapLevel::Warn) => 2,
+            },
+        ]);
+        hasher.update(&(policy.rules.len() as u64).to_be_bytes());
+        for rule in &policy.rules {
+            let selector = rule.selector.to_string();
+            hash_len_prefixed(&mut hasher, &selector);
+            let level = match rule.level {
+                DiagnosticLevel::Allow => 1_u8,
+                DiagnosticLevel::Warn => 2_u8,
+                DiagnosticLevel::Deny => 3_u8,
+            };
+            hasher.update(&[level]);
+        }
+        hasher.finalize_hex()
+    }
+
+    fn host_lir_lowering_settings(
+        config: &radix::module::driver::Config,
+        route: HostLirRoute,
+        explicit_locale: Option<&str>,
+    ) -> HostLirLoweringSettings {
+        let mut extra_switches = BTreeMap::new();
+        extra_switches.insert("route".to_owned(), route.as_str().to_owned());
+        extra_switches.insert("target".to_owned(), config.target.as_str().to_owned());
+        extra_switches.insert(
+            "device_mode".to_owned(),
+            canonical_device_mode_name(config.device_mode).to_owned(),
+        );
+        extra_switches.insert(
+            "kernel_lowering".to_owned(),
+            canonical_kernel_lowering_name(config.kernel_lowering).to_owned(),
+        );
+        extra_switches.insert(
+            "cross_module_numeric_specialize".to_owned(),
+            canonical_cross_module_specialize_name(config.cross_module_numeric_specialize)
+                .to_owned(),
+        );
+        extra_switches.insert(
+            "deny_kernel_tiers".to_owned(),
+            config.deny_kernel_tiers.to_string(),
+        );
+        extra_switches.insert(
+            "deterministic_kernels".to_owned(),
+            config.deterministic_kernels.to_string(),
+        );
+        extra_switches.insert(
+            "providers_none".to_owned(),
+            config.providers_none.to_string(),
+        );
+        extra_switches.insert("no_fuse".to_owned(), config.no_fuse.to_string());
+        extra_switches.insert(
+            "preserve_imported_param_access_markers".to_owned(),
+            config.preserve_imported_param_access_markers.to_string(),
+        );
+        extra_switches.insert(
+            "allow_bodyless_functions".to_owned(),
+            config.allow_bodyless_functions.to_string(),
+        );
+        extra_switches.insert(
+            "identity_library_member_surfaces".to_owned(),
+            config.identity_library_member_surfaces.to_string(),
+        );
+        extra_switches.insert(
+            "diagnostic_policy".to_owned(),
+            canonical_diagnostic_policy_digest(&config.diagnostic_policy),
+        );
+        extra_switches.insert(
+            "locale_pack_explicit".to_owned(),
+            config.locale_pack_explicit.to_string(),
+        );
+        if let Some(locale) = explicit_locale {
+            extra_switches.insert("explicit_locale".to_owned(), locale.to_owned());
+        }
+        if let Some(pack) = config.locale_pack.as_ref()
+            && let Ok(fp) = ReaderPackFingerprint::from_pack(
+                explicit_locale.unwrap_or(package::DEFAULT_CODE_LOCALE),
+                pack,
+                config.locale_pack_explicit,
+                config.identity_library_member_surfaces,
+            )
+        {
+            extra_switches.insert(
+                "locale_pack_digest".to_owned(),
+                fp.rows_digest.as_str().to_owned(),
+            );
+        }
+        let features: Vec<String> = ir_cache_driver::compiled_features().into_iter().collect();
+        extra_switches.insert("compiled_features".to_owned(), features.join(","));
+
+        HostLirLoweringSettings {
+            // `radix::services::portable_lir` always lowers with `LowerConfig::default()`.
+            thread_arena: false,
+            infer_kernel_helpers: config.device_mode.infers_local_kernel_helpers(),
+            extra_switches,
+        }
+    }
+
+    /// Detect quoted import candidates that are not covered by the captured `PackageInputFingerprint`.
+    ///
+    /// - For manifest-backed packages (`check_all_siblings == false`), `source_files` already
+    ///   covers every file inside `source_root`, so only parent-escaping `../` paths fail closed.
+    /// - For standalone files (`check_all_siblings == true`), only the entry file is in
+    ///   `source_files`, so relative (`./`, `../`), template (`§`), `.fab`, or existing sibling
+    ///   module candidates fail closed instead of risking a stale cache hit on sibling edits.
+    fn has_untracked_local_import_candidate(
+        bytes: &[u8],
+        base_dir: &Path,
+        check_all_siblings: bool,
+    ) -> bool {
+        let mut idx = 0;
+        let mut at_line_start = true;
+        while idx < bytes.len() {
+            let b = bytes[idx];
+            if b == b'\n' {
+                at_line_start = true;
+                idx += 1;
+                continue;
+            }
+            if at_line_start && (b == b' ' || b == b'\t' || b == b'\r') {
+                idx += 1;
+                continue;
+            }
+            if at_line_start && b == b'#' {
+                while idx < bytes.len() && bytes[idx] != b'\n' {
+                    idx += 1;
+                }
+                continue;
+            }
+            at_line_start = false;
+            if b == b'"' {
+                idx += 1;
+                let start = idx;
+                let mut has_escape = false;
+                while idx < bytes.len() && bytes[idx] != b'"' {
+                    if bytes[idx] == b'\\' {
+                        has_escape = true;
+                        idx = idx.saturating_add(2).min(bytes.len());
+                        continue;
+                    }
+                    idx += 1;
+                }
+                if !has_escape
+                    && idx < bytes.len()
+                    && let Ok(candidate) = std::str::from_utf8(&bytes[start..idx])
+                    && is_untracked_import_literal(candidate, base_dir, check_all_siblings)
+                {
+                    return true;
+                }
+                if idx < bytes.len() {
+                    idx += 1;
+                }
+                continue;
+            }
+            idx += 1;
+        }
+        false
+    }
+
+    fn is_untracked_import_literal(
+        candidate: &str,
+        base_dir: &Path,
+        check_all_siblings: bool,
+    ) -> bool {
+        if candidate.is_empty()
+            || candidate.contains('\0')
+            || candidate.contains('\n')
+            || candidate.contains('\r')
+        {
+            return false;
+        }
+        if candidate.starts_with("../") || candidate.contains("/../") {
+            return true;
+        }
+        if !check_all_siblings {
+            return false;
+        }
+        if candidate.starts_with("./")
+            || candidate.starts_with('§')
+            || Path::new(candidate)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("fab"))
+        {
+            return true;
+        }
+        if candidate.contains(':') || candidate.starts_with('/') {
+            return false;
+        }
+        let target = base_dir.join(candidate);
+        target.with_extension("fab").is_file()
+            || target.join("main.fab").is_file()
+            || target.join("mod.fab").is_file()
+    }
+
+    fn relative_module_path(package_root: &Path, abs_path: &Path) -> Option<String> {
+        let rel = abs_path.strip_prefix(package_root).ok()?;
+        let mut parts = Vec::new();
+        for component in rel.components() {
+            let std::path::Component::Normal(part) = component else {
+                return None;
+            };
+            parts.push(part.to_str()?);
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        Some(parts.join("/"))
+    }
+
+    fn has_untracked_imports_in_fingerprint(
+        spec: &radix::program::discovery::PackageSpec,
+        fingerprint: &PackageInputFingerprint,
+    ) -> bool {
+        let check_all_siblings = !spec.manifest_backed;
+        for rel in fingerprint.source_files.keys() {
+            let path = spec.package_root.join(rel);
+            let Ok(bytes) = std::fs::read(&path) else {
+                return true;
+            };
+            let base_dir = path.parent().unwrap_or(spec.package_root.as_path());
+            if has_untracked_local_import_candidate(&bytes, base_dir, check_all_siblings) {
+                return true;
+            }
+        }
+        for mount in fingerprint.templates.values() {
+            if !mount.exists {
+                continue;
+            }
+            let root = Path::new(&mount.root_path);
+            for rel in mount.files.keys() {
+                let path = root.join(rel);
+                let Ok(bytes) = std::fs::read(&path) else {
+                    return true;
+                };
+                let base_dir = path.parent().unwrap_or(root);
+                if has_untracked_local_import_candidate(&bytes, base_dir, false) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn imported_digests_from_fingerprint(
+        fingerprint: &PackageInputFingerprint,
+    ) -> BTreeMap<String, Sha256Hex> {
+        let mut imported = BTreeMap::new();
+        for edge in &fingerprint.resolved_imports {
+            if let Some(digest) = &edge.target_content_digest {
+                imported.insert(
+                    format!("{}::{}", edge.from_module.source_path, edge.specifier),
+                    digest.clone(),
+                );
+            }
+        }
+        for (provider, library) in &fingerprint.selected_libraries {
+            for (rel, digest) in &library.source_files {
+                imported.insert(format!("lib::{provider}::{rel}"), digest.clone());
+            }
+        }
+        imported
+    }
+
+    pub(super) fn capture_host_lir_key_context(
+        file_path: &Path,
+        config: &radix::module::driver::Config,
+        route: HostLirRoute,
+        target: &radix_lir::Target,
+        explicit_locale: Option<&str>,
+        producer_build_id: Option<String>,
+    ) -> Option<(PathBuf, HostLirCacheKeyInputs)> {
+        let build_id = producer_build_id?;
+        if build_id.trim().is_empty() || build_id.trim().eq_ignore_ascii_case("unknown") {
+            return None;
+        }
+        let abs_path = package::absolutize_path(file_path);
+        let spec = package::discover_package(&abs_path).ok()?;
+        let (package_id, _name, _kind, edition) = ir_cache_driver::package_identity(&spec).ok()?;
+        let resolver = package::library_resolver_for_package(config, &spec.package_root).ok()?;
+        let norma_identity = ir_cache_driver::resolve_norma_identity(&resolver).ok()?;
+
+        let mut fp_spec = spec.clone();
+        if spec.manifest_backed {
+            fp_spec.explicit_file_input = false;
+        }
+        let base_ctx = InputCaptureContext {
+            package: &package_id,
+            spec: &fp_spec,
+            library_resolver: &resolver,
+            include_proba: false,
+            norma_identity: norma_identity.clone(),
+            extra_package_files: &[],
+            parsed_files: &[],
+            observed_imports: &[],
+        };
+        let base_input = PackageInputFingerprint::capture(&base_ctx).ok()?;
+        if has_untracked_imports_in_fingerprint(&fp_spec, &base_input) {
+            return None;
+        }
+        let pre_observed =
+            ir_cache_driver::prescan_library_imports(&fp_spec, &base_input, &resolver).ok()?;
+        let fingerprint = if pre_observed.is_empty() {
+            base_input
+        } else {
+            let capture_ctx = InputCaptureContext {
+                package: &package_id,
+                spec: &fp_spec,
+                library_resolver: &resolver,
+                include_proba: false,
+                norma_identity,
+                extra_package_files: &[],
+                parsed_files: &[],
+                observed_imports: &pre_observed,
+            };
+            PackageInputFingerprint::capture(&capture_ctx).ok()?
+        };
+
+        let module_rel = relative_module_path(&spec.package_root, &abs_path)?;
+        if !fingerprint.source_files.contains_key(&module_rel) {
+            return None;
+        }
+        let module = LogicalModuleId::new(package_id, module_rel).ok()?;
+        let imported_interface_digests = imported_digests_from_fingerprint(&fingerprint);
+        let inputs = HostLirCacheKeyInputs {
+            cache_schema_version: HOST_LIR_CACHE_SCHEMA_VERSION,
+            lir_schema_version: radix_lir::sexp::SCHEMA_VERSION,
+            module,
+            input_ir_digest: fingerprint.digest,
+            imported_interface_digests,
+            producer_version: env!("CARGO_PKG_VERSION").to_owned(),
+            producer_build_identity: Some(build_id),
+            edition,
+            target_id: target.id.0.clone(),
+            abi: host_lir_abi_profile_for_target(target),
+            lowering: host_lir_lowering_settings(config, route, explicit_locale),
+            // Package LIR transport remains explicitly disabled pending #195.
+            package_transport: false,
+        };
+        Some((
+            ir_cache_driver::cache_store_root(&spec.package_root),
+            inputs,
+        ))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal test-injectable cache wrapper mirrors CLI inputs"
+    )]
+    pub(super) fn emit_lir_with_host_cache(
+        cache_mode: Option<CacheControlMode>,
+        file_path: &Path,
+        config: &radix::module::driver::Config,
+        route: HostLirRoute,
+        target: &radix_lir::Target,
+        explicit_locale: Option<&str>,
+        producer_build_id: Option<String>,
+        store_root_override: Option<&Path>,
+        compute: impl FnOnce() -> Result<String, Vec<String>>,
+    ) -> Result<String, Vec<String>> {
+        match cache_mode {
+            None => return compute(),
+            Some(CacheControlMode::Bypass) => {
+                phase_counts::record_ir_cache_miss("bypassed");
+                return compute();
+            }
+            Some(CacheControlMode::Enabled) => {}
+        }
+
+        phase_counts::set_ir_cache_enabled(true);
+        let Some((default_store_root, key_inputs)) = capture_host_lir_key_context(
+            file_path,
+            config,
+            route,
+            target,
+            explicit_locale,
+            producer_build_id.clone(),
+        ) else {
+            phase_counts::record_ir_cache_miss("host_lir_ineligible");
+            return compute();
+        };
+
+        let store_root = store_root_override.unwrap_or(default_store_root.as_path());
+        let cache = HostLirCache::new(ManagedCache::new(
+            GenerationStore::new(store_root),
+            CacheControlMode::Enabled,
+            StorageBudget::default(),
+            StoreFaultPolicy::FailOpen,
+        ));
+
+        let mut compute_slot = Some(compute);
+        let mut drifted_output: Option<String> = None;
+        let mut compute_errors: Option<Vec<String>> = None;
+
+        let outcome = cache.lookup_or_compute(
+            &key_inputs,
+            PayloadEncoding::Text,
+            validate_lir_sexp_bytes,
+            || {
+                let Some(run_compute) = compute_slot.take() else {
+                    return Err("compute_already_consumed".to_owned());
+                };
+                match run_compute() {
+                    Ok(text) => {
+                        let unchanged = capture_host_lir_key_context(
+                            file_path,
+                            config,
+                            route,
+                            target,
+                            explicit_locale,
+                            producer_build_id.clone(),
+                        )
+                        .is_some_and(|(_, post)| post == key_inputs);
+                        if unchanged {
+                            Ok(text.into_bytes())
+                        } else {
+                            drifted_output = Some(text);
+                            Err("input_drifted".to_owned())
+                        }
+                    }
+                    Err(messages) => {
+                        compute_errors = Some(messages);
+                        Err("compute_failed".to_owned())
+                    }
+                }
+            },
+        );
+
+        if let Some(text) = drifted_output {
+            phase_counts::record_ir_cache_miss("input_drifted");
+            return Ok(text);
+        }
+        if let Some(messages) = compute_errors {
+            return Err(messages);
+        }
+
+        match outcome {
+            Ok(HostLirComputeOutcome::CacheHit(artifact)) => {
+                match String::from_utf8(artifact.bytes) {
+                    Ok(text) => {
+                        phase_counts::record_ir_cache_hit();
+                        Ok(text)
+                    }
+                    Err(_) => {
+                        phase_counts::record_ir_cache_miss("invalid_utf8_after_hit");
+                        match compute_slot.take() {
+                            Some(run_compute) => run_compute(),
+                            None => Err(vec!["error: cached LIR payload was not UTF-8".to_owned()]),
+                        }
+                    }
+                }
+            }
+            Ok(HostLirComputeOutcome::Recomputed {
+                miss_reason, bytes, ..
+            }) => {
+                phase_counts::record_ir_cache_miss(miss_reason.to_string());
+                String::from_utf8(bytes)
+                    .map_err(|err| vec![format!("error: emitted LIR was not valid UTF-8: {err}")])
+            }
+            Err(HostLirCacheError::InvalidPayload { detail }) => {
+                Err(vec![format!("error: {detail}")])
+            }
+            Err(error) => {
+                phase_counts::record_ir_cache_miss(error.to_string());
+                match compute_slot.take() {
+                    Some(run_compute) => run_compute(),
+                    None => Err(vec![format!("error: {error}")]),
+                }
+            }
         }
     }
 
