@@ -1,0 +1,118 @@
+{
+  "artifacts": {
+    "fun_decl_count": 14,
+    "raw_llbc_bytes": 193685,
+    "raw_llbc_note": "SHA-256 of raw bytes emitted by charon cargo before normalization; may differ if Charon embeds local paths or source text.",
+    "raw_llbc_sha256": "e04da2aa4554186e743bb6989bed8c772a9f8e663010c1d1553625f11ea32756",
+    "replay_llbc_bytes": 189991,
+    "replay_llbc_note": "SHA-256 of normalized, source-stripped, path-redacted, key-sorted compact JSON written to --out-llbc.",
+    "replay_llbc_sha256": "b3eadd6a5dc60c9517fc8c0bc5bd5c926f0983353e12c3482b1521c19ee75018",
+    "type_decl_count": 12
+  },
+  "build": {
+    "features": [],
+    "overflow_checks": true,
+    "pointer_width": 64,
+    "profile": "dev",
+    "target": "aarch64-apple-darwin"
+  },
+  "charon_options": {
+    "cli_flags": [
+      "cargo",
+      "--sysroot",
+      "default",
+      "--no-dedup-serialized-ast",
+      "--no-doc-comments",
+      "--mir",
+      "elaborated",
+      "--format",
+      "json",
+      "--start-from",
+      "charon_structs_fixture::make_rect",
+      "--start-from",
+      "charon_structs_fixture::rect_summary",
+      "--start-from",
+      "charon_structs_fixture::translate_and_resize",
+      "--start-from",
+      "charon_structs_fixture::swap_point_xy",
+      "--start-from",
+      "charon_structs_fixture::id_marker",
+      "--start-from",
+      "charon_structs_fixture::neg_union",
+      "--start-from",
+      "charon_structs_fixture::neg_raw_ptr",
+      "--start-from",
+      "charon_structs_fixture::neg_cell",
+      "--start-from",
+      "charon_structs_fixture::neg_unsized"
+    ],
+    "format": "json",
+    "mir_stage": "elaborated",
+    "no_code_duplication": false,
+    "no_dedup_serialized_ast": true,
+    "no_doc_comments": true,
+    "representation": "structured_llbc",
+    "rustc_args": [
+      "-C overflow-checks=yes"
+    ],
+    "sysroot": "default"
+  },
+  "dependency_lock": {
+    "lockfile": "Cargo.lock",
+    "sha256": "9644dafadb8fae94fb2e689cd749547c0cf686a2bd38276bcf95936e33f49eaa"
+  },
+  "normalization": {
+    "canonical_json": "sorted_keys_compact",
+    "path_redactions": [
+      "<crate-root>",
+      "<sysroot>",
+      "<temp-dir>",
+      "<home>",
+      "<home-root>"
+    ],
+    "stripped_fields": [
+      "translated.files[].contents",
+      "item_meta.source_text",
+      "comments",
+      "comments_before",
+      "attr_info.attributes[DocComment]"
+    ]
+  },
+  "runtime_checks": {
+    "contract_checks": false,
+    "overflow_checks": true,
+    "ub_checks": true
+  },
+  "schema_version": "1",
+  "selection": {
+    "include": [],
+    "start_from": [
+      "charon_structs_fixture::make_rect",
+      "charon_structs_fixture::rect_summary",
+      "charon_structs_fixture::translate_and_resize",
+      "charon_structs_fixture::swap_point_xy",
+      "charon_structs_fixture::id_marker",
+      "charon_structs_fixture::neg_union",
+      "charon_structs_fixture::neg_raw_ptr",
+      "charon_structs_fixture::neg_cell",
+      "charon_structs_fixture::neg_unsized"
+    ]
+  },
+  "source": {
+    "crate_manifest_sha256": "18a6b17f40ded8935f0dfb887cebb492175efe57b029e25cbb2cefba8f56683f",
+    "crate_name": "charon_structs_fixture",
+    "crate_source_sha256": "a4ca1b1e57b7332be0cd7c66f7e47c573c35e5d5f31f2eea92d7d5ae46faf1e2",
+    "source_id": "charon_structs_fixture@0.1.0"
+  },
+  "tool_versions": {
+    "charon_release_tag": "nightly-2026.12.19",
+    "charon_release_url": "https://github.com/AeneasVerif/charon/releases/tag/nightly-2026.12.19",
+    "charon_version": "0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)",
+    "rustc_toolchain": "nightly-2026-11-25"
+  },
+  "upstream_notice": {
+    "notice_file": null,
+    "notice_sha256": null,
+    "origin": "First-party synthetic fixture in faberlang/faber (fixtures/charon/structs); Apache-2.0 OR MIT"
+  }
+}
