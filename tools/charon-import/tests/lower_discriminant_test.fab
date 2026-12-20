@@ -1,0 +1,439 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end discriminant switch and guarded payload lowering test suite (Issue #459).
+# Stages `diagnostic.fab`, `index.fab`, `naming.fab`, `generics.fab`, `lower_scalar.fab`,
+# `lower_adt.fab`, `lower_tuple.fab`, and `lower_discriminant.fab` into a temp directory
+# with a driver harness (respecting E0570 no-parent-import), then:
+# 1. Verifies real Charon 0.1.343 `fun:2` (`generic_hamming`) nested discriminant switches
+#    and guarded payload reads over `(Option<char>, Option<char>)` in
+#    `fixtures/charon/hamming/specialized.llbc.json`.
+# 2. Lowers single `Option<char>` and `Result<usize, StrSimError>` discriminant switches
+#    and renders a standalone Faber classifier module importing `lower_adt`'s output.
+# 3. Checks both generated modules with live `faber check --lower` and `faber format --check`.
+# 4. Runs a separate consumer importing the generated modules on BOTH `faber run` AND `fsh`,
+#    verifying all 4 pair cases including NUL (`Some(0), Some(0)`), `'a'`/`'🦀'`
+#    (`Some(97), Some(129408)`), `(Some('a'), None)`, `(None, Some('b'))`, `(None, None)`,
+#    plus single `Option<char>` and `Result<u64, StrSimError>`.
+# 5. Verifies fail-closed stage "lower" diagnostics on:
+#    - unguarded `Some` payload read on `Option<char>` (even with familiar `Option` name)
+#    - wrong-variant payload read (`Some` projected in `None` arm)
+#    - out-of-bounds field projection (unit variant field 0 / single-field variant field 1)
+#    - stale payload read after parent tuple reassignment and after `StorageDead`
+#    - unknown/out-of-range variant tag and duplicate variant tag
+#    - unsupported/non-admitted ADT scrutinee and non-discriminant integer scrutinee
+#    - compact `Match` encoding (both positive guarded read and negative wrong-arm read)
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn consumer_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append(«import from "./generated_adts"»)
+    lines.append("")
+    lines.append(«import from "./generated_discriminants"»)
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let generated_adts.OptionChar n ← generated_adts.option_char_none()")
+    lines.append("    let generated_adts.OptionChar s0 ← generated_adts.option_char_some(0)")
+    lines.append("    let generated_adts.OptionChar sa ← generated_adts.option_char_some(97)")
+    lines.append("    let generated_adts.OptionChar sb ← generated_adts.option_char_some(98)")
+    lines.append("    let generated_adts.OptionChar scrab ← generated_adts.option_char_some(129408)")
+    lines.append("    let generated_adts.ResultU64StrSimError ok0 ← generated_adts.result_u64_str_sim_error_ok(0)")
+    lines.append("    let generated_adts.ResultU64StrSimError ok5 ← generated_adts.result_u64_str_sim_error_ok(5)")
+    lines.append("    let generated_adts.ResultU64StrSimError er ← generated_adts.result_u64_str_sim_error_err(generated_adts.str_sim_error_different_length_args())")
+    lines.append("    console.write_line(generated_discriminants.classify_option_pair([n, n]))")
+    lines.append("    console.write_line(generated_discriminants.classify_option_pair([s0, s0]))")
+    lines.append("    console.write_line(generated_discriminants.classify_option_pair([sa, scrab]))")
+    lines.append("    console.write_line(generated_discriminants.classify_option_pair([sa, n]))")
+    lines.append("    console.write_line(generated_discriminants.classify_option_pair([n, sb]))")
+    lines.append("    console.write_line(generated_discriminants.classify_single_option(n))")
+    lines.append("    console.write_line(generated_discriminants.classify_single_option(s0))")
+    lines.append("    console.write_line(generated_discriminants.classify_single_option(sa))")
+    lines.append("    console.write_line(generated_discriminants.classify_result(ok0))")
+    lines.append("    console.write_line(generated_discriminants.classify_result(ok5))")
+    lines.append("    console.write_line(generated_discriminants.classify_result(er))")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn harness_source(string llbc_path, string out_adts, string out_disc) → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:fs"»)
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append(«import from "./diagnostic"»)
+    lines.append(«import from "./lower_adt"»)
+    lines.append(«import from "./lower_discriminant"»)
+    lines.append("")
+    lines.append("fn read_json(string path) → value ⇥ string {")
+    lines.append("    do {")
+    lines.append("        let string raw ← fs.read_file<string>(path)")
+    lines.append("        let json parsed ← json_codec.parse(raw)")
+    lines.append("        return parsed ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to read JSON from §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn parse_doc(string raw) → value {")
+    lines.append("    do {")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad json: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn write_out(string path, string content) → void ⇥ string {")
+    lines.append("    do {")
+    lines.append("        fs.write_file(path, content)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to write §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn expect_reject(lower_discriminant.DiscriminantCheckResult res, string want_reason, string label) → void {")
+    lines.append("    if res.ok {")
+    lines.append(«        console.write_line("UNEXPECTED_OK:§"(label)) ⊥ pass»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    assert ¬ res.ok")
+    lines.append("    assert res.error ≢ null")
+    lines.append("")
+    lines.append("    if res.error ≢ null {")
+    lines.append("        let diagnostic.Diagnostic err ← res.error")
+    lines.append("        if err.reason ≢ want_reason {")
+    lines.append(«            console.write_line("WRONG_REASON:§:got=§:want=§:msg=§"(label, err.reason, want_reason, err.message)) ⊥ pass»)
+    lines.append("        }")
+    lines.append("")
+    lines.append("        assert err.stage ≡ lower_discriminant.STAGE_LOWER")
+    lines.append("        assert err.reason ≡ want_reason")
+    lines.append(«        console.write_line("REJECT_OK:§:§"(label, err.reason)) ⊥ pass»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append(«    let string llbc_path ← "§"»(llbc_path))
+    lines.append(«    let string out_adts ← "§"»(out_adts))
+    lines.append(«    let string out_disc ← "§"»(out_disc))
+    lines.append("    let value llbc ← read_json(llbc_path) ⊥ null")
+    lines.append("    assert llbc ⊭ none")
+    lines.append("    let lower_adt.AdtLoweringResult adts ← lower_adt.lower_adts(llbc, [2, 3, 7], 64)")
+    lines.append("    assert adts.ok")
+    lines.append(«    let lower_discriminant.PairMatchPlanResult plan_res ← lower_discriminant.extract_pair_match_plan(llbc, adts, "fun:2")»)
+    lines.append("    if ¬ plan_res.ok {")
+    lines.append("        if plan_res.error ≢ null {")
+    lines.append(«            console.write_line("PLAN_ERR:§:§"(plan_res.error.reason, plan_res.error.message)) ⊥ pass»)
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    assert plan_res.ok")
+    lines.append("    assert plan_res.plan ≢ null")
+    lines.append("    assert plan_res.check.ok")
+    lines.append("    assert plan_res.check.switches.length() ≽ 2")
+    lines.append("    assert plan_res.check.payload_reads.length() ≽ 2")
+    lines.append("")
+    lines.append("    if plan_res.plan ≢ null {")
+    lines.append("        let lower_discriminant.PairMatchPlan plan ← plan_res.plan")
+    lines.append("        assert plan.tuple_local_id ≡ 11")
+    lines.append("        assert plan.adt_def_id ≡ 7")
+    lines.append("        assert plan.cases.length() ≡ 4")
+    lines.append("        assert plan.cases[0].case_key ≡ lower_discriminant.PAIR_NONE_NONE")
+    lines.append("        assert plan.cases[1].case_key ≡ lower_discriminant.PAIR_SOME_SOME")
+    lines.append("        assert plan.cases[1].reads_left_payload")
+    lines.append("        assert plan.cases[1].reads_right_payload")
+    lines.append("        assert plan.cases[2].case_key ≡ lower_discriminant.PAIR_SOME_NONE")
+    lines.append("        assert plan.cases[3].case_key ≡ lower_discriminant.PAIR_NONE_SOME")
+    lines.append(«        let string disc_src ← lower_discriminant.render_discriminant_helpers_module(adts, plan, "generated_adts", "./generated_adts", 2)»)
+    lines.append("        write_out(out_adts, adts.faber_source) ⊥ pass")
+    lines.append("        write_out(out_disc, disc_src) ⊥ pass")
+    lines.append(«        console.write_line("HAMMING_PLAN_OK:switches=§:reads=§"(plan.verified_switch_count, plan.verified_payload_reads.length()))»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    let lower_discriminant.DiscriminantEnv env ← lower_discriminant.build_discriminant_env(llbc, adts, null)")
+    lines.append(«    let lower_adt.LoweredAdt opt_adt ← adts.by_def_id["7"]»)
+    lines.append(«    let lower_adt.LoweredAdt res_adt ← adts.by_def_id["2"]»)
+    lines.append(«    let value opt_sw ← parse_doc(«{"branches":[{"statements":[]},{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0]],"fallback":1,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}»)»)
+    lines.append(«    let lower_discriminant.SingleSwitchLowerResult s_opt ← lower_discriminant.lower_single_adt_switch(env, opt_adt, opt_sw, "opt", "fun:single_opt", null)»)
+    lines.append("    if ¬ s_opt.ok and s_opt.error ≢ null {")
+    lines.append(«        console.write_line("SOPT_ERR:§:§"(s_opt.error.reason, s_opt.error.message)) ⊥ pass»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    assert s_opt.ok")
+    lines.append("    assert s_opt.lowered ≢ null")
+    lines.append("")
+    lines.append("    if s_opt.lowered ≢ null {")
+    lines.append("        assert s_opt.lowered.arms.length() ≡ 2")
+    lines.append("        assert s_opt.lowered.payload_reads.length() ≡ 1")
+    lines.append(«        assert s_opt.lowered.faber_source.contains("match opt {")»)
+    lines.append(«        assert s_opt.lowered.faber_source.contains("case None {")»)
+    lines.append(«        assert s_opt.lowered.faber_source.contains("case Some let v0 {")»)
+    lines.append(«        console.write_line("SINGLE_OPT_OK")»)
+    lines.append("    }")
+    lines.append("")
+    lines.append(«    let value res_sw ← parse_doc(«{"branches":[{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"Usize"}}}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":2}}}},{"Field":[0,0]}]},"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"Usize"}}}}}},"Yes"]}]}}]},{"statements":[{"kind":{"Assign":[{"kind":{"Local":4},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":3}}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":2}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":3}}}}},"Yes"]}]}}]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0]],"fallback":1,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}»)»)
+    lines.append(«    let lower_discriminant.SingleSwitchLowerResult s_res ← lower_discriminant.lower_single_adt_switch(env, res_adt, res_sw, "res", "fun:single_res", null)»)
+    lines.append("    if ¬ s_res.ok and s_res.error ≢ null {")
+    lines.append(«        console.write_line("SRES_ERR:§:§"(s_res.error.reason, s_res.error.message)) ⊥ pass»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    assert s_res.ok")
+    lines.append("    assert s_res.lowered ≢ null")
+    lines.append("")
+    lines.append("    if s_res.lowered ≢ null {")
+    lines.append("        assert s_res.lowered.arms.length() ≡ 2")
+    lines.append("        assert s_res.lowered.payload_reads.length() ≡ 2")
+    lines.append(«        assert s_res.lowered.faber_source.contains("case Ok let v0 {")»)
+    lines.append(«        assert s_res.lowered.faber_source.contains("case Err let v0 {")»)
+    lines.append(«        console.write_line("SINGLE_RES_OK")»)
+    lines.append("    }")
+    lines.append("")
+    lines.append(«    let value unguarded ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(unguarded, env, "fun:unguarded", null), lower_discriminant.REASON_UNGUARDED_PAYLOAD_READ, "unguarded")»)
+    lines.append(«    let value wrong_arm ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]},{"statements":[]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0],[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","1"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},1]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(wrong_arm, env, "fun:wrong_arm", null), lower_discriminant.REASON_INVALID_VARIANT_PROJECTION, "wrong_arm")»)
+    lines.append(«    let value unit_proj ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},{"Field":[0,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]},{"statements":[]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0],[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","1"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},1]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(unit_proj, env, "fun:unit_proj", null), lower_discriminant.REASON_INVALID_VARIANT_PROJECTION, "unit_proj")»)
+    lines.append(«    let value oob_field ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":[]},{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},{"Field":[1,1]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0],[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","1"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},1]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(oob_field, env, "fun:oob_field", null), lower_discriminant.REASON_INVALID_VARIANT_PROJECTION, "oob_field")»)
+    lines.append(«    let value stale_reassign ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Projection":[{"kind":{"Local":11},"ty":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}]},"id":6}}}},{"Field":[null,0]}]},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":["Return"]},{"statements":[{"kind":{"Assign":[{"kind":{"Local":11},"ty":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}]},"id":6}}}},{"Use":[{"Move":{"kind":{"Local":12}}},"Yes"]}]}},{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Projection":[{"kind":{"Local":11},"ty":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}]},"id":6}}}},{"Field":[null,0]}]},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0],[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","1"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},1]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(stale_reassign, env, "fun:stale_reassign", null), lower_discriminant.REASON_UNGUARDED_PAYLOAD_READ, "stale_reassign")»)
+    lines.append(«    let value stale_dead ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Projection":[{"kind":{"Local":11},"ty":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}]},"id":6}}}},{"Field":[null,0]}]},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":["Return"]},{"statements":[{"kind":{"StorageDead":11}},{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Projection":[{"kind":{"Local":11},"ty":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}]},"id":6}}}},{"Field":[null,0]}]},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0],[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","1"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},1]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(stale_dead, env, "fun:stale_dead", null), lower_discriminant.REASON_UNGUARDED_PAYLOAD_READ, "stale_dead")»)
+    lines.append(«    let value bad_tag ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":[]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","99"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(bad_tag, env, "fun:bad_tag", null), lower_discriminant.REASON_UNKNOWN_VARIANT_TAG, "bad_tag")»)
+    lines.append(«    let value dup_tag ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}}}]}},{"kind":{"Switch":{"branches":[{"statements":[]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0],[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(dup_tag, env, "fun:dup_tag", null), lower_discriminant.REASON_UNKNOWN_VARIANT_TAG, "dup_tag")»)
+    lines.append(«    let value bad_adt ← parse_doc(«{"statements":[{"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}},{"Discriminant":{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":999}}}}}]}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(bad_adt, env, "fun:bad_adt", null), lower_discriminant.REASON_UNSUPPORTED_DISCRIMINANT, "bad_adt")»)
+    lines.append(«    let value bad_scr ← parse_doc(«{"statements":[{"kind":{"Switch":{"branches":[{"statements":[]}],"data":{"branches":[[{"Untagged":{"kind":{"Integer":{"Signed":["Isize","0"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}},0]],"fallback":null,"scrutinee":{"Value":{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"Isize"}}}}}}}}}}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(bad_scr, env, "fun:bad_scr", null), lower_discriminant.REASON_UNSUPPORTED_DISCRIMINANT, "bad_scr")»)
+    lines.append(«    let value compact_ok ← parse_doc(«{"statements":[{"kind":{"Switch":{"Match":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},[[[1],{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]}]],{"statements":[]}]}}}]}»)»)
+    lines.append(«    let lower_discriminant.DiscriminantCheckResult c_ok ← lower_discriminant.verify_body_discriminants(compact_ok, env, "fun:compact_ok", null)»)
+    lines.append("    if ¬ c_ok.ok and c_ok.error ≢ null {")
+    lines.append(«        console.write_line("COK_ERR:§:§"(c_ok.error.reason, c_ok.error.message)) ⊥ pass»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    assert c_ok.ok")
+    lines.append("    assert c_ok.payload_reads.length() ≡ 1")
+    lines.append(«    console.write_line("COMPACT_MATCH_OK")»)
+    lines.append(«    let value compact_bad ← parse_doc(«{"statements":[{"kind":{"Switch":{"Match":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},[[[0],{"statements":[{"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Char"}}},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":7}}}},{"Field":[1,0]}]},"ty":{"Untagged":{"Scalar":"Char"}}}},"Yes"]}]}}]}]],{"statements":[]}]}}}]}»)»)
+    lines.append(«    expect_reject(lower_discriminant.verify_body_discriminants(compact_bad, env, "fun:compact_bad", null), lower_discriminant.REASON_INVALID_VARIANT_PROJECTION, "compact_bad")»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn run_suite() → void ⇥ string {
+    let string faber_bin ← find_binary("faber")
+    let string fsh_bin ← find_binary("fsh")
+    let string tmp_dir ← "target/charon_discriminant_test_tmp"
+    let string llbc_path ← "fixtures/charon/hamming/specialized.llbc.json"
+    cleanup_temp(tmp_dir)
+    make_dir(tmp_dir)
+    let list<string> mods ← ["diagnostic.fab", "index.fab", "naming.fab", "generics.fab", "lower_scalar.fab", "lower_adt.fab", "lower_tuple.fab", "lower_discriminant.fab"]
+
+    for from mods let mod_name {
+        copy_text_file("tools/charon-import/src/§"(mod_name), "§/§"(tmp_dir, mod_name))
+    }
+
+    let string harness_path ← tmp_dir + "/harness.fab"
+    let string out_adts ← tmp_dir + "/generated_adts.fab"
+    let string out_disc ← tmp_dir + "/generated_discriminants.fab"
+    let string consumer_path ← tmp_dir + "/consumer.fab"
+    write_text(harness_path, harness_source(llbc_path, out_adts, out_disc))
+    write_text(consumer_path, consumer_source())
+    let RunResult hr ← run_cmd([faber_bin, "run", harness_path])
+
+    if hr.status ≢ 0 {
+        cleanup_temp(tmp_dir)
+        throw "harness failed (exit §): §\n§"(hr.status, hr.stdout, hr.stderr)
+    }
+
+    assert hr.stdout.contains("HAMMING_PLAN_OK:")
+    assert hr.stdout.contains("SINGLE_OPT_OK")
+    assert hr.stdout.contains("SINGLE_RES_OK")
+    assert hr.stdout.contains("REJECT_OK:unguarded:unguarded_payload_read")
+    assert hr.stdout.contains("REJECT_OK:wrong_arm:invalid_variant_projection")
+    assert hr.stdout.contains("REJECT_OK:unit_proj:invalid_variant_projection")
+    assert hr.stdout.contains("REJECT_OK:oob_field:invalid_variant_projection")
+    assert hr.stdout.contains("REJECT_OK:stale_reassign:unguarded_payload_read")
+    assert hr.stdout.contains("REJECT_OK:stale_dead:unguarded_payload_read")
+    assert hr.stdout.contains("REJECT_OK:bad_tag:unknown_variant_tag")
+    assert hr.stdout.contains("REJECT_OK:dup_tag:unknown_variant_tag")
+    assert hr.stdout.contains("REJECT_OK:bad_adt:unsupported_discriminant")
+    assert hr.stdout.contains("REJECT_OK:bad_scr:unsupported_discriminant")
+    assert hr.stdout.contains("COMPACT_MATCH_OK")
+    assert hr.stdout.contains("REJECT_OK:compact_bad:invalid_variant_projection")
+    let RunResult chk_adts ← run_cmd([faber_bin, "check", "--lower", out_adts])
+
+    if chk_adts.status ≢ 0 {
+        cleanup_temp(tmp_dir)
+        throw "generated_adts check --lower failed: §"(chk_adts.stderr)
+    }
+
+    let RunResult chk_disc ← run_cmd([faber_bin, "check", "--lower", out_disc])
+
+    if chk_disc.status ≢ 0 {
+        cleanup_temp(tmp_dir)
+        throw "generated_discriminants check --lower failed: §"(chk_disc.stderr)
+    }
+
+    let RunResult fmt_adts ← run_cmd([faber_bin, "format", "--check", out_adts])
+
+    if fmt_adts.status ≢ 0 {
+        cleanup_temp(tmp_dir)
+        throw "generated_adts format --check failed: §\n§"(fmt_adts.stdout, fmt_adts.stderr)
+    }
+
+    let string adts_raw ← fs.read_file<string>(out_adts) ⊥ ""
+    let string disc_raw ← fs.read_file<string>(out_disc) ⊥ ""
+    let string imp_line ← «import from "./generated_adts"»
+    let string marker ← "+++ faber\n"
+    let int ∪ none marker_idx ← disc_raw.find(marker)
+    let int body_start ← when marker_idx ≢ null then marker_idx + marker.length() else 0
+    let string disc_tail ← disc_raw.slice(body_start, disc_raw.length()) ⊥ ""
+    let string disc_inline ← disc_tail.replace(imp_line, "").replace("generated_adts.", "").trim()
+    let string bundle_path ← "§/generated_bundle.fab"(tmp_dir)
+    write_text(bundle_path, "§\n§\n"(adts_raw, disc_inline))
+    let RunResult chk_bundle ← run_cmd([faber_bin, "check", "--lower", bundle_path])
+
+    if chk_bundle.status ≢ 0 {
+        cleanup_temp(tmp_dir)
+        throw "generated_bundle check --lower failed: §"(chk_bundle.stderr)
+    }
+
+    let RunResult fmt_bundle ← run_cmd([faber_bin, "format", "--check", bundle_path])
+
+    if fmt_bundle.status ≢ 0 {
+        cleanup_temp(tmp_dir)
+        throw "generated_bundle format --check failed: §\n§"(fmt_bundle.stdout, fmt_bundle.stderr)
+    }
+
+    let string want ← «none_none↵some_some(0,0)↵some_some(97,129408)↵some_none↵none_some↵none↵some(0)↵some(97)↵ok(0)↵ok(5)↵err(DifferentLengthArgs)↵»
+    let RunResult fr ← run_cmd([faber_bin, "run", consumer_path])
+
+    if fr.status ≢ 0 {
+        cleanup_temp(tmp_dir)
+        throw "faber run consumer failed (exit §): §"(fr.status, fr.stderr)
+    }
+
+    assert fr.stdout ≡ want
+    let RunResult sr ← run_cmd([fsh_bin, consumer_path])
+
+    if sr.status ≢ 0 {
+        cleanup_temp(tmp_dir)
+        throw "fsh consumer failed (exit §): §"(sr.status, sr.stderr)
+    }
+
+    assert sr.stdout ≡ want
+    cleanup_temp(tmp_dir)
+    console.write_line("OK: discriminant lowering, guards, faber run, and fsh verified") ⊥ pass
+}
+
+main {
+    do {
+        run_suite()
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        panic "lower_discriminant_test failed: §"(err)
+    }
+}
