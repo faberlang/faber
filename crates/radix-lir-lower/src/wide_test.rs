@@ -562,3 +562,26 @@ fn wide_limb_fields_in_tuple_and_runtime_array_lower_cleanly() {
         .expect("tuple(u256, i64) slot of 40 + 8 = 48 bytes");
     assert_eq!(tuple_slot.align, 8);
 }
+
+#[test]
+fn wide_radix_and_rounding_hints_match_strict_param_parity() {
+    use super::{wide_radix_hint, wide_rounding_hint};
+    assert_eq!(wide_radix_hint(&[]), Some(10));
+    assert_eq!(wide_radix_hint(&["bin".to_owned()]), Some(2));
+    assert_eq!(wide_radix_hint(&["oct".to_owned()]), Some(8));
+    assert_eq!(wide_radix_hint(&["dec".to_owned()]), Some(10));
+    assert_eq!(wide_radix_hint(&["hex".to_owned()]), Some(16));
+    assert_eq!(wide_radix_hint(&["unknown".to_owned()]), None);
+    assert_eq!(wide_radix_hint(&["hex".to_owned(), "bin".to_owned()]), None);
+
+    assert_eq!(wide_rounding_hint(&[]), Some(3));
+    assert_eq!(wide_rounding_hint(&["floor".to_owned()]), Some(0));
+    assert_eq!(wide_rounding_hint(&["ceil".to_owned()]), Some(1));
+    assert_eq!(wide_rounding_hint(&["half_even".to_owned()]), Some(2));
+    assert_eq!(wide_rounding_hint(&["trunc".to_owned()]), Some(3));
+    assert_eq!(wide_rounding_hint(&["nearest".to_owned()]), None);
+    assert_eq!(
+        wide_rounding_hint(&["floor".to_owned(), "ceil".to_owned()]),
+        None
+    );
+}
