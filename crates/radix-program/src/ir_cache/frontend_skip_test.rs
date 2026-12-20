@@ -390,3 +390,187 @@ fn import_contract_frontmatter_routes_gate_allows_exact_match_only() {
         visibility: "private".to_owned(),
     };
 }
+
+#[test]
+fn library_summary_template_deps_eligibility_admits_norma_shapes_and_refuses_unsafe_flags() {
+    let lib_pkg = PackageInstanceId::new("norma", "0.1.0", "library").unwrap();
+    let lib_mod = LogicalModuleId::new(lib_pkg, "console.fab").unwrap();
+    let mut summary =
+        DeclarationSummary::from_file_interface(lib_mod, &sample_scalar_interface("print", false))
+            .unwrap();
+    summary.eligibility = SummaryEligibility::RequiresLiveProvider {
+        reasons: vec![
+            LiveProviderRequirement::DeviceSourceBodies,
+            LiveProviderRequirement::EligibilityProofBody {
+                export_name: "print".to_owned(),
+                proof: SummaryEligibilityProof::PureStaticV1,
+            },
+            LiveProviderRequirement::FieldDefaultBody {
+                owner_name: "Collector".to_owned(),
+                field_name: "received".to_owned(),
+            },
+            LiveProviderRequirement::FieldWalkTemplateBody {
+                export_name: "walk".to_owned(),
+                has_portable_template: true,
+            },
+            LiveProviderRequirement::UnfoldedConstBody {
+                export_name: "out".to_owned(),
+            },
+        ],
+    };
+
+    assert!(
+        check_library_summary_eligible_with_template_deps(&summary, false, false, false).is_ok()
+    );
+    assert!(matches!(
+        check_library_summary_eligible_with_template_deps(&summary, true, false, false),
+        Err(FrontendSkipMissReason::DeviceKernelPresent { .. })
+    ));
+    assert!(matches!(
+        check_library_summary_eligible_with_template_deps(&summary, false, true, false),
+        Err(FrontendSkipMissReason::NucleumMetadataPresent { .. })
+    ));
+    assert!(matches!(
+        check_library_summary_eligible_with_template_deps(&summary, false, false, true),
+        Err(FrontendSkipMissReason::ComptimeConstructPresent { .. })
+    ));
+
+    // Unsafe live requirements remain refused even for pinned library modules.
+    for bad_req in [
+        LiveProviderRequirement::FieldWalkTemplateBody {
+            export_name: "walk".to_owned(),
+            has_portable_template: false,
+        },
+        LiveProviderRequirement::InvalidEligibilityContract {
+            export_name: "bad".to_owned(),
+        },
+        LiveProviderRequirement::EligibilityProofBody {
+            export_name: "print".to_owned(),
+            proof: SummaryEligibilityProof::ScalarF32V1,
+        },
+    ] {
+        let mut bad = summary.clone();
+        bad.eligibility = SummaryEligibility::RequiresLiveProvider {
+            reasons: vec![bad_req],
+        };
+        assert!(matches!(
+            check_library_summary_eligible_with_template_deps(&bad, false, false, false),
+            Err(FrontendSkipMissReason::UnsupportedLiveRequirement { .. })
+        ));
+    }
+}
+
+#[test]
+fn route_check_unfolded_const_allowed_only_for_library_origin_with_template_deps() {
+    use crate::ir_cache::MetadataPresence;
+    use crate::ir_cache::package_checks::ModuleUnsupportedFlags;
+
+    let root_pkg = sample_pkg();
+    let local_mod = LogicalModuleId::new(root_pkg, "src/main.fab").unwrap();
+    let lib_pkg = PackageInstanceId::new("norma", "0.1.0", "library").unwrap();
+    let lib_mod = LogicalModuleId::new(lib_pkg, "console.fab").unwrap();
+    let lib_path = "/embedded/lib/norma/src/console.fab".to_owned();
+
+    let make_facts = |module: LogicalModuleId,
+                      origin_kind: RouteModuleOrigin,
+                      source_path: String,
+                      expanded_library_paths: Vec<String>,
+                      kernel_requirements: Vec<LiveProviderRequirement>| {
+        ModuleRouteFacts {
+            module,
+            origin_kind,
+            package_name: None,
+            source_path,
+            module_segments: vec!["main".to_owned()],
+            expanded_library_paths,
+            definitions: MetadataPresence::Known(BTreeMap::new()),
+            use_sites: MetadataPresence::Known(Vec::new()),
+            unsupported: ModuleUnsupportedFlags {
+                has_cli_metadata: false,
+                is_test_root: false,
+                has_device_source_bodies: false,
+                has_nucleum_items: false,
+                kernel_requirements,
+            },
+        }
+    };
+
+    let unfolded_req = LiveProviderRequirement::UnfoldedConstBody {
+        export_name: "out".to_owned(),
+    };
+    let local_facts = make_facts(
+        local_mod.clone(),
+        RouteModuleOrigin::Local,
+        "src/main.fab".to_owned(),
+        vec![lib_path.clone()],
+        Vec::new(),
+    );
+    let lib_facts = make_facts(
+        lib_mod.clone(),
+        RouteModuleOrigin::Library,
+        lib_path.clone(),
+        Vec::new(),
+        vec![unfolded_req.clone()],
+    );
+    let mut lib_summary =
+        DeclarationSummary::from_file_interface(lib_mod, &sample_scalar_interface("print", false))
+            .unwrap();
+    lib_summary.eligibility = SummaryEligibility::RequiresLiveProvider {
+        reasons: vec![unfolded_req.clone()],
+    };
+    let local_summary = DeclarationSummary::from_file_interface(
+        local_mod.clone(),
+        &sample_scalar_interface("main", false),
+    )
+    .unwrap();
+
+    let mut has_kernels = BTreeMap::new();
+    has_kernels.insert("src/main.fab".to_owned(), false);
+    has_kernels.insert(lib_path.clone(), false);
+
+    let pkg_check = PackageCheckSummary {
+        local_modules: vec![local_facts.clone()],
+        library_modules: vec![lib_facts.clone()],
+        import_contracts: Vec::new(),
+        declaration_summaries: vec![local_summary.clone(), lib_summary.clone()],
+    };
+
+    // Allowed when `allow_template_deps = true` and origin is genuinely `Library`.
+    assert!(
+        check_package_routes_for_non_device_skip_with_template_deps(&pkg_check, &has_kernels)
+            .is_ok()
+    );
+    // Refused when `allow_template_deps = false` (preserving non-template-deps strictness).
+    assert!(matches!(
+        check_package_routes_for_non_device_skip(&pkg_check, &has_kernels),
+        Err(FrontendSkipMissReason::UnsupportedLiveRequirement { .. })
+    ));
+
+    // Refused on a local module even when `allow_template_deps = true`.
+    let mut bad_local = local_facts.clone();
+    bad_local.unsupported.kernel_requirements = vec![unfolded_req.clone()];
+    let bad_local_check = PackageCheckSummary {
+        local_modules: vec![bad_local],
+        library_modules: vec![lib_facts.clone()],
+        import_contracts: Vec::new(),
+        declaration_summaries: vec![local_summary.clone(), lib_summary.clone()],
+    };
+    assert!(matches!(
+        check_package_routes_for_non_device_skip_with_template_deps(&bad_local_check, &has_kernels),
+        Err(FrontendSkipMissReason::UnsupportedLiveRequirement { .. })
+    ));
+
+    // Refused if a `library_modules` entry spoofs `RouteModuleOrigin::Local`.
+    let mut spoofed_lib = lib_facts;
+    spoofed_lib.origin_kind = RouteModuleOrigin::Local;
+    let spoofed_check = PackageCheckSummary {
+        local_modules: vec![local_facts],
+        library_modules: vec![spoofed_lib],
+        import_contracts: Vec::new(),
+        declaration_summaries: vec![local_summary, lib_summary],
+    };
+    assert!(matches!(
+        check_package_routes_for_non_device_skip_with_template_deps(&spoofed_check, &has_kernels),
+        Err(FrontendSkipMissReason::UnsupportedLiveRequirement { .. })
+    ));
+}

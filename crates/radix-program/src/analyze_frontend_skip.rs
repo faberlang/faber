@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::{AnalyzedModule, Session};
 use radix_module::file_interface::{DeviceSourceBodies, FileInterface};
+use radix_module::hir::visit::{HirVisitor, walk_object_field};
+use radix_module::hir::{HirModule, HirObjectField, HirObjectKey};
 
 use super::{
     AnalysisSeams, AnalyzeRequest, AnalyzedProgram, AnalyzedProgramNode, Config, ModuleGraph,
@@ -30,12 +32,13 @@ use crate::LibraryImportBinding;
 use crate::discovery::PackageSpec;
 use crate::ir_cache::{
     DeclarationSummary, FrontendSkipBaseline, FrontendSkipLibraryFacts, FrontendSkipMissReason,
-    FrontendSkipModuleEvidence, ImportContractCaptureContext, ModuleArtifactRecord,
-    ModuleRouteFacts, NormaIdentity, ObservedImport, PackageCheckSummary, PackageInputFingerprint,
-    PackageInstanceId, PackageTemplateDeps, PersistedProviderBinding, ResolvedImportContract,
-    RouteModuleOrigin, Sha256Hex, TemplateReuseVerdict, TransportReuseEvidence,
-    check_evidence_eligible, check_evidence_eligible_with_template_deps,
-    check_import_contract_eligible, check_package_routes_for_non_device_skip,
+    FrontendSkipModuleEvidence, ImportContractCaptureContext, LiveProviderRequirement,
+    LogicalModuleId, ModuleArtifactRecord, ModuleRouteFacts, ModuleTemplateDeps, NormaIdentity,
+    ObservedImport, PackageCheckSummary, PackageInputFingerprint, PackageInstanceId,
+    PackageTemplateDeps, PersistedProviderBinding, ResolvedImportContract, RouteModuleOrigin,
+    Sha256Hex, TemplateReuseVerdict, TransportReuseEvidence, check_evidence_eligible,
+    check_evidence_eligible_with_template_deps, check_import_contract_eligible,
+    check_library_summary_eligible_with_template_deps, check_package_routes_for_non_device_skip,
     check_package_routes_for_non_device_skip_with_template_deps,
     check_summary_eligible_for_non_device_skip, compute_non_device_semantic_digest,
     compute_non_device_semantic_digest_with_template_deps, evaluate_package_template_reuse,
@@ -1369,15 +1372,27 @@ fn analyze_package_with_frontend_skip_inner(
     // have gained a computed struct key or new instantiation without a full provider graph), fail
     // closed to the cold path so stale template deps are never persisted.
     let updated_template_deps = if let Some(base_td) = &baseline.template_deps {
-        if !edited_sources_with_local_imports.is_empty() {
-            return Ok(FrontendSkipAttempt::Fallback {
-                reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
-                    detail: format!(
-                        "edited consumer `{}` requires full template dependency recapture",
-                        edited_sources_with_local_imports[0]
-                    ),
-                },
-            });
+        let mut template_free_updates: BTreeMap<LogicalModuleId, BTreeSet<LogicalModuleId>> =
+            BTreeMap::new();
+        for edited_source in &edited_sources_with_local_imports {
+            let Some((consumer_logical, ordinary_deps)) = edited_consumer_is_template_free(
+                edited_source,
+                root_package,
+                &nodes,
+                &imports,
+                base_td,
+                &fresh_evidence,
+                &spec.package_root,
+            ) else {
+                return Ok(FrontendSkipAttempt::Fallback {
+                    reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                        detail: format!(
+                            "edited consumer `{edited_source}` requires full template dependency recapture"
+                        ),
+                    },
+                });
+            };
+            template_free_updates.insert(consumer_logical, ordinary_deps);
         }
         let mut fresh_providers = BTreeMap::new();
         for (id, node) in &nodes {
@@ -1407,6 +1422,43 @@ fn analyze_package_with_frontend_skip_inner(
                         detail: err.to_string(),
                     },
                 });
+            }
+        };
+        let projected = if template_free_updates.is_empty() {
+            projected
+        } else {
+            let mut next_modules = projected.modules;
+            for (consumer_logical, ordinary_deps) in template_free_updates {
+                let updated = match ModuleTemplateDeps::build(
+                    consumer_logical.clone(),
+                    ordinary_deps,
+                    Vec::new(),
+                    Vec::new(),
+                ) {
+                    Ok(record) => record,
+                    Err(err) => {
+                        return Ok(FrontendSkipAttempt::Fallback {
+                            reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                                detail: err.to_string(),
+                            },
+                        });
+                    }
+                };
+                next_modules.insert(consumer_logical, updated);
+            }
+            match PackageTemplateDeps::build(
+                Some(baseline.policy_digest.clone()),
+                next_modules,
+                projected.provider_bodies,
+            ) {
+                Ok(deps) => deps,
+                Err(err) => {
+                    return Ok(FrontendSkipAttempt::Fallback {
+                        reason: FrontendSkipMissReason::TemplateDepsConservativeMiss {
+                            detail: err.to_string(),
+                        },
+                    });
+                }
             }
         };
         if let Some(reason) = projected.first_miss_reason() {
@@ -1447,6 +1499,103 @@ fn analyze_package_with_frontend_skip_inner(
             template_deps: updated_template_deps,
         },
     )))
+}
+
+fn hir_has_computed_object_key(hir: &HirModule) -> bool {
+    struct Scan {
+        found: bool,
+    }
+    impl HirVisitor for Scan {
+        fn visit_object_field(&mut self, field: &HirObjectField) {
+            if matches!(field.key, HirObjectKey::Computed(_)) {
+                self.found = true;
+                return;
+            }
+            if !self.found {
+                walk_object_field(self, field);
+            }
+        }
+    }
+    let mut scan = Scan { found: false };
+    scan.visit_program(hir);
+    if !scan.found
+        && let Some(entry) = &hir.entry
+    {
+        scan.visit_block(entry);
+    }
+    scan.found
+}
+
+/// Prove that an edited consumer importing local modules cannot introduce or retain any G2
+/// template, field-walk, default, or computed-key dependency.
+///
+/// WHY: When every live local provider is free of generics, defaults, templates, and unfolded
+/// constants, and the consumer's own HIR contains no computed object key, the consumer's
+/// `ModuleTemplateDeps` is provably pure-ordinary without re-analyzing the whole package.
+fn edited_consumer_is_template_free(
+    edited_source: &str,
+    root_package: &PackageInstanceId,
+    nodes: &BTreeMap<ModuleId, IncrementalPackageNode>,
+    imports: &ModuleGraph,
+    base_td: &PackageTemplateDeps,
+    fresh_evidence: &BTreeMap<PathBuf, FrontendSkipModuleEvidence>,
+    package_root: &Path,
+) -> Option<(LogicalModuleId, BTreeSet<LogicalModuleId>)> {
+    let consumer_logical = logical_module_id_for_source(root_package, edited_source).ok()?;
+    if base_td
+        .modules
+        .get(&consumer_logical)
+        .is_some_and(|m| !m.template_deps.is_empty() || m.has_conservative_miss())
+    {
+        return None;
+    }
+    let (consumer_id, consumer_node) = nodes.iter().find_map(|(id, node)| match node {
+        IncrementalPackageNode::Analyzed(analyzed)
+            if relative_source_path(package_root, &analyzed.path) == edited_source =>
+        {
+            Some((id, analyzed))
+        }
+        _ => None,
+    })?;
+    if hir_has_computed_object_key(&consumer_node.analysis.hir) {
+        return None;
+    }
+    let mut ordinary_deps = BTreeSet::new();
+    for (_binding, target_id) in imports.local_edges(consumer_id) {
+        let target_node = nodes.get(target_id)?;
+        let (target_source, evidence) = match target_node {
+            IncrementalPackageNode::Analyzed(analyzed) => {
+                let ev = fresh_evidence.get(&analyzed.path)?;
+                (relative_source_path(package_root, &analyzed.path), ev)
+            }
+            IncrementalPackageNode::Skipped(skipped)
+            | IncrementalPackageNode::ReloadedLazy(skipped) => {
+                (skipped.source_path.clone(), &skipped.evidence)
+            }
+        };
+        if evidence.has_generic_or_default_decl {
+            return None;
+        }
+        let has_body_req = evidence
+            .declaration_summary
+            .eligibility
+            .reasons()
+            .iter()
+            .any(|reason| {
+                matches!(
+                    reason,
+                    LiveProviderRequirement::FieldWalkTemplateBody { .. }
+                        | LiveProviderRequirement::FieldDefaultBody { .. }
+                        | LiveProviderRequirement::UnfoldedConstBody { .. }
+                )
+            });
+        if has_body_req {
+            return None;
+        }
+        let target_logical = logical_module_id_for_source(root_package, &target_source).ok()?;
+        ordinary_deps.insert(target_logical);
+    }
+    Some((consumer_logical, ordinary_deps))
 }
 
 /// Capture `#339` evidence for every local and library module of a completed warning-free
@@ -1587,13 +1736,25 @@ pub(super) fn capture_from_completed_program(
                 )?;
             let lib_has_generic_or_default =
                 lib_has_param_defaults || summary_has_generic_or_default(&lib_summary);
-            check_summary_eligible_for_non_device_skip(
-                &lib_summary,
-                lib_has_k,
-                lib_facts.unsupported.has_nucleum_items,
-                lib_is_comptime,
-                lib_has_generic_or_default,
-            )?;
+            if allow_template_deps {
+                // WHY: external library modules (including Norma modules like `norma:sink` and
+                // `norma:console`) are pinned by `selected_libraries` and `norma_identity`, which
+                // `validate_external_inputs_unchanged` verifies unchanged before any skip occurs.
+                check_library_summary_eligible_with_template_deps(
+                    &lib_summary,
+                    lib_has_k,
+                    lib_facts.unsupported.has_nucleum_items,
+                    lib_is_comptime,
+                )?;
+            } else {
+                check_summary_eligible_for_non_device_skip(
+                    &lib_summary,
+                    lib_has_k,
+                    lib_facts.unsupported.has_nucleum_items,
+                    lib_is_comptime,
+                    lib_has_generic_or_default,
+                )?;
+            }
             lib_has_kernels.insert(lib_key.clone(), lib_has_k);
             lib_has_comptime.insert(lib_key.clone(), lib_is_comptime);
             lib_modules_by_path.insert(lib_key.clone(), lib_facts);

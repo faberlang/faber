@@ -31,7 +31,7 @@
 //!
 //! Skipped modules NEVER fabricate placeholder `AnalyzedModule` values.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use radix_module::hir::visit::{HirVisitor, walk_expr};
@@ -44,9 +44,9 @@ use super::{
     ArtifactTier, DeclarationSummary, DigestFreshness, ImportContractEligibility,
     LiveProviderRequirement, LogicalModuleId, ModuleArtifactRecord, ModuleRouteFacts,
     PackageCheckFallbackReason, PackageCheckSummary, PackageInputFingerprint, PayloadEncoding,
-    PinnedGeneration, ProviderCarriageMode, ResolvedImportContract, SemanticInterfaceDigest,
-    Sha256Hex, StoreContractError, SummaryCallable, SummaryEligibility, SummaryEligibilityProof,
-    SummaryExportKind, SummaryFieldDefault, SummaryFieldWalkTemplateState,
+    PinnedGeneration, ProviderCarriageMode, ResolvedImportContract, RouteModuleOrigin,
+    SemanticInterfaceDigest, Sha256Hex, StoreContractError, SummaryCallable, SummaryEligibility,
+    SummaryEligibilityProof, SummaryExportKind, SummaryFieldDefault, SummaryFieldWalkTemplateState,
     SummaryPackageCheckOutcome, SummaryParam, SummaryStructField, TransportReuseEvidence,
     UnsupportedSeamReason, check_package_routes_from_summaries, compute_semantic_digest,
     hash_len_prefixed_str, validate_non_empty_field, validate_normalized_source_path,
@@ -903,40 +903,6 @@ impl FrontendSkipBaseline {
                 });
             }
         }
-        for summary in &lib_facts.library_summaries {
-            let Some(route_facts) = lib_facts
-                .library_modules
-                .iter()
-                .find(|facts| facts.module == summary.module)
-            else {
-                return Err(FrontendSkipMissReason::InvalidEvidence {
-                    detail: format!(
-                        "library summary `{}` missing paired ModuleRouteFacts",
-                        summary.module.canonical_label()
-                    ),
-                });
-            };
-            let lib_key = &route_facts.source_path;
-            let Some(&has_device_kernels) = lib_facts.library_has_device_kernels.get(lib_key)
-            else {
-                return Err(FrontendSkipMissReason::InvalidEvidence {
-                    detail: format!("library `{lib_key}` missing kernel-presence flag"),
-                });
-            };
-            let Some(&has_comptime) = lib_facts.library_has_comptime.get(lib_key) else {
-                return Err(FrontendSkipMissReason::InvalidEvidence {
-                    detail: format!("library `{lib_key}` missing comptime-presence flag"),
-                });
-            };
-            check_summary_eligible_for_non_device_skip(
-                summary,
-                has_device_kernels,
-                route_facts.unsupported.has_nucleum_items,
-                has_comptime,
-                summary_has_generic_or_default(summary),
-            )?;
-        }
-
         let allow_template_deps = if let Some(deps) = &template_deps {
             deps.validate().map_err(|err| {
                 FrontendSkipMissReason::TemplateDepsConservativeMiss {
@@ -957,6 +923,57 @@ impl FrontendSkipBaseline {
         } else {
             false
         };
+
+        for summary in &lib_facts.library_summaries {
+            let Some(route_facts) = lib_facts
+                .library_modules
+                .iter()
+                .find(|facts| facts.module == summary.module)
+            else {
+                return Err(FrontendSkipMissReason::InvalidEvidence {
+                    detail: format!(
+                        "library summary `{}` missing paired ModuleRouteFacts",
+                        summary.module.canonical_label()
+                    ),
+                });
+            };
+            if route_facts.origin_kind != RouteModuleOrigin::Library {
+                return Err(FrontendSkipMissReason::InvalidEvidence {
+                    detail: format!(
+                        "library summary `{}` paired with non-library ModuleRouteFacts",
+                        summary.module.canonical_label()
+                    ),
+                });
+            }
+            let lib_key = &route_facts.source_path;
+            let Some(&has_device_kernels) = lib_facts.library_has_device_kernels.get(lib_key)
+            else {
+                return Err(FrontendSkipMissReason::InvalidEvidence {
+                    detail: format!("library `{lib_key}` missing kernel-presence flag"),
+                });
+            };
+            let Some(&has_comptime) = lib_facts.library_has_comptime.get(lib_key) else {
+                return Err(FrontendSkipMissReason::InvalidEvidence {
+                    detail: format!("library `{lib_key}` missing comptime-presence flag"),
+                });
+            };
+            if allow_template_deps {
+                check_library_summary_eligible_with_template_deps(
+                    summary,
+                    has_device_kernels,
+                    route_facts.unsupported.has_nucleum_items,
+                    has_comptime,
+                )?;
+            } else {
+                check_summary_eligible_for_non_device_skip(
+                    summary,
+                    has_device_kernels,
+                    route_facts.unsupported.has_nucleum_items,
+                    has_comptime,
+                    summary_has_generic_or_default(summary),
+                )?;
+            }
+        }
 
         let mut modules = BTreeMap::new();
         for entry in entries {
@@ -1382,6 +1399,69 @@ const fn is_template_deps_tracked_requirement(requirement: &LiveProviderRequirem
     )
 }
 
+/// Return `true` when `requirement` is safe to retain on a verified-unchanged external library
+/// module (`RouteModuleOrigin::Library`) while G2 template/default tracking is active.
+///
+/// WHY: External library modules (including Norma modules such as `norma:sink` and
+/// `norma:console`) are never skipped locally and are pinned by `selected_libraries` and
+/// `norma_identity`, which [`validate_external_inputs_unchanged`] verifies before any local module
+/// is skipped. Kernel, `@ nucleum`, `comptime`, invalid-contract, and unknown requirements remain
+/// strictly refused.
+#[must_use]
+const fn is_pinned_library_allowed_requirement(requirement: &LiveProviderRequirement) -> bool {
+    is_benign_non_device_requirement(requirement)
+        || is_template_deps_tracked_requirement(requirement)
+        || matches!(
+            requirement,
+            LiveProviderRequirement::UnfoldedConstBody { .. }
+        )
+}
+
+/// Validate a pinned external library module's [`DeclarationSummary`] when G2
+/// [`PackageTemplateDeps`](super::template_deps::PackageTemplateDeps) tracking is active.
+///
+/// Admits library-declared generics, field/parameter defaults, portable `field_walk_template`s,
+/// and unfolded exported constants (such as `norma:console`'s `out`/`err` sink handles) because
+/// external library inputs are pinned unchanged across incremental runs. Refuses any device kernel,
+/// `@ nucleum` metadata, `comptime` construct, invalid eligibility contract, non-portable
+/// template, or other live requirement.
+///
+/// # Errors
+///
+/// Returns [`FrontendSkipMissReason`] on any disallowed flag or live-provider requirement.
+pub fn check_library_summary_eligible_with_template_deps(
+    summary: &DeclarationSummary,
+    has_device_kernels: bool,
+    has_nucleum_items: bool,
+    has_comptime: bool,
+) -> Result<(), FrontendSkipMissReason> {
+    let source = &summary.module.source_path;
+    if has_device_kernels {
+        return Err(FrontendSkipMissReason::DeviceKernelPresent {
+            source: source.clone(),
+        });
+    }
+    if has_nucleum_items {
+        return Err(FrontendSkipMissReason::NucleumMetadataPresent {
+            source: source.clone(),
+        });
+    }
+    if has_comptime {
+        return Err(FrontendSkipMissReason::ComptimeConstructPresent {
+            source: source.clone(),
+        });
+    }
+    for reason in summary.eligibility.reasons() {
+        if !is_pinned_library_allowed_requirement(reason) {
+            return Err(FrontendSkipMissReason::UnsupportedLiveRequirement {
+                source: source.clone(),
+                detail: format!("{reason:?}"),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Validate that `summary` falls inside the warning-free, non-device subset, optionally admitting
 /// generics, field defaults, parameter defaults, and portable `field_walk_template`s when G2
 /// [`PackageTemplateDeps`](super::template_deps::PackageTemplateDeps) tracking is active.
@@ -1662,11 +1742,28 @@ fn check_package_routes_for_non_device_skip_inner(
         is_benign_non_device_requirement(req)
             || (allow_template_deps && is_template_deps_tracked_requirement(req))
     };
-    for facts in package_check
+    let lib_req_allowed = |req: &LiveProviderRequirement, is_pinned_library: bool| {
+        if allow_template_deps && is_pinned_library {
+            is_pinned_library_allowed_requirement(req)
+        } else {
+            req_allowed(req)
+        }
+    };
+    let local_module_ids: BTreeSet<&LogicalModuleId> = package_check
         .local_modules
         .iter()
-        .chain(package_check.library_modules.iter())
-    {
+        .map(|facts| &facts.module)
+        .collect();
+    let pinned_library_ids: BTreeSet<&LogicalModuleId> = package_check
+        .library_modules
+        .iter()
+        .filter(|facts| {
+            facts.origin_kind == RouteModuleOrigin::Library
+                && !local_module_ids.contains(&facts.module)
+        })
+        .map(|facts| &facts.module)
+        .collect();
+    for facts in &package_check.local_modules {
         if has_device_kernels_by_source
             .get(&facts.source_path)
             .copied()
@@ -1690,13 +1787,34 @@ fn check_package_routes_for_non_device_skip_inner(
             }
         }
     }
+    for facts in &package_check.library_modules {
+        if has_device_kernels_by_source
+            .get(&facts.source_path)
+            .copied()
+            .unwrap_or(false)
+        {
+            return Err(FrontendSkipMissReason::DeviceKernelPresent {
+                source: facts.source_path.clone(),
+            });
+        }
+        if facts.unsupported.has_nucleum_items {
+            return Err(FrontendSkipMissReason::NucleumMetadataPresent {
+                source: facts.source_path.clone(),
+            });
+        }
+        let is_pinned_library = pinned_library_ids.contains(&facts.module);
+        for req in &facts.unsupported.kernel_requirements {
+            if !lib_req_allowed(req, is_pinned_library) {
+                return Err(FrontendSkipMissReason::UnsupportedLiveRequirement {
+                    source: facts.source_path.clone(),
+                    detail: format!("{req:?}"),
+                });
+            }
+        }
+    }
 
     let mut sanitized = package_check.clone();
-    for facts in sanitized
-        .local_modules
-        .iter_mut()
-        .chain(sanitized.library_modules.iter_mut())
-    {
+    for facts in &mut sanitized.local_modules {
         if facts
             .unsupported
             .kernel_requirements
@@ -1707,8 +1825,26 @@ fn check_package_routes_for_non_device_skip_inner(
             facts.unsupported.kernel_requirements.clear();
         }
     }
+    for facts in &mut sanitized.library_modules {
+        let is_pinned_library = pinned_library_ids.contains(&facts.module);
+        if facts
+            .unsupported
+            .kernel_requirements
+            .iter()
+            .all(|req| lib_req_allowed(req, is_pinned_library))
+        {
+            facts.unsupported.has_device_source_bodies = false;
+            facts.unsupported.kernel_requirements.clear();
+        }
+    }
     for summary in &mut sanitized.declaration_summaries {
-        if summary.eligibility.reasons().iter().all(req_allowed) {
+        let is_pinned_library = pinned_library_ids.contains(&summary.module);
+        if summary
+            .eligibility
+            .reasons()
+            .iter()
+            .all(|req| lib_req_allowed(req, is_pinned_library))
+        {
             summary.eligibility = SummaryEligibility::SelfContained;
         }
     }
