@@ -1,0 +1,563 @@
++++ toml
+locale = "en"
+
++++ faber
+# SSA instructions, basic blocks, and terminators for target-free LIR schema 1.
+#
+# Matches crates/radix-lir/src/ir.rs.
+import from "norma:lir/types"
+
+@ public
+enum BlockHint {
+    Normal,
+    Cold
+}
+
+@ public
+class ValBinding {
+    let int val
+    let types.Ty ty
+}
+
+@ public
+union Constant {
+    I8 {
+        int value
+    },
+    I16 {
+        int value
+    },
+    I32 {
+        int value
+    },
+    I64 {
+        int value
+    },
+    I128 {
+        string value
+    },
+    F32 {
+        string raw
+    },
+    F64 {
+        string raw
+    },
+    NullPtr
+}
+
+@ public
+enum IntBinOp {
+    Add,
+    Sub,
+    Mul,
+    SDivFloor,
+    SRemFloor,
+    UDiv,
+    URem
+}
+
+@ public
+enum IntOvfOp {
+    SAddOvf,
+    SSubOvf,
+    SMulOvf,
+    UAddOvf,
+    USubOvf,
+    UMulOvf
+}
+
+@ public
+enum IntSatOp {
+    SAddSat,
+    SSubSat,
+    UAddSat,
+    USubSat
+}
+
+@ public
+enum FloatBinOp {
+    Add,
+    Sub,
+    Mul,
+    Div
+}
+
+@ public
+enum BitOp {
+    And,
+    Or,
+    Xor,
+    Shl,
+    LShr,
+    AShr
+}
+
+@ public
+enum CmpOp {
+    Eq,
+    Ne,
+    SLt,
+    SLe,
+    SGt,
+    SGe,
+    ULt,
+    ULe,
+    UGt,
+    UGe,
+    FEq,
+    FNe,
+    FLt,
+    FLe,
+    FGt,
+    FGe
+}
+
+@ public
+union ConvertOp {
+    SExt,
+    ZExt,
+    Trunc,
+    SIntToFloat,
+    UIntToFloat,
+    FloatToSInt {
+        types.RoundingMode mode
+    },
+    FloatToUInt {
+        types.RoundingMode mode
+    },
+    FloatPromote,
+    FloatDemote,
+    Bitcast
+}
+
+@ public
+enum Ordering {
+    Relaxed,
+    Acquire,
+    Release,
+    AcqRel,
+    SeqCst
+}
+
+@ public
+enum AtomicOp {
+    Load,
+    Store,
+    Add,
+    Exchange,
+    CompareExchange
+}
+
+@ public
+union Op {
+    Const {
+        Constant value
+    },
+    IntBin {
+        IntBinOp op
+        int lhs
+        int rhs
+    },
+    IntBinOvf {
+        IntOvfOp op
+        int lhs
+        int rhs
+    },
+    IntBinSat {
+        IntSatOp op
+        int lhs
+        int rhs
+    },
+    FloatBin {
+        FloatBinOp op
+        int lhs
+        int rhs
+    },
+    Fma {
+        int a
+        int b
+        int c
+    },
+    Bit {
+        BitOp op
+        int lhs
+        int rhs
+    },
+    BitNot {
+        int val
+    },
+    Cmp {
+        CmpOp op
+        int lhs
+        int rhs
+    },
+    Select {
+        int cond
+        int when_true
+        int when_false
+    },
+    Convert {
+        ConvertOp op
+        int src
+        types.Ty dst
+    },
+    StackAddr {
+        int slot
+    },
+    DataAddr {
+        int data
+    },
+    PtrAdd {
+        int base
+        int offset
+    },
+    Load {
+        int addr
+        int offset
+        types.Ty ty
+        types.MemFlags flags
+    },
+    Store {
+        int addr
+        int offset
+        int val
+        types.MemFlags flags
+    },
+    Fence {
+        Ordering ordering
+    },
+    MemCopy {
+        int dst
+        int src
+        int len
+    },
+    MemZero {
+        int dst
+        int len
+    },
+    Call {
+        int func
+        list<int> args
+    },
+    CallImport {
+        int import_id
+        list<int> args
+    },
+    CallIndirect {
+        int callee
+        types.Sig sig
+        list<int> args
+    },
+    Atomic {
+        AtomicOp op
+        int addr
+        int ∪ none val
+        int ∪ none expected
+        Ordering ordering
+    }
+}
+
+@ public
+class Inst {
+    let list<ValBinding> results
+    let Op op
+}
+
+@ public
+class SwitchCase {
+    let int value
+    let int target
+    let list<int> args
+}
+
+@ public
+union Term {
+    Jump {
+        int target
+        list<int> args
+    },
+    Branch {
+        int cond
+        int then_bb
+        list<int> then_args
+        int else_bb
+        list<int> else_args
+    },
+    Switch {
+        int val
+        list<SwitchCase> cases
+        int default_bb
+        list<int> default_args
+    },
+    Return {
+        list<int> vals
+    },
+    Trap {
+        types.TrapKind kind
+        int site
+    },
+    Unreachable
+}
+
+@ public
+class Block {
+    let int id
+    let BlockHint hint
+    let list<ValBinding> params
+    let list<Inst> insts
+    let Term term
+}
+
+@ public
+fn block_hint_name(BlockHint hint) → string {
+    match hint {
+        case Normal then return "normal"
+        case Cold then return "cold"
+    }
+}
+
+@ public
+fn parse_block_hint(string name) → BlockHint ∪ none {
+    switch name {
+        case "normal" then return BlockHint.Normal
+        case "cold" then return BlockHint.Cold
+        default then return null
+    }
+}
+
+@ public
+fn constant_ty(Constant c) → types.Ty {
+    match c {
+        case I8 let ? then return variant types.Ty.I8
+        case I16 let ? then return variant types.Ty.I16
+        case I32 let ? then return variant types.Ty.I32
+        case I64 let ? then return variant types.Ty.I64
+        case I128 let ? then return variant types.Ty.I128
+        case F32 let ? then return variant types.Ty.F32
+        case F64 let ? then return variant types.Ty.F64
+        case NullPtr then return variant types.Ty.Ptr
+    }
+}
+
+@ public
+fn int_bin_name(IntBinOp op) → string {
+    match op {
+        case IntBinOp.Add then return "add"
+        case IntBinOp.Sub then return "sub"
+        case IntBinOp.Mul then return "mul"
+        case IntBinOp.SDivFloor then return "sdiv.floor"
+        case IntBinOp.SRemFloor then return "srem.floor"
+        case IntBinOp.UDiv then return "udiv"
+        case IntBinOp.URem then return "urem"
+    }
+}
+
+@ public
+fn parse_int_bin(string name) → IntBinOp ∪ none {
+    switch name {
+        case "add" then return IntBinOp.Add
+        case "sub" then return IntBinOp.Sub
+        case "mul" then return IntBinOp.Mul
+        case "sdiv.floor" then return IntBinOp.SDivFloor
+        case "srem.floor" then return IntBinOp.SRemFloor
+        case "udiv" then return IntBinOp.UDiv
+        case "urem" then return IntBinOp.URem
+        default then return null
+    }
+}
+
+@ public
+fn int_ovf_name(IntOvfOp op) → string {
+    match op {
+        case SAddOvf then return "sadd.ovf"
+        case SSubOvf then return "ssub.ovf"
+        case SMulOvf then return "smul.ovf"
+        case UAddOvf then return "uadd.ovf"
+        case USubOvf then return "usub.ovf"
+        case UMulOvf then return "umul.ovf"
+    }
+}
+
+@ public
+fn parse_int_ovf(string name) → IntOvfOp ∪ none {
+    switch name {
+        case "sadd.ovf" then return IntOvfOp.SAddOvf
+        case "ssub.ovf" then return IntOvfOp.SSubOvf
+        case "smul.ovf" then return IntOvfOp.SMulOvf
+        case "uadd.ovf" then return IntOvfOp.UAddOvf
+        case "usub.ovf" then return IntOvfOp.USubOvf
+        case "umul.ovf" then return IntOvfOp.UMulOvf
+        default then return null
+    }
+}
+
+@ public
+fn int_sat_name(IntSatOp op) → string {
+    match op {
+        case SAddSat then return "sadd.sat"
+        case SSubSat then return "ssub.sat"
+        case UAddSat then return "uadd.sat"
+        case USubSat then return "usub.sat"
+    }
+}
+
+@ public
+fn parse_int_sat(string name) → IntSatOp ∪ none {
+    switch name {
+        case "sadd.sat" then return IntSatOp.SAddSat
+        case "ssub.sat" then return IntSatOp.SSubSat
+        case "uadd.sat" then return IntSatOp.UAddSat
+        case "usub.sat" then return IntSatOp.USubSat
+        default then return null
+    }
+}
+
+@ public
+fn float_bin_name(FloatBinOp op) → string {
+    match op {
+        case FloatBinOp.Add then return "fadd"
+        case FloatBinOp.Sub then return "fsub"
+        case FloatBinOp.Mul then return "fmul"
+        case FloatBinOp.Div then return "fdiv"
+    }
+}
+
+@ public
+fn parse_float_bin(string name) → FloatBinOp ∪ none {
+    switch name {
+        case "fadd" then return FloatBinOp.Add
+        case "fsub" then return FloatBinOp.Sub
+        case "fmul" then return FloatBinOp.Mul
+        case "fdiv" then return FloatBinOp.Div
+        default then return null
+    }
+}
+
+@ public
+fn bit_name(BitOp op) → string {
+    match op {
+        case And then return "and"
+        case Or then return "or"
+        case Xor then return "xor"
+        case Shl then return "shl"
+        case LShr then return "lshr"
+        case AShr then return "ashr"
+    }
+}
+
+@ public
+fn parse_bit(string name) → BitOp ∪ none {
+    switch name {
+        case "and" then return BitOp.And
+        case "or" then return BitOp.Or
+        case "xor" then return BitOp.Xor
+        case "shl" then return BitOp.Shl
+        case "lshr" then return BitOp.LShr
+        case "ashr" then return BitOp.AShr
+        default then return null
+    }
+}
+
+@ public
+fn cmp_is_float(CmpOp op) → bool {
+    match op {
+        case FEq then return true
+        case FNe then return true
+        case FLt then return true
+        case FLe then return true
+        case FGt then return true
+        case FGe then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn cmp_name(CmpOp op) → string {
+    match op {
+        case Eq then return "eq"
+        case Ne then return "ne"
+        case SLt then return "slt"
+        case SLe then return "sle"
+        case SGt then return "sgt"
+        case SGe then return "sge"
+        case ULt then return "ult"
+        case ULe then return "ule"
+        case UGt then return "ugt"
+        case UGe then return "uge"
+        case FEq then return "feq"
+        case FNe then return "fne"
+        case FLt then return "flt"
+        case FLe then return "fle"
+        case FGt then return "fgt"
+        case FGe then return "fge"
+    }
+}
+
+@ public
+fn parse_cmp(string name) → CmpOp ∪ none {
+    switch name {
+        case "eq" then return CmpOp.Eq
+        case "ne" then return CmpOp.Ne
+        case "slt" then return CmpOp.SLt
+        case "sle" then return CmpOp.SLe
+        case "sgt" then return CmpOp.SGt
+        case "sge" then return CmpOp.SGe
+        case "ult" then return CmpOp.ULt
+        case "ule" then return CmpOp.ULe
+        case "ugt" then return CmpOp.UGt
+        case "uge" then return CmpOp.UGe
+        case "feq" then return CmpOp.FEq
+        case "fne" then return CmpOp.FNe
+        case "flt" then return CmpOp.FLt
+        case "fle" then return CmpOp.FLe
+        case "fgt" then return CmpOp.FGt
+        case "fge" then return CmpOp.FGe
+        default then return null
+    }
+}
+
+@ public
+fn ordering_name(Ordering ordering) → string {
+    match ordering {
+        case Relaxed then return "relaxed"
+        case Acquire then return "acquire"
+        case Release then return "release"
+        case AcqRel then return "acq-rel"
+        case SeqCst then return "seq-cst"
+    }
+}
+
+@ public
+fn parse_ordering(string name) → Ordering ∪ none {
+    switch name {
+        case "relaxed" then return Ordering.Relaxed
+        case "acquire" then return Ordering.Acquire
+        case "release" then return Ordering.Release
+        case "acq-rel" then return Ordering.AcqRel
+        case "seq-cst" then return Ordering.SeqCst
+        default then return null
+    }
+}
+
+@ public
+fn atomic_name(AtomicOp op) → string {
+    match op {
+        case AtomicOp.Load then return "load"
+        case AtomicOp.Store then return "store"
+        case AtomicOp.Add then return "add"
+        case AtomicOp.Exchange then return "xchg"
+        case AtomicOp.CompareExchange then return "cmpxchg"
+    }
+}
+
+@ public
+fn parse_atomic(string name) → AtomicOp ∪ none {
+    switch name {
+        case "load" then return AtomicOp.Load
+        case "store" then return AtomicOp.Store
+        case "add" then return AtomicOp.Add
+        case "xchg" then return AtomicOp.Exchange
+        case "cmpxchg" then return AtomicOp.CompareExchange
+        default then return null
+    }
+}

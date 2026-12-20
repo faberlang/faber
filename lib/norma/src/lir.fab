@@ -1,0 +1,85 @@
++++ toml
+locale = "en"
+
++++ faber
+# Target-free LIR schema-1 facade: S-expression decoder, structural validator,
+# and canonical S-expression writer.
+#
+# Public import: import from "norma:lir" let lir
+# Depends on: norma:lir/{types,ir,program,decode,encode,validate},
+#             norma:ir/wire, norma:sexp
+import from "norma:lir/types" public let types
+import from "norma:lir/ir" public let ir
+import from "norma:lir/program" public let program
+import from "norma:lir/decode" let decoder
+import from "norma:lir/encode" let encoder
+import from "norma:lir/validate" let validator
+
+@ public
+const int SCHEMA_VERSION = 1
+
+@ public
+const int CANONICAL_PTR_BYTES = 8
+
+@ public
+const int MAX_FAST_RETURNS = 2
+
+@ public
+fn default_limits() → types.LirLimits {
+    return types.default_limits()
+}
+
+@ public
+fn decode(string text) → program.Program ⇥ types.CodecError {
+    return decoder.decode(text)
+}
+
+@ public
+fn decode_bounded(list<b8> raw, types.LirLimits limits) → program.Program ⇥ types.CodecError {
+    return decoder.decode_bounded(raw, limits)
+}
+
+@ public
+fn encode(program.Program prog) → string {
+    return encoder.encode(prog)
+}
+
+@ public
+fn encode_compact(program.Program prog) → string {
+    return encoder.encode_compact(prog)
+}
+
+@ public
+fn format_section(program.Program prog) → string {
+    return encoder.format_section(prog)
+}
+
+@ public
+fn validate(program.Program prog) → list<validator.ValidationError> {
+    return validator.validate(prog)
+}
+
+@ public
+fn validate_proof(program.Program prog) → validator.ValidatedLir ⇥ list<validator.ValidationError> {
+    return validator.validate_proof(prog)
+}
+
+@ public
+fn error_name(validator.ValidationError err) → string {
+    return validator.error_name(err)
+}
+
+@ public
+fn format_error(validator.ValidationError err) → string {
+    return validator.format_error(err)
+}
+
+@ public
+fn codec_error_name(types.CodecError err) → string {
+    return types.codec_error_name(err)
+}
+
+@ public
+fn format_codec_error(types.CodecError err) → string {
+    return types.format_codec_error(err)
+}
