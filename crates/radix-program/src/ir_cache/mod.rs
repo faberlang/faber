@@ -181,9 +181,9 @@ pub use host_mir::{
 };
 #[cfg(feature = "package-mir")]
 pub use host_mir::{
-    check_local_unit_host_mir_eligibility, compute_imported_nominal_layouts_digest,
-    compute_validated_hir_digest, reconstruct_plain_host_mir_unit, unserializable_mir_sidecar,
-    validate_self_contained_mir_bytes,
+    check_local_unit_host_mir_eligibility, compute_imported_function_params_digest,
+    compute_imported_nominal_layouts_digest, compute_validated_hir_digest,
+    reconstruct_plain_host_mir_unit, unserializable_mir_sidecar, validate_self_contained_mir_bytes,
 };
 pub use host_mir_binary::{HOST_MIR_BINARY_FORMAT_VERSION, HOST_MIR_BINARY_MAGIC};
 #[cfg(feature = "package-mir")]
