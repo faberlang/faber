@@ -215,10 +215,20 @@ fn main_run() → void ⇥ string {
 
         let string cb_src ← fs.read_file(fs.join([work_dir, "run_callbacks", "src", "generated.fab"])) ⊥ ""
         require_true(cb_src.contains("fn lower_with_callbacks__cb_2_3_4(i32 n, mut i32 cb2_c0, mut i32 cb3_c0, mut string cb4_c0)"), "specializes &mut dyn FnMut callbacks with explicit mut state params")
+        require_true(cb_src.contains("fn cl_2_p2_fn9(mut i32 cb2_c0, Tuple1_i32 tupled_args) → i32"), "emits concrete closure fn cl_2_p2_fn9")
+        require_true(cb_src.contains("fn cl_3_p3_fn10(mut i32 cb3_c0) → string"), "emits concrete closure fn cl_3_p3_fn10")
+        require_true(cb_src.contains("fn cl_4_p4_fn11(mut string cb4_c0, Tuple1_string tupled_args) → void"), "emits concrete closure fn cl_4_p4_fn11")
+        require_true(cb_src.contains("cl_2_p2_fn9(mut cb2_c0,"), "calls specialized cl_2_p2_fn9 directly")
+        require_true(cb_src.contains("cl_3_p3_fn10(mut cb3_c0)"), "calls specialized cl_3_p3_fn10 directly")
+        require_true(cb_src.contains("cl_4_p4_fn11(mut cb4_c0,"), "calls specialized cl_4_p4_fn11 directly")
+        require_true(cb_src.contains("lower_with_callbacks__cb_2_3_4(t12, mut next_id, mut lbl_id, mut log)"), "passes explicit mut captured caller state at call site")
         require_true(¬ cb_src.contains("dyn "), "zero dyn dispatch in emitted callback output")
 
         let string grd_src ← fs.read_file(fs.join([work_dir, "run_guarded", "src", "generated.fab"])) ⊥ ""
-        require_true(grd_src.contains("fn guarded__i32_run_guarded_cb_4("), "specializes impl FnOnce callback")
+        require_true(grd_src.contains("fn guarded__i32_run_guarded_cb_4(mut Builder l_self, bool cond, string cb3_c0) → i32"), "specializes impl FnOnce callback")
+        require_true(grd_src.contains("fn cl_4_p3_fn9(string cb3_c0, mut Tuple1_Builder tupled_args) → i32"), "emits concrete FnOnce closure fn cl_4_p3_fn9")
+        require_true(grd_src.contains("cl_4_p3_fn9(cb3_c0, mut cb_arg_1)"), "calls specialized cl_4_p3_fn9 directly")
+        require_true(grd_src.contains("guarded__i32_run_guarded_cb_4(mut b, t8, l_tag)"), "passes explicit mut Builder and captured tag at call site")
 
         # 3. Negative controls: escaping `Box<dyn Trait>`, struct field `Box<dyn Trait>`, and `&dyn Trait` return
         expect_refused(bin, ["--input", esc_box_llbc, "--root", "charon_traits_callbacks_fixture::escape_box_dyn", "--profile", "unified"], fs.join([work_dir, "esc_box"]), "lower", "escaping_trait_object", 65, "escape_box_dyn")

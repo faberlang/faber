@@ -507,12 +507,14 @@ fn resolve_trait_call(mut ir_decode.IrEnv env, ir_decode.IrCallInfo ci, list<ir_
         let int matched_impl ← find_impl_for_trait_and_self(env, trait_id, eff_tr.trait_type_args[0])
 
         if matched_impl ≽ 0 and env.traits.impl_method_fun_ids.has("§"(matched_impl)) {
-            let list<int> mfids ← env.traits.impl_method_fun_ids["§"(matched_impl)]
+            let string mik ← "§"(matched_impl)
+            let bool m_impl_is_loc ← env.traits.impl_is_local.get(mik) ⁇ false
+            let list<int> mfids ← env.traits.impl_method_fun_ids[mik]
 
             if ci.trait_method_id ≽ 0 and ci.trait_method_id ≺ mfids.length() {
                 let int target_fid ← mfids[ci.trait_method_id]
 
-                if target_fid ≽ 0 and env.fun_has_body.get("§"(target_fid)) ⁇ false {
+                if target_fid ≽ 0 and (m_impl_is_loc or env.fun_is_local.get("§"(target_fid)) ⁇ false) and env.fun_has_body.get("§"(target_fid)) ⁇ false {
                     return ResolvedTraitCall { ok ← true, kind ← "local_fun", target_fun_id ← target_fid, target_type_args ← call_tys, target_trait_refs ← call_trs, trait_path ← tpath, method_name ← mname, callback ← null, error ← null }
                 }
             }

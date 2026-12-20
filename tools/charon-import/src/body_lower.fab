@@ -2500,6 +2500,7 @@ fn lower_trait_call_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallI
 
                 if callee.params[pi].is_mut {
                     if is_ctor_temp or ae.contains(" { ") {
+                        # Intentionally one-use temporary; monotonic `ctx.temp_seq` guarantees uniqueness.
                         ctx.temp_seq ↑
                         let string tname ← "cb_arg_§"(ctx.temp_seq)
                         pre_lines.append("§mut § § ← §"(sp, qualify_type(ctx, want_ty), tname, ae))
@@ -2615,7 +2616,7 @@ fn lower_trait_call_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrCallI
     let call_lower.CallOutcome out ← call_lower.dispatch_trait_or_clause_call(req)
 
     if ¬ out.handled {
-        ctx.diagnostics.append(ir_decode.lower_diag(trait_lower.REASON_UNRESOLVED_TRAIT, ctx.rust_path, null, "unhandled trait helper `§`"(std_path)))
+        ctx.diagnostics.append(ir_decode.lower_diag(trait_lower.REASON_UNRESOLVED_TRAIT, ctx.rust_path, null, "unhandled trait helper `§::§` in `§`"(res.trait_path, res.method_name, ctx.rust_path)))
         return []
     }
 
