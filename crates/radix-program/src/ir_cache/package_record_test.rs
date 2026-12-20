@@ -1584,3 +1584,219 @@ fn publish_and_load_persisted_template_deps_round_trip_and_fail_closed_on_corrup
         assert!(load_validated_package(&pinned_corrupt).is_err());
     }
 }
+
+#[test]
+fn publish_and_load_persisted_device_demand_round_trip_and_fail_closed() {
+    use super::super::device_demand::{
+        DEVICE_DEMAND_SCHEMA_VERSION, DemandEvidenceState, DemandFallbackReason,
+        DeviceDemandPolicyProfile, DeviceDemandSnapshot, ModuleDeviceDemandSummary,
+    };
+    use super::{load_device_demand_record, publish_validated_package_with_all_metadata};
+
+    let fixture = Fixture::new(false);
+    let main_id = LogicalModuleId::new(fixture.initial_input.package.clone(), "src/main.fab")
+        .expect("main module id");
+    let mut module_summaries = BTreeMap::new();
+    module_summaries.insert(
+        main_id.clone(),
+        ModuleDeviceDemandSummary {
+            module: main_id,
+            has_local_entry_or_test: true,
+            local_device_roots: BTreeSet::new(),
+            kernel_functions: BTreeSet::new(),
+            own_device_demands: BTreeSet::new(),
+            own_host_demands: BTreeSet::new(),
+            device_forwarding: BTreeMap::new(),
+            host_forwarding: BTreeMap::new(),
+            unresolved_import_calls: BTreeSet::new(),
+        },
+    );
+    let policy = DeviceDemandPolicyProfile {
+        safe: fixture.policy.tier_lowering.deny_kernel_tiers,
+        deterministic: fixture.policy.tier_lowering.deterministic_kernels,
+        helper_inference: true,
+        device_mode: "eligible".to_owned(),
+        target_name: "hir-fhir".to_owned(),
+        keeps_authored_form: false,
+        keep_authored_constants: false,
+    };
+    let make_snapshot = |package: PackageInstanceId,
+                         policy: DeviceDemandPolicyProfile,
+                         evidence_state: DemandEvidenceState| {
+        let mut snap = DeviceDemandSnapshot {
+            schema_version: DEVICE_DEMAND_SCHEMA_VERSION,
+            package,
+            policy,
+            has_package_entry: true,
+            evidence_state,
+            module_summaries: module_summaries.clone(),
+            device_demand_edges: BTreeSet::new(),
+            host_demand_edges: BTreeSet::new(),
+            provider_device_demanders: BTreeMap::new(),
+            provider_host_demanders: BTreeMap::new(),
+            external_device_helpers: BTreeMap::new(),
+            external_host_helpers: BTreeMap::new(),
+            module_clones: BTreeMap::new(),
+            call_rewrites: BTreeMap::new(),
+            force_clone_seeds: BTreeMap::new(),
+            refusals: Vec::new(),
+            snapshot_digest: Sha256Hex::of_bytes(b""),
+        };
+        snap.snapshot_digest = snap.compute_snapshot_digest();
+        snap
+    };
+
+    let input = fixture.publish_input(MAIN_DOC, UTIL_DOC, true);
+    let outcome = WholePackageBuildOutcome {
+        error_count: 0,
+        warning_count: 0,
+        untracked_reads_observed: false,
+        untracked_reads_detail: None,
+    };
+
+    // Wrong package instance is refused on publish.
+    let other_pkg = PackageInstanceId::new("other", "1.0.0", "root").expect("other pkg");
+    let bad_pkg_snap = make_snapshot(other_pkg, policy.clone(), DemandEvidenceState::Complete);
+    assert!(matches!(
+        publish_validated_package_with_all_metadata(
+            &fixture.store,
+            &fixture.request,
+            &fixture.initial_input,
+            &fixture.ctx(),
+            &fixture.policy,
+            &fixture.policy,
+            &outcome,
+            &input,
+            None,
+            None,
+            Some(&bad_pkg_snap),
+        ),
+        Err(PublishPackageError::InvalidPackageMetadata { .. })
+    ));
+
+    // Incomplete snapshot is refused on publish.
+    let incomplete_snap = make_snapshot(
+        fixture.initial_input.package.clone(),
+        policy.clone(),
+        DemandEvidenceState::Incomplete {
+            reasons: vec![DemandFallbackReason::PackageHasNoEntryOrTest],
+        },
+    );
+    assert!(matches!(
+        publish_validated_package_with_all_metadata(
+            &fixture.store,
+            &fixture.request,
+            &fixture.initial_input,
+            &fixture.ctx(),
+            &fixture.policy,
+            &fixture.policy,
+            &outcome,
+            &input,
+            None,
+            None,
+            Some(&incomplete_snap),
+        ),
+        Err(PublishPackageError::InvalidPackageMetadata { .. })
+    ));
+
+    // Policy mismatch (`safe`) is refused on publish.
+    let mut bad_policy = policy.clone();
+    bad_policy.safe = !bad_policy.safe;
+    let bad_policy_snap = make_snapshot(
+        fixture.initial_input.package.clone(),
+        bad_policy,
+        DemandEvidenceState::Complete,
+    );
+    assert!(matches!(
+        publish_validated_package_with_all_metadata(
+            &fixture.store,
+            &fixture.request,
+            &fixture.initial_input,
+            &fixture.ctx(),
+            &fixture.policy,
+            &fixture.policy,
+            &outcome,
+            &input,
+            None,
+            None,
+            Some(&bad_policy_snap),
+        ),
+        Err(PublishPackageError::InvalidPackageMetadata { .. })
+    ));
+
+    // Tampered snapshot digest is refused on publish.
+    let mut tampered = make_snapshot(
+        fixture.initial_input.package.clone(),
+        policy.clone(),
+        DemandEvidenceState::Complete,
+    );
+    tampered.has_package_entry = false;
+    assert!(matches!(
+        publish_validated_package_with_all_metadata(
+            &fixture.store,
+            &fixture.request,
+            &fixture.initial_input,
+            &fixture.ctx(),
+            &fixture.policy,
+            &fixture.policy,
+            &outcome,
+            &input,
+            None,
+            None,
+            Some(&tampered),
+        ),
+        Err(PublishPackageError::InvalidPackageMetadata { .. })
+    ));
+
+    // Valid snapshot publishes and round-trips identically.
+    let valid = make_snapshot(
+        fixture.initial_input.package.clone(),
+        policy,
+        DemandEvidenceState::Complete,
+    );
+    publish_validated_package_with_all_metadata(
+        &fixture.store,
+        &fixture.request,
+        &fixture.initial_input,
+        &fixture.ctx(),
+        &fixture.policy,
+        &fixture.policy,
+        &outcome,
+        &input,
+        None,
+        None,
+        Some(&valid),
+    )
+    .expect("publish with device demand");
+
+    let pinned = fixture
+        .store
+        .open_pinned_generation()
+        .expect("open")
+        .expect("pinned");
+    let loaded = load_validated_package(&pinned).expect("load package");
+    let demand_digest = loaded
+        .admission_record
+        .device_demand_digest
+        .clone()
+        .expect("device_demand_digest bound");
+    let loaded_snap = load_device_demand_record(&pinned, &loaded.admission_record)
+        .expect("load device demand")
+        .expect("device demand present");
+    assert_eq!(loaded_snap, valid);
+    drop(pinned);
+
+    // Corrupting the device demand blob forces metadata validation to fail closed.
+    let shard = &demand_digest.sha256.as_str()[..2];
+    let blob_path = fixture
+        .store
+        .root()
+        .join("blobs")
+        .join(shard)
+        .join(format!("{}.blob", demand_digest.sha256));
+    fs::write(&blob_path, b"corrupt-device-demand").expect("corrupt device demand blob");
+    if let Some(pinned_corrupt) = fixture.store.open_pinned_generation().expect("open") {
+        assert!(load_validated_package_metadata(&pinned_corrupt).is_err());
+        assert!(load_validated_package(&pinned_corrupt).is_err());
+    }
+}

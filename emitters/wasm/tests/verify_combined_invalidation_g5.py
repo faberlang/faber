@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Combined differential invalidation & allowlist verifier (G5, #349 / #297).
 
-Composes a 19-step mutation sequence inside a **single preserved package directory**
-(preserving `target/faber/ir/v1` across every step) and compares **every step**
-against an independent forced-clean reference copy with zero cache state:
+Composes a multi-step mutation sequence inside a **single preserved package directory**
+(preserving `target/faber/ir/v1` across every step) plus a dedicated G3 device-demand
+package, and compares **every step** against an independent forced-clean reference copy
+with zero cache state:
 
   - Core exact hit, F2 leaf body edit, F6 mid-helper edit, F6 root edit
   - Edit + revert back to baseline
-  - G1-class construct probe (`comptime` read) — confirms live CLI stays conservative
-  - G2-class construct probe (generic fn + param default) — confirms live CLI stays conservative
-  - G4-class construct probe (warning-bearing revision) — confirms refusal / zero false hits
-  - Changed command modes: `emit`, `check`, `--deny-warnings`, `FABER_IR_CACHE_BYPASS=1`,
-    `build -t clif`, and standalone single-file Wasm build
+  - G1-class construct probe (`comptime` read) + live warm exact hit
+  - G2-class construct probe (generic fn) + live warm exact hit
+  - G4-class construct probe (warning-bearing revision) + live warm exact hit with replayed warning
+  - G3-class device-demand package (cold populate + warm exact hit + caller edit + corrupt-blob fail-closed)
+  - Changed command modes: `emit`, `check` (isolated `ir/v1/check` subtree), `--deny-warnings`,
+    `FABER_IR_CACHE_BYPASS=1`, `build -t clif`
   - Invalid intermediate revisions (syntax error, type error) followed by repair
   - Provider deletion (`leaf.fab` removed) followed by repair and warm recovery
 
@@ -361,35 +363,169 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
         if not rev_step["matches_baseline_sha"]:
             rev_step["ok"] = False
 
-        # 7. G1 comptime construct probe — live CLI stays conservative
+        # 7. G1 comptime construct probe — cold publish + live warm exact hit
         _write_text(
             cand_pkg / leaf_rel,
             leaf_orig + "\nconst int G5_FOLD = comptime { return 2 + 3 }\n",
         )
         run_step(
-            "07_g1_comptime_probe", "g1_conservative", build_wasm_args, {IR_CACHE_ENV: "1"},
-            expect_exact_hit=False,
+            "07_g1_comptime_probe", "g1_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=False, expect_exit=0,
+        )
+        run_step(
+            "07b_g1_comptime_warm_noop", "g1_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=True, expect_no_publish=True, expect_exit=0,
         )
 
-        # 8. G2 generic + default probe — live CLI stays conservative
+        # 8. G2 generic probe — cold publish + live warm exact hit
         _write_text(
             cand_pkg / leaf_rel,
             leaf_orig + "\n@ public\nfn g5_tmpl<T>(T x) → T { return x }\n",
         )
         run_step(
-            "08_g2_generic_default_probe", "g2_conservative", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "08_g2_generic_default_probe", "g2_live", build_wasm_args, {IR_CACHE_ENV: "1"},
             expect_exact_hit=False, expect_exit=0,
         )
+        run_step(
+            "08b_g2_generic_default_warm_noop", "g2_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=True, expect_no_publish=True, expect_exit=0,
+        )
 
-        # 9. G4 warning-bearing probe — live CLI refuses v1 publication
+        # 9. G4 warning-bearing probe — publishes with diagnostic replay + live warm exact hit
         _write_text(
             cand_pkg / leaf_rel,
             leaf_orig + "\n@ public\nfn g5_warn() → int {\n    let int unused_local ← 42\n    return 7\n}\n",
         )
         run_step(
-            "09_g4_warning_bearing_probe", "g4_conservative", build_wasm_args, {IR_CACHE_ENV: "1"},
-            expect_exact_hit=False, expect_no_publish=True, expect_exit=0,
+            "09_g4_warning_bearing_probe", "g4_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=False, expect_exit=0,
         )
+        run_step(
+            "09b_g4_warning_bearing_warm_noop", "g4_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exact_hit=True, expect_no_publish=True, expect_exit=0,
+        )
+
+        # 9c–9f. G3 device-demand probe (dedicated dual-called helper package)
+        g3_pkg = tmp / "g3_device_pkg"
+        g3_src = g3_pkg / "src"
+        _write_text(
+            g3_pkg / "faber.toml",
+            "[package]\nname = \"g3_verify\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[locale]\nlocale = \"en\"\n",
+        )
+        _write_text(
+            g3_src / "math.fab",
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn scale(f32 x) → f32 ∴ (x * x) / x\n",
+        )
+        g3_main_v1 = (
+            "+++\nlocale = \"en\"\n+++\n\nimport from \"./math\" let math\n"
+            "main {\n  let f32 x ← 2.0\n  let f32 ? ← math.scale(x)\n"
+            "  do eligible {\n    let f32 ? ← math.scale(x)\n  }\n}\n"
+        )
+        g3_main_v2 = (
+            "+++\nlocale = \"en\"\n+++\n\nimport from \"./math\" let math\n"
+            "main {\n  let f32 x ← 4.0\n  let f32 ? ← math.scale(x)\n"
+            "  do eligible {\n    let f32 ? ← math.scale(x)\n  }\n}\n"
+        )
+        _write_text(g3_src / "main.fab", g3_main_v1)
+
+        def run_g3_step(
+            name: str,
+            expect_exact_hit: bool,
+            expect_no_publish: bool = False,
+        ) -> dict[str, Any]:
+            nonlocal false_hits
+            if cand_out.exists():
+                shutil.rmtree(cand_out)
+            if ref_out.exists():
+                shutil.rmtree(ref_out)
+            cand_out.mkdir(parents=True)
+            ref_out.mkdir(parents=True)
+            ref_g3 = tmp / "g3_device_ref"
+            if ref_g3.exists():
+                shutil.rmtree(ref_g3)
+            _copy_tree(g3_pkg, ref_g3)
+            ref_cache = ref_g3 / CACHE_REL_ROOT
+            if ref_cache.exists():
+                shutil.rmtree(ref_cache)
+            cand_res = _run_faber(
+                faber_bin,
+                ["build", "-t", "wasm", "--package", "-o", str(cand_out), str(g3_pkg)],
+                g3_pkg,
+                home_dir,
+                {IR_CACHE_ENV: "1"},
+                phase_cand,
+            )
+            ref_res = _run_faber(
+                faber_bin,
+                ["build", "-t", "wasm", "--package", "-o", str(ref_out), str(ref_g3)],
+                ref_g3,
+                home_dir,
+                {},
+                phase_ref,
+            )
+            cand_wasm = _find_first_wasm(cand_out)
+            ref_wasm = _find_first_wasm(ref_out)
+            cand_sha = _sha256_file(cand_wasm) if cand_wasm else None
+            ref_sha = _sha256_file(ref_wasm) if ref_wasm else None
+            norm_cand = _norm_diag_signature(cand_res["stderr"], [(g3_pkg, "<ROOT>"), (cand_out, "<OUT>")])
+            norm_ref = _norm_diag_signature(ref_res["stderr"], [(ref_g3, "<ROOT>"), (ref_out, "<OUT>")])
+            metrics = _phase_metrics(cand_res["phases"])
+            exit_match = cand_res["exit_code"] == ref_res["exit_code"]
+            wasm_match = cand_sha == ref_sha
+            diag_match = norm_cand == norm_ref
+            hit_ok = (metrics["exact_hits"] > 0) == expect_exact_hit
+            pub_ok = (not expect_no_publish) or (metrics["generations_published"] == 0)
+            step_false_hit = (
+                (metrics["exact_hits"] > 0 or metrics["skipped"] > 0 or metrics["reloaded"] > 0)
+                and (not exit_match or not wasm_match or not diag_match)
+            )
+            if step_false_hit:
+                false_hits += 1
+            ok = exit_match and wasm_match and diag_match and hit_ok and pub_ok and not step_false_hit
+            entry: dict[str, Any] = {
+                "step": name,
+                "category": "g3_live",
+                "ok": ok,
+                "false_hit": step_false_hit,
+                "cand_exit": cand_res["exit_code"],
+                "ref_exit": ref_res["exit_code"],
+                "wasm_match": wasm_match,
+                "wasm_sha12": cand_sha[:12] if cand_sha else None,
+                "diag_match": diag_match,
+                "metrics": metrics,
+            }
+            if not ok:
+                entry["cand_stderr"] = norm_cand
+                entry["ref_stderr"] = norm_ref
+            results.append(entry)
+            return entry
+
+        run_g3_step("09c_g3_device_demand_cold", expect_exact_hit=False)
+        run_g3_step("09d_g3_device_demand_warm_noop", expect_exact_hit=True, expect_no_publish=True)
+
+        # Verify device_demand_digest is persisted and fail-closed on blob corruption.
+        g3_store = g3_pkg / CACHE_REL_ROOT
+        g3_head = json.loads((g3_store / "head.json").read_text(encoding="utf-8"))
+        g3_gen = json.loads(
+            (g3_store / "generations" / f"{g3_head['generation_id']}.json").read_text(encoding="utf-8")
+        )
+        adm_sha = next(
+            art["payload_digest"]["sha256"]
+            for art in g3_gen["artifacts"]
+            if art.get("display_name") == "__faber_package_admission_record_v1__"
+        )
+        adm_blob = g3_store / "blobs" / adm_sha[:2] / f"{adm_sha}.blob"
+        adm_doc = json.loads(adm_blob.read_text(encoding="utf-8"))
+        dd_sha = adm_doc["device_demand_digest"]["sha256"]
+        dd_blob = g3_store / "blobs" / dd_sha[:2] / f"{dd_sha}.blob"
+        dd_blob.write_bytes(b"corrupt-device-demand")
+        corrupt_step = run_g3_step("09e_g3_device_demand_corrupt_fail_closed", expect_exact_hit=False)
+        if corrupt_step["metrics"]["reused"] != 0:
+            corrupt_step["ok"] = False
+
+        _write_text(g3_src / "main.fab", g3_main_v2)
+        run_g3_step("09f_g3_device_demand_caller_edit", expect_exact_hit=False)
+        run_g3_step("09g_g3_device_demand_post_edit_warm_noop", expect_exact_hit=True, expect_no_publish=True)
 
         # 10. Mode change: build --deny-warnings on warning-bearing revision
         run_step(
@@ -419,10 +555,10 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             expect_exact_hit=False, expect_no_publish=True, expect_exit=0,
         )
 
-        # 13. Mode change: check
+        # 13. Mode change: check (uses isolated target/faber/ir/v1/check subtree; never pollutes build/emit)
         run_step(
             "13_mode_check", "mode", check_args, {IR_CACHE_ENV: "1"},
-            expect_wasm=False, expect_exact_hit=False, expect_no_publish=True, expect_exit=0,
+            expect_wasm=False, expect_exact_hit=False, expect_exit=0,
         )
 
         # Restore head.json to a matching (wasm, build) generation so steps 14-17

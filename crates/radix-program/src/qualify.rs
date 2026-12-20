@@ -1080,6 +1080,34 @@ fn next_local_def_id(analysis: &AnalyzedModule) -> u32 {
     scan.0.saturating_add(1)
 }
 
+/// Collect read-only caller-driven device demand facts without mutating `program`.
+#[must_use]
+pub fn collect_readonly_device_demand_report(
+    program: &AnalyzedProgram,
+) -> QualificationDeviceReport {
+    let mut module_demands = BTreeMap::new();
+    for (module_id, node) in &program.nodes {
+        let local_edges = program.imports.local_edges(module_id);
+        module_demands.insert(
+            module_id.clone(),
+            collect_module_caller_demand(&node.analysis, local_edges),
+        );
+    }
+    let (_, trace) = compute_package_float_demands_with_trace(program);
+    QualificationDeviceReport {
+        has_package_entry: trace.has_package_entry,
+        device_demand_edges: trace.device_demand_edges,
+        host_demand_edges: trace.host_demand_edges,
+        external_device_helpers: trace.external_device_helpers,
+        external_host_helpers: trace.external_host_helpers,
+        module_clones: BTreeMap::new(),
+        call_rewrites: BTreeMap::new(),
+        force_clone_seeds: BTreeMap::new(),
+        refusals: Vec::new(),
+        module_demands,
+    }
+}
+
 /// Qualify every package node and return the recorded caller-driven device demand report
 /// alongside the qualification outcome.
 ///

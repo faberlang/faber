@@ -32,7 +32,9 @@ use radix::program::discovery::PackageSpec;
 #[cfg(feature = "hir-fhir")]
 use radix::program::ir_cache::{
     ArtifactTier, BlobVerifyOutcome, CacheOpOutcome, CombinedDecision, CombinedInputs,
-    CombinedMissReason, CommandMode, DiagnosticCapPolicy, DiagnosticPolicyScopeMode,
+    CombinedMissReason, CommandMode, ComptimeReuseVerdict, ComptimeUnknownReadReason,
+    DemandFallbackReason, DeviceDemandInvalidationPlan, DeviceDemandPolicyProfile,
+    DeviceDemandReuseVerdict, DeviceDemandSnapshot, DiagnosticCapPolicy, DiagnosticPolicyScopeMode,
     DiagnosticReplayEligibility, DiagnosticReplayOutcome, DiagnosticReplayPolicy,
     DiagnosticReplayRecord, DiagnosticReplayRequest, DiagnosticStage, EffectivePolicyFingerprint,
     ExactHitVerdict, FrontendSkipBaseline, FrontendSkipLibraryFacts, FrontendSkipModuleEvidence,
@@ -43,15 +45,18 @@ use radix::program::ir_cache::{
     PreflightAdmissionFacts, ProducerIdentity, ProviderCarriageMode, ProviderFailureState,
     PublishPackageResult, ReaderPackFingerprint, RecordedDeprecationState, RecordedDirectiveLevel,
     RecordedScopedPolicy, ReplayedDiagnosticFact, SourcePolicyInputs, StorageBudget,
-    StoreFaultPolicy, TargetPolicyInputs, TierLoweringPolicy, TierPolicy, TierProfile,
-    TierSchemaSpec, TransportReuseEvidence, TransportReuseKey, TransportReuseVerdict,
-    ValidatedModuleDocument, ValidatedPackagePublishInput, WholePackageBuildOutcome,
-    WholePackageReuseRequest, capture_template_deps_from_analyzed_program, collect_garbage,
-    compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
+    StoreFaultPolicy, TargetPolicyInputs, TemplateMissReason, TemplateReuseVerdict,
+    TierLoweringPolicy, TierPolicy, TierProfile, TierSchemaSpec, TransportReuseEvidence,
+    TransportReuseKey, TransportReuseVerdict, ValidatedModuleDocument,
+    ValidatedPackagePublishInput, WholePackageBuildOutcome, WholePackageReuseRequest,
+    capture_device_demand_snapshot_if_applicable, capture_template_deps_from_analyzed_program,
+    collect_garbage, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
     evaluate_combined_eligibility, evaluate_exact_hit, evaluate_module_transport_reuse,
+    extract_all_module_demand_summaries_for_package, load_device_demand_record,
     load_diagnostic_replay_record, load_template_deps_record, load_validated_package_metadata,
-    maybe_collect_garbage, measure_store_bytes_if_exists, publish_validated_package_with_metadata,
-    read_reusable_module_blob, replay_diagnostics_for_hit,
+    maybe_collect_garbage, measure_store_bytes_if_exists, plan_device_demand_invalidation,
+    publish_validated_package_with_all_metadata, read_reusable_module_blob,
+    replay_diagnostics_for_hit,
 };
 use radix::program::ir_cache::{
     CacheControlMode, ImportBindingKind, NormaIdentity, ObservedImport, PackageInputFingerprint,
@@ -204,6 +209,7 @@ pub(super) struct PreparedCacheCapture {
     pub(super) frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
     pub(super) diagnostic_replay: Option<DiagnosticReplayRecord>,
     pub(super) template_deps: Option<PackageTemplateDeps>,
+    pub(super) device_demand: Option<DeviceDemandSnapshot>,
     pub(super) policy_digest: Option<Sha256Hex>,
 }
 
@@ -239,6 +245,7 @@ impl PreparedCacheCapture {
             frontend_skip_library_facts: None,
             diagnostic_replay: None,
             template_deps: None,
+            device_demand: None,
             policy_digest: None,
         }
     }
@@ -323,6 +330,7 @@ pub(super) struct TransportReuseSession {
     expose_module_digests: bool,
     provider_digest_memo: BTreeMap<usize, String>,
     comptime_plan: Option<super::ir_cache_comptime::ComptimeBaselinePlan>,
+    device_demand_plan: Option<DeviceDemandInvalidationPlan>,
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -386,6 +394,7 @@ impl TransportReuseSession {
             expose_module_digests: caps.package_module_digests,
             provider_digest_memo: BTreeMap::new(),
             comptime_plan: None,
+            device_demand_plan: None,
         })
     }
 
@@ -417,7 +426,61 @@ impl TransportReuseSession {
             expose_module_digests: false,
             provider_digest_memo: BTreeMap::new(),
             comptime_plan: None,
+            device_demand_plan: None,
         }
+    }
+
+    /// Evaluate and attach a G3 [`DeviceDemandInvalidationPlan`] when either the pinned baseline
+    /// carries a persisted `device_demand_digest` or the live analysis contains device constructs.
+    pub(super) fn attach_device_demand_plan_if_relevant(
+        &mut self,
+        config: &radix::Config,
+        program: &radix::program::analyze::AnalyzedProgram,
+        live_snapshot: Option<&DeviceDemandSnapshot>,
+    ) {
+        let Some(baseline) = &self.baseline else {
+            return;
+        };
+        let has_baseline_demand = baseline.admission_record.device_demand_digest.is_some();
+        if !has_baseline_demand && live_snapshot.is_none() {
+            return;
+        }
+        let live_policy = DeviceDemandPolicyProfile::from_config(config);
+        let base_snapshot =
+            match load_device_demand_record(&baseline.pinned, &baseline.admission_record) {
+                Ok(snap) => snap,
+                Err(err) => {
+                    let reason = DemandFallbackReason::UnsupportedEvidence {
+                        detail: err.to_string(),
+                    };
+                    self.device_demand_plan = Some(plan_device_demand_invalidation(
+                        None,
+                        &live_policy,
+                        &BTreeMap::new(),
+                        &[reason],
+                    ));
+                    return;
+                }
+            };
+        let summaries = match extract_all_module_demand_summaries_for_package(
+            &baseline.admission_record.exact_key.package,
+            program,
+        ) {
+            Ok(summaries) => summaries,
+            Err(detail) => {
+                let reason = DemandFallbackReason::UnsupportedEvidence { detail };
+                self.device_demand_plan = Some(plan_device_demand_invalidation(
+                    base_snapshot.as_ref(),
+                    &live_policy,
+                    &BTreeMap::new(),
+                    &[reason],
+                ));
+                return;
+            }
+        };
+        let plan =
+            plan_device_demand_invalidation(base_snapshot.as_ref(), &live_policy, &summaries, &[]);
+        self.device_demand_plan = Some(plan);
     }
 
     /// Evaluate and attach a G1 [`super::ir_cache_comptime::ComptimeBaselinePlan`] when either
@@ -526,6 +589,19 @@ impl TransportReuseSession {
             && !plan.can_reuse_module(source_path)
         {
             return None;
+        }
+        if let Some(plan) = &self.device_demand_plan {
+            if !plan.verdict.is_incremental() {
+                return None;
+            }
+            if plan
+                .invalidated_providers
+                .iter()
+                .chain(plan.affected_rewrite_callers.iter())
+                .any(|module| module.source_path == source_path)
+            {
+                return None;
+            }
         }
         let baseline = self.baseline.as_ref()?;
         if !self.supports_rational
@@ -815,11 +891,19 @@ pub(super) fn capture_diagnostic_replay_record(
             Some(rel_path),
             Some(source_text),
         );
-        if fact
+        let reconstructed = fact
             .reconstruct_diagnostic(baseline_severity, Some(source_text))
-            .is_err()
+            .ok()?;
+        if raw_diag.diagnostic_id()
+            != Some(radix::module::diagnostics::DiagnosticId::DeprecatedApiUse)
         {
-            return None;
+            let resolved_severity = producer_policy
+                .to_driver_policy()
+                .ok()?
+                .resolve_severity(&reconstructed);
+            if resolved_severity != Some(raw_diag.severity) {
+                return None;
+            }
         }
         facts.push(fact);
     }
@@ -1265,38 +1349,71 @@ fn evaluate_exact_hit_candidate(
         }
     };
 
-    if let Err(reason) = super::ir_cache_comptime::verify_persisted_comptime_reads_for_exact_hit(
+    let (comptime_verdict, comptime_miss) = evaluate_comptime_for_exact_hit(
         &spec.package_root,
         &metadata.admission_record.manifest_metadata.modules,
-    ) {
-        drop(pinned);
-        return ExactHitCandidate::Miss { reason };
-    }
+    );
 
-    let rendered_diagnostics = match replay_diagnostics_from_pinned(
-        &pinned,
-        &metadata.admission_record,
-        &spec.package_root,
-        config,
-        locale_pack,
-        true,
-    ) {
-        Ok(Some(bundle)) if bundle.has_errors => {
-            drop(pinned);
-            return ExactHitCandidate::DiagnosticFailure(Failure::new(
-                faber_cli::exit_status::DATA_ERROR,
-                bundle.rendered_plain.join("\n"),
-            ));
-        }
-        Ok(Some(bundle)) => bundle.rendered_plain,
-        Ok(None) => Vec::new(),
-        Err(reason) => {
-            drop(pinned);
-            return ExactHitCandidate::Miss { reason };
-        }
-    };
+    let (replay_has_warnings, replay_eligibility, rendered_diagnostics) =
+        match replay_diagnostics_from_pinned(
+            &pinned,
+            &metadata.admission_record,
+            &spec.package_root,
+            config,
+            locale_pack,
+            true,
+        ) {
+            Ok(Some(bundle)) if bundle.has_errors => {
+                drop(pinned);
+                return ExactHitCandidate::DiagnosticFailure(Failure::new(
+                    faber_cli::exit_status::DATA_ERROR,
+                    bundle.rendered_plain.join("\n"),
+                ));
+            }
+            Ok(Some(bundle)) => {
+                let eligibility = metadata
+                    .admission_record
+                    .diagnostic_replay_digest
+                    .as_ref()
+                    .map(|digest| DiagnosticReplayEligibility::Eligible {
+                        record_digest: digest.sha256.clone(),
+                        diagnostic_count: bundle.warning_count,
+                        warning_count: bundle.warning_count,
+                        error_count: bundle.error_count,
+                        suppressed_count: 0,
+                    });
+                (bundle.warning_count > 0, eligibility, bundle.rendered_plain)
+            }
+            Ok(None) => (false, None, Vec::new()),
+            Err(reason) => {
+                drop(pinned);
+                return ExactHitCandidate::Miss { reason };
+            }
+        };
 
-    if let Some(reason) = verify_template_deps_for_exact_hit(&pinned, &metadata.admission_record) {
+    let (template_verdict, template_miss) =
+        evaluate_template_deps_for_exact_hit(&pinned, &metadata.admission_record);
+
+    let (device_demand_verdict, device_demand_miss) =
+        evaluate_device_demand_for_exact_hit(&pinned, &metadata.admission_record, config);
+
+    let exact_hit_gate = evaluate_driver_g5_gate(
+        false,
+        replay_has_warnings,
+        live_policy.untracked_inputs_observed,
+        false,
+        comptime_verdict.as_ref(),
+        template_verdict.as_ref(),
+        device_demand_verdict.as_ref(),
+        replay_eligibility.as_ref(),
+    );
+    if !is_gate_clear_for_core_v1(&exact_hit_gate) {
+        let reason = comptime_miss
+            .or(template_miss)
+            .or(device_demand_miss)
+            .unwrap_or_else(|| {
+                format!("combined eligibility gate refused hit: {exact_hit_gate:?}")
+            });
         drop(pinned);
         return ExactHitCandidate::Miss { reason };
     }
@@ -1604,14 +1721,45 @@ fn publish_after_cold_prepare_inner(
                 error_count: capture.error_count,
                 suppressed_count: 0,
             });
+    let untracked_comptime = super::ir_cache_comptime::find_incomplete_comptime_read(
+        capture
+            .modules
+            .iter()
+            .filter_map(|module| module.comptime_reads.as_ref()),
+    );
+    let has_any_comptime = capture.modules.iter().any(|m| m.comptime_reads.is_some());
+    let comptime_verdict = if let Some(detail) = &untracked_comptime {
+        Some(ComptimeReuseVerdict::ClosureInvalidation {
+            reasons: vec![ComptimeUnknownReadReason::DynamicOrUntrackedRead {
+                module: capture.package_name.clone(),
+                detail: detail.clone(),
+            }],
+        })
+    } else if has_any_comptime {
+        Some(ComptimeReuseVerdict::Unchanged)
+    } else {
+        None
+    };
+    let template_verdict = capture.template_deps.as_ref().map(|deps| {
+        deps.first_miss_reason()
+            .map_or(TemplateReuseVerdict::Reusable, |reason| {
+                TemplateReuseVerdict::ConservativeMiss {
+                    reasons: vec![reason.clone()],
+                }
+            })
+    });
+    let device_demand_verdict = capture.device_demand.as_ref().map(|snapshot| {
+        let live_policy = DeviceDemandPolicyProfile::from_config(&capture.config);
+        plan_device_demand_invalidation(Some(snapshot), &live_policy, &BTreeMap::new(), &[]).verdict
+    });
     let publish_gate = evaluate_driver_g5_gate(
         capture.error_count > 0,
         capture.warning_count > 0,
-        current_policy.untracked_inputs_observed,
+        current_policy.untracked_inputs_observed || untracked_comptime.is_some(),
         initial_policy != &current_policy,
-        None,
-        None,
-        None,
+        comptime_verdict.as_ref(),
+        template_verdict.as_ref(),
+        device_demand_verdict.as_ref(),
         replay_eligibility.as_ref(),
     );
     if !is_gate_clear_for_core_v1(&publish_gate) {
@@ -1714,19 +1862,13 @@ fn publish_after_cold_prepare_inner(
         parsed_files: &[],
         observed_imports: &capture.observed_imports,
     };
-    let untracked_comptime = super::ir_cache_comptime::find_incomplete_comptime_read(
-        capture
-            .modules
-            .iter()
-            .filter_map(|module| module.comptime_reads.as_ref()),
-    );
     let outcome = WholePackageBuildOutcome {
         error_count: 0,
         warning_count: capture.warning_count,
         untracked_reads_observed: untracked_comptime.is_some(),
         untracked_reads_detail: untracked_comptime,
     };
-    let result = publish_validated_package_with_metadata(
+    let result = publish_validated_package_with_all_metadata(
         &store,
         &reuse_request,
         initial_input,
@@ -1737,6 +1879,7 @@ fn publish_after_cold_prepare_inner(
         &publish_input,
         capture.diagnostic_replay.as_ref(),
         capture.template_deps.as_ref(),
+        capture.device_demand.as_ref(),
     )
     .map_err(|err| err.to_string())?;
     drop(maybe_collect_garbage(&store, budget, output_bytes));
@@ -2400,19 +2543,137 @@ pub(super) fn capture_template_deps(
     capture_template_deps_from_analyzed_program(package_id, program, policy_digest).ok()
 }
 
-/// Verify the persisted [`PackageTemplateDeps`] blob for exact-hit reuse, returning a miss reason
-/// if missing/corrupt or if any module recorded a conservative miss (`#346`, `#602`).
+/// Capture a [`DeviceDemandSnapshot`] from a completed [`AnalyzedProgram`] only when it contains
+/// explicit device roots, `kernel` functions, or caller-driven device demand edges (`#347`, `#603`).
 #[cfg(feature = "hir-fhir")]
-fn verify_template_deps_for_exact_hit(
+pub(super) fn capture_device_demand_if_applicable(
+    program: &radix::program::analyze::AnalyzedProgram,
+    config: &radix::Config,
+) -> Option<DeviceDemandSnapshot> {
+    let package_id = package_instance_id_for_input(&program.spec.package_root)?;
+    capture_device_demand_snapshot_if_applicable(package_id, program, config)
+        .ok()
+        .flatten()
+}
+
+/// Evaluate persisted G1 `comptime_reads` manifests for exact-hit admission (`#345`, `#601`).
+#[cfg(feature = "hir-fhir")]
+fn evaluate_comptime_for_exact_hit(
+    package_root: &Path,
+    modules: &[radix::program::ir_cache::PersistedModuleEntry],
+) -> (Option<ComptimeReuseVerdict>, Option<String>) {
+    if !modules.iter().any(|module| module.comptime_reads.is_some()) {
+        return (None, None);
+    }
+    match super::ir_cache_comptime::verify_persisted_comptime_reads_for_exact_hit(
+        package_root,
+        modules,
+    ) {
+        Ok(()) => (Some(ComptimeReuseVerdict::Unchanged), None),
+        Err(reason) => (
+            Some(ComptimeReuseVerdict::ClosureInvalidation {
+                reasons: vec![ComptimeUnknownReadReason::DynamicOrUntrackedRead {
+                    module: package_root
+                        .file_name()
+                        .and_then(std::ffi::OsStr::to_str)
+                        .unwrap_or("package")
+                        .to_owned(),
+                    detail: reason.clone(),
+                }],
+            }),
+            Some(reason),
+        ),
+    }
+}
+
+/// Verify the persisted [`PackageTemplateDeps`] blob for exact-hit reuse (`#346`, `#602`).
+#[cfg(feature = "hir-fhir")]
+fn evaluate_template_deps_for_exact_hit(
     pinned: &radix::program::ir_cache::PinnedGeneration,
     admission_record: &radix::program::ir_cache::PersistedPackageAdmissionRecord,
-) -> Option<String> {
+) -> (Option<TemplateReuseVerdict>, Option<String>) {
+    if admission_record.template_deps_digest.is_none() {
+        return (None, None);
+    }
     match load_template_deps_record(pinned, admission_record) {
-        Ok(Some(deps)) => deps
-            .first_miss_reason()
-            .map(|reason| format!("template dependency conservative miss: {reason}")),
-        Ok(None) => None,
-        Err(err) => Some(err.to_string()),
+        Ok(Some(deps)) => {
+            if let Some(reason) = deps.first_miss_reason() {
+                (
+                    Some(TemplateReuseVerdict::ConservativeMiss {
+                        reasons: vec![reason.clone()],
+                    }),
+                    Some(format!("template dependency conservative miss: {reason}")),
+                )
+            } else {
+                (Some(TemplateReuseVerdict::Reusable), None)
+            }
+        }
+        Ok(None) => (
+            Some(TemplateReuseVerdict::ConservativeMiss {
+                reasons: vec![TemplateMissReason::InvalidRecord {
+                    detail: "missing persisted template deps record".to_owned(),
+                }],
+            }),
+            Some("missing persisted template deps record".to_owned()),
+        ),
+        Err(err) => {
+            let reason = err.to_string();
+            (
+                Some(TemplateReuseVerdict::ConservativeMiss {
+                    reasons: vec![TemplateMissReason::InvalidRecord {
+                        detail: reason.clone(),
+                    }],
+                }),
+                Some(reason),
+            )
+        }
+    }
+}
+
+/// Verify the persisted [`DeviceDemandSnapshot`] blob for exact-hit reuse against the live
+/// device/numerical qualification policy (`#347`, `#603`).
+#[cfg(feature = "hir-fhir")]
+fn evaluate_device_demand_for_exact_hit(
+    pinned: &radix::program::ir_cache::PinnedGeneration,
+    admission_record: &radix::program::ir_cache::PersistedPackageAdmissionRecord,
+    config: &radix::Config,
+) -> (Option<DeviceDemandReuseVerdict>, Option<String>) {
+    if admission_record.device_demand_digest.is_none() {
+        return (None, None);
+    }
+    let live_policy = DeviceDemandPolicyProfile::from_config(config);
+    match load_device_demand_record(pinned, admission_record) {
+        Ok(Some(snapshot)) => {
+            let plan = plan_device_demand_invalidation(
+                Some(&snapshot),
+                &live_policy,
+                &BTreeMap::new(),
+                &[],
+            );
+            let miss = plan
+                .verdict
+                .reasons()
+                .first()
+                .map(|r| format!("device demand fallback: {r}"));
+            (Some(plan.verdict), miss)
+        }
+        Ok(None) => (
+            Some(DeviceDemandReuseVerdict::FullFallback {
+                reasons: vec![DemandFallbackReason::MissingBaseline],
+            }),
+            Some("missing persisted device demand snapshot".to_owned()),
+        ),
+        Err(err) => {
+            let reason = err.to_string();
+            (
+                Some(DeviceDemandReuseVerdict::FullFallback {
+                    reasons: vec![DemandFallbackReason::UnsupportedEvidence {
+                        detail: reason.clone(),
+                    }],
+                }),
+                Some(reason),
+            )
+        }
     }
 }
 
@@ -2547,6 +2808,25 @@ pub(super) fn try_analyze_with_frontend_skip(
                 return Ok(FrontendSkipLookup::Fallback { reason });
             }
         };
+    let (baseline_device_demand_verdict, baseline_device_demand_miss) =
+        evaluate_device_demand_for_exact_hit(&baseline_meta.pinned, record, &config);
+    if record.device_demand_digest.is_some() {
+        let reason = baseline_device_demand_miss.unwrap_or_else(|| {
+            "device-bearing package ineligible for non-device frontend skip".to_owned()
+        });
+        drop(baseline_meta);
+        return Ok(FrontendSkipLookup::Fallback { reason });
+    }
+    let baseline_template_verdict = baseline_template_deps.as_ref().map(|deps| {
+        deps.first_miss_reason()
+            .map_or(TemplateReuseVerdict::Reusable, |reason| {
+                TemplateReuseVerdict::ConservativeMiss {
+                    reasons: vec![reason.clone()],
+                }
+            })
+    });
+    let (baseline_comptime_verdict, _) =
+        evaluate_comptime_for_exact_hit(&spec.package_root, &record.manifest_metadata.modules);
     let baseline_replay_verified = baseline_replay.is_some();
     let baseline = match FrontendSkipBaseline::from_pinned_record_with_replay_and_template_deps(
         &baseline_meta.pinned,
@@ -2630,9 +2910,9 @@ pub(super) fn try_analyze_with_frontend_skip(
         false,
         live_policy.untracked_inputs_observed,
         false,
-        None,
-        None,
-        None,
+        baseline_comptime_verdict.as_ref(),
+        baseline_template_verdict.as_ref(),
+        baseline_device_demand_verdict.as_ref(),
         None,
     );
     if !is_gate_clear_for_core_v1(&skip_gate) {
@@ -2730,9 +3010,9 @@ pub(super) fn try_analyze_with_frontend_skip(
         replay_has_warnings,
         live_policy.untracked_inputs_observed,
         false,
-        None,
-        None,
-        None,
+        baseline_comptime_verdict.as_ref(),
+        baseline_template_verdict.as_ref(),
+        baseline_device_demand_verdict.as_ref(),
         replay_eligibility.as_ref(),
     );
     if !is_gate_clear_for_core_v1(&final_gate) {
