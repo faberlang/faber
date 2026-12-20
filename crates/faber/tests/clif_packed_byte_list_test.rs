@@ -1,5 +1,5 @@
 //! Differential JIT vs native (AOT object + linked executable) tests for the
-//! #241 packed local `list<b8>` fast path (Epic #225).
+//! packed `list<b8>` representation (#241, #645).
 //!
 //! Verifies:
 //! - empty input (`len == 0`)
@@ -10,8 +10,8 @@
 //! - index boundaries: in-bounds `0`, `len - 1`; out-of-bounds negative, `>= len`,
 //!   empty `buf[0]`, and `u64 > i64::MAX`, matching ordinary list trap behavior
 //! - error recovery (`TryCall` with a packed byte-list live across it)
-//! - unsupported-use controls (escaping return, alias assignment, indexed write,
-//!   generic helper call, raw byte slice/view) remaining on ordinary tagged lists.
+//! - escaping, aliasing, indexed-write, generic-helper, and slice-view paths
+//!   all staying on the packed `list<b8>` carrier (#645).
 
 #![cfg(feature = "mir-clif")]
 
@@ -170,17 +170,18 @@ fn assert_jit_and_native_eq(label: &str, body: &str, expected: i64) -> Vec<u8> {
 }
 
 fn assert_packed_symbol_presence(label: &str, obj: &[u8], expect_packed: bool) {
-    let has_packed_new = object_mentions_symbol(obj, "__faber_clif_v1_packed_byte_list_new");
+    let has_packed_ctor = object_mentions_symbol(obj, "__faber_clif_v1_packed_byte_list_new")
+        || object_mentions_symbol(obj, "__faber_clif_v1_packed_byte_list_with_capacity");
     let has_list_new = object_mentions_symbol(obj, "__faber_clif_v1_list_new");
     assert_eq!(
-        has_packed_new, expect_packed,
-        "{label}: expected has_packed_new={expect_packed}, got {has_packed_new}"
+        has_packed_ctor, expect_packed,
+        "{label}: expected has_packed_ctor={expect_packed}, got {has_packed_ctor}"
     );
     if expect_packed {
-        // Admitted probe must not emit the ordinary list constructor for the packed local.
+        // Admitted probe must not emit the ordinary list constructor for the packed carrier.
         assert!(
             !has_list_new,
-            "{label}: admitted path unexpectedly referenced __faber_clif_v1_list_new"
+            "{label}: packed path unexpectedly referenced __faber_clif_v1_list_new"
         );
     } else {
         assert!(
@@ -315,7 +316,7 @@ fn probe() → int {
 }
 
 #[test]
-fn clif_packed_byte_list_unsupported_controls_use_ordinary_carrier() {
+fn clif_packed_byte_list_escaping_and_aliasing_stay_packed() {
     // 1. Escaping return.
     let escape_return = r#"
 fn build() → list<b8> {
@@ -329,8 +330,8 @@ fn probe() → int {
     return (xs[0] ↦ u8) + (xs[1] ↦ u8)
 }
 "#;
-    let obj = assert_jit_and_native_eq("control_escape_return", escape_return, 255);
-    assert_packed_symbol_presence("control_escape_return", &obj, false);
+    let obj = assert_jit_and_native_eq("packed_escape_return", escape_return, 255);
+    assert_packed_symbol_presence("packed_escape_return", &obj, true);
 
     // 2. Alias assignment.
     let alias_assign = r#"
@@ -342,8 +343,8 @@ fn probe() → int {
     return (alias[0] ↦ u8) + (alias[1] ↦ u8) + alias.length()
 }
 "#;
-    let obj = assert_jit_and_native_eq("control_alias", alias_assign, 7 + 255 + 2);
-    assert_packed_symbol_presence("control_alias", &obj, false);
+    let obj = assert_jit_and_native_eq("packed_alias", alias_assign, 7 + 255 + 2);
+    assert_packed_symbol_presence("packed_alias", &obj, true);
 
     // 3. Indexed write.
     let indexed_write = r#"
@@ -354,10 +355,10 @@ fn probe() → int {
     return buf[0] ↦ u8
 }
 "#;
-    let obj = assert_jit_and_native_eq("control_indexed_write", indexed_write, 255);
-    assert_packed_symbol_presence("control_indexed_write", &obj, false);
+    let obj = assert_jit_and_native_eq("packed_indexed_write", indexed_write, 255);
+    assert_packed_symbol_presence("packed_indexed_write", &obj, true);
 
-    // 4. Pass to generic helper.
+    // 4. Pass to generic helper (caller list<b8> stays packed; generic callee may use List).
     let generic_helper = r#"
 fn count<T>(ref list<T> xs) → int {
     return xs.length()
@@ -369,8 +370,12 @@ fn probe() → int {
     return count<b8>(buf) + (buf[1] ↦ u8)
 }
 "#;
-    let obj = assert_jit_and_native_eq("control_generic_helper", generic_helper, 257);
-    assert_packed_symbol_presence("control_generic_helper", &obj, false);
+    let obj = assert_jit_and_native_eq("packed_generic_helper", generic_helper, 257);
+    assert!(
+        object_mentions_symbol(&obj, "__faber_clif_v1_packed_byte_list_new")
+            || object_mentions_symbol(&obj, "__faber_clif_v1_packed_byte_list_with_capacity"),
+        "packed_generic_helper: caller list<b8> must use packed constructor"
+    );
 
     // 5. Raw view / slice.
     let raw_slice = r#"
@@ -390,8 +395,8 @@ fn probe() → int {
     return sum
 }
 "#;
-    let obj = assert_jit_and_native_eq("control_raw_slice", raw_slice, 455);
-    assert_packed_symbol_presence("control_raw_slice", &obj, false);
+    let obj = assert_jit_and_native_eq("packed_raw_slice", raw_slice, 455);
+    assert_packed_symbol_presence("packed_raw_slice", &obj, true);
 }
 
 #[derive(Clone, Copy)]
