@@ -529,11 +529,13 @@ mod imp {
                 return true;
             }
         }
-        for mount in fingerprint.templates.values() {
+        for (name, mount) in &fingerprint.templates {
             if !mount.exists {
                 continue;
             }
-            let root = Path::new(&mount.root_path);
+            let Some(root) = spec.templates.get(name) else {
+                return true;
+            };
             for rel in mount.files.keys() {
                 let path = root.join(rel);
                 let Ok(bytes) = std::fs::read(&path) else {

@@ -1110,6 +1110,7 @@ fn evaluate_exact_hit_candidate(
 
     if let Err(failure) = check_cached_output_collisions(
         &spec.package_root,
+        &resolver,
         &metadata.admission_record.manifest_metadata.modules,
         &metadata.admission_record.input_fingerprint,
         ctx.build_output,
@@ -1207,11 +1208,16 @@ pub(super) fn prescan_library_imports(
     for rel in base_input.source_files.keys() {
         scan_file(spec.package_root.join(rel))?;
     }
-    for mount in base_input.templates.values() {
+    for (name, mount) in &base_input.templates {
         if !mount.exists {
             continue;
         }
-        let root = Path::new(&mount.root_path);
+        let Some(root) = spec.templates.get(name) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("template mount `{name}` is missing from package spec"),
+            ));
+        };
         for rel in mount.files.keys() {
             scan_file(root.join(rel))?;
         }
@@ -1748,12 +1754,8 @@ pub(super) fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<Norma
         }
         let norma_dir = home.join("norma");
         if norma_dir.is_dir() {
-            return NormaIdentity::from_directory(
-                version,
-                format!("home:{}", home.display()),
-                &norma_dir,
-            )
-            .map_err(|err| err.to_string());
+            return NormaIdentity::from_directory(version, "home", &norma_dir)
+                .map_err(|err| err.to_string());
         }
     }
     if let Some(fallback) = resolver.norma_fallback_home() {
@@ -1769,12 +1771,8 @@ pub(super) fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<Norma
         }
         let norma_dir = fallback.join("norma");
         if norma_dir.is_dir() {
-            return NormaIdentity::from_directory(
-                version,
-                format!("embedded:{}", fallback.display()),
-                &norma_dir,
-            )
-            .map_err(|err| err.to_string());
+            return NormaIdentity::from_directory(version, "embedded", &norma_dir)
+                .map_err(|err| err.to_string());
         }
     }
     NormaIdentity::new(version, "absent", Sha256Hex::of_bytes(b"norma-absent"))
@@ -2033,6 +2031,7 @@ fn observed_imports_from_fingerprint(
 #[cfg(feature = "hir-fhir")]
 fn check_cached_output_collisions(
     package_root: &Path,
+    resolver: &LibraryResolver,
     modules: &[radix::program::ir_cache::PersistedModuleEntry],
     fingerprint: &PackageInputFingerprint,
     build_output: Option<&Path>,
@@ -2050,8 +2049,12 @@ fn check_cached_output_collisions(
             } = &edge.target
                 && let Some(library) = fingerprint.selected_libraries.get(provider)
             {
-                let interface_path = PathBuf::from(&library.root_path).join(interface_rel_path);
-                emitter_plugin::check_build_collision(output, &interface_path)?;
+                if let Ok(Some(resolved)) = resolver.resolve(&edge.specifier) {
+                    emitter_plugin::check_build_collision(output, &resolved.interface_path)?;
+                } else if Path::new(&library.root_path).is_absolute() {
+                    let interface_path = PathBuf::from(&library.root_path).join(interface_rel_path);
+                    emitter_plugin::check_build_collision(output, &interface_path)?;
+                }
             }
         }
     }

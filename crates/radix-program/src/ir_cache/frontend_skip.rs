@@ -1034,22 +1034,27 @@ pub fn validate_external_inputs_unchanged(
                 // Allow content edits only when the exact template file resolves inside
                 // `package_root` to a tracked local package source file with matching digests.
                 let pkg_root_norm = crate::paths::normalize_path(package_root);
-                let full_path = crate::paths::normalize_path(
-                    &std::path::Path::new(&base_mount.root_path).join(rel),
-                );
-                let pkg_rel = full_path.strip_prefix(&pkg_root_norm).ok().map(|p| {
-                    p.components()
-                        .filter_map(|c| match c {
-                            std::path::Component::Normal(part) => part.to_str(),
-                            _ => None,
+                let tracked_match =
+                    if base_mount.root_path == super::input_fingerprint::EXTERNAL_TEMPLATE_ROOT {
+                        false
+                    } else {
+                        let full_path = crate::paths::normalize_path(
+                            &pkg_root_norm.join(&base_mount.root_path).join(rel),
+                        );
+                        let pkg_rel = full_path.strip_prefix(&pkg_root_norm).ok().map(|p| {
+                            p.components()
+                                .filter_map(|c| match c {
+                                    std::path::Component::Normal(part) => part.to_str(),
+                                    _ => None,
+                                })
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        });
+                        pkg_rel.as_deref().is_some_and(|key| {
+                            baseline.source_files.get(key) == Some(base_digest)
+                                && live.source_files.get(key) == Some(live_digest)
                         })
-                        .collect::<Vec<_>>()
-                        .join("/")
-                });
-                let tracked_match = pkg_rel.as_deref().is_some_and(|key| {
-                    baseline.source_files.get(key) == Some(base_digest)
-                        && live.source_files.get(key) == Some(live_digest)
-                });
+                    };
                 if !tracked_match {
                     return Err(FrontendSkipMissReason::ExternalInputsChanged {
                         detail: format!("template mount `{name}` external file `{rel}` changed"),

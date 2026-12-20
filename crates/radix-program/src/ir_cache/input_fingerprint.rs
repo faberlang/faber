@@ -37,7 +37,14 @@ use crate::source_files::{
 
 const INPUT_FINGERPRINT_DOMAIN_V1: &[u8] = b"faber.ir-cache.input-fingerprint.v1\0";
 const NORMA_IDENTITY_DOMAIN_V1: &[u8] = b"faber.ir-cache.norma-identity.v1\0";
+const LOCKED_PROVIDER_ROOT_DOMAIN_V1: &[u8] = b"faber.ir-cache.locked-provider-root.v1\0";
 const TARGET_DIR_NAME: &str = "target";
+pub(super) const EXTERNAL_TEMPLATE_ROOT: &str = "<external>";
+const LOCKED_ROOT_LABEL: &str = "locked";
+const LIBRARY_HOME_EXPLICIT_LABEL: &str = "library_home:explicit";
+const LIBRARY_HOME_MANAGED_LABEL: &str = "library_home:managed";
+const NORMA_FALLBACK_HOME_LABEL: &str = "norma_fallback_home";
+const IN_TREE_HOME_LABEL: &str = "in_tree_home";
 
 /// Explicit present-or-absent file content digest.
 ///
@@ -174,7 +181,8 @@ impl NormaIdentity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TemplateMountSnapshot {
-    /// Forward-slash normalized path of the template root directory.
+    /// Package-relative forward-slash path of the template root, or `<external>` when outside the
+    /// package root (where mount contents are still bound by `files`).
     pub root_path: String,
     /// Whether the template root directory existed at capture time.
     pub exists: bool,
@@ -224,7 +232,8 @@ pub struct LockedProviderRootSnapshot {
     pub name: String,
     /// Locked package version string.
     pub version: String,
-    /// Forward-slash normalized interface root path.
+    /// Canonical interface root key: package-relative path when inside the package root,
+    /// `content:<sha256>` over manifest/lock/sources when external, or `absent` when missing.
     pub interface_root: String,
 }
 
@@ -278,13 +287,22 @@ pub enum LibrarySearchRootSnapshot {
 
 impl LibrarySearchRootSnapshot {
     fn label(&self) -> String {
+        self.canonical_label().to_owned()
+    }
+
+    const fn canonical_label(&self) -> &'static str {
         match self {
-            Self::Locked { .. } => "locked".to_owned(),
-            Self::LibraryHome { root_path, .. } => format!("library_home:{root_path}"),
-            Self::NormaFallbackHome { root_path, .. } => {
-                format!("norma_fallback_home:{root_path}")
-            }
-            Self::InTreeHome { root_path, .. } => format!("in_tree_home:{root_path}"),
+            Self::Locked { .. } => LOCKED_ROOT_LABEL,
+            Self::LibraryHome {
+                policy: LibraryHomePolicy::Explicit,
+                ..
+            } => LIBRARY_HOME_EXPLICIT_LABEL,
+            Self::LibraryHome {
+                policy: LibraryHomePolicy::Managed,
+                ..
+            } => LIBRARY_HOME_MANAGED_LABEL,
+            Self::NormaFallbackHome { .. } => NORMA_FALLBACK_HOME_LABEL,
+            Self::InTreeHome { .. } => IN_TREE_HOME_LABEL,
         }
     }
 
@@ -910,6 +928,8 @@ impl PackageInputFingerprint {
                 &search_roots,
             )?;
 
+        let search_roots = normalize_search_roots(&package_root, search_roots);
+
         let mut fingerprint = Self {
             schema_version: STORE_SCHEMA_VERSION,
             package: ctx.package.clone(),
@@ -1377,10 +1397,15 @@ fn capture_templates(
         } else {
             BTreeMap::new()
         };
+        let root_path = if norm_root.starts_with(package_root) {
+            relative_to_root_or_normalized(package_root, &norm_root)
+        } else {
+            EXTERNAL_TEMPLATE_ROOT.to_owned()
+        };
         out.insert(
             name.clone(),
             TemplateMountSnapshot {
-                root_path: normalize_display_path(&norm_root),
+                root_path,
                 exists,
                 files,
             },
@@ -1454,6 +1479,105 @@ pub(super) fn capture_search_roots(resolver: &LibraryResolver) -> Vec<LibrarySea
     }
 
     roots
+}
+
+fn normalize_search_roots(
+    package_root: &Path,
+    roots: Vec<LibrarySearchRootSnapshot>,
+) -> Vec<LibrarySearchRootSnapshot> {
+    roots
+        .into_iter()
+        .map(|root| match root {
+            LibrarySearchRootSnapshot::Locked { providers } => {
+                let normalized = providers
+                    .into_iter()
+                    .map(|(key, mut pkg)| {
+                        pkg.interface_root = normalize_locked_interface_root(
+                            package_root,
+                            Path::new(&pkg.interface_root),
+                        );
+                        (key, pkg)
+                    })
+                    .collect();
+                LibrarySearchRootSnapshot::Locked {
+                    providers: normalized,
+                }
+            }
+            LibrarySearchRootSnapshot::LibraryHome {
+                policy,
+                exists,
+                provider_inventory,
+                ..
+            } => LibrarySearchRootSnapshot::LibraryHome {
+                policy,
+                root_path: canonical_library_home_label(policy).to_owned(),
+                exists,
+                provider_inventory,
+            },
+            LibrarySearchRootSnapshot::NormaFallbackHome {
+                exists,
+                provider_inventory,
+                ..
+            } => LibrarySearchRootSnapshot::NormaFallbackHome {
+                root_path: NORMA_FALLBACK_HOME_LABEL.to_owned(),
+                exists,
+                provider_inventory,
+            },
+            LibrarySearchRootSnapshot::InTreeHome {
+                exists,
+                provider_inventory,
+                ..
+            } => LibrarySearchRootSnapshot::InTreeHome {
+                root_path: IN_TREE_HOME_LABEL.to_owned(),
+                exists,
+                provider_inventory,
+            },
+        })
+        .collect()
+}
+
+const fn canonical_library_home_label(policy: LibraryHomePolicy) -> &'static str {
+    match policy {
+        LibraryHomePolicy::Explicit => LIBRARY_HOME_EXPLICIT_LABEL,
+        LibraryHomePolicy::Managed => LIBRARY_HOME_MANAGED_LABEL,
+    }
+}
+
+fn hash_locked_root_content(
+    manifest: &FileStateDigest,
+    lock_file: &FileStateDigest,
+    source_files: &BTreeMap<String, Sha256Hex>,
+) -> String {
+    let mut hasher = handroll::Sha256::new();
+    hasher.update(LOCKED_PROVIDER_ROOT_DOMAIN_V1);
+    manifest.hash_into(&mut hasher);
+    lock_file.hash_into(&mut hasher);
+    hash_digest_map(&mut hasher, source_files);
+    format!("content:{}", Sha256Hex::from_hasher(hasher))
+}
+
+fn normalize_locked_interface_root(package_root: &Path, raw_root: &Path) -> String {
+    let root_path = normalize_path(raw_root);
+    if root_path.starts_with(package_root) {
+        return relative_to_root_or_normalized(package_root, &root_path);
+    }
+    if !root_path.is_dir() {
+        return "absent".to_owned();
+    }
+    let manifest_root = root_path
+        .parent()
+        .filter(|parent| parent.join(MANIFEST_FILE).is_file())
+        .unwrap_or(root_path.as_path());
+    let Ok(manifest) = FileStateDigest::from_path(&manifest_root.join(MANIFEST_FILE)) else {
+        return format!("unhashed:{}", normalize_display_path(&root_path));
+    };
+    let Ok(lock_file) = FileStateDigest::from_path(&manifest_root.join(LOCK_FILE)) else {
+        return format!("unhashed:{}", normalize_display_path(&root_path));
+    };
+    let Ok(files) = collect_dir_source_digests(&root_path, &root_path, false, true) else {
+        return format!("unhashed:{}", normalize_display_path(&root_path));
+    };
+    hash_locked_root_content(&manifest, &lock_file, &files)
 }
 
 fn scan_library_home_inventory(home: &Path, policy: LibraryHomePolicy) -> BTreeSet<String> {
@@ -1643,7 +1767,8 @@ fn capture_imports_and_libraries(
                 )
             }
             ImportResolution::Library(module) => {
-                let snapshot = capture_selected_library(
+                let (snapshot, lib_root) = capture_selected_library(
+                    package_root,
                     ctx.library_resolver,
                     &module,
                     search_roots,
@@ -1651,7 +1776,6 @@ fn capture_imports_and_libraries(
                     &mut negative_lookups,
                 )?;
                 let interface_abs = normalize_path(&module.interface_path);
-                let lib_root = PathBuf::from(&snapshot.root_path);
                 let interface_rel_path = relative_to_root_or_normalized(&lib_root, &interface_abs);
                 let digest = if interface_abs.is_file() {
                     Some(hash_file_bytes(&interface_abs)?)
@@ -1662,6 +1786,7 @@ fn capture_imports_and_libraries(
                 let provider = snapshot.provider.clone();
                 enqueue_library_scan(
                     &snapshot,
+                    lib_root,
                     &ctx.norma_identity,
                     &mut queued_library_providers,
                     &mut pending_library_scans,
@@ -1741,7 +1866,8 @@ fn capture_imports_and_libraries(
                 if selected_libraries.contains_key(&resolved.package) {
                     continue;
                 }
-                let snapshot = capture_selected_library(
+                let (snapshot, lib_root) = capture_selected_library(
+                    package_root,
                     ctx.library_resolver,
                     &resolved,
                     search_roots,
@@ -1750,6 +1876,7 @@ fn capture_imports_and_libraries(
                 )?;
                 enqueue_library_scan(
                     &snapshot,
+                    lib_root,
                     &ctx.norma_identity,
                     &mut queued_library_providers,
                     &mut pending_library_scans,
@@ -1778,6 +1905,7 @@ fn is_embedded_norma_snapshot(
 
 fn enqueue_library_scan(
     snapshot: &SelectedLibrarySnapshot,
+    host_root: PathBuf,
     norma_identity: &NormaIdentity,
     queued: &mut BTreeSet<String>,
     pending: &mut VecDeque<(String, PathBuf, Vec<String>)>,
@@ -1788,7 +1916,7 @@ fn enqueue_library_scan(
     if queued.insert(snapshot.provider.clone()) {
         pending.push_back((
             snapshot.provider.clone(),
-            PathBuf::from(&snapshot.root_path),
+            host_root,
             snapshot.source_files.keys().cloned().collect(),
         ));
     }
@@ -1893,7 +2021,7 @@ fn record_local_shadow_candidates(
     chosen: Option<&Path>,
     negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
 ) {
-    let base = if let Some(after) = specifier.strip_prefix('§') {
+    let (base, external_template) = if let Some(after) = specifier.strip_prefix('§') {
         let (name, rest) = match after.find('/') {
             Some(idx) => (&after[..idx], &after[idx + 1..]),
             None => (after, ""),
@@ -1901,11 +2029,18 @@ fn record_local_shadow_candidates(
         let Some(template_base) = spec.templates.get(name) else {
             return;
         };
-        if rest.is_empty() {
-            template_base.clone()
+        let norm_tpl = normalize_path(template_base);
+        let ext = if norm_tpl.starts_with(package_root) {
+            None
         } else {
-            template_base.join(rest)
-        }
+            Some((name, norm_tpl.clone()))
+        };
+        let joined = if rest.is_empty() {
+            norm_tpl
+        } else {
+            norm_tpl.join(rest)
+        };
+        (joined, ext)
     } else if specifier.starts_with('.') {
         let parent = if from_file == normalize_path(&spec.entry) {
             spec.entry_import_dir
@@ -1917,11 +2052,11 @@ fn record_local_shadow_candidates(
         let Some(parent) = parent else {
             return;
         };
-        parent.join(specifier)
+        (parent.join(specifier), None)
     } else if specifier.contains(':') || specifier.starts_with('@') || specifier.contains("://") {
         return;
     } else {
-        spec.source_root.join(specifier)
+        (spec.source_root.join(specifier), None)
     };
 
     if base.extension().is_some() {
@@ -1936,7 +2071,14 @@ fn record_local_shadow_candidates(
         if chosen == Some(candidate.as_path()) {
             break;
         }
-        let candidate_path = relative_to_root_or_normalized(package_root, &candidate);
+        let candidate_path = if let Some((alias, tpl_root)) = &external_template {
+            format!(
+                "§{alias}/{}",
+                relative_to_root_or_normalized(tpl_root, &candidate)
+            )
+        } else {
+            relative_to_root_or_normalized(package_root, &candidate)
+        };
         let key = format!(
             "candidate:{}:{specifier}:{candidate_path}",
             from_module.source_path
@@ -1971,12 +2113,13 @@ pub(super) fn resolve_canonical_provider(resolver: &LibraryResolver, raw_provide
 }
 
 fn capture_selected_library(
+    package_root: &Path,
     resolver: &LibraryResolver,
     module: &ResolvedLibraryModule,
     search_roots: &[LibrarySearchRootSnapshot],
     norma_identity: &NormaIdentity,
     negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
-) -> Result<SelectedLibrarySnapshot, InputFingerprintError> {
+) -> Result<(SelectedLibrarySnapshot, PathBuf), InputFingerprintError> {
     let provider = module.package.clone();
     let locked = resolver.locked_packages();
     if let Some((lock_key, pkg)) = locked
@@ -1995,26 +2138,36 @@ fn capture_selected_library(
         } else {
             BTreeMap::new()
         };
+        let normalized_root_path = if root_path.starts_with(package_root) {
+            relative_to_root_or_normalized(package_root, &root_path)
+        } else if root_path.is_dir() {
+            hash_locked_root_content(&manifest, &lock_file, &source_files)
+        } else {
+            "absent".to_owned()
+        };
         let package = PackageInstanceId::new(
             pkg.name.clone(),
             pkg.version.clone(),
             format!("locked:{lock_key}"),
         )
         .map_err(InputFingerprintError::Contract)?;
-        return Ok(SelectedLibrarySnapshot {
-            package,
-            provider,
-            resolution_rank: 0,
-            resolution_source: format!("locked:{lock_key}"),
-            root_path: normalize_display_path(&root_path),
-            manifest,
-            lock_file,
-            source_files,
-        });
+        return Ok((
+            SelectedLibrarySnapshot {
+                package,
+                provider,
+                resolution_rank: 0,
+                resolution_source: format!("locked:{lock_key}"),
+                root_path: normalized_root_path,
+                manifest,
+                lock_file,
+                source_files,
+            },
+            root_path,
+        ));
     }
 
-    let (resolution_rank, resolution_source, provider_repo) =
-        locate_library_resolution_source(&provider, search_roots, negative_lookups);
+    let (resolution_rank, resolution_source, search_home, provider_repo) =
+        locate_library_resolution_with_home(&provider, search_roots, negative_lookups);
     let root_path = provider_repo.unwrap_or_else(|| {
         normalize_path(&module.interface_path)
             .parent()
@@ -2055,18 +2208,25 @@ fn capture_selected_library(
         BTreeMap::new()
     };
 
+    let normalized_root_path = match search_home {
+        Some(home) => relative_to_root_or_normalized(&home, &root_path),
+        None => normalize_display_path(&root_path),
+    };
     let package = PackageInstanceId::new(pkg_name, pkg_version, resolution_source.clone())
         .map_err(InputFingerprintError::Contract)?;
-    Ok(SelectedLibrarySnapshot {
-        package,
-        provider,
-        resolution_rank,
-        resolution_source,
-        root_path: normalize_display_path(&root_path),
-        manifest,
-        lock_file,
-        source_files,
-    })
+    Ok((
+        SelectedLibrarySnapshot {
+            package,
+            provider,
+            resolution_rank,
+            resolution_source,
+            root_path: normalized_root_path,
+            manifest,
+            lock_file,
+            source_files,
+        },
+        root_path,
+    ))
 }
 
 pub(super) fn locate_library_resolution_source(
@@ -2074,6 +2234,16 @@ pub(super) fn locate_library_resolution_source(
     search_roots: &[LibrarySearchRootSnapshot],
     negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
 ) -> (usize, String, Option<PathBuf>) {
+    let (rank, label, _home, candidate) =
+        locate_library_resolution_with_home(provider, search_roots, negative_lookups);
+    (rank, label, candidate)
+}
+
+fn locate_library_resolution_with_home(
+    provider: &str,
+    search_roots: &[LibrarySearchRootSnapshot],
+    negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
+) -> (usize, String, Option<PathBuf>, Option<PathBuf>) {
     for (rank, root) in search_roots.iter().enumerate() {
         let (home_path, policy) = match root {
             LibrarySearchRootSnapshot::Locked { .. } => continue,
@@ -2091,27 +2261,31 @@ pub(super) fn locate_library_resolution_source(
             }
         };
 
+        let search_root = root.label();
         let candidates = provider_candidate_paths(home_path, provider, policy);
         for candidate in candidates {
             if candidate.is_dir() && candidate_matches_provider(&candidate, provider, policy) {
-                return (rank, root.label(), Some(normalize_path(&candidate)));
+                return (
+                    rank,
+                    search_root,
+                    Some(normalize_path(home_path)),
+                    Some(normalize_path(&candidate)),
+                );
             }
-            let key = format!(
-                "provider:{provider}:rank{rank}:{}",
-                normalize_display_path(&candidate)
-            );
+            let candidate_rel = relative_to_root_or_normalized(home_path, &candidate);
+            let key = format!("provider:{provider}:rank{rank}:{search_root}:{candidate_rel}");
             negative_lookups.insert(
                 key,
                 NegativeLookupRecord::ProviderSlot {
                     provider: provider.to_owned(),
-                    search_root: root.label(),
-                    candidate_path: normalize_display_path(&candidate),
+                    search_root: search_root.clone(),
+                    candidate_path: candidate_rel,
                     present: false,
                 },
             );
         }
     }
-    (search_roots.len(), "unknown".to_owned(), None)
+    (search_roots.len(), "unknown".to_owned(), None, None)
 }
 
 pub(super) fn record_all_library_absent_slots(
@@ -2135,22 +2309,21 @@ pub(super) fn record_all_library_absent_slots(
                 (Path::new(root_path), LibraryHomePolicy::Explicit)
             }
         };
+        let search_root = root.label();
         for candidate in provider_candidate_paths(home_path, provider, policy) {
             let present =
                 candidate.is_dir() && candidate_matches_provider(&candidate, provider, policy);
             if present {
                 continue;
             }
-            let key = format!(
-                "provider:{provider}:rank{rank}:{}",
-                normalize_display_path(&candidate)
-            );
+            let candidate_rel = relative_to_root_or_normalized(home_path, &candidate);
+            let key = format!("provider:{provider}:rank{rank}:{search_root}:{candidate_rel}");
             negative_lookups.insert(
                 key,
                 NegativeLookupRecord::ProviderSlot {
                     provider: provider.to_owned(),
-                    search_root: root.label(),
-                    candidate_path: normalize_display_path(&candidate),
+                    search_root: search_root.clone(),
+                    candidate_path: candidate_rel,
                     present: false,
                 },
             );
