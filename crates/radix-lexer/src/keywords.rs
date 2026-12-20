@@ -1019,6 +1019,8 @@ pub enum KeywordId {
     Captura,
     /// Canonical registry key `purus`.
     Purus,
+    /// Canonical registry key `arena`.
+    Arena,
     /// Canonical registry key `magnitudo`.
     Magnitudo,
     /// Canonical registry key `signatus`.
@@ -1445,7 +1447,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 235] = [
+    pub const ALL: [Self; 236] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1470,6 +1472,7 @@ impl KeywordId {
         Self::Interna,
         Self::Captura,
         Self::Purus,
+        Self::Arena,
         Self::Magnitudo,
         Self::Signatus,
         Self::Insignatus,
@@ -1730,6 +1733,7 @@ impl KeywordId {
             Self::ResourceBinding => "resource_binding",
             Self::BoundResourceBinding => "bound_resource_binding",
             Self::Purus => "purus",
+            Self::Arena => "arena",
             Self::Magnitudo => "magnitudo",
             Self::Signatus => "signatus",
             Self::Insignatus => "insignatus",
@@ -2371,6 +2375,16 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "purus",
         token_kind: Some(TokenKind::Purus),
         scope: KeywordScope::Contextual(FUNCTION_OR_DO_MODIFIER),
+        category: KeywordKind::Modifier,
+    },
+    // WHY: `arena` (en and la alike) is a contextual postfix function/method
+    // modifier. Tokenless (`token_kind: None`) so user identifiers named
+    // `arena` remain valid everywhere outside `func_modifier`.
+    KeywordSpec {
+        id: KeywordId::Arena,
+        text: "arena",
+        token_kind: None,
+        scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },
     KeywordSpec {

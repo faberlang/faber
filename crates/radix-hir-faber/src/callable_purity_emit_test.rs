@@ -70,6 +70,7 @@ fn function_declarations_and_interface_methods_emit_purity_modifiers() {
         is_pure: true,
         is_readonly: false,
         is_static: false,
+        is_arena: false,
         is_kernel: false,
         field_walk_instance: false,
         field_walk_template: false,
@@ -388,6 +389,7 @@ fn emits_static_modifier_in_canonical_order_on_functions_methods_and_types() {
         is_pure: true,
         is_readonly: true,
         is_static: true,
+        is_arena: false,
         is_kernel: false,
         field_walk_instance: false,
         field_walk_template: false,
@@ -450,4 +452,44 @@ fn emits_static_modifier_in_canonical_order_on_functions_methods_and_types() {
         iface_writer.finish(),
         "implendum Stepper {\n    functio step() pure static → int\n}\n"
     );
+}
+
+#[test]
+fn function_declaration_emits_arena_after_purity_modifiers() {
+    let types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let mut interner = Interner::new();
+    let function_name = interner.intern("scratch");
+    let function = HirFunction {
+        name: function_name,
+        type_params: Vec::new(),
+        params: Vec::new(),
+        cli_args: None,
+        ret_ty: Some(int),
+        err_ty: None,
+        body: None,
+        posture: radix_syntax::CallablePosture::SyncFinite,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: true,
+        is_readonly: false,
+        is_static: false,
+        is_arena: true,
+        is_kernel: false,
+        field_walk_instance: false,
+        field_walk_template: false,
+        test: None,
+    };
+    let codegen = crate::FaberCodegen::new(&types, &interner);
+    let mut writer = CodeWriter::new();
+    codegen.generate_function(
+        &function,
+        &[],
+        None,
+        &FxHashMap::default(),
+        &Surface,
+        &mut writer,
+    );
+    assert_eq!(writer.finish(), "functio scratch() pure arena → int\n");
 }
