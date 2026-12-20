@@ -405,4 +405,15 @@ fn external_lir_plugin_supports_package_emit_build_and_refuses_with_tests() {
         stderr.contains("does not support package envelope transport for `--with-tests`"),
         "unexpected refusal message: {stderr}"
     );
+
+    // Host-linked ISA object emitters (`output_extension: "o"`, `supports_build: false`,
+    // `input_tiers: ["lir"]`, `supports_package: true`) pass both build and run dispatch.
+    let isa_caps: faber_emitter_protocol::Capabilities = serde_json::from_str(
+        r#"{"protocol_version":1,"target":"isa","output_extension":"o","supports_package":true,"supports_build":false,"supports_run":false,"input_tiers":["lir"],"schema_versions":{"lir":1}}"#,
+    )
+    .expect("parse isa capabilities");
+    assert!(isa_caps.is_host_linked_object_emitter());
+    isa_caps
+        .check_host_run(true, |_| true)
+        .expect("package run dispatch must succeed for host-linked isa object emitter");
 }
