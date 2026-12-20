@@ -172,7 +172,9 @@ pub use cmd::{
 };
 #[doc(hidden)]
 pub use cmd::{
-    DeviceAdviceHook, cmd_check_package_with_advice_hook, print_device_eligibility_json,
+    CheckRouting, CheckVerdict, DeviceAdviceHook, cmd_check_package_with_advice_hook,
+    print_device_eligibility_json, render_check_diagnostics, resolve_check_config,
+    resolve_check_routing,
 };
 #[cfg(feature = "run")]
 #[doc(hidden)]

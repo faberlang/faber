@@ -3006,7 +3006,7 @@ class WasmEmitter {
             }
         }
 
-        if tk ≡ "inf" {
+        if tk ≡ "inf" or (self.type_kind(res_ty_id) ≡ "inf" and (tk ≡ "wide" or tk ≡ "int")) {
             self.emit_inf_binop(mut st, op, lhs_node, rhs_node)
             return
         }
@@ -3267,21 +3267,34 @@ class WasmEmitter {
         self.sync_err(err)
     }
 
+    fn emit_inf_operand(mut es.FnState st, int node) → void {
+        let int ty ← self.expr_type(node)
+        let string k ← self.type_kind(ty)
+        self.emit_expr(mut st, node)
+
+        if k ≡ "wide" {
+            st.call(self.mod.imp_inf_from_wide)
+        }
+        elif k ≡ "int" {
+            st.call(when self.word_width(ty) ≡ 64 then self.mod.imp_inf_u64 else self.mod.imp_inf_int)
+        }
+    }
+
     fn emit_inf_binop(mut es.FnState st, string op, int left, int right) → void {
         switch op {
             case "eq", "not-eq", "ne", "approx-eq", "approx-not-eq", "strict-eq", "strict-not-eq", "lt", "lt-eq", "le", "gt", "gt-eq", "ge" {
-                self.emit_expr(mut st, left)
-                self.emit_expr(mut st, right)
+                self.emit_inf_operand(mut st, left)
+                self.emit_inf_operand(mut st, right)
                 eso.emit_inf_compare_tail(mut st, self.mod, op)
             }
             case "fuzzy-eq", "fuzzy-not-eq" {
-                self.emit_expr(mut st, left)
-                self.emit_expr(mut st, right)
+                self.emit_inf_operand(mut st, left)
+                self.emit_inf_operand(mut st, right)
                 eo.emit_inf_fuzzy_tail(mut st, self.mod, op ≡ "fuzzy-not-eq")
             }
             case "add", "sub", "mul", "div", "floor-div", "mod", "rem", "bit-and", "bit-or", "bit-xor", "shl", "shr" {
-                self.emit_expr(mut st, left)
-                self.emit_expr(mut st, right)
+                self.emit_inf_operand(mut st, left)
+                self.emit_inf_operand(mut st, right)
                 eo.emit_inf_arith_tail(mut st, self.mod, op)
             }
             default {

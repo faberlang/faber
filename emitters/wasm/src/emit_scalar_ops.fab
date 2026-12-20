@@ -256,6 +256,10 @@ fn emit_wide_binary_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err,
 
     st.i32_const(width)
     st.call(mod.imp_wide_op)
+
+    if eo.inf_arith_failable(op) {
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+    }
 }
 
 @ public

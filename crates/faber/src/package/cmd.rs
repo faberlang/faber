@@ -1347,11 +1347,12 @@ pub fn cmd_check_package_with_advice_hook(
 }
 
 /// Resolved check routing: the analysis target and any eligible backend refusal probe.
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CheckRouting {
-    check_target: Target,
-    target_explicit: bool,
-    refusal_target: Option<Target>,
+pub struct CheckRouting {
+    pub check_target: Target,
+    pub target_explicit: bool,
+    pub refusal_target: Option<Target>,
 }
 
 /// Read the manifest's build/check targets and choose the check routing.
@@ -1359,7 +1360,8 @@ struct CheckRouting {
 /// Manifest failures terminate through their structured diagnostic. The library probe is read
 /// only when a declaration with no explicit target can choose it, so ordinary checking does not
 /// add a manifest read.
-fn resolve_check_routing(
+#[doc(hidden)]
+pub fn resolve_check_routing(
     input_path: &Path,
     no_package: bool,
     check_target: Option<Target>,
@@ -1435,7 +1437,8 @@ fn route_check(
 ///
 /// CLI budgets beat the manifest `[check]` keys, which beat the driver defaults. A malformed
 /// manifest or locale selection terminates through its structured diagnostic.
-fn resolve_check_config(
+#[doc(hidden)]
+pub fn resolve_check_config(
     command: &radix::services::CheckCommand,
     input_path: &Path,
     no_package: bool,
@@ -1511,9 +1514,10 @@ fn resolve_check_config(
 }
 
 /// Fatal-error classification after diagnostic presentation and permissive downgrading.
-struct CheckVerdict {
-    fatal_errors: usize,
-    fatal_diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
+#[doc(hidden)]
+pub struct CheckVerdict {
+    pub fatal_errors: usize,
+    pub fatal_diagnostics: Vec<radix::module::diagnostics::Diagnostic>,
 }
 
 /// Present check diagnostics and classify which errors keep the command fatal.
@@ -1521,7 +1525,8 @@ struct CheckVerdict {
 /// Expanded mode renders every diagnostic before permissive downgrading, so displayed
 /// severities stay original. Normal mode renders downgraded errors as warnings. The verdict
 /// counts only errors that remain fatal; the permissive warning is printed here.
-fn render_check_diagnostics(
+#[doc(hidden)]
+pub fn render_check_diagnostics(
     diagnostics: &[radix::module::diagnostics::Diagnostic],
     command: &radix::services::CheckCommand,
     input_path: &Path,
