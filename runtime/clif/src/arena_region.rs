@@ -66,7 +66,9 @@ unsafe impl Allocator for RegionAllocator {
         let arena = unsafe { &*self.0 };
         let head = unsafe { &mut (*arena.tensor_region.free.get())[class] };
         let block = if head.is_null() {
-            arena.alloc_raw(size, size)
+            // Root-owned recyclable tensor storage must always allocate in root
+            // chunks even when a child arena is currently active.
+            arena.alloc_raw_root(size, size)
         } else {
             let block = *head;
             // SAFETY: freed blocks hold their next pointer and are pointer-aligned.

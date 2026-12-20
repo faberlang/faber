@@ -24,6 +24,12 @@ const int EXIT_DATA_ERR = 65
 const int EXIT_NO_INPUT = 66
 
 @ public
+const int EXIT_VERIFY = 70
+
+@ public
+const int EXIT_IO = 74
+
+@ public
 class SourceLocation {
     let string file
     let int line
@@ -227,6 +233,48 @@ fn reach_inspection_to_json(string input, string input_kind, list<string> roots,
 }
 
 @ public
+fn translate_success_to_json(string command, string package_name, string dest, string report_path, list<string> roots, list<string> resolved_roots, list<string> exported_names, list<string> generated_files, string report_sha256) → string {
+    mut list<value> root_values ← []
+
+    for from roots let root {
+        root_values.append(root ↦ value)
+    }
+
+    mut list<value> resolved_values ← []
+
+    for from resolved_roots let rid {
+        resolved_values.append(rid ↦ value)
+    }
+
+    mut list<value> export_values ← []
+
+    for from exported_names let name {
+        export_values.append(name ↦ value)
+    }
+
+    mut list<value> file_values ← []
+
+    for from generated_files let rel {
+        file_values.append(rel ↦ value)
+    }
+
+    mut map<string, value> obj ← empty
+    obj["ok"] ← true ↦ value
+    obj["stage"] ← "verify" ↦ value
+    obj["command"] ← command ↦ value
+    obj["verified"] ← true ↦ value
+    obj["package_name"] ← package_name ↦ value
+    obj["dest"] ← dest ↦ value
+    obj["report_path"] ← report_path ↦ value
+    obj["report_sha256"] ← report_sha256 ↦ value
+    obj["roots"] ← root_values ↦ value
+    obj["resolved_roots"] ← resolved_values ↦ value
+    obj["exported_names"] ← export_values ↦ value
+    obj["generated_files"] ← file_values ↦ value
+    return stringify_map(obj)
+}
+
+@ public
 fn write_diagnostic(Diagnostic diag) → void {
     let string line ← diagnostic_to_json(diag)
 
@@ -259,5 +307,10 @@ describe "diagnostic JSON envelope" {
     test "serializes validated inspection envelope" {
         let string wire ← validated_inspection_to_json("llbc.json", "object", ["demo::a"], "out", "prov.json", "0.1.343", "1", "aarch64-apple-darwin", 64, true, 7, 3, 67375, 42, "abc", true)
         assert wire ≡ «{"byte_length":67375,"charon_version":"0.1.343","command":"inspect","dest":"out","digest_verified":true,"fun_decl_count":7,"input":"llbc.json","input_kind":"object","max_depth_seen":42,"ok":true,"overflow_checks":true,"pointer_width":64,"record":"prov.json","roots":["demo::a"],"schema_version":"1","sha256":"abc","stage":"validate","target":"aarch64-apple-darwin","translation":"not_implemented","type_decl_count":3}»
+    }
+
+    test "serializes translate success envelope" {
+        let string wire ← translate_success_to_json("translate", "demo-lib", "out", "out/import-report.json", ["demo::root"], ["fun:0"], ["root"], ["faber.toml", "src/generated.fab"], "deadbeef")
+        assert wire ≡ «{"command":"translate","dest":"out","exported_names":["root"],"generated_files":["faber.toml","src/generated.fab"],"ok":true,"package_name":"demo-lib","report_path":"out/import-report.json","report_sha256":"deadbeef","resolved_roots":["fun:0"],"roots":["demo::root"],"stage":"verify","verified":true}»
     }
 }
