@@ -45,6 +45,17 @@ pub(crate) unsafe fn complex_ref<'a>(ptr: *const u8) -> &'a ComplexCell {
     unsafe { &*ptr.cast::<ComplexCell>() }
 }
 
+/// Clone a live `ComplexCell` into `arena`'s active arena without re-rounding.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` addresses a live [`ComplexCell`].
+#[allow(dead_code)] // consumed by #520 CLIF lowering via promote_to_arena
+pub(crate) unsafe fn clone_into(arena: *const Arena, handle: *const u8) -> *const u8 {
+    let cell = unsafe { *complex_ref(handle) };
+    unsafe { &*arena }.put(cell).cast::<u8>()
+}
+
 pub(crate) unsafe fn complex_eq(left: *const u8, right: *const u8) -> bool {
     let a = unsafe { complex_ref(left) };
     let b = unsafe { complex_ref(right) };
