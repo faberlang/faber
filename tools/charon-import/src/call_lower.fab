@@ -490,9 +490,23 @@ fn lower_int_op(CallRequest req, string op) → CallOutcome {
         let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
 
         if req.dest_ty ≢ null and req.dest_ty.tuple_elems.length() ≽ 2 {
-            let string ov_name ← "ov§"(sid)
+            let bool is_u ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].is_unsigned
+            let string w_name ← "ovw§"(sid)
+            let string f_name ← "ovf§"(sid)
             let string qtuple ← when req.type_qual_prefix.length() ≻ 0 then "§.§"(req.type_qual_prefix, req.dest_ty.faber_type) else req.dest_ty.faber_type
-            return ok_lines_outcome(["§let trapping<§> § ← (§) § (§)"(sp, ety, ov_name, args[0], sym, args[1]), "§§ ← § { f0 ← §, f1 ← false }"(sp, req.dest_expr, qtuple, ov_name)], [], true)
+            mut string ov_expr ← "false"
+
+            if op ≡ "add_with_overflow" {
+                ov_expr ← when is_u then "(§ ≺ (§))"(w_name, args[0]) else "(((§) ≻ 0 and § ≺ (§)) or ((§) ≺ 0 and § ≻ (§)))"(args[1], w_name, args[0], args[1], w_name, args[0])
+            }
+            elif op ≡ "sub_with_overflow" {
+                ov_expr ← when is_u then "((§) ≺ (§))"(args[0], args[1]) else "(((§) ≺ 0 and § ≺ (§)) or ((§) ≻ 0 and § ≻ (§)))"(args[1], w_name, args[0], args[1], w_name, args[0])
+            }
+            else {
+                ov_expr ← when is_u then "((§) ≢ 0 and ((§ / (§)) ≢ (§)))"(args[0], w_name, args[0], args[1]) else "(((§) ≡ -1 and (§) ≺ 0 and § ≺ 0) or ((§) ≢ 0 and (§) ≢ -1 and ((§ / (§)) ≢ (§))))"(args[0], args[1], w_name, args[0], args[0], w_name, args[0], args[1])
+            }
+
+            return ok_lines_outcome(["§let § § ← ((§) § (§)) ↦ wrapping<§>"(sp, ety, w_name, args[0], sym, args[1], ety), "§let bool § ← §"(sp, f_name, ov_expr), "§§ ← § { f0 ← §, f1 ← § }"(sp, req.dest_expr, qtuple, w_name, f_name)], [], false)
         }
 
         let string ov_name ← "ov§"(sid)
@@ -747,7 +761,7 @@ fn lower_string_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "chars" and args.length() ≽ 1 {
-        return ok_alias_outcome("ci_str_chars(§)"(args[0]))
+        return CallOutcome { handled ← true, ok ← true, lines ← [], helpers_needed ← ["str_helpers"], set_alias ← true, alias_expr ← "ci_str_chars(§)"(args[0]), set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
     }
 
     if op ≡ "bytes" and args.length() ≽ 1 {
@@ -824,7 +838,7 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "contains" and args.length() ≽ 2 {
-        return assign_or_ignore(req, "§.contains(§)"(args[1], args[0]), [], false)
+        return assign_or_ignore(req, "§.contains(§)"(args[0], args[1]), [], false)
     }
 
     if op ≡ "from_ref" and args.length() ≽ 1 {
