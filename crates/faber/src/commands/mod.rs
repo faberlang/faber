@@ -102,6 +102,8 @@ pub(crate) mod init;
 #[cfg(test)]
 #[path = "init_test.rs"]
 mod init_test;
+#[cfg(all(feature = "mir-clif", feature = "hir-fhir"))]
+mod ir_cache_clif;
 #[cfg(feature = "hir-fhir")]
 mod ir_cache_comptime;
 mod ir_cache_driver;
@@ -700,6 +702,55 @@ fn dispatch(command: Command) {
                 }
                 exit_status::set_before_exit_hook(phase_counts::finish_if_active);
             }
+            #[cfg(all(feature = "mir-clif", feature = "hir-fhir"))]
+            let clif_l1_plan = if track_clif_phases
+                && ir_cache_mode == Some(radix::program::ir_cache::CacheControlMode::Enabled)
+            {
+                let req = ir_cache_clif::ClifL1BuildRequest {
+                    input: &args.input,
+                    out_dir: &out_dir,
+                    out_dir_explicit,
+                    package_flag: args.routing.package,
+                    no_package: args.routing.no_package,
+                    release: args.release,
+                    safe: args.kernel.safe,
+                    deterministic: args.kernel.deterministic,
+                    format: args.format,
+                    linter: args.linter,
+                    threads: args.threads,
+                    device_mode: args.kernel.device_mode.to_compiler(),
+                    diagnostic_policy: &diagnostic_policy,
+                    no_diagnostics: args.diagnostics.no_diagnostics,
+                    locale: args.source.locale.as_deref(),
+                    diagnostics_locale: args.diagnostics.diagnostics_locale.as_deref(),
+                    library_home: args.library.library_home.as_deref(),
+                };
+                match ir_cache_clif::try_hit_clif_build_l1(&req) {
+                    ir_cache_clif::ClifL1LookupOutcome::Hit {
+                        executable_path,
+                        rendered_warnings,
+                    } => {
+                        if let Some(stderr_bytes) = rendered_warnings {
+                            use std::io::Write;
+                            drop(std::io::stderr().write_all(&stderr_bytes));
+                        }
+                        phase_counts::set_package_mode(true);
+                        phase_counts::record_ir_cache_hit();
+                        println!("{}", executable_path.display());
+                        let status = phase_counts::finish_if_active(0);
+                        if status != 0 {
+                            std::process::exit(status);
+                        }
+                        return;
+                    }
+                    ir_cache_clif::ClifL1LookupOutcome::Miss { plan, reason } => {
+                        phase_counts::record_ir_cache_miss(reason);
+                        plan
+                    }
+                }
+            } else {
+                None
+            };
             package::cmd_build(
                 BuildCommand {
                     device_mode: args.kernel.device_mode.to_compiler(),
@@ -726,6 +777,13 @@ fn dispatch(command: Command) {
             if track_clif_phases {
                 #[cfg(feature = "mir-clif")]
                 if ir_cache_mode == Some(radix::program::ir_cache::CacheControlMode::Enabled) {
+                    #[cfg(feature = "hir-fhir")]
+                    if let (Some(plan), Some(summary)) = (
+                        clif_l1_plan.as_ref(),
+                        package::take_last_clif_build_output_summary(),
+                    ) {
+                        ir_cache_clif::publish_clif_build_l1(plan, &summary);
+                    }
                     match package::take_last_host_mir_cache_hits() {
                         Some(0) => phase_counts::record_ir_cache_miss("host_mir_miss"),
                         Some(hits) => {

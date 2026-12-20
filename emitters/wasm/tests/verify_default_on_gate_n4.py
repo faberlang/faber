@@ -651,14 +651,27 @@ def _run_section_opt_in_and_routes(
         )
         c_tree = _snapshot_output_tree(out_c)
         r_tree = _snapshot_output_tree(out_r)
-        tree_keys_match = sorted(c_tree.keys()) == sorted(r_tree.keys()) and all(
-            c_tree[k][1] == r_tree[k][1] for k in c_tree
-        )
+        m = _phase_metrics(cand["phases"])
+        rm = _phase_metrics(ref["phases"])
+        exe_name = exe_c.name
+        c_exe_entry = c_tree.get(exe_name)
+        r_exe_entry = r_tree.get(exe_name)
+        is_l1_hit = m["exact_hits"] > 0 and m["analyzed"] == 0
+        if is_l1_hit:
+            # Warm L1 hits materialize the verified executable directly without emitting `.o`/`.obj`.
+            tree_keys_match = (
+                c_exe_entry is not None
+                and r_exe_entry is not None
+                and c_exe_entry == r_exe_entry
+                and all(not k.endswith((".o", ".obj")) for k in c_tree)
+            )
+        else:
+            tree_keys_match = sorted(c_tree.keys()) == sorted(r_tree.keys()) and all(
+                c_tree[k][1] == r_tree[k][1] for k in c_tree
+            )
         c_err = _norm_text(cand["stderr"], [(mc_root, "<ROOT>"), (out_c, "<OUT>")])
         r_err = _norm_text(ref["stderr"], [(mc_ref_root, "<ROOT>"), (out_r, "<OUT>")])
         diag_match = c_err == r_err
-        m = _phase_metrics(cand["phases"])
-        rm = _phase_metrics(ref["phases"])
         ref_clean = _ref_cache_clean(ref_pkg, ref["phases"])
         exit_match = cand["exit_code"] == ref["exit_code"] == 0
         hit_ok = expect_exact_hit is None or (m["exact_hits"] > 0) == expect_exact_hit
@@ -699,7 +712,7 @@ def _run_section_opt_in_and_routes(
     _write_text(mc_pkg / "src/math.fab", mc_math_edit)
     run_clif_step("clif_leaf_edit", {}, "38\n", expect_exact_hit=False)
     _write_text(mc_pkg / "src/math.fab", mc_math_orig)
-    run_clif_step("clif_revert", {}, "37\n", expect_exact_hit=False)
+    run_clif_step("clif_revert", {}, "37\n", expect_exact_hit=True)
     run_clif_step("clif_revert_warm", {}, "37\n", expect_exact_hit=True)
 
     def run_cmd_step(

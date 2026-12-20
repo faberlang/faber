@@ -787,6 +787,14 @@ fn collect_output_index_references(
     {
         refs.insert(bundle_sha.to_owned());
     }
+    if let Some(replay_sha) = record_val
+        .get("diagnostic_replay_stderr")
+        .and_then(|d| d.get("sha256"))
+        .and_then(serde_json::Value::as_str)
+        && is_sha256_hex_name(replay_sha)
+    {
+        refs.insert(replay_sha.to_owned());
+    }
     refs
 }
 

@@ -141,7 +141,10 @@ pub use binding::{
 pub use browser_wasm::{WasmBrowserProductBuild, build_wasm_browser_product};
 #[cfg(feature = "mir-clif")]
 #[doc(hidden)]
-pub use clif_build::take_last_host_mir_cache_hits;
+pub use clif_build::{
+    ClifBuildOutputSummary, host_executable_file_name, host_triple_and_runtime_digest,
+    linker_identity_digest, take_last_clif_build_output_summary, take_last_host_mir_cache_hits,
+};
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 /// Forked per-case JIT execution of `faber test`, owned by `clif_cases`.
 pub use clif_cases::{
@@ -162,6 +165,9 @@ pub use clif_jit::{
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 #[doc(hidden)]
 pub use clif_jit::{PreExecCleanup, run_device_image, run_image};
+#[cfg(feature = "mir-clif")]
+#[doc(hidden)]
+pub use cmd::clif_link_destination;
 #[cfg(feature = "mir-clif")]
 /// Cranelift package compilation entry point owned by `cmd`.
 pub use cmd::compile_clif_package_input;

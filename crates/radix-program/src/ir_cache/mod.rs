@@ -307,11 +307,11 @@ pub use standalone_export::{
 pub use store_v2::{
     BUDGET_STATE_FILE_NAME, CommitLockGuard, HEAD_EXTENSION, HEADS_DIR_NAME, HeadPointerV2,
     LIFETIME_LOCK_FILE_NAME, LegacyV1Inspection, LifetimeExclusiveLease, LifetimeSharedLease,
-    OUTPUTS_DIR_NAME, ROUTE_AIR, ROUTE_CHECK, ROUTE_CLIF_MIR, ROUTE_DEFAULT, ROUTE_KIR, ROUTE_LIR,
-    ROUTE_RUN, ROUTE_TEST, ROUTE_WASM_BUILD, ROUTE_WASM_EMIT, STORE_V2_RELATIVE_ROOT,
-    STORE_V2_SCHEMA_VERSION, V2CleanOutcome, V2CleanReport, V2GcOutcome, V2GcReport, V2HeadRoute,
-    V2LockContentionStatus, V2LockProbe, V2MissReason, V2OpenOutcome, V2Snapshot,
-    V2SnapshotOutcome, V2SnapshotView, V2Store, V2StoreError, V2StoreStatus,
+    OUTPUTS_DIR_NAME, ROUTE_AIR, ROUTE_CHECK, ROUTE_CLIF_BUILD, ROUTE_CLIF_MIR, ROUTE_DEFAULT,
+    ROUTE_KIR, ROUTE_LIR, ROUTE_RUN, ROUTE_TEST, ROUTE_WASM_BUILD, ROUTE_WASM_EMIT,
+    STORE_V2_RELATIVE_ROOT, STORE_V2_SCHEMA_VERSION, V2CleanOutcome, V2CleanReport, V2GcOutcome,
+    V2GcReport, V2HeadRoute, V2LockContentionStatus, V2LockProbe, V2MissReason, V2OpenOutcome,
+    V2Snapshot, V2SnapshotOutcome, V2SnapshotView, V2Store, V2StoreError, V2StoreStatus,
     WASM_FRAG_STAGE_DIR_PREFIX, WASM_FRAGMENTS_DIR_NAME, clean_legacy_v1_store,
     inspect_legacy_v1_store,
 };

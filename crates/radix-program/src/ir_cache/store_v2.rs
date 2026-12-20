@@ -14,7 +14,7 @@
 //! - `generations/<generation_id>.json`: immutable verified [`GenerationManifest`] files.
 //! - `heads/<route>.json`: versioned per-route [`HeadPointerV2`] files stamped with
 //!   [`STORE_V2_SCHEMA_VERSION`] (`2`). Every CLI consumer (`wasm-build`, `wasm-emit`, `check`,
-//!   `test`, `run`, `clif-mir`, `air`, `lir`, `kir`) owns one named head while sharing `blobs/`,
+//!   `test`, `run`, `clif-build`, `clif-mir`, `air`, `lir`, `kir`) owns one named head while sharing `blobs/`,
 //!   `generations/`, locks, and unified budget accounting.
 //! - `outputs/`: emitted artifact blobs, index pointers, and staging (covered by unified GC).
 //! - `wasm-fragments/`: emitter-scoped Wasm L3 fragments (covered by unified GC).
@@ -161,6 +161,8 @@ pub const ROUTE_CHECK: &str = "check";
 pub const ROUTE_TEST: &str = "test";
 /// Route slug for `faber run` (`heads/run.json`).
 pub const ROUTE_RUN: &str = "run";
+/// Route slug for `faber build -t clif` L1 executable output cache (`heads/clif-build.json`).
+pub const ROUTE_CLIF_BUILD: &str = "clif-build";
 /// Route slug for `faber build -t clif` (`heads/clif-mir.json`).
 pub const ROUTE_CLIF_MIR: &str = "clif-mir";
 /// Route slug for `faber emit -t air` (`heads/air.json`).
@@ -234,6 +236,12 @@ impl V2HeadRoute {
     #[must_use]
     pub fn run() -> Self {
         Self(ROUTE_RUN.to_owned())
+    }
+
+    /// Return the route for `faber build -t clif` L1 executable output cache (`"clif-build"`).
+    #[must_use]
+    pub fn clif_build() -> Self {
+        Self(ROUTE_CLIF_BUILD.to_owned())
     }
 
     /// Return the route for `faber build -t clif` (`"clif-mir"`).
