@@ -1,0 +1,8 @@
+[package]
+name = "crate_b"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+crate_a = { path = "../crate_a" }

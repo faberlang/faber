@@ -36,6 +36,8 @@ import from "./admit_iter_borrow"
 
 import from "./alignment_import"
 
+import from "./boundary"
+
 import from "./calendar_import"
 
 import from "./cli"
@@ -424,14 +426,14 @@ fn try_lower_loops(value llbc_tree, index.DeclIndex decl_index, naming.ItemNameT
     return lower_loop.render_loop_module(funcs)
 }
 
-fn lower_scalar_or_checked(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph, list<string> resolved_ids, CheckedPrepResult checked_prep) → LowerDispatchResult {
+fn lower_scalar_or_checked(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph, list<string> resolved_ids, CheckedPrepResult checked_prep, boundary.BoundarySet ∪ none boundaries) → LowerDispatchResult {
     if checked_prep.matched and checked_prep.generated_source ≢ null {
         let naming.ItemNameTable item_names ← naming.allocate_item_names(decl_index, resolved_ids, "en")
         let reach.ReachGraph emit_graph ← discharge_checked_panic_blockers(graph, checked_prep.discharged_ids)
         return LowerDispatchResult { ok ← true, generated_source ← checked_prep.generated_source, item_names ← item_names, reach_graph ← emit_graph, error ← null }
     }
 
-    let lower_calls.LoweredCallUnit lowered ← lower_calls.lower_call_unit(llbc_tree, decl_index, resolved_ids, "en")
+    let lower_calls.LoweredCallUnit lowered ← lower_calls.lower_call_unit_with_boundary(llbc_tree, decl_index, resolved_ids, "en", boundaries)
 
     if lowered.ok {
         return LowerDispatchResult { ok ← true, generated_source ← lowered.faber_source, item_names ← lowered.item_names, reach_graph ← lowered.reach_graph, error ← null }
@@ -602,7 +604,7 @@ fn emit_via_inventory(cli.CliOptions opts, package_emit.EmitRequest req, value �
     let string report_json ← package_emit.build_import_report_json(req, file_digests)
     let string report_sha256 ← sha256_hex_text(report_json)
     let list<inventory.GeneratedFileInput> gen_files ← [inventory.GeneratedFileInput { rel_path ← package_emit.MANIFEST_FILE_NAME, content ← manifest, origin_id ← null }, inventory.GeneratedFileInput { rel_path ← package_emit.GENERATED_REL, content ← req.generated_source, origin_id ← null }, inventory.GeneratedFileInput { rel_path ← package_emit.REPORT_FILE_NAME, content ← report_json, origin_id ← null }]
-    let inventory.InventoryRequest inv_req ← inventory.InventoryRequest { package_name ← req.package_name, dest ← req.dest, locale ← req.locale, tool_name ← req.tool_settings.tool_name, tool_version ← req.tool_settings.tool_version, origins ← origins, generated_files ← gen_files, item_names ← req.item_names, reach_graph ← req.reach_graph, adapter_report ← req.adapter_report, explicit_item_origins ← empty, strict_provenance ← false, allow_update ← opts.allow_update, source_llbc_sha256 ← req.source_identity.llbc_sha256, charon_version ← req.source_identity.charon_version }
+    let inventory.InventoryRequest inv_req ← inventory.InventoryRequest { package_name ← req.package_name, dest ← req.dest, locale ← req.locale, tool_name ← req.tool_settings.tool_name, tool_version ← req.tool_settings.tool_version, origins ← origins, generated_files ← gen_files, item_names ← req.item_names, reach_graph ← req.reach_graph, adapter_report ← req.adapter_report, explicit_item_origins ← empty, strict_provenance ← false, allow_update ← opts.allow_update, source_llbc_sha256 ← req.source_identity.llbc_sha256, charon_version ← req.source_identity.charon_version, boundaries ← req.boundaries }
     let inventory.InventoryResult inv_res ← inventory.emit_package_with_inventory(inv_req)
 
     if ¬ inv_res.ok {
@@ -725,13 +727,19 @@ fn run_scalar_translate(cli.CliOptions opts, validate.ValidatedInput summary, va
     }
 
     let adapter.AdapterRegistry adapter_registry ← map_load.registry
+    let boundary.BoundarySetLoadResult bnd_load ← boundary.load_boundary_set(opts.boundaries, opts.max_bytes)
 
-    let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolved_ids)
+    if bnd_load.error ≢ null or bnd_load.boundary_set ≡ null {
+        return translate_fail(opts.command, bnd_load.error ⁇ diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_INVALID_MANIFEST, null, null, "failed to load boundary manifest set"), bnd_load.exit_code)
+    }
+
+    let boundary.BoundarySet ∪ none boundaries ← when bnd_load.boundary_set.active then bnd_load.boundary_set else null
+    let reach.ReachGraph graph ← reach.trace_reachable_with_boundary(llbc_tree, decl_index, resolved_ids, boundaries)
     let int ∪ none expected_width ← when summary.pointer_width ≻ 0 then summary.pointer_width else null
     let generics.GenericResolutionReport gen_report ← generics.resolve_concrete_instances(llbc_tree, decl_index, resolved_ids, expected_width)
     let CheckedPrepResult checked_prep ← prepare_checked_scalar(llbc_tree, decl_index, graph, resolved_ids, opts.mode)
     let admit.AdmissionPolicy policy ← when checked_prep.matched then admit.checked_scalar_policy(checked_prep.discharged_ids) else admit.default_scalar_policy()
-    let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, graph, policy)
+    let admit.AdmissionReport admission ← admit.admit_reachable_with_boundary(llbc_tree, decl_index, graph, policy, boundaries)
 
     if ¬ admission.admitted {
         let diagnostic.Diagnostic diag ← when admission.diagnostics.length() ≻ 0 then admission.diagnostics[0] else diagnostic.make_diagnostic("admit", "admission_refused", opts.roots[0], null, "input program refused by admission policy `§`"(policy.name))
@@ -744,7 +752,7 @@ fn run_scalar_translate(cli.CliOptions opts, validate.ValidatedInput summary, va
         if iter_err ≢ null then return translate_fail(opts.command, iter_err, diagnostic.EXIT_DATA_ERR)
     }
 
-    let LowerDispatchResult lowered ← lower_scalar_or_checked(llbc_tree, decl_index, graph, resolved_ids, checked_prep)
+    let LowerDispatchResult lowered ← lower_scalar_or_checked(llbc_tree, decl_index, graph, resolved_ids, checked_prep, boundaries)
 
     if ¬ lowered.ok {
         return translate_fail(opts.command, lowered.error ⁇ diagnostic.make_diagnostic("lower", "lowering_failed", opts.roots[0], null, "failed to lower selected roots"), diagnostic.EXIT_DATA_ERR)
@@ -775,7 +783,7 @@ fn run_scalar_translate(cli.CliOptions opts, validate.ValidatedInput summary, va
     let string pkg_name ← package_emit.derive_package_name(opts.package_name, src_id.crate_name, opts.roots)
     let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", opts.max_bytes, opts.max_depth, policy.name)
     let list<package_emit.RootSelection> root_sels ← build_root_selections(opts.roots, resolved_ids)
-    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← pkg_name, dest ← opts.dest, locale ← "en", selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← lowered.item_names, reach_graph ← lowered.reach_graph, admission_report ← admission, adapter_report ← adp_report, generated_source ← final_source.text, faber_bin ← null }
+    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← pkg_name, dest ← opts.dest, locale ← "en", selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← lowered.item_names, reach_graph ← lowered.reach_graph, admission_report ← admission, adapter_report ← adp_report, generated_source ← final_source.text, faber_bin ← null, boundaries ← boundaries, library_home ← opts.library_home }
 
     if opts.allow_update or opts.notice ≢ null or opts.write_inventory {
         return emit_via_inventory(opts, req, record_tree, resolved_ids)

@@ -1,0 +1,26 @@
+{
+  "bindings": [
+    {
+      "faber_module": "crate_a:math",
+      "faber_symbol": "mismatch_target",
+      "kind": "fn",
+      "norma_backing": "none",
+      "params": [
+        "i32"
+      ],
+      "ret": "u32",
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::mismatch_target",
+      "status": "bound"
+    }
+  ],
+  "format": "charon-import-boundary-v1",
+  "package": "crate-a-lib",
+  "package_path": "fixtures/charon/boundary/faber_lib/crate_a",
+  "provider": "crate_a",
+  "schema_version": 1,
+  "stop_crates": [
+    "crate_a"
+  ],
+  "stop_modules": []
+}

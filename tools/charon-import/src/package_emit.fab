@@ -23,6 +23,8 @@ import from "./adapter"
 
 import from "./admit"
 
+import from "./boundary"
+
 import from "./diagnostic"
 
 import from "./naming"
@@ -155,6 +157,8 @@ class EmitRequest {
     let adapter.AdapterResolutionReport ∪ none adapter_report
     let string generated_source
     let string ∪ none faber_bin
+    let boundary.BoundarySet ∪ none boundaries = null
+    let string ∪ none library_home = null
 }
 
 @ public
@@ -685,6 +689,32 @@ fn mappings_to_value(EmitRequest req) → value {
     return mappings ↦ value
 }
 
+fn boundaries_summary_to_value(EmitRequest req) → value {
+    let boundary.BoundarySet ∪ none bs ← req.boundaries
+
+    if (bs ≡ null or ¬ bs.active) and req.reach_graph.boundary_refs.length() ≡ 0 then return null
+
+    mut map<string, value> obj ← empty
+
+    if bs ≢ null {
+        obj["active"] ← bs.active ↦ value
+        obj["combined_sha256"] ← bs.combined_sha256 ↦ value
+        obj["stop_crates"] ← str_list_to_value(bs.stop_crates)
+        obj["stop_modules"] ← str_list_to_value(bs.stop_modules)
+        obj["manifests"] ← value.get(boundary.boundary_set_to_value(bs), "manifests")
+    }
+    else {
+        obj["active"] ← false ↦ value
+        obj["combined_sha256"] ← "" ↦ value
+        obj["stop_crates"] ← str_list_to_value([])
+        obj["stop_modules"] ← str_list_to_value([])
+        obj["manifests"] ← value.get(boundary.boundary_set_to_value(boundary.empty_boundary_set()), "manifests")
+    }
+
+    obj["bound_refs"] ← value.get(reach.reach_to_value(req.reach_graph), "boundary_refs")
+    return obj ↦ value
+}
+
 @ public
 fn build_import_report_value(EmitRequest req, list<GeneratedFileDigest> file_digests) → value {
     mut map<string, value> report ← empty
@@ -695,6 +725,7 @@ fn build_import_report_value(EmitRequest req, list<GeneratedFileDigest> file_dig
     report["exported_names"] ← str_list_to_value(collect_exported_names(req.item_names))
     report["tool_settings"] ← tool_settings_to_value(req.tool_settings)
     report["mappings"] ← mappings_to_value(req)
+    report["boundaries"] ← boundaries_summary_to_value(req)
     report["dependencies"] ← reach.reach_to_value(req.reach_graph)
     report["unresolved_items"] ← unresolved_items_to_value(req.reach_graph)
     let admit.AdmissionReport ∪ none adm ← req.admission_report
@@ -742,6 +773,7 @@ fn build_inventory_value(EmitRequest req, list<GeneratedFileDigest> file_digests
     counts["user"] ← 0 ↦ value
     counts["origins"] ← 0 ↦ value
     counts["items"] ← 0 ↦ value
+    counts["boundary_refs"] ← req.reach_graph.boundary_refs.length() ↦ value
     counts["review_flags"] ← 0 ↦ value
     mut map<string, value> pkg ← empty
     pkg["name"] ← req.package_name ↦ value
@@ -762,6 +794,7 @@ fn build_inventory_value(EmitRequest req, list<GeneratedFileDigest> file_digests
     root["files"] ← inventory_files_to_value(req, file_digests)
     root["review_flags"] ← empty_flags ↦ value
     root["requires_review"] ← false ↦ value
+    root["boundaries"] ← boundaries_summary_to_value(req)
     let adapter.AdapterResolutionReport ∪ none adp ← req.adapter_report
     root["adapters"] ← when adp ≢ null then adapter.adapter_report_to_value(adp) else null
     return root ↦ value
@@ -868,9 +901,18 @@ fn summarize_check_output(string stderr_text, string stdout_text, int status) �
     return "faber check --lower failed with exit status §"(status)
 }
 
-fn run_faber_check(string faber_bin, string stage_dir) → CheckOutcome {
+fn run_faber_check(string faber_bin, string stage_dir, string ∪ none library_home) → CheckOutcome {
+    mut list<string> argv ← [faber_bin, "check", "--lower"]
+
+    if library_home ≢ null and library_home.trim().length() ≻ 0 {
+        argv.append("--library-home")
+        argv.append(library_home)
+    }
+
+    argv.append(stage_dir)
+
     do {
-        let value res ← process.capture([faber_bin, "check", "--lower", stage_dir])
+        let value res ← process.capture(argv)
         let int status ← value.get(res, "status") ↦ int ⊥ -1
         let string out ← value.get(res, "stdout") ↦ string ⊥ ""
         let string err ← value.get(res, "stderr") ↦ string ⊥ ""
@@ -1004,7 +1046,7 @@ fn emit_verified_package(EmitRequest req) → EmitResult {
     }
 
     let string faber_bin ← when req.faber_bin ≢ null then req.faber_bin else "faber"
-    let CheckOutcome checked ← run_faber_check(faber_bin, loc.stage_dir)
+    let CheckOutcome checked ← run_faber_check(faber_bin, loc.stage_dir, req.library_home)
 
     if ¬ checked.ok {
         cleanup_dir(loc.stage_dir)

@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
++++ faber
+# Handwritten Faber boundary implementation for `crate_a`.
+
+@ public {}
+class Point {
+    let i32 x
+    let i32 y
+}
+
+@ public {}
+enum Direction {
+    North,
+    South,
+    East,
+    West
+}
+
+@ public {}
+fn scale_add(i32 a, i32 b, i32 factor) → i32 {
+    let wrapping<i32> prod ← b * factor
+    let wrapping<i32> total ← a + prod
+    return total ↦ i32
+}
+
+@ public {}
+fn clamp_i32(i32 x, i32 lo, i32 hi) → i32 {
+    if x ≺ lo {
+        return lo
+    }
+
+    if x ≻ hi {
+        return hi
+    }
+
+    return x
+}
+
+@ public {}
+fn mismatch_target(i32 x, i32 y) → i32 {
+    let wrapping<i32> diff ← x - y
+    return diff ↦ i32
+}
+
++++ faber test
+describe "crate_a boundary library" {
+    test "scale_add and clamp_i32 match Rust semantics" {
+        assert scale_add(10, 5, 4) ≡ 30
+        assert clamp_i32(scale_add(10, 5, 4), 0, 100) ≡ 30
+        assert clamp_i32(scale_add(80, 10, 5), 0, 100) ≡ 100
+        assert clamp_i32(scale_add(-5, -2, 3), 0, 100) ≡ 0
+        assert mismatch_target(12, 5) ≡ 7
+    }
+}

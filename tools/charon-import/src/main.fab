@@ -12,7 +12,11 @@ import from "norma:fs"
 
 import from "norma:process"
 
+import from "./admit"
+
 import from "./admit_iter_borrow"
+
+import from "./boundary"
 
 import from "./cli"
 
@@ -85,6 +89,86 @@ fn check_iter_borrows_or_exit(value llbc_tree, index.DeclIndex decl_index, reach
     }
 }
 
+fn load_boundaries_or_exit(cli.CliOptions opts) → boundary.BoundarySet ∪ none {
+    if opts.boundaries.length() ≡ 0 then return null
+
+    let boundary.BoundarySetLoadResult res ← boundary.load_boundary_set(opts.boundaries, opts.max_bytes)
+
+    if res.error ≢ null or res.boundary_set ≡ null {
+        let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_INVALID_MANIFEST, null, null, "failed to load boundary manifests")
+        fail_and_exit(diag, res.exit_code)
+    }
+
+    return res.boundary_set
+}
+
+fn run_reach(cli.CliOptions opts) → never {
+    let validate.ValidationResult checked ← validate.validate_inputs(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
+    let diagnostic.Diagnostic ∪ none input_err ← checked.error
+
+    if input_err ≢ null {
+        fail_and_exit(input_err, checked.exit_code)
+    }
+
+    let value ∪ none llbc_tree ← checked.llbc_tree
+
+    if llbc_tree ≡ null {
+        fail_and_exit(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no LLBC tree"), diagnostic.EXIT_DATA_ERR)
+    }
+
+    let boundary.BoundarySet ∪ none boundaries ← load_boundaries_or_exit(opts)
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
+    let diagnostic.Diagnostic ∪ none index_err ← resolution.error
+
+    if index_err ≢ null {
+        fail_and_exit(index_err, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let reach.ReachGraph graph ← reach.trace_reachable_with_boundary(llbc_tree, decl_index, resolution.resolved_ids, boundaries)
+    write_stdout_or_exit(reach.reach_to_json(graph))
+
+    if graph.complete {
+        process.exit_process(diagnostic.EXIT_OK)
+    }
+
+    process.exit_process(diagnostic.EXIT_DATA_ERR)
+}
+
+fn run_admit(cli.CliOptions opts) → never {
+    let validate.ValidationResult checked ← validate.validate_inputs(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
+    let diagnostic.Diagnostic ∪ none input_err ← checked.error
+
+    if input_err ≢ null {
+        fail_and_exit(input_err, checked.exit_code)
+    }
+
+    let value ∪ none llbc_tree ← checked.llbc_tree
+
+    if llbc_tree ≡ null {
+        fail_and_exit(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no LLBC tree"), diagnostic.EXIT_DATA_ERR)
+    }
+
+    let boundary.BoundarySet ∪ none boundaries ← load_boundaries_or_exit(opts)
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
+    let diagnostic.Diagnostic ∪ none index_err ← resolution.error
+
+    if index_err ≢ null {
+        fail_and_exit(index_err, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let reach.ReachGraph graph ← reach.trace_reachable_with_boundary(llbc_tree, decl_index, resolution.resolved_ids, boundaries)
+    let admit.AdmissionReport report ← admit.admit_reachable_with_boundary(llbc_tree, decl_index, graph, admit.default_scalar_policy(), boundaries)
+    write_stdout_or_exit(admit.admission_to_json(report))
+
+    if report.admitted {
+        process.exit_process(diagnostic.EXIT_OK)
+    }
+
+    process.exit_process(diagnostic.EXIT_DATA_ERR)
+}
+
 fn run_inspect(cli.CliOptions opts) → never {
     let validate.ValidationResult checked ← validate.validate_inputs(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
     let diagnostic.Diagnostic ∪ none input_err ← checked.error
@@ -108,6 +192,7 @@ fn run_inspect(cli.CliOptions opts) → never {
         }
     }
 
+    let boundary.BoundarySet ∪ none boundaries ← load_boundaries_or_exit(opts)
     let index.DeclIndex decl_index ← index.build_index(llbc_tree)
     let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
     let diagnostic.Diagnostic ∪ none index_err ← resolution.error
@@ -116,7 +201,7 @@ fn run_inspect(cli.CliOptions opts) → never {
         fail_and_exit(index_err, diagnostic.EXIT_DATA_ERR)
     }
 
-    let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolution.resolved_ids)
+    let reach.ReachGraph graph ← reach.trace_reachable_with_boundary(llbc_tree, decl_index, resolution.resolved_ids, boundaries)
 
     if opts.iter_borrow {
         check_iter_borrows_or_exit(llbc_tree, decl_index, graph, summary.pointer_width)
@@ -149,6 +234,14 @@ main {
 
     if opts.command ≡ "diff" {
         run_diff(opts)
+    }
+
+    if opts.command ≡ "reach" {
+        run_reach(opts)
+    }
+
+    if opts.command ≡ "admit" {
+        run_admit(opts)
     }
 
     if opts.command ≡ "translate" or opts.command ≡ "import" {
