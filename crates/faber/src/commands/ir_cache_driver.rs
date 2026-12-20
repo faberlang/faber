@@ -769,11 +769,28 @@ pub(super) fn capture_diagnostic_replay_record(
     config: &radix::Config,
     relative_source: impl Fn(&Path) -> Result<String, Failure>,
 ) -> Option<DiagnosticReplayRecord> {
-    if package.diagnostics.is_empty() {
+    capture_diagnostic_replay_record_for_diagnostics(
+        package,
+        &package.diagnostics,
+        config,
+        relative_source,
+    )
+}
+
+/// Variant of [`capture_diagnostic_replay_record`] accepting an already-postprocessed diagnostic
+/// slice so callers that keep `package` immutable (such as `faber test`) avoid cloning the
+/// analyzed program while matching `producer_policy.resolve_severity`.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn capture_diagnostic_replay_record_for_diagnostics(
+    package: &radix::program::analyze::AnalyzedProgram,
+    diagnostics: &[radix::module::diagnostics::Diagnostic],
+    config: &radix::Config,
+    relative_source: impl Fn(&Path) -> Result<String, Failure>,
+) -> Option<DiagnosticReplayRecord> {
+    if diagnostics.is_empty() {
         return None;
     }
-    if package
-        .diagnostics
+    if diagnostics
         .iter()
         .any(|diag| diag.is_error() || !diag.fixes.is_empty())
     {
@@ -834,8 +851,8 @@ pub(super) fn capture_diagnostic_replay_record(
         );
     }
 
-    let mut facts = Vec::with_capacity(package.diagnostics.len());
-    for (idx, diag) in package.diagnostics.iter().enumerate() {
+    let mut facts = Vec::with_capacity(diagnostics.len());
+    for (idx, diag) in diagnostics.iter().enumerate() {
         let (rel_path, body_byte_offset) = path_to_rel
             .get(&diag.file)
             .or_else(|| {
