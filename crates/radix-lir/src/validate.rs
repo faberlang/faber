@@ -4,12 +4,16 @@
 //! [`crate::capability::report`], not a validation error.
 //! [`validate`] is the gate between lowering/deserialization and every consumer
 //! (`radix-lir-oracle` and native backends), yielding a [`ValidatedLir`] proof token.
+//!
+//! Keep [`ValidationError`] variants and canonical boundary predicates (such as
+//! `is_valid_section_name`) in parity with the Faber reference validator in
+//! `lib/norma/src/lir/validate.fab`.
 
 use crate::ir::{
     AtomicOp, BlockId, ConvertOp, DataId, FuncId, ImportId, Inst, Op, SlotId, Term, ValId,
 };
 use crate::program::{Function, Program};
-use crate::types::{AlignFact, CallConv, MAX_FAST_RETURNS, MemFlags, Ty};
+use crate::types::{AlignFact, CallConv, MemFlags, Ty};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -67,6 +71,10 @@ pub enum ValidationError {
         func: String,
         block: BlockId,
         align: u32,
+    },
+    InvalidSection {
+        owner: String,
+        section: String,
     },
     DuplicateValueDef {
         func: String,
@@ -167,6 +175,9 @@ impl fmt::Display for ValidationError {
                     "fn `{func}` bb{} has non-power-of-two memory align {align}",
                     block.0
                 )
+            }
+            Self::InvalidSection { owner, section } => {
+                write!(f, "{owner} has invalid linker section name {section:?}")
             }
             Self::DuplicateValueDef { func, val } => {
                 write!(f, "fn `{func}` defines SSA value v{} more than once", val.0)
@@ -269,6 +280,14 @@ pub fn validate(program: &Program) -> Result<ValidatedLir<'_>, Vec<ValidationErr
         if !datas.insert(data.id) {
             errors.push(ValidationError::DuplicateData(data.id));
         }
+        if let Some(section) = &data.section
+            && !is_valid_section_name(section)
+        {
+            errors.push(ValidationError::InvalidSection {
+                owner: format!("data{}", data.id.0),
+                section: section.clone(),
+            });
+        }
     }
 
     for entry in &program.entries {
@@ -291,6 +310,14 @@ pub fn validate(program: &Program) -> Result<ValidatedLir<'_>, Vec<ValidationErr
     }
 }
 
+/// Validate an optional authored linker-section placement name at the canonical boundary.
+///
+/// Section names must be non-empty printable non-whitespace ASCII (`0x21..=0x7E`),
+/// rejecting empty strings, whitespace, NUL, control characters, and non-ASCII bytes.
+fn is_valid_section_name(section: &str) -> bool {
+    !section.is_empty() && section.bytes().all(|b| b.is_ascii_graphic())
+}
+
 fn validate_function(
     func: &Function,
     funcs: &HashMap<FuncId, &Function>,
@@ -298,16 +325,22 @@ fn validate_function(
     datas: &HashSet<DataId>,
     errors: &mut Vec<ValidationError>,
 ) {
-    let ret_limit = match func.sig.cc {
-        CallConv::FaberFast => MAX_FAST_RETURNS,
-        CallConv::PlatformC => 1,
-    };
+    let ret_limit = func.sig.cc.max_returns();
     if func.sig.rets.len() > ret_limit {
         errors.push(ValidationError::TooManyReturns {
             func: func.name.clone(),
             cc: func.sig.cc,
             count: func.sig.rets.len(),
             limit: ret_limit,
+        });
+    }
+
+    if let Some(section) = &func.section
+        && !is_valid_section_name(section)
+    {
+        errors.push(ValidationError::InvalidSection {
+            owner: format!("fn{}", func.id.0),
+            section: section.clone(),
         });
     }
 
@@ -901,10 +934,7 @@ fn validate_inst(
                     detail: format!("indirect callee must be ptr, got {ct}"),
                 });
             }
-            let ret_limit = match sig.cc {
-                CallConv::FaberFast => MAX_FAST_RETURNS,
-                CallConv::PlatformC => 1,
-            };
+            let ret_limit = sig.cc.max_returns();
             if sig.rets.len() > ret_limit {
                 errors.push(ValidationError::TooManyReturns {
                     func: format!("{} (call.indirect)", func.name),

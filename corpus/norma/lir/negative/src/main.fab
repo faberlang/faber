@@ -92,7 +92,7 @@ main {
         assert lir.codec_error_name(err) ≡ "limit-exceeded"
     }
 
-    # 6. All 21 named ValidationErrors.
+    # 6. All 22 named ValidationErrors.
     let string ht ← "#true"
     let string fn_ok ← «(fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))»
     assert has_val_err(«(lir (schema 1) (name "x") (functions § §))»(fn_ok, fn_ok), "duplicate-function")
@@ -107,6 +107,12 @@ main {
     assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (slots (slot s0 local (size 8) (align 8)) (slot s0 local (size 8) (align 8))) (block bb0 (ret)))))», "duplicate-slot")
     assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (slots (slot s0 local (size 8) (align 3))) (block bb0 (ret)))))», "invalid-slot-align")
     assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params ptr) (rets i32)) (block bb0 (params (v0 ptr)) (inst (res (v1 i32)) (load i32 v0 +0 (bytes 3))) (ret v1)))))», "invalid-mem-align")
+    assert has_val_err(«(lir (schema 1) (name "x") (data (obj data0 "a" (align 1) (readonly §) (section "") (bytes 0))))»(ht), "invalid-section")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section ".a b") (block bb0 (ret)))))», "invalid-section")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section " ") (block bb0 (ret)))))», "invalid-section")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section ".a\nb") (block bb0 (ret)))))», "invalid-section")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section ".a\tb") (block bb0 (ret)))))», "invalid-section")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section ".séct") (block bb0 (ret)))))», "invalid-section")
     assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (inst (res (v0 i32)) (const (i32 +0))) (ret v0)))))», "duplicate-value-def")
     assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))», "undefined-value")
     assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (jmp (bb9))))))», "unknown-block")

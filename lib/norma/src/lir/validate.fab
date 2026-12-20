@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 # Structural, SSA, dominance, type, and ABI validation for target-free LIR schema 1.
 #
-# Matches crates/radix-lir/src/validate.rs (all 21 named ValidationErrors,
+# Matches crates/radix-lir/src/validate.rs (all 22 named ValidationErrors,
 # zero Target dependency).
 import from "norma:lir/types"
 import from "norma:lir/ir"
@@ -63,6 +63,10 @@ union ValidationError {
         string func
         int block
         int align
+    },
+    InvalidSection {
+        string owner
+        string section
     },
     DuplicateValueDef {
         string func
@@ -125,6 +129,7 @@ fn error_name(ValidationError err) → string {
         case DuplicateSlot let ?, ? then return "duplicate-slot"
         case InvalidSlotAlign let ?, ?, ? then return "invalid-slot-align"
         case InvalidMemAlign let ?, ?, ? then return "invalid-mem-align"
+        case InvalidSection let ?, ? then return "invalid-section"
         case DuplicateValueDef let ?, ? then return "duplicate-value-def"
         case UndefinedValue let ?, ?, ? then return "undefined-value"
         case UnknownBlock let ?, ?, ? then return "unknown-block"
@@ -152,6 +157,7 @@ fn format_error(ValidationError err) → string {
         case DuplicateSlot let func, slot then return "fn `§` defines duplicate slot s§"(func, slot)
         case InvalidSlotAlign let func, slot, align then return "fn `§` slot s§ has non-power-of-two align §"(func, slot, align)
         case InvalidMemAlign let func, block, align then return "fn `§` bb§ has non-power-of-two memory align §"(func, block, align)
+        case InvalidSection let owner, section then return "§ has invalid linker section name `§`"(owner, section)
         case DuplicateValueDef let func, val then return "fn `§` defines SSA value v§ more than once"(func, val)
         case UndefinedValue let func, block, val then return "fn `§` bb§ uses undefined or non-dominating v§"(func, block, val)
         case UnknownBlock let func, from_bb, target then return "fn `§` bb§ branches to unknown bb§"(func, from_bb, target)
@@ -173,6 +179,21 @@ fn is_power_of_two(int n) → bool {
         if x % 2 ≢ 0 then return false
 
         x ← x / 2
+    }
+
+    return true
+}
+
+# Authored linker-section names must be non-empty printable non-whitespace ASCII (0x21..=0x7E).
+fn is_valid_section_name(string name) → bool {
+    let list<b8> bytes ↤ name
+
+    if bytes.length() ≡ 0 then return false
+
+    for from bytes let raw {
+        let int b ↤ raw ↦ u8
+
+        if b ≺ 33 or b ≻ 126 then return false
     }
 
     return true
@@ -877,6 +898,12 @@ fn validate_function(program.Function func, map<int, program.Function> funcs, ma
         errors.append(variant TooManyReturns { func ← func.name, cc ← func.sig.cc, count ← func.sig.rets.length(), limit ← ret_limit })
     }
 
+    let string ∪ none sec ← func.section
+
+    if sec ≢ null and ¬ is_valid_section_name(sec) {
+        errors.append(variant InvalidSection { owner ← "fn§"(func.id), section ← sec })
+    }
+
     mut map<int, bool> slots ← empty
 
     for from func.slots let s {
@@ -1017,6 +1044,12 @@ fn validate(program.Program prog) → list<ValidationError> {
     for from prog.data let d {
         if datas.has(d.id) {
             errors.append(variant DuplicateData { id ← d.id })
+        }
+
+        let string ∪ none dsec ← d.section
+
+        if dsec ≢ null and ¬ is_valid_section_name(dsec) {
+            errors.append(variant InvalidSection { owner ← "data§"(d.id), section ← dsec })
         }
 
         datas[d.id] ← true

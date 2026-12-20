@@ -167,7 +167,8 @@ impl fmt::Display for Ty {
 
 /// Proven byte alignment on a [`crate::ir::Op::Load`] or [`crate::ir::Op::Store`].
 ///
-/// Backends must never assume alignment stronger than this fact.
+/// Semantic guarantee: backends must never assume alignment stronger than this fact.
+/// [`Self::Bytes`] must be a non-zero power of two (enforced by [`crate::validate`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AlignFact {
     /// Only byte alignment (`1`) is guaranteed; unaligned access must be safe.
@@ -227,10 +228,11 @@ impl MemFlags {
 /// Calling convention for an internal function or external `faber-rt-v1` import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum CallConv {
-    /// Internal Faber host convention; allows 2-value register returns for `⇥` errors.
+    /// Internal Faber convention (consumer implementation choice for physical register
+    /// and stack layout); allows 2-value scalar returns for `⇥` errors.
     FaberFast,
-    /// Platform C ABI (`SysV64`, `AAPCS64`, or `Win64`) for `faber-rt-v1` imports
-    /// and exported entry shims. One register return.
+    /// Authored/external platform C ABI obligation (`SysV64`, `AAPCS64`, or `Win64`) for
+    /// `faber-rt-v1` imports, FFI boundaries, and C-ABI export shims. One return value.
     PlatformC,
 }
 

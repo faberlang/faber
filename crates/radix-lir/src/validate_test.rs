@@ -377,3 +377,246 @@ fn reject_invalid_memory_alignment() {
         }
     }
 }
+
+#[test]
+fn section_name_validation_accepts_authored_and_rejects_invalid() {
+    use crate::program::{DataObject, Program};
+
+    let data_program = |section: Option<&str>| Program {
+        name: "data_section".to_owned(),
+        data: vec![DataObject {
+            id: DataId(0),
+            name: "vec".to_owned(),
+            align: 4,
+            readonly: true,
+            section: section.map(str::to_owned),
+            bytes: vec![0, 0, 0, 0],
+        }],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![],
+    };
+
+    let fn_program = |section: Option<&str>| {
+        let mut p = single_block_program("fn_section", vec![], vec![]);
+        p.functions[0].section = section.map(str::to_owned);
+        p
+    };
+
+    for valid in [
+        None,
+        Some(".isr_vector"),
+        Some(".ramfunc"),
+        Some(".rodata"),
+        Some("__DATA,__const"),
+        Some(".rdata$zzz"),
+    ] {
+        for program in [data_program(valid), fn_program(valid)] {
+            let encoded = to_string_pretty(&program);
+            let decoded = decode(&encoded).expect("codec accepts valid section");
+            assert_eq!(decoded, program);
+            assert!(
+                validate(&decoded).is_ok(),
+                "expected valid section {valid:?} on {}",
+                program.name
+            );
+        }
+    }
+
+    for invalid in ["", " ", "\t", ".a b", ".a\nb", ".a\0b", "\x7f", ".séct"] {
+        let dp = data_program(Some(invalid));
+        let d_encoded = to_string_pretty(&dp);
+        let d_decoded = decode(&d_encoded).expect("codec preserves raw UTF-8 section");
+        assert_eq!(d_decoded, dp);
+        assert_eq!(
+            validate(&d_decoded).expect_err("invalid data section must fail"),
+            vec![ValidationError::InvalidSection {
+                owner: "data0".to_owned(),
+                section: invalid.to_owned(),
+            }],
+            "data section {invalid:?}"
+        );
+
+        let fp = fn_program(Some(invalid));
+        let f_encoded = to_string_pretty(&fp);
+        let f_decoded = decode(&f_encoded).expect("codec preserves raw UTF-8 section");
+        assert_eq!(f_decoded, fp);
+        assert_eq!(
+            validate(&f_decoded).expect_err("invalid fn section must fail"),
+            vec![ValidationError::InvalidSection {
+                owner: "fn0".to_owned(),
+                section: invalid.to_owned(),
+            }],
+            "fn section {invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn call_conv_and_entry_and_import_return_arity_rules() {
+    use crate::program::{Entry, EntryKind, Import};
+
+    let make_fn = |cc: CallConv, rets: Vec<Ty>| Program {
+        name: "cc_fn".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![Entry {
+            name: "exp".to_owned(),
+            func: FuncId(0),
+            kind: EntryKind::Export,
+        }],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "f".to_owned(),
+            sig: Sig {
+                params: vec![],
+                rets: rets.clone(),
+                cc,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: rets
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| Inst {
+                        results: vec![(ValId(i as u32), *ty)],
+                        op: Op::Const(crate::ir::Constant::I32(0)),
+                    })
+                    .collect(),
+                term: Term::Return {
+                    vals: (0..rets.len() as u32).map(ValId).collect(),
+                },
+            }],
+        }],
+    };
+
+    // FaberFast allows 2-value returns on internal and Faber-facing exported functions.
+    assert!(validate(&make_fn(CallConv::FaberFast, vec![Ty::I32, Ty::I32])).is_ok());
+    // FaberFast rejects 3-value returns.
+    let errs = validate(&make_fn(
+        CallConv::FaberFast,
+        vec![Ty::I32, Ty::I32, Ty::I32],
+    ))
+    .expect_err("fast with 3 rets must fail");
+    assert!(errs.iter().any(|e| matches!(
+        e,
+        ValidationError::TooManyReturns {
+            cc: CallConv::FaberFast,
+            count: 3,
+            limit: 2,
+            ..
+        }
+    )));
+    // PlatformC rejects 2-value returns.
+    let errs = validate(&make_fn(CallConv::PlatformC, vec![Ty::I32, Ty::I32]))
+        .expect_err("c with 2 rets must fail");
+    assert!(errs.iter().any(|e| matches!(
+        e,
+        ValidationError::TooManyReturns {
+            cc: CallConv::PlatformC,
+            count: 2,
+            limit: 1,
+            ..
+        }
+    )));
+
+    // Imports allow at most 1 return regardless of cc in schema 1.
+    for cc in [CallConv::PlatformC, CallConv::FaberFast] {
+        let ok_imp = Program {
+            name: "imp_ok".to_owned(),
+            data: vec![],
+            imports: vec![Import {
+                id: ImportId(0),
+                name: "rt_fn".to_owned(),
+                sig: Sig {
+                    params: vec![],
+                    rets: vec![Ty::I32],
+                    cc,
+                },
+            }],
+            entries: vec![],
+            functions: vec![],
+        };
+        assert!(validate(&ok_imp).is_ok(), "import 1 ret with {cc:?}");
+
+        let bad_imp = Program {
+            name: "imp_bad".to_owned(),
+            data: vec![],
+            imports: vec![Import {
+                id: ImportId(0),
+                name: "rt_fn".to_owned(),
+                sig: Sig {
+                    params: vec![],
+                    rets: vec![Ty::I32, Ty::I8],
+                    cc,
+                },
+            }],
+            entries: vec![],
+            functions: vec![],
+        };
+        assert_eq!(
+            validate(&bad_imp).expect_err("import 2 rets must fail"),
+            vec![ValidationError::TooManyReturns {
+                func: "rt_fn".to_owned(),
+                cc,
+                count: 2,
+                limit: 1,
+            }]
+        );
+    }
+
+    // CallIndirect enforces cc.max_returns().
+    let indirect_fn = |cc: CallConv, rets: Vec<Ty>| {
+        single_block_program(
+            "indirect",
+            vec![(ValId(0), Ty::Ptr)],
+            vec![Inst {
+                results: rets
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| (ValId(1 + i as u32), *ty))
+                    .collect(),
+                op: Op::CallIndirect {
+                    callee: ValId(0),
+                    sig: Sig {
+                        params: vec![],
+                        rets,
+                        cc,
+                    },
+                    args: vec![],
+                },
+            }],
+        )
+    };
+    assert!(validate(&indirect_fn(CallConv::FaberFast, vec![Ty::I32, Ty::I8])).is_ok());
+    let errs = validate(&indirect_fn(CallConv::PlatformC, vec![Ty::I32, Ty::I8]))
+        .expect_err("call.indirect c with 2 rets must fail");
+    assert!(errs.iter().any(|e| matches!(
+        e,
+        ValidationError::TooManyReturns {
+            cc: CallConv::PlatformC,
+            count: 2,
+            limit: 1,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn block_hint_is_purely_advisory() {
+    let normal = single_block_program("hinted", vec![(ValId(0), Ty::I32)], vec![]);
+    let mut cold = normal.clone();
+    cold.functions[0].blocks[0].hint = BlockHint::Cold;
+
+    assert!(validate(&normal).is_ok());
+    assert!(validate(&cold).is_ok());
+    let target = Target::aarch64_unknown_linux_gnu();
+    assert_eq!(
+        capability::report(&normal, &target),
+        capability::report(&cold, &target)
+    );
+}

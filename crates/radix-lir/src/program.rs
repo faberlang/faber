@@ -39,7 +39,12 @@ pub struct DataObject {
     pub name: String,
     pub align: u32,
     pub readonly: bool,
-    /// Optional target linker section (e.g., `".rodata"`, `".isr_vector"`).
+    /// Optional **authored** linker-section placement obligation (e.g., `".isr_vector"`).
+    ///
+    /// Canonical lowering leaves this `None`. Compiler-injected optimization or layout
+    /// sections do not belong in canonical LIR. When present, must be non-empty printable
+    /// non-whitespace ASCII (`0x21..=0x7E`); consumers must honor the placement or
+    /// explicitly refuse if unsupported.
     pub section: Option<String>,
     pub bytes: Vec<u8>,
 }
@@ -47,7 +52,9 @@ pub struct DataObject {
 /// External runtime import (`faber-rt-v1`).
 ///
 /// Unlike `radix-mir-clif::abi::RuntimeSymbol`, any required `arena: Ptr` parameter
-/// is already explicit in `sig.params`.
+/// is already explicit in `sig.params`. Canonical lowering always emits
+/// [`crate::types::CallConv::PlatformC`] for external C/runtime imports; schema 1
+/// caps import returns at 1 regardless of `sig.cc`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Import {
     pub id: ImportId,
@@ -98,7 +105,12 @@ pub struct Function {
     pub id: FuncId,
     pub name: String,
     pub sig: Sig,
-    /// Optional target linker section (e.g., `".text.hot"`, `".ramfunc"`).
+    /// Optional **authored** linker-section placement obligation (e.g., `".ramfunc"`).
+    ///
+    /// Canonical lowering leaves this `None`. Compiler-injected ELF optimization sections
+    /// (such as `".text.hot"` or `".text.unlikely"`) do not belong in canonical LIR. When
+    /// present, must be non-empty printable non-whitespace ASCII (`0x21..=0x7E`); consumers
+    /// must honor the placement or explicitly refuse if unsupported.
     pub section: Option<String>,
     pub slots: Vec<StackSlot>,
     pub blocks: Vec<Block>,
@@ -144,6 +156,10 @@ impl EntryKind {
 }
 
 /// Named entry point exported by a [`Program`].
+///
+/// Faber-facing entries (`Main`, `Test`, `Export`) may reference functions using
+/// [`crate::types::CallConv::FaberFast`] (e.g., 2-value `⇥` returns); C-ABI export shims
+/// use [`crate::types::CallConv::PlatformC`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
