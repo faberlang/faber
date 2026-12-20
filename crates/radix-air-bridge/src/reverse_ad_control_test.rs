@@ -98,6 +98,7 @@ fn test_block_vjp_transform() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -228,6 +229,7 @@ fn test_if_vjp_transform() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -379,6 +381,7 @@ fn test_match_vjp_transform() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -536,6 +539,7 @@ fn test_nested_if_vjp_transform() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -646,6 +650,7 @@ fn test_single_arm_if_vjp_transform() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -766,6 +771,7 @@ fn test_match_five_arms_vjp_transform() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -854,6 +860,7 @@ fn test_match_six_arms_rejected() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1008,6 +1015,7 @@ fn test_companion_size_linear() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1176,6 +1184,7 @@ fn air_if_primal(cond: bool, tensor_ty: TypeId, scalar_ty: TypeId) -> AirFunctio
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -1293,6 +1302,7 @@ fn air_match_primal(scrutinee: i64, tensor_ty: TypeId, scalar_ty: TypeId) -> Air
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -1421,6 +1431,7 @@ fn air_nested_if_primal(
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -1882,6 +1893,7 @@ fn ath4_handler_if_primal(cond: bool, tensor_ty: TypeId, scalar_ty: TypeId) -> A
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -2125,6 +2137,7 @@ fn ath4_handler_match_primal(
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

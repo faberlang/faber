@@ -283,6 +283,7 @@ fn rms_norm_vjp_primal() -> (TypeTable, AirFunction) {
         ),
         return_ty: f32_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal)
@@ -384,6 +385,7 @@ fn rope_vjp_primal() -> (TypeTable, AirFunction) {
         ),
         return_ty: f32_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     (types, primal)

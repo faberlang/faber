@@ -76,6 +76,7 @@ fn test_transpose_vjp_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -295,6 +296,7 @@ fn test_reshape_vjp_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -522,6 +524,7 @@ fn test_attention_transpose() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -717,6 +720,7 @@ fn test_softmax_vjp_rank1_oracle_matches_tape() {
             ),
             return_ty: scalar_ty,
             span: make_span(),
+            device: false,
             role: AirOriginRole::Primal,
         };
 
@@ -895,6 +899,7 @@ fn test_softmax_vjp_rank2_oracle_matches_tape() {
             ),
             return_ty: scalar_ty,
             span: make_span(),
+            device: false,
             role: AirOriginRole::Primal,
         };
 
@@ -1091,6 +1096,7 @@ fn test_softmax_vjp_numerical_oracle() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1328,6 +1334,7 @@ fn test_attention_block_oracle() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

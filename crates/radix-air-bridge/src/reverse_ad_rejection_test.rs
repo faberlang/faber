@@ -78,6 +78,7 @@ fn test_transform_rejects_call_in_primal_control_flow() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut names = AirNameAllocator::new();
@@ -130,6 +131,7 @@ fn test_validation_error_span_matches_binding_span() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut names = AirNameAllocator::new();
@@ -201,6 +203,7 @@ fn test_validation_error_issue_strings() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut names = AirNameAllocator::new();
@@ -270,6 +273,7 @@ fn test_broadcast_accepted_with_stage_c() {
         ),
         return_ty: tensor_5,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let mut names = AirNameAllocator::new();
@@ -364,6 +368,7 @@ fn test_broadcast_ad_rank2_partial_admitted() {
         ),
         return_ty: tensor_b,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -514,6 +519,7 @@ fn test_broadcast_ad_mean_add_scalar_gradient_chain() {
         ),
         return_ty: scalar_tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -673,6 +679,7 @@ fn test_broadcast_ad_multi_axis_scalar() {
         ),
         return_ty: tensor_result,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -783,6 +790,7 @@ fn test_broadcast_ad_rank_extension_admitted() {
         ),
         return_ty: tensor_b,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -903,6 +911,7 @@ fn test_broadcast_ad_incompatible_shapes_rejected() {
         ),
         return_ty: tensor_b,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -965,6 +974,7 @@ fn test_transform_rejects_empty_param_list() {
         ),
         return_ty: types.primitive(Primitive::Float),
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1004,6 +1014,7 @@ fn test_transform_rejects_empty_body() {
         body: AirBlock::new(vec![], Some(AirValueId(0)), make_span()),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1089,6 +1100,7 @@ fn make_control_flow_primal(
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

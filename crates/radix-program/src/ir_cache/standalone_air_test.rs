@@ -284,23 +284,17 @@ fn clean_emit_then_repeated_hit_matches_fresh_and_skips_reemit() {
         "fixture should exercise non-empty diagnostic identity round-trip"
     );
 
-    // Confirm standalone output stays distinct from non-standalone portable AIR: standalone
-    // projects records to positional tuples, whereas portable AIR preserves records unprojected.
-    assert!(!second.text.contains("(record "));
-    assert!(second.text.contains("(field-index 0)"));
-    assert!(second.text.contains("(field-index 1)"));
-    let portable_err = radix_module::services::emit_portable_air_document(
+    // Confirm standalone and portable AIR now emit byte-identical canonical AIR,
+    // preserving structural records and field names for downstream consumers to project.
+    let portable = radix_module::services::emit_portable_air_document(
         "loss.fab",
         STANDALONE_RECORD_SOURCE,
         config,
     )
-    .expect_err("non-standalone portable AIR does not run standalone record-to-tuple projection");
-    assert!(
-        portable_err
-            .iter()
-            .any(|line| line.contains("Record(") || line.contains("type variant not admitted")),
-        "{portable_err:?}"
-    );
+    .expect("portable AIR preserves canonical records");
+    assert_eq!(second.text, portable.text);
+    assert!(second.text.contains("(record "), "{}", second.text);
+    assert!(second.text.contains("(field \""), "{}", second.text);
 }
 
 #[cfg(feature = "device")]

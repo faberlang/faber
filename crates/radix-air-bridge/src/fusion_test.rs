@@ -65,6 +65,7 @@ fn make_gelu_primal(tensor_ty: TypeId, scalar_ty: TypeId) -> AirFunction {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -997,6 +998,7 @@ fn test_fusion_r1_intermediate_resolved_in_to_mir() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1112,6 +1114,7 @@ fn test_fusion_transpose_matmul_producer_is_lowered() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let (body, table) = fuse_companion(function.body.clone(), false);

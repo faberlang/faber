@@ -81,6 +81,7 @@ fn make_sum_primal(tensor_ty: TypeId, scalar_ty: TypeId) -> AirFunction {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -192,6 +193,7 @@ fn make_linear_mse_primal(
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -616,6 +618,7 @@ fn test_exp_vjp_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -771,6 +774,7 @@ fn test_log_vjp_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -979,6 +983,7 @@ fn test_composed_log_likelihood_vjp() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1137,6 +1142,7 @@ fn test_sqrt_vjp_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1365,6 +1371,7 @@ fn test_sqrt_vjp_ieee_zero_boundary() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1521,6 +1528,7 @@ fn test_gelu_vjp_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1732,6 +1740,7 @@ fn test_tanh_vjp_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

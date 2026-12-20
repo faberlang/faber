@@ -123,6 +123,7 @@ pub fn make_simple_loss_primal(tensor_ty: TypeId, scalar_ty: TypeId) -> AirFunct
         ),
         return_ty: scalar_ty,
         span: test_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -262,6 +263,7 @@ pub fn make_mvp_primal(tensor_ty: TypeId, scalar_ty: TypeId) -> AirFunction {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -359,6 +361,7 @@ pub fn make_matmul_primal(
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -432,6 +435,7 @@ pub fn masked_scan_combine(scalar_ty: TypeId) -> AirFunction {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -602,6 +606,7 @@ pub fn masked_softmax_driver_primal(
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -684,6 +689,7 @@ pub fn masked_attention_scan_driver_primal(tensor_ty: TypeId, scalar_ty: TypeId)
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }

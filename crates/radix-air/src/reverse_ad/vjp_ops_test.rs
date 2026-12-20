@@ -1001,6 +1001,7 @@ mod missing_ops_numerical {
                     ),
                     return_ty: f64_ty,
                     span: span(),
+                    device: false,
                     role: AirOriginRole::Primal,
                 };
                 ensure_vjp_mask_types(&primal, &mut types);
@@ -1080,6 +1081,7 @@ mod missing_ops_numerical {
                 ),
                 return_ty: f64_ty,
                 span: span(),
+                device: false,
                 role: AirOriginRole::Primal,
             };
             ensure_vjp_mask_types(&primal, &mut types);
@@ -1146,6 +1148,7 @@ mod missing_ops_numerical {
                 ),
                 return_ty: f64_ty,
                 span: span(),
+                device: false,
                 role: AirOriginRole::Primal,
             };
             let errs = transform_reverse_ad(
@@ -1203,6 +1206,7 @@ mod missing_ops_numerical {
                 ),
                 return_ty: dst_ty,
                 span: span(),
+                device: false,
                 role: AirOriginRole::Primal,
             };
             validate_primal(&primal, &types, None, true).expect("scalar fill validates");
@@ -1271,6 +1275,7 @@ mod missing_ops_numerical {
                 ),
                 return_ty: dst_ty,
                 span: span(),
+                device: false,
                 role: AirOriginRole::Primal,
             };
             ensure_broadcast_reduction_types(&primal, &mut types);
@@ -1350,6 +1355,7 @@ mod missing_ops_numerical {
                 ),
                 return_ty: dst_ty,
                 span: span(),
+                device: false,
                 role: AirOriginRole::Primal,
             };
             ensure_broadcast_reduction_types(&primal, &mut types);
@@ -1429,6 +1435,7 @@ mod missing_ops_numerical {
             ),
             return_ty: dst_ty,
             span: span(),
+            device: false,
             role: AirOriginRole::Primal,
         };
         let errs = transform_reverse_ad(
@@ -1507,6 +1514,7 @@ mod missing_ops_numerical {
             body: AirBlock::new(bindings, Some(AirValueId(31)), span()),
             return_ty: dst_ty,
             span: span(),
+            device: false,
             role: AirOriginRole::Primal,
         };
         (types, primal)

@@ -100,6 +100,7 @@ fn lower_companion(rms: bool, shared: bool) {
         },
         return_ty: scalar,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let transpose_types = radix_air::reverse_ad::ensure_matmul_transpose_types(&primal, &mut types);

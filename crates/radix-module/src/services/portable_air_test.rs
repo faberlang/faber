@@ -406,12 +406,79 @@ type Model = record<enc: Weights, step: int>
 fn loss(Model m) → f32 {
     return (m.enc.w + m.enc.b).sum()
 }"#;
-    let doc =
-        super::emit_standalone_air_document("model.fab", source, Config::default().with_dev_locale_root()).unwrap();
-    assert!(doc.text.contains("loss_bwd"));
-    assert!(doc.text.contains("(field-index 1)"));
-    assert!(doc.text.contains("(field-index 0)"));
-    assert!(!doc.text.contains("(record "));
+    let config = Config::default().with_dev_locale_root();
+    let standalone = super::emit_standalone_air_document("model.fab", source, config.clone()).unwrap();
+    let portable = emit_portable_air_document("model.fab", source, config).unwrap();
+    assert_eq!(
+        standalone.text, portable.text,
+        "canonical AIR must be byte-identical across portable and standalone routes"
+    );
+    assert!(standalone.text.contains("loss_bwd"));
+    assert!(standalone.text.contains("(record "), "{}", standalone.text);
+    assert!(standalone.text.contains("(field \"enc\")"), "{}", standalone.text);
+    assert!(standalone.text.contains("(field \"w\")"), "{}", standalone.text);
+    assert!(standalone.text.contains("(field \"b\")"), "{}", standalone.text);
+    assert!(standalone.text.contains("(device false)"), "{}", standalone.text);
+}
+
+#[test]
+fn canonical_air_is_byte_identical_across_portable_and_standalone() {
+    let sources = [
+        (
+            "exact.fab",
+            r#"+++
+locale = "en"
++++
+@ faber { lane = "air" }
+fn decimal() → f32 { let f32 x ← 0.1 + 0.2 return x }
+@ faber { lane = "air" }
+fn symbolic() → f32 { let f32 x ← 2.0 * π return x }
+"#,
+        ),
+        (
+            "norms.fab",
+            r#"+++
+locale = "en"
++++
+@ faber { lane = "air" }
+fn normalize(tf32[3, 4] data, tf32[4] scale) → tf32[3, 4] {
+    return data.rms_norm(axis 1, 1e-5, scale)
+}
+@ faber { lane = "air" }
+fn affine(tf32[3, 4] data, tf32[4] gain, tf32[4] bias) → tf32[3, 4] {
+    return data.layer_norm(axis 1, 1e-5, gain, bias)
+}
+@ faber { lane = "air" }
+fn attn(tf32[2, 2, 3, 4] q, tf32[2, 3, 4] k, tf32[2, 3, 4] v) → tf32[3, 16] {
+    return q.attention<via causal>(k, v, 0.5)
+}
+"#,
+        ),
+        (
+            "record.fab",
+            r#"+++
+locale = "en"
++++
+type Weights = record<w: tf32[2], b: tf32[2]>
+@ faber { lane = "air" }
+fn sum_weights(Weights w) → f32 {
+    return (w.w + w.b).sum()
+}
+"#,
+        ),
+    ];
+    for (name, source) in sources {
+        let config = Config::default().with_dev_locale_root();
+        let portable = emit_portable_air_document(name, source, config.clone())
+            .unwrap_or_else(|e| panic!("{name} portable failed: {e:?}"));
+        let standalone = super::emit_standalone_air_document(name, source, config)
+            .unwrap_or_else(|e| panic!("{name} standalone failed: {e:?}"));
+        assert_eq!(
+            portable.text, standalone.text,
+            "{name}: emit_portable_air_document and emit_standalone_air_document must match byte-for-byte"
+        );
+        assert!(portable.text.contains("(device false)"), "{}", portable.text);
+    }
 }
 
 #[test]

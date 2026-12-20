@@ -85,6 +85,7 @@ fn test_transform_single_binding_add() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -277,6 +278,7 @@ fn test_transform_deeply_nested_5_ops() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -442,6 +444,7 @@ fn test_transform_three_inputs_result_tuple() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -581,6 +584,7 @@ fn test_transform_non_tensor_param_excluded() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -745,6 +749,7 @@ fn test_transform_non_tensor_param_ids_remapped() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -935,6 +940,7 @@ fn test_companion_replay_bindings_precede_vjp_bindings() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1080,6 +1086,7 @@ fn test_transform_skips_dead_binding() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1238,6 +1245,7 @@ fn test_transform_zero_tensor_params() {
         ),
         return_ty: i32_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1302,6 +1310,7 @@ fn test_transform_single_tensor_param() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

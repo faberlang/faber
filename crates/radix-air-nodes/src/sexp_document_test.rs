@@ -221,6 +221,7 @@ fn post_transform_fixture(interner: &mut Interner) -> AirDocument {
         ),
         return_ty: TypeId(3),
         span: span(1, 250),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -262,6 +263,7 @@ fn post_transform_fixture(interner: &mut Interner) -> AirDocument {
         ),
         return_ty: TypeId(0),
         span: span(255, 340),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -324,6 +326,7 @@ fn post_transform_fixture(interner: &mut Interner) -> AirDocument {
         ),
         return_ty: TypeId(0),
         span: span(345, 430),
+        device: false,
         role: AirOriginRole::Lifted {
             closure_span_start: 345,
         },
@@ -972,6 +975,7 @@ fn wrt_order_document(
         body: AirBlock::new(vec![], None, span(1, 4)),
         return_ty: TypeId(0),
         span: span(1, 4),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let program = AirProgram {
@@ -1340,6 +1344,7 @@ fn owned_fn(
         body: AirBlock::new(bindings, result, span(span_at, span_at + 40)),
         return_ty: TypeId(0),
         span: span(span_at, span_at + 50),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -1433,6 +1438,7 @@ fn nested_scan_document(interner: &mut Interner) -> AirDocument {
         ),
         return_ty: TypeId(0),
         span: span(1, 60),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let unary = owned_fn(
@@ -1613,6 +1619,7 @@ fn sexp_document_enforces_fixed_tensor_operand_counts() {
       (source (def 10))
       (origin o0)
       (span 1 50)
+      (device false)
       (params
         (param v0 (source (def 11)) (name "a") (ty t0) (mode owned) (span 2 3))
         (param v1 (source (def 12)) (name "b") (ty t0) (mode owned) (span 4 5))
@@ -1629,6 +1636,7 @@ fn sexp_document_enforces_fixed_tensor_operand_counts() {
       (source (def 200))
       (origin o2)
       (span 60 90)
+      (device false)
       (params
         (param v0 (source (def 201)) (name "acc") (ty t0) (mode owned) (span 61 62))
         (param v1 (source (def 202)) (name "elem") (ty t0) (mode owned) (span 63 64)))
@@ -1878,6 +1886,7 @@ fn call_in_nested_block(
         ),
         return_ty: TypeId(0),
         span: span(1, 60),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let helper_body = if helper_params.is_empty() {
@@ -2052,6 +2061,7 @@ fn nested_match_document(interner: &mut Interner, arms: Vec<AirMatchArm>) -> Air
             ),
             return_ty: TypeId(0),
             span: span(0, 50),
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };

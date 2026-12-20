@@ -14,11 +14,12 @@ This slice: prior work.
 | Width constants (`MIN`/`MAX`/`NAN`/…) | `numeric_width::width_constant` / `WidthConstant` |
 | Host vs kernel float rounding | [`numeric-model.md`](numeric-model.md) (operator ruling 2026-11-21) |
 | Widthless HIR literals | `crates/radix-hir/src/nodes.rs` — `HirLiteral::{FloatText, Infinity, NaN, Float}` |
-| Live AIR literals (today) | `crates/radix-air-nodes/src/nodes.rs` — `AirLiteral::{Int, Float, …}` (machine `f64` only; no widthless atoms yet) |
+| Live AIR literals (today) | `crates/radix-air-nodes/src/nodes.rs` — `AirLiteral::{Int, Float, ExactDec, SymConst, …}` and `AirExpr::Materialize` |
+| Function rounding posture | `crates/radix-air-nodes/src/nodes.rs` — `AirFunction.device: bool`, encoded as `(device true\|false)` in `sexp_functions.rs` |
 
 **Out of scope.** Codec / encode-decode implementation, public-mirror edits, Lean backends, graph/section rules, and frontmatter/tier wiring.
 
-**Status.** Schema-v1 **operator/schema decisions** for later codec freezes. Live `AirLiteral` may still fold to `f64`; the wire contract below is what schema 1 must preserve and round-trip once the codec lands.
+**Status.** Schema-v1 contract reconciled with the live `crates/radix-air-nodes` codec. `AirLiteral::{ExactDec, SymConst}`, `AirExpr::Materialize`, and `AirFunction.device` (`(device true|false)`) are live in schema 1; `(width-const WIDTH MEMBER)` (§2.5) is **deferred** from v1.
 
 ---
 
@@ -144,14 +145,15 @@ Examples matching the epic sketch’s *meaning* (with D2 bit identity):
 
 **NaN endpoints.** Rejected (`RangedOutsideWidth`).
 
-### 2.5 Width constants
+### 2.5 Width constants (deferred in v1)
 
 ```lisp
+;; Deferred — not emitted or decoded in schema 1:
 (width-const WIDTH MEMBER)
 ;; MEMBER ∈ {MIN, MAX, NAN, INFINITY, NEG_INFINITY} where width_constant allows it
 ```
 
-Integer widths yield integer/big-integer constants; float widths yield bit patterns. These are **machine** constants, not `(exact)` / `sym_const`.
+**Deferred from schema 1.** Width-tied constants (`f32.MIN`, `f64.NAN`, `i64.MAX`, … from `numeric_width::width_constant`) are lowered to concrete machine integer or float bit-pattern literals (`(int N)` / `(float (bits #x…))`) in v1 rather than carrying a separate `(width-const …)` wire form. A future schema revision may introduce this form if symbolic width-constant retention is required.
 
 ---
 
@@ -227,8 +229,8 @@ Authoritative language rule: [`numeric-model.md`](numeric-model.md) (“Float mo
 
 | Context | How floats round | AIR signal |
 | --- | --- | --- |
-| **Host** (`device false`) | Expressions compute in `f64` and round **once at the store** (bindings, fields, elements, args, returns). Literal-only folds stay exact until that store. | Function `(device false)`. Widthless `(exact)` trees plus `(materialize …)` are the wire spelling of “round at store”. |
-| **Kernel / device** (`device true`) | Every printer/device (including `--device cpu`) rounds **per operation** at the declared width. FMA / reduction reordering allowed at default tier; `--deterministic` pins both. | Function `(device true)`. Materialize and machine arithmetic both round at the op width; tolerance judging stays on the execution side, not the wire. |
+| **Host** (`device false`) | Expressions compute in `f64` and round **once at the store** (bindings, fields, elements, args, returns). Literal-only folds stay exact until that store. | `AirFunction.device == false`, encoded as required `(device false)` on `(fn fN …)`. Widthless `(exact)` trees plus `(materialize …)` are the wire spelling of “round at store”. |
+| **Kernel / device** (`device true`) | Every printer/device (including `--device cpu`) rounds **per operation** at the declared width. FMA / reduction reordering allowed at default tier; `--deterministic` pins both. | `AirFunction.device == true`, encoded as required `(device true)` on `(fn fN …)`. Materialize and machine arithmetic both round at the op width; tolerance judging stays on the execution side, not the wire. |
 
 Comparisons are not stores on the host: both sides compare as exact `f64` before a narrowing store. Kernel float widening that would yield `f64` still requires an explicit conversion in source; the wire preserves the converted form.
 

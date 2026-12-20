@@ -1040,6 +1040,7 @@ fn partial_record_plan_forwards_frozen_leaf() {
                 ),
                 return_ty: original.params[2].ty.semantic_id(),
                 span,
+                device: false,
                 role: AirOriginRole::Primal,
             };
             let generated = transform_reverse_ad_selected(

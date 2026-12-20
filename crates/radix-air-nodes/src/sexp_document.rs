@@ -428,6 +428,12 @@ fn validate_type_handles(doc: &AirDocument) -> Result<(), DocumentCodecError> {
                     reject_exact_slot(doc, target, "tuple member")?;
                 }
             }
+            AirType::Record(fields) => {
+                for (_, target) in fields {
+                    require_prior_type(*target, type_count, index, "record field type")?;
+                    reject_exact_slot(doc, *target, "record field")?;
+                }
+            }
             _ => {}
         }
     }

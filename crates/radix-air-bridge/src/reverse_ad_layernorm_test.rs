@@ -62,6 +62,7 @@ fn test_layernorm_vjp_no_affine_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -262,6 +263,7 @@ fn test_layernorm_vjp_with_affine_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -445,6 +447,7 @@ fn test_layernorm_vjp_rank1_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -571,6 +574,7 @@ fn test_layernorm_vjp_beta_only_oracle_matches_tape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -767,6 +771,7 @@ fn test_layernorm_companion_execution_no_affine() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -913,6 +918,7 @@ fn test_layernorm_companion_execution_with_affine() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

@@ -107,6 +107,7 @@ fn saved_pair_emits_forward_saved_and_backward_without_replaying_forward_exp() {
         ),
         return_ty: t_ty,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -312,6 +313,7 @@ fn wrt_pruning_excludes_saves_needed_only_by_dead_gradients() {
         ),
         return_ty: t_ty,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -385,6 +387,7 @@ fn saved_callee_inside_a_plain_companion_is_refused_by_name() {
         ),
         return_ty: t_ty,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -497,6 +500,7 @@ fn saved_callee_preserves_call_origin() {
         ),
         return_ty: t_ty,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

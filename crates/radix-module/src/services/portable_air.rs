@@ -14,7 +14,7 @@ use radix_types::TypeId;
 use radix_types::scaled_contraction::ScaledContraction;
 
 use crate::air::sexp::{
-    AirType, SCHEMA_VERSION, document_from_program, encode_document, project_types, validate_document,
+    AirType, SCHEMA_VERSION, document_from_program, encode_document, project_types_with_names, validate_document,
 };
 use crate::air::{AirBinding, AirBlock, AirExpr, AirFunction, AirMatchArm, AirProgram, AirUnOp, AirValueId};
 use crate::driver::{
@@ -279,7 +279,11 @@ fn encode_air_payload(
     // same materialized numeric types as executable lowering.
     // This session is local to portable emission and does not alter live MIR.
     let mut config = config.with_target(crate::codegen::Target::MirStepper);
-    config.keep_authored_constants = !standalone;
+    // Canonical AIR always retains authored exact expressions regardless of
+    // consumer; downstream emitters (e.g. StableHLO) materialize at their own
+    // boundary so `emit --target air` and `emit --target stablehlo` emit
+    // byte-identical canonical AIR for fixed source and options.
+    config.keep_authored_constants = true;
     let session = Session::new(config);
     let prepared = match crate::program::prepare_program_module_for_name(&source_file.name, raw_source, &session) {
         Ok(prepared) => prepared,
@@ -318,14 +322,13 @@ fn encode_air_payload(
 
     let mut program = prepared_air.merged_program();
     let companions = prepared_air.companion_links;
-    if standalone {
-        standalone_air::project(&mut program, &mut analysis.types, &analysis.interner)
-            .map_err(|message| vec![format!("error: {message}")])?;
+    if standalone && program.functions.is_empty() {
+        return Err(vec!["error: standalone AIR requires a concrete function".to_owned()]);
     }
     let dense_ids = collect_dense_type_ids(&program, &analysis.types);
     remap_program_types(&mut program, &dense_ids)
         .map_err(|error| vec![format!("error: AIR type remap failed: {error}")])?;
-    let mut air_types = project_types(&analysis.types, &dense_ids).map_err(|error| {
+    let mut air_types = project_types_with_names(&analysis.types, &dense_ids, &analysis.interner).map_err(|error| {
         let message = format!("AIR type projection failed: {error}");
         if standalone {
             let issue = crate::codegen::not_yet(message, "air_unsupported_type");
@@ -335,13 +338,11 @@ fn encode_air_payload(
             vec![format!("error: {message}")]
         }
     })?;
-    if !standalone {
-        let exact_ty =
-            TypeId(u32::try_from(air_types.len()).map_err(|_| vec!["error: AIR type table exceeds u32".to_string()])?);
-        air_types.push(AirType::Exact);
-        for function in &mut program.functions {
-            project_exact_block(&mut function.body, &mut FxHashSet::default(), exact_ty);
-        }
+    let exact_ty =
+        TypeId(u32::try_from(air_types.len()).map_err(|_| vec!["error: AIR type table exceeds u32".to_string()])?);
+    air_types.push(AirType::Exact);
+    for function in &mut program.functions {
+        project_exact_block(&mut function.body, &mut FxHashSet::default(), exact_ty);
     }
     let doc = document_from_program(program, air_types, companions)
         .map_err(|error| vec![format!("error: AIR document assembly failed: {error}")])?;
@@ -393,7 +394,7 @@ fn collect_dense_type_ids(program: &AirProgram, types: &crate::semantic::TypeTab
     }
     let mut stack: Vec<TypeId> = needed.iter().copied().collect();
     while let Some(id) = stack.pop() {
-        match types.get(id) {
+        match peel_type(types, id) {
             Type::Tensor(element, _)
             | Type::Vector(element, _)
             | Type::Matrix(element, _)
@@ -404,6 +405,13 @@ fn collect_dense_type_ids(program: &AirProgram, types: &crate::semantic::TypeTab
             }
             Type::Tuple(members) => {
                 for member in members {
+                    if needed.insert(*member) {
+                        stack.push(*member);
+                    }
+                }
+            }
+            Type::Record(fields) => {
+                for member in fields.values() {
                     if needed.insert(*member) {
                         stack.push(*member);
                     }
@@ -423,7 +431,7 @@ fn collect_dense_type_ids(program: &AirProgram, types: &crate::semantic::TypeTab
             .collect();
         candidates.sort_by_key(|id| id.0);
         for id in candidates {
-            let ready = match types.get(id) {
+            let ready = match peel_type(types, id) {
                 Type::Tensor(element, _)
                 | Type::Vector(element, _)
                 | Type::Matrix(element, _)
@@ -434,6 +442,10 @@ fn collect_dense_type_ids(program: &AirProgram, types: &crate::semantic::TypeTab
                 }
                 Type::Tuple(members) => members
                     .iter()
+                    .filter(|member| needed.contains(member))
+                    .all(|member| placed.contains(member)),
+                Type::Record(fields) => fields
+                    .values()
                     .filter(|member| needed.contains(member))
                     .all(|member| placed.contains(member)),
                 _ => true,
@@ -577,6 +589,15 @@ fn remap_expr_types(expr: &mut AirExpr, map: &FxHashMap<TypeId, TypeId>) {
             }
         }
         _ => {}
+    }
+}
+
+fn peel_type(types: &crate::semantic::TypeTable, mut id: TypeId) -> &Type {
+    loop {
+        match types.get(id) {
+            Type::Alias(_, inner) | Type::Ref(_, inner) => id = *inner,
+            other => return other,
+        }
     }
 }
 

@@ -7,6 +7,7 @@
 //! tensor dimensions, and type references.
 
 use handroll::sexp::Sexp;
+use radix_lexer::Interner;
 use radix_types::{
     FloatPolicy, IndexExpr, IntPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable,
     numeric_width::{resolve_ranged_float, resolve_ranged_int},
@@ -49,6 +50,9 @@ pub enum AirType {
     },
     /// Product of prior table handles (`(tuple tA tB …)`); empty `(tuple)` is unit.
     Tuple(Vec<u32>),
+    /// Structural record of named prior table handles (`(record ("a" tA) …)`),
+    /// sorted by ascending UTF-8 field name for deterministic wire output.
+    Record(Vec<(String, u32)>),
 }
 
 /// Element of a tensor type payload: inline width/bool or a types-table handle.
@@ -207,7 +211,24 @@ pub fn decode_types(body: &[Sexp]) -> Result<Vec<AirType>, TypeCodecError> {
 pub fn project_types(types: &TypeTable, ids: &[TypeId]) -> Result<Vec<AirType>, TypeCodecError> {
     let mut out = Vec::with_capacity(ids.len());
     for (index, &id) in ids.iter().enumerate() {
-        out.push(project_type(types, id, &ids[..index])?);
+        out.push(project_type(types, id, &ids[..index], None)?);
+    }
+    Ok(out)
+}
+
+/// Project live [`TypeTable`] rows into schema-1 wire forms, resolving record
+/// field names through `interner`.
+///
+/// # Errors
+/// Returns [`TypeCodecError::UnsupportedType`] for types outside the v1 subset.
+pub fn project_types_with_names(
+    types: &TypeTable,
+    ids: &[TypeId],
+    interner: &Interner,
+) -> Result<Vec<AirType>, TypeCodecError> {
+    let mut out = Vec::with_capacity(ids.len());
+    for (index, &id) in ids.iter().enumerate() {
+        out.push(project_type(types, id, &ids[..index], Some(interner))?);
     }
     Ok(out)
 }
@@ -325,6 +346,16 @@ fn encode_type(ty: &AirType) -> Result<Sexp, TypeCodecError> {
             }
             Sexp::List(parts)
         }
+        AirType::Record(fields) => {
+            let mut sorted = fields.clone();
+            sorted.sort_by(|(a, _), (b, _)| a.cmp(b));
+            let mut parts = Vec::with_capacity(1 + sorted.len());
+            parts.push(Sexp::Symbol("record".into()));
+            for (name, member) in sorted {
+                parts.push(Sexp::List(vec![Sexp::Str(name), encode_handle(member)]));
+            }
+            Sexp::List(parts)
+        }
     })
 }
 
@@ -410,6 +441,26 @@ fn decode_type(value: &Sexp) -> Result<AirType, TypeCodecError> {
                 members.push(decode_handle(member)?);
             }
             Ok(AirType::Tuple(members))
+        }
+        "record" => {
+            let mut fields = Vec::with_capacity(parts.len().saturating_sub(1));
+            let mut seen = handroll::FxHashSet::default();
+            for field in &parts[1..] {
+                let Sexp::List(pair) = field else {
+                    return Err(malformed("record field must be (\"name\" tN)"));
+                };
+                match pair.as_slice() {
+                    [Sexp::Str(name), ty] => {
+                        if !seen.insert(name.clone()) {
+                            return Err(malformed(format!("duplicate record field {name}")));
+                        }
+                        fields.push((name.clone(), decode_handle(ty)?));
+                    }
+                    _ => return Err(malformed("record field must be (\"name\" tN)")),
+                }
+            }
+            fields.sort_by(|(a, _), (b, _)| a.cmp(b));
+            Ok(AirType::Record(fields))
         }
         // Plain width form: `(f64)`, `(i64)`, …
         marker if parts.len() == 1 => {
@@ -630,8 +681,10 @@ fn project_type(
     types: &TypeTable,
     id: TypeId,
     table: &[TypeId],
+    interner: Option<&Interner>,
 ) -> Result<AirType, TypeCodecError> {
     match types.get(id) {
+        Type::Alias(_, inner) | Type::Ref(_, inner) => project_type(types, *inner, table, interner),
         Type::Primitive(Primitive::Bool) => Ok(AirType::Bool),
         Type::Primitive(Primitive::Int) => Ok(AirType::Width(NumericWidth::I64)),
         Type::Primitive(Primitive::Float) => Ok(AirType::Width(NumericWidth::F64)),
@@ -708,6 +761,24 @@ fn project_type(
                 handles.push(index);
             }
             Ok(AirType::Tuple(handles))
+        }
+        Type::Record(fields) => {
+            let Some(interner) = interner else {
+                return Err(unsupported(
+                    "record type projection requires a symbol interner",
+                ));
+            };
+            let mut entries = Vec::with_capacity(fields.len());
+            for (name, member) in fields {
+                let Some(index) = table.iter().position(|id| *id == *member) else {
+                    return Err(unsupported("record field missing from dense types table"));
+                };
+                let index =
+                    u32::try_from(index).map_err(|_| unsupported("record handle overflow"))?;
+                entries.push((interner.resolve(*name).to_owned(), index));
+            }
+            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            Ok(AirType::Record(entries))
         }
         other => Err(unsupported(format!(
             "type variant not admitted on AIR wire: {other:?}"
@@ -868,6 +939,9 @@ fn materialize_type(
             }
             Ok(types.tuple(live))
         }
+        AirType::Record(_) => Err(unsupported(
+            "materializing record types requires a symbol interner",
+        )),
     }
 }
 

@@ -442,6 +442,7 @@ fn special_vjp_primal(
         body: AirBlock::new(bindings, Some(loss), test_span()),
         return_ty,
         span: test_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     let selected_inputs: &'static [AirCompanionSelectedInput] = match kind {

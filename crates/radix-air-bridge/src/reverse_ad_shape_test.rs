@@ -102,6 +102,7 @@ fn make_mean_primal(tensor_ty: TypeId, scalar_ty: TypeId) -> AirFunction {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -347,6 +348,7 @@ fn make_binary_op_primal(op: AirTensorOp, tensor_ty: TypeId, scalar_ty: TypeId) 
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -393,6 +395,7 @@ fn make_unary_op_primal(op: AirTensorOp, tensor_ty: TypeId, scalar_ty: TypeId) -
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -618,6 +621,7 @@ fn make_matmul_shape_primal(
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -698,6 +702,7 @@ fn make_sum_shape_primal(tensor_ty: TypeId, scalar_ty: TypeId) -> AirFunction {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     }
 }
@@ -1300,6 +1305,7 @@ fn test_rank_extension_bias_add_fd_8_vs_2x8() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1462,6 +1468,7 @@ fn test_partial_broadcast_bias_add_fd_3x1_vs_3x4() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -1897,6 +1904,7 @@ fn test_symbolic_broadcast_r1_rc_fd() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2088,6 +2096,7 @@ fn test_symbolic_transpose_rc() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2160,6 +2169,7 @@ fn test_symbolic_softmax_param_rank2() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2250,6 +2260,7 @@ fn test_softmax_rejects_unspecified_shape() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2305,6 +2316,7 @@ fn test_softmax_rejects_infer_shape() {
         ),
         return_ty: tensor_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2386,6 +2398,7 @@ fn test_symbolic_layernorm_axis_size() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2504,6 +2517,7 @@ fn test_symbolic_layernorm_rank1_numeric() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 
@@ -2627,6 +2641,7 @@ fn test_symbolic_entropy_axis_size() {
         ),
         return_ty: scalar_ty,
         span: make_span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
 

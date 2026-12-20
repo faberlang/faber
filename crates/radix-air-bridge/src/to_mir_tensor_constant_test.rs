@@ -58,6 +58,7 @@ fn tensor_constant_fixture(
         body: AirBlock::new(bindings, Some(result), span),
         return_ty: tensor_ty,
         span,
+        device: false,
         role: AirOriginRole::Primal,
     };
     (
@@ -205,6 +206,7 @@ fn tensor_tanh_lowers_to_declared_width_math() {
             ),
             return_ty: tensor,
             span,
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };

@@ -88,6 +88,7 @@ fn sexp_functions_round_trip_signature_modes_and_anonymous_param() {
             ),
             return_ty: TypeId(1),
             span: span(1, 100),
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };
@@ -242,6 +243,7 @@ fn sexp_functions_round_trip_block_if_match_patterns_and_results() {
             ),
             return_ty: TypeId(1),
             span: span(1, 200),
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };
@@ -296,6 +298,7 @@ fn sexp_functions_preserves_binding_order_and_origin_roles() {
             ),
             return_ty: TypeId(1),
             span: span(1, 50),
+            device: false,
             role: AirOriginRole::Lifted {
                 closure_span_start: 1,
             },
@@ -371,6 +374,7 @@ fn sexp_functions_rejects_out_of_scope_value_and_unknown_callee() {
             ),
             return_ty: TypeId(1),
             span: span(1, 50),
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };
@@ -401,6 +405,7 @@ fn sexp_functions_rejects_out_of_scope_value_and_unknown_callee() {
             ),
             return_ty: TypeId(1),
             span: span(1, 30),
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };
@@ -435,6 +440,7 @@ fn sexp_functions_accepts_in_scope_call_to_known_source() {
                 ),
                 return_ty: TypeId(1),
                 span: span(1, 30),
+                device: false,
                 role: AirOriginRole::Primal,
             },
             AirFunction {
@@ -458,6 +464,7 @@ fn sexp_functions_accepts_in_scope_call_to_known_source() {
                 ),
                 return_ty: TypeId(1),
                 span: span(31, 60),
+                device: false,
                 role: AirOriginRole::Primal,
             },
         ],
@@ -492,6 +499,10 @@ fn sexp_functions_rejects_handle_gap_and_unknown_mode() {
             Sexp::Uint(1),
             Sexp::Uint(2),
         ]),
+        Sexp::List(vec![
+            Sexp::Symbol("device".into()),
+            Sexp::Symbol("false".into()),
+        ]),
         Sexp::List(vec![Sexp::Symbol("params".into())]),
         Sexp::List(vec![Sexp::Symbol("ret".into()), Sexp::Symbol("t0".into())]),
         Sexp::List(vec![
@@ -520,6 +531,7 @@ fn sexp_functions_rejects_handle_gap_and_unknown_mode() {
   (source (def 1))
   (origin o0)
   (span 1 2)
+  (device false)
   (params
     (param v0
       (source (def 2))
@@ -555,6 +567,7 @@ fn sexp_functions_compose_into_document_section() {
             body: AirBlock::new(vec![], Some(AirValueId(0)), span(4, 5)),
             return_ty: TypeId(0),
             span: span(1, 6),
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };
@@ -565,9 +578,71 @@ fn sexp_functions_compose_into_document_section() {
     let companions: [Sexp; 0] = [];
     let document = assemble_document([&types, &origin_body, &function_body, &companions]);
     let text = document.to_string_pretty();
+    assert!(text.contains("(device false)"), "{text}");
     let sections = parse_document_sections(&text).unwrap();
     assert_eq!(DOCUMENT_SECTIONS[2], "functions");
     let decoded_origins = decode_origins(&sections[1]).unwrap();
     let decoded_fns = decode_functions(&sections[2], &decoded_origins, &mut interner).unwrap();
     assert_eq!(decoded_fns, program.functions);
+}
+
+#[test]
+fn sexp_functions_round_trip_and_validate_device_posture() {
+    let mut interner = Interner::new();
+    let mut make_fn = |id, source, device| AirFunction {
+        id: AirFunctionId(id),
+        source: DefId(source),
+        name: interner.intern(if device { "kernel_fn" } else { "host_fn" }),
+        params: vec![],
+        body: AirBlock::new(vec![], None, span(10, 20)),
+        return_ty: TypeId(0),
+        span: span(1, 20),
+        device,
+        role: AirOriginRole::Primal,
+    };
+    let program = AirProgram {
+        functions: vec![make_fn(0, 10, false), make_fn(1, 11, true)],
+    };
+    let origins = collect_origins(&program).unwrap();
+    let encoded = encode_functions(&program.functions, &origins, &interner).unwrap();
+    let rendered = encoded
+        .iter()
+        .map(Sexp::to_string_pretty)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("(device false)"), "{rendered}");
+    assert!(rendered.contains("(device true)"), "{rendered}");
+
+    let decoded = decode_functions(&encoded, &origins, &mut interner).unwrap();
+    assert_eq!(decoded, program.functions);
+    assert!(!decoded[0].device);
+    assert!(decoded[1].device);
+
+    for bad_device in [
+        "",
+        "(device maybe)",
+        "(device 1)",
+        "(device true) (device false)",
+    ] {
+        let source = format!(
+            "\
+(fn f0
+  (name \"host_fn\")
+  (source (def 10))
+  (origin o0)
+  (span 1 20)
+  {bad_device}
+  (params)
+  (ret t0)
+  (body (block (span 10 20))))"
+        );
+        let parsed = handroll::sexp::parse(&source).unwrap();
+        assert!(
+            matches!(
+                decode_functions(&[parsed], &origins, &mut interner),
+                Err(FunctionCodecError::Malformed { .. })
+            ),
+            "expected malformed error for {bad_device:?}"
+        );
+    }
 }

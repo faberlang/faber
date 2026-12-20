@@ -146,6 +146,7 @@ fn routed_contraction_dynamic_operands_and_refusals() {
             ),
             return_ty: result,
             span,
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };

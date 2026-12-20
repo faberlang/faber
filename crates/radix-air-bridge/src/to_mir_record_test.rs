@@ -67,6 +67,7 @@ fn air_record_lowers_to_valid_mir_record_aggregate() {
             ),
             return_ty: record_ty,
             span,
+            device: false,
             role: AirOriginRole::Primal,
         }],
     };
