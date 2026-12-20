@@ -58,6 +58,7 @@ pub const HOST_MIR_PROFILE_PLAIN_HOST: &str = "plain-host";
 pub const HOST_MIR_DISPLAY_NAME: &str = "__faber_host_mir_v2__";
 
 const HOST_MIR_KEY_DOMAIN_V2: &[u8] = b"faber.ir-cache.host-mir.v2\0";
+const HOST_MIR_PAYLOAD_FORMAT_TAG: &str = "fbhm-v1";
 const HOST_MIR_POLICY_DOMAIN_V2: &[u8] = b"faber.ir-cache.host-mir.policy.v2\0";
 const HOST_MIR_IMPORTS_DOMAIN_V1: &[u8] = b"faber.ir-cache.host-mir.imports.v1\0";
 #[cfg(feature = "package-mir")]
@@ -568,6 +569,10 @@ impl HostMirCacheKey {
             inputs.policy.mir_schema_version.to_string(),
         );
         semantic_options.insert(
+            "host_mir.payload_format".to_owned(),
+            HOST_MIR_PAYLOAD_FORMAT_TAG.to_owned(),
+        );
+        semantic_options.insert(
             "host_mir.profile_id".to_owned(),
             inputs.policy.profile_id.clone(),
         );
@@ -632,6 +637,7 @@ impl HostMirCacheKey {
         let mut hasher = handroll::Sha256::new();
         hasher.update(HOST_MIR_KEY_DOMAIN_V2);
         hasher.update(&inputs.cache_schema_version.to_be_bytes());
+        hash_len_prefixed_str(&mut hasher, HOST_MIR_PAYLOAD_FORMAT_TAG);
         inputs.module.hash_into(&mut hasher);
         hash_len_prefixed_str(&mut hasher, inputs.source_digest.as_str());
         hash_len_prefixed_str(&mut hasher, inputs.validated_hir_digest.as_str());
@@ -798,6 +804,22 @@ impl fmt::Display for HostMirMissReason {
 pub enum HostMirLookupOutcome {
     /// Verified, revalidated host MIR payload matched the exact key and profile.
     Hit(HostMirCachedArtifact),
+    /// Lookup failed closed; caller must recompute cleanly.
+    Miss(HostMirMissReason),
+}
+
+/// Outcome of [`HostMirCache::lookup_decoded`].
+#[derive(Debug)]
+pub enum HostMirDecodedLookupOutcome<T> {
+    /// Verified, single-pass decoded host MIR payload matched the exact key and profile.
+    Hit {
+        /// Derived cache key that matched the stored record.
+        key: HostMirCacheKey,
+        /// Verified payload digest and byte length from [`super::BlobStore`].
+        payload_digest: PayloadDigest,
+        /// Decoded and validated payload returned directly from the single decode pass.
+        value: T,
+    },
     /// Lookup failed closed; caller must recompute cleanly.
     Miss(HostMirMissReason),
 }
@@ -982,6 +1004,37 @@ impl HostMirCache {
         self.lookup_with_key(&key, validator)
     }
 
+    /// Look up, verify, and decode a cached plain-host MIR payload in a single pass.
+    ///
+    /// Returns [`HostMirDecodedLookupOutcome::Miss`] on absent entries, key/profile mismatches,
+    /// truncated/corrupted blobs, or decode/validation failures without discarding or reparsing
+    /// the decoded value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostMirCacheError::InvalidKey`] if `inputs` fail validation or
+    /// [`HostMirCacheError::Maintenance`] on strict-mode/unrecoverable storage errors.
+    pub fn lookup_decoded<T>(
+        &self,
+        inputs: &HostMirCacheKeyInputs,
+        decode: impl FnOnce(&[u8]) -> Result<T, String>,
+    ) -> Result<HostMirDecodedLookupOutcome<T>, HostMirCacheError> {
+        let key = HostMirCacheKey::derive(inputs)?;
+        match self.read_matching_artifact(&key)? {
+            Ok((payload_digest, bytes)) => match decode(&bytes) {
+                Ok(value) => Ok(HostMirDecodedLookupOutcome::Hit {
+                    key,
+                    payload_digest,
+                    value,
+                }),
+                Err(detail) => Ok(HostMirDecodedLookupOutcome::Miss(
+                    HostMirMissReason::InvalidPayload { detail },
+                )),
+            },
+            Err(reason) => Ok(HostMirDecodedLookupOutcome::Miss(reason)),
+        }
+    }
+
     /// Validate `payload` and atomically publish it under the derived host MIR key.
     ///
     /// # Errors
@@ -997,6 +1050,22 @@ impl HostMirCache {
     ) -> Result<HostMirPublishOutcome, HostMirCacheError> {
         let key = HostMirCacheKey::derive(inputs)?;
         validator(payload).map_err(|detail| HostMirCacheError::InvalidPayload { detail })?;
+        self.publish_validated_with_key(&key, payload, encoding)
+    }
+
+    /// Atomically publish an already-validated payload produced in memory from a proof token
+    /// (such as [`radix_mir::ValidatedMir`]) without re-decoding its own encoded output.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostMirCacheError`] if `inputs` are invalid or strict-mode storage fails.
+    pub(crate) fn publish_prevalidated(
+        &self,
+        inputs: &HostMirCacheKeyInputs,
+        payload: &[u8],
+        encoding: PayloadEncoding,
+    ) -> Result<HostMirPublishOutcome, HostMirCacheError> {
+        let key = HostMirCacheKey::derive(inputs)?;
         self.publish_validated_with_key(&key, payload, encoding)
     }
 
@@ -1069,38 +1138,31 @@ impl HostMirCache {
         self.lookup_or_compute(inputs, encoding, validator, compute)
     }
 
-    fn lookup_with_key(
+    fn read_matching_artifact(
         &self,
         key: &HostMirCacheKey,
-        validator: impl FnOnce(&[u8]) -> Result<(), String>,
-    ) -> Result<HostMirLookupOutcome, HostMirCacheError> {
+    ) -> Result<Result<(PayloadDigest, Vec<u8>), HostMirMissReason>, HostMirCacheError> {
         let pinned = match self.cache.open_pinned_generation_outcome()? {
             CacheOpOutcome::Degraded(CacheDegradationReason::Bypassed) => {
-                return Ok(HostMirLookupOutcome::Miss(HostMirMissReason::Bypassed));
+                return Ok(Err(HostMirMissReason::Bypassed));
             }
             CacheOpOutcome::Degraded(reason) => {
-                return Ok(HostMirLookupOutcome::Miss(HostMirMissReason::Degraded {
-                    reason,
-                }));
+                return Ok(Err(HostMirMissReason::Degraded { reason }));
             }
             CacheOpOutcome::Completed(GenerationOpenOutcome::Miss(
                 GenerationMissReason::NoHead,
             )) => {
-                return Ok(HostMirLookupOutcome::Miss(HostMirMissReason::NoGeneration));
+                return Ok(Err(HostMirMissReason::NoGeneration));
             }
             CacheOpOutcome::Completed(GenerationOpenOutcome::Miss(
                 GenerationMissReason::InvalidBlob { reason, .. },
             )) => {
-                return Ok(HostMirLookupOutcome::Miss(HostMirMissReason::InvalidBlob {
-                    reason,
-                }));
+                return Ok(Err(HostMirMissReason::InvalidBlob { reason }));
             }
             CacheOpOutcome::Completed(GenerationOpenOutcome::Miss(reason)) => {
-                return Ok(HostMirLookupOutcome::Miss(
-                    HostMirMissReason::InvalidPayload {
-                        detail: reason.to_string(),
-                    },
-                ));
+                return Ok(Err(HostMirMissReason::InvalidPayload {
+                    detail: reason.to_string(),
+                }));
             }
             CacheOpOutcome::Completed(GenerationOpenOutcome::Pinned(pinned)) => pinned,
         };
@@ -1110,13 +1172,13 @@ impl HostMirCache {
                 && record.tier == ArtifactTier::Mir
                 && record.profile == key.tier_profile
         }) else {
-            return Ok(HostMirLookupOutcome::Miss(HostMirMissReason::EntryNotFound));
+            return Ok(Err(HostMirMissReason::EntryNotFound));
         };
 
         if record.derivation_key != key.derivation_key
             || record.metadata_digest.as_ref() != Some(&key.cache_key)
         {
-            return Ok(HostMirLookupOutcome::Miss(HostMirMissReason::KeyMismatch {
+            return Ok(Err(HostMirMissReason::KeyMismatch {
                 expected: key.cache_key.clone(),
                 found_derivation: record.derivation_key.clone(),
             }));
@@ -1125,9 +1187,7 @@ impl HostMirCache {
         let bytes = match pinned.read_artifact(record) {
             Ok(BlobReadOutcome::Hit(bytes)) => bytes,
             Ok(BlobReadOutcome::Miss(reason)) => {
-                return Ok(HostMirLookupOutcome::Miss(HostMirMissReason::InvalidBlob {
-                    reason,
-                }));
+                return Ok(Err(HostMirMissReason::InvalidBlob { reason }));
             }
             Err(error) => match classify_read_artifact_error(
                 self.cache.fault_policy(),
@@ -1135,12 +1195,23 @@ impl HostMirCache {
                 error,
             ) {
                 Ok(reason) => {
-                    return Ok(HostMirLookupOutcome::Miss(HostMirMissReason::Degraded {
-                        reason,
-                    }));
+                    return Ok(Err(HostMirMissReason::Degraded { reason }));
                 }
                 Err(maintenance) => return Err(HostMirCacheError::Maintenance(maintenance)),
             },
+        };
+
+        Ok(Ok((record.payload_digest.clone(), bytes)))
+    }
+
+    fn lookup_with_key(
+        &self,
+        key: &HostMirCacheKey,
+        validator: impl FnOnce(&[u8]) -> Result<(), String>,
+    ) -> Result<HostMirLookupOutcome, HostMirCacheError> {
+        let (payload_digest, bytes) = match self.read_matching_artifact(key)? {
+            Ok(pair) => pair,
+            Err(reason) => return Ok(HostMirLookupOutcome::Miss(reason)),
         };
 
         if let Err(detail) = validator(&bytes) {
@@ -1151,7 +1222,7 @@ impl HostMirCache {
 
         Ok(HostMirLookupOutcome::Hit(HostMirCachedArtifact {
             key: key.clone(),
-            payload_digest: record.payload_digest.clone(),
+            payload_digest,
             bytes,
         }))
     }
@@ -1313,6 +1384,13 @@ pub fn reconstruct_plain_host_mir_unit(
     text: &str,
 ) -> Option<radix_mir_lower::lower::LoweredMirUnit<'static>> {
     let validated = radix_mir::sexp::serde_codec::decode_self_contained(text).ok()?;
+    lowered_unit_from_validated(validated)
+}
+
+#[cfg(feature = "package-mir")]
+pub(super) fn lowered_unit_from_validated(
+    validated: radix_mir::ValidatedMir<'static>,
+) -> Option<radix_mir_lower::lower::LoweredMirUnit<'static>> {
     let interner = validated.validation().interner.as_interner()?.clone();
     let mut closure_environments: Vec<_> = validated
         .validation()
