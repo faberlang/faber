@@ -1,0 +1,152 @@
++++ toml
+locale = "en"
+
++++ faber
+# cases.fab — Differential test case manifest types and JSON loader.
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:value"
+
+@ public
+@ json
+class ExpectedOutcome {
+    let string kind
+    let string value
+    let string failure_class
+}
+
+@ public
+class DiffCase {
+    let string case_id
+    let list<string> args
+    let string stdin
+    let ExpectedOutcome expected
+    let int timeout_ms
+}
+
+@ public
+class CaseManifest {
+    let list<DiffCase> cases
+    let int default_timeout_ms
+}
+
+fn read_opt_string(value node, string key, string fallback) → string ⇥ string {
+    let value child ← value.get(node, key)
+
+    if child ⊨ none then return fallback
+
+    if child ⊭ string then throw "expected string for key `§`"(key)
+
+    return child ↦ string
+}
+
+fn read_opt_int(value node, string key, int fallback) → int ⇥ string {
+    let value child ← value.get(node, key)
+
+    if child ⊨ none then return fallback
+
+    if child ⊭ int then throw "expected integer for key `§`"(key)
+
+    return child ↦ int
+}
+
+fn read_args(value node) → list<string> ⇥ string {
+    let value child ← value.get(node, "args")
+
+    if child ⊨ none then return []
+
+    if child ⊭ list<value> then throw "expected list of strings for key `args`"
+
+    let list<value> items ↤ child ⊥ []
+    mut list<string> out ← []
+
+    for from items let item {
+        if item ⊭ string then throw "each entry in `args` must be a string"
+
+        out.append(item ↦ string)
+    }
+
+    return out
+}
+
+fn parse_expected(value node, string case_id) → ExpectedOutcome ⇥ string {
+    if node ⊭ map<string, value> then throw "case `§`: `expected` must be an object"(case_id)
+
+    let string kind ← value.require_string(node, "kind")
+
+    if kind ≡ "ok" {
+        let string expected_value ← value.require_string(node, "value")
+        return ExpectedOutcome { kind ← "ok", value ← expected_value, failure_class ← "" }
+    }
+
+    if kind ≡ "error" {
+        let string failure_class ← read_opt_string(node, "failure_class", "execution_failure")
+        return ExpectedOutcome { kind ← "error", value ← "", failure_class ← failure_class }
+    }
+
+    throw "case `§`: unsupported expected.kind `§` (expected `ok` or `error`)"(case_id, kind)
+}
+
+fn parse_case(value node, int index) → DiffCase ⇥ string {
+    if node ⊭ map<string, value> then throw "case at index § must be an object"(index)
+
+    let string case_id ← value.require_string(node, "case_id")
+    let list<string> args ← read_args(node)
+    let string stdin_text ← read_opt_string(node, "stdin", "")
+    let value expected_node ← value.get(node, "expected")
+
+    if expected_node ⊨ none then throw "case `§`: missing required `expected` object"(case_id)
+
+    let ExpectedOutcome expected ← parse_expected(expected_node, case_id)
+    let int timeout_ms ← read_opt_int(node, "timeout_ms", -1)
+
+    if timeout_ms ≺ -1 then throw "case `§`: `timeout_ms` must be -1 or non-negative"(case_id)
+
+    return DiffCase { case_id ← case_id, args ← args, stdin ← stdin_text, expected ← expected, timeout_ms ← timeout_ms }
+}
+
+@ public
+fn load_manifest(string path) → CaseManifest ⇥ string {
+    mut string raw ← ""
+
+    do {
+        raw ← fs.read_file<string>(path)
+    }
+    catch err {
+        throw "failed to read cases file `§`: §"(path, err)
+    }
+
+    let json doc ← json.parse(raw)
+    let value root ← doc ↦ value
+    mut value list_node ← root
+    mut int default_timeout_ms ← -1
+
+    if root ⊨ map<string, value> {
+        let value cases_field ← value.get(root, "cases")
+
+        if cases_field ⊨ none then throw "manifest object missing required `cases` array"
+
+        list_node ← cases_field
+        default_timeout_ms ← read_opt_int(root, "timeout_ms", -1)
+
+        if default_timeout_ms ≺ -1 then throw "manifest `timeout_ms` must be -1 or non-negative"
+    }
+
+    if list_node ⊭ list<value> then throw "cases manifest must be a JSON array or an object with a `cases` array"
+
+    let list<value> raw_cases ↤ list_node ⊥ []
+
+    if raw_cases.length() ≡ 0 then throw "cases manifest contains no cases"
+
+    mut list<DiffCase> parsed ← []
+
+    for exclusive raw_cases.length() let idx {
+        let value item ← raw_cases[idx]
+        parsed.append(parse_case(item, idx))
+    }
+
+    return CaseManifest { cases ← parsed, default_timeout_ms ← default_timeout_ms }
+}
