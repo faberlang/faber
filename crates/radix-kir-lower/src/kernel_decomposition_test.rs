@@ -220,6 +220,7 @@ pub(super) fn device_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -2133,6 +2134,7 @@ fn oversized_elementwise_train_step(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -3061,6 +3063,7 @@ fn control_flow_body_fails_closed() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -3594,6 +3597,7 @@ fn dense_qkv_temp_tuple_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -3736,6 +3740,7 @@ fn tuple_return_with_non_plain_field_fails_closed() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

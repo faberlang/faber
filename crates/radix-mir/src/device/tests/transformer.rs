@@ -140,6 +140,7 @@ fn transformer_device_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -223,6 +224,7 @@ fn extremum_device_function(types: &mut TypeTable, op: MirCollectionOp) -> MirFu
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -314,6 +316,7 @@ fn unplannable_collection_op_still_fails_target_entry_gate() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -456,6 +459,7 @@ fn gi3_gather_kernel_function(types: &mut TypeTable, id: u32) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -542,6 +546,7 @@ fn gi3_rms_norm_kernel_function(types: &mut TypeTable, id: u32) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -627,6 +632,7 @@ fn gi3_rope_kernel_function(types: &mut TypeTable, id: u32) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -693,6 +699,7 @@ fn gi3_causal_masked_softmax_kernel_function(types: &mut TypeTable, id: u32) -> 
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -827,6 +834,7 @@ fn unrelated_array_param_still_fails_target_entry_gate() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

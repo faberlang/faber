@@ -179,6 +179,7 @@ fn lane_add_fixture(count: u64) -> (MirFunction, MirKernelSignature, Types) {
         ],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -398,6 +399,7 @@ fn computed_tree_reduction_fixture(
         }],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -598,6 +600,7 @@ fn permute_fixture() -> (MirFunction, MirKernelSignature, PermutePlan, TypeTable
         }],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

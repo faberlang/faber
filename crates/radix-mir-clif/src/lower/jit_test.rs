@@ -152,6 +152,7 @@ fn failable_mir_multi_return_lowers_through_the_production_path() {
             error_ty: Some(integer),
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -573,6 +574,7 @@ fn value_image_stores_the_entry_result_as_a_tagged_cell() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -986,6 +988,7 @@ fn unit_parameter_is_erased_from_the_host_abi() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1024,6 +1027,7 @@ fn unit_parameter_is_erased_from_the_host_abi() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1168,6 +1172,7 @@ fn run_wide_product_image(a: i64, b: i64, c: i64) -> [i64; 2] {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1206,6 +1211,7 @@ fn run_wide_product_image(a: i64, b: i64, c: i64) -> [i64; 2] {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1314,6 +1320,7 @@ fn run_wide_division_image(a: i64, b: i64, c: i64, op: MirBinOp) -> [i64; 2] {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1352,6 +1359,7 @@ fn run_wide_division_image(a: i64, b: i64, c: i64, op: MirBinOp) -> [i64; 2] {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1517,6 +1525,7 @@ fn run_wide_sum_image(a: i64, b: i64, c: i64) -> [i64; 2] {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1555,6 +1564,7 @@ fn run_wide_sum_image(a: i64, b: i64, c: i64) -> [i64; 2] {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1663,6 +1673,7 @@ fn tensor_gelu_unary_crosses_to_the_tensor_map() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1697,6 +1708,7 @@ fn tensor_gelu_unary_crosses_to_the_tensor_map() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1758,6 +1770,7 @@ fn unit_parameter_crosses_a_function_value_call() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1808,6 +1821,7 @@ fn unit_parameter_crosses_a_function_value_call() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1913,6 +1927,7 @@ fn unit_parameter_crosses_a_failable_function_value_call() {
         error_ty: Some(integer),
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1986,6 +2001,7 @@ fn unit_parameter_crosses_a_failable_function_value_call() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -2034,6 +2050,7 @@ fn unit_armed_trap_result_crosses_to_a_unit_parameter() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -2106,6 +2123,7 @@ fn unit_armed_trap_result_crosses_to_a_unit_parameter() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -2238,6 +2256,7 @@ fn unit_parameter_crosses_a_captured_closure_call() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -2327,6 +2346,7 @@ fn unit_parameter_crosses_a_captured_closure_call() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -2472,6 +2492,7 @@ fn math_value_program(float: MirType, value: f64, compute: MathCompute) -> MirPr
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -2712,6 +2733,7 @@ fn scalar_fma_preserves_fused_cancellation_across_float_formats() {
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span: Span::default(),
             }],
@@ -2963,6 +2985,7 @@ fn non_native_store_program(
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -4256,6 +4279,7 @@ fn non_native_float_conversion_program(types: &TypeTable, cell: MirType, value: 
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -4675,6 +4699,7 @@ fn returned_u64_shift_crosses_failable_call_as_exact_value() {
         error_ty,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -5010,6 +5035,7 @@ fn bare_int_unsigned_max_plus_one_traps_integer_overflow() {
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span,
             }],
@@ -5242,6 +5268,7 @@ fn bare_int_union_membership_matches_boxed_unsigned_above_i64_max() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],
@@ -5651,6 +5678,7 @@ fn bare_int_open_data_and_json_record_fields_preserve_high_unsigned() {
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span,
             }],
@@ -5781,6 +5809,7 @@ fn bare_int_open_data_and_json_record_fields_preserve_high_unsigned() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],
@@ -5928,6 +5957,7 @@ fn bare_int_call_boxes_constant_unsigned_argument_with_u64_tag() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -5992,6 +6022,7 @@ fn bare_int_call_boxes_constant_unsigned_argument_with_u64_tag() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -6131,6 +6162,7 @@ fn bare_int_union_assignment_preserves_constant_f32_and_u64_tags() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],
@@ -6360,6 +6392,7 @@ fn inline_record_field_read_and_write_bypass_runtime_calls() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],
@@ -6539,6 +6572,7 @@ fn decimal_sqrt_jit_value_calls_runtime_and_computes_d64_carrier() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],

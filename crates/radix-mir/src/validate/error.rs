@@ -48,6 +48,9 @@ pub const TENSOR_PERMUTE_MISMATCH: &str = "tensor_permute_mismatch";
 pub const APPLIED_STRUCT_FIELD_ARGUMENT_COUNT_MISMATCH: &str =
     "mir_validation_applied_struct_field_projection_type_argument_count_mismatch";
 
+/// Explicit issue identifying an `arena` modifier on an async, generator, or kernel MIR function.
+pub const ARENA_FUNCTION_MODIFIER_INVALID: &str = "arena_function_modifier_invalid";
+
 /// One accumulated structural or type-contract failure in MIR validation.
 ///
 /// This is diagnostic data, not a rendered user diagnostic or an implementation of

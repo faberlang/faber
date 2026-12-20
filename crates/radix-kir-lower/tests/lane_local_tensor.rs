@@ -215,6 +215,7 @@ fn build_local_tensor_kernel(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -475,6 +476,7 @@ fn build_bounded_list_kernel(bounded: bool) -> (Types, MirFunction, MirKernelSig
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

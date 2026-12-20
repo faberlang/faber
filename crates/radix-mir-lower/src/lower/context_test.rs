@@ -605,6 +605,7 @@ fn imported_size_generic_struct_registers_ordered_params_and_validates_projectio
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -809,6 +810,7 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
         error_ty: Some(MirType::semantic(error_ty)),
         is_async: true,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

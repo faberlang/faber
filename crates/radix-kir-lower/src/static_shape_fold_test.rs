@@ -254,6 +254,7 @@ fn train_step_4x4_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -303,6 +304,7 @@ fn unfoldable_magnitudines_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -372,6 +374,7 @@ fn crea_on_dynamic_destination_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -447,6 +450,7 @@ fn from_flat_static_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -596,6 +600,7 @@ fn static_view_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -966,6 +971,7 @@ fn lowered_temp_destination_create_folds_through_the_local_copy() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     };

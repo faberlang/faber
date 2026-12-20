@@ -1805,6 +1805,7 @@ fn transformer_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -1874,6 +1875,7 @@ fn runtime_transformer_function_over(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -3796,6 +3798,7 @@ fn scatter_typed_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -3950,6 +3953,7 @@ fn gather_typed_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -4678,6 +4682,7 @@ fn batched_masked_softmax_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -5042,6 +5047,7 @@ fn literal_const_scan_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -5472,6 +5478,7 @@ fn crux_entropia_function(types: &mut TypeTable, logits: MirType, targets: MirTy
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }

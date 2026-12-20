@@ -36,6 +36,7 @@ fn substitute_function_rewrites_generic_call_type_args() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -135,6 +136,7 @@ fn imported_device_fixture() -> DeviceFixture {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -162,6 +164,7 @@ fn imported_device_fixture() -> DeviceFixture {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -285,6 +288,7 @@ fn unresolved_imported_device_bindings_fail_closed_with_named_reason() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -312,6 +316,7 @@ fn unresolved_imported_device_bindings_fail_closed_with_named_reason() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -505,6 +510,7 @@ fn imported_device_pair_fixture() -> DeviceFixture {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -547,6 +553,7 @@ fn imported_device_pair_fixture() -> DeviceFixture {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -574,6 +581,7 @@ fn imported_device_pair_fixture() -> DeviceFixture {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -932,6 +940,7 @@ fn consumer_local_caller_hits_expansion_budget_identity() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         };
@@ -1013,6 +1022,7 @@ fn consumer_local_caller_hits_expansion_budget_identity() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1152,6 +1162,7 @@ fn two_shape_instances_keep_canonical_keys_and_do_not_merge() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1199,6 +1210,7 @@ fn two_shape_instances_keep_canonical_keys_and_do_not_merge() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1319,6 +1331,7 @@ fn minted_instance_substitutes_shape_size_param_to_concrete_integer() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1358,6 +1371,7 @@ fn minted_instance_substitutes_shape_size_param_to_concrete_integer() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -1571,6 +1585,7 @@ fn try_call_error_place_binds_the_generic_error_type() {
         error_ty: Some(error_param),
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1612,6 +1627,7 @@ fn try_call_error_place_binds_the_generic_error_type() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1676,6 +1692,7 @@ fn uint_constant_argument_binds_the_sized_u64_witness() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1705,6 +1722,7 @@ fn uint_constant_argument_binds_the_sized_u64_witness() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -1758,6 +1776,7 @@ fn failed_size_only_explicit_type_arg_reports_once() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1786,6 +1805,7 @@ fn failed_size_only_explicit_type_arg_reports_once() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }],
@@ -1892,6 +1912,7 @@ fn seeded_monomorphization_preserves_uncarried_size_param_for_forwarded_call() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1912,6 +1933,7 @@ fn seeded_monomorphization_preserves_uncarried_size_param_for_forwarded_call() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1945,6 +1967,7 @@ fn seeded_monomorphization_preserves_uncarried_size_param_for_forwarded_call() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

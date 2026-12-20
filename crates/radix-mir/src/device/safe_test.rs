@@ -76,6 +76,7 @@ fn empty_void_function(id: MirFunctionId, return_ty: MirType) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     }
@@ -303,6 +304,7 @@ fn lane_form_allowances_never_leak_into_following_unstructured_device_function()
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -394,6 +396,7 @@ fn lane_form_allowances_never_leak_into_following_unstructured_device_function()
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -463,6 +466,7 @@ fn target_entry_policy_admits_host_owned_view_but_always_refuses_sparse() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -684,6 +688,7 @@ fn cyclic_class_param_is_refused_via_struct_layout_recursion_stack() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -767,6 +772,7 @@ fn nested_genus_local_is_refused_without_recursing() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };

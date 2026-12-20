@@ -69,6 +69,7 @@ fn extracts_ranged_scalar_shape_and_prelaunch_assumptions() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -250,6 +251,7 @@ fn extracts_ranged_scalar_shape_and_prelaunch_assumptions() {
         error_ty: Some(MirType::semantic(str_ty)),
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -719,6 +721,7 @@ fn prelaunch_shape_arguments_only_resolve_matching_parameter_locals() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -887,6 +890,7 @@ fn kernel_assumptions_preserve_declared_stride_extents_without_axis_zero() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

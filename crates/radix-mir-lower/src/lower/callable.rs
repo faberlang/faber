@@ -256,6 +256,7 @@ impl FunctionBuilder<'_> {
             error_ty,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         });
@@ -553,6 +554,7 @@ impl FunctionBuilder<'_> {
             error_ty: err_ty.map(MirType::semantic),
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         });

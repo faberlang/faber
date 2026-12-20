@@ -97,6 +97,7 @@ fn function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage,
         span: if source == FRAGMENT || source == FRAGMENT_INNER || source == FRAGMENT_B {
             DEF_SPAN()
@@ -1765,6 +1766,7 @@ fn synthetic_kernel_closure(id: u32, ty: MirType) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: DEF_SPAN(),
     }

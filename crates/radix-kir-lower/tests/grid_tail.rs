@@ -46,6 +46,7 @@ fn model(returns_value: bool) -> (TypeTable, MirFunction, MirKernelSignature) {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

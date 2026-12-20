@@ -182,6 +182,7 @@ fn host_owned_shared_gemv_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -395,6 +396,7 @@ fn qkv_shared_gemv_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }

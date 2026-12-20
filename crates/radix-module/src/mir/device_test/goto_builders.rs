@@ -110,6 +110,7 @@ fn goto_program(params: Vec<MirParam>, locals: Vec<MirLocal>, blocks: Vec<MirBlo
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: test_span(),
         }],

@@ -300,6 +300,7 @@ fn wide_sret_return_and_mut_param_writeback_execute_without_boxing() {
         }],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -502,6 +503,7 @@ fn wide_sret_return_and_mut_param_writeback_execute_without_boxing() {
         ],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -986,6 +988,7 @@ fn wide_aggregate_struct_and_list_lifetime_and_repeated_overwrite_execute_withou
         }],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1066,6 +1069,7 @@ fn wide_aggregate_struct_and_list_lifetime_and_repeated_overwrite_execute_withou
         }],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1396,6 +1400,7 @@ fn wide_aggregate_struct_and_list_lifetime_and_repeated_overwrite_execute_withou
         ],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1727,6 +1732,7 @@ fn wide_map_and_set_lifetime_and_repeated_overwrite_execute_without_boxing() {
         }],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1807,6 +1813,7 @@ fn wide_map_and_set_lifetime_and_repeated_overwrite_execute_without_boxing() {
         }],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -2138,6 +2145,7 @@ fn wide_map_and_set_lifetime_and_repeated_overwrite_execute_without_boxing() {
         ],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -2342,6 +2350,7 @@ fn wide_optional_lifetime_and_repeated_replacement_execute_without_boxing() {
         }],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -2749,6 +2758,7 @@ fn wide_optional_lifetime_and_repeated_replacement_execute_without_boxing() {
         ],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -3295,6 +3305,7 @@ fn wide_valor_struct_conversion_and_repeated_replacement_execute_without_boxing(
         ],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -3812,6 +3823,7 @@ fn node_free_wide_chain_assigns_store_through_the_runtime_narrow_store() {
         ],
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -4029,6 +4041,7 @@ fn limb_promotion_program(types: &mut TypeTable, lhs: u64, rhs: u64, expected: u
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],
@@ -4250,6 +4263,7 @@ fn bits_widening_convert_program(
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],
@@ -4407,6 +4421,7 @@ fn bits_zero_extend_program(
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         }],

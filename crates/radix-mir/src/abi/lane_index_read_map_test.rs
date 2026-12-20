@@ -249,6 +249,7 @@ fn fixture(dynamic_offset: bool) -> Fixture {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -428,6 +429,7 @@ fn in_place_lane_function() -> (TypeTable, MirFunction) {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -566,6 +568,7 @@ fn identity_sum_fixture(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -621,6 +624,7 @@ fn identity_sum_fixture(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1501,6 +1505,7 @@ fn rank_n_fixture(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

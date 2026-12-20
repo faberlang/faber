@@ -47,6 +47,7 @@ fn monomorphization_runaway_package() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         };
@@ -181,6 +182,7 @@ fn tensor_permute_axis_correspondence_survives_package_specialization() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -217,6 +219,7 @@ fn tensor_permute_axis_correspondence_survives_package_specialization() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -363,6 +366,7 @@ fn synthetic_helper_tensor_policy_resolves_from_parent_bindings() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         };
@@ -463,6 +467,7 @@ fn assoc_size_projection_package_refuses_missing_witness() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

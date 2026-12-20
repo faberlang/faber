@@ -347,6 +347,7 @@ fn reduction_function(types: &mut TypeTable, length: u64) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -463,6 +464,7 @@ fn matmul_function_over(left: MirType, right: MirType, out: MirType) -> MirFunct
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -566,6 +568,7 @@ fn double_matmul_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -828,6 +831,7 @@ pub(crate) fn composed_mlp_real_lowered_function(types: &mut TypeTable) -> MirFu
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -869,6 +873,7 @@ fn elementwise_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -949,6 +954,7 @@ fn tensor_kernel_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -1107,6 +1113,7 @@ fn rank2_const_op_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -1234,6 +1241,7 @@ fn layer_norm_affine_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -1296,6 +1304,7 @@ fn transpose_rank2_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -1422,6 +1431,7 @@ fn matmul_scalar_seed_function(types: &mut TypeTable, seed_ty: MirType) -> MirFu
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -1757,6 +1767,7 @@ fn permute_matmul_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -2172,6 +2183,7 @@ fn contract_shape_signature_output_stays_synthetic_without_local_destination() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     };
@@ -2375,6 +2387,7 @@ fn keep_dims_sum_axis_tail_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -3468,6 +3481,7 @@ fn matmul_f64_tensor_seed_function(types: &mut TypeTable, seed_ty: MirType) -> M
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -3558,6 +3572,7 @@ fn matmul_with_consumed_elementwise_destination(types: &mut TypeTable) -> MirFun
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -3726,6 +3741,7 @@ fn rms_norm_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -3819,6 +3835,7 @@ fn rope_function_for_op(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -3909,6 +3926,7 @@ pub(crate) fn gather_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -4165,6 +4183,7 @@ fn runtime_rope_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -4766,6 +4785,7 @@ fn silu_composition_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -5013,6 +5033,7 @@ fn quantized_matmul_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -5543,6 +5564,7 @@ fn thread_function(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }

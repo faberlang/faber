@@ -558,6 +558,7 @@ fn flattened_class_kernel_lowers_tensors_vectors_and_strips_dead_fields() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -990,6 +991,7 @@ fn a_flattened_class_kernel_lowers_nested_scalar_and_vector_fields_to_flat_reads
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1245,6 +1247,7 @@ fn a_structural_record_field_of_a_class_parameter_is_refused_by_name() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

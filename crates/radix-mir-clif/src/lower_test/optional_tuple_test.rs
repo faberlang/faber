@@ -522,6 +522,7 @@ fn loop_carried_optional_tuple_returns_from_a_plain_function() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: sample_span(),
         }],

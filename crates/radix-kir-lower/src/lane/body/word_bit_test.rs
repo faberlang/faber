@@ -169,6 +169,7 @@ fn build_word_bit_lane(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -655,6 +656,7 @@ fn word_bit_kir_executes_non_native_widths_via_u32_storage() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         };

@@ -16,6 +16,7 @@
 //! execution terminates on every path. Errors remain in memory for
 //! the public entry points in `validator`; there are no file or process effects.
 
+use super::error::{ARENA_FUNCTION_MODIFIER_INVALID, MirValidationError};
 use super::{
     DuplicateFunctionFinder, FunctionScope, FunctionShape, GenericTypeBindings, Validator,
 };
@@ -97,6 +98,32 @@ impl Validator<'_, '_> {
         self.validate_mir_type(function.return_ty, function.span);
         if let Some(error_ty) = function.error_ty {
             self.validate_mir_type(error_ty, function.span);
+        }
+        if function.is_arena {
+            if function.is_async {
+                self.errors.push(MirValidationError::with_issue(
+                    function.span,
+                    ARENA_FUNCTION_MODIFIER_INVALID,
+                    format!("arena MIR function f{} cannot be async", function.id.0),
+                ));
+            }
+            if function.is_generator {
+                self.errors.push(MirValidationError::with_issue(
+                    function.span,
+                    ARENA_FUNCTION_MODIFIER_INVALID,
+                    format!(
+                        "arena MIR function f{} cannot be a generator",
+                        function.id.0
+                    ),
+                ));
+            }
+            if function.shader_stage.is_some() {
+                self.errors.push(MirValidationError::with_issue(
+                    function.span,
+                    ARENA_FUNCTION_MODIFIER_INVALID,
+                    format!("arena MIR function f{} cannot be a kernel", function.id.0),
+                ));
+            }
         }
         for param in &function.params {
             self.validate_mir_type(param.ty, param.span);

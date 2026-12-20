@@ -287,6 +287,7 @@ fn lowered_dims_with_determinism(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -604,6 +605,7 @@ fn composed_dims(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1060,6 +1062,7 @@ fn fill_kernel(dims: &[u64], fill_dims: &[u64]) -> Program {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

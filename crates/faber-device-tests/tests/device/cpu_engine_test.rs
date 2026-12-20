@@ -211,6 +211,7 @@ fn an_interpreted_lane_launch_is_refused_on_every_private_runtime() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: Some(MirKernelShaderStage::Compute),
             span: Span::default(),
         }],

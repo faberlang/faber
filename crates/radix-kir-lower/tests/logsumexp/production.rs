@@ -101,6 +101,7 @@ fn emission(dims: &[u64], axis: usize, vjp: bool) -> (TypeTable, KernelEmission)
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

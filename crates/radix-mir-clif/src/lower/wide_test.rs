@@ -41,6 +41,7 @@ fn returned_shift(table: &mut TypeTable, width: NumericWidth) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -469,6 +470,7 @@ fn wide_int_arithmetic_keeps_the_b64_to_u64_pattern_plan() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

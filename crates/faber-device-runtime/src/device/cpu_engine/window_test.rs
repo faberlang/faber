@@ -141,6 +141,7 @@ fn an_imported_private_window_launch_is_refused_not_interpreted() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: Span::default(),
     };

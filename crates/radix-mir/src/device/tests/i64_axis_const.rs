@@ -136,6 +136,7 @@ fn layernorm_dead_axis_const_function(types: &mut TypeTable, read_axis: bool) ->
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }

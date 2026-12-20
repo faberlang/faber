@@ -62,6 +62,7 @@ fn kernel_function(id: MirFunctionId, types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: Span::default(),
     }
@@ -180,6 +181,7 @@ fn caller_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: stage,
         span: Span::default(),
     }
@@ -447,6 +449,7 @@ fn signed_zero_kernel(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: Span::default(),
     }

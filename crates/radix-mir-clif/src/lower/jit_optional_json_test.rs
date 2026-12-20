@@ -136,6 +136,7 @@ fn optional_json_null_is_present_and_unwraps_to_null() {
                     error_ty: None,
                     is_async: false,
                     is_generator: false,
+                    is_arena: false,
                     shader_stage: None,
                     span,
                     blocks: vec![
@@ -396,6 +397,7 @@ fn optional_json_null_is_present_and_unwraps_to_null() {
                     error_ty: None,
                     is_async: false,
                     is_generator: false,
+                    is_arena: false,
                     shader_stage: None,
                     span,
                     blocks: vec![MirBlock {
@@ -423,6 +425,7 @@ fn optional_json_null_is_present_and_unwraps_to_null() {
                     error_ty: None,
                     is_async: false,
                     is_generator: false,
+                    is_arena: false,
                     shader_stage: None,
                     span,
                     blocks: vec![MirBlock {
@@ -446,6 +449,7 @@ fn optional_json_null_is_present_and_unwraps_to_null() {
                     error_ty: None,
                     is_async: false,
                     is_generator: false,
+                    is_arena: false,
                     shader_stage: None,
                     span,
                     blocks: vec![MirBlock {
@@ -585,6 +589,7 @@ fn optional_value_to_json_preserves_some_and_none() {
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span,
                 blocks: vec![
