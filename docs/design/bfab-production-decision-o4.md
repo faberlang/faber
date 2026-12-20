@@ -20,7 +20,7 @@
    - The `bench_bfab_vs_compact_h6.py` automated evaluator (`evaluate_decision`) independently returns **`REVISE`** (`wall_win = false`, `rss_win = false`, `size_win = true`).
 4. **Both writer and reader contribute to the remaining `1.158×` gap**:
    - On `m80`, the parent Rust writer adds **`+0.210 s`** (`2.495 s vs 2.285 s`, **`1.092×`**), while the Faber Wasm plugin reader adds **`+0.578 s`** (`2.865 s vs 2.287 s`, **`1.253×`**).
-   - Crossing `≤ 0.95×` E2E on `m80` requires saving **`≥ 0.932 s`** — meaning even eliminating 100% of the reader gap would leave `m80` at **`~1.05×`**. **Both** parent BFAB encoding overhead and plugin decode/UTF-8 validation time must drop substantially.
+   - Crossing `≤ 0.95×` E2E on `m80` requires saving **`≥ 0.932 s`** — meaning even eliminating 100% of the standalone `0.578 s` reader gap would leave `m80` at **`~1.03×`** (`4.611 s vs 4.481 s`, or `~1.05×` from the `+0.210 s` writer delta alone). **Both** parent BFAB encoding overhead and plugin decode/UTF-8 validation time must drop substantially.
 5. **Correctness, determinism, and harness verification pass 100%**:
    - All five targets produce **byte-identical `.wasm` SHA-256** across compact text, BFAB v1, and standalone plugin replays.
    - Node `runtime/host.mjs` parity passes on **50/50** E2E trials and **4/4** cache lifecycle trials.
