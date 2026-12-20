@@ -120,6 +120,25 @@ main {
         assert air.validate(reord).length() ≡ 0
         assert air.decode(rotary_doc).functions.length() ≡ 1
 
+        let string tensor_ops_doc ← «(air (schema 1)
+  (types (t0 (tensor f32 (2 2))) (t1 (tensor f32 (2 4))))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "ops") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params
+        (param v0 (source (def 2)) (name "a") (ty t0) (mode owned) (span 0 1))
+        (param v1 (source (def 3)) (name "b") (ty t0) (mode owned) (span 0 1)))
+      (ret t0)
+      (body (block (span 0 1)
+        (bind v2 (ty t1) (origin o0) (span 0 1) (tensor concat v0 v1 (axis 1)))
+        (bind v3 (ty t0) (origin o0) (span 0 1) (tensor slice-axis v2 v0 v1 (axis 1) (index 0)))
+        (bind v4 (ty t0) (origin o0) (span 0 1) (tensor expand v3 v0))
+        (bind v5 (ty t0) (origin o0) (span 0 1) (tensor permute v4 (axes 1 0)))
+        (result v5)))))
+  (companions))»
+        let validator.ValidatedAir ops_proof ← air.decode_validated(tensor_ops_doc)
+        assert ops_proof.document.functions[0].bindings.length() ≡ 4
+
         # Exercise public vocabulary helpers directly.
         assert types.param_mode_name(types.ParamMode.Owned) ≡ "owned"
         let types.ParamMode ∪ none pm ← types.parse_param_mode("axis")

@@ -51,6 +51,10 @@ union ValidationError {
     InvalidNumeric {
         int func
         string reason
+    },
+    InvalidArenaRef {
+        int func
+        string reason
     }
 }
 
@@ -105,9 +109,13 @@ fn block_contains_binding(ir.AirFunction func, int block_id, int target) → boo
     let ir.AirBlock blk ← func.blocks[block_id]
 
     for from blk.bindings let bind_idx {
+        if bind_idx ≺ 0 or bind_idx ≽ func.bindings.length() then continue
+
         let ir.AirBinding bind ← func.bindings[bind_idx]
 
         if bind.value ≡ target then return true
+
+        if bind.expr ≺ 0 or bind.expr ≽ func.exprs.length() then continue
 
         let ir.AirExpr expr ← func.exprs[bind.expr]
 
@@ -122,6 +130,8 @@ fn block_contains_binding(ir.AirFunction func, int block_id, int target) → boo
             }
             case Match let ?, arms {
                 for from arms let arm_idx {
+                    if arm_idx ≺ 0 or arm_idx ≽ func.arms.length() then continue
+
                     if block_contains_binding(func, func.arms[arm_idx].body, target) then return true
                 }
             }
@@ -163,11 +173,19 @@ fn check_visible(int func_id, int val, set<int> visible, mut list<ValidationErro
 }
 
 fn validate_block_scopes(ir.AirDocument doc, ir.AirFunction func, int block_id, mut set<int> visible, mut set<int> bound_anywhere, mut list<ValidationError> errs) → void {
-    if block_id ≺ 0 or block_id ≽ func.blocks.length() then return
+    if block_id ≺ 0 or block_id ≽ func.blocks.length() {
+        errs.append(variant ValidationError.InvalidArenaRef { func ← func.id, reason ← "block id § out of range"(block_id) })
+        return
+    }
 
     let ir.AirBlock blk ← func.blocks[block_id]
 
     for from blk.bindings let bind_idx {
+        if bind_idx ≺ 0 or bind_idx ≽ func.bindings.length() {
+            errs.append(variant ValidationError.InvalidArenaRef { func ← func.id, reason ← "binding index § out of range"(bind_idx) })
+            continue
+        }
+
         let ir.AirBinding bind ← func.bindings[bind_idx]
         validate_expr_scopes(doc, func, bind.expr, visible, mut bound_anywhere, mut errs)
 
@@ -185,7 +203,10 @@ fn validate_block_scopes(ir.AirDocument doc, ir.AirFunction func, int block_id, 
 }
 
 fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, set<int> visible, mut set<int> bound_anywhere, mut list<ValidationError> errs) → void {
-    if expr_id ≺ 0 or expr_id ≽ func.exprs.length() then return
+    if expr_id ≺ 0 or expr_id ≽ func.exprs.length() {
+        errs.append(variant ValidationError.InvalidArenaRef { func ← func.id, reason ← "expr index § out of range"(expr_id) })
+        return
+    }
 
     let ir.AirExpr expr ← func.exprs[expr_id]
 
@@ -314,6 +335,11 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, se
             }
 
             for from arms let arm_idx {
+                if arm_idx ≺ 0 or arm_idx ≽ func.arms.length() {
+                    errs.append(variant ValidationError.InvalidArenaRef { func ← func.id, reason ← "arm index § out of range"(arm_idx) })
+                    continue
+                }
+
                 let ir.AirMatchArm arm ← func.arms[arm_idx]
 
                 if arm.patterns.length() ≢ scrutinees.length() then errs.append(variant ValidationError.InvalidMatch { func ← func.id, reason ← "match arm has § patterns for § scrutinees"(arm.patterns.length(), scrutinees.length()) })
@@ -379,6 +405,8 @@ fn returned_binding_vjp_primal(ir.AirFunction func) → int ∪ none {
     let int res_val ← blk.result
 
     for from blk.bindings let bind_idx {
+        if bind_idx ≺ 0 or bind_idx ≽ func.bindings.length() then continue
+
         let ir.AirBinding bind ← func.bindings[bind_idx]
 
         if bind.value ≡ res_val {
@@ -542,9 +570,16 @@ fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, int block_id,
     let int type_count ← doc.types.length()
 
     for from blk.bindings let bind_idx {
+        if bind_idx ≺ 0 or bind_idx ≽ func.bindings.length() then continue
+
         let ir.AirBinding bind ← func.bindings[bind_idx]
 
         if bind.ty ≺ 0 or bind.ty ≽ type_count {
+            visible[bind.value] ← bind.ty
+            continue
+        }
+
+        if bind.expr ≺ 0 or bind.expr ≽ func.exprs.length() {
             visible[bind.value] ← bind.ty
             continue
         }
@@ -583,6 +618,8 @@ fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, int block_id,
             }
             case Match let ?, arms {
                 for from arms let arm_idx {
+                    if arm_idx ≺ 0 or arm_idx ≽ func.arms.length() then continue
+
                     mut map<int, int> arm_vis ← clone_map(visible)
                     validate_numeric_block(doc, func, func.arms[arm_idx].body, mut arm_vis, mut errs)
                 }
@@ -660,6 +697,7 @@ fn error_name(ValidationError err) → string {
         case InvalidTypeRef let ? then return "invalid-type-ref"
         case UnsortedRecordFields let ?, ? then return "unsorted-record-fields"
         case InvalidNumeric let ?, ? then return "invalid-numeric"
+        case InvalidArenaRef let ?, ? then return "invalid-arena-ref"
     }
 }
 
@@ -677,5 +715,6 @@ fn format_error(ValidationError err) → string {
         case InvalidTypeRef let reason then return reason
         case UnsortedRecordFields let ty, field then return "unsorted record field § in type t§"(field, ty)
         case InvalidNumeric let ?, reason then return reason
+        case InvalidArenaRef let ?, reason then return reason
     }
 }

@@ -657,6 +657,8 @@ class Writer {
             }
             case ir.TensorOp.Scan let combine then return self.prefix(combine, args, tys, kind)
             case ir.TensorOp.IndexedScatter let axis, policy then return self.scatter(axis, policy, args, tys, kind)
+            case ir.TensorOp.Concat let ? then throw "unsupported structural operation concat"
+            case ir.TensorOp.SliceAxis let ?, ? then throw "unsupported structural operation slice-axis"
             case ir.TensorOp.Select {
                 if args.length() ≢ 3 then throw "wrong arity for select"
 

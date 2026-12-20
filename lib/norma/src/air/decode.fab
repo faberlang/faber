@@ -95,14 +95,6 @@ fn w_raw_sym(sexp.Tree tree, int id, string ctx) → string ⇥ types.CodecError
     return s
 }
 
-fn w_sym(sexp.Tree tree, int id, string ctx) → string ⇥ types.CodecError {
-    let string s ← w_raw_sym(tree, id, ctx)
-
-    if tree.quoted_symbols.has(id) then return s
-
-    return s
-}
-
 fn w_bare_sym(sexp.Tree tree, int id, string ctx) → string ⇥ types.CodecError {
     let string s ← w_raw_sym(tree, id, ctx)
 
@@ -1147,8 +1139,6 @@ fn match_attr_ids(sexp.Tree tree, list<int> attrs, list<string> required, string
         if a_arity ≺ 1 then throw malformed("invalid attribute in " + ctx)
 
         let string name ← w_bare_sym(tree, w_child(tree, attr_id, 0, ctx + " attribute"), ctx + " attribute")
-
-        if name ≡ "schema" and ctx ≡ "air document" then throw malformed("duplicate AIR field schema")
 
         if ¬ index_by_name.has(name) then throw malformed("unknown AIR field " + name + " in " + ctx)
 
