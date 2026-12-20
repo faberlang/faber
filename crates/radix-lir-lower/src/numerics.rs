@@ -615,6 +615,40 @@ impl FnLowerer<'_> {
         self.emit_trap_branch(cursor, completed, failed, trap_kind);
     }
 
+    /// Resolve a conversion's rounding-mode hint (`floor`/`ceil`/`half_even`/`trunc`).
+    /// Mode codes match the runtime ABI: 0 floor, 1 ceil, 2 half-even, 3 toward zero.
+    fn conversion_rounding_mode(&self, conv: &MirConversion, default: i32) -> i32 {
+        let Some(interner) = self.interner else {
+            return default;
+        };
+        conv.params
+            .iter()
+            .find_map(|param| match interner.resolve(*param) {
+                "floor" => Some(0),
+                "ceil" => Some(1),
+                "half_even" => Some(2),
+                "trunc" => Some(3),
+                _ => None,
+            })
+            .unwrap_or(default)
+    }
+
+    /// Resolve a conversion's radix hint (`hex`/`bin`/`oct`); defaults to decimal (`10`).
+    fn conversion_radix_hint(&self, conv: &MirConversion) -> i32 {
+        let Some(interner) = self.interner else {
+            return 10;
+        };
+        conv.params
+            .iter()
+            .find_map(|param| match interner.resolve(*param) {
+                "hex" => Some(16),
+                "bin" => Some(2),
+                "oct" => Some(8),
+                _ => None,
+            })
+            .unwrap_or(10)
+    }
+
     /// Coerce a scalar or `Inf` value into `HandleKind::{Inf, Decimal, Rational}`.
     pub(crate) fn try_coerce_to_numeric_handle(
         &mut self,
@@ -3063,9 +3097,13 @@ impl FnLowerer<'_> {
                 },
                 ValueRepr::Handle(HandleKind::Inf),
             ) => {
-                let mode = self.emit_const(&mut cursor.insts, Constant::I32(3));
+                let mode = self.emit_const(
+                    &mut cursor.insts,
+                    Constant::I32(self.conversion_rounding_mode(conv, 2)),
+                );
                 let imp = self.imports.inf_from_dec();
                 let inf = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, mode], Ty::Ptr);
+                self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
                 LoweredValue::Handle {
                     ptr: inf,
                     kind: HandleKind::Inf,
@@ -3120,7 +3158,10 @@ impl FnLowerer<'_> {
                                 i64::try_from(h).unwrap_or(i64::MAX),
                             )
                         });
-                    let mode = self.emit_const(&mut cursor.insts, Constant::I32(3));
+                    let mode = self.emit_const(
+                        &mut cursor.insts,
+                        Constant::I32(self.conversion_rounding_mode(conv, 2)),
+                    );
                     let lo = self.emit_const(&mut cursor.insts, Constant::I64(lo_i));
                     let hi = self.emit_const(&mut cursor.insts, Constant::I64(hi_i));
                     let imp = self.imports.dec_to_int();
@@ -3223,7 +3264,10 @@ impl FnLowerer<'_> {
                     } => ptr,
                     LoweredValue::Scalar(v, info) if info.ty.is_float() => {
                         let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::F64);
-                        let mode = self.emit_const(&mut cursor.insts, Constant::I32(3));
+                        let mode = self.emit_const(
+                            &mut cursor.insts,
+                            Constant::I32(self.conversion_rounding_mode(conv, 3)),
+                        );
                         let imp = self.imports.inf_from_float();
                         let out =
                             self.call_rt_import_val(&mut cursor.insts, imp, &[v64, mode], Ty::Ptr);
@@ -3237,7 +3281,10 @@ impl FnLowerer<'_> {
                         ptr: txt,
                         kind: HandleKind::Text,
                     } => {
-                        let radix = self.emit_const(&mut cursor.insts, Constant::I32(10));
+                        let radix = self.emit_const(
+                            &mut cursor.insts,
+                            Constant::I32(self.conversion_radix_hint(conv)),
+                        );
                         let imp = self.imports.inf_parse();
                         let out =
                             self.call_rt_import_val(&mut cursor.insts, imp, &[txt, radix], Ty::Ptr);
