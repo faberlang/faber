@@ -1348,6 +1348,11 @@ struct CachedLibraryInterface {
     analysis: Option<AnalyzedModule>,
     /// Extracted file interface (exports), filled together with `analysis`.
     file_interface: Option<FileInterface>,
+    /// Shared provider-carriage handle derived lazily from `analysis`.
+    provider_unit: Option<radix_module::driver::CarriedProviderUnit>,
+    /// Authored `(import_path, binding)` pairs for direct non-target imports, used to populate
+    /// `ProviderUnit.nested` in memory without inflating `analysis.provider_units`.
+    direct_imports: Vec<(String, LibraryImportBinding)>,
     /// Dependencies-first closure including this module; empty before analysis is installed.
     expanded_imports: Vec<LibraryImportBinding>,
     /// Reader pack chosen from this file's frontmatter, its package manifest, or default `en`.
@@ -1440,15 +1445,7 @@ impl LibraryInterfaceCache {
     /// resolved per module and provider diagnostics remain capped.
     #[must_use]
     pub fn with_config(config: &Config) -> Self {
-        let mut analysis_config = config
-            .clone()
-            .with_bodyless_functions()
-            .with_diagnostic_policy(radix_module::driver::DiagnosticPolicy::capped(
-                radix_module::driver::CapLevel::Allow,
-            ));
-        analysis_config.locale_pack = None;
-        analysis_config.route_aliases.clear();
-        analysis_config.locale_pack_explicit = false;
+        let analysis_config = Self::normalize_analysis_config(config);
         Self {
             entries: BTreeMap::new(),
             #[cfg(feature = "hir-fhir")]
@@ -1459,6 +1456,31 @@ impl LibraryInterfaceCache {
             locale_loader: None,
             analyzing: BTreeSet::new(),
         }
+    }
+
+    /// Refresh the analysis policy carried by a parse-only cache returned from package loading.
+    ///
+    /// Discovery parses do not depend on post-manifest `route_aliases` or `import_path_templates`,
+    /// so retaining `entries` avoids re-reading and re-parsing every imported library module.
+    pub(crate) fn update_config(&mut self, config: &Config) {
+        self.analysis_config = Self::normalize_analysis_config(config);
+        #[cfg(feature = "hir-fhir")]
+        {
+            self.bundle_policy_neutral = crate::fhir::bundle_analysis_policy_is_neutral(config);
+        }
+    }
+
+    fn normalize_analysis_config(config: &Config) -> Config {
+        let mut analysis_config = config
+            .clone()
+            .with_bodyless_functions()
+            .with_diagnostic_policy(radix_module::driver::DiagnosticPolicy::capped(
+                radix_module::driver::CapLevel::Allow,
+            ));
+        analysis_config.locale_pack = None;
+        analysis_config.route_aliases.clear();
+        analysis_config.locale_pack_explicit = false;
+        analysis_config
     }
 
     /// Replace the product reader-locale callback without loading a pack.
@@ -2151,6 +2173,8 @@ fn read_and_parse_library_interface(
         interner: parse.interner,
         analysis: None,
         file_interface: None,
+        provider_unit: None,
+        direct_imports: Vec::new(),
         expanded_imports: Vec::new(),
         locale_pack: Some(locale_pack),
         route_aliases,
@@ -2250,6 +2274,49 @@ pub fn library_cached_file_interface(
             )
             .with_file(import.module.interface_path.display().to_string())
         })
+}
+
+/// Return a shared [`CarriedProviderUnit`] backed by a library module's cached analysis.
+///
+/// Reuses the single `LibraryInterfaceCache` analysis (or admitted bundle unit) and lazily
+/// populates `ProviderUnit.nested` via shared `Arc` handles without mutating
+/// `cached.analysis.provider_units` (keeping serialized `+++ sexp hir` outputs compact).
+pub(crate) fn library_cached_provider_unit(
+    import: &LibraryImportBinding,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+) -> Result<radix_module::driver::CarriedProviderUnit, Diagnostic> {
+    let key = library_identity_key(&library_identity(&import.module));
+    if let Some(carried) = library_cache
+        .entries
+        .get(&key)
+        .and_then(|cached| cached.provider_unit.clone())
+    {
+        return Ok(carried);
+    }
+    let mut provider = {
+        let analysis = library_cached_analysis(import, library_resolver, library_cache)?;
+        crate::analyze::provider_unit_from_analyzed(analysis)
+    };
+    let direct_imports = library_cache
+        .entries
+        .get(&key)
+        .map(|cached| cached.direct_imports.clone())
+        .unwrap_or_default();
+    for (import_path, dependency) in &direct_imports {
+        if provider.nested.get(import_path).is_some() {
+            continue;
+        }
+        let carried = library_cached_provider_unit(dependency, library_resolver, library_cache)?;
+        provider.nested.insert(import_path, carried);
+    }
+    let carried = radix_module::driver::CarriedProviderUnit::Unit(std::sync::Arc::new(
+        std::sync::Mutex::new(provider),
+    ));
+    if let Some(cached) = library_cache.entries.get_mut(&key) {
+        cached.provider_unit = Some(carried.clone());
+    }
+    Ok(carried)
 }
 
 /// Borrow a library module's coherent driver analysis, computing it on demand.
@@ -2484,12 +2551,13 @@ fn analyze_cached_library_interface_body(
         }
     }
 
-    let (direct_imports, default_import_names) = library_imports_for_module(
-        &import.module,
-        library_resolver,
-        library_cache,
-        &mut diagnostics,
-    );
+    let (direct_imports, default_import_names, direct_import_paths) =
+        library_imports_for_module_with_paths(
+            &import.module,
+            library_resolver,
+            library_cache,
+            &mut diagnostics,
+        );
     if let Some(error) = take_first_error(&mut diagnostics) {
         return Err(error);
     }
@@ -2616,24 +2684,17 @@ fn analyze_cached_library_interface_body(
         library_cache,
     )?;
     if let Some(console) = deprecated_console {
-        let mut console_config = session.config.clone();
-        if console_config.library_home.is_none()
-            && let Some(home) = library_resolver.library_home()
-        {
-            console_config.library_home = Some(home.to_path_buf());
-            console_config.library_home_managed =
-                library_resolver.home_kind() == LibraryHomeKind::Managed;
-        }
-        if console_config.norma_fallback_home.is_none()
-            && let Some(fallback) = library_resolver.norma_fallback_home()
-        {
-            console_config.norma_fallback_home = Some(fallback.to_path_buf());
-        }
-        let console_session = session.re_wrap(console_config);
-        carry_deprecated_console(&mut analysis, &console, &console_session)?;
+        carry_deprecated_console(&mut analysis, &console, library_resolver, library_cache)?;
         expanded.push(console);
     }
     extend_deprecated_console_closure(&mut expanded, library_cache);
+    let direct_import_pairs: Vec<(String, LibraryImportBinding)> = direct_import_paths
+        .into_iter()
+        .zip(direct_imports)
+        .collect();
+    if let Some(cached) = library_cache.entries.get_mut(key) {
+        cached.direct_imports = direct_import_pairs;
+    }
     install_library_file_interface(
         import,
         key,
@@ -3028,18 +3089,19 @@ pub(crate) fn extend_deprecated_console_closure(
 pub(crate) fn carry_deprecated_console(
     analysis: &mut AnalyzedModule,
     import: &LibraryImportBinding,
-    session: &Session,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
 ) -> Result<(), Diagnostic> {
     use radix_module::semantic::deprecated_io::CONSOLE;
     let path = &import.module.interface_path;
-    let source = fs::read_to_string(path).map_err(|error| Diagnostic::io_error(path, &error))?;
-    let provider = radix_module::program::provider_unit_for_target(session, path, &source);
-    if let radix_module::driver::CarriedProviderUnit::Failed { message } = &provider {
-        return Err(crate::package_diagnostic_error(message.clone())
-            .with_file(path.display().to_string())
-            .with_arg("specifier", CONSOLE)
-            .with_arg("issue", "deprecated_io_console_dependency"));
-    }
+    let provider = library_cached_provider_unit(import, library_resolver, library_cache).map_err(
+        |diagnostic| {
+            crate::package_diagnostic_error(diagnostic.message)
+                .with_file(path.display().to_string())
+                .with_arg("specifier", CONSOLE)
+                .with_arg("issue", "deprecated_io_console_dependency")
+        },
+    )?;
     analysis.provider_units.insert(CONSOLE, provider);
     Ok(())
 }
@@ -3174,13 +3236,31 @@ fn library_imports_for_module(
     library_cache: &mut LibraryInterfaceCache,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> (Vec<LibraryImportBinding>, BTreeMap<String, String>) {
-    let (mut imports, defaults) = match load_cached_library_interface(module, library_cache) {
-        Ok(cached) => library_imports_from_cached(cached, module, library_resolver, diagnostics),
-        Err(diag) => {
-            diagnostics.push(diag);
-            return (Vec::new(), BTreeMap::new());
-        }
-    };
+    let (imports, names, _) =
+        library_imports_for_module_with_paths(module, library_resolver, library_cache, diagnostics);
+    (imports, names)
+}
+
+fn library_imports_for_module_with_paths(
+    module: &ResolvedLibraryModule,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> (
+    Vec<LibraryImportBinding>,
+    BTreeMap<String, String>,
+    Vec<String>,
+) {
+    let (mut imports, defaults, import_paths) =
+        match load_cached_library_interface(module, library_cache) {
+            Ok(cached) => {
+                library_imports_from_cached(cached, module, library_resolver, diagnostics)
+            }
+            Err(diag) => {
+                diagnostics.push(diag);
+                return (Vec::new(), BTreeMap::new(), Vec::new());
+            }
+        };
     let mut names = BTreeMap::new();
     for (index, import_path) in defaults {
         match library_module_region_name(&imports[index].module, library_cache) {
@@ -3192,7 +3272,7 @@ fn library_imports_for_module(
             Err(diag) => diagnostics.push(diag),
         }
     }
-    (imports, names)
+    (imports, names, import_paths)
 }
 
 /// Scan source-ordered top-level imports using the syntax's owning interner.
@@ -3206,10 +3286,11 @@ fn library_imports_from_cached(
     from_module: &ResolvedLibraryModule,
     library_resolver: &LibraryResolver,
     diagnostics: &mut Vec<Diagnostic>,
-) -> (Vec<LibraryImportBinding>, Vec<(usize, String)>) {
+) -> (Vec<LibraryImportBinding>, Vec<(usize, String)>, Vec<String>) {
     let interface_path = &from_module.interface_path;
     let mut imports = Vec::new();
     let mut defaults = Vec::new();
+    let mut import_paths = Vec::new();
     for stmt in &cached.program.statements {
         let StmtKind::Import(decl) = &stmt.kind else {
             continue;
@@ -3225,6 +3306,7 @@ fn library_imports_from_cached(
                         defaults.push((imports.len(), import_path.to_owned()));
                     }
                     imports.push(binding);
+                    import_paths.push(import_path.to_owned());
                 } else {
                     diagnostics.push(library_import_kind_diagnostic(
                         interface_path,
@@ -3255,7 +3337,7 @@ fn library_imports_from_cached(
         }
     }
 
-    (imports, defaults)
+    (imports, defaults, import_paths)
 }
 
 /// Whether this import uses a special module-of-modules namespace representation.
