@@ -212,6 +212,7 @@ fn emit_keyed_call_sort(
     emit_load_elem(mut st, mod, arr_loc, i_loc, elem_kind, elem_wty)
     st.local_get(fn_loc)
     st.call(mod.imp_closure_fn)
+    st.uses_indirect_call ← true
     st.op(binary.OP_CALL_INDIRECT)
     binary.write_u32(mut st.code, call_type_idx)
     binary.write_u32(mut st.code, 0)

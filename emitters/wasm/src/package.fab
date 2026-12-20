@@ -366,6 +366,7 @@ fn read_binary_file(string path) → list<b8> ⇥ string {
     }
 }
 
+@ public
 fn is_sha256_hex(string digest) → bool {
     if digest.length() ≢ 64 then return false
 

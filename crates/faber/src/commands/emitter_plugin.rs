@@ -1593,8 +1593,27 @@ fn emit_with_artifact(
         String::new()
     };
 
+    #[cfg(feature = "hir-fhir")]
+    let wasm_fragment_cache_dir = deferred_preflight
+        .filter(|_| caps.package_module_digests && input != "-")
+        .and_then(|_| output_cache_context.as_ref())
+        .and_then(|(emitter_sha256, _)| {
+            let input_path = faber_cli::package::absolutize_path(Path::new(input));
+            let spec = faber_cli::package::discover_package(&input_path).ok()?;
+            Some(
+                super::ir_cache_driver::cache_store_root(&spec.package_root)
+                    .join("wasm-fragments")
+                    .join(emitter_sha256.as_str()),
+            )
+        });
     let mut command = Command::new(&path);
     command.env_remove(phase_counts::ENV_VAR);
+    #[cfg(feature = "hir-fhir")]
+    if let Some(dir) = &wasm_fragment_cache_dir {
+        command.env("FABER_WASM_FRAGMENT_CACHE_DIR", dir);
+    } else {
+        command.env_remove("FABER_WASM_FRAGMENT_CACHE_DIR");
+    }
     command.arg(verb);
     if emit_library && caps.supports_emit_library && build_dir.is_none() {
         command.arg("--library");

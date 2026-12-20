@@ -141,6 +141,7 @@ fn emit_ho_call_unary(
     st.local_get(elem_loc)
     st.local_get(fn_loc)
     st.call(mod.imp_closure_fn)
+    st.uses_indirect_call ← true
     st.op(binary.OP_CALL_INDIRECT)
     binary.write_u32(mut st.code, tidx)
     binary.write_u32(mut st.code, 0)
@@ -169,6 +170,7 @@ fn emit_ho_call_binary(
     st.local_get(elem_loc)
     st.local_get(fn_loc)
     st.call(mod.imp_closure_fn)
+    st.uses_indirect_call ← true
     st.op(binary.OP_CALL_INDIRECT)
     binary.write_u32(mut st.code, tidx)
     binary.write_u32(mut st.code, 0)
