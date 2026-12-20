@@ -34,6 +34,7 @@ class Function {
     let int cli_parameter
     let string posture
     let list<bool> flags
+    let bool is_arena
     let int test_metadata
 }
 
@@ -601,11 +602,11 @@ fn function(types.Tables tables, int node, envelope.DefId def, int annotations, 
     if ¬ nil(tree, cli) then parameter(tables, cli, mut seen)
 
     let int flags ← child(tree, node, 9)
-    shape(tree, flags, "flags", 10)
+    shape(tree, flags, "flags", 11)
 
     mut list<bool> decoded_flags ← []
 
-    for range 1 ‥ 10 let i {
+    for range 1 ‥ 11 let i {
         decoded_flags.append(boolean(tree, child(tree, flags, i)))
     }
 
@@ -622,7 +623,7 @@ fn function(types.Tables tables, int node, envelope.DefId def, int annotations, 
     let envelope.SymbolId name ← symbol_id(tables, child(tree, node, 1))
     test_metadata(tables, child(tree, node, 10))
 
-    let Function value ← Function { definition = def, name = name, parameters = params, return_index = result, error_index = error, return_type = envelope.TypeId { owner = tables.artifact.owner, index = result }, error_type = envelope.TypeId { owner = tables.artifact.owner, index = error }, annotations = annotations, body = child(tree, node, 7), cli_parameter = cli, posture = posture, flags = decoded_flags, test_metadata = child(tree, node, 10) }
+    let Function value ← Function { definition = def, name = name, parameters = params, return_index = result, error_index = error, return_type = envelope.TypeId { owner = tables.artifact.owner, index = result }, error_type = envelope.TypeId { owner = tables.artifact.owner, index = error }, annotations = annotations, body = child(tree, node, 7), cli_parameter = cli, posture = posture, flags = decoded_flags, is_arena = decoded_flags[9], test_metadata = child(tree, node, 10) }
     return DecodedFunction { value = value, generic_unsupported = generic_unsupported }
 }
 

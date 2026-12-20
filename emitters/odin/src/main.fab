@@ -156,8 +156,8 @@ main {
 
     let list<int> header_kids ← sexp.kids_of(tree, header_id)
 
-    if header_kids.length() ≢ 3 or hir.parse_int_atom(tree, header_kids[1]) ≢ 168 {
-        protocol.write_refusal("refusal", "schema", "odin_schema_error", "hir", "unsupported HIR schema version (expected 168)")
+    if header_kids.length() ≢ 3 or hir.parse_int_atom(tree, header_kids[1]) ≢ 169 {
+        protocol.write_refusal("refusal", "schema", "odin_schema_error", "hir", "unsupported HIR schema version (expected 169)")
         process.exit_process(65)
     }
 

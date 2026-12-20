@@ -268,7 +268,7 @@ class TestSummaryAndMarkdownFormatting(unittest.TestCase):
                 "faber_version": "faber 1.40.0",
                 "faber_sha256_short": "111111111111",
                 "plugin_sha256_short": "222222222222",
-                "host_hir_schema": 168,
+                "host_hir_schema": 169,
             },
             "host": {"os": "Darwin 27.2.0", "arch": "arm64", "cpu": "Apple M5 Max", "ram_gib": 128.0},
             "passed": True,

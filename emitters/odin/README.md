@@ -2,7 +2,7 @@
 
 Pure-Faber Odin emitter plugin for the [Faber](https://github.com/faberlang/faber) compiler (`faber emit --target odin`).
 
-- **IR tier:** `+++ sexp hir` (HIR schema 168, parsed via `norma:sexp` and `norma:emitter`)
+- **IR tier:** `+++ sexp hir` (HIR schema 169, parsed via `norma:sexp` and `norma:emitter`)
 - **Dependencies:** Zero Rust crates; pure Faber targeting Cranelift (`clif` / `fsh`)
 - **Output:** Self-contained Odin (`package main`) with inline `core:fmt` and exact-integer helpers emitted only when used
 
