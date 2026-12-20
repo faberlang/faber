@@ -199,11 +199,12 @@ pub struct LibraryBinding {
     /// Library module this binding imports.
     pub identity: LibraryIdentity,
 
-    /// Rust runtime module when this import is backed by a target runtime crate
-    /// instead of generated local declarations.
+    /// Retired legacy schema-169 placeholder. Always `None` in canonical HIR;
+    /// retained until Canonical HIR `format 1` removes it from the wire shape.
     pub rust_runtime_module: Option<String>,
 
-    /// Faber method name to Rust runtime symbol mappings from interface metadata.
+    /// Retired legacy schema-169 placeholder. Always empty in canonical HIR;
+    /// retained until Canonical HIR `format 1` removes it from the wire shape.
     pub rust_runtime_methods: BTreeMap<String, String>,
 }
 
@@ -228,11 +229,12 @@ pub struct LibraryItem {
     /// Whether an imported function returns a future that must be awaited.
     pub is_async: bool,
 
-    /// Rust runtime type when the Faber interface is a contract over a target
-    /// runtime type.
+    /// Retired legacy schema-169 placeholder. Always `None` in canonical HIR;
+    /// retained until Canonical HIR `format 1` removes it from the wire shape.
     pub rust_runtime_type: Option<String>,
 
-    /// Omit the generated Rust declaration because the runtime crate owns it.
+    /// Retired legacy schema-169 placeholder. Always `false` in canonical HIR;
+    /// retained until Canonical HIR `format 1` removes it from the wire shape.
     pub elide_rust_decl: bool,
 }
 
@@ -248,7 +250,8 @@ pub struct LibraryRegistry {
     /// Public member names exposed by library namespace bindings.
     pub exports: FxHashMap<DefId, FxHashSet<String>>,
 
-    /// Explicit `publica` child imports exported by a library namespace.
+    /// Explicit `publica` child imports exported by a library namespace, mapped to
+    /// target-neutral `<package>:<segment>/<segment>` module identities.
     pub reexports: FxHashMap<(DefId, String), String>,
 }
 
