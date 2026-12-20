@@ -271,6 +271,7 @@ fn persist_package(
                 encoding: PayloadEncoding::Text,
                 profile: profile.clone(),
                 providers: Vec::new(),
+                transport_reuse: None,
             },
             ValidatedModuleDocument {
                 source_path: "src/main.fab".to_owned(),
@@ -280,6 +281,7 @@ fn persist_package(
                 encoding: PayloadEncoding::Text,
                 profile,
                 providers: Vec::new(),
+                transport_reuse: None,
             },
         ],
         links: Vec::new(),
