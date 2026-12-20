@@ -784,6 +784,68 @@ fn mir_document_target_catalog_keeps_racket_separate() {
 }
 
 #[test]
+fn mir_output_for_source_uses_canonical_kernel_posture() {
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+@ kernel
+@ public
+fn scale(tf32[8] a, mut tf32[8] out) → void {
+    for from a at [i] thread lane let value {
+        out[i] ← value * 2.0
+    }
+}
+
+main {
+    let tf32[8] a ← tf32[8] {}.fill(1.5)
+    mut tf32[8] out ← tf32[8] {}
+    scale(a, mut out)
+}
+"#;
+    let explicit = mir_output_for_source_with_arena(
+        "main.fab",
+        source,
+        crate::driver::Config::default()
+            .with_dev_locale_root()
+            .with_device_mode(crate::driver::DeviceMode::Explicit),
+        false,
+        true,
+    )
+    .expect("explicit mode MIR");
+    let eligible = mir_output_for_source_with_arena(
+        "main.fab",
+        source,
+        crate::driver::Config::default()
+            .with_dev_locale_root()
+            .with_device_mode(crate::driver::DeviceMode::Eligible),
+        false,
+        true,
+    )
+    .expect("eligible mode MIR");
+    let host_config = mir_output_for_source_with_arena(
+        "main.fab",
+        source,
+        crate::driver::Config::default()
+            .with_dev_locale_root()
+            .with_host_kernels(),
+        false,
+        true,
+    )
+    .expect("host config MIR");
+    assert_eq!(explicit, eligible);
+    assert_eq!(explicit, host_config);
+
+    let split = crate::driver::split_frontmatter(&explicit).unwrap();
+    let mir = radix_mir::sexp::serde_codec::decode_self_contained(split.mir_section().unwrap().content).unwrap();
+    let dump = crate::mir::dump_program(mir.program());
+    assert!(
+        !dump.contains("tensor_get") && !dump.contains("tensor_set"),
+        "canonical single-unit MIR must use lane form:\n{dump}"
+    );
+}
+
+#[test]
 fn mir_document_emission_sinks_round_trip() {
     let source = la("functio saluta() {}");
     let config =

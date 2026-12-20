@@ -16,12 +16,11 @@ use radix_mir_lower::lower::{MirLoweringOptions, lower_analyzed_unit};
 use radix_module::codegen::Target;
 use radix_module::diagnostics::Diagnostic;
 use radix_module::driver::{
-    Config, DeviceMode, PortableMirLoweringPolicy, body_after_hir_splice,
-    portable_hir_freshness_stamp, portable_hir_imported_interface_digests,
-    portable_mir_freshness_stamp, splice_hir_section, split_frontmatter,
+    Config, PortableMirLoweringPolicy, body_after_hir_splice, portable_hir_freshness_stamp,
+    portable_hir_imported_interface_digests, portable_mir_freshness_stamp, splice_hir_section,
+    split_frontmatter,
 };
 use radix_semantic::locale::LocalePack;
-use radix_types::KernelLowering;
 
 use crate::LibraryImportBinding;
 use crate::library::{
@@ -214,17 +213,10 @@ fn stamp_norma_module(
         .map_err(|err| format!("splice HIR section for {specifier}: {err}"))?;
 
     let mut has_mir = false;
-    if crate::mir::lower::plain_host_library_lowering(analysis, KernelLowering::Host) {
-        let infer_kernel_helpers = DeviceMode::Explicit.infers_local_kernel_helpers();
-        if let Ok(lowered) = lower_analyzed_unit(
-            analysis.application_view(),
-            MirLoweringOptions {
-                kernel_lowering: KernelLowering::Host,
-                infer_kernel_helpers,
-                range_guard_i64_edges: Default::default(),
-                ..Default::default()
-            },
-        ) {
+    if crate::mir::lower::is_cacheable_plain_host_library_mir(analysis) {
+        let options = MirLoweringOptions::canonical();
+        let infer_kernel_helpers = options.infer_kernel_helpers;
+        if let Ok(lowered) = lower_analyzed_unit(analysis.application_view(), options) {
             let mir_payload =
                 encode_arena_document(lowered.validated.program(), lowered.validated.validation())
                     .map_err(|err| format!("encode MIR sexp for {specifier}: {err}"))?;

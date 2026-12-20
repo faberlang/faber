@@ -531,6 +531,27 @@ pub struct MirLoweringOptions {
     pub air_lanes_as_host: bool,
 }
 
+/// Canonical kernel-lowering mode shared across single-unit, merged-package,
+/// external-package, and precompiled-library MIR preparation.
+pub const CANONICAL_KERNEL_LOWERING: KernelLowering = KernelLowering::Device;
+
+/// Canonical helper-inference posture shared across single-unit, merged-package,
+/// external-package, and precompiled-library MIR preparation.
+pub const CANONICAL_INFER_KERNEL_HELPERS: bool = true;
+
+impl MirLoweringOptions {
+    /// Canonical MIR lowering posture independent of consumer or device mode.
+    #[must_use]
+    pub fn canonical() -> Self {
+        Self {
+            kernel_lowering: CANONICAL_KERNEL_LOWERING,
+            infer_kernel_helpers: CANONICAL_INFER_KERNEL_HELPERS,
+            range_guard_i64_edges: RangeGuardI64Edges::Guard,
+            ..Self::default()
+        }
+    }
+}
+
 /// Canonical integer range-edge guard mode for the default `numerus` (`i64`) carrier;
 /// see [`MirLoweringOptions::range_guard_i64_edges`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -680,7 +701,7 @@ pub fn lower_analyzed_unit(
     ensure_runtime_scalar_parameter_indices(unit.hir, &mut types);
     ensure_applied_genus_self_types(unit.hir, &mut types);
     ensure_discerne_variant_member_types(unit.hir, &mut types);
-    if options.kernel_lowering == KernelLowering::Device {
+    if options.kernel_lowering == KernelLowering::Device && unit_may_need_device_word_type(unit, &options) {
         lane_form::ensure_lane_word_type(&mut types);
         control::ensure_carried_stop_flag_type(&mut types);
     }
@@ -935,6 +956,19 @@ pub fn lower_analyzed_unit(
     } else {
         Err(lowering_errors)
     }
+}
+
+/// Whether `unit` can reach device-only lowering paths that look up the pre-interned `u32`
+/// lane/grid word or carried-step stop flag.
+///
+/// Skipping pre-interning on plain-host modules keeps their lowered `TypeTable` and `TypeId`
+/// numbering identical under `KernelLowering::Device` and `KernelLowering::Host`.
+fn unit_may_need_device_word_type(unit: AnalyzedModuleApplicationView<'_>, options: &MirLoweringOptions) -> bool {
+    !unit.kernel_requirements.kernels.is_empty()
+        || !unit.kernel_requirements.regions.is_empty()
+        || !unit.kernel_eligibility.eligible_helpers().is_empty()
+        || !options.stage_bindings.is_empty()
+        || !radix_mir::device_roles_from_hir(unit.hir).is_empty()
 }
 
 /// Copy denied portable-backend reports into device metadata using each row's parent function.

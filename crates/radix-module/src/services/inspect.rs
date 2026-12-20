@@ -554,6 +554,7 @@ pub fn mir_output_for_source_with_arena(
         Err(diagnostics) => return Err(format_mir_frontend_diagnostics(&source_file, diagnostics)),
     };
 
+    let canonical = crate::mir::MirLoweringOptions::canonical();
     let options = crate::mir::MirLoweringOptions {
         // Canonical MIR always uses `RangeGuardI64Edges::Guard`. `omit_i64_edge_guard`
         // remains temporarily wired until emitter protocol and cache-stamp flags are
@@ -561,14 +562,9 @@ pub fn mir_output_for_source_with_arena(
         range_guard_i64_edges: if omit_i64_edge_guard {
             crate::mir::RangeGuardI64Edges::Omit
         } else {
-            crate::mir::RangeGuardI64Edges::Guard
+            canonical.range_guard_i64_edges
         },
-        infer_kernel_helpers: prepared
-            .session
-            .config
-            .device_mode
-            .infers_local_kernel_helpers(),
-        ..crate::mir::MirLoweringOptions::default()
+        ..canonical
     };
     if arena {
         crate::mir::prepare_mir_lowering_interner(&mut analysis.interner);

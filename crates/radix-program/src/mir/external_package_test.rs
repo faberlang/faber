@@ -327,3 +327,181 @@ fn run() args args { print args.name }
         option.binding
     );
 }
+
+#[test]
+fn canonical_mir_matches_across_single_unit_merged_external_and_precompile() {
+    use radix_mir::dump::dump_program;
+    use radix_mir::sexp::serde_codec::encode_arena_document;
+    use radix_mir_lower::lower::{MirLoweringOptions, lower_analyzed_unit};
+    use radix_module::driver::{Session, analyze_source, split_frontmatter};
+    use radix_module::services::mir_output_for_source_with_arena;
+    use radix_types::KernelLowering;
+
+    let plain_source = r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+fn double_it(int x) → int {
+    return x + x
+}
+
+main {
+    let int y ← double_it(21)
+    let int z ← y + 0
+}
+"#;
+    let kernel_source = r#"+++ toml
+locale = "en"
+
++++ faber
+@ kernel
+@ public
+fn scale(tf32[8] a, mut tf32[8] out) → void {
+    for from a at [i] thread lane let value {
+        out[i] ← value * 2.0
+    }
+}
+
+main {
+    let tf32[8] a ← tf32[8] {}.fill(1.5)
+    mut tf32[8] out ← tf32[8] {}
+    scale(a, mut out)
+}
+"#;
+
+    for (label, source, is_kernel) in [
+        ("plain-host", plain_source, false),
+        ("kernel", kernel_source, true),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(
+            root.join("faber.toml"),
+            "[package]\nname = \"parity\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n",
+        )
+        .unwrap();
+        let entry = root.join("main.fab");
+        std::fs::write(&entry, source).unwrap();
+
+        // 1. Single-unit inspection (`mir_output_for_source_with_arena`).
+        let inspect_text = mir_output_for_source_with_arena(
+            "main.fab",
+            source,
+            Config::default().with_dev_locale_root(),
+            false,
+            true,
+        )
+        .unwrap_or_else(|errors| panic!("{label} inspect: {errors:?}"));
+        let inspect_section = split_frontmatter(&inspect_text)
+            .unwrap()
+            .mir_section()
+            .unwrap()
+            .content
+            .to_owned();
+        let inspect_mir = decode_self_contained(&inspect_section).unwrap();
+        let inspect_dump = dump_program(inspect_mir.program());
+
+        // 2. External package preparation (`prepare_external_mir_package`).
+        let external = prepare(root, root, false);
+        let normalized_entry = crate::paths::normalize_path(&entry);
+        let external_mir =
+            decode_self_contained(&external.modules[&normalized_entry].text).unwrap();
+        let external_dump = dump_program(external_mir.program());
+
+        // 3. Merged package lowering (`with_interpreted_lowered_package_mir`).
+        // The merged driver additionally runs `canonicalize_direct_definition_callees`, rewriting
+        // unique `call def#N` edges to direct `call fM` edges; normalize both sides for comparison.
+        let merged_dump = crate::mir::with_interpreted_lowered_package_mir(
+            &Config::default(),
+            &entry,
+            &crate::test_support::test_mir_seams(),
+            |lowered| dump_program(lowered.validated.program()),
+        )
+        .unwrap_or_else(|diagnostics| panic!("{label} merged: {diagnostics:#?}"));
+        let inspect_canonical_dump = {
+            let mut program = inspect_mir.program().clone();
+            let mut unique_defs = std::collections::HashMap::new();
+            for function in &program.functions {
+                if let Some(def) = function.source {
+                    unique_defs.insert(def, function.id);
+                }
+            }
+            for function in &mut program.functions {
+                for block in &mut function.blocks {
+                    for statement in &mut block.statements {
+                        if let radix_mir::MirStatementKind::Call { callee, .. } =
+                            &mut statement.kind
+                            && let radix_mir::MirCallee::Definition {
+                                source: def,
+                                type_args: _,
+                            } = *callee
+                            && let Some(&id) = unique_defs.get(&def)
+                        {
+                            *callee = radix_mir::MirCallee::Function(id);
+                        }
+                    }
+                }
+            }
+            dump_program(&program)
+        };
+
+        // 4. Direct canonical lowering (same call as `norma_precompile`).
+        let session = Session::new(Config::default().with_dev_locale_root());
+        let analysis = analyze_source(&session, "main.fab", source, Default::default())
+            .unwrap_or_else(|diagnostics| panic!("{label} analyze: {diagnostics:#?}"));
+        let precompile_lowered =
+            lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::canonical())
+                .unwrap_or_else(|errors| panic!("{label} precompile: {errors:?}"));
+        let precompile_text = encode_arena_document(
+            precompile_lowered.validated.program(),
+            precompile_lowered.validated.validation(),
+        )
+        .unwrap();
+        let precompile_dump = dump_program(precompile_lowered.validated.program());
+
+        assert_eq!(
+            external_dump, inspect_dump,
+            "{label}: external package MIR must match single-unit inspect MIR"
+        );
+        assert_eq!(
+            merged_dump, inspect_canonical_dump,
+            "{label}: merged package MIR must match single-unit inspect MIR"
+        );
+        assert_eq!(
+            precompile_dump, inspect_dump,
+            "{label}: precompile canonical MIR must match single-unit inspect MIR"
+        );
+        assert_eq!(
+            precompile_text.trim(),
+            inspect_section.trim(),
+            "{label}: precompile encoded arena MIR must match single-unit inspect arena MIR"
+        );
+
+        if is_kernel {
+            assert!(
+                !external_dump.contains("tensor_get") && !external_dump.contains("tensor_set"),
+                "canonical kernel MIR in external package must use lane form:\n{external_dump}"
+            );
+        } else {
+            let host_lowered = lower_analyzed_unit(
+                analysis.application_view(),
+                MirLoweringOptions {
+                    kernel_lowering: KernelLowering::Host,
+                    infer_kernel_helpers: true,
+                    ..MirLoweringOptions::default()
+                },
+            )
+            .unwrap();
+            let host_text = encode_arena_document(
+                host_lowered.validated.program(),
+                host_lowered.validated.validation(),
+            )
+            .unwrap();
+            assert_eq!(
+                precompile_text, host_text,
+                "plain-host canonical MIR must be byte-identical under Device and Host lowering"
+            );
+        }
+    }
+}

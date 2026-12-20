@@ -508,6 +508,8 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
             library_cache,
             cli_plan,
             no_fuse,
+            kernel_lowering,
+            infer_kernel_helpers,
             range_guard,
             &air_import_plan,
             &source_rewrites,
@@ -978,7 +980,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                         links,
                         &library_referenced_synthetics,
                     );
-                let cached_mir = if plain_host_library_lowering(analysis, kernel_lowering)
+                let cached_mir = if is_cacheable_plain_host_library_mir(analysis)
                     && bundle.is_none()
                     && imported_function_params.is_empty()
                     && removed_templates.is_empty()
@@ -991,7 +993,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                             &analysis.interner,
                             &radix_module::driver::PortableMirLoweringPolicy {
                                 schema_version: radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION,
-                                device_kernels: kernel_lowering == KernelLowering::Device,
+                                device_kernels: false,
                                 infer_kernel_helpers,
                                 range_guard_i64_edges: true,
                             },
@@ -1556,31 +1558,72 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
     Ok(PackageUnitOutput::Merged(merged))
 }
 
-/// Whether a library unit's fresh HIR → MIR lowering is a plain host lowering whose every
-/// non-program sidecar survives the `+++ sexp mir` schema.
+/// Whether a unit is strictly plain-host with respect to `KernelLowering::Device` vs
+/// `KernelLowering::Host`: no kernels, kernel regions, eligible helpers, tensor-edge-policy
+/// providers, device roles, imported device interfaces, or kernel-lowering-sensitive expressions.
+///
+/// Such units lower to identical canonical MIR under both host and device lowering, so cached
+/// plain-host MIR sections and `HostMirCache` entries are reusable regardless of consumer mode.
+fn is_plain_host_unit(analysis: &AnalyzedModule) -> bool {
+    analysis.kernel_requirements.kernels.is_empty()
+        && analysis.kernel_requirements.regions.is_empty()
+        && analysis.kernel_eligibility.eligible_helpers().is_empty()
+        && analysis.tensor_edge_policies.provider_impls.is_empty()
+        && analysis
+            .package_import_identities
+            .as_ref()
+            .is_none_or(|identities| identities.device_interfaces.is_empty())
+        && radix_mir::device_roles_from_hir(&analysis.hir).is_empty()
+        && !hir_uses_kernel_lowering_sensitive_expr(&analysis.hir)
+}
+
+fn hir_uses_kernel_lowering_sensitive_expr(hir: &radix_module::hir::HirModule) -> bool {
+    use radix_module::hir::visit::{HirVisitor, walk_expr, walk_program};
+
+    struct SensitivityVisitor {
+        sensitive: bool,
+    }
+
+    impl HirVisitor for SensitivityVisitor {
+        fn visit_expr(&mut self, expr: &radix_module::hir::HirExpression) {
+            if self.sensitive {
+                return;
+            }
+            if matches!(
+                expr.kind,
+                radix_module::hir::HirExpressionKind::Scan { .. }
+                    | radix_module::hir::HirExpressionKind::Reduction { .. }
+                    | radix_module::hir::HirExpressionKind::CarriedReduce { .. }
+            ) {
+                self.sensitive = true;
+                return;
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut visitor = SensitivityVisitor { sensitive: false };
+    walk_program(&mut visitor, hir);
+    visitor.sensitive
+}
+
+/// Whether a library unit's HIR → MIR lowering is a strictly plain-host, sidecar-free lowering
+/// whose canonical MIR survives the `+++ sexp mir` schema identically under both host and device
+/// lowering.
 ///
 /// The arena document carries the validated program, its type/symbol arenas, closure
 /// environments and display tokens only. Device kernel metadata, generic monomorphizations and
 /// templates, and tensor-edge-policy providers/templates are lowering sidecars the schema does
-/// not carry, so a unit that would populate any of them must lower from HIR. Device lowering
-/// always populates device metadata; a proven eligible helper registers kernel metadata even in
-/// host mode; `provider_impls` populates portable tensor-edge-policy providers; and monomorphize
-/// builds generic templates from top-level function type params and from class / method type
-/// params (`generic_param_order`), so any of those must lower from HIR.
-pub(crate) fn plain_host_library_lowering(
-    analysis: &AnalyzedModule,
-    kernel_lowering: KernelLowering,
-) -> bool {
-    kernel_lowering == KernelLowering::Host
-        && analysis.kernel_requirements.kernels.is_empty()
-        && analysis.kernel_eligibility.eligible_helpers().is_empty()
-        && analysis.tensor_edge_policies.provider_impls.is_empty()
+/// not carry, so a unit that would populate any of them must lower from HIR.
+pub(crate) fn is_cacheable_plain_host_library_mir(analysis: &AnalyzedModule) -> bool {
+    is_plain_host_unit(analysis)
         && !analysis.hir.items.iter().any(|item| match &item.kind {
             HirItemKind::Function(f) => !f.type_params.is_empty(),
             HirItemKind::Struct(s) => {
                 !s.type_params.is_empty()
                     || s.methods.iter().any(|m| !m.func.type_params.is_empty())
             }
+            HirItemKind::Enum(e) => !e.type_params.is_empty(),
             _ => false,
         })
 }
@@ -1838,9 +1881,18 @@ fn lower_local_unit_with_host_mir_cache<'a>(
             .iter()
             .any(|param| param.optional || param.default.is_some() || param.ty.is_some())
     });
+    // Strictly plain-host units lower identically under `KernelLowering::Device` and
+    // `KernelLowering::Host`, so they can reuse the canonical plain-host `HostMirCache` profile
+    // regardless of the consumer's kernel lowering mode without overriding the actual lowering.
+    let cache_kernel_lowering =
+        if kernel_lowering == KernelLowering::Device && is_plain_host_unit(&unit.analysis) {
+            KernelLowering::Host
+        } else {
+            kernel_lowering
+        };
     let eligibility = crate::ir_cache::check_local_unit_host_mir_eligibility(
         &unit.analysis,
-        kernel_lowering,
+        cache_kernel_lowering,
         has_imported_function_params,
         has_air_backward,
         false,
@@ -1851,7 +1903,7 @@ fn lower_local_unit_with_host_mir_cache<'a>(
             &unit.analysis,
             unit_path,
             no_fuse,
-            kernel_lowering,
+            cache_kernel_lowering,
             infer_kernel_helpers,
             source_rewrites,
             cache_ctx,

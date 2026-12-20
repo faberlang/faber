@@ -37,7 +37,7 @@ pub(super) fn carry_flagged_intermediates(
     types: &mut TypeTable,
     program: &mut MirProgram,
 ) {
-    if seeds.is_empty() {
+    if seeds.values().all(FxHashSet::is_empty) {
         return;
     }
     let carrier = MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64)));
