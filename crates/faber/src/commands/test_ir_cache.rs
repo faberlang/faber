@@ -44,10 +44,10 @@ use super::emitter_package::{
 };
 use super::emitter_plugin::{Capabilities, Tier, bundle};
 use super::ir_cache_driver::{
-    TransportReuseSession, active_cache_mode_from_env, capture_diagnostic_replay_record,
-    observed_imports_from_fingerprint, package_identity, pre_prepare_inputs_match,
-    prescan_library_imports, replay_diagnostic_list_from_pinned, resolve_norma_identity,
-    test_cache_store_root,
+    TransportReuseSession, active_cache_mode_from_env,
+    capture_diagnostic_replay_record_for_diagnostics, observed_imports_from_fingerprint,
+    package_identity, pre_prepare_inputs_match, prescan_library_imports,
+    replay_diagnostic_list_from_pinned, resolve_norma_identity, test_cache_store_root,
 };
 use super::phase_counts;
 use faber_cli::package;
@@ -132,9 +132,12 @@ pub(super) fn run_test_package_preflight_cached(
         if error_count == 0 && !has_virtual_test_section {
             let root = &analyzed.spec.package_root;
             let replay = if warning_count > 0 {
-                capture_diagnostic_replay_record(analyzed, config, |path| {
-                    relative_package_source(root, path)
-                })
+                capture_diagnostic_replay_record_for_diagnostics(
+                    analyzed,
+                    &postprocessed,
+                    config,
+                    |path| relative_package_source(root, path),
+                )
             } else {
                 None
             };
