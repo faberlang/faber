@@ -655,7 +655,9 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
     mut list<LirFunc> funcs ← []
 
     for from decoded.functions let f {
-        funcs.append(convert_func(f))
+        let LirFunc converted ← convert_func(f)
+        reject_authored_section(converted)
+        funcs.append(converted)
     }
 
     mut list<string> entry_names ← []
