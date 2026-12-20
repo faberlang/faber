@@ -123,7 +123,7 @@ main args args { let int x ← args.count }
         cli.options[0].default,
         Some(radix_hir_fhir::artifact::CliDefaultWire::Integer(2))
     ));
-    let mir = crate::services::mir_output_for_source_with_arena("main.fab", source, config, false, true).unwrap();
+    let mir = crate::services::mir_output_for_source_with_arena("main.fab", source, config, true).unwrap();
     let split = crate::driver::split_frontmatter(&mir).unwrap();
     let mir = radix_mir::sexp::serde_codec::decode_self_contained(split.mir_section().unwrap().content).unwrap();
     assert!(!mir.program().functions.is_empty());

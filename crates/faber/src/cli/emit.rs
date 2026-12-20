@@ -101,10 +101,6 @@ pub struct EmitArgs {
     #[arg(long, hide = true)]
     pub internal_standalone_air: bool,
 
-    /// Internal transport for a negotiated external MIR lowering profile.
-    #[arg(long, hide = true)]
-    pub internal_mir_omit_i64_edge_guard: bool,
-
     /// Internal transport for self-contained MIR.
     #[arg(long, hide = true)]
     pub internal_mir_arena: bool,

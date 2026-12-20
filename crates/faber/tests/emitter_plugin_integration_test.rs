@@ -101,7 +101,7 @@ fn real_pipeline_prepares_single_and_hybrid_tiers() {
         (
             "mockmir",
             &schema_fixture(r#"{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#),
-            r#", "mir_options":["range_guard_i64_edges"]"#,
+            "",
             vec!["mir"],
             mir_source.as_path(),
         ),
@@ -190,22 +190,47 @@ fn real_pipeline_prepares_single_and_hybrid_tiers() {
 }
 
 #[test]
-fn negotiated_mir_edge_guard_reaches_real_lowering() {
+fn canonical_mir_is_byte_identical_across_consumers_and_refuses_legacy_edge_guard_omission() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("range.fab");
     std::fs::write(
         &source,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { for range 0 ‥ 4 let i { print i } }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { mut int s ← 0\nfor range 0 … 4 let i { s ← s + i } }\n",
     )
     .unwrap();
-    for (name, enabled) in [("guarded", true), ("unguarded", false)] {
+
+    // Direct canonical MIR emission.
+    let direct = command(dir.path())
+        .args(["emit", "--target", "mir"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        direct.status.success(),
+        "{}",
+        String::from_utf8_lossy(&direct.stderr)
+    );
+    let direct_text = String::from_utf8(direct.stdout).unwrap();
+    let direct_split = radix::module::driver::split_frontmatter(&direct_text).unwrap();
+    let direct_mir_section = direct_split.mir_section().unwrap().content;
+    let direct_mir = radix_mir::sexp::serde_codec::decode_document(direct_mir_section).unwrap();
+    let direct_dump = radix::module::mir::dump_program(&direct_mir);
+    assert!(
+        direct_dump.contains("9223372036854775807"),
+        "canonical MIR must guard default i64 range edges: {direct_dump}"
+    );
+    assert!(!direct_text.contains("omit_mir_edge_guard"));
+    assert!(!direct_text.contains("range_guard_i64_edges"));
+
+    // Distinct MIR consumers (`basic`, `evm`) receive byte-identical canonical schema-2 MIR.
+    for name in ["basic", "evm"] {
         plugin(
             dir.path(),
             name,
             &schema_fixture(
                 r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}"#,
             ),
-            &format!(r#", "mir_options":{{"range_guard_i64_edges":{enabled}}}"#),
+            "",
         );
         let output = command(dir.path())
             .args(["emit", "--target", name])
@@ -214,18 +239,109 @@ fn negotiated_mir_edge_guard_reaches_real_lowering() {
             .unwrap();
         assert!(
             output.status.success(),
-            "{}",
+            "{name}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         let text = String::from_utf8(output.stdout).unwrap();
         let split = radix::module::driver::split_frontmatter(&text).unwrap();
         radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).expect("neutral HIR");
-        let mir =
-            radix_mir::sexp::serde_codec::decode_document(split.mir_section().unwrap().content)
-                .unwrap();
-        let dump = radix::module::mir::dump_program(&mir);
-        assert_eq!(dump.contains("9223372036854775807"), enabled, "{dump}");
+        let consumer_mir_section = split.mir_section().unwrap().content;
+        assert_eq!(
+            consumer_mir_section, direct_mir_section,
+            "consumer `{name}` must receive byte-identical canonical MIR"
+        );
     }
+
+    // `sexp` requires self-contained arena MIR and receives byte-identical bytes to direct arena emit.
+    let direct_arena = command(dir.path())
+        .args(["emit", "--target", "mir", "--internal-mir-arena"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        direct_arena.status.success(),
+        "{}",
+        String::from_utf8_lossy(&direct_arena.stderr)
+    );
+    let direct_arena_text = String::from_utf8(direct_arena.stdout).unwrap();
+    let direct_arena_split = radix::module::driver::split_frontmatter(&direct_arena_text).unwrap();
+    let direct_arena_mir_section = direct_arena_split.mir_section().unwrap().content;
+    let direct_arena_mir =
+        radix_mir::sexp::serde_codec::decode_self_contained(direct_arena_mir_section).unwrap();
+    assert!(
+        radix::module::mir::dump_program(direct_arena_mir.program())
+            .contains("9223372036854775807"),
+        "canonical arena MIR must guard default i64 range edges"
+    );
+    let sexp_descriptor = schema_fixture(
+        r#"{"protocol_version":1,"target":"sexp","output_extension":"rkt","supports_package":true,"supports_build":true,"input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE},{"tier":"mir","schema_version":PACKAGE_MIR_SCHEMA_FIXTURE}]}"#,
+    );
+    let sexp_bin = dir.path().join("faber-emit-sexp");
+    std::fs::write(
+        &sexp_bin,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = capabilities ]; then printf '%s\\n' '{sexp_descriptor}'; else cat; fi\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&sexp_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    use std::io::Write;
+    let source_bytes = std::fs::read(&source).unwrap();
+    let mut sexp_child = command(dir.path())
+        .args(["emit", "--target", "sexp", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    sexp_child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&source_bytes)
+        .unwrap();
+    let sexp_output = sexp_child.wait_with_output().unwrap();
+    assert!(
+        sexp_output.status.success(),
+        "sexp: {}",
+        String::from_utf8_lossy(&sexp_output.stderr)
+    );
+    let sexp_text = String::from_utf8(sexp_output.stdout).unwrap();
+    let sexp_split = radix::module::driver::split_frontmatter(&sexp_text).unwrap();
+    radix_hir_fhir::decode_sexp(sexp_split.hir_section().unwrap().content).expect("neutral HIR");
+    assert_eq!(
+        sexp_split.mir_section().unwrap().content,
+        direct_arena_mir_section,
+        "consumer `sexp` must receive byte-identical canonical arena MIR"
+    );
+
+    // Legacy plugin requesting `mir_options: { range_guard_i64_edges: false }` must fail closed
+    // before opening plugin stdin (exit 70, empty stdout, named refusal on stderr).
+    let stdin_marker = dir.path().join("legacy-stdin-opened");
+    let legacy_descriptor = schema_fixture(
+        r#"{"protocol_version":1,"target":"legacyomit","input_tiers":[{"tier":"mir","schema_version":MIR_SCHEMA_FIXTURE}],"mir_options":{"range_guard_i64_edges":false}}"#,
+    );
+    let legacy_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then printf '%s\\n' '{legacy_descriptor}'; else echo opened > '{}'; cat >/dev/null; fi\n",
+        stdin_marker.display()
+    );
+    let legacy_bin = dir.path().join("faber-emit-legacyomit");
+    std::fs::write(&legacy_bin, legacy_script).unwrap();
+    std::fs::set_permissions(&legacy_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = command(dir.path())
+        .args(["emit", "--target", "legacyomit"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("range_guard_i64_edges: false"), "{stderr}");
+    assert!(
+        !stdin_marker.exists(),
+        "plugin stdin must not be opened when legacy mir_options is refused"
+    );
+
     plugin(
         dir.path(),
         "unknownprofile",

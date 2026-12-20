@@ -226,7 +226,6 @@ fn stamp_norma_module(
                 schema_version: ARENA_SCHEMA_VERSION,
                 device_kernels: false,
                 infer_kernel_helpers,
-                range_guard_i64_edges: true,
             };
             let mir_stamp = portable_mir_freshness_stamp(&body, &digests, &mir_policy);
             append_mir_section(&mut stamped, &mir_stamp, &mir_payload);

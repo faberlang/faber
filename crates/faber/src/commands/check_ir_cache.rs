@@ -697,7 +697,6 @@ pub(super) fn build_check_effective_policy(
     let tier_lowering = TierLoweringPolicy {
         profile,
         wire_shape_digest,
-        omit_mir_edge_guard: false,
         deny_kernel_tiers: config.deny_kernel_tiers,
         deterministic_kernels: config.deterministic_kernels,
         providers_none: config.providers_none,

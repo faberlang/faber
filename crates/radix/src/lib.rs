@@ -260,7 +260,7 @@ pub mod services {
     #[cfg(feature = "mir-core")]
     pub use radix_module::services::{
         mir_output_for_source, mir_output_for_source_with_arena, mir_output_for_source_with_config,
-        mir_output_for_source_with_options, output_reflection_json,
+        output_reflection_json,
     };
 }
 

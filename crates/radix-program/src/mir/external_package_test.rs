@@ -8,14 +8,14 @@ use radix_mir::{MirFunctionId, ValidatedMir};
 use radix_module::{codegen::Target, driver::Config};
 use std::path::Path;
 
-fn prepare(root: &Path, home: &Path, omit_guard: bool) -> ExternalMirPackage {
+fn prepare(root: &Path, home: &Path) -> ExternalMirPackage {
     let config = Config::default()
         .with_target(Target::HirFhir)
         .with_library_home(home.to_owned());
     let (package, cache) =
         analyze_package_retaining_library_cache(&config, root, &test_analysis_seams())
             .unwrap_or_else(|diagnostics| panic!("analysis: {diagnostics:#?}"));
-    prepare_external_mir_package(package, &config, cache, omit_guard)
+    prepare_external_mir_package(package, &config, cache)
         .unwrap_or_else(|diagnostics| panic!("MIR preparation: {diagnostics:#?}"))
 }
 
@@ -101,8 +101,8 @@ main {
 "#,
     );
 
-    for omit_guard in [false, true] {
-        let package = prepare(&root, &home, omit_guard);
+    {
+        let package = prepare(&root, &home);
         assert_eq!(package.modules.len(), 2);
         let mirfixture_providers: Vec<_> = package
             .providers
@@ -217,7 +217,7 @@ main {
         assert!(!function_names(&main_mir).contains(&"hidden".to_owned()));
         for unit in [&main_mir, &local_mir, &math_mir] {
             let dump = radix_mir::dump::dump_program(unit.program());
-            assert_eq!(dump.contains("9223372036854775807"), !omit_guard, "{dump}");
+            assert!(dump.contains("9223372036854775807"), "{dump}");
         }
     }
 }
@@ -226,7 +226,7 @@ main {
 fn external_mir_package_round_trips_the_mixed_tier_kernel_fixture() {
     let root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/kernel-imported-generic");
-    let package = prepare(&root, &root, false);
+    let package = prepare(&root, &root);
     assert_eq!(package.modules.len(), 2);
     let root = crate::paths::normalize_path(&root);
     let entry = &package.modules[&root.join("main.fab")];
@@ -278,7 +278,7 @@ fn external_mir_package_round_trips_the_mixed_tier_kernel_fixture() {
 fn external_mir_package_links_siblings_that_supply_constants() {
     let root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/module-literal-text");
-    let package = prepare(&root, &root, false);
+    let package = prepare(&root, &root);
     let root = crate::paths::normalize_path(&root);
     let entry = &package.modules[&root.join("main.fab")];
     let words = &package.modules[&root.join("words.fab")];
@@ -337,7 +337,7 @@ fn greet() args args { print "hi" }
 "#,
     ] {
         write(root, "main.fab", source);
-        let package = prepare(root, root, false);
+        let package = prepare(root, root);
         let mir = decode_self_contained(&package.modules[&root.join("main.fab")].text).unwrap();
         assert!(!mir.program().functions.is_empty());
     }
@@ -457,7 +457,6 @@ main {
             "main.fab",
             source,
             Config::default().with_dev_locale_root(),
-            false,
             true,
         )
         .unwrap_or_else(|errors| panic!("{label} inspect: {errors:?}"));
@@ -471,7 +470,7 @@ main {
         let inspect_dump = dump_program(inspect_mir.program());
 
         // 2. External package preparation (`prepare_external_mir_package`).
-        let external = prepare(root, root, false);
+        let external = prepare(root, root);
         let normalized_entry = crate::paths::normalize_path(&entry);
         let external_mir =
             decode_self_contained(&external.modules[&normalized_entry].text).unwrap();
@@ -604,7 +603,6 @@ main {
         Config::default()
             .with_dev_locale_root()
             .with_device_mode(DeviceMode::Explicit),
-        false,
         true,
     )
     .expect("explicit mode MIR");
@@ -614,7 +612,6 @@ main {
         Config::default()
             .with_dev_locale_root()
             .with_device_mode(DeviceMode::Eligible),
-        false,
         true,
     )
     .expect("eligible mode MIR");
@@ -622,7 +619,6 @@ main {
         "main.fab",
         source,
         Config::default().with_dev_locale_root().with_host_kernels(),
-        false,
         true,
     )
     .expect("host config MIR");

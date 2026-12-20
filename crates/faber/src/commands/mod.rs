@@ -860,9 +860,7 @@ fn dispatch(command: Command) {
                 eprintln!("error: standalone AIR requires --target air without --cache");
                 exit_status::exit_usage();
             }
-            if (args.internal_mir_omit_i64_edge_guard || args.internal_mir_arena)
-                && target != crate::cli::FaberCliTarget::MirDocument
-            {
+            if args.internal_mir_arena && target != crate::cli::FaberCliTarget::MirDocument {
                 eprintln!("error: internal MIR lowering option requires `--target mir`");
                 exit_status::exit_usage();
             }
@@ -987,7 +985,6 @@ fn dispatch(command: Command) {
                         &source,
                         config,
                         args.output.as_deref(),
-                        args.internal_mir_omit_i64_edge_guard,
                         args.internal_mir_arena,
                         &mut std::io::stdout().lock(),
                     ) {

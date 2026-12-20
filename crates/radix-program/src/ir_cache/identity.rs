@@ -374,8 +374,6 @@ pub enum TierPolicy {
         device_kernels: bool,
         /// Whether eligible kernel helpers are inferred and materialized.
         infer_kernel_helpers: bool,
-        /// Whether default `numerus` walks guard `i64` carrier edges.
-        range_guard_i64_edges: bool,
     },
     /// AIR transform/materialization policy.
     Air {
@@ -445,13 +443,8 @@ impl TierPolicy {
             Self::Mir {
                 device_kernels,
                 infer_kernel_helpers,
-                range_guard_i64_edges,
             } => {
-                hasher.update(&[
-                    u8::from(*device_kernels),
-                    u8::from(*infer_kernel_helpers),
-                    u8::from(*range_guard_i64_edges),
-                ]);
+                hasher.update(&[u8::from(*device_kernels), u8::from(*infer_kernel_helpers)]);
             }
             Self::Air { transform_profile } => hash_len_prefixed_str(hasher, transform_profile),
             Self::Lir { host_profile } => hash_len_prefixed_str(hasher, host_profile),

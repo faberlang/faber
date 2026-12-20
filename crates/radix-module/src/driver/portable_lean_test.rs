@@ -46,7 +46,6 @@ fn lean_stamp_differs_from_mir_stamp() {
         schema_version: LEAN_FRESHNESS_SCHEMA_VERSION,
         device_kernels: false,
         infer_kernel_helpers: true,
-        range_guard_i64_edges: true,
     };
     assert_ne!(lean, super::portable_mir_freshness_stamp("λ\n", &digests, &policy));
 }

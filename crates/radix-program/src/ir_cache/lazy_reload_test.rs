@@ -371,7 +371,6 @@ fn reload_cached_provider_corrupt_blob_after_pin_falls_back_cleanly() {
         tier_lowering: TierLoweringPolicy {
             profile: profile.clone(),
             wire_shape_digest: Sha256Hex::of_bytes(b"wire"),
-            omit_mir_edge_guard: false,
             deny_kernel_tiers: false,
             deterministic_kernels: false,
             providers_none: false,

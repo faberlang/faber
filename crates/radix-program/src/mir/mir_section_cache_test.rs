@@ -102,7 +102,6 @@ fn mir_policy() -> PortableMirLoweringPolicy {
         schema_version: ARENA_SCHEMA_VERSION,
         device_kernels: false,
         infer_kernel_helpers: true,
-        range_guard_i64_edges: true,
     }
 }
 
@@ -1627,7 +1626,6 @@ fn open_host_mir_cache(store_root: &Path) -> crate::ir_cache::HostMirCache {
 fn host_mir_cache_ctx<'a>(
     cache: &'a crate::ir_cache::HostMirCache,
     package_root: &Path,
-    omit_mir_edge_guard: bool,
 ) -> crate::ir_cache::HostMirCacheContext<'a> {
     crate::ir_cache::HostMirCacheContext {
         cache,
@@ -1638,7 +1636,6 @@ fn host_mir_cache_ctx<'a>(
         producer_build_identity: "commit-test-357".to_owned(),
         edition: "balbus".to_owned(),
         profile_id: crate::ir_cache::HOST_MIR_PROFILE_PLAIN_HOST.to_owned(),
-        omit_mir_edge_guard,
         air_lanes_as_host: false,
     }
 }
@@ -1729,7 +1726,7 @@ main {
     let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
 
     let cache = open_host_mir_cache(&cache_root);
-    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
     // Cold run lowers once and populates the v1 IR cache store.
     let first = merged_local_mir_document(&config, &entry, Some(&ctx));
@@ -1762,7 +1759,7 @@ main {
 }
 
 #[test]
-fn local_plain_host_mir_cache_misses_on_omit_mir_edge_guard_mutation() {
+fn local_plain_host_mir_cache_stamps_canonical_guarded_range_loop() {
     let _serial = serialized();
     let fixture = crate::test_support::test_temp_dir("local-host-mir-guard");
     let pkg_root = fixture.join("pkg");
@@ -1797,43 +1794,21 @@ main {
 
     let config = Config::default().with_host_kernels();
     let cache = open_host_mir_cache(&cache_root);
-    let guarded = host_mir_cache_ctx(&cache, &pkg_root, false);
-    let unguarded = host_mir_cache_ctx(&cache, &pkg_root, true);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
-    let guarded_first = merged_local_mir_document(&config, &entry, Some(&guarded));
+    let first = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
-
-    let guarded_repeat = merged_local_mir_document(&config, &entry, Some(&guarded));
-    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 1);
-    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
-    assert_eq!(guarded_repeat, guarded_first);
-
-    // Flipping omit_mir_edge_guard MUST miss and recompute a distinct profile slot.
-    let unguarded_first = merged_local_mir_document(&config, &entry, Some(&unguarded));
-    assert_eq!(
-        crate::mir::lower::take_local_host_mir_cache_hits(),
-        0,
-        "mutating omit_mir_edge_guard must invalidate the cache lookup"
-    );
-    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
-    assert_ne!(
-        unguarded_first, guarded_first,
-        "omit_mir_edge_guard must change lowered MIR for an i64 range loop"
+    let decoded = decode_self_contained(&first).expect("decode cached MIR");
+    assert!(
+        radix_mir::dump::dump_program(decoded.program()).contains("9223372036854775807"),
+        "cached canonical MIR must guard default i64 range edges"
     );
 
-    // Repeating unguarded hits its own slot.
-    let unguarded_repeat = merged_local_mir_document(&config, &entry, Some(&unguarded));
+    let repeat = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 1);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
-    assert_eq!(unguarded_repeat, unguarded_first);
-
-    // Original guarded profile slot remains intact and hits cleanly.
-    let guarded_again = merged_local_mir_document(&config, &entry, Some(&guarded));
-    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 1);
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
-    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
-    assert_eq!(guarded_again, guarded_first);
+    assert_eq!(repeat, first);
 }
 
 #[test]
@@ -1887,7 +1862,7 @@ main {
 
     let config = Config::default().with_host_kernels();
     let cache = open_host_mir_cache(&cache_root);
-    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
     // Cold run lowers both dep.fab and helper.fab; repeat hits both.
     let _ = merged_local_mir_document(&config, &entry, Some(&ctx));
@@ -2035,7 +2010,7 @@ main {
 
     let config = Config::default().with_host_kernels();
     let cache = open_host_mir_cache(&cache_root);
-    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
     let fresh_v1 = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
@@ -2193,7 +2168,7 @@ main {
         let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
 
         let cache = open_host_mir_cache(&cache_root);
-        let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+        let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
         let first = merged_local_mir_document(&config, &entry, Some(&ctx));
         assert_eq!(
@@ -2266,7 +2241,7 @@ main {
     let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
 
     let cache = open_host_mir_cache(&cache_root);
-    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
     let first = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
@@ -2416,7 +2391,7 @@ main {
     let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
 
     let cache = open_host_mir_cache(&cache_root);
-    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
     // Cold run lowers shared + left + right (3 sibling units).
     let cold = merged_local_mir_document(&config, &entry, Some(&ctx));
@@ -2493,7 +2468,7 @@ main {
 
     let config = Config::default().with_host_kernels();
     let cache = open_host_mir_cache(&cache_root);
-    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
     let fresh = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
@@ -2621,7 +2596,7 @@ main {
 
     let config = Config::default().with_host_kernels();
     let cache = open_host_mir_cache(&cache_root);
-    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
     let fresh = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
@@ -2842,7 +2817,7 @@ main {
 
     let config = Config::default().with_host_kernels();
     let cache = open_host_mir_cache(&cache_root);
-    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
 
     let compute_unit_inputs = |unit_src: &str, overwrite_after_analyze: Option<&str>| {
         fs::write(&unit_path, unit_src).expect("write unit.fab");

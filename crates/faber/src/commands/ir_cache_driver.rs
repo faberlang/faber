@@ -2235,7 +2235,6 @@ fn build_negotiated_capabilities(target: &str, caps: &Capabilities) -> Negotiate
         "cache_section".to_owned(),
         format!("{:?}", caps.cache_section),
     );
-    extra_facts.insert("mir_options".to_owned(), format!("{:?}", caps.mir_options));
 
     NegotiatedCapabilities {
         protocol_version: caps.protocol_version,
@@ -2381,7 +2380,6 @@ fn build_effective_policy(
     let tier_lowering = TierLoweringPolicy {
         profile,
         wire_shape_digest,
-        omit_mir_edge_guard: caps.omit_mir_edge_guard(),
         deny_kernel_tiers: config.deny_kernel_tiers,
         deterministic_kernels: config.deterministic_kernels,
         providers_none: config.providers_none,

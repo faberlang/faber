@@ -6,6 +6,8 @@
 //! admit makes the consumer fall back to ordinary lowering; the stamp proves freshness, not
 //! payload integrity.
 
+const PORTABLE_MIR_STAMP_DOMAIN_V2: &[u8] = b"faber.portable-mir.v2\0";
+
 /// Lowering choices that change lowered MIR for one body and import set.
 ///
 /// The policy is carried as plain values so the stamp stays independent of any MIR crate's
@@ -18,8 +20,6 @@ pub struct PortableMirLoweringPolicy {
     pub device_kernels: bool,
     /// Whether eligible kernel helpers are inferred and materialized.
     pub infer_kernel_helpers: bool,
-    /// Whether the default `numerus` walk guards its `i64` carrier edges.
-    pub range_guard_i64_edges: bool,
 }
 
 /// Compute the `+++ sexp mir` freshness stamp from the peeled body, the current direct
@@ -36,10 +36,10 @@ pub fn portable_mir_freshness_stamp(
     let mut digests = imported_interface_digests.to_vec();
     digests.sort_unstable();
     let mut bytes = Vec::new();
+    bytes.extend_from_slice(PORTABLE_MIR_STAMP_DOMAIN_V2);
     bytes.extend_from_slice(&policy.schema_version.to_be_bytes());
     bytes.push(u8::from(policy.device_kernels));
     bytes.push(u8::from(policy.infer_kernel_helpers));
-    bytes.push(u8::from(policy.range_guard_i64_edges));
     bytes.extend_from_slice(&(body.len() as u64).to_be_bytes());
     bytes.extend_from_slice(body.as_bytes());
     for digest in digests {
