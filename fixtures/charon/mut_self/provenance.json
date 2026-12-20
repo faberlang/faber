@@ -1,0 +1,103 @@
+{
+  "artifacts": {
+    "fun_decl_count": 21,
+    "raw_llbc_bytes": 243537,
+    "raw_llbc_note": "SHA-256 of raw bytes emitted by charon cargo before normalization; may differ if Charon embeds local paths or source text.",
+    "raw_llbc_sha256": "e06faf742d6ccd967003ab01927798c540467030fd107f56c8e77fbbdfceb7e4",
+    "replay_llbc_bytes": 238939,
+    "replay_llbc_note": "SHA-256 of normalized, source-stripped, path-redacted, key-sorted compact JSON written to --out-llbc.",
+    "replay_llbc_sha256": "44a512b96ab005ea0ad06a08658f0a0e17020982409114356d43bddb7c6c5662",
+    "type_decl_count": 6
+  },
+  "build": {
+    "features": [],
+    "overflow_checks": true,
+    "pointer_width": 64,
+    "profile": "dev",
+    "target": "aarch64-apple-darwin"
+  },
+  "charon_options": {
+    "cli_flags": [
+      "cargo",
+      "--sysroot",
+      "default",
+      "--no-dedup-serialized-ast",
+      "--no-doc-comments",
+      "--mir",
+      "elaborated",
+      "--format",
+      "json",
+      "--start-from",
+      "charon_mut_self_fixture::run_emitter",
+      "--start-from",
+      "charon_mut_self_fixture::escape_mut",
+      "--start-from",
+      "charon_mut_self_fixture::use_holder",
+      "--start-from",
+      "charon_mut_self_fixture::mutate_then_overflow"
+    ],
+    "format": "json",
+    "mir_stage": "elaborated",
+    "no_code_duplication": false,
+    "no_dedup_serialized_ast": true,
+    "no_doc_comments": true,
+    "representation": "structured_llbc",
+    "rustc_args": [
+      "-C overflow-checks=yes"
+    ],
+    "sysroot": "default"
+  },
+  "dependency_lock": {
+    "lockfile": "Cargo.lock",
+    "sha256": "037c750dea9b8404a7fd3702aa8db47b545a8a38326135f07d41d732cb75eb87"
+  },
+  "normalization": {
+    "canonical_json": "sorted_keys_compact",
+    "path_redactions": [
+      "<crate-root>",
+      "<sysroot>",
+      "<temp-dir>",
+      "<home>",
+      "<home-root>"
+    ],
+    "stripped_fields": [
+      "translated.files[].contents",
+      "item_meta.source_text",
+      "comments",
+      "comments_before",
+      "attr_info.attributes[DocComment]"
+    ]
+  },
+  "runtime_checks": {
+    "contract_checks": false,
+    "overflow_checks": true,
+    "ub_checks": true
+  },
+  "schema_version": "1",
+  "selection": {
+    "include": [],
+    "start_from": [
+      "charon_mut_self_fixture::run_emitter",
+      "charon_mut_self_fixture::escape_mut",
+      "charon_mut_self_fixture::use_holder",
+      "charon_mut_self_fixture::mutate_then_overflow"
+    ]
+  },
+  "source": {
+    "crate_manifest_sha256": "a2d3a171460f981436c51c740eed78cd7e5f36a9ab3a4424f06ef3e7f7e368da",
+    "crate_name": "charon_mut_self_fixture",
+    "crate_source_sha256": "dfa8813d123ad29b0579c757060137d312c6579b597bd8b92319263e4ac67184",
+    "source_id": "charon_mut_self_fixture@0.1.0"
+  },
+  "tool_versions": {
+    "charon_release_tag": "nightly-2026.12.19",
+    "charon_release_url": "https://github.com/AeneasVerif/charon/releases/tag/nightly-2026.12.19",
+    "charon_version": "0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)",
+    "rustc_toolchain": "nightly-2026-11-25"
+  },
+  "upstream_notice": {
+    "notice_file": null,
+    "notice_sha256": null,
+    "origin": "First-party synthetic fixture in faberlang/faber (fixtures/charon/mut_self); Apache-2.0 OR MIT"
+  }
+}

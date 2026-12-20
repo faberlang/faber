@@ -1,0 +1,2577 @@
++++ toml
+locale = "en"
+
++++ faber
+# Non-escaping `&self` and `&mut self` admission and lowering pass for `charon-import` (Issue #661).
+# Extends the scoped borrow discipline of `admit_iter_borrow.fab` to emitter-state methods:
+#   - Admits read-only `&self` / `&T` params, non-escaping `&mut self` / `&mut T` params,
+#     chained reborrows (`&mut (*self)`, `&mut (*self).field`, `&mut (*tmp)`), and call sites
+#     whose `&mut` arguments borrow mutually disjoint places with no overlapping `&` loan.
+#   - Fails closed with exact `reason`, `item`, and `originating_place` on:
+#       * `overlapping_mut_borrow`
+#       * `escaping_mut_return`
+#       * `stored_reference_field`
+#       * `mutation_before_trapping_op`
+#     plus inherited #442 safety checks (`unsafe_item`, `foreign_abi`, `variadic_function`,
+#     `raw_pointer`, `shared_mutation`, `nontrivial_drop`, `unknown_borrow_callee`).
+#   - Lowers admitted emitter-state structs and functions to English-locale Faber using `mut`
+#     parameters and `mut` call-site markers (zero unsafe/pointer/lifetime runtime shims).
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./reach"
+
+@ public
+const string STAGE_MUT_SELF = "admit_mut_self"
+
+@ public
+const string REASON_OVERLAPPING_MUT_BORROW = "overlapping_mut_borrow"
+
+@ public
+const string REASON_ESCAPING_MUT_RETURN = "escaping_mut_return"
+
+@ public
+const string REASON_STORED_REFERENCE_FIELD = "stored_reference_field"
+
+@ public
+const string REASON_MUTATION_BEFORE_TRAPPING_OP = "mutation_before_trapping_op"
+
+@ public
+const string REASON_SHARED_MUTATION = "shared_mutation"
+
+@ public
+const string REASON_UNKNOWN_BORROW_CALLEE = "unknown_borrow_callee"
+
+@ public
+const string REASON_NONTRIVIAL_DROP = "nontrivial_drop"
+
+@ public
+const string REASON_UNSAFE_ITEM = "unsafe_item"
+
+@ public
+const string REASON_FOREIGN_ABI = "foreign_abi"
+
+@ public
+const string REASON_VARIADIC_FUNCTION = "variadic_function"
+
+@ public
+const string REASON_RAW_POINTER = "raw_pointer"
+
+@ public
+const string REASON_UNKNOWN_OPERATION = "unknown_operation"
+
+@ public
+const string REASON_MISSING_DEFINITION = "missing_definition"
+
+@ public
+const string REASON_UNSUPPORTED_LOWERING = "unsupported_lowering"
+
+@ public
+const string MODE_VALUE = "value"
+
+@ public
+const string MODE_SHARED = "shared"
+
+@ public
+const string MODE_MUT = "mut"
+
+@ public
+class MutSelfRefusal {
+    let string item_id
+    let string item_path
+    let string originating_place
+    let string reason
+    let string message
+    let diagnostic.SourceLocation ∪ none source
+}
+
+@ public
+class MutSelfParamSummary {
+    let int param_index
+    let string param_name
+    let string borrow_mode
+    let string target_type
+}
+
+@ public
+class MutSelfFnSummary {
+    let string fun_id
+    let string item_path
+    let string faber_name
+    let list<MutSelfParamSummary> params
+    let bool has_mut_self
+    let bool has_shared_self
+    let int reborrow_count
+}
+
+@ public
+class MutSelfReport {
+    let bool admitted
+    let list<MutSelfFnSummary> functions
+    let list<MutSelfRefusal> refusals
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+@ public
+class MutSelfLowerResult {
+    let bool ok
+    let MutSelfReport report
+    let string faber_source
+    let list<string> exported_names
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class MutSelfFieldInfo {
+    let int index
+    let string name
+    let value ty_node
+}
+
+class MutSelfTables {
+    let map<string, string> files
+    let map<string, value> raw_by_id
+    let map<string, string> type_paths
+    let map<string, string> fn_paths
+    let map<string, list<MutSelfFieldInfo>> struct_fields
+    let map<string, list<string>> fn_param_modes
+    let map<string, string> fn_kinds
+    let map<string, string> fn_names
+}
+
+class MutSelfPlace {
+    let int root_local
+    let string path_key
+    let string label
+    let bool has_deref
+    let int field_count
+}
+
+class MutSelfLoan {
+    let int borrow_local
+    let int origin_local
+    let string place_key
+    let string place_label
+    let bool is_mut
+    let int parent_local
+    let string ref_kind
+}
+
+class MutSelfFlow {
+    mut map<string, MutSelfLoan> loans
+    mut map<string, string> mutated_params
+    mut string first_mutated_place
+    mut bool saw_param_mutation
+    mut bool terminated
+}
+
+class MutSelfCtx {
+    let string item_id
+    let string item_path
+    let diagnostic.SourceLocation ∪ none item_source
+    let MutSelfTables tables
+    let index.DeclIndex decl_index
+    mut map<string, bool> param_is_mut
+    mut map<string, bool> param_is_shared
+    let map<string, value> local_tys
+    let map<string, string> local_names
+    let int param_count
+    mut int reborrow_count = 0
+    mut map<string, bool> seen_refusals = empty
+    mut list<MutSelfRefusal> refusals = []
+}
+
+class MutSelfLowerFn {
+    let string fun_id
+    let string faber_name
+    let bool is_public
+    let bool is_void
+    let string ret_ty
+    let int param_count
+    let list<string> param_modes
+    let map<string, value> local_tys
+    let map<string, string> local_names
+    let map<string, bool> ref_locals
+    mut map<string, string> alias_expr
+    mut map<string, bool> declared_locals
+    mut int temp_seq = 0
+    let MutSelfTables tables
+    let map<string, string> fn_faber_names
+    let map<string, string> struct_faber_names
+    let map<string, list<string>> struct_field_names
+}
+
+class MutSelfErrorBox {
+    mut string ∪ none message = null
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn int_key(int n) → string {
+    return "§"(n)
+}
+
+const string ASCII_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+const string ASCII_LOWER = "abcdefghijklmnopqrstuvwxyz"
+
+const string ASCII_DIGITS = "0123456789"
+
+fn ascii_is_upper(string ch) → bool {
+    return ch.length() ≡ 1 and ASCII_UPPER.contains(ch)
+}
+
+fn ascii_is_lower(string ch) → bool {
+    return ch.length() ≡ 1 and ASCII_LOWER.contains(ch)
+}
+
+fn ascii_is_digit(string ch) → bool {
+    return ch.length() ≡ 1 and ASCII_DIGITS.contains(ch)
+}
+
+fn ascii_is_letter(string ch) → bool {
+    return ascii_is_upper(ch) or ascii_is_lower(ch)
+}
+
+fn ascii_to_lower_char(string ch) → string {
+    if ch.length() ≢ 1 then return ch
+
+    let int ∪ none pos ← ASCII_UPPER.find(ch)
+
+    if pos ≢ null then return ASCII_LOWER.slice(pos, pos + 1) ⊥ ch
+
+    return ch
+}
+
+fn to_snake_case(string name) → string {
+    mut string out ← ""
+    let int n ← name.length()
+
+    for exclusive n let i {
+        let string ch ← name.slice(i, i + 1) ⊥ ""
+
+        if ch.length() ≡ 0 then continue
+
+        let string low ← ascii_to_lower_char(ch)
+        let bool is_up ← ascii_is_upper(ch)
+
+        if is_up and i ≻ 0 {
+            let string prev ← name.slice(i - 1, i) ⊥ ""
+
+            if prev ≢ "_" and (ascii_is_lower(prev) or ascii_is_digit(prev)) {
+                out ← out + "_"
+            }
+        }
+
+        if ch ≡ "-" or ch ≡ " " {
+            out ← out + "_"
+        }
+        else {
+            out ← out + low
+        }
+    }
+
+    if out.length() ≡ 0 then return "item"
+
+    return out
+}
+
+fn is_pascal_ident(string name) → bool {
+    if name.length() ≡ 0 then return false
+
+    let string first ← name.slice(0, 1) ⊥ ""
+    return ascii_is_upper(first)
+}
+
+fn sanitize_ident(string raw) → string {
+    mut string out ← ""
+
+    for exclusive raw.length() let i {
+        let string ch ← raw.slice(i, i + 1) ⊥ ""
+
+        if ch.length() ≡ 0 then continue
+
+        if ascii_is_letter(ch) or ascii_is_digit(ch) or ch ≡ "_" {
+            out ← out + ch
+        }
+        else {
+            out ← out + "_"
+        }
+    }
+
+    if out.length() ≡ 0 then return "item"
+
+    let string first ← out.slice(0, 1) ⊥ ""
+
+    if ascii_is_digit(first) then out ← "f_" + out
+
+    if out ≡ "self" then return "self_arg"
+
+    if out ≡ "type" or out ≡ "mut" or out ≡ "let" or out ≡ "fn" or out ≡ "return" or out ≡ "match" or out ≡ "loop" or out ≡ "ref" or out ≡ "in" or out ≡ "class" {
+        return "rs_" + out
+    }
+
+    return out
+}
+
+fn map_first_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn extract_name_nodes(value name_val) → list<value> {
+    mut list<value> reversed ← []
+    mut value current ← unwrap_untagged(name_val)
+    mut int guard_count ← 0
+
+    for ∞ while current ⊨ map<string, value> and guard_count ≺ 256 {
+        let value elem ← value.get(current, "elem")
+
+        if elem ⊭ none {
+            reversed.append(elem)
+            current ← unwrap_untagged(value.get(current, "parent"))
+        }
+        else {
+            break
+        }
+
+        guard_count ↑
+    }
+
+    mut list<value> ordered ← []
+    mut int i ← reversed.length() - 1
+
+    for ∞ while i ≽ 0 {
+        ordered.append(reversed[i])
+        i ↓
+    }
+
+    return ordered
+}
+
+fn extract_last_ident(value name_val) → string {
+    let list<value> nodes ← extract_name_nodes(name_val)
+
+    if nodes.length() ≡ 0 then return "item"
+
+    let value last ← nodes[nodes.length() - 1]
+    let value ident_val ← value.get(last, "Ident")
+
+    if ident_val ⊨ list<value> {
+        let list<value> parts ↤ ident_val ⊥ []
+
+        if parts.length() ≽ 1 and parts[0] ⊨ string then return parts[0] ↦ string ⊥ "item"
+    }
+
+    return "item"
+}
+
+fn extract_impl_type_id(value name_val) → int ∪ none {
+    let list<value> nodes ← extract_name_nodes(name_val)
+
+    for from nodes let elem {
+        let value impl_val ← value.get(elem, "Impl")
+
+        if impl_val ⊨ map<string, value> {
+            let value ty_impl ← value.get(impl_val, "Ty")
+
+            if ty_impl ⊨ map<string, value> {
+                let value ty_wrap ← value.get(ty_impl, "ty")
+                let value inner ← unwrap_untagged(ty_wrap)
+                let value adt ← value.get(inner, "Adt")
+
+                if adt ⊨ map<string, value> {
+                    let value id_v ← value.get(adt, "id")
+
+                    if id_v ⊨ int then return id_v ↦ int ⊥ -1
+                }
+            }
+        }
+    }
+
+    return null
+}
+
+fn format_name_path(value name_val) → string {
+    let list<value> nodes ← extract_name_nodes(name_val)
+    mut list<string> parts ← []
+
+    for from nodes let elem {
+        let value ident_val ← value.get(elem, "Ident")
+
+        if ident_val ⊨ list<value> {
+            let list<value> arr ↤ ident_val ⊥ []
+
+            if arr.length() ≽ 1 and arr[0] ⊨ string {
+                parts.append(arr[0] ↦ string ⊥ "")
+                continue
+            }
+        }
+
+        let value impl_val ← value.get(elem, "Impl")
+
+        if impl_val ≢ null {
+            parts.append("<impl>")
+        }
+    }
+
+    if parts.length() ≡ 0 then return "<unnamed>"
+
+    return parts.join("::")
+}
+
+fn ref_mutability(value ty_node) → string ∪ none {
+    let value inner ← unwrap_untagged(ty_node)
+
+    if inner ⊭ map<string, value> then return null
+
+    let value ref_val ← value.get(inner, "Ref")
+
+    if ref_val ⊭ list<value> then return null
+
+    let list<value> parts ↤ ref_val ⊥ []
+
+    if parts.length() ≺ 3 then return null
+
+    if parts[2] ⊨ string then return parts[2] ↦ string ⊥ ""
+
+    return "Unknown"
+}
+
+fn ref_target_type(value ty_node) → value {
+    let value inner ← unwrap_untagged(ty_node)
+    let value ref_val ← value.get(inner, "Ref")
+
+    if ref_val ⊨ list<value> {
+        let list<value> parts ↤ ref_val ⊥ []
+
+        if parts.length() ≽ 2 then return parts[1]
+    }
+
+    return null
+}
+
+fn is_raw_ptr_type(value ty_node) → bool {
+    let value inner ← unwrap_untagged(ty_node)
+
+    if inner ⊭ map<string, value> then return false
+
+    return value.get(inner, "RawPtr") ⊭ none
+}
+
+fn is_unit_type(value ty_node) → bool {
+    let value inner ← unwrap_untagged(ty_node)
+
+    if inner ⊭ map<string, value> then return true
+
+    let value adt ← value.get(inner, "Adt")
+
+    if adt ⊨ map<string, value> {
+        let value builtin ← value.get(adt, "builtin")
+
+        if builtin ⊨ string and builtin ↦ string ⊥ "" ≡ "Tuple" {
+            let value gens ← value.get(adt, "generics")
+            let value tys ← value.get(gens, "types")
+
+            if tys ⊨ list<value> {
+                let list<value> arr ↤ tys ⊥ []
+                return arr.length() ≡ 0
+            }
+
+            return true
+        }
+    }
+
+    return false
+}
+
+fn adt_type_id(value ty_node) → int ∪ none {
+    let value inner ← unwrap_untagged(ty_node)
+
+    if inner ⊭ map<string, value> then return null
+
+    let value adt ← value.get(inner, "Adt")
+
+    if adt ⊨ map<string, value> {
+        let value builtin ← value.get(adt, "builtin")
+
+        if builtin ⊨ string then return null
+
+        let value id_v ← value.get(adt, "id")
+
+        if id_v ⊨ int then return id_v ↦ int ⊥ -1
+    }
+
+    return null
+}
+
+fn scalar_faber_type(value ty_node) → string ∪ none {
+    let value inner ← unwrap_untagged(ty_node)
+
+    if inner ⊭ map<string, value> then return null
+
+    let value sc ← value.get(inner, "Scalar")
+
+    if sc ⊨ string {
+        let string s ← sc ↦ string ⊥ ""
+
+        if s ≡ "Bool" then return "bool"
+
+        return null
+    }
+
+    if sc ⊨ map<string, value> {
+        let value iv ← value.get(sc, "Integer")
+
+        if iv ⊨ map<string, value> {
+            let value uv ← value.get(iv, "Unsigned")
+
+            if uv ⊨ string {
+                let string u ← uv ↦ string ⊥ ""
+
+                if u ≡ "U8" then return "u8"
+
+                if u ≡ "U16" then return "u16"
+
+                if u ≡ "U32" then return "u32"
+
+                if u ≡ "U64" then return "u64"
+
+                if u ≡ "U128" then return "u128"
+            }
+
+            let value sv ← value.get(iv, "Signed")
+
+            if sv ⊨ string {
+                let string s ← sv ↦ string ⊥ ""
+
+                if s ≡ "I8" then return "i8"
+
+                if s ≡ "I16" then return "i16"
+
+                if s ≡ "I32" then return "i32"
+
+                if s ≡ "I64" then return "i64"
+
+                if s ≡ "I128" then return "i128"
+            }
+        }
+    }
+
+    return null
+}
+
+fn type_contains_ref(value ty_node, int depth) → bool {
+    if depth ≻ 32 then return true
+
+    let value inner ← unwrap_untagged(ty_node)
+
+    if inner ⊭ map<string, value> then return false
+
+    if value.get(inner, "Ref") ⊭ none then return true
+
+    let value arr ← value.get(inner, "Array")
+
+    if arr ⊨ list<value> {
+        let list<value> items ↤ arr ⊥ []
+
+        if items.length() ≽ 1 then return type_contains_ref(items[0], depth + 1)
+    }
+
+    let value sl ← value.get(inner, "Slice")
+
+    if sl ⊭ none then return type_contains_ref(sl, depth + 1)
+
+    let value adt ← value.get(inner, "Adt")
+
+    if adt ⊨ map<string, value> {
+        let value gens ← value.get(adt, "generics")
+        let value tys ← value.get(gens, "types")
+
+        if tys ⊨ list<value> {
+            let list<value> tlist ↤ tys ⊥ []
+
+            for from tlist let sub {
+                if type_contains_ref(sub, depth + 1) then return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn type_contains_raw_ptr(value ty_node, int depth) → bool {
+    if depth ≻ 32 then return true
+
+    let value inner ← unwrap_untagged(ty_node)
+
+    if inner ⊭ map<string, value> then return false
+
+    if is_raw_ptr_type(inner) then return true
+
+    let value ref_t ← ref_target_type(inner)
+
+    if ref_t ⊭ none then return type_contains_raw_ptr(ref_t, depth + 1)
+
+    let value adt ← value.get(inner, "Adt")
+
+    if adt ⊨ map<string, value> {
+        let value gens ← value.get(adt, "generics")
+        let value tys ← value.get(gens, "types")
+
+        if tys ⊨ list<value> {
+            let list<value> tlist ↤ tys ⊥ []
+
+            for from tlist let sub {
+                if type_contains_raw_ptr(sub, depth + 1) then return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn is_interior_mut_path(string path) → bool {
+    return path.contains("RefCell") or path.contains("UnsafeCell") or path.contains("core::cell::Cell") or path.contains("Mutex") or path.contains("RwLock")
+}
+
+fn is_wrapping_arith_path(string path) → bool {
+    return path.ends_with("::wrapping_add") or path.ends_with("::wrapping_sub") or path.ends_with("::wrapping_mul")
+}
+
+fn is_checked_intrinsic_path(string path) → bool {
+    return path.ends_with("::add_with_overflow") or path.ends_with("::sub_with_overflow") or path.ends_with("::mul_with_overflow") or path.contains("panic_const")
+}
+
+fn is_rust_abi(value abi_node) → bool {
+    if abi_node ⊨ string {
+        let string s ← abi_node ↦ string ⊥ ""
+        return s ≡ "Rust"
+    }
+
+    return false
+}
+
+fn parse_struct_fields(value ok_val) → list<MutSelfFieldInfo> {
+    mut list<MutSelfFieldInfo> fields ← []
+    let value kind ← value.get(ok_val, "kind")
+
+    if kind ⊭ map<string, value> then return fields
+
+    let value sv ← value.get(kind, "Struct")
+
+    if sv ⊭ list<value> then return fields
+
+    let list<value> arr ↤ sv ⊥ []
+
+    for exclusive arr.length() let idx {
+        let value f ← arr[idx]
+        let value nm_v ← value.get(f, "name")
+        let string fname ← when nm_v ⊨ string then nm_v ↦ string ⊥ "f_§"(idx) else "f_§"(idx)
+        let value ty_v ← value.get(f, "ty")
+        fields.append(MutSelfFieldInfo { index ← idx, name ← fname, ty_node ← ty_v })
+    }
+
+    return fields
+}
+
+fn build_tables(value llbc_tree) → MutSelfTables {
+    mut map<string, string> files ← empty
+    mut map<string, value> raw_by_id ← empty
+    mut map<string, string> type_paths ← empty
+    mut map<string, string> fn_paths ← empty
+    mut map<string, list<MutSelfFieldInfo>> struct_fields ← empty
+    mut map<string, list<string>> fn_param_modes ← empty
+    mut map<string, string> fn_kinds ← empty
+    mut map<string, string> fn_names ← empty
+    let value translated ← value.get(llbc_tree, "translated")
+    let value files_val ← value.get(translated, "files")
+
+    if files_val ⊨ list<value> {
+        let list<value> farr ↤ files_val ⊥ []
+
+        for from farr let fentry {
+            let value id_v ← value.get(fentry, "id")
+            let value name_v ← value.get(fentry, "name")
+
+            if id_v ⊨ int {
+                let string fid ← int_key(id_v ↦ int ⊥ -1)
+                let value loc_v ← value.get(name_v, "Local")
+
+                if loc_v ⊨ string {
+                    files[fid] ← loc_v ↦ string ⊥ ""
+                }
+                else {
+                    files[fid] ← "<external>"
+                }
+            }
+        }
+    }
+
+    let value tds_val ← value.get(translated, "type_decls")
+
+    if tds_val ⊨ list<value> {
+        let list<value> tds ↤ tds_val ⊥ []
+
+        for from tds let entry {
+            let value ok_val ← value.get(entry, "Ok")
+
+            if ok_val ⊭ map<string, value> then continue
+
+            let value id_v ← value.get(ok_val, "def_id")
+
+            if id_v ⊭ int then continue
+
+            let int did ← id_v ↦ int ⊥ -1
+            let string tid ← "type:§"(did)
+            let value meta ← value.get(ok_val, "item_meta")
+            let string path ← format_name_path(value.get(meta, "name"))
+            raw_by_id[tid] ← ok_val
+            type_paths[tid] ← path
+            struct_fields[tid] ← parse_struct_fields(ok_val)
+        }
+    }
+
+    let value fds_val ← value.get(translated, "fun_decls")
+
+    if fds_val ⊨ list<value> {
+        let list<value> fds ↤ fds_val ⊥ []
+
+        for from fds let entry {
+            let value ok_val ← value.get(entry, "Ok")
+
+            if ok_val ⊭ map<string, value> then continue
+
+            let value id_v ← value.get(ok_val, "def_id")
+
+            if id_v ⊭ int then continue
+
+            let int did ← id_v ↦ int ⊥ -1
+            let string fid ← "fun:§"(did)
+            let value meta ← value.get(ok_val, "item_meta")
+            let value name_v ← value.get(meta, "name")
+            let string path ← format_name_path(name_v)
+            let string last_ident ← extract_last_ident(name_v)
+            raw_by_id[fid] ← ok_val
+            fn_paths[fid] ← path
+            mut string display_name ← last_ident
+            let int ∪ none impl_tid ← extract_impl_type_id(name_v)
+
+            if impl_tid ≢ null {
+                let string tkey ← "type:§"(impl_tid)
+
+                if type_paths.has(tkey) {
+                    let list<string> tparts ← type_paths[tkey].split("::")
+                    let string tbase ← tparts[tparts.length() - 1]
+                    display_name ← "§_§"(to_snake_case(tbase), sanitize_ident(last_ident))
+                }
+            }
+            else {
+                display_name ← sanitize_ident(last_ident)
+            }
+
+            fn_names[fid] ← display_name
+            let value body_v ← value.get(ok_val, "body")
+
+            if body_v ⊨ string {
+                fn_kinds[fid] ← body_v ↦ string ⊥ "Opaque"
+            }
+            elif body_v ⊨ map<string, value> {
+                fn_kinds[fid] ← map_first_key(body_v) ⁇ "Structured"
+            }
+            else {
+                fn_kinds[fid] ← "Unknown"
+            }
+
+            mut list<string> modes ← []
+            let value sig_v ← value.get(ok_val, "signature")
+            let value inputs_v ← value.get(sig_v, "inputs")
+
+            if inputs_v ⊨ list<value> {
+                let list<value> iarr ↤ inputs_v ⊥ []
+
+                for from iarr let inp {
+                    let string rm_s ← ref_mutability(inp) ⁇ ""
+
+                    if rm_s ≡ "Mut" {
+                        modes.append(MODE_MUT)
+                    }
+                    elif rm_s ≡ "Shared" {
+                        modes.append(MODE_SHARED)
+                    }
+                    else {
+                        modes.append(MODE_VALUE)
+                    }
+                }
+            }
+
+            fn_param_modes[fid] ← modes
+        }
+    }
+
+    return MutSelfTables { files ← files, raw_by_id ← raw_by_id, type_paths ← type_paths, fn_paths ← fn_paths, struct_fields ← struct_fields, fn_param_modes ← fn_param_modes, fn_kinds ← fn_kinds, fn_names ← fn_names }
+}
+
+fn span_to_source(value span_val, MutSelfTables tables) → diagnostic.SourceLocation ∪ none {
+    let value inner ← unwrap_untagged(span_val)
+    let value data ← value.get(inner, "data")
+
+    if data ⊭ map<string, value> then return null
+
+    let value beg ← value.get(data, "beg")
+    let value fid_v ← value.get(data, "file_id")
+    let value line_v ← value.get(beg, "line")
+    let value col_v ← value.get(beg, "col")
+
+    if fid_v ⊨ int and line_v ⊨ int and col_v ⊨ int {
+        let string fkey ← int_key(fid_v ↦ int ⊥ -1)
+        let string fname ← when tables.files.has(fkey) then tables.files[fkey] else "<unknown>"
+        return diagnostic.source_location(fname, line_v ↦ int ⊥ 0, col_v ↦ int ⊥ 0)
+    }
+
+    return null
+}
+
+fn local_label(int idx, map<string, string> local_names) → string {
+    let string key ← int_key(idx)
+
+    if local_names.has(key) {
+        let string nm ← local_names[key]
+
+        if nm.length() ≻ 0 then return "local:§ (§)"(idx, nm)
+    }
+
+    return "local:§"(idx)
+}
+
+fn record_refusal(mut MutSelfCtx ctx, string originating_place, string reason, string message, diagnostic.SourceLocation ∪ none src) → void {
+    let string dedup ← "§\t§\t§\t§"(ctx.item_id, reason, originating_place, message)
+
+    if ctx.seen_refusals.has(dedup) then return
+
+    ctx.seen_refusals[dedup] ← true
+    let diagnostic.SourceLocation ∪ none use_src ← when src ≢ null then src else ctx.item_source
+    ctx.refusals.append(MutSelfRefusal { item_id ← ctx.item_id, item_path ← ctx.item_path, originating_place ← originating_place, reason ← reason, message ← message, source ← use_src })
+}
+
+fn parse_place(value place_val, map<string, string> local_names) → MutSelfPlace ∪ none {
+    if place_val ⊭ map<string, value> then return null
+
+    let value kind_v ← value.get(place_val, "kind")
+
+    if kind_v ⊭ map<string, value> then return null
+
+    let value local_v ← value.get(kind_v, "Local")
+
+    if local_v ⊨ int {
+        let int idx ← local_v ↦ int ⊥ -1
+        return MutSelfPlace { root_local ← idx, path_key ← "local:§"(idx), label ← local_label(idx, local_names), has_deref ← false, field_count ← 0 }
+    }
+
+    let value proj_v ← value.get(kind_v, "Projection")
+
+    if proj_v ⊨ list<value> {
+        let list<value> parts ↤ proj_v ⊥ []
+
+        if parts.length() ≺ 2 then return null
+
+        let MutSelfPlace ∪ none base ← parse_place(parts[0], local_names)
+
+        if base ≡ null then return null
+
+        let value elem ← parts[1]
+
+        if elem ⊨ string and elem ↦ string ⊥ "" ≡ "Deref" {
+            return MutSelfPlace { root_local ← base.root_local, path_key ← base.path_key, label ← "(*§)"(base.label), has_deref ← true, field_count ← base.field_count }
+        }
+
+        let value field_v ← value.get(elem, "Field")
+
+        if field_v ⊨ list<value> {
+            let list<value> fparts ↤ field_v ⊥ []
+
+            if fparts.length() ≽ 2 and fparts[1] ⊨ int {
+                let int fid ← fparts[1] ↦ int ⊥ -1
+                return MutSelfPlace { root_local ← base.root_local, path_key ← "§.§"(base.path_key, fid), label ← "§.§"(base.label, fid), has_deref ← base.has_deref, field_count ← base.field_count + 1 }
+            }
+        }
+
+        return MutSelfPlace { root_local ← base.root_local, path_key ← "§.*"(base.path_key), label ← "§.*"(base.label), has_deref ← base.has_deref, field_count ← base.field_count + 1 }
+    }
+
+    return null
+}
+
+@ public
+fn places_overlap(string a, string b) → bool {
+    if a ≡ b then return true
+
+    if a.starts_with(b + ".") then return true
+
+    if b.starts_with(a + ".") then return true
+
+    return false
+}
+
+fn resolve_origin_local(int root_local, MutSelfFlow flow) → int {
+    mut int cur ← root_local
+    mut int steps ← 0
+
+    for ∞ while steps ≺ 32 {
+        let string key ← int_key(cur)
+
+        if flow.loans.has(key) {
+            let MutSelfLoan ln ← flow.loans[key]
+            cur ← ln.origin_local
+            steps ↑
+        }
+        else {
+            break
+        }
+    }
+
+    return cur
+}
+
+fn is_descendant_loan(int child_borrow_local, int ancestor_borrow_local, MutSelfFlow flow) → bool {
+    mut int cur ← child_borrow_local
+    mut int steps ← 0
+
+    for ∞ while steps ≺ 32 {
+        let string key ← int_key(cur)
+
+        if ¬ flow.loans.has(key) then return false
+
+        let MutSelfLoan ln ← flow.loans[key]
+
+        if ln.parent_local ≡ ancestor_borrow_local then return true
+
+        if ln.parent_local ≺ 0 then return false
+
+        cur ← ln.parent_local
+        steps ↑
+    }
+
+    return false
+}
+
+fn clone_flow(MutSelfFlow src) → MutSelfFlow {
+    mut map<string, MutSelfLoan> loans ← empty
+
+    for from src.loans.keys() let k {
+        loans[k] ← src.loans[k]
+    }
+
+    mut map<string, string> mutated ← empty
+
+    for from src.mutated_params.keys() let k {
+        mutated[k] ← src.mutated_params[k]
+    }
+
+    return MutSelfFlow { loans ← loans, mutated_params ← mutated, first_mutated_place ← src.first_mutated_place, saw_param_mutation ← src.saw_param_mutation, terminated ← src.terminated }
+}
+
+fn remove_loan(mut MutSelfFlow flow, string dkey) → void {
+    mut map<string, MutSelfLoan> next ← empty
+
+    for from flow.loans.keys() let k {
+        if k ≢ dkey {
+            next[k] ← flow.loans[k]
+        }
+    }
+
+    flow.loans ← next
+}
+
+fn join_flow_fields(mut MutSelfFlow dst, list<string> mkeys, map<string, string> mvals, bool saw, string first_lbl) → void {
+    for from mkeys let k {
+        if ¬ dst.mutated_params.has(k) {
+            dst.mutated_params[k] ← mvals[k]
+        }
+    }
+
+    if saw and ¬ dst.saw_param_mutation {
+        dst.saw_param_mutation ← true
+        dst.first_mutated_place ← first_lbl
+    }
+}
+
+fn resolve_call_fun_id(value call_obj) → string ∪ none {
+    let value func_v ← value.get(call_obj, "func")
+    let value reg_v ← value.get(func_v, "Regular")
+    let value kind_v ← value.get(reg_v, "kind")
+    let value fid_v ← value.get(kind_v, "Fun")
+
+    if fid_v ⊨ int then return "fun:§"(fid_v ↦ int ⊥ -1)
+
+    return null
+}
+
+fn operand_local_id(value op_val) → int ∪ none {
+    let value mv ← value.get(op_val, "Move")
+
+    if mv ⊨ map<string, value> {
+        let value kind_v ← value.get(mv, "kind")
+        let value loc_v ← value.get(kind_v, "Local")
+
+        if loc_v ⊨ int then return loc_v ↦ int ⊥ -1
+    }
+
+    let value cp ← value.get(op_val, "Copy")
+
+    if cp ⊨ list<value> {
+        let list<value> arr ↤ cp ⊥ []
+
+        if arr.length() ≽ 1 {
+            let value kind_v ← value.get(arr[0], "kind")
+            let value loc_v ← value.get(kind_v, "Local")
+
+            if loc_v ⊨ int then return loc_v ↦ int ⊥ -1
+        }
+    }
+
+    return null
+}
+
+fn mark_param_mutated(int root_local, MutSelfCtx ctx, mut MutSelfFlow flow) → void {
+    let int origin ← resolve_origin_local(root_local, flow)
+    let string okey ← int_key(origin)
+
+    if ctx.param_is_mut.has(okey) {
+        let string lbl ← local_label(origin, ctx.local_names)
+        flow.mutated_params[okey] ← lbl
+
+        if ¬ flow.saw_param_mutation {
+            flow.saw_param_mutation ← true
+            flow.first_mutated_place ← lbl
+        }
+    }
+}
+
+fn check_shared_param_write(int root_local, MutSelfPlace place, mut MutSelfCtx ctx, MutSelfFlow flow, diagnostic.SourceLocation ∪ none src) → void {
+    let int origin ← resolve_origin_local(root_local, flow)
+    let string okey ← int_key(origin)
+
+    if ctx.param_is_shared.has(okey) {
+        let string olbl ← local_label(origin, ctx.local_names)
+        record_refusal(mut ctx, olbl, REASON_OVERLAPPING_MUT_BORROW, "write through read-only shared parameter `§` at `§`"(olbl, place.label), src)
+    }
+}
+
+fn check_new_loan_overlap(MutSelfLoan new_loan, MutSelfFlow flow, mut MutSelfCtx ctx, diagnostic.SourceLocation ∪ none src) → void {
+    for from flow.loans.keys() let k {
+        let MutSelfLoan existing ← flow.loans[k]
+
+        if existing.borrow_local ≡ new_loan.borrow_local then continue
+
+        if is_descendant_loan(new_loan.borrow_local, existing.borrow_local, flow) then continue
+
+        if new_loan.parent_local ≡ existing.borrow_local then continue
+
+        if places_overlap(new_loan.place_key, existing.place_key) and (new_loan.is_mut or existing.is_mut) {
+            record_refusal(mut ctx, new_loan.place_label, REASON_OVERLAPPING_MUT_BORROW, "overlapping borrow of `§` conflicts with active loan on `§`"(new_loan.place_label, existing.place_label), src)
+        }
+    }
+}
+
+fn check_call_arg_overlap(list<MutSelfLoan> arg_loans, mut MutSelfCtx ctx, diagnostic.SourceLocation ∪ none src) → void {
+    let int n ← arg_loans.length()
+
+    for exclusive n let i {
+        mut int j ← i + 1
+
+        for ∞ while j ≺ n {
+            let MutSelfLoan a ← arg_loans[i]
+            let MutSelfLoan b ← arg_loans[j]
+
+            if places_overlap(a.place_key, b.place_key) and (a.is_mut or b.is_mut) {
+                record_refusal(mut ctx, a.place_label, REASON_OVERLAPPING_MUT_BORROW, "call passes overlapping borrows `§` and `§`"(a.place_label, b.place_label), src)
+            }
+
+            j ↑
+        }
+    }
+}
+
+fn check_assign_stmt(value lhs_v, value rhs_v, mut MutSelfCtx ctx, mut MutSelfFlow flow, diagnostic.SourceLocation ∪ none src) → void {
+    let MutSelfPlace ∪ none lhs ← parse_place(lhs_v, ctx.local_names)
+
+    if lhs ≡ null then return
+
+    let string lhs_key ← int_key(lhs.root_local)
+
+    if lhs.has_deref {
+        check_shared_param_write(lhs.root_local, lhs, mut ctx, flow, src)
+        mark_param_mutated(lhs.root_local, ctx, mut flow)
+    }
+    elif lhs.field_count ≻ 0 {
+        let int origin ← resolve_origin_local(lhs.root_local, flow)
+
+        if ctx.param_is_mut.has(int_key(origin)) {
+            mark_param_mutated(origin, ctx, mut flow)
+        }
+    }
+
+    if rhs_v ⊭ map<string, value> {
+        record_refusal(mut ctx, lhs.label, REASON_UNKNOWN_OPERATION, "unsupported rvalue in assignment to `§`"(lhs.label), src)
+        return
+    }
+
+    let value ref_v ← value.get(rhs_v, "Ref")
+
+    if ref_v ⊨ map<string, value> {
+        let value rkind_v ← value.get(ref_v, "kind")
+        let string rkind ← when rkind_v ⊨ string then rkind_v ↦ string ⊥ "Unknown" else "Unknown"
+        let bool is_mut ← rkind ≡ "Mut" or rkind ≡ "TwoPhaseMut"
+
+        if rkind ≢ "Shared" and ¬ is_mut {
+            record_refusal(mut ctx, lhs.label, REASON_UNKNOWN_OPERATION, "unsupported borrow kind `§`"(rkind), src)
+            return
+        }
+
+        let MutSelfPlace ∪ none target ← parse_place(value.get(ref_v, "place"), ctx.local_names)
+
+        if target ≡ null {
+            record_refusal(mut ctx, lhs.label, REASON_UNKNOWN_OPERATION, "unresolved borrow target place", src)
+            return
+        }
+
+        let string troot_key ← int_key(target.root_local)
+        mut int parent_local ← -1
+        mut int origin_local ← target.root_local
+        mut string resolved_key ← target.path_key
+        mut string resolved_label ← target.label
+
+        if flow.loans.has(troot_key) {
+            let MutSelfLoan parent_loan ← flow.loans[troot_key]
+            parent_local ← parent_loan.borrow_local
+            origin_local ← parent_loan.origin_local
+            resolved_key ← parent_loan.place_key
+            resolved_label ← parent_loan.place_label
+
+            if target.field_count ≻ 0 {
+                let string suffix ← target.path_key.slice("local:§"(target.root_local).length(), target.path_key.length()) ⊥ ""
+                resolved_key ← parent_loan.place_key + suffix
+                resolved_label ← "§§"(parent_loan.place_label, suffix)
+            }
+
+            if is_mut and ¬ parent_loan.is_mut {
+                record_refusal(mut ctx, resolved_label, REASON_OVERLAPPING_MUT_BORROW, "cannot reborrow shared loan `§` as mutable"(resolved_label), src)
+            }
+
+            ctx.reborrow_count ↑
+        }
+        elif target.has_deref and (ctx.param_is_mut.has(troot_key) or ctx.param_is_shared.has(troot_key)) {
+            if is_mut and ctx.param_is_shared.has(troot_key) {
+                record_refusal(mut ctx, resolved_label, REASON_OVERLAPPING_MUT_BORROW, "cannot mutably reborrow read-only shared parameter `§`"(resolved_label), src)
+            }
+
+            ctx.reborrow_count ↑
+        }
+
+        if lhs.root_local ≡ 0 {
+            record_refusal(mut ctx, resolved_label, REASON_ESCAPING_MUT_RETURN, "function returns reference derived from `§`"(resolved_label), src)
+            return
+        }
+
+        if lhs.field_count ≻ 0 {
+            record_refusal(mut ctx, resolved_label, REASON_STORED_REFERENCE_FIELD, "reference derived from `§` stored into field `§`"(resolved_label, lhs.label), src)
+            return
+        }
+
+        let MutSelfLoan loan ← MutSelfLoan { borrow_local ← lhs.root_local, origin_local ← origin_local, place_key ← resolved_key, place_label ← resolved_label, is_mut ← is_mut, parent_local ← parent_local, ref_kind ← rkind }
+        check_new_loan_overlap(loan, flow, mut ctx, src)
+        flow.loans[lhs_key] ← loan
+        return
+    }
+
+    let value use_v ← value.get(rhs_v, "Use")
+
+    if use_v ⊨ list<value> {
+        let list<value> uarr ↤ use_v ⊥ []
+
+        if uarr.length() ≽ 1 {
+            let int ∪ none src_loc ← operand_local_id(uarr[0])
+
+            if src_loc ≢ null {
+                let string skey ← int_key(src_loc)
+
+                if flow.loans.has(skey) {
+                    let MutSelfLoan ln ← flow.loans[skey]
+
+                    if lhs.root_local ≡ 0 {
+                        record_refusal(mut ctx, ln.place_label, REASON_ESCAPING_MUT_RETURN, "function returns borrowed reference from `§`"(ln.place_label), src)
+                        return
+                    }
+
+                    if lhs.field_count ≻ 0 {
+                        record_refusal(mut ctx, ln.place_label, REASON_STORED_REFERENCE_FIELD, "borrowed reference from `§` stored into field `§`"(ln.place_label, lhs.label), src)
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    let value agg_v ← value.get(rhs_v, "Aggregate")
+
+    if agg_v ⊨ list<value> {
+        let list<value> aarr ↤ agg_v ⊥ []
+
+        if aarr.length() ≽ 2 and aarr[1] ⊨ list<value> {
+            let list<value> ops ↤ aarr[1] ⊥ []
+
+            for from ops let op {
+                let int ∪ none oid ← operand_local_id(op)
+
+                if oid ≢ null and flow.loans.has(int_key(oid)) {
+                    let MutSelfLoan ln ← flow.loans[int_key(oid)]
+                    record_refusal(mut ctx, ln.place_label, REASON_STORED_REFERENCE_FIELD, "reference derived from `§` stored in aggregate `§`"(ln.place_label, lhs.label), src)
+                }
+            }
+        }
+    }
+}
+
+fn check_call_stmt(value call_stmt_v, mut MutSelfCtx ctx, mut MutSelfFlow flow, diagnostic.SourceLocation ∪ none src) → void {
+    let value call_obj ← value.get(call_stmt_v, "call")
+    let string ∪ none callee_id ← resolve_call_fun_id(call_obj)
+
+    if callee_id ≡ null {
+        let string ip ← ctx.item_path
+        record_refusal(mut ctx, ip, REASON_UNKNOWN_BORROW_CALLEE, "indirect or unresolved call in `§`"(ip), src)
+        return
+    }
+
+    let string callee_path ← when ctx.tables.fn_paths.has(callee_id) then ctx.tables.fn_paths[callee_id] else callee_id
+
+    if is_checked_intrinsic_path(callee_path) and flow.saw_param_mutation {
+        record_refusal(mut ctx, flow.first_mutated_place, REASON_MUTATION_BEFORE_TRAPPING_OP, "mutated `&mut` parameter `§` before trapping operation `§`"(flow.first_mutated_place, callee_path), src)
+    }
+
+    mut list<MutSelfLoan> arg_loans ← []
+    let value args_v ← value.get(call_obj, "args")
+
+    if args_v ⊨ list<value> {
+        let list<value> args ↤ args_v ⊥ []
+
+        for exclusive args.length() let idx {
+            let int ∪ none aid ← operand_local_id(args[idx])
+
+            if aid ≡ null then continue
+
+            let string akey ← int_key(aid)
+
+            if flow.loans.has(akey) {
+                let MutSelfLoan ln ← flow.loans[akey]
+                arg_loans.append(ln)
+
+                if ln.is_mut {
+                    mark_param_mutated(ln.origin_local, ctx, mut flow)
+                }
+            }
+            elif ctx.param_is_mut.has(akey) or ctx.param_is_shared.has(akey) {
+                let bool is_m ← ctx.param_is_mut.has(akey)
+                arg_loans.append(MutSelfLoan { borrow_local ← aid, origin_local ← aid, place_key ← "local:§"(aid), place_label ← local_label(aid, ctx.local_names), is_mut ← is_m, parent_local ← -1, ref_kind ← when is_m then "Mut" else "Shared" })
+
+                if is_m {
+                    mark_param_mutated(aid, ctx, mut flow)
+                }
+            }
+        }
+    }
+
+    check_call_arg_overlap(arg_loans, mut ctx, src)
+
+    if arg_loans.length() ≻ 0 {
+        let string ckind ← when ctx.tables.fn_kinds.has(callee_id) then ctx.tables.fn_kinds[callee_id] else "Unknown"
+
+        if ckind ≢ "Structured" and ¬ is_wrapping_arith_path(callee_path) {
+            record_refusal(mut ctx, arg_loans[0].place_label, REASON_UNKNOWN_BORROW_CALLEE, "borrowed place `§` passed to opaque/unknown callee `§`"(arg_loans[0].place_label, callee_path), src)
+        }
+    }
+}
+
+fn check_stmts(value stmts_v, mut MutSelfCtx ctx, mut MutSelfFlow flow) → void {
+    if stmts_v ⊭ list<value> then return
+
+    let list<value> stmts ↤ stmts_v ⊥ []
+
+    for from stmts let st {
+        if flow.terminated then return
+
+        let diagnostic.SourceLocation ∪ none src ← span_to_source(value.get(st, "span"), ctx.tables)
+        let value kind_v ← value.get(st, "kind")
+
+        if kind_v ⊨ string {
+            let string kw ← kind_v ↦ string ⊥ ""
+
+            if kw ≡ "Return" or kw ≡ "Abort" or kw ≡ "Panic" {
+                flow.terminated ← true
+                return
+            }
+
+            continue
+        }
+
+        if kind_v ⊭ map<string, value> then continue
+
+        let string ∪ none kname ← map_first_key(kind_v)
+
+        if kname ≡ null then continue
+
+        if kname ≡ "StorageLive" or kname ≡ "Nop" or kname ≡ "Break" or kname ≡ "Continue" {
+            if kname ≡ "Break" or kname ≡ "Continue" {
+                flow.terminated ← true
+            }
+
+            continue
+        }
+
+        if kname ≡ "StorageDead" {
+            let value dead_v ← value.get(kind_v, "StorageDead")
+
+            if dead_v ⊨ int {
+                let string dkey ← int_key(dead_v ↦ int ⊥ -1)
+
+                if flow.loans.has(dkey) {
+                    remove_loan(mut flow, dkey)
+                }
+            }
+
+            continue
+        }
+
+        if kname ≡ "Assign" {
+            let value pair_v ← value.get(kind_v, "Assign")
+
+            if pair_v ⊨ list<value> {
+                let list<value> parr ↤ pair_v ⊥ []
+
+                if parr.length() ≽ 2 {
+                    check_assign_stmt(parr[0], parr[1], mut ctx, mut flow, src)
+                }
+            }
+
+            continue
+        }
+
+        if kname ≡ "Call" {
+            check_call_stmt(value.get(kind_v, "Call"), mut ctx, mut flow, src)
+            continue
+        }
+
+        if kname ≡ "Assert" {
+            if flow.saw_param_mutation {
+                record_refusal(mut ctx, flow.first_mutated_place, REASON_MUTATION_BEFORE_TRAPPING_OP, "mutated `&mut` parameter `§` before trapping assertion"(flow.first_mutated_place), src)
+            }
+
+            continue
+        }
+
+        if kname ≡ "Drop" {
+            let value drop_v ← value.get(kind_v, "Drop")
+            let string ip ← ctx.item_path
+            record_refusal(mut ctx, ip, REASON_NONTRIVIAL_DROP, "nontrivial Drop encountered in `§`"(ip), src)
+            let _ ? ← drop_v
+            continue
+        }
+
+        if kname ≡ "Loop" {
+            let value loop_v ← value.get(kind_v, "Loop")
+            mut MutSelfFlow lflow ← clone_flow(flow)
+            check_stmts(value.get(loop_v, "statements"), mut ctx, mut lflow)
+            let list<string> mkeys ← lflow.mutated_params.keys()
+            let map<string, string> mvals ← copy lflow.mutated_params
+            let bool saw ← lflow.saw_param_mutation
+            let string first_lbl ← lflow.first_mutated_place
+            join_flow_fields(mut flow, mkeys, mvals, saw, first_lbl)
+            continue
+        }
+
+        if kname ≡ "Switch" {
+            let value sw_v ← value.get(kind_v, "Switch")
+            let value branches_v ← value.get(sw_v, "branches")
+
+            if branches_v ⊨ list<value> {
+                let list<value> brs ↤ branches_v ⊥ []
+
+                for from brs let br {
+                    mut MutSelfFlow bflow ← clone_flow(flow)
+                    check_stmts(value.get(br, "statements"), mut ctx, mut bflow)
+                    let list<string> mkeys ← bflow.mutated_params.keys()
+                    let map<string, string> mvals ← copy bflow.mutated_params
+                    let bool saw ← bflow.saw_param_mutation
+                    let string first_lbl ← bflow.first_mutated_place
+                    join_flow_fields(mut flow, mkeys, mvals, saw, first_lbl)
+                }
+            }
+
+            continue
+        }
+
+        let string ip ← ctx.item_path
+        record_refusal(mut ctx, ip, REASON_UNKNOWN_OPERATION, "unsupported statement kind `§`"(kname), src)
+    }
+}
+
+fn check_type_node(value ok_val, MutSelfTables tables, index.DeclIndex decl_index, mut list<MutSelfRefusal> all_refusals, mut map<string, bool> seen) → void {
+    let value id_v ← value.get(ok_val, "def_id")
+
+    if id_v ⊭ int then return
+
+    let string tid ← "type:§"(id_v ↦ int ⊥ -1)
+    let string tpath ← when tables.type_paths.has(tid) then tables.type_paths[tid] else tid
+    let value meta ← value.get(ok_val, "item_meta")
+    let diagnostic.SourceLocation ∪ none src ← span_to_source(value.get(meta, "span"), tables)
+
+    if is_interior_mut_path(tpath) {
+        let string dedup ← "§\t§"(tid, REASON_SHARED_MUTATION)
+
+        if ¬ seen.has(dedup) {
+            seen[dedup] ← true
+            all_refusals.append(MutSelfRefusal { item_id ← tid, item_path ← tpath, originating_place ← tpath, reason ← REASON_SHARED_MUTATION, message ← "interior mutability type `§` is refused"(tpath), source ← src })
+        }
+
+        return
+    }
+
+    let value kind_v ← value.get(ok_val, "kind")
+
+    if kind_v ⊭ map<string, value> then return
+
+    let value sv ← value.get(kind_v, "Struct")
+
+    if sv ⊨ list<value> {
+        let list<value> fields ↤ sv ⊥ []
+
+        for exclusive fields.length() let idx {
+            let value f ← fields[idx]
+            let value ty_v ← value.get(f, "ty")
+            let value nm_v ← value.get(f, "name")
+            let string fname ← when nm_v ⊨ string then nm_v ↦ string ⊥ "field_§"(idx) else "field_§"(idx)
+
+            if type_contains_ref(ty_v, 0) {
+                let string origin ← "§.§"(tpath, fname)
+                let string dedup ← "§\t§\t§"(tid, REASON_STORED_REFERENCE_FIELD, origin)
+
+                if ¬ seen.has(dedup) {
+                    seen[dedup] ← true
+                    all_refusals.append(MutSelfRefusal { item_id ← tid, item_path ← tpath, originating_place ← origin, reason ← REASON_STORED_REFERENCE_FIELD, message ← "struct `§` stores reference field `§`"(tpath, fname), source ← src })
+                }
+            }
+
+            if type_contains_raw_ptr(ty_v, 0) {
+                let string origin ← "§.§"(tpath, fname)
+                let string dedup ← "§\t§\t§"(tid, REASON_RAW_POINTER, origin)
+
+                if ¬ seen.has(dedup) {
+                    seen[dedup] ← true
+                    all_refusals.append(MutSelfRefusal { item_id ← tid, item_path ← tpath, originating_place ← origin, reason ← REASON_RAW_POINTER, message ← "struct `§` stores raw pointer field `§`"(tpath, fname), source ← src })
+                }
+            }
+        }
+    }
+
+    let _ ? ← decl_index
+}
+
+fn check_fun_node(reach.ReachNode rnode, value ok_val, MutSelfTables tables, index.DeclIndex decl_index, mut list<MutSelfFnSummary> summaries, mut list<MutSelfRefusal> all_refusals, mut map<string, bool> seen) → void {
+    let value meta ← value.get(ok_val, "item_meta")
+    let diagnostic.SourceLocation ∪ none src ← span_to_source(value.get(meta, "span"), tables)
+    let value sig_v ← value.get(ok_val, "signature")
+    let value abi_v ← value.get(sig_v, "abi")
+    let value is_unsafe_v ← value.get(sig_v, "is_unsafe")
+    let value is_var_v ← value.get(sig_v, "is_variadic")
+    let value out_v ← value.get(sig_v, "output")
+    let value inputs_v ← value.get(sig_v, "inputs")
+    let string fpath ← when tables.fn_paths.has(rnode.typed_id) then tables.fn_paths[rnode.typed_id] else rnode.path
+    let string fname ← when tables.fn_names.has(rnode.typed_id) then tables.fn_names[rnode.typed_id] else "fn_item"
+    let map<string, bool> param_is_mut ← empty
+    let map<string, bool> param_is_shared ← empty
+    mut map<string, value> local_tys ← empty
+    mut map<string, string> local_names ← empty
+    mut int param_count ← 0
+
+    if inputs_v ⊨ list<value> {
+        let list<value> iarr ↤ inputs_v ⊥ []
+        param_count ← iarr.length()
+    }
+
+    let value body_v ← value.get(ok_val, "body")
+    let value struct_body ← value.get(body_v, "Structured")
+
+    if struct_body ⊨ map<string, value> {
+        let value locs_wrap ← value.get(struct_body, "locals")
+        let value locs_v ← value.get(locs_wrap, "locals")
+
+        if locs_v ⊨ list<value> {
+            let list<value> larr ↤ locs_v ⊥ []
+
+            for from larr let loc {
+                let value idx_v ← value.get(loc, "index")
+
+                if idx_v ⊭ int then continue
+
+                let int idx ← idx_v ↦ int ⊥ -1
+                let string key ← int_key(idx)
+                local_tys[key] ← value.get(loc, "ty")
+                let value nm_v ← value.get(loc, "name")
+
+                if nm_v ⊨ string {
+                    local_names[key] ← nm_v ↦ string ⊥ ""
+                }
+            }
+        }
+    }
+
+    mut MutSelfCtx ctx ← MutSelfCtx { item_id ← rnode.typed_id, item_path ← fpath, item_source ← src, tables ← tables, decl_index ← decl_index, param_is_mut ← param_is_mut, param_is_shared ← param_is_shared, local_tys ← local_tys, local_names ← local_names, param_count ← param_count }
+
+    if is_unsafe_v ⊨ bool and is_unsafe_v ↦ bool ⊥ false {
+        record_refusal(mut ctx, fpath, REASON_UNSAFE_ITEM, "unsafe function `§` is refused"(fpath), null)
+    }
+
+    if abi_v ≢ null and ¬ is_rust_abi(abi_v) {
+        record_refusal(mut ctx, fpath, REASON_FOREIGN_ABI, "foreign ABI function `§` is refused"(fpath), null)
+    }
+
+    if is_var_v ⊨ bool and is_var_v ↦ bool ⊥ false {
+        record_refusal(mut ctx, fpath, REASON_VARIADIC_FUNCTION, "variadic function `§` is refused"(fpath), null)
+    }
+
+    if out_v ≢ null and type_contains_ref(out_v, 0) {
+        record_refusal(mut ctx, "local:0", REASON_ESCAPING_MUT_RETURN, "function `§` returns a reference type"(fpath), null)
+    }
+
+    if out_v ≢ null and type_contains_raw_ptr(out_v, 0) {
+        record_refusal(mut ctx, "local:0", REASON_RAW_POINTER, "function `§` returns a raw pointer"(fpath), null)
+    }
+
+    mut list<MutSelfParamSummary> psummaries ← []
+    mut bool has_mut_self ← false
+    mut bool has_shared_self ← false
+
+    if inputs_v ⊨ list<value> {
+        let list<value> iarr ↤ inputs_v ⊥ []
+
+        for exclusive iarr.length() let idx {
+            let value inp ← iarr[idx]
+            let int lidx ← idx + 1
+            let string lkey ← int_key(lidx)
+            let string pname ← when ctx.local_names.has(lkey) then ctx.local_names[lkey] else "arg_§"(idx)
+
+            if type_contains_raw_ptr(inp, 0) {
+                let string plbl ← local_label(lidx, ctx.local_names)
+                record_refusal(mut ctx, plbl, REASON_RAW_POINTER, "parameter `§` uses raw pointer"(pname), null)
+            }
+
+            let string rm_s ← ref_mutability(inp) ⁇ ""
+
+            if rm_s ≡ "Mut" {
+                ctx.param_is_mut[lkey] ← true
+
+                if idx ≡ 0 and pname ≡ "self" {
+                    has_mut_self ← true
+                }
+
+                let value tgt ← ref_target_type(inp)
+                let int ∪ none atid ← adt_type_id(tgt)
+                let string tname ← when atid ≢ null and tables.type_paths.has("type:§"(atid)) then tables.type_paths["type:§"(atid)] else "value"
+                psummaries.append(MutSelfParamSummary { param_index ← idx, param_name ← pname, borrow_mode ← MODE_MUT, target_type ← tname })
+            }
+            elif rm_s ≡ "Shared" {
+                ctx.param_is_shared[lkey] ← true
+
+                if idx ≡ 0 and pname ≡ "self" {
+                    has_shared_self ← true
+                }
+
+                let value tgt ← ref_target_type(inp)
+                let int ∪ none atid ← adt_type_id(tgt)
+                let string tname ← when atid ≢ null and tables.type_paths.has("type:§"(atid)) then tables.type_paths["type:§"(atid)] else "value"
+                psummaries.append(MutSelfParamSummary { param_index ← idx, param_name ← pname, borrow_mode ← MODE_SHARED, target_type ← tname })
+            }
+            else {
+                psummaries.append(MutSelfParamSummary { param_index ← idx, param_name ← pname, borrow_mode ← MODE_VALUE, target_type ← scalar_faber_type(inp) ⁇ "adt" })
+            }
+        }
+    }
+
+    if struct_body ⊨ map<string, value> {
+        mut MutSelfFlow flow ← MutSelfFlow { loans ← empty, mutated_params ← empty, first_mutated_place ← "", saw_param_mutation ← false, terminated ← false }
+        let value bbody ← value.get(struct_body, "body")
+        check_stmts(value.get(bbody, "statements"), mut ctx, mut flow)
+    }
+
+    for from ctx.refusals let r {
+        let string dkey ← "§\t§\t§\t§"(r.item_id, r.reason, r.originating_place, r.message)
+
+        if ¬ seen.has(dkey) {
+            seen[dkey] ← true
+            all_refusals.append(r)
+        }
+    }
+
+    if struct_body ⊨ map<string, value> {
+        summaries.append(MutSelfFnSummary { fun_id ← rnode.typed_id, item_path ← fpath, faber_name ← fname, params ← psummaries, has_mut_self ← has_mut_self, has_shared_self ← has_shared_self, reborrow_count ← ctx.reborrow_count })
+    }
+}
+
+@ public
+fn admit_mut_self(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph reach_graph) → MutSelfReport {
+    let MutSelfTables tables ← build_tables(llbc_tree)
+    mut list<MutSelfFnSummary> summaries ← []
+    mut list<MutSelfRefusal> all_refusals ← []
+    mut map<string, bool> seen ← empty
+
+    for from reach_graph.nodes let rnode {
+        if rnode.category ≡ reach.CATEGORY_MISSING_DEFINITION {
+            let string detail ← rnode.blocker_reason ⁇ "missing_definition"
+            all_refusals.append(MutSelfRefusal { item_id ← rnode.typed_id, item_path ← rnode.path, originating_place ← rnode.typed_id, reason ← REASON_MISSING_DEFINITION, message ← "reachable item `§` is missing its definition (§)"(rnode.typed_id, detail), source ← null })
+            continue
+        }
+
+        if ¬ tables.raw_by_id.has(rnode.typed_id) then continue
+
+        let value ok_val ← tables.raw_by_id[rnode.typed_id]
+
+        if rnode.kind ≡ index.KIND_TYPE {
+            check_type_node(ok_val, tables, decl_index, mut all_refusals, mut seen)
+        }
+        elif rnode.kind ≡ index.KIND_FUN {
+            check_fun_node(rnode, ok_val, tables, decl_index, mut summaries, mut all_refusals, mut seen)
+        }
+    }
+
+    let list<MutSelfRefusal> sorted_refusals ← sort via asc from all_refusals let r {
+        return "§\t§\t§\t§"(r.item_id, r.reason, r.originating_place, r.message)
+    }
+    let list<MutSelfFnSummary> sorted_fns ← sort via asc from summaries let f {
+        return f.fun_id
+    }
+    mut list<diagnostic.Diagnostic> diags ← []
+
+    for from sorted_refusals let r {
+        diags.append(diagnostic.make_diagnostic(STAGE_MUT_SELF, r.reason, r.item_id, r.source, r.message))
+    }
+
+    return MutSelfReport { admitted ← sorted_refusals.length() ≡ 0, functions ← sorted_fns, refusals ← sorted_refusals, diagnostics ← diags }
+}
+
+@ public
+fn mut_self_report_to_json(MutSelfReport report) → string {
+    mut list<value> fvals ← []
+
+    for from report.functions let f {
+        mut list<value> pvals ← []
+
+        for from f.params let p {
+            mut map<string, value> pm ← empty
+            pm["param_index"] ← p.param_index ↦ value
+            pm["param_name"] ← p.param_name ↦ value
+            pm["borrow_mode"] ← p.borrow_mode ↦ value
+            pm["target_type"] ← p.target_type ↦ value
+            pvals.append(pm ↦ value)
+        }
+
+        mut map<string, value> fm ← empty
+        fm["fun_id"] ← f.fun_id ↦ value
+        fm["item_path"] ← f.item_path ↦ value
+        fm["faber_name"] ← f.faber_name ↦ value
+        fm["has_mut_self"] ← f.has_mut_self ↦ value
+        fm["has_shared_self"] ← f.has_shared_self ↦ value
+        fm["reborrow_count"] ← f.reborrow_count ↦ value
+        fm["params"] ← pvals ↦ value
+        fvals.append(fm ↦ value)
+    }
+
+    mut list<value> rvals ← []
+
+    for from report.refusals let r {
+        mut map<string, value> rm ← empty
+        rm["item_id"] ← r.item_id ↦ value
+        rm["item_path"] ← r.item_path ↦ value
+        rm["originating_place"] ← r.originating_place ↦ value
+        rm["reason"] ← r.reason ↦ value
+        rm["message"] ← r.message ↦ value
+        rvals.append(rm ↦ value)
+    }
+
+    mut map<string, value> obj ← empty
+    obj["admitted"] ← report.admitted ↦ value
+    obj["functions"] ← fvals ↦ value
+    obj["refusals"] ← rvals ↦ value
+
+    do {
+        let json doc ↤ obj ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize mut_self report JSON: §"(err)
+    }
+}
+
+fn lower_type_str(value ty_node, map<string, string> struct_faber_names) → string ∪ none {
+    let string ∪ none sc ← scalar_faber_type(ty_node)
+
+    if sc ≢ null then return sc
+
+    let int ∪ none atid ← adt_type_id(ty_node)
+
+    if atid ≢ null {
+        let string tkey ← "type:§"(atid)
+
+        if struct_faber_names.has(tkey) then return struct_faber_names[tkey]
+    }
+
+    return null
+}
+
+fn default_scalar_lit(string ty_str) → string {
+    if ty_str ≡ "bool" then return "false"
+
+    return "0"
+}
+
+fn lower_const_lit(value const_val) → string ∪ none {
+    let value inner ← unwrap_untagged(const_val)
+    let value kind_v ← value.get(inner, "kind")
+
+    if kind_v ⊭ map<string, value> then return null
+
+    let value bv ← value.get(kind_v, "Bool")
+
+    if bv ⊨ bool then return when bv ↦ bool ⊥ false then "true" else "false"
+
+    let value iv ← value.get(kind_v, "Integer")
+
+    if iv ⊨ map<string, value> {
+        let value uv ← value.get(iv, "Unsigned")
+
+        if uv ⊨ list<value> {
+            let list<value> arr ↤ uv ⊥ []
+
+            if arr.length() ≽ 2 and arr[1] ⊨ string then return arr[1] ↦ string ⊥ "0"
+        }
+
+        let value sv ← value.get(iv, "Signed")
+
+        if sv ⊨ list<value> {
+            let list<value> arr ↤ sv ⊥ []
+
+            if arr.length() ≽ 2 and arr[1] ⊨ string then return arr[1] ↦ string ⊥ "0"
+        }
+    }
+
+    return null
+}
+
+fn lower_place_expr(value place_val, MutSelfLowerFn lf) → string ∪ none {
+    let value kind_v ← value.get(place_val, "kind")
+
+    if kind_v ⊭ map<string, value> then return null
+
+    let value loc_v ← value.get(kind_v, "Local")
+
+    if loc_v ⊨ int {
+        let int idx ← loc_v ↦ int ⊥ -1
+        let string key ← int_key(idx)
+
+        if lf.alias_expr.has(key) then return lf.alias_expr[key]
+
+        return "l_§"(idx)
+    }
+
+    let value proj_v ← value.get(kind_v, "Projection")
+
+    if proj_v ⊨ list<value> {
+        let list<value> parts ↤ proj_v ⊥ []
+
+        if parts.length() ≺ 2 then return null
+
+        let value base_p ← parts[0]
+        let value elem ← parts[1]
+
+        if elem ⊨ string and elem ↦ string ⊥ "" ≡ "Deref" {
+            return lower_place_expr(base_p, lf)
+        }
+
+        let value field_v ← value.get(elem, "Field")
+
+        if field_v ⊨ list<value> {
+            let list<value> fparts ↤ field_v ⊥ []
+
+            if fparts.length() ≽ 2 and fparts[1] ⊨ int {
+                let int fid ← fparts[1] ↦ int ⊥ -1
+                let string ∪ none base_expr ← lower_place_expr(base_p, lf)
+
+                if base_expr ≡ null then return null
+
+                let value bty ← unwrap_untagged(value.get(base_p, "ty"))
+                let value tgt_ty ← when ref_mutability(bty) ≢ null then ref_target_type(bty) else bty
+                let int ∪ none atid ← adt_type_id(tgt_ty)
+
+                if atid ≢ null {
+                    let string tkey ← "type:§"(atid)
+
+                    if lf.struct_field_names.has(tkey) {
+                        let list<string> fnames ← lf.struct_field_names[tkey]
+
+                        if fid ≽ 0 and fid ≺ fnames.length() {
+                            return "§.§"(base_expr, fnames[fid])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return null
+}
+
+fn lower_operand_expr(value op_val, MutSelfLowerFn lf) → string ∪ none {
+    let value mv ← value.get(op_val, "Move")
+
+    if mv ⊨ map<string, value> then return lower_place_expr(mv, lf)
+
+    let value cp ← value.get(op_val, "Copy")
+
+    if cp ⊨ list<value> {
+        let list<value> arr ↤ cp ⊥ []
+
+        if arr.length() ≽ 1 then return lower_place_expr(arr[0], lf)
+    }
+
+    let value cv ← value.get(op_val, "Const")
+
+    if cv ⊭ none then return lower_const_lit(cv)
+
+    return null
+}
+
+fn emit_ind(int depth) → string {
+    mut string s ← ""
+
+    for exclusive depth {
+        s ← s + "    "
+    }
+
+    return s
+}
+
+fn binop_glyph(string op) → string ∪ none {
+    if op ≡ "Lt" then return "≺"
+
+    if op ≡ "Le" then return "≼"
+
+    if op ≡ "Gt" then return "≻"
+
+    if op ≡ "Ge" then return "≽"
+
+    if op ≡ "Eq" then return "≡"
+
+    if op ≡ "Ne" then return "≢"
+
+    if op ≡ "BitAnd" then return "∧"
+
+    if op ≡ "BitOr" then return "∨"
+
+    if op ≡ "BitXor" then return "⊻"
+
+    return null
+}
+
+fn is_scalar_int_type(string ty_str) → bool {
+    return ty_str ≡ "u8" or ty_str ≡ "u16" or ty_str ≡ "u32" or ty_str ≡ "u64" or ty_str ≡ "u128" or ty_str ≡ "i8" or ty_str ≡ "i16" or ty_str ≡ "i32" or ty_str ≡ "i64" or ty_str ≡ "i128"
+}
+
+fn lower_stmts_into(value stmts_v, int depth, mut MutSelfLowerFn lf, mut list<string> lines, mut MutSelfErrorBox err_box) → void {
+    if err_box.message ≢ null then return
+
+    if stmts_v ⊭ list<value> then return
+
+    let list<value> stmts ↤ stmts_v ⊥ []
+    let string ind ← emit_ind(depth)
+
+    for from stmts let st {
+        if err_box.message ≢ null then return
+
+        let value kind_v ← value.get(st, "kind")
+
+        if kind_v ⊨ string {
+            let string kw ← kind_v ↦ string ⊥ ""
+
+            if kw ≡ "Return" {
+                if lf.is_void {
+                    lines.append("§return"(ind))
+                }
+                else {
+                    lines.append("§return l_0"(ind))
+                }
+            }
+
+            continue
+        }
+
+        if kind_v ⊭ map<string, value> then continue
+
+        let string ∪ none kname ← map_first_key(kind_v)
+
+        if kname ≡ null then continue
+
+        if kname ≡ "StorageLive" or kname ≡ "StorageDead" or kname ≡ "Nop" {
+            continue
+        }
+
+        if kname ≡ "Break" {
+            lines.append("§break"(ind))
+            continue
+        }
+
+        if kname ≡ "Continue" {
+            lines.append("§continue"(ind))
+            continue
+        }
+
+        if kname ≡ "Assign" {
+            let value pair_v ← value.get(kind_v, "Assign")
+
+            if pair_v ⊭ list<value> then continue
+
+            let list<value> parr ↤ pair_v ⊥ []
+
+            if parr.length() ≺ 2 then continue
+
+            let value lhs_p ← parr[0]
+            let value rhs_v ← parr[1]
+            let value lhs_kind ← value.get(lhs_p, "kind")
+            let value lhs_local_v ← value.get(lhs_kind, "Local")
+            let value ref_v ← value.get(rhs_v, "Ref")
+
+            if ref_v ⊨ map<string, value> and lhs_local_v ⊨ int {
+                let string ∪ none tgt_expr ← lower_place_expr(value.get(ref_v, "place"), lf)
+
+                if tgt_expr ≡ null {
+                    err_box.message ← "failed to lower borrow target in `§`"(lf.faber_name)
+                    return
+                }
+
+                lf.alias_expr[int_key(lhs_local_v ↦ int ⊥ -1)] ← tgt_expr
+                continue
+            }
+
+            if lhs_local_v ⊨ int {
+                let int lidx ← lhs_local_v ↦ int ⊥ -1
+                let string lkey ← int_key(lidx)
+
+                if lf.local_tys.has(lkey) and is_unit_type(lf.local_tys[lkey]) then continue
+            }
+
+            let string ∪ none lhs_expr ← lower_place_expr(lhs_p, lf)
+
+            if lhs_expr ≡ null {
+                err_box.message ← "failed to lower assignment destination in `§`"(lf.faber_name)
+                return
+            }
+
+            let value use_v ← value.get(rhs_v, "Use")
+
+            if use_v ⊨ list<value> {
+                let list<value> uarr ↤ use_v ⊥ []
+
+                if uarr.length() ≽ 1 {
+                    let string ∪ none rhs_expr ← lower_operand_expr(uarr[0], lf)
+
+                    if rhs_expr ≡ null {
+                        err_box.message ← "failed to lower Use operand in `§`"(lf.faber_name)
+                        return
+                    }
+
+                    lines.append("§§ ← §"(ind, lhs_expr, rhs_expr))
+                    continue
+                }
+            }
+
+            let value bin_v ← value.get(rhs_v, "BinaryOp")
+
+            if bin_v ⊨ list<value> {
+                let list<value> barr ↤ bin_v ⊥ []
+
+                if barr.length() ≽ 3 and barr[0] ⊨ string {
+                    let string bop ← barr[0] ↦ string ⊥ ""
+                    let string ∪ none gl ← binop_glyph(bop)
+                    let string ∪ none op_a ← lower_operand_expr(barr[1], lf)
+                    let string ∪ none op_b ← lower_operand_expr(barr[2], lf)
+
+                    if gl ≢ null and op_a ≢ null and op_b ≢ null {
+                        lines.append("§§ ← § § §"(ind, lhs_expr, op_a, gl, op_b))
+                        continue
+                    }
+                }
+            }
+
+            let value un_v ← value.get(rhs_v, "UnaryOp")
+
+            if un_v ⊨ list<value> {
+                let list<value> uarr ↤ un_v ⊥ []
+
+                if uarr.length() ≽ 2 {
+                    let value op_tag ← uarr[0]
+                    let string ∪ none arg_expr ← lower_operand_expr(uarr[1], lf)
+
+                    if arg_expr ≢ null {
+                        let value cast_v ← value.get(op_tag, "Cast")
+
+                        if cast_v ⊨ map<string, value> {
+                            let value src_ty_v ← when lhs_local_v ⊨ int and lf.local_tys.has(int_key(lhs_local_v ↦ int ⊥ -1)) then lf.local_tys[int_key(lhs_local_v ↦ int ⊥ -1)] else value.get(lhs_p, "ty")
+                            let string ∪ none lhs_ty ← lower_type_str(src_ty_v, lf.struct_faber_names)
+
+                            if lhs_ty ≢ null and is_scalar_int_type(lhs_ty) {
+                                let string tmp ← "w_§"(lf.temp_seq)
+                                lf.temp_seq ↑
+                                lines.append("§let wrapping<§> § ↤ §"(ind, lhs_ty, tmp, arg_expr))
+                                lines.append("§§ ← §"(ind, lhs_expr, tmp))
+                                continue
+                            }
+                        }
+                    }
+                }
+            }
+
+            let value agg_v ← value.get(rhs_v, "Aggregate")
+
+            if agg_v ⊨ list<value> {
+                let list<value> aarr ↤ agg_v ⊥ []
+
+                if aarr.length() ≽ 2 {
+                    let value akind ← aarr[0]
+                    let value adt_arr_v ← value.get(akind, "Adt")
+
+                    if adt_arr_v ⊨ list<value> {
+                        let list<value> adt_arr ↤ adt_arr_v ⊥ []
+
+                        if adt_arr.length() ≽ 1 {
+                            let value adt_info ← adt_arr[0]
+                            let value builtin_v ← value.get(adt_info, "builtin")
+
+                            if builtin_v ⊨ string and builtin_v ↦ string ⊥ "" ≡ "Tuple" {
+                                continue
+                            }
+
+                            let value id_v ← value.get(adt_info, "id")
+
+                            if id_v ⊨ int {
+                                let string tkey ← "type:§"(id_v ↦ int ⊥ -1)
+
+                                if lf.struct_faber_names.has(tkey) and lf.struct_field_names.has(tkey) {
+                                    let string sname ← lf.struct_faber_names[tkey]
+                                    let list<string> fnames ← lf.struct_field_names[tkey]
+                                    let list<value> ops ↤ aarr[1] ⊥ []
+                                    mut list<string> finits ← []
+
+                                    for exclusive ops.length() let fi {
+                                        let string ∪ none fexpr ← lower_operand_expr(ops[fi], lf)
+
+                                        if fexpr ≡ null or fi ≽ fnames.length() {
+                                            err_box.message ← "failed to lower struct aggregate field § in `§`"(fi, lf.faber_name)
+                                            return
+                                        }
+
+                                        finits.append("§ ← §"(fnames[fi], fexpr))
+                                    }
+
+                                    let string ctor ← "§ { § }"(sname, finits.join(", "))
+
+                                    if lhs_local_v ⊨ int {
+                                        let string lkey ← int_key(lhs_local_v ↦ int ⊥ -1)
+
+                                        if ¬ lf.declared_locals.has(lkey) {
+                                            lf.declared_locals[lkey] ← true
+                                            lines.append("§mut § § ← §"(ind, sname, lhs_expr, ctor))
+                                            continue
+                                        }
+                                    }
+
+                                    lines.append("§§ ← §"(ind, lhs_expr, ctor))
+                                    continue
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            err_box.message ← "unsupported assignment rvalue in `§`"(lf.faber_name)
+            return
+        }
+
+        if kname ≡ "Call" {
+            let value call_stmt_v ← value.get(kind_v, "Call")
+            let value call_obj ← value.get(call_stmt_v, "call")
+            let string ∪ none callee_id ← resolve_call_fun_id(call_obj)
+
+            if callee_id ≡ null {
+                err_box.message ← "unresolved call in `§`"(lf.faber_name)
+                return
+            }
+
+            let string cpath ← when lf.tables.fn_paths.has(callee_id) then lf.tables.fn_paths[callee_id] else callee_id
+            let value dest_p ← value.get(call_stmt_v, "dest")
+            let value dest_loc_v ← value.get(value.get(dest_p, "kind"), "Local")
+            let value args_v ← value.get(call_obj, "args")
+            let list<value> args ↤ args_v ⊥ []
+
+            if is_wrapping_arith_path(cpath) and args.length() ≡ 2 and dest_loc_v ⊨ int {
+                let string ∪ none op_a ← lower_operand_expr(args[0], lf)
+                let string ∪ none op_b ← lower_operand_expr(args[1], lf)
+                let string dkey ← int_key(dest_loc_v ↦ int ⊥ -1)
+                let string ∪ none dty ← when lf.local_tys.has(dkey) then lower_type_str(lf.local_tys[dkey], lf.struct_faber_names) else null
+
+                if op_a ≡ null or op_b ≡ null or dty ≡ null {
+                    err_box.message ← "failed to lower wrapping arithmetic in `§`"(lf.faber_name)
+                    return
+                }
+
+                mut string aop ← "+"
+
+                if cpath.ends_with("::wrapping_sub") {
+                    aop ← "-"
+                }
+                elif cpath.ends_with("::wrapping_mul") {
+                    aop ← "*"
+                }
+
+                let string tmp ← "w_§"(lf.temp_seq)
+                lf.temp_seq ↑
+                lines.append("§let wrapping<§> § ← § § §"(ind, dty, tmp, op_a, aop, op_b))
+                lines.append("§l_§ ← §"(ind, dest_loc_v ↦ int ⊥ -1, tmp))
+                continue
+            }
+
+            if ¬ lf.fn_faber_names.has(callee_id) {
+                err_box.message ← "missing lowered callee `§` in `§`"(callee_id, lf.faber_name)
+                return
+            }
+
+            let string cname ← lf.fn_faber_names[callee_id]
+            let list<string> cmodes ← when lf.tables.fn_param_modes.has(callee_id) then lf.tables.fn_param_modes[callee_id] else []
+            mut list<string> lowered_args ← []
+
+            for exclusive args.length() let ai {
+                let string ∪ none aexpr ← lower_operand_expr(args[ai], lf)
+
+                if aexpr ≡ null {
+                    err_box.message ← "failed to lower call arg § in `§`"(ai, lf.faber_name)
+                    return
+                }
+
+                if ai ≺ cmodes.length() and cmodes[ai] ≡ MODE_MUT {
+                    lowered_args.append("mut §"(aexpr))
+                }
+                else {
+                    lowered_args.append(aexpr)
+                }
+            }
+
+            let string call_expr ← "§(§)"(cname, lowered_args.join(", "))
+            mut bool dest_is_unit ← true
+
+            if dest_loc_v ⊨ int {
+                let string dkey ← int_key(dest_loc_v ↦ int ⊥ -1)
+
+                if lf.local_tys.has(dkey) {
+                    dest_is_unit ← is_unit_type(lf.local_tys[dkey])
+                }
+            }
+
+            if dest_is_unit {
+                lines.append("§§"(ind, call_expr))
+            }
+            elif dest_loc_v ⊨ int {
+                let int didx ← dest_loc_v ↦ int ⊥ -1
+                let string dkey ← int_key(didx)
+                let string ∪ none dty ← when lf.local_tys.has(dkey) then lower_type_str(lf.local_tys[dkey], lf.struct_faber_names) else null
+
+                if ¬ lf.declared_locals.has(dkey) and dty ≢ null {
+                    lf.declared_locals[dkey] ← true
+                    lines.append("§mut § l_§ ← §"(ind, dty, didx, call_expr))
+                }
+                else {
+                    lines.append("§l_§ ← §"(ind, didx, call_expr))
+                }
+            }
+
+            continue
+        }
+
+        if kname ≡ "Loop" {
+            let value loop_v ← value.get(kind_v, "Loop")
+            lines.append("§for ∞ {"(ind))
+            lower_stmts_into(value.get(loop_v, "statements"), depth + 1, mut lf, mut lines, mut err_box)
+            lines.append("§}"(ind))
+            continue
+        }
+
+        if kname ≡ "Switch" {
+            let value sw_v ← value.get(kind_v, "Switch")
+            let value data_v ← value.get(sw_v, "data")
+            let value scr_v ← value.get(data_v, "scrutinee")
+            let value scr_op ← value.get(scr_v, "Value")
+            let string ∪ none scr_expr ← lower_operand_expr(scr_op, lf)
+            let value sw_brs_v ← value.get(data_v, "branches")
+            let value fb_v ← value.get(data_v, "fallback")
+            let value body_brs_v ← value.get(sw_v, "branches")
+
+            if scr_expr ≡ null or sw_brs_v ⊭ list<value> or fb_v ⊭ int or body_brs_v ⊭ list<value> {
+                err_box.message ← "unsupported Switch shape in `§`"(lf.faber_name)
+                return
+            }
+
+            let list<value> sw_brs ↤ sw_brs_v ⊥ []
+            let list<value> body_brs ↤ body_brs_v ⊥ []
+            let int fb_idx ← fb_v ↦ int ⊥ -1
+
+            if sw_brs.length() ≡ 1 and sw_brs[0] ⊨ list<value> {
+                let list<value> pair ↤ sw_brs[0] ⊥ []
+
+                if pair.length() ≽ 2 and pair[1] ⊨ int {
+                    let string ∪ none lit ← lower_const_lit(pair[0])
+                    let int match_idx ← pair[1] ↦ int ⊥ -1
+
+                    if lit ≢ null and match_idx ≽ 0 and match_idx ≺ body_brs.length() and fb_idx ≽ 0 and fb_idx ≺ body_brs.length() {
+                        lines.append("§if § ≡ § {"(ind, scr_expr, lit))
+                        lower_stmts_into(value.get(body_brs[match_idx], "statements"), depth + 1, mut lf, mut lines, mut err_box)
+                        lines.append("§}"(ind))
+                        let value else_stmts ← value.get(body_brs[fb_idx], "statements")
+
+                        if else_stmts ⊨ list<value> {
+                            let list<value> earr ↤ else_stmts ⊥ []
+
+                            if earr.length() ≻ 0 {
+                                lines.append("§else {"(ind))
+                                lower_stmts_into(else_stmts, depth + 1, mut lf, mut lines, mut err_box)
+                                lines.append("§}"(ind))
+                            }
+                        }
+
+                        continue
+                    }
+                }
+            }
+
+            err_box.message ← "unsupported Switch discriminant in `§`"(lf.faber_name)
+            return
+        }
+
+        err_box.message ← "unsupported statement `§` in `§`"(kname, lf.faber_name)
+        return
+    }
+}
+
+fn lower_function(reach.ReachNode rnode, value ok_val, MutSelfTables tables, map<string, string> fn_faber_names, map<string, string> struct_faber_names, map<string, list<string>> struct_field_names, mut MutSelfErrorBox err_box) → string {
+    let string fid ← rnode.typed_id
+    let string fname ← fn_faber_names[fid]
+    let value sig_v ← value.get(ok_val, "signature")
+    let value inputs_v ← value.get(sig_v, "inputs")
+    let value out_v ← value.get(sig_v, "output")
+    let list<string> pmodes ← when tables.fn_param_modes.has(fid) then tables.fn_param_modes[fid] else []
+    let bool is_void ← is_unit_type(out_v)
+    let string ∪ none ret_ty_opt ← when is_void then "void" else lower_type_str(out_v, struct_faber_names)
+
+    if ret_ty_opt ≡ null {
+        err_box.message ← "unsupported return type in `§`"(fname)
+        return ""
+    }
+
+    let string ret_ty ← ret_ty_opt
+    let value body_v ← value.get(ok_val, "body")
+    let value struct_body ← value.get(body_v, "Structured")
+    let value locs_wrap ← value.get(struct_body, "locals")
+    let value locs_v ← value.get(locs_wrap, "locals")
+    let list<value> larr ↤ locs_v ⊥ []
+    mut map<string, value> local_tys ← empty
+    mut map<string, string> local_names ← empty
+    mut map<string, bool> ref_locals ← empty
+    mut map<string, bool> declared_locals ← empty
+    mut list<string> param_decls ← []
+    let int param_count ← when inputs_v ⊨ list<value> then (inputs_v ↦ list<value> ⊥ []).length() else 0
+
+    for from larr let loc {
+        let value idx_v ← value.get(loc, "index")
+
+        if idx_v ⊭ int then continue
+
+        let int idx ← idx_v ↦ int ⊥ -1
+        let string key ← int_key(idx)
+        let value ty_v ← value.get(loc, "ty")
+        local_tys[key] ← ty_v
+        let value nm_v ← value.get(loc, "name")
+
+        if nm_v ⊨ string {
+            local_names[key] ← nm_v ↦ string ⊥ ""
+        }
+
+        if ref_mutability(ty_v) ≢ null {
+            ref_locals[key] ← true
+        }
+    }
+
+    for exclusive param_count let pi {
+        let int lidx ← pi + 1
+        let string lkey ← int_key(lidx)
+        let string mode ← when pi ≺ pmodes.length() then pmodes[pi] else MODE_VALUE
+        let value raw_ty ← local_tys[lkey]
+        let value eff_ty ← when mode ≡ MODE_MUT or mode ≡ MODE_SHARED then ref_target_type(raw_ty) else raw_ty
+        let string ∪ none fty ← lower_type_str(eff_ty, struct_faber_names)
+
+        if fty ≡ null {
+            err_box.message ← "unsupported parameter type for arg § in `§`"(pi, fname)
+            return ""
+        }
+
+        declared_locals[lkey] ← true
+
+        if mode ≡ MODE_MUT {
+            param_decls.append("mut § l_§"(fty, lidx))
+        }
+        else {
+            param_decls.append("§ l_§"(fty, lidx))
+        }
+    }
+
+    mut list<string> lines ← []
+    let string pub_prefix ← when rnode.is_root then "@ public\n" else ""
+    lines.append("§fn §(§) → § {"(pub_prefix, fname, param_decls.join(", "), ret_ty))
+
+    for from larr let loc {
+        let value idx_v ← value.get(loc, "index")
+
+        if idx_v ⊭ int then continue
+
+        let int idx ← idx_v ↦ int ⊥ -1
+        let string key ← int_key(idx)
+
+        if declared_locals.has(key) then continue
+
+        if ref_locals.has(key) then continue
+
+        let value ty_v ← local_tys[key]
+
+        if is_unit_type(ty_v) then continue
+
+        let string ∪ none fty ← lower_type_str(ty_v, struct_faber_names)
+
+        if fty ≢ null and (is_scalar_int_type(fty) or fty ≡ "bool") {
+            declared_locals[key] ← true
+            lines.append("    mut § l_§ ← §"(fty, idx, default_scalar_lit(fty)))
+        }
+    }
+
+    mut MutSelfLowerFn lf ← MutSelfLowerFn { fun_id ← fid, faber_name ← fname, is_public ← rnode.is_root, is_void ← is_void, ret_ty ← ret_ty, param_count ← param_count, param_modes ← pmodes, local_tys ← local_tys, local_names ← local_names, ref_locals ← ref_locals, alias_expr ← empty, declared_locals ← declared_locals, tables ← tables, fn_faber_names ← fn_faber_names, struct_faber_names ← struct_faber_names, struct_field_names ← struct_field_names }
+    let value bbody ← value.get(struct_body, "body")
+    lower_stmts_into(value.get(bbody, "statements"), 1, mut lf, mut lines, mut err_box)
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn lower_mut_self_program(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph reach_graph) → MutSelfLowerResult {
+    let MutSelfReport report ← admit_mut_self(llbc_tree, decl_index, reach_graph)
+
+    if ¬ report.admitted {
+        let diagnostic.Diagnostic ∪ none first_err ← when report.diagnostics.length() ≻ 0 then report.diagnostics[0] else null
+        return MutSelfLowerResult { ok ← false, report ← report, faber_source ← "", exported_names ← [], error ← first_err }
+    }
+
+    let MutSelfTables tables ← build_tables(llbc_tree)
+    mut map<string, string> struct_faber_names ← empty
+    mut map<string, list<string>> struct_field_names ← empty
+    mut list<string> struct_ids ← []
+
+    for from reach_graph.nodes let rnode {
+        if rnode.kind ≢ index.KIND_TYPE then continue
+
+        if ¬ tables.raw_by_id.has(rnode.typed_id) then continue
+
+        let value ok_val ← tables.raw_by_id[rnode.typed_id]
+        let value meta ← value.get(ok_val, "item_meta")
+        let string raw_name ← extract_last_ident(value.get(meta, "name"))
+
+        if tables.struct_fields.has(rnode.typed_id) and tables.struct_fields[rnode.typed_id].length() ≻ 0 {
+            let string sname ← when is_pascal_ident(raw_name) then sanitize_ident(raw_name) else sanitize_ident(raw_name)
+            struct_faber_names[rnode.typed_id] ← sname
+            mut list<string> fnames ← []
+
+            for from tables.struct_fields[rnode.typed_id] let fi {
+                fnames.append(sanitize_ident(fi.name))
+            }
+
+            struct_field_names[rnode.typed_id] ← fnames
+            struct_ids.append(rnode.typed_id)
+        }
+    }
+
+    let list<string> sorted_structs ← sort via asc from struct_ids
+    mut list<string> ordered_structs ← []
+    mut map<string, bool> emitted_structs ← empty
+
+    for ∞ while ordered_structs.length() ≺ sorted_structs.length() {
+        mut bool progressed ← false
+
+        for from sorted_structs let tid {
+            if emitted_structs.has(tid) then continue
+
+            mut bool deps_ready ← true
+
+            for from tables.struct_fields[tid] let fi {
+                let int ∪ none dep_id ← adt_type_id(fi.ty_node)
+
+                if dep_id ≢ null {
+                    let string dkey ← "type:§"(dep_id)
+
+                    if struct_faber_names.has(dkey) and ¬ emitted_structs.has(dkey) {
+                        deps_ready ← false
+                    }
+                }
+            }
+
+            if deps_ready {
+                emitted_structs[tid] ← true
+                ordered_structs.append(tid)
+                progressed ← true
+            }
+        }
+
+        if ¬ progressed then break
+    }
+
+    mut list<string> sections ← [«+++ toml↵locale = "en"↵↵+++ faber↵# Generated by charon-import admit_mut_self (Issue #661).»]
+    mut MutSelfErrorBox err_box ← MutSelfErrorBox {}
+
+    for from ordered_structs let tid {
+        let string sname ← struct_faber_names[tid]
+        mut list<string> flines ← ["@ public\nclass § {"(sname)]
+
+        for from tables.struct_fields[tid] let fi {
+            let string ∪ none fty ← lower_type_str(fi.ty_node, struct_faber_names)
+
+            if fty ≡ null {
+                let diagnostic.Diagnostic err ← diagnostic.make_diagnostic(STAGE_MUT_SELF, REASON_UNSUPPORTED_LOWERING, tid, null, "unsupported field type in struct `§`"(sname))
+                return MutSelfLowerResult { ok ← false, report ← report, faber_source ← "", exported_names ← [], error ← err }
+            }
+
+            flines.append("    mut § §"(fty, sanitize_ident(fi.name)))
+        }
+
+        flines.append("}")
+        sections.append(flines.join("\n"))
+    }
+
+    mut map<string, string> fn_faber_names ← empty
+    mut list<reach.ReachNode> fun_nodes ← []
+
+    for from reach_graph.nodes let rnode {
+        if rnode.kind ≢ index.KIND_FUN then continue
+
+        if ¬ tables.raw_by_id.has(rnode.typed_id) then continue
+
+        let string ckind ← when tables.fn_kinds.has(rnode.typed_id) then tables.fn_kinds[rnode.typed_id] else "Unknown"
+
+        if ckind ≢ "Structured" then continue
+
+        fn_faber_names[rnode.typed_id] ← tables.fn_names[rnode.typed_id]
+        fun_nodes.append(rnode)
+    }
+
+    let list<reach.ReachNode> sorted_funs ← sort via asc from fun_nodes let fn_node {
+        return fn_node.typed_id
+    }
+    mut list<string> exported ← []
+
+    for from sorted_funs let fn_node {
+        let value ok_val ← tables.raw_by_id[fn_node.typed_id]
+        let string code ← lower_function(fn_node, ok_val, tables, fn_faber_names, struct_faber_names, struct_field_names, mut err_box)
+
+        if err_box.message ≢ null {
+            let diagnostic.Diagnostic err ← diagnostic.make_diagnostic(STAGE_MUT_SELF, REASON_UNSUPPORTED_LOWERING, fn_node.typed_id, null, err_box.message)
+            return MutSelfLowerResult { ok ← false, report ← report, faber_source ← "", exported_names ← [], error ← err }
+        }
+
+        sections.append(code)
+
+        if fn_node.is_root {
+            exported.append(fn_faber_names[fn_node.typed_id])
+        }
+    }
+
+    return MutSelfLowerResult { ok ← true, report ← report, faber_source ← sections.join("\n\n") + "\n", exported_names ← exported, error ← null }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./index"
+
+import from "./reach"
+
+fn test_parse_json(string raw) → value {
+    do {
+        let json jdoc ← json_codec.parse(raw)
+        return jdoc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+test "places_overlap detects exact, prefix, and disjoint places" {
+    assert places_overlap("local:1", "local:1")
+    assert places_overlap("local:1", "local:1.3")
+    assert places_overlap("local:1.3", "local:1")
+    assert ¬ places_overlap("local:1.0", "local:1.1")
+    assert ¬ places_overlap("local:1", "local:2")
+    assert ¬ places_overlap("local:1", "local:10")
+}
+
+test "admits chained reborrow and disjoint field borrows" {
+    let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[{"id":0,"name":{"Local":"src/t.rs"}}],"type_decls":[{"Ok":{"def_id":0,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["Sub",0]},"parent":null}}},"kind":{"Struct":[{"name":"a","ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}},{"name":"b","ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}}]}}},{"Ok":{"def_id":1,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["St",0]},"parent":null}}},"kind":{"Struct":[{"name":"x","ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}},{"name":"sub","ty":{"Untagged":{"Adt":{"builtin":null,"id":0,"generics":{"types":[]}}}}}]}}}],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["bump",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Body":0},{"Untagged":{"Adt":{"builtin":null,"id":0,"generics":{"types":[]}}}},"Mut"]}}],"output":null},"body":{"Structured":{"locals":{"locals":[{"index":1,"name":"s","ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Adt":{"builtin":null,"id":0,"generics":{"types":[]}}}},"Mut"]}}}]},"body":{"statements":[{"kind":"Return"}]}}}}},{"Ok":{"def_id":1,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["step",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Body":0},{"Untagged":{"Adt":{"builtin":null,"id":1,"generics":{"types":[]}}}},"Mut"]}}],"output":null},"body":{"Structured":{"locals":{"locals":[{"index":1,"name":"self","ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Adt":{"builtin":null,"id":1,"generics":{"types":[]}}}},"Mut"]}}},{"index":2,"ty":{"Untagged":{"Ref":[{"Body":2},{"Untagged":{"Adt":{"builtin":null,"id":0,"generics":{"types":[]}}}},"Mut"]}}},{"index":3,"ty":{"Untagged":{"Ref":[{"Body":3},{"Untagged":{"Adt":{"builtin":null,"id":0,"generics":{"types":[]}}}},"Mut"]}}}]},"body":{"statements":[{"kind":{"Assign":[{"kind":{"Local":2}},{"Ref":{"kind":"Mut","place":{"kind":{"Projection":[{"kind":{"Projection":[{"kind":{"Local":1}},"Deref"]}},{"Field":["Adt",1]}]}}}}]}},{"kind":{"Assign":[{"kind":{"Local":3}},{"Ref":{"kind":"TwoPhaseMut","place":{"kind":{"Projection":[{"kind":{"Local":2}},"Deref"]}}}}]}},{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":0}}},"args":[{"Move":{"kind":{"Local":3}}}]},"dest":{"kind":{"Local":0}}}}},{"kind":{"StorageDead":3}},{"kind":{"StorageDead":2}},{"kind":"Return"}]}}}}}]}}»
+    let value doc ← test_parse_json(raw)
+    let index.DeclIndex di ← index.build_index(doc)
+    let index.RootResolution rr ← index.resolve_roots(di, ["step"])
+    let reach.ReachGraph g ← reach.trace_reachable(doc, di, rr.resolved_ids)
+    let MutSelfReport rep ← admit_mut_self(doc, di, g)
+    assert rep.admitted
+    assert rep.refusals.length() ≡ 0
+}
+
+test "refuses overlapping mut+mut and mut+shared call borrows" {
+    let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[{"id":0,"name":{"Local":"src/t.rs"}}],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["two_mut",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Body":0},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Mut"]}},{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Mut"]}}],"output":null},"body":{"Structured":{"locals":{"locals":[{"index":1,"name":"a","ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Mut"]}}},{"index":2,"name":"b","ty":{"Untagged":{"Ref":[{"Body":2},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Mut"]}}}]},"body":{"statements":[{"kind":"Return"}]}}}}},{"Ok":{"def_id":1,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["bad",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}],"output":null},"body":{"Structured":{"locals":{"locals":[{"index":1,"name":"x","ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}},{"index":2,"ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Mut"]}}},{"index":3,"ty":{"Untagged":{"Ref":[{"Body":2},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},"Mut"]}}}]},"body":{"statements":[{"kind":{"Assign":[{"kind":{"Local":2}},{"Ref":{"kind":"Mut","place":{"kind":{"Local":1}}}}]}},{"kind":{"Assign":[{"kind":{"Local":3}},{"Ref":{"kind":"Mut","place":{"kind":{"Local":1}}}}]}},{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":0}}},"args":[{"Move":{"kind":{"Local":2}}},{"Move":{"kind":{"Local":3}}}]},"dest":{"kind":{"Local":0}}}}},{"kind":"Return"}]}}}}}]}}»
+    let value doc ← test_parse_json(raw)
+    let index.DeclIndex di ← index.build_index(doc)
+    let index.RootResolution rr ← index.resolve_roots(di, ["bad"])
+    let reach.ReachGraph g ← reach.trace_reachable(doc, di, rr.resolved_ids)
+    let MutSelfReport rep ← admit_mut_self(doc, di, g)
+    assert ¬ rep.admitted
+    assert rep.refusals.length() ≻ 0
+    assert rep.refusals[0].reason ≡ REASON_OVERLAPPING_MUT_BORROW
+    assert rep.refusals[0].originating_place ≡ "local:1 (x)"
+}
