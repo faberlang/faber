@@ -557,6 +557,15 @@ fn emit_module_inner(
     };
     for (program, target) in items {
         radix_kir::printer::admit(program, target, TargetKind::Metal, "metal")?;
+        if target != first_target {
+            return Err(PrintError::internal(
+                format!(
+                    "Metal module batch mixes incompatible targets `{}` and `{}`",
+                    first_target.id, target.id
+                ),
+                "metal",
+            ));
+        }
     }
     let document = {
         let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
@@ -591,8 +600,21 @@ fn emit_module_inner(
         ));
     }
     let mut expected_all = BTreeSet::new();
+    let mut expected_order = Vec::new();
     let mut programs = Vec::with_capacity(items.len());
     for ((program, _), item) in items.iter().zip(reply.programs) {
+        if item.entries.is_empty() {
+            return Err(PrintError::internal(
+                "Metal emitter module item returned no entries",
+                "metal",
+            ));
+        }
+        if item.isolated_msl.trim().is_empty() {
+            return Err(PrintError::internal(
+                "Metal emitter module item is missing isolated MSL",
+                "metal",
+            ));
+        }
         validate_dispatch_entries(&item.dispatch, &item.isolated_msl)
             .map_err(|error| PrintError::internal(error, "metal"))?;
         let dispatch_entries: Vec<String> = item
@@ -619,6 +641,7 @@ fn emit_module_inner(
                     "metal",
                 ));
             }
+            expected_order.push(entry.clone());
         }
         programs.push(EmittedMetalProgram {
             isolated_msl: item.isolated_msl,
@@ -633,6 +656,12 @@ fn emit_module_inner(
     if reply.entries.len() != reply_entry_set.len() || reply_entry_set != expected_all {
         return Err(PrintError::internal(
             "Metal emitter module entry list disagrees with program stages",
+            "metal",
+        ));
+    }
+    if reply.entries != expected_order {
+        return Err(PrintError::internal(
+            "Metal emitter module entry order disagrees with program stages",
             "metal",
         ));
     }
