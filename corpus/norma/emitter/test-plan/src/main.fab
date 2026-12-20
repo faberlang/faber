@@ -27,9 +27,12 @@ fn make_case(int def_id, string name, list<string> suite, list<test_plan.Resolve
 fn check_hir_inventory() → void ⇥ string {
     let string fixture ← hir_fixture()
     let string interner ← «(interner "Salve, Munde!" "helper" "case_name" "outer" "inner" "skip_r" "future_r" "smoke" "linux")»
-    let string test_meta ← «(test "case_name" (suite "outer" "inner") (modifiers (expected-failure) (only) (measure) (skip "skip_r") (future "future_r") (tag "smoke") (only-in "linux") (timeout +5) (repeat +3) (flaky +2)) (boundary 1 3) (span 10 42) #false (hook-bodies (hook-body 0 1 #false) (hook-body 3 5 #true)))»
-    let string helper_item ← «(item 1 (def user 0) (annotations) (function "helper" (type-params) (parameters) #nil #nil #nil #nil sync-finite (flags #false #false #false #false #false #false #false #false #false #false) #nil) (span 0 5))»
-    let string test_item ← «(item 2 (def user 1) (annotations) (function "case_name" (type-params) (parameters) #nil #nil #nil #nil async-finite (flags #true #false #false #false #false #false #false #false #false #false) §) (span 10 42))»(test_meta)
+    let string t_false ← "#false"
+    let string t_true ← "#true"
+    let string t_nil ← "#nil"
+    let string test_meta ← «(test "case_name" (suite "outer" "inner") (modifiers (expected-failure) (only) (measure) (skip "skip_r") (future "future_r") (tag "smoke") (only-in "linux") (timeout +5) (repeat +3) (flaky +2)) (boundary 1 3) (span 10 42) § (hook-bodies (hook-body 0 1 §) (hook-body 3 5 §)))»(t_false, t_false, t_true)
+    let string helper_item ← «(item 1 (def user 0) (annotations) (function "helper" (type-params) (parameters) § § § § sync-finite (flags § § § § § § § § § §) §) (span 0 5))»(t_nil, t_nil, t_nil, t_nil, t_false, t_false, t_false, t_false, t_false, t_false, t_false, t_false, t_false, t_false, t_nil)
+    let string test_item ← «(item 2 (def user 1) (annotations) (function "case_name" (type-params) (parameters) § § § § async-finite (flags § § § § § § § § § §) §) (span 10 42))»(t_nil, t_nil, t_nil, t_nil, t_true, t_false, t_false, t_false, t_false, t_false, t_false, t_false, t_false, t_false, test_meta)
     let string doc ← fixture.replace(«(interner "Salve, Munde!")», interner).replace("(items)\n    (\n      block", "(items § §)\n    (\n      block"(helper_item, test_item))
 
     let sexp.Limits wire ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
