@@ -2218,10 +2218,6 @@ fn emit_with_artifact(
         command.env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_MAX_STAGE_BYTES_ENV);
         command.env_remove("FABER_WASM_FRAGMENT_STATS_FILE");
     }
-    if cache_mode == Some(radix::program::ir_cache::CacheControlMode::Bypass) {
-        command.env_remove(faber_cli::package::ir_cache_control::IR_CACHE_ENV_VAR);
-        command.env(radix::program::ir_cache::IR_CACHE_BYPASS_ENV_VAR, "1");
-    }
     command.arg(verb);
     if emit_library && caps.supports_emit_library && build_dir.is_none() {
         command.arg("--library");

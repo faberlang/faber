@@ -580,8 +580,9 @@ fn dispatch(command: Command) {
     match command {
         Command::Build(mut args) => {
             use clap::ValueEnum;
-            let ir_cache_mode =
-                package::ir_cache_control::resolve_cache_mode_from_env(args.no_ir_cache);
+            let ir_cache_mode = Some(package::ir_cache_control::resolve_cache_mode(
+                args.no_ir_cache,
+            ));
             if !args.routing.no_package
                 && args
                     .target
@@ -775,16 +776,18 @@ fn dispatch(command: Command) {
             cmd_cost(&args);
         }
         Command::Check(args) => {
-            let ir_cache_mode =
-                package::ir_cache_control::resolve_cache_mode_from_env(args.no_ir_cache);
+            let ir_cache_mode = Some(package::ir_cache_control::resolve_cache_mode(
+                args.no_ir_cache,
+            ));
             cmd_check(args, ir_cache_mode);
         }
         Command::Init(args) => cmd_init(args),
         Command::Explain(args) => cmd_explain(args),
         #[cfg(feature = "run")]
         Command::Run(args) => {
-            let ir_cache_mode =
-                package::ir_cache_control::resolve_cache_mode_from_env(args.no_ir_cache);
+            let ir_cache_mode = Some(package::ir_cache_control::resolve_cache_mode(
+                args.no_ir_cache,
+            ));
             cmd_run(&args, ir_cache_mode);
         }
         #[cfg(not(feature = "run"))]
@@ -808,8 +811,9 @@ fn dispatch(command: Command) {
         Command::Repl(_) => exit_interpreter_feature_unavailable("repl"),
         #[cfg(feature = "run")]
         Command::Test(args) => {
-            let ir_cache_mode =
-                package::ir_cache_control::resolve_cache_mode_from_env(args.no_ir_cache);
+            let ir_cache_mode = Some(package::ir_cache_control::resolve_cache_mode(
+                args.no_ir_cache,
+            ));
             cmd_test(&args, ir_cache_mode);
         }
         #[cfg(not(feature = "run"))]
@@ -817,8 +821,9 @@ fn dispatch(command: Command) {
         Command::Debug(args) => dispatch_debug_command(args.command),
         Command::Ir(args) => ir_export::cmd_ir(&args),
         Command::Emit(args) => {
-            let ir_cache_mode =
-                package::ir_cache_control::resolve_cache_mode_from_env(args.no_ir_cache);
+            let ir_cache_mode = Some(package::ir_cache_control::resolve_cache_mode(
+                args.no_ir_cache,
+            ));
             reject_mixed_stdin(&args.input, "emit");
             validate_diagnostic_args(&args.diagnostics);
             let target = match clap::ValueEnum::from_str(&args.target, true) {

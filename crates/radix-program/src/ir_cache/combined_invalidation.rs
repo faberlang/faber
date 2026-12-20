@@ -6,7 +6,7 @@
 //! this module provides:
 //!
 //! 1. The explicit, versioned **allowlist** ([`ir_cache_allowlist`]) of admitted incremental
-//!    classes, distinguishing classes wired end-to-end in the live `FABER_IR_CACHE=1` CLI driver
+//!    classes, distinguishing classes wired end-to-end in the live CLI driver
 //!    from library-verified G1–G4 classes pending CLI driver wiring.
 //! 2. The explicit list of **cold-path exclusions** ([`ir_cache_cold_path_exclusions`]) that still
 //!    route conservatively to cold analysis with rationale.
@@ -38,7 +38,7 @@ pub const ALLOWLIST_SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AllowlistLayer {
-    /// Enforced live in the opt-in `FABER_IR_CACHE=1` CLI driver as well as library APIs.
+    /// Enforced live in the CLI driver as well as library APIs.
     LiveCliAndLibrary,
     /// Verified at the `radix-program` library layer; live CLI driver stays conservative until wired.
     LibraryVerifiedPendingDriverWiring,
@@ -190,7 +190,7 @@ const ALLOWLIST_ENTRIES: &[AllowlistEntry] = &[
         class: EligibilityClass::ExactHitWasmPackage,
         issue: "#332",
         layer: AllowlistLayer::LiveCliAndLibrary,
-        preconditions: "FABER_IR_CACHE=1; Wasm package build/emit; reduced HIR-only plugin; matching schema; warning-free; zero drift",
+        preconditions: "Wasm package build/emit; reduced HIR-only plugin; matching schema; warning-free; zero drift",
         fallback: "Full cold analysis and atomic publish (fail-open on I/O faults)",
     },
     AllowlistEntry {

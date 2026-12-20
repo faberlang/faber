@@ -1,13 +1,13 @@
-//! Opt-in v1 IR cache preflight reuse driver for package `faber test` (`#605`).
+//! Default-on IR cache preflight reuse driver for package `faber test` (`#605`).
 //!
-//! Keeps its own isolated subtree at `<package_root>/target/faber/ir/v1/test/` so test-mode
-//! fingerprints (`include_proba: true`) never collide with `faber check` (`check/`) or
-//! `faber build`/`emit --target wasm` (`generations/`).
+//! Keeps its own isolated head pointer under `<package_root>/target/faber/ir/v2/`
+//! (`heads/test.json`) so test-mode fingerprints (`include_proba: true`) never collide with
+//! `faber check` (`heads/check.json`) or `faber build`/`emit --target wasm`.
 //!
 //! Safety invariants:
-//! - **Opt-in & bypass:** Active only when `FABER_IR_CACHE` is truthy (`1`/`true`/`yes`/`on`) and
-//!   neither `--no-ir-cache` nor `FABER_IR_CACHE_BYPASS` is set. Standalone files, `--no-package`,
-//!   and manifestless directories remain completely untouched with zero cache store created.
+//! - **Default-on & bypass:** Active by default on eligible package tests and disabled when
+//!   `--no-ir-cache` is passed. Standalone files, `--no-package`, and manifestless directories
+//!   remain untouched with zero cache store created.
 //! - **Complete test-mode keying:** `PackageInputFingerprint` captures `include_proba: true`
 //!   (all `.fab` and `.proba` files, manifest, lock, norma, imported libraries, negative lookups,
 //!   and templates). `EffectivePolicyFingerprint` binds `CommandMode::Test`, `is_test_section`,
@@ -51,7 +51,7 @@ use super::ir_cache_driver::{
 use super::phase_counts;
 use faber_cli::package;
 
-/// Resolve whether this `faber test` invocation should enter the opt-in IR cache preflight seam.
+/// Resolve whether this `faber test` invocation should enter the IR cache preflight seam.
 ///
 /// Consumes the dispatch-resolved `cache_mode` and returns `None` when disabled or when the
 /// invocation is standalone (`--no-package`, manifestless directory, or explicit standalone file
@@ -80,7 +80,7 @@ pub(super) fn test_cache_mode(
     Some(mode)
 }
 
-/// Run package test analysis through the opt-in `<pkg>/target/faber/ir/v1/test/` preflight cache.
+/// Run package test analysis through the `<pkg>/target/faber/ir/v2/` preflight cache.
 ///
 /// On a verified exact preflight hit, records `ir_cache.exact_hits += 1` with zero preflight
 /// module analyses and invokes `analyze` under `phase_counts::measure_prepare` so live test

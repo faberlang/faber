@@ -263,7 +263,7 @@ impl MockEnv {
         }
     }
 
-    fn command(&self, ir_cache: bool) -> Command {
+    fn command(&self) -> Command {
         let mut cmd = Command::new(faber_bin());
         let old_path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![self.bin_dir.clone()];
@@ -272,8 +272,6 @@ impl MockEnv {
         cmd.env("PATH", joined)
             .env("HOME", &self.home_dir)
             .env("MOCK_LOG_PATH", &self.log_path)
-            .env("FABER_IR_CACHE", if ir_cache { "1" } else { "0" })
-            .env_remove("FABER_IR_CACHE_BYPASS")
             .env_remove("MOCK_FAIL_MIDWAY");
         let _ = &self.caps_paths;
         cmd
@@ -362,8 +360,14 @@ fn off_on_off_transitions_match_cold_and_warm_and_clean_stale_companions() {
     fs::write(cold_out.join("README.toml"), "unrelated-keep\n").unwrap();
 
     run_ok(
-        env.command(false)
-            .args(["build", "-t", COMPANION_TARGET, "--out-dir"])
+        env.command()
+            .args([
+                "build",
+                "-t",
+                COMPANION_TARGET,
+                "--no-ir-cache",
+                "--out-dir",
+            ])
             .arg(&cold_out)
             .arg(&pkg),
     );
@@ -374,8 +378,15 @@ fn off_on_off_transitions_match_cold_and_warm_and_clean_stale_companions() {
     assert_eq!(cold_off_1["README.toml"], b"unrelated-keep\n");
 
     run_ok(
-        env.command(false)
-            .args(["build", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
+        env.command()
+            .args([
+                "build",
+                "-t",
+                COMPANION_TARGET,
+                "--with-tests",
+                "--no-ir-cache",
+                "--out-dir",
+            ])
             .arg(&cold_out)
             .arg(&pkg),
     );
@@ -386,8 +397,14 @@ fn off_on_off_transitions_match_cold_and_warm_and_clean_stale_companions() {
     assert_eq!(cold_on["README.toml"], b"unrelated-keep\n");
 
     run_ok(
-        env.command(false)
-            .args(["build", "-t", COMPANION_TARGET, "--out-dir"])
+        env.command()
+            .args([
+                "build",
+                "-t",
+                COMPANION_TARGET,
+                "--no-ir-cache",
+                "--out-dir",
+            ])
             .arg(&cold_out)
             .arg(&pkg),
     );
@@ -403,7 +420,7 @@ fn off_on_off_transitions_match_cold_and_warm_and_clean_stale_companions() {
     fs::write(warm_out.join("README.toml"), "unrelated-keep\n").unwrap();
 
     run_ok(
-        env.command(true)
+        env.command()
             .args(["build", "-t", COMPANION_TARGET, "--out-dir"])
             .arg(&warm_out)
             .arg(&pkg),
@@ -411,7 +428,7 @@ fn off_on_off_transitions_match_cold_and_warm_and_clean_stale_companions() {
     assert_eq!(snapshot_tree(&warm_out), cold_off_1);
 
     run_ok(
-        env.command(true)
+        env.command()
             .args(["build", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
             .arg(&warm_out)
             .arg(&pkg),
@@ -420,7 +437,7 @@ fn off_on_off_transitions_match_cold_and_warm_and_clean_stale_companions() {
     assert_eq!(warm_on, cold_on);
 
     run_ok(
-        env.command(true)
+        env.command()
             .args(["build", "-t", COMPANION_TARGET, "--out-dir"])
             .arg(&warm_out)
             .arg(&pkg),
@@ -438,7 +455,7 @@ fn test_only_edit_updates_emitted_test_without_stale_artifacts() {
     write_dual_package(&pkg, "case_alpha_v1");
 
     run_ok(
-        env.command(true)
+        env.command()
             .args(["build", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
             .arg(&out)
             .arg(&pkg),
@@ -449,7 +466,7 @@ fn test_only_edit_updates_emitted_test_without_stale_artifacts() {
     // Modify ONLY the +++ faber test section.
     write_dual_package(&pkg, "case_alpha_v2_updated");
     run_ok(
-        env.command(true)
+        env.command()
             .args(["build", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
             .arg(&out)
             .arg(&pkg),
@@ -479,7 +496,7 @@ fn refuses_unrelated_manifest_overwrite_and_rolls_back_on_publish_failure() {
     fs::create_dir_all(&guarded).unwrap();
     fs::write(guarded.join("Cargo.toml"), "hand-authored\n").unwrap();
     let blocked = env
-        .command(false)
+        .command()
         .args(["build", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
         .arg(&guarded)
         .arg(&pkg)
@@ -496,7 +513,7 @@ fn refuses_unrelated_manifest_overwrite_and_rolls_back_on_publish_failure() {
     // 2. Simulated midway publish failure must roll back all prior owned files and index.
     let rollback_out = work.path().join("rollback");
     run_ok(
-        env.command(false)
+        env.command()
             .args(["build", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
             .arg(&rollback_out)
             .arg(&pkg),
@@ -504,7 +521,7 @@ fn refuses_unrelated_manifest_overwrite_and_rolls_back_on_publish_failure() {
     let before = snapshot_tree(&rollback_out);
 
     let failed = env
-        .command(false)
+        .command()
         .env("MOCK_FAIL_MIDWAY", "1")
         .args(["build", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
         .arg(&rollback_out)
@@ -529,7 +546,7 @@ fn refuses_unsupported_plugin_conflicting_destinations_and_builtin_with_tests() 
 
     // Plugin lacking test_emission.
     let denied_build = env
-        .command(false)
+        .command()
         .args(["build", "-t", NO_TEST_TARGET, "--with-tests", "--out-dir"])
         .arg(&out)
         .arg(&pkg)
@@ -539,7 +556,7 @@ fn refuses_unsupported_plugin_conflicting_destinations_and_builtin_with_tests() 
     assert!(!out.exists());
 
     let denied_emit = env
-        .command(false)
+        .command()
         .args(["emit", "-t", NO_TEST_TARGET, "--with-tests"])
         .arg(pkg.join("src/main.fab"))
         .output()
@@ -549,7 +566,7 @@ fn refuses_unsupported_plugin_conflicting_destinations_and_builtin_with_tests() 
     // Conflicting -o and --out-dir on faber emit.
     let single_file = work.path().join("single.rs");
     let conflict = env
-        .command(false)
+        .command()
         .args(["emit", "-t", INLINE_TARGET, "--with-tests", "-o"])
         .arg(&single_file)
         .arg("--out-dir")
@@ -563,7 +580,7 @@ fn refuses_unsupported_plugin_conflicting_destinations_and_builtin_with_tests() 
 
     // Companion plugin rejects stdout and -o without --out-dir.
     let comp_stdout = env
-        .command(false)
+        .command()
         .args(["emit", "-t", COMPANION_TARGET, "--with-tests"])
         .arg(pkg.join("src/main.fab"))
         .output()
@@ -571,7 +588,7 @@ fn refuses_unsupported_plugin_conflicting_destinations_and_builtin_with_tests() 
     assert_eq!(comp_stdout.status.code(), Some(64));
 
     let comp_file = env
-        .command(false)
+        .command()
         .args(["emit", "-t", COMPANION_TARGET, "--with-tests", "-o"])
         .arg(&single_file)
         .arg(pkg.join("src/main.fab"))
@@ -582,7 +599,7 @@ fn refuses_unsupported_plugin_conflicting_destinations_and_builtin_with_tests() 
 
     // Builtin targets refuse --with-tests.
     let clif_denied = env
-        .command(false)
+        .command()
         .args(["build", "-t", "clif", "--with-tests", "--out-dir"])
         .arg(&out)
         .arg(&pkg)
@@ -592,7 +609,7 @@ fn refuses_unsupported_plugin_conflicting_destinations_and_builtin_with_tests() 
     assert!(!out.exists());
 
     let hir_denied = env
-        .command(false)
+        .command()
         .args(["emit", "-t", "hir", "--with-tests"])
         .arg(pkg.join("src/main.fab"))
         .output()
@@ -614,7 +631,7 @@ fn paired_single_file_negotiates_envelope_input_and_output_destination_separatel
     // 1. Inline emit to stdout STILL uses package envelope on input (2 units).
     env.clear_log();
     let inline_stdout = run_ok(
-        env.command(false)
+        env.command()
             .args(["emit", "-t", INLINE_TARGET, "--with-tests"])
             .arg(&file),
     );
@@ -638,7 +655,7 @@ fn paired_single_file_negotiates_envelope_input_and_output_destination_separatel
     // 2. Inline emit to -o single file succeeds.
     let single_out = work.path().join("math.rs");
     run_ok(
-        env.command(false)
+        env.command()
             .args(["emit", "-t", INLINE_TARGET, "--with-tests", "-o"])
             .arg(&single_out)
             .arg(&file),
@@ -652,7 +669,7 @@ fn paired_single_file_negotiates_envelope_input_and_output_destination_separatel
     // 3. Companion emit with --out-dir succeeds and cleans up on subsequent off emit.
     let comp_out = work.path().join("comp-out");
     run_ok(
-        env.command(false)
+        env.command()
             .args(["emit", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
             .arg(&comp_out)
             .arg(&file),
@@ -662,7 +679,7 @@ fn paired_single_file_negotiates_envelope_input_and_output_destination_separatel
     assert!(comp_out.join("Cargo.toml").is_file());
 
     run_ok(
-        env.command(false)
+        env.command()
             .args(["emit", "-t", COMPANION_TARGET, "--out-dir"])
             .arg(&comp_out)
             .arg(&file),
@@ -681,7 +698,7 @@ fn entryless_library_and_test_only_inputs_publish_without_entry() {
     // Entryless lib package via `faber emit --library --with-tests --out-dir`.
     let lib_emit_out = work.path().join("lib-emit-out");
     run_ok(
-        env.command(false)
+        env.command()
             .args([
                 "emit",
                 "-t",
@@ -701,7 +718,7 @@ fn entryless_library_and_test_only_inputs_publish_without_entry() {
     // Entryless lib package via `faber build --with-tests --out-dir`.
     let lib_build_out = work.path().join("lib-build-out");
     run_ok(
-        env.command(false)
+        env.command()
             .args(["build", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
             .arg(&lib_build_out)
             .arg(&core_pkg),
@@ -718,7 +735,7 @@ fn entryless_library_and_test_only_inputs_publish_without_entry() {
     let solo_out = work.path().join("solo-out");
     env.clear_log();
     run_ok(
-        env.command(false)
+        env.command()
             .args(["build", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
             .arg(&solo_out)
             .arg(&solo_fab),
@@ -734,7 +751,7 @@ fn entryless_library_and_test_only_inputs_publish_without_entry() {
     let proba_out = work.path().join("proba-out");
     env.clear_log();
     run_ok(
-        env.command(false)
+        env.command()
             .args(["build", "-t", COMPANION_TARGET, "--with-tests", "--out-dir"])
             .arg(&proba_out)
             .arg(&proba_file),

@@ -139,7 +139,7 @@ pub struct EmitArgs {
     #[arg(long)]
     pub linter: bool,
 
-    /// Disable reading from or writing to the opt-in local IR/output cache for this invocation.
+    /// Disable reading from or writing to the local IR/output cache for this invocation.
     #[arg(long = "no-ir-cache")]
     pub no_ir_cache: bool,
 

@@ -55,7 +55,7 @@ class BenchBfabVsCompactH6Test(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             h6.validate_capabilities(bad_schema)
 
-    def test_make_mode_env_toggles_bfab_and_cache(self) -> None:
+    def test_make_mode_env_toggles_bfab(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             pc = pathlib.Path(tmp) / "pc.json"
@@ -63,12 +63,10 @@ class BenchBfabVsCompactH6Test(unittest.TestCase):
             env_c = h6.make_mode_env(home, h6.MODE_BY_NAME["compact"], pc)
             self.assertEqual(env_c["HOME"], str(home))
             self.assertNotIn(h6.EXPERIMENTAL_BFAB_ENV, env_c)
-            self.assertNotIn(h6.IR_CACHE_ENV, env_c)
             self.assertEqual(env_c[h6.PHASE_COUNTS_ENV], str(pc))
 
             env_b = h6.make_mode_env(home, h6.MODE_BY_NAME["bfab_v1"], pc, enable_ir_cache=True)
             self.assertEqual(env_b[h6.EXPERIMENTAL_BFAB_ENV], "1")
-            self.assertEqual(env_b[h6.IR_CACHE_ENV], "1")
 
     def test_verify_transport_encoding_accepts_valid_and_rejects_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

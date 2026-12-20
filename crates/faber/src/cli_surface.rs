@@ -359,7 +359,7 @@ pub struct BuildArgs {
     #[arg(long)]
     pub linter: bool,
 
-    /// Disable reading from or writing to the opt-in local IR/output cache for this invocation.
+    /// Disable reading from or writing to the local IR/output cache for this invocation.
     #[arg(long = "no-ir-cache")]
     pub no_ir_cache: bool,
 
@@ -490,7 +490,7 @@ pub struct CheckArgs {
     #[command(flatten)]
     pub routing: PackageRoutingArgs,
 
-    /// Disable reading from or writing to the opt-in local IR cache for this invocation.
+    /// Disable reading from or writing to the local IR cache for this invocation.
     #[arg(long = "no-ir-cache")]
     pub no_ir_cache: bool,
 
@@ -636,7 +636,7 @@ pub struct RunArgs {
     #[arg(long)]
     pub debug: bool,
 
-    /// Disable reading from or writing to the opt-in local IR cache for this invocation.
+    /// Disable reading from or writing to the local IR cache for this invocation.
     #[arg(long = "no-ir-cache")]
     pub no_ir_cache: bool,
 
@@ -826,7 +826,7 @@ pub struct TestArgs {
     #[command(flatten)]
     pub routing: PackageRoutingArgs,
 
-    /// Disable reading from or writing to the opt-in local IR cache for this invocation.
+    /// Disable reading from or writing to the local IR cache for this invocation.
     #[arg(long = "no-ir-cache")]
     pub no_ir_cache: bool,
 

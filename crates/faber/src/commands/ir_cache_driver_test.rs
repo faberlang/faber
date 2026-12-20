@@ -1,28 +1,6 @@
-//! Unit tests for the opt-in v1 IR cache exact-hit driver helpers.
+//! Unit tests for the IR cache exact-hit driver helpers.
 
 use super::*;
-use faber_cli::package::ir_cache_control::ir_cache_requested_value;
-
-#[test]
-fn env_opt_in_parses_truthy_and_falsy_values() {
-    for raw in ["1", "true", "TRUE", " yes ", "On"] {
-        assert!(
-            ir_cache_requested_value(Some(raw)),
-            "expected truthy: {raw:?}"
-        );
-    }
-    for raw in [
-        None,
-        Some(""),
-        Some("0"),
-        Some("false"),
-        Some("no"),
-        Some("off"),
-        Some("maybe"),
-    ] {
-        assert!(!ir_cache_requested_value(raw), "expected falsy: {raw:?}");
-    }
-}
 
 #[test]
 fn route_candidate_requires_wasm_package_without_library_cache_stdin_or_tests() {

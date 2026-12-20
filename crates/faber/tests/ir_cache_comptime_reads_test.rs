@@ -1,5 +1,5 @@
 //! End-to-end CLI differential tests for G1 linked compile-time read tracking and folded
-//! republication gating under `FABER_IR_CACHE=1` (`#601`, `#345`).
+//! republication gating under default-on IR caching (`#601`, `#345`).
 #![cfg(all(unix, feature = "hir-fhir"))]
 
 use std::collections::BTreeMap;
@@ -9,8 +9,6 @@ use std::path::Path;
 use std::process::Command;
 
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 
 fn write_wasm_plugin(dir: &Path, dump_dir: Option<&Path>) {
     let descriptor = format!(
@@ -37,8 +35,6 @@ fn faber_cmd(plugin_dir: &Path) -> Command {
     cmd.env("HOME", plugin_dir);
     cmd.env("PATH", std::env::join_paths(paths).unwrap());
     cmd.env_remove(PHASE_COUNTS_ENV);
-    cmd.env_remove(IR_CACHE_ENV);
-    cmd.env_remove(IR_CACHE_BYPASS_ENV);
     cmd
 }
 
@@ -50,21 +46,17 @@ fn run_emit(
 ) -> serde_json::Value {
     let mut cmd = faber_cmd(plugin_dir);
     cmd.env(PHASE_COUNTS_ENV, counts_path);
+    cmd.args(["emit", "--target", "wasm", "--package"]);
     match cache_mode {
-        "enabled" => {
-            cmd.env(IR_CACHE_ENV, "1");
-        }
+        "enabled" => {}
         "bypass" => {
-            cmd.env(IR_CACHE_ENV, "1");
-            cmd.env(IR_CACHE_BYPASS_ENV, "1");
+            cmd.arg("--no-ir-cache");
         }
-        _ => {}
+        _ => {
+            cmd.arg("--no-ir-cache");
+        }
     }
-    let out = cmd
-        .args(["emit", "--target", "wasm", "--package"])
-        .arg(pkg)
-        .output()
-        .unwrap();
+    let out = cmd.arg(pkg).output().unwrap();
     assert!(
         out.status.success(),
         "emit failed (cache_mode={cache_mode}): {}",

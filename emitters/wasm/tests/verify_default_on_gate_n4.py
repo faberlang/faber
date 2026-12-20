@@ -2,10 +2,10 @@
 """Multi-command IR cache default-on readiness gate (N4, #617).
 
 Executes a reproducible, zero-mutation end-to-end differential matrix comparing
-`FABER_IR_CACHE=1` against an isolated clean reference (`FABER_IR_CACHE` unset)
+default-on IR caching against an isolated clean reference (`--no-ir-cache`)
 across:
 
-  1. Opt-in invariant (unset `FABER_IR_CACHE` creates zero `target/faber/ir/v1`)
+  1. Bypass invariant (`--no-ir-cache` creates zero `target/faber/ir/v2`)
   2. Live CLI routes: `build --target wasm`, `emit --target wasm`,
      `build --target clif`, `check`, `test`, `run`, `emit --target air`,
      `emit --target lir`, and `emit --target kir` (when `--kir-fixture` given)
@@ -54,8 +54,6 @@ import verify_noop_milestone_d5 as d5  # noqa: E402
 
 CACHE_REL_ROOT = d5.CACHE_REL_ROOT
 PHASE_COUNTS_ENV = d5.PHASE_COUNTS_ENV
-IR_CACHE_ENV = d5.IR_CACHE_ENV
-IR_CACHE_BYPASS_ENV = d5.IR_CACHE_BYPASS_ENV
 INTERNAL_MAX_BYTES_ENV = "FABER_INTERNAL_TEST_IR_CACHE_MAX_BYTES"
 FRAGMENT_STATS_ENV = "FABER_WASM_FRAGMENT_STATS_FILE"
 
@@ -166,8 +164,6 @@ def _measure_cmd(
     env = os.environ.copy()
     env["HOME"] = str(home)
     env[PHASE_COUNTS_ENV] = str(phase_out)
-    env.pop(IR_CACHE_ENV, None)
-    env.pop(IR_CACHE_BYPASS_ENV, None)
     env.update(env_extra)
     if phase_out.exists():
         phase_out.unlink()
@@ -453,7 +449,7 @@ def _run_section_opt_in_and_routes(
             faber_bin, args_fn(cand_vendor, cand_pkg, cand_out), cand_pkg, home_dir, env_extra, phase_cand
         )
         ref = _measure_cmd(
-            faber_bin, ref_args, ref_pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_ref
+            faber_bin, ref_args, ref_pkg, home_dir, {}, phase_ref
         )
         m = _phase_metrics(cand["phases"])
         rm = _phase_metrics(ref["phases"])
@@ -526,23 +522,23 @@ def _run_section_opt_in_and_routes(
     check_deny = lambda v, p, _o: ["check", "--deny-warnings", "--library-home", str(v), str(p)]
     build_deny = lambda v, p, o: ["build", "-t", "wasm", "--package", "--deny-warnings", "--library-home", str(v), "-o", str(o), str(p)]
 
-    # Opt-in invariant check (env unset must not create cache store)
-    opt_in = run_wasm_step("wasm_build_opt_in_unset", "build-wasm", build_wasm, {}, expect_exit=0)
+    # Bypass invariant check (--no-ir-cache must not create cache store on fresh package)
+    opt_in = run_wasm_step("wasm_build_no_ir_cache_fresh", "build-wasm", lambda v, p, o: [*build_wasm(v, p, o), "--no-ir-cache"], {}, expect_exit=0)
     opt_in["store_created"] = (cand_pkg / CACHE_REL_ROOT).exists()
     if opt_in["store_created"]:
         opt_in["ok"] = False
 
     # Wasm build matrix: cold, warm (L1 0 plugin launches), leaf, mid, root, revert, revert warm
-    cold_entry = run_wasm_step("wasm_build_cold", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_plugin_launches=1, expect_exit=0)
+    cold_entry = run_wasm_step("wasm_build_cold", "build-wasm", build_wasm, {}, expect_exact_hit=False, expect_plugin_launches=1, expect_exit=0)
     baseline_sha = cold_entry["ref_wasm_sha12"]
-    run_wasm_step("wasm_build_warm_noop", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
+    run_wasm_step("wasm_build_warm_noop", "build-wasm", build_wasm, {}, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
 
     leaf_orig = orig_sources[leaf_rel]
     if "return 13" not in leaf_orig:
         raise RuntimeError(f"cannot apply semantic leaf edit to {leaf_rel}")
     leaf_edit = leaf_orig.replace("return 13", "return 14", 1)
     _write_text(cand_pkg / leaf_rel, leaf_edit)
-    leaf_entry = run_wasm_step("wasm_build_leaf_edit", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
+    leaf_entry = run_wasm_step("wasm_build_leaf_edit", "build-wasm", build_wasm, {}, expect_exact_hit=False, expect_exit=0)
     leaf_sha = leaf_entry["ref_wasm_sha12"]
     leaf_entry["oracle_output_changed"] = leaf_sha != baseline_sha
     if not leaf_entry["oracle_output_changed"]:
@@ -553,7 +549,7 @@ def _run_section_opt_in_and_routes(
         raise RuntimeError(f"cannot apply semantic mid edit to {helper_rel}")
     helper_edit = helper_orig.replace("helper_leaf.leaf_base(0)", "helper_leaf.leaf_base(0) + 1", 1)
     _write_text(cand_pkg / helper_rel, helper_edit)
-    mid_entry = run_wasm_step("wasm_build_mid_edit", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
+    mid_entry = run_wasm_step("wasm_build_mid_edit", "build-wasm", build_wasm, {}, expect_exact_hit=False, expect_exit=0)
     mid_sha = mid_entry["ref_wasm_sha12"]
     mid_entry["oracle_output_changed"] = mid_sha != leaf_sha
     if not mid_entry["oracle_output_changed"]:
@@ -564,7 +560,7 @@ def _run_section_opt_in_and_routes(
         raise RuntimeError(f"cannot apply semantic root edit to {main_rel}")
     main_edit = main_orig.replace('console.out ⇇ "§\\n"(total)', 'console.out ⇇ "§\\n"(total + 5)', 1)
     _write_text(cand_pkg / main_rel, main_edit)
-    root_entry = run_wasm_step("wasm_build_root_edit", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
+    root_entry = run_wasm_step("wasm_build_root_edit", "build-wasm", build_wasm, {}, expect_exact_hit=False, expect_exit=0)
     root_entry["oracle_output_changed"] = root_entry["ref_wasm_sha12"] != mid_sha
     if not root_entry["oracle_output_changed"]:
         root_entry["ok"] = False
@@ -572,27 +568,27 @@ def _run_section_opt_in_and_routes(
     _write_text(cand_pkg / leaf_rel, leaf_orig)
     _write_text(cand_pkg / helper_rel, helper_orig)
     _write_text(cand_pkg / main_rel, main_orig)
-    run_wasm_step("wasm_build_revert", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exit=0)
-    run_wasm_step("wasm_build_revert_warm", "build-wasm", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
+    run_wasm_step("wasm_build_revert", "build-wasm", build_wasm, {}, expect_exit=0)
+    run_wasm_step("wasm_build_revert_warm", "build-wasm", build_wasm, {}, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
 
     # Wasm emit matrix: cold, warm, bypass, --no-ir-cache
-    run_wasm_step("wasm_emit_cold", "emit-wasm", emit_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
-    run_wasm_step("wasm_emit_warm_noop", "emit-wasm", emit_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
-    run_wasm_step("wasm_emit_bypass", "emit-wasm", emit_wasm, {IR_CACHE_ENV: "1", IR_CACHE_BYPASS_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
+    run_wasm_step("wasm_emit_cold", "emit-wasm", emit_wasm, {}, expect_exact_hit=False, expect_exit=0)
+    run_wasm_step("wasm_emit_warm_noop", "emit-wasm", emit_wasm, {}, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
+    run_wasm_step("wasm_emit_bypass", "emit-wasm", lambda v, p, o: [*emit_wasm(v, p, o), "--no-ir-cache"], {}, expect_exact_hit=False, expect_exit=0)
     run_wasm_step(
         "wasm_emit_no_ir_cache_flag",
         "emit-wasm",
         lambda v, p, o: [*emit_wasm(v, p, o), "--no-ir-cache"],
-        {IR_CACHE_ENV: "1"},
+        {},
         expect_exact_hit=False,
         expect_exit=0,
     )
 
     # Check matrix (isolated ir/v1/check)
-    run_wasm_step("check_cold", "check", check_args, {IR_CACHE_ENV: "1"}, expect_wasm=False, expect_exact_hit=False, expect_exit=0)
-    run_wasm_step("check_warm_noop", "check", check_args, {IR_CACHE_ENV: "1"}, expect_wasm=False, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
+    run_wasm_step("check_cold", "check", check_args, {}, expect_wasm=False, expect_exact_hit=False, expect_exit=0)
+    run_wasm_step("check_warm_noop", "check", check_args, {}, expect_wasm=False, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
     _write_text(cand_pkg / leaf_rel, leaf_edit)
-    run_wasm_step("check_leaf_edit", "check", check_args, {IR_CACHE_ENV: "1"}, expect_wasm=False, expect_exact_hit=False, expect_exit=0)
+    run_wasm_step("check_leaf_edit", "check", check_args, {}, expect_wasm=False, expect_exact_hit=False, expect_exit=0)
     _write_text(cand_pkg / leaf_rel, leaf_orig)
 
     # Warning-bearing & --deny-warnings
@@ -600,12 +596,12 @@ def _run_section_opt_in_and_routes(
         cand_pkg / leaf_rel,
         leaf_orig + "\n@ public\nfn n4_warn() → int {\n    let int unused_local ← 42\n    return 7\n}\n",
     )
-    run_wasm_step("warn_wasm_build_cold", "warnings", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=False, expect_exit=0)
-    run_wasm_step("warn_wasm_build_warm", "warnings", build_wasm, {IR_CACHE_ENV: "1"}, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
-    run_wasm_step("warn_check_cold", "warnings", check_args, {IR_CACHE_ENV: "1"}, expect_wasm=False, expect_exact_hit=False, expect_exit=0)
-    run_wasm_step("warn_check_warm", "warnings", check_args, {IR_CACHE_ENV: "1"}, expect_wasm=False, expect_exact_hit=True, expect_exit=0)
-    run_wasm_step("warn_check_deny_warnings", "warnings", check_deny, {IR_CACHE_ENV: "1"}, expect_wasm=False, expect_exact_hit=False, expect_exit=65)
-    run_wasm_step("warn_build_deny_warnings", "warnings", build_deny, {IR_CACHE_ENV: "1"}, expect_wasm=False, expect_exact_hit=False, expect_exit=64)
+    run_wasm_step("warn_wasm_build_cold", "warnings", build_wasm, {}, expect_exact_hit=False, expect_exit=0)
+    run_wasm_step("warn_wasm_build_warm", "warnings", build_wasm, {}, expect_exact_hit=True, expect_plugin_launches=0, expect_exit=0)
+    run_wasm_step("warn_check_cold", "warnings", check_args, {}, expect_wasm=False, expect_exact_hit=False, expect_exit=0)
+    run_wasm_step("warn_check_warm", "warnings", check_args, {}, expect_wasm=False, expect_exact_hit=True, expect_exit=0)
+    run_wasm_step("warn_check_deny_warnings", "warnings", check_deny, {}, expect_wasm=False, expect_exact_hit=False, expect_exit=65)
+    run_wasm_step("warn_build_deny_warnings", "warnings", build_deny, {}, expect_wasm=False, expect_exact_hit=False, expect_exit=64)
     _write_text(cand_pkg / leaf_rel, leaf_orig)
 
     # 2. Multi-command package: build --target clif, test, run
@@ -631,6 +627,7 @@ def _run_section_opt_in_and_routes(
         env_extra: dict[str, str],
         expected_stdout: str,
         expect_exact_hit: bool | None = None,
+        extra_args: list[str] | None = None,
     ) -> None:
         nonlocal false_hits
         out_c = tmp / "clif_c_out"
@@ -640,8 +637,8 @@ def _run_section_opt_in_and_routes(
                 shutil.rmtree(d)
             d.mkdir(parents=True)
         ref_pkg = sync_mc_ref()
-        cand = _measure_cmd(faber_bin, ["build", "-t", "clif", "-o", str(out_c), str(mc_pkg)], mc_pkg, home_dir, env_extra, phase_cand)
-        ref = _measure_cmd(faber_bin, ["build", "-t", "clif", "-o", str(out_r), str(ref_pkg), "--no-ir-cache"], ref_pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_ref)
+        cand = _measure_cmd(faber_bin, ["build", "-t", "clif", *(extra_args or []), "-o", str(out_c), str(mc_pkg)], mc_pkg, home_dir, env_extra, phase_cand)
+        ref = _measure_cmd(faber_bin, ["build", "-t", "clif", "-o", str(out_r), str(ref_pkg), "--no-ir-cache"], ref_pkg, home_dir, {}, phase_ref)
         exe_c = out_c / "n4_multicmd"
         exe_r = out_r / "n4_multicmd"
         run_c = subprocess.run([str(exe_c)], capture_output=True, text=True, timeout=30) if exe_c.is_file() else None
@@ -690,20 +687,20 @@ def _run_section_opt_in_and_routes(
             "ref_metrics": rm,
         })
 
-    # Opt-in unset check on clif
-    run_clif_step("clif_opt_in_unset", {}, "37\n", expect_exact_hit=False)
+    # Bypass check on fresh clif package
+    run_clif_step("clif_no_ir_cache_fresh", {}, "37\n", expect_exact_hit=False, extra_args=["--no-ir-cache"])
     clif_unset_created = (mc_pkg / CACHE_REL_ROOT).exists()
     if clif_unset_created:
         results[-1]["ok"] = False
         results[-1]["store_created"] = True
 
-    run_clif_step("clif_cold", {IR_CACHE_ENV: "1"}, "37\n", expect_exact_hit=False)
-    run_clif_step("clif_warm_noop", {IR_CACHE_ENV: "1"}, "37\n", expect_exact_hit=True)
+    run_clif_step("clif_cold", {}, "37\n", expect_exact_hit=False)
+    run_clif_step("clif_warm_noop", {}, "37\n", expect_exact_hit=True)
     _write_text(mc_pkg / "src/math.fab", mc_math_edit)
-    run_clif_step("clif_leaf_edit", {IR_CACHE_ENV: "1"}, "38\n", expect_exact_hit=False)
+    run_clif_step("clif_leaf_edit", {}, "38\n", expect_exact_hit=False)
     _write_text(mc_pkg / "src/math.fab", mc_math_orig)
-    run_clif_step("clif_revert", {IR_CACHE_ENV: "1"}, "37\n", expect_exact_hit=False)
-    run_clif_step("clif_revert_warm", {IR_CACHE_ENV: "1"}, "37\n", expect_exact_hit=True)
+    run_clif_step("clif_revert", {}, "37\n", expect_exact_hit=False)
+    run_clif_step("clif_revert_warm", {}, "37\n", expect_exact_hit=True)
 
     def run_cmd_step(
         name: str,
@@ -716,7 +713,7 @@ def _run_section_opt_in_and_routes(
         nonlocal false_hits
         ref_pkg = sync_mc_ref()
         cand = _measure_cmd(faber_bin, args_fn(mc_pkg), mc_pkg, home_dir, env_extra, phase_cand)
-        ref = _measure_cmd(faber_bin, [*args_fn(ref_pkg), "--no-ir-cache"], ref_pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_ref)
+        ref = _measure_cmd(faber_bin, [*args_fn(ref_pkg), "--no-ir-cache"], ref_pkg, home_dir, {}, phase_ref)
         c_out = (
             _norm_text(_norm_test_json(cand["stdout"]), [(mc_root, "<ROOT>")])
             if normalize_json
@@ -766,22 +763,22 @@ def _run_section_opt_in_and_routes(
         return entry
 
     # Test matrix (isolated ir/v1/test)
-    run_cmd_step("test_cold", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True, expect_exact_hit=False)
-    run_cmd_step("test_warm_noop", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True, expect_exact_hit=True)
+    run_cmd_step("test_cold", "test", lambda p: ["test", "--json", str(p)], {}, normalize_json=True, expect_exact_hit=False)
+    run_cmd_step("test_warm_noop", "test", lambda p: ["test", "--json", str(p)], {}, normalize_json=True, expect_exact_hit=True)
     _write_text(mc_pkg / "src/math.fab", mc_math_edit)
     _write_text(mc_pkg / "src/math.proba", mc_proba_edit)
-    run_cmd_step("test_source_and_proba_edit", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True, expect_exact_hit=False)
+    run_cmd_step("test_source_and_proba_edit", "test", lambda p: ["test", "--json", str(p)], {}, normalize_json=True, expect_exact_hit=False)
     _write_text(mc_pkg / "src/math.fab", mc_math_orig)
     _write_text(mc_pkg / "src/math.proba", mc_proba_orig)
-    run_cmd_step("test_revert", "test", lambda p: ["test", "--json", str(p)], {IR_CACHE_ENV: "1"}, normalize_json=True, expect_exact_hit=False)
+    run_cmd_step("test_revert", "test", lambda p: ["test", "--json", str(p)], {}, normalize_json=True, expect_exact_hit=False)
 
     # Run matrix
-    run_cmd_step("run_cold", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"}, expect_exact_hit=False)
-    run_cmd_step("run_warm_noop", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"}, expect_exact_hit=True)
+    run_cmd_step("run_cold", "run", lambda p: ["run", str(p)], {}, expect_exact_hit=False)
+    run_cmd_step("run_warm_noop", "run", lambda p: ["run", str(p)], {}, expect_exact_hit=True)
     _write_text(mc_pkg / "src/math.fab", mc_math_edit)
-    run_cmd_step("run_leaf_edit", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"}, expect_exact_hit=False)
+    run_cmd_step("run_leaf_edit", "run", lambda p: ["run", str(p)], {}, expect_exact_hit=False)
     _write_text(mc_pkg / "src/math.fab", mc_math_orig)
-    run_cmd_step("run_revert", "run", lambda p: ["run", str(p)], {IR_CACHE_ENV: "1"}, expect_exact_hit=False)
+    run_cmd_step("run_revert", "run", lambda p: ["run", str(p)], {}, expect_exact_hit=False)
 
     # 3. Emit AIR (authored refusal vs standalone eligible reuse), LIR (standalone), KIR (eligible + fallback)
     air_dir = tmp / "air_route"
@@ -799,8 +796,8 @@ def _run_section_opt_in_and_routes(
         _copy_tree(air_dir, air_ref_dir)
         if (air_ref_dir / CACHE_REL_ROOT).exists():
             shutil.rmtree(air_ref_dir / CACHE_REL_ROOT)
-        c_air = _measure_cmd(faber_bin, ["emit", "--target", "air", str(air_file)], air_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_cand)
-        r_air = _measure_cmd(faber_bin, ["emit", "--target", "air", "--no-ir-cache", str(air_ref_dir / "model.fab")], air_ref_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_ref)
+        c_air = _measure_cmd(faber_bin, ["emit", "--target", "air", str(air_file)], air_dir, home_dir, {}, phase_cand)
+        r_air = _measure_cmd(faber_bin, ["emit", "--target", "air", "--no-ir-cache", str(air_ref_dir / "model.fab")], air_ref_dir, home_dir, {}, phase_ref)
         m_air = _phase_metrics(c_air["phases"])
         ref_clean_air = _ref_cache_clean(air_ref_dir, r_air["phases"])
         parity_air = (
@@ -856,7 +853,7 @@ def _run_section_opt_in_and_routes(
             ["emit", "--target", "air", "--internal-standalone-air", str(air_pkg_file)],
             air_pkg,
             home_dir,
-            {IR_CACHE_ENV: "1"},
+            {},
             phase_cand,
         )
         r = _measure_cmd(
@@ -864,7 +861,7 @@ def _run_section_opt_in_and_routes(
             ["emit", "--target", "air", "--internal-standalone-air", "--no-ir-cache", str(air_pkg_ref / "src" / "model.fab")],
             air_pkg_ref,
             home_dir,
-            {IR_CACHE_ENV: "1"},
+            {},
             phase_ref,
         )
         m = _phase_metrics(c["phases"])
@@ -900,8 +897,8 @@ def _run_section_opt_in_and_routes(
         _copy_tree(lir_dir, lir_ref_dir)
         if (lir_ref_dir / CACHE_REL_ROOT).exists():
             shutil.rmtree(lir_ref_dir / CACHE_REL_ROOT)
-        c = _measure_cmd(faber_bin, ["emit", "--target", "lir", str(lir_file)], lir_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_cand)
-        r = _measure_cmd(faber_bin, ["emit", "--target", "lir", "--no-ir-cache", str(lir_ref_dir / "main.fab")], lir_ref_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_ref)
+        c = _measure_cmd(faber_bin, ["emit", "--target", "lir", str(lir_file)], lir_dir, home_dir, {}, phase_cand)
+        r = _measure_cmd(faber_bin, ["emit", "--target", "lir", "--no-ir-cache", str(lir_ref_dir / "main.fab")], lir_ref_dir, home_dir, {}, phase_ref)
         m = _phase_metrics(c["phases"])
         ref_clean = _ref_cache_clean(lir_ref_dir, r["phases"])
         parity = c["exit_code"] == r["exit_code"] and c["stdout"] == r["stdout"] and c["stderr"] == r["stderr"]
@@ -941,7 +938,7 @@ def _run_section_opt_in_and_routes(
             ["emit", "--target", "kir", "--kir-target", "cranelift", str(kir_elig)],
             kir_elig,
             home_dir,
-            {IR_CACHE_ENV: "1"},
+            {},
             phase_cand,
         )
         r = _measure_cmd(
@@ -949,7 +946,7 @@ def _run_section_opt_in_and_routes(
             ["emit", "--target", "kir", "--kir-target", "cranelift", "--no-ir-cache", str(kir_elig_ref)],
             kir_elig_ref,
             home_dir,
-            {IR_CACHE_ENV: "1"},
+            {},
             phase_ref,
         )
         m = _phase_metrics(c["phases"])
@@ -997,7 +994,7 @@ def _run_section_opt_in_and_routes(
                 ["emit", "--target", "kir", "--kir-target", "cranelift", str(kir_copy)],
                 kir_copy,
                 home_dir,
-                {IR_CACHE_ENV: "1"},
+                {},
                 phase_cand,
             )
             r = _measure_cmd(
@@ -1005,7 +1002,7 @@ def _run_section_opt_in_and_routes(
                 ["emit", "--target", "kir", "--kir-target", "cranelift", "--no-ir-cache", str(kir_ref)],
                 kir_ref,
                 home_dir,
-                {IR_CACHE_ENV: "1"},
+                {},
                 phase_ref,
             )
             m = _phase_metrics(c["phases"])
@@ -1080,7 +1077,7 @@ def _run_section_signed_inputs(
                 ["build", "-t", "wasm", "--package", "-o", str(out_c), str(cand_pkg)],
                 cand_pkg,
                 home_dir,
-                {IR_CACHE_ENV: "1"},
+                {},
                 phase_c,
             )
             r = _measure_cmd(
@@ -1088,7 +1085,7 @@ def _run_section_signed_inputs(
                 ["build", "-t", "wasm", "--package", "-o", str(out_r), str(ref_pkg), "--no-ir-cache"],
                 ref_pkg,
                 home_dir,
-                {IR_CACHE_ENV: "1"},
+                {},
                 phase_r,
             )
             cw = _sha256_file(_find_first_wasm(out_c))
@@ -1140,7 +1137,7 @@ def _run_section_concurrency(
         ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(ref_out), str(pkg), "--no-ir-cache"],
         pkg,
         home_dir,
-        {IR_CACHE_ENV: "1"},
+        {},
         tmp / "conc_ref_phase.json",
     )
     ref_sha = _sha256_file(_find_first_wasm(ref_out))
@@ -1154,7 +1151,7 @@ def _run_section_concurrency(
             args = ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(out_d), str(pkg)]
         else:
             args = ["check", "--library-home", str(vendor), str(pkg)]
-        res = _measure_cmd(faber_bin, args, pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_f)
+        res = _measure_cmd(faber_bin, args, pkg, home_dir, {}, phase_f)
         sha = _sha256_file(_find_first_wasm(out_d)) if kind == "build" else None
         return {
             "kind": kind,
@@ -1243,7 +1240,7 @@ def _run_section_sustained_edits_and_clean(
             ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(out_d), str(pkg)],
             pkg,
             home_dir,
-            {IR_CACHE_ENV: "1", INTERNAL_MAX_BYTES_ENV: str(max_bytes_override)},
+            {INTERNAL_MAX_BYTES_ENV: str(max_bytes_override)},
             phase_f,
         )
         if res["exit_code"] != 0:
@@ -1264,8 +1261,8 @@ def _run_section_sustained_edits_and_clean(
     settled_bytes = snapshots[-1]["total"] if snapshots else 0
 
     # Also populate check and test route heads before auditing with `faber cache`.
-    _measure_cmd(faber_bin, ["check", "--library-home", str(vendor), str(pkg)], pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_f)
-    _measure_cmd(faber_bin, ["test", "--library-home", str(vendor), str(pkg)], pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_f)
+    _measure_cmd(faber_bin, ["check", "--library-home", str(vendor), str(pkg)], pkg, home_dir, {}, phase_f)
+    _measure_cmd(faber_bin, ["test", "--library-home", str(vendor), str(pkg)], pkg, home_dir, {}, phase_f)
 
     status_before_res = _measure_cmd(faber_bin, ["cache", "status", "--json", str(pkg)], pkg, home_dir, {}, phase_f)
     doctor_before_res = _measure_cmd(faber_bin, ["cache", "doctor", "--json", str(pkg)], pkg, home_dir, {}, phase_f)
@@ -1395,7 +1392,7 @@ def _run_section_fault_injection(
             ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(out_d), str(pkg)],
             pkg,
             home_dir,
-            {IR_CACHE_ENV: "1"},
+            {},
             phase_f,
         )
         assert res["exit_code"] == 0, f"seed {name} failed: {res['stderr']}"
@@ -1472,7 +1469,7 @@ def _run_section_fault_injection(
                 ["build", "-t", "wasm", "--package", "--library-home", str(probe_vendor), "-o", str(probe_out), str(probe_pkg)],
                 probe_pkg,
                 wrap_home,
-                {IR_CACHE_ENV: "1"},
+                {},
                 phase_f,
             )
             target_digest = None
@@ -1506,7 +1503,7 @@ def _run_section_fault_injection(
                 ["build", "-t", "wasm", "--package", "--library-home", str(ref_vendor), "-o", str(clean_out), str(ref_pkg), "--no-ir-cache"],
                 ref_pkg,
                 home_dir,
-                {IR_CACHE_ENV: "1"},
+                {},
                 phase_f,
             )
             expected_sha = _sha256_file(_find_first_wasm(clean_out)) or ""
@@ -1533,7 +1530,7 @@ def _run_section_fault_injection(
                 ["build", "-t", "wasm", "--package", "--library-home", str(ref_vendor), "-o", str(clean_out), str(ref_pkg), "--no-ir-cache"],
                 ref_pkg,
                 home_dir,
-                {IR_CACHE_ENV: "1"},
+                {},
                 phase_f,
             )
             expected_sha = _sha256_file(_find_first_wasm(clean_out)) or ""
@@ -1542,7 +1539,7 @@ def _run_section_fault_injection(
         try:
             out_d = tmp / f"fault_{fault}_out"
             out_d.mkdir(parents=True)
-            extra_env = {IR_CACHE_ENV: "1"}
+            extra_env = {}
             frag_stats_path: pathlib.Path | None = None
             if fault == "corrupt_wasm_fragment":
                 frag_stats_path = tmp / f"fault_{fault}_frag_stats.json"
@@ -1672,7 +1669,7 @@ def _run_section_warm_hit_write_trace(
         ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(out_cold), str(pkg)],
         pkg,
         home_dir,
-        {IR_CACHE_ENV: "1"},
+        {},
         phase_f,
     )
     if cold["exit_code"] != 0:
@@ -1701,8 +1698,6 @@ def _run_section_warm_hit_write_trace(
             env = os.environ.copy()
             env["HOME"] = str(home_dir)
             env[PHASE_COUNTS_ENV] = str(phase_f)
-            env[IR_CACHE_ENV] = "1"
-            env.pop(IR_CACHE_BYPASS_ENV, None)
             if phase_f.exists():
                 phase_f.unlink()
             proc = subprocess.run(
@@ -1742,7 +1737,7 @@ def _run_section_warm_hit_write_trace(
                 warm_cmd[1:],
                 pkg,
                 home_dir,
-                {IR_CACHE_ENV: "1"},
+                {},
                 phase_f,
             )
     finally:

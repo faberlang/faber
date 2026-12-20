@@ -1,5 +1,5 @@
-//! End-to-end differential CLI tests for opt-in `FABER_IR_CACHE=1` package `faber test` and
-//! `faber run` preflight reuse (`#605`).
+//! End-to-end differential CLI tests for default-on package `faber test` and `faber run`
+//! IR cache preflight reuse (`#605`).
 #![cfg(all(unix, feature = "run", feature = "hir-fhir"))]
 
 use std::fs;
@@ -7,16 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 
 fn faber_cmd(home: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
     cmd.env("HOME", home);
     cmd.env("PATH", "/usr/bin:/bin");
     cmd.env_remove(PHASE_COUNTS_ENV);
-    cmd.env_remove(IR_CACHE_ENV);
-    cmd.env_remove(IR_CACHE_BYPASS_ENV);
     cmd.stdin(Stdio::null());
     cmd
 }
@@ -29,16 +25,13 @@ fn run_faber(
     counts_path: Option<&Path>,
 ) -> (Output, Option<serde_json::Value>) {
     let mut cmd = faber_cmd(home);
-    if use_cache {
-        cmd.env(IR_CACHE_ENV, "1");
-    }
-    if bypass_env {
-        cmd.env(IR_CACHE_BYPASS_ENV, "1");
-    }
     if let Some(counts) = counts_path {
         cmd.env(PHASE_COUNTS_ENV, counts);
     }
     cmd.args(args);
+    if (!use_cache || bypass_env) && !args.contains(&"--no-ir-cache") {
+        cmd.arg("--no-ir-cache");
+    }
     let output = cmd.output().expect("spawn faber");
     let counts = counts_path
         .filter(|path| path.is_file())
@@ -231,14 +224,14 @@ fn test_ir_cache_cold_warm_invalidation_corrupt_and_parity() {
     write_test_package(&pkg, 40, 42, true);
     let pkg_str = pkg.to_str().expect("utf8 path");
 
-    // 1. Default run without FABER_IR_CACHE creates zero store.
+    // 1. `--no-ir-cache` creates zero store.
     let (default_out, default_counts) =
         run_faber(&home, &["test", "--json", pkg_str], false, false, None);
     assert_eq!(default_out.status.code(), Some(0));
     assert!(default_counts.is_none());
     assert!(!ir_cache_root(&pkg).exists());
 
-    // 2. Cold run with FABER_IR_CACHE=1 publishes test/ generation and matches default.
+    // 2. Cold default run publishes test/ generation and matches bypassed run.
     let c1 = counts_dir.join("test_cold.json");
     let (cold_out, cold_counts) =
         run_faber(&home, &["test", "--json", pkg_str], true, false, Some(&c1));
@@ -433,7 +426,7 @@ fn test_ir_cache_warning_bypass_and_standalone_opt_out() {
     assert!(!ir_cache_root(&pkg).exists());
     assert_eq!(flag_counts["ir_cache"]["last_miss_reason"], "bypassed");
 
-    // Bypass via FABER_IR_CACHE_BYPASS=1 creates zero store.
+    // Bypass via --no-ir-cache creates zero store.
     let c_bypass = counts_dir.join("test_bypass_env.json");
     let (bypass_out, bypass_counts) =
         run_faber(&home, &["test", pkg_str], true, true, Some(&c_bypass));
@@ -552,13 +545,13 @@ fn run_ir_cache_cold_warm_edit_warning_error_bypass_and_standalone() {
     write_diamond_run_package(&pkg, 10, 5);
     let pkg_str = pkg.to_str().expect("utf8");
 
-    // 1. Default run without FABER_IR_CACHE creates zero store.
+    // 1. `--no-ir-cache` creates zero store.
     let (default_out, default_counts) = run_faber(&home, &["run", pkg_str], false, false, None);
     assert_eq!(default_out.status.code(), Some(0));
     assert!(default_counts.is_none());
     assert!(!ir_cache_root(&pkg).exists());
 
-    // 2. Bypass via --no-ir-cache and FABER_IR_CACHE_BYPASS=1 create zero store.
+    // 2. Bypass via --no-ir-cache creates zero store.
     let c_flag = counts_dir.join("run_no_ir_cache.json");
     let (flag_out, flag_counts) = run_faber(
         &home,

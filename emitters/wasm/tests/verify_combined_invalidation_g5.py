@@ -13,7 +13,7 @@ with zero cache state:
   - G4-class construct probe (warning-bearing revision) + live warm exact hit with replayed warning
   - G3-class device-demand package (cold populate + warm exact hit + caller edit + corrupt-blob fail-closed)
   - Changed command modes: `emit`, `check` (isolated `ir/v1/check` subtree), `--deny-warnings`,
-    `FABER_IR_CACHE_BYPASS=1`, `build -t clif`
+    `--no-ir-cache`, `build -t clif`
   - Invalid intermediate revisions (syntax error, type error) followed by repair
   - Provider deletion (`leaf.fab` removed) followed by repair and warm recovery
 
@@ -52,8 +52,6 @@ import verify_noop_milestone_d5 as d5  # noqa: E402
 
 CACHE_REL_ROOT = d5.CACHE_REL_ROOT
 PHASE_COUNTS_ENV = d5.PHASE_COUNTS_ENV
-IR_CACHE_ENV = d5.IR_CACHE_ENV
-IR_CACHE_BYPASS_ENV = d5.IR_CACHE_BYPASS_ENV
 
 
 def _sha256_file(path: pathlib.Path) -> str | None:
@@ -118,8 +116,6 @@ def _run_faber(
     env = os.environ.copy()
     env["HOME"] = str(home)
     env[PHASE_COUNTS_ENV] = str(phase_out)
-    env.pop(IR_CACHE_ENV, None)
-    env.pop(IR_CACHE_BYPASS_ENV, None)
     env.update(env_extra)
     if phase_out.exists():
         phase_out.unlink()
@@ -309,13 +305,15 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
 
             ref_vendor, ref_pkg = sync_clean_ref()
             cand_args = args_fn(cand_vendor, cand_pkg, cand_out)
-            ref_args = [*args_fn(ref_vendor, ref_pkg, ref_out), "--no-ir-cache"]
+            ref_args = args_fn(ref_vendor, ref_pkg, ref_out)
+            if "--no-ir-cache" not in ref_args:
+                ref_args = [*ref_args, "--no-ir-cache"]
 
             cand_res = _run_faber(
                 faber_bin, cand_args, cand_pkg, home_dir, env_cand, phase_cand
             )
             ref_res = _run_faber(
-                faber_bin, ref_args, ref_pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_ref
+                faber_bin, ref_args, ref_pkg, home_dir, {}, phase_ref
             )
 
             cand_wasm = _find_first_wasm(cand_out) if expect_wasm else None
@@ -411,14 +409,14 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
 
         # 1. Cold populate
         base_step = run_step(
-            "01_cold_populate", "core", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "01_cold_populate", "core", build_wasm_args, {},
             expect_exact_hit=False, expect_exit=0,
         )
         baseline_sha = base_step["wasm_sha12"]
 
         # 2. Warm exact hit
         run_step(
-            "02_warm_noop", "core", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "02_warm_noop", "core", build_wasm_args, {},
             expect_exact_hit=True, expect_exit=0,
         )
 
@@ -432,7 +430,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             raise RuntimeError(f"cannot apply semantic leaf edit to {leaf_rel}")
         _write_text(cand_pkg / leaf_rel, leaf_edit)
         leaf_step = run_step(
-            "03_leaf_body_edit", "f2", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "03_leaf_body_edit", "f2", build_wasm_args, {},
             expect_exact_hit=False, expect_exit=0,
         )
         leaf_sha = leaf_step["wasm_sha12"]
@@ -452,7 +450,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             raise RuntimeError(f"cannot apply semantic mid edit to {helper_rel}")
         _write_text(cand_pkg / helper_rel, helper_edit)
         mid_step = run_step(
-            "04_mid_helper_edit", "f6", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "04_mid_helper_edit", "f6", build_wasm_args, {},
             expect_exact_hit=False, expect_exit=0,
         )
         mid_sha = mid_step["wasm_sha12"]
@@ -472,7 +470,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             raise RuntimeError(f"cannot apply semantic root edit to {main_rel}")
         _write_text(cand_pkg / main_rel, main_edit)
         root_step = run_step(
-            "05_root_edit", "f6", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "05_root_edit", "f6", build_wasm_args, {},
             expect_exact_hit=False, expect_exit=0,
         )
         root_step["oracle_output_changed"] = root_step["ref_wasm_sha12"] != mid_sha
@@ -484,7 +482,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
         _write_text(cand_pkg / helper_rel, helper_orig)
         _write_text(cand_pkg / main_rel, main_orig)
         rev_step = run_step(
-            "06_edit_and_revert", "revert", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "06_edit_and_revert", "revert", build_wasm_args, {},
             expect_exit=0,
         )
         rev_step["matches_baseline_sha"] = rev_step["wasm_sha12"] == baseline_sha
@@ -497,11 +495,11 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             leaf_orig + "\nconst int G5_FOLD = comptime { return 2 + 3 }\n",
         )
         run_step(
-            "07_g1_comptime_probe", "g1_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "07_g1_comptime_probe", "g1_live", build_wasm_args, {},
             expect_exact_hit=False, expect_exit=0,
         )
         run_step(
-            "07b_g1_comptime_warm_noop", "g1_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "07b_g1_comptime_warm_noop", "g1_live", build_wasm_args, {},
             expect_exact_hit=True, expect_no_publish=True, expect_exit=0,
         )
 
@@ -511,11 +509,11 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             leaf_orig + "\n@ public\nfn g5_tmpl<T>(T x) → T { return x }\n",
         )
         run_step(
-            "08_g2_generic_default_probe", "g2_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "08_g2_generic_default_probe", "g2_live", build_wasm_args, {},
             expect_exact_hit=False, expect_exit=0,
         )
         run_step(
-            "08b_g2_generic_default_warm_noop", "g2_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "08b_g2_generic_default_warm_noop", "g2_live", build_wasm_args, {},
             expect_exact_hit=True, expect_no_publish=True, expect_exit=0,
         )
 
@@ -525,11 +523,11 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             leaf_orig + "\n@ public\nfn g5_warn() → int {\n    let int unused_local ← 42\n    return 7\n}\n",
         )
         run_step(
-            "09_g4_warning_bearing_probe", "g4_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "09_g4_warning_bearing_probe", "g4_live", build_wasm_args, {},
             expect_exact_hit=False, expect_exit=0,
         )
         run_step(
-            "09b_g4_warning_bearing_warm_noop", "g4_live", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "09b_g4_warning_bearing_warm_noop", "g4_live", build_wasm_args, {},
             expect_exact_hit=True, expect_no_publish=True, expect_exit=0,
         )
 
@@ -581,7 +579,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
                 ["build", "-t", "wasm", "--package", "-o", str(cand_out), str(g3_pkg)],
                 g3_pkg,
                 home_dir,
-                {IR_CACHE_ENV: "1"},
+                {},
                 phase_cand,
             )
             ref_res = _run_faber(
@@ -589,7 +587,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
                 ["build", "-t", "wasm", "--package", "-o", str(ref_out), str(ref_g3), "--no-ir-cache"],
                 ref_g3,
                 home_dir,
-                {IR_CACHE_ENV: "1"},
+                {},
                 phase_ref,
             )
             cand_wasm = _find_first_wasm(cand_out)
@@ -680,13 +678,13 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
 
         # 10. Mode change: build --deny-warnings on warning-bearing revision
         run_step(
-            "10a_mode_build_deny_warnings", "mode", deny_warn_args, {IR_CACHE_ENV: "1"},
+            "10a_mode_build_deny_warnings", "mode", deny_warn_args, {},
             expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
         )
 
         # 10b. Mode change: check --deny-warnings on warning-bearing revision
         run_step(
-            "10b_mode_check_deny_warnings", "mode", check_deny_warn_args, {IR_CACHE_ENV: "1"},
+            "10b_mode_check_deny_warnings", "mode", check_deny_warn_args, {},
             expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
         )
 
@@ -695,27 +693,27 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
 
         # 11. Mode change: emit --target wasm
         run_step(
-            "11_mode_emit_wasm", "mode", emit_wasm_args, {IR_CACHE_ENV: "1"},
+            "11_mode_emit_wasm", "mode", emit_wasm_args, {},
             expect_exit=0,
         )
 
-        # 12. Mode change: explicit bypass (FABER_IR_CACHE_BYPASS=1)
+        # 12. Mode change: explicit bypass (--no-ir-cache)
         run_step(
-            "12_mode_bypass", "mode", build_wasm_args,
-            {IR_CACHE_ENV: "1", IR_CACHE_BYPASS_ENV: "1"},
+            "12_mode_bypass", "mode", lambda v, p, o: [*build_wasm_args(v, p, o), "--no-ir-cache"],
+            {},
             expect_exact_hit=False, expect_no_publish=True, expect_exit=0,
         )
 
         # 13. Mode change: check (uses isolated target/faber/ir/v1/check subtree; never pollutes build/emit)
         run_step(
-            "13_mode_check", "mode", check_args, {IR_CACHE_ENV: "1"},
+            "13_mode_check", "mode", check_args, {},
             expect_wasm=False, expect_exact_hit=False, expect_exit=0,
         )
 
         # Restore head.json to a matching (wasm, build) generation so steps 14-17
         # exercise error/delete/repair handling rather than short-circuiting on route mismatch.
         restore_build_step = run_step(
-            "13b_restore_build_head", "mode", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "13b_restore_build_head", "mode", build_wasm_args, {},
             expect_exit=0,
         )
         restore_build_step["matches_baseline_sha"] = restore_build_step["wasm_sha12"] == baseline_sha
@@ -725,7 +723,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
         # 14. Invalid intermediate revision: syntax error
         _write_text(cand_pkg / leaf_rel, "@ public\nfn broken( → int { return\n")
         syntax_step = run_step(
-            "14_invalid_syntax_intermediate", "invalid", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "14_invalid_syntax_intermediate", "invalid", build_wasm_args, {},
             expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
         )
         if "route mismatch" in str(syntax_step["metrics"].get("last_miss_reason") or ""):
@@ -734,7 +732,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
         # 15. Invalid intermediate revision: type error
         _write_text(cand_pkg / leaf_rel, "@ public\nfn broken() → int { return \"oops\" }\n")
         type_step = run_step(
-            "15_invalid_type_intermediate", "invalid", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "15_invalid_type_intermediate", "invalid", build_wasm_args, {},
             expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
         )
         if "route mismatch" in str(type_step["metrics"].get("last_miss_reason") or ""):
@@ -743,7 +741,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
         # 16. Provider deletion
         (cand_pkg / leaf_rel).unlink()
         del_step = run_step(
-            "16_provider_deleted", "delete", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "16_provider_deleted", "delete", build_wasm_args, {},
             expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
         )
         if "route mismatch" in str(del_step["metrics"].get("last_miss_reason") or ""):
@@ -752,7 +750,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
         # 17. Repair after errors & deletion
         _write_text(cand_pkg / leaf_rel, leaf_orig)
         rep_step = run_step(
-            "17_repair_after_errors", "repair", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "17_repair_after_errors", "repair", build_wasm_args, {},
             expect_exit=0,
         )
         rep_step["matches_baseline_sha"] = rep_step["wasm_sha12"] == baseline_sha
@@ -764,13 +762,13 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
 
         # 18. Post-repair warm no-op
         run_step(
-            "18_post_repair_warm_noop", "recovery", build_wasm_args, {IR_CACHE_ENV: "1"},
+            "18_post_repair_warm_noop", "recovery", build_wasm_args, {},
             expect_exact_hit=True, expect_exit=0,
         )
 
         # 19. Non-Wasm target (clif) ignores IR cache
         run_step(
-            "19_mode_clif", "mode", clif_args, {IR_CACHE_ENV: "1"},
+            "19_mode_clif", "mode", clif_args, {},
             expect_wasm=False, expect_exact_hit=False, expect_no_publish=True, expect_exit=0,
         )
 

@@ -53,8 +53,6 @@ import provider_mutation_matrix as pmm  # noqa: E402
 SCHEMA_VERSION = 1
 CACHE_REL_ROOT = pathlib.Path("target") / "faber" / "ir" / "v2"
 PHASE_COUNTS_ENV = "FABER_PHASE_COUNTS_PATH"
-IR_CACHE_ENV = "FABER_IR_CACHE"
-IR_CACHE_BYPASS_ENV = "FABER_IR_CACHE_BYPASS"
 
 DEFAULT_PROFILES = "m8,m12,m36"
 DEFAULT_MODES = ("cold", "warm", "bypass", "clean")
@@ -307,8 +305,6 @@ def _setup_plugin_home(
 
     env = os.environ.copy()
     env["HOME"] = str(home_dir)
-    env.pop(IR_CACHE_ENV, None)
-    env.pop(IR_CACHE_BYPASS_ENV, None)
     env.pop(PHASE_COUNTS_ENV, None)
     return env
 
@@ -335,15 +331,18 @@ def _build_once(
         out_dir.mkdir(parents=True, exist_ok=True)
 
     run_env = dict(base_env)
-    run_env.pop(IR_CACHE_ENV, None)
-    run_env.pop(IR_CACHE_BYPASS_ENV, None)
-    run_env.update(cache_env)
+    no_ir_cache = bool(cache_env.get("__no_ir_cache"))
+    for k, v in cache_env.items():
+        if k != "__no_ir_cache":
+            run_env[k] = v
 
     before_store = snapshot_cache_store(package_dir)
     with tempfile.TemporaryDirectory(prefix="faber-d5-counts-") as tmp:
         counts_path = pathlib.Path(tmp) / "counts.json"
         run_env[PHASE_COUNTS_ENV] = str(counts_path)
         cmd = [faber_path, "build", "--target", "wasm", "--package"]
+        if no_ir_cache:
+            cmd.append("--no-ir-cache")
         if vendor_home is not None:
             cmd.extend(["--library-home", str(vendor_home)])
         cmd.extend(["-o", str(out_dir), str(package_dir)])
@@ -505,7 +504,7 @@ def run_paired_target(
             vendor_home=vendor_home,
             package_dir=package_dir,
             out_dir=out_dir,
-            cache_env={},
+            cache_env={"__no_ir_cache": "1"},
             repeat=rep,
             sample_ms=sample_ms,
             max_rss_bytes=max_rss_bytes,
@@ -518,7 +517,7 @@ def run_paired_target(
         clean_res["runtime_verified"] = bool(clean_rt)
         by_mode["clean"].append(clean_res)
 
-        # 2. Cold populate (FABER_IR_CACHE=1 on empty store)
+        # 2. Cold populate (default-on on empty store)
         _clear_cache_store(package_dir)
         cold_res = _build_once(
             faber_path=faber_path,
@@ -526,7 +525,7 @@ def run_paired_target(
             vendor_home=vendor_home,
             package_dir=package_dir,
             out_dir=out_dir,
-            cache_env={IR_CACHE_ENV: "1"},
+            cache_env={},
             repeat=rep,
             sample_ms=sample_ms,
             max_rss_bytes=max_rss_bytes,
@@ -537,14 +536,14 @@ def run_paired_target(
         cold_res["runtime_verified"] = bool(cold_rt)
         by_mode["cold"].append(cold_res)
 
-        # 3. Warm no-op (new process, FABER_IR_CACHE=1, store preserved from cold)
+        # 3. Warm no-op (new process, default-on, store preserved from cold)
         warm_res = _build_once(
             faber_path=faber_path,
             base_env=env,
             vendor_home=vendor_home,
             package_dir=package_dir,
             out_dir=out_dir,
-            cache_env={IR_CACHE_ENV: "1"},
+            cache_env={},
             repeat=rep,
             sample_ms=sample_ms,
             max_rss_bytes=max_rss_bytes,
@@ -567,14 +566,14 @@ def run_paired_target(
                 warm_invariant_failures.append(f"r{rep}/warm:{k}")
         by_mode["warm"].append(warm_res)
 
-        # 4. Explicit bypass (new process, FABER_IR_CACHE=1 FABER_IR_CACHE_BYPASS=1)
+        # 4. Explicit bypass (new process, --no-ir-cache)
         bypass_res = _build_once(
             faber_path=faber_path,
             base_env=env,
             vendor_home=vendor_home,
             package_dir=package_dir,
             out_dir=out_dir,
-            cache_env={IR_CACHE_ENV: "1", IR_CACHE_BYPASS_ENV: "1"},
+            cache_env={"__no_ir_cache": "1"},
             repeat=rep,
             sample_ms=sample_ms,
             max_rss_bytes=max_rss_bytes,
@@ -667,7 +666,7 @@ def _make_clean_oracle_result(
         vendor_home=ref_vendor,
         package_dir=ref_pkg,
         out_dir=work_dir / "out",
-        cache_env={},
+        cache_env={"__no_ir_cache": "1"},
         repeat=1,
         sample_ms=sample_ms,
         max_rss_bytes=max_rss_bytes,
@@ -754,13 +753,13 @@ def run_fault_matrix(
     def case_corruption_bitflip(root: pathlib.Path, vhome: pathlib.Path, pkg: pathlib.Path, fstats: base.FixtureStats) -> dict[str, Any]:
         env = _setup_plugin_home(root / "home", plugin_path)
         out = root / "out"
-        cold = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        cold = _common_build(pkg, vhome, env, out, {})
         blob = _find_first_blob(pkg)
         data = bytearray(blob.read_bytes())
         data[0] ^= 0xFF
         blob.write_bytes(bytes(data))
-        heal = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
-        warm = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        heal = _common_build(pkg, vhome, env, out, {})
+        warm = _common_build(pkg, vhome, env, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override=None, sample_ms=sample_ms,
@@ -777,10 +776,10 @@ def run_fault_matrix(
     def case_corruption_truncate(root: pathlib.Path, vhome: pathlib.Path, pkg: pathlib.Path, fstats: base.FixtureStats) -> dict[str, Any]:
         env = _setup_plugin_home(root / "home", plugin_path)
         out = root / "out"
-        _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        _common_build(pkg, vhome, env, out, {})
         blob = _find_first_blob(pkg)
         blob.write_bytes(blob.read_bytes()[:7])
-        heal = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        heal = _common_build(pkg, vhome, env, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override=None, sample_ms=sample_ms,
@@ -795,9 +794,9 @@ def run_fault_matrix(
     def case_corruption_head(root: pathlib.Path, vhome: pathlib.Path, pkg: pathlib.Path, fstats: base.FixtureStats) -> dict[str, Any]:
         env = _setup_plugin_home(root / "home", plugin_path)
         out = root / "out"
-        _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        _common_build(pkg, vhome, env, out, {})
         (pkg / CACHE_REL_ROOT / "heads" / "wasm-build.json").write_text('{"schema_version":2,"broken":', encoding="utf-8")
-        heal = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        heal = _common_build(pkg, vhome, env, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override=None, sample_ms=sample_ms,
@@ -812,7 +811,7 @@ def run_fault_matrix(
     def case_same_mtime_same_length_edit(root: pathlib.Path, vhome: pathlib.Path, pkg: pathlib.Path, fstats: base.FixtureStats) -> dict[str, Any]:
         env = _setup_plugin_home(root / "home", plugin_path)
         out = root / "out"
-        cold = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        cold = _common_build(pkg, vhome, env, out, {})
         leaf = pkg / "src" / "core" / "leaf.fab"
         orig_stat = leaf.stat()
         orig_text = leaf.read_text(encoding="utf-8")
@@ -824,8 +823,8 @@ def run_fault_matrix(
         assert after_stat.st_size == orig_stat.st_size
         assert after_stat.st_mtime_ns == orig_stat.st_mtime_ns
 
-        miss = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
-        warm = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        miss = _common_build(pkg, vhome, env, out, {})
+        warm = _common_build(pkg, vhome, env, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override=None, sample_ms=sample_ms,
@@ -850,7 +849,7 @@ def run_fault_matrix(
     def case_external_edit(root: pathlib.Path, vhome: pathlib.Path, pkg: pathlib.Path, fstats: base.FixtureStats) -> dict[str, Any]:
         env = _setup_plugin_home(root / "home", plugin_path)
         out = root / "out"
-        cold = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        cold = _common_build(pkg, vhome, env, out, {})
         badge = vhome / "extlib" / "src" / "badge.fab"
         orig_stat = badge.stat()
         orig_text = badge.read_text(encoding="utf-8")
@@ -858,7 +857,7 @@ def run_fault_matrix(
         badge.write_text(new_text, encoding="utf-8")
         os.utime(badge, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
 
-        miss = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        miss = _common_build(pkg, vhome, env, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override=None, sample_ms=sample_ms,
@@ -877,8 +876,8 @@ def run_fault_matrix(
         env_compact = _setup_plugin_home(root / "home-compact", plugin_path, caps_override={"package_compact_hir": True})
         env_pretty = _setup_plugin_home(root / "home-pretty", plugin_path, caps_override={"package_compact_hir": False})
         out = root / "out"
-        _common_build(pkg, vhome, env_compact, out, {IR_CACHE_ENV: "1"})
-        switched = _common_build(pkg, vhome, env_pretty, out, {IR_CACHE_ENV: "1"})
+        _common_build(pkg, vhome, env_compact, out, {})
+        switched = _common_build(pkg, vhome, env_pretty, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override={"package_compact_hir": False}, sample_ms=sample_ms,
@@ -894,8 +893,8 @@ def run_fault_matrix(
         env_red = _setup_plugin_home(root / "home-red", plugin_path, caps_override={"package_omit_local_providers": True})
         env_full = _setup_plugin_home(root / "home-full", plugin_path, caps_override={"package_omit_local_providers": False})
         out = root / "out"
-        _common_build(pkg, vhome, env_red, out, {IR_CACHE_ENV: "1"})
-        switched = _common_build(pkg, vhome, env_full, out, {IR_CACHE_ENV: "1"})
+        _common_build(pkg, vhome, env_red, out, {})
+        switched = _common_build(pkg, vhome, env_full, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override={"package_omit_local_providers": False}, sample_ms=sample_ms,
@@ -911,8 +910,8 @@ def run_fault_matrix(
         env_a = _setup_plugin_home(root / "home-a", plugin_path, caps_override={"supports_rational": False})
         env_b = _setup_plugin_home(root / "home-b", plugin_path, caps_override={"supports_rational": True})
         out = root / "out"
-        _common_build(pkg, vhome, env_a, out, {IR_CACHE_ENV: "1"})
-        switched = _common_build(pkg, vhome, env_b, out, {IR_CACHE_ENV: "1"})
+        _common_build(pkg, vhome, env_a, out, {})
+        switched = _common_build(pkg, vhome, env_b, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override={"supports_rational": True}, sample_ms=sample_ms,
@@ -929,8 +928,8 @@ def run_fault_matrix(
         bad_tiers = [{"tier": "hir", "schema_version": host_hir_schema + 1}]
         env_bad = _setup_plugin_home(root / "home-bad", plugin_path, caps_override={"input_tiers": bad_tiers})
         out = root / "out"
-        _common_build(pkg, vhome, env_ok, out, {IR_CACHE_ENV: "1"})
-        refused = _common_build(pkg, vhome, env_bad, out, {IR_CACHE_ENV: "1"})
+        _common_build(pkg, vhome, env_ok, out, {})
+        refused = _common_build(pkg, vhome, env_bad, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override={"input_tiers": bad_tiers}, sample_ms=sample_ms,
@@ -955,9 +954,9 @@ def run_fault_matrix(
         tmp_dir.mkdir(parents=True, exist_ok=True)
         (tmp_dir / "aborted-blob.part").write_bytes(b"(truncated-sexp")
         (tmp_dir / "aborted-head.json.tmp").write_bytes(b'{"schema_version":')
-        cold = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        cold = _common_build(pkg, vhome, env, out, {})
         (tmp_dir / "aborted-gen.json.tmp").write_bytes(b"partial-gen")
-        warm = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
+        warm = _common_build(pkg, vhome, env, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override=None, sample_ms=sample_ms,
@@ -979,10 +978,10 @@ def run_fault_matrix(
     def case_explicit_bypass(root: pathlib.Path, vhome: pathlib.Path, pkg: pathlib.Path, fstats: base.FixtureStats) -> dict[str, Any]:
         env = _setup_plugin_home(root / "home", plugin_path)
         out = root / "out"
-        b1 = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1", IR_CACHE_BYPASS_ENV: "1"})
+        b1 = _common_build(pkg, vhome, env, out, {"__no_ir_cache": "1"})
         cold_store_absent = not (pkg / CACHE_REL_ROOT).exists()
-        _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
-        b2 = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1", IR_CACHE_BYPASS_ENV: "1"})
+        _common_build(pkg, vhome, env, out, {})
+        b2 = _common_build(pkg, vhome, env, out, {"__no_ir_cache": "1"})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override=None, sample_ms=sample_ms,
@@ -1012,12 +1011,12 @@ def run_fault_matrix(
         def _worker(idx: int) -> dict[str, Any]:
             wout = root / f"out-{idx}"
             barrier.wait()
-            return _common_build(pkg, vhome, env, wout, {IR_CACHE_ENV: "1"})
+            return _common_build(pkg, vhome, env, wout, {})
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
             outs = list(ex.map(_worker, range(workers)))
 
-        warm = _common_build(pkg, vhome, env, root / "out-warm", {IR_CACHE_ENV: "1"})
+        warm = _common_build(pkg, vhome, env, root / "out-warm", {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
             work_dir=root / "ref", caps_override=None, sample_ms=sample_ms,
@@ -1040,7 +1039,7 @@ def run_fault_matrix(
         same_home = root / "home"
         env_init = _setup_plugin_home(same_home, plugin_path)
         out = root / "out"
-        _common_build(pkg, vhome, env_init, out, {IR_CACHE_ENV: "1"})
+        _common_build(pkg, vhome, env_init, out, {})
 
         ready = root / "reader-ready"
         release = root / "reader-release"
@@ -1048,7 +1047,7 @@ def run_fault_matrix(
         env_pin = _setup_plugin_home(same_home, plugin_path, hook_before_exec=hook)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
-            fut = ex.submit(_common_build, pkg, vhome, env_pin, out, {IR_CACHE_ENV: "1"})
+            fut = ex.submit(_common_build, pkg, vhome, env_pin, out, {})
             deadline = time.monotonic() + 15.0
             while not ready.exists():
                 if time.monotonic() > deadline:
@@ -1098,8 +1097,8 @@ def run_fault_matrix(
         vhome_h, pkg_h, _fs_h = base.build_diamond_fixture(root / "heavy", heavy_profile)
         env = _setup_plugin_home(root / "home", plugin_path)
         out = root / "out"
-        first = _common_build(pkg_h, vhome_h, env, out, {IR_CACHE_ENV: "1"})
-        second = _common_build(pkg_h, vhome_h, env, out, {IR_CACHE_ENV: "1"})
+        first = _common_build(pkg_h, vhome_h, env, out, {})
+        second = _common_build(pkg_h, vhome_h, env, out, {})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg_h, vendor_home=vhome_h,
             work_dir=root / "ref", caps_override=None, sample_ms=sample_ms,
@@ -1154,7 +1153,7 @@ def run_oracle_mutation_replays(
     timeout_s: float,
 ) -> list[dict[str, Any]]:
     """Replay `provider_mutation_matrix` step sequences via `oracle_clean_vs_reuse.run_oracle`."""
-    print("\n[ORACLE REPLAY] provider_mutation_matrix (clean vs FABER_IR_CACHE=1)", flush=True)
+    print("\n[ORACLE REPLAY] provider_mutation_matrix (--no-ir-cache vs default-on)", flush=True)
     reports: list[dict[str, Any]] = []
     profile = pmm.parse_profile(pmm.DEFAULT_PROFILE_SPEC)
 
@@ -1175,12 +1174,12 @@ def run_oracle_mutation_replays(
             plugin_bin=str(plugin_path),
             node_bin=node_path,
             target="wasm",
-            reference_args=("--package",),
+            reference_args=("--package", "--no-ir-cache"),
             candidate_args=("--package",),
             reference_env={"HOME": str(env_home)},
-            candidate_env={"HOME": str(env_home), IR_CACHE_ENV: "1"},
-            reference_unset_env=(IR_CACHE_ENV, IR_CACHE_BYPASS_ENV, PHASE_COUNTS_ENV),
-            candidate_unset_env=(IR_CACHE_BYPASS_ENV, PHASE_COUNTS_ENV),
+            candidate_env={"HOME": str(env_home)},
+            reference_unset_env=(PHASE_COUNTS_ENV,),
+            candidate_unset_env=(PHASE_COUNTS_ENV,),
             isolate_home=False,
             runtime_probe=dia_probe,
             timeout_s=timeout_s,
@@ -1217,12 +1216,12 @@ def run_oracle_mutation_replays(
             plugin_bin=str(plugin_path),
             node_bin=node_path,
             target="wasm",
-            reference_args=("--package",),
+            reference_args=("--package", "--no-ir-cache"),
             candidate_args=("--package",),
             reference_env={"HOME": str(env_home)},
-            candidate_env={"HOME": str(env_home), IR_CACHE_ENV: "1"},
-            reference_unset_env=(IR_CACHE_ENV, IR_CACHE_BYPASS_ENV, PHASE_COUNTS_ENV),
-            candidate_unset_env=(IR_CACHE_BYPASS_ENV, PHASE_COUNTS_ENV),
+            candidate_env={"HOME": str(env_home)},
+            reference_unset_env=(PHASE_COUNTS_ENV,),
+            candidate_unset_env=(PHASE_COUNTS_ENV,),
             isolate_home=False,
             runtime_probe=eq_probe,
             timeout_s=timeout_s,

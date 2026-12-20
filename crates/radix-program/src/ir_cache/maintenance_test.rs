@@ -519,48 +519,12 @@ fn symlinks_are_refused_and_external_targets_are_untouched() {
 }
 
 #[test]
-fn bypass_mode_parsing_and_no_read_no_write_behavior() {
-    assert_eq!(
-        CacheControlMode::from_env_value(None),
-        CacheControlMode::Enabled
-    );
-    assert_eq!(
-        CacheControlMode::from_env_value(Some("")),
-        CacheControlMode::Enabled
-    );
-    assert_eq!(
-        CacheControlMode::from_env_value(Some("0")),
-        CacheControlMode::Enabled
-    );
-    assert_eq!(
-        CacheControlMode::from_env_value(Some("false")),
-        CacheControlMode::Enabled
-    );
-    assert_eq!(
-        CacheControlMode::from_env_value(Some("no")),
-        CacheControlMode::Enabled
-    );
-    assert_eq!(
-        CacheControlMode::from_env_value(Some("off")),
-        CacheControlMode::Enabled
-    );
-
-    assert_eq!(
-        CacheControlMode::from_env_value(Some("1")),
-        CacheControlMode::Bypass
-    );
-    assert_eq!(
-        CacheControlMode::from_env_value(Some(" TRUE ")),
-        CacheControlMode::Bypass
-    );
-    assert_eq!(
-        CacheControlMode::from_env_value(Some("Yes")),
-        CacheControlMode::Bypass
-    );
-    assert_eq!(
-        CacheControlMode::from_env_value(Some("on")),
-        CacheControlMode::Bypass
-    );
+fn bypass_mode_no_read_no_write_behavior() {
+    assert_eq!(CacheControlMode::default(), CacheControlMode::Enabled);
+    assert!(CacheControlMode::Enabled.allows_read());
+    assert!(CacheControlMode::Enabled.allows_write());
+    assert!(!CacheControlMode::Bypass.allows_read());
+    assert!(!CacheControlMode::Bypass.allows_write());
 
     // 1) Bypass on non-existent store never creates directories.
     let (_dir, store_root, store) = make_workspace();

@@ -118,8 +118,8 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Install a thread-local wrapper around [`analyze_package_for_tests`] (used for opt-in
-/// `FABER_IR_CACHE=1` preflight caching in `faber test`).
+/// Install a thread-local wrapper around [`analyze_package_for_tests`] (used for IR cache
+/// preflight caching in `faber test`).
 pub fn set_test_preflight_hook(
     hook: impl Fn(
         &Config,
