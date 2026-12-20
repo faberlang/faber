@@ -286,8 +286,9 @@ fn alloc_fun_name(mut CoreLowerEnv cenv, ir_decode.IrFunDecl fd, string mod_key)
     }
     elif fd.meta.rust_path.contains("impl_trait") {
         mut bool found_owner ← false
+        let list<string> impl_keys ← sort via asc from cenv.ir.traits.impl_method_fun_ids.keys()
 
-        for from cenv.ir.traits.impl_method_fun_ids.keys() let ik {
+        for from impl_keys let ik {
             if ¬ found_owner and cenv.ir.traits.impl_self_tys.has(ik) {
                 for from cenv.ir.traits.impl_method_fun_ids[ik] let mfid {
                     if ¬ found_owner and mfid ≡ fd.meta.def_id {

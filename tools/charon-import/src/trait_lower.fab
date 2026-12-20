@@ -287,6 +287,30 @@ fn short_type_tag(ir_decode.IrEnv env, ir_decode.IrType ty) → string {
     return "x"
 }
 
+fn ir_type_spec_key(ir_decode.IrType ty) → string {
+    mut list<string> parts ← [ty.kind, ty.scalar_name, "§"(ty.adt_def_id), ty.builtin, ty.raw_kind, when ty.is_mut then "M" else "I", when ty.is_dyn_trait then "D§"(ty.dyn_trait_id) else "", when ty.has_array_len then "N§"(ty.array_len) else "", when ty.type_var_db ≽ 0 or ty.type_var_index ≽ 0 then "V§_§"(ty.type_var_db, ty.type_var_index) else ""]
+
+    if ty.elem ≢ null {
+        parts.append("E(§)"(ir_type_spec_key(ty.elem)))
+    }
+
+    if ty.type_args.length() ≻ 0 {
+        mut list<string> tparts ← []
+
+        for from ty.type_args let arg {
+            tparts.append(ir_type_spec_key(arg))
+        }
+
+        parts.append("A[§]"(tparts.join(",")))
+    }
+
+    if ty.const_args.length() ≻ 0 {
+        parts.append("C[§]"(ty.const_args.join(",")))
+    }
+
+    return parts.join(":")
+}
+
 @ public
 fn build_spec_key(int fun_def_id, list<ir_decode.IrType> type_args, list<CallbackBinding> cb_bindings) → string {
     if type_args.length() ≡ 0 and cb_bindings.length() ≡ 0 {
@@ -296,11 +320,7 @@ fn build_spec_key(int fun_def_id, list<ir_decode.IrType> type_args, list<Callbac
     mut list<string> parts ← ["§"(fun_def_id)]
 
     for from type_args let ta {
-        parts.append("T:§:§:§"(ta.kind, ta.scalar_name, ta.adt_def_id))
-
-        if ta.elem ≢ null {
-            parts.append("E:§:§:§"(ta.elem.kind, ta.elem.scalar_name, ta.elem.adt_def_id))
-        }
+        parts.append("T:§"(ir_type_spec_key(ta)))
     }
 
     for from cb_bindings let cb {
@@ -357,8 +377,9 @@ fn find_closure_impl_for_type(ir_decode.IrEnv env, int closure_type_id, string w
     if closure_type_id ≺ 0 then return -1
 
     mut int fallback_id ← -1
+    let list<string> impl_keys ← sort via asc from env.traits.impl_trait_ids.keys()
 
-    for from env.traits.impl_trait_ids.keys() let ik {
+    for from impl_keys let ik {
         if ¬ (env.traits.impl_is_local.get(ik) ⁇ false) then continue
 
         if ¬ env.traits.impl_self_tys.has(ik) then continue
