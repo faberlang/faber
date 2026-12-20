@@ -8692,3 +8692,7 @@ help = "serva caudas `+++ signature` terminales ut solae sectiones `+++ signatur
 [diagnostics.E1978]
 message = "documentum caudam `+++ signature` ferens mutari non potest"
 help = "signaturas aperte remove aut exemplum non signatum extra locum scribe antequam sectiones mutes"
+
+[diagnostics.E1979]
+message = "plugin `{target}` notas necessarias {tier} pro {family} {version} non sustinet: {missing}"
+help = "plugin emissorem renova aut structuras quae `{missing}` requirunt remove"

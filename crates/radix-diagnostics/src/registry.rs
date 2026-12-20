@@ -2155,6 +2155,7 @@ define_diagnostic_registry! {
     (ArenaDoDeviceForbidden, "E1976", Error),
     (SectionAfterSignature, "E1977", Error),
     (SignedDocumentImmutable, "E1978", Error),
+    (EmitterMissingFeatures, "E1979", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

@@ -14,6 +14,8 @@ use std::process::{Command, Stdio};
 
 use serde::Deserialize;
 
+pub use radix_codegen_shared::emitter_operation::{RequiredFeature, valid_feature_tag};
+
 /// The plugin protocol major this binary speaks. A descriptor with another major is refused.
 pub const PROTOCOL_MAJOR: u32 = 1;
 
@@ -123,14 +125,147 @@ impl Tier {
     }
 }
 
-/// A requested tier and the exact schema version the plugin expects.
-///
-/// A request must name `schema_version` explicitly, either in the tier object or in the
-/// descriptor's `schema_versions` mapping; no schema is inferred.
+/// Wire contract family negotiated for an IR tier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WireFamily {
+    /// Legacy sequential schema integers (`schema_version` / `schema_versions`).
+    Legacy,
+    /// Canonical format-major integers (`format` / `formats`, starting at 1).
+    Canonical,
+}
+
+impl WireFamily {
+    #[must_use]
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::Canonical => "canonical",
+        }
+    }
+}
+
+/// Outcome of negotiating one IR tier between host compiler and emitter plugin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NegotiatedTier {
+    pub tier: Tier,
+    pub family: WireFamily,
+    pub version: u32,
+}
+
+/// Wire versions supported by the host compiler for one IR tier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostTierSupport {
+    pub legacy_schemas: Vec<u32>,
+    pub canonical_formats: Vec<u32>,
+}
+
+impl HostTierSupport {
+    /// Default host support for `tier` on the current compiler build.
+    #[must_use]
+    pub fn current(tier: Tier, package: bool) -> Self {
+        let mut legacy_schemas = vec![tier.expected_schema(package)];
+        if tier == Tier::Mir && !package && !legacy_schemas.contains(&PACKAGE_MIR_SCHEMA) {
+            legacy_schemas.push(PACKAGE_MIR_SCHEMA);
+        }
+        Self {
+            legacy_schemas,
+            canonical_formats: Vec::new(),
+        }
+    }
+
+    /// Select the highest mutually supported version, preferring canonical over legacy.
+    #[must_use]
+    pub fn negotiate(
+        &self,
+        tier: Tier,
+        plugin_legacy: &[u32],
+        plugin_canonical: &[u32],
+    ) -> Option<NegotiatedTier> {
+        if let Some(version) = plugin_canonical
+            .iter()
+            .copied()
+            .filter(|v| *v >= 1 && self.canonical_formats.contains(v))
+            .max()
+        {
+            return Some(NegotiatedTier {
+                tier,
+                family: WireFamily::Canonical,
+                version,
+            });
+        }
+        plugin_legacy
+            .iter()
+            .copied()
+            .filter(|v| self.legacy_schemas.contains(v))
+            .max()
+            .map(|version| NegotiatedTier {
+                tier,
+                family: WireFamily::Legacy,
+                version,
+            })
+    }
+}
+
+/// A requested tier and the wire versions and features the plugin advertises.
+///
+/// Legacy descriptors declare `schema_version` / `schema_versions` (either in the tier object
+/// or in the top-level `schema_versions` mapping). Canonical descriptors declare `format` /
+/// `formats` (non-zero `u32` majors) and optional per-tier `features`. Transitional descriptors
+/// may declare both families; no schema or format is ever inferred.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TierRequest {
     pub tier: Tier,
+    /// Primary legacy sequential schema version (`0` when the tier is canonical-only).
+    ///
+    /// For single-version legacy descriptors this equals the sole legacy schema; if a caller
+    /// mutates this field directly while `schema_versions` holds at most one entry,
+    /// [`Self::legacy_versions`] honors the mutated value.
     pub schema_version: u32,
+    /// All advertised legacy sequential schema versions (sorted, deduplicated).
+    pub schema_versions: Vec<u32>,
+    /// All advertised canonical `format` major versions (sorted, deduplicated, each >= 1).
+    pub formats: Vec<u32>,
+    /// All advertised per-tier semantic feature tags (sorted, deduplicated, grammar-checked).
+    pub features: Vec<String>,
+}
+
+impl TierRequest {
+    /// Construct a single-version legacy tier request.
+    #[must_use]
+    pub fn legacy(tier: Tier, schema_version: u32) -> Self {
+        Self {
+            tier,
+            schema_version,
+            schema_versions: vec![schema_version],
+            formats: Vec::new(),
+            features: Vec::new(),
+        }
+    }
+
+    /// Effective legacy sequential schema versions advertised for this tier.
+    #[must_use]
+    pub fn legacy_versions(&self) -> &[u32] {
+        if self.schema_versions.len() > 1 {
+            &self.schema_versions
+        } else if self.schema_version != 0 {
+            std::slice::from_ref(&self.schema_version)
+        } else {
+            &self.schema_versions
+        }
+    }
+
+    /// Whether this tier advertises the given semantic feature tag.
+    #[must_use]
+    pub fn supports_feature(&self, tag: &str) -> bool {
+        self.features.iter().any(|feat| feat == tag)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawSchemaVersions {
+    Single(u32),
+    Many(Vec<u32>),
 }
 
 #[derive(Deserialize)]
@@ -138,7 +273,16 @@ pub struct TierRequest {
 enum RawTierRequest {
     Object {
         tier: String,
+        #[serde(default)]
         schema_version: Option<u32>,
+        #[serde(default)]
+        schema_versions: Option<Vec<u32>>,
+        #[serde(default)]
+        format: Option<u32>,
+        #[serde(default)]
+        formats: Option<Vec<u32>>,
+        #[serde(default)]
+        features: Option<Vec<String>>,
     },
     Word(String),
 }
@@ -296,7 +440,7 @@ struct RawCapabilities {
     supports_run: bool,
     input_tiers: Vec<RawTierRequest>,
     #[serde(default, deserialize_with = "deserialize_unique_map")]
-    schema_versions: std::collections::BTreeMap<String, u32>,
+    schema_versions: std::collections::BTreeMap<String, RawSchemaVersions>,
     #[serde(default)]
     standalone_air: bool,
     #[serde(default)]
@@ -315,29 +459,110 @@ impl TryFrom<RawCapabilities> for Capabilities {
     fn try_from(raw: RawCapabilities) -> Result<Self, Self::Error> {
         let mut input_tiers = Vec::with_capacity(raw.input_tiers.len());
         for request in raw.input_tiers {
-            let (word, version) = match request {
+            let (word, version, obj_versions, obj_format, obj_formats, obj_features) = match request
+            {
                 RawTierRequest::Object {
                     tier,
                     schema_version,
-                } => (tier, schema_version),
-                RawTierRequest::Word(tier) => (tier, None),
+                    schema_versions,
+                    format,
+                    formats,
+                    features,
+                } => (
+                    tier,
+                    schema_version,
+                    schema_versions,
+                    format,
+                    formats,
+                    features,
+                ),
+                RawTierRequest::Word(tier) => (tier, None, None, None, None, None),
             };
             let tier = Tier::parse(&word).ok_or_else(|| {
                 format!("unknown input tier `{word}`; expected hir, air, mir, lir or kir")
             })?;
-            let mapped = raw.schema_versions.get(&word).copied();
-            if version.is_some() && mapped.is_some() && version != mapped {
+            let mut legacy_set = std::collections::BTreeSet::new();
+            let mapped = raw.schema_versions.get(&word);
+            if let (Some(v), Some(RawSchemaVersions::Single(m))) = (version, mapped)
+                && v != *m
+            {
                 return Err(format!("conflicting schema versions for tier `{word}`"));
             }
-            let schema_version = version.or(mapped).ok_or_else(|| {
-                format!("tier `{word}` must declare an explicit `schema_version`")
-            })?;
+            if let Some(v) = version {
+                legacy_set.insert(v);
+            }
+            if let Some(vs) = obj_versions {
+                if vs.is_empty() {
+                    return Err(format!(
+                        "tier `{word}` declares an empty `schema_versions` list"
+                    ));
+                }
+                legacy_set.extend(vs);
+            }
+            match mapped {
+                Some(RawSchemaVersions::Single(m)) => {
+                    legacy_set.insert(*m);
+                }
+                Some(RawSchemaVersions::Many(ms)) => {
+                    if ms.is_empty() {
+                        return Err(format!(
+                            "tier `{word}` declares an empty `schema_versions` list"
+                        ));
+                    }
+                    legacy_set.extend(ms.iter().copied());
+                }
+                None => {}
+            }
+            let mut format_set = std::collections::BTreeSet::new();
+            if let Some(f) = obj_format {
+                if f == 0 {
+                    return Err(format!("tier `{word}` canonical `format` must be >= 1"));
+                }
+                format_set.insert(f);
+            }
+            if let Some(fs) = obj_formats {
+                if fs.is_empty() {
+                    return Err(format!("tier `{word}` declares an empty `formats` list"));
+                }
+                if fs.contains(&0) {
+                    return Err(format!(
+                        "tier `{word}` canonical `formats` entries must be >= 1"
+                    ));
+                }
+                if let Some(f) = obj_format
+                    && !fs.contains(&f)
+                {
+                    return Err(format!("conflicting canonical formats for tier `{word}`"));
+                }
+                format_set.extend(fs);
+            }
+            if legacy_set.is_empty() && format_set.is_empty() {
+                return Err(format!(
+                    "tier `{word}` must declare an explicit `schema_version` or `formats`"
+                ));
+            }
+            let mut feature_set = std::collections::BTreeSet::new();
+            if let Some(feats) = obj_features {
+                for tag in feats {
+                    if !valid_feature_tag(&tag) {
+                        return Err(format!(
+                            "invalid feature tag `{tag}` for tier `{word}`; expected `^[a-z][a-z0-9-]*-v[1-9][0-9]*$`"
+                        ));
+                    }
+                    feature_set.insert(tag);
+                }
+            }
             if input_tiers.iter().any(|r: &TierRequest| r.tier == tier) {
                 return Err(format!("duplicate input tier `{word}`"));
             }
+            let schema_versions: Vec<u32> = legacy_set.into_iter().collect();
+            let schema_version = schema_versions.last().copied().unwrap_or(0);
             input_tiers.push(TierRequest {
                 tier,
                 schema_version,
+                schema_versions,
+                formats: format_set.into_iter().collect(),
+                features: feature_set.into_iter().collect(),
             });
         }
         for word in raw.schema_versions.keys() {
@@ -473,6 +698,26 @@ impl Capabilities {
         build: bool,
         tier_available: fn(Tier) -> bool,
     ) -> Result<Option<&str>, Failure> {
+        let (extension, _) = self.check_dispatch_negotiated(
+            package,
+            build,
+            tier_available,
+            HostTierSupport::current,
+            &[],
+        )?;
+        Ok(extension)
+    }
+
+    /// Admit a route, negotiate wire family and version for every tier, and verify
+    /// `program_requires ⊆ emitter.features` before preparing any tier or opening plugin stdin.
+    pub fn check_dispatch_negotiated(
+        &self,
+        package: bool,
+        build: bool,
+        tier_available: fn(Tier) -> bool,
+        host_support: impl Fn(Tier, bool) -> HostTierSupport,
+        program_requires: &[(Tier, &[RequiredFeature])],
+    ) -> Result<(Option<&str>, Vec<NegotiatedTier>), Failure> {
         use crate::exit_status::{CONFIG, UNAVAILABLE};
         if package && !self.supports_package {
             return Err(Failure::new(
@@ -511,9 +756,17 @@ impl Capabilities {
             };
             return Err(Failure::new(UNAVAILABLE, message));
         }
-        self.check_route_schema(package)?;
+        let negotiated = self.negotiate_tiers(package, host_support)?;
+        for tier_sel in &negotiated {
+            for (req_tier, reqs) in program_requires {
+                if *req_tier == tier_sel.tier {
+                    self.check_tier_features(*tier_sel, reqs)
+                        .map_err(|diag| Failure::coded(&diag))?;
+                }
+            }
+        }
         if !build {
-            return Ok(None);
+            return Ok((None, negotiated));
         }
         if !self.supports_build {
             return Err(Failure::new(
@@ -522,7 +775,7 @@ impl Capabilities {
             ));
         }
         self.build_extension()
-            .map(Some)
+            .map(|ext| (Some(ext), negotiated))
             .ok_or_else(|| Failure::new(CONFIG, "plugin build requires a safe output_extension"))
     }
 
@@ -550,10 +803,9 @@ impl Capabilities {
         if self.target == "sexp"
             && (self.input_tiers.len() != 2
                 || !self.input_tiers.iter().any(|t| t.tier == Tier::Hir)
-                || !self
-                    .input_tiers
-                    .iter()
-                    .any(|t| t.tier == Tier::Mir && t.schema_version == PACKAGE_MIR_SCHEMA)
+                || !self.input_tiers.iter().any(|t| {
+                    t.tier == Tier::Mir && t.legacy_versions().contains(&PACKAGE_MIR_SCHEMA)
+                })
                 || !self.supports_build
                 || !self.supports_package
                 || self.output_extension != "rkt")
@@ -593,24 +845,91 @@ impl Capabilities {
     }
 
     pub fn check_route_schema(&self, package: bool) -> Result<(), String> {
+        self.negotiate_tiers(package, HostTierSupport::current)
+            .map(|_| ())
+    }
+
+    /// Negotiate wire family and version for every declared input tier.
+    ///
+    /// Prefers canonical `format` majors over legacy sequential schemas when both host and plugin
+    /// support canonical, and selects the highest mutually supported version within the chosen
+    /// family. Fails closed with `E1933` if any tier has disjoint supported versions.
+    pub fn negotiate_tiers(
+        &self,
+        package: bool,
+        host_support: impl Fn(Tier, bool) -> HostTierSupport,
+    ) -> Result<Vec<NegotiatedTier>, String> {
+        let mut negotiated = Vec::with_capacity(self.input_tiers.len());
         for request in &self.input_tiers {
-            let expected = request.tier.expected_schema(package);
-            if request.tier == Tier::Mir && !package && request.schema_version == PACKAGE_MIR_SCHEMA
-            {
+            let support = host_support(request.tier, package);
+            let legacy = request.legacy_versions();
+            if let Some(selected) = support.negotiate(request.tier, legacy, &request.formats) {
+                negotiated.push(selected);
                 continue;
             }
-            radix_codegen_shared::emitter_operation::check_schema(
-                &self.target,
-                request.tier.spelling(),
-                request.schema_version,
-                expected,
-                package,
-            )
-            .map_err(|diagnostic| {
-                radix_codegen_shared::emitter_operation::schema_diagnostic_text(&diagnostic)
-            })?;
+            let (plugin_version, host_version, family) = if let (Some(&plugin_fmt), Some(&host_fmt)) = (
+                request.formats.last(),
+                support.canonical_formats.iter().max(),
+            ) && legacy.is_empty()
+            {
+                (plugin_fmt, host_fmt, WireFamily::Canonical)
+            } else if let Some(&plugin_legacy) = legacy.last() {
+                (
+                    plugin_legacy,
+                    support
+                        .legacy_schemas
+                        .first()
+                        .copied()
+                        .unwrap_or_else(|| request.tier.expected_schema(package)),
+                    WireFamily::Legacy,
+                )
+            } else {
+                let plugin_fmt = request.formats.last().copied().unwrap_or(0);
+                let host_fmt = support
+                    .canonical_formats
+                    .iter()
+                    .max()
+                    .copied()
+                    .unwrap_or_else(|| request.tier.expected_schema(package));
+                (plugin_fmt, host_fmt, WireFamily::Canonical)
+            };
+            let mut diagnostic =
+                radix_codegen_shared::emitter_operation::schema_mismatch_diagnostic(
+                    &self.target,
+                    request.tier.spelling(),
+                    plugin_version,
+                    host_version,
+                    package,
+                );
+            if family == WireFamily::Canonical {
+                diagnostic = diagnostic.with_arg("family", family.spelling());
+            }
+            return Err(
+                radix_codegen_shared::emitter_operation::schema_diagnostic_text(&diagnostic),
+            );
         }
-        Ok(())
+        Ok(negotiated)
+    }
+
+    /// Check `program_requires ⊆ emitter.features` for one negotiated tier.
+    pub fn check_tier_features(
+        &self,
+        negotiated: NegotiatedTier,
+        program_requires: &[RequiredFeature],
+    ) -> Result<(), radix::diagnostics::Diagnostic> {
+        let emitter_features = self
+            .input_tiers
+            .iter()
+            .find(|request| request.tier == negotiated.tier)
+            .map_or(&[][..], |request| request.features.as_slice());
+        radix_codegen_shared::emitter_operation::check_required_features(
+            &self.target,
+            negotiated.tier.spelling(),
+            negotiated.family.spelling(),
+            negotiated.version,
+            program_requires,
+            emitter_features,
+        )
     }
 
     /// Refuse negotiated lowering profiles this host cannot prepare.
@@ -976,6 +1295,16 @@ impl Failure {
     pub fn unsupported(diagnostic: &radix::diagnostics::Diagnostic) -> Self {
         Self {
             message: radix::module::diagnostics::render_plain(diagnostic),
+            status: crate::exit_status::DATA_ERROR,
+            rendered: true,
+        }
+    }
+
+    /// Preserve a diagnostic's code, structured arguments, and message across host APIs
+    /// that do not carry a loaded locale pack.
+    pub fn coded(diagnostic: &radix::diagnostics::Diagnostic) -> Self {
+        Self {
+            message: radix_codegen_shared::emitter_operation::schema_diagnostic_text(diagnostic),
             status: crate::exit_status::DATA_ERROR,
             rendered: true,
         }

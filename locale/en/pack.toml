@@ -9008,3 +9008,7 @@ help = "keep `+++ signature` trailers terminal so only additional `+++ signature
 [diagnostics.E1978]
 message = "cannot mutate a document carrying a `+++ signature` trailer"
 help = "strip signatures explicitly or write an unsigned out-of-place copy before modifying sections"
+
+[diagnostics.E1979]
+message = "plugin `{target}` does not support required {tier} feature(s) for {family} {version}: {missing}"
+help = "upgrade the emitter plugin or remove constructs requiring `{missing}`"
