@@ -63,7 +63,7 @@ main { console.out ⇇ "§\\n"(greeting()) }
     script.write_text(run(PLUGIN, "emit", data=floating_doc).stdout)
     assert not run("python3", script).stdout
     unsupported = root / "unsupported.fab"
-    unsupported.write_text('import from "norma:fs"\nmain { let string here ← fs.temp_dir() }\n')
+    unsupported.write_text('import from "norma:fs"\nmain { let _ lines ← fs.read_lines("/tmp/missing") }\n')
     refuse(run(FABER, "emit", "--target", "hir", unsupported).stdout)
 
     power = root / "power.fab"
@@ -799,6 +799,169 @@ assert abs(_shift(1, 1025, True)) > ((1 << 1024) - (1 << 970))
 assert abs(_shift(-1, 1025, True)) > ((1 << 1024) - (1 << 970))
 '''
     run("python3", "-c", wave13_check, scalar_script)
+
+    wave14_check = r'''
+import copy, io, math, runpy, struct, sys
+from contextlib import redirect_stderr
+m = runpy.run_path(sys.argv[1])
+_Range = m["_Range"]
+_range_len, _source_len, _lockstep = m["_range_len"], m["_source_len"], m["_lockstep"]
+_show, _cell, _expand = m["_show"], m["_cell"], m["_expand"]
+_store_policy_float = m["_store_policy_float"]
+_store_ranged_float = m["_store_ranged_float"]
+_f16, _bf16, _f32 = m["_f16"], m["_bf16"], m["_f32"]
+_recover, _Failure = m["_recover"], m["_Failure"]
+words = ("true", "false", "none", "tuple")
+
+# _Range preserves bounds, glyph, and step while matching Python range protocols.
+r_ex = _Range(2, 5, 1, False)
+r_in = _Range(2, 5, 1, True)
+r_em = _Range(3, 3, 1, False)
+r_st = _Range(0, 9, 3, True)
+assert _show(r_ex, words) == "2‥5"
+assert _show(r_in, words) == "2…5"
+assert _show(r_em, words) == "3‥3"
+assert _show(r_st, words) == "0…9 per 3"
+assert (r_ex.start, r_ex.stop, r_ex.step) == (2, 5, 1)
+assert (r_in.start, r_in.stop, r_in.step) == (2, 6, 1)
+assert (r_em.start, r_em.stop, r_em.step) == (0, 0, 1)
+assert (r_st.start, r_st.stop, r_st.step) == (0, 10, 3)
+assert list(r_ex) == [2, 3, 4] and list(reversed(r_ex)) == [4, 3, 2]
+assert list(r_in) == [2, 3, 4, 5] and list(r_st) == [0, 3, 6, 9]
+assert len(r_ex) == 3 and _range_len(r_ex) == 3 and _source_len(r_ex) == 3
+assert len(r_em) == 0 and not r_em and bool(r_in)
+assert 3 in r_ex and 5 not in r_ex and 5 in r_in and 6 in r_st and 5 not in r_st
+assert r_ex[0] == 2 and r_ex[-1] == 4 and r_in[-1] == 5
+assert r_ex == range(2, 5) and r_ex == _Range(2, 5, 1, False)
+assert hash(r_ex) == hash(range(2, 5))
+assert copy.deepcopy(r_st) is r_st
+assert list(_lockstep(r_ex, _Range(10, 12, 1, True))) == [(2, 10), (3, 11), (4, 12)]
+
+# _store_policy_float: trapping and saturating across narrow and wide widths.
+assert _store_policy_float(65504.0 + 15.0, "f16", "trapping", " (declaration of `a`)") == _f16(65504.0)
+assert _store_policy_float(3.4028235e38, "f32", "trapping", "") == _f32(3.4028234663852886e+38)
+assert _store_policy_float(1.5, "f64", "trapping", "") == 1.5
+assert _store_policy_float(65520.0, "f16", "saturating", "") == _f16(65504.0)
+assert _store_policy_float(-65520.0, "f16", "saturating", "") == _f16(-65504.0)
+assert _store_policy_float(1e39, "bf16", "saturating", "") == _bf16(3.3895313892515355e+38)
+assert _store_policy_float(3.4028235e38 * 2.0, "f32", "saturating", "") == _f32(3.4028234663852886e+38)
+assert _store_policy_float(-math.inf, "f64", "saturating", "") == -1.7976931348623157e+308
+assert _recover(lambda: _store_policy_float(math.nan, "f64", "trapping", ""), lambda: 7.0) == 7.0
+
+for args, expected in [
+    ((65520.0, "f16", "trapping", " (declaration of `b`)"),
+     "inf does not fit in `f16` (declaration of `b`)"),
+    ((-1e39, "bf16", "trapping", " (declaration of `b`)"),
+     "-inf does not fit in `bf16` (declaration of `b`)"),
+    ((math.nan, "f64", "trapping", " (declaration of `u`)"),
+     "NaN does not fit in `f64` (declaration of `u`)"),
+    ((math.nan, "f32", "saturating", " (declaration of `y`)"),
+     "NaN does not fit in `saturating<f32>` (declaration of `y`)"),
+]:
+    try:
+        _store_policy_float(*args)
+        raise AssertionError(f"expected _Failure for {args}")
+    except _Failure as exc:
+        assert exc.exit_code == 70, (args, exc.exit_code)
+        assert str(exc) == expected, (args, str(exc), expected)
+
+# _store_ranged_float: inclusive, half-open, infinity bounds, -0.0 sign, NaN traps.
+assert _store_ranged_float(0.5, "f32", "trapping", 0.0, 1.0, "") == _f32(0.5)
+nz = _store_ranged_float(-0.0, "f64", "trapping", 0.0, 1.0, "")
+assert nz == 0.0 and math.copysign(1.0, nz) < 0
+nz_sat = _store_ranged_float(-0.0, "f64", "saturating", 0.0, 1.0, "")
+assert nz_sat == 0.0 and math.copysign(1.0, nz_sat) < 0
+assert _store_ranged_float(2.0, "f64", "saturating", 0.0, 1.0, "", False) == 0.9999999999999999
+assert _show(_store_ranged_float(2.0, "f32", "saturating", 0.0, 1.0, "", False), words) == "0.99999994"
+assert _store_ranged_float(math.inf, "f64", "saturating", 0.0, math.inf, "", True) == math.inf
+assert _store_ranged_float(math.inf, "f64", "saturating", 0.0, math.inf, "", False) == 1.7976931348623157e+308
+assert _store_ranged_float(-5.0, "f32", "saturating", 0.0, 1.0, "") == _f32(0.0)
+
+for args, expected in [
+    ((1.5, "f32", "trapping", 0.0, 1.0, " (declaration of `boom`)"),
+     "1.5 does not fit in `trapping<f32, 0.0 … 1.0>` (declaration of `boom`)"),
+    ((1.0, "f64", "trapping", 0.0, 1.0, "", False),
+     "1.0 does not fit in `trapping<f64, 0.0 ‥ 1.0>`"),
+    ((math.inf, "f64", "trapping", 0.0, math.inf, " (declaration of `boom`)", False),
+     "inf does not fit in `trapping<f64, 0.0 ‥ ∞>` (declaration of `boom`)"),
+    ((math.nan, "f64", "saturating", 0.0, 1.0, " (declaration of `boom`)"),
+     "NaN does not fit in `saturating<f64, 0.0 … 1.0>` (declaration of `boom`)"),
+]:
+    try:
+        _store_ranged_float(*args)
+        raise AssertionError(f"expected _Failure for {args}")
+    except _Failure as exc:
+        assert exc.exit_code == 70, (args, exc.exit_code)
+        assert str(exc) == expected, (args, str(exc), expected)
+
+# _cell and _expand for policy-float and ranged-float tensor elements.
+one_bits = struct.unpack("<Q", struct.pack("<d", 1.0))[0]
+two_bits = struct.unpack("<Q", struct.pack("<d", 2.0))[0]
+assert _cell(1.5, "policy-float:trapping:f32") == _f32(1.5)
+assert _cell(65520.0, "policy-float:saturating:f16") == _f16(65504.0)
+assert _cell(0.5, f"ranged-float:trapping:f32:0:{one_bits}:1") == _f32(0.5)
+assert _cell(2.0, f"ranged-float:saturating:f64:0:{one_bits}:0") == 0.9999999999999999
+assert _expand({}, [2], "policy-float:trapping:f16") == [_f16(0.0), _f16(0.0)]
+assert _expand({}, [2], f"ranged-float:saturating:f64:{one_bits}:{two_bits}:0") == [1.0, 1.0]
+'''
+    run("python3", "-c", wave14_check, scalar_script)
+
+    # PR #1288 review-suggested end-to-end checks: single-hit _sz_* size param,
+    # tensor axis dims, negative sleep duration refusal, and void local.
+    assert execute("single_hit_sz_param", r'''
+fn check_idx<size N>(tensor<i32, [N]> xs, int v) → int {
+    let trapping<i32, 0 ‥ N> idx ← v ↦ trapping<i32, 0 ‥ N>
+    return idx ↦ int
+}
+main {
+    let tensor<i32, [2]> a ← [1, 2] ↦ tensor<i32, [2]>
+    let tensor<i32, [4]> b ← [1, 2, 3, 4] ↦ tensor<i32, [4]>
+    console.out ⇇ "§\n"(check_idx(b, 3))
+    console.out ⇇ "§\n"(check_idx(a, 3))
+}
+''', status=65) == (b"3\n", b"error[ERR017]: integer conversion out of range\n")
+
+    assert execute("tensor_axis_dims", r'''
+fn get_shape<size M>(tensor<i32, [M, 3]> m) → int {
+    return m.shape()[0] * 10 + m.shape()[1]
+}
+main {
+    let tensor<i32, [2, 3]> a ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i32, [2, 3]>
+    let tensor<i32, [1, 3]> b ← [[1, 2, 3]] ↦ tensor<i32, [1, 3]>
+    console.out ⇇ "§,§\n"(get_shape(a), get_shape(b))
+}
+''') == (b"23,13\n", b"")
+
+    assert execute("tensor_axis_dim_witness", r'''
+fn axis_of<size M>(tensor<i32, [M, 3]> m) → int {
+    let trapping<i32, 0 ‥ M> r ← 1
+    return r ↦ int
+}
+main {
+    let tensor<i32, [2, 3]> a ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i32, [2, 3]>
+    let tensor<i32, [1, 3]> b ← [[1, 2, 3]] ↦ tensor<i32, [1, 3]>
+    console.out ⇇ "§\n"(axis_of(a))
+    console.out ⇇ "§\n"(axis_of(b))
+}
+''', status=70) == (
+        b"1\n",
+        b"error: 1 does not fit in `trapping<i32, witness range>` (declaration of `r`) (integer overflow)\n",
+    )
+
+    assert execute("sleep_negative_ms", r'''
+import from "norma:time"
+main {
+    time.sleep(-5)
+}
+''', status=65) == (b"", b"error: sleep duration must be non-negative\n")
+
+    assert execute("void_local", r'''
+fn noop() → void {}
+main {
+    let void v ← noop()
+    console.out ⇇ "ok\n"
+}
+''') == (b"ok\n", b"")
 
     assert execute("for_fields_break", r'''
 class Pair {
