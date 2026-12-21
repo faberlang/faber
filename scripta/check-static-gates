@@ -34,6 +34,8 @@
 # | check-no-key-material-test.py     | yes               | fixture test for check-no-key-material     |
 # | check-tracked-file-size           | yes               | git ls-files + stat: no new tracked file >= 256 KiB; allowlisted ones cannot grow; stale entries fail |
 # | check-tracked-file-size-test.py   | yes               | fixture test for check-tracked-file-size   |
+# | check-file-hygiene                | yes               | git ls-files + LOC: 4-tier Rust file-size hygiene (prod red >= 2000, test 2x >= 4000); ratcheted |
+# | check-file-hygiene-test.py        | yes               | fixture test for check-file-hygiene        |
 # | check-unwired-tests               | yes               | git ls-files: every tracked crates/*/src **/*_test.rs is compiled by a mod declaration or #[path] attr |
 # | check-unwired-tests-test.py       | yes               | fixture test for check-unwired-tests       |
 # | check-toolchain-test-list         | yes               | git grep + toolchain-tests.list: every #[ignore = "toolchain test: ..."] test is listed, else baselined |
@@ -288,6 +290,11 @@ gate ./scripta/check-no-key-material
 # file cannot grow; stale allowlist entries fail too. Stats only, no contents.
 gate python3 scripta/check-tracked-file-size-test.py
 gate ./scripta/check-tracked-file-size
+# 4-tier Rust file-size hygiene: green/yellow/orange/red (prod <500/<1000/<2000/>=2000;
+# test files 2x: <1000/<2000/<4000/>=4000). Red files are ratcheted in
+# scripta/check-file-hygiene.allow: no new red file, no red file may grow, stale entries fail.
+gate python3 scripta/check-file-hygiene-test.py
+gate ./scripta/check-file-hygiene
 # No unwired test files: a tracked crates/*/src *_test.rs no mod declaration
 # compiles fails validation step 1 by name — agents kept editing test modules nothing
 # declared (2442), so the edits never ran.
