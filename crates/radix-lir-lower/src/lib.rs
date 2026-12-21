@@ -4409,6 +4409,7 @@ mod numerics;
 mod option;
 mod provider;
 mod runtime;
+mod scalar_math;
 mod wide;
 
 #[cfg(test)]
