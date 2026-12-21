@@ -137,7 +137,9 @@ class WasmEmitter {
     }
 
     fn display_kind(int ty_id) → string {
-        if self.type_head(ty_id) ≡ "bits" then return "b8"
+        let string bk ← et.bits_display_kind(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+
+        if bk.length() ≻ 0 then return bk
 
         if self.word_width(ty_id) ≡ 64 then return "u64"
 
@@ -2870,6 +2872,16 @@ class WasmEmitter {
         mut es.EmitErr err ← es.new_emit_err()
         eso.emit_literal_scalar_op(self.htree, mut st, mut self.mod, mut err, inner, lkind, ikn, tkind, wide_w, word_w)
         self.sync_err(err)
+
+        if lkind ≡ "bytes" and et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty_id) {
+            let int cap ← eet.index_literal_cap(self.htree, self.units[self.cur_unit].root_node, et.bounded_bytes_cap_idx(self.htree, self.type_nodes, mut self.resolved_types, ty_id))
+
+            if cap ≽ 0 {
+                st.i32_const(cap)
+                st.call(self.mod.imp_bytes_to_bounded)
+                es.emit_post_failable_check(mut st, self.mod, binary.VAL_I32)
+            }
+        }
     }
 
     fn emit_nil_literal(mut es.FnState st, int ty_id) → void {
@@ -3975,6 +3987,22 @@ class WasmEmitter {
         let string sk ← self.type_kind(src_ty)
         let string tk ← self.type_kind(target_ty)
 
+        let bool extra_done ← eet.emit_extra_conversion(
+            self.htree,
+            self.units[self.cur_unit].root_node,
+            self.type_nodes,
+            mut self.resolved_types,
+            mut st,
+            self.mod,
+            src_ty,
+            target_ty,
+            sk,
+            tk,
+            conv_node
+        )
+
+        if extra_done then return
+
         if ej.emit_json_or_value_conversion(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, src_ty, target_ty, sk, tk) then return
 
         if eet.emit_qstack_conversion(mut st, self.mod, sk, tk) then return
@@ -4957,8 +4985,10 @@ class WasmEmitter {
         else {
             mut string akind ← vkind
 
-            if hir.head_sym(self.htree, self.resolve_type_node(vty)) ≡ "bits" {
-                akind ← "b8"
+            let string bk ← et.bits_display_kind(self.htree, self.type_nodes, mut self.resolved_types, vty)
+
+            if bk.length() ≻ 0 {
+                akind ← bk
             }
             elif self.word_width(vty) ≡ 64 {
                 akind ← "u64"
@@ -5318,6 +5348,13 @@ class WasmEmitter {
         }
         elif akind ≡ "array" {
             let int ty_id ← self.expr_type(aexpr)
+            let int aet ← self.array_elem_type(ty_id)
+
+            if et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty_id) or (aet ≽ 0 and et.bits_width(self.htree, self.type_nodes, mut self.resolved_types, aet) ≻ 0) {
+                ej.emit_display_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, ty_id, akind)
+                return
+            }
+
             elem_code ← er.display_elem_code(self.array_elem_kind(ty_id))
 
             if elem_code ≺ 0 {
@@ -5790,6 +5827,15 @@ class WasmEmitter {
         mut es.EmitErr err ← es.new_emit_err()
         eso.emit_empty_op(mut st, self.mod, mut err, k, ek, vk)
         self.sync_err(err)
+
+        if k ≡ "map" and et.is_ledger_type(self.htree, self.type_nodes, mut self.resolved_types, ty_id) {
+            st.call(self.mod.imp_map_set_ordered)
+        }
+        elif k ≡ "array" and et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty_id) {
+            let int cap ← eet.index_literal_cap(self.htree, self.units[self.cur_unit].root_node, et.bounded_bytes_cap_idx(self.htree, self.type_nodes, mut self.resolved_types, ty_id))
+            st.i32_const(cap)
+            st.call(self.mod.imp_array_set_cap)
+        }
     }
 
     fn emit_json_map(mut es.FnState st, int json_node, int ty_id) → void {
@@ -5798,6 +5844,10 @@ class WasmEmitter {
         mut es.EmitErr err ← es.new_emit_err()
         eso.emit_json_map(self.htree, mut st, mut self.mod, mut err, json_node, kkind, vkind)
         self.sync_err(err)
+
+        if et.is_ledger_type(self.htree, self.type_nodes, mut self.resolved_types, ty_id) {
+            st.call(self.mod.imp_map_set_ordered)
+        }
     }
 
     fn emit_map_get_option(mut es.FnState st, int recv, int recv_ty, list<int> aks) → void {
@@ -5938,6 +5988,16 @@ class WasmEmitter {
         }
 
         st.local_get(h_loc)
+
+        if et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty_id) {
+            let int cap ← eet.index_literal_cap(self.htree, self.units[self.cur_unit].root_node, et.bounded_bytes_cap_idx(self.htree, self.type_nodes, mut self.resolved_types, ty_id))
+
+            if cap ≽ 0 {
+                st.i32_const(cap)
+                st.call(self.mod.imp_bytes_to_bounded)
+                es.emit_post_failable_check(mut st, self.mod, binary.VAL_I32)
+            }
+        }
     }
 
     fn emit_set_from_array_literal(mut es.FnState st, int arr_node, int ty_id) → void {
@@ -5986,6 +6046,13 @@ class WasmEmitter {
             self.emit_expr(mut st, ks[1])
             self.emit_int_operand(mut st, ks[2])
             eet.emit_tuple_index_tail(mut st, self.mod, self.type_kind(res_ty))
+            return
+        }
+
+        if ckind ≡ "string" {
+            self.emit_expr(mut st, ks[1])
+            self.emit_int_operand(mut st, ks[2])
+            st.call(self.mod.imp_text_at)
             return
         }
 

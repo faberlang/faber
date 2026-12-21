@@ -96,7 +96,12 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn scalar_to_f64(&mut self, insts: &mut Vec<Inst>, val: ValId, info: ScalarInfo) -> ValId {
+    pub(crate) fn scalar_to_f64(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        val: ValId,
+        info: ScalarInfo,
+    ) -> ValId {
         if info.ty.is_float() {
             self.widen_scalar(insts, val, info, Ty::F64)
         } else if info.is_unsigned() {
@@ -117,7 +122,7 @@ impl FnLowerer<'_> {
             .unwrap_or_else(|| return_ty.semantic_id())
     }
 
-    fn round_f64_to_target(
+    pub(crate) fn round_f64_to_target(
         &mut self,
         val_f64: ValId,
         dst_ty_id: TypeId,

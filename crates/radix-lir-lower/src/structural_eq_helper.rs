@@ -195,6 +195,7 @@ fn build_boxed_eq_helper(
         temp_storage: HashMap::new(),
         local_tys: HashMap::new(),
         temp_tys: HashMap::new(),
+        wrapping_temps: HashMap::new(),
         block_val_tys: HashMap::new(),
         block_map: HashMap::new(),
         val_reprs: HashMap::new(),

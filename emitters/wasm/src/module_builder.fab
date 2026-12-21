@@ -91,6 +91,17 @@ class WasmModule {
     mut int imp_wide_text
     mut int imp_word_text
     mut int imp_checked_unsigned
+    mut int imp_saturate_i64
+    mut int imp_saturate_wide
+    mut int imp_saturate_inf
+    mut int imp_wide_u64
+    mut int imp_bits_from_f16
+    mut int imp_f16_from_bits
+    mut int imp_array_set_cap
+    mut int imp_bytes_to_bounded
+    mut int imp_scalar_to_bytes
+    mut int imp_bytes_to_scalar
+    mut int imp_map_set_ordered
     mut int imp_text_length
     mut int imp_text_uppercase
     mut int imp_text_lowercase
@@ -395,6 +406,7 @@ class WasmModule {
         self.imp_set_is_subset ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_subset", [i32, i32], [i32])
         self.imp_set_is_superset ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_superset", [i32, i32], [i32])
         self.imp_map_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_new", [i32, i32], [i32])
+        self.imp_map_set_ordered ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_set_ordered", [i32], [i32])
         self.imp_map_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_set", [i32, i64, i64], [i32])
         self.imp_map_put ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_put", [i32, i64, i64], [i32])
         self.imp_map_put_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_put_f64", [i32, i64, f64], [i32])
@@ -510,6 +522,7 @@ class WasmModule {
 
         let int i32 ← binary.VAL_I32
         let int i64 ← binary.VAL_I64
+        let int f64 ← binary.VAL_F64
         self.imp_text_bytes ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_bytes", [i32], [i32])
         self.imp_bytes_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_bytes_text", [i32], [i32])
         self.imp_array_lookup ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_lookup", [i32, i64], [i32])
@@ -521,6 +534,16 @@ class WasmModule {
         self.imp_wide_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_text", [i64], [i32])
         self.imp_word_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_word_text", [i64, i32], [i32])
         self.imp_checked_unsigned ← self.add_import("faber_rt_v1", "__faber_rt_v1_checked_unsigned", [i64, i32], [i64])
+        self.imp_saturate_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_saturate_i64", [i64, i32, i32, i32], [i64])
+        self.imp_saturate_wide ← self.add_import("faber_rt_v1", "__faber_rt_v1_saturate_wide", [i64, i32, i32], [i64])
+        self.imp_saturate_inf ← self.add_import("faber_rt_v1", "__faber_rt_v1_saturate_inf", [i32, i32, i32], [i64])
+        self.imp_wide_u64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_u64", [i64], [i64])
+        self.imp_bits_from_f16 ← self.add_import("faber_rt_v1", "__faber_rt_v1_bits_from_f16", [f64, i32], [i64])
+        self.imp_f16_from_bits ← self.add_import("faber_rt_v1", "__faber_rt_v1_f16_from_bits", [i64, i32], [f64])
+        self.imp_array_set_cap ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_set_cap", [i32, i32], [i32])
+        self.imp_bytes_to_bounded ← self.add_import("faber_rt_v1", "__faber_rt_v1_bytes_to_bounded", [i32, i32], [i32])
+        self.imp_scalar_to_bytes ← self.add_import("faber_rt_v1", "__faber_rt_v1_scalar_to_bytes", [i64, i32, i32, i32, i32, i32], [i32])
+        self.imp_bytes_to_scalar ← self.add_import("faber_rt_v1", "__faber_rt_v1_bytes_to_scalar", [i32, i32, i32, i32, i32, i32], [i64])
     }
 
     fn register_aggregate_imports() → void {
@@ -921,6 +944,17 @@ fn new_module() → WasmModule {
         imp_wide_text ← -1,
         imp_word_text ← -1,
         imp_checked_unsigned ← -1,
+        imp_saturate_i64 ← -1,
+        imp_saturate_wide ← -1,
+        imp_saturate_inf ← -1,
+        imp_wide_u64 ← -1,
+        imp_bits_from_f16 ← -1,
+        imp_f16_from_bits ← -1,
+        imp_array_set_cap ← -1,
+        imp_bytes_to_bounded ← -1,
+        imp_scalar_to_bytes ← -1,
+        imp_bytes_to_scalar ← -1,
+        imp_map_set_ordered ← -1,
         imp_text_length ← -1,
         imp_text_uppercase ← -1,
         imp_text_lowercase ← -1,
