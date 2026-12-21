@@ -1583,7 +1583,15 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
             let _ mat_expr ← expr.emit_expr(mut em, parts[7])
 
             if mat_coords.length() ≡ 3 {
-                source ← "(((_r, _c), _v) for _r, _row in enumerate(§) for _c, _v in enumerate(_row))"(mat_expr)
+                if materialize_reusable {
+                    source ← "[((_r, _c), _v) for _r, _row in enumerate(§) for _c, _v in enumerate(_row)]"(mat_expr)
+                }
+                else {
+                    source ← "(((_r, _c), _v) for _r, _row in enumerate(§) for _c, _v in enumerate(_row))"(mat_expr)
+                }
+            }
+            elif materialize_reusable {
+                source ← "[_x for _row in (§) for _x in _row]"(mat_expr)
             }
             else {
                 source ← "(_x for _row in (§) for _x in _row)"(mat_expr)
@@ -1737,7 +1745,7 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
             let _ src_op ← em.operand_type(sources[i])
 
             if ["array", "bounded-array", "ranged-array", "vector"].contains(src_op) then inputs.append(expr.emit_expr(mut em, sources[i]))
-            elif src_op ≡ "matrix" then inputs.append("(_x for _row in (§) for _x in _row)"(expr.emit_expr(mut em, sources[i])))
+            elif src_op ≡ "matrix" then inputs.append("[_x for _row in (§) for _x in _row]"(expr.emit_expr(mut em, sources[i])))
             else {
                 let _ interval ← range_source(mut em, sources[i], true)
                 inputs.append(interval)
