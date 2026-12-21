@@ -861,6 +861,18 @@ abi_string_family! {
         // install the entry's localized display tokens (`true`/`false`/`none`/`tuple`)
         // on the active arena.
         SYMBOL_SET_DISPLAY_TOKENS = "__faber_rt_v1_set_display_tokens",
+        // Display formatting helpers for `radix-lir-lower` (`faber-rt-v1` facade over
+        // existing `runtime/clif` display entry points).
+        SYMBOL_TEXT_BITS = "__faber_rt_v1_text_bits",
+        SYMBOL_TEXT_F32 = "__faber_rt_v1_text_f32",
+        SYMBOL_TEXT_NONE = "__faber_rt_v1_text_none",
+        SYMBOL_TEXT_TUPLE_PREFIX = "__faber_rt_v1_text_tuple_prefix",
+        SYMBOL_TEXT_DEBUG = "__faber_rt_v1_text_debug",
+        SYMBOL_VALOR_DISPLAY = "__faber_rt_v1_valor_display",
+        SYMBOL_SERMO_TEXT = "__faber_rt_v1_sermo_text",
+        SYMBOL_FORMAT_DEC_SPEC = "__faber_rt_v1_format_dec_spec",
+        SYMBOL_FORMAT_INF_SPEC = "__faber_rt_v1_format_inf_spec",
+        SYMBOL_CONVERSION_FAULT_TEXT = "__faber_rt_v1_conversion_fault_text",
     }
 }
 
