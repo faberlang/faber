@@ -1726,3 +1726,397 @@ fn ad_route_loop_same_open_site_does_not_mark_earlier_copy_dispatched() {
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn ad_route_materialize_refuses_pending_and_ambiguous_allows_param() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let text_ty = MirType::semantic(types.primitive(Primitive::String));
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let channel_ty = MirType::semantic(types.intern(Type::Struct(DefId(970))));
+
+    let r_a = interner.intern("m:a");
+    let r_ext = interner.intern("ext:op");
+    let main_sym = interner.intern("main");
+    let caller_sym = interner.intern("caller");
+    let h_a_sym = interner.intern("h_a");
+    let stmt = |kind| MirStatement { kind, span: span() };
+    let mk_conv = || {
+        MirIntrinsic::Convert(radix_mir::MirConversion {
+            source_ty: channel_ty,
+            target_ty: text_ty,
+            flavor: radix_mir::MirConversionFlavor::Runtime,
+            recovery: None,
+            recovery_block: None,
+            params: vec![],
+            struct_defaults: vec![],
+            store: None,
+        })
+    };
+
+    let handler = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(DefId(600)),
+        name: Some(h_a_sym),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: int_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(0, int_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(0)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let lower = |main_fn: MirFunction| {
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.ad_routes.insert("m:a".to_owned(), DefId(600));
+        let validated = ValidatedMir::new(
+            MirProgram {
+                functions: vec![handler.clone(), main_fn],
+            },
+            ctx,
+        )
+        .expect("valid MIR");
+        lower_program_with_config(&validated, LowerConfig { thread_arena: true })
+    };
+
+    // 1. Materializing a Pending 1-arg @answer channel without ChannelSetOpener must refuse.
+    let pending_mat = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: Some(main_sym),
+        params: vec![],
+        locals: vec![local(0, channel_ty), local(1, text_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(0)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelOpen,
+                        args: vec![MirOperand::Constant(MirConstant::String(r_a))],
+                        return_ty: channel_ty,
+                    },
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(1)),
+                    call: MirRuntimeCall {
+                        intrinsic: mk_conv(),
+                        args: vec![MirOperand::Place(place(0))],
+                        return_ty: text_ty,
+                    },
+                }),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let err = lower(pending_mat).expect_err("materializing pending channel must refuse");
+    assert!(
+        matches!(
+            err,
+            LowerError::Unsupported {
+                feature: "ad-handler-ambiguous",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+
+    // 2. Materializing a CFG-joined Ambiguous channel (Pending joined with External) must refuse.
+    let ambiguous_mat = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: Some(main_sym),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: bool_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(0, bool_ty), local(1, channel_ty), local(2, text_ty)],
+        temps: vec![],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Place(place(0)),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(2),
+                    },
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(1)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelOpen,
+                        args: vec![MirOperand::Constant(MirConstant::String(r_a))],
+                        return_ty: channel_ty,
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(3)),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(1)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelOpen,
+                        args: vec![MirOperand::Constant(MirConstant::String(r_ext))],
+                        return_ty: channel_ty,
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(3)),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(2)),
+                    call: MirRuntimeCall {
+                        intrinsic: mk_conv(),
+                        args: vec![MirOperand::Place(place(1))],
+                        return_ty: text_ty,
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: span(),
+                },
+                span: span(),
+            },
+        ],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let err = lower(ambiguous_mat).expect_err("materializing ambiguous channel must refuse");
+    assert!(
+        matches!(
+            err,
+            LowerError::Unsupported {
+                feature: "ad-handler-ambiguous",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+
+    // 3. Materializing a channel parameter (guaranteed non-pending by callers, as in
+    // `integral-float-reply-trap/main.fab`) succeeds, while calling ChannelSetOpener on that
+    // parameter refuses. Include an opener helper so `channel_ty` is recognized as a channel handle.
+    let mk_caller = |ret_ty: MirType| {
+        let mut locals = vec![local(0, channel_ty)];
+        let destination = if ret_ty == void_ty {
+            None
+        } else {
+            locals.push(local(1, ret_ty));
+            Some(place(1))
+        };
+        MirFunction {
+            id: MirFunctionId(2),
+            source: None,
+            name: Some(caller_sym),
+            params: vec![],
+            locals,
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    stmt(MirStatementKind::RuntimeCall {
+                        destination: Some(place(0)),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::ChannelOpen,
+                            args: vec![MirOperand::Constant(MirConstant::String(r_a))],
+                            return_ty: channel_ty,
+                        },
+                    }),
+                    stmt(MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::ChannelSetOpener,
+                            args: vec![
+                                MirOperand::Place(place(0)),
+                                MirOperand::Constant(MirConstant::Int(1)),
+                            ],
+                            return_ty: void_ty,
+                        },
+                    }),
+                    stmt(MirStatementKind::Call {
+                        destination,
+                        callee: MirCallee::Function(MirFunctionId(1)),
+                        args: vec![MirOperand::Place(place(0))],
+                    }),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: span(),
+                },
+                span: span(),
+            }],
+            return_ty: void_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }
+    };
+    let lower_with_caller = |main_fn: MirFunction| {
+        let ret_ty = main_fn.return_ty;
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.ad_routes.insert("m:a".to_owned(), DefId(600));
+        let validated = ValidatedMir::new(
+            MirProgram {
+                functions: vec![handler.clone(), main_fn, mk_caller(ret_ty)],
+            },
+            ctx,
+        )
+        .expect("valid MIR");
+        lower_program_with_config(&validated, LowerConfig { thread_arena: true })
+    };
+    let param_mat = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: Some(main_sym),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: channel_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(0, channel_ty), local(1, text_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(place(1)),
+                call: MirRuntimeCall {
+                    intrinsic: mk_conv(),
+                    args: vec![MirOperand::Place(place(0))],
+                    return_ty: text_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(1)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: text_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let lir = lower_with_caller(param_mat).expect("materializing channel param must succeed");
+    validate(&lir).expect("valid LIR");
+
+    let param_set_opener = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: Some(main_sym),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: channel_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(0, channel_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::ChannelSetOpener,
+                    args: vec![
+                        MirOperand::Place(place(0)),
+                        MirOperand::Constant(MirConstant::Int(1)),
+                    ],
+                    return_ty: void_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let err =
+        lower_with_caller(param_set_opener).expect_err("set_opener on channel param must refuse");
+    assert!(
+        matches!(
+            err,
+            LowerError::Unsupported {
+                feature: "ad-handler-ambiguous",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}

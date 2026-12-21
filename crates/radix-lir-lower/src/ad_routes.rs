@@ -38,7 +38,11 @@ pub(crate) enum ChannelOrigin {
     Dispatched,
     /// Opened on a non-`@answer` constant route.
     External,
-    /// Conflicting origins across CFG paths, incoming parameter, or opaque assignment.
+    /// Incoming `Channel`-typed parameter; guaranteed non-pending because callers refuse
+    /// `Pending`/`Ambiguous` escapes, so materialization/forwarding is sound while
+    /// `ChannelSetOpener` stays refused.
+    Param,
+    /// Conflicting origins across CFG paths or opaque assignment.
     Ambiguous,
 }
 
@@ -60,6 +64,8 @@ impl ChannelOrigin {
                 open_site: if s1 == s2 { s1 } else { None },
             },
             (a, b) if a == b => a,
+            (Self::Param, Self::Dispatched | Self::External)
+            | (Self::Dispatched | Self::External, Self::Param) => Self::Param,
             _ => Self::Ambiguous,
         }
     }
@@ -171,7 +177,7 @@ pub(crate) fn analyze_channel_handlers(
         if is_channel_type(mir_ctx, channel_handles, param.ty) {
             let slot = ChannelSlot::Local(param.local);
             channel_slots.insert(slot);
-            entry_state.insert(slot, ChannelOrigin::Ambiguous);
+            entry_state.insert(slot, ChannelOrigin::Param);
         }
     }
     for local in &func.locals {
@@ -346,6 +352,14 @@ pub(crate) fn analyze_channel_handlers(
                             {
                                 state.insert(dst, ChannelOrigin::Ambiguous);
                             }
+                        } else if !dst_is_ch {
+                            // Materializing a `Pending` or `Ambiguous` local channel could
+                            // read an undispatched handler's empty reply.
+                            ensure_no_pending_escape(
+                                call.args.iter().filter_map(ChannelSlot::from_operand),
+                                &state,
+                                fn_name,
+                            )?;
                         }
                     }
                     _ => {
@@ -797,7 +811,12 @@ impl FnLowerer<'_> {
         let pending = match origin {
             Some(ChannelOrigin::Pending { handler, open_site }) => Some((handler, open_site)),
             Some(ChannelOrigin::External) => None,
-            Some(ChannelOrigin::Dispatched | ChannelOrigin::Ambiguous | ChannelOrigin::Uninit)
+            Some(
+                ChannelOrigin::Dispatched
+                | ChannelOrigin::Param
+                | ChannelOrigin::Ambiguous
+                | ChannelOrigin::Uninit,
+            )
             | None => return Err(refuse("ad-handler-ambiguous", &self.name)),
         };
         let LoweredValue::Handle {
@@ -836,6 +855,21 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        if !self.handler_routes.is_empty() {
+            let origin = ChannelSlot::from_operand(arg)
+                .and_then(|slot| self.channel_handlers.get(&slot).copied());
+            match origin {
+                Some(
+                    ChannelOrigin::Dispatched | ChannelOrigin::External | ChannelOrigin::Param,
+                ) => {}
+                Some(
+                    ChannelOrigin::Pending { .. }
+                    | ChannelOrigin::Ambiguous
+                    | ChannelOrigin::Uninit,
+                )
+                | None => return Err(refuse("ad-handler-ambiguous", &self.name)),
+            }
+        }
         let LoweredValue::Handle {
             ptr: channel_ptr,
             kind: HandleKind::Channel,
