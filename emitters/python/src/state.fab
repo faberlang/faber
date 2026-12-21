@@ -160,6 +160,14 @@ class Emitter {
 
         if ["array", "tuple", "struct", "record", "enum", "union", "param", "func", "tensor", "sparse"].contains(self.tag(ty)) then return self.tag(ty)
 
+        if ["vector", "matrix"].contains(self.tag(ty)) and ks.length() ≡ 3 then return self.tag(ty)
+
+        if self.tag(ty) ≡ "complex" and ks.length() ≡ 2 then return "complex"
+
+        if ["ranged-int", "witness-ranged-int"].contains(self.tag(ty)) and ks.length() ≡ 5 then return self.tag(ty)
+
+        if self.tag(ty) ≡ "ranged-array" and ks.length() ≡ 4 then return "ranged-array"
+
         if ["saturating-word", "modular-word"].contains(self.tag(ty)) and ks.length() ≡ 2 then return "int"
 
         if self.tag(ty) ≡ "bounded-string" then return "string"
@@ -344,7 +352,7 @@ class Emitter {
             if ["f32", "f64", "d64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return width
         }
 
-        if tag ≡ "bits" and fields.length() ≡ 2 and self.atom(fields[1]) ≡ "b8" then return "b8"
+        if tag ≡ "bits" and fields.length() ≡ 2 and ["b8", "b16", "b32", "b64"].contains(self.atom(fields[1])) then return self.atom(fields[1])
 
         if ["modular-word", "saturating-word"].contains(tag) and fields.length() ≡ 2 {
             let _ width ← self.atom(fields[1])
