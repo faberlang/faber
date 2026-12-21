@@ -1,0 +1,343 @@
++++ toml
+locale = "en"
+
++++ faber
+# Shared emitter state, HIR accessors, and type helpers for `faber-emit-python`.
+
+import from "norma:process"
+import from "norma:sexp"
+import from "./hir"
+import from "./protocol"
+
+# Keep known backend limitations separate from invalid documents and bad bindings.
+@ public
+fn unsupported_feature(string message) → void {
+    protocol.write_refusal("refusal", "not_yet", "python_unsupported", "hir", message)
+    process.exit_process(2)
+}
+
+@ public
+fn module_key(list<string> segments) → string {
+    mut list<string> components ← []
+
+    for from segments let segment {
+        components.append("§:§"(segment.length(), segment))
+    }
+
+    return "module:" + components.join("")
+}
+
+@ public
+fn literal(string raw) → string ⇥ string {
+    mut list<string> chars ← []
+    mut bool escaped ← false
+
+    for from raw let c {
+        let _ ch ← c ↦ string
+
+        if escaped {
+            if ch ≡ "n" then chars.append("\n")
+            elif ch ≡ "r" then chars.append("\r")
+            elif ch ≡ "t" then chars.append("\t")
+            elif ["\\", «"», "§"].contains(c) then chars.append(ch)
+            else {
+                throw "unsupported string escape"
+            }
+
+            escaped ← false
+        }
+        elif ch ≡ "\\" then escaped ← true
+        else {
+            chars.append(ch)
+        }
+    }
+
+    if escaped then throw "incomplete string escape"
+
+    return protocol.json_escape(chars.join(""))
+}
+
+@ public
+class Emitter {
+    let sexp.Tree tree
+    let list<int> types
+    mut map<string, string> names
+    let string prefix
+    let map<string, string> exports
+    mut map<string, string> namespaces
+    mut map<string, list<string>> variants
+    mut map<string, string> classes
+    mut map<string, string> methods
+    mut map<string, string> cells
+    mut bool async_context
+    mut string return_type
+    mut string entry_plan
+    mut int loop_depth
+    let string words
+    mut int text_def
+    mut int console_def
+
+    fn kids(int id) → list<int> {
+        return hir.kids_or_empty(self.tree, id)
+    }
+
+    fn tag(int id) → string {
+        return hir.head_sym(self.tree, id)
+    }
+
+    fn atom(int id) → string {
+        return hir.atom_text(self.tree, id)
+    }
+
+    fn name(int id) → string ⇥ string {
+        let int def ← hir.decode_def_id(self.tree, id)
+        let string key ← "§"(def)
+
+        if def ≺ 0 or ¬ self.names.has(key) then throw "unresolved definition"
+
+        return self.names[key]
+    }
+
+    fn bind(int id) → string ⇥ string {
+        let int def ← hir.decode_def_id(self.tree, id)
+
+        if def ≺ 0 then throw "invalid definition"
+
+        let string key ← "§"(def)
+
+        if self.names.has(key) then throw "duplicate definition"
+
+        let string name ← "§fab_§"(self.prefix, def)
+        self.names[key] ← name
+        return name
+    }
+
+    fn cell(int id) → string ⇥ string {
+        let _ name ← self.bind(id)
+        self.cells[name] ← name
+        return name
+    }
+
+    fn read_path(int id) → string ⇥ string {
+        let _ name ← self.name(id)
+        return when self.cells.has(name) then name + "[0]" else name
+    }
+
+    fn type_node(int atom_id) → int {
+        return hir.resolve_alias_node(self.tree, self.types, hir.parse_int_atom(self.tree, atom_id))
+    }
+
+    fn type_name(int id) → string {
+        let _ types ← self.types
+        let _ ty ← hir.resolve_alias_node(self.tree, types, id)
+        let _ ks ← self.kids(ty)
+
+        if self.tag(ty) ≡ "bits" and ks.length() ≡ 2 and self.atom(ks[1]) ≡ "b8" then return "b8"
+
+        if self.tag(ty) ≡ "promise" and ks.length() ≡ 2 then return "promise"
+
+        if self.tag(ty) ≡ "bounded-array" then return "bounded-array"
+
+        if self.tag(ty) ≡ "applied" and ks.length() ≽ 3 {
+            let _ base ← self.type_node(ks[1])
+
+            if ["enum", "struct"].contains(self.tag(base)) then return self.tag(base)
+        }
+
+        if ["array", "tuple", "struct", "record", "enum", "union", "param", "func", "tensor", "sparse"].contains(self.tag(ty)) then return self.tag(ty)
+
+        if ["saturating-word", "modular-word"].contains(self.tag(ty)) and ks.length() ≡ 2 then return "int"
+
+        if self.tag(ty) ≡ "bounded-string" then return "string"
+
+        if self.tag(ty) ≡ "bounded-ascii" then return "ascii"
+
+        if self.tag(ty) ≡ "sized-numeric" and ks.length() ≡ 3 {
+            let _ width ← self.atom(ks[2])
+
+            if self.atom(ks[1]) ≡ "float" and ["f32", "f64"].contains(width) then return width
+
+            if self.atom(ks[1]) ≡ "int" and ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return "int"
+
+            if self.atom(ks[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(self.tag(ks[2])) {
+                let _ bits ← self.kids(ks[2])
+
+                if bits.length() ≡ 2 and hir.parse_int_atom(self.tree, bits[1]) ≻ 0 then return "int"
+            }
+
+            if self.atom(ks[1]) ≡ "int" and width ≡ "d64" then return width
+        }
+
+        if self.tag(ty) ≡ "option" and ks.length() ≡ 2 {
+            let _ inner_id ← hir.parse_int_atom(self.tree, ks[1])
+
+            if inner_id ≽ 0 and inner_id ≢ id and self.type_name(inner_id) ≢ "" then return "option"
+        }
+
+        if self.tag(ty) ≡ "primitive" and ks.length() ≽ 2 then return self.atom(ks[1])
+
+        return ""
+    }
+
+    fn expr_type(int node) → string {
+        let _ ks ← self.kids(node)
+
+        if ks.length() ≺ 4 then return ""
+
+        return self.type_name(hir.parse_int_atom(self.tree, ks[3]))
+    }
+
+    fn operand_type(int node) → string {
+        let _ ks ← self.kids(node)
+
+        if ks.length() ≺ 5 then return ""
+
+        let _ types ← self.types
+        let _ id ← hir.resolve_alias_node(self.tree, types, hir.parse_int_atom(self.tree, ks[3]))
+        let _ ty ← self.kids(id)
+
+        if self.tag(id) ≡ "ref" and ty.length() ≡ 3 then return self.type_name(hir.parse_int_atom(self.tree, ty[2]))
+
+        return self.expr_type(node)
+    }
+
+    fn object_kind(int type_atom) → string ⇥ string {
+        mut int ty ← self.type_node(type_atom)
+
+        if self.tag(ty) ≡ "record" then return "record"
+
+        if self.tag(ty) ≡ "applied" {
+            let _ applied ← self.kids(ty)
+
+            if applied.length() ≽ 3 then ty ← self.type_node(applied[1])
+        }
+
+        let _ fields ← self.kids(ty)
+
+        if self.tag(ty) ≢ "struct" or fields.length() ≢ 2 then throw "unsupported object type"
+
+        return self.name(fields[1])
+    }
+
+    fn store_context(int site_node) → string {
+        let _ site ← self.kids(site_node)
+
+        if self.tag(site_node) ≡ "store" and site.length() ≽ 3 {
+            let _ kind ← self.atom(site[1])
+            let _ name ← self.atom(site[2])
+
+            if kind ≡ "declaration" then return " (declaration of `§`)"(name)
+            elif kind ≡ "assignment" then return " (assignment to `§`)"(name)
+            elif kind ≡ "return" then return " (return)"
+        }
+
+        return ""
+    }
+
+    fn word(int type_atom, string expression, string context) → string ⇥ string {
+        let _ node ← self.type_node(type_atom)
+        let _ fields ← self.kids(node)
+        let _ tag ← self.tag(node)
+
+        if tag ≡ "primitive" and fields.length() ≡ 2 and self.atom(fields[1]) ≡ "int" then return "_store(§, 'i64', 'checked', §)"(expression, literal(context))
+
+        if ¬ ["sized-numeric", "modular-word", "saturating-word"].contains(tag) then throw "unsupported numeric destination"
+
+        let _ width ← self.atom(fields[fields.length() - 1])
+
+        if ¬ ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then throw "unsupported integer width"
+
+        return "_store(§, §, §, §)"(expression, literal(width), literal(tag), literal(context))
+    }
+
+    fn tensor_shape(int type_atom) → string ⇥ string {
+        let _ dimensions ← self.dimensions(type_atom)
+        return "[§]"(dimensions.join(", "))
+    }
+
+    fn tensor_fields(int type_atom) → list<int> ⇥ string {
+        mut int ty ← self.type_node(type_atom)
+
+        if self.tag(ty) ≡ "ref" {
+            let _ reference ← self.kids(ty)
+
+            if reference.length() ≢ 3 then throw "invalid tensor reference"
+
+            ty ← self.type_node(reference[2])
+        }
+
+        let _ fields ← self.kids(ty)
+
+        if ¬ ["tensor", "sparse"].contains(self.tag(ty)) or fields.length() ≢ 3 then throw "invalid tensor type"
+
+        return fields
+    }
+
+    fn element_kind(int atom_id) → string ⇥ string {
+        let _ node ← self.type_node(atom_id)
+        let _ fields ← self.kids(node)
+
+        if self.tag(node) ≡ "primitive" and fields.length() ≡ 2 and ["bool", "int"].contains(self.atom(fields[1])) then return self.atom(fields[1])
+
+        if self.tag(node) ≡ "sized-numeric" and fields.length() ≡ 3 and ["f32", "f64", "i32"].contains(self.atom(fields[2])) then return self.atom(fields[2])
+
+        throw "unsupported tensor element"
+    }
+
+    fn tensor_element(int atom_id) → string ⇥ string {
+        let _ fields ← self.tensor_fields(atom_id)
+        return self.element_kind(fields[1])
+    }
+
+    fn dimensions(int type_atom) → list<string> ⇥ string {
+        let _ fields ← self.tensor_fields(type_atom)
+        let _ ? ← self.element_kind(fields[1])
+        let _ table ← hir.find_child_by_tag(self.tree, self.tree.root, "type-table")
+        let _ indices ← self.kids(hir.find_child_by_tag(self.tree, table, "indices"))
+        let _ index ← hir.parse_int_atom(self.tree, fields[2])
+
+        if index ≺ 0 or index ≽ indices.length() - 1 then throw "invalid shape index"
+
+        let _ tuple_node ← indices[index + 1]
+        let _ dims ← self.kids(tuple_node)
+
+        if self.tag(tuple_node) ≢ "tuple" or dims.length() ≺ 2 then throw "unsupported shape"
+
+        mut list<string> values ← []
+
+        for range 1 ‥ dims.length() let i {
+            let _ dim ← hir.parse_int_atom(self.tree, dims[i])
+
+            if dim ≺ 0 or dim ≽ indices.length() - 1 then throw "invalid dimension index"
+
+            let _ literal_node ← indices[dim + 1]
+            let _ pair ← self.kids(literal_node)
+
+            if self.tag(literal_node) ≢ "literal" or pair.length() ≢ 2 then throw "dynamic dimension"
+
+            let _ extent ← hir.parse_int_atom(self.tree, pair[1])
+
+            if extent ≺ 0 then throw "invalid tensor extent"
+
+            values.append("§"(extent))
+        }
+
+        return values
+    }
+
+    fn check_generics(int node) → void ⇥ string {
+        let _ generics ← self.kids(node)
+
+        for range 1 ‥ generics.length() let j {
+            let _ generic ← self.kids(generics[j])
+
+            if generic.length() ≺ 4 then throw "invalid generic parameter"
+
+            let _ spec ← self.kids(generic[3])
+
+            if spec.length() ≽ 4 and self.atom(spec[2]) ≡ "size" then unsupported_feature("unsupported size parameter")
+
+            if spec.length() ≺ 4 or self.atom(spec[2]) ≢ "type" or self.atom(spec[3]) ≢ "any" then throw "unsupported generic constraint"
+        }
+    }
+}

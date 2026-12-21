@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Node ES-module and CLI runner for `.wasm` modules emitted by `faber-emit-wasm`.
 import fs from "node:fs";
+import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import {
@@ -140,22 +141,40 @@ export function instantiateFaberAsync(input, options = {}) {
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
-  const wasmPath = process.argv[2];
-  if (!wasmPath) {
-    console.error("usage: node host.mjs <program.wasm>");
+  const artifactPath = process.argv[2];
+  if (!artifactPath) {
+    console.error("usage: node host.mjs <program.wasm|browser.mjs> [args...]");
     process.exit(64);
   }
 
-  const bytes = fs.readFileSync(wasmPath);
-  const { exports } = instantiateFaber(bytes, {
-    io: createNodeConsoleIO({ captureStdout: false, captureStderr: false }),
-  });
+  const runEntry = (exports) => {
+    const entry = exports.incipit ?? exports.main;
+    if (typeof entry !== "function") {
+      console.error("wasm module exports neither `incipit` nor `main`");
+      process.exit(1);
+    }
+    entry();
+  };
 
-  const entry = exports.incipit ?? exports.main;
-  if (typeof entry !== "function") {
-    console.error("wasm module exports neither `incipit` nor `main`");
-    process.exit(1);
+  if (path.basename(artifactPath) === "browser.mjs") {
+    import(pathToFileURL(path.resolve(artifactPath)).href)
+      .then((mod) => {
+        const bytes = fs.readFileSync(mod.WASM_MODULE_URL);
+        const { exports } = mod.instantiateFaber(bytes, {
+          seams: mod.browserSeams(),
+          onDiagnostic: (text) => process.stdout.write(text.endsWith("\n") ? text : `${text}\n`),
+        });
+        runEntry(exports);
+      })
+      .catch((err) => {
+        console.error(err);
+        process.exit(1);
+      });
+  } else {
+    const bytes = fs.readFileSync(artifactPath);
+    const { exports } = instantiateFaber(bytes, {
+      io: createNodeConsoleIO({ captureStdout: false, captureStderr: false }),
+    });
+    runEntry(exports);
   }
-
-  entry();
 }
