@@ -2356,4 +2356,51 @@ fn ranged_int_trapping_saturating_and_wrapping_stores_match_clif_semantics() {
         );
         assert!(events.is_empty());
     }
+
+    // 5. Float -> narrow trapping/saturating ranged int widens before checking range
+    // so e.g. `130.0 -> trapping<i8, -128‥101>` traps instead of wrapping to `-126`.
+    let f64_ty = MirType::semantic(types.primitive(Primitive::Float));
+    let i8_trapping_ranged = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Trapping,
+        width: NumericWidth::I8,
+        lo: -128,
+        hi: 100,
+    }));
+    let (out, events) = run_ranged(
+        &types,
+        &mut interner,
+        f64_ty,
+        i8_trapping_ranged,
+        Scalar::F64(130.0),
+        true,
+    );
+    assert_eq!(
+        out,
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+    assert!(matches!(
+        events.as_slice(),
+        [CapturedTrap::StoreWide { value: 130, suffix, .. }]
+            if suffix.contains("trapping<i8, -128‥101>")
+    ));
+
+    let i8_sat_ranged = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Saturating,
+        width: NumericWidth::I8,
+        lo: -128,
+        hi: 100,
+    }));
+    let (out, events) = run_ranged(
+        &types,
+        &mut interner,
+        f64_ty,
+        i8_sat_ranged,
+        Scalar::F64(130.0),
+        true,
+    );
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I8(100)]));
+    assert!(events.is_empty());
 }

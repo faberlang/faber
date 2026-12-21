@@ -967,12 +967,16 @@ impl FnLowerer<'_> {
             }
         } else {
             if let Type::RangedInt { policy, lo, hi, .. } = *self.types.get(resolved_target) {
-                let intermediate_info =
-                    if matches!(policy, IntPolicy::Wrapping) && dst_info.bit_width < 64 {
-                        super::scalar(Ty::I64, ScalarPolicy::WrappingSigned, 64)
-                    } else {
-                        dst_info
+                let intermediate_info = if dst_info.bit_width < 64 {
+                    let wide_policy = match policy {
+                        IntPolicy::Trapping => ScalarPolicy::TrappingSigned,
+                        IntPolicy::Saturating => ScalarPolicy::SaturatingSigned,
+                        IntPolicy::Wrapping => ScalarPolicy::WrappingSigned,
                     };
+                    super::scalar(Ty::I64, wide_policy, 64)
+                } else {
+                    dst_info
+                };
                 let val = self.emit_scalar_convert(
                     &mut cursor.insts,
                     src,
