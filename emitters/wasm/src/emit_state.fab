@@ -408,7 +408,7 @@ fn is_comparison_op(string op) → bool {
 
 @ public
 fn is_i32_handle_kind(string k) → bool {
-    return k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "interface" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match" or k ≡ "json" or k ≡ "value" or k ≡ "instant" or k ≡ "tuple" or k ≡ "complex" or k ≡ "queue" or k ≡ "stack" or k ≡ "heap"
+    return k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "interface" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match" or k ≡ "json" or k ≡ "value" or k ≡ "instant" or k ≡ "tuple" or k ≡ "complex" or k ≡ "queue" or k ≡ "stack" or k ≡ "heap" or k ≡ "vector" or k ≡ "matrix"
 }
 
 @ public
@@ -419,7 +419,7 @@ fn host_kind_code(string k) → int {
 
     if k ≡ "wide" then return 5
 
-    if k ≡ "struct" or k ≡ "interface" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "d64" or k ≡ "fn" or k ≡ "regex" or k ≡ "match" or k ≡ "json" or k ≡ "value" or k ≡ "instant" or k ≡ "tuple" or k ≡ "complex" or k ≡ "queue" or k ≡ "stack" or k ≡ "heap" {
+    if k ≡ "struct" or k ≡ "interface" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "d64" or k ≡ "fn" or k ≡ "regex" or k ≡ "match" or k ≡ "json" or k ≡ "value" or k ≡ "instant" or k ≡ "tuple" or k ≡ "complex" or k ≡ "queue" or k ≡ "stack" or k ≡ "heap" or k ≡ "vector" or k ≡ "matrix" {
         return 3
     }
 
