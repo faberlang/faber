@@ -4,7 +4,7 @@
 
 use crate::parity_tests::clif_jit;
 use crate::*;
-use radix_abi::{SYMBOL_TRAP, TRAP_KIND_ABORT};
+use radix_abi::{SYMBOL_TRAP, TRAP_KIND_ABORT, TRAP_KIND_PROGRAM_LOGIC};
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_lir::semantics::Scalar;
@@ -512,6 +512,11 @@ fn panic_and_abort_report_message_and_trap() {
     let never_ty = MirType::semantic(types.primitive(Primitive::Never));
 
     for intrinsic in [MirIntrinsic::Panic, MirIntrinsic::Abort] {
+        let expected_kind = if matches!(intrinsic, MirIntrinsic::Abort) {
+            TRAP_KIND_ABORT
+        } else {
+            TRAP_KIND_PROGRAM_LOGIC
+        };
         let program = MirProgram {
             functions: vec![MirFunction {
                 id: MirFunctionId(0),
@@ -581,10 +586,7 @@ fn panic_and_abort_report_message_and_trap() {
             ),
             "expected ProgramLogic trap, got {out:?}"
         );
-        assert_eq!(
-            host.traps,
-            vec![("fatal error".to_owned(), TRAP_KIND_ABORT)]
-        );
+        assert_eq!(host.traps, vec![("fatal error".to_owned(), expected_kind)]);
     }
 }
 
@@ -646,7 +648,7 @@ fn panic_renders_integer_argument() {
             ..
         }
     ));
-    assert_eq!(host.traps, vec![("42".to_owned(), TRAP_KIND_ABORT)]);
+    assert_eq!(host.traps, vec![("42".to_owned(), TRAP_KIND_PROGRAM_LOGIC)]);
 }
 
 #[test]

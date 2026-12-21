@@ -873,6 +873,9 @@ abi_string_family! {
         SYMBOL_FORMAT_DEC_SPEC = "__faber_rt_v1_format_dec_spec",
         SYMBOL_FORMAT_INF_SPEC = "__faber_rt_v1_format_inf_spec",
         SYMBOL_CONVERSION_FAULT_TEXT = "__faber_rt_v1_conversion_fault_text",
+        // Status-indexed conversion trap and wide integer list sum helpers.
+        SYMBOL_TRAP_CONVERSION_STATUS = "__faber_rt_v1_trap_conversion_status",
+        SYMBOL_ARRAY_SUM_WIDE = "__faber_rt_v1_array_sum_wide",
     }
 }
 

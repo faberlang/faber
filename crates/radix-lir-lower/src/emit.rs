@@ -1,8 +1,8 @@
 //! Expansions that stay inside schema 1: narrow widths, overflow multiply, compares, converts.
 
 use super::{
-    Block, BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, StoreTrapInfo, carrier_ty,
-    refuse, zero_constant,
+    Block, BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarOverflowTrap, ScalarPolicy,
+    StoreTrapInfo, carrier_ty, refuse, zero_constant,
 };
 use crate::aggregate::LoweredValue;
 use crate::layout::{HandleKind, ValueRepr, peel_aliases};
@@ -190,7 +190,14 @@ impl FnLowerer<'_> {
         val: ValId,
         info: ScalarInfo,
     ) {
-        self.emit_range_trap_with_store(cursor, completed, val, info, info, None);
+        self.emit_range_trap_with_store(
+            cursor,
+            completed,
+            val,
+            info,
+            info,
+            ScalarOverflowTrap::Bare,
+        );
     }
 
     pub(super) fn emit_range_trap_with_store(
@@ -200,7 +207,7 @@ impl FnLowerer<'_> {
         val: ValId,
         val_info: ScalarInfo,
         dst_info: ScalarInfo,
-        store_trap: Option<&StoreTrapInfo>,
+        store_trap: ScalarOverflowTrap<'_>,
     ) {
         let Some(cbits) = dst_info.ty.int_bits() else {
             return;
@@ -277,7 +284,14 @@ impl FnLowerer<'_> {
         op_info: ScalarInfo,
         dst_info: ScalarInfo,
     ) -> ValId {
-        self.finish_scalar_to_dst_with_store(cursor, completed, val, op_info, dst_info, None)
+        self.finish_scalar_to_dst_with_store(
+            cursor,
+            completed,
+            val,
+            op_info,
+            dst_info,
+            ScalarOverflowTrap::Bare,
+        )
     }
 
     pub(super) fn finish_scalar_to_dst_with_store(
@@ -287,7 +301,7 @@ impl FnLowerer<'_> {
         val: ValId,
         op_info: ScalarInfo,
         dst_info: ScalarInfo,
-        store_trap: Option<&StoreTrapInfo>,
+        store_trap: ScalarOverflowTrap<'_>,
     ) -> ValId {
         if op_info.ty == dst_info.ty {
             if op_info.is_signed_int() != dst_info.is_signed_int() && op_info.ty.is_int() {
@@ -700,9 +714,12 @@ impl FnLowerer<'_> {
             MirIntrinsic::Convert(conv) => {
                 self.lower_convert(destination, conv, &call.args, cursor, completed)
             }
-            MirIntrinsic::Panic | MirIntrinsic::Abort => {
-                self.lower_panic(&call.args, cursor, completed)
-            }
+            MirIntrinsic::Panic | MirIntrinsic::Abort => self.lower_panic(
+                &call.args,
+                matches!(call.intrinsic, MirIntrinsic::Abort),
+                cursor,
+                completed,
+            ),
             MirIntrinsic::TypeCheck(op) => {
                 self.lower_type_check(destination, op, &call.args, cursor, completed)
             }
@@ -904,10 +921,14 @@ impl FnLowerer<'_> {
         };
         let (src, _) = self.lower_scalar_operand(arg, cursor, completed, Some(src_info))?;
         let target_ty = conv.target_ty.semantic_id();
-        let store_trap = conv.store.as_ref().map(|site| StoreTrapInfo {
+        let store_trap_info = conv.store.as_ref().map(|site| StoreTrapInfo {
             suffix: self.store_trap_suffix(site, target_ty, dst_info, true),
             unsigned_slot: dst_info.is_unsigned(),
         });
+        let overflow_trap = match store_trap_info.as_ref() {
+            Some(info) => ScalarOverflowTrap::Store(info),
+            None => ScalarOverflowTrap::ConversionOutOfRange,
+        };
         let val = if !src_info.ty.is_float() && !dst_info.ty.is_float() {
             self.finish_scalar_to_dst_with_store(
                 cursor,
@@ -915,7 +936,7 @@ impl FnLowerer<'_> {
                 src,
                 src_info,
                 dst_info,
-                store_trap.as_ref(),
+                overflow_trap,
             )
         } else {
             let val = self.emit_scalar_convert(&mut cursor.insts, src, src_info, dst_info, conv)?;
@@ -929,7 +950,7 @@ impl FnLowerer<'_> {
                     val,
                     dst_info,
                     dst_info,
-                    store_trap.as_ref(),
+                    overflow_trap,
                 );
             } else if self.is_trapping_float_target(target_ty) {
                 let Some(site) = conv.store.as_ref() else {
@@ -981,7 +1002,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn store_trap_suffix(
+    pub(super) fn store_trap_suffix(
         &self,
         site: &HirStoreSite,
         target_ty: TypeId,

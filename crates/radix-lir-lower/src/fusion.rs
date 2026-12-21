@@ -10,15 +10,17 @@
 use crate::aggregate::LoweredValue;
 use crate::layout::{AggregateLayoutKind, PhysicalLayout, ValueRepr, classify_repr};
 use crate::{
-    BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, classify_scalar_type, scalar,
-    widest_int_op_info, zero_constant,
+    BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarOverflowTrap, ScalarPolicy,
+    StoreTrapInfo, classify_scalar_type, scalar, widest_int_op_info, zero_constant,
 };
-use radix_lir::{Block, FloatBinOp, Inst, IntBinOp, IntOvfOp, IntSatOp, Op, TrapKind, Ty, ValId};
+use radix_lir::{
+    BitOp, Block, ConvertOp, FloatBinOp, Inst, IntBinOp, IntOvfOp, IntSatOp, Op, Ty, ValId,
+};
 use radix_mir::visit::{MirVisitor, walk_function, walk_operand, walk_place};
 use radix_mir::{
-    MirBinOp, MirBlockId, MirConstant, MirConversionFlavor, MirFunction, MirIntrinsic, MirLocalId,
-    MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTempId,
-    MirType, MirUnOp, MirValidationContext, MirValueId, MirValueKind,
+    MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirConversionFlavor, MirFunction,
+    MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatement,
+    MirStatementKind, MirTempId, MirType, MirUnOp, MirValidationContext, MirValueId, MirValueKind,
 };
 use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 use std::collections::{HashMap, HashSet};
@@ -32,9 +34,16 @@ pub(crate) struct FusionPlan {
     pub(crate) pairs: HashMap<(MirBlockId, usize), FusedPair>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FusedKind {
+    WideOp,
+    ListSum { elem_is_unsigned_u64: bool },
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct FusedPair {
     pub(crate) dst_info: ScalarInfo,
+    pub(crate) kind: FusedKind,
 }
 
 #[derive(Default)]
@@ -259,6 +268,86 @@ const fn scalar_fits_unsigned_64(info: ScalarInfo) -> bool {
     info.is_unsigned() && info.bit_width <= 64
 }
 
+fn operand_type_id(
+    op: &MirOperand,
+    local_types: &HashMap<MirLocalId, MirType>,
+    temp_types: &HashMap<MirTempId, MirType>,
+) -> Option<MirType> {
+    match op {
+        MirOperand::Temp(id) => temp_types.get(id).copied(),
+        MirOperand::Place(place) if place.projections.is_empty() => match place.base {
+            MirPlaceBase::Local(id) => local_types.get(&id).copied(),
+            MirPlaceBase::Temp(id) => temp_types.get(&id).copied(),
+        },
+        _ => None,
+    }
+}
+
+fn try_match_list_sum_pair(
+    first: &MirStatement,
+    conv: &radix_mir::MirConversion,
+    arg: &MirOperand,
+    temp_counts: &HashMap<MirTempId, usize>,
+    local_types: &HashMap<MirLocalId, MirType>,
+    temp_types: &HashMap<MirTempId, MirType>,
+    mir_ctx: &MirValidationContext<'_>,
+) -> Option<(MirTempId, FusedPair)> {
+    if conv.store.is_none() {
+        return None;
+    }
+    let MirStatementKind::RuntimeCall {
+        destination: Some(place),
+        call,
+    } = &first.kind
+    else {
+        return None;
+    };
+    let MirIntrinsic::Collection(MirCollectionOp::Sum) = &call.intrinsic else {
+        return None;
+    };
+    let MirPlaceBase::Temp(temp_id) = place.base else {
+        return None;
+    };
+    if !place.projections.is_empty() || temp_counts.get(&temp_id).copied() != Some(2) {
+        return None;
+    }
+    if !operand_is_temp(arg, temp_id) {
+        return None;
+    }
+    let [list_arg] = call.args.as_slice() else {
+        return None;
+    };
+    let list_ty = operand_type_id(list_arg, local_types, temp_types)?;
+    let ValueRepr::RuntimeArray(arr) = classify_repr(mir_ctx, list_ty, "fusion").ok()? else {
+        return None;
+    };
+    let ValueRepr::Scalar(elem_info) = arr.elem.as_ref() else {
+        return None;
+    };
+    if elem_info.ty.is_float() || elem_info.ty.int_bits().is_none_or(|b| b > 64) {
+        return None;
+    }
+    let types = mir_ctx.types.as_table();
+    let dst_info = classify_scalar_type(types, conv.target_ty.semantic_id(), "fusion").ok()?;
+    if !matches!(
+        dst_info.policy,
+        ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned
+    ) || dst_info.ty.int_bits().is_none()
+    {
+        return None;
+    }
+    let elem_is_unsigned_u64 = elem_info.is_unsigned() && elem_info.bit_width == 64;
+    Some((
+        temp_id,
+        FusedPair {
+            dst_info,
+            kind: FusedKind::ListSum {
+                elem_is_unsigned_u64,
+            },
+        },
+    ))
+}
+
 fn try_match_pair(
     first: &MirStatement,
     second: &MirStatement,
@@ -268,26 +357,6 @@ fn try_match_pair(
     temp_types: &HashMap<MirTempId, MirType>,
     mir_ctx: &MirValidationContext<'_>,
 ) -> Option<(MirTempId, FusedPair)> {
-    let types = mir_ctx.types.as_table();
-    let MirStatementKind::Assign { place, value } = &first.kind else {
-        return None;
-    };
-    let MirPlaceBase::Temp(temp_id) = place.base else {
-        return None;
-    };
-    if !place.projections.is_empty() {
-        return None;
-    }
-    if temp_counts.get(&temp_id).copied() != Some(2) {
-        return None;
-    }
-    if referenced.is_some_and(|set| set.contains(&value.id)) {
-        return None;
-    }
-    if !is_wide_exact_int(types, value.ty) {
-        return None;
-    }
-
     let MirStatementKind::RuntimeCall { call, .. } = &second.kind else {
         return None;
     };
@@ -304,12 +373,61 @@ fn try_match_pair(
     let [arg] = call.args.as_slice() else {
         return None;
     };
+
+    if let Some(pair) = try_match_list_sum_pair(
+        first,
+        conv,
+        arg,
+        temp_counts,
+        local_types,
+        temp_types,
+        mir_ctx,
+    ) {
+        return Some(pair);
+    }
+
+    let types = mir_ctx.types.as_table();
+    let MirStatementKind::Assign { place, value } = &first.kind else {
+        return None;
+    };
+    let MirPlaceBase::Temp(temp_id) = place.base else {
+        return None;
+    };
+    if !place.projections.is_empty() {
+        return None;
+    }
+    if temp_counts.get(&temp_id).copied() != Some(2) {
+        return None;
+    }
+    if referenced.is_some_and(|set| set.contains(&value.id)) {
+        return None;
+    }
     if !operand_is_temp(arg, temp_id) {
         return None;
     }
 
     let dst_info = classify_scalar_type(types, conv.target_ty.semantic_id(), "fusion").ok()?;
     if dst_info.ty.int_bits().is_none_or(|b| b > 64) {
+        return None;
+    }
+
+    let is_wide = is_wide_exact_int(types, value.ty);
+    let is_same_width_trapping = conv.store.is_some()
+        && value.ty.semantic_id() == conv.source_ty.semantic_id()
+        && matches!(
+            dst_info.policy,
+            ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned
+        )
+        && classify_scalar_type(types, value.ty.semantic_id(), "fusion")
+            .ok()
+            .is_some_and(|src| {
+                src.ty.int_bits().is_some_and(|b| b <= 64)
+                    && matches!(
+                        src.policy,
+                        ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned
+                    )
+            });
+    if !is_wide && !is_same_width_trapping {
         return None;
     }
 
@@ -361,37 +479,122 @@ fn try_match_pair(
         return None;
     }
 
-    Some((temp_id, FusedPair { dst_info }))
+    Some((
+        temp_id,
+        FusedPair {
+            dst_info,
+            kind: FusedKind::WideOp,
+        },
+    ))
 }
 
 impl FnLowerer<'_> {
-    /// Emit a fused 64-bit `Add`/`Sub`/`Mul`/`Neg` directly into `convert_stmt`'s destination,
-    /// bypassing the widened `I128` temporary completely.
+    /// Emit a fused 64-bit `Add`/`Sub`/`Mul`/`Neg` (or checked wide `Sum`) directly into
+    /// `convert_stmt`'s destination while preserving `conv.store` cold-path diagnostics.
     pub(crate) fn lower_fused_wide_op(
         &mut self,
-        assign_stmt: &MirStatement,
+        first_stmt: &MirStatement,
         convert_stmt: &MirStatement,
         pair: &FusedPair,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
-        let MirStatementKind::Assign { value, .. } = &assign_stmt.kind else {
+        let MirStatementKind::RuntimeCall {
+            destination,
+            call: conv_call,
+        } = &convert_stmt.kind
+        else {
             return Err(crate::refuse("fused-wide-op", &self.name));
         };
-        let MirStatementKind::RuntimeCall { destination, .. } = &convert_stmt.kind else {
+        let MirIntrinsic::Convert(conv) = &conv_call.intrinsic else {
             return Err(crate::refuse("fused-wide-op", &self.name));
         };
 
         let dst_info = pair.dst_info;
-        let (val, info) = match &value.kind {
-            MirValueKind::Binary { op, lhs, rhs } => {
-                self.lower_binary(*op, lhs, rhs, dst_info, cursor, completed)?
+        let target_ty = conv.target_ty.semantic_id();
+        let store_trap_info = conv.store.as_ref().map(|site| StoreTrapInfo {
+            suffix: self.store_trap_suffix(site, target_ty, dst_info, true),
+            unsigned_slot: dst_info.is_unsigned(),
+        });
+
+        let (val, info) = match pair.kind {
+            FusedKind::WideOp => {
+                let MirStatementKind::Assign { value, .. } = &first_stmt.kind else {
+                    return Err(crate::refuse("fused-wide-op", &self.name));
+                };
+                match &value.kind {
+                    MirValueKind::Binary { op, lhs, rhs } => self.lower_binary_with_store_trap(
+                        *op,
+                        lhs,
+                        rhs,
+                        dst_info,
+                        store_trap_info.as_ref(),
+                        cursor,
+                        completed,
+                    )?,
+                    MirValueKind::Unary {
+                        op: MirUnOp::Neg,
+                        operand,
+                    } => self.lower_fused_neg(
+                        operand,
+                        dst_info,
+                        store_trap_info.as_ref(),
+                        cursor,
+                        completed,
+                    )?,
+                    _ => return Err(crate::refuse("fused-wide-op", &self.name)),
+                }
             }
-            MirValueKind::Unary {
-                op: MirUnOp::Neg,
-                operand,
-            } => self.lower_fused_neg(operand, dst_info, cursor, completed)?,
-            _ => return Err(crate::refuse("fused-wide-op", &self.name)),
+            FusedKind::ListSum {
+                elem_is_unsigned_u64,
+            } => {
+                let MirStatementKind::RuntimeCall { call: sum_call, .. } = &first_stmt.kind else {
+                    return Err(crate::refuse("fused-wide-op", &self.name));
+                };
+                let [list_arg] = sum_call.args.as_slice() else {
+                    return Err(crate::refuse("fused-wide-op", &self.name));
+                };
+                let LoweredValue::RuntimeArray { handle } =
+                    self.lower_typed_operand(list_arg, cursor, completed, None)?
+                else {
+                    return Err(crate::refuse("fused-wide-op", &self.name));
+                };
+                let mode = self.emit_const(
+                    &mut cursor.insts,
+                    radix_lir::Constant::I32(i32::from(elem_is_unsigned_u64)),
+                );
+                let sum_imp = self.imports.array_sum_wide();
+                let low =
+                    self.call_rt_import_val(&mut cursor.insts, sum_imp, &[handle, mode], Ty::I64);
+                let hi_imp = self.imports.wide_hi();
+                let high = self.call_rt_import_val(&mut cursor.insts, hi_imp, &[], Ty::I64);
+                let low_128 = self.emit_convert(&mut cursor.insts, ConvertOp::ZExt, low, Ty::I128);
+                let high_128 =
+                    self.emit_convert(&mut cursor.insts, ConvertOp::ZExt, high, Ty::I128);
+                let shift = self.emit_const(&mut cursor.insts, radix_lir::Constant::I128(64));
+                let high_shifted =
+                    self.emit_bit(&mut cursor.insts, BitOp::Shl, Ty::I128, high_128, shift);
+                let sum_128 = self.emit_bit(
+                    &mut cursor.insts,
+                    BitOp::Or,
+                    Ty::I128,
+                    high_shifted,
+                    low_128,
+                );
+                let sum_info = scalar(Ty::I128, ScalarPolicy::TrappingSigned, 128);
+                let overflow_trap = store_trap_info
+                    .as_ref()
+                    .map_or(ScalarOverflowTrap::Bare, ScalarOverflowTrap::Store);
+                let narrowed = self.finish_scalar_to_dst_with_store(
+                    cursor,
+                    completed,
+                    sum_128,
+                    sum_info,
+                    dst_info,
+                    overflow_trap,
+                );
+                (narrowed, dst_info)
+            }
         };
 
         if let Some(dest) = destination {
@@ -410,6 +613,7 @@ impl FnLowerer<'_> {
         &mut self,
         operand: &MirOperand,
         dst_info: ScalarInfo,
+        store_trap: Option<&StoreTrapInfo>,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(ValId, ScalarInfo), LowerError> {
@@ -461,7 +665,16 @@ impl FnLowerer<'_> {
                         rhs: src,
                     },
                 });
-                self.emit_trap_branch(cursor, completed, ovf, TrapKind::StoreOverflow);
+                self.emit_fused_arith_store_trap_branch(
+                    cursor,
+                    completed,
+                    ovf,
+                    MirBinOp::Sub,
+                    zero,
+                    src,
+                    op_info,
+                    store_trap,
+                );
                 out
             }
             ScalarPolicy::SaturatingSigned | ScalarPolicy::SaturatingUnsigned => {
@@ -494,7 +707,14 @@ impl FnLowerer<'_> {
                 out
             }
         };
-        let out = self.finish_scalar_to_dst(cursor, completed, out, op_info, dst_info);
+        let out = self.finish_scalar_to_dst_with_store(
+            cursor,
+            completed,
+            out,
+            op_info,
+            dst_info,
+            store_trap.map_or(ScalarOverflowTrap::Bare, ScalarOverflowTrap::Store),
+        );
         Ok((out, dst_info))
     }
 }

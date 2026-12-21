@@ -549,7 +549,14 @@ impl FnLowerer<'_> {
                 match val {
                     LoweredValue::Nil => {
                         let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
-                        self.emit_trap_branch(cursor, completed, always, TrapKind::ProgramLogic);
+                        self.emit_message_trap_branch(
+                            cursor,
+                            completed,
+                            always,
+                            radix_runtime_contract::trap::text::UNWRAP_OF_NIHIL,
+                            radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+                            TrapKind::ProgramLogic,
+                        );
                         self.dummy_value_for_repr(dst_repr, &mut cursor.insts)
                     }
                     LoweredValue::Physical {
@@ -569,7 +576,14 @@ impl FnLowerer<'_> {
                         let tag = self.load_option_tag(&mut cursor.insts, addr);
                         let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
                         let is_nil = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, zero);
-                        self.emit_trap_branch(cursor, completed, is_nil, TrapKind::ProgramLogic);
+                        self.emit_message_trap_branch(
+                            cursor,
+                            completed,
+                            is_nil,
+                            radix_runtime_contract::trap::text::UNWRAP_OF_NIHIL,
+                            radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+                            TrapKind::ProgramLogic,
+                        );
                         let inner = self.read_option_payload(
                             addr,
                             base_place,

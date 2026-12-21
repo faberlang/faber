@@ -10,9 +10,9 @@ use crate::{
     BlockCursor, FnLowerer, FnSigInfo, LowerError, ScalarInfo, ScalarPolicy, func_name, refuse,
 };
 use radix_abi::{
-    TRAP_KIND_ABORT, VALOR_CLASS_BIVALENS, VALOR_CLASS_FRACTUS, VALOR_CLASS_GENUS,
-    VALOR_CLASS_INSTANS, VALOR_CLASS_LISTA, VALOR_CLASS_NIHIL, VALOR_CLASS_NUMERUS,
-    VALOR_CLASS_OCTETI, VALOR_CLASS_TABULA, VALOR_CLASS_TEXTUS,
+    TRAP_KIND_ABORT, TRAP_KIND_PROGRAM_LOGIC, VALOR_CLASS_BIVALENS, VALOR_CLASS_FRACTUS,
+    VALOR_CLASS_GENUS, VALOR_CLASS_INSTANS, VALOR_CLASS_LISTA, VALOR_CLASS_NIHIL,
+    VALOR_CLASS_NUMERUS, VALOR_CLASS_OCTETI, VALOR_CLASS_TABULA, VALOR_CLASS_TEXTUS,
 };
 use radix_hir::DefId;
 use radix_lexer::{
@@ -321,12 +321,14 @@ impl FnLowerer<'_> {
         }
     }
 
-    /// Lower `MirIntrinsic::Panic` and `MirIntrinsic::Abort` by reporting the text message
-    /// through `__faber_rt_v1_trap([arena: ptr], message: ptr, TRAP_KIND_ABORT)` and
-    /// trapping `TrapKind::ProgramLogic`.
+    /// Lower `MirIntrinsic::Panic` (`TRAP_KIND_PROGRAM_LOGIC`) and `MirIntrinsic::Abort`
+    /// (`TRAP_KIND_ABORT`) by reporting the text message through
+    /// `__faber_rt_v1_trap([arena: ptr], message: ptr, kind)` and trapping
+    /// `TrapKind::ProgramLogic`.
     pub(crate) fn lower_panic(
         &mut self,
         args: &[MirOperand],
+        is_abort: bool,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
@@ -369,7 +371,12 @@ impl FnLowerer<'_> {
             }
         };
         let import = self.imports.trap();
-        let kind_val = self.emit_const(&mut cursor.insts, Constant::I32(TRAP_KIND_ABORT));
+        let kind_code = if is_abort {
+            TRAP_KIND_ABORT
+        } else {
+            TRAP_KIND_PROGRAM_LOGIC
+        };
+        let kind_val = self.emit_const(&mut cursor.insts, Constant::I32(kind_code));
         let mut call_args = Vec::with_capacity(3);
         if let Some(arena) = self.arena_val {
             call_args.push(arena);
@@ -2177,8 +2184,14 @@ impl FnLowerer<'_> {
                                 policy: ScalarPolicy::TrappingSigned,
                                 bit_width: 64,
                             };
-                            let v =
-                                self.finish_scalar_to_dst(cursor, completed, v64, i64_info, info);
+                            let v = self.finish_scalar_to_dst_with_store(
+                                cursor,
+                                completed,
+                                v64,
+                                i64_info,
+                                info,
+                                crate::ScalarOverflowTrap::ConversionOutOfRange,
+                            );
                             LoweredValue::Scalar(v, info)
                         }
                     }
