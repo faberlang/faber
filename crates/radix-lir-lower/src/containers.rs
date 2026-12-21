@@ -1316,9 +1316,11 @@ impl FnLowerer<'_> {
             return Ok(true);
         }
 
-        // `Array` / `RangedArray` -> `RangedArray { min, max }` length bounds check
+        // `Array` / `RangedArray` -> `RangedArray { min, max }` length bounds check (same element repr;
+        // mismatched element reprs fall through to `try_lower_extra_convert` for elementwise conversion).
         if let Type::RangedArray { min, max, .. } = self.types.get(dst_ty).clone()
-            && matches!(src_repr, ValueRepr::RuntimeArray(_))
+            && let (ValueRepr::RuntimeArray(si), ValueRepr::RuntimeArray(di)) = (src_repr, dst_repr)
+            && si.elem == di.elem
         {
             let LoweredValue::RuntimeArray { handle } =
                 self.lower_typed_operand(arg, cursor, completed, Some(src_repr))?
@@ -1956,6 +1958,34 @@ impl FnLowerer<'_> {
                 HandleKind::BoxedEnum(def),
                 AggregateLayoutKind::Enum { def: ldef, .. }
             ) if def == *ldef
+        )
+    }
+
+    /// Compute the `Option` tag when `present != 0`, flattening `valor_nihil()` to `0` (`None`).
+    pub(crate) fn opt_valor_tag(
+        &mut self,
+        payload_repr: &ValueRepr,
+        raw_slot_addr: ValId,
+        cursor: &mut BlockCursor,
+    ) -> ValId {
+        let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+        if !matches!(payload_repr, ValueRepr::Handle(HandleKind::Value)) {
+            return one;
+        }
+        let ptr = self.emit_load_ptr(&mut cursor.insts, raw_slot_addr, 0);
+        let cls = self.emit_const(
+            &mut cursor.insts,
+            Constant::I32(radix_abi::VALOR_CLASS_NIHIL as i32),
+        );
+        let z32 = self.emit_const(&mut cursor.insts, Constant::I32(0));
+        let is_imp = self.imports.value_is();
+        let is_nil = self.call_rt_import_val(&mut cursor.insts, is_imp, &[ptr, cls, z32], Ty::I8);
+        self.emit_bit(
+            &mut cursor.insts,
+            radix_lir::BitOp::Xor,
+            Ty::I8,
+            is_nil,
+            one,
         )
     }
 }
