@@ -10,6 +10,8 @@ import from "./binary"
 
 import from "./emit_state" let es
 
+import from "./emit_types" let et
+
 import from "./module_builder" let mb
 
 const int F64_BITS_HALF = 4602678819172646912
@@ -729,11 +731,18 @@ fn emit_format_arg_text_tail(mut es.FnState st, mb.WasmModule mod, string akind,
                 st.call(mod.imp_array_text)
             }
         }
-        case "b8", "u64" {
-            st.i32_const(when akind ≡ "b8" then 8 else 64)
+        case "u64" {
+            st.i32_const(64)
             st.call(mod.imp_word_text)
         }
-        default {}
+        default {
+            let int bw ← et.parse_bits_display_width(akind)
+
+            if bw ≻ 0 {
+                st.i32_const(when bw ≡ 8 then 8 else -bw)
+                st.call(mod.imp_word_text)
+            }
+        }
     }
 }
 

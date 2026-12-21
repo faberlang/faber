@@ -842,7 +842,9 @@ class GraphBuilder {
                     }
 
                     if self.mod.imp_text_bytes ≺ 0 {
-                        if self.word_width(ty) ≻ 0 or self.wide_width(ty) ≻ 0 or self.word_width(self.array_elem_type(ty)) ≡ 8 {
+                        let list<int> sat_s ← et.saturating_word_spec(self.htree, self.type_nodes, mut self.resolved_types, ty)
+
+                        if self.word_width(ty) ≻ 0 or self.wide_width(ty) ≻ 0 or sat_s[0] ≻ 0 or et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty) or self.word_width(self.array_elem_type(ty)) ≡ 8 {
                             self.mod.register_word_imports()
                         }
                     }

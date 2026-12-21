@@ -617,8 +617,10 @@ fn format_arg_kinds(
         let list<int> aeks ← hir.kids_or_empty(htree, aks[i])
         let int aty ← when aeks.length() ≽ 4 then hir.parse_int_atom(htree, aeks[3]) else -1
 
-        if hir.head_sym(htree, et.resolve_type_node(htree, type_nodes, mut resolved_types, aty)) ≡ "bits" {
-            kinds.append("b8")
+        let string bk ← et.bits_display_kind(htree, type_nodes, mut resolved_types, aty)
+
+        if bk.length() ≻ 0 {
+            kinds.append(bk)
         }
         elif et.word_width(htree, type_nodes, mut resolved_types, aty) ≡ 64 {
             kinds.append("u64")
