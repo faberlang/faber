@@ -805,8 +805,13 @@ impl FunctionLower<'_, '_> {
     /// carry `TAG_U64` so display and formatting print values above `i64::MAX` exactly.
     pub(super) fn cell_tag(table: &TypeTable, rep: Rep, ty: MirType) -> Lowered<i64> {
         let resolved = resolve(table, ty.semantic_id());
-        if rep == Rep::Int
-            && (super::is_trapping_u64(resolved)
+        if rep == Rep::Int {
+            if let Type::Bits(width) = resolved
+                && !width.is_wide()
+            {
+                return Ok(abi::bits_tag(*width));
+            }
+            if super::is_trapping_u64(resolved)
                 || matches!(
                     resolved,
                     Type::ModularWord(NumericWidth::U64)
@@ -819,9 +824,10 @@ impl FunctionLower<'_, '_> {
                             width: NumericWidth::U64,
                             ..
                         }
-                ))
-        {
-            return Ok(abi::TAG_U64);
+                )
+            {
+                return Ok(abi::TAG_U64);
+            }
         }
         if matches!(resolve(table, ty.semantic_id()), Type::Ledger(..)) {
             return Ok(abi::TAG_LEDGER);
