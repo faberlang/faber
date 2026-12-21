@@ -197,3 +197,84 @@ fn emit_optchain_call_else(mut es.FnState st, mb.WasmModule mod, bool res_is_voi
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_END)
 }
+
+@ public
+fn emit_optchain_opt_open(mut es.FnState st, mb.WasmModule mod, int opt_loc, int btype) → int {
+    st.local_set(opt_loc)
+    st.local_get(opt_loc)
+    st.call(mod.imp_option_is_present)
+    st.op(binary.OP_IF)
+    st.op(btype)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    return emit_unwrap_i32_handle(mut st, mod, opt_loc)
+}
+
+@ public
+fn emit_non_null_member_slot(
+    mut es.FnState st,
+    mb.StructMeta sm,
+    string fname
+) → int {
+    let int slot ← es.find_string_idx(sm.field_names, fname)
+
+    if slot ≽ 0 then st.i32_const(slot)
+
+    return slot
+}
+
+@ public
+fn emit_optchain_recv(mut es.FnState st, mb.WasmModule mod, bool recv_is_opt, int opt_loc, bool res_is_void) → int {
+    if recv_is_opt {
+        let int btype ← when res_is_void then binary.BLOCK_VOID else binary.VAL_I32
+        return emit_optchain_opt_open(mut st, mod, opt_loc, btype)
+    }
+
+    st.local_set(opt_loc)
+    return opt_loc
+}
+
+@ public
+fn emit_opt_coalesce_open(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int opt_loc,
+    bool res_is_opt,
+    int res_wty,
+    string ekind,
+    bool tag_wide
+) → void {
+    st.local_set(opt_loc)
+    st.local_get(opt_loc)
+    st.call(mod.imp_option_is_present)
+    st.op(binary.OP_IF)
+    st.op(res_wty)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(opt_loc)
+
+    if res_is_opt then return
+
+    if ekind ≡ "float" {
+        st.call(mod.imp_option_get_f64)
+        return
+    }
+
+    st.call(mod.imp_option_get)
+
+    if tag_wide {
+        st.call(mod.imp_wide_int)
+    }
+    elif es.is_i32_handle_kind(ekind) or res_wty ≡ binary.VAL_I32 {
+        st.op(binary.OP_I32_WRAP_I64)
+    }
+}
+
+@ public
+fn emit_opt_coalesce_else(mut es.FnState st) → void {
+    st.op(binary.OP_ELSE)
+}
+
+@ public
+fn emit_opt_coalesce_close(mut es.FnState st) → void {
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
