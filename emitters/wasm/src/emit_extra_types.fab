@@ -1120,6 +1120,25 @@ fn emit_check_bytes_ascii(
     st.op(binary.OP_END)
 }
 
+fn emit_check_text_exact_len(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int text_loc,
+    int cap,
+    string err_msg
+) → void {
+    st.local_get(text_loc)
+    st.call(mod.imp_text_length)
+    st.i64_const(cap)
+    st.op(binary.OP_I64_NE)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    emit_throw_or_trap_text(mut st, mut mod, err_msg)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
+
 @ public
 fn emit_ascii_conv(
     sexp.Tree htree,
@@ -1142,6 +1161,21 @@ fn emit_ascii_conv(
     if dst_nid ≺ 0 then return false
 
     let string dst_head ← hir.head_sym(htree, dst_nid)
+
+    if dst_head ≡ "bounded-string" and sk ≡ "string" {
+        let int cap ← when hir.kid_count(htree, dst_nid) ≽ 2 then index_literal_cap(htree, root_node, hir.parse_int_atom(htree, hir.kid_at(htree, dst_nid, 1))) else -1
+
+        if cap ≽ 0 {
+            let int text_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(text_loc)
+            emit_check_text_exact_len(mut st, mut mod, text_loc, cap, "text to bounded text conversion failed")
+            st.local_get(text_loc)
+            return true
+        }
+
+        return false
+    }
+
     let bool dst_bounded ← dst_head ≡ "bounded-ascii"
     let bool dst_ascii ← dst_bounded or (dst_head ≡ "primitive" and hir.kid_count(htree, dst_nid) ≽ 2 and hir.atom_text(htree, hir.kid_at(htree, dst_nid, 1)) ≡ "ascii")
 
@@ -1195,12 +1229,27 @@ fn emit_ascii_conv(
         return true
     }
 
-    if sk ≡ "string" and ¬is_ascii_type(htree, type_nodes, mut resolved_types, src_ty) {
-        let int text_loc ← st.alloc_local(-1, binary.VAL_I32)
-        st.local_set(text_loc)
-        emit_check_text_ascii(mut st, mut mod, text_loc, "text to ascii conversion failed")
-        st.local_get(text_loc)
-        return true
+    if sk ≡ "string" {
+        let bool need_ascii ← ¬is_ascii_type(htree, type_nodes, mut resolved_types, src_ty)
+        let int cap ← when dst_bounded and hir.kid_count(htree, dst_nid) ≽ 2 then index_literal_cap(htree, root_node, hir.parse_int_atom(htree, hir.kid_at(htree, dst_nid, 1))) else -1
+
+        if need_ascii or cap ≽ 0 {
+            let int text_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(text_loc)
+
+            if need_ascii {
+                emit_check_text_ascii(mut st, mut mod, text_loc, "text to ascii conversion failed")
+            }
+
+            if cap ≽ 0 {
+                emit_check_text_exact_len(mut st, mut mod, text_loc, cap, "text to bounded text conversion failed")
+            }
+
+            st.local_get(text_loc)
+            return true
+        }
+
+        return false
     }
 
     if sk ≡ "array" and is_bytes_array(htree, type_nodes, mut resolved_types, src_ty) {
