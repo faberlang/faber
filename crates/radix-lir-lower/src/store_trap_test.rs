@@ -2403,4 +2403,104 @@ fn ranged_int_trapping_saturating_and_wrapping_stores_match_clif_semantics() {
     );
     assert_eq!(out, Outcome::Returned(vec![Scalar::I8(100)]));
     assert!(events.is_empty());
+
+    // 6. Floats outside i64 (1e30), outside i128 (1e40), and NaN trap with StoreOverflow
+    // on trapping ranged stores rather than failing inside FloatToSInt.
+    let (out, events) = run_ranged(
+        &types,
+        &mut interner,
+        f64_ty,
+        i8_trapping_ranged,
+        Scalar::F64(1e30),
+        true,
+    );
+    assert_eq!(
+        out,
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+    assert!(matches!(
+        events.as_slice(),
+        [CapturedTrap::StoreWide { suffix, .. }]
+            if suffix.contains("trapping<i8, -128‥101>")
+    ));
+
+    for oob_f in [1e40, f64::NAN] {
+        let (out, events) = run_ranged(
+            &types,
+            &mut interner,
+            f64_ty,
+            i8_trapping_ranged,
+            Scalar::F64(oob_f),
+            true,
+        );
+        assert_eq!(
+            out,
+            Outcome::Trapped {
+                kind: TrapKind::StoreOverflow,
+                site: 0,
+            },
+            "expected StoreOverflow for {oob_f}"
+        );
+        assert!(
+            matches!(
+                events.as_slice(),
+                [CapturedTrap::FloatStore { suffix, .. }]
+                    if suffix.contains("trapping<i8, -128‥101>")
+            ),
+            "unexpected trap events for {oob_f}: {events:?}"
+        );
+    }
+
+    // 7. Wrapping float residue reduces against the actual ranged span (2^64 mod 5 == 1).
+    let i64_wrap_neg2_2 = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Wrapping,
+        width: NumericWidth::I64,
+        lo: -2,
+        hi: 2,
+    }));
+    let (out, events) = run_ranged(
+        &types,
+        &mut interner,
+        f64_ty,
+        i64_wrap_neg2_2,
+        Scalar::F64(18_446_744_073_709_551_616.0),
+        true,
+    );
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(1)]));
+    assert!(events.is_empty());
+
+    // 8. Saturating ranged float handles non-finite values without trapping.
+    let i8_sat_pos = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Saturating,
+        width: NumericWidth::I8,
+        lo: 10,
+        hi: 100,
+    }));
+    assert_eq!(
+        run_ranged(
+            &types,
+            &mut interner,
+            f64_ty,
+            i8_sat_pos,
+            Scalar::F64(f64::NEG_INFINITY),
+            true,
+        )
+        .0,
+        Outcome::Returned(vec![Scalar::I8(10)])
+    );
+    assert_eq!(
+        run_ranged(
+            &types,
+            &mut interner,
+            f64_ty,
+            i8_sat_pos,
+            Scalar::F64(f64::NAN),
+            true,
+        )
+        .0,
+        Outcome::Returned(vec![Scalar::I8(10)])
+    );
 }
