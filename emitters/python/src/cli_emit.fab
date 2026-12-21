@@ -121,7 +121,7 @@ fn cli_operands_ext(state.Emitter em, int node) → string ⇥ string {
 
         let _ kind ← em.atom(arg[3])
 
-        if ¬ ["text", "int", "int-list", "bytes"].contains(kind) then throw "unsupported CLI operand"
+        if ¬ ["text", "text-list", "int", "int-list", "bytes"].contains(kind) then throw "unsupported CLI operand"
 
         let _ is_rest ← when em.atom(arg[4]) ≡ "#true" then "True" else "False"
         let _ has_default ← ¬ hir.is_nil(em.tree, arg[7])

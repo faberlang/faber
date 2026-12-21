@@ -53,49 +53,57 @@ fn normalize_int_text(string raw) → string {
     if raw.length() ≡ 0 then return "0"
 
     mut string sign ← ""
-    mut int start ← 0
+    mut int index ← 0
+    mut list<string> digits ← []
+    mut bool started ← false
 
-    if raw[0] ≡ "+" then start ← 1
-    elif raw[0] ≡ "-" {
-        sign ← "-"
-        start ← 1
-    }
+    for from raw let c {
+        let string ch ← c ↦ string
 
-    mut int pos ← start
-
-    for range start ‥ raw.length() let i {
-        if raw[i] ≢ "0" {
-            pos ← i
-            break
+        if index ≡ 0 and ch ≡ "+" {
+            index ← index + 1
+            continue
         }
 
-        pos ← raw.length()
+        if index ≡ 0 and ch ≡ "-" {
+            sign ← "-"
+            index ← index + 1
+            continue
+        }
+
+        if started or ch ≢ "0" {
+            started ← true
+            digits.append(ch)
+        }
+
+        index ← index + 1
     }
 
-    if pos ≽ raw.length() then return "0"
+    if digits.length() ≡ 0 then return "0"
 
-    return sign + raw[pos ‥ raw.length()]
+    return sign + digits.join("")
 }
 
 fn hex_digit_value(string ch) → int {
-    let string lower ← "0123456789abcdef"
-    let string upper ← "0123456789ABCDEF"
+    let int code ← ascii_byte_of(ch)
 
-    for range 0 ‥ 16 let i {
-        if (lower[i] ↦ string) ≡ ch or (upper[i] ↦ string) ≡ ch then return i
-    }
+    if code ≽ 48 and code ≼ 57 then return code - 48
+
+    if code ≽ 97 and code ≼ 102 then return code - 87
+
+    if code ≽ 65 and code ≼ 70 then return code - 55
 
     return -1
 }
 
 fn hex_fixed(int value, int width) → string {
-    let string digits ← "0123456789abcdef"
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
     mut list<string> rev ← []
     mut int n ← value
 
     for range 0 ‥ width let ? {
         let int d ← n % 16
-        rev.append(digits[d] ↦ string)
+        rev.append(digits[d])
         n ← n / 16
     }
 
@@ -176,7 +184,15 @@ fn try_decode_unicode_escape(list<string> cs, int brace_index) → list<int> {
 
 fn printable_ascii(int cp) → string {
     let string table ← « !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~»
-    return table[cp - 32] ↦ string
+    mut int index ← 0
+
+    for from table let c {
+        if index + 32 ≡ cp then return c ↦ string
+
+        index ← index + 1
+    }
+
+    return ""
 }
 
 fn is_passthrough_escape(string ch) → bool {
