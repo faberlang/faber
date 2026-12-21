@@ -115,13 +115,127 @@ impl FnLowerer<'_> {
                 );
                 Ok(())
             }
+            LoweredValue::Physical {
+                addr: src_addr,
+                layout:
+                    PhysicalLayout {
+                        kind:
+                            AggregateLayoutKind::Option {
+                                payload: src_payload,
+                                payload_offset: src_off,
+                                ..
+                            },
+                        ..
+                    },
+                base_place: src_base,
+            } if !matches!(
+                *payload,
+                ValueRepr::Physical(PhysicalLayout {
+                    kind: AggregateLayoutKind::Option { .. },
+                    ..
+                })
+            ) =>
+            {
+                let tag = self.load_option_tag(&mut cursor.insts, src_addr);
+                let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                let present = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, zero);
+
+                let present_bb = self.alloc_block();
+                let absent_bb = self.alloc_block();
+                let done_bb = self.alloc_block();
+                let saved_vals = cursor.block_vals.clone();
+
+                let cur_bb = cursor.cur_bb_id;
+                let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+                let cur_insts = std::mem::take(&mut cursor.insts);
+                completed.push(Block {
+                    id: cur_bb,
+                    hint: BlockHint::Normal,
+                    params: cur_params,
+                    insts: cur_insts,
+                    term: Term::Branch {
+                        cond: present,
+                        then_bb: present_bb,
+                        then_args: vec![],
+                        else_bb: absent_bb,
+                        else_args: vec![],
+                    },
+                });
+
+                let mut present_cursor = BlockCursor {
+                    cur_bb_id: present_bb,
+                    cur_bb_params: vec![],
+                    insts: vec![],
+                    block_vals: saved_vals.clone(),
+                };
+                let inner = self.read_option_payload(
+                    src_addr,
+                    src_base,
+                    &src_payload,
+                    src_off,
+                    &mut present_cursor,
+                )?;
+                self.write_option_into_addr(
+                    dst_addr,
+                    dst_base,
+                    layout,
+                    inner,
+                    &mut present_cursor,
+                    completed,
+                )?;
+                completed.push(Block {
+                    id: present_cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: present_cursor.cur_bb_params,
+                    insts: present_cursor.insts,
+                    term: Term::Jump {
+                        target: done_bb,
+                        args: vec![],
+                    },
+                });
+
+                let mut absent_insts = Vec::new();
+                self.emit_mem_zero(&mut absent_insts, dst_addr, layout.size);
+                completed.push(Block {
+                    id: absent_bb,
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: absent_insts,
+                    term: Term::Jump {
+                        target: done_bb,
+                        args: vec![],
+                    },
+                });
+
+                cursor.cur_bb_id = done_bb;
+                cursor.cur_bb_params = vec![];
+                cursor.insts = vec![];
+                cursor.block_vals = saved_vals;
+                Ok(())
+            }
             LoweredValue::Nil => {
                 self.emit_mem_zero(&mut cursor.insts, dst_addr, layout.size);
                 Ok(())
             }
             other => {
+                // Convert NUL-terminated ASCII to length-prefixed Text before storing into an
+                // `Option<Text>` slot (`store_into_offset` requires exact handle kinds).
+                let coerced = if matches!(
+                    (&*payload, &other),
+                    (
+                        ValueRepr::Handle(HandleKind::Text),
+                        LoweredValue::Handle {
+                            kind: HandleKind::Ascii,
+                            ..
+                        },
+                    )
+                ) {
+                    self.coerce_to_repr(other, &payload, cursor, completed)?
+                } else {
+                    other
+                };
                 // Stage payload before writing tag if source and destination may share a base slot.
-                let staged = match other {
+                let staged = match coerced {
                     LoweredValue::Physical {
                         addr: src_addr,
                         layout: src_layout,

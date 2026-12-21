@@ -2118,6 +2118,16 @@ impl FnLowerer<'_> {
         )? {
             return Ok(res);
         }
+        if let Some(res) = self.try_lower_structural_eq(
+            base_op,
+            lhs_op,
+            rhs_op,
+            dst_info,
+            cursor,
+            completed_blocks,
+        )? {
+            return Ok(res);
+        }
         if let Some(res) =
             self.try_lower_handle_eq(base_op, lhs_op, rhs_op, dst_info, cursor, completed_blocks)?
         {
@@ -4297,6 +4307,7 @@ mod provider;
 mod ranged_int;
 mod runtime;
 mod scalar_math;
+mod structural_eq;
 mod text_windowing;
 mod valor_construct;
 mod wide;
@@ -4312,6 +4323,10 @@ mod parity_tests;
 #[cfg(test)]
 #[path = "store_trap_test.rs"]
 mod store_trap_tests;
+
+#[cfg(test)]
+#[path = "structural_eq_test.rs"]
+mod structural_eq_tests;
 
 #[cfg(test)]
 #[path = "valor_text_windowing_test.rs"]
