@@ -170,6 +170,15 @@ assert not (_shift(-1, 1025, True) < -(1 << 1025) - 1)
 assert _shift(1, 1025, True) == _shift(2, 1024, True)
 assert _shift(1, 1025, True) < _shift(3, 1024, True)
 assert _shift(-1, 1026, True) < _shift(-2, 1024, True)
+assert _shift(1, 65537, True) - _shift(1, 65537, True) == 0
+assert _shift(1, huge, True) - _shift(1, huge, True) == 0
+assert _shift(1, 65537, True) + _shift(-1, 65537, True) == 0
+assert _shift(2, 100000, True) - _shift(1, 100001, True) == 0
+assert _shift(_shift(3, 100000, True) - _shift(1, 100000, True), 100000, False) == 2
+assert _shift(1, 65537, True) + 0 == _shift(1, 65537, True)
+assert 0 + _shift(1, 65537, True) == _shift(1, 65537, True)
+assert _shift(1, 65537, True) - 0 == _shift(1, 65537, True)
+assert 0 - _shift(1, 65537, True) == _shift(-1, 65537, True)
 assert _shift(_divide(_shift(1, 1025, True), 2, operator.floordiv), 1024, False) == 1
 assert _divide(_shift(1, 1025, True), 1 << 1025, operator.floordiv) == 1
 assert _divide(_shift(1, 1025, True), 2, operator.mod) == 0

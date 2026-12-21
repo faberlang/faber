@@ -187,16 +187,40 @@ fn prelude() → string {
                     _trap('integer overflow')
                 return self.base << self.shift
 
+            def _combine(self, other, sign):
+                lo = min(self.shift, other.shift)
+                diff = abs(self.shift - other.shift)
+                if diff <= 65536:
+                    a = self.base << (self.shift - lo)
+                    b = other.base << (other.shift - lo)
+                    total = a + sign * b
+                    if total == 0:
+                        return 0
+                    return _Shifted(total, lo) if lo > 1024 else (total << lo)
+                return self._materialize() + sign * other._materialize()
+
             def __add__(self, other):
-                return self._materialize() + (other._materialize() if isinstance(other, _Shifted) else other)
+                if isinstance(other, _Shifted):
+                    return self._combine(other, 1)
+                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
+                    return self
+                return self._materialize() + other
 
             def __radd__(self, other):
+                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
+                    return self
                 return other + self._materialize()
 
             def __sub__(self, other):
-                return self._materialize() - (other._materialize() if isinstance(other, _Shifted) else other)
+                if isinstance(other, _Shifted):
+                    return self._combine(other, -1)
+                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
+                    return self
+                return self._materialize() - other
 
             def __rsub__(self, other):
+                if isinstance(other, int) and not isinstance(other, bool) and other == 0:
+                    return -self
                 return other - self._materialize()
 
             def __mul__(self, other):
