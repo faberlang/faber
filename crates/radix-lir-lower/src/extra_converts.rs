@@ -21,35 +21,38 @@
 //! 6. `Bytes / BoundedBytes <-> list<b8>`, `Bytes -> BoundedBytes` (exact width),
 //!    `BoundedBytes -> Bytes`, and little/big-endian scalar read/write
 //!    (`via le|be`) for 1/2/4/8-byte integers, bits, `f32`, and `f64`.
-//! 7. `Handle(Value)` (`valor`) extractions for `Scalar`, `Text`,
-//!    `BoundedString`, `Ascii`, `BoundedAscii`, `Map`, and `Ledger` without
-//!    `recovery` (or with `recovery_block`, error channels, or bounded checks).
-//!    (`RuntimeArray`, `Bytes`, and `BoxedStruct`/`Struct` extractions remain
-//!    declined because `runtime/clif/src/symbols.rs` does not yet export
-//!    `__faber_rt_v1_valor_get_{array,octeti,genus}_or`.)
+//! 7. `Handle(Value)` (`valor`) extractions for `Scalar`, `Float` (widening
+//!    boxed `int`), `Text`, `BoundedString`, `Ascii`, `BoundedAscii`, `Bytes`,
+//!    `RuntimeArray` (via `SYMBOL_VALOR_GET_ARRAY_OR`), `Map`/`Ledger` (with
+//!    element validation and `int -> float` widening), and `BoxedStruct`/`Struct`
+//!    (in `valor_struct.rs`).
+//! 8. `Int -> BoundedString{1} | BoundedAscii{1}` (`via code` and bare digit,
+//!    in `valor_struct.rs`).
 
 #[path = "utf_codec.rs"]
 mod utf_codec;
+#[path = "valor_struct.rs"]
+mod valor_struct;
 
 use crate::aggregate::LoweredValue;
 use crate::collections::{bool_info, i64_info};
 use crate::conversion_errors::{ConversionFailureSource, LABEL_FLOAT, LABEL_INT, LABEL_TEXT};
 use crate::layout::{
-    AggregateLayoutKind, HandleKind, ImportTable, PhysicalLayout, ValueRepr,
-    classify_repr_with_channels, peel_aliases, repr_abi_value_kind,
+    AggregateLayoutKind, HandleKind, ImportTable, PhysicalLayout, ValueRepr, peel_aliases,
 };
+use crate::numerics::{any_float_format, pack_float_format};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
 use radix_abi::{
-    SYMBOL_INF_PACK, SYMBOL_VALOR_GET_ASCII_OR, SYMBOL_VALOR_GET_OCTETI_OR, VALOR_CLASS_BIVALENS,
-    VALOR_CLASS_FRACTUS, VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA,
+    SYMBOL_INF_PACK, SYMBOL_VALOR_GET_ARRAY_OR, SYMBOL_VALOR_GET_ASCII_OR,
+    SYMBOL_VALOR_GET_OCTETI_OR, VALOR_CLASS_BIVALENS,
 };
 use radix_lir::{
     BitOp, Block, BlockHint, BlockId, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp,
     MemFlags, Op, Term, Ty, ValId,
 };
-use radix_mir::{MirConversion, MirOperand, MirPlace, MirType, MirValueId};
+use radix_mir::{MirConversion, MirOperand, MirPlace, MirValueId};
 use radix_runtime_contract::trap::text as trap_text;
-use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId};
+use radix_types::{FloatFormat, IndexExpr, NumericWidth, Primitive, Type, TypeId};
 use std::collections::HashMap;
 
 const LABEL_VALUE: &str = "valor";
@@ -84,6 +87,15 @@ impl ImportTable {
     pub(crate) fn value_get_octeti_or(&mut self) -> ImportId {
         self.intern(
             SYMBOL_VALOR_GET_OCTETI_OR,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    /// `__faber_rt_v1_valor_get_array_or(arena, val, fallback) -> *mut RtArray`.
+    pub(crate) fn value_get_array_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_GET_ARRAY_OR,
             vec![Ty::Ptr, Ty::Ptr],
             vec![Ty::Ptr],
         )
@@ -232,11 +244,12 @@ impl FnLowerer<'_> {
         };
         if self.xconv_bits(dest, conv, arg, src_r, dst_r, cur, comp)?
             || self.xconv_text_bool(dest, conv, arg, src_r, dst_r, cur, comp)?
+            || self.xconv_int_to_char(dest, conv, arg, dst_ty, src_r, dst_r, cur, comp)?
             || self.xconv_pack_ascii(dest, conv, arg, src_ty, dst_ty, src_r, cur, comp)?
             || self.xconv_text_bits_list(dest, conv, arg, src_r, dst_r, cur, comp)?
             || self.xconv_bounded_array(dest, conv, arg, src_r, dst_r, cur, comp)?
             || self.xconv_bytes_endian(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
-            || self.xconv_valor(dest, conv, arg, dst_ty, src_r, dst_r, cur, comp)?
+            || self.xconv_valor(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
         {
             return Ok(true);
         }
@@ -602,17 +615,17 @@ impl FnLowerer<'_> {
         if !bf && !bi {
             return Ok(false);
         }
+        if bf
+            && !matches!(
+                (s.ty, d.ty),
+                (Ty::I32, Ty::F32) | (Ty::F32, Ty::I32) | (Ty::I64, Ty::F64) | (Ty::F64, Ty::I64)
+            )
+        {
+            return Ok(false);
+        }
         let (src, _) = self.lower_scalar_operand(arg, cur, comp, Some(*s))?;
         let out = if bf {
-            match (s.ty, d.ty) {
-                (Ty::I32, Ty::F32)
-                | (Ty::F32, Ty::I32)
-                | (Ty::I64, Ty::F64)
-                | (Ty::F64, Ty::I64) => {
-                    self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, src, d.ty)
-                }
-                _ => return Ok(false),
-            }
+            self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, src, d.ty)
         } else {
             self.canonicalize(&mut cur.insts, src, *d)
         };
@@ -1059,7 +1072,7 @@ impl FnLowerer<'_> {
             if let Some(cap) = dst_cap {
                 let ptr = self.expect_handle_ptr(arg, src_r, cur, comp)?;
                 let len = self.load_i64(&mut cur.insts, ptr);
-                let bad = self.cmp_i(&mut cur.insts, CmpOp::Ne, len, cap);
+                let bad = self.cmp_i(&mut cur.insts, CmpOp::UGt, len, cap);
                 let f = xf_msg(LABEL_BYTES, LABEL_BYTES, trap_text::BYTES_TO_BOUNDED_FAILED);
                 self.xconv_branch(bad, dest, conv, dst_r, f, cur, comp, |_, _, _| {
                     Ok(LoweredValue::Handle {
@@ -1118,7 +1131,7 @@ impl FnLowerer<'_> {
             let len_imp = self.imports.array_length();
             let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[handle], Ty::I64);
             if let Some(cap) = dst_cap {
-                let bad = self.cmp_i(&mut cur.insts, CmpOp::Ne, len, cap);
+                let bad = self.cmp_i(&mut cur.insts, CmpOp::UGt, len, cap);
                 let f = xf_msg(LABEL_BYTES, LABEL_BYTES, trap_text::BYTES_TO_BOUNDED_FAILED);
                 self.xconv_branch(bad, dest, conv, dst_r, f, cur, comp, |this, c, cp| {
                     let ptr = this.copy_list_to_bytes(handle, len, c, cp)?;
@@ -1148,8 +1161,9 @@ impl FnLowerer<'_> {
             && let wb = u32::from(di.bit_width / 8)
             && let Some(endian) = self.resolve_endian(conv, wb)
         {
-            return self
-                .xconv_endian_read(dest, conv, arg, src_r, dst_r, di, wb, endian, cur, comp);
+            return self.xconv_endian_read(
+                dest, conv, arg, dst_ty, src_r, dst_r, di, wb, endian, cur, comp,
+            );
         }
         // Endian scalar write
         if let ValueRepr::Scalar(si) = *src_r
@@ -1158,7 +1172,8 @@ impl FnLowerer<'_> {
             && let wb = u32::from(si.bit_width / 8)
             && let Some(endian) = self.resolve_endian(conv, wb)
         {
-            return self.xconv_endian_write(dest, arg, dst_r, dst_cap, si, wb, endian, cur, comp);
+            return self
+                .xconv_endian_write(dest, arg, src_ty, dst_r, dst_cap, si, wb, endian, cur, comp);
         }
         Ok(false)
     }
@@ -1169,6 +1184,7 @@ impl FnLowerer<'_> {
         dest: &Option<MirPlace>,
         conv: &MirConversion,
         arg: &MirOperand,
+        dst_ty: TypeId,
         src_r: &ValueRepr,
         dst_r: &ValueRepr,
         di: ScalarInfo,
@@ -1177,6 +1193,14 @@ impl FnLowerer<'_> {
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
+        let half_fmt = if di.ty == Ty::F64 && di.bit_width == 16 {
+            let Some(fmt) = any_float_format(self.types, dst_ty) else {
+                return Ok(false);
+            };
+            Some(fmt)
+        } else {
+            None
+        };
         let kind = match src_r {
             ValueRepr::Handle(HandleKind::Bytes) => 0u8,
             ValueRepr::RuntimeArray(i) if is_b8_like(i.elem.as_ref()) => 1u8,
@@ -1255,7 +1279,21 @@ impl FnLowerer<'_> {
                     let v32 = this.emit_convert(&mut c.insts, ConvertOp::Trunc, acc, Ty::I32);
                     this.emit_convert(&mut c.insts, ConvertOp::Bitcast, v32, Ty::F32)
                 }
-                Ty::F64 => this.emit_convert(&mut c.insts, ConvertOp::Bitcast, acc, Ty::F64),
+                Ty::F64 => {
+                    if let Some(fmt) = half_fmt {
+                        if fmt == FloatFormat::F16 {
+                            let imp = this.imports.f16_from_bits();
+                            this.call_rt_import_val(&mut c.insts, imp, &[acc], Ty::F64)
+                        } else {
+                            let pf = this
+                                .emit_const(&mut c.insts, Constant::I32(pack_float_format(fmt)));
+                            let imp = this.imports.param_float_from_bits();
+                            this.call_rt_import_val(&mut c.insts, imp, &[acc, pf], Ty::F64)
+                        }
+                    } else {
+                        this.emit_convert(&mut c.insts, ConvertOp::Bitcast, acc, Ty::F64)
+                    }
+                }
                 Ty::I64 => acc,
                 t => {
                     let tr = this.emit_convert(&mut c.insts, ConvertOp::Trunc, acc, t);
@@ -1272,6 +1310,7 @@ impl FnLowerer<'_> {
         &mut self,
         dest: &Option<MirPlace>,
         arg: &MirOperand,
+        src_ty: TypeId,
         dst_r: &ValueRepr,
         dst_cap: Option<i64>,
         si: ScalarInfo,
@@ -1280,6 +1319,14 @@ impl FnLowerer<'_> {
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
+        let half_fmt = if si.ty == Ty::F64 && si.bit_width == 16 {
+            let Some(fmt) = any_float_format(self.types, src_ty) else {
+                return Ok(false);
+            };
+            Some(fmt)
+        } else {
+            None
+        };
         let ok = match dst_r {
             ValueRepr::Handle(HandleKind::Bytes) => dst_cap.is_none_or(|c| c == i64::from(wb)),
             ValueRepr::RuntimeArray(i) => is_b8_like(i.elem.as_ref()),
@@ -1298,7 +1345,21 @@ impl FnLowerer<'_> {
                 let v32 = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, src, Ty::I32);
                 self.emit_convert(&mut cur.insts, ConvertOp::ZExt, v32, Ty::I64)
             }
-            Ty::F64 => self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, src, Ty::I64),
+            Ty::F64 => {
+                if let Some(fmt) = half_fmt {
+                    if fmt == FloatFormat::F16 {
+                        let imp = self.imports.f16_to_bits();
+                        self.call_rt_import_val(&mut cur.insts, imp, &[src], Ty::I64)
+                    } else {
+                        let pf =
+                            self.emit_const(&mut cur.insts, Constant::I32(pack_float_format(fmt)));
+                        let imp = self.imports.param_float_to_bits();
+                        self.call_rt_import_val(&mut cur.insts, imp, &[src, pf], Ty::I64)
+                    }
+                } else {
+                    self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, src, Ty::I64)
+                }
+            }
             Ty::I64 => src,
             _ => self.emit_convert(&mut cur.insts, ConvertOp::ZExt, src, Ty::I64),
         };
@@ -1380,6 +1441,7 @@ impl FnLowerer<'_> {
         dest: &Option<MirPlace>,
         conv: &MirConversion,
         arg: &MirOperand,
+        src_ty: TypeId,
         dst_ty: TypeId,
         src_r: &ValueRepr,
         dst_r: &ValueRepr,
@@ -1389,27 +1451,10 @@ impl FnLowerer<'_> {
         if !matches!(src_r, ValueRepr::Handle(HandleKind::Value)) {
             return Ok(false);
         }
+        if !self.can_handle_valor_dst(conv, dst_ty, dst_r) {
+            return Ok(false);
+        }
         let (b_str, b_asc) = self.literal_cap(dst_ty);
-        // Decline ranged/policy scalars so bounds and float policy checks are never skipped.
-        if matches!(dst_r, ValueRepr::Scalar(_))
-            && matches!(
-                self.types.get(dst_ty),
-                Type::RangedInt { .. } | Type::RangedFloat { .. } | Type::PolicyFloat(..)
-            )
-        {
-            return Ok(false);
-        }
-        if conv.recovery.is_some()
-            && conv.recovery_block.is_none()
-            && b_str.is_none()
-            && b_asc.is_none()
-            && !matches!(
-                dst_r,
-                ValueRepr::Handle(HandleKind::Ascii | HandleKind::Bytes | HandleKind::Ledger)
-            )
-        {
-            return Ok(false);
-        }
         let vp = self.expect_handle_ptr(arg, src_r, cur, comp)?;
         match dst_r {
             ValueRepr::Scalar(di) if di.policy == ScalarPolicy::Bool => {
@@ -1436,66 +1481,11 @@ impl FnLowerer<'_> {
             ValueRepr::Scalar(di)
                 if di.policy == ScalarPolicy::Float && matches!(di.ty, Ty::F32 | Ty::F64) =>
             {
-                let bad = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_FRACTUS);
-                let di = *di;
-                self.xconv_branch(
-                    bad,
-                    dest,
-                    conv,
-                    dst_r,
-                    xf(LABEL_VALUE, LABEL_FLOAT),
-                    cur,
-                    comp,
-                    |this, c, cp| {
-                        let imp = this.imports.value_get_f64_or();
-                        let z = this.emit_const(&mut c.insts, Constant::F64(0.0));
-                        let f = this.call_rt_import_val(&mut c.insts, imp, &[vp, z], Ty::F64);
-                        let fi = ScalarInfo {
-                            ty: Ty::F64,
-                            policy: ScalarPolicy::Float,
-                            bit_width: 64,
-                        };
-                        Ok(LoweredValue::Scalar(
-                            this.finish_scalar_to_dst(c, cp, f, fi, di),
-                            di,
-                        ))
-                    },
-                )?;
-                Ok(true)
+                self.xconv_valor_float(vp, *di, dest, conv, dst_r, cur, comp)
             }
-            ValueRepr::Scalar(di)
-                if di.ty != Ty::I128
-                    && !((di.is_unsigned() || di.is_raw_bits()) && di.bit_width >= 64) =>
-            {
-                let not_num = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_NUMERUS);
-                let imp = self.imports.value_get_i64_or();
-                let (s0, s1) = (
-                    self.emit_const(&mut cur.insts, Constant::I64(0)),
-                    self.emit_const(&mut cur.insts, Constant::I64(1)),
-                );
-                let r0 = self.call_rt_import_val(&mut cur.insts, imp, &[vp, s0], Ty::I64);
-                let r1 = self.call_rt_import_val(&mut cur.insts, imp, &[vp, s1], Ty::I64);
-                let missed = self.emit_cmp(&mut cur.insts, CmpOp::Ne, r0, r1);
-                let mut bad = self.or_i8(&mut cur.insts, not_num, missed);
+            ValueRepr::Scalar(di) => {
+                let (r0, bad) = self.extract_valor_int(vp, *di, cur, comp);
                 let di = *di;
-                if let Some((lo, hi)) = di.int_range()
-                    && (di.bit_width < 64 || di.is_unsigned())
-                {
-                    let bl = self.cmp_i(
-                        &mut cur.insts,
-                        CmpOp::SLt,
-                        r0,
-                        i64::try_from(lo).unwrap_or(i64::MIN),
-                    );
-                    let ab = self.cmp_i(
-                        &mut cur.insts,
-                        CmpOp::SGt,
-                        r0,
-                        i64::try_from(hi).unwrap_or(i64::MAX),
-                    );
-                    let oob = self.or_i8(&mut cur.insts, bl, ab);
-                    bad = self.or_i8(&mut cur.insts, bad, oob);
-                }
                 self.xconv_branch(
                     bad,
                     dest,
@@ -1597,56 +1587,16 @@ impl FnLowerer<'_> {
                 Ok(true)
             }
             ValueRepr::Handle(kind @ (HandleKind::Map | HandleKind::Ledger)) => {
-                let kind = *kind;
-                let (key_ty, val_ty, is_ledger) = match self.types.get(dst_ty) {
-                    Type::Map(k, v) => (*k, *v, false),
-                    Type::Ledger(k, v) => (*k, *v, true),
-                    _ => return Ok(false),
-                };
-                let k_repr = classify_repr_with_channels(
-                    self.mir_ctx,
-                    MirType::semantic(key_ty),
-                    &self.name,
-                    self.channel_handles,
-                )?;
-                let v_repr = classify_repr_with_channels(
-                    self.mir_ctx,
-                    MirType::semantic(val_ty),
-                    &self.name,
-                    self.channel_handles,
-                )?;
-                let (kk, vk) = (
-                    i32::try_from(repr_abi_value_kind(&k_repr)).unwrap_or(0),
-                    i32::try_from(repr_abi_value_kind(&v_repr)).unwrap_or(0),
-                );
-                // Check tag first, then pass a typed empty fallback map to `valor_get_map_or`
-                // so `map<K, value>` triggers `TAG_OPT` normalization per `#1161`.
-                let bad = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_TABULA);
-                self.xconv_branch(
-                    bad,
-                    dest,
-                    conv,
-                    dst_r,
-                    xf(LABEL_VALUE, LABEL_MAP),
-                    cur,
-                    comp,
-                    |this, c, _| {
-                        let kk_v = this.emit_const(&mut c.insts, Constant::I32(kk));
-                        let vk_v = this.emit_const(&mut c.insts, Constant::I32(vk));
-                        let new_imp = if is_ledger {
-                            this.imports.ledger_new()
-                        } else {
-                            this.imports.map_new()
-                        };
-                        let fb =
-                            this.call_rt_import_val(&mut c.insts, new_imp, &[kk_v, vk_v], Ty::Ptr);
-                        let get_imp = this.imports.value_get_map_or();
-                        let mp = this.call_rt_import_val(&mut c.insts, get_imp, &[vp, fb], Ty::Ptr);
-                        Ok(LoweredValue::Handle { ptr: mp, kind })
-                    },
-                )?;
-                Ok(true)
+                self.xconv_valor_map(vp, *kind, dest, conv, dst_ty, dst_r, cur, comp)
             }
+            ValueRepr::RuntimeArray(_) => {
+                self.xconv_valor_array(vp, dest, conv, dst_ty, dst_r, cur, comp)
+            }
+            ValueRepr::Handle(HandleKind::BoxedStruct(_))
+            | ValueRepr::Physical(PhysicalLayout {
+                kind: AggregateLayoutKind::Struct { .. },
+                ..
+            }) => self.xconv_valor_struct(vp, dest, conv, src_ty, dst_ty, dst_r, cur, comp),
             _ => Ok(false),
         }
     }
@@ -1690,7 +1640,12 @@ impl FnLowerer<'_> {
                 )
             }
         };
-        let bad = self.cmp_i(&mut c.insts, CmpOp::Ne, len, cap);
+        let cmp_op = if kind == HandleKind::Bytes {
+            CmpOp::UGt
+        } else {
+            CmpOp::Ne
+        };
+        let bad = self.cmp_i(&mut c.insts, cmp_op, len, cap);
         let saved = c.block_vals.clone();
         if let Some(rec_bb) = conv.recovery_block {
             let (tgt, ok_b) = (self.resolve_block(rec_bb)?, self.alloc_block());

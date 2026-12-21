@@ -230,7 +230,30 @@ fn array_lift_list_list_and_scalar_broadcasts_lower_and_check_lengths() {
         assert!(has_import(&lir, "__faber_rt_v1_array_new"));
         assert!(has_import(&lir, "__faber_rt_v1_array_get"));
         assert!(has_import(&lir, "__faber_rt_v1_array_push"));
-        assert!(has_import(&lir, "__faber_rt_v1_bounded_range_trap"));
+        assert!(has_import(&lir, "__faber_rt_v1_trap"));
+        assert!(!has_import(&lir, "__faber_rt_v1_bounded_range_trap"));
+        assert!(has_data_str(
+            &lir,
+            radix_runtime_contract::trap::text::list_lift_length_mismatch(match op {
+                MirCollectionOp::ArrayAdd => "add",
+                MirCollectionOp::ArraySub => "sub",
+                MirCollectionOp::ArrayMul => "mul",
+                MirCollectionOp::ArrayDiv => "div",
+                MirCollectionOp::ArrayMod => "mod",
+                MirCollectionOp::ArrayTrueDiv => "true div",
+                MirCollectionOp::ArrayLt => "lt",
+                MirCollectionOp::ArrayGt => "gt",
+                MirCollectionOp::ArrayLtEq => "lt-eq",
+                MirCollectionOp::ArrayGtEq => "gt-eq",
+                MirCollectionOp::ArrayValueEq => "value-eq",
+                MirCollectionOp::ArrayValueNotEq => "value-not-eq",
+                MirCollectionOp::ArrayAnd => "and",
+                MirCollectionOp::ArrayOr => "or",
+                MirCollectionOp::ArrayNot => "not",
+                _ => "neg",
+            })
+            .as_str()
+        ));
         if matches!(op, MirCollectionOp::ArrayMod) {
             assert!(has_import(&lir, "__faber_rt_v1_float_rem"));
         }
@@ -274,6 +297,7 @@ fn array_lift_list_list_and_scalar_broadcasts_lower_and_check_lengths() {
         assert!(has_import(&lir, "__faber_rt_v1_array_new"));
         assert!(has_import(&lir, "__faber_rt_v1_array_push"));
         // Single-list broadcast does not emit a length-mismatch trap.
+        assert!(!has_import(&lir, "__faber_rt_v1_trap"));
         assert!(!has_import(&lir, "__faber_rt_v1_bounded_range_trap"));
     }
 
@@ -346,7 +370,8 @@ fn array_lift_decimal_and_bounded_array_lower() {
         );
         let lir = make_lir(types, f);
         assert!(has_import(&lir, "__faber_rt_v1_dec_binary"));
-        assert!(has_import(&lir, "__faber_rt_v1_bounded_range_trap"));
+        assert!(has_import(&lir, "__faber_rt_v1_trap"));
+        assert!(!has_import(&lir, "__faber_rt_v1_bounded_range_trap"));
     }
 
     // BoundedArray list + list -> BoundedArray.
@@ -378,7 +403,8 @@ fn array_lift_decimal_and_bounded_array_lower() {
             Some(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
         );
         let lir = make_lir(types, f);
-        assert!(has_import(&lir, "__faber_rt_v1_bounded_range_trap"));
+        assert!(has_import(&lir, "__faber_rt_v1_trap"));
+        assert!(!has_import(&lir, "__faber_rt_v1_bounded_range_trap"));
         assert!(all_terms(&lir).any(|t| matches!(
             t,
             Term::Trap {
@@ -937,6 +963,208 @@ fn bounded_text_and_ascii_exact_length_execution_oracle() {
             outcome,
             Outcome::Returned(vec![Scalar::I8(1)]),
             "case is_ascii={is_ascii}, input={input_lit}, expected={expected_lit}"
+        );
+    }
+}
+
+#[test]
+fn array_lift_length_mismatch_traps_program_logic_and_u8_sum_formats_element_store_overflow() {
+    use radix_abi::{
+        SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH, SYMBOL_TRAP,
+        SYMBOL_TRAP_STORE, TRAP_KIND_PROGRAM_LOGIC,
+    };
+    use radix_lir::semantics::Scalar;
+    use radix_lir::sexp;
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+    use radix_types::NumericWidth;
+
+    struct LiftTrapHost {
+        arrays: Vec<Vec<i64>>,
+        traps: Vec<(String, i32)>,
+        store_traps: Vec<(i64, String, i8)>,
+    }
+
+    impl LiftTrapHost {
+        fn read_len_prefixed(mem: &OracleMemory, ptr: u64) -> String {
+            let len_bytes = mem.read(ptr, 8).expect("read len");
+            let len =
+                usize::try_from(i64::from_le_bytes(len_bytes.try_into().unwrap())).expect("len");
+            let buf = mem.read(ptr + 8, len).expect("read str");
+            String::from_utf8(buf.to_vec()).expect("utf8")
+        }
+
+        fn read_raw(mem: &OracleMemory, ptr: u64, len: i64) -> String {
+            let buf = mem
+                .read(ptr, usize::try_from(len).expect("len"))
+                .expect("read raw");
+            String::from_utf8(buf.to_vec()).expect("utf8")
+        }
+    }
+
+    impl RuntimeHost for LiftTrapHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            match import.name.as_str() {
+                SYMBOL_ARRAY_NEW => {
+                    let id = self.arrays.len() + 1;
+                    self.arrays.push(Vec::new());
+                    Ok(Some(Scalar::Ptr(id as u64)))
+                }
+                SYMBOL_ARRAY_LENGTH => {
+                    let Scalar::Ptr(id) = args[1] else {
+                        panic!("bad array ptr: {args:?}");
+                    };
+                    let len = self.arrays[(id - 1) as usize].len() as i64;
+                    Ok(Some(Scalar::I64(len)))
+                }
+                SYMBOL_ARRAY_GET => {
+                    let (Scalar::Ptr(id), Scalar::I64(idx)) = (args[1], args[2]) else {
+                        panic!("bad array_get args: {args:?}");
+                    };
+                    let val = self.arrays[(id - 1) as usize][idx as usize];
+                    Ok(Some(Scalar::I64(val)))
+                }
+                SYMBOL_ARRAY_PUSH => {
+                    let (Scalar::Ptr(id), Scalar::I64(val)) = (args[1], args[2]) else {
+                        panic!("bad array_push args: {args:?}");
+                    };
+                    self.arrays[(id - 1) as usize].push(val);
+                    Ok(Some(Scalar::Ptr(id)))
+                }
+                SYMBOL_TRAP => {
+                    let (Scalar::Ptr(ptr), Scalar::I32(kind)) = (args[1], args[2]) else {
+                        panic!("bad trap args: {args:?}");
+                    };
+                    self.traps.push((Self::read_len_prefixed(mem, ptr), kind));
+                    Err(TrapKind::ProgramLogic)
+                }
+                SYMBOL_TRAP_STORE => {
+                    let (Scalar::I64(val), Scalar::Ptr(ptr), Scalar::I64(len), Scalar::I8(uns)) =
+                        (args[1], args[2], args[3], args[4])
+                    else {
+                        panic!("bad trap_store args: {args:?}");
+                    };
+                    self.store_traps
+                        .push((val, Self::read_raw(mem, ptr, len), uns));
+                    Err(TrapKind::StoreOverflow)
+                }
+                other => panic!("unexpected import {other}"),
+            }
+        }
+    }
+
+    // 1. Length mismatch traps with TRAP_KIND_PROGRAM_LOGIC (exit 70), not bounded_range_trap (exit 65).
+    {
+        let mut types = TypeTable::new();
+        let int_id = types.intern(Type::Primitive(Primitive::Int));
+        let list_ty = MirType::semantic(types.intern(Type::Array(int_id)));
+        let f = make_fn(
+            vec![param(0, list_ty), param(1, list_ty)],
+            vec![
+                local(0, list_ty, false),
+                local(1, list_ty, false),
+                local(2, list_ty, false),
+            ],
+            list_ty,
+            vec![collection_call(
+                Some(2),
+                MirCollectionOp::ArrayAdd,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                list_ty,
+            )],
+            Some(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+        );
+        let lir = make_lir(types, f);
+        let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode");
+        let checked = validate(&decoded).expect("validate");
+        let mut host = LiftTrapHost {
+            arrays: vec![vec![1, 2], vec![1]],
+            traps: vec![],
+            store_traps: vec![],
+        };
+        let out = run(
+            &checked,
+            decoded.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(1), Scalar::Ptr(2)],
+            &mut host,
+        )
+        .expect("run");
+        assert_eq!(
+            out,
+            Outcome::Trapped {
+                kind: TrapKind::ProgramLogic,
+                site: 0,
+            }
+        );
+        assert_eq!(
+            host.traps,
+            vec![(
+                "list add length mismatch".to_owned(),
+                TRAP_KIND_PROGRAM_LOGIC
+            )]
+        );
+    }
+
+    // 2. `lista<u8> [200, 100, 50] + [100, 100, 100]` traps `300 does not fit in `u8` (collection element) (integer overflow)`.
+    {
+        let mut types = TypeTable::new();
+        let u8_id = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8));
+        let list_ty = MirType::semantic(types.intern(Type::Array(u8_id)));
+        let f = make_fn(
+            vec![param(0, list_ty), param(1, list_ty)],
+            vec![
+                local(0, list_ty, false),
+                local(1, list_ty, false),
+                local(2, list_ty, false),
+            ],
+            list_ty,
+            vec![collection_call(
+                Some(2),
+                MirCollectionOp::ArrayAdd,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                list_ty,
+            )],
+            Some(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+        );
+        let lir = make_lir(types, f);
+        let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode");
+        let checked = validate(&decoded).expect("validate");
+        let mut host = LiftTrapHost {
+            arrays: vec![vec![200, 100, 50], vec![100, 100, 100]],
+            traps: vec![],
+            store_traps: vec![],
+        };
+        let out = run(
+            &checked,
+            decoded.functions[0].id,
+            &[Scalar::Ptr(0), Scalar::Ptr(1), Scalar::Ptr(2)],
+            &mut host,
+        )
+        .expect("run");
+        assert_eq!(
+            out,
+            Outcome::Trapped {
+                kind: TrapKind::StoreOverflow,
+                site: 0,
+            }
+        );
+        assert_eq!(
+            host.store_traps,
+            vec![(
+                300,
+                " does not fit in `u8` (collection element) (integer overflow)".to_owned(),
+                1
+            )]
         );
     }
 }

@@ -4,12 +4,201 @@ use super::{
     Block, BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarOverflowTrap, ScalarPolicy,
     emit::rounding_from_params, refuse,
 };
-use crate::layout::peel_aliases;
+use crate::aggregate::LoweredValue;
+use crate::closures::{SlotKey, SpecialSlots};
+use crate::layout::{ImportTable, ValueRepr, peel_aliases};
+use radix_abi::{SYMBOL_FLOAT_STORE_MESSAGE, TRAP_KIND_PROGRAM_LOGIC};
 use radix_lir::{
-    BitOp, BlockHint, CmpOp, Constant, ConvertOp, Inst, IntBinOp, IntOvfOp, Op, Term, TrapKind, Ty,
-    ValId,
+    BitOp, BlockHint, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp, IntOvfOp, Op, Term,
+    TrapKind, Ty, ValId,
 };
-use radix_types::{IntPolicy, Type, TypeId};
+use radix_mir::{
+    MirBinOp, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirStatementKind, MirTempId,
+    MirUnOp, MirValidationContext, MirValueKind,
+};
+use radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
+use radix_types::{FloatPolicy, IntPolicy, NumericWidth, Primitive, Type, TypeId};
+use std::collections::{HashMap, HashSet};
+
+impl ImportTable {
+    /// `__faber_rt_v1_float_store_message(arena, value: f64, suffix: ptr, length: i64, narrow: i8) -> ptr`.
+    pub(crate) fn float_store_message(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_FLOAT_STORE_MESSAGE,
+            vec![Ty::F64, Ty::Ptr, Ty::I64, Ty::I8],
+            vec![Ty::Ptr],
+        )
+    }
+}
+
+/// Extend `wide_exact_slots` with `Primitive::Int` accumulator slots (e.g. from integer
+/// range reductions) whose values flow into a `ModularWord`, `SaturatingWord`, or `RangedInt`
+/// conversion so intermediates within `[i64::MIN, u64::MAX]` reach the destination store policy.
+pub(crate) fn extend_wide_exact_slots(
+    func: &MirFunction,
+    mir_ctx: &MirValidationContext<'_>,
+    special_slots: &SpecialSlots,
+    fused_temps: &HashSet<MirTempId>,
+    wide_exact_slots: &mut HashSet<SlotKey>,
+) {
+    let is_exact_int = |ty_id: TypeId| {
+        let resolved = peel_aliases(mir_ctx, ty_id).unwrap_or(ty_id);
+        matches!(mir_ctx.types.get(resolved), Type::Primitive(Primitive::Int))
+    };
+    let is_policy_int = |ty_id: TypeId| {
+        let resolved = peel_aliases(mir_ctx, ty_id).unwrap_or(ty_id);
+        matches!(
+            mir_ctx.types.get(resolved),
+            Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. }
+        )
+    };
+    let slot_of_op = |op: &MirOperand| match op {
+        MirOperand::Temp(id) => Some(SlotKey::Temp(*id)),
+        MirOperand::Place(place) if place.projections.is_empty() => {
+            Some(SlotKey::from_base(&place.base))
+        }
+        _ => None,
+    };
+    let param_locals: HashSet<_> = func.params.iter().map(|p| p.local).collect();
+    let mut eligible = HashSet::new();
+    for local in &func.locals {
+        if !param_locals.contains(&local.id)
+            && special_slots.get_local(local.id).is_none()
+            && is_exact_int(local.ty.semantic_id())
+        {
+            eligible.insert(SlotKey::Local(local.id));
+        }
+    }
+    for temp in &func.temps {
+        if !fused_temps.contains(&temp.id)
+            && special_slots.get_temp(temp.id).is_none()
+            && is_exact_int(temp.ty.semantic_id())
+        {
+            eligible.insert(SlotKey::Temp(temp.id));
+        }
+    }
+    if eligible.is_empty() {
+        return;
+    }
+
+    // Track backward dataflow from `Convert(_, policy_int)` back through copies and `Add`/`Sub`/`Mul`.
+    let mut edges: HashMap<SlotKey, Vec<SlotKey>> = HashMap::new();
+    let mut seeded = HashSet::new();
+    let mut disqualified = HashSet::new();
+    for block in &func.blocks {
+        for stmt in &block.statements {
+            match &stmt.kind {
+                MirStatementKind::Assign { place, value } if place.projections.is_empty() => {
+                    let dst = SlotKey::from_base(&place.base);
+                    if !eligible.contains(&dst) {
+                        continue;
+                    }
+                    let ok = match &value.kind {
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(_))) => true,
+                        MirValueKind::Operand(op) => {
+                            if let Some(src) = slot_of_op(op) {
+                                edges.entry(dst).or_default().push(src);
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        MirValueKind::Binary { op, lhs, rhs }
+                            if matches!(
+                                op.without_word_route(),
+                                MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul
+                            ) =>
+                        {
+                            for side in [lhs, rhs] {
+                                if let Some(src) = slot_of_op(side) {
+                                    edges.entry(dst).or_default().push(src);
+                                }
+                            }
+                            true
+                        }
+                        MirValueKind::Unary {
+                            op: MirUnOp::Neg,
+                            operand,
+                        } => {
+                            if let Some(src) = slot_of_op(operand) {
+                                edges.entry(dst).or_default().push(src);
+                            }
+                            true
+                        }
+                        _ => false,
+                    };
+                    if !ok {
+                        disqualified.insert(dst);
+                    }
+                }
+                MirStatementKind::RuntimeCall { call, .. } => {
+                    if let MirIntrinsic::Convert(conv) = &call.intrinsic
+                        && is_policy_int(conv.target_ty.semantic_id())
+                        && let Some(arg) = call.args.first()
+                        && let Some(src) = slot_of_op(arg)
+                        && eligible.contains(&src)
+                    {
+                        seeded.insert(src);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Only promote slots that participate in an arithmetic cycle/self-update (like a reduction
+    // accumulator) or feed from one, so ordinary straight-line `int` slots stay 64-bit.
+    let mut reach = HashSet::new();
+    let mut stack: Vec<_> = seeded.into_iter().collect();
+    while let Some(node) = stack.pop() {
+        if disqualified.contains(&node) || !reach.insert(node) {
+            continue;
+        }
+        if let Some(srcs) = edges.get(&node) {
+            for &src in srcs {
+                if eligible.contains(&src) && !disqualified.contains(&src) {
+                    stack.push(src);
+                }
+            }
+        }
+    }
+    let mut has_self_or_cycle = HashSet::new();
+    for &node in &reach {
+        let mut seen = HashSet::new();
+        let mut work: Vec<_> = edges.get(&node).into_iter().flatten().copied().collect();
+        while let Some(cur) = work.pop() {
+            if cur == node {
+                has_self_or_cycle.insert(node);
+                break;
+            }
+            if seen.insert(cur)
+                && let Some(srcs) = edges.get(&cur)
+            {
+                work.extend(srcs.iter().copied());
+            }
+        }
+    }
+    if has_self_or_cycle.is_empty() {
+        return;
+    }
+    // Forward closure: promote cyclic accumulators and anything in `reach` fed by them.
+    let mut promote = has_self_or_cycle;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &node in &reach {
+            if !promote.contains(&node)
+                && edges
+                    .get(&node)
+                    .is_some_and(|srcs| srcs.iter().any(|s| promote.contains(s)))
+            {
+                promote.insert(node);
+                changed = true;
+            }
+        }
+    }
+    wide_exact_slots.extend(promote);
+}
 
 const MIN_I128_F: f64 = -170_141_183_460_469_231_731_687_303_715_884_105_728.0;
 const MAX_I128_EXCL_F: f64 = 170_141_183_460_469_231_731_687_303_715_884_105_728.0;
@@ -622,9 +811,124 @@ impl FnLowerer<'_> {
         self.emit_i128_bin(insts, IntBinOp::Add, rem, lo_c)
     }
 
+    /// Intercept two special integer binop cases without bloating `lib.rs`:
+    /// 1. `wrapping<W, lo..hi>` `Add`/`Sub`/`Mul`: compute in signed/wide `Ty::I128`
+    ///    and reduce via [`Self::wrap_ranged_int_i128`] BEFORE truncating to `dst_info.ty`,
+    ///    so `0 - 1` on `wrapping<u32, 0‥3>` yields `2` rather than `u32::MAX % 3 == 0`.
+    /// 2. Promoted `Primitive::Int` (`dst_info.ty == Ty::I128`) `Add`/`Sub`/`Mul`: enforce
+    ///    the exact-integer interval `[i64::MIN, u64::MAX]` with `NUMERUS_OVERFLOW`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_lower_ranged_or_exact_binop(
+        &mut self,
+        op: MirBinOp,
+        lhs_op: &MirOperand,
+        rhs_op: &MirOperand,
+        value_ty: radix_mir::MirType,
+        dst_info: ScalarInfo,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<Option<(ValId, ScalarInfo)>, LowerError> {
+        let base_op = op.without_word_route();
+        if !matches!(base_op, MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul) {
+            return Ok(None);
+        }
+        let resolved_ty =
+            peel_aliases(self.mir_ctx, value_ty.semantic_id()).unwrap_or(value_ty.semantic_id());
+        if let Type::RangedInt {
+            policy: IntPolicy::Wrapping,
+            lo,
+            hi,
+            ..
+        } = *self.types.get(resolved_ty)
+        {
+            if dst_info.bit_width > 64 {
+                return Ok(None);
+            }
+            let (lhs, lhs_info) =
+                self.lower_scalar_operand(lhs_op, cursor, completed, Some(dst_info))?;
+            let (rhs, rhs_info) =
+                self.lower_scalar_operand(rhs_op, cursor, completed, Some(dst_info))?;
+            if lhs_info.ty.is_float()
+                || rhs_info.ty.is_float()
+                || lhs_info.bit_width > 64
+                || rhs_info.bit_width > 64
+                || (base_op == MirBinOp::Mul
+                    && u32::from(lhs_info.bit_width) + u32::from(rhs_info.bit_width) > 126)
+            {
+                return Ok(None);
+            }
+            let lhs_128 = self.widen_scalar(&mut cursor.insts, lhs, lhs_info, Ty::I128);
+            let rhs_128 = self.widen_scalar(&mut cursor.insts, rhs, rhs_info, Ty::I128);
+            let iop = match base_op {
+                MirBinOp::Add => IntBinOp::Add,
+                MirBinOp::Sub => IntBinOp::Sub,
+                _ => IntBinOp::Mul,
+            };
+            let raw_128 = self.emit_i128_bin(&mut cursor.insts, iop, lhs_128, rhs_128);
+            let wrapped_128 = self.wrap_ranged_int_i128(&mut cursor.insts, raw_128, false, lo, hi);
+            let narrowed = if dst_info.ty == Ty::I128 {
+                wrapped_128
+            } else {
+                self.emit_convert(
+                    &mut cursor.insts,
+                    ConvertOp::Trunc,
+                    wrapped_128,
+                    dst_info.ty,
+                )
+            };
+            let out = self.canonicalize(&mut cursor.insts, narrowed, dst_info);
+            return Ok(Some((out, dst_info)));
+        }
+        if dst_info.ty == Ty::I128
+            && dst_info.policy == ScalarPolicy::TrappingSigned
+            && matches!(self.types.get(resolved_ty), Type::Primitive(Primitive::Int))
+        {
+            let (lhs, lhs_info) =
+                self.lower_scalar_operand(lhs_op, cursor, completed, Some(dst_info))?;
+            let (rhs, rhs_info) =
+                self.lower_scalar_operand(rhs_op, cursor, completed, Some(dst_info))?;
+            if lhs_info.ty.is_float() || rhs_info.ty.is_float() {
+                return Ok(None);
+            }
+            let lhs_128 = self.widen_scalar(&mut cursor.insts, lhs, lhs_info, Ty::I128);
+            let rhs_128 = self.widen_scalar(&mut cursor.insts, rhs, rhs_info, Ty::I128);
+            let ovf_op = match base_op {
+                MirBinOp::Add => IntOvfOp::SAddOvf,
+                MirBinOp::Sub => IntOvfOp::SSubOvf,
+                _ => IntOvfOp::SMulOvf,
+            };
+            let res = self.alloc_val();
+            let ovf = self.alloc_val();
+            cursor.insts.push(Inst {
+                results: vec![(res, Ty::I128), (ovf, Ty::I8)],
+                op: Op::IntBinOvf {
+                    op: ovf_op,
+                    lhs: lhs_128,
+                    rhs: rhs_128,
+                },
+            });
+            let i64_min = self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MIN)));
+            let u64_max = self.emit_const(&mut cursor.insts, Constant::I128(i128::from(u64::MAX)));
+            let below = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, res, i64_min);
+            let above = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, res, u64_max);
+            let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, below, above);
+            let trap_cond = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, ovf, oob);
+            self.emit_message_trap_branch(
+                cursor,
+                completed,
+                trap_cond,
+                NUMERUS_OVERFLOW,
+                TRAP_KIND_PROGRAM_LOGIC,
+                TrapKind::StoreOverflow,
+            );
+            return Ok(Some((res, dst_info)));
+        }
+        Ok(None)
+    }
+
     /// Handle `float -> RangedFloat | PolicyFloat` conversions carrying `⊥` recovery
-    /// (`conv.recovery` / `conv.recovery_block`) before `emit.rs::lower_convert` rejects
-    /// recovery conversions.
+    /// (`conv.recovery` / `conv.recovery_block`) OR an error channel (`⇥ string` for
+    /// ranged trapping float, matching `radix-mir-clif`'s `FLOAT_STORE_MESSAGE` format).
     pub(super) fn try_lower_ranged_or_policy_float_convert(
         &mut self,
         destination: &Option<radix_mir::MirPlace>,
@@ -633,14 +937,20 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
-        if conv.recovery.is_none() && conv.recovery_block.is_none() {
+        let has_recovery = conv.recovery.is_some() || conv.recovery_block.is_some();
+        let has_error_channel = conv.store.is_none() && self.is_conversion_error_channel();
+        if !has_recovery && !has_error_channel {
             return Ok(false);
         }
         let target_ty = peel_aliases(self.mir_ctx, conv.target_ty.semantic_id())
             .unwrap_or(conv.target_ty.semantic_id());
-        let is_policy_or_ranged = self.types.ranged_float_parts(target_ty).is_some()
-            || matches!(self.types.get(target_ty), Type::PolicyFloat(..));
+        let ranged_parts = self.types.ranged_float_parts(target_ty);
+        let is_policy_or_ranged =
+            ranged_parts.is_some() || matches!(self.types.get(target_ty), Type::PolicyFloat(..));
         if !is_policy_or_ranged {
+            return Ok(false);
+        }
+        if !has_recovery && ranged_parts.is_none() {
             return Ok(false);
         }
         let source_ty = peel_aliases(self.mir_ctx, conv.source_ty.semantic_id())
@@ -681,7 +991,92 @@ impl FnLowerer<'_> {
         else {
             return Ok(false);
         };
-        let dst_repr = crate::layout::ValueRepr::Scalar(dst_info);
+        if !has_recovery {
+            let Some((policy, width, lo, hi, hi_inclusive)) = ranged_parts else {
+                return Ok(false);
+            };
+            if policy != FloatPolicy::Trapping {
+                return Ok(false);
+            }
+            let display = radix_types::ranged_float_display(policy, width, lo, hi, hi_inclusive);
+            let suffix = format!(" does not fit in `{display}`");
+            let fail_bb = self.alloc_block();
+            let cont_bb = self.alloc_block();
+            let saved_vals = cursor.block_vals.clone();
+            let cur = std::mem::replace(
+                cursor,
+                BlockCursor {
+                    cur_bb_id: fail_bb,
+                    cur_bb_params: vec![],
+                    insts: Vec::new(),
+                    block_vals: Default::default(),
+                },
+            );
+            completed.push(Block {
+                id: cur.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: cur.cur_bb_params,
+                insts: cur.insts,
+                term: Term::Branch {
+                    cond: failed,
+                    then_bb: fail_bb,
+                    then_args: vec![],
+                    else_bb: cont_bb,
+                    else_args: vec![],
+                },
+            });
+            let suffix_id = self.data.intern_raw_utf8(&suffix);
+            let suffix_ptr = self.emit_data_addr(&mut cursor.insts, suffix_id);
+            let suffix_len = self.emit_const(
+                &mut cursor.insts,
+                Constant::I64(i64::try_from(suffix.len()).unwrap_or(0)),
+            );
+            let narrow = self.emit_const(
+                &mut cursor.insts,
+                Constant::I8(i8::from(width == NumericWidth::F32)),
+            );
+            let msg_imp = self.imports.float_store_message();
+            let msg_ptr = self.call_rt_import_val(
+                &mut cursor.insts,
+                msg_imp,
+                &[val_f64, suffix_ptr, suffix_len, narrow],
+                Ty::Ptr,
+            );
+            let fail_term = self.emit_conversion_failure_term(
+                crate::conversion_errors::ConversionFailureSource::Fault {
+                    variant: "OutOfRange",
+                    from: "fractus",
+                    to: "fractus",
+                    err_msg: Some(msg_ptr),
+                },
+                cursor,
+                completed,
+            )?;
+            let fail_done = std::mem::replace(
+                cursor,
+                BlockCursor {
+                    cur_bb_id: cont_bb,
+                    cur_bb_params: vec![],
+                    insts: Vec::new(),
+                    block_vals: saved_vals,
+                },
+            );
+            completed.push(Block {
+                id: fail_done.cur_bb_id,
+                hint: BlockHint::Cold,
+                params: fail_done.cur_bb_params,
+                insts: fail_done.insts,
+                term: fail_term,
+            });
+            self.write_opt_dest(
+                destination,
+                LoweredValue::Scalar(val, dst_info),
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+        let dst_repr = ValueRepr::Scalar(dst_info);
         self.emit_branch_with_recovery(
             failed,
             destination,
@@ -696,9 +1091,13 @@ impl FnLowerer<'_> {
                 } else {
                     clamped_f64
                 };
-                Ok((crate::aggregate::LoweredValue::Scalar(out, dst_info), None))
+                Ok((LoweredValue::Scalar(out, dst_info), None))
             },
         )?;
         Ok(true)
     }
 }
+
+#[cfg(test)]
+#[path = "ranged_int_test.rs"]
+mod ranged_int_test;
