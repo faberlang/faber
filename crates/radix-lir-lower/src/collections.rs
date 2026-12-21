@@ -791,6 +791,18 @@ impl FnLowerer<'_> {
             ),
             LoweredValue::Handle {
                 ptr,
+                kind: HandleKind::Bytes,
+            } => self.lower_bytes_collection_op(
+                destination,
+                op,
+                ptr,
+                args,
+                return_ty,
+                cursor,
+                completed,
+            ),
+            LoweredValue::Handle {
+                ptr,
                 kind: HandleKind::Text | HandleKind::Ascii,
             } => {
                 let text_ptr = if matches!(
@@ -848,7 +860,7 @@ impl FnLowerer<'_> {
         &mut self,
         destination: &Option<MirPlace>,
         op: &MirCollectionOp,
-        _recv_op: &MirOperand,
+        recv_op: &MirOperand,
         handle: ValId,
         recv_repr: Option<ValueRepr>,
         args: &[MirOperand],
@@ -885,6 +897,7 @@ impl FnLowerer<'_> {
                 let [_, item_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
+                self.emit_bounded_queue_stack_guard(recv_op, handle, cursor, completed)?;
                 let er = self.infer_elem_repr_for_array(elem_repr, item_op, cursor)?;
                 let item = self.lower_typed_operand(item_op, cursor, completed, Some(&er))?;
                 let enc = self.encode_array_elem_value(item, &er, cursor, completed)?;

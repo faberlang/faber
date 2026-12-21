@@ -1,0 +1,947 @@
+//! Decoded-LIR oracle tests for DAG memoization, `Primitive::Unknown`,
+//! `Type::Ref`, `Primitive::Signed`/`Unsigned`, `Type::BoundedBytes`, and
+//! `Type::Queue`/`Stack`/`BoundedQueue`/`BoundedStack`.
+
+use crate::layout::{HandleKind, ValueRepr, classify_repr};
+use crate::{LowerError, ScalarPolicy, lower_program, sexp, validate};
+use radix_abi::{
+    SYMBOL_ARENA_ALLOC, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_IS_EMPTY, SYMBOL_ARRAY_LENGTH,
+    SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_OPT_OUT, SYMBOL_ARRAY_PUSH, SYMBOL_TEXT_EQ, SYMBOL_TRAP,
+    TRAP_KIND_PROGRAM_LOGIC,
+};
+use radix_hir::DefId;
+use radix_lexer::{Interner, Span};
+use radix_lir::semantics::Scalar;
+use radix_lir::{FuncId, Import, Program, TrapKind, Ty};
+use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+use radix_mir::{
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlock,
+    MirBlockId, MirConstant, MirFunction, MirFunctionId, MirInterner, MirIntrinsic, MirLocal,
+    MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirProgram, MirRuntimeCall,
+    MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
+    MirValidationContext, MirValue, MirValueId, MirValueKind, ValidatedMir,
+};
+use radix_types::{BitsWidth, MirCollectionOp, Primitive, SemanticMutability, Type, TypeTable};
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+fn span() -> Span {
+    Span::default()
+}
+
+fn local(id: u32, ty: MirType) -> MirLocal {
+    MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: true,
+        span: span(),
+    }
+}
+
+fn param(id: u32, ty: MirType, mode: MirParamMode) -> MirParam {
+    MirParam {
+        local: MirLocalId(id),
+        name: None,
+        ty,
+        mode,
+        span: span(),
+    }
+}
+
+fn blk(id: u32, statements: Vec<MirStatement>, terminator: MirTerminator) -> MirBlock {
+    MirBlock {
+        id: MirBlockId(id),
+        statements,
+        terminator,
+        span: span(),
+    }
+}
+
+fn assign(dst: MirPlace, vid: u32, kind: MirValueKind, ty: MirType) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::Assign {
+            place: dst,
+            value: MirValue {
+                id: MirValueId(vid),
+                kind,
+                ty,
+                span: span(),
+            },
+        },
+        span: span(),
+    }
+}
+
+fn coll_stmt(
+    dst: Option<MirPlace>,
+    op: MirCollectionOp,
+    args: Vec<MirOperand>,
+    return_ty: MirType,
+) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: dst,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(op),
+                args,
+                return_ty,
+            },
+        },
+        span: span(),
+    }
+}
+
+fn ret(op: MirOperand) -> MirTerminator {
+    MirTerminator {
+        kind: MirTerminatorKind::Return(Some(op)),
+        span: span(),
+    }
+}
+
+fn simple_fn(
+    id: u32,
+    params: Vec<MirParam>,
+    locals: Vec<MirLocal>,
+    return_ty: MirType,
+    blocks: Vec<MirBlock>,
+) -> MirFunction {
+    MirFunction {
+        id: MirFunctionId(id),
+        source: None,
+        name: None,
+        params,
+        locals,
+        temps: vec![],
+        return_ty,
+        error_ty: None,
+        blocks,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    }
+}
+
+#[derive(Default)]
+struct ExtraHost {
+    arrays: BTreeMap<u64, Vec<i64>>,
+    next_id: u64,
+    traps: Vec<(String, i32)>,
+}
+
+fn s_i64(s: Scalar) -> i64 {
+    match s {
+        Scalar::I64(v) => v,
+        other => panic!("expected Scalar::I64, got {other:?}"),
+    }
+}
+
+fn s_i32(s: Scalar) -> i32 {
+    match s {
+        Scalar::I32(v) => v,
+        other => panic!("expected Scalar::I32, got {other:?}"),
+    }
+}
+
+fn s_ptr(s: Scalar) -> u64 {
+    match s {
+        Scalar::Ptr(v) => v,
+        other => panic!("expected Scalar::Ptr, got {other:?}"),
+    }
+}
+
+impl ExtraHost {
+    fn alloc_array(&mut self, mem: &mut OracleMemory) -> u64 {
+        self.next_id += 1;
+        let ptr = mem.alloc_bytes(8, 8);
+        mem.write(ptr, &self.next_id.to_le_bytes()).unwrap();
+        self.arrays.insert(self.next_id, Vec::new());
+        ptr
+    }
+
+    fn array_id(&self, mem: &OracleMemory, ptr: u64) -> u64 {
+        let bytes = mem.read(ptr, 8).unwrap();
+        u64::from_le_bytes(bytes.try_into().unwrap())
+    }
+
+    fn read_bytes(mem: &OracleMemory, ptr: u64) -> Vec<u8> {
+        let len_b = mem.read(ptr, 8).unwrap();
+        let len = usize::try_from(u64::from_le_bytes(len_b.try_into().unwrap())).unwrap_or(0);
+        mem.read(ptr + 8, len).unwrap().to_vec()
+    }
+}
+
+impl RuntimeHost for ExtraHost {
+    fn call_import(
+        &mut self,
+        import: &Import,
+        args: &[Scalar],
+        mem: &mut OracleMemory,
+    ) -> Result<Option<Scalar>, TrapKind> {
+        // Leading arg `args[0]` is canonical `arena: Ptr`.
+        match import.name.as_str() {
+            SYMBOL_ARENA_ALLOC => {
+                let sz = usize::try_from(s_i64(args[1])).unwrap_or(1);
+                let al = usize::try_from(s_i64(args[2])).unwrap_or(1);
+                Ok(Some(Scalar::Ptr(mem.alloc_bytes(sz, al))))
+            }
+            SYMBOL_ARRAY_NEW => Ok(Some(Scalar::Ptr(self.alloc_array(mem)))),
+            SYMBOL_ARRAY_PUSH => {
+                let ptr = s_ptr(args[1]);
+                let val = s_i64(args[2]);
+                let id = self.array_id(mem, ptr);
+                self.arrays.get_mut(&id).unwrap().push(val);
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            SYMBOL_ARRAY_LENGTH => {
+                let id = self.array_id(mem, s_ptr(args[1]));
+                let len = self.arrays.get(&id).map_or(0, |v| v.len() as i64);
+                Ok(Some(Scalar::I64(len)))
+            }
+            SYMBOL_ARRAY_IS_EMPTY => {
+                let id = self.array_id(mem, s_ptr(args[1]));
+                let empty = self.arrays.get(&id).is_none_or(Vec::is_empty);
+                Ok(Some(Scalar::I8(i8::from(empty))))
+            }
+            SYMBOL_ARRAY_GET => {
+                let id = self.array_id(mem, s_ptr(args[1]));
+                let idx =
+                    usize::try_from(s_i64(args[2])).map_err(|_| TrapKind::IndexOutOfBounds)?;
+                let val = self
+                    .arrays
+                    .get(&id)
+                    .and_then(|v| v.get(idx))
+                    .copied()
+                    .ok_or(TrapKind::IndexOutOfBounds)?;
+                Ok(Some(Scalar::I64(val)))
+            }
+            SYMBOL_ARRAY_OPT_OUT => {
+                let id = self.array_id(mem, s_ptr(args[1]));
+                let mode = s_i32(args[2]);
+                let out_slot = s_ptr(args[4]);
+                let arr = self.arrays.get_mut(&id).ok_or(TrapKind::ProgramLogic)?;
+                let popped = match mode {
+                    x if x == radix_abi::ARRAY_OPTION_FIRST as i32 => arr.first().copied(),
+                    x if x == radix_abi::ARRAY_OPTION_LAST as i32 => arr.last().copied(),
+                    x if x == radix_abi::ARRAY_OPTION_REMOVE_FIRST as i32 => {
+                        if arr.is_empty() {
+                            None
+                        } else {
+                            Some(arr.remove(0))
+                        }
+                    }
+                    x if x == radix_abi::ARRAY_OPTION_REMOVE_LAST as i32 => arr.pop(),
+                    _ => return Err(TrapKind::ProgramLogic),
+                };
+                if let Some(v) = popped {
+                    mem.write(out_slot, &(v as u64).to_le_bytes())
+                        .map_err(|_| TrapKind::ProgramLogic)?;
+                    Ok(Some(Scalar::I8(1)))
+                } else {
+                    Ok(Some(Scalar::I8(0)))
+                }
+            }
+            SYMBOL_TEXT_EQ => {
+                let a = Self::read_bytes(mem, s_ptr(args[1]));
+                let b = Self::read_bytes(mem, s_ptr(args[2]));
+                Ok(Some(Scalar::I8(i8::from(a == b))))
+            }
+            SYMBOL_TRAP => {
+                let bytes = Self::read_bytes(mem, s_ptr(args[1]));
+                let msg = String::from_utf8_lossy(&bytes).into_owned();
+                let kind = s_i32(args[2]);
+                self.traps.push((msg, kind));
+                Ok(None)
+            }
+            _ => Err(TrapKind::ProgramLogic),
+        }
+    }
+}
+
+fn lower_decode_run(
+    prog: MirProgram,
+    ctx: MirValidationContext<'_>,
+    args: &[Scalar],
+    host: &mut ExtraHost,
+) -> (Program, Outcome) {
+    let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+    let lir = lower_program(&validated).expect("LIR lowering succeeds");
+    let enc = sexp::encode(&lir).to_string_pretty();
+    let dec = sexp::decode(&enc).expect("LIR decode");
+    assert_eq!(enc, sexp::encode(&dec).to_string_pretty());
+    let checked = validate(&dec).expect("decoded LIR validates");
+    let mut full_args = Vec::with_capacity(args.len() + 1);
+    full_args.push(Scalar::Ptr(0)); // canonical `arena: Ptr`
+    full_args.extend_from_slice(args);
+    let out = run(&checked, FuncId(0), &full_args, host).expect("oracle run");
+    (lir, out)
+}
+
+#[test]
+fn dag_35_level_binary_diamond_struct_validates_in_milliseconds() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let f_val = interner.intern("value");
+    let f_left = interner.intern("left");
+    let f_right = interner.intern("right");
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+
+    let cell_def = DefId(10_000);
+    let mut prev_id = types.intern(Type::Struct(cell_def));
+    let mut orders = vec![(cell_def, vec![f_val])];
+    let mut fields = vec![(cell_def, vec![(f_val, i64_t)])];
+
+    for level in 1..=35_u32 {
+        let def = DefId(10_000 + level);
+        let ty = types.intern(Type::Struct(def));
+        let prev_mt = MirType::semantic(prev_id);
+        orders.push((def, vec![f_left, f_right]));
+        fields.push((def, vec![(f_left, prev_mt), (f_right, prev_mt)]));
+        prev_id = ty;
+    }
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    for (def, o) in orders {
+        ctx.struct_field_order.insert(def, o);
+    }
+    for (def, f) in fields {
+        ctx.struct_fields.insert(def, f.into_iter().collect());
+    }
+
+    let root_mt = MirType::semantic(prev_id);
+    let prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, root_mt, MirParamMode::Owned)],
+            vec![local(0, root_mt)],
+            i64_t,
+            vec![blk(
+                0,
+                vec![],
+                ret(MirOperand::Constant(MirConstant::Int(42))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+
+    let start = Instant::now();
+    let (_, out) = lower_decode_run(prog, ctx, &[Scalar::Ptr(0)], &mut ExtraHost::default());
+    let elapsed = start.elapsed();
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(42)]));
+    assert!(
+        elapsed.as_secs() < 2,
+        "35-level binary diamond struct DAG took {elapsed:?}"
+    );
+}
+
+#[test]
+fn dag_35_level_binary_diamond_enum_validates_in_milliseconds() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let f_left = interner.intern("left");
+    let f_right = interner.intern("right");
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+
+    let leaf_def = DefId(20_000);
+    let leaf_var = DefId(21_000);
+    let mut prev_id = types.intern(Type::Enum(leaf_def));
+    let mut variants = vec![(leaf_def, vec![leaf_var])];
+    let mut orders = vec![(leaf_var, vec![f_left])];
+    let mut fields = vec![(leaf_var, vec![(f_left, i64_t)])];
+
+    for level in 1..=35_u32 {
+        let edef = DefId(20_000 + level);
+        let vdef = DefId(21_000 + level);
+        let ty = types.intern(Type::Enum(edef));
+        let prev_mt = MirType::semantic(prev_id);
+        variants.push((edef, vec![vdef]));
+        orders.push((vdef, vec![f_left, f_right]));
+        fields.push((vdef, vec![(f_left, prev_mt), (f_right, prev_mt)]));
+        prev_id = ty;
+    }
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    for (edef, vs) in variants {
+        ctx.enum_variants.insert(edef, vs);
+    }
+    for (vdef, o) in orders {
+        ctx.variant_field_order.insert(vdef, o);
+    }
+    for (vdef, f) in fields {
+        ctx.variant_fields.insert(vdef, f.into_iter().collect());
+    }
+
+    let root_mt = MirType::semantic(prev_id);
+    let start = Instant::now();
+    let res = classify_repr(&ctx, root_mt, "enum-dag");
+    let elapsed = start.elapsed();
+    // Inline 35-level binary diamond enum legitimately overflows MAX_PHYSICAL_LAYOUT_BYTES,
+    // and must fail fast in O(V + E) instead of hanging for 2^35 visits.
+    assert!(matches!(
+        res,
+        Err(LowerError::Unsupported {
+            feature: "aggregate-layout-overflow",
+            ..
+        })
+    ));
+    assert!(
+        elapsed.as_secs() < 2,
+        "35-level binary diamond enum DAG took {elapsed:?}"
+    );
+}
+
+#[test]
+fn unknown_dead_catch_lowers_and_runs() {
+    let types = TypeTable::new();
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let unk_t = MirType::semantic(types.primitive(Primitive::Unknown));
+
+    let prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![local(0, i64_t), local(1, unk_t)],
+            i64_t,
+            vec![
+                blk(
+                    0,
+                    vec![assign(
+                        MirPlace::local(MirLocalId(0)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(99))),
+                        i64_t,
+                    )],
+                    MirTerminator {
+                        kind: MirTerminatorKind::Goto(MirBlockId(2)),
+                        span: span(),
+                    },
+                ),
+                // Dead catch handler binding `err: Unknown`.
+                blk(
+                    1,
+                    vec![assign(
+                        MirPlace::local(MirLocalId(0)),
+                        1,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-1))),
+                        i64_t,
+                    )],
+                    MirTerminator {
+                        kind: MirTerminatorKind::Goto(MirBlockId(2)),
+                        span: span(),
+                    },
+                ),
+                blk(
+                    2,
+                    vec![],
+                    ret(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                ),
+            ],
+        )],
+        ..MirProgram::default()
+    };
+    let ctx = MirValidationContext::new(&types);
+    let (_, out) = lower_decode_run(prog, ctx, &[], &mut ExtraHost::default());
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(99)]));
+}
+
+#[test]
+fn ref_immutable_and_mutable_handle_borrows_classify_and_refuse_mut_scalar() {
+    let mut types = TypeTable::new();
+    let i64_id = types.primitive(Primitive::Int);
+    let str_id = types.primitive(Primitive::String);
+    let b8_id = types.intern(Type::Bits(BitsWidth::B8));
+    let arr_b8 = types.intern(Type::Array(b8_id));
+    let arr_i64 = types.intern(Type::Array(i64_id));
+    let bytes_id = types.primitive(Primitive::Bytes);
+    let map_id = types.intern(Type::Map(str_id, i64_id));
+    let set_id = types.intern(Type::Set(i64_id));
+    let sdef = DefId(30_000);
+    let struct_id = types.intern(Type::Struct(sdef));
+
+    let imm_i64 = MirType::semantic(types.intern(Type::Ref(SemanticMutability::Immutable, i64_id)));
+    let imm_str = MirType::semantic(types.intern(Type::Ref(SemanticMutability::Immutable, str_id)));
+    let imm_arr_b8 =
+        MirType::semantic(types.intern(Type::Ref(SemanticMutability::Immutable, arr_b8)));
+    let mut_arr = MirType::semantic(types.intern(Type::Ref(SemanticMutability::Mutable, arr_i64)));
+    let mut_bytes =
+        MirType::semantic(types.intern(Type::Ref(SemanticMutability::Mutable, bytes_id)));
+    let mut_map = MirType::semantic(types.intern(Type::Ref(SemanticMutability::Mutable, map_id)));
+    let mut_set = MirType::semantic(types.intern(Type::Ref(SemanticMutability::Mutable, set_id)));
+    let mut_struct =
+        MirType::semantic(types.intern(Type::Ref(SemanticMutability::Mutable, struct_id)));
+    let mut_i64 = MirType::semantic(types.intern(Type::Ref(SemanticMutability::Mutable, i64_id)));
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.struct_field_order.insert(sdef, vec![]);
+    ctx.struct_fields.insert(sdef, Default::default());
+
+    assert!(matches!(
+        classify_repr(&ctx, imm_i64, "imm-i64").unwrap(),
+        ValueRepr::Scalar(s) if s.ty == Ty::I64
+    ));
+    assert!(matches!(
+        classify_repr(&ctx, imm_str, "imm-str").unwrap(),
+        ValueRepr::Handle(HandleKind::Text)
+    ));
+    assert!(matches!(
+        classify_repr(&ctx, imm_arr_b8, "imm-arr-b8").unwrap(),
+        ValueRepr::RuntimeArray(_)
+    ));
+    assert!(matches!(
+        classify_repr(&ctx, mut_arr, "mut-arr").unwrap(),
+        ValueRepr::RuntimeArray(_)
+    ));
+    assert!(matches!(
+        classify_repr(&ctx, mut_bytes, "mut-bytes").unwrap(),
+        ValueRepr::Handle(HandleKind::Bytes)
+    ));
+    assert!(matches!(
+        classify_repr(&ctx, mut_map, "mut-map").unwrap(),
+        ValueRepr::Handle(HandleKind::Map)
+    ));
+    assert!(matches!(
+        classify_repr(&ctx, mut_set, "mut-set").unwrap(),
+        ValueRepr::Handle(HandleKind::Set)
+    ));
+    assert!(matches!(
+        classify_repr(&ctx, mut_struct, "mut-struct").unwrap(),
+        ValueRepr::Handle(HandleKind::BoxedStruct(d)) if d == sdef
+    ));
+    assert!(matches!(
+        classify_repr(&ctx, mut_i64, "mut-i64"),
+        Err(LowerError::Unsupported {
+            feature: "non-scalar-type",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn signed_and_unsigned_bare_primitives_run_with_exact_signedness() {
+    let types = TypeTable::new();
+    let signed_t = MirType::semantic(types.primitive(Primitive::Signed));
+    let unsigned_t = MirType::semantic(types.primitive(Primitive::Unsigned));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+
+    let ctx = MirValidationContext::new(&types);
+    assert!(matches!(
+        classify_repr(&ctx, signed_t, "signed").unwrap(),
+        ValueRepr::Scalar(s) if s.ty == Ty::I64 && s.policy == ScalarPolicy::TrappingSigned && s.bit_width == 64
+    ));
+    assert!(matches!(
+        classify_repr(&ctx, unsigned_t, "unsigned").unwrap(),
+        ValueRepr::Scalar(s) if s.ty == Ty::I64 && s.policy == ScalarPolicy::TrappingUnsigned && s.bit_width == 64
+    ));
+
+    // Verify u64 comparison: (u64::MAX > 1) is true (unsigned, NOT -1 > 1!).
+    let prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![
+                param(0, unsigned_t, MirParamMode::Owned),
+                param(1, unsigned_t, MirParamMode::Owned),
+            ],
+            vec![local(0, unsigned_t), local(1, unsigned_t), local(2, bool_t)],
+            bool_t,
+            vec![blk(
+                0,
+                vec![assign(
+                    MirPlace::local(MirLocalId(2)),
+                    0,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Gt,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    },
+                    bool_t,
+                )],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let (_, out) = lower_decode_run(
+        prog,
+        MirValidationContext::new(&types),
+        &[Scalar::I64(u64::MAX as i64), Scalar::I64(1)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I8(1)]));
+}
+
+#[test]
+fn bounded_bytes_length_empty_index_opt_first_last_and_oob_trap() {
+    let mut types = TypeTable::new();
+    // Ensure `u8` is interned so MIR validation resolves `Type::BoundedBytes` element type.
+    let u8_t =
+        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::U8));
+    let cap = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let bb_t = MirType::semantic(types.intern(Type::BoundedBytes { capacity: cap }));
+    let opt_u8_t = MirType::semantic(types.intern(Type::Option(u8_t.semantic_id())));
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+
+    let ctx = MirValidationContext::new(&types);
+    assert!(matches!(
+        classify_repr(&ctx, bb_t, "bounded-bytes").unwrap(),
+        ValueRepr::Handle(HandleKind::Bytes)
+    ));
+
+    // fn 0(idx: i64) -> i64
+    let prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, i64_t, MirParamMode::Owned)],
+            vec![
+                local(0, i64_t),
+                local(1, bb_t),
+                local(2, i64_t),
+                local(3, bool_t),
+                local(4, u8_t),
+                local(5, opt_u8_t),
+            ],
+            i64_t,
+            vec![blk(
+                0,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Bytes(vec![
+                            0x10, 0x20, 0x30,
+                        ]))),
+                        bb_t,
+                    ),
+                    coll_stmt(
+                        Some(MirPlace::local(MirLocalId(2))),
+                        MirCollectionOp::Length,
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                        i64_t,
+                    ),
+                    coll_stmt(
+                        Some(MirPlace::local(MirLocalId(3))),
+                        MirCollectionOp::IsEmpty,
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                        bool_t,
+                    ),
+                    coll_stmt(
+                        Some(MirPlace::local(MirLocalId(4))),
+                        MirCollectionOp::Index,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        ],
+                        u8_t,
+                    ),
+                    coll_stmt(
+                        Some(MirPlace::local(MirLocalId(5))),
+                        MirCollectionOp::Last,
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                        opt_u8_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+
+    let (_, ok) = lower_decode_run(
+        prog.clone(),
+        MirValidationContext::new(&types),
+        &[Scalar::I64(1)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(ok, Outcome::Returned(vec![Scalar::I64(3)]));
+
+    let (_, oob) = lower_decode_run(
+        prog,
+        MirValidationContext::new(&types),
+        &[Scalar::I64(3)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(
+        oob,
+        Outcome::Trapped {
+            kind: TrapKind::IndexOutOfBounds,
+            site: 0
+        }
+    );
+}
+
+#[test]
+fn queue_stack_fifo_lifo_and_bounded_capacity_trap() {
+    let mut types = TypeTable::new();
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let opt_i64_t = MirType::semantic(types.intern(Type::Option(i64_t.semantic_id())));
+    let cap2 = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let bq_t = MirType::semantic(types.intern(Type::BoundedQueue {
+        element: i64_t.semantic_id(),
+        capacity: cap2,
+    }));
+    let bs_t = MirType::semantic(types.intern(Type::BoundedStack {
+        element: i64_t.semantic_id(),
+        capacity: cap2,
+    }));
+    let q_t = MirType::semantic(types.intern(Type::Queue(i64_t.semantic_id())));
+    let s_t = MirType::semantic(types.intern(Type::Stack(i64_t.semantic_id())));
+    let void_t = MirType::semantic(types.primitive(Primitive::Void));
+
+    let ctx = MirValidationContext::new(&types);
+    for t in [q_t, s_t, bq_t, bs_t] {
+        assert!(matches!(
+            classify_repr(&ctx, t, "q/s").unwrap(),
+            ValueRepr::RuntimeArray(_)
+        ));
+    }
+
+    let prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, bool_t, MirParamMode::Owned)],
+            vec![
+                local(0, bool_t),
+                local(1, bq_t),
+                local(2, opt_i64_t),
+                local(3, i64_t),
+            ],
+            i64_t,
+            vec![
+                blk(
+                    0,
+                    vec![
+                        MirStatement {
+                            kind: MirStatementKind::Construct {
+                                destination: MirPlace::local(MirLocalId(1)),
+                                aggregate: MirAggregate {
+                                    kind: MirAggregateKind::Array,
+                                    ty: bq_t,
+                                    fields: MirAggregateFields::Ordered(vec![
+                                        MirAggregateItem::Operand(MirOperand::Constant(
+                                            MirConstant::Int(10),
+                                        )),
+                                    ]),
+                                },
+                            },
+                            span: span(),
+                        },
+                        coll_stmt(
+                            None,
+                            MirCollectionOp::Append,
+                            vec![
+                                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                MirOperand::Constant(MirConstant::Int(20)),
+                            ],
+                            void_t,
+                        ),
+                    ],
+                    MirTerminator {
+                        kind: MirTerminatorKind::Branch {
+                            condition: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            then_block: MirBlockId(1),
+                            else_block: MirBlockId(2),
+                        },
+                        span: span(),
+                    },
+                ),
+                blk(
+                    1,
+                    vec![coll_stmt(
+                        None,
+                        MirCollectionOp::Append,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            MirOperand::Constant(MirConstant::Int(30)),
+                        ],
+                        void_t,
+                    )],
+                    MirTerminator {
+                        kind: MirTerminatorKind::Goto(MirBlockId(2)),
+                        span: span(),
+                    },
+                ),
+                blk(
+                    2,
+                    vec![
+                        coll_stmt(
+                            Some(MirPlace::local(MirLocalId(2))),
+                            MirCollectionOp::RemoveFirst,
+                            vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                            opt_i64_t,
+                        ),
+                        coll_stmt(
+                            Some(MirPlace::local(MirLocalId(3))),
+                            MirCollectionOp::Length,
+                            vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                            i64_t,
+                        ),
+                    ],
+                    ret(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+                ),
+            ],
+        )],
+        ..MirProgram::default()
+    };
+
+    let (_, fit) = lower_decode_run(
+        prog.clone(),
+        MirValidationContext::new(&types),
+        &[Scalar::I8(0)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(fit, Outcome::Returned(vec![Scalar::I64(1)]));
+
+    let mut trap_host = ExtraHost::default();
+    let (_, trapped) = lower_decode_run(
+        prog,
+        MirValidationContext::new(&types),
+        &[Scalar::I8(1)],
+        &mut trap_host,
+    );
+    assert_eq!(
+        trapped,
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            site: 0
+        }
+    );
+    assert_eq!(
+        trap_host.traps,
+        vec![(
+            radix_runtime_contract::trap::text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY.to_owned(),
+            TRAP_KIND_PROGRAM_LOGIC,
+        )]
+    );
+}
+
+#[test]
+fn bounded_bytes_u64_high_index_returns_none_and_traps_direct() {
+    let mut types = TypeTable::new();
+    let u8_t =
+        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::U8));
+    let u64_t =
+        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::U64));
+    let cap = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let bb_t = MirType::semantic(types.intern(Type::BoundedBytes { capacity: cap }));
+    let opt_u8_t = MirType::semantic(types.intern(Type::Option(u8_t.semantic_id())));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+
+    // Note: `radix_mir::validate::type::require_numerus_index` accepts `u64` (rejecting `u128`
+    // on bytes). Verify high `u64` indices (> `i64::MAX`, including `u64::MAX`) yield `none`
+    // on `Option` index and trap `IndexOutOfBounds` on direct index.
+    let opt_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, u64_t, MirParamMode::Owned)],
+            vec![
+                local(0, u64_t),
+                local(1, bb_t),
+                local(2, opt_u8_t),
+                local(3, bool_t),
+            ],
+            bool_t,
+            vec![blk(
+                0,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Bytes(vec![
+                            0x41, 0x42, 0x43,
+                        ]))),
+                        bb_t,
+                    ),
+                    coll_stmt(
+                        Some(MirPlace::local(MirLocalId(2))),
+                        MirCollectionOp::Index,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        ],
+                        opt_u8_t,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(3)),
+                        1,
+                        MirValueKind::Option(radix_mir::MirOptionOp::IsNotNil(MirOperand::Place(
+                            MirPlace::local(MirLocalId(2)),
+                        ))),
+                        bool_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+
+    for hi in [u64::MAX, 1_u64 << 63] {
+        let (_, is_some_hi) = lower_decode_run(
+            opt_prog.clone(),
+            MirValidationContext::new(&types),
+            &[Scalar::I64(hi as i64)],
+            &mut ExtraHost::default(),
+        );
+        assert_eq!(is_some_hi, Outcome::Returned(vec![Scalar::I8(0)]));
+    }
+
+    let (_, is_some_zero) = lower_decode_run(
+        opt_prog,
+        MirValidationContext::new(&types),
+        &[Scalar::I64(0)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(is_some_zero, Outcome::Returned(vec![Scalar::I8(1)]));
+
+    let direct_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, u64_t, MirParamMode::Owned)],
+            vec![local(0, u64_t), local(1, bb_t), local(2, u8_t)],
+            u8_t,
+            vec![blk(
+                0,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Bytes(vec![
+                            0x41, 0x42, 0x43,
+                        ]))),
+                        bb_t,
+                    ),
+                    coll_stmt(
+                        Some(MirPlace::local(MirLocalId(2))),
+                        MirCollectionOp::Index,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        ],
+                        u8_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+
+    let (_, oob) = lower_decode_run(
+        direct_prog,
+        MirValidationContext::new(&types),
+        &[Scalar::I64((1_u64 << 63) as i64)],
+        &mut ExtraHost::default(),
+    );
+    assert_eq!(
+        oob,
+        Outcome::Trapped {
+            kind: TrapKind::IndexOutOfBounds,
+            site: 0
+        }
+    );
+}
