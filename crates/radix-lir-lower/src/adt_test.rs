@@ -1448,3 +1448,158 @@ fn applied_enum_recursive_lowers_and_refuses_invalid() {
         "expected applied-type refusal, got {err:?}"
     );
 }
+
+#[test]
+fn applied_enum_and_variant_type_check_compares_applied_args() {
+    use radix_types::AppliedArg;
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_t = interner.intern("T");
+    let sym_v = interner.intern("v");
+
+    let i64_t = i64_ty(&mut types);
+    let b_ty = bool_ty(&mut types);
+    let t_param = MirType::semantic(types.intern(Type::Param(sym_t)));
+
+    let maybe_def = DefId(1400);
+    let some_def = DefId(1401);
+    let nada_def = DefId(1402);
+    let maybe_base = types.intern(Type::Enum(maybe_def));
+    let some_base = types.intern(Type::Struct(some_def));
+
+    let maybe_i64 = MirType::semantic(types.intern(Type::Applied(
+        maybe_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+    let maybe_bool = MirType::semantic(types.intern(Type::Applied(
+        maybe_base,
+        vec![AppliedArg::Type(b_ty.semantic_id())],
+    )));
+    let some_i64 = MirType::semantic(types.intern(Type::Applied(
+        some_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+    let some_bool = MirType::semantic(types.intern(Type::Applied(
+        some_base,
+        vec![AppliedArg::Type(b_ty.semantic_id())],
+    )));
+    let some_bare = MirType::semantic(some_base);
+    let opt_maybe_i64 = MirType::semantic(types.intern(Type::Option(maybe_i64.semantic_id())));
+    let opt_maybe_bool = MirType::semantic(types.intern(Type::Option(maybe_bool.semantic_id())));
+    let opt_some_i64 = MirType::semantic(types.intern(Type::Option(some_i64.semantic_id())));
+    let opt_some_bool = MirType::semantic(types.intern(Type::Option(some_bool.semantic_id())));
+    let union_maybe_i64_or_bool = MirType::semantic(types.intern(Type::Union(vec![
+        maybe_i64.semantic_id(),
+        b_ty.semantic_id(),
+    ])));
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.enum_type_params.insert(maybe_def, vec![sym_t]);
+    ctx.enum_variants
+        .insert(maybe_def, vec![some_def, nada_def]);
+    ctx.variant_parents.insert(some_def, maybe_def);
+    ctx.variant_parents.insert(nada_def, maybe_def);
+    ctx.variant_field_order.insert(some_def, vec![sym_v]);
+    ctx.variant_field_order.insert(nada_def, vec![]);
+    ctx.variant_fields
+        .insert(some_def, [(sym_v, t_param)].into_iter().collect());
+    ctx.variant_fields.insert(nada_def, Default::default());
+
+    let run_check =
+        |src_ty: MirType, construct_in_opt_or_union: bool, target_ty: MirType| -> bool {
+            let mut stmts = vec![MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: place(0),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::EnumVariant(some_def),
+                        ty: maybe_i64,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: sym_v,
+                            value: MirOperand::Constant(MirConstant::Int(7)),
+                        }]),
+                    },
+                },
+                span: span(),
+            }];
+            let (check_local, locals) = if construct_in_opt_or_union {
+                stmts.push(assign(
+                    place(1),
+                    val_op(
+                        0,
+                        MirValueKind::Operand(MirOperand::Place(place(0))),
+                        src_ty,
+                    ),
+                ));
+                (
+                    2,
+                    vec![local(0, maybe_i64), local(1, src_ty), local(2, b_ty)],
+                )
+            } else {
+                (1, vec![local(0, maybe_i64), local(1, b_ty)])
+            };
+            let operand_local = if construct_in_opt_or_union { 1 } else { 0 };
+            stmts.push(type_check_stmt(
+                place(check_local),
+                MirOperand::Place(place(operand_local)),
+                target_ty,
+                true,
+                b_ty,
+            ));
+            let prog = MirProgram {
+                functions: vec![MirFunction {
+                    id: MirFunctionId(0),
+                    source: None,
+                    name: None,
+                    params: vec![],
+                    locals,
+                    temps: vec![],
+                    blocks: vec![block(0, stmts, ret(check_local))],
+                    return_ty: b_ty,
+                    error_ty: None,
+                    is_async: false,
+                    is_generator: false,
+                    is_arena: false,
+                    shader_stage: None,
+                    span: span(),
+                }],
+            };
+            let validated = ValidatedMir::new(prog, ctx.clone()).expect("valid MIR");
+            let lir = decode_lowered(&validated);
+            let checked = validate(&lir).expect("validate lir");
+            let mut host = NoopHost;
+            match run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle") {
+                Outcome::Returned(vals) => match vals.as_slice() {
+                    [Scalar::I8(v)] => *v != 0,
+                    other => panic!("unexpected return {other:?}"),
+                },
+                other => panic!("unexpected outcome {other:?}"),
+            }
+        };
+
+    // Direct Maybe<i64> checks.
+    assert!(run_check(maybe_i64, false, maybe_i64));
+    assert!(!run_check(maybe_i64, false, maybe_bool));
+    assert!(run_check(maybe_i64, false, some_i64));
+    assert!(!run_check(maybe_i64, false, some_bool));
+    assert!(run_check(maybe_i64, false, some_bare));
+
+    // Option<Maybe<i64>> checks (holding Some(7)).
+    assert!(run_check(opt_maybe_i64, true, maybe_i64));
+    assert!(!run_check(opt_maybe_i64, true, maybe_bool));
+    assert!(run_check(opt_maybe_i64, true, some_i64));
+    assert!(!run_check(opt_maybe_i64, true, some_bool));
+    assert!(run_check(opt_maybe_i64, true, some_bare));
+    assert!(run_check(opt_maybe_i64, true, opt_maybe_i64));
+    assert!(!run_check(opt_maybe_i64, true, opt_maybe_bool));
+    assert!(run_check(opt_maybe_i64, true, opt_some_i64));
+    assert!(!run_check(opt_maybe_i64, true, opt_some_bool));
+
+    // Union<Maybe<i64>, bool> checks (holding Maybe<i64>::Some(7)).
+    assert!(run_check(union_maybe_i64_or_bool, true, maybe_i64));
+    assert!(!run_check(union_maybe_i64_or_bool, true, maybe_bool));
+    assert!(run_check(union_maybe_i64_or_bool, true, some_i64));
+    assert!(!run_check(union_maybe_i64_or_bool, true, some_bool));
+    assert!(run_check(union_maybe_i64_or_bool, true, some_bare));
+}
