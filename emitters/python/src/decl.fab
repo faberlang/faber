@@ -233,6 +233,14 @@ fn is_fs_module(string source) → bool {
     return source ≡ "norma:fs" or source ≡ "faber:fs"
 }
 
+fn is_tensor_module(string source) → bool {
+    return source ≡ "norma:tensor" or source ≡ "faber:tensor"
+}
+
+fn is_deque_module(string source) → bool {
+    return source ≡ "norma:deque" or source ≡ "faber:deque"
+}
+
 fn provider_prefix(string source) → string {
     if is_crypto_module(source) then return "norma_crypto:"
 
@@ -241,6 +249,10 @@ fn provider_prefix(string source) → string {
     if is_fault_module(source) then return "norma_fault:"
 
     if is_fs_module(source) then return "norma_fs:"
+
+    if is_tensor_module(source) then return "norma_tensor:"
+
+    if is_deque_module(source) then return "norma_deque:"
 
     return ""
 }
@@ -258,6 +270,19 @@ fn register_provider_exports(string source, mut map<string, string> local_export
         local_exports["norma_fs:read_file"] ← "_norma_fs_read_file"
         local_exports["norma_fs:write_file"] ← "_norma_fs_write_file"
         local_exports["norma_fs:exists"] ← "_norma_fs_exists"
+    }
+    elif is_tensor_module(source) {
+        local_exports["norma_tensor:flatten"] ← "_norma_tensor_flatten"
+        local_exports["norma_tensor:construct"] ← "_norma_tensor_construct"
+        local_exports["norma_tensor:product"] ← "_norma_tensor_product"
+        local_exports["norma_tensor:apply"] ← "_norma_tensor_apply"
+        local_exports["norma_tensor:sum"] ← "_norma_tensor_sum"
+        local_exports["norma_tensor:sum_f32"] ← "_norma_tensor_sum_f32"
+        local_exports["norma_tensor:concat"] ← "_norma_tensor_concat"
+    }
+    elif is_deque_module(source) {
+        local_exports["norma_deque:empty"] ← "_norma_deque_empty"
+        local_exports["norma_deque:from_list"] ← "_norma_deque_from_list"
     }
 }
 
@@ -337,6 +362,45 @@ fn emit_provider_shims(list<string> provider_shims, mut list<string> out) → vo
         elif shim ≡ "fs" {
             out.append("def _norma_fs_read_file(path):\n    try:\n        with open(path, 'r', encoding='utf-8') as _f:\n            return _f.read()\n    except FileNotFoundError:\n        raise _Failure(f'ERR001 file not found: {path}', 66)\n    except PermissionError:\n        raise _Failure(f'ERR002 permission denied: {path}', 77)\n\ndef _norma_fs_write_file(path, text):\n    try:\n        with open(path, 'w', encoding='utf-8') as _f:\n            _f.write(text)\n    except PermissionError:\n        raise _Failure(f'ERR002 permission denied: {path}', 77)\n\ndef _norma_fs_exists(path):\n    return os.path.exists(path)\n")
         }
+        elif shim ≡ "tensor" {
+            out.append("def _norma_tensor_flatten(grid):\n    return list(grid)\n\ndef _norma_tensor_construct(data):\n    return list(data)\n\ndef _norma_tensor_product(shape):\n    _p = 1\n    for _d in shape:\n        _p *= _d\n    return _p\n\ndef _norma_tensor_apply(grid, f):\n    return [f(_x) for _x in grid]\n\ndef _norma_tensor_sum(grid):\n    return sum(grid)\n\ndef _norma_tensor_sum_f32(grid):\n    return _f32(sum(grid))\n\ndef _norma_tensor_concat(axis, tensors):\n    return [_x for _t in tensors for _x in _t]\n")
+        }
+        elif shim ≡ "deque" {
+            out.append("from collections import deque as _py_deque\n\ndef _norma_deque_make(items):\n    return _Object('norma_deque:Deque', {'_d': _py_deque(items)}, 'Deque')\n\ndef _norma_deque_empty():\n    return _norma_deque_make(())\n\ndef _norma_deque_from_list(items):\n    return _norma_deque_make(items)\n\ndef _norma_deque_length(self):\n    return len(self['_d'])\n\ndef _norma_deque_is_empty(self):\n    return len(self['_d']) == 0\n\ndef _norma_deque_append(self, v):\n    self['_d'].append(v)\n\ndef _norma_deque_prepend(self, v):\n    self['_d'].appendleft(v)\n\ndef _norma_deque_pop_back(self):\n    return self['_d'].pop() if self['_d'] else None\n\ndef _norma_deque_pop_front(self):\n    return self['_d'].popleft() if self['_d'] else None\n\ndef _norma_deque_first(self):\n    return self['_d'][0] if self['_d'] else None\n\ndef _norma_deque_last(self):\n    return self['_d'][-1] if self['_d'] else None\n\ndef _norma_deque_to_list(self):\n    return list(self['_d'])\n\nglobals().setdefault('_METHODS', {})\n_METHODS[('norma_deque:Deque', 'length')] = _norma_deque_length\n_METHODS[('norma_deque:Deque', 'is_empty')] = _norma_deque_is_empty\n_METHODS[('norma_deque:Deque', 'append')] = _norma_deque_append\n_METHODS[('norma_deque:Deque', 'prepend')] = _norma_deque_prepend\n_METHODS[('norma_deque:Deque', 'pop_back')] = _norma_deque_pop_back\n_METHODS[('norma_deque:Deque', 'pop_front')] = _norma_deque_pop_front\n_METHODS[('norma_deque:Deque', 'first')] = _norma_deque_first\n_METHODS[('norma_deque:Deque', 'last')] = _norma_deque_last\n_METHODS[('norma_deque:Deque', 'to_list')] = _norma_deque_to_list\n")
+        }
+    }
+}
+
+fn register_deque_class(mut state.Emitter em, int resolver) → void {
+    let _ nom ← hir.find_child_by_tag(em.tree, resolver, "imported-nominal-types")
+
+    if nom ≺ 0 then return
+
+    let _ rows ← em.kids(nom)
+
+    for range 1 ‥ rows.length() let i {
+        let _ row ← em.kids(rows[i])
+
+        if row.length() ≢ 4 or em.atom(row[1]) ≢ "struct" or em.atom(row[2]) ≢ "Deque" then continue
+
+        let _ ty ← em.type_node(row[3])
+        let _ tparts ← em.kids(ty)
+
+        if em.tag(ty) ≢ "struct" or tparts.length() ≢ 2 then continue
+
+        let _ def_id ← hir.decode_def_id(em.tree, tparts[1])
+
+        if def_id ≺ 0 then continue
+
+        let _ key ← "§"(def_id)
+
+        if ¬ em.names.has(key) then em.names[key] ← "norma_deque:Deque"
+
+        em.classes["norma_deque:Deque"] ← "Deque"
+
+        for from ["length", "is_empty", "append", "prepend", "pop_back", "pop_front", "first", "last", "to_list"] let m {
+            em.methods["norma_deque:Deque:" + m] ← "_norma_deque_" + m
+        }
     }
 }
 
@@ -354,7 +418,13 @@ fn bind_provider_selective(mut state.Emitter em, string source_name, list<int> b
 
         if id ≺ 0 or em.names.has(local) then throw "invalid selective binding"
 
-        if is_fault_module(source_name) then continue
+        if is_fault_module(source_name) {
+            if member ≡ "IoFault" then continue
+
+            state.unsupported_feature("unsupported provider member " + source_name + "." + member)
+        }
+
+        if is_deque_module(source_name) and member ≡ "Deque" then continue
 
         let _ ekey ← key_prefix + member
 
@@ -366,6 +436,8 @@ fn bind_provider_selective(mut state.Emitter em, string source_name, list<int> b
     if is_crypto_module(source_name) and ¬ provider_shims.contains("crypto") then provider_shims.append("crypto")
     elif is_json_module(source_name) and ¬ provider_shims.contains("json") then provider_shims.append("json")
     elif is_fs_module(source_name) and ¬ provider_shims.contains("fs") then provider_shims.append("fs")
+    elif is_tensor_module(source_name) and ¬ provider_shims.contains("tensor") then provider_shims.append("tensor")
+    elif is_deque_module(source_name) and ¬ provider_shims.contains("deque") then provider_shims.append("deque")
 }
 
 fn bind_text_selective(mut state.Emitter em, list<int> bindings, mut list<string> text_shims) → void ⇥ string {
@@ -400,7 +472,7 @@ fn bind_console_selective(mut state.Emitter em, list<int> bindings, mut list<str
 
         if id ≺ 0 or em.names.has(local) then throw "invalid selective binding"
 
-        if ¬ ["write_partial", "write_line", "write_bytes"].contains(member) then state.unsupported_feature("unsupported console member " + member)
+        if ¬ ["print", "write_partial", "write_line", "write_bytes"].contains(member) then state.unsupported_feature("unsupported console member " + member)
 
         let _ shim ← "_console_" + member
         em.names[local] ← shim
@@ -500,6 +572,17 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
         em.namespaces["§"(id)] ← "norma_fs:"
 
         if ¬ provider_shims.contains("fs") then provider_shims.append("fs")
+    }
+    elif is_tensor_module(source_name) and em.atom(imp[4]) ≡ "#false" {
+        em.namespaces["§"(id)] ← "norma_tensor:"
+
+        if ¬ provider_shims.contains("tensor") then provider_shims.append("tensor")
+    }
+    elif is_deque_module(source_name) and em.atom(imp[4]) ≡ "#false" {
+        em.namespaces["§"(id)] ← "norma_deque:"
+        register_deque_class(mut em, resolver)
+
+        if ¬ provider_shims.contains("deque") then provider_shims.append("deque")
     }
     elif imports.has(name) {
         let _ owner ← imports[name]
@@ -777,17 +860,120 @@ fn register_class(mut state.Emitter em, string owner, int node) → void ⇥ str
     }
 }
 
-fn definition(mut state.Emitter em, string name, list<int> fnparts, string receiver, int receiver_def, map<string, list<string>> class_const_keys) → list<string> ⇥ string {
+fn is_supported_type_atom(state.Emitter em, int type_atom) → bool {
+    let _ node ← em.type_node(type_atom)
+    let _ tag ← em.tag(node)
+    let _ ks ← em.kids(node)
+
+    if ["cursor", "async-cursor", "witness-ranged-int", "policy-float", "ranged-float", "bits", "symbolic-bits", "symbolic-signed", "symbolic-unsigned"].contains(tag) then return true
+
+    if tag ≡ "primitive" and ks.length() ≽ 2 and ["signed", "unsigned"].contains(em.atom(ks[1])) then return true
+
+    if tag ≡ "sized-numeric" and ks.length() ≡ 3 {
+        if em.atom(ks[1]) ≡ "float" and em.tag(ks[2]) ≡ "float-bits" then return true
+
+        if em.atom(ks[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(em.tag(ks[2])) then return true
+    }
+
+    if tag ≡ "applied" and ks.length() ≽ 2 then return is_supported_type_atom(em, ks[1])
+
+    if tag ≡ "ref" and ks.length() ≡ 3 then return is_supported_type_atom(em, ks[2])
+
+    if tag ≡ "option" and ks.length() ≡ 2 then return is_supported_type_atom(em, ks[1])
+
+    let _ ty_name ← em.type_name(hir.parse_int_atom(em.tree, type_atom))
+    return ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "option", "void", "none", "never", "float", "f16", "bf16", "f32", "f64", "d64", "decimal", "param", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "promise", "json", "regex", "match", "instant", "bytes"].contains(ty_name)
+}
+
+fn bind_unique_size_params(mut state.Emitter em, int fn_def, int type_params_node) → void {
+    if fn_def ≺ 0 then return
+
+    let _ rgc ← hir.find_child_by_tag(em.tree, em.tree.root, "resolved-generic-calls")
+
+    if rgc ≺ 0 then return
+
+    let _ table ← hir.find_child_by_tag(em.tree, em.tree.root, "type-table")
+
+    if table ≺ 0 then return
+
+    let _ indices ← em.kids(hir.find_child_by_tag(em.tree, table, "indices"))
+    let _ calls ← em.kids(rgc)
+    mut map<string, string> unique_vals ← {}
+    mut map<string, bool> conflicts ← {}
+
+    for range 1 ‥ calls.length() let ci {
+        let _ call ← em.kids(calls[ci])
+
+        if call.length() ≺ 5 or hir.decode_def_id(em.tree, call[3]) ≢ fn_def then continue
+
+        let _ bindings ← em.kids(call[4])
+
+        for range 1 ‥ bindings.length() let bi {
+            let _ b ← em.kids(bindings[bi])
+
+            if b.length() ≺ 4 or em.tag(bindings[bi]) ≢ "binding" then continue
+
+            if em.tag(b[3]) ≢ "size" then continue
+
+            let _ sk ← em.kids(b[3])
+
+            if sk.length() ≢ 2 then continue
+
+            let _ idx ← hir.parse_int_atom(em.tree, sk[1])
+
+            if idx ≺ 0 or idx ≽ indices.length() - 1 then continue
+
+            let _ lit ← indices[idx + 1]
+            let _ pair ← em.kids(lit)
+
+            if em.tag(lit) ≢ "literal" or pair.length() ≢ 2 then continue
+
+            let _ pname ← em.atom(b[1])
+            let _ val ← em.atom(pair[1])
+
+            if conflicts.has(pname) then continue
+
+            if unique_vals.has(pname) {
+                if unique_vals[pname] ≢ val then conflicts[pname] ← true
+            }
+            else {
+                unique_vals[pname] ← val
+            }
+        }
+    }
+
+    let _ tparams ← em.kids(type_params_node)
+
+    for range 1 ‥ tparams.length() let ti {
+        let _ tp ← em.kids(tparams[ti])
+
+        if tp.length() ≺ 4 then continue
+
+        let _ spec ← em.kids(tp[3])
+
+        if spec.length() ≺ 4 or em.atom(spec[2]) ≢ "size" then continue
+
+        let _ pname ← em.atom(spec[1])
+
+        if conflicts.has(pname) or ¬ unique_vals.has(pname) then continue
+
+        let _ pdef ← hir.decode_def_id(em.tree, tp[1])
+        let _ key ← "§"(pdef)
+
+        if pdef ≽ 0 and ¬ em.names.has(key) then em.names[key] ← unique_vals[pname]
+    }
+}
+
+fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, string receiver, int receiver_def, map<string, list<string>> class_const_keys, bool is_public) → list<string> ⇥ string {
     if fnparts.length() ≺ 10 or ¬ ["sync-finite", "async-finite", "sync-stream", "async-stream"].contains(em.atom(fnparts[8])) then throw "unsupported function"
 
     if ¬ hir.is_nil(em.tree, fnparts[6]) and em.type_name(hir.parse_int_atom(em.tree, fnparts[6])) ≡ "" then throw "unsupported function error channel"
 
     em.check_generics(fnparts[2])
 
-    let _ ret_ty_name ← em.type_name(hir.parse_int_atom(em.tree, fnparts[5]))
-    let _ ret_ty_tag ← em.tag(em.type_node(fnparts[5]))
+    if ¬ (is_public and em.prefix ≢ "") then bind_unique_size_params(mut em, fn_def, fnparts[2])
 
-    if ¬ ["cursor", "async-cursor"].contains(ret_ty_tag) and ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "option", "void", "none", "never", "float", "f16", "bf16", "f32", "f64", "d64", "decimal", "param", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "promise", "json", "regex", "match", "instant", "bytes"].contains(ret_ty_name) then throw "unsupported return type"
+    if ¬ is_supported_type_atom(em, fnparts[5]) then throw "unsupported return type"
 
     mut list<string> names ← []
 
@@ -1130,7 +1316,9 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
         let _ kind ← em.tag(item[4])
 
-        if ["type-alias", "interface"].contains(kind) {
+        if ["type-alias", "interface", "schema"].contains(kind) {
+            if kind ≡ "schema" then continue
+
             let _ is_public ← check_item_annotations(em, item[3], user_annotations)
 
             if is_public {
@@ -1157,9 +1345,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
             if decl.length() ≢ 7 or em.atom(decl[4]) ≢ "#false" or em.atom(decl[5]) ≢ "#false" then throw "unsupported constant"
 
-            let _ const_type ← em.type_name(hir.parse_int_atom(em.tree, decl[2]))
-
-            if ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "option", "none", "never", "float", "f32", "f64", "d64", "decimal", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "vector", "matrix", "record", "struct", "enum", "union", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "json", "regex", "match", "instant", "bytes"].contains(const_type) then throw "unsupported constant type"
+            if ¬ is_supported_type_atom(em, decl[2]) then throw "unsupported constant type"
 
             let _ initializer ← em.kids(decl[3])
 
@@ -1225,7 +1411,10 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     }
 
     for from console_shims let member {
-        if member ≡ "write_partial" {
+        if member ≡ "print" {
+            out.append("def _console_print(value):\n    sys.stdout.write(value + '\\n')\n")
+        }
+        elif member ≡ "write_partial" {
             out.append("def _console_write_partial(value):\n    sys.stdout.write(value)\n")
         }
         elif member ≡ "write_line" {
@@ -1251,7 +1440,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         let _ item ← em.kids(items[i])
         let _ kind ← em.tag(item[4])
 
-        if ["type-alias", "interface", "constant"].contains(kind) then continue
+        if ["type-alias", "interface", "schema", "constant"].contains(kind) then continue
 
         if kind ≡ "enum" {
             let _ decl ← em.kids(item[4])
@@ -1278,7 +1467,10 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
                 let _ receiver_name ← em.name(item[2])
                 let _ receiver_def ← hir.decode_def_id(em.tree, item[2])
 
-                for from definition(mut em, method_name, method_parts, receiver_name, receiver_def, class_const_keys) let line {
+                let _ method_def ← hir.decode_def_id(em.tree, method[1])
+                let _ class_pub ← check_item_annotations(em, item[3], user_annotations)
+
+                for from definition(mut em, method_name, method_def, method_parts, receiver_name, receiver_def, class_const_keys, class_pub) let line {
                     out.append(line)
                 }
 
@@ -1319,8 +1511,9 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         }
 
         let _ fn_name ← em.name(item[2])
+        let _ fn_def ← hir.decode_def_id(em.tree, item[2])
 
-        for from definition(mut em, fn_name, fnparts, "", -1, class_const_keys) let line {
+        for from definition(mut em, fn_name, fn_def, fnparts, "", -1, class_const_keys, is_public) let line {
             out.append(line)
         }
     }
