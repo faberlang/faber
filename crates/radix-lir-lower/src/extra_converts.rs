@@ -149,7 +149,7 @@ const fn xo_val(from: &'static str, to: &'static str, msg_val: Option<ValId>) ->
     }
 }
 
-fn fresh(id: BlockId, block_vals: BlockVals) -> BlockCursor {
+pub(super) fn fresh(id: BlockId, block_vals: BlockVals) -> BlockCursor {
     BlockCursor {
         cur_bb_id: id,
         cur_bb_params: vec![],
@@ -244,7 +244,9 @@ impl FnLowerer<'_> {
         ) else {
             return Ok(false);
         };
-        if self.xconv_bits(dest, conv, arg, src_r, dst_r, cur, comp)?
+        if self.try_lower_channel_materialize_extra(
+            dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp,
+        )? || self.xconv_bits(dest, conv, arg, src_r, dst_r, cur, comp)?
             || self.xconv_text_bool(dest, conv, arg, src_r, dst_r, cur, comp)?
             || self.xconv_int_to_char(dest, conv, arg, dst_ty, src_r, dst_r, cur, comp)?
             || self.xconv_pack_ascii(dest, conv, arg, src_ty, dst_ty, src_r, cur, comp)?

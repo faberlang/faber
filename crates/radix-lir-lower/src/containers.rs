@@ -432,7 +432,7 @@ impl FnLowerer<'_> {
         );
         let new_imp = self.imports.set_new();
         let mut handle = self.call_rt_import_val(&mut cursor.insts, new_imp, &[e_kind], Ty::Ptr);
-        handle = self.maybe_attach_key_desc(handle, Some(*elem_ty), &elem_repr, cursor);
+        handle = self.maybe_attach_key_desc_ext(handle, Some(*elem_ty), &elem_repr, cursor);
 
         match &aggregate.fields {
             MirAggregateFields::Ordered(items) => {
@@ -507,7 +507,7 @@ impl FnLowerer<'_> {
                 let [_, item_op] = args else {
                     return Err(refuse("runtime-call-set", &self.name));
                 };
-                let (encoded, ptr) = self.prepare_container_key(
+                let (encoded, ptr) = self.prepare_container_key_ext(
                     set_ptr,
                     item_op,
                     key_info.as_ref(),
@@ -522,7 +522,7 @@ impl FnLowerer<'_> {
                 let [_, item_op] = args else {
                     return Err(refuse("runtime-call-set", &self.name));
                 };
-                let (encoded, ptr) = self.prepare_container_key(
+                let (encoded, ptr) = self.prepare_container_key_ext(
                     set_ptr,
                     item_op,
                     key_info.as_ref(),
@@ -543,7 +543,7 @@ impl FnLowerer<'_> {
                 let [_, item_op] = args else {
                     return Err(refuse("runtime-call-set", &self.name));
                 };
-                let (encoded, ptr) = self.prepare_container_key(
+                let (encoded, ptr) = self.prepare_container_key_ext(
                     set_ptr,
                     item_op,
                     key_info.as_ref(),
