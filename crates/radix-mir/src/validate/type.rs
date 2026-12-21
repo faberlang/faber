@@ -1584,7 +1584,20 @@ impl Validator<'_, '_> {
                     );
                     return None;
                 }
-                let Some(ty) = self.context.types.find_sized_numeric(Primitive::Int, width) else {
+                let Some(ty) = self
+                    .context
+                    .types
+                    .find_sized_numeric(Primitive::Int, width)
+                    .or_else(|| {
+                        (width == NumericWidth::D64)
+                            .then(|| {
+                                self.context
+                                    .types
+                                    .find_interned(&Type::Primitive(Primitive::Decimal))
+                            })
+                            .flatten()
+                    })
+                else {
                     self.error(
                         span,
                         format!("missing interned decimal type for decimal[{bits}, {scale}]"),

@@ -4622,6 +4622,16 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     .unit
                     .types
                     .find_sized_numeric(Primitive::Int, width)
+                    .or_else(|| {
+                        (width == radix_semantic::NumericWidth::D64)
+                            .then(|| {
+                                self.lowerer
+                                    .unit
+                                    .types
+                                    .find_interned(&radix_types::Type::Primitive(Primitive::Decimal))
+                            })
+                            .flatten()
+                    })
                     .map(MirType::semantic);
             }
             MirConstant::Bool(_) => Primitive::Bool,

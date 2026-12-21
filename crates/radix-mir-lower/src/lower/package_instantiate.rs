@@ -3037,6 +3037,14 @@ impl PackageInstantiate<'_> {
                 return self
                     .types
                     .find_sized_numeric(Primitive::Int, width)
+                    .or_else(|| {
+                        (width == radix_semantic::NumericWidth::D64)
+                            .then(|| {
+                                self.types
+                                    .find_interned(&radix_types::Type::Primitive(Primitive::Decimal))
+                            })
+                            .flatten()
+                    })
                     .map(MirType::semantic);
             }
             MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Float,
