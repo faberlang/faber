@@ -333,6 +333,22 @@ def test_entry_contracts(tmpdir):
             None,
             [],
         ),
+        (
+            "user_fn_named_write",
+            lir_main(
+                "user_fn_named_write",
+                "",
+                "",
+                "",
+                "        (inst (res (v0 i32)) (call fn1))\n        (ret)\n",
+                extra_fns='    (fn fn1 "write" (sig (cc fast) (params) (rets i32))\n      (block bb0\n        (inst (res (v0 i32)) (const (i32 +9)))\n        (ret v0)))\n',
+                extra_entries=' (entry export "write" fn1)',
+            ),
+            False,
+            0,
+            None,
+            [],
+        ),
     ]
 
     token_cases = [
@@ -379,6 +395,14 @@ def test_entry_contracts(tmpdir):
                     expect_trap_ref=has_ret,
                     expect_user_main_mangled=(name == "user_export_named_main"),
                 )
+                if name == "user_fn_named_write":
+                    syms = parse_nm(nm_tool, obj_path)
+                    if arch == "aarch64-apple-darwin":
+                        assert "_write" not in syms and "write" not in syms, syms
+                        assert syms.get("_faber_fn_write") == "t", syms
+                    else:
+                        assert "write" not in syms, syms
+                        assert syms.get("faber_fn_write") == "t", syms
                 if can_run_native and arch == host_arch:
                     exe_path = tmpdir / f"{name}-{opt}"
                     subprocess.run(["cc", "-o", str(exe_path), str(obj_path), str(harness_obj)], check=True, timeout=30)
@@ -420,6 +444,167 @@ def test_entry_contracts(tmpdir):
         assert syms.get(exp_sym) == "T", syms
         assert "main" not in syms and "_main" not in syms, syms
         assert "__faber_program_entry_v1" not in syms and "___faber_program_entry_v1" not in syms, syms
+
+    # Confirm standalone unexported function named like an imported libc symbol is prefixed and local.
+    import_collide_doc = (
+        b'+++ sexp lir\n'
+        b'(lir (schema 1) (name "import_collide")\n'
+        b'  (imports\n'
+        b'    (import imp0 "write" (sig (cc c) (params i32 ptr i64) (rets i64))))\n'
+        b'  (entries (entry export "call_both" fn1))\n'
+        b'  (functions\n'
+        b'    (fn fn0 "write" (sig (cc fast) (params) (rets i64))\n'
+        b'      (block bb0\n'
+        b'        (inst (res (v0 i64)) (const (i64 +1)))\n'
+        b'        (ret v0)))\n'
+        b'    (fn fn1 "call_both" (sig (cc fast) (params i32 ptr i64) (rets i64))\n'
+        b'      (block bb0 (params (v0 i32) (v1 ptr) (v2 i64))\n'
+        b'        (inst (res (v3 i64)) (call.import imp0 v0 v1 v2))\n'
+        b'        (inst (res (v4 i64)) (call fn0))\n'
+        b'        (inst (res (v5 i64)) (int add v3 v4))\n'
+        b'        (ret v5)))))\n'
+    )
+    for arch, imp_sym, local_sym, exp_sym in [
+        ("aarch64-apple-darwin", "_write", "_faber_fn_write", "_call_both"),
+        ("x86_64-unknown-linux-gnu", "write", "faber_fn_write", "call_both"),
+    ]:
+        res = run(str(PLUGIN), "emit", "--arch", arch, input_bytes=import_collide_doc)
+        obj_path = tmpdir / f"import-collide-{arch}.o"
+        obj_path.write_bytes(res.stdout)
+        syms = parse_nm(nm_tool, obj_path)
+        assert syms.get(imp_sym) == "U", syms
+        assert syms.get(local_sym) == "t", syms
+        assert syms.get(exp_sym) == "T", syms
+
+    # Confirm generated names avoid colliding with an import named `faber_fn_write`
+    # both with `main` (executable) and without `main` (standalone).
+    prefixed_import_main_doc = (
+        b'+++ sexp lir\n'
+        b'(lir (schema 1) (name "prefixed_import_main")\n'
+        b'  (imports\n'
+        b'    (import imp0 "faber_fn_write" (sig (cc c) (params i32) (rets i64))))\n'
+        b'  (entries (entry main "main" fn0) (entry export "write" fn1))\n'
+        b'  (functions\n'
+        b'    (fn fn0 "main" (sig (cc fast) (params) (rets))\n'
+        b'      (block bb0\n'
+        b'        (inst (res (v0 i32)) (const (i32 +1)))\n'
+        b'        (inst (res (v1 i64)) (call.import imp0 v0))\n'
+        b'        (inst (res (v2 i64)) (call fn1))\n'
+        b'        (ret)))\n'
+        b'    (fn fn1 "write" (sig (cc fast) (params) (rets i64))\n'
+        b'      (block bb0\n'
+        b'        (inst (res (v0 i64)) (const (i64 +2)))\n'
+        b'        (ret v0)))))\n'
+    )
+    prefixed_import_lib_doc = (
+        b'+++ sexp lir\n'
+        b'(lir (schema 1) (name "prefixed_import_lib")\n'
+        b'  (imports\n'
+        b'    (import imp0 "faber_fn_write" (sig (cc c) (params i32) (rets i64)))\n'
+        b'    (import imp1 "write" (sig (cc c) (params i32) (rets i64))))\n'
+        b'  (entries (entry export "call_both" fn1))\n'
+        b'  (functions\n'
+        b'    (fn fn0 "write" (sig (cc fast) (params) (rets i64))\n'
+        b'      (block bb0\n'
+        b'        (inst (res (v0 i64)) (const (i64 +2)))\n'
+        b'        (ret v0)))\n'
+        b'    (fn fn1 "call_both" (sig (cc fast) (params i32) (rets i64))\n'
+        b'      (block bb0 (params (v0 i32))\n'
+        b'        (inst (res (v1 i64)) (call.import imp0 v0))\n'
+        b'        (inst (res (v2 i64)) (call.import imp1 v0))\n'
+        b'        (inst (res (v3 i64)) (call fn0))\n'
+        b'        (inst (res (v4 i64)) (int add v1 v2))\n'
+        b'        (inst (res (v5 i64)) (int add v4 v3))\n'
+        b'        (ret v5)))))\n'
+    )
+    objdump = shutil.which("llvm-objdump")
+    for label, doc, cases in [
+        (
+            "prefixed-import-main",
+            prefixed_import_main_doc,
+            [
+                ("aarch64-apple-darwin", "_faber_fn_write", "_faber_fn_write_fn1", ["_write", "write"], "___faber_program_entry_v1"),
+                ("x86_64-unknown-linux-gnu", "faber_fn_write", "faber_fn_write_fn1", ["write"], "__faber_program_entry_v1"),
+            ],
+        ),
+        (
+            "prefixed-import-lib",
+            prefixed_import_lib_doc,
+            [
+                ("aarch64-apple-darwin", "_faber_fn_write", "_faber_fn_write_fn0", [], "_call_both"),
+                ("x86_64-unknown-linux-gnu", "faber_fn_write", "faber_fn_write_fn0", [], "call_both"),
+            ],
+        ),
+    ]:
+        for arch, imp_sym, local_sym, absent_syms, exp_sym in cases:
+            res = run(str(PLUGIN), "emit", "--arch", arch, input_bytes=doc)
+            obj_path = tmpdir / f"{label}-{arch}.o"
+            obj_path.write_bytes(res.stdout)
+            syms = parse_nm(nm_tool, obj_path)
+            assert syms.get(imp_sym) == "U", (label, arch, syms)
+            assert syms.get(local_sym) == "t", (label, arch, syms)
+            assert syms.get(exp_sym) == "T", (label, arch, syms)
+            for sym in absent_syms:
+                assert sym not in syms, (label, arch, sym, syms)
+            if objdump is not None:
+                dis = subprocess.check_output([objdump, "-dr", str(obj_path)], text=True, timeout=30)
+                if arch == "aarch64-apple-darwin":
+                    assert f"ARM64_RELOC_BRANCH26\t{imp_sym}" in dis, (label, arch, dis)
+                    assert f"ARM64_RELOC_BRANCH26\t{local_sym}" in dis, (label, arch, dis)
+                else:
+                    assert f"R_X86_64_PLT32\t{imp_sym}-0x4" in dis, (label, arch, dis)
+                    assert f"R_X86_64_PLT32\t{local_sym}-0x4" in dis, (label, arch, dis)
+
+    # Confirm explicit export names are reserved before allocating helper symbols:
+    # helper `fn1 "write"` (prefixed because `write` is imported) appears BEFORE
+    # direct export `fn2 "faber_fn_write"` and must not claim or duplicate `faber_fn_write`.
+    helper_before_export_doc = (
+        b'+++ sexp lir\n'
+        b'(lir (schema 1) (name "helper_before_export")\n'
+        b'  (imports\n'
+        b'    (import imp0 "write" (sig (cc c) (params i32) (rets i64))))\n'
+        b'  (entries (entry export "faber_fn_write" fn2))\n'
+        b'  (functions\n'
+        b'    (fn fn1 "write" (sig (cc fast) (params) (rets i64))\n'
+        b'      (block bb0\n'
+        b'        (inst (res (v0 i64)) (const (i64 +3)))\n'
+        b'        (ret v0)))\n'
+        b'    (fn fn2 "faber_fn_write" (sig (cc fast) (params i32) (rets i64))\n'
+        b'      (block bb0 (params (v0 i32))\n'
+        b'        (inst (res (v1 i64)) (call.import imp0 v0))\n'
+        b'        (inst (res (v2 i64)) (call fn1))\n'
+        b'        (inst (res (v3 i64)) (int add v1 v2))\n'
+        b'        (ret v3)))))\n'
+    )
+    for arch, imp_sym, exp_sym, helper_sym in [
+        ("aarch64-apple-darwin", "_write", "_faber_fn_write", "_faber_fn_write_fn1"),
+        ("x86_64-unknown-linux-gnu", "write", "faber_fn_write", "faber_fn_write_fn1"),
+    ]:
+        res = run(str(PLUGIN), "emit", "--arch", arch, input_bytes=helper_before_export_doc)
+        obj_path = tmpdir / f"helper-before-export-{arch}.o"
+        obj_path.write_bytes(res.stdout)
+        nm_out = subprocess.check_output([nm_tool, str(obj_path)], text=True, timeout=30)
+        seen_names = []
+        for line in nm_out.splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                seen_names.append(parts[1])
+            elif len(parts) >= 3:
+                seen_names.append(parts[2])
+        assert seen_names.count(exp_sym) == 1, (arch, exp_sym, nm_out)
+        assert seen_names.count(helper_sym) == 1, (arch, helper_sym, nm_out)
+        syms = parse_nm(nm_tool, obj_path)
+        assert syms.get(imp_sym) == "U", (arch, syms)
+        assert syms.get(exp_sym) == "T", (arch, syms)
+        assert syms.get(helper_sym) == "t", (arch, syms)
+        if objdump is not None:
+            dis = subprocess.check_output([objdump, "-dr", str(obj_path)], text=True, timeout=30)
+            if arch == "aarch64-apple-darwin":
+                assert f"ARM64_RELOC_BRANCH26\t{imp_sym}" in dis, (arch, dis)
+                assert f"ARM64_RELOC_BRANCH26\t{helper_sym}" in dis, (arch, dis)
+            else:
+                assert f"R_X86_64_PLT32\t{imp_sym}-0x4" in dis, (arch, dis)
+                assert f"R_X86_64_PLT32\t{helper_sym}-0x4" in dis, (arch, dis)
 
 
 def test_trap_symbols(tmpdir):
