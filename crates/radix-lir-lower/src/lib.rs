@@ -4400,10 +4400,6 @@ mod wide_int_ops;
 mod tests;
 
 #[cfg(test)]
-#[path = "conversion_errors_test.rs"]
-mod conversion_errors_test;
-
-#[cfg(test)]
 #[path = "parity_test.rs"]
 mod parity_tests;
 

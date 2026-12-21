@@ -3,11 +3,11 @@
 //! codepoint conversions, `d64` explicit traps/policy-word totals, and
 //! same-width `Bits <-> Int / Float` bitcasts.
 
-use super::*;
+use crate::*;
 use radix_abi::{
     SYMBOL_CHAR_CODE, SYMBOL_DEC_COMPARE, SYMBOL_DEC_INT, SYMBOL_DEC_STORE, SYMBOL_DEC_TO_INT,
     SYMBOL_MATH_F64, SYMBOL_NUMERIC_PARSE_STATUS, SYMBOL_PARSE_STATUS, SYMBOL_TEXT_FROM_ASCII,
-    SYMBOL_TEXT_PARSE_I64_STATUS, SYMBOL_TEXT_PARSE_U64_STATUS, SYMBOL_TRAP,
+    SYMBOL_TEXT_LENGTH, SYMBOL_TEXT_PARSE_I64_STATUS, SYMBOL_TEXT_PARSE_U64_STATUS, SYMBOL_TRAP,
     SYMBOL_TRAP_CONVERSION_STATUS, SYMBOL_VALOR_TEXT,
 };
 use radix_hir::DefId;
@@ -291,6 +291,27 @@ impl RuntimeHost for ConvHost {
             SYMBOL_TEXT_FROM_ASCII => {
                 self.saw_text_from_ascii = true;
                 Ok(Some(args[1]))
+            }
+            SYMBOL_TEXT_LENGTH => {
+                if let Scalar::Ptr(p) = args[1] {
+                    // For Ascii test handles (no length prefix), read NUL-terminated bytes if needed.
+                    let len = if self.saw_text_from_ascii {
+                        let mut n = 0usize;
+                        loop {
+                            let b = mem.read(p + n as u64, 1).expect("read ascii byte")[0];
+                            if b == 0 {
+                                break;
+                            }
+                            n += 1;
+                        }
+                        n as i64
+                    } else {
+                        read_text(mem, p).chars().count() as i64
+                    };
+                    Ok(Some(Scalar::I64(len)))
+                } else {
+                    panic!("bad text_length args: {args:?}");
+                }
             }
             SYMBOL_CHAR_CODE => Ok(Some(Scalar::I64(self.char_code_val))),
             SYMBOL_VALOR_TEXT => {
@@ -1684,4 +1705,258 @@ fn option_none_to_int_reports_optional_numeric_conversion_failed() {
         Outcome::Returned(vec![Scalar::I64(100)])
     );
     assert_eq!(host.boxed_texts, vec!["optional numeric conversion failed"]);
+}
+
+#[test]
+fn via_code_rejects_empty_and_multi_scalar_text() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let str_ty = MirType::semantic(types.primitive(Primitive::String));
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let val_ty = MirType::semantic(types.primitive(Primitive::Value));
+    let code_sym = interner.intern("code");
+    let empty_sym = interner.intern("");
+    let ab_sym = interner.intern("ab");
+    let a_sym = interner.intern("A");
+
+    let mk_rec = |txt_sym| MirProgram {
+        functions: vec![mk_simple_fn(
+            vec![],
+            vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: i64_ty,
+                mutable: true,
+                span: span(),
+            }],
+            vec![],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![mk_convert_stmt(
+                    MirPlace::local(MirLocalId(0)),
+                    MirOperand::Constant(MirConstant::String(txt_sym)),
+                    str_ty,
+                    i64_ty,
+                    vec![code_sym],
+                    Some(MirOperand::Constant(MirConstant::Int(99))),
+                    None,
+                )],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    )))),
+                    span: span(),
+                },
+                span: span(),
+            }],
+            i64_ty,
+            None,
+        )],
+    };
+
+    for (sym, expected) in [(empty_sym, 99), (ab_sym, 99), (a_sym, 65)] {
+        let lir = lower_and_decode(&types, &interner, mk_rec(sym), vec![], vec![], vec![]);
+        let checked = validate(&lir).unwrap();
+        let mut host = ConvHost {
+            char_code_val: 65,
+            ..Default::default()
+        };
+        assert_eq!(
+            run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).unwrap(),
+            Outcome::Returned(vec![Scalar::I64(expected)])
+        );
+    }
+
+    // Without recovery, empty text routes through the Value error channel with Failed(character -> numerus).
+    let callee = mk_simple_fn(
+        vec![],
+        vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: i64_ty,
+            mutable: true,
+            span: span(),
+        }],
+        vec![],
+        vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![mk_convert_stmt(
+                MirPlace::local(MirLocalId(0)),
+                MirOperand::Constant(MirConstant::String(empty_sym)),
+                str_ty,
+                i64_ty,
+                vec![code_sym],
+                None,
+                None,
+            )],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(0),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        i64_ty,
+        Some(val_ty),
+    );
+    let err_prog = with_try_call_caller(
+        callee,
+        vec![],
+        i64_ty,
+        val_ty,
+        i64_ty,
+        MirConstant::Int(0),
+        MirConstant::Int(100),
+    );
+    let lir = lower_and_decode(&types, &interner, err_prog, vec![], vec![], vec![]);
+    let checked = validate(&lir).unwrap();
+    let mut host = ConvHost {
+        char_code_val: 0,
+        ..Default::default()
+    };
+    assert_eq!(
+        run(&checked, FuncId(1), &[Scalar::Ptr(0)], &mut host).unwrap(),
+        Outcome::Returned(vec![Scalar::I64(100)])
+    );
+    assert_eq!(
+        host.boxed_texts,
+        vec!["character to integer conversion failed"]
+    );
+}
+
+#[test]
+fn float_to_u128_and_signed55_check_bounds_before_conversion_and_canonicalization() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let f64_ty = MirType::semantic(types.primitive(Primitive::Float));
+    let u128_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::UnsignedBits(128),
+    )));
+    let s55_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(55),
+    )));
+
+    let mk_f2i = |dst_ty: MirType| MirProgram {
+        functions: vec![mk_simple_fn(
+            vec![
+                MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: f64_ty,
+                    mode: MirParamMode::Owned,
+                    span: span(),
+                },
+                MirParam {
+                    local: MirLocalId(2),
+                    name: None,
+                    ty: dst_ty,
+                    mode: MirParamMode::Owned,
+                    span: span(),
+                },
+            ],
+            vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: f64_ty,
+                    mutable: false,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: dst_ty,
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: dst_ty,
+                    mutable: false,
+                    span: span(),
+                },
+            ],
+            vec![],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![mk_convert_stmt(
+                    MirPlace::local(MirLocalId(1)),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    f64_ty,
+                    dst_ty,
+                    vec![],
+                    Some(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+                    None,
+                )],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: span(),
+                },
+                span: span(),
+            }],
+            dst_ty,
+            None,
+        )],
+    };
+
+    // 1. f64 -> u128 guards NaN, -1.0, and 1e40 without trapping.
+    let lir_u128 = lower_and_decode(&types, &interner, mk_f2i(u128_ty), vec![], vec![], vec![]);
+    let checked_u128 = validate(&lir_u128).unwrap();
+    let mut host = ConvHost::default();
+    for bad in [f64::NAN, -1.0, 1e40] {
+        assert_eq!(
+            run(
+                &checked_u128,
+                FuncId(0),
+                &[Scalar::Ptr(0), Scalar::F64(bad), Scalar::I128(7)],
+                &mut host
+            )
+            .unwrap(),
+            Outcome::Returned(vec![Scalar::I128(7)])
+        );
+    }
+    assert_eq!(
+        run(
+            &checked_u128,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(42.0), Scalar::I128(7)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I128(42)])
+    );
+
+    // 2. f64 -> signed[55] checks [-2^54, 2^54 - 1] BEFORE canonicalizing!
+    let lir_s55 = lower_and_decode(&types, &interner, mk_f2i(s55_ty), vec![], vec![], vec![]);
+    let checked_s55 = validate(&lir_s55).unwrap();
+    assert_eq!(
+        run(
+            &checked_s55,
+            FuncId(0),
+            &[
+                Scalar::Ptr(0),
+                Scalar::F64(18_014_398_509_481_984.0), // 2^54 (one above max!)
+                Scalar::I64(7),
+            ],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I64(7)])
+    );
+    assert_eq!(
+        run(
+            &checked_s55,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(123.0), Scalar::I64(7)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I64(123)])
+    );
 }

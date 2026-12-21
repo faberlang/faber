@@ -96,8 +96,10 @@ fn math_f64_rounding_opcode(mode: RoundingMode) -> i32 {
 
 fn float_bounds_for_int(dst_info: ScalarInfo) -> Option<(f64, f64, bool)> {
     // Returns `(lo_f64, hi_excl_f64, exact_at_f64)`.
-    let (lo, hi) = dst_info.int_range()?;
+    // Handle widths > 52 (especially `u128`, where `int_range()` returns `None`)
+    // before calling `int_range()`.
     if dst_info.bit_width <= 52 {
+        let (lo, hi) = dst_info.int_range()?;
         #[allow(clippy::cast_precision_loss)]
         return Some((lo as f64, (hi + 1) as f64, true));
     }
@@ -705,6 +707,8 @@ impl FnLowerer<'_> {
         Some((self.emit_bit(insts, BitOp::Xor, Ty::I8, fits, one), exact))
     }
 
+    /// Convert an in-range rounded `f64` to the destination integer's raw carrier
+    /// without canonicalizing, so non-carrier-width bounds checks observe the true value.
     fn emit_in_range_rounded_f64_to_int(
         &mut self,
         insts: &mut Vec<Inst>,
@@ -722,12 +726,11 @@ impl FnLowerer<'_> {
             dst_info.ty
         };
         let wide = self.emit_convert(insts, op, rounded, carrier);
-        let narrowed = if carrier == dst_info.ty {
+        if carrier == dst_info.ty {
             wide
         } else {
             self.emit_convert(insts, ConvertOp::Trunc, wide, dst_info.ty)
-        };
-        self.canonicalize(insts, narrowed, dst_info)
+        }
     }
 
     fn emit_int_range_oob(
@@ -951,7 +954,8 @@ impl FnLowerer<'_> {
         let rounded = self.emit_rounded_f64(&mut cursor.insts, f64_val, mode);
         let Some((oob, exact)) = self.emit_float_to_int_oob(&mut cursor.insts, rounded, dst_info)
         else {
-            let val = self.emit_in_range_rounded_f64_to_int(&mut cursor.insts, rounded, dst_info);
+            let raw = self.emit_in_range_rounded_f64_to_int(&mut cursor.insts, rounded, dst_info);
+            let val = self.canonicalize(&mut cursor.insts, raw, dst_info);
             return self.write_opt_dest(
                 destination,
                 LoweredValue::Scalar(val, dst_info),
@@ -978,15 +982,16 @@ impl FnLowerer<'_> {
                 cursor,
                 completed,
                 |this, cur, _| {
-                    let val =
+                    let raw =
                         this.emit_in_range_rounded_f64_to_int(&mut cur.insts, rounded, dst_info);
                     let extra = if let Some((lo, hi)) = ranged_bounds {
-                        Some(this.emit_ranged_int_oob(&mut cur.insts, val, dst_info, lo, hi))
+                        Some(this.emit_ranged_int_oob(&mut cur.insts, raw, dst_info, lo, hi))
                     } else if !exact {
-                        this.emit_int_range_oob(&mut cur.insts, val, dst_info)
+                        this.emit_int_range_oob(&mut cur.insts, raw, dst_info)
                     } else {
                         None
                     };
+                    let val = this.canonicalize(&mut cur.insts, raw, dst_info);
                     Ok((LoweredValue::Scalar(val, dst_info), extra))
                 },
             );
@@ -1013,11 +1018,11 @@ impl FnLowerer<'_> {
                 completed,
             )?;
         }
-        let val = self.emit_in_range_rounded_f64_to_int(&mut cursor.insts, rounded, dst_info);
+        let raw = self.emit_in_range_rounded_f64_to_int(&mut cursor.insts, rounded, dst_info);
         let secondary_oob = if let Some((lo, hi)) = ranged_bounds {
-            Some(self.emit_ranged_int_oob(&mut cursor.insts, val, dst_info, lo, hi))
+            Some(self.emit_ranged_int_oob(&mut cursor.insts, raw, dst_info, lo, hi))
         } else if !exact {
-            self.emit_int_range_oob(&mut cursor.insts, val, dst_info)
+            self.emit_int_range_oob(&mut cursor.insts, raw, dst_info)
         } else {
             None
         };
@@ -1027,7 +1032,7 @@ impl FnLowerer<'_> {
                     cursor,
                     completed,
                     int_oob,
-                    val,
+                    raw,
                     dst_info,
                     overflow_trap,
                 );
@@ -1045,6 +1050,7 @@ impl FnLowerer<'_> {
                 )?;
             }
         }
+        let val = self.canonicalize(&mut cursor.insts, raw, dst_info);
         self.write_opt_dest(
             destination,
             LoweredValue::Scalar(val, dst_info),
@@ -1168,7 +1174,42 @@ impl FnLowerer<'_> {
     // `via code` Unicode scalar codepoint conversion
     // -----------------------------------------------------------------------
 
-    /// Lower `text`/`ascii ↦ <int> via code` using `__faber_rt_v1_char_code`.
+    fn emit_char_code_and_oob(
+        &mut self,
+        text_ptr: ValId,
+        dst_info: ScalarInfo,
+        insts: &mut Vec<Inst>,
+    ) -> (ValId, Option<ValId>) {
+        let imp = self.imports.char_code();
+        let code = self.call_rt_import_val(insts, imp, &[text_ptr], Ty::I64);
+        let oob_opt = if dst_info.is_unsigned() || dst_info.is_raw_bits() {
+            let zero = self.emit_const(insts, Constant::I64(0));
+            let neg = self.emit_cmp(insts, CmpOp::SLt, code, zero);
+            if dst_info.bit_width < 64
+                && let Some((_, hi)) = dst_info.int_range()
+            {
+                let hi_c = self.emit_const(insts, encode_constant(Ty::I64, hi));
+                let above = self.emit_cmp(insts, CmpOp::SGt, code, hi_c);
+                Some(self.emit_bit(insts, BitOp::Or, Ty::I8, neg, above))
+            } else {
+                Some(neg)
+            }
+        } else if dst_info.bit_width < 64
+            && let Some((lo, hi)) = dst_info.int_range()
+        {
+            let lo_c = self.emit_const(insts, encode_constant(Ty::I64, lo));
+            let hi_c = self.emit_const(insts, encode_constant(Ty::I64, hi));
+            let below = self.emit_cmp(insts, CmpOp::SLt, code, lo_c);
+            let above = self.emit_cmp(insts, CmpOp::SGt, code, hi_c);
+            Some(self.emit_bit(insts, BitOp::Or, Ty::I8, below, above))
+        } else {
+            None
+        };
+        (code, oob_opt)
+    }
+
+    /// Lower `text`/`ascii ↦ <int> via code` using `__faber_rt_v1_char_code`,
+    /// rejecting empty or multi-scalar text before invoking `char_code`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn lower_text_via_code_convert(
         &mut self,
@@ -1180,51 +1221,44 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
         let text_ptr = self.lower_text_arg(arg, cursor, completed)?;
-        let imp = self.imports.char_code();
-        let code = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr], Ty::I64);
+        let len_imp = self.imports.text_length();
+        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[text_ptr], Ty::I64);
+        let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
+        let bad_len = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, len, one);
         let has_recovery = conv.recovery.is_some() || conv.recovery_block.is_some();
 
-        let oob_opt = if dst_info.is_unsigned() || dst_info.is_raw_bits() {
-            let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-            let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, code, zero);
-            if dst_info.bit_width < 64
-                && let Some((_, hi)) = dst_info.int_range()
-            {
-                let hi_c = self.emit_const(&mut cursor.insts, encode_constant(Ty::I64, hi));
-                let above = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, code, hi_c);
-                Some(self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, above))
-            } else {
-                Some(neg)
-            }
-        } else if dst_info.bit_width < 64
-            && let Some((lo, hi)) = dst_info.int_range()
-        {
-            let lo_c = self.emit_const(&mut cursor.insts, encode_constant(Ty::I64, lo));
-            let hi_c = self.emit_const(&mut cursor.insts, encode_constant(Ty::I64, hi));
-            let below = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, code, lo_c);
-            let above = self.emit_cmp(&mut cursor.insts, CmpOp::SGt, code, hi_c);
-            Some(self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, below, above))
-        } else {
-            None
-        };
+        if has_recovery {
+            self.emit_branch_with_recovery(
+                bad_len,
+                destination,
+                conv,
+                &ValueRepr::Scalar(dst_info),
+                cursor,
+                completed,
+                |this, cur, _| {
+                    let (code, oob) =
+                        this.emit_char_code_and_oob(text_ptr, dst_info, &mut cur.insts);
+                    let val = this.fit_extend(&mut cur.insts, code, i64_info(), dst_info.ty);
+                    let val = this.canonicalize(&mut cur.insts, val, dst_info);
+                    Ok((LoweredValue::Scalar(val, dst_info), oob))
+                },
+            )?;
+            return Ok(true);
+        }
 
+        self.emit_conversion_failure(
+            bad_len,
+            ConversionFailureSource::Fault {
+                variant: "Failed",
+                from: LABEL_CHAR,
+                to: LABEL_INT,
+                err_msg: None,
+            },
+            cursor,
+            completed,
+        )?;
+        let (code, oob_opt) = self.emit_char_code_and_oob(text_ptr, dst_info, &mut cursor.insts);
         if let Some(oob) = oob_opt {
-            if has_recovery {
-                self.emit_branch_with_recovery(
-                    oob,
-                    destination,
-                    conv,
-                    &ValueRepr::Scalar(dst_info),
-                    cursor,
-                    completed,
-                    |this, cur, _| {
-                        let val = this.fit_extend(&mut cur.insts, code, i64_info(), dst_info.ty);
-                        let val = this.canonicalize(&mut cur.insts, val, dst_info);
-                        Ok((LoweredValue::Scalar(val, dst_info), None))
-                    },
-                )?;
-                return Ok(true);
-            }
             self.emit_conversion_failure(
                 oob,
                 ConversionFailureSource::Fault {
@@ -1249,3 +1283,7 @@ impl FnLowerer<'_> {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+#[path = "conversion_errors_test.rs"]
+mod tests;
