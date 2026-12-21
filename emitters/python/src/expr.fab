@@ -33,6 +33,17 @@ fn capacity_guard(string val, int cap, string msg) → string ⇥ string {
     return "(lambda _v: (_ for _ in ()).throw(_Failure(§, 65, 'ERR017')) if len(_v) > § else _v)(§)"(state.literal(msg), cap, val)
 }
 
+fn guard_bounded_text(state.Emitter em, int target_atom, string rendered) → string ⇥ string {
+    let _ dst_tag ← em.tag(em.type_node(target_atom))
+
+    if ["bounded-string", "bounded-ascii"].contains(dst_tag) {
+        let _ cap ← bounded_capacity(em, target_atom)
+        return capacity_guard(rendered, cap, "text exceeds bounded capacity")
+    }
+
+    return rendered
+}
+
 fn byte_width_info(state.Emitter em, int type_atom) → list<string> ⇥ string {
     let _ node ← em.type_node(type_atom)
     let _ tag ← em.tag(node)
@@ -296,24 +307,11 @@ fn text_conversion(mut state.Emitter em, int source, int target) → string ⇥ 
     let _ dst_ty ← em.type_name(hir.parse_int_atom(em.tree, target))
     let _ src ← emit_expr(mut em, source)
 
-    if dst_ty ≡ "string" and ["string", "char", "ascii"].contains(src_ty) {
-        if dst_tag ≡ "bounded-string" {
-            let _ cap ← bounded_capacity(em, target)
-            return capacity_guard(src, cap, "text exceeds bounded capacity")
-        }
-
-        return src
-    }
+    if dst_ty ≡ "string" and ["string", "char", "ascii"].contains(src_ty) then return guard_bounded_text(em, target, src)
 
     if dst_ty ≡ "ascii" and ["string", "char", "ascii"].contains(src_ty) {
         let _ checked ← when src_ty ≡ "ascii" then src else "(lambda _s: _s if _s.isascii() else (_ for _ in ()).throw(_Failure('text to ascii conversion failed', 65, 'ERR016')))(§)"(src)
-
-        if dst_tag ≡ "bounded-ascii" {
-            let _ cap ← bounded_capacity(em, target)
-            return capacity_guard(checked, cap, "text exceeds bounded capacity")
-        }
-
-        return checked
+        return guard_bounded_text(em, target, checked)
     }
 
     if ["array", "bounded-array"].contains(dst_ty) {
@@ -380,7 +378,6 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
 
         if arr_kids.length() ≺ 2 or em.type_name(hir.parse_int_atom(em.tree, arr_kids[1])) ≢ "b8" then throw "unsupported text conversion"
 
-        let _ dst_tag ← em.tag(em.type_node(target_atom))
         let _ src ← emit_expr(mut em, source)
         mut string decoded ← ""
 
@@ -391,12 +388,7 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
             decoded ← "(lambda _bs: (lambda _b: _b.decode('utf-8') if _b.decode('utf-8', 'replace').encode('utf-8') == _b else (_ for _ in ()).throw(_Failure('list<b8> to text conversion failed', 65, 'ERR016')))(bytes(_bs)))(§)"(src)
         }
 
-        if ["bounded-string", "bounded-ascii"].contains(dst_tag) {
-            let _ cap ← bounded_capacity(em, target_atom)
-            return capacity_guard(decoded, cap, "text exceeds bounded capacity")
-        }
-
-        return decoded
+        return guard_bounded_text(em, target_atom, decoded)
     }
 
     if ["array", "bounded-array"].contains(src_ty) and ["array", "bounded-array"].contains(dst_ty) then return list_conversion(mut em, source, target_atom)
@@ -417,27 +409,17 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
 
     if src_ty ≡ "int" and dst_ty ≡ "b8" then return "(lambda _n: _Byte(_n) if 0 <= _n <= 255 else (_ for _ in ()).throw(_Failure('integer conversion out of range', 65, 'ERR017')))(§)"(emit_expr(mut em, source))
 
-    if src_ty ≡ "bool" and dst_ty ≡ "string" then return "_show(§, §)"(emit_expr(mut em, source), em.words)
+    if src_ty ≡ "bool" and dst_ty ≡ "string" then return guard_bounded_text(em, target_atom, "_show(§, §)"(emit_expr(mut em, source), em.words))
 
     if src_ty ≡ "bool" and dst_ty ≡ "int" then return "(1 if (§) else 0)"(emit_expr(mut em, source))
 
-    if src_ty ≡ "int" and ["string", "ascii"].contains(dst_ty) {
-        let _ dst_tag ← em.tag(em.type_node(target_atom))
-        let _ rendered ← "str(§)"(emit_expr(mut em, source))
+    if src_ty ≡ "int" and ["string", "ascii"].contains(dst_ty) then return guard_bounded_text(em, target_atom, "str(§)"(emit_expr(mut em, source)))
 
-        if ["bounded-string", "bounded-ascii"].contains(dst_tag) {
-            let _ cap ← bounded_capacity(em, target_atom)
-            return capacity_guard(rendered, cap, "text exceeds bounded capacity")
-        }
+    if src_ty ≡ "f32" and dst_ty ≡ "string" then return guard_bounded_text(em, target_atom, "_float_text(§, True)"(emit_expr(mut em, source)))
 
-        return rendered
-    }
+    if ["f64", "float"].contains(src_ty) and dst_ty ≡ "string" then return guard_bounded_text(em, target_atom, "_float_text(§, False)"(emit_expr(mut em, source)))
 
-    if src_ty ≡ "f32" and dst_ty ≡ "string" then return "_float_text(§, True)"(emit_expr(mut em, source))
-
-    if ["f64", "float"].contains(src_ty) and dst_ty ≡ "string" then return "_float_text(§, False)"(emit_expr(mut em, source))
-
-    if src_ty ≡ "d64" and dst_ty ≡ "string" then return "_decimal_text(§)"(emit_expr(mut em, source))
+    if src_ty ≡ "d64" and dst_ty ≡ "string" then return guard_bounded_text(em, target_atom, "_decimal_text(§)"(emit_expr(mut em, source)))
 
     if ["string", "ascii"].contains(src_ty) and dst_ty ≡ "int" then return parse_text(mut em, source, target_atom)
 
