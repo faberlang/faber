@@ -209,7 +209,7 @@ fn vec_mat_elem(state.Emitter em, int type_atom) → string ⇥ string {
         if ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(w) then return "§:§"(ntag, w)
     }
 
-    if ntag ≡ "ranged-int" then return "int"
+    if ["ranged-int", "witness-ranged-int"].contains(ntag) then return "int"
 
     throw "unsupported register element"
 }
@@ -604,7 +604,7 @@ fn expr_operand_type(state.Emitter em, int node) → string {
 
     if em.tag(tn) ≡ "ref" and em.kids(tn).length() ≡ 3 then tn ← em.type_node(em.kids(tn)[2])
 
-    if em.tag(tn) ≡ "ranged-int" then return "int"
+    if ["ranged-int", "witness-ranged-int"].contains(em.tag(tn)) then return "int"
 
     return ""
 }
@@ -616,41 +616,7 @@ fn tensor_elem(state.Emitter em, int type_atom) → string ⇥ string {
 
 @ public
 fn tensor_dims(state.Emitter em, int type_atom) → list<string> ⇥ string {
-    let _ fields ← em.tensor_fields(type_atom)
-    let _ ? ← tensor_elem(em, type_atom)
-    let _ table ← hir.find_child_by_tag(em.tree, em.tree.root, "type-table")
-    let _ indices ← em.kids(hir.find_child_by_tag(em.tree, table, "indices"))
-    let _ index ← hir.parse_int_atom(em.tree, fields[2])
-
-    if index ≺ 0 or index ≽ indices.length() - 1 then throw "invalid shape index"
-
-    let _ tuple_node ← indices[index + 1]
-    let _ dims ← em.kids(tuple_node)
-
-    if em.tag(tuple_node) ≢ "tuple" or dims.length() ≺ 1 then throw "unsupported shape"
-
-    if dims.length() ≡ 1 then return []
-
-    mut list<string> values ← []
-
-    for range 1 ‥ dims.length() let i {
-        let _ dim ← hir.parse_int_atom(em.tree, dims[i])
-
-        if dim ≺ 0 or dim ≽ indices.length() - 1 then throw "invalid dimension index"
-
-        let _ literal_node ← indices[dim + 1]
-        let _ pair ← em.kids(literal_node)
-
-        if em.tag(literal_node) ≢ "literal" or pair.length() ≢ 2 then throw "dynamic dimension"
-
-        let _ extent ← hir.parse_int_atom(em.tree, pair[1])
-
-        if extent ≺ 0 then throw "invalid tensor extent"
-
-        values.append("§"(extent))
-    }
-
-    return values
+    return em.dimensions(type_atom)
 }
 
 @ public
@@ -874,7 +840,7 @@ fn find_struct_fields(state.Emitter em, int target_atom) → list<int> {
 fn natural_default_expr(state.Emitter em, int type_atom, string ctx, int depth) → string ⇥ string {
     let _ ty ← em.type_name(hir.parse_int_atom(em.tree, type_atom))
 
-    if ty ≡ "int" or ty ≡ "ranged-int" then return "0"
+    if ["int", "ranged-int", "witness-ranged-int"].contains(ty) then return "0"
 
     if ty ≡ "bool" then return "False"
 
@@ -978,7 +944,7 @@ fn unbox_value_expr(state.Emitter em, int target_atom, string var_expr, string c
 
     if dst_ty ≡ "bool" then return "(lambda _v: _v if isinstance(_v, bool) else (_ for _ in ()).throw(_Failure('value to bool conversion failed', 65, 'ERR016')))(§)"(var_expr)
 
-    if dst_ty ≡ "int" or dst_ty ≡ "ranged-int" {
+    if ["int", "ranged-int", "witness-ranged-int"].contains(dst_ty) {
         let _ checked ← em.word(target_atom, "_v", ctx)
         return "(lambda _v: § if (isinstance(_v, int) and not isinstance(_v, bool)) else (_ for _ in ()).throw(_Failure('value to integer conversion failed', 65, 'ERR016')))(§)"(checked, var_expr)
     }
@@ -1330,7 +1296,7 @@ fn json_decode_field_expr(state.Emitter em, int type_atom, string var_expr, stri
         return "(lambda _dv: {_mk: § for _mk, _mv in _dv.items()} if isinstance(_dv, dict) else (_ for _ in ()).throw(_Failure('json to map conversion failed', 65, 'ERR016')))(§)"(val, var_expr)
     }
 
-    if tname ≡ "int" or tname ≡ "ranged-int" {
+    if ["int", "ranged-int", "witness-ranged-int"].contains(tname) {
         let _ node ← em.type_node(type_atom)
         let _ bw ← elem_bit_width(em, type_atom)
 

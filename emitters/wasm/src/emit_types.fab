@@ -250,6 +250,49 @@ fn sized_float_kind(
 }
 
 @ public
+fn is_f32_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    return sized_float_kind(htree, type_nodes, mut resolved_types, ty_id) ≡ "f32"
+}
+
+@ public
+fn is_bytes_list_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int ety ← array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
+
+    if ety ≺ 0 then return false
+
+    return bits_width(htree, type_nodes, mut resolved_types, ety) ≡ 8
+}
+
+@ public
+fn is_nested_list_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int ety ← array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
+
+    if ety ≺ 0 then return false
+
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ety)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return false
+
+    return hir.head_sym(htree, nid) ≡ "array"
+}
+
+@ public
 fn carrier_width_sign(string carrier) → list<int> {
     switch carrier {
         case "i8" { return [8, 0] }

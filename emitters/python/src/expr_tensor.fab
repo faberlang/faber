@@ -1,0 +1,315 @@
++++ toml
+locale = "en"
+
++++ faber
+# Tensor method and edge-policy lowering helpers for `faber-emit-python`.
+
+import from "./hir"
+import from "./state"
+import from "./expr_values"
+import from "./expr_methods"
+
+@ public
+fn find_edge_policy(state.Emitter em, int call_expr_id) → list<string> ⇥ string {
+    let _ tep ← hir.find_child_by_tag(em.tree, em.tree.root, "tensor-edge-policies")
+
+    if tep ≺ 0 then return []
+
+    let _ calls ← hir.find_child_by_tag(em.tree, tep, "calls")
+
+    if calls ≺ 0 then return []
+
+    let _ rows ← em.kids(calls)
+
+    for range 1 ‥ rows.length() let i {
+        let _ row ← em.kids(rows[i])
+
+        if row.length() ≺ 3 or em.tag(rows[i]) ≢ "call" then continue
+
+        if hir.parse_int_atom(em.tree, row[1]) ≢ call_expr_id then continue
+
+        let _ policy ← em.kids(row[2])
+        let _ ptag ← em.tag(row[2])
+
+        if ptag ≡ "builtin" and policy.length() ≡ 2 then return ["builtin", em.atom(policy[1])]
+
+        if ptag ≡ "custom" and policy.length() ≽ 3 {
+            let _ owner_id ← hir.decode_def_id(em.tree, policy[1])
+            let _ owner_key ← "§"(owner_id)
+            let _ owner_name ← when em.names.has(owner_key) then em.names[owner_key] else "§fab_§"(em.prefix, owner_id)
+            mut string remap_fn ← ""
+
+            if policy.length() ≽ 3 and ¬ hir.is_nil(em.tree, policy[2]) {
+                let _ remap_id ← hir.decode_def_id(em.tree, policy[2])
+                let _ remap_key ← "§"(remap_id)
+                remap_fn ← when em.names.has(remap_key) then em.names[remap_key] else "§fab_§"(em.prefix, remap_id)
+            }
+
+            mut string xform_fn ← ""
+
+            if policy.length() ≽ 4 and ¬ hir.is_nil(em.tree, policy[3]) {
+                let _ xform_id ← hir.decode_def_id(em.tree, policy[3])
+                let _ xform_key ← "§"(xform_id)
+                xform_fn ← when em.names.has(xform_key) then em.names[xform_key] else "§fab_§"(em.prefix, xform_id)
+            }
+
+            return ["custom", owner_name, remap_fn, xform_fn]
+        }
+    }
+
+    return []
+}
+
+@ public
+fn emit_shift(list<string> dims, string element, string base, string offsets_expr, string edge_kind, string edge_a, string edge_b, string edge_c) → string ⇥ string {
+    let _ shape_py ← "[§]"(dims.join(", "))
+    let _ zero_val ← expr_values.elem_zero(element)
+
+    if edge_kind ≡ "" {
+        return "(lambda _t, _s, _off: (lambda _n, _r: [_t[sum(_c * math.prod(_s[_d + 1:]) for _d, _c in enumerate(_sc))] if all(0 <= _sc[_d] < _s[_d] for _d in range(_r)) else None for _i in range(_n) for _sc in [[(_i // math.prod(_s[_d + 1:]) % _s[_d]) + int(_off[_d]) for _d in range(_r)]]])(math.prod(_s), len(_s)))(§, §, §)"(base, shape_py, offsets_expr)
+    }
+
+    if edge_kind ≡ "builtin" and edge_a ≡ "clamp" {
+        return "(lambda _t, _s, _off: (lambda _n, _r: [_t[sum(min(max(_sc[_d], 0), _s[_d] - 1) * math.prod(_s[_d + 1:]) for _d in range(_r))] if _s[_d_check] > 0 else § for _i in range(_n) for _sc in [[(_i // math.prod(_s[_d + 1:]) % _s[_d]) + int(_off[_d]) for _d in range(_r)]] for _d_check in [0]])(math.prod(_s), len(_s)))(§, §, §)"(zero_val, base, shape_py, offsets_expr)
+    }
+
+    if edge_kind ≡ "builtin" and edge_a ≡ "wrap" {
+        return "(lambda _t, _s, _off: (lambda _n, _r: [_t[sum((_sc[_d] % _s[_d]) * math.prod(_s[_d + 1:]) for _d in range(_r))] for _i in range(_n) for _sc in [[(_i // math.prod(_s[_d + 1:]) % _s[_d]) + int(_off[_d]) for _d in range(_r)]]])(math.prod(_s), len(_s)))(§, §, §)"(base, shape_py, offsets_expr)
+    }
+
+    if edge_kind ≡ "builtin" and edge_a ≡ "reflect" {
+        return "(lambda _t, _s, _off: (lambda _n, _r: [_t[sum(((_sc[_d] % (2 * (_s[_d] - 1)) if _sc[_d] % (2 * (_s[_d] - 1)) < _s[_d] else 2 * (_s[_d] - 1) - (_sc[_d] % (2 * (_s[_d] - 1)))) if _s[_d] > 1 else 0) * math.prod(_s[_d + 1:]) for _d in range(_r))] for _i in range(_n) for _sc in [[(_i // math.prod(_s[_d + 1:]) % _s[_d]) + int(_off[_d]) for _d in range(_r)]]])(math.prod(_s), len(_s)))(§, §, §)"(base, shape_py, offsets_expr)
+    }
+
+    if edge_kind ≡ "builtin" and edge_a ≡ "zero" {
+        return "(lambda _t, _s, _off: (lambda _n, _r: [_t[sum(_sc[_d] * math.prod(_s[_d + 1:]) for _d in range(_r))] if all(0 <= _sc[_d] < _s[_d] for _d in range(_r)) else § for _i in range(_n) for _sc in [[(_i // math.prod(_s[_d + 1:]) % _s[_d]) + int(_off[_d]) for _d in range(_r)]]])(math.prod(_s), len(_s)))(§, §, §)"(zero_val, base, shape_py, offsets_expr)
+    }
+
+    if edge_kind ≡ "custom" {
+        let _ remap_call ← when edge_b ≢ "" then "§(_obj, _sc)"(edge_b) else "_sc"
+        let _ xform_call ← when edge_c ≢ "" then "§(_obj, _sc, _val)"(edge_c) else "_val"
+        return "(lambda _t, _s, _off, _obj: (lambda _n, _r: [_t[sum(_sc[_d] * math.prod(_s[_d + 1:]) for _d in range(_r))] if all(0 <= _sc[_d] < _s[_d] for _d in range(_r)) else (lambda _rc: (lambda _val: §)(_t[sum(min(max(int(_rc[_d]), 0), _s[_d] - 1) * math.prod(_s[_d + 1:]) for _d in range(_r))]))(§) for _i in range(_n) for _sc in [[(_i // math.prod(_s[_d + 1:]) % _s[_d]) + int(_off[_d]) for _d in range(_r)]]])(math.prod(_s), len(_s)))(§, §, §, _Object(§, {}, §))"(xform_call, remap_call, base, shape_py, offsets_expr, state.literal(edge_a), state.literal(edge_a))
+    }
+
+    return "(lambda _t, _s, _off: (lambda _n, _r: [_t[sum(_sc[_d] * math.prod(_s[_d + 1:]) for _d in range(_r))] if all(0 <= _sc[_d] < _s[_d] for _d in range(_r)) else None for _i in range(_n) for _sc in [[(_i // math.prod(_s[_d + 1:]) % _s[_d]) + int(_off[_d]) for _d in range(_r)]]])(math.prod(_s), len(_s)))(§, §, §)"(base, shape_py, offsets_expr)
+}
+
+@ public
+fn emit_expanded(list<string> src_dims, list<string> dst_dims, string base) → string {
+    let _ src_py ← "[§]"(src_dims.join(", "))
+    let _ dst_py ← "[§]"(dst_dims.join(", "))
+    return "(lambda _t, _ss, _os: (lambda _ps, _n, _r: [_t[sum((0 if _ps[_d] == 1 else (_i // math.prod(_os[_d + 1:]) % _os[_d])) * math.prod(_ps[_d + 1:]) for _d in range(_r))] for _i in range(_n)])([1] * (len(_os) - len(_ss)) + _ss, math.prod(_os), len(_os)))(§, §, §)"(base, src_py, dst_py)
+}
+
+@ public
+fn emit_tensor_slice(string base, string shape, list<string> args) → string ⇥ string {
+    if args.length() ≡ 2 {
+        return "(lambda _t, _s, _a, _b: (lambda _st: _t[int(_a) * _st:int(_b) * _st])(math.prod(_s[1:])))(§, §, §, §)"(base, shape, args[0], args[1])
+    }
+
+    if args.length() ≡ 3 {
+        return "(lambda _t, _s, _ax, _a, _b: (lambda _o, _m, _in: [_t[(_i * _m + _p) * _in + _j] for _i in range(_o) for _p in range(int(_a), int(_b)) for _j in range(_in)])(math.prod(_s[:_ax]), _s[_ax], math.prod(_s[_ax + 1:])))(§, §, §, §, §)"(base, shape, args[0], args[1], args[2])
+    }
+
+    throw "unsupported tensor method"
+}
+
+@ public
+fn emit_tensor_method(state.Emitter em, string operation, string shape, list<string> dims, string element, list<int> type_args, string base, list<string> args, list<string> arg_types) → string ⇥ string {
+    let _ is_float ← ["f16", "bf16", "f32", "f64"].contains(element)
+
+    if args.length() ≡ 0 {
+        if operation ≡ "detach" then return base
+
+        if operation ≡ "flatten" or operation ≡ "materialize" then return "list(§)"(base)
+
+        if operation ≡ "summa" {
+            if element ≡ "f32" then return "_f32(sum(§))"(base)
+
+            if element ≡ "int" or element ≡ "i32" then return "_sum(§)"(base)
+
+            return "sum(§)"(base)
+        }
+
+        if operation ≡ "mean" {
+            if element ≡ "f32" then return "_mean(§)"(base)
+
+            return "(lambda _t: sum(_t) / len(_t) if _t else math.nan)(§)"(base)
+        }
+
+        if ["max", "maxima", "maximus"].contains(operation) then return expr_methods.reduction_op_expr("max", element, base)
+
+        if ["min", "minima", "minimus"].contains(operation) then return expr_methods.reduction_op_expr("min", element, base)
+
+        if ["prod", "product", "productus"].contains(operation) then return expr_methods.reduction_op_expr("product", element, base)
+
+        if ["argmax", "argmaxima"].contains(operation) then return "(lambda _xs: max(enumerate(_xs), key=lambda _p: ((0, 0, -_p[0]) if isinstance(_p[1], float) and math.isnan(_p[1]) else (1, _p[1], -_p[0])))[0] if _xs else None)(§)"(base)
+
+        if ["argmin", "argminima"].contains(operation) then return "(lambda _xs: min(enumerate(_xs), key=lambda _p: ((1, 0, _p[0]) if isinstance(_p[1], float) and math.isnan(_p[1]) else (0, _p[1], _p[0])))[0] if _xs else None)(§)"(base)
+
+        if operation ≡ "norm" then return expr_values.wrap_element_expr(element, "math.sqrt(sum(_x * _x for _x in (§)))"(base))
+
+        if operation ≡ "transpose" or operation ≡ "__faber_glyph_transpose" {
+            if dims.length() ≢ 2 then throw "unsupported transpose rank"
+
+            return "(lambda _t: [_t[_i * § + _j] for _j in range(§) for _i in range(§)])(§)"(dims[1], dims[1], dims[0], base)
+        }
+
+        if operation ≡ "softmax" {
+            mut bool causal ← false
+
+            if type_args.length() ≡ 2 {
+                let _ tn ← em.type_node(type_args[1])
+                let _ tk ← em.kids(tn)
+
+                if em.tag(tn) ≡ "param" and tk.length() ≡ 2 and em.atom(tk[1]).contains("causal") then causal ← true
+            }
+
+            let _ cols ← dims[dims.length() - 1]
+
+            if causal {
+                return "(lambda _t, _c: [§ for _r in range(len(_t) // _c) for _row in [[_t[_r * _c + _j] for _j in range(_c)]] for _m in [max([_row[_j] for _j in range(min(_r % _c + 1, _c))])] for _ex in [[math.exp(_row[_j] - _m) if _j <= (_r % _c) else 0.0 for _j in range(_c)]] for _s in [sum(_ex)] for _e in _ex])(§, §)"(expr_values.wrap_element_expr(element, "_e / _s"), base, cols)
+            }
+
+            return "(lambda _t, _c: [§ for _r in range(len(_t) // _c) for _row in [_t[_r * _c:(_r + 1) * _c]] for _m in [max(_row)] for _ex in [[math.exp(_x - _m) for _x in _row]] for _s in [sum(_ex)] for _e in _ex])(§, §)"(expr_values.wrap_element_expr(element, "_e / _s"), base, cols)
+        }
+
+        if operation ≡ "log_softmax" {
+            let _ cols ← dims[dims.length() - 1]
+            return "(lambda _t, _c: [§ for _r in range(len(_t) // _c) for _row in [_t[_r * _c:(_r + 1) * _c]] for _m in [max(_row)] for _lse in [math.log(sum(math.exp(_x - _m) for _x in _row))] for _x in _row])(§, §)"(expr_values.wrap_element_expr(element, "(_x - _m) - _lse"), base, cols)
+        }
+
+        if ¬ is_float and operation ≡ "abs" then return "[abs(_x) for _x in (§)]"(base)
+
+        if ¬ is_float and operation ≡ "neg" then return "[(-_x) for _x in (§)]"(base)
+
+        if ¬ is_float and operation ≡ "relu" then return "[(_x if _x > 0 else 0) for _x in (§)]"(base)
+
+        if ¬ is_float and operation ≡ "square" then return "[(_x * _x) for _x in (§)]"(base)
+
+        let _ unary_body ← expr_methods.float_unary_expr(operation, "_x")
+
+        if unary_body ≢ "" and is_float then return "[§ for _x in (§)]"(expr_values.wrap_element_expr(element, unary_body), base)
+    }
+
+    if args.length() ≡ 1 {
+        if operation ≡ "accipe" {
+            return "(lambda _v, _s, _c: _v[sum((_i * math.prod(_s[_k + 1:]) for _k, _i in enumerate(_c)))] if len(_s) == len(_c) and all(0 <= _i < _e for _e, _i in zip(_s, _c)) else (_ for _ in ()).throw(_Failure('tensor get invalid index')))(§, §, §)"(base, shape, args[0])
+        }
+
+        if operation ≡ "reple" or operation ≡ "fill" {
+            return "(lambda _t, _v: [_cell(copy.deepcopy(_v), §) for _ in range(math.prod(§))])(§, §)"(state.literal(element), shape, base, args[0])
+        }
+
+        if operation ≡ "reshape" then return "list(§)"(base)
+
+        if operation ≡ "disloco" or operation ≡ "shift" then return emit_shift(dims, element, base, args[0], "", "", "", "")
+
+        if operation ≡ "summa" {
+            return "(lambda _t, _s, _k: (lambda _o, _m, _in: [§ for _i in range(_o) for _j in range(_in)])(math.prod(_s[:_k]), _s[_k], math.prod(_s[_k + 1:])))(§, §, §)"(expr_values.wrap_element_expr(element, "sum(_t[(_i * _m + _p) * _in + _j] for _p in range(_m))"), base, shape, args[0])
+        }
+
+        if operation ≡ "mean" {
+            return "(lambda _t, _s, _k: (lambda _o, _m, _in: [§ for _i in range(_o) for _j in range(_in)])(math.prod(_s[:_k]), _s[_k], math.prod(_s[_k + 1:])))(§, §, §)"(when element ≡ "f32" then "_f32(sum(_t[(_i * _m + _p) * _in + _j] for _p in range(_m)) / _m)" else "(sum(_t[(_i * _m + _p) * _in + _j] for _p in range(_m)) / _m)", base, shape, args[0])
+        }
+
+        if operation ≡ "addita_bias" {
+            return "(lambda _t, _b: [§ for _i, _x in enumerate(_t)])(§, §)"(expr_values.wrap_reg_elem(element, "_x + _b[_i % len(_b)]"), base, args[0])
+        }
+
+        if operation ≡ "cross_entropy" {
+            return "(lambda _p, _tg: §)(§, §)"(expr_values.wrap_element_expr(element, "(lambda _m: (lambda _lse: -sum(_y * ((_x - _m) - _lse) for _x, _y in zip(_p, _tg)))(math.log(sum(math.exp(_x - _m) for _x in _p))))(max(_p))"), base, args[0])
+        }
+
+        let _ is_rhs_tensor ← arg_types.length() ≡ 1 and arg_types[0] ≡ "tensor"
+        mut string bin_body ← ""
+
+        if ["eq", "neq", "ne"].contains(operation) {
+            let _ cmp ← when operation ≡ "eq" then "==" else "!="
+
+            if is_rhs_tensor then return "(lambda _a, _b: [(_x § _y) for _x, _y in zip(_a, _b)])(§, §)"(cmp, base, args[0])
+
+            return "(lambda _a, _y: [(_x § _y) for _x in _a])(§, §)"(cmp, base, args[0])
+        }
+
+        if operation ≡ "power" then bin_body ← "_float_power(_x, _y)"
+        elif operation ≡ "atan2" then bin_body ← "math.atan2(_x, _y)"
+        elif operation ≡ "hypot" then bin_body ← "math.hypot(_x, _y)"
+        elif operation ≡ "minimus" {
+            bin_body ← "(math.nan if math.isnan(_x) or math.isnan(_y) else (_x if _x < _y or (_x == _y and math.copysign(1.0, _x) < 0) else _y))"
+        }
+        elif operation ≡ "maximus" {
+            bin_body ← "(math.nan if math.isnan(_x) or math.isnan(_y) else (_x if _x > _y or (_x == _y and math.copysign(1.0, _x) > 0) else _y))"
+        }
+        elif operation ≡ "add" then bin_body ← "(_x + _y)"
+        elif operation ≡ "sub" then bin_body ← "(_x - _y)"
+        elif operation ≡ "mul" then bin_body ← "(_x * _y)"
+        elif operation ≡ "div" then bin_body ← "_fdiv(_x, _y)"
+
+        if bin_body ≢ "" {
+            if ¬ is_float and ["minimus", "maximus"].contains(operation) then bin_body ← when operation ≡ "minimus" then "min(_x, _y)" else "max(_x, _y)"
+
+            let _ wrapped ← expr_values.wrap_element_expr(element, bin_body)
+
+            if is_rhs_tensor then return "(lambda _a, _b: [§ for _x, _y in zip(_a, _b)])(§, §)"(wrapped, base, args[0])
+
+            return "(lambda _a, _y: [§ for _x in _a])(§, §)"(wrapped, base, args[0])
+        }
+    }
+
+    if ["sectio", "slice"].contains(operation) and (args.length() ≡ 2 or args.length() ≡ 3) {
+        return emit_tensor_slice(base, shape, args)
+    }
+
+    if args.length() ≡ 2 and operation ≡ "clamp" {
+        let _ clamp_body ← when is_float then expr_values.wrap_element_expr(element, "(math.nan if math.isnan(_x) or math.isnan(_lo) or math.isnan(_hi) else min(max(_x, _lo), _hi))") else "min(max(_x, _lo), _hi)"
+        return "(lambda _a, _lo, _hi: [§ for _x in _a])(§, §, §)"(clamp_body, base, args[0], args[1])
+    }
+
+    if args.length() ≡ 2 and ["ponde", "set"].contains(operation) {
+        return "(lambda _t, _c, _v: (lambda _s, _cs: _t.__setitem__(sum((_i * math.prod(_s[_k + 1:]) for _k, _i in enumerate(_cs))), _cell(_v, §)) if len(_s) == len(_cs) and all(0 <= _i < _e for _e, _i in zip(_s, _cs)) else (_ for _ in ()).throw(_Failure('tensor set invalid index', 70, 'ERR024')))(§, [_c] if isinstance(_c, int) and not isinstance(_c, bool) else _c))(§, §, §)"(state.literal(element), shape, base, args[0], args[1])
+    }
+
+    if args.length() ≡ 2 and operation ≡ "rope" {
+        mut int dim ← 0
+        mut bool half_split ← false
+
+        for range 1 ‥ type_args.length() let i {
+            let _ tn ← em.type_node(type_args[i])
+            let _ tk ← em.kids(tn)
+
+            if em.tag(tn) ≡ "param" and tk.length() ≡ 2 {
+                let _ raw ← em.atom(tk[1])
+
+                if raw ≡ "via half" then half_split ← true
+                elif raw ≡ "via interleaved" then half_split ← false
+                else {
+                    let _ sp ← raw.split(" ")
+
+                    if sp.length() ≽ 2 then dim ← sp[sp.length() - 1] ↦ int ⊥ 0
+                }
+            }
+        }
+
+        let _ last ← dims[dims.length() - 1]
+
+        if dim ≡ 0 then dim ← last ↦ int ⊥ 0
+
+        if half_split {
+            return "(lambda _x, _pos, _tab, _last, _dim: (lambda _out, _batch, _half: [_out.__setitem__((_r * _last + _k), §) or _out.__setitem__((_r * _last + _k + _half), §) for _r in range(_batch) for _k in range(_half) for _a, _b, _c, _s in [(_x[_r * _last + _k], _x[_r * _last + _k + _half], _tab[(_r * _half + _k) * 3 + 1], _tab[(_r * _half + _k) * 3 + 2])]] and None or _out)(list(_x), len(_x) // _last, _dim // 2))(§, §, §, §, §)"(expr_values.wrap_element_expr(element, "_a * _c - _b * _s"), expr_values.wrap_element_expr(element, "_a * _s + _b * _c"), base, args[0], args[1], last, dim)
+        }
+
+        return "(lambda _x, _pos, _tab, _last, _dim: (lambda _out, _batch, _half: [_out.__setitem__((_r * _last + 2 * _k), §) or _out.__setitem__((_r * _last + 2 * _k + 1), §) for _r in range(_batch) for _k in range(_half) for _a, _b, _c, _s in [(_x[_r * _last + 2 * _k], _x[_r * _last + 2 * _k + 1], _tab[(_r * _half + _k) * 3 + 1], _tab[(_r * _half + _k) * 3 + 2])]] and None or _out)(list(_x), len(_x) // _last, _dim // 2))(§, §, §, §, §)"(expr_values.wrap_element_expr(element, "_a * _c - _b * _s"), expr_values.wrap_element_expr(element, "_a * _s + _b * _c"), base, args[0], args[1], last, dim)
+    }
+
+    if args.length() ≡ 3 and operation ≡ "rms_norm" {
+        return "(lambda _t, _axis, _eps, _w, _s: (lambda _cols: [§ for _r in range(len(_t) // _cols) for _row in [_t[_r * _cols:(_r + 1) * _cols]] for _inv in [1.0 / math.sqrt(sum(_x * _x for _x in _row) / len(_row) + _eps)] for _x, _wi in zip(_row, _w)])(_s[-1]))(§, §, §, §, §)"(expr_values.wrap_element_expr(element, "_x * _inv * _wi"), base, args[0], args[1], args[2], shape)
+    }
+
+    if (args.length() ≡ 3 or args.length() ≡ 4) and operation ≡ "layer_norm" {
+        let _ bias_expr ← when args.length() ≡ 4 then args[3] else "None"
+        return "(lambda _t, _axis, _eps, _w, _b, _s: (lambda _cols: [§ for _r in range(len(_t) // _cols) for _row in [_t[_r * _cols:(_r + 1) * _cols]] for _mu in [sum(_row) / len(_row)] for _inv in [1.0 / math.sqrt(sum((_x - _mu) * (_x - _mu) for _x in _row) / len(_row) + _eps)] for _j, _x in enumerate(_row)])(_s[-1]))(§, §, §, §, §, §)"(expr_values.wrap_element_expr(element, "(_x - _mu) * _inv * _w[_j] + (_b[_j] if _b is not None else 0.0)"), base, args[0], args[1], args[2], bias_expr, shape)
+    }
+
+    throw "unsupported tensor method"
+}
