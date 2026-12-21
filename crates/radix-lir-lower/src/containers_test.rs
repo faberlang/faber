@@ -617,8 +617,24 @@ fn recursive_and_mutual_structs_box_order_independently() {
     // Classify in both orders to prove order independence.
     let tree_repr = classify_repr(&ctx, tree_t, "t").expect("tree repr");
     let forest_repr = classify_repr(&ctx, forest_t, "f").expect("forest repr");
-    assert_eq!(tree_repr.storage_size(), 24);
-    assert_eq!(forest_repr.storage_size(), 16);
+    assert_eq!(tree_repr.storage_size(), 8);
+    assert_eq!(forest_repr.storage_size(), 8);
+    let tree_unboxed = crate::layout::classify_struct_unboxed(
+        &ctx,
+        tree_def,
+        "t",
+        &std::collections::HashSet::new(),
+    )
+    .expect("tree unboxed");
+    let forest_unboxed = crate::layout::classify_struct_unboxed(
+        &ctx,
+        forest_def,
+        "f",
+        &std::collections::HashSet::new(),
+    )
+    .expect("forest unboxed");
+    assert_eq!(tree_unboxed.storage_size(), 24);
+    assert_eq!(forest_unboxed.storage_size(), 16);
 
     let prog = single_fn(
         vec![local(0, tree_t), local(1, forest_t), local(2, i64_t)],

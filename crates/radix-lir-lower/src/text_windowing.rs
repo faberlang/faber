@@ -135,7 +135,12 @@ impl<'a> FnLowerer<'a> {
                     repr: ValueRepr::RuntimeArray(inner_info),
                 })
             }
-            ValueRepr::Handle(kind @ (HandleKind::Text | HandleKind::Ascii)) => {
+            ValueRepr::Handle(
+                kind @ (HandleKind::Text
+                | HandleKind::Ascii
+                | HandleKind::BoxedStruct(_)
+                | HandleKind::BoxedEnum(_)),
+            ) => {
                 let ptr = self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
                 let slot_addr = self.spill_ptr_slot(ptr, &mut cursor.insts);
                 Ok(ProjectedStep::Next {
