@@ -638,7 +638,7 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
     let _ copy_lines ← stmt.copy_param_lines(mut em, fnparts[3], "    ")
     let _ wrap_async_defaults ← em.async_context and copy_lines.length() ≻ 0
     mut list<string> lines ← []
-    mut int body_start ← 1
+    mut int inner_def_line ← -1
 
     if wrap_async_defaults {
         mut list<string> bare_names ← []
@@ -654,8 +654,8 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
             lines.append(line)
         }
 
+        inner_def_line ← lines.length()
         lines.append("    async def §(§):"(inner_name, bare_names.join(", ")))
-        body_start ← lines.length()
 
         for from stmt.emit_block_typed(mut em, fnparts[7], "        ", ret_type_atom) let line {
             lines.append(line)
@@ -679,11 +679,13 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
     if receiver ≢ "" and class_const_keys.has(receiver) {
         let _ keys ← class_const_keys[receiver]
 
-        if block_reads_class_const(em, fnparts[7], receiver_def, keys) {
+        if block_reads_class_const(em, fnparts[3], receiver_def, keys) or block_reads_class_const(em, fnparts[7], receiver_def, keys) {
             let _ global_ref ← "globals()[§]"(state.literal(receiver))
             let _ body_end ← when wrap_async_defaults then lines.length() - 1 else lines.length()
 
-            for range body_start ‥ body_end let li {
+            for range 1 ‥ body_end let li {
+                if li ≡ inner_def_line then continue
+
                 lines[li] ← replace_const_reads(lines[li], receiver, global_ref, keys)
             }
         }
