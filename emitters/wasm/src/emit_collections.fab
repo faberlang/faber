@@ -379,8 +379,12 @@ fn emit_bounded_array_conv_tail(
         st.op(binary.OP_END)
         st.op(binary.OP_END)
         st.local_get(out_loc)
-        st.i32_const(cap)
-        st.call(mod.imp_array_set_cap)
+
+        if cap ≽ 0 {
+            st.i32_const(cap)
+            st.call(mod.imp_array_set_cap)
+        }
+
         return true
     }
 
@@ -421,6 +425,8 @@ fn emit_conv_assign_dispatch(
 ) → void {
     let int root_node ← units[cur_unit].root_node
 
+    if eet.emit_ascii_conv(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty, sk, tk, params_node) then return
+
     if eet.emit_extra_conversion(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, params_node) then return
 
     if sk ≡ "array" and tk ≡ "array" and emit_bounded_array_conv_tail(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, src_ty, target_ty, params_node) then return
@@ -451,6 +457,8 @@ fn emit_conversion_cast_dispatch(
     string dst_opt_ek
 ) → void {
     let int root_node ← units[cur_unit].root_node
+
+    if eet.emit_ascii_conv(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty, sk, tk, conv_node) then return
 
     if eet.emit_extra_conversion(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, conv_node) then return
 
