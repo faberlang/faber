@@ -177,6 +177,28 @@ struct Context {
 
 static CONTEXT: OnceLock<Context> = OnceLock::new();
 static OUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+static CLI_USAGE: Mutex<Option<String>> = Mutex::new(None);
+
+pub(crate) fn set_cli_usage(text: &str) {
+    let usage = text
+        .lines()
+        .next()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned);
+    if let Ok(mut slot) = CLI_USAGE.lock() {
+        *slot = usage;
+    }
+}
+
+pub(crate) fn clear_cli_usage() {
+    if let Ok(mut slot) = CLI_USAGE.lock() {
+        *slot = None;
+    }
+}
+
+pub(crate) fn cli_usage() -> Option<String> {
+    CLI_USAGE.lock().ok().and_then(|slot| slot.clone())
+}
 
 /// The runtime's argument list for `argumenta`, excluding the host's `argv[0]`.
 ///
@@ -316,6 +338,7 @@ pub unsafe fn with_run_arena<R>(
     sermo::reset_conversations();
     producer::reset_producers();
     faber_leaf::reset_execution_state();
+    clear_cli_usage();
     faber_leaf::process::install_argv(arguments);
     let arena = Arena::new();
     let arena_pointer = std::ptr::from_ref(&arena).cast::<std::ffi::c_void>();
@@ -326,6 +349,7 @@ pub unsafe fn with_run_arena<R>(
     sermo::reset_conversations();
     producer::reset_producers();
     faber_leaf::reset_execution_state();
+    clear_cli_usage();
     drop(arena);
     flush();
     result
@@ -418,6 +442,14 @@ pub unsafe extern "C" fn __faber_clif_v1_cli_help(
     text_pointer: *const u8,
     text_length: i64,
 ) -> i32 {
+    let length = usize::try_from(text_length).unwrap_or(0);
+    let text = if length == 0 || text_pointer.is_null() {
+        String::new()
+    } else {
+        let bytes = unsafe { std::slice::from_raw_parts(text_pointer, length) };
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    set_cli_usage(&text);
     let asked = arguments()
         .iter()
         .take_while(|argument| argument.as_str() != "--")
@@ -425,9 +457,7 @@ pub unsafe extern "C" fn __faber_clif_v1_cli_help(
     if !asked {
         return 0;
     }
-    let length = usize::try_from(text_length).unwrap_or(0);
-    let bytes = unsafe { std::slice::from_raw_parts(text_pointer, length) };
-    emit(0, &String::from_utf8_lossy(bytes));
+    emit(0, &text);
     1
 }
 

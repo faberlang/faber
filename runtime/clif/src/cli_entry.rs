@@ -41,6 +41,17 @@ pub unsafe extern "C" fn __faber_clif_v1_cli_subcommand_record(
     unsafe { record(arena, descriptor, length, true) }
 }
 
+fn format_cli_error(message: &str) -> String {
+    match crate::cli_usage() {
+        Some(usage) => format!("{message}\n{usage}"),
+        None => message.to_owned(),
+    }
+}
+
+fn trap_cli_error(message: &str) -> ! {
+    crate::exit_trap(&format_cli_error(message), TrapKind::CliOperand);
+}
+
 unsafe fn record(
     arena: *const Arena,
     descriptor: *const u8,
@@ -58,12 +69,11 @@ unsafe fn record(
     };
     let mut argv = crate::arguments().to_vec();
     if subcommand {
-        let index = command_index(&argv, &fields)
-            .unwrap_or_else(|message| crate::exit_trap(&message, TrapKind::CliOperand));
+        let index =
+            command_index(&argv, &fields).unwrap_or_else(|message| trap_cli_error(&message));
         argv.remove(index);
     }
-    let cells = parse(arena, &fields, &argv)
-        .unwrap_or_else(|message| crate::exit_trap(&message, TrapKind::CliOperand));
+    let cells = parse(arena, &fields, &argv).unwrap_or_else(|message| trap_cli_error(&message));
     // Anonymous-record slots are sorted by field name; writes retain declaration/display order.
     let mut order: Vec<_> = (0..fields.len()).collect();
     order.sort_unstable_by_key(|index| fields[*index].name);
@@ -80,7 +90,18 @@ unsafe fn record(
 }
 
 fn scalar(arena: *const Arena, field: &Field<'_>, text: &str) -> Result<Cell, String> {
-    let invalid = || format!("invalid CLI value {text:?} for {}", field.name);
+    let role = match field.source {
+        Source::Option { .. } => "option",
+        Source::Operand { .. } => "operand",
+    };
+    let kind = match field.kind {
+        Kind::Text => "textus",
+        Kind::Int => "numerus",
+        Kind::Float => "fractus",
+        Kind::Bool => "bivalens",
+        Kind::Bytes => "bytes",
+    };
+    let invalid = || format!("invalid {kind} value '{text}' for {role} '{}'", field.name);
     Ok(match field.kind {
         Kind::Text => (TAG_TEXT, text_new(arena, text.as_bytes()) as i64),
         Kind::Int => (TAG_INT, text.parse().map_err(|_| invalid())?),
@@ -116,14 +137,14 @@ fn parse(arena: *const Arena, fields: &[Field<'_>], argv: &[String]) -> Result<V
         }
         if has_options && argument.starts_with('-') && argument.len() > 1 {
             let Some((index, field, flag, inline)) = match_option(argument, fields) else {
-                return Err(format!("unknown CLI option {argument:?}"));
+                return Err(format!("unknown option '{argument}'"));
             };
             values[index] = Some(if flag {
                 (TAG_BOOL, 1)
             } else {
                 let text = inline
                     .or_else(|| args.next())
-                    .ok_or_else(|| format!("missing value for CLI option {argument:?}"))?;
+                    .ok_or_else(|| format!("missing value for {argument}"))?;
                 scalar(arena, field, text)?
             });
         } else {
@@ -165,15 +186,14 @@ fn parse(arena: *const Arena, fields: &[Field<'_>], argv: &[String]) -> Result<V
                     if let Some(text) = operands.next() {
                         scalar(arena, field, text)
                     } else {
-                        default()?
-                            .ok_or_else(|| format!("missing required CLI operand {}", field.name))
+                        default()?.ok_or_else(|| format!("missing operand '{}'", field.name))
                     }
                 }
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
     if let Some(extra) = operands.next() {
-        return Err(format!("unexpected CLI positional argument {extra:?}"));
+        return Err(format!("unexpected operand '{extra}'"));
     }
     Ok(cells)
 }
@@ -224,7 +244,7 @@ pub unsafe extern "C" fn __faber_clif_v1_cli_dispatch(
         crate::exact_trap("invalid native CLI route descriptor");
     };
     select(&commands, &globals, crate::arguments())
-        .unwrap_or_else(|message| crate::exit_trap(&message, TrapKind::CliOperand))
+        .unwrap_or_else(|message| trap_cli_error(&message))
 }
 
 fn command_index(argv: &[String], fields: &[Field<'_>]) -> Result<usize, String> {
@@ -240,10 +260,10 @@ fn command_index(argv: &[String], fields: &[Field<'_>]) -> Result<usize, String>
                 .ok_or_else(|| "expected a command".to_owned());
         }
         let Some((_, _, flag, inline)) = match_option(arg, fields) else {
-            return Err(format!("unknown CLI option {arg:?}"));
+            return Err(format!("unknown option '{arg}'"));
         };
         if !flag && inline.is_none() && index + 1 >= argv.len() {
-            return Err(format!("missing value for CLI option {arg:?}"));
+            return Err(format!("missing value for {arg}"));
         }
         index += if !flag && inline.is_none() { 2 } else { 1 };
     }

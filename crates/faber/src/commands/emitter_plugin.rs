@@ -134,6 +134,25 @@ fn check_canonical_hir_document_features(
         .map_err(|diag| Failure::coded(&diag))
 }
 
+#[cfg(feature = "mir-clif")]
+#[cfg_attr(not(feature = "lir"), expect(unused_variables))]
+fn document_has_main_entry(document: &str) -> bool {
+    #[cfg(feature = "lir")]
+    {
+        if let Ok(split) = radix::module::driver::split_frontmatter(document)
+            && let Some(section) = split.lir_section()
+            && let Ok(decoded) = radix_lir::sexp::decode_with_header(section.content)
+        {
+            return decoded
+                .program
+                .entries
+                .iter()
+                .any(|entry| entry.kind == radix_lir::EntryKind::Main);
+        }
+    }
+    true
+}
+
 #[cfg_attr(not(feature = "lir"), expect(unused_variables))]
 fn check_canonical_lir_document_features(
     caps: &Capabilities,
@@ -2541,11 +2560,18 @@ fn emit_with_artifact(
     {
         #[cfg(feature = "mir-clif")]
         {
-            let executable = faber_cli::package::link_isa_executable(&stdout, dir, stem, triple)
-                .map_err(|diag| {
-                    let status = faber_cli::exit_status::status_for_diagnostic(&diag);
-                    Failure::new(status, radix::module::diagnostics::render_plain(&diag))
-                })?;
+            let has_main_entry = document_has_main_entry(&document);
+            let executable = faber_cli::package::link_isa_executable_with_entry(
+                &stdout,
+                dir,
+                stem,
+                triple,
+                has_main_entry,
+            )
+            .map_err(|diag| {
+                let status = faber_cli::exit_status::status_for_diagnostic(&diag);
+                Failure::new(status, radix::module::diagnostics::render_plain(&diag))
+            })?;
             return Ok(EmitArtifact::plain(Some(executable)));
         }
         #[cfg(not(feature = "mir-clif"))]

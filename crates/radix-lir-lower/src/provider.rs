@@ -488,6 +488,18 @@ impl FnLowerer<'_> {
                 );
                 self.store_ptr(cursor, payload_addr, ptr);
             }
+            ValueRepr::RuntimeArray(arr_info) => {
+                let kind_i32 = i32::try_from(arr_info.value_kind).unwrap_or(0);
+                let kind_val = self.emit_const(&mut cursor.insts, Constant::I32(kind_i32));
+                let imp = self.imports.cli_record_field_array();
+                let ptr = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    imp,
+                    &[record_ptr, slot_val, kind_val],
+                    Ty::Ptr,
+                );
+                self.store_ptr(cursor, payload_addr, ptr);
+            }
             ValueRepr::Scalar(info) => {
                 let imp = self.imports.cli_record_field_opt_bits();
                 let bits = self.call_rt_import_val(

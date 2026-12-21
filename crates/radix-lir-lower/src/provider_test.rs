@@ -1148,3 +1148,96 @@ fn provider_fault_traps_instead_of_returning_fallback() {
         }
     ));
 }
+
+#[test]
+fn cli_optional_byte_list_option_and_rest_lower_to_record_field_array() {
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let byte_list_ty = types.octeti_list();
+    let opt_byte_list_ty = types.intern(Type::Option(byte_list_ty));
+    let nested_byte_list_ty = types.intern(Type::Array(byte_list_ty));
+
+    let mut interner = Interner::new();
+    let f_payload = interner.intern("payload");
+    let f_data = interner.intern("data");
+
+    let mut fields_map = std::collections::HashMap::default();
+    fields_map.insert(f_payload, opt_byte_list_ty);
+    fields_map.insert(f_data, nested_byte_list_ty);
+    let record_ty = types.intern(Type::Record(fields_map));
+
+    let mut rec_desc = String::new();
+    for field in [
+        Field {
+            name: "payload",
+            kind: Kind::Bytes,
+            source: Source::Option {
+                short: "",
+                long: "payload",
+                flag: false,
+            },
+            default: None,
+        },
+        Field {
+            name: "data",
+            kind: Kind::Bytes,
+            source: Source::Operand { rest: true },
+            default: None,
+        },
+    ] {
+        field.encode(&mut rec_desc);
+    }
+
+    let record_sym = interner.intern(radix_runtime_contract::clif_cli::RECORD_PROVIDER);
+    let rec_desc_sym = interner.intern(&rec_desc);
+
+    let mir = MirProgram {
+        functions: vec![make_fn(
+            None,
+            int_ty,
+            vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: MirType::semantic(record_ty),
+                mutable: true,
+                span: span(),
+            }],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                span: span(),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Provider(MirProvider {
+                                kind: MirProviderKind::Kernel(KernelModule::Process),
+                                module: vec![],
+                                name: record_sym,
+                            }),
+                            args: vec![MirOperand::Constant(MirConstant::String(rec_desc_sym))],
+                            return_ty: MirType::semantic(record_ty),
+                        },
+                    },
+                    span: span(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        0,
+                    )))),
+                    span: span(),
+                },
+            }],
+        )],
+    };
+
+    let lir = lower_checked(&mir, &types, &interner);
+    let imports = import_names(&lir);
+    assert!(
+        imports.contains(&SYMBOL_CLI_RECORD_FIELD_OPT_TAG),
+        "optional list<b8> must check opt_tag: {imports:?}"
+    );
+    assert!(
+        imports.contains(&SYMBOL_CLI_RECORD_FIELD_ARRAY),
+        "optional/nested list<b8> must unpack via cli_record_field_array: {imports:?}"
+    );
+}
