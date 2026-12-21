@@ -786,19 +786,15 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
         elif mode ≡ "from" and src_tag ≡ "cursor" {
             source ← expr.emit_expr(mut em, parts[7])
 
-            if materialize_reusable then source ← "list(§)"(source)
+            if materialize_reusable then is_factory ← "sync-replay"
         }
         elif mode ≡ "from" and src_tag ≡ "async-cursor" {
             if ¬ em.async_context then throw "async cursor outside async body"
 
             source ← expr.emit_expr(mut em, parts[7])
+            is_async ← "1"
 
-            if materialize_reusable {
-                source ← "[_item async for _item in §]"(source)
-            }
-            else {
-                is_async ← "1"
-            }
+            if materialize_reusable then is_factory ← "async-replay"
         }
         else {
             throw "unsupported loop source"
@@ -865,7 +861,7 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
 
         source ← "_lockstep(§)"(inputs.join(", "))
 
-        if materialize_reusable then source ← "list(§)"(source)
+        if materialize_reusable then is_factory ← "sync-replay"
 
         if em.atom(parts[8]) ≡ "#true" then mutable_names ← names
 
@@ -896,6 +892,55 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
     return result
 }
 
+fn replay_lines(string indent, string name, string source, int node, bool is_async) → list<string> {
+    let _ src ← "_src_§"(node)
+    let _ buf ← "_buf_§"(node)
+    let _ i1 ← indent + "    "
+    let _ i2 ← i1 + "    "
+    let _ i3 ← i2 + "    "
+    let _ i4 ← i3 + "    "
+
+    if is_async {
+        return [
+            "§§ = (§).__aiter__()"(indent, src, source),
+            "§§ = []"(indent, buf),
+            "§async def §():"(indent, name),
+            "§_i = 0"(i1),
+            "§while True:"(i1),
+            "§if _i < len(§):"(i2, buf),
+            "§yield §[_i]"(i3, buf),
+            "§_i += 1"(i3),
+            "§else:"(i2),
+            "§try:"(i3),
+            "§_v = await §.__anext__()"(i4, src),
+            "§except StopAsyncIteration:"(i3),
+            "§return"(i4),
+            "§§.append(_v)"(i3, buf),
+            "§_i += 1"(i3),
+            "§yield _v"(i3)
+        ]
+    }
+
+    return [
+        "§§ = iter(§)"(indent, src, source),
+        "§§ = []"(indent, buf),
+        "§def §():"(indent, name),
+        "§_i = 0"(i1),
+        "§while True:"(i1),
+        "§if _i < len(§):"(i2, buf),
+        "§yield §[_i]"(i3, buf),
+        "§_i += 1"(i3),
+        "§else:"(i2),
+        "§try:"(i3),
+        "§_v = next(§)"(i4, src),
+        "§except StopIteration:"(i3),
+        "§return"(i4),
+        "§§.append(_v)"(i3, buf),
+        "§_i += 1"(i3),
+        "§yield _v"(i3)
+    ]
+}
+
 fn iteration(mut state.Emitter em, int outer_expr, string indent) → list<string> ⇥ string {
     let _ chain ← product_chain(em, outer_expr)
     mut list<string> lines ← []
@@ -908,7 +953,16 @@ fn iteration(mut state.Emitter em, int outer_expr, string indent) → list<strin
             let _ node ← ce[4]
             let _ spec ← prepare_iteration(mut em, node, k ≻ 0)
             let _ src_tmp ← "_iter_§"(node)
-            lines.append("§§ = §"(indent, src_tmp, spec[0]))
+
+            if spec[3] ≡ "sync-replay" or spec[3] ≡ "async-replay" {
+                for from replay_lines(indent, src_tmp, spec[0], node, spec[3] ≡ "async-replay") let line {
+                    lines.append(line)
+                }
+            }
+            else {
+                lines.append("§§ = §"(indent, src_tmp, spec[0]))
+            }
+
             specs.append(spec)
             sources.append(src_tmp)
         }
@@ -927,7 +981,7 @@ fn iteration(mut state.Emitter em, int outer_expr, string indent) → list<strin
         let _ kw ← when spec[2] ≡ "1" then "async for" else "for"
         mut string iter_expr ← sources[k]
 
-        if spec[3] ≡ "1" then iter_expr ← "§()"(iter_expr)
+        if ["1", "sync-replay", "async-replay"].contains(spec[3]) then iter_expr ← "§()"(iter_expr)
 
         if spec[7] ≡ "1" then iter_expr ← "enumerate(§)"(iter_expr)
 
