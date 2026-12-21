@@ -665,7 +665,7 @@ impl FnLowerer<'_> {
             )),
             (HandleKind::Decimal, LoweredValue::Scalar(v, info)) => Ok(Some(self.coerce_to_dec(
                 LoweredValue::Scalar(*v, *info),
-                true,
+                false,
                 insts,
             )?)),
             (
@@ -948,7 +948,8 @@ impl FnLowerer<'_> {
                 })
             }
             (HandleKind::Decimal, MirUnOp::Neg) => {
-                let ptr = self.coerce_to_dec(src, true, &mut cursor.insts)?;
+                let is_lit = matches!(operand, MirOperand::Constant(MirConstant::Int(_)));
+                let ptr = self.coerce_to_dec(src, is_lit, &mut cursor.insts)?;
                 let imp = self.imports.dec_neg();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
                 Ok(LoweredValue::Handle {
@@ -1052,8 +1053,10 @@ impl FnLowerer<'_> {
                 let Some(code) = dec_bin_code(base_op) else {
                     return Err(refuse("decimal-binary-op", &self.name));
                 };
-                let a = self.coerce_to_dec(lhs, true, &mut cursor.insts)?;
-                let b = self.coerce_to_dec(rhs, true, &mut cursor.insts)?;
+                let lhs_lit = matches!(lhs_op, MirOperand::Constant(MirConstant::Int(_)));
+                let rhs_lit = matches!(rhs_op, MirOperand::Constant(MirConstant::Int(_)));
+                let a = self.coerce_to_dec(lhs, lhs_lit, &mut cursor.insts)?;
+                let b = self.coerce_to_dec(rhs, rhs_lit, &mut cursor.insts)?;
                 let code_val = self.emit_const(&mut cursor.insts, Constant::I32(code));
                 let imp = self.imports.dec_binary();
                 let out =
@@ -2083,8 +2086,11 @@ impl FnLowerer<'_> {
                 let [_, other_op] = args else {
                     return Err(refuse("decimal-extremum-arity", &self.name));
                 };
-                let other_val = self.lower_typed_operand(other_op, cursor, completed, None)?;
-                let other = self.coerce_to_dec(other_val, true, &mut cursor.insts)?;
+                let hint = ValueRepr::Handle(HandleKind::Decimal);
+                let other_val =
+                    self.lower_typed_operand(other_op, cursor, completed, Some(&hint))?;
+                let is_lit = matches!(other_op, MirOperand::Constant(MirConstant::Int(_)));
+                let other = self.coerce_to_dec(other_val, is_lit, &mut cursor.insts)?;
                 let cmp_imp = self.imports.dec_compare();
                 let ord =
                     self.call_rt_import_val(&mut cursor.insts, cmp_imp, &[recv, other], Ty::I32);

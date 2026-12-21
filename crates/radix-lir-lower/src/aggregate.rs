@@ -1357,6 +1357,27 @@ impl FnLowerer<'_> {
                     .ok_or_else(|| refuse("constant-numeric", &self.name))
             }
             MirOperand::Constant(c) => {
+                if let MirConstant::Int(n) = c {
+                    let expects_decimal = matches!(
+                        expected,
+                        Some(ValueRepr::Handle(HandleKind::Decimal))
+                    ) || matches!(
+                        expected,
+                        Some(ValueRepr::Physical(PhysicalLayout {
+                            kind: AggregateLayoutKind::Option { payload, .. },
+                            ..
+                        })) if matches!(payload.as_ref(), ValueRepr::Handle(HandleKind::Decimal))
+                    );
+                    if expects_decimal {
+                        let v = self.emit_const(&mut cursor.insts, Constant::I64(*n));
+                        let imp = self.imports.dec_stored();
+                        let ptr = self.call_rt_import_val(&mut cursor.insts, imp, &[v], Ty::Ptr);
+                        return Ok(LoweredValue::Handle {
+                            ptr,
+                            kind: HandleKind::Decimal,
+                        });
+                    }
+                }
                 if let Some(ValueRepr::Physical(layout)) = expected
                     && let Some(spec) = crate::wide::wide_spec(layout)
                 {

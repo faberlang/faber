@@ -1315,6 +1315,142 @@ fn d64_scaled_int_literals_use_dec_stored_in_assign_neg_binary_and_switch() {
 }
 
 #[test]
+fn runtime_int_locals_coerced_to_d64_use_dec_int_not_dec_stored() {
+    // 1. Assigning a runtime int local into a d64 local calls dec_int
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let int_id = types.intern(Type::Primitive(Primitive::Int));
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let int_ty = MirType::semantic(int_id);
+        let d64_ty = MirType::semantic(d64_id);
+        let func = ret_fn(
+            vec![local(0, int_ty, true), local(1, d64_ty, true)],
+            d64_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        int_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(42))),
+                    ),
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: val(
+                        1,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                    ),
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_int"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_stored"));
+    }
+
+    // 2. Unary Neg of a runtime int local producing d64 calls dec_int
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let int_id = types.intern(Type::Primitive(Primitive::Int));
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let int_ty = MirType::semantic(int_id);
+        let d64_ty = MirType::semantic(d64_id);
+        let func = ret_fn(
+            vec![local(0, int_ty, true), local(1, d64_ty, true)],
+            d64_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        int_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(7))),
+                    ),
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: val(
+                        1,
+                        d64_ty,
+                        MirValueKind::Unary {
+                            op: MirUnOp::Neg,
+                            operand: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        },
+                    ),
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_int"));
+        assert!(has_import(&lir, "__faber_rt_v1_dec_neg"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_stored"));
+    }
+
+    // 3. Binary op with a runtime int local operand producing d64 calls dec_int
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let int_id = types.intern(Type::Primitive(Primitive::Int));
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let int_ty = MirType::semantic(int_id);
+        let d64_ty = MirType::semantic(d64_id);
+        let func = ret_fn(
+            vec![
+                local(0, int_ty, true),
+                local(1, d64_ty, true),
+                local(2, d64_ty, true),
+            ],
+            d64_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        int_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(3))),
+                    ),
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: val(
+                        1,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                            carrier: 100_000_000,
+                            scale: 8,
+                            bits: 64,
+                        })),
+                    ),
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(2)),
+                    value: val(
+                        2,
+                        d64_ty,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            rhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        },
+                    ),
+                }),
+            ],
+            Some(2),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_int"));
+        assert!(has_import(&lir, "__faber_rt_v1_dec_binary"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_stored"));
+    }
+}
+
+#[test]
 fn dec_and_inf_store_traps_emit_raw_utf8_suffix_without_length_prefix() {
     // Decimal store trap
     {
