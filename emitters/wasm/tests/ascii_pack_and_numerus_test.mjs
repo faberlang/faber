@@ -63,13 +63,28 @@ function expectPass(tmpDir, label, source, expectedStdout) {
   assert.equal(run.stdout, expectedStdout, `stdout mismatch for ${label}`);
 }
 
-function expectTrap(tmpDir, label, source, expectedStderrSubstr, expectedStdout = null) {
+function expectTrap(
+  tmpDir,
+  label,
+  source,
+  expectedStderrSubstr,
+  expectedStdout = null,
+  expectedExit = null,
+) {
   const run = buildAndRun(tmpDir, label, source);
-  assert.notEqual(
-    run.status,
-    0,
-    `expected non-zero exit for ${label}, got 0 (stdout=${JSON.stringify(run.stdout)})`,
-  );
+  if (expectedExit !== null) {
+    assert.equal(
+      run.status,
+      expectedExit,
+      `expected exit ${expectedExit} for ${label}, got ${run.status} (stdout=${JSON.stringify(run.stdout)}, stderr=${JSON.stringify(run.stderr)})`,
+    );
+  } else {
+    assert.notEqual(
+      run.status,
+      0,
+      `expected non-zero exit for ${label}, got 0 (stdout=${JSON.stringify(run.stdout)})`,
+    );
+  }
   assert.match(
     run.stderr,
     new RegExp(expectedStderrSubstr),
@@ -307,7 +322,7 @@ main {
       "before\n",
     );
 
-    // 7. text -> unsigned sized numerus rejects negative.
+    // 7. text -> unsigned sized numerus rejects negative (uncaught ERR017 + ⊥ recovery).
     expectTrap(
       tmpDir,
       "text_to_u8_negative",
@@ -322,7 +337,63 @@ main {
     console.out ⇇ "§\\n"(v)
 }
 `,
-      "text to integer conversion out of range",
+      "error\\[ERR017\\]: text to integer conversion out of range",
+      null,
+      65,
+    );
+    expectPass(
+      tmpDir,
+      "text_to_u8_negative_recovery",
+      `+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let u8 v ← "-1" ↦ u8 ⊥ 9
+    console.out ⇇ "§\\n"(v)
+}
+`,
+      "9\n",
+    );
+
+    // 7b. Explicit (non-store) signed narrowing (⊥ recovery + uncaught ERR017).
+    expectPass(
+      tmpDir,
+      "explicit_signed_narrow_recovery",
+      `+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let int x ← 200
+    let i8 y ← x ↦ i8 ⊥ 0
+    console.out ⇇ "§\\n"(y)
+}
+`,
+      "0\n",
+    );
+    expectTrap(
+      tmpDir,
+      "explicit_signed_narrow_err017",
+      `+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let int x ← 200
+    let i8 y ← x ↦ i8
+    console.out ⇇ "§\\n"(y)
+}
+`,
+      "error\\[ERR017\\]: integer conversion out of range",
+      null,
+      65,
     );
 
     // 8. u64 explicit high conversion and negative wide -> u64 recovery.
@@ -420,7 +491,7 @@ main {
       "[1, 2, 3]\n",
     );
 
-    console.log("ascii_pack_and_numerus_test: all 16 checks passed");
+    console.log("ascii_pack_and_numerus_test: all 19 checks passed");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

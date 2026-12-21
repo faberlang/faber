@@ -485,19 +485,6 @@ fn emit_store_trap_unsigned_site(
     st.local_get(res_loc)
 }
 
-fn emit_throw_or_trap_msg(mut es.FnState st, mut mb.WasmModule mod, string msg) → void {
-    es.emit_text_const(mut st, mut mod, msg)
-
-    if st.catch_depths.length() ≻ 0 or st.is_failable {
-        st.call(mod.imp_err_throw_text)
-        es.emit_err_unwind(mut st)
-    }
-    else {
-        st.i32_const(0)
-        st.call(mod.imp_trap)
-    }
-}
-
 fn emit_signed_narrow_check(
     mut es.FnState st,
     mut mb.WasmModule mod,
@@ -552,7 +539,15 @@ fn emit_signed_narrow_check(
         st.call(mod.imp_trap)
     }
     else {
-        emit_throw_or_trap_msg(mut st, mut mod, "integer out of range")
+        # Delegate explicit (non-store) out-of-range faults to always-registered
+        # runtime helpers so both `⊥`/catch recovery and uncaught ERR017 match.
+        st.local_get(val_loc)
+        st.call(when src_u64 then mod.imp_inf_u64 else mod.imp_inf_int)
+        st.i32_const(dst_int_w)
+        st.i32_const(0)
+        st.call(mod.imp_inf_to_int)
+        st.op(binary.OP_DROP)
+        es.emit_post_failable_check(mut st, mod, 0)
     }
 
     st.ctrl_depth ← st.ctrl_depth - 1
@@ -599,7 +594,16 @@ fn emit_text_int_range_check(
     st.op(binary.OP_IF)
     st.op(binary.BLOCK_VOID)
     st.ctrl_depth ← st.ctrl_depth + 1
-    emit_throw_or_trap_msg(mut st, mut mod, "text to integer conversion out of range")
+    st.local_get(val_loc)
+    es.emit_text_const(mut st, mut mod, "x")
+    st.i32_const(0)
+    st.call(mod.imp_format_spec_i64)
+    st.i32_const(16)
+    st.i32_const(dst_int_w)
+    st.i32_const(dst_int_sign)
+    st.call(mod.imp_text_parse_integer_radix)
+    st.op(binary.OP_DROP)
+    es.emit_post_failable_check(mut st, mod, 0)
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_END)
     st.local_get(val_loc)
