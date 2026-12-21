@@ -1331,26 +1331,35 @@ fn json_decode_field_expr(state.Emitter em, int type_atom, string var_expr, stri
     }
 
     if tname ≡ "int" or tname ≡ "ranged-int" {
+        let _ node ← em.type_node(type_atom)
+        let _ bw ← elem_bit_width(em, type_atom)
+
+        if em.tag(node) ≡ "sized-numeric" and bw ≻ 0 {
+            let _ lo ← when elem_is_signed(em, type_atom) then "-(1 << §)"(bw - 1) else "0"
+            let _ hi ← when elem_is_signed(em, type_atom) then "(1 << §)"(bw - 1) else "(1 << §)"(bw)
+            return "(lambda _iv: _iv if (isinstance(_iv, int) and not isinstance(_iv, bool) and § <= _iv < §) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(lo, hi, var_expr)
+        }
+
         let _ checked ← em.word(type_atom, "_iv", ctx)
-        return "(lambda _iv: § if (isinstance(_iv, int) and not isinstance(_iv, bool)) else (_ for _ in ()).throw(_Failure('json to integer conversion failed', 65, 'ERR016')))(§)"(checked, var_expr)
+        return "(lambda _iv: § if (isinstance(_iv, int) and not isinstance(_iv, bool)) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(checked, var_expr)
     }
 
-    if tname ≡ "f16" then return "(lambda _fv: _f16(float(_fv)) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('json to float conversion failed', 65, 'ERR016')))(§)"(var_expr)
+    if tname ≡ "f16" then return "(lambda _fv: _f16(float(_fv)) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(var_expr)
 
-    if tname ≡ "bf16" then return "(lambda _fv: _bf16(float(_fv)) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('json to float conversion failed', 65, 'ERR016')))(§)"(var_expr)
+    if tname ≡ "bf16" then return "(lambda _fv: _bf16(float(_fv)) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(var_expr)
 
-    if tname ≡ "f32" then return "(lambda _fv: _f32(float(_fv)) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('json to float conversion failed', 65, 'ERR016')))(§)"(var_expr)
+    if tname ≡ "f32" then return "(lambda _fv: _f32(float(_fv)) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(var_expr)
 
-    if ["f64", "float"].contains(tname) then return "(lambda _fv: float(_fv) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('json to float conversion failed', 65, 'ERR016')))(§)"(var_expr)
+    if ["f64", "float"].contains(tname) then return "(lambda _fv: float(_fv) if (isinstance(_fv, (int, float)) and not isinstance(_fv, bool)) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(var_expr)
 
-    if tname ≡ "bool" then return "(lambda _bv: _bv if isinstance(_bv, bool) else (_ for _ in ()).throw(_Failure('json to bool conversion failed', 65, 'ERR016')))(§)"(var_expr)
+    if tname ≡ "bool" then return "(lambda _bv: _bv if isinstance(_bv, bool) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(var_expr)
 
     if ["string", "ascii"].contains(tname) {
         let _ guarded ← guard_bounded_text(em, type_atom, "_tv")
-        return "(lambda _tv: § if isinstance(_tv, str) else (_ for _ in ()).throw(_Failure('json to text conversion failed', 65, 'ERR016')))(§)"(guarded, var_expr)
+        return "(lambda _tv: § if isinstance(_tv, str) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(guarded, var_expr)
     }
 
-    if tname ≡ "d64" then return "(lambda _dv: _decimal_store(Decimal(str(_dv)), §) if (isinstance(_dv, (Decimal, int, float)) and not isinstance(_dv, bool)) else (_ for _ in ()).throw(_Failure('json to decimal conversion failed', 65, 'ERR016')))(§)"(state.literal(ctx), var_expr)
+    if tname ≡ "d64" then return "(lambda _dv: _decimal_store(Decimal(str(_dv)), §) if (isinstance(_dv, (Decimal, int, float)) and not isinstance(_dv, bool)) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(state.literal(ctx), var_expr)
 
     return var_expr
 }
@@ -1379,13 +1388,13 @@ fn json_decode_struct(state.Emitter em, int type_atom, string src_expr, string c
         let _ wname ← json_field_wire_name(em, fk[6], fname)
         let _ ftag ← em.tag(hir.resolve_alias_node(em.tree, em.types, hir.parse_int_atom(em.tree, fk[3])))
         let _ is_opt ← ftag ≡ "option" or em.atom(fk[5]) ≡ "#true"
-        let _ fval_src ← when is_opt then "_j.get(§)"(state.literal(wname)) else "(_j[§] if § in _j else (_ for _ in ()).throw(_Failure(§, 65, 'ERR016')))"(state.literal(wname), state.literal(wname), state.literal("missing json field " + wname))
+        let _ fval_src ← when is_opt then "_j.get(§)"(state.literal(wname)) else "(_j[§] if § in _j else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))"(state.literal(wname), state.literal(wname))
         let _ raw_fval ← json_decode_field_expr(em, fk[3], when is_opt and ftag ≢ "option" then "_ov" else fval_src, ctx, depth + 1)
         let _ fval ← when is_opt and ftag ≢ "option" then "(lambda _ov: None if _ov is None else §)(§)"(raw_fval, fval_src) else raw_fval
         pairs.append("§: §"(state.literal(fname), fval))
     }
 
-    return "(lambda _j: _Object(§, {§}, §) if isinstance(_j, dict) else (_ for _ in ()).throw(_Failure('json to struct conversion failed', 65, 'ERR016')))(§)"(state.literal(owner), pairs.join(", "), state.literal(label), src_expr)
+    return "(lambda _j: _Object(§, {§}, §) if isinstance(_j, dict) else (_ for _ in ()).throw(_Failure('value to record conversion failed', 65, 'ERR016')))(§)"(state.literal(owner), pairs.join(", "), state.literal(label), src_expr)
 }
 
 fn find_binding_name_in(state.Emitter em, int node, int target_def) → string {
@@ -1536,6 +1545,6 @@ fn complex_wrap(string el, string expr) → string {
 
 @ public
 fn format_expr(string val, string spec) → string {
-    let _ helper ← «lambda _v, _sp: (lambda _m: (lambda _fill, _align, _sign, _zero, _w, _prec, _kind: (lambda _pad: (_pad(_v[:int(_prec)] if _prec is not None else _v, _w, _fill, _align) if isinstance(_v, str) else (_pad('NaN', _w, _fill, _align) if isinstance(_v, float) and math.isnan(_v) else ((lambda _d: (lambda _sgn, _ad: (lambda _fmt: _pad(_fmt, _w, _fill, _align))((_sgn + ('0' if _prec is None else '0.' + '0' * int(_prec)) + 'e0') if _ad == 0 else (lambda _e0: (lambda _q: (lambda _t: _sgn + _t[1] + 'e' + str(_t[0]))((_e0 + 1, ('1' + ('.' + '0' * int(_prec) if _prec is not None and int(_prec) > 0 else '')) if _prec is not None else '1') if Decimal(_q) >= 10 else (_e0, _q.rstrip('0').rstrip('.') if _prec is None and '.' in _q else _q)))(format(_ad.scaleb(-_e0), f'.{int(_prec)}f') if _prec is not None else format(_ad.scaleb(-_e0), 'f')))(_ad.adjusted())))(('-' if _d.is_signed() and _d != 0 else ('+' if _sign == '+' else (' ' if _sign == ' ' else ''))), abs(_d)))(_v) if isinstance(_v, Decimal) and _kind == 'e' else ((lambda _s: (lambda _p: _pad(_p[0] + 'e' + str(int(_p[1])), _w, _fill, _align))(_s.split('e')) if 'e' in _s and _prec is None and isinstance(_v, int) else _pad(format(_v, _sp), _w, _fill, _align))(format(float(_v), '.15e').replace('e+00', 'e0').replace('e+', 'e')) if isinstance(_v, int) and _kind == 'e' else (format(_v, f'{_fill if _align else ""}{_align}{_sign}{_zero}{_w}.{_prec}f') if _kind == '' and _prec is not None and isinstance(_v, (Decimal, float)) else format(_v, _sp)))))))(lambda _s, _ww, _ff, _al: _s if not _ww or len(_s) >= int(_ww) else ((_ff * (int(_ww) - len(_s)) + _s) if _al == '>' or not _al else ((_s + _ff * (int(_ww) - len(_s))) if _al == '<' else ((_ff * ((int(_ww) - len(_s)) // 2)) + _s + (_ff * (int(_ww) - len(_s) - (int(_ww) - len(_s)) // 2)))))))(_m.group(1) or ' ', _m.group(2) or '', _m.group(3) or '', _m.group(4) or '', _m.group(5) or '', _m.group(6), _m.group(7) or '') if _m else format(_v, _sp))(__import__('re').fullmatch(r'(?:(.)?([<>^]))?([+ -])?(0)?(\d+)?(?:\.(\d+))?([a-zA-Z]?)', _sp))»
+    let _ helper ← «lambda _v, _sp: (lambda _m: (lambda _fill, _align, _sign, _zero, _w, _prec, _kind: (lambda _pad: (_pad(_v[:int(_prec)] if _prec is not None else _v, _w, _fill, _align) if isinstance(_v, str) else (_pad('NaN', _w, _fill, _align) if isinstance(_v, float) and math.isnan(_v) else ((lambda _d: (lambda _sgn, _ad: (lambda _fmt: _pad(_fmt, _w, _fill, _align))((_sgn + ('0' if _prec is None else '0.' + '0' * int(_prec)) + 'e0') if _ad == 0 else (lambda _e0: (lambda _q: (lambda _t: _sgn + _t[1] + 'e' + str(_t[0]))((_e0 + 1, ('1' + ('.' + '0' * int(_prec) if _prec is not None and int(_prec) > 0 else '')) if _prec is not None else '1') if Decimal(_q) >= 10 else (_e0, _q.rstrip('0').rstrip('.') if _prec is None and '.' in _q else _q)))(format(_ad.scaleb(-_e0), f'.{int(_prec)}f') if _prec is not None else format(_ad.scaleb(-_e0), 'f')))(_ad.adjusted())))(('-' if _d.is_signed() and _d != 0 else ('+' if _sign == '+' else (' ' if _sign == ' ' else ''))), abs(_d)))(_v) if isinstance(_v, Decimal) and _kind == 'e' else ((lambda _s: (lambda _p: _pad(_p[0] + 'e' + str(int(_p[1])), _w, _fill, _align))(_s.split('e')) if 'e' in _s and _prec is None and isinstance(_v, int) else _pad(format(_v, _sp), _w, _fill, _align))((repr(float(_v)) if 'e' in repr(float(_v)) else format(float(_v), '.15e')).replace('e+00', 'e0').replace('e+', 'e')) if isinstance(_v, int) and not isinstance(_v, bool) and _kind == 'e' else (format(Decimal(_v) if isinstance(_v, int) and not isinstance(_v, bool) else _v, f'{_fill if _align else ""}{_align}{_sign}{_zero}{_w}.{_prec}f') if _kind == '' and _prec is not None and isinstance(_v, (Decimal, float, int)) and not isinstance(_v, bool) else format(_v, _sp)))))))(lambda _s, _ww, _ff, _al: _s if not _ww or len(_s) >= int(_ww) else ((_ff * (int(_ww) - len(_s)) + _s) if _al == '>' or not _al else ((_s + _ff * (int(_ww) - len(_s))) if _al == '<' else ((_ff * ((int(_ww) - len(_s)) // 2)) + _s + (_ff * (int(_ww) - len(_s) - (int(_ww) - len(_s)) // 2)))))))(_m.group(1) or ' ', _m.group(2) or '', _m.group(3) or '', _m.group(4) or '', _m.group(5) or '', _m.group(6), _m.group(7) or '') if _m else format(_v, _sp))(__import__('re').fullmatch(r'(?:(.)?([<>^]))?([+ -])?(0)?(\d+)?(?:\.(\d+))?([a-zA-Z]?)', _sp))»
     return "(§)(§, §)"(helper, val, spec)
 }

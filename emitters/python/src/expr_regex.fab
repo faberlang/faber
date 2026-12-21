@@ -1,0 +1,707 @@
++++ toml
+locale = "en"
+
++++ faber
+# Regex dialect validator, translator, and runtime helpers for `faber-emit-python`.
+
+import from "./state"
+
+@ public
+fn escape_expr(string base) → string {
+    return «(lambda _s: ''.join('\\' + _c if _c in '\\.+*?()|[]{}^$#&-~' else _c for _c in _s))(§)»(base)
+}
+
+@ public
+fn regex_literal(string pattern, string flags) → string ⇥ string {
+    mut list<string> flag_parts ← []
+
+    for from flags let ch {
+        let _ s ← ch ↦ string
+
+        if s ≡ "i" and ¬ flag_parts.contains("2") then flag_parts.append("2")
+        elif s ≡ "m" and ¬ flag_parts.contains("8") then flag_parts.append("8")
+        elif s ≡ "s" and ¬ flag_parts.contains("16") then flag_parts.append("16")
+        elif s ≡ "x" and ¬ flag_parts.contains("64") then flag_parts.append("64")
+    }
+
+    let _ f_str ← when flag_parts.length() ≻ 0 then flag_parts.join(" | ") else "0"
+    return regex_compile_expr(state.literal(pattern), f_str)
+}
+
+@ public
+fn regex_from_text(string src) → string ⇥ string {
+    return regex_compile_expr(src, "0")
+}
+
+fn py_raw_str(string raw) → string {
+    let _ q ← «"»
+    let _ escaped ← raw.replace("\\", "\\\\").replace(q, "\\" + q).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return q + escaped + q
+}
+
+@ public
+fn regex_compile_expr(string pat_expr, string flag_expr) → string ⇥ string {
+    let _ src ← «def _init():
+    import re, sys, unicodedata
+    _CACHE = {}
+    _POSIX = {
+        'alnum': 'A-Za-z0-9', 'alpha': 'A-Za-z', 'ascii': '\x00-\x7f',
+        'blank': ' \t', 'cntrl': '\x00-\x1f\x7f', 'digit': '0-9',
+        'graph': '\x21-\x7e', 'lower': 'a-z', 'print': '\x20-\x7e',
+        'punct': '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~',
+        'space': ' \t\n\r\f\v', 'upper': 'A-Z', 'word': 'A-Za-z0-9_',
+        'xdigit': 'A-Fa-f0-9',
+    }
+    _PROPS_CACHE = {}
+    def _esc_cc(cp):
+        c = chr(cp)
+        if c in '\\]-^':
+            return '\\' + c
+        return c
+    def _build_ranges(pred):
+        out = []
+        s = p = None
+        for cp in range(0x110000):
+            if pred(cp):
+                if s is None:
+                    s = p = cp
+                elif cp == p + 1:
+                    p = cp
+                else:
+                    out.append(_esc_cc(s) if s == p else f'{_esc_cc(s)}-{_esc_cc(p)}')
+                    s = p = cp
+        if s is not None:
+            out.append(_esc_cc(s) if s == p else f'{_esc_cc(s)}-{_esc_cc(p)}')
+        return ''.join(out)
+    def _pred_for(key):
+        if key == 'w':
+            return lambda cp: (c := unicodedata.category(chr(cp)))[0] in ('L', 'M') or c in ('Nd', 'Nl', 'Pc') or cp in (0x200C, 0x200D)
+        if key == 'd':
+            return lambda cp: unicodedata.category(chr(cp)) == 'Nd'
+        if key == 's':
+            return lambda cp: unicodedata.category(chr(cp)) == 'Zs' or cp in (9, 10, 11, 12, 13, 0x85, 0x2028, 0x2029)
+        if key == 'Alphabetic':
+            return lambda cp: (c := unicodedata.category(chr(cp)))[0] == 'L' or c == 'Nl'
+        if len(key) == 1 and key in 'LMNPSZC':
+            return lambda cp: unicodedata.category(chr(cp))[0] == key
+        if len(key) == 2 and key[0] in 'LMNPSZC':
+            return lambda cp: unicodedata.category(chr(cp)) == key
+        up = key.upper()
+        def _is_script(cp):
+            nm = unicodedata.name(chr(cp), '')
+            return nm.startswith(up + ' ') or (' ' + up + ' ') in nm
+        return _is_script
+    def _cls(key):
+        if key in _CACHE:
+            return _CACHE[key]
+        if key in ('W', 'D', 'S'):
+            pred = _pred_for(key.lower())
+            r = _build_ranges(lambda cp: not pred(cp))
+        else:
+            r = _build_ranges(_pred_for(key))
+            if not r:
+                return None
+        _CACHE[key] = r
+        return r
+    def _cls_neg(key):
+        ck = '!' + key
+        if ck in _CACHE:
+            return _CACHE[ck]
+        pred = _pred_for(key)
+        r = _build_ranges(lambda cp: not pred(cp))
+        _CACHE[ck] = r
+        return r
+    def _fail(kind, msg):
+        raise _Failure(f'{kind}: {msg}', 65, 'ERR016')
+    def _valid_prop(name):
+        if name in ('Alphabetic', 'Lowercase', 'Uppercase', 'White_Space'):
+            return True
+        if len(name) == 1 and name in 'LMNPSZC':
+            return True
+        if len(name) == 2 and name in (
+            'Lu','Ll','Lt','Lm','Lo','Mn','Mc','Me','Nd','Nl','No',
+            'Pc','Pd','Ps','Pe','Pi','Pf','Po','Sm','Sc','Sk','So',
+            'Zs','Zl','Zp','Cc','Cf','Cs','Co','Cn'
+        ):
+            return True
+        if name in ('Greek', 'Latin', 'Cyrillic', 'Arabic', 'Hebrew', 'Han', 'Hiragana', 'Katakana', 'Hangul', 'Devanagari', 'Common', 'Inherited'):
+            return True
+        return False
+    def _prop_key(name):
+        if name == 'Lowercase':
+            return 'Ll'
+        if name == 'Uppercase':
+            return 'Lu'
+        if name == 'White_Space':
+            return 's'
+        return name
+    def _prop_ranges(name):
+        return _cls(_prop_key(name))
+    def _prop_ranges_neg(name):
+        return _cls_neg(_prop_key(name))
+    def _compile_rx(pat, fl):
+        def _parse_hex_brace(p, i):
+            j = p.find('}', i)
+            if j < 0:
+                _fail('syntax', 'unclosed hex escape')
+            h = p[i:j]
+            if not h or not all(c in '0123456789abcdefABCDEF' for c in h):
+                _fail('syntax', 'invalid hex escape')
+            val = int(h, 16)
+            if val > 0x10FFFF:
+                _fail('syntax', 'hex escape out of range')
+            return val, j + 1
+        def _read_prop(p, i):
+            if i >= len(p):
+                _fail('syntax', 'incomplete property escape')
+            if p[i] == '{':
+                j = p.find('}', i + 1)
+                if j < 0:
+                    _fail('syntax', 'unclosed property escape')
+                return p[i+1:j], j + 1
+            return p[i], i + 1
+        def _read_name(p, i):
+            j = p.find('>', i)
+            if j < 0:
+                _fail('syntax', 'unterminated group name')
+            name = p[i:j]
+            if not name:
+                _fail('syntax', 'empty group name')
+            if name[0].isdigit() or not all(c == '_' or c.isalnum() for c in name):
+                _fail('syntax', 'invalid group name')
+            return name, j + 1
+        def _translate_cc(p, i, cur_f):
+            n = len(p)
+            neg = False
+            if i < n and p[i] == '^':
+                neg = True
+                i += 1
+            if i >= n:
+                _fail('syntax', 'unclosed character class')
+            if p[i] == ']':
+                _fail('syntax', 'empty character class')
+            parts = []
+            first = True
+            prev_ch = None
+            has_dash = False
+            while i < n:
+                c = p[i]
+                if c == ']' and not first:
+                    if has_dash:
+                        parts.append('\\-')
+                    return ('[^' if neg else '[') + ''.join(parts) + ']', i + 1
+                first = False
+                if c == '[' and i + 1 < n and p[i+1] == ':':
+                    end = p.find(':]', i + 2)
+                    if end < 0:
+                        _fail('syntax', 'unclosed posix class')
+                    pname = p[i+2:end]
+                    pneg = False
+                    if pname.startswith('^'):
+                        pneg = True
+                        pname = pname[1:]
+                    if pname not in _POSIX:
+                        _fail('syntax', 'unknown posix class')
+                    if has_dash:
+                        parts.append('\\-')
+                        has_dash = False
+                    if pneg:
+                        if neg:
+                            _fail('syntax', 'unsupported negated posix class inside negated class')
+                        if pname == 'alpha':
+                            parts.append('\x00-\x40\x5b-\x60\x7b-\U0010ffff')
+                        else:
+                            _fail('syntax', 'unsupported negated posix class')
+                        prev_ch = None
+                        i = end + 2
+                        continue
+                    parts.append(_POSIX[pname])
+                    prev_ch = None
+                    i = end + 2
+                    continue
+                if 'x' in cur_f and c in ' \t\n\r\f\v':
+                    i += 1
+                    continue
+                if c == '[':
+                    _fail('syntax', 'nested character class')
+                if c == '&' and i + 1 < n and p[i+1] == '&':
+                    _fail('syntax', 'class intersection not supported')
+                if c == '-' and i + 1 < n and p[i+1] == '-' and (has_dash or not first):
+                    _fail('syntax', 'class subtraction not supported')
+                if c == '~' and i + 1 < n and p[i+1] == '~':
+                    _fail('syntax', 'class symmetric difference not supported')
+                if c == '\\':
+                    i += 1
+                    if i >= n:
+                        _fail('syntax', 'trailing backslash')
+                    e = p[i]
+                    if e in 'wdsWDS':
+                        if has_dash:
+                            _fail('syntax', 'invalid range')
+                        parts.append(_cls(e))
+                        prev_ch = None
+                        i += 1
+                        continue
+                    if e in 'pP':
+                        if has_dash:
+                            _fail('syntax', 'invalid range')
+                        pname, i = _read_prop(p, i + 1)
+                        if not _valid_prop(pname):
+                            _fail('syntax', 'unknown unicode property')
+                        parts.append(_prop_ranges(pname) if e == 'p' else _prop_ranges_neg(pname))
+                        prev_ch = None
+                        continue
+                    if e == 'x':
+                        if i + 1 < n and p[i+1] == '{':
+                            val, i = _parse_hex_brace(p, i + 2)
+                        elif i + 2 < n:
+                            h = p[i+1:i+3]
+                            if not all(ch in '0123456789abcdefABCDEF' for ch in h):
+                                _fail('syntax', 'invalid hex escape')
+                            val = int(h, 16)
+                            i += 3
+                        else:
+                            _fail('syntax', 'invalid hex escape')
+                        ch = chr(val)
+                        lit = _esc_cc(val)
+                        if has_dash:
+                            if prev_ch is not None and val < prev_ch:
+                                _fail('syntax', 'reversed character range')
+                            parts.append('-' + lit)
+                            has_dash = False
+                            prev_ch = None
+                        else:
+                            parts.append(lit)
+                            prev_ch = val
+                        continue
+                    if e == 'u':
+                        _fail('syntax', 'unicode \\u escape not supported')
+                    if e in 'nrtfvab':
+                        mp = {'n': 10, 'r': 13, 't': 9, 'f': 12, 'v': 11, 'a': 7, 'b': 8}
+                        val = mp[e]
+                        lit = '\\' + e
+                        if has_dash:
+                            if prev_ch is not None and val < prev_ch:
+                                _fail('syntax', 'reversed character range')
+                            parts.append('-' + lit)
+                            has_dash = False
+                            prev_ch = None
+                        else:
+                            parts.append(lit)
+                            prev_ch = val
+                        i += 1
+                        continue
+                    if e.isdigit():
+                        _fail('backreference', 'numeric escape in class')
+                    if e in 'ZGKhRKEQ':
+                        _fail('syntax', 'unsupported escape')
+                    val = ord(e)
+                    lit = _esc_cc(val)
+                    if has_dash:
+                        if prev_ch is not None and val < prev_ch:
+                            _fail('syntax', 'reversed character range')
+                        parts.append('-' + lit)
+                        has_dash = False
+                        prev_ch = None
+                    else:
+                        parts.append(lit)
+                        prev_ch = val
+                    i += 1
+                    continue
+                if c == '-' and prev_ch is not None and not has_dash and i + 1 < n and p[i+1] != ']':
+                    has_dash = True
+                    i += 1
+                    continue
+                val = ord(c)
+                lit = _esc_cc(val)
+                if has_dash:
+                    if prev_ch is not None and val < prev_ch:
+                        _fail('syntax', 'reversed character range')
+                    parts.append('-' + lit)
+                    has_dash = False
+                    prev_ch = None
+                else:
+                    parts.append(lit)
+                    prev_ch = val
+                i += 1
+            _fail('syntax', 'unclosed character class')
+        def _check_quant(p, i, has_atom, prev_was_quant):
+            if not has_atom:
+                _fail('syntax', 'nothing to repeat')
+            if prev_was_quant:
+                _fail('syntax', 'multiple quantifiers')
+            n = len(p)
+            c = p[i]
+            if c in '*+?':
+                j = i + 1
+                if j < n and p[j] == '+':
+                    _fail('possessive', 'possessive quantifier not supported')
+                if j < n and p[j] == '?':
+                    return p[i:j+1], j + 1
+                if j < n and p[j] in '*+{':
+                    _fail('syntax', 'multiple quantifiers')
+                return c, j
+            if c == '{':
+                j = i + 1
+                while j < n and p[j].isdigit():
+                    j += 1
+                if j == i + 1:
+                    return None, i
+                lo = int(p[i+1:j])
+                hi = lo
+                if j < n and p[j] == ',':
+                    k = j + 1
+                    while k < n and p[k].isdigit():
+                        k += 1
+                    if k == j + 1:
+                        hi = None
+                    else:
+                        hi = int(p[j+1:k])
+                    j = k
+                if j >= n or p[j] != '}':
+                    return None, i
+                if lo > 1000 or (hi is not None and hi > 1000):
+                    _fail('syntax', 'repeat count too large')
+                if hi is not None and hi < lo:
+                    _fail('syntax', 'repeat range out of order')
+                j += 1
+                if j < n and p[j] == '+':
+                    _fail('possessive', 'possessive quantifier not supported')
+                if j < n and p[j] == '?':
+                    return p[i:j+1], j + 1
+                if j < n and p[j] in '*+{':
+                    _fail('syntax', 'multiple quantifiers')
+                return p[i:j], j
+            return None, i
+        def _flag_prefix(fset):
+            on = ''.join(k for k in 'imsx' if k in fset)
+            off = ''.join(k for k in 'imsx' if k not in fset)
+            return '(?' + on + ('-' + off if off else '') + ':'
+        seen_names = set()
+        init_flags = set()
+        if fl & 2:
+            init_flags.add('i')
+        if fl & 8:
+            init_flags.add('m')
+        if fl & 16:
+            init_flags.add('s')
+        if fl & 64:
+            init_flags.add('x')
+        def _parse_group(p, i, top, flags):
+            cur = set(flags)
+            opened_scope = False
+            out = []
+            has_atom = False
+            prev_quant = False
+            n = len(p)
+            while i < n:
+                c = p[i]
+                if c == ')':
+                    if top:
+                        _fail('syntax', 'unmatched closing parenthesis')
+                    if opened_scope:
+                        out.append(')')
+                    return ''.join(out), i + 1
+                if c == '|':
+                    if opened_scope:
+                        out.append(')')
+                        opened_scope = False
+                    out.append('|')
+                    has_atom = False
+                    prev_quant = False
+                    i += 1
+                    continue
+                if c in '*+?':
+                    q, i = _check_quant(p, i, has_atom, prev_quant)
+                    out.append(q)
+                    prev_quant = True
+                    continue
+                if c == '{':
+                    q, ni = _check_quant(p, i, has_atom, prev_quant)
+                    if q is not None:
+                        out.append(q)
+                        i = ni
+                        prev_quant = True
+                        continue
+                if c == '[':
+                    cc, i = _translate_cc(p, i + 1, cur)
+                    out.append(cc)
+                    has_atom = True
+                    prev_quant = False
+                    continue
+                if c == '(':
+                    if i + 1 < n and p[i+1] == '?':
+                        if i + 2 >= n:
+                            _fail('syntax', 'incomplete group')
+                        d = p[i+2]
+                        if d == ':':
+                            inner, i = _parse_group(p, i + 3, False, cur)
+                            out.append('(?:' + inner + ')')
+                            has_atom = True
+                            prev_quant = False
+                            continue
+                        if d == '=' or d == '!':
+                            _fail('lookahead', 'lookahead is not supported')
+                        if d == '<':
+                            if i + 3 >= n:
+                                _fail('syntax', 'incomplete group')
+                            e = p[i+3]
+                            if e == '=' or e == '!':
+                                _fail('lookbehind', 'lookbehind is not supported')
+                            name, i = _read_name(p, i + 3)
+                            if name in seen_names:
+                                _fail('syntax', 'duplicate group name')
+                            seen_names.add(name)
+                            inner, i = _parse_group(p, i, False, cur)
+                            out.append('(?P<' + name + '>' + inner + ')')
+                            has_atom = True
+                            prev_quant = False
+                            continue
+                        if d == '>':
+                            _fail('atomic_group', 'atomic group is not supported')
+                        if d == '(':
+                            _fail('conditional', 'conditional group is not supported')
+                        if d == 'R' or d.isdigit():
+                            _fail('recursion', 'recursion is not supported')
+                        if d == '#':
+                            _fail('syntax', 'comment group not supported')
+                        if d == '\'':
+                            _fail('syntax', 'quoted group name not supported')
+                        if d == 'P':
+                            if i + 3 >= n:
+                                _fail('syntax', 'incomplete group')
+                            e = p[i+3]
+                            if e == '=':
+                                _fail('backreference', 'named backreference not supported')
+                            if e == '<':
+                                name, i = _read_name(p, i + 4)
+                                if name in seen_names:
+                                    _fail('syntax', 'duplicate group name')
+                                seen_names.add(name)
+                                inner, i = _parse_group(p, i, False, cur)
+                                out.append('(?P<' + name + '>' + inner + ')')
+                                has_atom = True
+                                prev_quant = False
+                                continue
+                            _fail('syntax', 'unknown (?P extension')
+                        # Inline flags (?imsx-imsx) or (?imsx-imsx:...)
+                        j = i + 2
+                        neg_mode = False
+                        add_f = set()
+                        sub_f = set()
+                        while j < n and p[j] not in ':)':
+                            fc = p[j]
+                            if fc == '-':
+                                if neg_mode:
+                                    _fail('unsupported_flag', 'duplicate dash in flags')
+                                neg_mode = True
+                            elif fc in 'imsx':
+                                if neg_mode:
+                                    sub_f.add(fc)
+                                else:
+                                    add_f.add(fc)
+                            else:
+                                _fail('unsupported_flag', f'unsupported inline flag {fc}')
+                            j += 1
+                        if j >= n:
+                            _fail('syntax', 'unclosed flag group')
+                        new_f = (cur | add_f) - sub_f
+                        if p[j] == ':':
+                            inner, i = _parse_group(p, j + 1, False, new_f)
+                            out.append(_flag_prefix(new_f) + inner + ')')
+                            has_atom = True
+                            prev_quant = False
+                            continue
+                        # Standalone (?flags): scope through remainder of current group/alt
+                        if opened_scope:
+                            out.append(')')
+                        cur = new_f
+                        out.append(_flag_prefix(cur))
+                        opened_scope = True
+                        i = j + 1
+                        prev_quant = False
+                        continue
+                    inner, i = _parse_group(p, i + 1, False, cur)
+                    out.append('(' + inner + ')')
+                    has_atom = True
+                    prev_quant = False
+                    continue
+                if c == '\\':
+                    i += 1
+                    if i >= n:
+                        _fail('syntax', 'trailing backslash')
+                    e = p[i]
+                    if e == 'k':
+                        _fail('backreference', 'named backreference not supported')
+                    if e.isdigit():
+                        _fail('backreference', 'numeric backreference not supported')
+                    if e == 'z':
+                        out.append('\\Z')
+                        has_atom = False
+                        prev_quant = False
+                        i += 1
+                        continue
+                    if e == 'A':
+                        out.append('\\A')
+                        has_atom = False
+                        prev_quant = False
+                        i += 1
+                        continue
+                    if e == 'b':
+                        if i + 1 < n and p[i+1] == '{':
+                            _fail('syntax', 'unsupported \\b{...}')
+                        w = _cls('w')
+                        out.append(f'(?:(?<=[{w}])(?![{w}])|(?<![{w}])(?=[{w}]))')
+                        has_atom = False
+                        prev_quant = False
+                        i += 1
+                        continue
+                    if e == 'B':
+                        w = _cls('w')
+                        out.append(f'(?:(?<=[{w}])(?=[{w}])|(?<![{w}])(?![{w}]))')
+                        has_atom = False
+                        prev_quant = False
+                        i += 1
+                        continue
+                    if e in 'wds':
+                        out.append('[' + _cls(e) + ']')
+                        has_atom = True
+                        prev_quant = False
+                        i += 1
+                        continue
+                    if e in 'WDS':
+                        out.append('[^' + _cls(e.lower()) + ']')
+                        has_atom = True
+                        prev_quant = False
+                        i += 1
+                        continue
+                    if e in 'pP':
+                        pname, i = _read_prop(p, i + 1)
+                        if not _valid_prop(pname):
+                            _fail('syntax', 'unknown unicode property')
+                        rg = _prop_ranges(pname)
+                        out.append(('[' if e == 'p' else '[^') + rg + ']')
+                        has_atom = True
+                        prev_quant = False
+                        continue
+                    if e == 'x':
+                        if i + 1 < n and p[i+1] == '{':
+                            val, i = _parse_hex_brace(p, i + 2)
+                        elif i + 2 < n:
+                            h = p[i+1:i+3]
+                            if not all(ch in '0123456789abcdefABCDEF' for ch in h):
+                                _fail('syntax', 'invalid hex escape')
+                            val = int(h, 16)
+                            i += 3
+                        else:
+                            _fail('syntax', 'invalid hex escape')
+                        out.append(f'\\U{val:08x}')
+                        has_atom = True
+                        prev_quant = False
+                        continue
+                    if e in 'ZGQKhR<u':
+                        _fail('syntax', f'unsupported escape \\{e}')
+                    out.append('\\' + e)
+                    has_atom = True
+                    prev_quant = False
+                    i += 1
+                    continue
+                if c == '$':
+                    if 'm' in cur:
+                        out.append('$')
+                    else:
+                        out.append('\\Z')
+                    has_atom = False
+                    prev_quant = False
+                    i += 1
+                    continue
+                if c == '^':
+                    out.append('^')
+                    has_atom = False
+                    prev_quant = False
+                    i += 1
+                    continue
+                if 'x' in cur and c in ' \t\n\r\f\v':
+                    i += 1
+                    continue
+                if 'x' in cur and c == '#':
+                    while i < n and p[i] != '\n':
+                        i += 1
+                    continue
+                if 'i' in cur and c in ('i', 'I'):
+                    out.append('(?-i:[iI])')
+                    has_atom = True
+                    prev_quant = False
+                    i += 1
+                    continue
+                out.append(c)
+                has_atom = True
+                prev_quant = False
+                i += 1
+            if not top:
+                _fail('syntax', 'unclosed group')
+            if opened_scope:
+                out.append(')')
+            return ''.join(out), i
+        tp, _ = _parse_group(pat, 0, True, init_flags)
+        try:
+            comp = re.compile(tp, fl)
+        except re.error as _e:
+            _fail('syntax', str(_e))
+        class _Rx:
+            def __init__(self, orig, c):
+                self.pattern = orig
+                self._c = c
+            def search(self, s):
+                return self._c.search(s)
+            def _iter(self, s):
+                pos = 0
+                last_end = -1
+                last_nonempty = False
+                slen = len(s)
+                while pos <= slen:
+                    m = self._c.search(s, pos)
+                    if m is None:
+                        break
+                    st, en = m.start(), m.end()
+                    if st == en and last_nonempty and st == last_end:
+                        pos = en + 1
+                        last_nonempty = False
+                        continue
+                    yield m
+                    if st == en:
+                        pos = en + 1
+                        last_nonempty = False
+                    else:
+                        pos = en
+                        last_nonempty = True
+                    last_end = en
+            def finditer(self, s):
+                return list(self._iter(s))
+            def split(self, s):
+                res = []
+                prev = 0
+                for m in self._iter(s):
+                    res.append(s[prev:m.start()])
+                    prev = m.end()
+                res.append(s[prev:])
+                return res
+            def sub(self, rep, s):
+                parts = []
+                prev = 0
+                is_fn = callable(rep)
+                for m in self._iter(s):
+                    parts.append(s[prev:m.start()])
+                    if is_fn:
+                        mo = _Object('match', {'text': m.group(0), 'start': m.start(), 'end': m.end(), 'groups': [g for g in m.groups()], 'named': m.groupdict()})
+                        parts.append(rep(mo))
+                    else:
+                        parts.append(rep)
+                    prev = m.end()
+                parts.append(s[prev:])
+                return ''.join(parts)
+        return _Rx(pat, comp)
+    return _compile_rx
+»
+    return «(lambda _p, _fl: (lambda _sys: (lambda _m: (_m._c if hasattr(_m, '_c') else (exec(§, {'_Failure': _Failure, '_Object': _Object, '__builtins__': __builtins__}, _m.__dict__), setattr(_m, '_c', _m._init()))[0]) or _m._c)(_sys.modules.setdefault('_faber_rx_rt', __import__('types').ModuleType('_faber_rx_rt'))))(__import__('sys'))(_p, _fl))(§, §)»(py_raw_str(src), pat_expr, flag_expr)
+}
