@@ -216,6 +216,8 @@ fn collect_struct(
 
         if fk.length() ≺ 4 then continue
 
+        if fk.length() ≽ 5 and hir.atom_text(htree, fk[4]) ≡ "const" then continue
+
         let int fty_id ← hir.parse_int_atom(htree, fk[3])
         let string fkind ← et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id)
 
