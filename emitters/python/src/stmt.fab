@@ -38,6 +38,69 @@ fn copy_expr(state.Emitter em, int type_atom, string val) → string {
     return val
 }
 
+fn is_supported_thread_policy(state.Emitter em, int node) → bool {
+    if hir.is_nil(em.tree, node) then return true
+
+    let _ parts ← em.kids(node)
+    return em.tag(node) ≡ "thread" and parts.length() ≡ 3 and em.atom(parts[1]) ≡ "lane"
+}
+
+fn is_console_def(state.Emitter em, int def_id) → bool {
+    if def_id ≺ 0 then return false
+
+    if em.console_def ≽ 0 and def_id ≡ em.console_def then return true
+
+    let _ module ← hir.find_child_by_tag(em.tree, em.tree.root, "module")
+    let _ mks ← hir.kids_or_empty(em.tree, module)
+
+    if mks.length() ≺ 2 then return false
+
+    let _ items ← em.kids(mks[1])
+
+    for range 1 ‥ items.length() let i {
+        let _ item ← em.kids(items[i])
+
+        if item.length() ≺ 5 or em.tag(item[4]) ≢ "import" then continue
+
+        let _ imp ← em.kids(item[4])
+
+        if imp.length() ≺ 5 or em.atom(imp[4]) ≢ "#false" then continue
+
+        let _ src ← em.atom(imp[1])
+
+        if src ≢ "norma:console" and src ≢ "faber:console" then continue
+
+        let _ bindings ← em.kids(imp[3])
+
+        if bindings.length() ≢ 2 then continue
+
+        let _ binding ← em.kids(bindings[1])
+
+        if binding.length() ≽ 2 and hir.decode_def_id(em.tree, binding[1]) ≡ def_id then return true
+    }
+
+    return false
+}
+
+fn collect_captured_defs(state.Emitter em, int node, list<int> targets, mut list<int> found) → void {
+    if targets.length() ≡ 0 or hir.is_nil(em.tree, node) then return
+
+    let _ tag ← em.tag(node)
+    let _ ks ← em.kids(node)
+
+    if tag ≡ "path" and ks.length() ≽ 2 {
+        let _ id ← hir.decode_def_id(em.tree, ks[1])
+
+        if targets.contains(id) and ¬ found.contains(id) then found.append(id)
+
+        return
+    }
+
+    for range 1 ‥ ks.length() let i {
+        collect_captured_defs(em, ks[i], targets, mut found)
+    }
+}
+
 fn expr_reads_any(state.Emitter em, int node, list<int> defs) → bool {
     if defs.length() ≡ 0 or hir.is_nil(em.tree, node) then return false
 
@@ -583,7 +646,7 @@ fn match_pattern(mut state.Emitter em, int pat_node, string subject, string nest
     throw "unsupported match pattern"
 }
 
-fn match_lines(mut state.Emitter em, int node, string indent, string break_target) → list<string> ⇥ string {
+fn match_lines(mut state.Emitter em, int node, string indent, string break_target, list<int> loop_mut_defs) → list<string> ⇥ string {
     let _ parts ← em.kids(node)
 
     if parts.length() ≢ 4 or em.atom(parts[3]) ≢ "#false" then throw "unsupported match mode"
@@ -656,7 +719,7 @@ fn match_lines(mut state.Emitter em, int node, string indent, string break_targe
         if arm_e.length() ≡ 5 and em.tag(arm_e[4]) ≡ "block-expr" {
             let _ arm_block ← block_expr(em, arm[2])
 
-            for from emit_block_scoped(mut em, arm_block, nested, break_target) let line {
+            for from emit_block_scoped(mut em, arm_block, nested, break_target, loop_mut_defs) let line {
                 lines.append(line)
             }
         }
@@ -670,7 +733,7 @@ fn match_lines(mut state.Emitter em, int node, string indent, string break_targe
     return lines
 }
 
-fn handled(mut state.Emitter em, list<int> parts, string indent, string outer_break_target) → list<string> ⇥ string {
+fn handled(mut state.Emitter em, list<int> parts, string indent, string outer_break_target, list<int> loop_mut_defs) → list<string> ⇥ string {
     if parts.length() ≢ 3 or em.tag(parts[2]) ≢ "catch" then throw "unsupported handler"
 
     let _ handler ← em.kids(parts[2])
@@ -690,7 +753,7 @@ fn handled(mut state.Emitter em, list<int> parts, string indent, string outer_br
 
     lines.append(indent + "try:")
 
-    for from emit_block_scoped(mut em, parts[1], nested, body_break) let line {
+    for from emit_block_scoped(mut em, parts[1], nested, body_break, loop_mut_defs) let line {
         lines.append(line)
     }
 
@@ -705,14 +768,14 @@ fn handled(mut state.Emitter em, list<int> parts, string indent, string outer_br
         lines.append(line)
     }
 
-    for from emit_block_scoped(mut em, handler[4], nested, outer_break_target) let line {
+    for from emit_block_scoped(mut em, handler[4], nested, outer_break_target, loop_mut_defs) let line {
         lines.append(line)
     }
 
     return lines
 }
 
-fn local_lines(mut state.Emitter em, int node, string indent) → list<string> ⇥ string {
+fn local_lines(mut state.Emitter em, int node, string indent, list<int> loop_mut_defs) → list<string> ⇥ string {
     let _ local ← em.kids(node)
 
     if local.length() ≺ 8 then throw "malformed local"
@@ -746,11 +809,37 @@ fn local_lines(mut state.Emitter em, int node, string indent) → list<string> �
 
         let _ name ← em.bind(local[1])
         let _ args ← parameters(mut em, closure[1])
+        mut list<int> caps ← []
+        collect_captured_defs(em, closure[4], loop_mut_defs, mut caps)
+        let _ has_caps ← caps.length() ≻ 0
+        let _ fn_indent ← when has_caps then indent + "    " else indent
         let _ prev_return ← em.return_type
         em.return_type ← ""
-        mut list<string> lines ← ["§def §(§):"(indent, name, args.join(", "))]
+        mut list<string> lines ← []
+        mut list<string> cap_params ← []
+        mut list<string> cap_args ← []
 
-        for from copy_param_lines(em, closure[1], indent + "    ") let line {
+        if has_caps {
+            for from caps let cap_id {
+                let _ cap_key ← "§"(cap_id)
+
+                if em.names.has(cap_key) {
+                    let _ cap_name ← em.names[cap_key]
+                    cap_params.append(cap_name)
+                    cap_args.append("[§[0]]"(cap_name))
+                }
+            }
+        }
+
+        if cap_params.length() ≻ 0 {
+            lines.append("§def _mk_§(§):"(indent, name, cap_params.join(", ")))
+        }
+
+        let _ body_indent ← when cap_params.length() ≻ 0 then indent + "        " else indent + "    "
+        let _ def_indent ← when cap_params.length() ≻ 0 then fn_indent else indent
+        lines.append("§def §(§):"(def_indent, name, args.join(", ")))
+
+        for from copy_param_lines(em, closure[1], body_indent) let line {
             lines.append(line)
         }
 
@@ -759,12 +848,17 @@ fn local_lines(mut state.Emitter em, int node, string indent) → list<string> �
         if body_e.length() ≡ 5 and em.tag(body_e[4]) ≡ "block-expr" {
             let _ body_block ← block_expr(em, closure[4])
 
-            for from emit_block(mut em, body_block, indent + "    ") let line {
+            for from emit_block(mut em, body_block, body_indent) let line {
                 lines.append(line)
             }
         }
         else {
-            lines.append("§    return §"(indent, expr.emit_expr(mut em, closure[4])))
+            lines.append("§return §"(body_indent, expr.emit_expr(mut em, closure[4])))
+        }
+
+        if cap_params.length() ≻ 0 {
+            lines.append("§return §"(def_indent, name))
+            lines.append("§§ = _mk_§(§)"(indent, name, name, cap_args.join(", ")))
         }
 
         em.return_type ← prev_return
@@ -1092,7 +1186,7 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
     mut list<string> mutable_names ← []
 
     if em.tag(node) ≡ "for" {
-        if parts.length() ≢ 13 or ¬ hir.is_nil(em.tree, parts[3]) or em.atom(parts[8]) ≢ "0" or ¬ ["#false", "#true"].contains(em.atom(parts[12])) then throw "unsupported iteration policy"
+        if parts.length() ≢ 13 or ¬ is_supported_thread_policy(em, parts[3]) or em.atom(parts[8]) ≢ "0" or ¬ ["#false", "#true"].contains(em.atom(parts[12])) then throw "unsupported iteration policy"
 
         let _ mode ← em.atom(parts[1])
         let _ src_tag ← expr_type_tag(em, parts[7])
@@ -1177,7 +1271,7 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
         body ← parts[11]
     }
     else {
-        if parts.length() ≢ 10 or em.atom(parts[4]) ≢ "0" or ¬ ["#false", "#true"].contains(em.atom(parts[8])) or ¬ hir.is_nil(em.tree, parts[9]) then throw "unsupported lockstep policy"
+        if parts.length() ≢ 10 or em.atom(parts[4]) ≢ "0" or ¬ ["#false", "#true"].contains(em.atom(parts[8])) or ¬ is_supported_thread_policy(em, parts[9]) then throw "unsupported lockstep policy"
 
         let _ sources ← em.kids(parts[1])
         let _ bindings ← em.kids(parts[3])
@@ -1288,11 +1382,45 @@ fn replay_lines(string indent, string name, string source, int node, bool is_asy
     ]
 }
 
-fn iteration(mut state.Emitter em, int outer_expr, string indent) → list<string> ⇥ string {
+fn collect_loop_mut_defs(state.Emitter em, int node, mut list<int> defs) → void {
+    let _ parts ← em.kids(node)
+
+    if em.tag(node) ≡ "for" and parts.length() ≡ 13 and em.atom(parts[12]) ≡ "#true" {
+        let _ bid ← hir.decode_def_id(em.tree, parts[4])
+
+        if bid ≽ 0 and ¬ defs.contains(bid) then defs.append(bid)
+    }
+    elif em.tag(node) ≡ "for-lockstep" and parts.length() ≡ 10 and em.atom(parts[8]) ≡ "#true" {
+        let _ bindings ← em.kids(parts[3])
+
+        for range 1 ‥ bindings.length() let i {
+            let _ pair ← em.kids(bindings[i])
+
+            if pair.length() ≽ 2 {
+                let _ bid ← hir.decode_def_id(em.tree, pair[1])
+
+                if bid ≽ 0 and ¬ defs.contains(bid) then defs.append(bid)
+            }
+        }
+    }
+}
+
+fn iteration(mut state.Emitter em, int outer_expr, string indent, list<int> loop_mut_defs) → list<string> ⇥ string {
     let _ chain ← product_chain(em, outer_expr)
     mut list<string> lines ← []
     mut list<list<string>> specs ← []
     mut list<string> sources ← []
+    mut list<int> body_mut_defs ← []
+
+    for from loop_mut_defs let d {
+        body_mut_defs.append(d)
+    }
+
+    for from chain let item_expr {
+        let _ ie ← em.kids(item_expr)
+
+        if ie.length() ≽ 5 then collect_loop_mut_defs(em, ie[4], mut body_mut_defs)
+    }
 
     if chain.length() ≻ 1 {
         let _ outer_ce ← em.kids(chain[0])
@@ -1396,7 +1524,7 @@ fn iteration(mut state.Emitter em, int outer_expr, string indent) → list<strin
 
     let _ inner_body ← specs[specs.length() - 1][4] ↦ int ⊥ (-1)
 
-    for from emit_block_scoped(mut em, inner_body, cur_indent, "") let line {
+    for from emit_block_scoped(mut em, inner_body, cur_indent, "", body_mut_defs) let line {
         lines.append(line)
     }
 
@@ -1412,7 +1540,7 @@ fn iteration(mut state.Emitter em, int outer_expr, string indent) → list<strin
     return lines
 }
 
-fn branch(mut state.Emitter em, int node, string indent, string break_target) → list<string> ⇥ string {
+fn branch(mut state.Emitter em, int node, string indent, string break_target, list<int> loop_mut_defs) → list<string> ⇥ string {
     let _ parts ← em.kids(node)
 
     if em.tag(node) ≢ "if" or parts.length() ≢ 5 then throw "unsupported conditional"
@@ -1422,12 +1550,12 @@ fn branch(mut state.Emitter em, int node, string indent, string break_target) �
     mut list<string> lines ← ["§if §:"(indent, expr.emit_expr(mut em, parts[1]))]
 
     if hir.is_nil(em.tree, parts[3]) {
-        for from emit_block_scoped(mut em, parts[2], indent + "    ", break_target) let line {
+        for from emit_block_scoped(mut em, parts[2], indent + "    ", break_target, loop_mut_defs) let line {
             lines.append(line)
         }
     }
     else {
-        for from handled(mut em, [0, parts[2], parts[3]], indent + "    ", break_target) let line {
+        for from handled(mut em, [0, parts[2], parts[3]], indent + "    ", break_target, loop_mut_defs) let line {
             lines.append(line)
         }
     }
@@ -1435,7 +1563,7 @@ fn branch(mut state.Emitter em, int node, string indent, string break_target) �
     if ¬ hir.is_nil(em.tree, parts[4]) {
         lines.append(indent + "else:")
 
-        for from emit_block_scoped(mut em, parts[4], indent + "    ", break_target) let line {
+        for from emit_block_scoped(mut em, parts[4], indent + "    ", break_target, loop_mut_defs) let line {
             lines.append(line)
         }
     }
@@ -1445,10 +1573,10 @@ fn branch(mut state.Emitter em, int node, string indent, string break_target) �
 
 @ public
 fn emit_block(mut state.Emitter em, int node, string indent) → list<string> ⇥ string {
-    return emit_block_scoped(mut em, node, indent, "")
+    return emit_block_scoped(mut em, node, indent, "", [])
 }
 
-fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break_target) → list<string> ⇥ string {
+fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break_target, list<int> loop_mut_defs) → list<string> ⇥ string {
     let _ ks ← em.kids(node)
 
     if em.tag(node) ≢ "block" or ks.length() ≺ 3 then throw "malformed block"
@@ -1534,7 +1662,7 @@ fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break
             }
         }
         elif tag ≡ "local-statement" and parts.length() ≽ 2 {
-            for from local_lines(mut em, parts[1], indent) let line {
+            for from local_lines(mut em, parts[1], indent, loop_mut_defs) let line {
                 out.append(line)
             }
         }
@@ -1573,7 +1701,7 @@ fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break
             if em.tag(e[4]) ≡ "handled" {
                 let _ handler_parts ← em.kids(e[4])
 
-                for from handled(mut em, handler_parts, indent, break_target) let line {
+                for from handled(mut em, handler_parts, indent, break_target, loop_mut_defs) let line {
                     out.append(line)
                 }
 
@@ -1581,7 +1709,7 @@ fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break
             }
 
             if em.tag(e[4]) ≡ "match" {
-                for from match_lines(mut em, e[4], indent, break_target) let line {
+                for from match_lines(mut em, e[4], indent, break_target, loop_mut_defs) let line {
                     out.append(line)
                 }
 
@@ -1591,7 +1719,7 @@ fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break
             if em.tag(e[4]) ≡ "block-expr" {
                 let _ inner_block ← block_expr(em, parts[1])
 
-                for from emit_block_scoped(mut em, inner_block, indent, break_target) let line {
+                for from emit_block_scoped(mut em, inner_block, indent, break_target, loop_mut_defs) let line {
                     out.append(line)
                 }
 
@@ -1700,6 +1828,31 @@ fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break
                 throw "unsupported conversion assignment"
             }
 
+            if em.tag(e[4]) ≡ "method-call" {
+                let _ mc ← em.kids(e[4])
+
+                if mc.length() ≽ 5 and em.atom(mc[2]) ≡ "reple" and em.operand_type(mc[1]) ≡ "tensor" {
+                    let _ args ← em.kids(mc[4])
+
+                    if args.length() ≡ 2 and em.tag(args[1]) ≡ "argument" {
+                        let _ arg ← em.kids(args[1])
+
+                        if arg.length() ≽ 5 {
+                            let _ dst_tmp ← "_dst_§"(body)
+                            let _ val_tmp ← "_val_§"(body)
+                            let _ recv_ek ← em.kids(mc[1])
+                            let _ elem ← em.tensor_element(recv_ek[3])
+                            let _ dst_expr ← expr.emit_expr(mut em, mc[1])
+                            let _ val_expr ← expr.emit_expr(mut em, arg[4])
+                            out.append("§§ = §"(indent, dst_tmp, dst_expr))
+                            out.append("§§ = §"(indent, val_tmp, val_expr))
+                            out.append("§§[:] = [_cell(§, §)] * len(§)"(indent, dst_tmp, val_tmp, state.literal(elem), dst_tmp))
+                            continue
+                        }
+                    }
+                }
+            }
+
             if ["method-call", "call", "binary", "unary", "non-null", "optional-chain", "call-default", "reduction", "literal", "path", "field", "index", "conversion", "ascribe", "tuple", "array", "empty", "sort", "type-check", "format-call"].contains(em.tag(e[4])) {
                 out.append(indent + expr.emit_expr(mut em, parts[1]))
                 continue
@@ -1775,7 +1928,7 @@ fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break
             }
 
             if ["for", "for-lockstep"].contains(em.tag(e[4])) {
-                for from iteration(mut em, parts[1], indent) let line {
+                for from iteration(mut em, parts[1], indent, loop_mut_defs) let line {
                     out.append(line)
                 }
 
@@ -1783,7 +1936,7 @@ fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break
             }
 
             if em.tag(e[4]) ≡ "if" {
-                for from branch(mut em, e[4], indent, break_target) let line {
+                for from branch(mut em, e[4], indent, break_target, loop_mut_defs) let line {
                     out.append(line)
                 }
 
@@ -1808,7 +1961,7 @@ fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break
 
             let _ path ← em.kids(base[4])
 
-            if em.console_def ≺ 0 or em.tag(base[4]) ≢ "path" or path.length() ≺ 2 or hir.decode_def_id(em.tree, path[1]) ≢ em.console_def then throw "unsupported sink provider"
+            if em.tag(base[4]) ≢ "path" or path.length() ≺ 2 or ¬ is_console_def(em, hir.decode_def_id(em.tree, path[1])) then throw "unsupported sink provider"
 
             let _ channel ← em.atom(field[2])
 
@@ -1833,24 +1986,24 @@ fn emit_block_scoped(mut state.Emitter em, int node, string indent, string break
         if em.tag(tail[4]) ≡ "block-expr" {
             let _ tail_block ← block_expr(em, ks[2])
 
-            for from emit_block_scoped(mut em, tail_block, indent, break_target) let line {
+            for from emit_block_scoped(mut em, tail_block, indent, break_target, loop_mut_defs) let line {
                 out.append(line)
             }
         }
         elif em.tag(tail[4]) ≡ "handled" {
             let _ handler_parts ← em.kids(tail[4])
 
-            for from handled(mut em, handler_parts, indent, break_target) let line {
+            for from handled(mut em, handler_parts, indent, break_target, loop_mut_defs) let line {
                 out.append(line)
             }
         }
         elif em.tag(tail[4]) ≡ "match" {
-            for from match_lines(mut em, tail[4], indent, break_target) let line {
+            for from match_lines(mut em, tail[4], indent, break_target, loop_mut_defs) let line {
                 out.append(line)
             }
         }
         else {
-            for from branch(mut em, tail[4], indent, break_target) let line {
+            for from branch(mut em, tail[4], indent, break_target, loop_mut_defs) let line {
                 out.append(line)
             }
         }
