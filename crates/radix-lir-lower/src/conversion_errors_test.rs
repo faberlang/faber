@@ -1709,7 +1709,7 @@ fn option_none_to_int_reports_optional_numeric_conversion_failed() {
 
 #[test]
 fn via_code_rejects_empty_and_multi_scalar_text() {
-    let mut types = TypeTable::new();
+    let types = TypeTable::new();
     let mut interner = Interner::new();
     let str_ty = MirType::semantic(types.primitive(Primitive::String));
     let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
@@ -1959,4 +1959,109 @@ fn float_to_u128_and_signed55_check_bounds_before_conversion_and_canonicalizatio
         .unwrap(),
         Outcome::Returned(vec![Scalar::I64(123)])
     );
+}
+
+#[test]
+fn float_to_trapping_ranged_int_without_recovery_routes_to_error_channel() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let f64_ty = MirType::semantic(types.primitive(Primitive::Float));
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let val_ty = MirType::semantic(types.primitive(Primitive::Value));
+    let ranged_ty = MirType::semantic(types.intern(Type::RangedInt {
+        policy: radix_types::IntPolicy::Trapping,
+        width: NumericWidth::I64,
+        lo: 0,
+        hi: 100,
+    }));
+
+    let callee = mk_simple_fn(
+        vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: f64_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: f64_ty,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: ranged_ty,
+                mutable: true,
+                span: span(),
+            },
+        ],
+        vec![],
+        vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![mk_convert_stmt(
+                MirPlace::local(MirLocalId(1)),
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                f64_ty,
+                ranged_ty,
+                vec![],
+                None,
+                None,
+            )],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        ranged_ty,
+        Some(val_ty),
+    );
+    let prog = with_try_call_caller(
+        callee,
+        vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+        ranged_ty,
+        val_ty,
+        i64_ty,
+        MirConstant::Int(0),
+        MirConstant::Int(100),
+    );
+    let lir = lower_and_decode(&types, &interner, prog, vec![], vec![], vec![]);
+    let checked = validate(&lir).unwrap();
+
+    for bad in [200.0, f64::NAN] {
+        let mut host = ConvHost::default();
+        assert_eq!(
+            run(
+                &checked,
+                FuncId(1),
+                &[Scalar::Ptr(0), Scalar::F64(bad)],
+                &mut host
+            )
+            .unwrap(),
+            Outcome::Returned(vec![Scalar::I64(100)])
+        );
+        assert_eq!(
+            host.boxed_texts,
+            vec!["float to integer conversion out of range"]
+        );
+    }
+
+    let mut host = ConvHost::default();
+    assert_eq!(
+        run(
+            &checked,
+            FuncId(1),
+            &[Scalar::Ptr(0), Scalar::F64(42.0)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I64(0)])
+    );
+    assert!(host.boxed_texts.is_empty());
 }

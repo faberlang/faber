@@ -905,7 +905,11 @@ impl FnLowerer<'_> {
         }
         if src_info.ty.is_float()
             && !dst_info.ty.is_float()
-            && !matches!(self.types.get(resolved_target), Type::RangedInt { .. })
+            && !matches!(
+                self.types.get(resolved_target),
+                Type::RangedInt { policy, .. }
+                    if *policy != radix_types::IntPolicy::Trapping || conv.store.is_some()
+            )
             && matches!(
                 dst_info.policy,
                 ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned
