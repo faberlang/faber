@@ -109,6 +109,17 @@ class GraphBuilder {
         return false
     }
 
+    fn refuse_applied_type(int ty_id, string shape) → bool {
+        let int nid ← self.resolve_type_node(self.unwrap_ref_ty_id(ty_id))
+
+        if nid ≽ 0 and hir.head_sym(self.htree, nid) ≡ "applied" {
+            self.err.set_err("wasm_unsupported_generic_not_yet", shape, «generic type instantiation is not supported yet: §»(shape))
+            return true
+        }
+
+        return false
+    }
+
     fn struct_def_of_type(int ty_id) → int {
         return et.struct_def_of_type(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
     }
@@ -459,19 +470,60 @@ class GraphBuilder {
                 self.collect_constant(self.cur_unit, def_id, cname, payload)
             }
             elif kind ≡ "struct" {
-                self.mod.register_aggregate_imports()
-                let int ? ← self.collect_struct(self.cur_unit, def_id, payload)
+                if ¬epol.has_non_policy_type_params(self.htree, payload) {
+                    self.mod.register_aggregate_imports()
+                    let int ? ← self.collect_struct(self.cur_unit, def_id, payload)
+                }
             }
             elif kind ≡ "enum" {
-                self.collect_enum(self.cur_unit, def_id, payload)
+                if ¬epol.has_non_policy_type_params(self.htree, payload) {
+                    self.collect_enum(self.cur_unit, def_id, payload)
+                }
             }
             elif kind ≡ "function" {
-                if epol.policy_param_names(self.htree, payload).length() ≡ 0 then self.collect_function_item(def_id, annots, payload, true)
+                if epol.policy_param_names(self.htree, payload).length() ≡ 0 and ¬epol.has_non_policy_type_params(self.htree, payload) {
+                    self.collect_function_item(def_id, annots, payload, true)
+                }
             }
             else {
                 self.err.set_err("wasm_unsupported_item_not_yet", kind, «unsupported top-level item kind: §»(kind))
                 return
             }
+
+            if self.has_err() then return
+        }
+
+        for from self.fn_decls let fd {
+            if fd.unit_id ≡ self.cur_unit {
+                self.check_applied_in_subtree(fd.body_node)
+
+                if self.has_err() then return
+            }
+        }
+
+        self.check_applied_in_subtree(self.units[self.cur_unit].entry_node)
+    }
+
+    fn check_applied_in_subtree(int nid) → void {
+        if self.has_err() or nid ≺ 0 or ¬sexp.is_list(self.htree, nid) then return
+
+        let string tag ← hir.head_sym(self.htree, nid)
+
+        if es.is_skipped_scan_tag(tag) or tag ≡ "policy-test" then return
+
+        let int kn ← hir.kid_count(self.htree, nid)
+
+        if (tag ≡ "expression" or tag ≡ "local") and kn ≽ 5 {
+            let int ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 3))
+
+            if self.refuse_applied_type(ty, «§ ty §»(tag, ty)) then return
+
+            self.check_applied_in_subtree(hir.kid_at(self.htree, nid, 4))
+            return
+        }
+
+        for range 1 ‥ kn let i {
+            self.check_applied_in_subtree(hir.kid_at(self.htree, nid, i))
 
             if self.has_err() then return
         }
@@ -485,6 +537,12 @@ class GraphBuilder {
         if payload ≺ 0 then return false
 
         let sexp.Tree ctree ← self.trees[self.units[target_uid].tree_idx]
+
+        if epol.has_non_policy_type_params(ctree, payload) {
+            self.err.set_err("wasm_unsupported_generic_not_yet", "generic", "generic function instantiation is not supported yet")
+            return false
+        }
+
         let list<string> pnames ← epol.policy_param_names(ctree, payload)
         let list<string> pvals ← when pnames.length() ≻ 0 then epol.merge_call_policy(ctree, payload, call_args) else []
         let string pkey ← epol.encode_policy_key(pnames, pvals)
@@ -678,6 +736,12 @@ class GraphBuilder {
             return
         }
 
+        if epol.has_non_policy_type_params(self.htree, sm.payload_node) {
+            self.select_unit(prev_unit)
+            self.err.set_err("wasm_unsupported_generic_not_yet", sm.name, «generic method '§' is not supported yet»(sm.name))
+            return
+        }
+
         if epol.policy_param_names(self.htree, sm.payload_node).length() ≻ 0 {
             self.select_unit(prev_unit)
             self.err.set_err("wasm_unsupported_policy_not_yet", sm.name, «policy-generic method '§' is not supported yet»(sm.name))
@@ -827,6 +891,9 @@ class GraphBuilder {
             case "expression", "local" {
                 if kn ≽ 5 {
                     let int ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 3))
+
+                    if self.refuse_applied_type(ty, «§ ty §»(tag, ty)) then return
+
                     self.ensure_type_structs(ty)
 
                     if self.type_kind(ty) ≡ "fn" {
@@ -869,7 +936,17 @@ class GraphBuilder {
             }
             case "conversion" {
                 if kn ≽ 3 {
-                    self.ensure_type_structs(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
+                    let int dst_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2))
+                    self.ensure_type_structs(dst_ty)
+
+                    if self.mod.imp_text_bytes ≺ 0 and self.type_kind(dst_ty) ≡ "array" {
+                        let int aet ← self.array_elem_type(dst_ty)
+                        let string afk ← et.sized_float_kind(self.htree, self.type_nodes, mut self.resolved_types, aet)
+
+                        if self.word_width(aet) ≻ 0 or afk ≡ "f16" or afk ≡ "bf16" {
+                            self.mod.register_word_imports()
+                        }
+                    }
                 }
 
                 self.scan_children_of(nid)
