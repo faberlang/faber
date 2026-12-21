@@ -1836,6 +1836,112 @@ impl FnLowerer<'_> {
         )
     }
 
+    /// Lower `list<value|json>.get(i)` returning `value|json` directly (`null` on OOB/negative/empty).
+    pub(crate) fn lower_array_value_index(
+        &mut self,
+        destination: &Option<MirPlace>,
+        handle: ValId,
+        idx_op: &MirOperand,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let LoweredValue::Scalar(sv, idx_info) =
+            self.lower_typed_operand(idx_op, cursor, completed, None)?
+        else {
+            return Err(refuse("runtime-call-collection", &self.name));
+        };
+        if !idx_info.ty.is_int() {
+            return Err(refuse("runtime-call-collection", &self.name));
+        }
+        let idx = if idx_info.ty == Ty::I128 {
+            let max_i64 = self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MAX)));
+            let fits = if idx_info.is_signed_int() {
+                let z = self.emit_const(&mut cursor.insts, Constant::I128(0));
+                let ge = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, sv, z);
+                let le = self.emit_cmp(&mut cursor.insts, CmpOp::SLe, sv, max_i64);
+                self.emit_bit(&mut cursor.insts, radix_lir::BitOp::And, Ty::I8, ge, le)
+            } else {
+                self.emit_cmp(&mut cursor.insts, CmpOp::ULe, sv, max_i64)
+            };
+            let trunc = self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, sv, Ty::I64);
+            let neg = self.emit_const(&mut cursor.insts, Constant::I64(-1));
+            let sel = self.alloc_val();
+            cursor.insts.push(Inst {
+                results: vec![(sel, Ty::I64)],
+                op: Op::Select {
+                    cond: fits,
+                    when_true: trunc,
+                    when_false: neg,
+                },
+            });
+            sel
+        } else {
+            self.fit_extend(&mut cursor.insts, sv, idx_info, Ty::I64)
+        };
+        let out_addr = self.slot_addr(&mut cursor.insts, 8, 8);
+        let mode_v = self.emit_const(
+            &mut cursor.insts,
+            Constant::I32(crate::layout::RT_ARRAY_OPT_INDEX as i32),
+        );
+        let imp = self.imports.array_opt_out();
+        let present = self.call_rt_import_val(
+            &mut cursor.insts,
+            imp,
+            &[handle, mode_v, idx, out_addr],
+            Ty::I8,
+        );
+        let z8 = self.emit_const(&mut cursor.insts, Constant::I8(0));
+        let is_ok = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, present, z8);
+        let saved = cursor.block_vals.clone();
+        let [ok_bb, nil_bb, done_bb] = self.ab();
+        let res = self.alloc_val();
+        crate::extra_converts::seal_br(
+            cursor,
+            completed,
+            is_ok,
+            ok_bb,
+            nil_bb,
+            ok_bb,
+            saved.clone(),
+        );
+        let got = self.emit_load_ptr(&mut cursor.insts, out_addr, 0);
+        let ok_b = std::mem::take(&mut cursor.insts);
+        completed.push(Block {
+            id: ok_bb,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: ok_b,
+            term: Term::Jump {
+                target: done_bb,
+                args: vec![got],
+            },
+        });
+        let mut nil_insts = Vec::new();
+        let nil_imp = self.imports.value_nil();
+        let nil_ptr = self.call_rt_import_val(&mut nil_insts, nil_imp, &[], Ty::Ptr);
+        completed.push(Block {
+            id: nil_bb,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: nil_insts,
+            term: Term::Jump {
+                target: done_bb,
+                args: vec![nil_ptr],
+            },
+        });
+        *cursor = BlockCursor {
+            cur_bb_id: done_bb,
+            cur_bb_params: vec![(res, Ty::Ptr)],
+            insts: Vec::new(),
+            block_vals: saved,
+        };
+        let lv = LoweredValue::Handle {
+            ptr: res,
+            kind: HandleKind::Value,
+        };
+        self.write_opt_dest(destination, lv, cursor, completed)
+    }
+
     /// Return `true` when `kind` is an arena-boxed nominal struct/enum matching `layout`.
     pub(crate) fn boxed_kind_matches_layout(kind: HandleKind, layout: &PhysicalLayout) -> bool {
         matches!(

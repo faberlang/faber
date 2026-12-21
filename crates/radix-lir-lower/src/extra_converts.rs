@@ -249,7 +249,7 @@ impl FnLowerer<'_> {
             || self.xconv_int_to_char(dest, conv, arg, dst_ty, src_r, dst_r, cur, comp)?
             || self.xconv_pack_ascii(dest, conv, arg, src_ty, dst_ty, src_r, cur, comp)?
             || self.xconv_text_bits_list(dest, conv, arg, src_r, dst_r, cur, comp)?
-            || self.xconv_bounded_array(dest, conv, arg, src_r, dst_r, cur, comp)?
+            || self.xconv_bounded_array(dest, conv, arg, src_ty, src_r, dst_r, cur, comp)?
             || self.xconv_bytes_regroup(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
             || self.xconv_bytes_endian(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
             || self.xconv_valor(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
@@ -922,11 +922,28 @@ impl FnLowerer<'_> {
         dest: &Option<MirPlace>,
         conv: &MirConversion,
         arg: &MirOperand,
+        src_ty: TypeId,
         src_r: &ValueRepr,
         dst_r: &ValueRepr,
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
+        if let (Some((_, se, _, ss, sof)), ValueRepr::Handle(HandleKind::Value)) =
+            (bounded_of(src_r), dst_r)
+        {
+            let sa = self.expect_phys_addr(arg, src_r, cur, comp)?;
+            let vp = self.box_bounded_array_to_valor(sa, src_ty, se, ss, sof, 0, cur, comp)?;
+            self.write_opt_dest(
+                dest,
+                LoweredValue::Handle {
+                    ptr: vp,
+                    kind: HandleKind::Value,
+                },
+                cur,
+                comp,
+            )?;
+            return Ok(true);
+        }
         if let (ValueRepr::RuntimeArray(si), Some((dl, de, cap, ds, dof))) =
             (src_r, bounded_of(dst_r))
             && si.elem.as_ref() == de
@@ -1439,6 +1456,64 @@ impl FnLowerer<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn box_bounded_array_to_valor(
+        &mut self,
+        sa: ValId,
+        src_ty: TypeId,
+        se: &ValueRepr,
+        ss: u32,
+        sof: u32,
+        depth: u8,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        if depth >= 16 {
+            return Err(refuse("runtime-call-convert", &self.name));
+        }
+        let len = self.load_i64(&mut cur.insts, sa);
+        let ha = self.slot_addr(&mut cur.insts, 8, 8);
+        let h0 = self.emit_array_new(&mut cur.insts, radix_abi::VALUE_KIND_VALOR);
+        self.st_ptr(&mut cur.insts, ha, h0);
+        let sb = self.emit_ptr_offset(&mut cur.insts, sa, sof);
+        let idx = self.i64_slot(&mut cur.insts, 0);
+        let ssv = self.emit_const(&mut cur.insts, Constant::I64(i64::from(ss)));
+        let ec = se.clone();
+        let elem_ty = peel_aliases(self.mir_ctx, src_ty).and_then(|id| match self.types.get(id) {
+            Type::BoundedArray { element, .. } => Some(*element),
+            _ => None,
+        });
+        self.emit_spread_loop(cur, comp, idx, len, |this, i, bc, bcp| {
+            let bo = this.i64_bin(&mut bc.insts, IntBinOp::Mul, i, ssv);
+            let sp = this.ptr_add(&mut bc.insts, sb, bo);
+            let ev = this.load_from_addr(&mut bc.insts, sp, &ec);
+            let boxed = if let (Some(et), Some((_, ne, _, ns, nof))) = (elem_ty, bounded_of(&ec)) {
+                let LoweredValue::Physical { addr: na, .. } = ev else {
+                    return Err(refuse("runtime-call-convert", &this.name));
+                };
+                this.box_bounded_array_to_valor(na, et, ne, ns, nof, depth + 1, bc, bcp)?
+            } else {
+                this.box_to_value_typed(ev, elem_ty, bc, bcp, depth + 1)?
+            };
+            let word = this.encode_array_elem_value(
+                LoweredValue::Handle {
+                    ptr: boxed,
+                    kind: HandleKind::Value,
+                },
+                &ValueRepr::Handle(HandleKind::Value),
+                bc,
+                bcp,
+            )?;
+            let ch = this.emit_load_ptr(&mut bc.insts, ha, 0);
+            let ph = this.emit_array_push(&mut bc.insts, ch, word);
+            this.st_ptr(&mut bc.insts, ha, ph);
+            Ok(())
+        })?;
+        let fh = self.emit_load_ptr(&mut cur.insts, ha, 0);
+        let imp = self.imports.value_array();
+        Ok(self.call_rt_import_val(&mut cur.insts, imp, &[fh], Ty::Ptr))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn xconv_valor(
         &mut self,
         dest: &Option<MirPlace>,
@@ -1451,6 +1526,35 @@ impl FnLowerer<'_> {
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
+        // `list<valor> -> list<T>` and `map<K, valor> -> map<K, V>` preserve dynamic per-element strictness.
+        if let (ValueRepr::RuntimeArray(si), ValueRepr::RuntimeArray(di)) = (src_r, dst_r)
+            && matches!(si.elem.as_ref(), ValueRepr::Handle(HandleKind::Value))
+            && !matches!(di.elem.as_ref(), ValueRepr::Handle(HandleKind::Value))
+            && self.can_handle_valor_dst(conv, dst_ty, dst_r)
+        {
+            let h = self.expect_array_handle(arg, src_r, cur, comp)?;
+            let imp = self.imports.value_array();
+            let vp = self.call_rt_import_val(&mut cur.insts, imp, &[h], Ty::Ptr);
+            return self.xconv_valor_array(vp, dest, conv, dst_ty, dst_r, cur, comp);
+        }
+        if let (
+            ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger),
+            ValueRepr::Handle(dk @ (HandleKind::Map | HandleKind::Ledger)),
+        ) = (src_r, dst_r)
+            && matches!(
+                self.types.get(src_ty),
+                Type::Map(_, v) | Type::Ledger(_, v)
+                    if peel_aliases(self.mir_ctx, *v).is_some_and(|id| {
+                        matches!(self.types.get(id), Type::Primitive(Primitive::Value))
+                    })
+            )
+            && self.can_handle_valor_dst(conv, dst_ty, dst_r)
+        {
+            let mp = self.expect_handle_ptr(arg, src_r, cur, comp)?;
+            let imp = self.imports.value_map();
+            let vp = self.call_rt_import_val(&mut cur.insts, imp, &[mp], Ty::Ptr);
+            return self.xconv_valor_map(vp, *dk, dest, conv, dst_ty, dst_r, cur, comp);
+        }
         if !matches!(src_r, ValueRepr::Handle(HandleKind::Value)) {
             return Ok(false);
         }

@@ -27,10 +27,11 @@ use radix_lir::semantics::Scalar;
 use radix_lir::{sexp, validate::validate};
 use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
 use radix_mir::{
-    MirBlock, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
-    MirFunctionId, MirInterner, MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirParam,
-    MirParamMode, MirPlace, MirProgram, MirRuntimeCall, MirStatement, MirStatementKind,
-    MirTerminator, MirTerminatorKind, MirType, MirValidationContext, ValidatedMir,
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirBlockId,
+    MirConstant, MirConversion, MirConversionFlavor, MirFunction, MirFunctionId, MirInterner,
+    MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirProgram,
+    MirRuntimeCall, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
+    MirValidationContext, ValidatedMir,
 };
 use radix_types::{BitsWidth, IndexExpr, NumericWidth, Primitive, Type, TypeTable};
 use std::collections::HashMap;
@@ -575,6 +576,29 @@ impl RuntimeHost for ExtraHost {
                 Ok(Some(Scalar::F64(f64::from(f32::from_bits(
                     (b as u32) << 16,
                 )))))
+            }
+            radix_abi::SYMBOL_VALOR_I64 => {
+                let Scalar::I64(v) = args[1] else { panic!() };
+                let id = self.alloc_id();
+                self.vals.insert(id, MockVal::Int(v));
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            radix_abi::SYMBOL_VALOR_ARRAY => {
+                let Scalar::Ptr(arr_id) = args[1] else {
+                    panic!()
+                };
+                let items: Vec<u64> = self.arrays[&arr_id].iter().map(|&v| v as u64).collect();
+                let id = self.alloc_id();
+                self.vals.insert(id, MockVal::List(items));
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            radix_abi::SYMBOL_VALOR_MAP => {
+                let Scalar::Ptr(map_id) = args[1] else {
+                    panic!()
+                };
+                let id = self.alloc_id();
+                self.vals.insert(id, MockVal::Map(map_id));
+                Ok(Some(Scalar::Ptr(id)))
             }
             SYMBOL_TRAP | SYMBOL_BOUNDED_ARRAY_TRAP => {
                 let Scalar::Ptr(p) = args[1] else { panic!() };
@@ -2099,6 +2123,139 @@ fn wave7b_valor_list_map_and_genus() {
     let lir_lri = lower_decode(&types, &interner, cv_fn(val_t, lri_t, vec![], None));
     assert!(matches!(
         run_decoded(&lir_lri, &[Scalar::Ptr(vl1)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn wave_9d_bounded_array_to_valor_and_valor_collection_strictness() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let val_id = types.primitive(Primitive::Value);
+    let str_id = types.primitive(Primitive::String);
+    let int_id = types.primitive(Primitive::Int);
+    let c2 = types.intern_index(IndexExpr::Literal(2));
+    let ba2_i = types.intern(Type::BoundedArray {
+        element: int_id,
+        capacity: c2,
+    });
+    let ba2_ba2_i = types.intern(Type::BoundedArray {
+        element: ba2_i,
+        capacity: c2,
+    });
+    let list_val_t = MirType::semantic(types.array(val_id));
+    let list_int_t = MirType::semantic(types.array(int_id));
+    let map_val_t = MirType::semantic(types.map(str_id, val_id));
+    let map_int_t = MirType::semantic(types.map(str_id, int_id));
+    let val_t = MirType::semantic(val_id);
+
+    // 1. Nested BoundedArray<BoundedArray<int, 2>, 2> -> valor boxes cleanly.
+    let nested_fn = mk_fn(
+        vec![],
+        vec![
+            local(0, MirType::semantic(ba2_i)),
+            local(1, MirType::semantic(ba2_ba2_i)),
+            local(2, val_t),
+        ],
+        vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: MirType::semantic(ba2_i),
+                        fields: MirAggregateFields::Ordered(vec![
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(1))),
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2))),
+                        ]),
+                    },
+                },
+                span: span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(1)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: MirType::semantic(ba2_ba2_i),
+                        fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                            place(0),
+                        )]),
+                    },
+                },
+                span: span(),
+            },
+            mk_convert(
+                MirPlace::local(MirLocalId(2)),
+                place(1),
+                MirType::semantic(ba2_ba2_i),
+                val_t,
+                vec![],
+                None,
+            ),
+        ],
+        Some(place(2)),
+        val_t,
+    );
+    let lir_nested = lower_decode(&types, &interner, nested_fn);
+    let mut host = ExtraHost::default();
+    let Outcome::Returned(res) = run_decoded(&lir_nested, &[], &mut host) else {
+        panic!("expected boxed nested valor array")
+    };
+    let Scalar::Ptr(outer_id) = res[0] else {
+        panic!()
+    };
+    let Some(MockVal::List(outer)) = host.vals.get(&outer_id) else {
+        panic!("expected outer MockVal::List")
+    };
+    assert_eq!(outer.len(), 1);
+    let Some(MockVal::List(inner)) = host.vals.get(&outer[0]) else {
+        panic!("expected inner MockVal::List")
+    };
+    assert_eq!(inner.len(), 2);
+    assert!(matches!(host.vals.get(&inner[0]), Some(MockVal::Int(1))));
+    assert!(matches!(host.vals.get(&inner[1]), Some(MockVal::Int(2))));
+
+    // 2. list<valor> -> list<int> preserves dynamic per-element strictness.
+    let v5 = host.alloc_id();
+    let vs5 = host.alloc_id();
+    host.vals.insert(v5, MockVal::Int(5));
+    host.vals.insert(vs5, MockVal::Text("5".into()));
+    let good_lv = host.put_array(vec![v5 as i64]);
+    let bad_lv = host.put_array(vec![vs5 as i64]);
+    let lir_lv = lower_decode(
+        &types,
+        &interner,
+        cv_fn(list_val_t, list_int_t, vec![], None),
+    );
+    assert!(matches!(
+        run_decoded(&lir_lv, &[Scalar::Ptr(good_lv)], &mut host),
+        Outcome::Returned(_)
+    ));
+    assert_eq!(host.last_array.as_deref(), Some(&[5][..]));
+    assert!(matches!(
+        run_decoded(&lir_lv, &[Scalar::Ptr(bad_lv)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+
+    // 3. map<string, valor> -> map<string, int> preserves dynamic per-value strictness.
+    let (m_good, m_bad) = (host.alloc_id(), host.alloc_id());
+    host.maps.insert(m_good, vec![(0x9000, v5 as i64)]);
+    host.maps.insert(m_bad, vec![(0x9000, vs5 as i64)]);
+    let lir_mv = lower_decode(&types, &interner, cv_fn(map_val_t, map_int_t, vec![], None));
+    let Outcome::Returned(mr) = run_decoded(&lir_mv, &[Scalar::Ptr(m_good)], &mut host) else {
+        panic!("expected valid int map")
+    };
+    let Scalar::Ptr(out_m) = mr[0] else { panic!() };
+    assert_eq!(host.maps[&out_m], vec![(0x9000, 5)]);
+    assert!(matches!(
+        run_decoded(&lir_mv, &[Scalar::Ptr(m_bad)], &mut host),
         Outcome::Trapped {
             kind: TrapKind::ConversionFailed,
             ..

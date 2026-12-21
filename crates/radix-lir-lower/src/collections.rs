@@ -802,8 +802,40 @@ impl FnLowerer<'_> {
         let Some(recv_op) = args.first() else {
             return Err(refuse("runtime-call-collection", &self.name));
         };
-        let recv_repr = self.peek_operand_repr(recv_op, &cursor.block_vals);
-        let recv = self.lower_typed_operand(recv_op, cursor, completed, recv_repr.as_ref())?;
+        let mut recv_repr = self.peek_operand_repr(recv_op, &cursor.block_vals);
+        let mut recv = self.lower_typed_operand(recv_op, cursor, completed, recv_repr.as_ref())?;
+        // Guard-narrowed option receivers carry `Option { payload }` in MIR; trap on `none` before reading payload.
+        while let LoweredValue::Physical {
+            addr,
+            layout:
+                PhysicalLayout {
+                    kind:
+                        AggregateLayoutKind::Option {
+                            payload,
+                            payload_offset,
+                            ..
+                        },
+                    ..
+                },
+            ..
+        } = recv
+        {
+            let tag = self.load_option_tag(&mut cursor.insts, addr);
+            let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
+            let is_nil = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, zero);
+            self.emit_message_trap_branch(
+                cursor,
+                completed,
+                is_nil,
+                radix_runtime_contract::trap::text::UNWRAP_OF_NIHIL,
+                radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+                TrapKind::ProgramLogic,
+            );
+            let payload_addr = self.emit_ptr_offset(&mut cursor.insts, addr, payload_offset);
+            let inner = self.load_from_addr(&mut cursor.insts, payload_addr, &payload);
+            recv_repr = Some((*payload).clone());
+            recv = inner;
+        }
         match recv {
             LoweredValue::RuntimeArray { handle } => self.lower_array_collection_op(
                 destination,
@@ -1085,10 +1117,19 @@ impl FnLowerer<'_> {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
                 let er = self.infer_elem_repr_for_array(elem_repr, item_op, cursor)?;
-                if Self::is_opaque_ptr_elem(&er) {
-                    return Err(refuse("runtime-call-collection", &self.name));
-                }
                 let item = self.lower_typed_operand(item_op, cursor, completed, Some(&er))?;
+                if Self::is_opaque_ptr_elem(&er) {
+                    return self.lower_array_contains_structural(
+                        destination,
+                        recv_op,
+                        item_op,
+                        handle,
+                        er,
+                        item,
+                        cursor,
+                        completed,
+                    );
+                }
                 let enc = self.encode_array_elem_value(item, &er, cursor, completed)?;
                 let imp = self.imports.array_contains();
                 let found = self.call_rt_import_val(&mut cursor.insts, imp, &[handle, enc], Ty::I8);
@@ -1207,6 +1248,31 @@ impl FnLowerer<'_> {
                 let [_, idx_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
+                // In Faber `value`/`json` absorb `Option` into `null` (CLIF's `LIST_GET_OPT_FLAT`):
+                // `list<value|json>.get(i)` emits `MirCollectionOp::Index` returning `Value|Json`
+                // rather than `Option<Value|Json>`, while `apud` guards bounds upstream and `xs[i]`
+                // lowers via `MirProjection::Index`.
+                let is_open = |ty: radix_types::TypeId| {
+                    crate::layout::peel_aliases(self.mir_ctx, ty).is_some_and(|id| {
+                        matches!(
+                            self.types.get(id),
+                            radix_types::Type::Primitive(
+                                radix_types::Primitive::Value | radix_types::Primitive::Json
+                            )
+                        )
+                    })
+                };
+                if is_open(return_ty.semantic_id())
+                    && self.array_elem_type(recv_op).is_some_and(is_open)
+                {
+                    return self.lower_array_value_index(
+                        destination,
+                        handle,
+                        idx_op,
+                        cursor,
+                        completed,
+                    );
+                }
                 self.lower_runtime_array_collection_index(
                     destination,
                     handle,
@@ -1273,6 +1339,34 @@ impl FnLowerer<'_> {
                     let decoded = self.decode_array_elem_value(&mut cursor.insts, raw, &dst_repr);
                     return self.write_opt_dest(destination, decoded, cursor, completed);
                 }
+                // Guarded `list<T, [min .. max]>` removals return `T` directly instead of `Option<T>`.
+                if matches!(
+                    op,
+                    MirCollectionOp::RemoveFirst | MirCollectionOp::RemoveLast
+                ) && !matches!(
+                    &dst_repr,
+                    ValueRepr::Physical(PhysicalLayout {
+                        kind: AggregateLayoutKind::Option { .. },
+                        ..
+                    })
+                ) {
+                    let out_addr = self.slot_addr(&mut cursor.insts, 8, 8);
+                    let mode_v = self.emit_const(&mut cursor.insts, Constant::I32(mode as i32));
+                    let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                    let imp = self.imports.array_opt_out();
+                    let present = self.call_rt_import_val(
+                        &mut cursor.insts,
+                        imp,
+                        &[handle, mode_v, zero, out_addr],
+                        Ty::I8,
+                    );
+                    let z8 = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                    let missing = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, present, z8);
+                    self.emit_trap_branch(cursor, completed, missing, TrapKind::IndexOutOfBounds);
+                    let raw = self.load_i64(&mut cursor.insts, out_addr);
+                    let decoded = self.decode_array_elem_value(&mut cursor.insts, raw, &dst_repr);
+                    return self.write_opt_dest(destination, decoded, cursor, completed);
+                }
                 let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
                 self.emit_array_opt_result(
                     destination,
@@ -1286,6 +1380,74 @@ impl FnLowerer<'_> {
             }
             _ => Err(refuse("runtime-call-collection", &self.name)),
         }
+    }
+
+    fn array_elem_type(&self, recv_op: &MirOperand) -> Option<radix_types::TypeId> {
+        let ty = self.operand_type_id(recv_op)?;
+        let mut peeled = crate::layout::peel_aliases(self.mir_ctx, ty)?;
+        if let radix_types::Type::Option(inner) = self.types.get(peeled) {
+            peeled = crate::layout::peel_aliases(self.mir_ctx, *inner)?;
+        }
+        match self.types.get(peeled) {
+            radix_types::Type::Array(e)
+            | radix_types::Type::RangedArray { element: e, .. }
+            | radix_types::Type::BoundedArray { element: e, .. } => Some(*e),
+            _ => None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_array_contains_structural(
+        &mut self,
+        destination: &Option<MirPlace>,
+        recv_op: &MirOperand,
+        item_op: &MirOperand,
+        handle: ValId,
+        er: ValueRepr,
+        item: LoweredValue,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let elem_ty = self.array_elem_type(recv_op);
+        let item_ty = self.operand_type_id(item_op);
+        let arr_info = match &er {
+            ValueRepr::RuntimeArray(info) => Some(info.clone()),
+            _ => None,
+        };
+        let len_imp = self.imports.array_length();
+        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+        let idx_addr = self.i64_slot(&mut cursor.insts, 0);
+        let found_addr = self.slot_addr(&mut cursor.insts, 1, 1);
+        let false_v = self.emit_const(&mut cursor.insts, Constant::I8(0));
+        self.st_u8(&mut cursor.insts, found_addr, 0, false_v);
+        self.emit_spread_loop(cursor, completed, idx_addr, len, |this, cur_i, bc, bcp| {
+            let raw = this.emit_array_get(&mut bc.insts, handle, cur_i);
+            let elem_val = this.decode_array_elem_value(&mut bc.insts, raw, &er);
+            let mut visiting = std::collections::HashSet::new();
+            let eq = this.emit_values_equal(
+                elem_val,
+                item.clone(),
+                elem_ty,
+                item_ty,
+                arr_info.as_ref(),
+                arr_info.as_ref(),
+                &mut visiting,
+                0,
+                bc,
+                bcp,
+            )?;
+            let prev = this.ld_u8(&mut bc.insts, found_addr, 0);
+            let next = this.emit_bit(&mut bc.insts, BitOp::Or, Ty::I8, prev, eq);
+            this.st_u8(&mut bc.insts, found_addr, 0, next);
+            Ok(())
+        })?;
+        let found = self.ld_u8(&mut cursor.insts, found_addr, 0);
+        self.write_opt_dest(
+            destination,
+            LoweredValue::Scalar(found, bool_info()),
+            cursor,
+            completed,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
