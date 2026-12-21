@@ -43,6 +43,7 @@ pub(super) const STANDARD_TARGETS: &[&str] = &[
     "python",
     "wasm",
     "clif",
+    "isa",
     "sexp",
     "c",
     "swift",
@@ -60,7 +61,7 @@ pub(super) fn has_default(target: &str) -> bool {
 /// before staging any cases.
 pub(super) fn requires_external_emitter(target: &str) -> bool {
     match target {
-        "go" | "swift" | "c" | "ts" | "python" | "wasm" => true,
+        "go" | "swift" | "c" | "ts" | "python" | "wasm" | "isa" => true,
         #[cfg(not(feature = "corpus-rust"))]
         "rust" => true,
         _ => false,
@@ -194,6 +195,7 @@ pub(super) fn default_recipe_in_profile_with_clif(
                  runtime/clif are not embedded); pin [targets.{target}] in corpus.toml"
             )),
         },
+        "isa" => Ok(Some(plugin_product_recipe("isa", "o", release))),
         "python" => Ok(Some(python_recipe())),
         // Browser packages use the linked glue; standalone WAT has no in-tree host.
         "wasm" => {

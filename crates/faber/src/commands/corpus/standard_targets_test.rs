@@ -262,3 +262,24 @@ fn go_default_is_a_plugin_product_recipe_without_runtime() {
         assert!(!recipe.release && !recipe.emit_threads);
     }
 }
+
+#[test]
+fn isa_default_is_a_plugin_product_recipe_without_runtime() {
+    assert!(has_default("isa"));
+    assert!(requires_external_emitter("isa"));
+    for (profile, expect_release) in [
+        (RecipeProfile::Correctness, false),
+        (RecipeProfile::Release, true),
+    ] {
+        let recipe = default_recipe_in_profile("isa", None, None, profile)
+            .expect("isa default")
+            .expect("isa recipe");
+        assert_eq!(recipe.mode.as_deref(), Some("external"));
+        assert_eq!(recipe.emit.as_deref(), Some("isa"));
+        assert_eq!(recipe.extension.as_deref(), Some("o"));
+        assert!(recipe.product);
+        assert_eq!(recipe.run, ["{artifact}"]);
+        assert!(recipe.runtime.is_none() && recipe.build.is_empty());
+        assert_eq!(recipe.release, expect_release);
+    }
+}

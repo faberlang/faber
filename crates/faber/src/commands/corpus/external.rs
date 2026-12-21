@@ -300,6 +300,12 @@ pub(super) fn execute(
         refusals.not_yet(),
         refusals.never(),
     );
+    if !refusals.by_feature().is_empty() {
+        eprintln!(
+            "corpus {target} refusals by feature: {}",
+            refusals.format_by_feature()
+        );
+    }
     println!(
         "{}",
         json!({
@@ -307,6 +313,7 @@ pub(super) fn execute(
             "passed":passed,"refused":refused,
             "refused_designed":refusals.designed(),"refused_not_yet":refusals.not_yet(),
             "refused_never":refusals.never(),
+            "refusal_features":refusals.by_feature(),
             "not_applicable":not_applicable,"failed":failed,
             "workers":workers,
             "status":status,

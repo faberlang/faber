@@ -2503,6 +2503,31 @@ fn external_plugin_capability_refusals_classify_by_category_and_keep_build_error
         named_capability_refusal("warning[W0010]: main.fab:1\n  | print \": [not_yet] literal\"\n"),
         None
     );
+
+    // Structured MIR -> LIR lowering refusals and E1979 missing feature refusals classify as NotYet
+    // with exact feature identifiers; LIR validation failures remain real failures.
+    assert_eq!(
+        named_capability_refusal("error: unsupported MIR feature `runtime-call-format` in main\n"),
+        Some(("lir:runtime-call-format".to_owned(), RefusalClass::NotYet))
+    );
+    assert_eq!(
+        named_capability_refusal(
+            "error[E1979] target=isa tier=lir family=canonical version=1 missing=i128-arith-v1: plugin `isa` does not support required lir feature(s)\n"
+        ),
+        Some(("missing:i128-arith-v1".to_owned(), RefusalClass::NotYet))
+    );
+    assert_eq!(
+        named_capability_refusal(
+            "error: lowered LIR failed validation (1 error(s): undefined value)\n"
+        ),
+        None
+    );
+    assert_eq!(
+        named_capability_refusal(
+            "warning[W0010]: main.fab:1\n  | print \"unsupported MIR feature `fake` in main\"\n"
+        ),
+        None
+    );
 }
 
 #[test]
