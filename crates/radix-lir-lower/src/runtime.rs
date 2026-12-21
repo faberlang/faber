@@ -3,8 +3,8 @@
 
 use crate::aggregate::LoweredValue;
 use crate::layout::{
-    AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr, classify_repr_with_channels,
-    peel_aliases, repr_abi_value_kind,
+    AggregateLayoutKind, FieldLayout, HandleKind, PhysicalLayout, ValueRepr,
+    classify_repr_with_channels, peel_aliases, repr_abi_value_kind,
 };
 use crate::{
     BlockCursor, FnLowerer, FnSigInfo, LowerError, ScalarInfo, ScalarPolicy, func_name, refuse,
@@ -14,12 +14,13 @@ use radix_abi::{
     VALOR_CLASS_INSTANS, VALOR_CLASS_LISTA, VALOR_CLASS_NIHIL, VALOR_CLASS_NUMERUS,
     VALOR_CLASS_OCTETI, VALOR_CLASS_TABULA, VALOR_CLASS_TEXTUS,
 };
+use radix_hir::DefId;
 use radix_lexer::{
     Interner, Symbol, ascii_literal::decode_ascii_literal, string_literal::decode_textus_literal,
 };
 use radix_lir::{
     Block, BlockHint, CmpOp, Constant, ConvertOp, DataId, Entry, EntryKind, ImportId, Inst,
-    MemFlags, Op, Term, TrapKind, Ty, ValId,
+    IntBinOp, MemFlags, Op, Term, TrapKind, Ty, ValId,
 };
 use radix_mir::visit::{MirVisitor, walk_callee, walk_operand, walk_program, walk_value};
 use radix_mir::{
@@ -229,6 +230,39 @@ pub(crate) fn collect_entries(
     entries
 }
 
+/// Formatting context threaded through LIR display lowering.
+#[derive(Clone, Copy)]
+pub(crate) struct DisplayCtx {
+    pub(crate) in_collection: bool,
+    pub(crate) dynamic: bool,
+}
+
+/// Whether `ty` holds dynamic `value`/`json` data through lists, maps, or options,
+/// matching CLIF's `display.rs::holds_dynamic_data`.
+pub(crate) fn holds_dynamic_data(types: &TypeTable, ty: TypeId, depth: u8) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let mut cur = ty;
+    for _ in 0..MAX_ENTRY_ALIAS_DEPTH {
+        match types.get(cur) {
+            Type::Alias(_, inner) => cur = *inner,
+            _ => break,
+        }
+    }
+    match types.get(cur) {
+        Type::Primitive(Primitive::Value | Primitive::Json) => true,
+        Type::Map(_, element)
+        | Type::Option(element)
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. } => holds_dynamic_data(types, *element, depth + 1),
+        _ => false,
+    }
+}
+
 impl FnLowerer<'_> {
     pub(crate) fn emit_data_addr(&mut self, insts: &mut Vec<Inst>, id: DataId) -> ValId {
         let addr = self.alloc_val();
@@ -299,33 +333,40 @@ impl FnLowerer<'_> {
         let [arg] = args else {
             return Err(refuse("runtime-call-panic", &self.name));
         };
-        // The generic formatter's nil and bit spellings do not match panic's
-        // value display. Refuse them rather than emit a misleading message.
+        // Keep panic's existing refusal contract for nil, raw-bits, and runtime-array
+        // operands (existing tests assert `runtime-call-panic-format` for these).
         let repr = self.peek_operand_repr(arg, &cursor.block_vals);
-        if matches!(repr, Some(ValueRepr::Nil))
+        if matches!(repr, Some(ValueRepr::Nil | ValueRepr::RuntimeArray(_)))
             || matches!(repr, Some(ValueRepr::Scalar(info)) if info.policy == ScalarPolicy::Bits)
         {
             return Err(refuse("runtime-call-panic-format", &self.name));
         }
+        let opt_ty = self.operand_type_id(arg);
         let ptr = match self.lower_typed_operand(arg, cursor, completed, None)? {
             LoweredValue::Physical { addr, layout, .. } => {
                 self.render_physical_panic_text(addr, &layout, cursor, completed)?
             }
-            val => self
-                .render_lowered_value_to_text(val, cursor)
-                .map_err(|err| {
-                    if matches!(
-                        err,
-                        LowerError::Unsupported {
-                            feature: "runtime-call-format",
-                            ..
+            val => {
+                let dynamic = opt_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
+                let ctx = DisplayCtx {
+                    in_collection: false,
+                    dynamic,
+                };
+                self.render_lowered_value_to_text_ctx(val, opt_ty, ctx, cursor, completed)
+                    .map_err(|err| {
+                        if matches!(
+                            err,
+                            LowerError::Unsupported {
+                                feature: "runtime-call-format",
+                                ..
+                            }
+                        ) {
+                            refuse("runtime-call-panic-format", &self.name)
+                        } else {
+                            err
                         }
-                    ) {
-                        refuse("runtime-call-panic-format", &self.name)
-                    } else {
-                        err
-                    }
-                })?,
+                    })?
+            }
         };
         let import = self.imports.trap();
         let kind_val = self.emit_const(&mut cursor.insts, Constant::I32(TRAP_KIND_ABORT));
@@ -560,14 +601,82 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
+        let opt_ty = self.operand_type_id(arg);
         let val = self.lower_typed_operand(arg, cursor, completed, None)?;
-        self.render_lowered_value_to_text(val, cursor)
+        let dynamic = opt_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
+        let ctx = DisplayCtx {
+            in_collection: false,
+            dynamic,
+        };
+        self.render_lowered_value_to_text_ctx(val, opt_ty, ctx, cursor, completed)
     }
 
-    fn render_lowered_value_to_text(
+    pub(crate) fn text_concat_val(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        lhs: ValId,
+        rhs: ValId,
+    ) -> ValId {
+        let imp = self.imports.text_concat();
+        self.call_rt_import_val(insts, imp, &[lhs, rhs], Ty::Ptr)
+    }
+
+    pub(crate) fn emit_comma_if_nonzero(
+        &mut self,
+        acc: ValId,
+        idx: ValId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> ValId {
+        let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+        let is_nonzero = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, idx, zero);
+        let sep_bb = self.alloc_block();
+        let merge_bb = self.alloc_block();
+        let cur_insts = std::mem::take(&mut cursor.insts);
+        let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: cur_params,
+            insts: cur_insts,
+            term: Term::Branch {
+                cond: is_nonzero,
+                then_bb: sep_bb,
+                then_args: vec![],
+                else_bb: merge_bb,
+                else_args: vec![acc],
+            },
+        });
+        cursor.cur_bb_id = sep_bb;
+        cursor.cur_bb_params = vec![];
+        let comma_id = self.data.intern_text(", ");
+        let comma_ptr = self.emit_data_addr(&mut cursor.insts, comma_id);
+        let with_sep = self.text_concat_val(&mut cursor.insts, acc, comma_ptr);
+        let sep_insts = std::mem::take(&mut cursor.insts);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: sep_insts,
+            term: Term::Jump {
+                target: merge_bb,
+                args: vec![with_sep],
+            },
+        });
+        let merged = self.alloc_val();
+        cursor.cur_bb_id = merge_bb;
+        cursor.cur_bb_params = vec![(merged, Ty::Ptr)];
+        cursor.insts = vec![];
+        merged
+    }
+
+    pub(crate) fn render_lowered_value_to_text_ctx(
         &mut self,
         val: LoweredValue,
+        opt_ty: Option<TypeId>,
+        ctx: DisplayCtx,
         cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         if let Some(txt) = self.try_render_wide_to_text(&val, cursor) {
             return Ok(txt);
@@ -579,20 +688,48 @@ impl FnLowerer<'_> {
             LoweredValue::Handle {
                 ptr,
                 kind: HandleKind::Text,
-            } => Ok(ptr),
+            } => {
+                if ctx.in_collection && !ctx.dynamic {
+                    let import = self.imports.text_debug();
+                    Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr))
+                } else {
+                    Ok(ptr)
+                }
+            }
             LoweredValue::Nil => {
-                let data_id = self.data.intern_text("null");
-                Ok(self.emit_data_addr(&mut cursor.insts, data_id))
+                let import = self.imports.text_none();
+                Ok(self.call_rt_import_val(&mut cursor.insts, import, &[], Ty::Ptr))
             }
             LoweredValue::Scalar(v, info) => match info.policy {
                 ScalarPolicy::Bool => {
                     let import = self.imports.text_i1();
                     Ok(self.call_rt_import_val(&mut cursor.insts, import, &[v], Ty::Ptr))
                 }
+                ScalarPolicy::Bits => {
+                    let v64 = self.fit_extend(&mut cursor.insts, v, info, Ty::I64);
+                    let width = self
+                        .emit_const(&mut cursor.insts, Constant::I32(i32::from(info.bit_width)));
+                    let import = self.imports.text_bits();
+                    Ok(self.call_rt_import_val(&mut cursor.insts, import, &[v64, width], Ty::Ptr))
+                }
                 ScalarPolicy::Float => {
-                    let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::F64);
-                    let import = self.imports.text_f64();
-                    Ok(self.call_rt_import_val(&mut cursor.insts, import, &[v64], Ty::Ptr))
+                    if info.ty == Ty::F32 {
+                        let import = self.imports.text_f32();
+                        Ok(self.call_rt_import_val(&mut cursor.insts, import, &[v], Ty::Ptr))
+                    } else if info.bit_width < 64 {
+                        let v32 = self.emit_convert(
+                            &mut cursor.insts,
+                            ConvertOp::FloatDemote,
+                            v,
+                            Ty::F32,
+                        );
+                        let import = self.imports.text_f32();
+                        Ok(self.call_rt_import_val(&mut cursor.insts, import, &[v32], Ty::Ptr))
+                    } else {
+                        let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::F64);
+                        let import = self.imports.text_f64();
+                        Ok(self.call_rt_import_val(&mut cursor.insts, import, &[v64], Ty::Ptr))
+                    }
                 }
                 _ => {
                     if info.ty == Ty::I128 || (info.is_unsigned() && info.bit_width >= 64) {
@@ -620,7 +757,13 @@ impl FnLowerer<'_> {
                 kind: HandleKind::Ascii,
             } => {
                 let import = self.imports.text_from_ascii();
-                Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr))
+                let txt = self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr);
+                if ctx.in_collection && !ctx.dynamic {
+                    let dbg = self.imports.text_debug();
+                    Ok(self.call_rt_import_val(&mut cursor.insts, dbg, &[txt], Ty::Ptr))
+                } else {
+                    Ok(txt)
+                }
             }
             LoweredValue::Handle {
                 ptr,
@@ -629,10 +772,839 @@ impl FnLowerer<'_> {
                 let import = self.imports.text_from_bytes();
                 Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr))
             }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Value,
+            } => {
+                let dyn_flag = self.emit_const(&mut cursor.insts, Constant::I32(1));
+                let import = self.imports.valor_display();
+                Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr, dyn_flag], Ty::Ptr))
+            }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Channel,
+            } => {
+                let import = self.imports.sermo_text();
+                Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr))
+            }
+            LoweredValue::Handle {
+                kind: HandleKind::Closure,
+                ..
+            } => {
+                let id = self.data.intern_text("<closure>");
+                Ok(self.emit_data_addr(&mut cursor.insts, id))
+            }
+            LoweredValue::Handle {
+                ptr,
+                kind: kind @ (HandleKind::Map | HandleKind::Ledger | HandleKind::Set),
+            } => self.format_container_handle_ctx(ptr, kind, opt_ty, ctx, cursor, completed),
             LoweredValue::Handle { ptr, kind } => self
                 .format_container_handle(ptr, kind, &mut cursor.insts)
                 .ok_or_else(|| refuse("runtime-call-format", &self.name)),
-            _ => Err(refuse("runtime-call-format", &self.name)),
+            LoweredValue::RuntimeArray { handle } => {
+                self.render_runtime_array_to_text(handle, opt_ty, ctx, cursor, completed)
+            }
+            LoweredValue::Physical { addr, layout, .. } => {
+                self.render_physical_to_text(addr, &layout, opt_ty, ctx, cursor, completed)
+            }
+            LoweredValue::Void => Err(refuse("runtime-call-format", &self.name)),
+        }
+    }
+
+    fn array_elem_type_id(&self, opt_ty: Option<TypeId>) -> Option<TypeId> {
+        let peeled = peel_aliases(self.mir_ctx, opt_ty?)?;
+        match self.types.get(peeled) {
+            Type::Array(elem)
+            | Type::BoundedArray { element: elem, .. }
+            | Type::RangedArray { element: elem, .. }
+            | Type::Cursor(elem)
+            | Type::AsyncCursor(elem, _) => Some(*elem),
+            _ => None,
+        }
+    }
+
+    fn render_runtime_array_to_text(
+        &mut self,
+        handle: ValId,
+        opt_ty: Option<TypeId>,
+        ctx: DisplayCtx,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let elem_ty = self.array_elem_type_id(opt_ty);
+        let Some(ty_id) = opt_ty else {
+            return Err(refuse("runtime-call-format", &self.name));
+        };
+        let Ok(ValueRepr::RuntimeArray(info)) = classify_repr_with_channels(
+            self.mir_ctx,
+            MirType::semantic(ty_id),
+            &self.name,
+            self.channel_handles,
+        ) else {
+            return Err(refuse("runtime-call-format", &self.name));
+        };
+        let len_imp = self.imports.array_length();
+        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+        let open_id = self.data.intern_text("[");
+        let acc0 = self.emit_data_addr(&mut cursor.insts, open_id);
+        let i0 = self.emit_const(&mut cursor.insts, Constant::I64(0));
+
+        let hdr_bb = self.alloc_block();
+        let body_bb = self.alloc_block();
+        let done_bb = self.alloc_block();
+        let cur_insts = std::mem::take(&mut cursor.insts);
+        let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: cur_params,
+            insts: cur_insts,
+            term: Term::Jump {
+                target: hdr_bb,
+                args: vec![i0, acc0],
+            },
+        });
+
+        let i_param = self.alloc_val();
+        let acc_param = self.alloc_val();
+        cursor.cur_bb_id = hdr_bb;
+        cursor.cur_bb_params = vec![(i_param, Ty::I64), (acc_param, Ty::Ptr)];
+        cursor.insts = vec![];
+        let cond = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, i_param, len);
+        let hdr_insts = std::mem::take(&mut cursor.insts);
+        let hdr_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: hdr_params,
+            insts: hdr_insts,
+            term: Term::Branch {
+                cond,
+                then_bb: body_bb,
+                then_args: vec![],
+                else_bb: done_bb,
+                else_args: vec![],
+            },
+        });
+
+        cursor.cur_bb_id = body_bb;
+        cursor.cur_bb_params = vec![];
+        cursor.insts = vec![];
+        let acc_sep = self.emit_comma_if_nonzero(acc_param, i_param, cursor, completed);
+        let get_imp = self.imports.array_get();
+        let raw = self.call_rt_import_val(&mut cursor.insts, get_imp, &[handle, i_param], Ty::I64);
+        let elem_val = self.decode_array_elem_value(&mut cursor.insts, raw, &info.elem);
+        let elem_dyn = ctx.dynamic || elem_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
+        let elem_ctx = DisplayCtx {
+            in_collection: true,
+            dynamic: elem_dyn,
+        };
+        let elem_txt =
+            self.render_lowered_value_to_text_ctx(elem_val, elem_ty, elem_ctx, cursor, completed)?;
+        let acc_next = self.text_concat_val(&mut cursor.insts, acc_sep, elem_txt);
+        let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
+        let i_next = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(i_next, Ty::I64)],
+            op: Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: i_param,
+                rhs: one,
+            },
+        });
+        let body_insts = std::mem::take(&mut cursor.insts);
+        let body_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: body_params,
+            insts: body_insts,
+            term: Term::Jump {
+                target: hdr_bb,
+                args: vec![i_next, acc_next],
+            },
+        });
+
+        cursor.cur_bb_id = done_bb;
+        cursor.cur_bb_params = vec![];
+        cursor.insts = vec![];
+        let close_id = self.data.intern_text("]");
+        let close_ptr = self.emit_data_addr(&mut cursor.insts, close_id);
+        Ok(self.text_concat_val(&mut cursor.insts, acc_param, close_ptr))
+    }
+
+    fn render_bounded_array_to_text(
+        &mut self,
+        addr: ValId,
+        elem: &ValueRepr,
+        elem_stride: u32,
+        data_offset: u32,
+        opt_ty: Option<TypeId>,
+        ctx: DisplayCtx,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let elem_ty = self.array_elem_type_id(opt_ty);
+        let len = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(len, Ty::I64)],
+            op: Op::Load {
+                addr,
+                offset: 0,
+                ty: Ty::I64,
+                flags: MemFlags::natural(),
+            },
+        });
+        let open_id = self.data.intern_text("[");
+        let acc0 = self.emit_data_addr(&mut cursor.insts, open_id);
+        let i0 = self.emit_const(&mut cursor.insts, Constant::I64(0));
+
+        let hdr_bb = self.alloc_block();
+        let body_bb = self.alloc_block();
+        let done_bb = self.alloc_block();
+        let cur_insts = std::mem::take(&mut cursor.insts);
+        let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: cur_params,
+            insts: cur_insts,
+            term: Term::Jump {
+                target: hdr_bb,
+                args: vec![i0, acc0],
+            },
+        });
+
+        let i_param = self.alloc_val();
+        let acc_param = self.alloc_val();
+        cursor.cur_bb_id = hdr_bb;
+        cursor.cur_bb_params = vec![(i_param, Ty::I64), (acc_param, Ty::Ptr)];
+        cursor.insts = vec![];
+        let cond = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, i_param, len);
+        let hdr_insts = std::mem::take(&mut cursor.insts);
+        let hdr_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: hdr_params,
+            insts: hdr_insts,
+            term: Term::Branch {
+                cond,
+                then_bb: body_bb,
+                then_args: vec![],
+                else_bb: done_bb,
+                else_args: vec![],
+            },
+        });
+
+        cursor.cur_bb_id = body_bb;
+        cursor.cur_bb_params = vec![];
+        cursor.insts = vec![];
+        let acc_sep = self.emit_comma_if_nonzero(acc_param, i_param, cursor, completed);
+        let stride_val = self.emit_const(&mut cursor.insts, Constant::I64(i64::from(elem_stride)));
+        let data_off_val =
+            self.emit_const(&mut cursor.insts, Constant::I64(i64::from(data_offset)));
+        let scaled = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(scaled, Ty::I64)],
+            op: Op::IntBin {
+                op: IntBinOp::Mul,
+                lhs: i_param,
+                rhs: stride_val,
+            },
+        });
+        let total = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(total, Ty::I64)],
+            op: Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: scaled,
+                rhs: data_off_val,
+            },
+        });
+        let elem_addr = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(elem_addr, Ty::Ptr)],
+            op: Op::PtrAdd {
+                base: addr,
+                offset: total,
+            },
+        });
+        let elem_val = self.load_from_addr(&mut cursor.insts, elem_addr, elem);
+        let elem_dyn = ctx.dynamic || elem_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
+        let elem_ctx = DisplayCtx {
+            in_collection: true,
+            dynamic: elem_dyn,
+        };
+        let elem_txt =
+            self.render_lowered_value_to_text_ctx(elem_val, elem_ty, elem_ctx, cursor, completed)?;
+        let acc_next = self.text_concat_val(&mut cursor.insts, acc_sep, elem_txt);
+        let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
+        let i_next = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(i_next, Ty::I64)],
+            op: Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: i_param,
+                rhs: one,
+            },
+        });
+        let body_insts = std::mem::take(&mut cursor.insts);
+        let body_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: body_params,
+            insts: body_insts,
+            term: Term::Jump {
+                target: hdr_bb,
+                args: vec![i_next, acc_next],
+            },
+        });
+
+        cursor.cur_bb_id = done_bb;
+        cursor.cur_bb_params = vec![];
+        cursor.insts = vec![];
+        let close_id = self.data.intern_text("]");
+        let close_ptr = self.emit_data_addr(&mut cursor.insts, close_id);
+        Ok(self.text_concat_val(&mut cursor.insts, acc_param, close_ptr))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_named_fields(
+        &mut self,
+        addr: ValId,
+        type_name: Option<&str>,
+        is_variant: bool,
+        struct_or_variant_def: Option<DefId>,
+        record_ty: Option<TypeId>,
+        fields: &[FieldLayout],
+        ctx: DisplayCtx,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let Some(interner) = self.interner else {
+            return Err(refuse("runtime-call-format", &self.name));
+        };
+        if fields.is_empty() {
+            let empty = if ctx.dynamic {
+                "{}".to_owned()
+            } else if let Some(name) = type_name {
+                if is_variant {
+                    name.to_owned()
+                } else {
+                    format!("{name} {{}}")
+                }
+            } else {
+                "{}".to_owned()
+            };
+            let id = self.data.intern_text(&empty);
+            return Ok(self.emit_data_addr(&mut cursor.insts, id));
+        }
+        let open = if ctx.dynamic {
+            "{".to_owned()
+        } else if let Some(name) = type_name {
+            format!("{name} {{ ")
+        } else {
+            "{ ".to_owned()
+        };
+        let open_id = self.data.intern_text(&open);
+        let mut acc = self.emit_data_addr(&mut cursor.insts, open_id);
+        let peeled_record = record_ty.and_then(|t| peel_aliases(self.mir_ctx, t));
+        for (idx, field) in fields.iter().enumerate() {
+            let field_name = interner.resolve(field.name);
+            let label = if idx == 0 {
+                if ctx.dynamic {
+                    format!("{field_name:?}: ")
+                } else {
+                    format!("{field_name} = ")
+                }
+            } else if ctx.dynamic {
+                format!(", {field_name:?}: ")
+            } else {
+                format!(", {field_name} = ")
+            };
+            let label_id = self.data.intern_text(&label);
+            let label_ptr = self.emit_data_addr(&mut cursor.insts, label_id);
+            acc = self.text_concat_val(&mut cursor.insts, acc, label_ptr);
+
+            let f_addr = self.emit_ptr_offset(&mut cursor.insts, addr, field.offset);
+            let f_val = self.load_from_addr(&mut cursor.insts, f_addr, &field.repr);
+            let f_ty = if let Some(def) = struct_or_variant_def {
+                if is_variant {
+                    self.mir_ctx
+                        .variant_fields
+                        .get(&def)
+                        .and_then(|m| m.get(&field.name))
+                        .copied()
+                        .map(MirType::semantic_id)
+                } else {
+                    self.mir_ctx
+                        .struct_fields
+                        .get(&def)
+                        .and_then(|m| m.get(&field.name))
+                        .copied()
+                        .map(MirType::semantic_id)
+                }
+            } else if let Some(rec_ty) = peeled_record {
+                match self.types.get(rec_ty) {
+                    Type::Record(map) => map.get(&field.name).copied(),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let f_ctx = DisplayCtx {
+                in_collection: true,
+                dynamic: ctx.dynamic,
+            };
+            let f_txt =
+                self.render_lowered_value_to_text_ctx(f_val, f_ty, f_ctx, cursor, completed)?;
+            acc = self.text_concat_val(&mut cursor.insts, acc, f_txt);
+        }
+        let close = if ctx.dynamic { "}" } else { " }" };
+        let close_id = self.data.intern_text(close);
+        let close_ptr = self.emit_data_addr(&mut cursor.insts, close_id);
+        Ok(self.text_concat_val(&mut cursor.insts, acc, close_ptr))
+    }
+
+    fn load_variant_text_field(
+        &mut self,
+        addr: ValId,
+        fields: &[FieldLayout],
+        target_name: &str,
+        cursor: &mut BlockCursor,
+    ) -> ValId {
+        if let Some(interner) = self.interner {
+            for field in fields {
+                if interner.resolve(field.name) == target_name
+                    && matches!(field.repr, ValueRepr::Handle(HandleKind::Text))
+                {
+                    let f_addr = self.emit_ptr_offset(&mut cursor.insts, addr, field.offset);
+                    let ptr = self.alloc_val();
+                    cursor.insts.push(Inst {
+                        results: vec![(ptr, Ty::Ptr)],
+                        op: Op::Load {
+                            addr: f_addr,
+                            offset: 0,
+                            ty: Ty::Ptr,
+                            flags: MemFlags::natural(),
+                        },
+                    });
+                    return ptr;
+                }
+            }
+        }
+        let empty_id = self.data.intern_text("");
+        self.emit_data_addr(&mut cursor.insts, empty_id)
+    }
+
+    fn render_physical_to_text(
+        &mut self,
+        addr: ValId,
+        layout: &PhysicalLayout,
+        opt_ty: Option<TypeId>,
+        ctx: DisplayCtx,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        match &layout.kind {
+            AggregateLayoutKind::Option {
+                payload_ty,
+                payload,
+                payload_offset,
+            } => {
+                let tag = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(tag, Ty::I8)],
+                    op: Op::Load {
+                        addr,
+                        offset: 0,
+                        ty: Ty::I8,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                let is_some = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, zero);
+                let some_bb = self.alloc_block();
+                let none_bb = self.alloc_block();
+                let merge_bb = self.alloc_block();
+                let cur_insts = std::mem::take(&mut cursor.insts);
+                let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: cur_params,
+                    insts: cur_insts,
+                    term: Term::Branch {
+                        cond: is_some,
+                        then_bb: some_bb,
+                        then_args: vec![],
+                        else_bb: none_bb,
+                        else_args: vec![],
+                    },
+                });
+
+                cursor.cur_bb_id = some_bb;
+                cursor.cur_bb_params = vec![];
+                cursor.insts = vec![];
+                let p_addr = self.emit_ptr_offset(&mut cursor.insts, addr, *payload_offset);
+                let p_val = self.load_from_addr(&mut cursor.insts, p_addr, payload);
+                let p_txt = self.render_lowered_value_to_text_ctx(
+                    p_val,
+                    Some(*payload_ty),
+                    ctx,
+                    cursor,
+                    completed,
+                )?;
+                let some_insts = std::mem::take(&mut cursor.insts);
+                let some_params = std::mem::take(&mut cursor.cur_bb_params);
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: some_params,
+                    insts: some_insts,
+                    term: Term::Jump {
+                        target: merge_bb,
+                        args: vec![p_txt],
+                    },
+                });
+
+                cursor.cur_bb_id = none_bb;
+                cursor.cur_bb_params = vec![];
+                cursor.insts = vec![];
+                let none_imp = self.imports.text_none();
+                let n_txt = self.call_rt_import_val(&mut cursor.insts, none_imp, &[], Ty::Ptr);
+                let none_insts = std::mem::take(&mut cursor.insts);
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: none_insts,
+                    term: Term::Jump {
+                        target: merge_bb,
+                        args: vec![n_txt],
+                    },
+                });
+
+                let merged = self.alloc_val();
+                cursor.cur_bb_id = merge_bb;
+                cursor.cur_bb_params = vec![(merged, Ty::Ptr)];
+                cursor.insts = vec![];
+                Ok(merged)
+            }
+            AggregateLayoutKind::BoundedArray {
+                elem,
+                elem_stride,
+                data_offset,
+                ..
+            } => self.render_bounded_array_to_text(
+                addr,
+                elem,
+                *elem_stride,
+                *data_offset,
+                opt_ty,
+                ctx,
+                cursor,
+                completed,
+            ),
+            AggregateLayoutKind::Tuple(members) => {
+                let prefix_imp = self.imports.text_tuple_prefix();
+                let mut acc = self.call_rt_import_val(&mut cursor.insts, prefix_imp, &[], Ty::Ptr);
+                let peeled_tuple = opt_ty.and_then(|t| peel_aliases(self.mir_ctx, t));
+                for (idx, member) in members.iter().enumerate() {
+                    if idx > 0 {
+                        let sep_id = self.data.intern_text(", ");
+                        let sep_ptr = self.emit_data_addr(&mut cursor.insts, sep_id);
+                        acc = self.text_concat_val(&mut cursor.insts, acc, sep_ptr);
+                    }
+                    let m_addr = self.emit_ptr_offset(&mut cursor.insts, addr, member.offset);
+                    let m_val = self.load_from_addr(&mut cursor.insts, m_addr, &member.repr);
+                    let m_ty = peeled_tuple.and_then(|t| match self.types.get(t) {
+                        Type::Tuple(elems) => elems.get(idx).copied(),
+                        _ => None,
+                    });
+                    let m_dyn = m_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
+                    let m_ctx = DisplayCtx {
+                        in_collection: true,
+                        dynamic: m_dyn,
+                    };
+                    let m_txt = self
+                        .render_lowered_value_to_text_ctx(m_val, m_ty, m_ctx, cursor, completed)?;
+                    acc = self.text_concat_val(&mut cursor.insts, acc, m_txt);
+                }
+                let close_id = self.data.intern_text("]");
+                let close_ptr = self.emit_data_addr(&mut cursor.insts, close_id);
+                Ok(self.text_concat_val(&mut cursor.insts, acc, close_ptr))
+            }
+            AggregateLayoutKind::Struct { def, fields } => {
+                let name = self
+                    .mir_ctx
+                    .display_names
+                    .get(def)
+                    .cloned()
+                    .unwrap_or_else(|| "struct".to_owned());
+                self.render_named_fields(
+                    addr,
+                    Some(&name),
+                    false,
+                    Some(*def),
+                    None,
+                    fields,
+                    ctx,
+                    cursor,
+                    completed,
+                )
+            }
+            AggregateLayoutKind::Record(fields) => self.render_named_fields(
+                addr, None, false, None, opt_ty, fields, ctx, cursor, completed,
+            ),
+            AggregateLayoutKind::Enum { def, variants, .. } => {
+                let enum_name = self
+                    .mir_ctx
+                    .display_names
+                    .get(def)
+                    .cloned()
+                    .unwrap_or_else(|| "enum".to_owned());
+                if variants.is_empty() {
+                    let id = self.data.intern_text(&enum_name);
+                    return Ok(self.emit_data_addr(&mut cursor.insts, id));
+                }
+                let tag_val = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(tag_val, Ty::I32)],
+                    op: Op::Load {
+                        addr,
+                        offset: 0,
+                        ty: Ty::I32,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                let merge_bb = self.alloc_block();
+                let merge_res = self.alloc_val();
+                for v in variants {
+                    let target_tag = self.emit_const(&mut cursor.insts, Constant::I32(v.tag));
+                    let matches = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag_val, target_tag);
+                    let hit_bb = self.alloc_block();
+                    let next_bb = self.alloc_block();
+                    let cur_insts = std::mem::take(&mut cursor.insts);
+                    let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+                    completed.push(Block {
+                        id: cursor.cur_bb_id,
+                        hint: BlockHint::Normal,
+                        params: cur_params,
+                        insts: cur_insts,
+                        term: Term::Branch {
+                            cond: matches,
+                            then_bb: hit_bb,
+                            then_args: vec![],
+                            else_bb: next_bb,
+                            else_args: vec![],
+                        },
+                    });
+
+                    cursor.cur_bb_id = hit_bb;
+                    cursor.cur_bb_params = vec![];
+                    cursor.insts = vec![];
+                    let qname = self
+                        .mir_ctx
+                        .display_names
+                        .get(&v.def)
+                        .cloned()
+                        .unwrap_or_else(|| enum_name.clone());
+                    let hit_ptr = if let Some((family, variant)) = qname.split_once('.')
+                        && let Some(code) =
+                            radix_runtime_contract::fault_codes::fault_code(family, variant)
+                    {
+                        if family == "ConversioFault" {
+                            let var_id = self.data.intern_text(variant);
+                            let var_ptr = self.emit_data_addr(&mut cursor.insts, var_id);
+                            let from_ptr =
+                                self.load_variant_text_field(addr, &v.fields, "from", cursor);
+                            let to_ptr =
+                                self.load_variant_text_field(addr, &v.fields, "to", cursor);
+                            let imp = self.imports.conversion_fault_text();
+                            let coded = self.call_rt_import_val(
+                                &mut cursor.insts,
+                                imp,
+                                &[var_ptr, from_ptr, to_ptr],
+                                Ty::Ptr,
+                            );
+                            let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
+                            let is_null =
+                                self.emit_cmp(&mut cursor.insts, CmpOp::Eq, coded, null_ptr);
+                            let fallback = self.render_named_fields(
+                                addr,
+                                Some(&qname),
+                                true,
+                                Some(v.def),
+                                None,
+                                &v.fields,
+                                ctx,
+                                cursor,
+                                completed,
+                            )?;
+                            let chosen = self.alloc_val();
+                            cursor.insts.push(Inst {
+                                results: vec![(chosen, Ty::Ptr)],
+                                op: Op::Select {
+                                    cond: is_null,
+                                    when_true: fallback,
+                                    when_false: coded,
+                                },
+                            });
+                            chosen
+                        } else if let Some(sentence) =
+                            radix_runtime_contract::trap::Trap::carrier_text(
+                                family, variant, "", "",
+                            )
+                        {
+                            let formatted = format!("[{code}] {sentence}");
+                            let id = self.data.intern_text(&formatted);
+                            self.emit_data_addr(&mut cursor.insts, id)
+                        } else {
+                            self.render_named_fields(
+                                addr,
+                                Some(&qname),
+                                true,
+                                Some(v.def),
+                                None,
+                                &v.fields,
+                                ctx,
+                                cursor,
+                                completed,
+                            )?
+                        }
+                    } else {
+                        self.render_named_fields(
+                            addr,
+                            Some(&qname),
+                            true,
+                            Some(v.def),
+                            None,
+                            &v.fields,
+                            ctx,
+                            cursor,
+                            completed,
+                        )?
+                    };
+                    let hit_insts = std::mem::take(&mut cursor.insts);
+                    let hit_params = std::mem::take(&mut cursor.cur_bb_params);
+                    completed.push(Block {
+                        id: cursor.cur_bb_id,
+                        hint: BlockHint::Normal,
+                        params: hit_params,
+                        insts: hit_insts,
+                        term: Term::Jump {
+                            target: merge_bb,
+                            args: vec![hit_ptr],
+                        },
+                    });
+                    cursor.cur_bb_id = next_bb;
+                    cursor.cur_bb_params = vec![];
+                }
+                let fb_id = self.data.intern_text(&enum_name);
+                let fb_ptr = self.emit_data_addr(&mut cursor.insts, fb_id);
+                let tail_insts = std::mem::take(&mut cursor.insts);
+                let tail_params = std::mem::take(&mut cursor.cur_bb_params);
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Cold,
+                    params: tail_params,
+                    insts: tail_insts,
+                    term: Term::Jump {
+                        target: merge_bb,
+                        args: vec![fb_ptr],
+                    },
+                });
+                cursor.cur_bb_id = merge_bb;
+                cursor.cur_bb_params = vec![(merge_res, Ty::Ptr)];
+                cursor.insts = vec![];
+                Ok(merge_res)
+            }
+            AggregateLayoutKind::Union {
+                payload_offset,
+                members,
+            } => {
+                if members.is_empty() {
+                    let none_imp = self.imports.text_none();
+                    return Ok(self.call_rt_import_val(&mut cursor.insts, none_imp, &[], Ty::Ptr));
+                }
+                let tag_val = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(tag_val, Ty::I32)],
+                    op: Op::Load {
+                        addr,
+                        offset: 0,
+                        ty: Ty::I32,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                let merge_bb = self.alloc_block();
+                let merge_res = self.alloc_val();
+                for m in members {
+                    let target_tag = self.emit_const(&mut cursor.insts, Constant::I32(m.tag));
+                    let matches = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag_val, target_tag);
+                    let hit_bb = self.alloc_block();
+                    let next_bb = self.alloc_block();
+                    let cur_insts = std::mem::take(&mut cursor.insts);
+                    let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+                    completed.push(Block {
+                        id: cursor.cur_bb_id,
+                        hint: BlockHint::Normal,
+                        params: cur_params,
+                        insts: cur_insts,
+                        term: Term::Branch {
+                            cond: matches,
+                            then_bb: hit_bb,
+                            then_args: vec![],
+                            else_bb: next_bb,
+                            else_args: vec![],
+                        },
+                    });
+
+                    cursor.cur_bb_id = hit_bb;
+                    cursor.cur_bb_params = vec![];
+                    cursor.insts = vec![];
+                    let m_addr = self.emit_ptr_offset(&mut cursor.insts, addr, *payload_offset);
+                    let m_val = self.load_from_addr(&mut cursor.insts, m_addr, &m.repr);
+                    let m_txt =
+                        self.render_lowered_value_to_text_ctx(m_val, m.ty, ctx, cursor, completed)?;
+                    let hit_insts = std::mem::take(&mut cursor.insts);
+                    let hit_params = std::mem::take(&mut cursor.cur_bb_params);
+                    completed.push(Block {
+                        id: cursor.cur_bb_id,
+                        hint: BlockHint::Normal,
+                        params: hit_params,
+                        insts: hit_insts,
+                        term: Term::Jump {
+                            target: merge_bb,
+                            args: vec![m_txt],
+                        },
+                    });
+                    cursor.cur_bb_id = next_bb;
+                    cursor.cur_bb_params = vec![];
+                }
+                let none_imp = self.imports.text_none();
+                let fb_ptr = self.call_rt_import_val(&mut cursor.insts, none_imp, &[], Ty::Ptr);
+                let tail_insts = std::mem::take(&mut cursor.insts);
+                let tail_params = std::mem::take(&mut cursor.cur_bb_params);
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Cold,
+                    params: tail_params,
+                    insts: tail_insts,
+                    term: Term::Jump {
+                        target: merge_bb,
+                        args: vec![fb_ptr],
+                    },
+                });
+                cursor.cur_bb_id = merge_bb;
+                cursor.cur_bb_params = vec![(merge_res, Ty::Ptr)];
+                cursor.insts = vec![];
+                Ok(merge_res)
+            }
+            AggregateLayoutKind::WideLimbs { .. } => Err(refuse("runtime-call-format", &self.name)),
         }
     }
 

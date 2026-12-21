@@ -25,6 +25,7 @@ use radix_runtime_contract::trap::{
 };
 
 use crate::arena::{Arena, ArenaPointer};
+use crate::format_rt::{__faber_clif_v1_format_dec, __faber_clif_v1_format_inf};
 use crate::list::{
     __faber_clif_v1_list_get, __faber_clif_v1_list_len, __faber_clif_v1_list_new,
     __faber_clif_v1_list_push, __faber_clif_v1_list_set, List, list_new_from, list_ref,
@@ -33,21 +34,23 @@ use crate::map::{__faber_clif_v1_map_get, __faber_clif_v1_map_new, __faber_clif_
 use crate::sermo::{
     __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_materialize_text,
     __faber_clif_v1_sermo_materialize_valor, __faber_clif_v1_sermo_open,
-    __faber_clif_v1_sermo_set_opener_valor,
+    __faber_clif_v1_sermo_set_opener_valor, __faber_clif_v1_sermo_text,
 };
 use crate::text::{
-    __faber_clif_v1_text_concat, __faber_clif_v1_text_eq, __faber_clif_v1_text_from_i64,
-    empty_text_handle, text_bytes, text_new, text_str,
+    __faber_clif_v1_text_concat, __faber_clif_v1_text_debug, __faber_clif_v1_text_eq,
+    __faber_clif_v1_text_from_i64, empty_text_handle, text_bytes, text_new, text_str,
 };
 use crate::values::{
-    Present, TAG_BITS, TAG_BOOL, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INS, TAG_INT, TAG_LEDGER,
-    TAG_LIST, TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TEXT, TAG_U64, TAG_WIDE_INT, is_bits_tag,
-    is_float_tag,
+    __faber_clif_v1_text_from_opt, Present, TAG_BITS, TAG_BOOL, TAG_FLOAT, TAG_FLOAT32, TAG_INF,
+    TAG_INS, TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TEXT, TAG_U64,
+    TAG_WIDE_INT, is_bits_tag, is_float_tag,
 };
 use crate::{
-    __faber_clif_v1_main, __faber_clif_v1_set_display_tokens, __faber_clif_v1_text_from_bool,
-    __faber_clif_v1_text_from_f64, __faber_clif_v1_trap_float_store, __faber_clif_v1_trap_store,
-    __faber_clif_v1_trap_store_wide, Incipit, emit, flush,
+    __faber_clif_v1_conversion_fault_text, __faber_clif_v1_main,
+    __faber_clif_v1_set_display_tokens, __faber_clif_v1_text_from_bits,
+    __faber_clif_v1_text_from_bool, __faber_clif_v1_text_from_f64,
+    __faber_clif_v1_text_tuple_prefix, __faber_clif_v1_trap_float_store,
+    __faber_clif_v1_trap_store, __faber_clif_v1_trap_store_wide, Incipit, emit, flush, with_tokens,
 };
 
 // Mirrors `radix_abi::TRAP_KIND_*` (runtime crates cannot depend on `radix-abi`),
@@ -439,6 +442,111 @@ pub extern "C" fn __faber_rt_v1_text_f64(arena: *const Arena, value: f64) -> *co
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_rt_v1_text_i1(arena: *const Arena, value: i8) -> *const u8 {
     __faber_clif_v1_text_from_bool(arena, value)
+}
+
+/// Format a raw-bits value as lowercase zero-padded hex (`0x...`) matching its bit width.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_text_bits(
+    arena: *const Arena,
+    value: i64,
+    width: i32,
+) -> *const u8 {
+    __faber_clif_v1_text_from_bits(arena, value, width)
+}
+
+/// Format a 32-bit float using CLIF's narrow-float display contract.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_text_f32(arena: *const Arena, value: f32) -> *const u8 {
+    __faber_clif_v1_text_from_f64(arena, f64::from(value), 1)
+}
+
+/// Return the active locale's `none` display token as an arena-allocated text handle.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_text_none(arena: *const Arena) -> *const u8 {
+    with_tokens(arena, |tokens| text_new(arena, tokens.none.as_bytes()))
+}
+
+/// Return the active locale's typed-tuple prefix (`"{tuple} ["`) as a text handle.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_text_tuple_prefix(arena: *const Arena) -> *const u8 {
+    __faber_clif_v1_text_tuple_prefix(arena)
+}
+
+/// Render a text handle with Rust debug quoting/escaping for typed collection display.
+///
+/// # Safety
+///
+/// `arena` is live and `text` addresses a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_text_debug(
+    arena: *const Arena,
+    text: *const u8,
+) -> *const u8 {
+    unsafe { __faber_clif_v1_text_debug(arena, text) }
+}
+
+/// Render a boxed dynamic `valor` (`Present` pointer or null) as text.
+///
+/// # Safety
+///
+/// `arena` is live and `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_display(
+    arena: *const Arena,
+    val: *const Present,
+    dynamic: i32,
+) -> *const u8 {
+    unsafe { __faber_clif_v1_text_from_opt(arena, val, dynamic) }
+}
+
+/// Render a conversation (`sermo`) channel handle as text.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_text(arena: *const Arena, channel: *mut u8) -> *const u8 {
+    __faber_clif_v1_sermo_text(arena, channel_to_id(channel))
+}
+
+/// Format an exact decimal handle with a validated `¶` layout spec text handle.
+///
+/// # Safety
+///
+/// `arena` is live, `dec` is a decimal handle, and `spec` is a validated spec text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_format_dec_spec(
+    arena: *const Arena,
+    dec: *const u8,
+    spec: *const u8,
+) -> *const u8 {
+    unsafe { __faber_clif_v1_format_dec(arena, dec, spec) }
+}
+
+/// Format an unbounded integer (`inf`) handle with a validated `¶` layout spec text handle.
+///
+/// # Safety
+///
+/// `arena` is live, `inf` is an inf handle, and `spec` is a validated spec text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_format_inf_spec(
+    arena: *const Arena,
+    inf: *const u8,
+    spec: *const u8,
+) -> *const u8 {
+    unsafe { __faber_clif_v1_format_inf(arena, inf, spec) }
+}
+
+/// Render a `ConversioFault` variant with its registry code and `from`/`to` type labels.
+/// Returns null for an unknown variant name or missing registry code.
+///
+/// # Safety
+///
+/// `arena` is live and `variant`, `from`, and `to` are live text handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_conversion_fault_text(
+    arena: *const Arena,
+    variant: *const u8,
+    from: *const u8,
+    to: *const u8,
+) -> *const u8 {
+    unsafe { __faber_clif_v1_conversion_fault_text(arena, variant, from, to) }
 }
 
 // ---------------------------------------------------------------------------
