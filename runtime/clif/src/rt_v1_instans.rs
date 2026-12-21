@@ -12,11 +12,15 @@ use crate::ins::{
     __faber_clif_v1_ins_text, __faber_clif_v1_ins_unbox,
 };
 use crate::list::{List, list_new_from, list_ref};
+use crate::map::{Map, map_new_from_entries};
 use crate::packed_byte_list::{PackedByteList, packed_bytes};
-use crate::rt_v1::RtArray;
+use crate::rt_v1::{RtArray, RtMap};
 use crate::rt_v1_collections::__faber_rt_v1_ascii_from_text;
 use crate::text::{empty_text_handle, text_bytes};
-use crate::values::{Present, TAG_LIST, TAG_OPT, TAG_PACKED_BYTES, TAG_TEXT, is_bits_tag};
+use crate::values::{
+    __faber_clif_v1_record_new, __faber_clif_v1_record_set, Present, Record, TAG_LEDGER, TAG_LIST,
+    TAG_MAP, TAG_OPT, TAG_PACKED_BYTES, TAG_STRUCT, TAG_TEXT, is_bits_tag,
+};
 
 // ---------------------------------------------------------------------------
 // Instants (`instans` / `SizedInstant`)
@@ -340,6 +344,185 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_array_or(
         elem_tag,
         list: list_ptr,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Nominal `valor` struct boxing, identity predicate, and field extraction
+// ---------------------------------------------------------------------------
+
+/// Box a ledger [`RtMap`] into a nominal `TAG_STRUCT` [`Present`] preserving
+/// field insertion order so dynamic `valor` display prints `{"x": 3, "y": 4}`
+/// and typed display prints `Punctum { x = 3, y = 4 }`.
+///
+/// # Safety
+///
+/// `arena` is live, `type_name` is null or a well-formed text handle, and
+/// `ledger` is null or a live [`RtMap`] whose keys are `TAG_TEXT` handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_struct_from_ledger(
+    arena: *const Arena,
+    type_name: *const u8,
+    ledger: *mut RtMap,
+) -> *mut Present {
+    let name = if type_name.is_null() {
+        empty_text_handle()
+    } else {
+        type_name
+    };
+    let rec = unsafe { __faber_clif_v1_record_new(arena, name, 0) };
+    if let Some(rt_map) = unsafe { ledger.as_ref() }
+        && let Some(map) = unsafe { rt_map.map.as_ref() }
+    {
+        let mut field_index = 0_i64;
+        for &(kt, kb, vt, vb) in map.entries.as_slice() {
+            if kt != TAG_TEXT {
+                continue;
+            }
+            let key_ptr = std::ptr::with_exposed_provenance::<u8>(usize::try_from(kb).unwrap_or(0));
+            if key_ptr.is_null() {
+                continue;
+            }
+            let (field_tag, field_bits) = if vt == TAG_OPT {
+                match unsafe {
+                    std::ptr::with_exposed_provenance::<Present>(usize::try_from(vb).unwrap_or(0))
+                        .as_ref()
+                } {
+                    Some(inner) => (inner.tag, inner.bits),
+                    None => (TAG_OPT, 0),
+                }
+            } else {
+                (vt, vb)
+            };
+            unsafe {
+                __faber_clif_v1_record_set(arena, rec, field_index, key_ptr, field_tag, field_bits);
+            }
+            field_index += 1;
+        }
+    }
+    arena.put(Present {
+        tag: TAG_STRUCT,
+        bits: i64::try_from(rec.addr()).unwrap_or(0),
+    })
+}
+
+/// Return `1` when `val` is a `TAG_STRUCT` whose record name matches
+/// `expected_name`, or when `val` is a `TAG_MAP` / `TAG_LEDGER` (preserving
+/// map-to-genus conversion with defaults); otherwise return `0`.
+///
+/// # Safety
+///
+/// `val` is null or addresses a live [`Present`], and `expected_name` is null
+/// or addresses a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_is_genus_or_map(
+    _arena: *const Arena,
+    val: *const Present,
+    expected_name: *const u8,
+) -> i8 {
+    let Some(p) = (unsafe { val.as_ref() }) else {
+        return 0;
+    };
+    match p.tag {
+        TAG_STRUCT => {
+            if expected_name.is_null() {
+                return 0;
+            }
+            let rec_ptr =
+                std::ptr::with_exposed_provenance::<Record>(usize::try_from(p.bits).unwrap_or(0));
+            let Some(rec) = (unsafe { rec_ptr.as_ref() }) else {
+                return 0;
+            };
+            if rec.name.is_null() {
+                return 0;
+            }
+            i8::from(unsafe { text_bytes(rec.name) == text_bytes(expected_name) })
+        }
+        TAG_MAP | TAG_LEDGER => 1,
+        _ => 0,
+    }
+}
+
+/// Extract a field ledger [`RtMap`] (`TAG_TEXT` -> `TAG_OPT`-boxed [`Present`])
+/// from a `TAG_STRUCT` whose name matches `expected_name`, or wrap a `TAG_MAP` /
+/// `TAG_LEDGER`; returns `fallback` on null, name mismatch, or other tag.
+///
+/// # Safety
+///
+/// `arena` is live, `val` is null or addresses a live [`Present`], and
+/// `expected_name` is null or addresses a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_struct_map_or(
+    arena: *const Arena,
+    val: *const Present,
+    expected_name: *const u8,
+    fallback: *mut RtMap,
+) -> *mut RtMap {
+    let Some(p) = (unsafe { val.as_ref() }) else {
+        return fallback;
+    };
+    match p.tag {
+        TAG_STRUCT => {
+            if expected_name.is_null() {
+                return fallback;
+            }
+            let rec_ptr =
+                std::ptr::with_exposed_provenance::<Record>(usize::try_from(p.bits).unwrap_or(0));
+            let Some(rec) = (unsafe { rec_ptr.as_ref() }) else {
+                return fallback;
+            };
+            if rec.name.is_null() || unsafe { text_bytes(rec.name) != text_bytes(expected_name) } {
+                return fallback;
+            }
+            let mut entries = Vec::with_capacity(rec.fields.len());
+            let mut push_field = |idx: usize| {
+                let Some(entry) = rec.fields.get(idx) else {
+                    return;
+                };
+                if entry.initialized == 0 || entry.name.is_null() {
+                    return;
+                }
+                let boxed_bits = if entry.tag == TAG_OPT {
+                    entry.bits
+                } else {
+                    i64::try_from(
+                        arena
+                            .put(Present {
+                                tag: entry.tag,
+                                bits: entry.bits,
+                            })
+                            .addr(),
+                    )
+                    .unwrap_or(0)
+                };
+                entries.push((
+                    TAG_TEXT,
+                    i64::try_from(entry.name.addr()).unwrap_or(0),
+                    TAG_OPT,
+                    boxed_bits,
+                ));
+            };
+            if rec.display_order.is_empty() {
+                for idx in 0..rec.fields.len() {
+                    push_field(idx);
+                }
+            } else {
+                for &idx in rec.display_order.as_slice() {
+                    push_field(idx);
+                }
+            }
+            let map: *mut Map = map_new_from_entries(arena, false, true, &entries);
+            arena.put(RtMap {
+                key_tag: TAG_TEXT,
+                val_tag: TAG_OPT,
+                map,
+                key_desc: std::ptr::null(),
+            })
+        }
+        TAG_MAP | TAG_LEDGER => unsafe {
+            crate::rt_v1::__faber_rt_v1_valor_get_map_or(arena, val, fallback)
+        },
+        _ => fallback,
+    }
 }
 
 #[cfg(test)]
