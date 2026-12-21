@@ -46,10 +46,12 @@ use crate::interval::{
 use crate::list::{List, list_new_from, list_ref};
 use crate::magnus::Magnus;
 use crate::numeric::{
-    __faber_clif_v1_f16_from_bits, __faber_clif_v1_f16_to_bits, __faber_clif_v1_float_fma,
-    __faber_clif_v1_float_ldexp, __faber_clif_v1_param_float_from_bits,
-    __faber_clif_v1_param_float_round, __faber_clif_v1_param_float_saturating_round,
-    __faber_clif_v1_param_float_to_bits, __faber_clif_v1_parse_status,
+    __faber_clif_v1_approx_int, __faber_clif_v1_f16_from_bits, __faber_clif_v1_f16_to_bits,
+    __faber_clif_v1_float_atan2, __faber_clif_v1_float_fma, __faber_clif_v1_float_hypot,
+    __faber_clif_v1_float_ldexp, __faber_clif_v1_float_rem, __faber_clif_v1_math_f64,
+    __faber_clif_v1_param_float_from_bits, __faber_clif_v1_param_float_round,
+    __faber_clif_v1_param_float_saturating_round, __faber_clif_v1_param_float_to_bits,
+    __faber_clif_v1_parse_status,
 };
 use crate::rational::{
     __faber_clif_v1_rational_denominator, __faber_clif_v1_rational_new,
@@ -1256,6 +1258,74 @@ pub extern "C" fn __faber_rt_v1_float_fma(
     packed_fmt: i32,
 ) -> f64 {
     __faber_clif_v1_float_fma(arena, a, b, c, packed_fmt)
+}
+
+/// Unary `f64` math intrinsic selected by `op`:
+/// `0..=19` delegate to [`__faber_clif_v1_math_f64`] (`0=exp, 1=ln, 2=log10, 3=sin, 4=cos,
+/// 5=tan, 6=cbrt, 7=asin, 8=acos, 9=atan, 10=sinh, 11=cosh, 12=tanh, 13=asinh, 14=acosh,
+/// 15=atanh, 16=exp2, 17=log2, 18=expm1, 19=log1p`);
+/// `20=sqrt, 21=rsqrt, 22=signum, 23=floor, 24=ceil, 25=round_ties_even, 26=trunc, 27=gelu`.
+/// Unknown opcodes return `NaN`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_math_f64(arena: *const Arena, op: i32, x: f64) -> f64 {
+    match op {
+        0..=19 => __faber_clif_v1_math_f64(arena, op, x),
+        20 => x.sqrt(),
+        21 => 1.0 / x.sqrt(),
+        22 => x.signum(),
+        23 => x.floor(),
+        24 => x.ceil(),
+        25 => x.round_ties_even(),
+        26 => x.trunc(),
+        27 => {
+            let scale = (2.0_f64 / std::f64::consts::PI).sqrt();
+            0.5 * x * (1.0 + (scale * (x + 0.044715 * x * x * x)).tanh())
+        }
+        _ => f64::NAN,
+    }
+}
+
+/// Quadrant-aware arctangent `atan2(y, x)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_float_atan2(arena: *const Arena, y: f64, x: f64) -> f64 {
+    __faber_clif_v1_float_atan2(arena, y, x)
+}
+
+/// Two-operand hypotenuse `hypot(y, x)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_float_hypot(arena: *const Arena, y: f64, x: f64) -> f64 {
+    __faber_clif_v1_float_hypot(arena, y, x)
+}
+
+/// Floating-point remainder `a % b` (`fmod`, sign of dividend).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_float_rem(arena: *const Arena, a: f64, b: f64) -> f64 {
+    __faber_clif_v1_float_rem(arena, a, b)
+}
+
+/// Compute `sin(x)` and `cos(x)` together, returning `sin(x)` and writing `cos(x)` to
+/// `*out_cos` when `out_cos` is non-null.
+///
+/// # Safety
+///
+/// `out_cos` is null or valid for writing one `f64`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_float_sincos(
+    _arena: *const Arena,
+    x: f64,
+    out_cos: *mut f64,
+) -> f64 {
+    let (sin, cos) = x.sin_cos();
+    if !out_cos.is_null() {
+        unsafe { *out_cos = cos };
+    }
+    sin
+}
+
+/// Exact integer approximate equality (`10^9 * |a - b| <= max(|a|, |b|)`).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_approx_int(arena: *const Arena, a: i64, b: i64) -> i8 {
+    __faber_clif_v1_approx_int(arena, a, b)
 }
 
 // ---------------------------------------------------------------------------

@@ -194,3 +194,48 @@ fn regex_family_rows_are_operations_on_the_regex_value() {
         }
     }
 }
+
+#[test]
+fn sermo_math_and_window_rows_have_expected_link_names() {
+    use super::{
+        SYMBOL_APPROX_INT, SYMBOL_ARRAY_SUM_U64, SYMBOL_ARRAY_WINDOW, SYMBOL_FLOAT_ATAN2,
+        SYMBOL_FLOAT_HYPOT, SYMBOL_FLOAT_REM, SYMBOL_FLOAT_SINCOS, SYMBOL_MATH_F64,
+        SYMBOL_SERMO_FAILED, SYMBOL_SERMO_FAULT_MESSAGE, SYMBOL_SERMO_FAULT_RECORD,
+        SYMBOL_SERMO_INTEGER_STATUS, SYMBOL_SERMO_MATERIALIZE_INTEGER, SYMBOL_SERMO_OPEN_HANDLER,
+        SYMBOL_SERMO_SET_HANDLER_ERROR, SYMBOL_SERMO_SET_HANDLER_REPLY, SYMBOL_TEXT_RANGE,
+    };
+
+    for (name, symbol) in [
+        ("SYMBOL_SERMO_OPEN_HANDLER", SYMBOL_SERMO_OPEN_HANDLER),
+        (
+            "SYMBOL_SERMO_SET_HANDLER_REPLY",
+            SYMBOL_SERMO_SET_HANDLER_REPLY,
+        ),
+        (
+            "SYMBOL_SERMO_SET_HANDLER_ERROR",
+            SYMBOL_SERMO_SET_HANDLER_ERROR,
+        ),
+        ("SYMBOL_SERMO_FAILED", SYMBOL_SERMO_FAILED),
+        ("SYMBOL_SERMO_FAULT_RECORD", SYMBOL_SERMO_FAULT_RECORD),
+        ("SYMBOL_SERMO_FAULT_MESSAGE", SYMBOL_SERMO_FAULT_MESSAGE),
+        (
+            "SYMBOL_SERMO_MATERIALIZE_INTEGER",
+            SYMBOL_SERMO_MATERIALIZE_INTEGER,
+        ),
+        ("SYMBOL_SERMO_INTEGER_STATUS", SYMBOL_SERMO_INTEGER_STATUS),
+        ("SYMBOL_MATH_F64", SYMBOL_MATH_F64),
+        ("SYMBOL_FLOAT_ATAN2", SYMBOL_FLOAT_ATAN2),
+        ("SYMBOL_FLOAT_HYPOT", SYMBOL_FLOAT_HYPOT),
+        ("SYMBOL_FLOAT_REM", SYMBOL_FLOAT_REM),
+        ("SYMBOL_FLOAT_SINCOS", SYMBOL_FLOAT_SINCOS),
+        ("SYMBOL_APPROX_INT", SYMBOL_APPROX_INT),
+        ("SYMBOL_TEXT_RANGE", SYMBOL_TEXT_RANGE),
+        ("SYMBOL_ARRAY_WINDOW", SYMBOL_ARRAY_WINDOW),
+        ("SYMBOL_ARRAY_SUM_U64", SYMBOL_ARRAY_SUM_U64),
+    ] {
+        assert!(
+            all_rows().any(|(row_name, row_symbol)| *row_name == name && *row_symbol == symbol),
+            "missing {name} ({symbol}) from ABI symbol rows"
+        );
+    }
+}
