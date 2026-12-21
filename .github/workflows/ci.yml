@@ -79,6 +79,8 @@ jobs:
         run: ./scripta/check-no-key-material
       - name: Check tracked file size ceilings
         run: ./scripta/check-tracked-file-size
+      - name: Check Rust file-size hygiene (red ratchet)
+        run: ./scripta/check-file-hygiene
 
   grammar-and-artifacts:
     name: Grammar & Generated Artifacts
@@ -279,6 +281,7 @@ jobs:
             "python3 scripta/extract-test-cases-test.py"
             "python3 scripta/check-no-key-material-test.py"
             "python3 scripta/check-tracked-file-size-test.py"
+            "python3 scripta/check-file-hygiene-test.py"
             "python3 scripta/check-unwired-tests-test.py"
             "python3 scripta/check-toolchain-test-list-test.py"
             "python3 scripta/check-fault-registry-test.py"
