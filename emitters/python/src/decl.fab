@@ -217,6 +217,157 @@ fn is_text_module(string source) → bool {
     return source ≡ "norma:text" or source ≡ "faber:text"
 }
 
+fn is_crypto_module(string source) → bool {
+    return source ≡ "norma:crypto" or source ≡ "faber:crypto"
+}
+
+fn is_json_module(string source) → bool {
+    return source ≡ "norma:json" or source ≡ "faber:json"
+}
+
+fn is_fault_module(string source) → bool {
+    return source ≡ "norma:fault" or source ≡ "faber:fault"
+}
+
+fn is_fs_module(string source) → bool {
+    return source ≡ "norma:fs" or source ≡ "faber:fs"
+}
+
+fn provider_prefix(string source) → string {
+    if is_crypto_module(source) then return "norma_crypto:"
+
+    if is_json_module(source) then return "norma_json:"
+
+    if is_fault_module(source) then return "norma_fault:"
+
+    if is_fs_module(source) then return "norma_fs:"
+
+    return ""
+}
+
+fn register_provider_exports(string source, mut map<string, string> local_exports) → void {
+    if is_crypto_module(source) {
+        local_exports["norma_crypto:digest"] ← "_norma_crypto_digest"
+    }
+    elif is_json_module(source) {
+        local_exports["norma_json:parse"] ← "_norma_json_parse"
+        local_exports["norma_json:try_parse"] ← "_norma_json_try_parse"
+        local_exports["norma_json:stringify"] ← "_norma_json_stringify"
+    }
+    elif is_fs_module(source) {
+        local_exports["norma_fs:read_file"] ← "_norma_fs_read_file"
+        local_exports["norma_fs:write_file"] ← "_norma_fs_write_file"
+        local_exports["norma_fs:exists"] ← "_norma_fs_exists"
+    }
+}
+
+fn validate_crypto_calls(state.Emitter em, int node, int crypto_def) → void {
+    if crypto_def ≺ 0 or hir.is_nil(em.tree, node) then return
+
+    let _ tag ← em.tag(node)
+    let _ ks ← em.kids(node)
+
+    if tag ≡ "method-call" and ks.length() ≽ 5 {
+        let _ recv ← em.kids(ks[1])
+
+        if recv.length() ≽ 5 and em.tag(recv[4]) ≡ "path" {
+            let _ path ← em.kids(recv[4])
+
+            if path.length() ≡ 2 and hir.decode_def_id(em.tree, path[1]) ≡ crypto_def {
+                let _ op ← em.atom(ks[2])
+
+                if op ≢ "digest" then state.unsupported_feature("unsupported crypto member " + op)
+
+                let _ targs ← em.kids(ks[3])
+
+                if targs.length() ≢ 2 then state.unsupported_feature("unsupported crypto algorithm")
+
+                let _ tnode ← em.type_node(targs[1])
+                let _ tfields ← em.kids(tnode)
+
+                if em.tag(tnode) ≢ "param" or tfields.length() ≢ 2 or em.atom(tfields[1]) ≢ "via sha256" then state.unsupported_feature("unsupported crypto algorithm")
+            }
+        }
+    }
+
+    for range 1 ‥ ks.length() let i {
+        validate_crypto_calls(em, ks[i], crypto_def)
+    }
+}
+
+fn validate_fs_calls(state.Emitter em, int node, int fs_def) → void {
+    if fs_def ≺ 0 or hir.is_nil(em.tree, node) then return
+
+    let _ tag ← em.tag(node)
+    let _ ks ← em.kids(node)
+
+    if tag ≡ "method-call" and ks.length() ≽ 5 {
+        let _ recv ← em.kids(ks[1])
+
+        if recv.length() ≽ 5 and em.tag(recv[4]) ≡ "path" {
+            let _ path ← em.kids(recv[4])
+
+            if path.length() ≡ 2 and hir.decode_def_id(em.tree, path[1]) ≡ fs_def {
+                let _ op ← em.atom(ks[2])
+
+                if op ≡ "temp_dir" then state.unsupported_feature("unsupported provider member norma:fs.temp_dir")
+
+                if op ≡ "read_file" {
+                    let _ targs ← em.kids(ks[3])
+
+                    if targs.length() ≡ 2 and em.type_name(hir.parse_int_atom(em.tree, targs[1])) ≢ "string" then state.unsupported_feature("unsupported fs read_file target")
+                }
+            }
+        }
+    }
+
+    for range 1 ‥ ks.length() let i {
+        validate_fs_calls(em, ks[i], fs_def)
+    }
+}
+
+fn emit_provider_shims(list<string> provider_shims, mut list<string> out) → void {
+    for from provider_shims let shim {
+        if shim ≡ "crypto" {
+            out.append("import hashlib as _hashlib\n\ndef _norma_crypto_digest(data):\n    return [_Byte(_b) for _b in _hashlib.sha256(bytes(data)).digest()]\n")
+        }
+        elif shim ≡ "json" {
+            out.append("import json as _json\n\ndef _norma_json_parse(text):\n    try:\n        return _json.loads(text)\n    except ValueError as _exc:\n        raise _Failure(f'invalid json: {_exc}', 65, 'ERR016')\n\ndef _norma_json_try_parse(text):\n    try:\n        return _json.loads(text)\n    except ValueError:\n        return None\n\ndef _norma_json_default(v):\n    if isinstance(v, Decimal):\n        return float(v)\n    if isinstance(v, (_Byte, _Bits)):\n        return int(v)\n    raise TypeError(f'Object of type {type(v).__name__} is not JSON serializable')\n\ndef _norma_json_stringify(val):\n    return _json.dumps(val, separators=(',', ':'), ensure_ascii=False, default=_norma_json_default)\n")
+        }
+        elif shim ≡ "fs" {
+            out.append("def _norma_fs_read_file(path):\n    try:\n        with open(path, 'r', encoding='utf-8') as _f:\n            return _f.read()\n    except FileNotFoundError:\n        raise _Failure(f'ERR001 file not found: {path}', 66)\n    except PermissionError:\n        raise _Failure(f'ERR002 permission denied: {path}', 77)\n\ndef _norma_fs_write_file(path, text):\n    try:\n        with open(path, 'w', encoding='utf-8') as _f:\n            _f.write(text)\n    except PermissionError:\n        raise _Failure(f'ERR002 permission denied: {path}', 77)\n\ndef _norma_fs_exists(path):\n    return os.path.exists(path)\n")
+        }
+    }
+}
+
+fn bind_provider_selective(mut state.Emitter em, string source_name, list<int> bindings, mut list<string> provider_shims) → void ⇥ string {
+    let _ key_prefix ← provider_prefix(source_name)
+
+    for range 1 ‥ bindings.length() let j {
+        let _ selected ← em.kids(bindings[j])
+
+        if selected.length() ≢ 4 or (¬ hir.is_nil(em.tree, selected[3]) and ¬ sexp.is_string(em.tree, selected[3])) then throw "unsupported selective import"
+
+        let _ member ← em.atom(selected[2])
+        let _ id ← hir.decode_def_id(em.tree, selected[1])
+        let _ local ← "§"(id)
+
+        if id ≺ 0 or em.names.has(local) then throw "invalid selective binding"
+
+        if is_fault_module(source_name) then continue
+
+        let _ ekey ← key_prefix + member
+
+        if ¬ em.exports.has(ekey) then state.unsupported_feature("unsupported provider member " + source_name + "." + member)
+
+        em.names[local] ← em.exports[ekey]
+    }
+
+    if is_crypto_module(source_name) and ¬ provider_shims.contains("crypto") then provider_shims.append("crypto")
+    elif is_json_module(source_name) and ¬ provider_shims.contains("json") then provider_shims.append("json")
+    elif is_fs_module(source_name) and ¬ provider_shims.contains("fs") then provider_shims.append("fs")
+}
+
 fn bind_text_selective(mut state.Emitter em, list<int> bindings, mut list<string> text_shims) → void ⇥ string {
     for range 1 ‥ bindings.length() let j {
         let _ selected ← em.kids(bindings[j])
@@ -258,7 +409,7 @@ fn bind_console_selective(mut state.Emitter em, list<int> bindings, mut list<str
     }
 }
 
-fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string> imports, mut list<string> console_shims, mut list<string> text_shims) → void ⇥ string {
+fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string> imports, mut list<string> console_shims, mut list<string> text_shims, mut list<string> provider_shims, int module_node) → void ⇥ string {
     let _ imp ← em.kids(node)
 
     if imp.length() ≺ 5 then throw "invalid import"
@@ -273,6 +424,11 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
 
     if em.atom(imp[4]) ≡ "#true" and is_text_module(source_name) {
         bind_text_selective(mut em, bindings, mut text_shims)
+        return
+    }
+
+    if em.atom(imp[4]) ≡ "#true" and provider_prefix(source_name) ≢ "" {
+        bind_provider_selective(mut em, source_name, bindings, mut provider_shims)
         return
     }
 
@@ -324,6 +480,26 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
     }
     elif is_text_module(source_name) and em.atom(imp[4]) ≡ "#false" {
         em.text_def ← id
+    }
+    elif is_crypto_module(source_name) and em.atom(imp[4]) ≡ "#false" {
+        validate_crypto_calls(em, module_node, id)
+        em.namespaces["§"(id)] ← "norma_crypto:"
+
+        if ¬ provider_shims.contains("crypto") then provider_shims.append("crypto")
+    }
+    elif is_json_module(source_name) and em.atom(imp[4]) ≡ "#false" {
+        em.namespaces["§"(id)] ← "norma_json:"
+
+        if ¬ provider_shims.contains("json") then provider_shims.append("json")
+    }
+    elif is_fault_module(source_name) and em.atom(imp[4]) ≡ "#false" {
+        em.namespaces["§"(id)] ← "norma_fault:"
+    }
+    elif is_fs_module(source_name) and em.atom(imp[4]) ≡ "#false" {
+        validate_fs_calls(em, module_node, id)
+        em.namespaces["§"(id)] ← "norma_fs:"
+
+        if ¬ provider_shims.contains("fs") then provider_shims.append("fs")
     }
     elif imports.has(name) {
         let _ owner ← imports[name]
@@ -525,9 +701,20 @@ fn replace_const_reads(string line, string receiver, string global_ref, list<str
 fn enum_items(mut state.Emitter em, int node) → void ⇥ string {
     let _ parts ← em.kids(node)
 
-    if parts.length() ≢ 5 or em.kids(parts[3]).length() ≢ 1 then throw "unsupported enum declaration"
+    if parts.length() ≢ 5 then throw "unsupported enum declaration"
 
     em.check_generics(parts[2])
+    let _ common ← em.kids(parts[3])
+    mut list<string> common_keys ← []
+
+    for range 1 ‥ common.length() let c {
+        let _ cfield ← em.kids(common[c])
+
+        if cfield.length() ≺ 3 then throw "invalid variant field"
+
+        common_keys.append(em.atom(cfield[1]))
+    }
+
     let _ variants ← em.kids(parts[4])
 
     for range 1 ‥ variants.length() let i {
@@ -538,6 +725,10 @@ fn enum_items(mut state.Emitter em, int node) → void ⇥ string {
         let _ name ← em.bind(row[1])
         let _ fields ← em.kids(row[3])
         mut list<string> keys ← []
+
+        for from common_keys let ck {
+            keys.append(ck)
+        }
 
         for range 1 ‥ fields.length() let j {
             let _ field ← em.kids(fields[j])
@@ -596,7 +787,7 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
     let _ ret_ty_name ← em.type_name(hir.parse_int_atom(em.tree, fnparts[5]))
     let _ ret_ty_tag ← em.tag(em.type_node(fnparts[5]))
 
-    if ¬ ["cursor", "async-cursor"].contains(ret_ty_tag) and ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "option", "void", "float", "f16", "bf16", "f32", "f64", "d64", "param", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "promise"].contains(ret_ty_name) then throw "unsupported return type"
+    if ¬ ["cursor", "async-cursor"].contains(ret_ty_tag) and ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "option", "void", "none", "never", "float", "f16", "bf16", "f32", "f64", "d64", "decimal", "param", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "promise", "json", "regex", "match", "instant", "bytes"].contains(ret_ty_name) then throw "unsupported return type"
 
     mut list<string> names ← []
 
@@ -612,6 +803,10 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
 
     for from stmt.parameters(mut em, fnparts[3]) let param {
         names.append(param)
+    }
+
+    if hir.is_nil(em.tree, fnparts[7]) {
+        return ["def §(§):"(name, names.join(", ")), "    raise _Failure('not yet implemented', 70)", ""]
     }
 
     let _ fn_mode ← em.atom(fnparts[8])
@@ -887,7 +1082,29 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         words.append(state.literal(hir.atom_text(tree, tokens[i])))
     }
 
-    mut state.Emitter em ← state.Emitter { words ← "(§)"(words.join(", ")), text_def ← -1, tree ← tree, types ← hir.extract_type_nodes(tree, root), names ← {}, prefix ← prefix, exports ← exports, namespaces ← {}, variants ← {}, cells ← {}, methods ← {}, classes ← {}, entry_plan ← "", async_context ← false, return_type ← "", loop_depth ← 0, console_def ← -1 }
+    mut map<string, string> local_exports ← {}
+
+    for from exports.keys() let k {
+        local_exports[k] ← exports[k]
+    }
+
+    let _ pre_items ← hir.kids_or_empty(tree, mks[1])
+
+    for range 1 ‥ pre_items.length() let i {
+        let _ item ← hir.kids_or_empty(tree, pre_items[i])
+
+        if item.length() ≺ 5 or hir.head_sym(tree, item[4]) ≢ "import" then continue
+
+        let _ imp ← hir.kids_or_empty(tree, item[4])
+
+        if imp.length() ≺ 5 then continue
+
+        let _ source_name ← hir.atom_text(tree, imp[1])
+
+        if provider_prefix(source_name) ≢ "" then register_provider_exports(source_name, mut local_exports)
+    }
+
+    mut state.Emitter em ← state.Emitter { words ← "(§)"(words.join(", ")), text_def ← -1, tree ← tree, types ← hir.extract_type_nodes(tree, root), names ← {}, prefix ← prefix, exports ← local_exports, namespaces ← {}, variants ← {}, cells ← {}, methods ← {}, classes ← {}, entry_plan ← "", async_context ← false, return_type ← "", loop_depth ← 0, console_def ← -1 }
     let _ resolver ← hir.find_child_by_tag(tree, root, "resolver")
     let _ bindings_node ← hir.find_child_by_tag(tree, resolver, "module-bindings")
     let _ resolved ← em.kids(bindings_node)
@@ -904,6 +1121,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     let _ user_annotations ← collect_user_annotations(em, mks[1])
     mut list<string> console_shims ← []
     mut list<string> text_shims ← []
+    mut list<string> provider_shims ← []
 
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
@@ -941,7 +1159,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
             let _ const_type ← em.type_name(hir.parse_int_atom(em.tree, decl[2]))
 
-            if ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "option", "float", "f32", "f64", "d64", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "vector", "matrix", "record", "struct", "enum", "union", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range"].contains(const_type) then throw "unsupported constant type"
+            if ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "option", "none", "never", "float", "f32", "f64", "d64", "decimal", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "vector", "matrix", "record", "struct", "enum", "union", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "json", "regex", "match", "instant", "bytes"].contains(const_type) then throw "unsupported constant type"
 
             let _ initializer ← em.kids(decl[3])
 
@@ -987,7 +1205,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
             }
         }
         elif kind ≡ "import" {
-            bind_import(mut em, item[4], resolver, imports, mut console_shims, mut text_shims)
+            bind_import(mut em, item[4], resolver, imports, mut console_shims, mut text_shims, mut provider_shims, module)
         }
         else {
             throw "unsupported module item"
@@ -1023,6 +1241,8 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
             out.append("def _text_reverse(value):\n    return value[::-1]\n")
         }
     }
+
+    emit_provider_shims(provider_shims, mut out)
 
     mut map<string, list<string>> class_const_keys ← {}
     emit_class_defaults_and_consts(mut em, items, mut out, mut class_const_keys)
