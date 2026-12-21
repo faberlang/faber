@@ -16,12 +16,18 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const EMITTER_DIR = path.resolve(HERE, "..");
 const REPO_ROOT = path.resolve(EMITTER_DIR, "..", "..");
 const HOST_MJS = path.join(EMITTER_DIR, "runtime", "host.mjs");
-const EMITTER_BIN = path.join(EMITTER_DIR, "target", "faber", "clif", "faber-emit-wasm");
+const EMITTER_BIN_EXPLICIT = process.env.FABER_EMIT_WASM;
+const EMITTER_BIN =
+  EMITTER_BIN_EXPLICIT ||
+  path.join(EMITTER_DIR, "target", "faber", "clif", "faber-emit-wasm");
 const FABER_BIN =
   process.env.FABER_BIN ||
   path.join(REPO_ROOT, "target", "release", "faber");
 
 function hasWasmToolchain() {
+  if (EMITTER_BIN_EXPLICIT && !fs.existsSync(EMITTER_BIN_EXPLICIT)) {
+    throw new Error(`FABER_EMIT_WASM does not exist: ${EMITTER_BIN_EXPLICIT}`);
+  }
   return fs.existsSync(EMITTER_BIN) && fs.existsSync(FABER_BIN);
 }
 

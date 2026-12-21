@@ -329,6 +329,157 @@ fn emit_word_rotate(mut es.FnState st, int word_w, bool left) → void {
     st.op(binary.OP_END)
 }
 
+fn emit_int_method_err(mut es.FnState st, mb.WasmModule mod) → void {
+    st.i64_const(0)
+    st.call(mod.imp_err_throw)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    es.emit_err_unwind(mut st)
+    st.ctrl_depth ← st.ctrl_depth - 1
+}
+
+fn emit_checked_shl(mut es.FnState st, mb.WasmModule mod, bool is_unsigned) → void {
+    let int k_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(k_loc)
+    st.local_set(x_loc)
+    st.local_get(k_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    emit_int_method_err(mut st, mod)
+    st.op(binary.OP_END)
+    st.local_get(x_loc)
+    st.op(binary.OP_I64_EQZ)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I64)
+    st.i64_const(0)
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(k_loc)
+    st.i64_const(64)
+    st.op(binary.OP_I64_GE_U)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    emit_int_method_err(mut st, mod)
+    st.op(binary.OP_END)
+
+    if is_unsigned {
+        st.local_get(x_loc)
+        st.i64_const(-1)
+        st.local_get(k_loc)
+        st.op(binary.OP_I64_SHR_U)
+        st.op(binary.OP_I64_GT_U)
+    }
+    else {
+        st.local_get(x_loc)
+        st.i64_const(0x7FFFFFFFFFFFFFFF)
+        st.local_get(k_loc)
+        st.op(binary.OP_I64_SHR_S)
+        st.op(binary.OP_I64_GT_S)
+        st.local_get(x_loc)
+        st.i64_const(-9223372036854775807 - 1)
+        st.local_get(k_loc)
+        st.op(binary.OP_I64_SHR_S)
+        st.op(binary.OP_I64_LT_S)
+        st.op(binary.OP_I32_OR)
+    }
+
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    emit_int_method_err(mut st, mod)
+    st.op(binary.OP_END)
+    st.local_get(x_loc)
+    st.local_get(k_loc)
+    st.op(binary.OP_I64_SHL)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
+
+fn emit_checked_shr(mut es.FnState st, mb.WasmModule mod, bool is_unsigned) → void {
+    let int k_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(k_loc)
+    st.local_set(x_loc)
+    st.local_get(k_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    emit_int_method_err(mut st, mod)
+    st.op(binary.OP_END)
+    st.local_get(k_loc)
+    st.i64_const(64)
+    st.op(binary.OP_I64_GE_U)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I64)
+
+    if is_unsigned {
+        st.i64_const(0)
+    }
+    else {
+        st.local_get(x_loc)
+        st.i64_const(63)
+        st.op(binary.OP_I64_SHR_S)
+    }
+
+    st.op(binary.OP_ELSE)
+    st.local_get(x_loc)
+    st.local_get(k_loc)
+    st.op(when is_unsigned then binary.OP_I64_SHR_U else binary.OP_I64_SHR_S)
+    st.op(binary.OP_END)
+}
+
+fn emit_checked_div_mod(mut es.FnState st, mb.WasmModule mod, bool is_unsigned, bool is_mod) → void {
+    let int y_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(y_loc)
+    st.local_set(x_loc)
+    st.local_get(y_loc)
+    st.op(binary.OP_I64_EQZ)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    emit_int_method_err(mut st, mod)
+    st.op(binary.OP_END)
+
+    if ¬is_unsigned {
+        st.local_get(x_loc)
+        st.i64_const(-9223372036854775807 - 1)
+        st.op(binary.OP_I64_EQ)
+        st.local_get(y_loc)
+        st.i64_const(-1)
+        st.op(binary.OP_I64_EQ)
+        st.op(binary.OP_I32_AND)
+
+        if is_mod {
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I64)
+            st.i64_const(0)
+            st.op(binary.OP_ELSE)
+            st.local_get(x_loc)
+            st.local_get(y_loc)
+            st.op(binary.OP_I64_REM_S)
+            st.op(binary.OP_END)
+            return
+        }
+
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        emit_int_method_err(mut st, mod)
+        st.op(binary.OP_END)
+    }
+
+    st.local_get(x_loc)
+    st.local_get(y_loc)
+
+    if is_mod {
+        st.op(when is_unsigned then binary.OP_I64_REM_U else binary.OP_I64_REM_S)
+    }
+    else {
+        st.op(when is_unsigned then binary.OP_I64_DIV_U else binary.OP_I64_DIV_S)
+    }
+}
+
 @ public
 fn emit_int_method_op(
     mut es.FnState st,
@@ -443,6 +594,10 @@ fn emit_int_method_op(
         case "rotr" { emit_word_rotate(mut st, eff_w, false) }
         case "bswap" { emit_word_bswap(mut st, eff_w) }
         case "reverse", "retro" { emit_word_bit_reverse(mut st, eff_w) }
+        case "sinistrata" { emit_checked_shl(mut st, mod, is_unsigned) }
+        case "dextrata" { emit_checked_shr(mut st, mod, is_unsigned) }
+        case "divisa" { emit_checked_div_mod(mut st, mod, is_unsigned, false) }
+        case "modulata" { emit_checked_div_mod(mut st, mod, is_unsigned, true) }
         default {
             err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on int»(mname))
         }
