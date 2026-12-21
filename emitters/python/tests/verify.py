@@ -179,6 +179,18 @@ assert _shift(1, 65537, True) + 0 == _shift(1, 65537, True)
 assert 0 + _shift(1, 65537, True) == _shift(1, 65537, True)
 assert _shift(1, 65537, True) - 0 == _shift(1, 65537, True)
 assert 0 - _shift(1, 65537, True) == _shift(-1, 65537, True)
+assert _shift(_shift(1, 65537, True) + 1, 65537, False) == 1
+assert _shift(_shift(1, 65537, True) - 1, 65537, False) == 0
+assert _shift(_shift(-1, 65537, True) - 1, 65537, False) == -2
+assert _shift(_shift(-1, 65537, True) + 1, 65537, False) == -1
+assert _shift(_shift(3, 65536, True) - 1, 65537, False) == 1
+assert _shift(_shift(2, 65536, True) - 1, 65537, False) == 0
+assert (_shift(1, 65537, True) + 1) - _shift(1, 65537, True) == 1
+assert _store(_shift(1, huge, True) + 7, "u64", "modular-word", "") == 7
+assert _store(_shift(1, huge, True) - 1, "u64", "modular-word", "") == (1 << 64) - 1
+assert _store(_shift(1, huge, True) - 1, "i64", "modular-word", "") == -1
+assert _divide(_shift(1, huge, True) + 7, 16, operator.mod) == 7
+assert _divide(_shift(1, huge, True) - 1, 16, operator.mod) == 15
 assert _shift(_divide(_shift(1, 1025, True), 2, operator.floordiv), 1024, False) == 1
 assert _divide(_shift(1, 1025, True), 1 << 1025, operator.floordiv) == 1
 assert _divide(_shift(1, 1025, True), 2, operator.mod) == 0
@@ -209,6 +221,74 @@ except SystemExit as exc:
 assert "ERR032" in buf.getvalue(), buf.getvalue()
 '''
     run("python3", "-c", shift_check, scalar_script)
+
+    runtime_check = r'''
+import copy, math, runpy, sys
+from decimal import Decimal
+m = runpy.run_path(sys.argv[1])
+_Object, _CLASS_DEFAULTS = m["_Object"], m["_CLASS_DEFAULTS"]
+_lockstep, _range_len = m["_lockstep"], m["_range_len"]
+_order, _show, _equal = m["_order"], m["_show"], m["_equal"]
+_cell, _expand, _Byte = m["_cell"], m["_expand"], m["_Byte"]
+
+calls = 0
+def _foo_defaults():
+    global calls
+    calls += 1
+    return {"x": [1, 2], "y": 9}
+
+_CLASS_DEFAULTS["k"] = _foo_defaults
+obj = _Object("k", {"x": [3, 4]}, "Foo", False)
+assert calls == 1
+assert obj["x"] == [3, 4] and obj["y"] == 9
+assert obj.kind == "k" and obj.name == "Foo" and obj.variant is False
+obj_copy = copy.deepcopy(obj)
+assert calls == 1
+assert obj_copy.kind == "k" and obj_copy.name == "Foo" and obj_copy.variant is False
+obj_copy["x"].append(5)
+assert obj["x"] == [3, 4] and obj_copy["x"] == [3, 4, 5]
+
+var = _Object("k", {"v": 3}, "Bar", True)
+assert calls == 1
+var_copy = copy.deepcopy(var)
+assert var_copy.kind == "k" and var_copy.name == "Bar" and var_copy.variant is True
+assert dict(var_copy) == {"v": 3} and _equal(var, var_copy)
+assert "x" not in var_copy
+
+assert _range_len(range(-(1 << 63), 1 << 63, 2)) == (1 << 63)
+assert _range_len(range(0, 1 << 63, 1)) == (1 << 63)
+assert _range_len(range((1 << 63) - 1, -(1 << 63) - 1, -2)) == (1 << 63)
+assert _range_len(range(0, 0, 1)) == 0
+pair = next(_lockstep(range(-(1 << 63), 1 << 63, 2), range(0, 1 << 63, 1)))
+assert pair == (-(1 << 63), 0)
+
+vals = [1.0, math.nan, math.inf, -math.inf, 0.0, -0.0, -math.nan]
+ordered = sorted(vals, key=_order)
+assert math.isnan(ordered[0]) and math.copysign(1.0, ordered[0]) < 0
+assert ordered[1] == -math.inf
+assert ordered[2] == 0.0 and math.copysign(1.0, ordered[2]) < 0
+assert ordered[3] == 0.0 and math.copysign(1.0, ordered[3]) > 0
+assert ordered[4] == 1.0
+assert ordered[5] == math.inf
+assert math.isnan(ordered[6]) and math.copysign(1.0, ordered[6]) > 0
+
+words = ("true", "false", "none", "tuple")
+assert _show({}, words) == "{}"
+assert _show({"a": Decimal("0.25"), "b": Decimal("2.0")}, words) == '{"a": 0.25, "b": 2}'
+assert _show({Decimal("1.5")}, words) == "[1.5]"
+assert _show(set(), words) == "[]"
+assert _equal({1, 2}, {2, 1})
+assert not _equal({1, 2}, {1, 3})
+assert _equal({"a": [1, 2]}, {"a": [1, 2]})
+
+assert _cell(200, "u8") == 200
+assert _cell(260, "modular-word:u8") == 4
+assert _cell(-5, "saturating-word:u8") == 0
+assert isinstance(_cell(7, "b8"), _Byte)
+assert _expand({}, [2], "d64") == [Decimal(0), Decimal(0)]
+assert _expand({}, [2], "string") == ["", ""]
+'''
+    run("python3", "-c", runtime_check, scalar_script)
 
     # Probe dispatch without assuming the compiler has released this target.
     caps["target"] = "pyprobe"
