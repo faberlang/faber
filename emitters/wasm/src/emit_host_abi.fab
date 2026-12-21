@@ -705,6 +705,41 @@ fn infer_array_elem_kind(
     return et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ety)
 }
 
+fn is_bounded_bytes_index_expr(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    list<int> aeks
+) → bool {
+    if aeks.length() ≺ 5 then return false
+
+    let int body ← aeks[4]
+
+    if hir.head_sym(htree, body) ≢ "index" or hir.kid_count(htree, body) ≺ 2 then return false
+
+    let int recv ← hir.kid_at(htree, body, 1)
+
+    if hir.kid_count(htree, recv) ≺ 4 then return false
+
+    let int rty ← hir.parse_int_atom(htree, hir.kid_at(htree, recv, 3))
+    return et.is_bounded_bytes(htree, type_nodes, mut resolved_types, rty)
+}
+
+fn is_unsigned_64_bits_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" or hir.kid_count(htree, nid) ≺ 3 then return false
+
+    let int wnode ← hir.kid_at(htree, nid, 2)
+    return hir.atom_text(htree, wnode) ≡ "u64" or hir.head_sym(htree, wnode) ≡ "unsigned-bits"
+}
+
 @ public
 fn format_arg_kinds(
     sexp.Tree htree,
@@ -720,15 +755,19 @@ fn format_arg_kinds(
         let int aty ← when aeks.length() ≽ 4 then hir.parse_int_atom(htree, aeks[3]) else -1
 
         let string bk ← et.bits_display_kind(htree, type_nodes, mut resolved_types, aty)
+        let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, aty)
 
         if bk.length() ≻ 0 {
             kinds.append(bk)
         }
-        elif et.word_width(htree, type_nodes, mut resolved_types, aty) ≡ 64 {
+        elif is_bounded_bytes_index_expr(htree, type_nodes, mut resolved_types, aeks) {
+            kinds.append("b8")
+        }
+        elif et.word_width(htree, type_nodes, mut resolved_types, aty) ≡ 64 or (tk ≡ "int" and is_unsigned_64_bits_type(htree, type_nodes, mut resolved_types, aty)) {
             kinds.append("u64")
         }
         else {
-            kinds.append(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, aty))
+            kinds.append(tk)
         }
     }
 

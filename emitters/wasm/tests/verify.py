@@ -3464,6 +3464,149 @@ def test_bulk_bits_and_generics():
     print(r.stdout.strip())
 
 
+def test_cli_and_exit():
+    """Verify @cli/@commands/argumenta parsing, main exit codes, bytes_to_scalar, u64 arrays, and Genus/record conv."""
+    script = WASM_DIR / "tests" / "cli_and_exit_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"cli_and_exit test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_ascii_pack_and_numerus():
+    """Verify ascii[N] packing, text/bytes-ascii validation, bits comparisons, narrowing traps, and reductions."""
+    script = WASM_DIR / "tests" / "ascii_pack_and_numerus_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"ascii_pack_and_numerus test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_wave6_shifts_divisa_and_bytes_display():
+    """Verify int sinistrata/dextrata/divisa/modulata, bounded-bytes hex display, and list<value>->list<int>."""
+    parity_cases = [
+        (
+            "checked_shifts",
+            """+++ toml
+locale = "la"
++++ faber
+importa ex "norma:console"
+incipit {
+    sit u64 one ← 1
+    sit u64 zero ← 0
+    console.out ⇇ "§\\n"(one.sinistrata(63))
+    console.out ⇇ "§\\n"(one.sinistrata(1))
+    console.out ⇇ "§\\n"(zero.sinistrata(64) ⊥ 72)
+    console.out ⇇ "§\\n"(one.sinistrata(64) ⊥ 73)
+    sit u64 two ← 2
+    console.out ⇇ "§\\n"(two.sinistrata(63) ⊥ 77)
+    sit i64 signed ← 4611686018427387904
+    console.out ⇇ "§\\n"(signed.sinistrata(1) ⊥ 74)
+    sit i64 minus ← -8
+    console.out ⇇ "§\\n"(minus.dextrata(-1) ⊥ 71)
+    console.out ⇇ "§\\n"(minus.dextrata(2) ⊥ 75)
+    console.out ⇇ "§\\n"(minus.dextrata(64) ⊥ 76)
+}
+""",
+            "9223372036854775808\n2\n0\n73\n77\n74\n71\n-2\n-1\n",
+        ),
+        (
+            "divisa_modulata",
+            """+++ toml
+locale = "la"
++++ faber
+importa ex "norma:console"
+incipit {
+    sit i32 a ← 21
+    sit i32 b ← 4
+    sit i32 z ← 0
+    console.out ⇇ "§\\n"(a.divisa(b) ⊥ 99)
+    console.out ⇇ "§\\n"(a.divisa(z) ⊥ 99)
+    console.out ⇇ "§\\n"(a.modulata(b) ⊥ 88)
+    console.out ⇇ "§\\n"(a.modulata(z) ⊥ 88)
+    sit i8 min8 ← -128
+    console.out ⇇ "§\\n"(min8.divisa(2) ⊥ 0)
+    sit u8 u ← 100
+    console.out ⇇ "§\\n"(u.sinistrata(1) ⊥ 0)
+}
+""",
+            "5\n99\n1\n88\n-64\n200\n",
+        ),
+        (
+            "bounded_bytes_hex_display",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let list<b8> w ← |de ad be ef|
+    let f32 one ← w ↦ f32 via le
+    let list<b8, [4]> back ← one ↦ list<b8, [4]> via le
+    console.out ⇇ "§ § § §\\n"(back[0], back[1], back[2], back[3])
+    let list<b8, [4]> swapped ← one ↦ list<b8, [4]> via be
+    console.out ⇇ "§ § § §\\n"(swapped[0], swapped[1], swapped[2], swapped[3])
+}
+""",
+            "0xde 0xad 0xbe 0xef\n0xef 0xbe 0xad 0xde\n",
+        ),
+        (
+            "valor_list_to_int_list_strict",
+            """+++ toml
+locale = "la"
++++ faber
+importa ex "norma:console"
+incipit {
+    sit lista<valor> raw ← ["5"]
+    sit lista<numerus> parsed ← raw ↦ lista<numerus> ⊥ [0]
+    console.out ⇇ "§\\n"(parsed)
+    sit lista<valor> ok_raw ← [5, 7]
+    sit lista<numerus> ok_parsed ← ok_raw ↦ lista<numerus> ⊥ [0]
+    console.out ⇇ "§\\n"(ok_parsed)
+}
+""",
+            "[0]\n[5, 7]\n",
+        ),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        for name, src, expected in parity_cases:
+            fab = tmp_dir / f"{name}.fab"
+            fab.write_text(src, encoding="utf-8")
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            assert em.returncode == 0, f"emit failed for {name}: {em.stderr.decode()}"
+            wasm_path = tmp_dir / f"{name}.wasm"
+            wasm_path.write_bytes(em.stdout)
+            for host_mjs in [RUNTIME_DIR / "host.mjs", RUNTIME_DIR / "browser.mjs"]:
+                out = run_node_wasm(host_mjs, wasm_path)
+                assert out == expected, f"{name} ({host_mjs.name}) expected {expected!r}, got {out!r}"
+    print(f"[PASS] wave6 shifts/divisa/modulata, bounded-bytes hex display, list<value>->list<int> ({len(parity_cases)} cases × 2 hosts)")
+
+
 def test_wave5_generics_copy_conv_wrapping():
     """Regression tests for handle-erased generics, wider list conversions, and signed wrapping<i64>."""
     parity_cases = [
@@ -4171,6 +4314,9 @@ if __name__ == "__main__":
     test_host_diagnostics()
     test_display_valor()
     test_bulk_bits_and_generics()
+    test_cli_and_exit()
+    test_ascii_pack_and_numerus()
+    test_wave6_shifts_divisa_and_bytes_display()
     test_radix_traps_wide()
     test_wave4_traps_coalesce_convassign_loops()
     test_wave5_generics_copy_conv_wrapping()

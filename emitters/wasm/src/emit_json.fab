@@ -656,7 +656,29 @@ fn emit_json_or_value_conversion(
         return true
     }
 
-    if sk ≡ "array" and tk ≡ "array" and ¬et.is_bounded_bytes(htree, type_nodes, mut resolved_types, src_ty) and ¬et.is_bounded_bytes(htree, type_nodes, mut resolved_types, dst_ty) then return true
+    if sk ≡ "array" and tk ≡ "array" and ¬et.is_bounded_bytes(htree, type_nodes, mut resolved_types, src_ty) and ¬et.is_bounded_bytes(htree, type_nodes, mut resolved_types, dst_ty) {
+        let int src_elem ← et.array_elem_type(htree, type_nodes, mut resolved_types, src_ty)
+        let int dst_elem ← et.array_elem_type(htree, type_nodes, mut resolved_types, dst_ty)
+        let string sek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_elem)
+        let string dek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, dst_elem)
+
+        if (sek ≡ "value" or sek ≡ "json") and dek ≢ "value" and dek ≢ "json" {
+            let string sdesc ← type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, src_ty)
+            let string ddesc ← type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, dst_ty)
+            let int strict ← when sek ≡ "json" then 1 else 0
+            emit_pack_raw_i64(mut st, sk)
+            es.emit_text_const(mut st, mut mod, sdesc)
+            st.call(mod.imp_val_from_desc)
+            es.emit_text_const(mut st, mut mod, ddesc)
+            st.i32_const(strict)
+            st.call(mod.imp_val_to_desc)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+            emit_unpack_raw_i64(mut st, tk)
+            return true
+        }
+
+        return true
+    }
 
     if sk ≡ "void" and tk ≡ "value" {
         st.op(binary.OP_DROP)
