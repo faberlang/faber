@@ -23,7 +23,7 @@ use radix_lir::{
 };
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirClosureEnvironment, MirClosureEnvironmentId,
-    MirConversion, MirFunctionId, MirOperand, MirPlace, MirType, MirValidationContext,
+    MirFunctionId, MirOperand, MirPlace, MirType, MirValidationContext,
 };
 use radix_types::{Type, TypeId, TypeTable};
 use std::collections::{HashMap, HashSet};
@@ -424,61 +424,6 @@ impl FnLowerer<'_> {
         let dest = self.resolve_place_typed(destination, cursor, completed)?;
         self.write_resolved_place(
             dest,
-            LoweredValue::Handle {
-                ptr: box_ptr,
-                kind: HandleKind::BoxedStruct(def),
-            },
-            cursor,
-            completed,
-        )
-    }
-
-    /// Lower `struct_defaults` extraction from `Handle(Value)` into a `BoxedStruct(def)`.
-    pub(crate) fn lower_boxed_struct_defaults(
-        &mut self,
-        dst_place: &MirPlace,
-        conv: &MirConversion,
-        def: DefId,
-        opt_ty: Option<TypeId>,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
-        let layout = unbox_nominal_for_ty(
-            self.mir_ctx,
-            HandleKind::BoxedStruct(def),
-            opt_ty,
-            &self.name,
-            self.channel_handles,
-        )?;
-        let AggregateLayoutKind::Struct { fields, .. } = &layout.kind else {
-            return Err(refuse("runtime-call-convert", &self.name));
-        };
-        let box_size = layout.size.max(1);
-        let box_ptr = self.emit_arena_alloc(&mut cursor.insts, box_size, layout.align.max(1));
-        self.emit_mem_zero(&mut cursor.insts, box_ptr, box_size);
-        if let Some(defaults) = conv.struct_defaults.iter().find(|d| d.def_id == def) {
-            for named in &defaults.fields {
-                if let Some(field) = fields.iter().find(|f| f.name == named.name) {
-                    let dv = self.lower_typed_operand(
-                        &named.value,
-                        cursor,
-                        completed,
-                        Some(&field.repr),
-                    )?;
-                    self.store_into_offset(
-                        box_ptr,
-                        field.offset,
-                        &field.repr,
-                        dv,
-                        cursor,
-                        completed,
-                    )?;
-                }
-            }
-        }
-        let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
-        self.write_resolved_place(
-            dst,
             LoweredValue::Handle {
                 ptr: box_ptr,
                 kind: HandleKind::BoxedStruct(def),

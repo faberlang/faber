@@ -166,6 +166,7 @@ pub unsafe extern "C" fn __faber_rt_v1_arena_promote(
                 key_tag: src.key_tag,
                 val_tag: src.val_tag,
                 map: new_map,
+                key_desc: src.key_desc,
             });
             promoted.addr() as i64
         }
@@ -184,6 +185,7 @@ pub unsafe extern "C" fn __faber_rt_v1_arena_promote(
                 key_tag: src.key_tag,
                 val_tag: src.val_tag,
                 map: new_map,
+                key_desc: src.key_desc,
             });
             promoted.addr() as i64
         }

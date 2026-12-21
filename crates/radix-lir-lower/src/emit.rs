@@ -695,7 +695,7 @@ impl FnLowerer<'_> {
             return self.float_switch(scrut, info, cases, default_bb, cursor);
         }
         if info.bit_width > 64 {
-            return Err(refuse("wide-int-switch", &self.name));
+            return self.lower_wide_int_switch(scrut, info, cases, default_bb, cursor);
         }
         if (info.is_unsigned() || info.is_raw_bits()) && info.ty != Ty::I64 {
             scrut = self.emit_convert(&mut cursor.insts, ConvertOp::ZExt, scrut, Ty::I64);
@@ -920,7 +920,9 @@ impl FnLowerer<'_> {
             MirIntrinsic::ChannelSetOpener => {
                 self.lower_channel_set_opener(&call.args, cursor, completed)
             }
-            MirIntrinsic::Channel(op) => self.lower_channel_op(op, &call.args, cursor, completed),
+            MirIntrinsic::Channel(op) => {
+                self.lower_channel_op_dest(destination, op, &call.args, cursor, completed)
+            }
             MirIntrinsic::Provider(provider) => self.lower_provider(
                 destination,
                 provider,
@@ -1082,12 +1084,6 @@ impl FnLowerer<'_> {
         if self.try_lower_numeric_convert(destination, conv, args, cursor, completed)? {
             return Ok(());
         }
-        if self.try_lower_extended_convert(destination, conv, args, cursor, completed)? {
-            return Ok(());
-        }
-        if self.try_lower_handle_convert(destination, conv, args, cursor, completed)? {
-            return Ok(());
-        }
         if self.try_lower_ranged_or_policy_float_convert(
             destination,
             conv,
@@ -1095,6 +1091,12 @@ impl FnLowerer<'_> {
             cursor,
             completed,
         )? {
+            return Ok(());
+        }
+        if self.try_lower_extended_convert(destination, conv, args, cursor, completed)? {
+            return Ok(());
+        }
+        if self.try_lower_handle_convert(destination, conv, args, cursor, completed)? {
             return Ok(());
         }
         if conv.recovery.is_some()
@@ -1240,9 +1242,13 @@ impl FnLowerer<'_> {
                 hi,
             } => {
                 if let Some(excl_hi) = hi.checked_add(1) {
-                    format!("{}<{}, {lo}‥{excl_hi}>", policy.word(), width.rust_type())
+                    format!(
+                        "{}<{}, {lo}‥{excl_hi}>",
+                        policy.word(),
+                        width.faber_marker()
+                    )
                 } else {
-                    format!("{}<{}, {lo}…{hi}>", policy.word(), width.rust_type())
+                    format!("{}<{}, {lo}…{hi}>", policy.word(), width.faber_marker())
                 }
             }
             Type::Primitive(Primitive::Int) => NumericWidth::I64.faber_marker().into_owned(),

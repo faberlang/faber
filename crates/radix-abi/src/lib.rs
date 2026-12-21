@@ -465,6 +465,8 @@ abi_string_family! {
         SYMBOL_MAP_VALUES = "__faber_rt_v1_map_values",
         // Canonicalize a tuple key by its typed fields so separately built equal tuples share a handle.
         SYMBOL_MAP_TUPLE_KEY = "__faber_rt_v1_map_tuple_key",
+        // Attach a structural key descriptor (field offsets/kinds or option layout) to a map/set.
+        SYMBOL_MAP_SET_KEY_DESC = "__faber_rt_v1_map_set_key_desc",
         // Specialized indexed assignment for a text key and i64 value; ptr denotes the key carrier,
         // not a promise of arbitrary aggregate layout support.
         SYMBOL_AGGREGATE_SET_INDEX_PTR_I64 = "__faber_rt_v1_aggregate_set_index_ptr_i64",
