@@ -352,6 +352,17 @@ class WasmModule {
     mut int imp_d64_store_site
     mut int imp_ranged_store
     mut int imp_array_sum_checked
+    mut int imp_vec_from_list
+    mut int imp_vec_to_list
+    mut int imp_vec_get_f64
+    mut int imp_vec_get_i64
+    mut int imp_vec_set_f64
+    mut int imp_vec_set_i64
+    mut int imp_vec_binop
+    mut int imp_vec_unary
+    mut int imp_vec_select
+    mut int imp_vec_cast
+    mut int imp_vec_text
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -543,6 +554,26 @@ class WasmModule {
         self.register_json_imports()
         self.register_console_imports()
         self.register_extra_type_imports()
+        self.register_vector_imports()
+    }
+
+    fn register_vector_imports() → void {
+        if self.imp_vec_from_list ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        let int f64 ← binary.VAL_F64
+        self.imp_vec_from_list ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_from_list", [i32, i32, i32, i32], [i32])
+        self.imp_vec_to_list ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_to_list", [i32], [i32])
+        self.imp_vec_get_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_get_f64", [i32, i64, i64], [f64])
+        self.imp_vec_get_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_get_i64", [i32, i64, i64], [i64])
+        self.imp_vec_set_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_set_f64", [i32, i64, i64, f64], [])
+        self.imp_vec_set_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_set_i64", [i32, i64, i64, i64], [])
+        self.imp_vec_binop ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_binop", [i32, i64, i32, i64, i32, i32], [i64])
+        self.imp_vec_unary ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_unary", [i32, i32, i64, i64, i32], [i64])
+        self.imp_vec_select ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_select", [i32, i64, i32, i64, i32], [i32])
+        self.imp_vec_cast ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_cast", [i32, i32], [i32])
+        self.imp_vec_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_vec_text", [i32], [i32])
     }
 
     # Register before assigning function indices, only for programs that
@@ -1187,6 +1218,17 @@ fn new_module() → WasmModule {
         imp_d64_store_site ← -1,
         imp_ranged_store ← -1,
         imp_array_sum_checked ← -1,
+        imp_vec_from_list ← -1,
+        imp_vec_to_list ← -1,
+        imp_vec_get_f64 ← -1,
+        imp_vec_get_i64 ← -1,
+        imp_vec_set_f64 ← -1,
+        imp_vec_set_i64 ← -1,
+        imp_vec_binop ← -1,
+        imp_vec_unary ← -1,
+        imp_vec_select ← -1,
+        imp_vec_cast ← -1,
+        imp_vec_text ← -1,
         imp_genus_id ← -1,
         imp_field_get_i64 ← -1,
         imp_field_get_f64 ← -1,
