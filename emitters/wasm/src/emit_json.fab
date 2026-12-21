@@ -214,7 +214,13 @@ fn type_desc(
         return int_desc_for_sized(htree, nid)
     }
 
-    if head ≡ "bits" then return "b8"
+    if head ≡ "bits" then return et.bits_display_kind(htree, type_nodes, mut resolved_types, ty_id)
+
+    if head ≡ "saturating-word" and kn ≽ 2 {
+        return hir.atom_text(htree, hir.kid_at(htree, nid, 1))
+    }
+
+    if head ≡ "bounded-bytes" then return "arr:b8"
 
     if head ≡ "modular-word" and kn ≽ 2 {
         switch hir.atom_text(htree, hir.kid_at(htree, nid, 1)) {
@@ -278,7 +284,7 @@ fn type_desc(
         return «set:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, elem))
     }
 
-    if head ≡ "map" and kn ≽ 3 {
+    if (head ≡ "map" or head ≡ "ledger") and kn ≽ 3 {
         let int val_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
         return «map:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, val_ty))
     }
@@ -588,7 +594,7 @@ fn emit_json_or_value_conversion(
         return true
     }
 
-    if sk ≡ "array" and tk ≡ "array" then return true
+    if sk ≡ "array" and tk ≡ "array" and ¬et.is_bounded_bytes(htree, type_nodes, mut resolved_types, src_ty) and ¬et.is_bounded_bytes(htree, type_nodes, mut resolved_types, dst_ty) then return true
 
     if sk ≡ "void" and tk ≡ "value" {
         st.op(binary.OP_DROP)

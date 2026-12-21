@@ -1664,15 +1664,25 @@ fn emit_conversion_cast_full(
     mut int src_ew ← 0
 
     if sk ≡ "array" and tk ≡ "string" {
-        let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, src_ty)
-        src_ew ← et.word_width(htree, type_nodes, mut resolved_types, aet)
+        if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, src_ty) {
+            src_ew ← 8
+        }
+        else {
+            let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, src_ty)
+            src_ew ← et.word_width(htree, type_nodes, mut resolved_types, aet)
+        }
     }
 
     mut int dst_ew ← 0
 
     if sk ≡ "string" and tk ≡ "array" {
-        let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, target_ty)
-        dst_ew ← et.word_width(htree, type_nodes, mut resolved_types, aet)
+        if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, target_ty) {
+            dst_ew ← 8
+        }
+        else {
+            let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, target_ty)
+            dst_ew ← et.word_width(htree, type_nodes, mut resolved_types, aet)
+        }
     }
 
     mut int dst_int_w ← 64

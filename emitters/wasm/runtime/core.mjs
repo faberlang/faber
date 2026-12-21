@@ -1293,18 +1293,28 @@ function i64BitsToF64(bits) {
   return new DataView(buf).getFloat64(0, true);
 }
 
+function parseBitsDescWidth(desc) {
+  if (typeof desc !== "string" || desc.length < 2 || desc[0] !== "b") return 0;
+  const rest = desc.slice(1);
+  if (!/^\d+$/.test(rest)) return 0;
+  const w = Number(rest);
+  return w >= 1 && w <= 64 ? w : 0;
+}
+
 function intRangeOfDesc(desc) {
   switch (desc) {
     case "i8": return [-128n, 127n];
     case "i16": return [-32768n, 32767n];
     case "i32": return [-2147483648n, 2147483647n];
     case "i64": return [I64_MIN_BI, I64_MAX_BI];
-    case "u8":
-    case "b8": return [0n, 255n];
+    case "u8": return [0n, 255n];
     case "u16": return [0n, 65535n];
     case "u32": return [0n, 4294967295n];
     case "u64": return [0n, 18446744073709551615n];
-    default: return null;
+    default: {
+      const bw = parseBitsDescWidth(desc);
+      return bw > 0 ? [0n, (1n << BigInt(bw)) - 1n] : null;
+    }
   }
 }
 
@@ -1695,6 +1705,11 @@ export function buildFaberHost({
     }
     if (intRangeOfDesc(desc)) {
       const bi = BigInt(raw);
+      const bw = parseBitsDescWidth(desc);
+      if (bw > 0) {
+        const digits = Math.max(1, Math.ceil(bw / 4));
+        return "0x" + BigInt.asUintN(bw, bi).toString(16).padStart(digits, "0");
+      }
       return (desc === "u64" ? BigInt.asUintN(64, bi) : bi).toString();
     }
     if (desc.startsWith("opt:")) {
@@ -1730,7 +1745,7 @@ export function buildFaberHost({
         const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
         return [ks, formatDisplayDesc(valBits, inner, true)];
       });
-      pairs.sort((a, b) => utf8Cmp(a[0], b[0]));
+      if (!mp.ordered) pairs.sort((a, b) => utf8Cmp(a[0], b[0]));
       return "{" + pairs.map(([k, vs]) => `${jsonEscapeString(k)}: ${vs}`).join(", ") + "}";
     }
     if (desc.startsWith("rec:")) {
@@ -1838,6 +1853,15 @@ export function buildFaberHost({
     }
     if (a?.kind === "map" && b?.kind === "map") {
       if (a.entries.size !== b.entries.size) return 0;
+      if (a.ordered || b.ordered) {
+        const ae = Array.from(a.entries.entries());
+        const be = Array.from(b.entries.entries());
+        for (let i = 0; i < ae.length; i += 1) {
+          if (!elemEq(a.keyKind, ae[i][0], be[i][0])) return 0;
+          if (!elemEq(a.valKind, ae[i][1], be[i][1])) return 0;
+        }
+        return 1;
+      }
       for (const [k, v] of a.entries.entries()) {
         if (!b.entries.has(k)) return 0;
         if (!elemEq(a.valKind, v, b.entries.get(k))) return 0;
@@ -1943,6 +1967,7 @@ export function buildFaberHost({
     if (!obj) return h;
     if (obj.kind === "array") {
       const out = { kind: "array", elemKind: obj.elemKind, items: [] };
+      if (typeof obj.cap === "number" && obj.cap >= 0) out.cap = obj.cap;
       const newH = handles.alloc(out);
       seen.set(h, newH);
       out.items = obj.elemKind === 3 ? obj.items.map((x) => cloneElem(x, seen)) : obj.items.slice();
@@ -1964,7 +1989,7 @@ export function buildFaberHost({
     }
     if (obj.kind === "map") {
       const entries = new Map();
-      const out = { kind: "map", keyKind: obj.keyKind, valKind: obj.valKind, entries };
+      const out = { kind: "map", keyKind: obj.keyKind, valKind: obj.valKind, ordered: Boolean(obj.ordered), entries };
       const newH = handles.alloc(out);
       seen.set(h, newH);
       for (const [k, v] of obj.entries) {
@@ -2414,13 +2439,183 @@ export function buildFaberHost({
       return utf8Cmp(texts.read(a), texts.read(b));
     },
     __faber_rt_v1_word_text(v, width) {
-      if (width === 8) return texts.intern("0x" + v.toString(16).padStart(2, "0"));
+      if (width === 8) return texts.intern("0x" + BigInt.asUintN(8, v).toString(16).padStart(2, "0"));
+      if (width < 0) {
+        const bw = -width;
+        const digits = Math.max(1, Math.ceil(bw / 4));
+        return texts.intern("0x" + BigInt.asUintN(bw, v).toString(16).padStart(digits, "0"));
+      }
       return texts.intern(BigInt.asUintN(64, v).toString());
     },
     __faber_rt_v1_checked_unsigned(v, width) {
       if (BigInt.asUintN(width, v) === v) return v;
       if (raiseHostError("integer out of range")) return 0n;
       throw new RangeError("integer out of range");
+    },
+    __faber_rt_v1_saturate_i64(v, srcUns, dstW, dstUns) {
+      const bi = srcUns !== 0 ? BigInt.asUintN(64, v) : BigInt.asIntN(64, v);
+      const minV = dstUns !== 0 ? 0n : -(1n << BigInt(dstW - 1));
+      const maxV = dstUns !== 0 ? (1n << BigInt(dstW)) - 1n : (1n << BigInt(dstW - 1)) - 1n;
+      const clamped = bi < minV ? minV : bi > maxV ? maxV : bi;
+      return dstUns !== 0 ? BigInt.asIntN(64, BigInt.asUintN(dstW, clamped)) : clamped;
+    },
+    __faber_rt_v1_saturate_wide(bits, dstW, dstUns) {
+      const bi = unpackWide(bits);
+      const minV = dstUns !== 0 ? 0n : -(1n << BigInt(dstW - 1));
+      const maxV = dstUns !== 0 ? (1n << BigInt(dstW)) - 1n : (1n << BigInt(dstW - 1)) - 1n;
+      const clamped = bi < minV ? minV : bi > maxV ? maxV : bi;
+      return dstUns !== 0 ? BigInt.asIntN(64, BigInt.asUintN(dstW, clamped)) : clamped;
+    },
+    __faber_rt_v1_saturate_inf(h, dstW, dstUns) {
+      const bi = handles.get(h).value;
+      const minV = dstUns !== 0 ? 0n : -(1n << BigInt(dstW - 1));
+      const maxV = dstUns !== 0 ? (1n << BigInt(dstW)) - 1n : (1n << BigInt(dstW - 1)) - 1n;
+      const clamped = bi < minV ? minV : bi > maxV ? maxV : bi;
+      return dstUns !== 0 ? BigInt.asIntN(64, BigInt.asUintN(dstW, clamped)) : clamped;
+    },
+    __faber_rt_v1_wide_u64(v) {
+      return packWide(BigInt.asUintN(64, v), 128);
+    },
+    __faber_rt_v1_bits_from_f16(v, isBf16) {
+      const buf = new ArrayBuffer(4);
+      const dv = new DataView(buf);
+      dv.setFloat32(0, v, true);
+      const u32 = dv.getUint32(0, true);
+      if (isBf16 !== 0) {
+        // Round-to-nearest-even from f32 to bf16.
+        const roundingBias = 0x7fff + ((u32 >>> 16) & 1);
+        const exp = (u32 >>> 23) & 0xff;
+        const mant = u32 & 0x7fffff;
+        if (exp === 0xff && mant !== 0) {
+          return BigInt(((u32 >>> 16) | 0x0040) & 0xffff);
+        }
+        return BigInt(((u32 + roundingBias) >>> 16) & 0xffff);
+      }
+      // IEEE-754 binary32 -> binary16 (round-to-nearest-even).
+      const sign = (u32 >>> 16) & 0x8000;
+      const exp = ((u32 >>> 23) & 0xff) - 127 + 15;
+      let mant = u32 & 0x7fffff;
+      if (exp >= 31) {
+        if (((u32 >>> 23) & 0xff) === 0xff && mant !== 0) return BigInt(sign | 0x7e00);
+        return BigInt(sign | 0x7c00);
+      }
+      if (exp <= 0) {
+        if (exp < -10) return BigInt(sign);
+        mant = (mant | 0x800000) >>> (1 - exp);
+        const roundBit = 0x1000;
+        if ((mant & 0x1fff) > roundBit || ((mant & 0x1fff) === roundBit && (mant & 0x2000) !== 0)) {
+          mant += 0x2000;
+        }
+        return BigInt(sign | (mant >>> 13));
+      }
+      let h = sign | (exp << 10) | (mant >>> 13);
+      const rem = mant & 0x1fff;
+      if (rem > 0x1000 || (rem === 0x1000 && (h & 1) !== 0)) {
+        h += 1;
+      }
+      return BigInt(h & 0xffff);
+    },
+    __faber_rt_v1_f16_from_bits(bits, isBf16) {
+      const h = Number(BigInt.asUintN(16, bits));
+      const buf = new ArrayBuffer(4);
+      const dv = new DataView(buf);
+      if (isBf16 !== 0) {
+        dv.setUint32(0, (h << 16) >>> 0, true);
+        return dv.getFloat32(0, true);
+      }
+      const sign = (h & 0x8000) << 16;
+      const exp = (h >>> 10) & 0x1f;
+      const mant = h & 0x03ff;
+      let u32;
+      if (exp === 0) {
+        if (mant === 0) {
+          u32 = sign;
+        } else {
+          let e = -14;
+          let m = mant;
+          while ((m & 0x0400) === 0) {
+            m <<= 1;
+            e -= 1;
+          }
+          m &= 0x03ff;
+          u32 = sign | ((e + 127) << 23) | (m << 13);
+        }
+      } else if (exp === 31) {
+        u32 = sign | 0x7f800000 | (mant << 13);
+      } else {
+        u32 = sign | ((exp - 15 + 127) << 23) | (mant << 13);
+      }
+      dv.setUint32(0, u32 >>> 0, true);
+      return dv.getFloat32(0, true);
+    },
+    __faber_rt_v1_array_set_cap(h, cap) {
+      handles.get(h).cap = cap;
+      return h;
+    },
+    __faber_rt_v1_bytes_to_bounded(arrH, cap) {
+      const src = handles.get(arrH);
+      if (cap >= 0 && src.items.length > cap) {
+        if (raiseHostError("bounded collection push at capacity")) return 0;
+        throw new RangeError("bounded collection push at capacity");
+      }
+      return handles.alloc({ kind: "array", elemKind: 1, ...(cap >= 0 ? { cap } : {}), items: src.items.slice() });
+    },
+    __faber_rt_v1_scalar_to_bytes(val, width, isFloat, isBf16, isBe, cap) {
+      const byteLen = width >>> 3;
+      if (cap >= 0 && byteLen > cap) {
+        if (raiseHostError("bounded collection push at capacity")) return 0;
+        throw new RangeError("bounded collection push at capacity");
+      }
+      const buf = new ArrayBuffer(byteLen);
+      const dv = new DataView(buf);
+      const le = isBe === 0;
+      if (isFloat !== 0) {
+        const f = i64BitsToF64(val);
+        if (width === 16) {
+          dv.setUint16(0, Number(rtV1.__faber_rt_v1_bits_from_f16(f, isBf16)), le);
+        } else if (width === 32) {
+          dv.setFloat32(0, f, le);
+        } else {
+          dv.setFloat64(0, f, le);
+        }
+      } else if (width === 8) {
+        dv.setUint8(0, Number(BigInt.asUintN(8, val)));
+      } else if (width === 16) {
+        dv.setUint16(0, Number(BigInt.asUintN(16, val)), le);
+      } else if (width === 32) {
+        dv.setUint32(0, Number(BigInt.asUintN(32, val)), le);
+      } else {
+        dv.setBigUint64(0, BigInt.asUintN(64, val), le);
+      }
+      const items = Array.from(new Uint8Array(buf), BigInt);
+      return handles.alloc({ kind: "array", elemKind: 1, ...(cap >= 0 ? { cap } : {}), items });
+    },
+    __faber_rt_v1_bytes_to_scalar(arrH, width, isFloat, isBf16, isSigned, isBe) {
+      const byteLen = width >>> 3;
+      const src = handles.get(arrH);
+      if (src.items.length < byteLen) {
+        if (raiseHostError("byte slice too short")) return 0n;
+        throw new RangeError("byte slice too short");
+      }
+      const buf = new ArrayBuffer(byteLen);
+      const u8 = new Uint8Array(buf);
+      for (let i = 0; i < byteLen; i += 1) u8[i] = Number(src.items[i]) & 0xff;
+      const dv = new DataView(buf);
+      const le = isBe === 0;
+      if (isFloat !== 0) {
+        const f = width === 16
+          ? rtV1.__faber_rt_v1_f16_from_bits(BigInt(dv.getUint16(0, le)), isBf16)
+          : width === 32 ? dv.getFloat32(0, le) : dv.getFloat64(0, le);
+        return f64ToI64Bits(f);
+      }
+      if (width === 8) return BigInt(isSigned !== 0 ? dv.getInt8(0) : dv.getUint8(0));
+      if (width === 16) return BigInt(isSigned !== 0 ? dv.getInt16(0, le) : dv.getUint16(0, le));
+      if (width === 32) return BigInt(isSigned !== 0 ? dv.getInt32(0, le) : dv.getUint32(0, le));
+      return BigInt.asIntN(64, dv.getBigUint64(0, le));
+    },
+    __faber_rt_v1_map_set_ordered(h) {
+      handles.get(h).ordered = true;
+      return h;
     },
     __faber_rt_v1_text_bytes(h) {
       const items = Array.from(UTF8_ENCODER.encode(texts.read(h)), BigInt);
@@ -2441,9 +2636,14 @@ export function buildFaberHost({
       return handles.alloc({ kind: "option", elemKind, present, value: present ? items[Number(idx)] : 0n });
     },
     __faber_rt_v1_array_extend(h, other) {
-      const dst = handles.get(h).items;
+      const arr = handles.get(h);
+      const dst = arr.items;
       const src = handles.get(other).items;
       const n = src.length;
+      if (typeof arr.cap === "number" && arr.cap >= 0 && dst.length + n > arr.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return;
+        throw new RangeError("bounded collection push at capacity");
+      }
       for (let i = 0; i < n; ++i) dst.push(src[i]);
     },
     __faber_rt_v1_text_length(h) {
@@ -2613,11 +2813,19 @@ export function buildFaberHost({
     },
     __faber_rt_v1_array_push(h, val) {
       const arr = handles.get(h);
+      if (typeof arr.cap === "number" && arr.cap >= 0 && arr.items.length >= arr.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return h;
+        throw new RangeError("bounded collection push at capacity");
+      }
       arr.items.push(val);
       return h;
     },
     __faber_rt_v1_array_push_f64(h, val) {
       const arr = handles.get(h);
+      if (typeof arr.cap === "number" && arr.cap >= 0 && arr.items.length >= arr.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return h;
+        throw new RangeError("bounded collection push at capacity");
+      }
       arr.items.push(val);
       return h;
     },
@@ -2769,6 +2977,10 @@ export function buildFaberHost({
         if (raiseHostError("array index out of bounds")) return;
         throw new Error(`array insert out of bounds: ${idx}`);
       }
+      if (typeof arr.cap === "number" && arr.cap >= 0 && arr.items.length >= arr.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return;
+        throw new RangeError("bounded collection push at capacity");
+      }
       arr.items.splice(Number(idx), 0, val);
     },
     __faber_rt_v1_array_insert_f64(h, idx, val) {
@@ -2776,6 +2988,10 @@ export function buildFaberHost({
       if (idx < 0n || idx > BigInt(arr.items.length)) {
         if (raiseHostError("array index out of bounds")) return;
         throw new Error(`array insert out of bounds: ${idx}`);
+      }
+      if (typeof arr.cap === "number" && arr.cap >= 0 && arr.items.length >= arr.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return;
+        throw new RangeError("bounded collection push at capacity");
       }
       arr.items.splice(Number(idx), 0, val);
     },
