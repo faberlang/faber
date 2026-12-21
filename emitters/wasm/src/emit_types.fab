@@ -250,6 +250,86 @@ fn sized_float_kind(
 }
 
 @ public
+fn carrier_width_sign(string carrier) → list<int> {
+    switch carrier {
+        case "i8" { return [8, 0] }
+        case "i16" { return [16, 0] }
+        case "i32" { return [32, 0] }
+        case "i64" { return [64, 0] }
+        case "b8", "u8" { return [8, 1] }
+        case "u16" { return [16, 1] }
+        case "u32" { return [32, 1] }
+        case "u64" { return [64, 1] }
+        default { return [0, 0] }
+    }
+}
+
+fn is_ranged_int_lit(string raw) → bool {
+    if raw.length() ≡ 0 then return false
+
+    mut int start ← 0
+
+    if raw.starts_with("+") or raw.starts_with("-") {
+        if raw.length() ≺ 2 then return false
+
+        start ← 1
+    }
+
+    for range start ‥ raw.length() let i {
+        let string ch ← raw[i ‥ i + 1]
+
+        if ch ≺ "0" or ch ≻ "9" then return false
+    }
+
+    return true
+}
+
+fn strip_leading_plus(string raw) → string {
+    return when raw.starts_with("+") then raw[1 ‥ raw.length()] else raw
+}
+
+@ public
+fn ranged_int_spec(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → list<string> {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "ranged-int" or hir.kid_count(htree, nid) ≺ 5 then return []
+
+    let string pol ← hir.atom_text(htree, hir.kid_at(htree, nid, 1))
+
+    if pol ≢ "trapping" and pol ≢ "saturating" and pol ≢ "wrapping" then return []
+
+    let string carrier ← hir.atom_text(htree, hir.kid_at(htree, nid, 2))
+    let list<int> ws ← carrier_width_sign(carrier)
+
+    if ws[0] ≡ 0 then return []
+
+    let string lo_raw ← hir.atom_text(htree, hir.kid_at(htree, nid, 3))
+    let string hi_raw ← hir.atom_text(htree, hir.kid_at(htree, nid, 4))
+
+    if ¬is_ranged_int_lit(lo_raw) or ¬is_ranged_int_lit(hi_raw) then return []
+
+    return [pol, carrier, strip_leading_plus(lo_raw), strip_leading_plus(hi_raw)]
+}
+
+@ public
+fn ranged_int_policy(list<string> spec) → int {
+    if spec.length() ≺ 4 then return -1
+
+    switch spec[0] {
+        case "trapping" { return 0 }
+        case "saturating" { return 1 }
+        case "wrapping" { return 2 }
+        default { return -1 }
+    }
+}
+
+@ public
 fn modular_word_spec(
     sexp.Tree htree,
     list<int> type_nodes,
@@ -293,6 +373,11 @@ fn word_width(
     if head ≡ "saturating-word" {
         let list<int> ss ← saturating_word_spec(htree, type_nodes, mut resolved_types, ty_id)
         return when ss[0] ≡ 64 and ss[1] ≡ 1 then 64 else 0
+    }
+
+    if head ≡ "ranged-int" {
+        let list<string> rs ← ranged_int_spec(htree, type_nodes, mut resolved_types, ty_id)
+        return when rs.length() ≽ 4 and rs[1] ≡ "u64" then 64 else 0
     }
 
     if head ≢ "modular-word" and head ≢ "sized-numeric" then return 0
@@ -384,6 +469,12 @@ fn compute_type_kind(
         let list<int> ms ← modular_word_spec(htree, type_nodes, mut resolved_types, ty_id)
 
         if ms[0] ≻ 0 then return "int"
+    }
+
+    if head ≡ "ranged-int" {
+        let list<string> rs ← ranged_int_spec(htree, type_nodes, mut resolved_types, ty_id)
+
+        if rs.length() ≽ 4 then return "int"
     }
 
     if head ≡ "ref" and kn ≽ 3 {
@@ -653,8 +744,25 @@ fn int_target_width_sign(
 
     if head ≡ "modular-word" then return modular_word_spec(htree, type_nodes, mut resolved_types, target_ty)
 
+    if head ≡ "ranged-int" {
+        let list<string> rs ← ranged_int_spec(htree, type_nodes, mut resolved_types, target_ty)
+
+        if rs.length() ≽ 4 then return carrier_width_sign(rs[1])
+    }
+
     if head ≡ "sized-numeric" and hir.kid_count(htree, nid) ≽ 3 {
-        switch hir.atom_text(htree, hir.kid_at(htree, nid, 2)) {
+        let int wnode ← hir.kid_at(htree, nid, 2)
+        let string whead ← hir.head_sym(htree, wnode)
+
+        if (whead ≡ "signed-bits" or whead ≡ "unsigned-bits") and hir.kid_count(htree, wnode) ≽ 2 {
+            let int bw ← hir.parse_int_atom(htree, hir.kid_at(htree, wnode, 1))
+
+            if bw ≻ 0 and bw ≼ 64 {
+                return [bw, when whead ≡ "unsigned-bits" then 1 else 0]
+            }
+        }
+
+        switch hir.atom_text(htree, wnode) {
             case "i8" { return [8, 0] }
             case "i16" { return [16, 0] }
             case "i32" { return [32, 0] }
