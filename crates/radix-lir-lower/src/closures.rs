@@ -300,6 +300,7 @@ fn compute_env_layout(
 #[derive(Debug, Clone)]
 struct CallSig {
     param_reprs: Vec<ValueRepr>,
+    param_by_ref: Vec<bool>,
     ret_repr: ValueRepr,
     err_repr: Option<ValueRepr>,
     err_out: bool,
@@ -310,6 +311,7 @@ impl CallSig {
     fn from_fn_sig_info(info: &FnSigInfo) -> Self {
         Self {
             param_reprs: info.param_reprs.clone(),
+            param_by_ref: info.param_by_ref.clone(),
             ret_repr: info.ret_repr.clone(),
             err_repr: info.err_repr.clone(),
             err_out: info.err_out,
@@ -338,8 +340,13 @@ impl CallSig {
         // Unified indirect ABI always passes the closure environment pointer after arena.
         params.push(Ty::Ptr);
         let mut param_reprs = Vec::with_capacity(func_sig.params.len());
+        let mut param_by_ref = Vec::with_capacity(func_sig.params.len());
         for param in &func_sig.params {
             let peeled = peel_aliases(mir_ctx, param.ty).unwrap_or(param.ty);
+            let is_mut_ref_ty = matches!(
+                types.get(peeled),
+                Type::Ref(radix_types::SemanticMutability::Mutable, _)
+            );
             let storage_ty = match types.get(peeled) {
                 Type::Ref(_, inner) => *inner,
                 _ => peeled,
@@ -350,15 +357,25 @@ impl CallSig {
                 context,
                 channel_handles,
             )?;
-            match &repr {
-                ValueRepr::Void | ValueRepr::Nil => {}
-                ValueRepr::Never => return Err(refuse("never-param", context)),
-                ValueRepr::Scalar(info) => params.push(info.ty),
-                ValueRepr::Physical(_) | ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => {
-                    params.push(Ty::Ptr);
+            if matches!(repr, ValueRepr::Never) {
+                return Err(refuse("never-param", context));
+            }
+            let by_ref = (param.mode == radix_types::SemanticParamMode::MutRef || is_mut_ref_ty)
+                && !matches!(repr, ValueRepr::Void | ValueRepr::Nil);
+            if by_ref {
+                params.push(Ty::Ptr);
+            } else {
+                match &repr {
+                    ValueRepr::Void | ValueRepr::Nil => {}
+                    ValueRepr::Never => return Err(refuse("never-param", context)),
+                    ValueRepr::Scalar(info) => params.push(info.ty),
+                    ValueRepr::Physical(_) | ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => {
+                        params.push(Ty::Ptr);
+                    }
                 }
             }
             param_reprs.push(repr);
+            param_by_ref.push(by_ref);
         }
         let ret_repr = classify_repr_with_channels(
             mir_ctx,
@@ -416,6 +433,7 @@ impl CallSig {
         }
         Ok(Self {
             param_reprs,
+            param_by_ref,
             ret_repr,
             err_repr,
             err_out,
@@ -1044,6 +1062,7 @@ impl FnLowerer<'_> {
             params.insert(env_idx, Ty::Ptr);
             let sig = CallSig {
                 param_reprs: info.param_reprs,
+                param_by_ref: info.param_by_ref,
                 ret_repr: info.ret_repr,
                 err_repr: info.err_repr,
                 err_out: info.err_out,
@@ -1105,14 +1124,16 @@ impl FnLowerer<'_> {
         env_ptr: ValId,
         args: &[MirOperand],
         param_reprs: &[ValueRepr],
+        param_by_ref: &[bool],
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
-    ) -> Result<Vec<ValId>, LowerError> {
-        let mut user_args = crate::lower_call_args(self, args, param_reprs, cursor, completed)?;
+    ) -> Result<(Vec<ValId>, Vec<crate::MutRefWriteback>), LowerError> {
+        let (mut user_args, writebacks) =
+            crate::lower_call_args(self, args, param_reprs, param_by_ref, cursor, completed)?;
         // `lower_call_args` prepends `arena` when present; insert `env_ptr` right after it.
         let insert_idx = usize::from(self.arena_val.is_some());
         user_args.insert(insert_idx, env_ptr);
-        Ok(user_args)
+        Ok((user_args, writebacks))
     }
 
     fn emit_call_inst(
@@ -1173,8 +1194,14 @@ impl FnLowerer<'_> {
         if sig.err_repr.is_some() {
             return Err(refuse("indirect-call-to-fallible-fn", &self.name));
         }
-        let mut lir_args =
-            self.build_env_call_args(env_ptr, args, &sig.param_reprs, cursor, completed)?;
+        let (mut lir_args, writebacks) = self.build_env_call_args(
+            env_ptr,
+            args,
+            &sig.param_reprs,
+            &sig.param_by_ref,
+            cursor,
+            completed,
+        )?;
         let out_slot = match &sig.ret_repr {
             ValueRepr::Physical(layout) => {
                 let slot = self.alloc_out_layout_slot(layout.size, layout.align);
@@ -1194,6 +1221,7 @@ impl FnLowerer<'_> {
         }
         let ret_val = results.first().map(|(v, _)| *v);
         self.emit_call_inst(cursor, target, results, lir_args);
+        self.apply_mut_ref_writebacks(&writebacks, cursor, completed)?;
         if let Some(dest_place) = destination {
             self.store_call_result(
                 dest_place,
@@ -1277,8 +1305,14 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<Term, LowerError> {
-        let mut lir_args =
-            self.build_env_call_args(env_ptr, args, &sig.param_reprs, cursor, completed)?;
+        let (mut lir_args, writebacks) = self.build_env_call_args(
+            env_ptr,
+            args,
+            &sig.param_reprs,
+            &sig.param_by_ref,
+            cursor,
+            completed,
+        )?;
         let out_slot = match &sig.ret_repr {
             ValueRepr::Physical(layout) => {
                 let slot = self.alloc_out_layout_slot(layout.size, layout.align);
@@ -1340,6 +1374,7 @@ impl FnLowerer<'_> {
         results.push((err_tag, Ty::I8));
 
         self.emit_call_inst(cursor, target, results, lir_args);
+        self.apply_mut_ref_writebacks(&writebacks, cursor, completed)?;
 
         let zero_tag = self.emit_const(&mut cursor.insts, zero_constant(Ty::I8));
         let is_err = self.alloc_val();
