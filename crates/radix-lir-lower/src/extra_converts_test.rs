@@ -1879,6 +1879,22 @@ fn wave7b_valor_list_map_and_genus() {
             ..
         }
     ));
+    // Unsupported element type (RangedInt) in a RangedArray must still fail when out-of-range.
+    let ri_id = types.intern(Type::RangedInt {
+        policy: radix_types::IntPolicy::Trapping,
+        width: NumericWidth::I64,
+        lo: 0,
+        hi: 10,
+    });
+    let rng_ri_t = MirType::semantic(types.ranged_array(ri_id, 2, Some(3)));
+    let lir_rng_ri = lower_decode(&types, &interner, cv_fn(val_t, rng_ri_t, vec![], None));
+    assert!(matches!(
+        run_decoded(&lir_rng_ri, &[Scalar::Ptr(vl1)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
 
     // (f2) value-integer-map-element-invalid + (f3) a-boxed-tabula widening.
     let lir_mi = lower_decode(&types, &interner, cv_fn(val_t, mi64_t, vec![], None));

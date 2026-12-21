@@ -25,7 +25,7 @@ use radix_abi::{
 };
 use radix_hir::DefId;
 use radix_lir::{Block, CmpOp, Constant, ConvertOp, Inst, MemFlags, Op, Ty, ValId};
-use radix_mir::{MirConversion, MirOperand, MirPlace, MirType};
+use radix_mir::{MirConversion, MirOperand, MirPlace, MirStructFieldDefaults, MirType};
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{Primitive, Type, TypeId};
 
@@ -343,7 +343,7 @@ impl FnLowerer<'_> {
             elem_ty,
             info.elem.as_ref(),
             (min_len, max_len),
-            Some(conv),
+            &conv.struct_defaults,
             0,
             cur,
             comp,
@@ -369,7 +369,7 @@ impl FnLowerer<'_> {
         elem_ty: TypeId,
         elem_repr: &ValueRepr,
         (min_len, max_len): (u64, Option<u64>),
-        conv: Option<&MirConversion>,
+        struct_defaults: &[MirStructFieldDefaults],
         depth: u8,
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
@@ -414,9 +414,16 @@ impl FnLowerer<'_> {
 
         let raw = self.emit_array_get(&mut cur.insts, src_arr, i);
         let ep = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
-        if let Some((ev, ebad)) =
-            self.decode_valor_to_repr(ep, elem_ty, elem_repr, false, conv, depth + 1, cur, comp)?
-        {
+        if let Some((ev, ebad)) = self.decode_valor_to_repr(
+            ep,
+            elem_ty,
+            elem_repr,
+            false,
+            struct_defaults,
+            depth + 1,
+            cur,
+            comp,
+        )? {
             let [good_bb] = self.ab();
             seal_br(cur, comp, ebad, fail_bb, good_bb, good_bb, saved.clone());
             let word = self.encode_array_elem_value(ev, elem_repr, cur, comp)?;
@@ -426,15 +433,13 @@ impl FnLowerer<'_> {
             let ni = self.i64_add(&mut cur.insts, i, 1);
             self.store_i64(&mut cur.insts, idx, ni);
             seal_jmp(cur, comp, head, fail_bb, saved.clone());
-            let one = self.emit_const(&mut cur.insts, Constant::I8(1));
-            self.st_u8(&mut cur.insts, fail_slot, 0, one);
-            seal_jmp(cur, comp, done_bb, done_bb, saved);
         } else {
-            let one = self.emit_const(&mut cur.insts, Constant::I8(1));
-            self.st_u8(&mut cur.insts, fail_slot, 0, one);
-            seal_jmp(cur, comp, done_bb, fail_bb, saved.clone());
-            seal_jmp(cur, comp, done_bb, done_bb, saved);
+            seal_jmp(cur, comp, fail_bb, fail_bb, saved.clone());
         }
+        // Single shared fail_bb always sets fail_slot = 1 (covers oob, ebad, and Ok(None)).
+        let one = self.emit_const(&mut cur.insts, Constant::I8(1));
+        self.st_u8(&mut cur.insts, fail_slot, 0, one);
+        seal_jmp(cur, comp, done_bb, done_bb, saved);
         Ok((
             self.emit_load_ptr(&mut cur.insts, out_slot, 0),
             self.ld_u8(&mut cur.insts, fail_slot, 0),
@@ -509,7 +514,7 @@ impl FnLowerer<'_> {
             is_ledger,
             val_ty,
             &v_repr,
-            Some(conv),
+            &conv.struct_defaults,
             0,
             cur,
             comp,
@@ -536,7 +541,7 @@ impl FnLowerer<'_> {
         is_ledger: bool,
         val_ty: TypeId,
         v_repr: &ValueRepr,
-        conv: Option<&MirConversion>,
+        struct_defaults: &[MirStructFieldDefaults],
         depth: u8,
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
@@ -582,9 +587,16 @@ impl FnLowerer<'_> {
         let kw = self.emit_array_get(&mut cur.insts, keys, i);
         let rw = self.emit_array_get(&mut cur.insts, vals, i);
         let ep = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, rw, Ty::Ptr);
-        if let Some((ev, ebad)) =
-            self.decode_valor_to_repr(ep, val_ty, v_repr, false, conv, depth + 1, cur, comp)?
-        {
+        if let Some((ev, ebad)) = self.decode_valor_to_repr(
+            ep,
+            val_ty,
+            v_repr,
+            false,
+            struct_defaults,
+            depth + 1,
+            cur,
+            comp,
+        )? {
             let [good_bb] = self.ab();
             seal_br(cur, comp, ebad, fail_bb, good_bb, good_bb, saved.clone());
             let vw = self.encode_array_elem_value(ev, v_repr, cur, comp)?;
@@ -595,15 +607,13 @@ impl FnLowerer<'_> {
             let ni = self.i64_add(&mut cur.insts, i, 1);
             self.store_i64(&mut cur.insts, idx, ni);
             seal_jmp(cur, comp, head, fail_bb, saved.clone());
-            let one = self.emit_const(&mut cur.insts, Constant::I8(1));
-            self.st_u8(&mut cur.insts, fail_slot, 0, one);
-            seal_jmp(cur, comp, done_bb, done_bb, saved);
         } else {
-            let one = self.emit_const(&mut cur.insts, Constant::I8(1));
-            self.st_u8(&mut cur.insts, fail_slot, 0, one);
-            seal_jmp(cur, comp, done_bb, fail_bb, saved.clone());
-            seal_jmp(cur, comp, done_bb, done_bb, saved);
+            seal_jmp(cur, comp, fail_bb, fail_bb, saved.clone());
         }
+        // Single shared fail_bb always sets fail_slot = 1.
+        let one = self.emit_const(&mut cur.insts, Constant::I8(1));
+        self.st_u8(&mut cur.insts, fail_slot, 0, one);
+        seal_jmp(cur, comp, done_bb, done_bb, saved);
         Ok((
             self.emit_load_ptr(&mut cur.insts, out_slot, 0),
             self.ld_u8(&mut cur.insts, fail_slot, 0),
@@ -650,7 +660,7 @@ impl FnLowerer<'_> {
             &layout,
             boxed,
             is_json,
-            Some(conv),
+            &conv.struct_defaults,
             0,
             cur,
             comp,
@@ -693,7 +703,7 @@ impl FnLowerer<'_> {
         layout: &PhysicalLayout,
         boxed: bool,
         is_json: bool,
-        conv: Option<&MirConversion>,
+        struct_defaults: &[MirStructFieldDefaults],
         depth: u8,
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
@@ -772,7 +782,7 @@ impl FnLowerer<'_> {
                 field_ty,
                 &field.repr,
                 is_json,
-                conv,
+                struct_defaults,
                 depth + 1,
                 cur,
                 comp,
@@ -791,13 +801,11 @@ impl FnLowerer<'_> {
             }
 
             // Absent branch
-            let default_op = conv.and_then(|c| {
-                c.struct_defaults
-                    .iter()
-                    .find(|d| d.def_id == def)
-                    .and_then(|d| d.fields.iter().find(|item| item.name == field.name))
-                    .map(|item| item.value.clone())
-            });
+            let default_op = struct_defaults
+                .iter()
+                .find(|d| d.def_id == def)
+                .and_then(|d| d.fields.iter().find(|item| item.name == field.name))
+                .map(|item| item.value.clone());
             if let Some(ref dop) = default_op {
                 let dv = self.lower_typed_operand(dop, cur, comp, Some(&field.repr))?;
                 self.store_into_offset(out_ptr, field.offset, &field.repr, dv, cur, comp)?;
@@ -944,7 +952,7 @@ impl FnLowerer<'_> {
         ty: TypeId,
         repr: &ValueRepr,
         is_json: bool,
-        conv: Option<&MirConversion>,
+        struct_defaults: &[MirStructFieldDefaults],
         depth: u8,
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
@@ -1068,7 +1076,7 @@ impl FnLowerer<'_> {
                     elem_ty,
                     info.elem.as_ref(),
                     (min_len, max_len),
-                    conv,
+                    struct_defaults,
                     depth,
                     cur,
                     comp,
@@ -1098,7 +1106,16 @@ impl FnLowerer<'_> {
                     i32::try_from(repr_abi_value_kind(&v_repr)).unwrap_or(0),
                 );
                 let (mp, bad) = self.extract_valor_map_inner(
-                    vp, kk, vk, is_ledger, val_ty, &v_repr, conv, depth, cur, comp,
+                    vp,
+                    kk,
+                    vk,
+                    is_ledger,
+                    val_ty,
+                    &v_repr,
+                    struct_defaults,
+                    depth,
+                    cur,
+                    comp,
                 )?;
                 Ok(Some((
                     LoweredValue::Handle {
@@ -1117,7 +1134,15 @@ impl FnLowerer<'_> {
                     self.channel_handles,
                 )?;
                 let (ptr, bad) = self.extract_valor_struct_inner(
-                    vp, *def, &layout, true, is_json, conv, depth, cur, comp,
+                    vp,
+                    *def,
+                    &layout,
+                    true,
+                    is_json,
+                    struct_defaults,
+                    depth,
+                    cur,
+                    comp,
                 )?;
                 Ok(Some((
                     LoweredValue::Handle {
@@ -1134,7 +1159,15 @@ impl FnLowerer<'_> {
                 },
             ) => {
                 let (addr, bad) = self.extract_valor_struct_inner(
-                    vp, *def, l, false, is_json, conv, depth, cur, comp,
+                    vp,
+                    *def,
+                    l,
+                    false,
+                    is_json,
+                    struct_defaults,
+                    depth,
+                    cur,
+                    comp,
                 )?;
                 Ok(Some((
                     LoweredValue::Physical {
@@ -1169,7 +1202,7 @@ impl FnLowerer<'_> {
                     *payload_ty,
                     payload.as_ref(),
                     is_json,
-                    conv,
+                    struct_defaults,
                     depth + 1,
                     cur,
                     comp,
