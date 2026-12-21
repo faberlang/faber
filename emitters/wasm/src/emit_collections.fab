@@ -8,6 +8,12 @@ import from "norma:sexp"
 
 import from "./binary"
 
+import from "./emit_extra_types" let eet
+
+import from "./emit_json" let ej
+
+import from "./emit_scalar_ops" let eso
+
 import from "./emit_state" let es
 
 import from "./emit_types" let et
@@ -15,6 +21,8 @@ import from "./emit_types" let et
 import from "./hir"
 
 import from "./module_builder" let mb
+
+import from "./units" let ug
 
 @ public
 fn is_bounded_array(
@@ -65,6 +73,170 @@ fn emit_bounded_array_set_cap(
     st.local_get(h_loc)
     st.i32_const(cap)
     st.call(mod.imp_array_set_cap)
+}
+
+@ public
+fn emit_array_lit_cap_tail(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int ty_id
+) → void {
+    if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) {
+        let int cap ← eet.index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+
+        if cap ≽ 0 {
+            st.i32_const(cap)
+            st.call(mod.imp_bytes_to_bounded)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        }
+    }
+    elif is_bounded_array(htree, type_nodes, mut resolved_types, ty_id) {
+        let int cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+
+        if cap ≽ 0 {
+            emit_bounded_array_set_cap(mut st, mut mod, cap, "bounded collection push at capacity")
+        }
+    }
+}
+
+@ public
+fn emit_bounded_array_conv_tail(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int src_ty,
+    int target_ty
+) → bool {
+    let bool src_ba ← is_bounded_array(htree, type_nodes, mut resolved_types, src_ty)
+    let bool dst_ba ← is_bounded_array(htree, type_nodes, mut resolved_types, target_ty)
+
+    if dst_ba {
+        let int cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, target_ty))
+
+        if cap ≽ 0 {
+            st.call(mod.imp_collection_copy)
+            emit_bounded_array_set_cap(mut st, mut mod, cap, "list to bounded list conversion failed")
+            return true
+        }
+    }
+    elif src_ba and ¬et.is_bounded_bytes(htree, type_nodes, mut resolved_types, target_ty) {
+        st.call(mod.imp_collection_copy)
+        st.i32_const(-1)
+        st.call(mod.imp_array_set_cap)
+        return true
+    }
+
+    return false
+}
+
+@ public
+fn emit_conversion_cast_dispatch(
+    sexp.Tree htree,
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int src_ty,
+    int target_ty,
+    int conv_node,
+    string sk,
+    string tk,
+    string dst_opt_ek
+) → void {
+    let int root_node ← units[cur_unit].root_node
+
+    if eet.emit_extra_conversion(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, conv_node) then return
+
+    if sk ≡ "array" and tk ≡ "array" and emit_bounded_array_conv_tail(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty) then return
+
+    if ej.emit_json_or_value_conversion(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, src_ty, target_ty, sk, tk) then return
+
+    if eet.emit_qstack_conversion(mut st, mod, sk, tk) then return
+
+    eso.emit_conversion_cast_full(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, mut err, src_ty, target_ty, conv_node, dst_opt_ek)
+}
+
+@ public
+fn emit_empty_collection(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    int ty_id,
+    string k,
+    int ek,
+    int vk
+) → void {
+    if eet.emit_extra_empty(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, ty_id, k) then return
+
+    eso.emit_empty_op(mut st, mod, mut err, k, ek, vk)
+
+    if k ≡ "map" and et.is_ledger_type(htree, type_nodes, mut resolved_types, ty_id) {
+        st.call(mod.imp_map_set_ordered)
+    }
+    elif k ≡ "array" and et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) {
+        let int cap ← eet.index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+        st.i32_const(cap)
+        st.call(mod.imp_array_set_cap)
+    }
+    elif k ≡ "array" and is_bounded_array(htree, type_nodes, mut resolved_types, ty_id) {
+        let int cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+
+        if cap ≽ 0 {
+            st.i32_const(cap)
+            st.call(mod.imp_array_set_cap)
+        }
+    }
+}
+
+@ public
+fn count_explicit_args_after(sexp.Tree htree, int args_node, int start_idx) → int {
+    let int akn ← hir.kid_count(htree, args_node)
+    mut int count ← 0
+
+    for range start_idx ‥ akn let k {
+        let int next_arg ← hir.kid_at(htree, args_node, k)
+
+        if hir.kid_count(htree, next_arg) ≺ 5 then continue
+
+        if ¬hir.parse_bool_atom(htree, hir.kid_at(htree, next_arg, 2)) {
+            count ← count + 1
+        }
+    }
+
+    return count
+}
+
+@ public
+fn emit_spread_arg_elem(mut es.FnState st, mb.WasmModule mod, int arr_loc, int j, int pwty) → void {
+    st.local_get(arr_loc)
+    st.i64_const(j)
+
+    if pwty ≡ binary.VAL_F64 {
+        st.call(mod.imp_array_get_f64)
+    }
+    else {
+        st.call(mod.imp_array_get)
+
+        if pwty ≡ binary.VAL_I32 {
+            st.op(binary.OP_I32_WRAP_I64)
+        }
+    }
 }
 
 @ public
