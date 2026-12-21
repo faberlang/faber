@@ -934,6 +934,10 @@ fn sysv_arg_reg(int idx) → int ⇥ string {
     throw "exceeds 6 GPR args on SysV AMD64"
 }
 
+# `cc fast` GPR return registers. Indexes 0-1 (RAX, RDX) match the SysV AMD64
+# two-GPR return class; indexes 2-3 (RCX, R8) are internal-only and not
+# C-ABI compatible with SysV AMD64. C-facing exports must use a single return
+# or an out-pointer wrapper (see README.md and tests/verify.py `i128_ovf_sat_c`).
 fn sysv_ret_reg(int idx) → int ⇥ string {
     if idx ≡ 0 ∴ RAX
 
@@ -1772,6 +1776,9 @@ fn load_call_args_sysv(mut FuncEmitter fe, opt.AllocPlan plan, list<string> call
     return ap.fp_reg_count
 }
 
+# Internal `cc fast` return placement: results beyond two GPRs (for example
+# `(rets i128 i128)` -> RAX/RDX/RCX/R8) are not C-ABI compatible; see
+# sysv_ret_reg and README.md.
 fn store_call_results_sysv(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     mut int next_gpr ← 0
     mut int next_fp ← 0
@@ -4031,6 +4038,8 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             }
         }
         elif blk.term_op ≡ "ret" {
+            # Internal `cc fast` return placement: values beyond two GPRs go in
+            # RCX/R8 via sysv_ret_reg and are not C-ABI compatible; see README.md.
             mut int next_gpr ← 0
             mut int next_fp ← 0
 
