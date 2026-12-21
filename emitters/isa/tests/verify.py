@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -2413,6 +2414,98 @@ def test_i128_ops(tmpdir):
                     assert proc.returncode == 0, (label, opt, proc.returncode, proc.stderr)
 
 
+CC_FAST_WIDE_RETURN_LIR = b"""+++ sexp lir
+(lir (schema 1) (name "cc_fast_wide_return")
+  (entries
+    (entry export "wide_i128_pair" fn0)
+    (entry export "wide_i128_byte" fn1))
+  (functions
+    (fn fn0 "wide_i128_pair"
+      (sig (cc fast) (params) (rets i128 i128))
+      (block bb0
+        (inst (res (v0 i128)) (const (i128 +1)))
+        (inst (res (v1 i128)) (const (i128 +2)))
+        (ret v0 v1)))
+    (fn fn1 "wide_i128_byte"
+      (sig (cc fast) (params) (rets i128 i8))
+      (block bb0
+        (inst (res (v0 i128)) (const (i128 +3)))
+        (inst (res (v1 i8)) (const (i8 +7)))
+        (ret v0 v1)))))
+"""
+
+
+def disasm_for_symbol(dis, symbol):
+    marker = f"<{symbol}>:"
+    start = dis.find(marker)
+    assert start >= 0, (symbol, dis[:1000])
+    section = dis[start:]
+    end = section.find("\n\n", 1)
+    return section if end < 0 else section[:end]
+
+
+def test_cc_fast_wide_register_returns(tmpdir):
+    """Pin the internal-only `cc fast` multi-GPR return convention (#1087).
+
+    `(rets i128 i128)` returns four GPRs (RAX/RDX/RCX/R8 on x86-64, x0-x3 on
+    AArch64) and `(rets i128 i8)` returns three. Those returns beyond SysV
+    AMD64's two-GPR class (and AAPCS64's x0/x1 pair) are internal-only and not
+    C-ABI compatible. Explicit `(entry export ...)` symbols with such
+    signatures are still accepted and globally exported with no export-time
+    refusal; C callers must use a single-return/out-pointer wrapper as
+    `i128_ovf_sat_c` in `test_i128_ops` does. See README.md.
+    """
+    readme = (ROOT / "README.md").read_text()
+    assert "internal-only" in readme and "C-ABI compatible" in readme, (
+        "emitters/isa/README.md must document that cc fast returns beyond "
+        "two GPRs are internal-only and not C-ABI compatible"
+    )
+
+    nm_tool = shutil.which("llvm-nm") or shutil.which("nm")
+    assert nm_tool is not None, "missing llvm-nm / nm"
+    objdump = shutil.which("llvm-objdump")
+
+    for arch in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+        prefix = "_" if arch == "aarch64-apple-darwin" else ""
+        for opt in ("none", "basic"):
+            # No export-time refusal: wide GPR returns stay accepted as
+            # internal-only convention symbols.
+            res = run(
+                str(PLUGIN),
+                "emit",
+                "--arch",
+                arch,
+                "--opt",
+                opt,
+                input_bytes=CC_FAST_WIDE_RETURN_LIR,
+            )
+            obj_path = tmpdir / f"cc-fast-wide-return-{arch}-{opt}.o"
+            obj_path.write_bytes(res.stdout)
+
+            syms = parse_nm(nm_tool, obj_path)
+            assert syms.get(prefix + "wide_i128_pair") == "T", (arch, opt, syms)
+            assert syms.get(prefix + "wide_i128_byte") == "T", (arch, opt, syms)
+
+            if objdump is not None:
+                dis = subprocess.check_output(
+                    [objdump, "-dr", str(obj_path)], text=True, timeout=30
+                )
+                pair_dis = disasm_for_symbol(dis, prefix + "wide_i128_pair")
+                byte_dis = disasm_for_symbol(dis, prefix + "wide_i128_byte")
+                if arch == "aarch64-apple-darwin":
+                    for reg in ("x0", "x1", "x2", "x3"):
+                        assert re.search(rf"\b{reg}\b", pair_dis), (arch, opt, reg, pair_dis)
+                    for reg in ("x0", "x1", "x2"):
+                        assert re.search(rf"\b{reg}\b", byte_dis), (arch, opt, reg, byte_dis)
+                    assert not re.search(r"\bx3\b", byte_dis), (arch, opt, byte_dis)
+                else:
+                    for reg in ("%rax", "%rdx", "%rcx", "%r8"):
+                        assert re.search(rf"{re.escape(reg)}\b", pair_dis), (arch, opt, reg, pair_dis)
+                    for reg in ("%rax", "%rdx", "%rcx"):
+                        assert re.search(rf"{re.escape(reg)}\b", byte_dis), (arch, opt, reg, byte_dis)
+                    assert not re.search(r"%r8\b", byte_dis), (arch, opt, byte_dis)
+
+
 def main():
     assert PLUGIN.is_file(), f"missing plugin binary: {PLUGIN}"
     caps = subprocess.run([str(PLUGIN), "capabilities"], capture_output=True, timeout=30)
@@ -2571,8 +2664,9 @@ def main():
         test_float_ops(tmpdir)
         test_scalar_int_ops(tmpdir)
         test_i128_ops(tmpdir)
+        test_cc_fast_wide_register_returns(tmpdir)
 
-    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame + data/func.addr + float + scalar-int/switch/mem/fence + i128 contracts (x86-64 ELF + AArch64 Mach-O)")
+    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame + data/func.addr + float + scalar-int/switch/mem/fence + i128 + cc fast wide-return contracts (x86-64 ELF + AArch64 Mach-O)")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
-Align H6 evaluator RSS re-entry gate and REVISE reason
+Document internal-only cc fast multi-return registers
 
-Expose the O4 concurrent-RSS re-entry gate (<= 1.00x compact) in the H6
-harness decision output and stop claiming an RSS regression when the
-gate passes. Keep the documented stricter RSS SHIP branch.
+State in emitters/isa docs and lowering comments that register returns
+beyond SysV's two-GPR class are internal-only and not C-ABI compatible,
+and pin the accepted export and register placement in verify.py.
