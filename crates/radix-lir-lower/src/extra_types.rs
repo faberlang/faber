@@ -1172,6 +1172,554 @@ impl FnLowerer<'_> {
             completed,
         )
     }
+
+    /// Resolve `(key_ty, key_repr)` from a `Map`/`Ledger` semantic type (peeling aliases and refs).
+    pub(crate) fn map_key_info_from_ty(
+        &self,
+        raw_ty: TypeId,
+    ) -> Result<Option<(TypeId, ValueRepr)>, LowerError> {
+        let mut cur = raw_ty;
+        for _ in 0..64 {
+            let Some(next) = peel_aliases(self.mir_ctx, cur) else {
+                return Ok(None);
+            };
+            match self.types.get(next) {
+                Type::Ref(_, inner) => cur = *inner,
+                Type::Map(k, _) | Type::Ledger(k, _) | Type::Set(k) => {
+                    let kr = classify_repr_with_channels(
+                        self.mir_ctx,
+                        MirType::semantic(*k),
+                        &self.name,
+                        self.channel_handles,
+                    )?;
+                    return Ok(Some((*k, kr)));
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
+    /// Lower and encode a `Map`/`Ledger` index key, attaching `key_desc` and promoting bounded
+    /// integer keys into `HandleKind::Inf` when the map's key type classifies to `inf`.
+    pub(crate) fn encode_map_index_key(
+        &mut self,
+        map_ptr: ValId,
+        map_ty: Option<TypeId>,
+        idx_op: &MirOperand,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(ValId, ValId), LowerError> {
+        let key_info = if let Some(raw_ty) = map_ty {
+            self.map_key_info_from_ty(raw_ty)?
+        } else {
+            None
+        };
+        self.prepare_container_key(map_ptr, idx_op, key_info.as_ref(), cursor, completed)
+    }
+
+    /// Encode a map literal key word, widening bounded integers to `HandleKind::Inf` and
+    /// arena-boxing physical `Struct`/`Option` keys when required.
+    pub(crate) fn encode_map_construct_key(
+        &mut self,
+        k_val: LoweredValue,
+        key_repr: &ValueRepr,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        match key_repr {
+            ValueRepr::Handle(HandleKind::Inf) => {
+                self.encode_array_elem_value(k_val, key_repr, cursor, completed)
+            }
+            ValueRepr::Physical(l)
+                if matches!(
+                    l.kind,
+                    AggregateLayoutKind::Option { .. } | AggregateLayoutKind::Struct { .. }
+                ) =>
+            {
+                self.encode_array_elem_value(k_val, key_repr, cursor, completed)
+            }
+            _ => self.encode_handle_or_scalar_i64(k_val, &mut cursor.insts),
+        }
+    }
+
+    fn resolve_map_val_repr_from_ty(
+        &self,
+        map_ty: Option<TypeId>,
+    ) -> Result<ValueRepr, LowerError> {
+        let Some(mut cur) = map_ty else {
+            return Err(refuse("place-projection-field-non-aggregate", &self.name));
+        };
+        for _ in 0..64 {
+            let Some(next) = peel_aliases(self.mir_ctx, cur) else {
+                break;
+            };
+            match self.types.get(next) {
+                Type::Ref(_, inner) => cur = *inner,
+                Type::Map(_, v) | Type::Ledger(_, v) => {
+                    return classify_repr_with_channels(
+                        self.mir_ctx,
+                        MirType::semantic(*v),
+                        &self.name,
+                        self.channel_handles,
+                    );
+                }
+                _ => break,
+            }
+        }
+        Err(refuse("place-projection-field-non-aggregate", &self.name))
+    }
+
+    /// Resolve `MirProjection::Field(sym)` across aggregates, fault enums/unions (`.nuntius` /
+    /// `.message`), and `Map`/`Ledger` dot-key lookups (`m.key`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn resolve_field_projection(
+        &mut self,
+        addr: ValId,
+        static_offset: u32,
+        current_repr: ValueRepr,
+        pre_proj_ty: Option<TypeId>,
+        sym: radix_lexer::Symbol,
+        is_last: bool,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ProjectedStep, LowerError> {
+        if matches!(
+            current_repr,
+            ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger)
+        ) {
+            let Some(interner) = self.interner else {
+                return Err(refuse("place-projection-field-non-aggregate", &self.name));
+            };
+            let key_name = interner.resolve(sym).to_owned();
+            let (load_addr, load_off) = match i32::try_from(static_offset) {
+                Ok(off) => (addr, off),
+                Err(_) => (
+                    self.emit_ptr_offset(&mut cursor.insts, addr, static_offset),
+                    0,
+                ),
+            };
+            let map_ptr = self.alloc_val();
+            cursor.insts.push(Inst {
+                results: vec![(map_ptr, Ty::Ptr)],
+                op: Op::Load {
+                    addr: load_addr,
+                    offset: load_off,
+                    ty: Ty::Ptr,
+                    flags: MemFlags::natural(),
+                },
+            });
+            let data_id = self.data.intern_text(&key_name);
+            let key_ptr = self.emit_data_addr(&mut cursor.insts, data_id);
+            let key_i64 =
+                self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, key_ptr, Ty::I64);
+            let val_repr = self.resolve_map_val_repr_from_ty(pre_proj_ty)?;
+            if is_last {
+                return Ok(ProjectedStep::Done(ResolvedPlace::MapEntry {
+                    map_ptr,
+                    key_i64,
+                    val_repr: Box::new(val_repr),
+                }));
+            }
+            let get_imp = self.imports.map_get();
+            let raw =
+                self.call_rt_import_val(&mut cursor.insts, get_imp, &[map_ptr, key_i64], Ty::I64);
+            return match val_repr {
+                ValueRepr::Physical(layout) => {
+                    let next_addr =
+                        self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
+                    Ok(ProjectedStep::Next {
+                        addr: next_addr,
+                        repr: ValueRepr::Physical(layout),
+                    })
+                }
+                other @ (ValueRepr::Handle(
+                    HandleKind::Map
+                    | HandleKind::Ledger
+                    | HandleKind::BoxedStruct(_)
+                    | HandleKind::BoxedEnum(_),
+                )
+                | ValueRepr::RuntimeArray(_)) => {
+                    let ptr =
+                        self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
+                    let slot = self.alloc_layout_slot(8, 8);
+                    let slot_addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                    cursor.insts.push(Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: slot_addr,
+                            offset: 0,
+                            val: ptr,
+                            flags: MemFlags::natural(),
+                        },
+                    });
+                    Ok(ProjectedStep::Next {
+                        addr: slot_addr,
+                        repr: other,
+                    })
+                }
+                _ => Err(refuse("place-projection-map-nested", &self.name)),
+            };
+        }
+
+        let ValueRepr::Physical(layout) = current_repr else {
+            return Err(refuse("place-projection-field-non-aggregate", &self.name));
+        };
+        let (field_offset, field_repr) = match layout.kind {
+            AggregateLayoutKind::Record(fields) | AggregateLayoutKind::Struct { fields, .. } => {
+                let Some(field) = fields.into_iter().find(|f| f.name == sym) else {
+                    return Err(refuse("place-projection-unknown-field", &self.name));
+                };
+                (field.offset, field.repr)
+            }
+            AggregateLayoutKind::Enum { def, variants, .. } => {
+                match self.resolve_enum_shared_field(&variants, sym) {
+                    Ok(found) => found,
+                    Err(_) if self.is_fault_enum_message_sym(&variants, sym) => {
+                        let base = self.emit_ptr_offset(&mut cursor.insts, addr, static_offset);
+                        let msg =
+                            self.emit_fault_enum_message(base, def, &variants, cursor, completed)?;
+                        return self.finish_computed_text_step(msg, is_last, cursor);
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            AggregateLayoutKind::Union {
+                payload_offset,
+                members,
+            } if self.is_message_sym(sym) => {
+                let base = self.emit_ptr_offset(&mut cursor.insts, addr, static_offset);
+                let msg = self.emit_direct_fault_union_message(
+                    base,
+                    payload_offset,
+                    &members,
+                    cursor,
+                    completed,
+                )?;
+                return self.finish_computed_text_step(msg, is_last, cursor);
+            }
+            _ => return Err(refuse("place-projection-field-kind", &self.name)),
+        };
+        let next_off = static_offset
+            .checked_add(field_offset)
+            .ok_or_else(|| refuse("place-projection-offset-overflow", &self.name))?;
+        Ok(ProjectedStep::Next {
+            addr: self.emit_ptr_offset(&mut cursor.insts, addr, next_off),
+            repr: field_repr,
+        })
+    }
+
+    fn finish_computed_text_step(
+        &mut self,
+        msg: LoweredValue,
+        is_last: bool,
+        cursor: &mut BlockCursor,
+    ) -> Result<ProjectedStep, LowerError> {
+        if is_last {
+            return Ok(ProjectedStep::Done(ResolvedPlace::Computed(msg)));
+        }
+        let LoweredValue::Handle { ptr, kind } = msg else {
+            return Err(refuse("place-projection-field-kind", &self.name));
+        };
+        let slot = self.alloc_layout_slot(8, 8);
+        let slot_addr = self.emit_stack_addr(&mut cursor.insts, slot);
+        cursor.insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr: slot_addr,
+                offset: 0,
+                val: ptr,
+                flags: MemFlags::natural(),
+            },
+        });
+        Ok(ProjectedStep::Next {
+            addr: slot_addr,
+            repr: ValueRepr::Handle(kind),
+        })
+    }
+
+    fn emit_direct_fault_union_message(
+        &mut self,
+        addr: ValId,
+        payload_offset: u32,
+        members: &[crate::layout::UnionMemberLayout],
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        let tag = self.load_i32_tag(&mut cursor.insts, addr, 0);
+        let done_bb = self.alloc_block();
+        let join_val = self.alloc_val();
+        let saved_vals = cursor.block_vals.clone();
+        let mut matched_any = false;
+        for m in members {
+            let member_msg_kind = match &m.repr {
+                ValueRepr::Handle(HandleKind::Text) => Some(0u8),
+                ValueRepr::Handle(HandleKind::Ascii) => Some(1u8),
+                ValueRepr::Physical(PhysicalLayout {
+                    kind: AggregateLayoutKind::Enum { variants, .. },
+                    ..
+                }) if self.is_fault_enum_variants(variants) => Some(2u8),
+                _ => None,
+            };
+            let Some(kind) = member_msg_kind else {
+                continue;
+            };
+            matched_any = true;
+            cursor.block_vals = saved_vals.clone();
+            let expected = self.emit_const(&mut cursor.insts, Constant::I32(m.tag));
+            let is_hit = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, expected);
+            let hit_bb = self.alloc_block();
+            let next_bb = self.alloc_block();
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: std::mem::take(&mut cursor.cur_bb_params),
+                insts: std::mem::take(&mut cursor.insts),
+                term: Term::Branch {
+                    cond: is_hit,
+                    then_bb: hit_bb,
+                    then_args: vec![],
+                    else_bb: next_bb,
+                    else_args: vec![],
+                },
+            });
+            let mut hit_cursor = BlockCursor {
+                cur_bb_id: hit_bb,
+                cur_bb_params: vec![],
+                insts: vec![],
+                block_vals: saved_vals.clone(),
+            };
+            let payload =
+                self.read_option_payload(addr, None, &m.repr, payload_offset, &mut hit_cursor)?;
+            let text_ptr = match (kind, payload) {
+                (0, LoweredValue::Handle { ptr, .. }) => ptr,
+                (1, LoweredValue::Handle { ptr, .. }) => {
+                    let imp = self.imports.text_from_ascii();
+                    self.call_rt_import_val(&mut hit_cursor.insts, imp, &[ptr], Ty::Ptr)
+                }
+                (
+                    2,
+                    LoweredValue::Physical {
+                        addr: e_addr,
+                        layout:
+                            PhysicalLayout {
+                                kind: AggregateLayoutKind::Enum { def, variants, .. },
+                                ..
+                            },
+                        ..
+                    },
+                ) => {
+                    let LoweredValue::Handle { ptr, .. } = self.emit_fault_enum_message(
+                        e_addr,
+                        def,
+                        &variants,
+                        &mut hit_cursor,
+                        completed,
+                    )?
+                    else {
+                        return Err(refuse("place-projection-unknown-field", &self.name));
+                    };
+                    ptr
+                }
+                _ => return Err(refuse("place-projection-unknown-field", &self.name)),
+            };
+            completed.push(Block {
+                id: hit_cursor.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: hit_cursor.cur_bb_params,
+                insts: hit_cursor.insts,
+                term: Term::Jump {
+                    target: done_bb,
+                    args: vec![text_ptr],
+                },
+            });
+            cursor.cur_bb_id = next_bb;
+            cursor.cur_bb_params = vec![];
+            cursor.insts = vec![];
+        }
+        if !matched_any {
+            return Err(refuse("place-projection-unknown-field", &self.name));
+        }
+        let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
+        self.emit_message_trap_branch(
+            cursor,
+            completed,
+            always,
+            "unknown fault carrier",
+            TRAP_KIND_PROGRAM_LOGIC,
+            TrapKind::ProgramLogic,
+        );
+        let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: std::mem::take(&mut cursor.cur_bb_params),
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Jump {
+                target: done_bb,
+                args: vec![null_ptr],
+            },
+        });
+        cursor.cur_bb_id = done_bb;
+        cursor.cur_bb_params = vec![(join_val, Ty::Ptr)];
+        cursor.insts = vec![];
+        cursor.block_vals = saved_vals;
+        Ok(LoweredValue::Handle {
+            ptr: join_val,
+            kind: HandleKind::Text,
+        })
+    }
+
+    /// Compare two length-prefixed `HandleKind::Bytes` buffers for `==` / `!=` inline.
+    pub(crate) fn lower_bytes_eq(
+        &mut self,
+        op: radix_mir::MirBinOp,
+        lhs_ptr: ValId,
+        rhs_ptr: ValId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> ValId {
+        let len_l = self.load_i64(&mut cursor.insts, lhs_ptr);
+        let len_r = self.load_i64(&mut cursor.insts, rhs_ptr);
+        let same_len = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, len_l, len_r);
+
+        let idx_slot = self.alloc_layout_slot(8, 8);
+        let idx_addr = self.emit_stack_addr(&mut cursor.insts, idx_slot);
+        let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+        self.store_i64(&mut cursor.insts, idx_addr, zero);
+        let eq_slot = self.alloc_layout_slot(1, 1);
+        let eq_addr = self.emit_stack_addr(&mut cursor.insts, eq_slot);
+        let false_v = self.emit_const(&mut cursor.insts, Constant::I8(0));
+        let true_v = self.emit_const(&mut cursor.insts, Constant::I8(1));
+        cursor.insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr: eq_addr,
+                offset: 0,
+                val: same_len,
+                flags: MemFlags::natural(),
+            },
+        });
+
+        let head_bb = self.alloc_block();
+        let body_bb = self.alloc_block();
+        let mismatch_bb = self.alloc_block();
+        let step_bb = self.alloc_block();
+        let exit_bb = self.alloc_block();
+        let saved_vals = cursor.block_vals.clone();
+
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: std::mem::take(&mut cursor.cur_bb_params),
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Branch {
+                cond: same_len,
+                then_bb: head_bb,
+                then_args: vec![],
+                else_bb: exit_bb,
+                else_args: vec![],
+            },
+        });
+
+        cursor.cur_bb_id = head_bb;
+        cursor.block_vals = saved_vals.clone();
+        let cur_i = self.load_i64(&mut cursor.insts, idx_addr);
+        let more = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, cur_i, len_l);
+        completed.push(Block {
+            id: head_bb,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Branch {
+                cond: more,
+                then_bb: body_bb,
+                then_args: vec![],
+                else_bb: exit_bb,
+                else_args: vec![],
+            },
+        });
+
+        cursor.cur_bb_id = body_bb;
+        let bl = self.emit_load_byte_at(&mut cursor.insts, lhs_ptr, cur_i);
+        let br = self.emit_load_byte_at(&mut cursor.insts, rhs_ptr, cur_i);
+        let byte_eq = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, bl, br);
+        completed.push(Block {
+            id: body_bb,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Branch {
+                cond: byte_eq,
+                then_bb: step_bb,
+                then_args: vec![],
+                else_bb: mismatch_bb,
+                else_args: vec![],
+            },
+        });
+
+        cursor.cur_bb_id = mismatch_bb;
+        cursor.insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr: eq_addr,
+                offset: 0,
+                val: false_v,
+                flags: MemFlags::natural(),
+            },
+        });
+        completed.push(Block {
+            id: mismatch_bb,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Jump {
+                target: exit_bb,
+                args: vec![],
+            },
+        });
+
+        cursor.cur_bb_id = step_bb;
+        let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
+        let next_i = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: cur_i,
+                rhs: one,
+            },
+        );
+        self.store_i64(&mut cursor.insts, idx_addr, next_i);
+        completed.push(Block {
+            id: step_bb,
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Jump {
+                target: head_bb,
+                args: vec![],
+            },
+        });
+
+        cursor.cur_bb_id = exit_bb;
+        cursor.block_vals = saved_vals;
+        let res = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(res, Ty::I8)],
+            op: Op::Load {
+                addr: eq_addr,
+                offset: 0,
+                ty: Ty::I8,
+                flags: MemFlags::natural(),
+            },
+        });
+        if matches!(op, radix_mir::MirBinOp::NotEq) {
+            self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, res, true_v)
+        } else {
+            res
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1785,3 +1785,517 @@ fn write_resolved_place_coerces_ascii_to_text_slot() {
     assert!(matches!(out, Outcome::Returned(ref v) if v.len() == 1));
     assert_eq!(host.text_from_ascii_calls, 1);
 }
+
+#[derive(Default)]
+struct Wave10CHost {
+    map_new_kinds: Vec<(i32, i32)>,
+    map_key_descs: Vec<Vec<u8>>,
+    inf_ints: Vec<i64>,
+    map_entries: BTreeMap<i64, i64>,
+    arrays: BTreeMap<u64, Vec<i64>>,
+    range_calls: Vec<(i32, i64, i64)>,
+    last_text: Option<String>,
+    next_id: u64,
+}
+
+impl Wave10CHost {
+    fn alloc_id(&mut self, mem: &mut OracleMemory) -> u64 {
+        self.next_id += 1;
+        let id = self.next_id;
+        let ptr = mem.alloc_bytes(8, 8);
+        mem.write(ptr, &id.to_le_bytes()).unwrap();
+        ptr
+    }
+
+    fn handle_id(mem: &OracleMemory, ptr: u64) -> u64 {
+        let raw: [u8; 8] = mem.read(ptr, 8).unwrap().try_into().unwrap();
+        u64::from_le_bytes(raw)
+    }
+
+    fn read_rt_text(mem: &OracleMemory, ptr: u64) -> String {
+        let len_raw: [u8; 8] = mem.read(ptr, 8).unwrap().try_into().unwrap();
+        let len = u64::from_le_bytes(len_raw) as usize;
+        let bytes = mem.read(ptr + 8, len).unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+}
+
+impl RuntimeHost for Wave10CHost {
+    fn call_import(
+        &mut self,
+        import: &Import,
+        args: &[Scalar],
+        mem: &mut OracleMemory,
+    ) -> Result<Option<Scalar>, TrapKind> {
+        match import.name.as_str() {
+            radix_abi::SYMBOL_MAP_NEW => {
+                self.map_new_kinds.push((s_i32(args[1]), s_i32(args[2])));
+                Ok(Some(Scalar::Ptr(self.alloc_id(mem))))
+            }
+            radix_abi::SYMBOL_MAP_SET_KEY_DESC => {
+                let bytes = mem
+                    .read(s_ptr(args[2]), 4)
+                    .map_err(|_| TrapKind::ProgramLogic)?
+                    .to_vec();
+                self.map_key_descs.push(bytes);
+                Ok(Some(Scalar::Ptr(s_ptr(args[1]))))
+            }
+            radix_abi::SYMBOL_INF_INT => {
+                let n = s_i64(args[1]);
+                self.inf_ints.push(n);
+                Ok(Some(Scalar::Ptr(0x9000 + (n as u64))))
+            }
+            radix_abi::SYMBOL_MAP_PUT => {
+                self.map_entries.insert(s_i64(args[2]), s_i64(args[3]));
+                Ok(Some(Scalar::Ptr(s_ptr(args[1]))))
+            }
+            radix_abi::SYMBOL_MAP_GET => {
+                let k = s_i64(args[2]);
+                let val = *self.map_entries.get(&k).unwrap_or(&0);
+                if val > 0
+                    && let Ok(raw) = mem.read(val as u64, 8)
+                {
+                    let len = u64::from_le_bytes(raw.try_into().unwrap()) as usize;
+                    if len < 256 && mem.read(val as u64 + 8, len).is_ok() {
+                        self.last_text = Some(Self::read_rt_text(mem, val as u64));
+                    }
+                }
+                Ok(Some(Scalar::I64(val)))
+            }
+            SYMBOL_ARRAY_NEW => {
+                let ptr = self.alloc_id(mem);
+                let id = Self::handle_id(mem, ptr);
+                self.arrays.insert(id, Vec::new());
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            SYMBOL_ARRAY_PUSH => {
+                let ptr = s_ptr(args[1]);
+                let id = Self::handle_id(mem, ptr);
+                self.arrays.get_mut(&id).unwrap().push(s_i64(args[2]));
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            SYMBOL_ARRAY_LENGTH => {
+                let id = Self::handle_id(mem, s_ptr(args[1]));
+                Ok(Some(Scalar::I64(self.arrays[&id].len() as i64)))
+            }
+            SYMBOL_ARRAY_GET => {
+                let id = Self::handle_id(mem, s_ptr(args[1]));
+                let idx = s_i64(args[2]) as usize;
+                Ok(Some(Scalar::I64(self.arrays[&id][idx])))
+            }
+            radix_abi::SYMBOL_ARRAY_RANGE => {
+                let src_id = Self::handle_id(mem, s_ptr(args[1]));
+                let mode = s_i32(args[2]);
+                let a = s_i64(args[3]);
+                let b = s_i64(args[4]);
+                self.range_calls.push((mode, a, b));
+                let items = &self.arrays[&src_id];
+                let sliced = if mode == radix_abi::ARRAY_RANGE_SLICE as i32 {
+                    items[a as usize..b as usize].to_vec()
+                } else if mode == radix_abi::ARRAY_RANGE_TAKE as i32 {
+                    items.iter().copied().take(a as usize).collect()
+                } else if mode == radix_abi::ARRAY_RANGE_TAKE_LAST as i32 {
+                    let n = a as usize;
+                    items[items.len().saturating_sub(n)..].to_vec()
+                } else {
+                    items[a as usize..].to_vec()
+                };
+                let dst_ptr = self.alloc_id(mem);
+                let dst_id = Self::handle_id(mem, dst_ptr);
+                self.arrays.insert(dst_id, sliced);
+                Ok(Some(Scalar::Ptr(dst_ptr)))
+            }
+            SYMBOL_TEXT_EQ => {
+                let a = Self::read_rt_text(mem, s_ptr(args[1]));
+                let b = Self::read_rt_text(mem, s_ptr(args[2]));
+                Ok(Some(Scalar::I8(i8::from(a == b))))
+            }
+            SYMBOL_TRAP => Err(TrapKind::ProgramLogic),
+            other => panic!("unexpected Wave10CHost import: {other}"),
+        }
+    }
+}
+
+fn lower_decode_run_wave10c(
+    prog: MirProgram,
+    ctx: MirValidationContext<'_>,
+    args: &[Scalar],
+    host: &mut Wave10CHost,
+) -> (Program, Outcome) {
+    let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+    let lir = lower_program(&validated).expect("LIR lowering succeeds");
+    let enc = sexp::encode(&lir).to_string_pretty();
+    let dec = sexp::decode(&enc).expect("LIR decode");
+    assert_eq!(enc, sexp::encode(&dec).to_string_pretty());
+    let checked = validate(&dec).expect("decoded LIR validates");
+    let mut full_args = Vec::with_capacity(args.len() + 1);
+    full_args.push(Scalar::Ptr(0));
+    full_args.extend_from_slice(args);
+    let out = run(&checked, FuncId(0), &full_args, host).expect("oracle run");
+    (lir, out)
+}
+
+#[test]
+fn map_inf_key_index_and_construct_promote_bounded_i64_to_inf_handle() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let five_sym = interner.intern("five");
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let inf_t = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::Inf,
+    )));
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let map_t =
+        MirType::semantic(types.intern(Type::Map(inf_t.semantic_id(), text_t.semantic_id())));
+
+    // 1. Indexing: m[5] = "five"; return m[5]
+    let idx_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![local(0, map_t), local(1, i64_t), local(2, text_t)],
+            text_t,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Map,
+                                ty: map_t,
+                                fields: MirAggregateFields::Keyed(vec![]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(5))),
+                        i64_t,
+                    ),
+                    assign(
+                        MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![radix_mir::MirProjection::Index(MirOperand::Place(
+                                MirPlace::local(MirLocalId(1)),
+                            ))],
+                        },
+                        1,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::String(five_sym))),
+                        text_t,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(2)),
+                        2,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![radix_mir::MirProjection::Index(MirOperand::Place(
+                                MirPlace::local(MirLocalId(1)),
+                            ))],
+                        })),
+                        text_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let mut host = Wave10CHost::default();
+    let (_, out) = lower_decode_run_wave10c(idx_prog, ctx, &[], &mut host);
+    assert!(matches!(out, Outcome::Returned(ref v) if v.len() == 1));
+    assert_eq!(
+        host.map_new_kinds,
+        vec![(
+            radix_abi::VALUE_KIND_MAGNUS as i32,
+            radix_abi::VALUE_KIND_TEXT as i32
+        )]
+    );
+    assert_eq!(host.inf_ints, vec![5, 5]);
+    assert!(host.map_key_descs.iter().all(|d| d == &5u32.to_le_bytes()));
+    assert!(host.map_entries.contains_key(&(0x9005_i64)));
+    assert_eq!(host.last_text.as_deref(), Some("five"));
+
+    // 2. Map literal construct with `inf` key promoted from bounded `i64`:
+    let lit_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![local(0, map_t)],
+            map_t,
+            vec![blk(
+                0,
+                vec![MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(0)),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Map,
+                            ty: map_t,
+                            fields: MirAggregateFields::Keyed(vec![
+                                radix_mir::MirKeyValueOperand {
+                                    key: MirOperand::Constant(MirConstant::Int(5)),
+                                    value: MirOperand::Constant(MirConstant::String(five_sym)),
+                                },
+                            ]),
+                        },
+                    },
+                    span: span(),
+                }],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut ctx2 = MirValidationContext::new(&types);
+    ctx2.interner = MirInterner::Borrowed(&interner);
+    let mut host2 = Wave10CHost::default();
+    let (_, out2) = lower_decode_run_wave10c(lit_prog, ctx2, &[], &mut host2);
+    assert!(matches!(out2, Outcome::Returned(ref v) if v.len() == 1));
+    assert_eq!(host2.inf_ints, vec![5]);
+    assert_eq!(host2.map_key_descs, vec![5u32.to_le_bytes().to_vec()]);
+    assert!(host2.map_entries.contains_key(&(0x9005_i64)));
+}
+
+#[test]
+fn direct_fault_enum_nuntius_projection_returns_carrier_text() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let nuntius_sym = interner.intern("nuntius");
+    let fault_def = DefId(9001);
+    let neg_def = DefId(9002);
+    let oob_def = DefId(9003);
+    let fault_t = MirType::semantic(types.intern(Type::Enum(fault_def)));
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let expected =
+        radix_runtime_contract::trap::Trap::carrier_text("IndexFault", "NegativeIndex", "", "")
+            .unwrap();
+    let expected_sym = interner.intern(&expected);
+
+    let prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![local(0, fault_t), local(1, text_t), local(2, bool_t)],
+            bool_t,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::EnumVariant(neg_def),
+                                ty: fault_t,
+                                fields: MirAggregateFields::Named(vec![]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![radix_mir::MirProjection::Field(nuntius_sym)],
+                        })),
+                        text_t,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(2)),
+                        1,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Eq,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            rhs: MirOperand::Constant(MirConstant::String(expected_sym)),
+                        },
+                        bool_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.enum_variants.insert(fault_def, vec![neg_def, oob_def]);
+    ctx.variant_parents.insert(neg_def, fault_def);
+    ctx.variant_parents.insert(oob_def, fault_def);
+    ctx.variant_field_order.insert(neg_def, vec![]);
+    ctx.variant_field_order.insert(oob_def, vec![]);
+    ctx.variant_fields.insert(neg_def, Default::default());
+    ctx.variant_fields.insert(oob_def, Default::default());
+    ctx.display_names.insert(fault_def, "IndexFault".to_owned());
+    ctx.display_names
+        .insert(neg_def, "IndexFault.NegativeIndex".to_owned());
+    ctx.display_names
+        .insert(oob_def, "IndexFault.ListWindowOutOfBounds".to_owned());
+
+    let mut host = Wave10CHost::default();
+    let (_, out) = lower_decode_run_wave10c(prog, ctx, &[], &mut host);
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I8(1)]));
+}
+
+#[test]
+fn map_dot_key_lookup_reads_string_key_via_map_get() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let anything_sym = interner.intern("anything");
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let map_t =
+        MirType::semantic(types.intern(Type::Map(text_t.semantic_id(), i64_t.semantic_id())));
+
+    let prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, map_t, MirParamMode::Owned)],
+            vec![local(0, map_t)],
+            i64_t,
+            vec![blk(
+                0,
+                vec![],
+                ret(MirOperand::Place(MirPlace {
+                    base: radix_mir::MirPlaceBase::Local(MirLocalId(0)),
+                    projections: vec![radix_mir::MirProjection::Field(anything_sym)],
+                })),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+    let lir = lower_program(&validated).expect("map dot-key lookup should lower");
+    let sexp_text = sexp::encode(&lir).to_string_pretty();
+    assert!(
+        sexp_text.contains(radix_abi::SYMBOL_MAP_GET),
+        "expected map_get import for dot-key lookup"
+    );
+    assert!(
+        lir.data.iter().any(|d| d.bytes.ends_with(b"anything")),
+        "expected interned text key `anything` in LIR data"
+    );
+}
+
+#[test]
+fn bounded_array_slice_and_bytes_eq_execute_via_oracle() {
+    let mut types = TypeTable::new();
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let cap4 = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let barr_t = MirType::semantic(types.intern(Type::BoundedArray {
+        element: i64_t.semantic_id(),
+        capacity: cap4,
+    }));
+    let list_t = MirType::semantic(types.intern(Type::Array(i64_t.semantic_id())));
+
+    let slice_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![local(0, barr_t), local(1, list_t)],
+            list_t,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Array,
+                                ty: barr_t,
+                                fields: MirAggregateFields::Ordered(
+                                    [10_i64, 20, 30, 40]
+                                        .into_iter()
+                                        .map(|n| {
+                                            MirAggregateItem::Operand(MirOperand::Constant(
+                                                MirConstant::Int(n),
+                                            ))
+                                        })
+                                        .collect(),
+                                ),
+                            },
+                        },
+                        span: span(),
+                    },
+                    coll_stmt(
+                        Some(MirPlace::local(MirLocalId(1))),
+                        MirCollectionOp::Slice,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Constant(MirConstant::Int(1)),
+                            MirOperand::Constant(MirConstant::Int(3)),
+                        ],
+                        list_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut host = Wave10CHost::default();
+    let (_, out) = lower_decode_run_wave10c(
+        slice_prog,
+        MirValidationContext::new(&types),
+        &[],
+        &mut host,
+    );
+    let Outcome::Returned(vals) = out else {
+        panic!("expected return, got {out:?}");
+    };
+    let Scalar::Ptr(out_ptr) = vals[0] else {
+        panic!("expected ptr, got {:?}", vals[0]);
+    };
+    assert_eq!(host.arrays[&host.next_id], vec![20, 30]);
+    assert!(out_ptr != 0);
+    assert_eq!(
+        host.range_calls,
+        vec![(radix_abi::ARRAY_RANGE_SLICE as i32, 1, 3)]
+    );
+
+    // HandleKind::Bytes equality (`==` and `!=`)
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    for (a, b, op, want) in [
+        (b"ab".to_vec(), b"ab".to_vec(), MirBinOp::Eq, 1_i8),
+        (b"ab".to_vec(), b"ac".to_vec(), MirBinOp::Eq, 0_i8),
+        (b"ab".to_vec(), b"abc".to_vec(), MirBinOp::Eq, 0_i8),
+        (b"ab".to_vec(), b"ab".to_vec(), MirBinOp::NotEq, 0_i8),
+        (b"ab".to_vec(), b"ac".to_vec(), MirBinOp::NotEq, 1_i8),
+    ] {
+        let prog = MirProgram {
+            functions: vec![simple_fn(
+                0,
+                vec![],
+                vec![local(0, bool_t)],
+                bool_t,
+                vec![blk(
+                    0,
+                    vec![assign(
+                        MirPlace::local(MirLocalId(0)),
+                        0,
+                        MirValueKind::Binary {
+                            op,
+                            lhs: MirOperand::Constant(MirConstant::Bytes(a)),
+                            rhs: MirOperand::Constant(MirConstant::Bytes(b)),
+                        },
+                        bool_t,
+                    )],
+                    ret(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                )],
+            )],
+            ..MirProgram::default()
+        };
+        let mut h = Wave10CHost::default();
+        let (_, res) =
+            lower_decode_run_wave10c(prog, MirValidationContext::new(&types), &[], &mut h);
+        assert_eq!(res, Outcome::Returned(vec![Scalar::I8(want)]));
+    }
+}
