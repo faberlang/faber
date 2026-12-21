@@ -420,6 +420,7 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
 
     if dst_ty ≡ "f32" and ["f16", "bf16", "f32", "f64", "float", "d64"].contains(src_ty) then return "_f32(float(§))"(emit_expr(mut em, source))
 
+    # Exact IEEE 754 f64 round-to-nearest-even overflow halfway to ±inf is 2^1024 - 2^970.
     if ["f64", "float"].contains(dst_ty) and src_ty ≡ "int" then return "(lambda _n: (math.inf if _n > 0 else -math.inf) if abs(_n) >= ((1 << 1024) - (1 << 970)) else float(_n))(§)"(emit_expr(mut em, source))
 
     if ["f64", "float"].contains(dst_ty) and ["f16", "bf16", "f32", "f64", "float", "d64"].contains(src_ty) then return "float(§)"(emit_expr(mut em, source))
@@ -442,6 +443,7 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
     }
 
     if dst_ty ≡ "d64" and src_ty ≡ "int" {
+        # d64 is a signed 64-bit carrier scaled by 10^8; omit ERR017 when ctx is empty so string catch arms match.
         if ctx ≡ "" then return "(lambda _n: Decimal(_n) if -(1 << 63) <= _n * 100000000 < (1 << 63) else (_ for _ in ()).throw(_Failure('text to integer conversion out of range', 65)))(§)"(emit_expr(mut em, source))
 
         return "_decimal_store(Decimal(§), §)"(emit_expr(mut em, source), state.literal(ctx))
@@ -2224,7 +2226,8 @@ fn reduction_expr(mut state.Emitter em, int expr_node, int type_atom, list<int> 
             return "(lambda _t: (lambda _idx: None if _idx is None else (§))(§))(§)"(coord_exprs.join(", "), raw_idx, src)
         }
 
-        return "(lambda _t: §)(§)"(expr_methods.reduction_op_expr(op, res_ty, "[§ §]"(body, loop_clause), expr_values.elem_bit_width(em, type_atom), expr_values.elem_is_signed(em, type_atom), expr_values.elem_bit_width(em, type_atom) ≻ 0), src)
+        let _ acc_bits ← when em.tag(em.type_node(type_atom)) ≡ "primitive" then 0 else expr_values.elem_bit_width(em, type_atom)
+        return "(lambda _t: §)(§)"(expr_methods.reduction_op_expr(op, res_ty, "[§ §]"(body, loop_clause), acc_bits, expr_values.elem_is_signed(em, type_atom), expr_values.elem_bit_width(em, type_atom) ≻ 0), src)
     }
 
     if coord_nodes.length() ≢ 1 then throw "unsupported multi-clause reduction"
@@ -2323,7 +2326,8 @@ fn reduction_expr(mut state.Emitter em, int expr_node, int type_atom, list<int> 
             throw "unsupported count reduction body"
         }
 
-        return expr_methods.reduction_op_expr(op, res_ty, vals_expr, expr_values.elem_bit_width(em, type_atom), expr_values.elem_is_signed(em, type_atom), expr_values.elem_bit_width(em, type_atom) ≻ 0)
+        let _ acc_bits ← when em.tag(em.type_node(type_atom)) ≡ "primitive" then 0 else expr_values.elem_bit_width(em, type_atom)
+        return expr_methods.reduction_op_expr(op, res_ty, vals_expr, acc_bits, expr_values.elem_is_signed(em, type_atom), expr_values.elem_bit_width(em, type_atom) ≻ 0)
     }
 
     mut string filter_expr ← ""
@@ -2366,7 +2370,8 @@ fn reduction_expr(mut state.Emitter em, int expr_node, int type_atom, list<int> 
         throw "unsupported count reduction body"
     }
 
-    return expr_methods.reduction_op_expr(op, res_ty, "[§ §]"(body, loop_clause), expr_values.elem_bit_width(em, type_atom), expr_values.elem_is_signed(em, type_atom), expr_values.elem_bit_width(em, type_atom) ≻ 0)
+    let _ acc_bits ← when em.tag(em.type_node(type_atom)) ≡ "primitive" then 0 else expr_values.elem_bit_width(em, type_atom)
+    return expr_methods.reduction_op_expr(op, res_ty, "[§ §]"(body, loop_clause), acc_bits, expr_values.elem_is_signed(em, type_atom), expr_values.elem_bit_width(em, type_atom) ≻ 0)
 }
 
 fn carried_block_expr(mut state.Emitter em, int block_node) → string ⇥ string {
@@ -3569,7 +3574,8 @@ fn method_call(mut state.Emitter em, int result_type, list<int> parts) → strin
 
                 let _ el_node ← em.type_node(list_type[1])
                 let _ check_bounds ← em.tag(el_node) ≡ "modular-word"
-                return expr_methods.reduction_op_expr("sum", el_ty, base, expr_values.elem_bit_width(em, list_type[1]), expr_values.elem_is_signed(em, list_type[1]), check_bounds)
+                let _ acc_bits ← when em.tag(em.type_node(result_type)) ≡ "primitive" then 0 else expr_values.elem_bit_width(em, result_type)
+                return expr_methods.reduction_op_expr("sum", el_ty, base, acc_bits, expr_values.elem_is_signed(em, result_type), check_bounds)
             }
 
             throw "unsupported sum"

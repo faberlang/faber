@@ -73,31 +73,43 @@ fn regex_compile_expr(string pat_expr, string flag_expr) → string ⇥ string {
         if s is not None:
             out.append(_esc_cc(s) if s == p else f'{_esc_cc(s)}-{_esc_cc(p)}')
         return ''.join(out)
+    def _pred_for(key):
+        if key == 'w':
+            return lambda cp: (c := unicodedata.category(chr(cp)))[0] in ('L', 'M') or c in ('Nd', 'Nl', 'Pc') or cp in (0x200C, 0x200D)
+        if key == 'd':
+            return lambda cp: unicodedata.category(chr(cp)) == 'Nd'
+        if key == 's':
+            return lambda cp: unicodedata.category(chr(cp)) == 'Zs' or cp in (9, 10, 11, 12, 13, 0x85, 0x2028, 0x2029)
+        if key == 'Alphabetic':
+            return lambda cp: (c := unicodedata.category(chr(cp)))[0] == 'L' or c == 'Nl'
+        if len(key) == 1 and key in 'LMNPSZC':
+            return lambda cp: unicodedata.category(chr(cp))[0] == key
+        if len(key) == 2 and key[0] in 'LMNPSZC':
+            return lambda cp: unicodedata.category(chr(cp)) == key
+        up = key.upper()
+        def _is_script(cp):
+            nm = unicodedata.name(chr(cp), '')
+            return nm.startswith(up + ' ') or (' ' + up + ' ') in nm
+        return _is_script
     def _cls(key):
         if key in _CACHE:
             return _CACHE[key]
-        if key == 'w':
-            r = _build_ranges(lambda cp: (c := unicodedata.category(chr(cp)))[0] in ('L', 'M') or c in ('Nd', 'Nl', 'Pc') or cp in (0x200C, 0x200D))
-        elif key == 'd':
-            r = _build_ranges(lambda cp: unicodedata.category(chr(cp)) == 'Nd')
-        elif key == 's':
-            r = _build_ranges(lambda cp: unicodedata.category(chr(cp)) == 'Zs' or cp in (9, 10, 11, 12, 13, 0x85, 0x2028, 0x2029))
-        elif key == 'Alphabetic':
-            r = _build_ranges(lambda cp: (c := unicodedata.category(chr(cp)))[0] == 'L' or c == 'Nl')
-        elif len(key) in (1, 2) and key[0] in 'LMNPSZC':
-            if len(key) == 1:
-                r = _build_ranges(lambda cp: unicodedata.category(chr(cp))[0] == key)
-            else:
-                r = _build_ranges(lambda cp: unicodedata.category(chr(cp)) == key)
+        if key in ('W', 'D', 'S'):
+            pred = _pred_for(key.lower())
+            r = _build_ranges(lambda cp: not pred(cp))
         else:
-            up = key.upper()
-            def _is_script(cp):
-                nm = unicodedata.name(chr(cp), '')
-                return nm.startswith(up + ' ') or (' ' + up + ' ') in nm
-            r = _build_ranges(_is_script)
+            r = _build_ranges(_pred_for(key))
             if not r:
                 return None
         _CACHE[key] = r
+        return r
+    def _cls_neg(key):
+        ck = '!' + key
+        if ck in _CACHE:
+            return _CACHE[ck]
+        pred = _pred_for(key)
+        r = _build_ranges(lambda cp: not pred(cp))
+        _CACHE[ck] = r
         return r
     def _fail(kind, msg):
         raise _Failure(f'{kind}: {msg}', 65, 'ERR016')
@@ -115,16 +127,18 @@ fn regex_compile_expr(string pat_expr, string flag_expr) → string ⇥ string {
         if name in ('Greek', 'Latin', 'Cyrillic', 'Arabic', 'Hebrew', 'Han', 'Hiragana', 'Katakana', 'Hangul', 'Devanagari', 'Common', 'Inherited'):
             return True
         return False
-    def _prop_ranges(name):
+    def _prop_key(name):
         if name == 'Lowercase':
-            return _cls('Ll')
+            return 'Ll'
         if name == 'Uppercase':
-            return _cls('Lu')
+            return 'Lu'
         if name == 'White_Space':
-            return _cls('s')
-        return _cls(name)
-    def _neg_ranges(pos):
-        return None
+            return 's'
+        return name
+    def _prop_ranges(name):
+        return _cls(_prop_key(name))
+    def _prop_ranges_neg(name):
+        return _cls_neg(_prop_key(name))
     def _compile_rx(pat, fl):
         def _parse_hex_brace(p, i):
             j = p.find('}', i)
@@ -221,23 +235,10 @@ fn regex_compile_expr(string pat_expr, string flag_expr) → string ⇥ string {
                     if i >= n:
                         _fail('syntax', 'trailing backslash')
                     e = p[i]
-                    if e in 'wds':
+                    if e in 'wdsWDS':
                         if has_dash:
                             _fail('syntax', 'invalid range')
                         parts.append(_cls(e))
-                        prev_ch = None
-                        i += 1
-                        continue
-                    if e in 'WDS':
-                        if has_dash:
-                            _fail('syntax', 'invalid range')
-                        base = _cls(e.lower())
-                        # Negated shorthand inside class: special common case [^\W\d]
-                        if neg and e == 'W':
-                            # Build exact set complement of everything in class later
-                            parts.append('\x00NEG_' + e + '\x00')
-                        else:
-                            parts.append('\\' + e)
                         prev_ch = None
                         i += 1
                         continue
@@ -247,14 +248,7 @@ fn regex_compile_expr(string pat_expr, string flag_expr) → string ⇥ string {
                         pname, i = _read_prop(p, i + 1)
                         if not _valid_prop(pname):
                             _fail('syntax', 'unknown unicode property')
-                        rg = _prop_ranges(pname)
-                        if e == 'p':
-                            parts.append(rg)
-                        else:
-                            if neg:
-                                parts.append('\x00NEG_P:' + pname + '\x00')
-                            else:
-                                _fail('syntax', 'negated property inside class')
+                        parts.append(_prop_ranges(pname) if e == 'p' else _prop_ranges_neg(pname))
                         prev_ch = None
                         continue
                     if e == 'x':
@@ -331,15 +325,6 @@ fn regex_compile_expr(string pat_expr, string flag_expr) → string ⇥ string {
                     prev_ch = val
                 i += 1
             _fail('syntax', 'unclosed character class')
-        def _resolve_neg_cc(expr):
-            # Handle [^\W\d] and similar negated shorthand combinations cleanly
-            if '\x00NEG_W\x00' in expr and expr.startswith('[^') and expr.endswith(']'):
-                inner = expr[2:-1]
-                # De Morgan: ^(^W | X) = W & ^X
-                if inner == '\x00NEG_W\x00' + _cls('d'):
-                    # W minus d = letters, marks, Nl, Pc, ZWJ, ZWNJ
-                    return '[' + _build_ranges(lambda cp: (c := unicodedata.category(chr(cp)))[0] in ('L', 'M') or c in ('Nl', 'Pc') or cp in (0x200C, 0x200D)) + ']'
-            return expr
         def _check_quant(p, i, has_atom, prev_was_quant):
             if not has_atom:
                 _fail('syntax', 'nothing to repeat')
@@ -440,7 +425,7 @@ fn regex_compile_expr(string pat_expr, string flag_expr) → string ⇥ string {
                         continue
                 if c == '[':
                     cc, i = _translate_cc(p, i + 1, cur)
-                    out.append(_resolve_neg_cc(cc))
+                    out.append(cc)
                     has_atom = True
                     prev_quant = False
                     continue

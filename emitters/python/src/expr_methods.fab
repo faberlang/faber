@@ -148,6 +148,16 @@ fn float_method(string operation, string base, list<string> args) → string ⇥
     throw "unsupported float method " + operation
 }
 
+fn int_bounds_reduce_expr(string op_sym, string init_val, string items_expr, int bits, bool is_signed) → string {
+    if bits ≻ 0 {
+        if is_signed then return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << §) <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a § _b), §, §)"(bits - 1, bits - 1, op_sym, items_expr, init_val)
+
+        return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if 0 <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a § _b), §, §)"(bits, op_sym, items_expr, init_val)
+    }
+
+    return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << 63) <= _p < (1 << 64) else _trap('integer overflow', 70, 'ERR033'))(_a § _b), §, §)"(op_sym, items_expr, init_val)
+}
+
 @ public
 fn reduction_op_expr(string op, string res_ty, string items_expr, int bits coalesce 64, bool is_signed coalesce true, bool check_int_bounds coalesce false) → string {
     if op ≡ "argmax" or op ≡ "argmaxima" {
@@ -165,15 +175,7 @@ fn reduction_op_expr(string op, string res_ty, string items_expr, int bits coale
 
         if res_ty ≡ "f32" then return "__import__('functools').reduce(lambda _a, _b: _f32(_a + _b), §, _f32(0.0))"(items_expr)
 
-        if res_ty ≡ "int" and check_int_bounds {
-            if bits ≻ 64 {
-                if is_signed then return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << §) <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a + _b), §, 0)"(bits - 1, bits - 1, items_expr)
-
-                return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if 0 <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a + _b), §, 0)"(bits, items_expr)
-            }
-
-            return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << 63) <= _p < (1 << 64) else _trap('integer overflow', 70, 'ERR033'))(_a + _b), §, 0)"(items_expr)
-        }
+        if res_ty ≡ "int" and check_int_bounds then return int_bounds_reduce_expr("+", "0", items_expr, bits, is_signed)
 
         return "sum(§)"(items_expr)
     }
@@ -185,15 +187,7 @@ fn reduction_op_expr(string op, string res_ty, string items_expr, int bits coale
 
         if res_ty ≡ "f32" then return "__import__('functools').reduce(lambda _a, _b: _f32(_a * _b), §, _f32(1.0))"(items_expr)
 
-        if res_ty ≡ "int" {
-            if bits ≻ 64 {
-                if is_signed then return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << §) <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a * _b), §, 1)"(bits - 1, bits - 1, items_expr)
-
-                return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if 0 <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a * _b), §, 1)"(bits, items_expr)
-            }
-
-            return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << 63) <= _p < (1 << 64) else _trap('integer overflow', 70, 'ERR033'))(_a * _b), §, 1)"(items_expr)
-        }
+        if res_ty ≡ "int" then return int_bounds_reduce_expr("*", "1", items_expr, bits, is_signed)
 
         return "math.prod(§)"(items_expr)
     }
