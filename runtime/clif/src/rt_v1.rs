@@ -45,9 +45,9 @@ use crate::values::{
     is_float_tag,
 };
 use crate::{
-    __faber_clif_v1_main, __faber_clif_v1_text_from_bool, __faber_clif_v1_text_from_f64,
-    __faber_clif_v1_trap_float_store, __faber_clif_v1_trap_store, __faber_clif_v1_trap_store_wide,
-    Incipit, emit, flush,
+    __faber_clif_v1_main, __faber_clif_v1_set_display_tokens, __faber_clif_v1_text_from_bool,
+    __faber_clif_v1_text_from_f64, __faber_clif_v1_trap_float_store, __faber_clif_v1_trap_store,
+    __faber_clif_v1_trap_store_wide, Incipit, emit, flush,
 };
 
 // Mirrors `radix_abi::TRAP_KIND_*` (runtime crates cannot depend on `radix-abi`),
@@ -219,6 +219,40 @@ pub unsafe extern "C" fn __faber_rt_v1_main(
     incipit: Incipit,
 ) -> i32 {
     unsafe { __faber_clif_v1_main(argument_count, argument_values, incipit) }
+}
+
+/// Install the entry's localized display tokens (`true`, `false`, `none`, `tuple`)
+/// on the executing arena via [`__faber_clif_v1_set_display_tokens`].
+///
+/// # Safety
+///
+/// Each `(pointer, length)` pair addresses `length` readable UTF-8 bytes (or `pointer`
+/// is null when `length == 0`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_set_display_tokens(
+    arena: *const Arena,
+    true_pointer: *const u8,
+    true_length: i64,
+    false_pointer: *const u8,
+    false_length: i64,
+    none_pointer: *const u8,
+    none_length: i64,
+    tuple_pointer: *const u8,
+    tuple_length: i64,
+) {
+    unsafe {
+        __faber_clif_v1_set_display_tokens(
+            arena,
+            true_pointer,
+            true_length,
+            false_pointer,
+            false_length,
+            none_pointer,
+            none_length,
+            tuple_pointer,
+            tuple_length,
+        );
+    }
 }
 
 /// Report a `faber-rt-v1` trap with a text handle and exit with its sysexits class.

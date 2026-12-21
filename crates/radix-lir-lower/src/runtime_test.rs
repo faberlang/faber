@@ -1777,3 +1777,250 @@ fn disambiguates_duplicate_module_local_names_and_suffix_collisions() {
         .expect("synthetic main entry");
     assert_eq!(main_entry.name, "main");
 }
+
+#[test]
+fn assert_preserves_custom_message_and_default_text() {
+    let types = TypeTable::new();
+    let void = MirType::semantic(types.primitive(Primitive::Void));
+    let mut interner = Interner::new();
+    let custom_msg = interner.intern("custom assert failure");
+
+    let mut mk_assert_fn = |id: u32, args: Vec<MirOperand>| MirFunction {
+        id: MirFunctionId(id),
+        source: Some(DefId(700 + id)),
+        name: Some(interner.intern(&format!("assert_fn_{id}"))),
+        params: vec![],
+        return_ty: void,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            span: span(),
+            statements: vec![MirStatement {
+                span: span(),
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Assert,
+                        args,
+                        return_ty: void,
+                    },
+                },
+            }],
+            terminator: MirTerminator {
+                span: span(),
+                kind: MirTerminatorKind::Return(None),
+            },
+        }],
+    };
+
+    let program = MirProgram {
+        functions: vec![
+            mk_assert_fn(0, vec![MirOperand::Constant(MirConstant::Bool(false))]),
+            mk_assert_fn(
+                1,
+                vec![
+                    MirOperand::Constant(MirConstant::Bool(false)),
+                    MirOperand::Constant(MirConstant::String(custom_msg)),
+                ],
+            ),
+        ],
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let mir = ValidatedMir::new(program, ctx).expect("valid assert MIR");
+    let lir = lower_program_with_config(&mir, LowerConfig::canonical()).expect("lower assert");
+    let checked = validate(&lir).expect("validate assert LIR");
+
+    assert!(lir.imports.iter().any(|imp| imp.name == SYMBOL_TRAP));
+
+    for (fn_idx, expected_msg) in [(0u32, "assertion failed"), (1u32, "custom assert failure")] {
+        let mut host = ConsoleTrapHost {
+            thread_arena: true,
+            ..ConsoleTrapHost::default()
+        };
+        let outcome = run(&checked, FuncId(fn_idx), &[Scalar::Ptr(0)], &mut host).expect("oracle");
+        assert!(matches!(outcome, Outcome::Trapped { .. }), "{outcome:?}");
+        assert_eq!(host.traps, vec![(expected_msg.to_owned(), TRAP_KIND_ABORT)]);
+    }
+}
+
+#[test]
+fn entry_prologue_emits_display_tokens_and_cli_help() {
+    let types = TypeTable::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let interner = Interner::new();
+    let main_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        return_ty: int,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            span: span(),
+            statements: vec![],
+            terminator: MirTerminator {
+                span: span(),
+                kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(42)))),
+            },
+        }],
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.display_tokens.assign(
+        MirFunctionId(0),
+        &radix_runtime_contract::display_tokens::DisplayTokens::latin(),
+    );
+    let mir = ValidatedMir::new(
+        MirProgram {
+            functions: vec![main_fn],
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+    let lir = crate::lower_program_with_options(
+        &mir,
+        crate::LowerOptions {
+            config: LowerConfig::canonical(),
+            cli_help: Some("Usage: demo [OPTIONS]"),
+            prune_unreachable: true,
+        },
+    )
+    .expect("lower with entry prologue");
+    validate(&lir).expect("validated prologue LIR");
+
+    let import_names: Vec<&str> = lir.imports.iter().map(|imp| imp.name.as_str()).collect();
+    assert!(
+        import_names.contains(&radix_abi::SYMBOL_SET_DISPLAY_TOKENS),
+        "{import_names:?}"
+    );
+    assert!(
+        import_names.contains(&radix_abi::SYMBOL_CLI_HELP),
+        "{import_names:?}"
+    );
+    assert!(
+        lir.data
+            .iter()
+            .any(|obj| obj.bytes == b"Usage: demo [OPTIONS]"),
+        "expected raw cli_help data object"
+    );
+    assert!(
+        lir.data.iter().any(|obj| obj.bytes == b"verum"),
+        "expected Latin true display token data object"
+    );
+}
+
+#[test]
+fn prune_unreachable_drops_dead_helpers_from_main() {
+    let types = TypeTable::new();
+    let void = MirType::semantic(types.primitive(Primitive::Void));
+    let mut interner = Interner::new();
+    let dead_sym = interner.intern("dead_kernel");
+
+    let main_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        return_ty: void,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            span: span(),
+            statements: vec![],
+            terminator: MirTerminator {
+                span: span(),
+                kind: MirTerminatorKind::Return(None),
+            },
+        }],
+    };
+    let dead_shader = MirFunction {
+        id: MirFunctionId(1),
+        source: Some(DefId(888)),
+        name: Some(dead_sym),
+        params: vec![],
+        return_ty: void,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: Some(radix_mir::MirKernelShaderStage::Compute),
+        span: span(),
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            span: span(),
+            statements: vec![],
+            terminator: MirTerminator {
+                span: span(),
+                kind: MirTerminatorKind::Return(None),
+            },
+        }],
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let mir = ValidatedMir::new(
+        MirProgram {
+            functions: vec![main_fn, dead_shader],
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+
+    let unpruned = crate::lower_program_with_options(
+        &mir,
+        crate::LowerOptions {
+            config: LowerConfig::canonical(),
+            cli_help: None,
+            prune_unreachable: false,
+        },
+    )
+    .expect_err("unpruned lowering must still refuse shader-stage-function");
+    assert!(
+        matches!(
+            unpruned,
+            crate::LowerError::Unsupported {
+                feature: "shader-stage-function",
+                ..
+            }
+        ),
+        "{unpruned:?}"
+    );
+
+    let pruned = crate::lower_program_with_options(
+        &mir,
+        crate::LowerOptions {
+            config: LowerConfig::canonical(),
+            cli_help: None,
+            prune_unreachable: true,
+        },
+    )
+    .expect("pruned lowering must drop unreachable dead_kernel");
+    validate(&pruned).expect("validated pruned LIR");
+    assert_eq!(pruned.functions.len(), 1);
+    assert_eq!(pruned.functions[0].name, "main");
+}

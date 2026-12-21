@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use radix_lir::sexp::SCHEMA_VERSION;
 use radix_lir::{CallConv, Endian, Target};
-use radix_lir_lower::{LowerConfig, lower_program_with_config};
+use radix_lir_lower::LowerConfig;
 
 use crate::driver::{
     AnalyzedModule, Config, Session, SplitFrontmatter, body_after_lir_splice, portable_hir_imported_interface_digests,
@@ -389,7 +389,24 @@ pub fn lower_validated_mir_to_lir_document_with_format(
     validated: &crate::mir::ValidatedMir<'_>,
     canonical: bool,
 ) -> Result<String, Vec<String>> {
-    let program = match lower_program_with_config(validated, LowerConfig::canonical()) {
+    lower_validated_mir_to_lir_document_with_options(validated, canonical, None, false)
+}
+
+/// Lower a validated MIR program to a standalone `+++ sexp lir` document with optional
+/// native `--help` text and unreachable-function pruning.
+///
+/// # Errors
+///
+/// Returns human-readable error lines when `radix-lir-lower` refuses an unsupported
+/// MIR construct or when `radix-lir` validation fails.
+pub fn lower_validated_mir_to_lir_document_with_options(
+    validated: &crate::mir::ValidatedMir<'_>,
+    canonical: bool,
+    cli_help: Option<&str>,
+    prune_unreachable: bool,
+) -> Result<String, Vec<String>> {
+    let options = radix_lir_lower::LowerOptions { config: LowerConfig::canonical(), cli_help, prune_unreachable };
+    let program = match radix_lir_lower::lower_program_with_options(validated, options) {
         Ok(program) => program,
         Err(error) => return Err(vec![format!("error: {error}")]),
     };
@@ -421,7 +438,10 @@ fn lower_and_encode_lir(analyzed: &AnalyzedForLir, canonical: bool) -> Result<St
                 .collect());
         }
     };
-    let program = match lower_program_with_config(&lowered.validated, LowerConfig::canonical()) {
+    let program = match radix_lir_lower::lower_program_with_options(
+        &lowered.validated,
+        radix_lir_lower::LowerOptions { config: LowerConfig::canonical(), cli_help: None, prune_unreachable: true },
+    ) {
         Ok(program) => program,
         Err(error) => return Err(vec![format!("error: {error}")]),
     };

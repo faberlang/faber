@@ -110,8 +110,9 @@ pub use portable_hir::{
 pub use portable_lir::{
     PORTABLE_LIR_LAYOUT_VERSION, PortableLirOutput, PortableLirProfile, emit_portable_lir_document,
     emit_portable_lir_document_with_format, lower_validated_mir_to_lir_document,
-    lower_validated_mir_to_lir_document_with_format, portable_lir_freshness_stamp,
-    portable_lir_freshness_stamp_for_profile, refresh_portable_lir_cache, take_lir_section_cache_hits,
+    lower_validated_mir_to_lir_document_with_format, lower_validated_mir_to_lir_document_with_options,
+    portable_lir_freshness_stamp, portable_lir_freshness_stamp_for_profile, refresh_portable_lir_cache,
+    take_lir_section_cache_hits,
 };
 /// Optional GPU reflection JSON projection; requires `mir-core` and an enabled Metal/WGSL output.
 /// Unsupported outputs return no payload rather than producing an empty reflection object.

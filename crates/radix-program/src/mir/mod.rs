@@ -741,6 +741,8 @@ pub use driver::with_linked_test_package_mir;
 /// External-target package probe, implemented in `driver`; library calls remain provider-backed.
 #[allow(unused_imports)] // external backend harnesses consume the public package-MIR callback.
 pub use driver::with_lowered_package_mir;
+/// Native-process linked package MIR probe that always plans runtime CLI dispatch and lends `--help`.
+pub use driver::with_native_lowered_package_mir_and_help;
 /// Direct statement-call normalization and revalidation, forwarded to `mir_canonicalize`.
 pub use lower::canonicalize_direct_definition_callees;
 pub use lower::{

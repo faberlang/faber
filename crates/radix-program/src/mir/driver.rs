@@ -236,6 +236,31 @@ pub fn with_interpreted_lowered_package_mir_and_native_help<R>(
     )
 }
 
+/// Analyze and lower a source package with linked library bodies in native-process CLI mode,
+/// lending validated MIR together with the entry's generated `--help` text (independent of the
+/// `mir-clif` engine selector).
+///
+/// # Errors
+/// Returns preparation or target diagnostics before `run`.
+pub fn with_native_lowered_package_mir_and_help<R>(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, Option<&str>) -> R,
+) -> Result<R, Vec<Diagnostic>> {
+    with_prepared_package_mir_for_consumer(
+        config,
+        input,
+        &[],
+        CliPlanningMode::NativeProcess,
+        PackageMirConsumer::Interpreted,
+        seams,
+        None,
+        None,
+        |prepared, lowered| Ok(run(lowered, prepared.native_help.as_deref())),
+    )
+}
+
 /// [`with_interpreted_lowered_package_mir_and_native_help`] with an optional plain-host local MIR
 /// cache context so eligible local modules can mix cached schema-4 MIR with freshly lowered units.
 ///

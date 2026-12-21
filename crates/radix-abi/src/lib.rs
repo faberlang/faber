@@ -857,6 +857,10 @@ abi_string_family! {
         SYMBOL_PRODUCER_FINISH = "__faber_rt_v1_producer_finish",
         SYMBOL_ELIGIBILITY_ENTER = "__faber_rt_v1_eligibility_enter",
         SYMBOL_ELIGIBILITY_EXIT = "__faber_rt_v1_eligibility_exit",
+        // `(ctx, t_ptr, t_len, f_ptr, f_len, n_ptr, n_len, u_ptr, u_len) -> ()`:
+        // install the entry's localized display tokens (`true`/`false`/`none`/`tuple`)
+        // on the active arena.
+        SYMBOL_SET_DISPLAY_TOKENS = "__faber_rt_v1_set_display_tokens",
     }
 }
 

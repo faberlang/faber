@@ -259,12 +259,18 @@ mod imp {
         canonical: bool,
     ) -> Result<String, Vec<String>> {
         let abs_path = package::absolutize_path(path);
-        match package::with_interpreted_lowered_package_mir(&config, &abs_path, |lowered| {
-            radix::services::lower_validated_mir_to_lir_document_with_format(
-                &lowered.validated,
-                canonical,
-            )
-        }) {
+        match package::with_native_lowered_package_mir_and_help(
+            &config,
+            &abs_path,
+            |lowered, native_help| {
+                radix::services::lower_validated_mir_to_lir_document_with_options(
+                    &lowered.validated,
+                    canonical,
+                    native_help,
+                    true,
+                )
+            },
+        ) {
             Ok(result) => result,
             Err(diagnostics) => Err(diagnostics
                 .iter()

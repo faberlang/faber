@@ -12,6 +12,7 @@ fn library_preparation_rejects_tiers_without_standalone_air() {
         hir_canonical: false,
         lir_canonical: false,
         mir_arena: false,
+        locale: None,
     };
     for (tier, standalone_air) in [(Tier::Air, false), (Tier::Hir, false), (Tier::Hir, true)] {
         let result = spawn_prepare(
@@ -121,6 +122,8 @@ mod plugin_library_flag {
                     cache_mode: None,
                     program_requires: &[],
                     with_tests: false,
+                    locale: None,
+                    release: false,
                     destination: super::super::OutputDestination::Stdout,
                 },
                 |_| true,
@@ -157,6 +160,8 @@ mod plugin_library_flag {
                     cache_mode: None,
                     program_requires: &[],
                     with_tests: false,
+                    locale: None,
+                    release: false,
                     destination: super::super::OutputDestination::Stdout,
                 },
                 |_| true,
@@ -219,6 +224,8 @@ mod plugin_library_flag {
                     cache_mode: None,
                     program_requires: &[],
                     with_tests: false,
+                    locale: None,
+                    release: false,
                     destination: super::super::OutputDestination::Stdout,
                 },
                 Tier::preparation_available,
@@ -234,5 +241,74 @@ mod plugin_library_flag {
         assert_eq!(args.len(), 3, "{args:?}");
         assert_eq!(args[0], "emit");
         assert_eq!(args[1], "--library");
+    }
+
+    #[test]
+    fn isa_release_and_locale_flags_forward_opt_and_tier_locale() {
+        let dir = tempfile::tempdir().unwrap();
+        let caps_file = dir.path().join("caps.json");
+        let argv_file = dir.path().join("argv");
+        let out_dir = dir.path().join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = capabilities ]; then cat '{}'; exit 0; fi\nprintf '%s\\n' \"$@\" > '{}'\ncat > /dev/null\nexit 2\n",
+            caps_file.display(),
+            argv_file.display()
+        );
+        write_executable(dir.path(), "faber-emit-isa", &script);
+        std::fs::write(
+            &caps_file,
+            r#"{"protocol_version":1,"target":"isa","output_extension":"o","supports_package":true,"supports_rational":true,"supports_build":false,"supports_run":false,"input_tiers":[{"tier":"lir","schema_version":1}]}"#,
+        )
+        .unwrap();
+
+        let saw_locale = std::cell::RefCell::new(None::<String>);
+        let canned_lir = |tier: Tier, req: &TierInput<'_>| {
+            assert_eq!(tier, Tier::Lir);
+            *saw_locale.borrow_mut() = req.locale.map(str::to_owned);
+            Ok("+++ sexp lir\n(lir (schema 1) (name \"t\") (functions))\n".to_owned())
+        };
+
+        for (release, expected_opt, locale) in [(false, "none", Some("la")), (true, "basic", None)]
+        {
+            *saw_locale.borrow_mut() = None;
+            let _ = with_path_dir(dir.path(), || {
+                emit_with_options(
+                    EmitRequest {
+                        target: "isa",
+                        input: "sample.fab",
+                        stdin: None,
+                        output: None,
+                        build_dir: Some(&out_dir),
+                        cache: false,
+                        package: false,
+                        emit_library: false,
+                        library_home: None,
+                        rational: None,
+                        preflight_package: None,
+                        deferred_preflight: None,
+                        cache_mode: None,
+                        program_requires: &[],
+                        with_tests: false,
+                        locale,
+                        release,
+                        destination: super::super::OutputDestination::BundleDir,
+                    },
+                    |_| true,
+                    &canned_lir,
+                )
+            });
+            assert_eq!(saw_locale.borrow().as_deref(), locale);
+            let args: Vec<String> = std::fs::read_to_string(&argv_file)
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair[0] == "--opt" && pair[1] == expected_opt),
+                "expected --opt {expected_opt} in {args:?}"
+            );
+        }
     }
 }

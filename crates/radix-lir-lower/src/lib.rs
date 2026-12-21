@@ -67,6 +67,109 @@ impl Default for LowerConfig {
     }
 }
 
+/// Extended options for [`lower_program_with_options`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LowerOptions<'a> {
+    /// Core calling-convention configuration.
+    pub config: LowerConfig,
+    /// Optional generated `--help` text for the program's native CLI entry.
+    pub cli_help: Option<&'a str>,
+    /// When `true` and the program has an explicit `main` entry, drop functions
+    /// statically unreachable from `main` before signature and body lowering.
+    pub prune_unreachable: bool,
+}
+
+impl Default for LowerOptions<'_> {
+    fn default() -> Self {
+        Self {
+            config: LowerConfig::default(),
+            cli_help: None,
+            prune_unreachable: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct EntryPrologue<'a> {
+    display_tokens: Option<&'a radix_runtime_contract::display_tokens::DisplayTokens>,
+    cli_help: Option<&'a str>,
+}
+
+fn compute_reachable_functions(
+    program: &radix_mir::MirProgram,
+    root: MirFunctionId,
+    def_index: &HashMap<DefId, Vec<MirFunctionId>>,
+) -> HashSet<MirFunctionId> {
+    use radix_mir::visit::{MirVisitor, walk_callee, walk_operand, walk_runtime_call, walk_value};
+
+    struct ReachableEdges<'a> {
+        def_index: &'a HashMap<DefId, Vec<MirFunctionId>>,
+        found: Vec<MirFunctionId>,
+    }
+
+    impl MirVisitor for ReachableEdges<'_> {
+        fn visit_callee(&mut self, callee: &MirCallee) {
+            match callee {
+                MirCallee::Function(id) => self.found.push(*id),
+                MirCallee::Definition { source, .. } => {
+                    if let Some(ids) = self.def_index.get(source) {
+                        self.found.extend(ids.iter().copied());
+                    }
+                }
+                MirCallee::Closure(closure) => self.found.push(closure.function),
+                MirCallee::Value(_) => {}
+            }
+            walk_callee(self, callee);
+        }
+
+        fn visit_value(&mut self, value: &MirValue) {
+            if let MirValueKind::Closure(closure) = &value.kind {
+                self.found.push(closure.function);
+            }
+            walk_value(self, value);
+        }
+
+        fn visit_operand(&mut self, operand: &MirOperand) {
+            if let MirOperand::Constant(MirConstant::Function(id)) = operand {
+                self.found.push(*id);
+            }
+            walk_operand(self, operand);
+        }
+
+        fn visit_runtime_call(&mut self, call: &radix_mir::MirRuntimeCall) {
+            if let radix_mir::MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic {
+                self.found.push(launch.body);
+            }
+            if let radix_mir::MirIntrinsic::CursorStream(stream) = &call.intrinsic
+                && let Some(ids) = self.def_index.get(&stream.callee)
+            {
+                self.found.extend(ids.iter().copied());
+            }
+            walk_runtime_call(self, call);
+        }
+    }
+
+    let fn_by_id: HashMap<MirFunctionId, &MirFunction> =
+        program.functions.iter().map(|f| (f.id, f)).collect();
+    let mut seen = HashSet::new();
+    let mut work = vec![root];
+    while let Some(id) = work.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(&func) = fn_by_id.get(&id) else {
+            continue;
+        };
+        let mut edges = ReachableEdges {
+            def_index,
+            found: Vec::new(),
+        };
+        edges.visit_function(func);
+        work.extend(edges.found);
+    }
+    seen
+}
+
 /// Failure during `MIR -> LIR` lowering or post-lowering validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LowerError {
@@ -499,6 +602,24 @@ pub fn lower_program_with_config(
     mir: &ValidatedMir<'_>,
     config: LowerConfig,
 ) -> Result<Program, LowerError> {
+    lower_program_with_options(
+        mir,
+        LowerOptions {
+            config,
+            ..LowerOptions::default()
+        },
+    )
+}
+
+/// Lower a [`ValidatedMir`] program to a validated [`Program`] using explicit [`LowerOptions`].
+///
+/// # Errors
+/// Returns [`LowerError`] if lowering or validation fails.
+pub fn lower_program_with_options(
+    mir: &ValidatedMir<'_>,
+    options: LowerOptions<'_>,
+) -> Result<Program, LowerError> {
+    let config = options.config;
     let mir_ctx = mir.validation();
     let types = mir_ctx.types.as_table();
     let interner = mir_ctx.interner.as_interner();
@@ -512,6 +633,18 @@ pub fn lower_program_with_config(
             def_index.entry(source).or_default().push(func.id);
         }
     }
+    let explicit_main = runtime::find_explicit_main(mir.program(), types);
+    let reachable = if options.prune_unreachable {
+        explicit_main.map(|main_id| compute_reachable_functions(mir.program(), main_id, &def_index))
+    } else {
+        None
+    };
+    let active_functions: Vec<&MirFunction> = mir
+        .program()
+        .functions
+        .iter()
+        .filter(|func| reachable.as_ref().is_none_or(|set| set.contains(&func.id)))
+        .collect();
     let closure_envs: HashMap<MirClosureEnvironmentId, &MirClosureEnvironment> = mir_ctx
         .closure_environments
         .iter()
@@ -522,7 +655,7 @@ pub fn lower_program_with_config(
         .values()
         .map(|env| (env.function, env))
         .collect();
-    for (idx, func) in mir.program().functions.iter().enumerate() {
+    for (idx, func) in active_functions.iter().copied().enumerate() {
         let name = func_name(func, interner);
         if func.shader_stage.is_some() {
             return Err(LowerError::Unsupported {
@@ -632,24 +765,37 @@ pub fn lower_program_with_config(
         );
     }
 
-    let explicit_main = runtime::find_explicit_main(mir.program(), types);
     let fn_names = runtime::assign_function_names(mir.program(), explicit_main, interner);
     let recursive_fns = lifecycle::compute_recursive_functions(mir.program(), &def_index);
 
     let mut data = DataTable::new();
     let mut imports = ImportTable::new(config.thread_arena);
-    let mut functions = Vec::with_capacity(mir.program().functions.len());
+    let mut functions = Vec::with_capacity(active_functions.len());
     let mut shim_map: HashMap<MirFunctionId, FuncId> = HashMap::new();
     let mut pending_shims: Vec<MirFunctionId> = Vec::new();
     let mut producer_map: HashMap<MirFunctionId, FuncId> = HashMap::new();
     let mut pending_producers: Vec<MirFunctionId> = Vec::new();
-    let mut next_func_id = u32::try_from(mir.program().functions.len()).unwrap_or(u32::MAX);
-    for func in &mir.program().functions {
+    let mut next_func_id = u32::try_from(active_functions.len()).unwrap_or(u32::MAX);
+    for func in active_functions {
         let sig_info = &fn_map[&func.id];
         let assigned_name = fn_names
             .get(&func.id)
             .cloned()
             .unwrap_or_else(|| func_name(func, interner));
+        let entry_prologue = if Some(func.id) == explicit_main && config.thread_arena {
+            let display_tokens = mir_ctx.display_tokens.for_function(func.id);
+            let cli_help = options.cli_help;
+            if display_tokens.is_some() || cli_help.is_some() {
+                Some(EntryPrologue {
+                    display_tokens,
+                    cli_help,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let lowered = lower_function(
             func,
             assigned_name,
@@ -663,6 +809,7 @@ pub fn lower_program_with_config(
             &mut pending_producers,
             &mut next_func_id,
             recursive_fns.contains(&func.id),
+            entry_prologue,
             &channel_handles,
             mir_ctx,
             types,
@@ -2318,6 +2465,68 @@ impl FnLowerer<'_> {
     }
 }
 
+fn bind_entry_params(
+    lowerer: &mut FnLowerer<'_>,
+    func: &MirFunction,
+    sig_info: &FnSigInfo,
+    config: LowerConfig,
+    cursor: &mut BlockCursor,
+) {
+    if config.thread_arena {
+        let arena = lowerer.alloc_val();
+        cursor.cur_bb_params.push((arena, Ty::Ptr));
+        lowerer.arena_val = Some(arena);
+    }
+    if func.is_generator {
+        let col_param = lowerer.alloc_val();
+        cursor.cur_bb_params.push((col_param, Ty::Ptr));
+        let col_slot = lowerer.alloc_slot(Ty::Ptr);
+        lowerer.store_slot(&mut cursor.insts, col_slot, col_param);
+        lowerer.lifecycle.collector_slot = Some(col_slot);
+    }
+    if let Some((env_local, _)) = sig_info.env_local {
+        let env_param = lowerer.alloc_val();
+        cursor.cur_bb_params.push((env_param, Ty::Ptr));
+        if let Some(LocalStorage::Handle { slot, .. }) =
+            lowerer.local_storage.get(&env_local).cloned()
+        {
+            lowerer.store_slot(&mut cursor.insts, slot, env_param);
+        }
+    }
+    for param in &func.params {
+        let storage = lowerer.local_storage[&param.local].clone();
+        match storage {
+            LocalStorage::Void | LocalStorage::Nil => {}
+            LocalStorage::Scalar { slot, info } => {
+                let pv = lowerer.alloc_val();
+                cursor.cur_bb_params.push((pv, info.ty));
+                lowerer.store_slot(&mut cursor.insts, slot, pv);
+            }
+            LocalStorage::Physical { slot, layout } => {
+                let src_ptr = lowerer.alloc_val();
+                cursor.cur_bb_params.push((src_ptr, Ty::Ptr));
+                let dst_ptr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
+                lowerer.emit_mem_copy(&mut cursor.insts, dst_ptr, src_ptr, layout.size);
+            }
+            LocalStorage::RuntimeArray { slot, .. } | LocalStorage::Handle { slot, .. } => {
+                let pv = lowerer.alloc_val();
+                cursor.cur_bb_params.push((pv, Ty::Ptr));
+                lowerer.store_slot(&mut cursor.insts, slot, pv);
+            }
+        }
+    }
+    if sig_info.ret_out {
+        let ptr = lowerer.alloc_val();
+        cursor.cur_bb_params.push((ptr, Ty::Ptr));
+        lowerer.ret_out_ptr = Some(ptr);
+    }
+    if sig_info.err_out {
+        let ptr = lowerer.alloc_val();
+        cursor.cur_bb_params.push((ptr, Ty::Ptr));
+        lowerer.err_ptr = Some(ptr);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lower_function(
     func: &MirFunction,
@@ -2332,6 +2541,7 @@ fn lower_function(
     pending_producers: &mut Vec<MirFunctionId>,
     next_func_id: &mut u32,
     is_recursive: bool,
+    entry_prologue: Option<EntryPrologue<'_>>,
     channel_handles: &HashSet<TypeId>,
     mir_ctx: &MirValidationContext<'_>,
     types: &TypeTable,
@@ -2450,13 +2660,104 @@ fn lower_function(
         lowerer.temp_storage.insert(temp.id, storage);
     }
 
-    // Reserve LIR block IDs matching MIR blocks, keeping entry `MirBlockId(0)` at `BlockId(0)`.
+    // Reserve LIR block IDs matching MIR blocks. When an explicit `main` needs a
+    // display-token or `--help` prologue, place it in a synthetic `BlockId(0)` so
+    // any loop back-edge to MIR `bb0` never re-runs entry initialization.
+    let prologue_bb = entry_prologue.map(|_| lowerer.alloc_block());
     for block in &func.blocks {
         let bid = lowerer.alloc_block();
         lowerer.block_map.insert(block.id, bid);
     }
 
-    let mut completed_blocks = Vec::with_capacity(func.blocks.len());
+    let mut completed_blocks =
+        Vec::with_capacity(func.blocks.len() + usize::from(prologue_bb.is_some()));
+
+    if let (Some(pro_id), Some(prologue)) = (prologue_bb, entry_prologue) {
+        let mir_bb0 = lowerer.resolve_block(func.blocks[0].id)?;
+        let mut pro_cursor = BlockCursor {
+            cur_bb_id: pro_id,
+            cur_bb_params: Vec::new(),
+            insts: Vec::new(),
+            block_vals: HashMap::new(),
+        };
+        bind_entry_params(&mut lowerer, func, sig_info, config, &mut pro_cursor);
+        if let Some(tokens) = prologue.display_tokens {
+            let mut tok_args = Vec::with_capacity(8);
+            for word in [&tokens.true_, &tokens.false_, &tokens.none, &tokens.tuple] {
+                let (ptr, len) = if word.is_empty() {
+                    (
+                        lowerer.emit_const(&mut pro_cursor.insts, Constant::NullPtr),
+                        lowerer.emit_const(&mut pro_cursor.insts, Constant::I64(0)),
+                    )
+                } else {
+                    let data_id = lowerer.data.intern_raw_utf8(word);
+                    let ptr = lowerer.emit_data_addr(&mut pro_cursor.insts, data_id);
+                    let len_val = i64::try_from(word.len()).unwrap_or(0);
+                    let len = lowerer.emit_const(&mut pro_cursor.insts, Constant::I64(len_val));
+                    (ptr, len)
+                };
+                tok_args.push(ptr);
+                tok_args.push(len);
+            }
+            let import = lowerer.imports.set_display_tokens();
+            lowerer.call_rt_import_void(&mut pro_cursor.insts, import, &tok_args);
+        }
+        let pro_term = if let Some(help) = prologue.cli_help {
+            let (help_ptr, help_len) = if help.is_empty() {
+                (
+                    lowerer.emit_const(&mut pro_cursor.insts, Constant::NullPtr),
+                    lowerer.emit_const(&mut pro_cursor.insts, Constant::I64(0)),
+                )
+            } else {
+                let data_id = lowerer.data.intern_raw_utf8(help);
+                let ptr = lowerer.emit_data_addr(&mut pro_cursor.insts, data_id);
+                let len_val = i64::try_from(help.len()).unwrap_or(0);
+                let len = lowerer.emit_const(&mut pro_cursor.insts, Constant::I64(len_val));
+                (ptr, len)
+            };
+            let import = lowerer.imports.cli_help();
+            let printed = lowerer.call_rt_import_val(
+                &mut pro_cursor.insts,
+                import,
+                &[help_ptr, help_len],
+                Ty::I32,
+            );
+            let zero32 = lowerer.emit_const(&mut pro_cursor.insts, Constant::I32(0));
+            let is_help = lowerer.emit_cmp(&mut pro_cursor.insts, CmpOp::Ne, printed, zero32);
+            let help_exit_bb = lowerer.alloc_block();
+            let mut exit_insts = Vec::new();
+            let mut ret_vals = Vec::with_capacity(sig_info.sig.rets.len());
+            for &ty in &sig_info.sig.rets {
+                ret_vals.push(lowerer.emit_const(&mut exit_insts, zero_constant(ty)));
+            }
+            lowerer.extra_blocks.push(Block {
+                id: help_exit_bb,
+                params: Vec::new(),
+                hint: BlockHint::Cold,
+                insts: exit_insts,
+                term: Term::Return { vals: ret_vals },
+            });
+            Term::Branch {
+                cond: is_help,
+                then_bb: help_exit_bb,
+                then_args: Vec::new(),
+                else_bb: mir_bb0,
+                else_args: Vec::new(),
+            }
+        } else {
+            Term::Jump {
+                target: mir_bb0,
+                args: Vec::new(),
+            }
+        };
+        completed_blocks.push(Block {
+            id: pro_cursor.cur_bb_id,
+            params: pro_cursor.cur_bb_params,
+            hint: BlockHint::Normal,
+            insts: pro_cursor.insts,
+            term: pro_term,
+        });
+    }
 
     for (block_idx, mir_block) in func.blocks.iter().enumerate() {
         lowerer.block_val_tys.clear();
@@ -2469,58 +2770,8 @@ fn lower_function(
         };
 
         if block_idx == 0 {
-            if config.thread_arena {
-                let arena = lowerer.alloc_val();
-                cursor.cur_bb_params.push((arena, Ty::Ptr));
-                lowerer.arena_val = Some(arena);
-            }
-            if func.is_generator {
-                let col_param = lowerer.alloc_val();
-                cursor.cur_bb_params.push((col_param, Ty::Ptr));
-                let col_slot = lowerer.alloc_slot(Ty::Ptr);
-                lowerer.store_slot(&mut cursor.insts, col_slot, col_param);
-                lowerer.lifecycle.collector_slot = Some(col_slot);
-            }
-            if let Some((env_local, _)) = sig_info.env_local {
-                let env_param = lowerer.alloc_val();
-                cursor.cur_bb_params.push((env_param, Ty::Ptr));
-                if let Some(LocalStorage::Handle { slot, .. }) =
-                    lowerer.local_storage.get(&env_local).cloned()
-                {
-                    lowerer.store_slot(&mut cursor.insts, slot, env_param);
-                }
-            }
-            for param in &func.params {
-                let storage = lowerer.local_storage[&param.local].clone();
-                match storage {
-                    LocalStorage::Void | LocalStorage::Nil => {}
-                    LocalStorage::Scalar { slot, info } => {
-                        let pv = lowerer.alloc_val();
-                        cursor.cur_bb_params.push((pv, info.ty));
-                        lowerer.store_slot(&mut cursor.insts, slot, pv);
-                    }
-                    LocalStorage::Physical { slot, layout } => {
-                        let src_ptr = lowerer.alloc_val();
-                        cursor.cur_bb_params.push((src_ptr, Ty::Ptr));
-                        let dst_ptr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
-                        lowerer.emit_mem_copy(&mut cursor.insts, dst_ptr, src_ptr, layout.size);
-                    }
-                    LocalStorage::RuntimeArray { slot, .. } | LocalStorage::Handle { slot, .. } => {
-                        let pv = lowerer.alloc_val();
-                        cursor.cur_bb_params.push((pv, Ty::Ptr));
-                        lowerer.store_slot(&mut cursor.insts, slot, pv);
-                    }
-                }
-            }
-            if sig_info.ret_out {
-                let ptr = lowerer.alloc_val();
-                cursor.cur_bb_params.push((ptr, Ty::Ptr));
-                lowerer.ret_out_ptr = Some(ptr);
-            }
-            if sig_info.err_out {
-                let ptr = lowerer.alloc_val();
-                cursor.cur_bb_params.push((ptr, Ty::Ptr));
-                lowerer.err_ptr = Some(ptr);
+            if prologue_bb.is_none() {
+                bind_entry_params(&mut lowerer, func, sig_info, config, &mut cursor);
             }
             lowerer.emit_lifecycle_prologue(func, &mut cursor)?;
         }
