@@ -1,0 +1,1737 @@
+//! Additional `MirConversion` routes closing the gap between `containers.rs`
+//! and the CLIF oracle in `crates/radix-mir-clif/src/lower/convert.rs`.
+//!
+//! Dispatched from `containers.rs::lower_container_convert`. Reuses existing
+//! `radix-abi` / `faber-rt-v1` symbols (only `SYMBOL_INF_PACK` is imported here
+//! in addition to imports already defined in `layout.rs` and `numerics.rs`).
+//!
+//! Covered routes:
+//! 1. Same-width `Bits <-> Float / Int` with `recovery`, `recovery_block`, or
+//!    conversion error channels (fixes `collections.rs` routing `Bits <-> Float`
+//!    through numeric float<->int rounding when `recovery` is present).
+//! 2. `String / BoundedString / Ascii / BoundedAscii -> Bool` matching the
+//!    runtime's active code-locale `true`/`false` words via `text_i1` + `text_eq`.
+//! 3. `Int / Inf -> BoundedAscii { capacity } via hex|bin|oct` (zero-padded
+//!    lowercase digits, failing closed on negative sources or width overflow).
+//! 4. `String / BoundedString / Ascii / BoundedAscii -> list<b8|b16|b32>` and
+//!    `list<b8|b16|b32> -> String` (UTF-8 / UTF-16 / UTF-32 encode & decode with
+//!    full surrogate/overlong/range validation in pure LIR).
+//! 5. `list<T> / RangedArray<T> -> BoundedArray`, `BoundedArray -> BoundedArray`
+//!    capacity resize, and `BoundedArray -> list<T>`.
+//! 6. `Bytes / BoundedBytes <-> list<b8>`, `Bytes -> BoundedBytes` (exact width),
+//!    `BoundedBytes -> Bytes`, and little/big-endian scalar read/write
+//!    (`via le|be`) for 1/2/4/8-byte integers, bits, `f32`, and `f64`.
+//! 7. `Handle(Value)` (`valor`) extractions for `Scalar`, `Text`,
+//!    `BoundedString`, `Ascii`, `BoundedAscii`, `Map`, and `Ledger` without
+//!    `recovery` (or with `recovery_block`, error channels, or bounded checks).
+//!    (`RuntimeArray`, `Bytes`, and `BoxedStruct`/`Struct` extractions remain
+//!    declined because `runtime/clif/src/symbols.rs` does not yet export
+//!    `__faber_rt_v1_valor_get_{array,octeti,genus}_or`.)
+
+#[path = "utf_codec.rs"]
+mod utf_codec;
+
+use crate::aggregate::LoweredValue;
+use crate::collections::{bool_info, i64_info};
+use crate::conversion_errors::{ConversionFailureSource, LABEL_FLOAT, LABEL_INT, LABEL_TEXT};
+use crate::layout::{
+    AggregateLayoutKind, HandleKind, ImportTable, PhysicalLayout, ValueRepr,
+    classify_repr_with_channels, peel_aliases, repr_abi_value_kind,
+};
+use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
+use radix_abi::{
+    SYMBOL_INF_PACK, SYMBOL_VALOR_GET_ASCII_OR, SYMBOL_VALOR_GET_OCTETI_OR, VALOR_CLASS_BIVALENS,
+    VALOR_CLASS_FRACTUS, VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA,
+};
+use radix_lir::{
+    BitOp, Block, BlockHint, BlockId, CmpOp, Constant, ConvertOp, ImportId, Inst, IntBinOp,
+    MemFlags, Op, Term, Ty, ValId,
+};
+use radix_mir::{MirConversion, MirOperand, MirPlace, MirType, MirValueId};
+use radix_runtime_contract::trap::text as trap_text;
+use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId};
+use std::collections::HashMap;
+
+const LABEL_VALUE: &str = "valor";
+const LABEL_BOOL: &str = "bivalens";
+const LABEL_ASCII: &str = "ascii";
+const LABEL_LIST: &str = "lista";
+const LABEL_BYTES: &str = "list<b8>";
+const LABEL_MAP: &str = "tabula";
+
+type BlockVals = HashMap<MirValueId, LoweredValue>;
+
+impl ImportTable {
+    /// `__faber_rt_v1_inf_pack(arena, value, width: i64, radix: i32) -> *const u8`.
+    pub(crate) fn inf_pack(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_INF_PACK,
+            vec![Ty::Ptr, Ty::I64, Ty::I32],
+            vec![Ty::Ptr],
+        )
+    }
+
+    /// `__faber_rt_v1_valor_get_ascii_or(arena, val, fallback) -> *const u8`.
+    pub(crate) fn value_get_ascii_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_GET_ASCII_OR,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    /// `__faber_rt_v1_valor_get_octeti_or(arena, val, fallback) -> *const u8`.
+    pub(crate) fn value_get_octeti_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_GET_OCTETI_OR,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Endian {
+    Little,
+    Big,
+}
+
+#[derive(Clone, Copy)]
+struct XFail {
+    variant: &'static str,
+    from: &'static str,
+    to: &'static str,
+    msg_val: Option<ValId>,
+    msg_str: Option<&'static str>,
+}
+
+const fn xf(from: &'static str, to: &'static str) -> XFail {
+    XFail {
+        variant: "Failed",
+        from,
+        to,
+        msg_val: None,
+        msg_str: None,
+    }
+}
+
+const fn xf_msg(from: &'static str, to: &'static str, msg: &'static str) -> XFail {
+    XFail {
+        variant: "Failed",
+        from,
+        to,
+        msg_val: None,
+        msg_str: Some(msg),
+    }
+}
+
+const fn xo_val(from: &'static str, to: &'static str, msg_val: Option<ValId>) -> XFail {
+    XFail {
+        variant: "OutOfRange",
+        from,
+        to,
+        msg_val,
+        msg_str: None,
+    }
+}
+
+fn fresh(id: BlockId, block_vals: BlockVals) -> BlockCursor {
+    BlockCursor {
+        cur_bb_id: id,
+        cur_bb_params: vec![],
+        insts: Vec::new(),
+        block_vals,
+    }
+}
+
+pub(super) fn seal_jmp(
+    c: &mut BlockCursor,
+    out: &mut Vec<Block>,
+    target: BlockId,
+    next: BlockId,
+    v: BlockVals,
+) {
+    let old = std::mem::replace(c, fresh(next, v));
+    out.push(Block {
+        id: old.cur_bb_id,
+        hint: BlockHint::Normal,
+        params: old.cur_bb_params,
+        insts: old.insts,
+        term: Term::Jump {
+            target,
+            args: vec![],
+        },
+    });
+}
+
+pub(super) fn seal_br(
+    c: &mut BlockCursor,
+    out: &mut Vec<Block>,
+    cond: ValId,
+    t: BlockId,
+    e: BlockId,
+    next: BlockId,
+    v: BlockVals,
+) {
+    let old = std::mem::replace(c, fresh(next, v));
+    out.push(Block {
+        id: old.cur_bb_id,
+        hint: BlockHint::Normal,
+        params: old.cur_bb_params,
+        insts: old.insts,
+        term: Term::Branch {
+            cond,
+            then_bb: t,
+            then_args: vec![],
+            else_bb: e,
+            else_args: vec![],
+        },
+    });
+}
+
+fn is_b8_like(r: &ValueRepr) -> bool {
+    matches!(r, ValueRepr::Scalar(s) if s.bit_width == 8 && (s.is_raw_bits() || s.is_unsigned()))
+}
+
+fn bounded_of(r: &ValueRepr) -> Option<(&PhysicalLayout, &ValueRepr, u32, u32, u32)> {
+    match r {
+        ValueRepr::Physical(
+            l @ PhysicalLayout {
+                kind:
+                    AggregateLayoutKind::BoundedArray {
+                        elem,
+                        capacity,
+                        elem_stride,
+                        data_offset,
+                    },
+                ..
+            },
+        ) => Some((l, elem.as_ref(), *capacity, *elem_stride, *data_offset)),
+        _ => None,
+    }
+}
+
+impl FnLowerer<'_> {
+    /// Entry point dispatched at the end of `containers.rs::lower_container_convert`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_lower_extra_convert(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let (Some(src_ty), Some(dst_ty)) = (
+            peel_aliases(self.mir_ctx, conv.source_ty.semantic_id()),
+            peel_aliases(self.mir_ctx, conv.target_ty.semantic_id()),
+        ) else {
+            return Ok(false);
+        };
+        if self.xconv_bits(dest, conv, arg, src_r, dst_r, cur, comp)?
+            || self.xconv_text_bool(dest, conv, arg, src_r, dst_r, cur, comp)?
+            || self.xconv_pack_ascii(dest, conv, arg, src_ty, dst_ty, src_r, cur, comp)?
+            || self.xconv_text_bits_list(dest, conv, arg, src_r, dst_r, cur, comp)?
+            || self.xconv_bounded_array(dest, conv, arg, src_r, dst_r, cur, comp)?
+            || self.xconv_bytes_endian(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
+            || self.xconv_valor(dest, conv, arg, dst_ty, src_r, dst_r, cur, comp)?
+        {
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    // -----------------------------------------------------------------------
+    // Shared micro-helpers
+    // -----------------------------------------------------------------------
+
+    fn param_word(&self, conv: &MirConversion, match_fn: fn(&str) -> bool) -> Option<String> {
+        let i = self.interner?;
+        conv.params
+            .iter()
+            .map(|s| i.resolve(*s))
+            .find(|w| match_fn(w))
+            .map(str::to_owned)
+    }
+
+    fn resolve_endian(&self, conv: &MirConversion, width_bytes: u32) -> Option<Endian> {
+        let found = self
+            .param_word(conv, |w| matches!(w, "le" | "be"))
+            .map(|w| {
+                if w == "be" {
+                    Endian::Big
+                } else {
+                    Endian::Little
+                }
+            });
+        if width_bytes == 1 {
+            found.or(Some(Endian::Little))
+        } else {
+            found
+        }
+    }
+
+    fn resolve_radix(&self, conv: &MirConversion) -> Option<i32> {
+        match self
+            .param_word(conv, |w| matches!(w, "hex" | "bin" | "oct"))?
+            .as_str()
+        {
+            "hex" => Some(16),
+            "bin" => Some(2),
+            "oct" => Some(8),
+            _ => None,
+        }
+    }
+
+    pub(super) fn slot_addr(&mut self, insts: &mut Vec<Inst>, size: u32, align: u32) -> ValId {
+        let slot = self.alloc_layout_slot(size, align);
+        self.emit_stack_addr(insts, slot)
+    }
+
+    pub(super) fn i64_slot(&mut self, insts: &mut Vec<Inst>, init: i64) -> ValId {
+        let addr = self.slot_addr(insts, 8, 8);
+        let v = self.emit_const(insts, Constant::I64(init));
+        self.store_i64(insts, addr, v);
+        addr
+    }
+
+    pub(super) fn i64_bin(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        op: IntBinOp,
+        a: ValId,
+        b: ValId,
+    ) -> ValId {
+        self.emit_tagged(insts, Ty::I64, Op::IntBin { op, lhs: a, rhs: b })
+    }
+
+    pub(super) fn i64_add(&mut self, insts: &mut Vec<Inst>, a: ValId, imm: i64) -> ValId {
+        let c = self.emit_const(insts, Constant::I64(imm));
+        self.i64_bin(insts, IntBinOp::Add, a, c)
+    }
+
+    pub(super) fn i64_sub(&mut self, insts: &mut Vec<Inst>, a: ValId, imm: i64) -> ValId {
+        let c = self.emit_const(insts, Constant::I64(imm));
+        self.i64_bin(insts, IntBinOp::Sub, a, c)
+    }
+
+    pub(super) fn bit_i(&mut self, insts: &mut Vec<Inst>, op: BitOp, a: ValId, imm: i64) -> ValId {
+        let c = self.emit_const(insts, Constant::I64(imm));
+        self.emit_bit(insts, op, Ty::I64, a, c)
+    }
+
+    pub(super) fn cmp_i(&mut self, insts: &mut Vec<Inst>, op: CmpOp, a: ValId, imm: i64) -> ValId {
+        let c = self.emit_const(insts, Constant::I64(imm));
+        self.emit_cmp(insts, op, a, c)
+    }
+
+    pub(super) fn and_i8(&mut self, insts: &mut Vec<Inst>, a: ValId, b: ValId) -> ValId {
+        self.emit_bit(insts, BitOp::And, Ty::I8, a, b)
+    }
+
+    pub(super) fn or_i8(&mut self, insts: &mut Vec<Inst>, a: ValId, b: ValId) -> ValId {
+        self.emit_bit(insts, BitOp::Or, Ty::I8, a, b)
+    }
+
+    pub(super) fn ld_u8(&mut self, insts: &mut Vec<Inst>, addr: ValId, offset: i32) -> ValId {
+        let v = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(v, Ty::I8)],
+            op: Op::Load {
+                addr,
+                offset,
+                ty: Ty::I8,
+                flags: MemFlags::natural(),
+            },
+        });
+        v
+    }
+
+    pub(super) fn ld_u8_z(&mut self, insts: &mut Vec<Inst>, base: ValId, off: i32) -> ValId {
+        let v = self.ld_u8(insts, base, off);
+        self.emit_convert(insts, ConvertOp::ZExt, v, Ty::I64)
+    }
+
+    pub(super) fn st_u8(&mut self, insts: &mut Vec<Inst>, addr: ValId, offset: i32, val: ValId) {
+        insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr,
+                offset,
+                val,
+                flags: MemFlags::natural(),
+            },
+        });
+    }
+
+    pub(super) fn st_ptr(&mut self, insts: &mut Vec<Inst>, addr: ValId, val: ValId) {
+        insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr,
+                offset: 0,
+                val,
+                flags: MemFlags::natural(),
+            },
+        });
+    }
+
+    pub(super) fn ptr_add(&mut self, insts: &mut Vec<Inst>, base: ValId, off: ValId) -> ValId {
+        let v = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(v, Ty::Ptr)],
+            op: Op::PtrAdd { base, offset: off },
+        });
+        v
+    }
+
+    pub(super) fn arena_buf(&mut self, insts: &mut Vec<Inst>, size: ValId, align: i64) -> ValId {
+        let al = self.emit_const(insts, Constant::I64(align));
+        let imp = self.imports.arena_alloc();
+        self.call_rt_import_val(insts, imp, &[size, al], Ty::Ptr)
+    }
+
+    pub(super) fn ab<const N: usize>(&mut self) -> [BlockId; N] {
+        std::array::from_fn(|_| self.alloc_block())
+    }
+
+    fn expect_handle_ptr(
+        &mut self,
+        arg: &MirOperand,
+        src_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        match self.lower_typed_operand(arg, cur, comp, Some(src_r))? {
+            LoweredValue::Handle { ptr, .. } => Ok(ptr),
+            _ => Err(refuse("runtime-call-convert", &self.name)),
+        }
+    }
+
+    fn expect_array_handle(
+        &mut self,
+        arg: &MirOperand,
+        src_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        match self.lower_typed_operand(arg, cur, comp, Some(src_r))? {
+            LoweredValue::RuntimeArray { handle } => Ok(handle),
+            _ => Err(refuse("runtime-call-convert", &self.name)),
+        }
+    }
+
+    fn expect_phys_addr(
+        &mut self,
+        arg: &MirOperand,
+        src_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        match self.lower_typed_operand(arg, cur, comp, Some(src_r))? {
+            LoweredValue::Physical { addr, .. } => Ok(addr),
+            _ => Err(refuse("runtime-call-convert", &self.name)),
+        }
+    }
+
+    fn literal_cap(&self, ty: TypeId) -> (Option<i64>, Option<i64>) {
+        let idx = |id| match self.types.get_index(id) {
+            IndexExpr::Literal(c) => i64::try_from(*c).ok(),
+            _ => None,
+        };
+        match self.types.get(ty) {
+            Type::BoundedString { capacity } => (idx(*capacity), None),
+            Type::BoundedAscii { capacity } => (None, idx(*capacity)),
+            _ => (None, None),
+        }
+    }
+
+    fn bounded_bytes_cap(&self, ty: TypeId) -> Option<i64> {
+        match self.types.get(ty) {
+            Type::BoundedBytes { capacity } => match self.types.get_index(*capacity) {
+                IndexExpr::Literal(c) => i64::try_from(*c).ok(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Branch on `failed` with `recovery_block`, lazy `recovery`, error channel, or exit-65 trap.
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_branch<F>(
+        &mut self,
+        failed: ValId,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        dst_r: &ValueRepr,
+        f: XFail,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+        build_ok: F,
+    ) -> Result<(), LowerError>
+    where
+        F: FnOnce(&mut Self, &mut BlockCursor, &mut Vec<Block>) -> Result<LoweredValue, LowerError>,
+    {
+        let saved = cur.block_vals.clone();
+        if let Some(rec_bb) = conv.recovery_block {
+            let (tgt, ok_bb) = (self.resolve_block(rec_bb)?, self.alloc_block());
+            seal_br(cur, comp, failed, tgt, ok_bb, ok_bb, saved);
+            let ok_v = build_ok(self, cur, comp)?;
+            return self.write_opt_dest(dest, ok_v, cur, comp);
+        }
+        if let Some(rec_op) = conv.recovery.as_ref() {
+            let (ok_bb, fail_bb, done_bb) =
+                (self.alloc_block(), self.alloc_block(), self.alloc_block());
+            seal_br(cur, comp, failed, fail_bb, ok_bb, ok_bb, saved.clone());
+            let ok_v = build_ok(self, cur, comp)?;
+            self.write_opt_dest(dest, ok_v, cur, comp)?;
+            seal_jmp(cur, comp, done_bb, fail_bb, saved.clone());
+            let fb_v = self.lower_typed_operand(rec_op, cur, comp, Some(dst_r))?;
+            self.write_opt_dest(dest, fb_v, cur, comp)?;
+            seal_jmp(cur, comp, done_bb, done_bb, saved);
+            return Ok(());
+        }
+        let (ok_bb, fail_bb) = (self.alloc_block(), self.alloc_block());
+        seal_br(cur, comp, failed, fail_bb, ok_bb, fail_bb, saved.clone());
+        let err_msg = match (f.msg_val, f.msg_str) {
+            (Some(v), _) => Some(v),
+            (None, Some(s))
+                if !self.is_conversion_error_channel()
+                    || matches!(
+                        self.err_repr,
+                        Some(ValueRepr::Handle(HandleKind::Text | HandleKind::Value))
+                    ) =>
+            {
+                let id = self.data.intern_text(s);
+                Some(self.emit_data_addr(&mut cur.insts, id))
+            }
+            _ => None,
+        };
+        let src = ConversionFailureSource::Fault {
+            variant: f.variant,
+            from: f.from,
+            to: f.to,
+            err_msg,
+        };
+        let term = self.emit_conversion_failure_term(src, cur, comp)?;
+        let old = std::mem::replace(cur, fresh(ok_bb, saved));
+        comp.push(Block {
+            id: old.cur_bb_id,
+            hint: BlockHint::Cold,
+            params: old.cur_bb_params,
+            insts: old.insts,
+            term,
+        });
+        let ok_v = build_ok(self, cur, comp)?;
+        self.write_opt_dest(dest, ok_v, cur, comp)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_fail_if(
+        &mut self,
+        cond: ValId,
+        from: &'static str,
+        to: &'static str,
+        msg: &str,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let id = self.data.intern_text(msg);
+        let p = self.emit_data_addr(&mut cur.insts, id);
+        let src = ConversionFailureSource::Fault {
+            variant: "Failed",
+            from,
+            to,
+            err_msg: Some(p),
+        };
+        self.emit_conversion_failure(cond, src, cur, comp)
+    }
+
+    pub(super) fn copy_list_to_bytes(
+        &mut self,
+        handle: ValId,
+        len: ValId,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let total = self.i64_add(&mut cur.insts, len, 8);
+        let buf = self.arena_buf(&mut cur.insts, total, 8);
+        self.store_i64(&mut cur.insts, buf, len);
+        let data = self.emit_ptr_offset(&mut cur.insts, buf, 8);
+        let idx = self.i64_slot(&mut cur.insts, 0);
+        self.emit_spread_loop(cur, comp, idx, len, |this, i, bc, _| {
+            let w = this.emit_array_get(&mut bc.insts, handle, i);
+            let b = this.emit_convert(&mut bc.insts, ConvertOp::Trunc, w, Ty::I8);
+            let p = this.ptr_add(&mut bc.insts, data, i);
+            this.st_u8(&mut bc.insts, p, 0, b);
+            Ok(())
+        })?;
+        Ok(buf)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_bits(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let (ValueRepr::Scalar(s), ValueRepr::Scalar(d)) = (src_r, dst_r) else {
+            return Ok(false);
+        };
+        let has_rc = conv.recovery.is_some()
+            || conv.recovery_block.is_some()
+            || (conv.store.is_none() && self.is_conversion_error_channel());
+        if !has_rc || !conv.params.is_empty() || s.bit_width != d.bit_width || s.bit_width > 64 {
+            return Ok(false);
+        }
+        let bf = (s.is_raw_bits() && d.ty.is_float()) || (s.ty.is_float() && d.is_raw_bits());
+        let bi = (s.is_raw_bits()
+            && !d.ty.is_float()
+            && !d.is_raw_bits()
+            && d.policy != ScalarPolicy::Bool)
+            || (!s.ty.is_float()
+                && !s.is_raw_bits()
+                && s.policy != ScalarPolicy::Bool
+                && d.is_raw_bits());
+        if !bf && !bi {
+            return Ok(false);
+        }
+        let (src, _) = self.lower_scalar_operand(arg, cur, comp, Some(*s))?;
+        let out = if bf {
+            match (s.ty, d.ty) {
+                (Ty::I32, Ty::F32)
+                | (Ty::F32, Ty::I32)
+                | (Ty::I64, Ty::F64)
+                | (Ty::F64, Ty::I64) => {
+                    self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, src, d.ty)
+                }
+                _ => return Ok(false),
+            }
+        } else {
+            self.canonicalize(&mut cur.insts, src, *d)
+        };
+        self.write_opt_dest(dest, LoweredValue::Scalar(out, *d), cur, comp)?;
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_text_bool(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        if !matches!(
+            src_r,
+            ValueRepr::Handle(HandleKind::Text | HandleKind::Ascii)
+        ) || !matches!(dst_r, ValueRepr::Scalar(i) if i.policy == ScalarPolicy::Bool)
+        {
+            return Ok(false);
+        }
+        let tp = self.lower_text_arg(arg, cur, comp)?;
+        let (t1, f0) = (
+            self.emit_const(&mut cur.insts, Constant::I8(1)),
+            self.emit_const(&mut cur.insts, Constant::I8(0)),
+        );
+        let ti1 = self.imports.text_i1();
+        let tw = self.call_rt_import_val(&mut cur.insts, ti1, &[t1], Ty::Ptr);
+        let fw = self.call_rt_import_val(&mut cur.insts, ti1, &[f0], Ty::Ptr);
+        let eq = self.imports.text_eq();
+        let is_t = self.call_rt_import_val(&mut cur.insts, eq, &[tp, tw], Ty::I8);
+        let is_f = self.call_rt_import_val(&mut cur.insts, eq, &[tp, fw], Ty::I8);
+        let valid = self.or_i8(&mut cur.insts, is_t, is_f);
+        let failed = self.emit_cmp(&mut cur.insts, CmpOp::Eq, valid, f0);
+        let dr = ValueRepr::Scalar(bool_info());
+        self.xconv_branch(
+            failed,
+            dest,
+            conv,
+            &dr,
+            xf(LABEL_TEXT, LABEL_BOOL),
+            cur,
+            comp,
+            |_, _, _| Ok(LoweredValue::Scalar(is_t, bool_info())),
+        )?;
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_pack_ascii(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_ty: TypeId,
+        dst_ty: TypeId,
+        src_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let (_, Some(cap)) = self.literal_cap(dst_ty) else {
+            return Ok(false);
+        };
+        let Some(radix) = self.resolve_radix(conv) else {
+            return Ok(false);
+        };
+        let dst_r = ValueRepr::Handle(HandleKind::Ascii);
+        if matches!(
+            self.types.get(src_ty),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
+        ) && matches!(src_r, ValueRepr::Handle(HandleKind::Inf))
+        {
+            let inf = self.expect_handle_ptr(arg, src_r, cur, comp)?;
+            let neg_imp = self.imports.inf_negative();
+            let neg = self.call_rt_import_val(&mut cur.insts, neg_imp, &[inf], Ty::I8);
+            self.finish_pack(inf, neg, cap, radix, "inf", dest, conv, &dst_r, cur, comp)?;
+            return Ok(true);
+        }
+        let ValueRepr::Scalar(si) = *src_r else {
+            return Ok(false);
+        };
+        if si.ty.is_float() || si.policy == ScalarPolicy::Bool || si.bit_width > 64 {
+            return Ok(false);
+        }
+        let (src, _) = self.lower_scalar_operand(arg, cur, comp, Some(si))?;
+        if si.is_unsigned() && si.bit_width == 64 {
+            let (ascii_ptr, ovf) = self.pack_u64_ascii(src, cap, radix, cur, comp);
+            let msg = (!self.is_conversion_error_channel()).then(|| {
+                let id = self.data.intern_text(trap_text::ASCII_PACK_WIDTH_OVERFLOW);
+                self.emit_data_addr(&mut cur.insts, id)
+            });
+            self.xconv_branch(
+                ovf,
+                dest,
+                conv,
+                &dst_r,
+                xo_val(LABEL_INT, LABEL_ASCII, msg),
+                cur,
+                comp,
+                |_, _, _| {
+                    Ok(LoweredValue::Handle {
+                        ptr: ascii_ptr,
+                        kind: HandleKind::Ascii,
+                    })
+                },
+            )?;
+            return Ok(true);
+        }
+        let s64 = self.fit_extend(&mut cur.insts, src, si, Ty::I64);
+        let neg = if si.is_signed_int() {
+            self.cmp_i(&mut cur.insts, CmpOp::SLt, s64, 0)
+        } else {
+            self.emit_const(&mut cur.insts, Constant::I8(0))
+        };
+        let inf_imp = self.imports.inf_int();
+        let inf = self.call_rt_import_val(&mut cur.insts, inf_imp, &[s64], Ty::Ptr);
+        self.finish_pack(
+            inf, neg, cap, radix, LABEL_INT, dest, conv, &dst_r, cur, comp,
+        )?;
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_pack(
+        &mut self,
+        inf: ValId,
+        neg: ValId,
+        cap: i64,
+        radix: i32,
+        from: &'static str,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let w = self.emit_const(&mut cur.insts, Constant::I64(cap));
+        let r = self.emit_const(&mut cur.insts, Constant::I32(radix));
+        let imp = self.imports.inf_pack();
+        let packed = self.call_rt_import_val(&mut cur.insts, imp, &[inf, w, r], Ty::Ptr);
+        let null_p = self.emit_const(&mut cur.insts, Constant::NullPtr);
+        let ovf = self.emit_cmp(&mut cur.insts, CmpOp::Eq, packed, null_p);
+        let failed = self.or_i8(&mut cur.insts, neg, ovf);
+        let msg = (!self.is_conversion_error_channel()).then(|| {
+            let ni = self.data.intern_text(trap_text::ASCII_PACK_NEGATIVE_SOURCE);
+            let oi = self.data.intern_text(trap_text::ASCII_PACK_WIDTH_OVERFLOW);
+            let np = self.emit_data_addr(&mut cur.insts, ni);
+            let op = self.emit_data_addr(&mut cur.insts, oi);
+            self.emit_select(&mut cur.insts, Ty::Ptr, neg, np, op)
+        });
+        self.xconv_branch(
+            failed,
+            dest,
+            conv,
+            dst_r,
+            xo_val(from, LABEL_ASCII, msg),
+            cur,
+            comp,
+            |this, c, _| {
+                let imp = this.imports.ascii_from_text();
+                let ptr = this.call_rt_import_val(&mut c.insts, imp, &[packed], Ty::Ptr);
+                Ok(LoweredValue::Handle {
+                    ptr,
+                    kind: HandleKind::Ascii,
+                })
+            },
+        )
+    }
+
+    fn pack_u64_ascii(
+        &mut self,
+        val: ValId,
+        cap: i64,
+        radix: i32,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> (ValId, ValId) {
+        let total = self.emit_const(&mut cur.insts, Constant::I64(cap.saturating_add(1)));
+        let buf = self.arena_buf(&mut cur.insts, total, 1);
+        let cap_v = self.emit_const(&mut cur.insts, Constant::I64(cap));
+        let nul = self.ptr_add(&mut cur.insts, buf, cap_v);
+        let z8 = self.emit_const(&mut cur.insts, Constant::I8(0));
+        self.st_u8(&mut cur.insts, nul, 0, z8);
+        let rem_addr = self.i64_slot(&mut cur.insts, 0);
+        self.store_i64(&mut cur.insts, rem_addr, val);
+        let pos_addr = self.i64_slot(&mut cur.insts, cap);
+        let rv = self.emit_const(&mut cur.insts, Constant::I64(i64::from(radix)));
+        let [head, body, exit] = self.ab();
+        let saved = cur.block_vals.clone();
+        seal_jmp(cur, comp, head, head, saved.clone());
+        let pos = self.load_i64(&mut cur.insts, pos_addr);
+        let cont = self.cmp_i(&mut cur.insts, CmpOp::SGt, pos, 0);
+        seal_br(cur, comp, cont, body, exit, body, saved.clone());
+        let np = self.i64_sub(&mut cur.insts, pos, 1);
+        self.store_i64(&mut cur.insts, pos_addr, np);
+        let r = self.load_i64(&mut cur.insts, rem_addr);
+        let d = self.i64_bin(&mut cur.insts, IntBinOp::URem, r, rv);
+        let nr = self.i64_bin(&mut cur.insts, IntBinOp::UDiv, r, rv);
+        self.store_i64(&mut cur.insts, rem_addr, nr);
+        let dec = self.cmp_i(&mut cur.insts, CmpOp::ULt, d, 10);
+        let dc = self.i64_add(&mut cur.insts, d, i64::from(b'0'));
+        let hc = self.i64_add(&mut cur.insts, d, i64::from(b'a' - 10));
+        let ch64 = self.emit_select(&mut cur.insts, Ty::I64, dec, dc, hc);
+        let ch8 = self.emit_convert(&mut cur.insts, ConvertOp::Trunc, ch64, Ty::I8);
+        let p = self.ptr_add(&mut cur.insts, buf, np);
+        self.st_u8(&mut cur.insts, p, 0, ch8);
+        seal_jmp(cur, comp, head, exit, saved);
+        let left = self.load_i64(&mut cur.insts, rem_addr);
+        (buf, self.cmp_i(&mut cur.insts, CmpOp::Ne, left, 0))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_text_bits_list(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let bits_elem = |r: &ValueRepr| match r {
+            ValueRepr::RuntimeArray(info) => match info.elem.as_ref() {
+                ValueRepr::Scalar(s) if s.is_raw_bits() && matches!(s.bit_width, 8 | 16 | 32) => {
+                    Some((s.bit_width, info.value_kind))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        if matches!(
+            src_r,
+            ValueRepr::Handle(HandleKind::Text | HandleKind::Ascii)
+        ) && let Some((w, kind)) = bits_elem(dst_r)
+        {
+            if w == 8 {
+                if conv.recovery.is_none() && conv.recovery_block.is_none() {
+                    return Ok(false);
+                }
+                let p = self.lower_text_arg(arg, cur, comp)?;
+                let imp = self.imports.text_bytes_list();
+                let out = self.call_rt_import_val(&mut cur.insts, imp, &[p], Ty::Ptr);
+                self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle: out }, cur, comp)?;
+                return Ok(true);
+            }
+            let tp = self.lower_text_arg(arg, cur, comp)?;
+            let out = self.encode_utf8_list(tp, w, kind, cur, comp);
+            self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle: out }, cur, comp)?;
+            return Ok(true);
+        }
+        if matches!(dst_r, ValueRepr::Handle(HandleKind::Text))
+            && let Some((w, _)) = bits_elem(src_r)
+        {
+            let handle = self.expect_array_handle(arg, src_r, cur, comp)?;
+            let (buf, failed) = match w {
+                8 => self.decode_utf8_list(handle, cur, comp)?,
+                16 => self.decode_utf16_list(handle, cur, comp),
+                _ => self.decode_utf32_list(handle, cur, comp),
+            };
+            let from = if w == 8 { LABEL_BYTES } else { "bits list" };
+            self.xconv_branch(
+                failed,
+                dest,
+                conv,
+                dst_r,
+                xf(from, LABEL_TEXT),
+                cur,
+                comp,
+                |this, c, _| {
+                    let imp = this.imports.text_from_bytes();
+                    let ptr = this.call_rt_import_val(&mut c.insts, imp, &[buf], Ty::Ptr);
+                    Ok(LoweredValue::Handle {
+                        ptr,
+                        kind: HandleKind::Text,
+                    })
+                },
+            )?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_bounded_array(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        if let (ValueRepr::RuntimeArray(si), Some((dl, de, cap, ds, dof))) =
+            (src_r, bounded_of(dst_r))
+            && si.elem.as_ref() == de
+        {
+            let handle = self.expect_array_handle(arg, src_r, cur, comp)?;
+            let len_imp = self.imports.array_length();
+            let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[handle], Ty::I64);
+            let bad = self.cmp_i(&mut cur.insts, CmpOp::UGt, len, i64::from(cap));
+            let (dlc, ec) = (dl.clone(), de.clone());
+            let f = xf_msg(LABEL_LIST, LABEL_LIST, trap_text::LIST_TO_BOUNDED_FAILED);
+            self.xconv_branch(bad, dest, conv, dst_r, f, cur, comp, |this, c, cp| {
+                this.fill_bounded_from_array(handle, len, dlc, ec, ds, dof, c, cp)
+            })?;
+            return Ok(true);
+        }
+        if let (Some((_, se, _, ss, sof)), Some((dl, de, cap, ds, dof))) =
+            (bounded_of(src_r), bounded_of(dst_r))
+            && se == de
+        {
+            let sa = self.expect_phys_addr(arg, src_r, cur, comp)?;
+            let len = self.load_i64(&mut cur.insts, sa);
+            let bad = self.cmp_i(&mut cur.insts, CmpOp::UGt, len, i64::from(cap));
+            let (dlc, ec) = (dl.clone(), de.clone());
+            let f = xf_msg(LABEL_LIST, LABEL_LIST, trap_text::LIST_TO_BOUNDED_FAILED);
+            self.xconv_branch(bad, dest, conv, dst_r, f, cur, comp, |this, c, cp| {
+                this.fill_bounded_from_bounded(sa, len, dlc, ec, (ss, sof), (ds, dof), c, cp)
+            })?;
+            return Ok(true);
+        }
+        if let (Some((_, se, _, ss, sof)), ValueRepr::RuntimeArray(di)) = (bounded_of(src_r), dst_r)
+            && se == di.elem.as_ref()
+        {
+            let sa = self.expect_phys_addr(arg, src_r, cur, comp)?;
+            let len = self.load_i64(&mut cur.insts, sa);
+            let ha = self.slot_addr(&mut cur.insts, 8, 8);
+            let h0 = self.emit_array_new(&mut cur.insts, di.value_kind);
+            self.st_ptr(&mut cur.insts, ha, h0);
+            let sb = self.emit_ptr_offset(&mut cur.insts, sa, sof);
+            let idx = self.i64_slot(&mut cur.insts, 0);
+            let ssv = self.emit_const(&mut cur.insts, Constant::I64(i64::from(ss)));
+            let ec = se.clone();
+            self.emit_spread_loop(cur, comp, idx, len, |this, i, bc, bcp| {
+                let bo = this.i64_bin(&mut bc.insts, IntBinOp::Mul, i, ssv);
+                let sp = this.ptr_add(&mut bc.insts, sb, bo);
+                let ev = this.load_from_addr(&mut bc.insts, sp, &ec);
+                let enc = this.encode_array_elem_value(ev, &ec, bc, bcp)?;
+                let ch = this.emit_load_ptr(&mut bc.insts, ha, 0);
+                let ph = this.emit_array_push(&mut bc.insts, ch, enc);
+                this.st_ptr(&mut bc.insts, ha, ph);
+                Ok(())
+            })?;
+            let fh = self.emit_load_ptr(&mut cur.insts, ha, 0);
+            self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle: fh }, cur, comp)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fill_bounded_from_array(
+        &mut self,
+        handle: ValId,
+        len: ValId,
+        dlc: PhysicalLayout,
+        ec: ValueRepr,
+        ds: u32,
+        dof: u32,
+        c: &mut BlockCursor,
+        cp: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        let da = self.slot_addr(&mut c.insts, dlc.size, dlc.align);
+        self.store_i64(&mut c.insts, da, len);
+        let db = self.emit_ptr_offset(&mut c.insts, da, dof);
+        let idx = self.i64_slot(&mut c.insts, 0);
+        let sv = self.emit_const(&mut c.insts, Constant::I64(i64::from(ds)));
+        self.emit_spread_loop(c, cp, idx, len, |this, i, bc, bcp| {
+            let raw = this.emit_array_get(&mut bc.insts, handle, i);
+            let ev = this.decode_array_elem_value(&mut bc.insts, raw, &ec);
+            let bo = this.i64_bin(&mut bc.insts, IntBinOp::Mul, i, sv);
+            let ep = this.ptr_add(&mut bc.insts, db, bo);
+            this.store_into_offset(ep, 0, &ec, ev, bc, bcp)
+        })?;
+        Ok(LoweredValue::Physical {
+            addr: da,
+            layout: dlc,
+            base_place: None,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fill_bounded_from_bounded(
+        &mut self,
+        sa: ValId,
+        len: ValId,
+        dlc: PhysicalLayout,
+        ec: ValueRepr,
+        (ss, sof): (u32, u32),
+        (ds, dof): (u32, u32),
+        c: &mut BlockCursor,
+        cp: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        let da = self.slot_addr(&mut c.insts, dlc.size, dlc.align);
+        self.store_i64(&mut c.insts, da, len);
+        let (sb, db) = (
+            self.emit_ptr_offset(&mut c.insts, sa, sof),
+            self.emit_ptr_offset(&mut c.insts, da, dof),
+        );
+        let idx = self.i64_slot(&mut c.insts, 0);
+        let (ssv, dsv) = (
+            self.emit_const(&mut c.insts, Constant::I64(i64::from(ss))),
+            self.emit_const(&mut c.insts, Constant::I64(i64::from(ds))),
+        );
+        self.emit_spread_loop(c, cp, idx, len, |this, i, bc, bcp| {
+            let bo = this.i64_bin(&mut bc.insts, IntBinOp::Mul, i, ssv);
+            let sp = this.ptr_add(&mut bc.insts, sb, bo);
+            let dbo = this.i64_bin(&mut bc.insts, IntBinOp::Mul, i, dsv);
+            let dp = this.ptr_add(&mut bc.insts, db, dbo);
+            let ev = this.load_from_addr(&mut bc.insts, sp, &ec);
+            this.store_into_offset(dp, 0, &ec, ev, bc, bcp)
+        })?;
+        Ok(LoweredValue::Physical {
+            addr: da,
+            layout: dlc,
+            base_place: None,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_bytes_endian(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_ty: TypeId,
+        dst_ty: TypeId,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let dst_cap = self.bounded_bytes_cap(dst_ty);
+        // `Bytes / BoundedBytes -> BoundedBytes` or `BoundedBytes -> Bytes`
+        if matches!(src_r, ValueRepr::Handle(HandleKind::Bytes))
+            && matches!(dst_r, ValueRepr::Handle(HandleKind::Bytes))
+        {
+            if let Some(cap) = dst_cap {
+                let ptr = self.expect_handle_ptr(arg, src_r, cur, comp)?;
+                let len = self.load_i64(&mut cur.insts, ptr);
+                let bad = self.cmp_i(&mut cur.insts, CmpOp::Ne, len, cap);
+                let f = xf_msg(LABEL_BYTES, LABEL_BYTES, trap_text::BYTES_TO_BOUNDED_FAILED);
+                self.xconv_branch(bad, dest, conv, dst_r, f, cur, comp, |_, _, _| {
+                    Ok(LoweredValue::Handle {
+                        ptr,
+                        kind: HandleKind::Bytes,
+                    })
+                })?;
+                return Ok(true);
+            }
+            if matches!(self.types.get(src_ty), Type::BoundedBytes { .. })
+                && matches!(self.types.get(dst_ty), Type::Primitive(Primitive::Bytes))
+            {
+                let ptr = self.expect_handle_ptr(arg, src_r, cur, comp)?;
+                self.write_opt_dest(
+                    dest,
+                    LoweredValue::Handle {
+                        ptr,
+                        kind: HandleKind::Bytes,
+                    },
+                    cur,
+                    comp,
+                )?;
+                return Ok(true);
+            }
+        }
+        // `Bytes -> list<b8|u8>`
+        if matches!(src_r, ValueRepr::Handle(HandleKind::Bytes))
+            && let ValueRepr::RuntimeArray(di) = dst_r
+            && is_b8_like(di.elem.as_ref())
+        {
+            let ptr = self.expect_handle_ptr(arg, src_r, cur, comp)?;
+            let len = self.load_i64(&mut cur.insts, ptr);
+            let db = self.emit_ptr_offset(&mut cur.insts, ptr, 8);
+            let ha = self.slot_addr(&mut cur.insts, 8, 8);
+            let h0 = self.emit_array_new(&mut cur.insts, di.value_kind);
+            self.st_ptr(&mut cur.insts, ha, h0);
+            let idx = self.i64_slot(&mut cur.insts, 0);
+            self.emit_spread_loop(cur, comp, idx, len, |this, i, bc, _| {
+                let p = this.ptr_add(&mut bc.insts, db, i);
+                let w = this.ld_u8_z(&mut bc.insts, p, 0);
+                let ch = this.emit_load_ptr(&mut bc.insts, ha, 0);
+                let ph = this.emit_array_push(&mut bc.insts, ch, w);
+                this.st_ptr(&mut bc.insts, ha, ph);
+                Ok(())
+            })?;
+            let fh = self.emit_load_ptr(&mut cur.insts, ha, 0);
+            self.write_opt_dest(dest, LoweredValue::RuntimeArray { handle: fh }, cur, comp)?;
+            return Ok(true);
+        }
+        // `list<b8|u8> -> Bytes / BoundedBytes`
+        if let ValueRepr::RuntimeArray(si) = src_r
+            && is_b8_like(si.elem.as_ref())
+            && matches!(dst_r, ValueRepr::Handle(HandleKind::Bytes))
+        {
+            let handle = self.expect_array_handle(arg, src_r, cur, comp)?;
+            let len_imp = self.imports.array_length();
+            let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[handle], Ty::I64);
+            if let Some(cap) = dst_cap {
+                let bad = self.cmp_i(&mut cur.insts, CmpOp::Ne, len, cap);
+                let f = xf_msg(LABEL_BYTES, LABEL_BYTES, trap_text::BYTES_TO_BOUNDED_FAILED);
+                self.xconv_branch(bad, dest, conv, dst_r, f, cur, comp, |this, c, cp| {
+                    let ptr = this.copy_list_to_bytes(handle, len, c, cp)?;
+                    Ok(LoweredValue::Handle {
+                        ptr,
+                        kind: HandleKind::Bytes,
+                    })
+                })?;
+            } else {
+                let ptr = self.copy_list_to_bytes(handle, len, cur, comp)?;
+                self.write_opt_dest(
+                    dest,
+                    LoweredValue::Handle {
+                        ptr,
+                        kind: HandleKind::Bytes,
+                    },
+                    cur,
+                    comp,
+                )?;
+            }
+            return Ok(true);
+        }
+        // Endian scalar read
+        if let ValueRepr::Scalar(di) = *dst_r
+            && di.policy != ScalarPolicy::Bool
+            && matches!(di.bit_width, 8 | 16 | 32 | 64)
+            && let wb = u32::from(di.bit_width / 8)
+            && let Some(endian) = self.resolve_endian(conv, wb)
+        {
+            return self
+                .xconv_endian_read(dest, conv, arg, src_r, dst_r, di, wb, endian, cur, comp);
+        }
+        // Endian scalar write
+        if let ValueRepr::Scalar(si) = *src_r
+            && si.policy != ScalarPolicy::Bool
+            && matches!(si.bit_width, 8 | 16 | 32 | 64)
+            && let wb = u32::from(si.bit_width / 8)
+            && let Some(endian) = self.resolve_endian(conv, wb)
+        {
+            return self.xconv_endian_write(dest, arg, dst_r, dst_cap, si, wb, endian, cur, comp);
+        }
+        Ok(false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_endian_read(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        di: ScalarInfo,
+        wb: u32,
+        endian: Endian,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let kind = match src_r {
+            ValueRepr::Handle(HandleKind::Bytes) => 0u8,
+            ValueRepr::RuntimeArray(i) if is_b8_like(i.elem.as_ref()) => 1u8,
+            ValueRepr::Physical(PhysicalLayout {
+                kind: AggregateLayoutKind::BoundedArray { elem, .. },
+                ..
+            }) if is_b8_like(elem.as_ref()) => 2u8,
+            _ => return Ok(false),
+        };
+        let sv = self.lower_typed_operand(arg, cur, comp, Some(src_r))?;
+        let (len, ptr, stride, off) = match (kind, sv, src_r) {
+            (0, LoweredValue::Handle { ptr, .. }, _) => {
+                (self.load_i64(&mut cur.insts, ptr), ptr, 1u32, 8u32)
+            }
+            (1, LoweredValue::RuntimeArray { handle }, _) => {
+                let imp = self.imports.array_length();
+                (
+                    self.call_rt_import_val(&mut cur.insts, imp, &[handle], Ty::I64),
+                    handle,
+                    0,
+                    0,
+                )
+            }
+            (
+                2,
+                LoweredValue::Physical { addr, .. },
+                ValueRepr::Physical(PhysicalLayout {
+                    kind:
+                        AggregateLayoutKind::BoundedArray {
+                            elem_stride,
+                            data_offset,
+                            ..
+                        },
+                    ..
+                }),
+            ) => (
+                self.load_i64(&mut cur.insts, addr),
+                addr,
+                *elem_stride,
+                *data_offset,
+            ),
+            _ => return Err(refuse("runtime-call-convert", &self.name)),
+        };
+        let bad = self.cmp_i(&mut cur.insts, CmpOp::Ne, len, i64::from(wb));
+        let to = if di.ty.is_float() {
+            LABEL_FLOAT
+        } else {
+            LABEL_INT
+        };
+        let f = xf_msg(LABEL_BYTES, to, trap_text::BYTES_ENDIAN_WIDTH_MISMATCH);
+        self.xconv_branch(bad, dest, conv, dst_r, f, cur, comp, |this, c, _| {
+            let mut acc = this.emit_const(&mut c.insts, Constant::I64(0));
+            for i in 0..wb {
+                let b = if kind == 1 {
+                    let iv = this.emit_const(&mut c.insts, Constant::I64(i64::from(i)));
+                    let w = this.emit_array_get(&mut c.insts, ptr, iv);
+                    this.bit_i(&mut c.insts, BitOp::And, w, 0xFF)
+                } else {
+                    let p = this.emit_ptr_offset(&mut c.insts, ptr, off + i * stride);
+                    this.ld_u8_z(&mut c.insts, p, 0)
+                };
+                let sb = if endian == Endian::Little {
+                    i
+                } else {
+                    wb - 1 - i
+                };
+                let sh = if sb == 0 {
+                    b
+                } else {
+                    this.bit_i(&mut c.insts, BitOp::Shl, b, i64::from(sb * 8))
+                };
+                acc = this.emit_bit(&mut c.insts, BitOp::Or, Ty::I64, acc, sh);
+            }
+            let out = match di.ty {
+                Ty::F32 => {
+                    let v32 = this.emit_convert(&mut c.insts, ConvertOp::Trunc, acc, Ty::I32);
+                    this.emit_convert(&mut c.insts, ConvertOp::Bitcast, v32, Ty::F32)
+                }
+                Ty::F64 => this.emit_convert(&mut c.insts, ConvertOp::Bitcast, acc, Ty::F64),
+                Ty::I64 => acc,
+                t => {
+                    let tr = this.emit_convert(&mut c.insts, ConvertOp::Trunc, acc, t);
+                    this.canonicalize(&mut c.insts, tr, di)
+                }
+            };
+            Ok(LoweredValue::Scalar(out, di))
+        })?;
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_endian_write(
+        &mut self,
+        dest: &Option<MirPlace>,
+        arg: &MirOperand,
+        dst_r: &ValueRepr,
+        dst_cap: Option<i64>,
+        si: ScalarInfo,
+        wb: u32,
+        endian: Endian,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let ok = match dst_r {
+            ValueRepr::Handle(HandleKind::Bytes) => dst_cap.is_none_or(|c| c == i64::from(wb)),
+            ValueRepr::RuntimeArray(i) => is_b8_like(i.elem.as_ref()),
+            ValueRepr::Physical(PhysicalLayout {
+                kind: AggregateLayoutKind::BoundedArray { elem, capacity, .. },
+                ..
+            }) => is_b8_like(elem.as_ref()) && *capacity == wb,
+            _ => false,
+        };
+        if !ok {
+            return Ok(false);
+        }
+        let (src, _) = self.lower_scalar_operand(arg, cur, comp, Some(si))?;
+        let bits = match si.ty {
+            Ty::F32 => {
+                let v32 = self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, src, Ty::I32);
+                self.emit_convert(&mut cur.insts, ConvertOp::ZExt, v32, Ty::I64)
+            }
+            Ty::F64 => self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, src, Ty::I64),
+            Ty::I64 => src,
+            _ => self.emit_convert(&mut cur.insts, ConvertOp::ZExt, src, Ty::I64),
+        };
+        let bytes: Vec<ValId> = (0..wb)
+            .map(|i| {
+                let sb = if endian == Endian::Little {
+                    i
+                } else {
+                    wb - 1 - i
+                };
+                let sh = if sb == 0 {
+                    bits
+                } else {
+                    self.bit_i(&mut cur.insts, BitOp::LShr, bits, i64::from(sb * 8))
+                };
+                self.bit_i(&mut cur.insts, BitOp::And, sh, 0xFF)
+            })
+            .collect();
+        let val = match dst_r {
+            ValueRepr::Handle(HandleKind::Bytes) => {
+                let total = self.emit_const(&mut cur.insts, Constant::I64(i64::from(8 + wb)));
+                let buf = self.arena_buf(&mut cur.insts, total, 8);
+                let wbv = self.emit_const(&mut cur.insts, Constant::I64(i64::from(wb)));
+                self.store_i64(&mut cur.insts, buf, wbv);
+                for (i, bv) in bytes.into_iter().enumerate() {
+                    let b8 = self.emit_convert(&mut cur.insts, ConvertOp::Trunc, bv, Ty::I8);
+                    self.st_u8(&mut cur.insts, buf, 8 + i32::try_from(i).unwrap_or(0), b8);
+                }
+                LoweredValue::Handle {
+                    ptr: buf,
+                    kind: HandleKind::Bytes,
+                }
+            }
+            ValueRepr::RuntimeArray(info) => {
+                let mut arr = self.emit_array_new(&mut cur.insts, info.value_kind);
+                for bv in bytes {
+                    arr = self.emit_array_push(&mut cur.insts, arr, bv);
+                }
+                LoweredValue::RuntimeArray { handle: arr }
+            }
+            ValueRepr::Physical(
+                l @ PhysicalLayout {
+                    kind:
+                        AggregateLayoutKind::BoundedArray {
+                            elem_stride,
+                            data_offset,
+                            ..
+                        },
+                    ..
+                },
+            ) => {
+                let addr = self.slot_addr(&mut cur.insts, l.size, l.align);
+                let wbv = self.emit_const(&mut cur.insts, Constant::I64(i64::from(wb)));
+                self.store_i64(&mut cur.insts, addr, wbv);
+                for (i, bv) in bytes.into_iter().enumerate() {
+                    let b8 = self.emit_convert(&mut cur.insts, ConvertOp::Trunc, bv, Ty::I8);
+                    let p = self.emit_ptr_offset(
+                        &mut cur.insts,
+                        addr,
+                        data_offset + u32::try_from(i).unwrap_or(0) * elem_stride,
+                    );
+                    self.st_u8(&mut cur.insts, p, 0, b8);
+                }
+                LoweredValue::Physical {
+                    addr,
+                    layout: l.clone(),
+                    base_place: None,
+                }
+            }
+            _ => unreachable!(),
+        };
+        self.write_opt_dest(dest, val, cur, comp)?;
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn xconv_valor(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        dst_ty: TypeId,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        if !matches!(src_r, ValueRepr::Handle(HandleKind::Value)) {
+            return Ok(false);
+        }
+        let (b_str, b_asc) = self.literal_cap(dst_ty);
+        // Decline ranged/policy scalars so bounds and float policy checks are never skipped.
+        if matches!(dst_r, ValueRepr::Scalar(_))
+            && matches!(
+                self.types.get(dst_ty),
+                Type::RangedInt { .. } | Type::RangedFloat { .. } | Type::PolicyFloat(..)
+            )
+        {
+            return Ok(false);
+        }
+        if conv.recovery.is_some()
+            && conv.recovery_block.is_none()
+            && b_str.is_none()
+            && b_asc.is_none()
+            && !matches!(
+                dst_r,
+                ValueRepr::Handle(HandleKind::Ascii | HandleKind::Bytes | HandleKind::Ledger)
+            )
+        {
+            return Ok(false);
+        }
+        let vp = self.expect_handle_ptr(arg, src_r, cur, comp)?;
+        match dst_r {
+            ValueRepr::Scalar(di) if di.policy == ScalarPolicy::Bool => {
+                let bad = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_BIVALENS);
+                let msg = (!self.is_conversion_error_channel())
+                    .then_some("value to bool conversion failed");
+                let f = XFail {
+                    variant: "Failed",
+                    from: LABEL_VALUE,
+                    to: LABEL_BOOL,
+                    msg_val: None,
+                    msg_str: msg,
+                };
+                self.xconv_branch(bad, dest, conv, dst_r, f, cur, comp, |this, c, _| {
+                    let imp = this.imports.value_get_i1_or();
+                    let z = this.emit_const(&mut c.insts, Constant::I8(0));
+                    Ok(LoweredValue::Scalar(
+                        this.call_rt_import_val(&mut c.insts, imp, &[vp, z], Ty::I8),
+                        bool_info(),
+                    ))
+                })?;
+                Ok(true)
+            }
+            ValueRepr::Scalar(di)
+                if di.policy == ScalarPolicy::Float && matches!(di.ty, Ty::F32 | Ty::F64) =>
+            {
+                let bad = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_FRACTUS);
+                let di = *di;
+                self.xconv_branch(
+                    bad,
+                    dest,
+                    conv,
+                    dst_r,
+                    xf(LABEL_VALUE, LABEL_FLOAT),
+                    cur,
+                    comp,
+                    |this, c, cp| {
+                        let imp = this.imports.value_get_f64_or();
+                        let z = this.emit_const(&mut c.insts, Constant::F64(0.0));
+                        let f = this.call_rt_import_val(&mut c.insts, imp, &[vp, z], Ty::F64);
+                        let fi = ScalarInfo {
+                            ty: Ty::F64,
+                            policy: ScalarPolicy::Float,
+                            bit_width: 64,
+                        };
+                        Ok(LoweredValue::Scalar(
+                            this.finish_scalar_to_dst(c, cp, f, fi, di),
+                            di,
+                        ))
+                    },
+                )?;
+                Ok(true)
+            }
+            ValueRepr::Scalar(di)
+                if di.ty != Ty::I128
+                    && !((di.is_unsigned() || di.is_raw_bits()) && di.bit_width >= 64) =>
+            {
+                let not_num = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_NUMERUS);
+                let imp = self.imports.value_get_i64_or();
+                let (s0, s1) = (
+                    self.emit_const(&mut cur.insts, Constant::I64(0)),
+                    self.emit_const(&mut cur.insts, Constant::I64(1)),
+                );
+                let r0 = self.call_rt_import_val(&mut cur.insts, imp, &[vp, s0], Ty::I64);
+                let r1 = self.call_rt_import_val(&mut cur.insts, imp, &[vp, s1], Ty::I64);
+                let missed = self.emit_cmp(&mut cur.insts, CmpOp::Ne, r0, r1);
+                let mut bad = self.or_i8(&mut cur.insts, not_num, missed);
+                let di = *di;
+                if let Some((lo, hi)) = di.int_range()
+                    && (di.bit_width < 64 || di.is_unsigned())
+                {
+                    let bl = self.cmp_i(
+                        &mut cur.insts,
+                        CmpOp::SLt,
+                        r0,
+                        i64::try_from(lo).unwrap_or(i64::MIN),
+                    );
+                    let ab = self.cmp_i(
+                        &mut cur.insts,
+                        CmpOp::SGt,
+                        r0,
+                        i64::try_from(hi).unwrap_or(i64::MAX),
+                    );
+                    let oob = self.or_i8(&mut cur.insts, bl, ab);
+                    bad = self.or_i8(&mut cur.insts, bad, oob);
+                }
+                self.xconv_branch(
+                    bad,
+                    dest,
+                    conv,
+                    dst_r,
+                    xf(LABEL_VALUE, LABEL_INT),
+                    cur,
+                    comp,
+                    |this, c, cp| {
+                        Ok(LoweredValue::Scalar(
+                            this.finish_scalar_to_dst(c, cp, r0, i64_info(), di),
+                            di,
+                        ))
+                    },
+                )?;
+                Ok(true)
+            }
+            ValueRepr::Handle(HandleKind::Text) => {
+                let imp = self.imports.value_get_text_or();
+                let np = self.emit_const(&mut cur.insts, Constant::NullPtr);
+                let tp = self.call_rt_import_val(&mut cur.insts, imp, &[vp, np], Ty::Ptr);
+                let is_null = self.emit_cmp(&mut cur.insts, CmpOp::Eq, tp, np);
+                self.xconv_branch(
+                    is_null,
+                    dest,
+                    conv,
+                    dst_r,
+                    xf(LABEL_VALUE, LABEL_TEXT),
+                    cur,
+                    comp,
+                    |this, c, cp| {
+                        this.finish_valor_bounded_handle(
+                            tp,
+                            HandleKind::Text,
+                            b_str,
+                            conv,
+                            dst_r,
+                            c,
+                            cp,
+                        )
+                    },
+                )?;
+                Ok(true)
+            }
+            ValueRepr::Handle(HandleKind::Ascii) => {
+                // `valor_get_ascii_or` rejects non-text, non-ASCII UTF-8 bytes, and embedded NULs.
+                let imp = self.imports.value_get_ascii_or();
+                let np = self.emit_const(&mut cur.insts, Constant::NullPtr);
+                let ap = self.call_rt_import_val(&mut cur.insts, imp, &[vp, np], Ty::Ptr);
+                let is_null = self.emit_cmp(&mut cur.insts, CmpOp::Eq, ap, np);
+                self.xconv_branch(
+                    is_null,
+                    dest,
+                    conv,
+                    dst_r,
+                    xf(LABEL_VALUE, LABEL_ASCII),
+                    cur,
+                    comp,
+                    |this, c, cp| {
+                        this.finish_valor_bounded_handle(
+                            ap,
+                            HandleKind::Ascii,
+                            b_asc,
+                            conv,
+                            dst_r,
+                            c,
+                            cp,
+                        )
+                    },
+                )?;
+                Ok(true)
+            }
+            ValueRepr::Handle(HandleKind::Bytes) => {
+                let imp = self.imports.value_get_octeti_or();
+                let np = self.emit_const(&mut cur.insts, Constant::NullPtr);
+                let bp = self.call_rt_import_val(&mut cur.insts, imp, &[vp, np], Ty::Ptr);
+                let is_null = self.emit_cmp(&mut cur.insts, CmpOp::Eq, bp, np);
+                let b_cap = self.bounded_bytes_cap(dst_ty);
+                self.xconv_branch(
+                    is_null,
+                    dest,
+                    conv,
+                    dst_r,
+                    xf(LABEL_VALUE, LABEL_BYTES),
+                    cur,
+                    comp,
+                    |this, c, cp| {
+                        this.finish_valor_bounded_handle(
+                            bp,
+                            HandleKind::Bytes,
+                            b_cap,
+                            conv,
+                            dst_r,
+                            c,
+                            cp,
+                        )
+                    },
+                )?;
+                Ok(true)
+            }
+            ValueRepr::Handle(kind @ (HandleKind::Map | HandleKind::Ledger)) => {
+                let kind = *kind;
+                let (key_ty, val_ty, is_ledger) = match self.types.get(dst_ty) {
+                    Type::Map(k, v) => (*k, *v, false),
+                    Type::Ledger(k, v) => (*k, *v, true),
+                    _ => return Ok(false),
+                };
+                let k_repr = classify_repr_with_channels(
+                    self.mir_ctx,
+                    MirType::semantic(key_ty),
+                    &self.name,
+                    self.channel_handles,
+                )?;
+                let v_repr = classify_repr_with_channels(
+                    self.mir_ctx,
+                    MirType::semantic(val_ty),
+                    &self.name,
+                    self.channel_handles,
+                )?;
+                let (kk, vk) = (
+                    i32::try_from(repr_abi_value_kind(&k_repr)).unwrap_or(0),
+                    i32::try_from(repr_abi_value_kind(&v_repr)).unwrap_or(0),
+                );
+                // Check tag first, then pass a typed empty fallback map to `valor_get_map_or`
+                // so `map<K, value>` triggers `TAG_OPT` normalization per `#1161`.
+                let bad = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_TABULA);
+                self.xconv_branch(
+                    bad,
+                    dest,
+                    conv,
+                    dst_r,
+                    xf(LABEL_VALUE, LABEL_MAP),
+                    cur,
+                    comp,
+                    |this, c, _| {
+                        let kk_v = this.emit_const(&mut c.insts, Constant::I32(kk));
+                        let vk_v = this.emit_const(&mut c.insts, Constant::I32(vk));
+                        let new_imp = if is_ledger {
+                            this.imports.ledger_new()
+                        } else {
+                            this.imports.map_new()
+                        };
+                        let fb =
+                            this.call_rt_import_val(&mut c.insts, new_imp, &[kk_v, vk_v], Ty::Ptr);
+                        let get_imp = this.imports.value_get_map_or();
+                        let mp = this.call_rt_import_val(&mut c.insts, get_imp, &[vp, fb], Ty::Ptr);
+                        Ok(LoweredValue::Handle { ptr: mp, kind })
+                    },
+                )?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_valor_bounded_handle(
+        &mut self,
+        ptr: ValId,
+        kind: HandleKind,
+        cap: Option<i64>,
+        conv: &MirConversion,
+        dst_r: &ValueRepr,
+        c: &mut BlockCursor,
+        cp: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        let Some(cap) = cap else {
+            return Ok(LoweredValue::Handle { ptr, kind });
+        };
+        let (len, to, msg) = match kind {
+            HandleKind::Ascii => {
+                let to_t = self.imports.text_from_ascii();
+                let tp = self.call_rt_import_val(&mut c.insts, to_t, &[ptr], Ty::Ptr);
+                let li = self.imports.text_byte_len();
+                (
+                    self.call_rt_import_val(&mut c.insts, li, &[tp], Ty::I64),
+                    LABEL_ASCII,
+                    "ascii to bounded ascii conversion failed",
+                )
+            }
+            HandleKind::Bytes => (
+                self.load_i64(&mut c.insts, ptr),
+                LABEL_BYTES,
+                trap_text::BYTES_TO_BOUNDED_FAILED,
+            ),
+            _ => {
+                let li = self.imports.text_length();
+                (
+                    self.call_rt_import_val(&mut c.insts, li, &[ptr], Ty::I64),
+                    LABEL_TEXT,
+                    trap_text::TEXTUS_TO_BOUNDED_TEXTUS_FAILED,
+                )
+            }
+        };
+        let bad = self.cmp_i(&mut c.insts, CmpOp::Ne, len, cap);
+        let saved = c.block_vals.clone();
+        if let Some(rec_bb) = conv.recovery_block {
+            let (tgt, ok_b) = (self.resolve_block(rec_bb)?, self.alloc_block());
+            seal_br(c, cp, bad, tgt, ok_b, ok_b, saved);
+            return Ok(LoweredValue::Handle { ptr, kind });
+        }
+        if let Some(rec_op) = conv.recovery.as_ref() {
+            let [ok_b, fail_b, done_b] = self.ab();
+            let slot = self.slot_addr(&mut c.insts, 8, 8);
+            seal_br(c, cp, bad, fail_b, ok_b, ok_b, saved.clone());
+            self.st_ptr(&mut c.insts, slot, ptr);
+            seal_jmp(c, cp, done_b, fail_b, saved.clone());
+            let fb_p = if kind == HandleKind::Text {
+                self.lower_text_arg(rec_op, c, cp)?
+            } else {
+                match self.lower_typed_operand(rec_op, c, cp, Some(dst_r))? {
+                    LoweredValue::Handle { ptr: p, .. } => p,
+                    _ => self.emit_const(&mut c.insts, Constant::NullPtr),
+                }
+            };
+            self.st_ptr(&mut c.insts, slot, fb_p);
+            seal_jmp(c, cp, done_b, done_b, saved);
+            return Ok(LoweredValue::Handle {
+                ptr: self.emit_load_ptr(&mut c.insts, slot, 0),
+                kind,
+            });
+        }
+        self.xconv_fail_if(bad, LABEL_VALUE, to, msg, c, cp)?;
+        Ok(LoweredValue::Handle { ptr, kind })
+    }
+
+    fn valor_mismatch(&mut self, insts: &mut Vec<Inst>, vp: ValId, class: u32) -> ValId {
+        let cls = self.emit_const(insts, Constant::I32(i32::try_from(class).unwrap_or(0)));
+        let z32 = self.emit_const(insts, Constant::I32(0));
+        let imp = self.imports.value_is();
+        let ok = self.call_rt_import_val(insts, imp, &[vp, cls, z32], Ty::I8);
+        let z8 = self.emit_const(insts, Constant::I8(0));
+        self.emit_cmp(insts, CmpOp::Eq, ok, z8)
+    }
+}
+
+#[cfg(test)]
+#[path = "extra_converts_test.rs"]
+mod tests;
