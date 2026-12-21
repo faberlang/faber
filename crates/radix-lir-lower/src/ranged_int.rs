@@ -81,16 +81,69 @@ pub(crate) fn extend_wide_exact_slots(
         return;
     }
 
-    // Track backward dataflow from `Convert(_, policy_int)` back through copies and `Add`/`Sub`/`Mul`.
+    // Track backward dataflow from `Convert(_, policy_int)` back through copies and `Add`/`Sub`/`Mul`,
+    // disqualifying any slot read in comparisons, non-additive arithmetic, calls, aggregates, or
+    // terminators so promoted `i128` slots never meet non-promoted `i64` operands.
     let mut edges: HashMap<SlotKey, Vec<SlotKey>> = HashMap::new();
     let mut seeded = HashSet::new();
     let mut disqualified = HashSet::new();
+    let disqualify_op = |op: &MirOperand, disq: &mut HashSet<SlotKey>| {
+        if let Some(slot) = slot_of_op(op) {
+            disq.insert(slot);
+        } else if let MirOperand::Place(place) = op {
+            for proj in &place.projections {
+                if let Some(idx) = proj.index_operand()
+                    && let Some(slot) = slot_of_op(idx)
+                {
+                    disq.insert(slot);
+                }
+            }
+        }
+    };
+    let disqualify_place_indices = |place: &radix_mir::MirPlace, disq: &mut HashSet<SlotKey>| {
+        for proj in &place.projections {
+            if let Some(idx) = proj.index_operand()
+                && let Some(slot) = slot_of_op(idx)
+            {
+                disq.insert(slot);
+            }
+        }
+    };
+    let disqualify_value =
+        |value: &radix_mir::MirValue, disq: &mut HashSet<SlotKey>| match &value.kind {
+            MirValueKind::Operand(op) => disqualify_op(op, disq),
+            MirValueKind::Unary { operand, .. } => disqualify_op(operand, disq),
+            MirValueKind::Binary { lhs, rhs, .. } => {
+                disqualify_op(lhs, disq);
+                disqualify_op(rhs, disq);
+            }
+            MirValueKind::TensorExtent { tensor, .. } => disqualify_op(tensor, disq),
+            MirValueKind::Closure(_) => {}
+            MirValueKind::Option(opt) => match opt {
+                radix_mir::MirOptionOp::None => {}
+                radix_mir::MirOptionOp::Some(op)
+                | radix_mir::MirOptionOp::IsNil(op)
+                | radix_mir::MirOptionOp::IsNotNil(op)
+                | radix_mir::MirOptionOp::Unwrap { value: op, .. } => disqualify_op(op, disq),
+                radix_mir::MirOptionOp::Coalesce { value, fallback } => {
+                    disqualify_op(value, disq);
+                    disqualify_op(fallback, disq);
+                }
+                radix_mir::MirOptionOp::Chain { base, .. } => disqualify_op(base, disq),
+            },
+        };
     for block in &func.blocks {
         for stmt in &block.statements {
             match &stmt.kind {
-                MirStatementKind::Assign { place, value } if place.projections.is_empty() => {
+                MirStatementKind::Assign { place, value } => {
+                    if !place.projections.is_empty() {
+                        disqualify_place_indices(place, &mut disqualified);
+                        disqualify_value(value, &mut disqualified);
+                        continue;
+                    }
                     let dst = SlotKey::from_base(&place.base);
                     if !eligible.contains(&dst) {
+                        disqualify_value(value, &mut disqualified);
                         continue;
                     }
                     let ok = match &value.kind {
@@ -100,6 +153,7 @@ pub(crate) fn extend_wide_exact_slots(
                                 edges.entry(dst).or_default().push(src);
                                 true
                             } else {
+                                disqualify_op(op, &mut disqualified);
                                 false
                             }
                         }
@@ -112,6 +166,8 @@ pub(crate) fn extend_wide_exact_slots(
                             for side in [lhs, rhs] {
                                 if let Some(src) = slot_of_op(side) {
                                     edges.entry(dst).or_default().push(src);
+                                } else {
+                                    disqualify_op(side, &mut disqualified);
                                 }
                             }
                             true
@@ -122,27 +178,113 @@ pub(crate) fn extend_wide_exact_slots(
                         } => {
                             if let Some(src) = slot_of_op(operand) {
                                 edges.entry(dst).or_default().push(src);
+                            } else {
+                                disqualify_op(operand, &mut disqualified);
                             }
                             true
                         }
-                        _ => false,
+                        _ => {
+                            disqualify_value(value, &mut disqualified);
+                            false
+                        }
                     };
                     if !ok {
                         disqualified.insert(dst);
                     }
                 }
-                MirStatementKind::RuntimeCall { call, .. } => {
+                MirStatementKind::RuntimeCall { destination, call } => {
+                    if let Some(dest) = destination {
+                        if dest.projections.is_empty() {
+                            disqualified.insert(SlotKey::from_base(&dest.base));
+                        } else {
+                            disqualify_place_indices(dest, &mut disqualified);
+                        }
+                    }
                     if let MirIntrinsic::Convert(conv) = &call.intrinsic
                         && is_policy_int(conv.target_ty.semantic_id())
-                        && let Some(arg) = call.args.first()
-                        && let Some(src) = slot_of_op(arg)
-                        && eligible.contains(&src)
                     {
-                        seeded.insert(src);
+                        if let Some(arg) = call.args.first() {
+                            if let Some(src) = slot_of_op(arg)
+                                && eligible.contains(&src)
+                            {
+                                seeded.insert(src);
+                            } else {
+                                disqualify_op(arg, &mut disqualified);
+                            }
+                        }
+                        for extra in call.args.iter().skip(1) {
+                            disqualify_op(extra, &mut disqualified);
+                        }
+                        if let Some(rec) = &conv.recovery {
+                            disqualify_op(rec, &mut disqualified);
+                        }
+                    } else {
+                        for arg in &call.args {
+                            disqualify_op(arg, &mut disqualified);
+                        }
                     }
                 }
-                _ => {}
+                MirStatementKind::Call {
+                    destination, args, ..
+                } => {
+                    if let Some(dest) = destination {
+                        if dest.projections.is_empty() {
+                            disqualified.insert(SlotKey::from_base(&dest.base));
+                        } else {
+                            disqualify_place_indices(dest, &mut disqualified);
+                        }
+                    }
+                    for arg in args {
+                        disqualify_op(arg, &mut disqualified);
+                    }
+                }
+                MirStatementKind::Construct {
+                    destination,
+                    aggregate,
+                } => {
+                    if destination.projections.is_empty() {
+                        disqualified.insert(SlotKey::from_base(&destination.base));
+                    } else {
+                        disqualify_place_indices(destination, &mut disqualified);
+                    }
+                    for op in aggregate.fields.operands() {
+                        disqualify_op(op, &mut disqualified);
+                    }
+                }
             }
+        }
+        match &block.terminator.kind {
+            radix_mir::MirTerminatorKind::Return(Some(op))
+            | radix_mir::MirTerminatorKind::ReturnError(op)
+            | radix_mir::MirTerminatorKind::Branch { condition: op, .. }
+            | radix_mir::MirTerminatorKind::Switch { value: op, .. } => {
+                disqualify_op(op, &mut disqualified);
+            }
+            radix_mir::MirTerminatorKind::TryCall {
+                destination,
+                args,
+                error_place,
+                ..
+            } => {
+                if let Some(dest) = destination {
+                    if dest.projections.is_empty() {
+                        disqualified.insert(SlotKey::from_base(&dest.base));
+                    } else {
+                        disqualify_place_indices(dest, &mut disqualified);
+                    }
+                }
+                if error_place.projections.is_empty() {
+                    disqualified.insert(SlotKey::from_base(&error_place.base));
+                } else {
+                    disqualify_place_indices(error_place, &mut disqualified);
+                }
+                for arg in args {
+                    disqualify_op(arg, &mut disqualified);
+                }
+            }
+            radix_mir::MirTerminatorKind::Return(None)
+            | radix_mir::MirTerminatorKind::Goto(_)
+            | radix_mir::MirTerminatorKind::Unreachable => {}
         }
     }
 

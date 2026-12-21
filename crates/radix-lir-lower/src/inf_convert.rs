@@ -1385,14 +1385,59 @@ impl FnLowerer<'_> {
                     if code == 0 {
                         let pf = self
                             .emit_const(&mut cursor.insts, Constant::I32(pack_float_format(fmt)));
-                        let rnd = self.imports.param_float_round();
+                        let policy = super::float_policy_of_type(self.types, resolved_dst);
+                        let rnd = if matches!(policy, Some(radix_types::FloatPolicy::Saturating)) {
+                            self.imports.param_float_saturating_round()
+                        } else {
+                            self.imports.param_float_round()
+                        };
                         self.call_rt_import_val(&mut cursor.insts, rnd, &[raw, pf], Ty::F64)
                     } else {
                         raw
                     }
                 };
+                if (conv.recovery.is_some() || conv.recovery_block.is_some())
+                    && let Some(failed) =
+                        self.float_policy_or_range_failure(&mut cursor.insts, f64_val, resolved_dst)
+                {
+                    let dst_repr = ValueRepr::Scalar(*dst_info);
+                    self.emit_branch_with_recovery(
+                        failed,
+                        destination,
+                        conv,
+                        &dst_repr,
+                        cursor,
+                        completed,
+                        |this, cur, _| {
+                            let clamped =
+                                this.emit_float_policy_clamp(&mut cur.insts, f64_val, resolved_dst);
+                            let out = if dst_info.ty == Ty::F32 {
+                                this.emit_convert(
+                                    &mut cur.insts,
+                                    ConvertOp::FloatDemote,
+                                    clamped,
+                                    Ty::F32,
+                                )
+                            } else {
+                                clamped
+                            };
+                            Ok((LoweredValue::Scalar(out, *dst_info), None))
+                        },
+                    )?;
+                    return Ok(true);
+                }
+                let checked = self.apply_float_policy_or_range(
+                    cursor,
+                    completed,
+                    f64_val,
+                    f64_info(),
+                    f64_val,
+                    f64_info(),
+                    resolved_dst,
+                    conv,
+                )?;
                 let out =
-                    self.finish_scalar_to_dst(cursor, completed, f64_val, f64_info(), *dst_info);
+                    self.finish_scalar_to_dst(cursor, completed, checked, f64_info(), *dst_info);
                 self.write_optional_dest(
                     destination,
                     LoweredValue::Scalar(out, *dst_info),
