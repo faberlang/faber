@@ -2636,9 +2636,14 @@ export function buildFaberHost({
       return handles.alloc({ kind: "option", elemKind, present, value: present ? items[Number(idx)] : 0n });
     },
     __faber_rt_v1_array_extend(h, other) {
-      const dst = handles.get(h).items;
+      const arr = handles.get(h);
+      const dst = arr.items;
       const src = handles.get(other).items;
       const n = src.length;
+      if (typeof arr.cap === "number" && arr.cap >= 0 && dst.length + n > arr.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return;
+        throw new RangeError("bounded collection push at capacity");
+      }
       for (let i = 0; i < n; ++i) dst.push(src[i]);
     },
     __faber_rt_v1_text_length(h) {
@@ -2972,6 +2977,10 @@ export function buildFaberHost({
         if (raiseHostError("array index out of bounds")) return;
         throw new Error(`array insert out of bounds: ${idx}`);
       }
+      if (typeof arr.cap === "number" && arr.cap >= 0 && arr.items.length >= arr.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return;
+        throw new RangeError("bounded collection push at capacity");
+      }
       arr.items.splice(Number(idx), 0, val);
     },
     __faber_rt_v1_array_insert_f64(h, idx, val) {
@@ -2979,6 +2988,10 @@ export function buildFaberHost({
       if (idx < 0n || idx > BigInt(arr.items.length)) {
         if (raiseHostError("array index out of bounds")) return;
         throw new Error(`array insert out of bounds: ${idx}`);
+      }
+      if (typeof arr.cap === "number" && arr.cap >= 0 && arr.items.length >= arr.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return;
+        throw new RangeError("bounded collection push at capacity");
       }
       arr.items.splice(Number(idx), 0, val);
     },
