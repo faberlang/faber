@@ -1802,11 +1802,20 @@ impl FnLowerer<'_> {
             MirValueKind::Unary { op, operand } => {
                 if matches!(op, MirUnOp::Neg)
                     && dst_info.is_signed_int()
-                    && let MirOperand::Constant(MirConstant::UInt(n)) = operand
                     && let Some((lo, hi)) = dst_info.int_range()
-                    && (lo..=hi).contains(&-i128::from(*n))
+                    && let Some(neg) = match operand {
+                        MirOperand::Constant(MirConstant::UInt(n)) => Some(-i128::from(*n)),
+                        MirOperand::Constant(MirConstant::Magnus(d)) => {
+                            d.parse::<u128>().ok().and_then(|u| {
+                                (u == 1u128 << 127)
+                                    .then_some(i128::MIN)
+                                    .or_else(|| i128::try_from(u).ok().map(|v| -v))
+                            })
+                        }
+                        _ => None,
+                    }
+                    && (lo..=hi).contains(&neg)
                 {
-                    let neg = -i128::from(*n);
                     (
                         self.emit_const(&mut cursor.insts, emit::encode_constant(dst_info.ty, neg)),
                         dst_info,
@@ -2830,6 +2839,13 @@ impl FnLowerer<'_> {
                     } else {
                         widened
                     }
+                } else if matches!(
+                    (lhs_info.ty.int_bits(), dst_info.ty.int_bits()),
+                    (Some(from), Some(to)) if from > to
+                ) {
+                    let trunc =
+                        self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, out, dst_info.ty);
+                    self.canonicalize(&mut cursor.insts, trunc, dst_info)
                 } else if exact_saturating && base_op == MirBinOp::Shl {
                     // Saturating extremes above use carrier min/max and the
                     // carrier roundtrip misses narrow-width overflow

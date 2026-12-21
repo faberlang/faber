@@ -10,6 +10,7 @@ import from "norma:lir/ir" let ir
 import from "norma:lir/program" let program
 import from "norma:lir/types" let types
 import from "norma:lir/validate" let validator
+import from "norma:sexp"
 
 @ public
 class LirSlot {
@@ -1175,8 +1176,10 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
     mut program.Program decoded ← program.Program { name ← "", data ← [], imports ← [], functions ← [], entries ← [] }
     mut types.LirHeader header ← types.LirHeader { family ← types.WireFamily.Legacy, version ← types.SCHEMA_VERSION, requires ← [] }
 
+    let types.LirLimits limits ← types.LirLimits { wire ← sexp.Limits { bytes ← 268435456, nodes ← 4194304, children ← 4194304, atom_bytes ← 1048576, depth ← 256 } }
+
     do {
-        let decoder.DecodedLir parsed ← lir_codec.decode_with_header(payload)
+        let decoder.DecodedLir parsed ← lir_codec.decode_bounded_with_header(payload ↦ list<b8>, limits)
         header ← parsed.header
         decoded ← parsed.prog
     }

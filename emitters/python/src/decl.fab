@@ -596,7 +596,7 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
     let _ ret_ty_name ← em.type_name(hir.parse_int_atom(em.tree, fnparts[5]))
     let _ ret_ty_tag ← em.tag(em.type_node(fnparts[5]))
 
-    if ¬ ["cursor", "async-cursor"].contains(ret_ty_tag) and ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "option", "void", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "promise"].contains(ret_ty_name) then throw "unsupported return type"
+    if ¬ ["cursor", "async-cursor"].contains(ret_ty_tag) and ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "option", "void", "float", "f16", "bf16", "f32", "f64", "d64", "param", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "promise"].contains(ret_ty_name) then throw "unsupported return type"
 
     mut list<string> names ← []
 
@@ -764,6 +764,7 @@ fn emit_class_defaults_and_consts(mut state.Emitter em, list<int> items, mut lis
         let _ decl ← em.kids(item[4])
         let _ fields ← em.kids(decl[3])
         mut list<string> default_entries ← []
+        mut bool has_default ← false
         mut list<string> ckeys ← []
 
         for range 1 ‥ fields.length() let j {
@@ -791,14 +792,17 @@ fn emit_class_defaults_and_consts(mut state.Emitter em, list<int> items, mut lis
                     }
 
                     default_entries.append("§: §"(key, val))
+                    has_default ← true
                 }
             }
-            elif em.atom(field[5]) ≡ "#true" and modifier ≢ "const" {
+            elif modifier ≢ "const" {
                 default_entries.append("§: None"(key))
+
+                if em.atom(field[5]) ≡ "#true" then has_default ← true
             }
         }
 
-        if default_entries.length() ≻ 0 {
+        if has_default {
             out.append("_CLASS_DEFAULTS[§] = lambda: {§}"(state.literal(owner), default_entries.join(", ")))
         }
 
@@ -866,8 +870,9 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     let _ asynchronous ← hir.parse_bool_atom(tree, mks[5])
     let _ cli ← hir.find_child_by_tag(tree, root, "cli")
     let _ has_cli ← cli ≽ 0 and ¬ hir.is_nil(tree, mks[4])
+    let _ entry_anns ← hir.kids_or_empty(tree, mks[3])
 
-    if ¬ has_cli and (¬ hir.is_nil(tree, mks[4]) or hir.kids_or_empty(tree, mks[3]).length() ≢ 1) then throw "unsupported entry annotations"
+    if ¬ has_cli and entry_anns.length() ≢ 1 then throw "unsupported entry annotations"
 
     mut map<string, string> commands ← {}
     let _ tokens ← hir.kids_or_empty(tree, hir.find_child_by_tag(tree, root, "display-tokens"))
@@ -936,7 +941,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
             let _ const_type ← em.type_name(hir.parse_int_atom(em.tree, decl[2]))
 
-            if ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "option", "float", "f32", "f64", "d64", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "vector", "matrix", "record", "struct", "enum", "union"].contains(const_type) then throw "unsupported constant type"
+            if ¬ ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "option", "float", "f32", "f64", "d64", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "vector", "matrix", "record", "struct", "enum", "union", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range"].contains(const_type) then throw "unsupported constant type"
 
             let _ initializer ← em.kids(decl[3])
 
@@ -1115,6 +1120,9 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     if has_cli {
         out.append(command.runtime())
         em.entry_plan ← cli_emit.cli_plan(mut em, cli, commands)
+    }
+    elif ¬ hir.is_nil(tree, mks[4]) {
+        em.entry_plan ← "sys.argv[1:]"
     }
 
     em.async_context ← asynchronous

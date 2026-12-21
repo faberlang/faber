@@ -688,10 +688,32 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
         depth: u8,
     ) -> Result<ValId, LowerError> {
+        self.box_to_value_typed_inner(val, opt_ty, false, cursor, completed, depth)
+    }
+
+    fn box_to_value_typed_inner(
+        &mut self,
+        val: LoweredValue,
+        opt_ty: Option<TypeId>,
+        format_instant_as_text: bool,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        depth: u8,
+    ) -> Result<ValId, LowerError> {
         if depth >= MAX_VALOR_BOX_DEPTH {
             return Err(refuse("runtime-call-convert", &self.name));
         }
         match val {
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Instant,
+            } if format_instant_as_text => {
+                // JSON/object wire encoding represents `instant` fields as RFC 3339 text.
+                let txt_imp = self.imports.instans_get_text();
+                let txt = self.call_rt_import_val(&mut cursor.insts, txt_imp, &[ptr], Ty::Ptr);
+                let val_imp = self.imports.value_text();
+                Ok(self.call_rt_import_val(&mut cursor.insts, val_imp, &[txt], Ty::Ptr))
+            }
             LoweredValue::Handle {
                 ptr,
                 kind: HandleKind::BoxedStruct(def),
@@ -769,8 +791,14 @@ impl FnLowerer<'_> {
                 cursor.block_vals = saved_vals.clone();
                 let p_addr = self.emit_ptr_offset(&mut cursor.insts, addr, payload_offset);
                 let p_val = self.load_from_addr(&mut cursor.insts, p_addr, &payload);
-                let some_ptr =
-                    self.box_to_value_typed(p_val, Some(payload_ty), cursor, completed, depth + 1)?;
+                let some_ptr = self.box_to_value_typed_inner(
+                    p_val,
+                    Some(payload_ty),
+                    format_instant_as_text,
+                    cursor,
+                    completed,
+                    depth + 1,
+                )?;
                 let some_insts = std::mem::take(&mut cursor.insts);
                 let some_params = std::mem::take(&mut cursor.cur_bb_params);
                 completed.push(Block {
@@ -848,9 +876,10 @@ impl FnLowerer<'_> {
                         let raw = this.emit_array_get(&mut body_cursor.insts, handle, cur_i);
                         let elem_val =
                             this.decode_array_elem_value(&mut body_cursor.insts, raw, &elem_repr);
-                        let boxed = this.box_to_value_typed(
+                        let boxed = this.box_to_value_typed_inner(
                             elem_val,
                             Some(elem_ty),
+                            format_instant_as_text,
                             body_cursor,
                             body_completed,
                             depth + 1,
@@ -925,15 +954,16 @@ impl FnLowerer<'_> {
         let ledger_imp = self.imports.ledger_new();
         let mut handle =
             self.call_rt_import_val(&mut cursor.insts, ledger_imp, &[k_kind, v_kind], Ty::Ptr);
+        let json_keys = self.mir_ctx.json_struct_field_keys.get(&def).cloned();
         let field_names: Vec<(radix_lexer::Symbol, String, u32, ValueRepr)> = fields
             .iter()
             .map(|f| {
-                (
-                    f.name,
-                    interner.resolve(f.name).to_owned(),
-                    f.offset,
-                    f.repr.clone(),
-                )
+                let wire_key = json_keys
+                    .as_ref()
+                    .and_then(|jk| jk.get(&f.name))
+                    .cloned()
+                    .unwrap_or_else(|| interner.resolve(f.name).to_owned());
+                (f.name, wire_key, f.offset, f.repr.clone())
             })
             .collect();
         for (sym, field_name, offset, repr) in field_names {
@@ -948,7 +978,8 @@ impl FnLowerer<'_> {
                 .get(&def)
                 .and_then(|m| m.get(&sym))
                 .map(|t| t.semantic_id());
-            let boxed = self.box_to_value_typed(f_val, f_ty, cursor, completed, depth)?;
+            let boxed =
+                self.box_to_value_typed_inner(f_val, f_ty, true, cursor, completed, depth)?;
             let v_i64 = self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, boxed, Ty::I64);
             let put_imp = self.imports.map_put();
             handle = self.call_rt_import_val(

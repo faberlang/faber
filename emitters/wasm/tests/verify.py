@@ -280,12 +280,9 @@ def test_refusal():
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = pathlib.Path(tmp)
         for label, body in [
-            ("decimal", "main {\n    let decimal x ← 1.5\n}\n"),
-            ("d64", "main {\n    let d64 x ← 1.5\n}\n"),
             ("decimal_bits_32_4", "main {\n    let decimal[32, 4] x ← 1.5\n}\n"),
-            ("decimal_scale_8", "main {\n    let decimal[8] x ← 1.5\n}\n"),
-            ("decimal_param", "fn f(decimal x) → int { return 0 }\nmain {\n    let int y ← 0\n}\n"),
-            ("d64_field", "class Box {\n    let d64 val\n}\nmain {\n    let int y ← 0\n}\n"),
+            ("decimal_bits_64_4", "main {\n    let decimal[64, 4] x ← 1.5\n}\n"),
+            ("decimal_bits_field", "class Box {\n    let decimal[32, 4] val\n}\nmain {\n    let int y ← 0\n}\n"),
         ]:
             fab = tmp_dir / f"reject_{label}.fab"
             fab.write_text(f'+++ toml\nlocale = "en"\n\n+++ faber\n{body}', encoding="utf-8")
@@ -2370,7 +2367,7 @@ def test_extra_types_corpus():
     corpus_root = WASM_DIR.parent.parent / "corpus"
     cases = [
         ("reference/keyword/iuncta/labeled-elements.fab", "native"),
-        ("behavior/tuple-display/a-tuple-prints-with-typed-elements/main.fab", "refuse_decimal"),
+        ("behavior/tuple-display/a-tuple-prints-with-typed-elements/main.fab", "expected"),
         ("reference/type/complex/complex.fab", "native"),
         ("reference/concept/queue-stack/conversio-from-list.fab", "native"),
         ("behavior/queue-stack/queue-iteration-is-fifo-and-stack-iteration-is-top-first-lifo/main.fab", "native"),

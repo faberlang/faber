@@ -7,10 +7,7 @@ use crate::layout::{
     resolve_nominal_field_ty, resolve_variant_field_ty,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
-use radix_lir::{
-    BitOp, Block, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, TrapKind, Ty,
-    ValId,
-};
+use radix_lir::{Block, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, Ty, ValId};
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirConstant,
     MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatementKind, MirTerminatorKind,
@@ -717,16 +714,30 @@ impl FnLowerer<'_> {
                                 }
                             }
                         }
-                        ValueRepr::Handle(kind @ (HandleKind::Text | HandleKind::Ascii)) => {
-                            match self.resolve_text_index(
-                                addr,
-                                static_offset,
-                                kind,
-                                idx_op,
-                                is_last,
-                                cursor,
-                                completed,
-                            )? {
+                        ValueRepr::Handle(
+                            kind @ (HandleKind::Text | HandleKind::Ascii | HandleKind::Bytes),
+                        ) => {
+                            let step = if kind == HandleKind::Bytes {
+                                self.resolve_bytes_index(
+                                    addr,
+                                    static_offset,
+                                    idx_op,
+                                    is_last,
+                                    cursor,
+                                    completed,
+                                )?
+                            } else {
+                                self.resolve_text_index(
+                                    addr,
+                                    static_offset,
+                                    kind,
+                                    idx_op,
+                                    is_last,
+                                    cursor,
+                                    completed,
+                                )?
+                            };
+                            match step {
                                 crate::text_windowing::ProjectedStep::Done(resolved) => {
                                     return Ok(resolved);
                                 }
@@ -930,8 +941,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    /// Load a `BoundedArray` live length at offset `0` and trap `IndexOutOfBounds`
-    /// for negative indices or indices `>= live_len`.
+    /// Load a `BoundedArray` live length at offset `0` and trap `IndexOutOfBounds`.
     fn lower_bounded_index_checked(
         &mut self,
         array_addr: ValId,
@@ -939,31 +949,7 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
-        let (idx_val, idx_info) = self.lower_scalar_operand(idx_op, cursor, completed, None)?;
-        if !idx_info.ty.is_int() {
-            return Err(refuse("non-int-array-index", &self.name));
-        }
-        let live_len = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(live_len, Ty::I64)],
-            op: Op::Load {
-                addr: array_addr,
-                offset: 0,
-                ty: Ty::I64,
-                flags: MemFlags::natural(),
-            },
-        });
-        let idx_i64 = self.fit_extend(&mut cursor.insts, idx_val, idx_info, Ty::I64);
-        let oob = if idx_info.is_signed_int() {
-            let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-            let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_i64, zero);
-            let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_i64, live_len);
-            self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi)
-        } else {
-            self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len)
-        };
-        self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
-        Ok(idx_i64)
+        self.lower_bounded_index_checked_inner(array_addr, idx_op, cursor, completed)
     }
 
     /// Read a [`ResolvedPlace`] into a [`LoweredValue`].
@@ -1281,13 +1267,21 @@ impl FnLowerer<'_> {
                     ptr,
                     kind: val_kind,
                 },
-            ) if kind == val_kind => {
+            ) if kind == val_kind
+                || (kind == HandleKind::Text && val_kind == HandleKind::Ascii) =>
+            {
+                let val = if kind == HandleKind::Text && val_kind == HandleKind::Ascii {
+                    let imp = self.imports.text_from_ascii();
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr)
+                } else {
+                    ptr
+                };
                 cursor.insts.push(Inst {
                     results: vec![],
                     op: Op::Store {
                         addr,
                         offset,
-                        val: ptr,
+                        val,
                         flags: MemFlags::natural(),
                     },
                 });
@@ -1480,6 +1474,16 @@ impl FnLowerer<'_> {
                     LoweredValue::Scalar(v, v_info) => Ok((v, v_info)),
                     _ => Err(refuse("non-scalar-operand", &self.name)),
                 }
+            }
+            LoweredValue::Physical { addr, layout, .. }
+                if crate::wide::wide_spec(&layout).is_some()
+                    && expected.is_some_and(|i| !i.ty.is_float()) =>
+            {
+                let Some(info) = expected else {
+                    return Err(refuse("non-scalar-operand", &self.name));
+                };
+                let v = self.narrow_wide_to_scalar(addr, info, None, cursor, completed)?;
+                Ok((v, info))
             }
             LoweredValue::Void => Err(refuse("void-as-scalar-operand", &self.name)),
             LoweredValue::Nil
