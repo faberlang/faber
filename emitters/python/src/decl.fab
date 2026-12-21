@@ -241,6 +241,18 @@ fn is_deque_module(string source) → bool {
     return source ≡ "norma:deque" or source ≡ "faber:deque"
 }
 
+fn is_process_module(string source) → bool {
+    return source ≡ "norma:process" or source ≡ "faber:process"
+}
+
+fn is_time_module(string source) → bool {
+    return source ≡ "norma:time" or source ≡ "faber:time"
+}
+
+fn is_sink_module(string source) → bool {
+    return source ≡ "norma:sink" or source ≡ "faber:sink"
+}
+
 fn provider_prefix(string source) → string {
     if is_crypto_module(source) then return "norma_crypto:"
 
@@ -253,6 +265,12 @@ fn provider_prefix(string source) → string {
     if is_tensor_module(source) then return "norma_tensor:"
 
     if is_deque_module(source) then return "norma_deque:"
+
+    if is_process_module(source) then return "norma_process:"
+
+    if is_time_module(source) then return "norma_time:"
+
+    if is_sink_module(source) then return "norma_sink:"
 
     return ""
 }
@@ -283,6 +301,24 @@ fn register_provider_exports(string source, mut map<string, string> local_export
     elif is_deque_module(source) {
         local_exports["norma_deque:empty"] ← "_norma_deque_empty"
         local_exports["norma_deque:from_list"] ← "_norma_deque_from_list"
+    }
+    elif is_process_module(source) {
+        local_exports["norma_process:argv"] ← "_norma_process_argv"
+        local_exports["norma_process:read_env"] ← "_norma_process_read_env"
+        local_exports["norma_process:cwd"] ← "_norma_process_cwd"
+        local_exports["norma_process:chdir"] ← "_norma_process_chdir"
+        local_exports["norma_process:pid"] ← "_norma_process_pid"
+        local_exports["norma_process:exit_process"] ← "_norma_process_exit_process"
+    }
+    elif is_time_module(source) {
+        local_exports["norma_time:monotonic"] ← "_norma_time_monotonic"
+        local_exports["norma_time:active"] ← "_norma_time_active"
+        local_exports["norma_time:sleep"] ← "_norma_time_sleep"
+        local_exports["norma_time:MILLISECOND"] ← "_norma_time_millisecond"
+        local_exports["norma_time:SECOND"] ← "_norma_time_second"
+        local_exports["norma_time:MINUTE"] ← "_norma_time_minute"
+        local_exports["norma_time:HOUR"] ← "_norma_time_hour"
+        local_exports["norma_time:DAY"] ← "_norma_time_day"
     }
 }
 
@@ -351,6 +387,31 @@ fn validate_fs_calls(state.Emitter em, int node, int fs_def) → void {
     }
 }
 
+fn validate_provider_members(state.Emitter em, int node, int provider_def, string provider_name, list<string> allowed) → void {
+    if provider_def ≺ 0 or hir.is_nil(em.tree, node) then return
+
+    let _ tag ← em.tag(node)
+    let _ ks ← em.kids(node)
+
+    if tag ≡ "method-call" and ks.length() ≽ 5 {
+        let _ recv ← em.kids(ks[1])
+
+        if recv.length() ≽ 5 and em.tag(recv[4]) ≡ "path" {
+            let _ path ← em.kids(recv[4])
+
+            if path.length() ≡ 2 and hir.decode_def_id(em.tree, path[1]) ≡ provider_def {
+                let _ op ← em.atom(ks[2])
+
+                if ¬ allowed.contains(op) then state.unsupported_feature("unsupported provider member " + provider_name + "." + op)
+            }
+        }
+    }
+
+    for range 1 ‥ ks.length() let i {
+        validate_provider_members(em, ks[i], provider_def, provider_name, allowed)
+    }
+}
+
 fn emit_provider_shims(list<string> provider_shims, mut list<string> out) → void {
     for from provider_shims let shim {
         if shim ≡ "crypto" {
@@ -367,6 +428,12 @@ fn emit_provider_shims(list<string> provider_shims, mut list<string> out) → vo
         }
         elif shim ≡ "deque" {
             out.append("from collections import deque as _py_deque\n\ndef _norma_deque_make(items):\n    return _Object('norma_deque:Deque', {'_d': _py_deque(items)}, 'Deque')\n\ndef _norma_deque_empty():\n    return _norma_deque_make(())\n\ndef _norma_deque_from_list(items):\n    return _norma_deque_make(items)\n\ndef _norma_deque_length(self):\n    return len(self['_d'])\n\ndef _norma_deque_is_empty(self):\n    return len(self['_d']) == 0\n\ndef _norma_deque_append(self, v):\n    self['_d'].append(v)\n\ndef _norma_deque_prepend(self, v):\n    self['_d'].appendleft(v)\n\ndef _norma_deque_pop_back(self):\n    return self['_d'].pop() if self['_d'] else None\n\ndef _norma_deque_pop_front(self):\n    return self['_d'].popleft() if self['_d'] else None\n\ndef _norma_deque_first(self):\n    return self['_d'][0] if self['_d'] else None\n\ndef _norma_deque_last(self):\n    return self['_d'][-1] if self['_d'] else None\n\ndef _norma_deque_to_list(self):\n    return list(self['_d'])\n\nglobals().setdefault('_METHODS', {})\n_METHODS[('norma_deque:Deque', 'length')] = _norma_deque_length\n_METHODS[('norma_deque:Deque', 'is_empty')] = _norma_deque_is_empty\n_METHODS[('norma_deque:Deque', 'append')] = _norma_deque_append\n_METHODS[('norma_deque:Deque', 'prepend')] = _norma_deque_prepend\n_METHODS[('norma_deque:Deque', 'pop_back')] = _norma_deque_pop_back\n_METHODS[('norma_deque:Deque', 'pop_front')] = _norma_deque_pop_front\n_METHODS[('norma_deque:Deque', 'first')] = _norma_deque_first\n_METHODS[('norma_deque:Deque', 'last')] = _norma_deque_last\n_METHODS[('norma_deque:Deque', 'to_list')] = _norma_deque_to_list\n")
+        }
+        elif shim ≡ "process" {
+            out.append("def _norma_process_argv():\n    return list(sys.argv[1:])\n\ndef _norma_process_read_env(name):\n    return os.environ.get(name)\n\ndef _norma_process_cwd():\n    return os.getcwd()\n\ndef _norma_process_chdir(path):\n    try:\n        os.chdir(path)\n    except OSError as _exc:\n        raise _Failure(str(_exc), 66)\n\ndef _norma_process_pid():\n    return os.getpid()\n\ndef _norma_process_exit_process(code):\n    sys.exit(code)\n")
+        }
+        elif shim ≡ "time" {
+            out.append("import time as _time\n\ndef _norma_time_monotonic():\n    return _time.monotonic_ns()\n\ndef _norma_time_active():\n    return _time.process_time_ns()\n\ndef _norma_time_sleep(ms):\n    _time.sleep(ms / 1000.0)\n\ndef _norma_time_millisecond():\n    return 1\n\ndef _norma_time_second():\n    return 1000\n\ndef _norma_time_minute():\n    return 60000\n\ndef _norma_time_hour():\n    return 3600000\n\ndef _norma_time_day():\n    return 86400000\n")
         }
     }
 }
@@ -426,6 +493,12 @@ fn bind_provider_selective(mut state.Emitter em, string source_name, list<int> b
 
         if is_deque_module(source_name) and member ≡ "Deque" then continue
 
+        if is_sink_module(source_name) {
+            if member ≡ "Sink" then continue
+
+            state.unsupported_feature("unsupported provider member " + source_name + "." + member)
+        }
+
         let _ ekey ← key_prefix + member
 
         if ¬ em.exports.has(ekey) then state.unsupported_feature("unsupported provider member " + source_name + "." + member)
@@ -438,6 +511,8 @@ fn bind_provider_selective(mut state.Emitter em, string source_name, list<int> b
     elif is_fs_module(source_name) and ¬ provider_shims.contains("fs") then provider_shims.append("fs")
     elif is_tensor_module(source_name) and ¬ provider_shims.contains("tensor") then provider_shims.append("tensor")
     elif is_deque_module(source_name) and ¬ provider_shims.contains("deque") then provider_shims.append("deque")
+    elif is_process_module(source_name) and ¬ provider_shims.contains("process") then provider_shims.append("process")
+    elif is_time_module(source_name) and ¬ provider_shims.contains("time") then provider_shims.append("time")
 }
 
 fn bind_text_selective(mut state.Emitter em, list<int> bindings, mut list<string> text_shims) → void ⇥ string {
@@ -584,6 +659,21 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
 
         if ¬ provider_shims.contains("deque") then provider_shims.append("deque")
     }
+    elif is_process_module(source_name) and em.atom(imp[4]) ≡ "#false" {
+        validate_provider_members(em, module_node, id, source_name, ["argv", "read_env", "cwd", "chdir", "pid", "exit_process"])
+        em.namespaces["§"(id)] ← "norma_process:"
+
+        if ¬ provider_shims.contains("process") then provider_shims.append("process")
+    }
+    elif is_time_module(source_name) and em.atom(imp[4]) ≡ "#false" {
+        validate_provider_members(em, module_node, id, source_name, ["monotonic", "active", "sleep", "MILLISECOND", "SECOND", "MINUTE", "HOUR", "DAY"])
+        em.namespaces["§"(id)] ← "norma_time:"
+
+        if ¬ provider_shims.contains("time") then provider_shims.append("time")
+    }
+    elif is_sink_module(source_name) and em.atom(imp[4]) ≡ "#false" {
+        em.namespaces["§"(id)] ← "norma_sink:"
+    }
     elif imports.has(name) {
         let _ owner ← imports[name]
         em.namespaces["§"(id)] ← owner
@@ -643,7 +733,7 @@ fn check_item_annotations(state.Emitter em, int ann_node, list<string> user_anno
 
         let _ name ← em.atom(mark[1])
 
-        if name ≡ "nucleum" then state.unsupported_feature("unsupported kernel declaration")
+        if name ≡ "nucleum" then continue
         elif name ≡ "publica" or name ≡ "interna" then is_public ← true
         elif is_metadata_annotation(name, user_annotations) then continue
         else {
@@ -667,7 +757,7 @@ fn function_annotations(state.Emitter em, int ann_node, int cli, list<string> us
 
         let _ name ← em.atom(mark[1])
 
-        if name ≡ "nucleum" then state.unsupported_feature("unsupported kernel declaration")
+        if name ≡ "nucleum" then continue
         elif name ≡ "publica" then is_public ← true
         elif name ≡ "imperium" and cli ≽ 0 then is_command ← true
         elif ¬ is_metadata_annotation(name, user_annotations) then has_unsupported ← true
@@ -872,7 +962,7 @@ fn is_supported_type_atom(state.Emitter em, int type_atom) → bool {
     if tag ≡ "sized-numeric" and ks.length() ≡ 3 {
         if em.atom(ks[1]) ≡ "float" and em.tag(ks[2]) ≡ "float-bits" then return true
 
-        if em.atom(ks[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(em.tag(ks[2])) then return true
+        if em.atom(ks[1]) ≡ "int" and ["signed-bits", "unsigned-bits", "decimal-bits"].contains(em.tag(ks[2])) then return true
     }
 
     if tag ≡ "applied" and ks.length() ≽ 2 then return is_supported_type_atom(em, ks[1])
@@ -919,19 +1009,26 @@ fn bind_unique_size_params(mut state.Emitter em, int fn_def, int type_params_nod
 
             if sk.length() ≢ 2 then continue
 
+            let _ pname ← em.atom(b[1])
+
+            if conflicts.has(pname) then continue
+
             let _ idx ← hir.parse_int_atom(em.tree, sk[1])
 
-            if idx ≺ 0 or idx ≽ indices.length() - 1 then continue
+            if idx ≺ 0 or idx ≽ indices.length() - 1 {
+                conflicts[pname] ← true
+                continue
+            }
 
             let _ lit ← indices[idx + 1]
             let _ pair ← em.kids(lit)
 
-            if em.tag(lit) ≢ "literal" or pair.length() ≢ 2 then continue
+            if em.tag(lit) ≢ "literal" or pair.length() ≢ 2 {
+                conflicts[pname] ← true
+                continue
+            }
 
-            let _ pname ← em.atom(b[1])
             let _ val ← em.atom(pair[1])
-
-            if conflicts.has(pname) then continue
 
             if unique_vals.has(pname) {
                 if unique_vals[pname] ≢ val then conflicts[pname] ← true
@@ -962,6 +1059,129 @@ fn bind_unique_size_params(mut state.Emitter em, int fn_def, int type_params_nod
 
         if pdef ≽ 0 and ¬ em.names.has(key) then em.names[key] ← unique_vals[pname]
     }
+}
+
+fn size_check_lines(state.Emitter em, int params_node, string indent) → list<string> ⇥ string {
+    if em.tag(params_node) ≢ "parameters" then return []
+
+    let _ table ← hir.find_child_by_tag(em.tree, em.tree.root, "type-table")
+
+    if table ≺ 0 then return []
+
+    let _ indices ← em.kids(hir.find_child_by_tag(em.tree, table, "indices"))
+    let _ params ← em.kids(params_node)
+    mut list<string> pnames ← []
+    mut list<string> unique_pnames ← []
+    mut list<string> pexprs ← []
+    mut list<int> pprods ← []
+
+    for range 1 ‥ params.length() let j {
+        let _ param ← em.kids(params[j])
+
+        if param.length() ≺ 8 then continue
+
+        mut int ty_atom ← param[3]
+        mut int ty_node ← em.type_node(ty_atom)
+
+        if em.tag(ty_node) ≡ "ref" and em.kids(ty_node).length() ≡ 3 {
+            ty_atom ← em.kids(ty_node)[2]
+            ty_node ← em.type_node(ty_atom)
+        }
+
+        if em.tag(ty_node) ≡ "option" and em.kids(ty_node).length() ≡ 2 {
+            ty_atom ← em.kids(ty_node)[1]
+            ty_node ← em.type_node(ty_atom)
+        }
+
+        let _ fields ← em.kids(ty_node)
+
+        if em.tag(ty_node) ≢ "tensor" or fields.length() ≢ 3 then continue
+
+        let _ shape_idx ← hir.parse_int_atom(em.tree, fields[2])
+
+        if shape_idx ≺ 0 or shape_idx ≽ indices.length() - 1 then continue
+
+        let _ tuple_node ← indices[shape_idx + 1]
+        let _ dims ← em.kids(tuple_node)
+
+        if em.tag(tuple_node) ≢ "tuple" or dims.length() ≺ 2 then continue
+
+        mut string found_param ← ""
+        mut int param_count ← 0
+        mut int other_prod ← 1
+        mut bool all_other_lit ← true
+
+        for range 1 ‥ dims.length() let d {
+            let _ dim ← hir.parse_int_atom(em.tree, dims[d])
+
+            if dim ≺ 0 or dim ≽ indices.length() - 1 {
+                all_other_lit ← false
+                break
+            }
+
+            let _ dnode ← indices[dim + 1]
+            let _ dkids ← em.kids(dnode)
+
+            if em.tag(dnode) ≡ "param" and dkids.length() ≡ 2 {
+                found_param ← em.atom(dkids[1])
+                param_count ← param_count + 1
+            }
+            elif em.tag(dnode) ≡ "literal" and dkids.length() ≡ 2 {
+                let _ ext ← hir.parse_int_atom(em.tree, dkids[1])
+
+                if ext ≼ 0 {
+                    all_other_lit ← false
+                    break
+                }
+
+                other_prod ← other_prod * ext
+            }
+            else {
+                all_other_lit ← false
+                break
+            }
+        }
+
+        if param_count ≡ 1 and all_other_lit {
+            let _ base_name ← em.name(param[1])
+            let _ access ← when em.atom(param[4]) ≡ "mut" then "§[0]"(base_name) else base_name
+            pnames.append(found_param)
+            pexprs.append(access)
+            pprods.append(other_prod)
+
+            if ¬ unique_pnames.contains(found_param) then unique_pnames.append(found_param)
+        }
+    }
+
+    mut list<string> lines ← []
+
+    for range 0 ‥ unique_pnames.length() let u {
+        let _ uname ← unique_pnames[u]
+        mut int hits ← 0
+
+        for from pnames let pn {
+            if pn ≡ uname then hits ← hits + 1
+        }
+
+        if hits ≺ 2 then continue
+
+        let _ sz_var ← "_sz_§"(u)
+        lines.append("§§ = None"(indent, sz_var))
+
+        for range 0 ‥ pnames.length() let k {
+            if pnames[k] ≢ uname then continue
+
+            let _ pexpr ← pexprs[k]
+            let _ prod ← pprods[k]
+            let _ dim_expr ← when prod ≡ 1 then "len(§)"(pexpr) else "len(§) // §"(pexpr, prod)
+            lines.append("§if § is not None:"(indent, pexpr))
+            lines.append("§    _d = §"(indent, dim_expr))
+            lines.append("§    if § is not None and _d != §: raise _Failure('tensor shape mismatch', 65)"(indent, sz_var, sz_var))
+            lines.append("§    § = _d"(indent, sz_var))
+        }
+    }
+
+    return lines
 }
 
 fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, string receiver, int receiver_def, map<string, list<string>> class_const_keys, bool is_public) → list<string> ⇥ string {
@@ -1001,7 +1221,8 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
     let _ ret_type_atom ← fnparts[5]
     em.return_type ← em.type_name(hir.parse_int_atom(em.tree, ret_type_atom))
     let _ copy_lines ← stmt.copy_param_lines(mut em, fnparts[3], "    ")
-    let _ wrap_async_defaults ← em.async_context and copy_lines.length() ≻ 0
+    let _ check_lines ← size_check_lines(em, fnparts[3], "    ")
+    let _ wrap_async_defaults ← em.async_context and (copy_lines.length() ≻ 0 or check_lines.length() ≻ 0)
     mut list<string> lines ← []
     mut int inner_def_line ← -1
 
@@ -1019,6 +1240,10 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
             lines.append(line)
         }
 
+        for from check_lines let line {
+            lines.append(line)
+        }
+
         inner_def_line ← lines.length()
         lines.append("    async def §(§):"(inner_name, bare_names.join(", ")))
 
@@ -1033,6 +1258,10 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
         lines.append("§def §(§):"(qualifier, name, names.join(", ")))
 
         for from copy_lines let line {
+            lines.append(line)
+        }
+
+        for from check_lines let line {
             lines.append(line)
         }
 

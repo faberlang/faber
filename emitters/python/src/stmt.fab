@@ -738,6 +738,8 @@ fn binding_type_name(state.Emitter em, int type_atom) → string {
     if tag ≡ "sized-numeric" and ks.length() ≡ 3 {
         if em.atom(ks[1]) ≡ "float" and em.tag(ks[2]) ≡ "float-bits" then return "float"
 
+        if em.atom(ks[1]) ≡ "int" and em.tag(ks[2]) ≡ "decimal-bits" then return "decimal"
+
         if em.atom(ks[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(em.tag(ks[2])) then return "int"
     }
 
@@ -748,7 +750,122 @@ fn binding_type_name(state.Emitter em, int type_atom) → string {
     return em.type_name(hir.parse_int_atom(em.tree, val_atom))
 }
 
+fn node_contains(state.Emitter em, int root, int target) → bool {
+    if root ≡ target then return true
+
+    if hir.is_nil(em.tree, root) then return false
+
+    let _ ks ← em.kids(root)
+
+    for range 1 ‥ ks.length() let i {
+        if node_contains(em, ks[i], target) then return true
+    }
+
+    return false
+}
+
+fn find_size_param_in_tparams(state.Emitter em, int type_params_node, string pname) → string {
+    let _ tparams ← em.kids(type_params_node)
+
+    for range 1 ‥ tparams.length() let ti {
+        let _ tp ← em.kids(tparams[ti])
+
+        if tp.length() ≺ 4 then continue
+
+        let _ spec ← em.kids(tp[3])
+
+        if spec.length() ≺ 4 or em.atom(spec[2]) ≢ "size" then continue
+
+        if em.atom(spec[1]) ≢ pname then continue
+
+        let _ pdef ← hir.decode_def_id(em.tree, tp[1])
+        let _ key ← "§"(pdef)
+
+        if pdef ≽ 0 and em.names.has(key) then return em.names[key]
+    }
+
+    return ""
+}
+
+fn resolve_enclosing_size_param(state.Emitter em, int site_node, string pname) → string {
+    if site_node ≺ 0 then return ""
+
+    let _ module ← hir.find_child_by_tag(em.tree, em.tree.root, "module")
+    let _ mks ← hir.kids_or_empty(em.tree, module)
+
+    if mks.length() ≺ 2 then return ""
+
+    let _ items ← em.kids(mks[1])
+
+    for range 1 ‥ items.length() let i {
+        let _ item ← em.kids(items[i])
+
+        if item.length() ≺ 5 then continue
+
+        let _ kind ← em.tag(item[4])
+
+        if kind ≡ "function" {
+            let _ fnparts ← em.kids(item[4])
+
+            if fnparts.length() ≽ 10 and node_contains(em, fnparts[7], site_node) {
+                return find_size_param_in_tparams(em, fnparts[2], pname)
+            }
+        }
+        elif kind ≡ "struct" {
+            let _ decl ← em.kids(item[4])
+
+            if decl.length() ≺ 6 then continue
+
+            let _ methods ← em.kids(decl[4])
+
+            for range 1 ‥ methods.length() let m {
+                let _ method ← em.kids(methods[m])
+
+                if method.length() ≺ 3 then continue
+
+                let _ mparts ← em.kids(method[2])
+
+                if mparts.length() ≽ 10 and node_contains(em, mparts[7], site_node) {
+                    let _ hit ← find_size_param_in_tparams(em, mparts[2], pname)
+
+                    if hit ≢ "" then return hit
+
+                    return find_size_param_in_tparams(em, decl[2], pname)
+                }
+            }
+        }
+    }
+
+    return ""
+}
+
+fn tensor_rank(state.Emitter em, int type_atom) → int {
+    let _ ty ← em.type_node(unwrap_ref_type(em, type_atom))
+    let _ fields ← em.kids(ty)
+
+    if ¬ ["tensor", "sparse"].contains(em.tag(ty)) or fields.length() ≢ 3 then return 0
+
+    let _ table ← hir.find_child_by_tag(em.tree, em.tree.root, "type-table")
+
+    if table ≺ 0 then return 0
+
+    let _ indices ← em.kids(hir.find_child_by_tag(em.tree, table, "indices"))
+    let _ index ← hir.parse_int_atom(em.tree, fields[2])
+
+    if index ≺ 0 or index ≽ indices.length() - 1 then return 0
+
+    let _ tuple_node ← indices[index + 1]
+
+    if em.tag(tuple_node) ≢ "tuple" then return 0
+
+    return em.kids(tuple_node).length() - 1
+}
+
 fn try_tensor_dim_exprs(state.Emitter em, int type_atom) → list<string> {
+    return try_tensor_dim_exprs_at(em, type_atom, -1)
+}
+
+fn try_tensor_dim_exprs_at(state.Emitter em, int type_atom, int site_node) → list<string> {
     mut int ty ← em.type_node(unwrap_ref_type(em, type_atom))
     let _ fields ← em.kids(ty)
 
@@ -799,6 +916,13 @@ fn try_tensor_dim_exprs(state.Emitter em, int type_atom) → list<string> {
             let _ name ← em.names[key]
             out.append(when em.cells.has(name) then name + "[0]" else name)
         }
+        elif dtag ≡ "param" and dkids.length() ≡ 2 and site_node ≽ 0 {
+            let _ resolved ← resolve_enclosing_size_param(em, site_node, em.atom(dkids[1]))
+
+            if resolved ≡ "" then return []
+
+            out.append(resolved)
+        }
         else {
             return []
         }
@@ -839,24 +963,29 @@ fn tensor_shape_is_symbolic(state.Emitter em, int type_atom) → bool {
 }
 
 fn tensor_list_convert(mut state.Emitter em, int target_type_atom, string src_code, bool allow_symbolic) → string ⇥ string {
+    return tensor_list_convert_at(mut em, target_type_atom, src_code, allow_symbolic, -1)
+}
+
+fn tensor_list_convert_at(mut state.Emitter em, int target_type_atom, string src_code, bool allow_symbolic, int site_node) → string ⇥ string {
     let _ fields ← em.tensor_fields(target_type_atom)
     let _ elem ← try_element_kind(em, fields[1])
     let _ wrap ← when is_cell_checked_element(elem) then "[_cell(_x, §) for _x in _vs]"(state.literal(elem)) else "list(_vs)"
+    let _ flat ← when ["vector", "matrix", "array", "bounded-array"].contains(elem) then "_raw" else "(lambda _f: lambda _xs: _f(_f, _xs))(lambda _s, _xs: [_y for _x in _xs for _y in (_s(_s, _x) if isinstance(_x, list) else [_x])])(_raw) if _raw and isinstance(_raw[0], list) else _raw"
 
     if ¬ has_dynamic_tensor_dim(em, target_type_atom) {
         let _ shape ← em.tensor_shape(target_type_atom)
-        return "(lambda _vs, _sh: § if len(_vs) == math.prod(_sh) else (_ for _ in ()).throw(_Failure(f'tensor conversion expected {math.prod(_sh)} elements, got {len(_vs)}', 65)))(§, §)"(wrap, src_code, shape)
+        return "(lambda _raw, _sh: (lambda _vs: § if len(_vs) == math.prod(_sh) else (_ for _ in ()).throw(_Failure(f'tensor conversion expected {math.prod(_sh)} elements, got {len(_vs)}', 65)))(§))(§, §)"(wrap, flat, src_code, shape)
     }
 
-    let _ dims ← try_tensor_dim_exprs(em, target_type_atom)
+    let _ dims ← try_tensor_dim_exprs_at(em, target_type_atom, site_node)
 
     if dims.length() ≻ 0 {
         let _ shape ← "[§]"(dims.join(", "))
-        return "(lambda _vs, _sh: § if len(_vs) == math.prod(_sh) else (_ for _ in ()).throw(_Failure(f'tensor conversion expected {math.prod(_sh)} elements, got {len(_vs)}', 65)))(§, §)"(wrap, src_code, shape)
+        return "(lambda _raw, _sh: (lambda _vs: § if len(_vs) == math.prod(_sh) else (_ for _ in ()).throw(_Failure(f'tensor conversion expected {math.prod(_sh)} elements, got {len(_vs)}', 65)))(§))(§, §)"(wrap, flat, src_code, shape)
     }
 
     if allow_symbolic and tensor_shape_is_symbolic(em, target_type_atom) {
-        return "(lambda _vs: §)(§)"(wrap, src_code)
+        return "(lambda _raw: (lambda _vs: §)(§))(§)"(wrap, flat, src_code)
     }
 
     state.unsupported_feature("dynamic dimension")
@@ -1200,7 +1329,7 @@ fn literal_condition(state.Emitter em, int lit_node, bool negated, string subjec
 
     if ty ≡ "nan" and lit.length() ≡ 1 and ¬ negated then return "(isinstance(§, float) and math.isnan(§))"(subject, subject)
 
-    if ty ≡ "int" and lit.length() ≡ 2 {
+    if (ty ≡ "int" and lit.length() ≡ 2) or (ty ≡ "int-text" and lit.length() ≡ 3) {
         let _ raw ← em.atom(lit[1])
 
         if raw.length() ≡ 0 or raw.length() ≻ 78 then throw "invalid integer"
@@ -1210,7 +1339,7 @@ fn literal_condition(state.Emitter em, int lit_node, bool negated, string subjec
         }
 
         let _ val ← when negated then "-§"(raw) else raw
-        return "(isinstance(§, int) and not isinstance(§, bool) and § == §)"(subject, subject, subject, val)
+        return "(((isinstance(§, int) and not isinstance(§, bool)) or isinstance(§, Decimal)) and § == §)"(subject, subject, subject, subject, val)
     }
 
     if ty ≡ "float" and lit.length() ≡ 2 and em.tag(lit[1]) ≡ "f64-bits" {
@@ -1806,7 +1935,7 @@ fn local_lines(mut state.Emitter em, int node, string indent, list<int> loop_mut
 
         if em.type_name(hir.parse_int_atom(em.tree, local[3])) ≡ "tensor" {
             let _ src_code ← expr.emit_expr(mut em, parts[2])
-            parsed ← tensor_list_convert(mut em, local[3], src_code, false)
+            parsed ← tensor_list_convert_at(mut em, local[3], src_code, false, local[4])
         }
         else {
             parsed ← expr.parse_text(mut em, parts[2], local[3])
@@ -1817,10 +1946,10 @@ fn local_lines(mut state.Emitter em, int node, string indent, list<int> loop_mut
             val ← "_recover(lambda: §, lambda: §)"(parsed, expr.emit_expr(mut em, parts[3]))
         }
     }
-    elif em.type_name(hir.parse_int_atom(em.tree, local[3])) ≡ "tensor" and em.tag(e[4]) ≡ "conversion" and em.kids(e[4]).length() ≽ 2 and ["array", "bounded-array", "ranged-array"].contains(em.operand_type(em.kids(e[4])[1])) and has_dynamic_tensor_dim(em, local[3]) and try_tensor_dim_exprs(em, local[3]).length() ≻ 0 {
+    elif em.type_name(hir.parse_int_atom(em.tree, local[3])) ≡ "tensor" and em.tag(e[4]) ≡ "conversion" and em.kids(e[4]).length() ≽ 2 and ["array", "bounded-array", "ranged-array"].contains(em.operand_type(em.kids(e[4])[1])) and has_dynamic_tensor_dim(em, local[3]) and try_tensor_dim_exprs_at(em, local[3], local[4]).length() ≻ 0 {
         let _ inner_src ← em.kids(e[4])[1]
         let _ inner_code ← expr.emit_expr(mut em, inner_src)
-        val ← tensor_list_convert(mut em, local[3], inner_code, false)
+        val ← tensor_list_convert_at(mut em, local[3], inner_code, false, local[4])
     }
     elif em.type_name(hir.parse_int_atom(em.tree, local[3])) ≡ "tensor" and em.tag(e[4]) ≡ "call-default" and em.kids(e[4]).length() ≡ 4 {
         let _ cd ← em.kids(e[4])
@@ -2297,7 +2426,7 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
                         dims ← em.dimensions(src_ek[3])
                     }
                     else {
-                        dims ← try_tensor_dim_exprs(em, src_ek[3])
+                        dims ← try_tensor_dim_exprs_at(em, src_ek[3], node)
 
                         if dims.length() ≡ 0 then state.unsupported_feature("dynamic dimension")
                     }
@@ -2390,7 +2519,7 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
 
             let _ src_op ← em.operand_type(sources[i])
 
-            if ["array", "bounded-array", "ranged-array", "vector"].contains(src_op) then inputs.append(expr.emit_expr(mut em, sources[i]))
+            if ["array", "bounded-array", "ranged-array", "vector", "tensor"].contains(src_op) then inputs.append(expr.emit_expr(mut em, sources[i]))
             elif src_op ≡ "matrix" then inputs.append("[_x for _row in (§) for _x in _row]"(expr.emit_expr(mut em, sources[i])))
             else {
                 let _ interval ← range_source(mut em, sources[i], true)
@@ -2804,9 +2933,44 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
                     let _ r_ek ← em.kids(parts[1])
 
                     if return_type_atom ≽ 0 and r_ek.length() ≡ 5 and em.type_name(hir.parse_int_atom(em.tree, return_type_atom)) ≡ "tensor" and em.tag(r_ek[4]) ≡ "conversion" and em.kids(r_ek[4]).length() ≽ 2 and ["array", "bounded-array", "ranged-array"].contains(em.operand_type(em.kids(r_ek[4])[1])) and tensor_shape_is_symbolic(em, return_type_atom) {
-                        let _ ret_src ← em.kids(r_ek[4])[1]
+                        let _ ck ← em.kids(r_ek[4])
+                        let _ ret_src ← ck[1]
                         let _ ret_src_code ← expr.emit_expr(mut em, ret_src)
-                        ret_val ← tensor_list_convert(mut em, return_type_atom, ret_src_code, true)
+                        let _ converted ← tensor_list_convert_at(mut em, return_type_atom, ret_src_code, true, parts[1])
+
+                        if ck.length() ≽ 5 and ¬ hir.is_nil(em.tree, ck[4]) {
+                            mut string fallback_code ← ""
+                            let _ fb_ek ← em.kids(ck[4])
+                            let _ fb_dims ← try_tensor_dim_exprs_at(em, return_type_atom, parts[1])
+
+                            if fb_dims.length() ≻ 0 and fb_ek.length() ≡ 5 and em.tag(fb_ek[4]) ≡ "method-call" {
+                                let _ fmc ← em.kids(fb_ek[4])
+
+                                if fmc.length() ≽ 5 and ["crea", "create"].contains(em.atom(fmc[2])) {
+                                    let _ frecv ← em.kids(fmc[1])
+                                    let _ fargs ← em.kids(fmc[4])
+
+                                    if frecv.length() ≡ 5 and em.tag(frecv[4]) ≡ "empty" and (fargs.length() ≡ 2 or fargs.length() ≡ 3) and em.tag(fargs[1]) ≡ "argument" {
+                                        let _ farg ← em.kids(fargs[1])
+
+                                        if farg.length() ≽ 5 {
+                                            let _ tfields ← em.tensor_fields(return_type_atom)
+                                            let _ telem ← try_element_kind(em, tfields[1])
+                                            let _ fval ← expr.emit_expr(mut em, farg[4])
+                                            let _ cell_val ← when is_cell_checked_element(telem) then "_cell(§, §)"(fval, state.literal(telem)) else fval
+                                            fallback_code ← "([§] * math.prod([§]))"(cell_val, fb_dims.join(", "))
+                                        }
+                                    }
+                                }
+                            }
+
+                            if fallback_code ≡ "" then fallback_code ← expr.emit_expr(mut em, ck[4])
+
+                            ret_val ← "_recover(lambda: §, lambda: §)"(converted, fallback_code)
+                        }
+                        else {
+                            ret_val ← converted
+                        }
                     }
                     elif return_type_atom ≽ 0 and r_ek.length() ≡ 5 and em.type_name(hir.parse_int_atom(em.tree, return_type_atom)) ≡ "tensor" {
                         let _ specialized ← try_tensor_provider_rhs(mut em, parts[1], return_type_atom)
@@ -3166,7 +3330,7 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
 
                 if em.operand_type(ca[1]) ≡ "tensor" {
                     let _ src_code ← expr.emit_expr(mut em, ca[2])
-                    raw_parsed ← tensor_list_convert(mut em, lhs[3], src_code, false)
+                    raw_parsed ← tensor_list_convert_at(mut em, lhs[3], src_code, false, body)
                 }
                 else {
                     raw_parsed ← expr.parse_text(mut em, ca[2], lhs[3])
@@ -3317,19 +3481,34 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
                     if index.length() ≡ 3 and em.operand_type(index[1]) ≡ "tensor" {
                         let _ input ← em.kids(index[1])
                         mut string shape ← ""
+                        mut bool use_len_shape ← false
 
                         if ¬ has_dynamic_tensor_dim(em, input[3]) {
                             shape ← em.tensor_shape(input[3])
                         }
                         else {
-                            let _ dims ← try_tensor_dim_exprs(em, input[3])
+                            let _ dims ← try_tensor_dim_exprs_at(em, input[3], body)
 
-                            if dims.length() ≡ 0 then state.unsupported_feature("dynamic dimension")
-
-                            shape ← "[§]"(dims.join(", "))
+                            if dims.length() ≻ 0 {
+                                shape ← "[§]"(dims.join(", "))
+                            }
+                            elif tensor_rank(em, input[3]) ≡ 1 {
+                                use_len_shape ← true
+                            }
+                            else {
+                                state.unsupported_feature("dynamic dimension")
+                            }
                         }
 
-                        out.append("§_put(§, §, §, §, §)"(indent, expr.emit_expr(mut em, index[1]), shape, expr.emit_expr(mut em, index[2]), expr.emit_expr(mut em, assign[2]), state.literal(em.tensor_element(input[3]))))
+                        if use_len_shape {
+                            let _ dst_tmp ← "_dst_§"(body)
+                            out.append("§§ = §"(indent, dst_tmp, expr.emit_expr(mut em, index[1])))
+                            out.append("§_put(§, [len(§)], §, §, §)"(indent, dst_tmp, dst_tmp, expr.emit_expr(mut em, index[2]), expr.emit_expr(mut em, assign[2]), state.literal(em.tensor_element(input[3]))))
+                        }
+                        else {
+                            out.append("§_put(§, §, §, §, §)"(indent, expr.emit_expr(mut em, index[1]), shape, expr.emit_expr(mut em, index[2]), expr.emit_expr(mut em, assign[2]), state.literal(em.tensor_element(input[3]))))
+                        }
+
                         continue
                     }
 
@@ -3535,24 +3714,36 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
 
             let _ field ← em.kids(target[4])
 
-            if em.tag(target[4]) ≢ "field" or field.length() ≺ 3 then throw "unsupported sink"
+            if em.tag(target[4]) ≡ "field" and field.length() ≽ 3 {
+                let _ base ← em.kids(field[1])
 
-            let _ base ← em.kids(field[1])
+                if base.length() ≽ 5 {
+                    let _ path ← em.kids(base[4])
 
-            if base.length() ≺ 5 then throw "invalid sink base"
+                    if em.tag(base[4]) ≡ "path" and path.length() ≽ 2 and is_console_def(em, hir.decode_def_id(em.tree, path[1])) {
+                        let _ channel ← em.atom(field[2])
 
-            let _ path ← em.kids(base[4])
+                        if ¬ ["out", "err"].contains(channel) then throw "unsupported console channel"
 
-            if em.tag(base[4]) ≢ "path" or path.length() ≺ 2 or ¬ is_console_def(em, hir.decode_def_id(em.tree, path[1])) then throw "unsupported sink provider"
+                        if ¬ ["string", "ascii"].contains(em.expr_type(sink[2])) then throw "unsupported sink value type"
 
-            let _ channel ← em.atom(field[2])
+                        let _ stream ← when channel ≡ "out" then "stdout" else "stderr"
+                        out.append("§sys.§.write(§)"(indent, stream, expr.emit_expr(mut em, sink[2])))
+                        continue
+                    }
+                }
+            }
 
-            if ¬ ["out", "err"].contains(channel) then throw "unsupported console channel"
+            if dst_type ≡ "struct" {
+                let _ dst_tmp ← "_dst_§"(body)
+                let _ val_tmp ← "_val_§"(body)
+                out.append("§§ = §"(indent, dst_tmp, expr.emit_expr(mut em, sink[1])))
+                out.append("§§ = §"(indent, val_tmp, expr.emit_expr(mut em, sink[2])))
+                out.append("§globals().get('_METHODS', {})[(§.kind, 'sink')](§, §)"(indent, dst_tmp, dst_tmp, val_tmp))
+                continue
+            }
 
-            if ¬ ["string", "ascii"].contains(em.expr_type(sink[2])) then throw "unsupported sink value type"
-
-            let _ stream ← when channel ≡ "out" then "stdout" else "stderr"
-            out.append("§sys.§.write(§)"(indent, stream, expr.emit_expr(mut em, sink[2])))
+            throw "unsupported sink provider"
         }
         else {
             throw "unsupported statement " + tag
