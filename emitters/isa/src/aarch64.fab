@@ -3659,6 +3659,9 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
             }
         }
         elif blk.term_op ≡ "ret" {
+            # Internal `cc fast` return placement: the x0/x1 pair is the AAPCS64
+            # return class; further entries (e.g. `(rets i128 i128)` -> x0-x3) are
+            # internal-only and not C-ABI compatible; see README.md.
             if blk.term_vals.length() ≻ 2 then throw "more than 2 return values not supported in AArch64"
 
             mut int next_gpr ← 0
