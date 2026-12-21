@@ -663,6 +663,14 @@ class Emitter {
             return tag
         }
 
+        if tag ≡ "complex" and fields.length() ≡ 2 {
+            let _ inner ← self.element_kind(fields[1])
+
+            # Keep `complex<f32>` gated until `expr.fab` stops emitting `floordiv` / `complex(list)`
+            # and `expr_values.fab::complex_wrap` preserves `_F32` precision for display.
+            if ["f16", "bf16", "f64", "float"].contains(inner) then return "complex"
+        }
+
         throw "unsupported tensor element"
     }
 

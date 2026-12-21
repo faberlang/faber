@@ -621,6 +621,148 @@ assert t[1] == [99.0, 2.0]
 '''
     run("python3", "-c", wave10_check, scalar_script)
 
+    wave11_check = r'''
+import io, runpy, sys
+from contextlib import redirect_stderr
+m = runpy.run_path(sys.argv[1])
+_store, _store_inf, _store_ranged = m["_store"], m["_store_inf"], m["_store_ranged"]
+_shift, _show, _cell, _expand = m["_shift"], m["_show"], m["_cell"], m["_expand"]
+words = ("true", "false", "none", "tuple")
+
+# _show formatting for range values.
+assert _show(range(2, 5), words) == "2‥5"
+assert _show(range(0, 10, 3), words) == "0‥10 per 3"
+
+# _store_inf and _show trap runaway _Shifted values with exit 70.
+for label, call in [
+    ("_store_inf", lambda: _store_inf(_shift(1, 2_000_000, True))),
+    ("_show", lambda: _show(_shift(1, 2_000_000, True), words)),
+]:
+    buf = io.StringIO()
+    try:
+        with redirect_stderr(buf):
+            call()
+        raise AssertionError(f"expected runaway shift trap in {label}")
+    except SystemExit as exc:
+        assert exc.code == 70, (label, exc.code)
+    assert buf.getvalue() == "error: inf size exhausted in shift\n", (label, buf.getvalue())
+
+# _store_inf / _show materialize non-runaway _Shifted values cleanly.
+assert _show(_shift(1, 1025, True), words) == str(1 << 1025)
+
+# Non-native integer width labels in _store and _store_ranged diagnostics.
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store(70, "u6", "checked", " (assignment to `hour`)")
+    raise AssertionError("expected u6 overflow trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: 70 does not fit in `unsigned[6]` (assignment to `hour`) (integer overflow)\n", buf.getvalue()
+
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store_ranged(11, "u6", "trapping", 0, 10, " (declaration of `bad`)")
+    raise AssertionError("expected ranged u6 overflow trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: 11 does not fit in `trapping<unsigned[6], 0‥11>` (declaration of `bad`) (integer overflow)\n", buf.getvalue()
+
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store(-2049, "i12", "checked", " (declaration of `x`)")
+    raise AssertionError("expected i12 overflow trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: -2049 does not fit in `signed[12]` (declaration of `x`) (integer overflow)\n", buf.getvalue()
+
+# _cell and _expand support complex tensor elements.
+assert _expand({}, [2], "complex") == [0j, 0j]
+assert _cell(complex(1.5, -2.5), "complex") == complex(1.5, -2.5)
+'''
+    run("python3", "-c", wave11_check, scalar_script)
+
+    assert execute("cli_exit_fixed", r'''
+@ cli { name = "tool" }
+main args args exit 7 {
+    console.out ⇇ "§\n"("done")
+}
+''', status=7) == (b"done\n", b"")
+
+    assert execute("cli_exit_dynamic", r'''
+fn code() → int {
+    return 5
+}
+@ cli { name = "x" }
+main args args exit code() + 1 {
+    console.out ⇇ "§\n"("cli")
+}
+''', status=6) == (b"cli\n", b"")
+
+    json_src = root / "json_shim.fab"
+    json_src.write_text('''import from "norma:console"
+import from "norma:json"
+main {
+    let json parsed ← json.parse("{\\"k\\":1}") ⊥ {}
+    console.out ⇇ "§\\n"(json.stringify(parsed))
+    let json ∪ none maybe ← json.try_parse("{bad")
+    console.out ⇇ "§\\n"(maybe ≡ null)
+    let json ∪ none ok ← json.try_parse("[1,2]")
+    console.out ⇇ "§\\n"(ok ≢ null)
+}
+''')
+    json_hir = run(FABER, "emit", "--target", "hir", json_src).stdout
+    json_py = root / "json_shim.py"
+    json_py.write_text(run(PLUGIN, "emit", data=json_hir).stdout)
+    assert run("python3", json_py).stdout == '{"k":1}\ntrue\ntrue\n'
+
+    fs_target = root / "sample.txt"
+    fs_missing = root / "missing.txt"
+    fs_src = root / "fs_shim.fab"
+    fs_src.write_text(f'''import from "norma:console"
+import from "norma:fs"
+main {{
+    let string target ← "{fs_target}"
+    let string missing ← "{fs_missing}"
+    console.out ⇇ "§\\n"(fs.exists(target))
+    do {{
+        fs.write_file(target, "hi")
+    }}
+    catch err {{
+        console.out ⇇ "write_err\\n"
+    }}
+    console.out ⇇ "§\\n"(fs.exists(target))
+    console.out ⇇ "§\\n"(fs.read_file(target) ⊥ "")
+    do {{
+        let string ? ← fs.read_file(missing)
+    }}
+    catch err {{
+        console.out ⇇ "caught\\n"
+    }}
+}}
+''')
+    fs_hir = run(FABER, "emit", "--target", "hir", fs_src).stdout
+    fs_py = root / "fs_shim.py"
+    fs_py.write_text(run(PLUGIN, "emit", data=fs_hir).stdout)
+    assert run("python3", fs_py).stdout == "false\ntrue\nhi\ncaught\n"
+
+    fs_miss_src = root / "fs_miss.fab"
+    fs_miss_src.write_text(f'''import from "norma:console"
+import from "norma:fs"
+main {{
+    let string missing ← "{fs_missing}"
+    let string text ← fs.read_file(missing)
+    console.out ⇇ "§\\n"(text)
+}}
+''')
+    fs_miss_hir = run(FABER, "emit", "--target", "hir", fs_miss_src).stdout
+    fs_miss_py = root / "fs_miss.py"
+    fs_miss_py.write_text(run(PLUGIN, "emit", data=fs_miss_hir).stdout)
+    miss_res = run("python3", fs_miss_py, status=66)
+    assert "ERR001" in miss_res.stderr, miss_res.stderr
+
     assert execute("inf_values", r'''
 fn identity(inf x) → inf { return x }
 main {
