@@ -68,8 +68,8 @@ use radix_abi::{
     SYMBOL_WIDE_LIMBS_REINTERPRET, SYMBOL_WIDE_LIMBS_STORE, SYMBOL_WIDE_LIMBS_TEXT,
     SYMBOL_WIDE_LIMBS_TO_FLOAT, SYMBOL_WIDE_LIMBS_TO_NARROW_STORE, SYMBOL_WIDE_LIMBS_UNOP,
     VALUE_KIND_F32, VALUE_KIND_F64, VALUE_KIND_I1, VALUE_KIND_I8, VALUE_KIND_I16, VALUE_KIND_I32,
-    VALUE_KIND_I64, VALUE_KIND_PTR, VALUE_KIND_TEXT, VALUE_KIND_U8, VALUE_KIND_U16, VALUE_KIND_U32,
-    VALUE_KIND_U64, VALUE_KIND_VALOR,
+    VALUE_KIND_I64, VALUE_KIND_INSTANS, VALUE_KIND_PTR, VALUE_KIND_TEXT, VALUE_KIND_U8,
+    VALUE_KIND_U16, VALUE_KIND_U32, VALUE_KIND_U64, VALUE_KIND_VALOR,
 };
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
@@ -133,6 +133,8 @@ pub(crate) enum HandleKind {
     Interval,
     /// Pointer to an addressable `atomic<T>` storage cell (`Ty::Ptr`).
     AtomicCell,
+    /// Opaque runtime-owned timestamp (`instans` / `SizedInstant`).
+    Instant,
 }
 
 /// Lowering-private representation classification for a MIR type.
@@ -1537,6 +1539,7 @@ pub(crate) fn repr_abi_value_kind(repr: &ValueRepr) -> u32 {
         ValueRepr::Scalar(info) => scalar_abi_value_kind(*info).unwrap_or(VALUE_KIND_PTR),
         ValueRepr::Handle(HandleKind::Text) => VALUE_KIND_TEXT,
         ValueRepr::Handle(HandleKind::Value) => VALUE_KIND_VALOR,
+        ValueRepr::Handle(HandleKind::Instant) => VALUE_KIND_INSTANS,
         ValueRepr::Handle(_) | ValueRepr::RuntimeArray(_) => VALUE_KIND_PTR,
         _ => VALUE_KIND_PTR,
     }
@@ -1904,6 +1907,12 @@ pub(crate) fn classify_type_id(
             Ok(ValueRepr::Handle(HandleKind::Value))
         }
         Type::Primitive(Primitive::Decimal) => Ok(ValueRepr::Handle(HandleKind::Decimal)),
+        Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => {
+            Ok(ValueRepr::Handle(HandleKind::Instant))
+        }
+        Type::WitnessRangedInt { policy, width, .. } => {
+            crate::extra_types::classify_witness_ranged_int(*policy, *width, context)
+        }
         Type::SizedNumeric(Primitive::Int, NumericWidth::Inf) => {
             Ok(ValueRepr::Handle(HandleKind::Inf))
         }
