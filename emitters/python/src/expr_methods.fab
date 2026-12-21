@@ -7,6 +7,7 @@ locale = "en"
 import from "./hir"
 import from "./state"
 import from "./expr_values"
+import from "./expr_regex"
 
 @ public
 fn bounded_list_method(string operation, string base, list<string> args, int cap) → string ⇥ string {
@@ -148,7 +149,7 @@ fn float_method(string operation, string base, list<string> args) → string ⇥
 }
 
 @ public
-fn reduction_op_expr(string op, string res_ty, string items_expr, int bits coalesce 64, bool is_signed coalesce true) → string {
+fn reduction_op_expr(string op, string res_ty, string items_expr, int bits coalesce 64, bool is_signed coalesce true, bool check_int_bounds coalesce false) → string {
     if op ≡ "argmax" or op ≡ "argmaxima" {
         return "(lambda _xs: max(enumerate(_xs), key=lambda _p: ((0, 0, -_p[0]) if isinstance(_p[1], float) and math.isnan(_p[1]) else (1, _p[1], -_p[0])))[0] if _xs else None)(§)"(items_expr)
     }
@@ -163,6 +164,16 @@ fn reduction_op_expr(string op, string res_ty, string items_expr, int bits coale
         if res_ty ≡ "bf16" then return "__import__('functools').reduce(lambda _a, _b: _bf16(_a + _b), §, _bf16(0.0))"(items_expr)
 
         if res_ty ≡ "f32" then return "__import__('functools').reduce(lambda _a, _b: _f32(_a + _b), §, _f32(0.0))"(items_expr)
+
+        if res_ty ≡ "int" and check_int_bounds {
+            if bits ≻ 64 {
+                if is_signed then return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << §) <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a + _b), §, 0)"(bits - 1, bits - 1, items_expr)
+
+                return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if 0 <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a + _b), §, 0)"(bits, items_expr)
+            }
+
+            return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << 63) <= _p < (1 << 64) else _trap('integer overflow', 70, 'ERR033'))(_a + _b), §, 0)"(items_expr)
+        }
 
         return "sum(§)"(items_expr)
     }
@@ -245,11 +256,11 @@ fn list_method(string operation, string base, list<string> args) → string ⇥ 
 
         if operation ≡ "conglutina" then return "(lambda _xs, _sep: _sep.join(_xs))(§, §)"(base, args[0])
 
-        if operation ≡ "prima" then return "(lambda _xs, _n: _xs[:_n] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure('take count out of range')))(§, §)"(base, args[0])
+        if operation ≡ "prima" then return "(lambda _xs, _n: _xs[:_n] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure(f'take_out_of_range {_n} {len(_xs)}')))(§, §)"(base, args[0])
 
-        if operation ≡ "ultima" then return "(lambda _xs, _n: _xs[len(_xs) - _n:] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure('take_last count out of range')))(§, §)"(base, args[0])
+        if operation ≡ "ultima" then return "(lambda _xs, _n: _xs[len(_xs) - _n:] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure(f'take_last_out_of_range {_n} {len(_xs)}')))(§, §)"(base, args[0])
 
-        if operation ≡ "omissa" then return "(lambda _xs, _n: _xs[_n:] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure('drop count out of range')))(§, §)"(base, args[0])
+        if operation ≡ "omissa" then return "(lambda _xs, _n: _xs[_n:] if 0 <= _n <= len(_xs) else (_ for _ in ()).throw(_Failure(f'drop_out_of_range {_n} {len(_xs)}')))(§, §)"(base, args[0])
 
         if operation ≡ "positio" then return "(lambda _xs, _f: next((_i for _i, _v in enumerate(_xs) if _f(_v)), None))(§, §)"(base, args[0])
 
@@ -312,7 +323,9 @@ fn text_method(string operation, string base, list<string> args) → string ⇥ 
 
         if ["cursor", "litterae", "chars", "scalars", "iterator"].contains(operation) then return "iter(§)"(base)
 
-        if operation ≡ "munita" or operation ≡ "textus" then return base
+        if operation ≡ "munita" then return expr_regex.escape_expr(base)
+
+        if operation ≡ "textus" then return base
     }
 
     if args.length() ≡ 1 {
@@ -688,27 +701,12 @@ fn imaginary_expr(string base, string float_kind) → string {
 
 @ public
 fn regex_literal(string pattern, string flags) → string ⇥ string {
-    mut list<string> flag_parts ← []
-
-    for from flags let ch {
-        let _ s ← ch ↦ string
-
-        if s ≡ "i" and ¬ flag_parts.contains("2") then flag_parts.append("2")
-        elif s ≡ "m" and ¬ flag_parts.contains("8") then flag_parts.append("8")
-        elif s ≡ "s" and ¬ flag_parts.contains("16") then flag_parts.append("16")
-    }
-
-    let _ f_str ← when flag_parts.length() ≻ 0 then flag_parts.join(" | ") else "0"
-    return regex_compile_expr(state.literal(pattern), f_str)
+    return expr_regex.regex_literal(pattern, flags)
 }
 
 @ public
-fn regex_from_text(string src) → string {
-    return regex_compile_expr(src, "0")
-}
-
-fn regex_compile_expr(string pat_expr, string flag_expr) → string {
-    return "(lambda _p, _fl: (lambda _re: (_ for _ in ()).throw(_Failure('unsupported_flag: unsupported inline flag', 65, 'ERR016')) if _re.search(r'\\(\\?[a-zA-Z-]*u[a-zA-Z-]*[:)]', _p) else ((_ for _ in ()).throw(_Failure('lookbehind: lookbehind is not supported', 65, 'ERR016')) if ('(?<=' in _p or '(?<!' in _p) else ((_ for _ in ()).throw(_Failure('lookahead: lookahead is not supported', 65, 'ERR016')) if ('(?=' in _p or '(?!' in _p) else ((_ for _ in ()).throw(_Failure('atomic_group: atomic group is not supported', 65, 'ERR016')) if '(?>' in _p else ((_ for _ in ()).throw(_Failure('backreference: backreference is not supported', 65, 'ERR016')) if _re.search(r'(?<!\\\\)\\\\[1-9]', _p) else ((_ for _ in ()).throw(_Failure('syntax: unclosed group', 65, 'ERR016')) if (lambda _s: (lambda _d: any(_c == '(' and not _e for _c, _e in _d) and (sum(1 for _c, _e in _d if _c == '(' and not _e) != sum(1 for _c, _e in _d if _c == ')' and not _e)))(list(zip(_s, [False] + [False for _ in range(len(_s))]))))(_p.replace('\\\\(', '').replace('\\\\)', '')) else _re.compile(_p, _fl)))))))(__import__('re')))(§, §)"(pat_expr, flag_expr)
+fn regex_from_text(string src) → string ⇥ string {
+    return expr_regex.regex_from_text(src)
 }
 
 @ public

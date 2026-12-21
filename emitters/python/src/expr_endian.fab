@@ -1,0 +1,342 @@
++++ toml
+locale = "en"
+
++++ faber
+# Endian byte-encoding and decoding helpers for `faber-emit-python`.
+
+import from "./hir"
+import from "./state"
+import from "./expr_values"
+
+fn endian_elem_info(state.Emitter em, int type_atom) → list<string> ⇥ string {
+    let _ base ← expr_values.byte_width_info(em, type_atom)
+
+    if base.length() ≡ 3 then return base
+
+    let _ node ← em.type_node(type_atom)
+    let _ tag ← em.tag(node)
+    let _ fields ← em.kids(node)
+
+    if tag ≡ "bits" and fields.length() ≡ 2 {
+        let _ w ← em.atom(fields[1])
+
+        if w ≡ "b8" then return ["b8", "1", "false"]
+
+        if w ≡ "b16" then return ["b16", "2", "false"]
+
+        if w ≡ "b32" then return ["b32", "4", "false"]
+
+        if w ≡ "b64" then return ["b64", "8", "false"]
+    }
+
+    if tag ≡ "complex" and fields.length() ≡ 2 {
+        let _ c_info ← expr_values.byte_width_info(em, fields[1])
+
+        if c_info.length() ≡ 3 and ["f16", "bf16", "f32", "f64"].contains(c_info[0]) {
+            let _ el_w ← c_info[1] ↦ int ⊥ 0
+            return ["complex:" + c_info[0], "§"(el_w * 2), "false"]
+        }
+    }
+
+    return []
+}
+
+fn is_inf_type(state.Emitter em, int type_atom) → bool {
+    let _ node ← em.type_node(type_atom)
+    let _ fields ← em.kids(node)
+    return em.tag(node) ≡ "sized-numeric" and fields.length() ≡ 3 and em.atom(fields[2]) ≡ "inf"
+}
+
+fn is_byte_list_elem(state.Emitter em, int el_atom) → bool {
+    let _ el_ty ← em.type_name(hir.parse_int_atom(em.tree, el_atom))
+    return el_ty ≡ "b8" or (el_ty ≡ "int" and expr_values.elem_bit_width(em, el_atom) ≡ 8 and ¬ expr_values.elem_is_signed(em, el_atom))
+}
+
+fn decode_scalar_expr(list<string> info, string bo, string sp, string bs_expr) → string {
+    let _ kind ← info[0]
+    let _ width ← info[1]
+
+    if kind ≡ "b8" then return "_Byte(§[0])"(bs_expr)
+
+    if kind.starts_with("b") then return "_Bits(int.from_bytes(§, byteorder='§', signed=False), §)"(bs_expr, bo, kind[1 ‥ kind.length()])
+
+    if kind ≡ "f16" then return "_bits_to_f16(struct.unpack('§H', bytes(§))[0])"(sp, bs_expr)
+
+    if kind ≡ "bf16" then return "_bits_to_bf16(struct.unpack('§H', bytes(§))[0])"(sp, bs_expr)
+
+    if kind ≡ "f32" then return "_F32(struct.unpack('§f', bytes(§))[0])"(sp, bs_expr)
+
+    if kind ≡ "f64" then return "struct.unpack('§d', bytes(§))[0]"(sp, bs_expr)
+
+    if kind.starts_with("complex:") {
+        let _ cel ← kind[8 ‥ kind.length()]
+
+        if cel ≡ "f16" then return "(lambda _p: complex(_bits_to_f16(_p[0]), _bits_to_f16(_p[1])))(struct.unpack('§HH', bytes(§)))"(sp, bs_expr)
+
+        if cel ≡ "bf16" then return "(lambda _p: complex(_bits_to_bf16(_p[0]), _bits_to_bf16(_p[1])))(struct.unpack('§HH', bytes(§)))"(sp, bs_expr)
+
+        if cel ≡ "f32" then return "(lambda _p: complex(_F32(_p[0]), _F32(_p[1])))(struct.unpack('§ff', bytes(§)))"(sp, bs_expr)
+
+        return "(lambda _p: complex(_p[0], _p[1]))(struct.unpack('§dd', bytes(§)))"(sp, bs_expr)
+    }
+
+    let _ signed_py ← when info[2] ≡ "true" then "True" else "False"
+    return "int.from_bytes(§, byteorder='§', signed=§)"(bs_expr, bo, signed_py)
+}
+
+fn decode_seq_expr(list<string> el_info, string bo, string sp, string src) → string {
+    let _ kind ← el_info[0]
+    let _ width_n ← el_info[1] ↦ int ⊥ 0
+
+    if kind ≡ "b8" then return "(lambda _bs: [_Byte(int(_b)) for _b in _bs])(§)"(src)
+
+    if kind.starts_with("b") then return "(lambda _bs: [_Bits(int.from_bytes(_bs[_i:_i + §], byteorder='§', signed=False), §) for _i in range(0, len(_bs), §)] if len(_bs) % § == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(width_n, bo, kind[1 ‥ kind.length()], width_n, width_n, src)
+
+    if kind ≡ "f16" then return "(lambda _bs: [_bits_to_f16(_x) for _x in struct.unpack('§' + 'H' * (len(_bs) // 2), bytes(_bs))] if len(_bs) % 2 == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, src)
+
+    if kind ≡ "bf16" then return "(lambda _bs: [_bits_to_bf16(_x) for _x in struct.unpack('§' + 'H' * (len(_bs) // 2), bytes(_bs))] if len(_bs) % 2 == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, src)
+
+    if kind ≡ "f32" then return "(lambda _bs: [_F32(_x) for _x in struct.unpack('§' + 'f' * (len(_bs) // 4), bytes(_bs))] if len(_bs) % 4 == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, src)
+
+    if kind ≡ "f64" then return "(lambda _bs: list(struct.unpack('§' + 'd' * (len(_bs) // 8), bytes(_bs))) if len(_bs) % 8 == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, src)
+
+    if kind.starts_with("complex:") {
+        let _ cel ← kind[8 ‥ kind.length()]
+        let _ step ← width_n
+
+        if cel ≡ "f16" then return "(lambda _bs: (lambda _u: [complex(_bits_to_f16(_u[_i]), _bits_to_f16(_u[_i + 1])) for _i in range(0, len(_u), 2)])(struct.unpack('§' + 'H' * (len(_bs) // 2), bytes(_bs))) if len(_bs) % § == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, step, src)
+
+        if cel ≡ "bf16" then return "(lambda _bs: (lambda _u: [complex(_bits_to_bf16(_u[_i]), _bits_to_bf16(_u[_i + 1])) for _i in range(0, len(_u), 2)])(struct.unpack('§' + 'H' * (len(_bs) // 2), bytes(_bs))) if len(_bs) % § == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, step, src)
+
+        if cel ≡ "f32" then return "(lambda _bs: (lambda _u: [complex(_F32(_u[_i]), _F32(_u[_i + 1])) for _i in range(0, len(_u), 2)])(struct.unpack('§' + 'f' * (len(_bs) // 4), bytes(_bs))) if len(_bs) % § == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, step, src)
+
+        return "(lambda _bs: (lambda _u: [complex(_u[_i], _u[_i + 1]) for _i in range(0, len(_u), 2)])(struct.unpack('§' + 'd' * (len(_bs) // 8), bytes(_bs))) if len(_bs) % § == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, step, src)
+    }
+
+    let _ signed_py ← when el_info[2] ≡ "true" then "True" else "False"
+    return "(lambda _bs: [int.from_bytes(_bs[_i:_i + §], byteorder='§', signed=§) for _i in range(0, len(_bs), §)] if len(_bs) % § == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(width_n, bo, signed_py, width_n, width_n, src)
+}
+
+fn encode_seq_expr(list<string> el_info, string bo, string sp, string src) → string {
+    let _ kind ← el_info[0]
+
+    if kind ≡ "b8" then return "(lambda _xs: [_Byte(int(_x) & 0xff) for _x in _xs])(§)"(src)
+
+    if kind.starts_with("b") then return "[_Byte(_b) for _x in (§) for _b in int(_x).to_bytes(§, byteorder='§', signed=False)]"(src, el_info[1], bo)
+
+    if kind ≡ "f16" then return "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'H' * len(_xs), *[_f16_to_bits(_x) for _x in _xs])])(§)"(sp, src)
+
+    if kind ≡ "bf16" then return "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'H' * len(_xs), *[_bf16_to_bits(_x) for _x in _xs])])(§)"(sp, src)
+
+    if kind ≡ "f32" then return "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'f' * len(_xs), *_xs)])(§)"(sp, src)
+
+    if kind ≡ "f64" then return "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'd' * len(_xs), *_xs)])(§)"(sp, src)
+
+    if kind.starts_with("complex:") {
+        let _ cel ← kind[8 ‥ kind.length()]
+
+        if cel ≡ "f16" then return "(lambda _xs: [_Byte(_b) for _z in _xs for _b in struct.pack('§HH', _f16_to_bits(_z.real), _f16_to_bits(_z.imag))])(§)"(sp, src)
+
+        if cel ≡ "bf16" then return "(lambda _xs: [_Byte(_b) for _z in _xs for _b in struct.pack('§HH', _bf16_to_bits(_z.real), _bf16_to_bits(_z.imag))])(§)"(sp, src)
+
+        if cel ≡ "f32" then return "(lambda _xs: [_Byte(_b) for _z in _xs for _b in struct.pack('§ff', _z.real, _z.imag)])(§)"(sp, src)
+
+        return "(lambda _xs: [_Byte(_b) for _z in _xs for _b in struct.pack('§dd', _z.real, _z.imag)])(§)"(sp, src)
+    }
+
+    let _ signed_py ← when el_info[2] ≡ "true" then "True" else "False"
+    return "[_Byte(_b) for _x in (§) for _b in _x.to_bytes(§, byteorder='§', signed=§)]"(src, el_info[1], bo, signed_py)
+}
+
+fn encode_scalar_expr(list<string> info, string bo, string sp, string src) → string {
+    let _ kind ← info[0]
+
+    if kind ≡ "b8" then return "[_Byte(int(§) & 0xff)]"(src)
+
+    if kind.starts_with("b") then return "[_Byte(_b) for _b in int(§).to_bytes(§, byteorder='§', signed=False)]"(src, info[1], bo)
+
+    if kind ≡ "f16" then return "[_Byte(_b) for _b in struct.pack('§H', _f16_to_bits(§))]"(sp, src)
+
+    if kind ≡ "bf16" then return "[_Byte(_b) for _b in struct.pack('§H', _bf16_to_bits(§))]"(sp, src)
+
+    if kind ≡ "f32" then return "[_Byte(_b) for _b in struct.pack('§f', §)]"(sp, src)
+
+    if kind ≡ "f64" then return "[_Byte(_b) for _b in struct.pack('§d', §)]"(sp, src)
+
+    if kind.starts_with("complex:") {
+        let _ cel ← kind[8 ‥ kind.length()]
+
+        if cel ≡ "f16" then return "(lambda _z: [_Byte(_b) for _b in struct.pack('§HH', _f16_to_bits(_z.real), _f16_to_bits(_z.imag))])(§)"(sp, src)
+
+        if cel ≡ "bf16" then return "(lambda _z: [_Byte(_b) for _b in struct.pack('§HH', _bf16_to_bits(_z.real), _bf16_to_bits(_z.imag))])(§)"(sp, src)
+
+        if cel ≡ "f32" then return "(lambda _z: [_Byte(_b) for _b in struct.pack('§ff', _z.real, _z.imag)])(§)"(sp, src)
+
+        return "(lambda _z: [_Byte(_b) for _b in struct.pack('§dd', _z.real, _z.imag)])(§)"(sp, src)
+    }
+
+    let _ signed_py ← when info[2] ≡ "true" then "True" else "False"
+    return "[_Byte(_b) for _b in (§).to_bytes(§, byteorder='§', signed=§)]"(src, info[1], bo, signed_py)
+}
+
+@ public
+fn endian_conversion(state.Emitter em, int source, int target, string hint, string src) → string ⇥ string {
+    let _ src_kids ← em.kids(source)
+
+    if src_kids.length() ≢ 5 then throw "invalid endian source"
+
+    let _ bo ← when hint ≡ "le" then "little" else "big"
+    let _ sp ← when hint ≡ "le" then "<" else ">"
+    let _ src_node ← em.type_node(src_kids[3])
+    let _ dst_node ← em.type_node(target)
+    let _ src_tag ← em.tag(src_node)
+    let _ dst_tag ← em.tag(dst_node)
+    let _ src_ty ← em.operand_type(source)
+    let _ dst_ty ← em.type_name(hir.parse_int_atom(em.tree, target))
+
+    mut bool is_byte_src ← src_tag ≡ "bounded-bytes" or src_ty ≡ "bytes"
+
+    if ¬ is_byte_src and ["array", "bounded-array"].contains(src_ty) {
+        let _ arr_kids ← em.kids(src_node)
+
+        if arr_kids.length() ≽ 2 and is_byte_list_elem(em, arr_kids[1]) then is_byte_src ← true
+    }
+
+    if is_byte_src {
+        if is_inf_type(em, target) {
+            return "(lambda _bs: int.from_bytes(bytes(_bs), byteorder='§', signed=True) if len(_bs) > 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(bo, src)
+        }
+
+        let _ info ← endian_elem_info(em, target)
+
+        if info.length() ≡ 3 {
+            return "(lambda _bs: § if len(_bs) == § else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(decode_scalar_expr(info, bo, sp, "_bs"), info[1], src)
+        }
+
+        if ["array", "bounded-array"].contains(dst_ty) {
+            let _ dst_kids ← em.kids(dst_node)
+
+            if dst_kids.length() ≺ 2 then throw "unsupported endian target"
+
+            let _ el_info ← endian_elem_info(em, dst_kids[1])
+
+            if el_info.length() ≢ 3 then throw "unsupported endian target"
+
+            let _ decoded ← decode_seq_expr(el_info, bo, sp, src)
+
+            if ["bounded-array", "bounded-bytes"].contains(dst_tag) {
+                let _ cap ← expr_values.bounded_capacity(em, target)
+                return expr_values.capacity_guard(decoded, cap, "list to bounded list conversion failed")
+            }
+
+            return decoded
+        }
+
+        if dst_ty ≡ "tensor" {
+            let _ dst_kids ← em.kids(dst_node)
+
+            if dst_kids.length() ≺ 3 then throw "unsupported endian target"
+
+            let _ el_info ← endian_elem_info(em, dst_kids[1])
+
+            if el_info.length() ≢ 3 then throw "unsupported endian target"
+
+            let _ shape ← expr_values.tensor_shape_str(em, target)
+            let _ width_n ← el_info[1] ↦ int ⊥ 0
+            let _ decoded ← decode_seq_expr(el_info, bo, sp, src)
+            return "(lambda _vs, _sh: _vs if len(_vs) == math.prod(_sh) else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§, §)"(decoded, shape)
+        }
+
+        if dst_ty ≡ "vector" or dst_ty ≡ "matrix" {
+            let _ dst_kids ← em.kids(dst_node)
+
+            if dst_kids.length() ≢ 3 then throw "unsupported endian target"
+
+            let _ el_info ← endian_elem_info(em, dst_kids[1])
+
+            if el_info.length() ≢ 3 then throw "unsupported endian target"
+
+            let _ width_n ← el_info[1] ↦ int ⊥ 0
+            let _ count ← when dst_ty ≡ "vector" then expr_values.vec_dim(em, target) else expr_values.mat_dims(em, target)[0] * expr_values.mat_dims(em, target)[1]
+            let _ need ← count * width_n
+            let _ flat ← "(lambda _bs: § if len(_bs) == § else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(decode_seq_expr(el_info, bo, sp, "_bs"), need, src)
+
+            if dst_ty ≡ "matrix" {
+                let _ dims ← expr_values.mat_dims(em, target)
+                return "(lambda _f: [_f[_r * §:(_r + 1) * §] for _r in range(§)])(§)"(dims[1], dims[1], dims[0], flat)
+            }
+
+            return flat
+        }
+
+        throw "unsupported endian target"
+    }
+
+    if dst_tag ≡ "bounded-bytes" or ["array", "bounded-array"].contains(dst_ty) {
+        if dst_tag ≢ "bounded-bytes" {
+            let _ dst_kids ← em.kids(dst_node)
+
+            if dst_kids.length() ≺ 2 or em.type_name(hir.parse_int_atom(em.tree, dst_kids[1])) ≢ "b8" then throw "unsupported endian byte target"
+        }
+
+        mut string encoded ← ""
+
+        if is_inf_type(em, src_kids[3]) {
+            encoded ← "(lambda _n: [_Byte(_b) for _b in _n.to_bytes(((_n.bit_length() + 8) // 8) if _n >= 0 else (((-_n - 1).bit_length() + 8) // 8), byteorder='§', signed=True)])(§)"(bo, src)
+        }
+        else {
+            let _ info ← endian_elem_info(em, src_kids[3])
+
+            if info.length() ≡ 3 {
+                encoded ← encode_scalar_expr(info, bo, sp, src)
+            }
+            elif ["array", "bounded-array"].contains(src_ty) {
+                let _ arr_kids ← em.kids(src_node)
+
+                if arr_kids.length() ≺ 2 then throw "unsupported endian source"
+
+                let _ el_info ← endian_elem_info(em, arr_kids[1])
+
+                if el_info.length() ≢ 3 then throw "unsupported endian source"
+
+                encoded ← encode_seq_expr(el_info, bo, sp, src)
+            }
+            elif src_ty ≡ "tensor" {
+                let _ t_kids ← em.kids(src_node)
+
+                if t_kids.length() ≺ 3 then throw "unsupported endian source"
+
+                let _ el_info ← endian_elem_info(em, t_kids[1])
+
+                if el_info.length() ≢ 3 then throw "unsupported endian source"
+
+                encoded ← encode_seq_expr(el_info, bo, sp, src)
+            }
+            elif src_ty ≡ "vector" or src_ty ≡ "matrix" {
+                let _ r_kids ← em.kids(src_node)
+
+                if r_kids.length() ≢ 3 then throw "unsupported endian source"
+
+                let _ el_info ← endian_elem_info(em, r_kids[1])
+
+                if el_info.length() ≢ 3 then throw "unsupported endian source"
+
+                let _ flat ← when src_ty ≡ "matrix" then "[_x for _row in (§) for _x in _row]"(src) else src
+                encoded ← encode_seq_expr(el_info, bo, sp, flat)
+            }
+            else {
+                throw "unsupported endian source"
+            }
+        }
+
+        if dst_tag ≡ "bounded-bytes" or dst_ty ≡ "bounded-array" {
+            let _ cap ← expr_values.bounded_capacity(em, target)
+            let _ msg ← when dst_tag ≡ "bounded-bytes" then "list<b8> to bounded list<b8> conversion failed" else "list to bounded list conversion failed"
+            return expr_values.capacity_guard(encoded, cap, msg)
+        }
+
+        return encoded
+    }
+
+    throw "unsupported endian conversion"
+}
