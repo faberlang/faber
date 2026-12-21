@@ -501,6 +501,22 @@ domain branching (such as exhaustive grammar or IR dispatch) versus accidental
 nesting or scattered state before refactoring, and keep cleanup changes in
 commits of their own.
 
+### Rust file-size hygiene (`scripta/check-file-hygiene`)
+
+Tracked `.rs` files (outside `fixtures/`) follow a 4-tier line-count scale, with
+test files (`*_test.rs`, `*_tests.rs`, `tests/**`) given a 2× multiplier:
+
+| Tier | Production `.rs` | Test `.rs` (2×) | Posture |
+| --- | --- | --- | --- |
+| Green | `< 500` LOC | `< 1,000` LOC | Preferred target |
+| Yellow | `500–999` LOC | `1,000–1,999` LOC | Normal |
+| Orange | `1,000–1,999` LOC | `2,000–3,999` LOC | Acceptable for cohesive dispatchers/registries |
+| Red | `≥ 2,000` LOC | `≥ 4,000` LOC | Strong recommendation to split; ratcheted in `scripta/check-file-hygiene.allow` |
+
+Run `./scripta/check-file-hygiene --by-crate` for a full tier breakdown and
+`./scripta/check-file-hygiene --write-allow` to tighten ceilings after splitting
+red files.
+
 ## Refusal invariants
 
 These current language boundaries have named diagnostics asserted in the tree:
