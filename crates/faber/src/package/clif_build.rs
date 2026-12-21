@@ -217,6 +217,16 @@ int main(int argc, char **argv) {
 }
 "#;
 
+/// Minimal C startup trampoline for a `faber-rt-v1` object-only ISA artifact
+/// whose program defines no `main` entry point.
+pub const ISA_NO_ENTRY_TRAMPOLINE_C: &str = r#"#include <stdio.h>
+
+int main(void) {
+    fputs("error: no entry function in MIR program\n", stderr);
+    return 70;
+}
+"#;
+
 /// Parameters for linking a relocatable native object against `runtime/clif`.
 #[derive(Debug, Clone, Copy)]
 pub struct NativeLinkRequest<'a> {
@@ -974,13 +984,37 @@ pub fn link_isa_executable(
     stem: &str,
     target_triple: &str,
 ) -> Result<PathBuf, Diagnostic> {
+    link_isa_executable_with_entry(object, out_dir, stem, target_triple, true)
+}
+
+/// Validate a relocatable `.o` produced by an object-only ISA emitter plugin and
+/// link it against the matching embedded `runtime/clif` archive using either
+/// [`ISA_ENTRY_TRAMPOLINE_C`] when `has_main_entry` is true or
+/// [`ISA_NO_ENTRY_TRAMPOLINE_C`] when the program has no `main` entry point.
+///
+/// # Errors
+///
+/// Returns `isa_unsupported_host_triple`, `isa_object_arch_mismatch`,
+/// `clif_runtime_archive_unavailable`, or `clif_link_failed`.
+pub fn link_isa_executable_with_entry(
+    object: &[u8],
+    out_dir: &Path,
+    stem: &str,
+    target_triple: &str,
+    has_main_entry: bool,
+) -> Result<PathBuf, Diagnostic> {
+    let entry_trampoline_c = if has_main_entry {
+        ISA_ENTRY_TRAMPOLINE_C
+    } else {
+        ISA_NO_ENTRY_TRAMPOLINE_C
+    };
     link_native_object(&NativeLinkRequest {
         object,
         out_dir,
         stem,
         target_triple,
         validate_object: true,
-        entry_trampoline_c: Some(ISA_ENTRY_TRAMPOLINE_C),
+        entry_trampoline_c: Some(entry_trampoline_c),
         runtime_archive_override: None,
     })
 }

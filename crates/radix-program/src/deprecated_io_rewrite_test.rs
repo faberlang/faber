@@ -472,14 +472,14 @@ main args args exit args.code {
     let missing_native = run(&[]);
     assert!(!missing_native.status.success(), "{missing_native:?}");
     assert!(missing_native.stdout.is_empty(), "{missing_native:?}");
-    assert!(
-        String::from_utf8_lossy(&missing_native.stderr)
-            .contains("missing required CLI operand input")
-    );
+    assert!(String::from_utf8_lossy(&missing_native.stderr).contains("missing operand 'input'"));
     for (args, diagnostic) in [
-        (&["Ada", "--code", "bad"][..], "invalid CLI value"),
-        (&["Ada", "--unknown"], "unknown CLI option"),
-        (&["Ada", "--name"], "missing value for CLI option"),
+        (
+            &["Ada", "--code", "bad"][..],
+            "invalid numerus value 'bad' for option 'code'",
+        ),
+        (&["Ada", "--unknown"], "unknown option '--unknown'"),
+        (&["Ada", "--name"], "missing value for --name"),
     ] {
         let output = run(args);
         assert!(!output.status.success(), "{args:?}: {output:?}");

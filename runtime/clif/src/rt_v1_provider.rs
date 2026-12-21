@@ -10,7 +10,7 @@ use crate::cli_entry::{
     __faber_clif_v1_cli_dispatch, __faber_clif_v1_cli_entry_record,
     __faber_clif_v1_cli_subcommand_record,
 };
-use crate::list::{__faber_clif_v1_list_new, List, list_ref};
+use crate::list::{__faber_clif_v1_list_new, List, list_new_from, list_ref};
 use crate::rt_v1::{RtArray, value_kind_to_tag};
 use crate::sermo::{
     __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_close_error, __faber_clif_v1_sermo_failed,
@@ -272,8 +272,11 @@ pub unsafe extern "C" fn __faber_rt_v1_cli_record_field_bytes(
     dst.cast_const()
 }
 
-/// Wrap a `TAG_LIST` cell at `slot` into an arena-owned [`RtArray`] tagged with `elem_kind`
-/// (`VALUE_KIND_*`). Returns an empty [`RtArray`] when absent or not a list.
+/// Wrap a `TAG_LIST` (or present `TAG_OPT` containing a `TAG_LIST`) cell at `slot` into an
+/// arena-owned [`RtArray`] tagged with `elem_kind` (`VALUE_KIND_*`). Nested `TAG_LIST` elements
+/// under `VALUE_KIND_PTR` (7) are wrapped into arena-owned byte [`RtArray`] handles so
+/// `list<list<b8>>` rest operands expose inner arrays directly. Returns an empty [`RtArray`] when
+/// absent or not a list.
 ///
 /// # Safety
 ///
@@ -285,8 +288,40 @@ pub unsafe extern "C" fn __faber_rt_v1_cli_record_field_array(
     slot: i64,
     elem_kind: i32,
 ) -> *mut RtArray {
-    let list = match unsafe { record_cell(record, slot) } {
-        Some((TAG_LIST, bits)) if bits != 0 => bits as *mut List,
+    const VALUE_KIND_PTR: i32 = 7;
+
+    let cell = unsafe { record_opt_cell(record, slot).or_else(|| record_cell(record, slot)) };
+    let list = match cell {
+        Some((TAG_LIST, bits)) if bits != 0 => {
+            let src_list = unsafe { list_ref(bits as *const List) };
+            let has_nested_list = elem_kind == VALUE_KIND_PTR
+                && (0..src_list.items.len())
+                    .any(|i| matches!(src_list.items.get(i), Some((TAG_LIST, _))));
+            if has_nested_list {
+                let mut wrapped = Vec::with_capacity(src_list.items.len());
+                for i in 0..src_list.items.len() {
+                    if let Some((item_tag, item_bits)) = src_list.items.get(i) {
+                        if item_tag == TAG_LIST {
+                            let inner_list = if item_bits == 0 {
+                                __faber_clif_v1_list_new(arena)
+                            } else {
+                                item_bits as *mut List
+                            };
+                            let inner = arena.put(RtArray {
+                                elem_tag: TAG_BITS,
+                                list: inner_list,
+                            });
+                            wrapped.push((TAG_INT, inner as i64));
+                        } else {
+                            wrapped.push((item_tag, item_bits));
+                        }
+                    }
+                }
+                list_new_from(arena, &wrapped)
+            } else {
+                bits as *mut List
+            }
+        }
         _ => __faber_clif_v1_list_new(arena),
     };
     arena.put(RtArray {

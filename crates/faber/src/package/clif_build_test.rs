@@ -1285,3 +1285,41 @@ fn link_args_include_trampoline_and_dead_strip_flags() {
     assert!(linux_args.contains(&"-ldl".to_owned()));
     assert!(linux_args.contains(&"-lpthread".to_owned()));
 }
+
+#[test]
+fn isa_no_entry_trampoline_reports_missing_entry_and_exits_70() {
+    assert!(ISA_NO_ENTRY_TRAMPOLINE_C.contains("int main(void)"));
+    assert!(ISA_NO_ENTRY_TRAMPOLINE_C.contains("error: no entry function in MIR program"));
+    assert!(ISA_NO_ENTRY_TRAMPOLINE_C.contains("return 70;"));
+    assert!(!ISA_NO_ENTRY_TRAMPOLINE_C.contains("__faber_program_entry_v1"));
+}
+
+#[test]
+fn link_isa_executable_with_entry_validates_arch_for_entryless_and_entry_programs() {
+    let dir = tempfile::tempdir().unwrap();
+    let wrong_elf = minimal_elf64_header(2, 1, 1, 62);
+    for has_main_entry in [true, false] {
+        let stem = if has_main_entry {
+            "mismatch-entry"
+        } else {
+            "mismatch-entryless"
+        };
+        let err = link_isa_executable_with_entry(
+            &wrong_elf,
+            dir.path(),
+            stem,
+            "aarch64-apple-darwin",
+            has_main_entry,
+        )
+        .unwrap_err();
+        assert!(diagnostic_has_arg(
+            &err,
+            "issue",
+            "isa_object_arch_mismatch"
+        ));
+        assert!(
+            !dir.path().join(format!("{stem}.o")).exists(),
+            "object must not be written when header validation fails"
+        );
+    }
+}
