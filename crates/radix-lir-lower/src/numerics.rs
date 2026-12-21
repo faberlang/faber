@@ -14,23 +14,23 @@ use radix_abi::{
     SYMBOL_DEC_FROM_TEXT_WS, SYMBOL_DEC_INT, SYMBOL_DEC_LIST_SUM, SYMBOL_DEC_NEG, SYMBOL_DEC_SQRT,
     SYMBOL_DEC_STORE, SYMBOL_DEC_STORE_WS, SYMBOL_DEC_STORED, SYMBOL_DEC_STORED_SCALED,
     SYMBOL_DEC_TEXT, SYMBOL_DEC_TO_BITS_WS, SYMBOL_DEC_TO_FLOAT, SYMBOL_DEC_TO_INT,
-    SYMBOL_DEC_TRAP_STORE, SYMBOL_F16_FROM_BITS, SYMBOL_F16_TO_BITS, SYMBOL_INF_BINARY,
-    SYMBOL_INF_BOX, SYMBOL_INF_COMPARE, SYMBOL_INF_DEC_COMPARE, SYMBOL_INF_DIGITS,
-    SYMBOL_INF_FLOAT, SYMBOL_INF_FLOAT_COMPARE, SYMBOL_INF_FROM_BYTES, SYMBOL_INF_FROM_DEC,
-    SYMBOL_INF_FROM_FLOAT, SYMBOL_INF_INT, SYMBOL_INF_LIST_SUM, SYMBOL_INF_NEG,
-    SYMBOL_INF_NEGATIVE, SYMBOL_INF_PARSE, SYMBOL_INF_SHIFT, SYMBOL_INF_TEXT, SYMBOL_INF_TO_BYTES,
-    SYMBOL_INF_TO_FLOAT, SYMBOL_INF_TO_INT, SYMBOL_INF_TO_U64, SYMBOL_INF_TRAP_STORE,
-    SYMBOL_INF_UNBOX, SYMBOL_INF_WIDE, SYMBOL_INTERVAL_COMBINE, SYMBOL_INTERVAL_MATERIALIZE_ARRAY,
-    SYMBOL_INTERVAL_NEW, SYMBOL_INTERVAL_NEW_STEPPED, SYMBOL_INTERVAL_QUERY,
-    SYMBOL_INTERVAL_RELATION, SYMBOL_INTERVAL_TEXT, SYMBOL_NUMERIC_PARSE_STATUS,
-    SYMBOL_PARAM_FLOAT_FROM_BITS, SYMBOL_PARAM_FLOAT_ROUND, SYMBOL_PARAM_FLOAT_SATURATING_ROUND,
-    SYMBOL_PARAM_FLOAT_TO_BITS, SYMBOL_RATIONAL_BINARY, SYMBOL_RATIONAL_COMPARE,
-    SYMBOL_RATIONAL_FROM_INF, SYMBOL_RATIONAL_FROM_TEXTS, SYMBOL_RATIONAL_PARSE,
-    SYMBOL_RATIONAL_TEXT, SYMBOL_RATIONAL_TO_FLOAT, SYMBOL_RATIONAL_UNARY,
+    SYMBOL_DEC_TRAP_STORE, SYMBOL_F16_FROM_BITS, SYMBOL_F16_TO_BITS, SYMBOL_INF_APPROX_EQ,
+    SYMBOL_INF_BINARY, SYMBOL_INF_BOX, SYMBOL_INF_COMPARE, SYMBOL_INF_DEC_COMPARE,
+    SYMBOL_INF_DIGITS, SYMBOL_INF_FLOAT, SYMBOL_INF_FLOAT_COMPARE, SYMBOL_INF_FROM_BYTES,
+    SYMBOL_INF_FROM_DEC, SYMBOL_INF_FROM_FLOAT, SYMBOL_INF_INT, SYMBOL_INF_LIST_SUM,
+    SYMBOL_INF_NEG, SYMBOL_INF_NEGATIVE, SYMBOL_INF_PARSE, SYMBOL_INF_SHIFT, SYMBOL_INF_TEXT,
+    SYMBOL_INF_TO_BYTES, SYMBOL_INF_TO_FLOAT, SYMBOL_INF_TO_INT, SYMBOL_INF_TO_U64,
+    SYMBOL_INF_TRAP_STORE, SYMBOL_INF_UNBOX, SYMBOL_INF_WIDE, SYMBOL_INTERVAL_COMBINE,
+    SYMBOL_INTERVAL_MATERIALIZE_ARRAY, SYMBOL_INTERVAL_NEW, SYMBOL_INTERVAL_NEW_STEPPED,
+    SYMBOL_INTERVAL_QUERY, SYMBOL_INTERVAL_RELATION, SYMBOL_INTERVAL_TEXT,
+    SYMBOL_NUMERIC_PARSE_STATUS, SYMBOL_PARAM_FLOAT_FROM_BITS, SYMBOL_PARAM_FLOAT_ROUND,
+    SYMBOL_PARAM_FLOAT_SATURATING_ROUND, SYMBOL_PARAM_FLOAT_TO_BITS, SYMBOL_RATIONAL_BINARY,
+    SYMBOL_RATIONAL_COMPARE, SYMBOL_RATIONAL_FROM_INF, SYMBOL_RATIONAL_FROM_TEXTS,
+    SYMBOL_RATIONAL_PARSE, SYMBOL_RATIONAL_TEXT, SYMBOL_RATIONAL_TO_FLOAT, SYMBOL_RATIONAL_UNARY,
 };
 use radix_lir::{
-    BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, ImportId, Inst, MemFlags, Op, Term,
-    TrapKind, Ty, ValId,
+    BitOp, Block, BlockHint, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, MemFlags, Op,
+    Term, TrapKind, Ty, ValId,
 };
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirBlockId, MirComplexPart,
@@ -102,6 +102,9 @@ impl ImportTable {
             vec![Ty::Ptr, Ty::F64],
             vec![Ty::I32],
         )
+    }
+    pub(crate) fn inf_approx_eq(&mut self) -> ImportId {
+        self.intern(SYMBOL_INF_APPROX_EQ, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I8])
     }
     pub(crate) fn inf_negative(&mut self) -> ImportId {
         self.intern(SYMBOL_INF_NEGATIVE, vec![Ty::Ptr], vec![Ty::I8])
@@ -662,7 +665,7 @@ impl FnLowerer<'_> {
             )),
             (HandleKind::Decimal, LoweredValue::Scalar(v, info)) => Ok(Some(self.coerce_to_dec(
                 LoweredValue::Scalar(*v, *info),
-                false,
+                true,
                 insts,
             )?)),
             (
@@ -945,7 +948,7 @@ impl FnLowerer<'_> {
                 })
             }
             (HandleKind::Decimal, MirUnOp::Neg) => {
-                let ptr = self.coerce_to_dec(src, false, &mut cursor.insts)?;
+                let ptr = self.coerce_to_dec(src, true, &mut cursor.insts)?;
                 let imp = self.imports.dec_neg();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
                 Ok(LoweredValue::Handle {
@@ -1138,18 +1141,14 @@ impl FnLowerer<'_> {
         if !is_eq_or_ord {
             return Ok(None);
         }
-        let Some(lhs_repr) = self.peek_operand_repr(lhs_op, &cursor.block_vals) else {
-            return Ok(None);
-        };
-        let Some(rhs_repr) = self.peek_operand_repr(rhs_op, &cursor.block_vals) else {
-            return Ok(None);
-        };
+        let lhs_repr = self.peek_operand_repr(lhs_op, &cursor.block_vals);
+        let rhs_repr = self.peek_operand_repr(rhs_op, &cursor.block_vals);
         let has_numeric_handle = matches!(
-            &lhs_repr,
-            ValueRepr::Handle(k) if is_numeric_handle(*k)
+            lhs_repr.as_ref(),
+            Some(ValueRepr::Handle(k)) if is_numeric_handle(*k)
         ) || matches!(
-            &rhs_repr,
-            ValueRepr::Handle(k) if is_numeric_handle(*k)
+            rhs_repr.as_ref(),
+            Some(ValueRepr::Handle(k)) if is_numeric_handle(*k)
         );
         if !has_numeric_handle {
             return Ok(None);
@@ -1277,6 +1276,35 @@ impl FnLowerer<'_> {
                 let b = self.coerce_to_rational(rhs, &mut cursor.insts)?;
                 let imp = self.imports.rational_compare();
                 let ord = self.call_rt_import_val(&mut cursor.insts, imp, &[a, b], Ty::I32);
+                self.cmp_order_result(base_op, ord, cursor)?
+            }
+            // Wide integer peer beside Decimal: lift via `inf` for exact comparison beyond `i64`.
+            (
+                LoweredValue::Handle {
+                    ptr: d,
+                    kind: HandleKind::Decimal,
+                },
+                LoweredValue::Scalar(s, sinfo),
+            ) if !sinfo.ty.is_float()
+                && (sinfo.ty == Ty::I128 || (sinfo.is_unsigned() && sinfo.bit_width >= 64)) =>
+            {
+                let i = self.coerce_to_inf(LoweredValue::Scalar(*s, *sinfo), &mut cursor.insts)?;
+                let imp = self.imports.inf_dec_compare();
+                let ord = self.call_rt_import_val(&mut cursor.insts, imp, &[i, *d], Ty::I32);
+                self.cmp_order_result(flip_cmp(base_op), ord, cursor)?
+            }
+            (
+                LoweredValue::Scalar(s, sinfo),
+                LoweredValue::Handle {
+                    ptr: d,
+                    kind: HandleKind::Decimal,
+                },
+            ) if !sinfo.ty.is_float()
+                && (sinfo.ty == Ty::I128 || (sinfo.is_unsigned() && sinfo.bit_width >= 64)) =>
+            {
+                let i = self.coerce_to_inf(LoweredValue::Scalar(*s, *sinfo), &mut cursor.insts)?;
+                let imp = self.imports.inf_dec_compare();
+                let ord = self.call_rt_import_val(&mut cursor.insts, imp, &[i, *d], Ty::I32);
                 self.cmp_order_result(base_op, ord, cursor)?
             }
             // Decimal comparisons
@@ -1719,12 +1747,10 @@ impl FnLowerer<'_> {
                 return Ok(true);
             }
         }
-        let first_repr = match self.peek_operand_repr(first, &cursor.block_vals) {
-            Some(r) => r,
-            None => return Ok(false),
-        };
-        // Approximate equality (`≈` / `≅`) over extended numerics
+        // Approximate equality (`≈` / `≉`) over extended numerics — checked before
+        // unwrapping `first_repr` so bare constants on the LHS still lower.
         if matches!(op, MirCollectionOp::Approximate) && args.len() >= 2 {
+            let lhs_repr = self.peek_operand_repr(&args[0], &cursor.block_vals);
             let rhs_repr = self.peek_operand_repr(&args[1], &cursor.block_vals);
             let is_num = |r: Option<&ValueRepr>| {
                 matches!(
@@ -1734,16 +1760,14 @@ impl FnLowerer<'_> {
                     ))
                 )
             };
-            if is_num(Some(&first_repr)) || is_num(rhs_repr.as_ref()) {
-                return self.lower_numeric_approximate(
-                    destination,
-                    &args[0],
-                    &args[1],
-                    cursor,
-                    completed,
-                );
+            if is_num(lhs_repr.as_ref()) || is_num(rhs_repr.as_ref()) {
+                return self.lower_numeric_approximate(destination, args, cursor, completed);
             }
         }
+        let first_repr = match self.peek_operand_repr(first, &cursor.block_vals) {
+            Some(r) => r,
+            None => return Ok(false),
+        };
         match (op, &first_repr) {
             // `list<inf>.sum()` / `list<dec>.sum()`
             (MirCollectionOp::Sum, ValueRepr::RuntimeArray(info)) => match info.elem.as_ref() {
@@ -1833,134 +1857,151 @@ impl FnLowerer<'_> {
         }
     }
 
+    fn emit_float_bin(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        op: FloatBinOp,
+        lhs: ValId,
+        rhs: ValId,
+    ) -> ValId {
+        let out = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(out, Ty::F64)],
+            op: Op::FloatBin { op, lhs, rhs },
+        });
+        out
+    }
+
+    fn emit_fabs(&mut self, insts: &mut Vec<Inst>, val: ValId) -> ValId {
+        let bits = self.emit_convert(insts, ConvertOp::Bitcast, val, Ty::I64);
+        let mask = self.emit_const(insts, Constant::I64(i64::MAX));
+        let cleared = self.emit_bit(insts, BitOp::And, Ty::I64, bits, mask);
+        self.emit_convert(insts, ConvertOp::Bitcast, cleared, Ty::F64)
+    }
+
+    /// Ignore a single NaN operand when selecting maximum (matches CLIF `rust_fmax`).
+    fn emit_rust_fmax(&mut self, insts: &mut Vec<Inst>, a: ValId, b: ValId) -> ValId {
+        let greater = self.emit_cmp(insts, CmpOp::FGt, a, b);
+        let picked = self.emit_select(insts, Ty::F64, greater, a, b);
+        let b_nan = self.emit_cmp(insts, CmpOp::FNe, b, b);
+        self.emit_select(insts, Ty::F64, b_nan, a, picked)
+    }
+
+    fn coerce_to_f64_for_approx(
+        &mut self,
+        val: LoweredValue,
+        insts: &mut Vec<Inst>,
+    ) -> Result<ValId, LowerError> {
+        match val {
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Decimal,
+            } => {
+                let narrow = self.emit_const(insts, Constant::I32(0));
+                let imp = self.imports.dec_to_float();
+                Ok(self.call_rt_import_val(insts, imp, &[ptr, narrow], Ty::F64))
+            }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Inf,
+            } => {
+                let imp = self.imports.inf_to_float();
+                Ok(self.call_rt_import_val(insts, imp, &[ptr], Ty::F64))
+            }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Rational,
+            } => {
+                let imp = self.imports.rational_to_float();
+                Ok(self.call_rt_import_val(insts, imp, &[ptr], Ty::F64))
+            }
+            LoweredValue::Scalar(v, info) if info.ty.is_float() => {
+                Ok(self.widen_scalar(insts, v, info, Ty::F64))
+            }
+            LoweredValue::Scalar(v, info) if info.ty == Ty::I128 => {
+                let inf = self.coerce_to_inf(LoweredValue::Scalar(v, info), insts)?;
+                let imp = self.imports.inf_to_float();
+                Ok(self.call_rt_import_val(insts, imp, &[inf], Ty::F64))
+            }
+            LoweredValue::Scalar(v, info) => {
+                let op = if info.is_unsigned() {
+                    ConvertOp::UIntToFloat
+                } else {
+                    ConvertOp::SIntToFloat
+                };
+                Ok(self.emit_convert(insts, op, v, Ty::F64))
+            }
+            _ => Err(refuse("approximate-operand-coerce", &self.name)),
+        }
+    }
+
     fn lower_numeric_approximate(
         &mut self,
         destination: &Option<MirPlace>,
-        lhs_op: &MirOperand,
-        rhs_op: &MirOperand,
+        args: &[MirOperand],
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<bool, LowerError> {
-        let lhs = self.lower_typed_operand(lhs_op, cursor, completed, None)?;
-        let rhs = self.lower_typed_operand(rhs_op, cursor, completed, None)?;
-        let ord = match (&lhs, &rhs) {
-            (
-                LoweredValue::Handle {
-                    ptr: i,
-                    kind: HandleKind::Inf,
-                },
-                LoweredValue::Handle {
-                    ptr: d,
-                    kind: HandleKind::Decimal,
-                },
-            ) => {
-                let imp = self.imports.inf_dec_compare();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[*i, *d], Ty::I32)
+        let eq = match args {
+            [left, right, tolerance] => {
+                let lhs = self.lower_typed_operand(left, cursor, completed, None)?;
+                let rhs = self.lower_typed_operand(right, cursor, completed, None)?;
+                let tol = self.lower_typed_operand(tolerance, cursor, completed, None)?;
+                let a = self.coerce_to_f64_for_approx(lhs, &mut cursor.insts)?;
+                let b = self.coerce_to_f64_for_approx(rhs, &mut cursor.insts)?;
+                let t = self.coerce_to_f64_for_approx(tol, &mut cursor.insts)?;
+                let diff = self.emit_float_bin(&mut cursor.insts, FloatBinOp::Sub, a, b);
+                let dist = self.emit_fabs(&mut cursor.insts, diff);
+                self.emit_cmp(&mut cursor.insts, CmpOp::FLe, dist, t)
             }
-            (
-                LoweredValue::Handle {
-                    ptr: d,
-                    kind: HandleKind::Decimal,
-                },
-                LoweredValue::Handle {
-                    ptr: i,
-                    kind: HandleKind::Inf,
-                },
-            ) => {
-                let imp = self.imports.inf_dec_compare();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[*i, *d], Ty::I32)
+            [left, right, relative, absolute, negated] => {
+                let (neg_val, neg_info) =
+                    self.lower_scalar_operand(negated, cursor, completed, Some(bool_info()))?;
+                let default_tolerance = matches!(
+                    (relative, absolute),
+                    (
+                        MirOperand::Constant(MirConstant::Float(rel)),
+                        MirOperand::Constant(MirConstant::Float(abs)),
+                    ) if (*rel - 1e-9).abs() == 0.0 && *abs == 0.0
+                );
+                let lhs = self.lower_typed_operand(left, cursor, completed, None)?;
+                let rhs = self.lower_typed_operand(right, cursor, completed, None)?;
+                let is_int_family = |v: &LoweredValue| {
+                    matches!(
+                        v,
+                        LoweredValue::Handle {
+                            kind: HandleKind::Inf,
+                            ..
+                        }
+                    ) || matches!(v, LoweredValue::Scalar(_, info) if !info.ty.is_float())
+                };
+                let equal = if default_tolerance && is_int_family(&lhs) && is_int_family(&rhs) {
+                    let a = self.coerce_to_inf(lhs, &mut cursor.insts)?;
+                    let b = self.coerce_to_inf(rhs, &mut cursor.insts)?;
+                    let imp = self.imports.inf_approx_eq();
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[a, b], Ty::I8)
+                } else {
+                    let rel_v = self.lower_typed_operand(relative, cursor, completed, None)?;
+                    let abs_v = self.lower_typed_operand(absolute, cursor, completed, None)?;
+                    let a = self.coerce_to_f64_for_approx(lhs, &mut cursor.insts)?;
+                    let b = self.coerce_to_f64_for_approx(rhs, &mut cursor.insts)?;
+                    let rel = self.coerce_to_f64_for_approx(rel_v, &mut cursor.insts)?;
+                    let abs = self.coerce_to_f64_for_approx(abs_v, &mut cursor.insts)?;
+                    let mag_a = self.emit_fabs(&mut cursor.insts, a);
+                    let mag_b = self.emit_fabs(&mut cursor.insts, b);
+                    let larger = self.emit_rust_fmax(&mut cursor.insts, mag_a, mag_b);
+                    let scaled =
+                        self.emit_float_bin(&mut cursor.insts, FloatBinOp::Mul, rel, larger);
+                    let limit = self.emit_rust_fmax(&mut cursor.insts, scaled, abs);
+                    let diff = self.emit_float_bin(&mut cursor.insts, FloatBinOp::Sub, a, b);
+                    let dist = self.emit_fabs(&mut cursor.insts, diff);
+                    self.emit_cmp(&mut cursor.insts, CmpOp::FLe, dist, limit)
+                };
+                let neg_i8 = self.widen_scalar(&mut cursor.insts, neg_val, neg_info, Ty::I8);
+                self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, equal, neg_i8)
             }
-            (
-                LoweredValue::Handle {
-                    ptr: d,
-                    kind: HandleKind::Decimal,
-                },
-                LoweredValue::Scalar(f, info),
-            ) if info.ty.is_float() => {
-                let f64_val = self.widen_scalar(&mut cursor.insts, *f, *info, Ty::F64);
-                let imp = self.imports.dec_float_compare();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[*d, f64_val], Ty::I32)
-            }
-            (
-                LoweredValue::Scalar(f, info),
-                LoweredValue::Handle {
-                    ptr: d,
-                    kind: HandleKind::Decimal,
-                },
-            ) if info.ty.is_float() => {
-                let f64_val = self.widen_scalar(&mut cursor.insts, *f, *info, Ty::F64);
-                let imp = self.imports.dec_float_compare();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[*d, f64_val], Ty::I32)
-            }
-            (
-                LoweredValue::Handle {
-                    ptr: i,
-                    kind: HandleKind::Inf,
-                },
-                LoweredValue::Scalar(f, info),
-            ) if info.ty.is_float() => {
-                let f64_val = self.widen_scalar(&mut cursor.insts, *f, *info, Ty::F64);
-                let imp = self.imports.inf_float_compare();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[*i, f64_val], Ty::I32)
-            }
-            (
-                LoweredValue::Scalar(f, info),
-                LoweredValue::Handle {
-                    ptr: i,
-                    kind: HandleKind::Inf,
-                },
-            ) if info.ty.is_float() => {
-                let f64_val = self.widen_scalar(&mut cursor.insts, *f, *info, Ty::F64);
-                let imp = self.imports.inf_float_compare();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[*i, f64_val], Ty::I32)
-            }
-            (
-                LoweredValue::Handle {
-                    kind: HandleKind::Decimal,
-                    ..
-                },
-                _,
-            )
-            | (
-                _,
-                LoweredValue::Handle {
-                    kind: HandleKind::Decimal,
-                    ..
-                },
-            ) => {
-                let a = self.coerce_to_dec(lhs, false, &mut cursor.insts)?;
-                let b = self.coerce_to_dec(rhs, false, &mut cursor.insts)?;
-                let imp = self.imports.dec_compare();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[a, b], Ty::I32)
-            }
-            (
-                LoweredValue::Handle {
-                    kind: HandleKind::Rational,
-                    ..
-                },
-                _,
-            )
-            | (
-                _,
-                LoweredValue::Handle {
-                    kind: HandleKind::Rational,
-                    ..
-                },
-            ) => {
-                let a = self.coerce_to_rational(lhs, &mut cursor.insts)?;
-                let b = self.coerce_to_rational(rhs, &mut cursor.insts)?;
-                let imp = self.imports.rational_compare();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[a, b], Ty::I32)
-            }
-            _ => {
-                let a = self.coerce_to_inf(lhs, &mut cursor.insts)?;
-                let b = self.coerce_to_inf(rhs, &mut cursor.insts)?;
-                let imp = self.imports.inf_compare();
-                self.call_rt_import_val(&mut cursor.insts, imp, &[a, b], Ty::I32)
-            }
+            _ => return Err(refuse("approximate-arity", &self.name)),
         };
-        let zero = self.emit_const(&mut cursor.insts, Constant::I32(0));
-        let eq = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, ord, zero);
         self.write_optional_dest(
             destination,
             LoweredValue::Scalar(eq, bool_info()),
@@ -2485,7 +2526,7 @@ impl FnLowerer<'_> {
                     }
                     (MirConstant::Int(n), HandleKind::Decimal) => {
                         let v = self.emit_const(&mut insts, Constant::I64(*n));
-                        let imp = self.imports.dec_int();
+                        let imp = self.imports.dec_stored();
                         self.call_rt_import_val(&mut insts, imp, &[v], Ty::Ptr)
                     }
                     _ => {
@@ -2771,7 +2812,7 @@ impl FnLowerer<'_> {
                     cursor,
                     completed,
                     bad,
-                    f64_val,
+                    rounded,
                     f64_info(),
                     &suffix,
                 );
@@ -3206,7 +3247,7 @@ impl FnLowerer<'_> {
                 )
             },
         );
-        let suffix_data = self.data.intern_bytes(suffix.as_bytes());
+        let suffix_data = self.data.intern_raw_utf8(&suffix);
         let suffix_len = i64::try_from(suffix.len()).unwrap_or(0);
         let trap_bb = self.alloc_block();
         let cont_bb = self.alloc_block();
@@ -3472,7 +3513,7 @@ impl FnLowerer<'_> {
                 s
             },
         );
-        let suffix_data = self.data.intern_bytes(suffix.as_bytes());
+        let suffix_data = self.data.intern_raw_utf8(&suffix);
         let suffix_len = i64::try_from(suffix.len()).unwrap_or(0);
         let trap_bb = self.alloc_block();
         let cont_bb = self.alloc_block();

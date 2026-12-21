@@ -1104,3 +1104,770 @@ fn numeric_conversions_honor_rounding_mode_and_radix_params() {
         );
     }
 }
+
+fn find_call_args<'a>(lir: &'a radix_lir::Program, sym: &str) -> Option<&'a [radix_lir::ValId]> {
+    let imp_id = lir.imports.iter().find(|i| i.name == sym)?.id;
+    for func in &lir.functions {
+        for block in &func.blocks {
+            for inst in &block.insts {
+                if let radix_lir::Op::CallImport { import, args } = &inst.op
+                    && *import == imp_id
+                {
+                    return Some(args.as_slice());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_def_op<'a>(
+    lir: &'a radix_lir::Program,
+    target: radix_lir::ValId,
+) -> Option<&'a radix_lir::Op> {
+    for func in &lir.functions {
+        for block in &func.blocks {
+            for inst in &block.insts {
+                if inst.results.iter().any(|(v, _)| *v == target) {
+                    return Some(&inst.op);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn d64_scaled_int_literals_use_dec_stored_in_assign_neg_binary_and_switch() {
+    // 1. Direct assign of scaled MirConstant::Int into d64 local
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let d64_ty = MirType::semantic(d64_id);
+        let func = ret_fn(
+            vec![local(0, d64_ty, true)],
+            d64_ty,
+            vec![stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: val(
+                    0,
+                    d64_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(500_000_000))),
+                ),
+            })],
+            Some(0),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_stored"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_int"));
+    }
+
+    // 2. Unary Neg of scaled MirConstant::Int producing d64
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let d64_ty = MirType::semantic(d64_id);
+        let func = ret_fn(
+            vec![local(0, d64_ty, true)],
+            d64_ty,
+            vec![stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: val(
+                    0,
+                    d64_ty,
+                    MirValueKind::Unary {
+                        op: MirUnOp::Neg,
+                        operand: MirOperand::Constant(MirConstant::Int(150_000_000)),
+                    },
+                ),
+            })],
+            Some(0),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_stored"));
+        assert!(has_import(&lir, "__faber_rt_v1_dec_neg"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_int"));
+    }
+
+    // 3. Binary op with scaled MirConstant::Int operand producing d64
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let d64_ty = MirType::semantic(d64_id);
+        let func = ret_fn(
+            vec![local(0, d64_ty, true), local(1, d64_ty, true)],
+            d64_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                            carrier: 100_000_000,
+                            scale: 8,
+                            bits: 64,
+                        })),
+                    ),
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: val(
+                        1,
+                        d64_ty,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            rhs: MirOperand::Constant(MirConstant::Int(200_000_000)),
+                        },
+                    ),
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_stored"));
+        assert!(has_import(&lir, "__faber_rt_v1_dec_binary"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_int"));
+    }
+
+    // 4. Switch on d64 scrutinee with MirConstant::Int case
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let int_id = types.intern(Type::Primitive(Primitive::Int));
+        let d64_ty = MirType::semantic(d64_id);
+        let int_ty = MirType::semantic(int_id);
+        let func = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![local(0, d64_ty, true)],
+            temps: vec![],
+            return_ty: int_ty,
+            error_ty: None,
+            blocks: vec![
+                MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            0,
+                            d64_ty,
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                                carrier: 500_000_000,
+                                scale: 8,
+                                bits: 64,
+                            })),
+                        ),
+                    })],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Switch {
+                            value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            cases: vec![MirSwitchCase {
+                                value: MirConstant::Int(500_000_000),
+                                target: MirBlockId(1),
+                            }],
+                            default: MirBlockId(2),
+                        },
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+                MirBlock {
+                    id: MirBlockId(1),
+                    statements: vec![],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                            MirConstant::Int(1),
+                        ))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+                MirBlock {
+                    id: MirBlockId(2),
+                    statements: vec![],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                            MirConstant::Int(0),
+                        ))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+            ],
+            is_async: false,
+            is_arena: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        };
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_stored"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_int"));
+    }
+}
+
+#[test]
+fn dec_and_inf_store_traps_emit_raw_utf8_suffix_without_length_prefix() {
+    // Decimal store trap
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let d64_ty = MirType::semantic(d64_id);
+        let func = ret_fn(
+            vec![local(0, d64_ty, true), local(1, d64_ty, true)],
+            d64_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                            carrier: 100_000_000,
+                            scale: 8,
+                            bits: 64,
+                        })),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            d64_ty,
+                            d64_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: d64_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        // args = [arena, dec_ptr, suffix_ptr, suffix_len]
+        let args = find_call_args(&lir, "__faber_rt_v1_dec_trap_store")
+            .expect("dec_trap_store call missing");
+        let Some(radix_lir::Op::DataAddr(data_id)) = find_def_op(&lir, args[2]) else {
+            panic!("dec_trap_store suffix arg is not DataAddr");
+        };
+        let Some(radix_lir::Op::Const(radix_lir::Constant::I64(len))) = find_def_op(&lir, args[3])
+        else {
+            panic!("dec_trap_store suffix len is not Const(I64)");
+        };
+        let obj = lir.data_object(*data_id).expect("missing suffix data");
+        assert_eq!(obj.align, 1, "raw UTF-8 suffix must be 1-byte aligned");
+        assert_eq!(
+            obj.bytes.len(),
+            usize::try_from(*len).unwrap_or(usize::MAX),
+            "raw UTF-8 suffix must not include an 8-byte length prefix"
+        );
+        let text = std::str::from_utf8(&obj.bytes).expect("suffix must be valid UTF-8");
+        assert!(text.contains(" -> d64"), "unexpected suffix: {text:?}");
+    }
+
+    // Inf store trap
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let i32_id = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+        let inf_ty = MirType::semantic(inf_id);
+        let i32_ty = MirType::semantic(i32_id);
+        let func = ret_fn(
+            vec![local(0, inf_ty, true), local(1, i32_ty, true)],
+            i32_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        inf_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                            "99999999999999999999".into(),
+                        ))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            inf_ty,
+                            i32_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: i32_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        // args = [arena, inf_ptr, suffix_ptr, suffix_len, is_unsigned]
+        let args = find_call_args(&lir, "__faber_rt_v1_inf_trap_store")
+            .expect("inf_trap_store call missing");
+        let Some(radix_lir::Op::DataAddr(data_id)) = find_def_op(&lir, args[2]) else {
+            panic!("inf_trap_store suffix arg is not DataAddr");
+        };
+        let Some(radix_lir::Op::Const(radix_lir::Constant::I64(len))) = find_def_op(&lir, args[3])
+        else {
+            panic!("inf_trap_store suffix len is not Const(I64)");
+        };
+        let obj = lir.data_object(*data_id).expect("missing suffix data");
+        assert_eq!(obj.align, 1, "raw UTF-8 suffix must be 1-byte aligned");
+        assert_eq!(
+            obj.bytes.len(),
+            usize::try_from(*len).unwrap_or(usize::MAX),
+            "raw UTF-8 suffix must not include an 8-byte length prefix"
+        );
+        let text = std::str::from_utf8(&obj.bytes).expect("suffix must be valid UTF-8");
+        assert!(
+            text.contains(" -> i32 (integer overflow)"),
+            "unexpected suffix: {text:?}"
+        );
+    }
+}
+
+#[test]
+fn trapping_f16_store_trap_passes_rounded_value() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let f64_id = types.intern(Type::Primitive(Primitive::Float));
+    let tf16_id = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F16));
+    let f64_ty = MirType::semantic(f64_id);
+    let tf16_ty = MirType::semantic(tf16_id);
+
+    let func = ret_fn(
+        vec![local(0, f64_ty, true), local(1, tf16_ty, true)],
+        tf16_ty,
+        vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: val(
+                    0,
+                    f64_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(65_520.0))),
+                ),
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(conv(
+                        f64_ty,
+                        tf16_ty,
+                        MirConversionFlavor::Runtime,
+                    )),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: tf16_ty,
+                },
+            }),
+        ],
+        Some(1),
+    );
+    let lir = make_lir(types, interner, func);
+    // trap_float_store args = [arena, rounded_f64, suffix_ptr, suffix_len]
+    let args = find_call_args(&lir, "__faber_rt_v1_trap_float_store")
+        .expect("trap_float_store call missing");
+    let round_imp = lir
+        .imports
+        .iter()
+        .find(|i| i.name == "__faber_rt_v1_param_float_round")
+        .expect("param_float_round import missing")
+        .id;
+    let Some(radix_lir::Op::CallImport { import, .. }) = find_def_op(&lir, args[1]) else {
+        panic!("trap_float_store value arg must come from param_float_round");
+    };
+    assert_eq!(*import, round_imp);
+}
+
+#[test]
+fn numeric_compare_handles_wide_int_peers_and_bare_constants() {
+    // Decimal vs u64 lifts through inf_wide + inf_dec_compare and flips operator when dec is LHS
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let u64_id = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+        let bool_id = types.intern(Type::Primitive(Primitive::Bool));
+        let d64_ty = MirType::semantic(d64_id);
+        let u64_ty = MirType::semantic(u64_id);
+        let bool_ty = MirType::semantic(bool_id);
+
+        let func = ret_fn(
+            vec![
+                local(0, d64_ty, true),
+                local(1, u64_ty, true),
+                local(2, bool_ty, true),
+            ],
+            bool_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                            carrier: 150_000_000,
+                            scale: 8,
+                            bits: 64,
+                        })),
+                    ),
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: val(
+                        1,
+                        u64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(u64::MAX))),
+                    ),
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(2)),
+                    value: val(
+                        2,
+                        bool_ty,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Lt,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        },
+                    ),
+                }),
+            ],
+            Some(2),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_inf_wide"));
+        assert!(has_import(&lir, "__faber_rt_v1_inf_dec_compare"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_compare"));
+        // Verify comparison against 0 is flipped from SLt to SGt since inf is passed first.
+        let has_sgt = lir.functions.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                b.insts.iter().any(|i| {
+                    matches!(
+                        i.op,
+                        radix_lir::Op::Cmp {
+                            op: radix_lir::CmpOp::SGt,
+                            ..
+                        }
+                    )
+                })
+            })
+        });
+        assert!(
+            has_sgt,
+            "expected flipped SGt after inf_dec_compare(u64, d64)"
+        );
+    }
+
+    // Bare MirConstant::Float on LHS compared with Decimal RHS
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let bool_id = types.intern(Type::Primitive(Primitive::Bool));
+        let d64_ty = MirType::semantic(d64_id);
+        let bool_ty = MirType::semantic(bool_id);
+
+        let func = ret_fn(
+            vec![local(0, d64_ty, true), local(1, bool_ty, true)],
+            bool_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                            carrier: 50_000_000,
+                            scale: 8,
+                            bits: 64,
+                        })),
+                    ),
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: val(
+                        1,
+                        bool_ty,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Gt,
+                            lhs: MirOperand::Constant(MirConstant::Float(1.0)),
+                            rhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        },
+                    ),
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_float_compare"));
+    }
+}
+
+#[test]
+fn numeric_approximate_handles_3arg_5arg_negated_and_bare_constant_lhs() {
+    // 1. 5-arg Inf vs bare Int LHS with default tolerance + negated = true (`≉`)
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let bool_id = types.intern(Type::Primitive(Primitive::Bool));
+        let inf_ty = MirType::semantic(inf_id);
+        let bool_ty = MirType::semantic(bool_id);
+
+        let func = ret_fn(
+            vec![local(0, inf_ty, true), local(1, bool_ty, true)],
+            bool_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        inf_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                            "1000000000".into(),
+                        ))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Approximate),
+                        args: vec![
+                            MirOperand::Constant(MirConstant::Int(1_000_000_001)),
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Constant(MirConstant::Float(1e-9)),
+                            MirOperand::Constant(MirConstant::Float(0.0)),
+                            MirOperand::Constant(MirConstant::Bool(true)),
+                        ],
+                        return_ty: bool_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_inf_approx_eq"));
+        let has_xor = lir.functions.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                b.insts.iter().any(|i| {
+                    matches!(
+                        i.op,
+                        radix_lir::Op::Bit {
+                            op: radix_lir::BitOp::Xor,
+                            ..
+                        }
+                    )
+                })
+            })
+        });
+        assert!(has_xor, "expected XOR with negated flag for ≉");
+    }
+
+    // 2. 5-arg Decimal vs bare Float LHS (`0.5 ≉ d`)
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let bool_id = types.intern(Type::Primitive(Primitive::Bool));
+        let d64_ty = MirType::semantic(d64_id);
+        let bool_ty = MirType::semantic(bool_id);
+
+        let func = ret_fn(
+            vec![local(0, d64_ty, true), local(1, bool_ty, true)],
+            bool_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                            carrier: 50_000_000,
+                            scale: 8,
+                            bits: 64,
+                        })),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Approximate),
+                        args: vec![
+                            MirOperand::Constant(MirConstant::Float(0.5)),
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Constant(MirConstant::Float(1e-9)),
+                            MirOperand::Constant(MirConstant::Float(0.0)),
+                            MirOperand::Constant(MirConstant::Bool(true)),
+                        ],
+                        return_ty: bool_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_to_float"));
+        let has_fle = lir.functions.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                b.insts.iter().any(|i| {
+                    matches!(
+                        i.op,
+                        radix_lir::Op::Cmp {
+                            op: radix_lir::CmpOp::FLe,
+                            ..
+                        }
+                    )
+                })
+            })
+        });
+        assert!(has_fle, "expected FLe tolerance comparison");
+        let has_xor = lir.functions.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                b.insts.iter().any(|i| {
+                    matches!(
+                        i.op,
+                        radix_lir::Op::Bit {
+                            op: radix_lir::BitOp::Xor,
+                            ..
+                        }
+                    )
+                })
+            })
+        });
+        assert!(has_xor, "expected XOR with negated flag for ≉");
+    }
+
+    // 3. 5-arg Decimal vs bare Float with explicit non-default tolerance (`≈`, negated = false)
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let bool_id = types.intern(Type::Primitive(Primitive::Bool));
+        let d64_ty = MirType::semantic(d64_id);
+        let bool_ty = MirType::semantic(bool_id);
+
+        let func = ret_fn(
+            vec![local(0, d64_ty, true), local(1, bool_ty, true)],
+            bool_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                            carrier: 300_000_000,
+                            scale: 8,
+                            bits: 64,
+                        })),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Approximate),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Constant(MirConstant::Float(3.01)),
+                            MirOperand::Constant(MirConstant::Float(0.01)),
+                            MirOperand::Constant(MirConstant::Float(0.1)),
+                            MirOperand::Constant(MirConstant::Bool(false)),
+                        ],
+                        return_ty: bool_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_to_float"));
+        let has_fsub = lir.functions.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                b.insts.iter().any(|i| {
+                    matches!(
+                        i.op,
+                        radix_lir::Op::FloatBin {
+                            op: radix_lir::FloatBinOp::Sub,
+                            ..
+                        }
+                    )
+                })
+            })
+        });
+        assert!(
+            has_fsub,
+            "expected FloatBinOp::Sub for non-default tolerance"
+        );
+        let has_fmul = lir.functions.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                b.insts.iter().any(|i| {
+                    matches!(
+                        i.op,
+                        radix_lir::Op::FloatBin {
+                            op: radix_lir::FloatBinOp::Mul,
+                            ..
+                        }
+                    )
+                })
+            })
+        });
+        assert!(has_fmul, "expected FloatBinOp::Mul for relative tolerance");
+    }
+
+    // 4. 5-arg Inf vs bare Int with non-default tolerance falls through to f64 formula
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let bool_id = types.intern(Type::Primitive(Primitive::Bool));
+        let inf_ty = MirType::semantic(inf_id);
+        let bool_ty = MirType::semantic(bool_id);
+
+        let func = ret_fn(
+            vec![local(0, inf_ty, true), local(1, bool_ty, true)],
+            bool_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        inf_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                            "100".into(),
+                        ))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Approximate),
+                        args: vec![
+                            MirOperand::Constant(MirConstant::Int(101)),
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Constant(MirConstant::Float(0.02)),
+                            MirOperand::Constant(MirConstant::Float(0.0)),
+                            MirOperand::Constant(MirConstant::Bool(false)),
+                        ],
+                        return_ty: bool_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_inf_to_float"));
+        assert!(!has_import(&lir, "__faber_rt_v1_inf_approx_eq"));
+    }
+}
