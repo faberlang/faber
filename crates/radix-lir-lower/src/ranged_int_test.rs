@@ -1190,3 +1190,367 @@ fn list_inf_sum_reads_element_pointers_without_relying_on_tag_inf() {
     };
     assert_eq!(host.infs[(*ptr - 0x1000) as usize], 2 * (1_i128 << 100) + 1);
 }
+
+#[test]
+fn trapping_ranged_int_recovery_checks_range_bounds() {
+    let mut types = TypeTable::new();
+    let u8_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8)));
+    let u16_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U16)));
+    let ranged_ty = MirType::semantic(types.intern(Type::RangedInt {
+        policy: IntPolicy::Trapping,
+        width: NumericWidth::U8,
+        lo: 0,
+        hi: 100,
+    }));
+    let run_case = |src_ty: MirType, val: Scalar| -> i8 {
+        let func = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![param(0, src_ty)],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: src_ty,
+                    mutable: true,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: ranged_ty,
+                    mutable: false,
+                    span: span(),
+                },
+            ],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(MirConversion {
+                            source_ty: src_ty,
+                            target_ty: ranged_ty,
+                            params: vec![],
+                            recovery: Some(MirOperand::Constant(MirConstant::UInt(100))),
+                            recovery_block: None,
+                            flavor: MirConversionFlavor::Runtime,
+                            struct_defaults: vec![],
+                            store: None,
+                        }),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: ranged_ty,
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: span(),
+                },
+                span: span(),
+            }],
+            return_ty: ranged_ty,
+            error_ty: None,
+            is_async: false,
+            is_arena: false,
+            shader_stage: None,
+            is_generator: false,
+            span: span(),
+        };
+        let decoded = decode_and_validate(&types, func);
+        let checked = validate(&decoded).expect("LIR valid");
+        let mut host = RangedHost::default();
+        let Outcome::Returned(vals) = run(
+            &checked,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), val],
+            &mut host,
+        )
+        .expect("oracle run") else {
+            panic!("expected Returned");
+        };
+        match vals[0] {
+            Scalar::I8(v) => v,
+            other => panic!("expected Scalar::I8, got {other:?}"),
+        }
+    };
+
+    assert_eq!(run_case(u16_ty, Scalar::I16(130)), 100);
+    assert_eq!(run_case(u16_ty, Scalar::I16(90)), 90);
+    assert_eq!(run_case(u8_ty, Scalar::I8(130u8.cast_signed())), 100);
+    assert_eq!(run_case(u8_ty, Scalar::I8(42)), 42);
+}
+
+#[test]
+fn wide_switch_out_of_range_case_preserves_dominance() {
+    let mut types = TypeTable::new();
+    let u128_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::UnsignedBits(128),
+    )));
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, u128_ty), param(1, i64_ty)],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: u128_ty,
+                mutable: true,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: i64_ty,
+                mutable: true,
+                span: span(),
+            },
+        ],
+        temps: vec![],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Switch {
+                        value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        cases: vec![
+                            radix_mir::MirSwitchCase {
+                                value: MirConstant::Int(-1),
+                                target: MirBlockId(1),
+                            },
+                            radix_mir::MirSwitchCase {
+                                value: MirConstant::Magnus(
+                                    "-340282366920938463463374607431768211456".to_owned(),
+                                ),
+                                target: MirBlockId(2),
+                            },
+                            radix_mir::MirSwitchCase {
+                                value: MirConstant::Magnus(
+                                    "340282366920938463463374607431768211455".to_owned(),
+                                ),
+                                target: MirBlockId(3),
+                            },
+                        ],
+                        default: MirBlockId(4),
+                    },
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        2,
+                    )))),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        6,
+                    )))),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(4),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        7,
+                    )))),
+                    span: span(),
+                },
+                span: span(),
+            },
+        ],
+        return_ty: i64_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+    let decoded = decode_and_validate(&types, func);
+    let checked = validate(&decoded).expect("LIR valid");
+    let mut host = RangedHost::default();
+    assert_eq!(
+        run(
+            &checked,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I128(-1), Scalar::I64(99)],
+            &mut host
+        )
+        .expect("run max"),
+        Outcome::Returned(vec![Scalar::I64(6)])
+    );
+    assert_eq!(
+        run(
+            &checked,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I128(5), Scalar::I64(99)],
+            &mut host
+        )
+        .expect("run default"),
+        Outcome::Returned(vec![Scalar::I64(7)])
+    );
+}
+
+#[test]
+fn neg_magnus_i128_min_and_shr_truncation_to_narrow_dest() {
+    let mut types = TypeTable::new();
+    let i128_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(128),
+    )));
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let u16_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U16)));
+    let neg_func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: i128_ty,
+            mutable: false,
+            span: span(),
+        }],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Unary {
+                        op: radix_mir::MirUnOp::Neg,
+                        operand: MirOperand::Constant(MirConstant::Magnus(
+                            "170141183460469231731687303715884105728".to_owned(),
+                        )),
+                    },
+                    ty: i128_ty,
+                    span: span(),
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(0),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: i128_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+    let decoded = decode_and_validate(&types, neg_func);
+    let checked = validate(&decoded).expect("LIR valid");
+    let mut host = RangedHost::default();
+    assert_eq!(
+        run(&checked, radix_lir::FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("neg i128::MIN"),
+        Outcome::Returned(vec![Scalar::I128(i128::MIN)])
+    );
+
+    let shr_func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, i64_ty)],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: i64_ty,
+                mutable: true,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: u16_ty,
+                mutable: false,
+                span: span(),
+            },
+        ],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Binary {
+                        op: MirBinOp::Shr,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(MirConstant::UInt(2)),
+                    },
+                    ty: u16_ty,
+                    span: span(),
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: u16_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+    let decoded_shr = decode_and_validate(&types, shr_func);
+    let checked_shr = validate(&decoded_shr).expect("LIR valid");
+    assert_eq!(
+        run(
+            &checked_shr,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(i64::MAX)],
+            &mut host
+        )
+        .expect("shr trunc"),
+        Outcome::Returned(vec![Scalar::I16(-1)])
+    );
+}

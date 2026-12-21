@@ -1086,6 +1086,26 @@ impl FnLowerer<'_> {
         }
         let target_ty = peel_aliases(self.mir_ctx, conv.target_ty.semantic_id())
             .unwrap_or(conv.target_ty.semantic_id());
+        if has_recovery
+            && let Type::RangedInt {
+                policy: IntPolicy::Trapping,
+                lo,
+                hi,
+                ..
+            } = *self.types.get(target_ty)
+            && self.try_lower_trapping_ranged_int_recovery(
+                destination,
+                conv,
+                args,
+                lo,
+                hi,
+                target_ty,
+                cursor,
+                completed,
+            )?
+        {
+            return Ok(true);
+        }
         let ranged_parts = self.types.ranged_float_parts(target_ty);
         let is_policy_or_ranged =
             ranged_parts.is_some() || matches!(self.types.get(target_ty), Type::PolicyFloat(..));
@@ -1233,6 +1253,101 @@ impl FnLowerer<'_> {
                 } else {
                     clamped_f64
                 };
+                Ok((LoweredValue::Scalar(out, dst_info), None))
+            },
+        )?;
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_lower_trapping_ranged_int_recovery(
+        &mut self,
+        destination: &Option<radix_mir::MirPlace>,
+        conv: &radix_mir::MirConversion,
+        args: &[radix_mir::MirOperand],
+        lo: i128,
+        hi: i128,
+        target_ty: TypeId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let source_ty = peel_aliases(self.mir_ctx, conv.source_ty.semantic_id())
+            .unwrap_or(conv.source_ty.semantic_id());
+        let Some(src_info) = super::classify_type(
+            self.types,
+            radix_mir::MirType::semantic(source_ty),
+            &self.name,
+        )
+        .ok()
+        .flatten() else {
+            return Ok(false);
+        };
+        let Some(dst_info) = super::classify_type(
+            self.types,
+            radix_mir::MirType::semantic(target_ty),
+            &self.name,
+        )
+        .ok()
+        .flatten() else {
+            return Ok(false);
+        };
+        if src_info.ty.is_float() || dst_info.ty.is_float() {
+            return Ok(false);
+        }
+        let Some(arg) = args.first() else {
+            return Ok(false);
+        };
+        let (src, actual_info) =
+            self.lower_scalar_operand(arg, cursor, completed, Some(src_info))?;
+        let (lo_ok, hi_ok) = if actual_info.ty == Ty::I128 && actual_info.is_unsigned() {
+            let lo_ok = if lo < 0 {
+                self.emit_const(&mut cursor.insts, Constant::I8(1))
+            } else {
+                let lo_c = self.emit_const(&mut cursor.insts, Constant::I128(lo));
+                self.emit_cmp(&mut cursor.insts, CmpOp::UGe, src, lo_c)
+            };
+            let hi_ok = if hi < 0 {
+                self.emit_const(&mut cursor.insts, Constant::I8(0))
+            } else {
+                let hi_c = self.emit_const(&mut cursor.insts, Constant::I128(hi));
+                self.emit_cmp(&mut cursor.insts, CmpOp::ULe, src, hi_c)
+            };
+            (lo_ok, hi_ok)
+        } else {
+            let wval = self.widen_scalar(&mut cursor.insts, src, actual_info, Ty::I128);
+            let lo_c = self.emit_const(&mut cursor.insts, Constant::I128(lo));
+            let hi_c = self.emit_const(&mut cursor.insts, Constant::I128(hi));
+            let lo_ok = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, wval, lo_c);
+            let hi_ok = self.emit_cmp(&mut cursor.insts, CmpOp::SLe, wval, hi_c);
+            (lo_ok, hi_ok)
+        };
+        let in_range = self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, lo_ok, hi_ok);
+        let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+        let oob = self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, in_range, one);
+        let dst_repr = ValueRepr::Scalar(dst_info);
+        self.emit_branch_with_recovery(
+            oob,
+            destination,
+            conv,
+            &dst_repr,
+            cursor,
+            completed,
+            |this, cur, _| {
+                let narrowed = if actual_info.ty == dst_info.ty {
+                    src
+                } else {
+                    let from_bits = actual_info.ty.int_bits().unwrap_or(64);
+                    let to_bits = dst_info.ty.int_bits().unwrap_or(64);
+                    let op = if from_bits > to_bits {
+                        ConvertOp::Trunc
+                    } else if actual_info.is_signed_int() {
+                        ConvertOp::SExt
+                    } else {
+                        ConvertOp::ZExt
+                    };
+                    this.emit_convert(&mut cur.insts, op, src, dst_info.ty)
+                };
+                let out = this.canonicalize(&mut cur.insts, narrowed, dst_info);
                 Ok((LoweredValue::Scalar(out, dst_info), None))
             },
         )?;
