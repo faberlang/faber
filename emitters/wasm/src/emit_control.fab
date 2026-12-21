@@ -45,6 +45,8 @@ import from "./emit_sort" let esort
 
 import from "./emit_state" let es
 
+import from "./emit_tensor" let eten
+
 import from "./emit_types" let et
 
 import from "./emit_vector" let ev
@@ -72,6 +74,76 @@ class ClosureBuild {
     let es.FnState state
     let int type_idx
     let int ret_wty
+}
+
+@ public
+class ReductionPlan {
+    let bool ok
+    let list<int> rks
+    let bool is_opt_op
+    let bool wrap_opt
+    let bool is_wide
+    let bool descending
+    let bool inclusive
+    let bool is_inf_end
+    let bool wide_var
+    let int elem_ty
+    let int wide_w
+    let int opt_kcode
+    let int term_ty
+    let int acc_loc
+    let int has_loc
+    let int term_loc
+    let int idx_loc
+    let int var_loc
+    let int lower_loc
+    let int end_loc
+    let int step_loc
+    let int asc_loc
+    let int done_loc
+    let string rkind
+}
+
+@ public
+class SortKeyPrep {
+    let bool ok
+    let int body_node
+    let int key_ty
+    let int key_code
+    let int key_wty
+    let int keys_loc
+    let int key_loc
+    let int i_loc
+    let list<int> saved
+    let string key_kind
+}
+
+@ public
+class ForRangePrep {
+    let bool ok
+    let bool is_inf_range
+    let bool descending
+    let bool inclusive
+    let bool is_inf_end
+    let list<int> rks
+    let int idx_loc
+    let int var_loc
+    let int lower_loc
+    let int end_loc
+    let int step_loc
+    let int asc_loc
+    let int done_loc
+}
+
+@ public
+class LockstepState {
+    mut list<int> src_kind_codes
+    mut list<int> arr_locs
+    mut list<string> elem_kinds
+    mut list<int> cur_locs
+    mut list<int> step_locs
+    mut list<int> asc_locs
+    mut list<int> item_locs
 }
 
 @ public
@@ -559,6 +631,8 @@ fn emit_conversion_cast_mode_in(
 
     if ev.try_emit_conversion(htree, units[cur_unit].root_node, type_nodes, mut resolved_types, mut st, mut mod, target_ty, conv_node, sk, tk) then return
 
+    if eten.try_emit_conversion(htree, units[cur_unit].root_node, type_nodes, mut resolved_types, mut st, mut mod, target_ty, conv_node, sk, tk) then return
+
     ecol.emit_conversion_cast_dispatch(htree, units, cur_unit, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, mut err, src_ty, target_ty, conv_node, sk, tk, dst_opt_ek)
 }
 
@@ -936,6 +1010,50 @@ fn emit_format_arg_text_local(
 }
 
 @ public
+fn emit_for_from_seq(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    string ikind,
+    list<int> ks
+) → list<int> {
+    if eten.is_tensor_kind(ikind) {
+        return emit_for_from_tensor(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, ks)
+    }
+
+    return emit_for_from_vec(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mut mod, ikind, ks)
+}
+
+@ public
+fn emit_for_from_tensor(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    list<int> ks
+) → list<int> {
+    let int var_def ← hir.decode_def_id(htree, ks[4])
+    let int elem_ty ← hir.parse_int_atom(htree, ks[6])
+    let string ekind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
+    let int ten_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int item_wty ← et.wasm_val_type_of_kind(ekind)
+    let int item_loc ← st.alloc_local(var_def, item_wty)
+    st.set_local_ty_id(var_def, elem_ty)
+    eten.emit_for_from_tensor_prep(mut st, mut mod, ten_loc, len_loc, idx_loc)
+    let int break_d ← el.emit_block_loop_open(mut st)
+    el.emit_idx_exit_check(mut st, idx_loc, len_loc)
+    eten.emit_for_from_tensor_load(mut st, mut mod, ten_loc, idx_loc, item_loc, ekind)
+    return [break_d, idx_loc]
+}
+
+@ public
 fn emit_for_from_vec(
     sexp.Tree htree,
     list<int> type_nodes,
@@ -1006,6 +1124,17 @@ fn emit_assign_local_in(
     bool keep_val
 ) → void {
     emit_f32_round_once_if_needed(htree, type_nodes, mut resolved_types, mut st, lty)
+
+    if eten.is_mut_ref_tensor(htree, type_nodes, mut resolved_types, mut type_kinds, lty) {
+        let int src_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.local_set(src_loc)
+        eten.emit_copy_into(mut st, mod, lidx, src_loc)
+
+        if keep_val then st.local_get(lidx)
+
+        return
+    }
+
     ev.emit_vec_copy_if_needed(mut st, mod, et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, lty))
     el.emit_assign_local_store(mut st, mod, def_id, lidx, keep_val)
 }
@@ -1077,6 +1206,12 @@ fn emit_range_slice_dispatch(
 
     if ev.is_vec_kind(ckind) {
         ev.emit_vec_range_slice_tail(mut st, mut mod, recv_loc, range_loc)
+        return
+    }
+
+    if eten.is_tensor_kind(ckind) {
+        let int spec_loc ← eten.emit_tensor_index_coords_to_list(mut st, mod, [range_loc], [true])
+        eten.emit_slice_from_array_loc(mut st, mod, recv_loc, spec_loc, 0)
         return
     }
 
@@ -3216,6 +3351,537 @@ fn emit_route_legacy_check(
     return ecr.is_legacy_route_result_kind(tk, tek) and ecr.is_legacy_route_opener_expr(htree, opener_node, ok, oek)
 }
 
+fn empty_reduction_plan() → ReductionPlan {
+    return ReductionPlan {
+        ok ← false,
+        rks ← [],
+        is_opt_op ← false,
+        wrap_opt ← false,
+        is_wide ← false,
+        descending ← false,
+        inclusive ← false,
+        is_inf_end ← false,
+        wide_var ← false,
+        elem_ty ← -1,
+        wide_w ← 0,
+        opt_kcode ← 0,
+        term_ty ← -1,
+        acc_loc ← -1,
+        has_loc ← -1,
+        term_loc ← -1,
+        idx_loc ← -1,
+        var_loc ← -1,
+        lower_loc ← -1,
+        end_loc ← -1,
+        step_loc ← -1,
+        asc_loc ← -1,
+        done_loc ← -1,
+        rkind ← ""
+    }
+}
 
+@ public
+fn prepare_reduction_plan(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    list<int> ks,
+    string op,
+    int res_ty
+) → ReductionPlan {
+    if ¬eho.is_supported_reduction_op(op) {
+        err.set_err("wasm_unsupported_reduction_not_yet", op, «unsupported reduction op: §»(op))
+        return empty_reduction_plan()
+    }
 
+    if ¬hir.is_nil(htree, ks[6]) or hir.kid_count(htree, ks[3]) ≻ 1 or hir.kid_count(htree, ks[13]) ≻ 1 {
+        err.set_err("wasm_unsupported_reduction_not_yet", op, "grouped, lockstep, or prelude reductions are not yet supported by faber-emit-wasm")
+        return empty_reduction_plan()
+    }
+
+    let list<int> seks ← hir.kids_or_empty(htree, ks[2])
+
+    if seks.length() ≺ 5 or hir.head_sym(htree, seks[4]) ≢ "range" {
+        err.set_err("wasm_unsupported_reduction_not_yet", op, "only written-range reductions are currently supported by faber-emit-wasm")
+        return empty_reduction_plan()
+    }
+
+    let bool is_opt_op ← eho.is_option_reduction_op(op)
+    let bool wrap_opt ← is_opt_op and et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, res_ty) ≡ "option"
+    let int elem_ty ← when wrap_opt then ed.emit_option_elem_ty(htree, type_nodes, mut resolved_types, res_ty) else res_ty
+    let string rkind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
+
+    if rkind ≡ "unsupported" {
+        let string shp ← «reduction elem ty §»(elem_ty)
+        err.set_err("wasm_unsupported_type_not_yet", shp, «unsupported type kind for faber-emit-wasm: §»(shp))
+        return empty_reduction_plan()
+    }
+
+    let bool is_wide ← rkind ≡ "wide"
+
+    if is_wide {
+        mod.register_word_imports()
+    }
+
+    let int wide_w ← when is_wide then et.wide_width(htree, type_nodes, mut resolved_types, elem_ty) else 0
+    let int opt_kcode ← when wrap_opt then ed.host_kind_code(rkind) else 0
+    let int acc_wty ← when op ≡ "all" or op ≡ "any" then binary.VAL_I32 else ed.wty_for_kind(rkind)
+    let bool bool_body ← eho.is_bool_reduction_body_op(op)
+    let int term_ty ← when bool_body then -1 else elem_ty
+    let int term_wty ← when bool_body then binary.VAL_I32 else ed.wty_for_kind(rkind)
+    let int acc_loc ← st.alloc_local(-1, acc_wty)
+    let int has_loc ← when is_opt_op then st.alloc_local(-1, binary.VAL_I32) else -1
+    let int term_loc ← st.alloc_local(-1, term_wty)
+    let int binding ← ks[8]
+    let int var_def ← when ¬hir.is_nil(htree, binding) and hir.kid_count(htree, binding) ≽ 2 then hir.decode_def_id(htree, hir.kid_at(htree, binding, 1)) else -1
+    let list<int> rks ← hir.kids_or_empty(htree, seks[4])
+    let bool descending ← rks.length() ≽ 6 and hir.parse_bool_atom(htree, rks[5])
+    let bool inclusive ← rks.length() ≽ 7 and hir.atom_text(htree, rks[6]) ≡ "inclusive"
+    let bool is_inf_end ← is_infinity_literal_expr(htree, rks[2])
+    let int r1_ty ← when hir.kid_count(htree, rks[1]) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rks[1], 3)) else -1
+    let int r2_ty ← when ¬is_inf_end and hir.kid_count(htree, rks[2]) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rks[2], 3)) else -1
+    let bool wide_var ← var_def ≽ 0 and (et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r1_ty) ≡ "wide" or (¬is_inf_end and et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r2_ty) ≡ "wide"))
+    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int var_loc ← st.alloc_local(var_def, binary.VAL_I64)
+    let int lower_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int asc_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int done_loc ← st.alloc_local(-1, binary.VAL_I32)
+
+    if wide_var then mod.register_word_imports()
+
+    if descending and is_inf_end {
+        err.set_err("wasm_unsupported_range", "reverse-infinity", "descending ranges require a finite upper bound")
+        return empty_reduction_plan()
+    }
+
+    return ReductionPlan {
+        ok ← true,
+        rks ← rks,
+        is_opt_op ← is_opt_op,
+        wrap_opt ← wrap_opt,
+        is_wide ← is_wide,
+        descending ← descending,
+        inclusive ← inclusive,
+        is_inf_end ← is_inf_end,
+        wide_var ← wide_var,
+        elem_ty ← elem_ty,
+        wide_w ← wide_w,
+        opt_kcode ← opt_kcode,
+        term_ty ← term_ty,
+        acc_loc ← acc_loc,
+        has_loc ← has_loc,
+        term_loc ← term_loc,
+        idx_loc ← idx_loc,
+        var_loc ← var_loc,
+        lower_loc ← lower_loc,
+        end_loc ← end_loc,
+        step_loc ← step_loc,
+        asc_loc ← asc_loc,
+        done_loc ← done_loc,
+        rkind ← rkind
+    }
+}
+
+@ public
+fn emit_reduction_body_push(mut es.FnState st, int term_loc, int term_ty) → void {
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    let int ret_d ← st.ctrl_depth
+    st.reduce_ret_locs.append(term_loc)
+    st.reduce_ret_depths.append(ret_d)
+    st.reduce_ret_ty_ids.append(term_ty)
+    st.reduce_ret_opt_codes.append(0)
+}
+
+@ public
+fn emit_reduction_body_pop(mut es.FnState st) → void {
+    st.reduce_ret_locs ← es.pop_last(st.reduce_ret_locs)
+    st.reduce_ret_depths ← es.pop_last(st.reduce_ret_depths)
+    st.reduce_ret_ty_ids ← es.pop_last(st.reduce_ret_ty_ids)
+    st.reduce_ret_opt_codes ← es.pop_last(st.reduce_ret_opt_codes)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
+
+@ public
+fn prepare_sort_expr_keyed(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    int sort_node,
+    int arr_loc,
+    int elem_ty,
+    int elem_wty,
+    string elem_kind
+) → SortKeyPrep {
+    let int bind_node ← hir.kid_at(htree, sort_node, 4)
+    let int body_node ← hir.kid_at(htree, sort_node, 5)
+    let int bind_def ← hir.decode_def_id(htree, hir.kid_at(htree, bind_node, 1))
+    let int key_ty ← esort.find_sort_key_ty_id(htree, body_node)
+    let string key_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, key_ty)
+    let int key_code ← esort.sort_key_kind_code(key_kind)
+
+    if key_code ≺ 0 {
+        err.set_err("wasm_unsupported_sort_key_not_yet", key_kind, «unsupported sort key kind: §»(key_kind))
+        return SortKeyPrep { ok ← false, body_node ← -1, key_ty ← -1, key_code ← -1, key_wty ← 0, keys_loc ← -1, key_loc ← -1, i_loc ← -1, saved ← [], key_kind ← "" }
+    }
+
+    let int key_wty ← et.wasm_val_type_of_kind(key_kind)
+    let int raw_opt ← when key_ty ≽ 0 then ed.option_target_code_in(htree, type_nodes, mut resolved_types, mut type_kinds, key_ty) else 0
+    let int key_opt ← when raw_opt ≻ 0 then raw_opt else 0
+    let bool bind_boxed ← st.is_boxed_def(bind_def)
+    let int bind_loc ← st.alloc_local(bind_def, when bind_boxed then binary.VAL_I32 else elem_wty)
+    st.set_local_ty_id(bind_def, elem_ty)
+    let int keys_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int i_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int key_loc ← st.alloc_local(-1, key_wty)
+    let list<int> saved ← emit_sort_key_block_open(mut st, mod, arr_loc, keys_loc, len_loc, i_loc, bind_loc, key_loc, key_ty, key_opt, elem_wty, elem_kind, key_kind, bind_boxed)
+    return SortKeyPrep {
+        ok ← true,
+        body_node ← body_node,
+        key_ty ← key_ty,
+        key_code ← key_code,
+        key_wty ← key_wty,
+        keys_loc ← keys_loc,
+        key_loc ← key_loc,
+        i_loc ← i_loc,
+        saved ← saved,
+        key_kind ← key_kind
+    }
+}
+
+@ public
+fn prepare_for_range_state(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mut es.EmitErr err,
+    int var_def,
+    int var_ty,
+    int range_body
+) → ForRangePrep {
+    let list<int> rks ← hir.kids_or_empty(htree, range_body)
+    let bool descending ← rks.length() ≽ 6 and hir.parse_bool_atom(htree, rks[5])
+    let bool inclusive ← rks.length() ≽ 7 and hir.atom_text(htree, rks[6]) ≡ "inclusive"
+    let bool is_inf_end ← is_infinity_literal_expr(htree, rks[2])
+    let int r1_ty ← when hir.kid_count(htree, rks[1]) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rks[1], 3)) else -1
+    let int r2_ty ← when ¬is_inf_end and hir.kid_count(htree, rks[2]) ≽ 4 then hir.parse_int_atom(htree, hir.kid_at(htree, rks[2], 3)) else -1
+    let bool is_inf_range ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, var_ty) ≡ "inf" or et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r1_ty) ≡ "inf" or (¬is_inf_end and et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, r2_ty) ≡ "inf")
+
+    if is_inf_range {
+        return ForRangePrep {
+            ok ← true,
+            is_inf_range ← true,
+            descending ← descending,
+            inclusive ← inclusive,
+            is_inf_end ← is_inf_end,
+            rks ← rks,
+            idx_loc ← -1,
+            var_loc ← -1,
+            lower_loc ← -1,
+            end_loc ← -1,
+            step_loc ← -1,
+            asc_loc ← -1,
+            done_loc ← -1
+        }
+    }
+
+    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int var_loc ← st.alloc_local(var_def, binary.VAL_I64)
+    let int lower_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int asc_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int done_loc ← st.alloc_local(-1, binary.VAL_I32)
+
+    if descending and is_inf_end {
+        err.set_err("wasm_unsupported_range", "reverse-infinity", "descending ranges require a finite upper bound")
+        return ForRangePrep { ok ← false, is_inf_range ← false, descending ← false, inclusive ← false, is_inf_end ← false, rks ← [], idx_loc ← -1, var_loc ← -1, lower_loc ← -1, end_loc ← -1, step_loc ← -1, asc_loc ← -1, done_loc ← -1 }
+    }
+
+    return ForRangePrep {
+        ok ← true,
+        is_inf_range ← false,
+        descending ← descending,
+        inclusive ← inclusive,
+        is_inf_end ← is_inf_end,
+        rks ← rks,
+        idx_loc ← idx_loc,
+        var_loc ← var_loc,
+        lower_loc ← lower_loc,
+        end_loc ← end_loc,
+        step_loc ← step_loc,
+        asc_loc ← asc_loc,
+        done_loc ← done_loc
+    }
+}
+
+@ public
+fn alloc_for_inf_locs(mut es.FnState st, int var_def, int var_ty) → list<int> {
+    let int idx_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int var_loc ← st.alloc_local(var_def, binary.VAL_I32)
+    let int lower_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int end_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int step_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int asc_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.set_local_ty_id(var_def, var_ty)
+    return [idx_loc, var_loc, lower_loc, end_loc, step_loc, asc_loc]
+}
+
+@ public
+fn emit_for_inf_finish(mut es.FnState st, mb.WasmModule mod, int idx_loc, int step_loc, int asc_loc) → void {
+    st.carry_leave_loop()
+    el.emit_cont_close(mut st)
+    el.emit_inf_range_advance(mut st, mod, idx_loc, step_loc, asc_loc)
+    el.emit_loop_back_close(mut st)
+}
+
+@ public
+fn new_lockstep_state() → LockstepState {
+    return LockstepState {
+        src_kind_codes ← [],
+        arr_locs ← [],
+        elem_kinds ← [],
+        cur_locs ← [],
+        step_locs ← [],
+        asc_locs ← [],
+        item_locs ← []
+    }
+}
+
+@ public
+fn lockstep_alloc_range_locs(mut es.FnState st, int b_def) → list<int> {
+    let int lower_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int s_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let int c_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int i_loc ← when b_def ≽ 0 then st.alloc_local(b_def, binary.VAL_I64) else -1
+    return [lower_loc, end_loc, s_loc, a_loc, c_loc, i_loc]
+}
+
+@ public
+fn lockstep_finish_range(
+    mut es.FnState st,
+    mut LockstepState ls,
+    list<int> locs,
+    int cur_len_loc,
+    bool descending,
+    bool inclusive
+) → void {
+    emit_lockstep_range_tail(mut st, locs[0], locs[1], locs[2], locs[4], cur_len_loc, descending, inclusive)
+    ls.src_kind_codes.append(1)
+    ls.arr_locs.append(-1)
+    ls.elem_kinds.append("int")
+    ls.cur_locs.append(locs[4])
+    ls.step_locs.append(locs[2])
+    ls.asc_locs.append(locs[3])
+    ls.item_locs.append(locs[5])
+}
+
+@ public
+fn lockstep_finish_array(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut LockstepState ls,
+    int a_loc,
+    int i_loc,
+    int cur_len_loc,
+    string ekind
+) → void {
+    emit_lockstep_array_tail(mut st, mod, a_loc, cur_len_loc)
+    ls.src_kind_codes.append(0)
+    ls.arr_locs.append(a_loc)
+    ls.elem_kinds.append(ekind)
+    ls.cur_locs.append(-1)
+    ls.step_locs.append(-1)
+    ls.asc_locs.append(-1)
+    ls.item_locs.append(i_loc)
+}
+
+@ public
+fn emit_lockstep_loop_open(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    LockstepState ls,
+    int src_count,
+    int idx_loc,
+    int len_loc
+) → int {
+    st.i64_const(0)
+    st.local_set(idx_loc)
+    let int break_d ← el.emit_block_loop_open(mut st)
+    el.emit_idx_exit_check(mut st, idx_loc, len_loc)
+
+    for range 0 ‥ src_count let i {
+        el.emit_lockstep_load_item(mut st, mod, ls.src_kind_codes[i], ls.cur_locs[i], ls.arr_locs[i], idx_loc, ls.item_locs[i], ls.elem_kinds[i])
+    }
+
+    return break_d
+}
+
+@ public
+fn emit_lockstep_loop_close(
+    mut es.FnState st,
+    LockstepState ls,
+    int src_count,
+    int idx_loc
+) → void {
+    st.carry_leave_loop()
+    el.emit_cont_close(mut st)
+
+    for range 0 ‥ src_count let i {
+        if ls.src_kind_codes[i] ≡ 1 {
+            eso.emit_range_advance(mut st, ls.cur_locs[i], ls.step_locs[i], ls.asc_locs[i])
+        }
+    }
+
+    el.emit_idx_loop_close(mut st, idx_loc)
+}
+
+@ public
+fn prepare_carried_reduce(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mut es.EmitErr err,
+    list<int> ks,
+    int res_ty
+) → list<int> {
+    if ks.length() ≺ 6 {
+        err.set_err("wasm_unsupported_reduction_not_yet", "carried-reduce", "malformed carried-reduce node in HIR")
+        return [-1]
+    }
+
+    let int carry_node ← ks[2]
+    let int carry_def ← when hir.kid_count(htree, carry_node) ≽ 2 then hir.decode_def_id(htree, hir.kid_at(htree, carry_node, 1)) else -1
+    let int carry_ty ← when hir.is_nil(htree, ks[3]) then res_ty else hir.parse_int_atom(htree, ks[3])
+    let int levels ← hir.parse_int_atom(htree, ks[4])
+    let string ckind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, carry_ty)
+
+    if ckind ≡ "unsupported" {
+        let string shp ← «carried-reduce ty §»(carry_ty)
+        err.set_err("wasm_unsupported_type_not_yet", shp, «unsupported type kind for faber-emit-wasm: §»(shp))
+        return [-1]
+    }
+
+    let int carry_wty ← ed.wty_for_kind(ckind)
+    let int raw_opt ← when carry_ty ≽ 0 then ed.option_target_code_in(htree, type_nodes, mut resolved_types, mut type_kinds, carry_ty) else 0
+    let int carry_opt ← when raw_opt ≻ 0 then raw_opt else 0
+    let int acc_loc ← st.alloc_local(carry_def, carry_wty)
+    st.set_local_ty_id(carry_def, carry_ty)
+    return [acc_loc, carry_ty, carry_opt, levels]
+}
+
+@ public
+fn emit_carried_reduce_open(mut es.FnState st, int acc_loc, int carry_ty, int levels) → void {
+    st.local_set(acc_loc)
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    let int stop_d ← st.ctrl_depth
+    ed.emit_carried_reduce_push(mut st, acc_loc, carry_ty, stop_d, levels)
+}
+
+@ public
+fn emit_carried_reduce_close(mut es.FnState st, int acc_loc) → void {
+    ed.emit_carried_reduce_pop(mut st)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(acc_loc)
+}
+
+@ public
+fn resolve_reduce_next(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    es.FnState st,
+    mut es.EmitErr err
+) → list<int> {
+    let int n ← st.carry_acc_locs.length()
+
+    if n ≡ 0 {
+        err.set_err("wasm_invalid_break", "reduce-next", "reduce-next outside carried reduction")
+        return [-1]
+    }
+
+    let int idx ← n - 1
+    let int acc_loc ← st.carry_acc_locs[idx]
+    let int carry_ty ← st.carry_ty_ids[idx]
+    let int cont_d ← st.carry_cont_depths[idx]
+
+    if cont_d ≺ 0 {
+        err.set_err("wasm_invalid_continue", "reduce-next", "reduce-next without active carried reduction loop")
+        return [-1]
+    }
+
+    let int raw_opt ← when carry_ty ≽ 0 then ed.option_target_code_in(htree, type_nodes, mut resolved_types, mut type_kinds, carry_ty) else 0
+    let int carry_opt ← when raw_opt ≻ 0 then raw_opt else 0
+    return [acc_loc, carry_ty, cont_d, carry_opt]
+}
+
+@ public
+fn resolve_const_field_target(
+    list<sexp.Tree> trees,
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    sexp.Tree htree,
+    mb.WasmModule mod,
+    list<es.ConstDecl> const_decls,
+    int obj_body,
+    string fname,
+    mut es.EmitErr err
+) → list<int> {
+    if hir.head_sym(htree, obj_body) ≡ "path" and hir.kid_count(htree, obj_body) ≽ 2 {
+        let int rdef ← hir.decode_def_id(htree, hir.kid_at(htree, obj_body, 1))
+        let int target_uid ← find_ns_target(units, cur_unit, rdef)
+
+        if target_uid ≽ 0 {
+            let int cidx ← find_const_by_name(const_decls, target_uid, fname)
+
+            if cidx ≽ 0 then return [1, cidx, 0]
+
+            err.set_err("wasm_unknown_path", fname, «unresolved imported constant: §»(fname))
+            return [-1, 0, 0]
+        }
+
+        let int cls_sidx ← ea.resolve_struct_idx(mod, units, cur_unit, rdef)
+
+        if cls_sidx ≽ 0 {
+            let mb.StructMeta csm ← mod.structs[cls_sidx]
+
+            if ea.struct_field_is_const(trees, units, csm.unit_id, csm.def_id, fname) {
+                let int def_expr ← ea.struct_field_default_expr(trees, units, csm.unit_id, csm.def_id, fname)
+
+                if def_expr ≽ 0 then return [2, csm.unit_id, def_expr]
+            }
+        }
+
+        return [0, 0, 0]
+    }
+
+    let list<int> nsc ← resolve_ns_const_field_expr(trees, units, cur_unit, htree, obj_body, fname)
+
+    if nsc[0] ≽ 0 then return [2, nsc[0], nsc[1]]
+
+    return [0, 0, 0]
+}
 

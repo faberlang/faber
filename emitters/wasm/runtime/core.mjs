@@ -2,6 +2,7 @@
 // Shared by `browser.mjs` and `host.mjs` so browser and Node hosts never drift.
 
 import { formatF32, fmaF64, createVectorRuntime } from "./vector.mjs";
+import { createTensorRuntime } from "./tensor.mjs";
 
 const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
 const BYTE_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -1958,6 +1959,7 @@ export function buildFaberHost({
         const h = handles.tryGet(Number(raw));
         if (h?.kind === "d64") return d64FormatPlain(h);
         if (h?.kind === "vector" || h?.kind === "matrix") return texts.read(vecRt.vecText(Number(raw)));
+        if (h?.kind === "tensor") return texts.read(tenRt.tenText(Number(raw)));
       }
       return displayTokens.none;
     }
@@ -2000,6 +2002,7 @@ export function buildFaberHost({
       if (opt.present && inner === "none" && valBits !== 0n && valBits !== 0) {
         const h = handles.tryGet(Number(valBits));
         if (h?.kind === "vector" || h?.kind === "matrix") return texts.read(vecRt.vecText(Number(valBits)));
+        if (h?.kind === "tensor") return texts.read(tenRt.tenText(Number(valBits)));
       }
       return formatDisplayDesc(valBits, inner, quoteStrings);
     }
@@ -2221,6 +2224,9 @@ export function buildFaberHost({
       }
       return 1;
     }
+    if (a?.kind === "tensor" && b?.kind === "tensor") {
+      return tenRt.tenEq(a, b);
+    }
     if (a?.kind === "tuple" && b?.kind === "tuple") {
       if (a.items.length !== b.items.length) return 0;
       for (let i = 0; i < a.items.length; i += 1) {
@@ -2362,6 +2368,12 @@ export function buildFaberHost({
     }
     if (obj.kind === "vector" || obj.kind === "matrix") {
       const out = { kind: obj.kind, rows: obj.rows, cols: obj.cols, elem: obj.elem, items: obj.items.slice() };
+      const newH = handles.alloc(out);
+      seen.set(h, newH);
+      return newH;
+    }
+    if (obj.kind === "tensor") {
+      const out = { kind: "tensor", shape: obj.shape.slice(), elem: obj.elem, items: obj.items.slice() };
       const newH = handles.alloc(out);
       seen.set(h, newH);
       return newH;
@@ -2698,6 +2710,29 @@ export function buildFaberHost({
     faberRangeError,
   });
 
+  const tenRt = createTensorRuntime({
+    handles,
+    texts,
+    displayTokens,
+    formatFloat,
+    f64ToI64Bits,
+    i64BitsToF64,
+    aggregateEq,
+    raiseHostError,
+    faberError,
+    faberRangeError,
+  });
+
+  let infMaxAbs = null;
+  let infMaxSqrt = null;
+  function getInfMax() {
+    if (!infMaxAbs) {
+      infMaxAbs = 1n << 1048576n;
+      infMaxSqrt = 1n << 524288n;
+    }
+    return [infMaxAbs, infMaxSqrt];
+  }
+
   function mapFindKey(m, k) {
     if (m.entries.has(k)) return { found: true, key: k };
     if (m.keyKind !== 3 && m.keyKind !== 5) return { found: false, key: k };
@@ -2807,6 +2842,9 @@ export function buildFaberHost({
         return;
       }
       const msg = texts.read(textH);
+      if (msg === "text to bool conversion failed") {
+        throw faberError(`uncaught faber error: ${msg}`, "error[ERR016]: text to bool conversion failed", 65);
+      }
       throw faberError(`uncaught faber error: ${msg}`, `error: ${msg}`, 70);
     },
     __faber_rt_v1_err_is_set() {
@@ -4197,7 +4235,22 @@ export function buildFaberHost({
       switch (op) {
         case 0: res = va + vb; break;
         case 1: res = va - vb; break;
-        case 2: res = va * vb; break;
+        case 2: {
+          if (va === 0n || vb === 0n) { res = 0n; break; }
+          const [maxAbs, maxSqrt] = getInfMax();
+          const aa = va < 0n ? -va : va;
+          const ab = vb < 0n ? -vb : vb;
+          if (aa > maxAbs || ab > maxAbs || (aa > maxSqrt && ab > maxSqrt)) {
+            if (raiseHostError("inf size exhausted in multiplication")) return 0;
+            throw faberRangeError("inf size exhausted in multiplication", "error: inf size exhausted in multiplication", 70);
+          }
+          res = va * vb;
+          if (res > maxAbs || res < -maxAbs) {
+            if (raiseHostError("inf size exhausted in multiplication")) return 0;
+            throw faberRangeError("inf size exhausted in multiplication", "error: inf size exhausted in multiplication", 70);
+          }
+          break;
+        }
         case 3:
         case 4: {
           if (vb === 0n) {
@@ -5521,6 +5574,21 @@ export function buildFaberHost({
     __faber_rt_v1_vec_select(maskH, aRaw, aKind, bRaw, bKind) { return vecRt.vecSelect(maskH, aRaw, aKind, bRaw, bKind); },
     __faber_rt_v1_vec_cast(h, targetElemH) { return vecRt.vecCast(h, targetElemH); },
     __faber_rt_v1_vec_text(h) { return vecRt.vecText(h); },
+
+    // --- N-D CPU tensors (delegated to ./tensor.mjs) ---
+    __faber_rt_v1_ten_new(shapeH, elemPtr, initMode, fillF64, fillI64) { return tenRt.tenNew(shapeH, elemPtr, initMode, fillF64, fillI64); },
+    __faber_rt_v1_ten_from_list(listH, shapeH, elemPtr, endianMode) { return tenRt.tenFromList(listH, shapeH, elemPtr, endianMode); },
+    __faber_rt_v1_ten_to_list(tenH, mode, endianMode) { return tenRt.tenToList(tenH, mode, endianMode); },
+    __faber_rt_v1_ten_get_f64(tenH, idxListH) { return tenRt.tenGetF64(tenH, idxListH); },
+    __faber_rt_v1_ten_get_i64(tenH, idxListH) { return tenRt.tenGetI64(tenH, idxListH); },
+    __faber_rt_v1_ten_set_f64(tenH, idxListH, val) { tenRt.tenSetF64(tenH, idxListH, val); },
+    __faber_rt_v1_ten_set_i64(tenH, idxListH, val) { tenRt.tenSetI64(tenH, idxListH, val); },
+    __faber_rt_v1_ten_slice(tenH, specListH, mode) { return tenRt.tenSlice(tenH, specListH, mode); },
+    __faber_rt_v1_ten_binop(aRaw, ak, bRaw, bk, opPtr, outElemPtr) { return tenRt.tenBinop(aRaw, ak, bRaw, bk, opPtr, outElemPtr); },
+    __faber_rt_v1_ten_unary(aH, opPtr, arg1, arg2, argMode) { return tenRt.tenUnary(aH, opPtr, arg1, arg2, argMode); },
+    __faber_rt_v1_ten_reduce(aH, opPtr, axisArg, keepDims) { return tenRt.tenReduce(aH, opPtr, axisArg, keepDims); },
+    __faber_rt_v1_ten_norm(aH, weightH, biasH, eps, axisArg, opPtr) { return tenRt.tenNorm(aH, weightH, biasH, eps, axisArg, opPtr); },
+    __faber_rt_v1_ten_text(tenH) { return tenRt.tenText(tenH); },
 
     // --- Heap (priority queue) ---
     __faber_rt_v1_heap_new(elemKind, cap, descAndCmp) {
