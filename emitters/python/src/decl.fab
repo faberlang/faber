@@ -319,7 +319,7 @@ fn register_class(mut state.Emitter em, string owner, int node) → void ⇥ str
     for range 1 ‥ fields.length() let i {
         let _ field ← em.kids(fields[i])
 
-        if field.length() ≺ 8 or ¬ hir.is_nil(em.tree, field[7]) then throw "unsupported field default"
+        if field.length() ≺ 8 then throw "invalid field declaration"
     }
 
     let _ methods ← em.kids(decl[4])
@@ -348,7 +348,7 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
 
     em.check_generics(fnparts[2])
 
-    if ¬ ["int", "bool", "b8", "char", "string", "ascii", "option", "void", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "tuple", "tensor", "sparse", "struct", "record", "enum", "union", "func"].contains(em.type_name(hir.parse_int_atom(em.tree, fnparts[5]))) then throw "unsupported return type"
+    if ¬ ["int", "bool", "b8", "char", "string", "ascii", "option", "void", "float", "f32", "f64", "d64", "param", "array", "bounded-array", "tuple", "tensor", "sparse", "struct", "record", "enum", "union", "func", "map", "set", "promise"].contains(em.type_name(hir.parse_int_atom(em.tree, fnparts[5]))) then throw "unsupported return type"
 
     mut list<string> names ← []
 
@@ -384,6 +384,60 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
     em.return_type ← prev_return
     lines.append("")
     return lines
+}
+
+fn emit_class_defaults(mut state.Emitter em, list<int> items, mut list<string> out) → list<string> ⇥ string {
+    mut list<string> const_lines ← []
+
+    for range 1 ‥ items.length() let i {
+        let _ item ← em.kids(items[i])
+
+        if em.tag(item[4]) ≢ "struct" then continue
+
+        let _ owner ← em.name(item[2])
+        let _ decl ← em.kids(item[4])
+        let _ fields ← em.kids(decl[3])
+        mut list<string> default_entries ← []
+        mut list<string> const_entries ← []
+
+        for range 1 ‥ fields.length() let j {
+            let _ field ← em.kids(fields[j])
+
+            if field.length() ≺ 8 then throw "invalid field declaration"
+
+            let _ key ← state.literal(em.atom(field[2]))
+            let _ modifier ← em.atom(field[4])
+
+            if ¬ hir.is_nil(em.tree, field[7]) {
+                mut string val ← expr.emit_expr(mut em, field[7])
+
+                if em.type_name(hir.parse_int_atom(em.tree, field[3])) ≡ "f32" {
+                    val ← "_f32(§)"(val)
+                }
+
+                if modifier ≡ "const" {
+                    const_entries.append("§: §"(key, val))
+                }
+                else {
+                    default_entries.append("§: §"(key, val))
+                }
+            }
+            elif em.atom(field[5]) ≡ "#true" and modifier ≢ "const" {
+                default_entries.append("§: None"(key))
+            }
+        }
+
+        if default_entries.length() ≻ 0 {
+            out.append("_CLASS_DEFAULTS[§] = lambda: {§}"(state.literal(owner), default_entries.join(", ")))
+        }
+
+        if const_entries.length() ≻ 0 {
+            let _ label ← when em.classes.has(owner) then em.classes[owner] else em.atom(decl[1])
+            const_lines.append("§ = _Object(§, {§}, §)"(owner, state.literal("const:" + owner), const_entries.join(", "), state.literal(label)))
+        }
+    }
+
+    return const_lines
 }
 
 @ public
@@ -514,6 +568,8 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         if libraries ≢ "" then out.append(libraries)
     }
 
+    let _ class_consts ← emit_class_defaults(mut em, items, mut out)
+
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
         let _ kind ← em.tag(item[4])
@@ -596,6 +652,10 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         for from definition(mut em, fn_name, fnparts, "") let line {
             out.append(line)
         }
+    }
+
+    for from class_consts let line {
+        out.append(line)
     }
 
     if prefix ≢ "" {
