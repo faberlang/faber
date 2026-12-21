@@ -10,14 +10,17 @@ use crate::layout::{
     AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr, classify_enum_unboxed,
     classify_repr_with_channels, classify_struct_unboxed, peel_aliases, repr_abi_value_kind,
 };
-use crate::{BlockCursor, FnLowerer, LowerError, refuse};
+use crate::runtime::{DisplayCtx, holds_dynamic_data};
+use crate::{BlockCursor, FnLowerer, LowerError, ScalarPolicy, refuse};
 use radix_lexer::Symbol;
-use radix_lir::{Block, BlockHint, CmpOp, Constant, Inst, MemFlags, Op, Term, TrapKind, Ty, ValId};
+use radix_lir::{
+    Block, BlockHint, CmpOp, Constant, Inst, IntBinOp, MemFlags, Op, Term, TrapKind, Ty, ValId,
+};
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirCollectionOp, MirConversion,
     MirOperand, MirPlace, MirType,
 };
-use radix_types::{IndexExpr, Primitive, Type};
+use radix_types::{IndexExpr, Primitive, Type, TypeId};
 
 impl FnLowerer<'_> {
     // -----------------------------------------------------------------------
@@ -674,6 +677,209 @@ impl FnLowerer<'_> {
             }
             _ => None,
         }
+    }
+
+    fn is_native_map_repr(repr: &ValueRepr) -> bool {
+        match repr {
+            ValueRepr::Scalar(info) => {
+                info.policy != ScalarPolicy::Bits
+                    && info.ty != Ty::I128
+                    && info.ty != Ty::F32
+                    && !(info.policy == ScalarPolicy::Float && info.bit_width < 64)
+            }
+            ValueRepr::Handle(HandleKind::Text | HandleKind::Value) => true,
+            _ => false,
+        }
+    }
+
+    /// Format a `Map`, `Ledger`, or `Set` handle using the active [`DisplayCtx`].
+    /// Delegates to `map_text` when keys and values use native `RtMap` carriers;
+    /// otherwise iterates `map_keys` / `map_values` in LIR and formats each element
+    /// through `render_lowered_value_to_text_ctx`.
+    pub(crate) fn format_container_handle_ctx(
+        &mut self,
+        ptr: ValId,
+        kind: HandleKind,
+        opt_ty: Option<TypeId>,
+        ctx: DisplayCtx,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let dynamic = ctx.dynamic || opt_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
+        let Some(ty_id) = opt_ty.and_then(|t| peel_aliases(self.mir_ctx, t)) else {
+            let dyn_v = self.emit_const(&mut cursor.insts, Constant::I32(i32::from(dynamic)));
+            let imp = self.imports.map_text();
+            return Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, dyn_v], Ty::Ptr));
+        };
+        let (key_ty, val_ty) = match self.types.get(ty_id) {
+            Type::Map(k, v) | Type::Ledger(k, v) => (Some(*k), Some(*v)),
+            Type::Set(k) => (Some(*k), None),
+            _ => (None, None),
+        };
+        let Some(key_ty_id) = key_ty else {
+            let dyn_v = self.emit_const(&mut cursor.insts, Constant::I32(i32::from(dynamic)));
+            let imp = self.imports.map_text();
+            return Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, dyn_v], Ty::Ptr));
+        };
+        let key_repr = classify_repr_with_channels(
+            self.mir_ctx,
+            MirType::semantic(key_ty_id),
+            &self.name,
+            self.channel_handles,
+        )?;
+        let val_repr = match val_ty {
+            Some(vt) => Some(classify_repr_with_channels(
+                self.mir_ctx,
+                MirType::semantic(vt),
+                &self.name,
+                self.channel_handles,
+            )?),
+            None => None,
+        };
+        if Self::is_native_map_repr(&key_repr)
+            && val_repr.as_ref().is_none_or(Self::is_native_map_repr)
+        {
+            let dyn_v = self.emit_const(&mut cursor.insts, Constant::I32(i32::from(dynamic)));
+            let imp = self.imports.map_text();
+            return Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, dyn_v], Ty::Ptr));
+        }
+
+        let keys_imp = self.imports.map_keys();
+        let keys = self.call_rt_import_val(&mut cursor.insts, keys_imp, &[ptr], Ty::Ptr);
+        let vals = if kind == HandleKind::Set {
+            None
+        } else {
+            let vals_imp = self.imports.map_values();
+            Some(self.call_rt_import_val(&mut cursor.insts, vals_imp, &[ptr], Ty::Ptr))
+        };
+        let len_imp = self.imports.array_length();
+        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[keys], Ty::I64);
+        let (open_s, close_s) = if kind == HandleKind::Set {
+            ("[", "]")
+        } else {
+            ("{", "}")
+        };
+        let open_id = self.data.intern_text(open_s);
+        let acc0 = self.emit_data_addr(&mut cursor.insts, open_id);
+        let i0 = self.emit_const(&mut cursor.insts, Constant::I64(0));
+
+        let hdr_bb = self.alloc_block();
+        let body_bb = self.alloc_block();
+        let done_bb = self.alloc_block();
+        let cur_insts = std::mem::take(&mut cursor.insts);
+        let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: cur_params,
+            insts: cur_insts,
+            term: Term::Jump {
+                target: hdr_bb,
+                args: vec![i0, acc0],
+            },
+        });
+
+        let i_param = self.alloc_val();
+        let acc_param = self.alloc_val();
+        cursor.cur_bb_id = hdr_bb;
+        cursor.cur_bb_params = vec![(i_param, Ty::I64), (acc_param, Ty::Ptr)];
+        cursor.insts = vec![];
+        let cond = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, i_param, len);
+        let hdr_insts = std::mem::take(&mut cursor.insts);
+        let hdr_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: hdr_params,
+            insts: hdr_insts,
+            term: Term::Branch {
+                cond,
+                then_bb: body_bb,
+                then_args: vec![],
+                else_bb: done_bb,
+                else_args: vec![],
+            },
+        });
+
+        cursor.cur_bb_id = body_bb;
+        cursor.cur_bb_params = vec![];
+        cursor.insts = vec![];
+        let acc_sep = self.emit_comma_if_nonzero(acc_param, i_param, cursor, completed);
+        let get_imp = self.imports.array_get();
+        let raw_k = self.call_rt_import_val(&mut cursor.insts, get_imp, &[keys, i_param], Ty::I64);
+        let k_val = self.decode_array_elem_value(&mut cursor.insts, raw_k, &key_repr);
+        let elem_ctx = DisplayCtx {
+            in_collection: true,
+            dynamic,
+        };
+        let acc_next = if let (Some(vals_ptr), Some(v_repr)) = (vals, val_repr.as_ref()) {
+            let k_txt = if matches!(key_repr, ValueRepr::Handle(HandleKind::Text)) {
+                let LoweredValue::Handle { ptr: kp, .. } = k_val else {
+                    return Err(refuse("runtime-call-format", &self.name));
+                };
+                let q_id = self.data.intern_text("\"");
+                let q1 = self.emit_data_addr(&mut cursor.insts, q_id);
+                let with_open = self.text_concat_val(&mut cursor.insts, q1, kp);
+                let q2 = self.emit_data_addr(&mut cursor.insts, q_id);
+                self.text_concat_val(&mut cursor.insts, with_open, q2)
+            } else {
+                self.render_lowered_value_to_text_ctx(
+                    k_val,
+                    Some(key_ty_id),
+                    elem_ctx,
+                    cursor,
+                    completed,
+                )?
+            };
+            let with_k = self.text_concat_val(&mut cursor.insts, acc_sep, k_txt);
+            let colon_id = self.data.intern_text(": ");
+            let colon_ptr = self.emit_data_addr(&mut cursor.insts, colon_id);
+            let with_colon = self.text_concat_val(&mut cursor.insts, with_k, colon_ptr);
+            let raw_v =
+                self.call_rt_import_val(&mut cursor.insts, get_imp, &[vals_ptr, i_param], Ty::I64);
+            let v_val = self.decode_array_elem_value(&mut cursor.insts, raw_v, v_repr);
+            let v_txt =
+                self.render_lowered_value_to_text_ctx(v_val, val_ty, elem_ctx, cursor, completed)?;
+            self.text_concat_val(&mut cursor.insts, with_colon, v_txt)
+        } else {
+            let k_txt = self.render_lowered_value_to_text_ctx(
+                k_val,
+                Some(key_ty_id),
+                elem_ctx,
+                cursor,
+                completed,
+            )?;
+            self.text_concat_val(&mut cursor.insts, acc_sep, k_txt)
+        };
+        let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
+        let i_next = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(i_next, Ty::I64)],
+            op: Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: i_param,
+                rhs: one,
+            },
+        });
+        let body_insts = std::mem::take(&mut cursor.insts);
+        let body_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: body_params,
+            insts: body_insts,
+            term: Term::Jump {
+                target: hdr_bb,
+                args: vec![i_next, acc_next],
+            },
+        });
+
+        cursor.cur_bb_id = done_bb;
+        cursor.cur_bb_params = vec![];
+        cursor.insts = vec![];
+        let close_id = self.data.intern_text(close_s);
+        let close_ptr = self.emit_data_addr(&mut cursor.insts, close_id);
+        Ok(self.text_concat_val(&mut cursor.insts, acc_param, close_ptr))
     }
 
     // -----------------------------------------------------------------------

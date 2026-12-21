@@ -472,3 +472,123 @@ fn sermo_echo_roundtrip_and_trap_formatting() {
     assert_eq!(unh_line, "error: unhandled error");
     assert_eq!(unh_code, 70);
 }
+
+#[test]
+fn rt_v1_display_wrappers_match_clif_contract() {
+    use crate::rt_v1_numerics::{__faber_rt_v1_dec_from_int, __faber_rt_v1_inf_int};
+
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    unsafe {
+        // Bits hex formatting at declared widths.
+        assert_eq!(
+            text_bytes(__faber_rt_v1_text_bits(arena_ptr, 0x0f, 8)),
+            b"0x0f"
+        );
+        assert_eq!(
+            text_bytes(__faber_rt_v1_text_bits(arena_ptr, 0xab, 16)),
+            b"0x00ab"
+        );
+        assert_eq!(
+            text_bytes(__faber_rt_v1_text_bits(arena_ptr, 1, 64)),
+            b"0x0000000000000001"
+        );
+
+        // Narrow float formatting preserves f32 precision.
+        assert_eq!(
+            text_bytes(__faber_rt_v1_text_f32(arena_ptr, 0.1_f32)),
+            b"0.1"
+        );
+
+        // Default and localized tokens for none and tuple prefix.
+        assert_eq!(text_bytes(__faber_rt_v1_text_none(arena_ptr)), b"none");
+        assert_eq!(
+            text_bytes(__faber_rt_v1_text_tuple_prefix(arena_ptr)),
+            b"tuple ["
+        );
+        __faber_rt_v1_set_display_tokens(
+            arena_ptr,
+            b"verum".as_ptr(),
+            5,
+            b"falsum".as_ptr(),
+            6,
+            b"nihil".as_ptr(),
+            5,
+            b"iuncta".as_ptr(),
+            6,
+        );
+        assert_eq!(text_bytes(__faber_rt_v1_text_none(arena_ptr)), b"nihil");
+        assert_eq!(
+            text_bytes(__faber_rt_v1_text_tuple_prefix(arena_ptr)),
+            b"iuncta ["
+        );
+
+        // Quoted/escaped collection text display.
+        with_aligned_static_buf(b"a\nb", |txt| {
+            assert_eq!(
+                text_bytes(__faber_rt_v1_text_debug(arena_ptr, txt)),
+                br#""a\nb""#
+            );
+        });
+
+        // Dynamic valor display: null -> active none token, text -> bare, int -> decimal.
+        assert_eq!(
+            text_bytes(__faber_rt_v1_valor_display(arena_ptr, std::ptr::null(), 1)),
+            b"nihil"
+        );
+        with_aligned_static_buf(b"salve", |txt| {
+            let boxed = __faber_rt_v1_valor_text(arena_ptr, txt);
+            assert_eq!(
+                text_bytes(__faber_rt_v1_valor_display(arena_ptr, boxed, 1)),
+                b"salve"
+            );
+        });
+        let boxed_int = __faber_rt_v1_valor_i64(arena_ptr, 42);
+        assert_eq!(
+            text_bytes(__faber_rt_v1_valor_display(arena_ptr, boxed_int, 1)),
+            b"42"
+        );
+
+        // Sermo channel display returns a valid text handle.
+        let ch_txt = __faber_rt_v1_sermo_text(arena_ptr, std::ptr::null_mut());
+        assert!(!ch_txt.is_null());
+
+        // Decimal and inf format specs.
+        let dec = __faber_rt_v1_dec_from_int(arena_ptr, 12);
+        with_aligned_static_buf(b".2", |spec| {
+            assert_eq!(
+                text_bytes(__faber_rt_v1_format_dec_spec(arena_ptr, dec, spec)),
+                b"12.00"
+            );
+        });
+        let inf = __faber_rt_v1_inf_int(arena_ptr, 7);
+        with_aligned_static_buf(b"04d", |spec| {
+            assert_eq!(
+                text_bytes(__faber_rt_v1_format_inf_spec(arena_ptr, inf, spec)),
+                b"0007"
+            );
+        });
+
+        // Conversion fault coded display and unknown variant returning null.
+        with_aligned_static_buf(b"Failed", |variant| {
+            with_aligned_static_buf(b"textus", |from| {
+                with_aligned_static_buf(b"numerus", |to| {
+                    let rendered =
+                        __faber_rt_v1_conversion_fault_text(arena_ptr, variant, from, to);
+                    assert!(!rendered.is_null());
+                    let s = std::str::from_utf8(text_bytes(rendered)).expect("utf8");
+                    assert_eq!(s, "[ERR016] text to integer conversion failed");
+                });
+            });
+        });
+        with_aligned_static_buf(b"NoSuchVariant", |variant| {
+            with_aligned_static_buf(b"a", |from| {
+                with_aligned_static_buf(b"b", |to| {
+                    assert!(
+                        __faber_rt_v1_conversion_fault_text(arena_ptr, variant, from, to).is_null()
+                    );
+                });
+            });
+        });
+    }
+}

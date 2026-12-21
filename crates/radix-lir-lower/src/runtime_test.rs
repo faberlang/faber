@@ -1479,16 +1479,14 @@ fn format_string_text_ops_channel_and_wide_int_refusal() {
         val_ctx,
     )
     .expect("valid");
-    let err = lower_program(&val_mir).expect_err("dynamic Value format must refuse cleanly");
+    let val_lir = lower_program(&val_mir).expect("dynamic Value format now lowers");
     assert!(
-        matches!(
-            err,
-            LowerError::Unsupported {
-                feature: "runtime-call-format",
-                ..
-            }
-        ),
-        "expected runtime-call-format refusal for Value, got {err:?}"
+        val_lir
+            .imports
+            .iter()
+            .any(|imp| imp.name == radix_abi::SYMBOL_VALOR_DISPLAY),
+        "expected valor_display import, got {:?}",
+        val_lir.imports
     );
 
     // Non-empty `FormatValue` specs must refuse cleanly instead of ignoring the spec.
@@ -2023,4 +2021,573 @@ fn prune_unreachable_drops_dead_helpers_from_main() {
     validate(&pruned).expect("validated pruned LIR");
     assert_eq!(pruned.functions.len(), 1);
     assert_eq!(pruned.functions[0].name, "main");
+}
+
+#[test]
+fn display_format_core_lowers_and_validates_all_types() {
+    use radix_abi::{
+        SYMBOL_CONVERSION_FAULT_TEXT, SYMBOL_FORMAT_DEC_SPEC, SYMBOL_FORMAT_INF_SPEC,
+        SYMBOL_SERMO_TEXT, SYMBOL_TEXT_BITS, SYMBOL_TEXT_DEBUG, SYMBOL_TEXT_F32, SYMBOL_TEXT_NONE,
+        SYMBOL_TEXT_TUPLE_PREFIX, SYMBOL_VALOR_DISPLAY,
+    };
+    use radix_mir::{
+        MirAggregate, MirAggregateFields, MirAggregateKind, MirConstant, MirNamedOperand,
+        MirOperand,
+    };
+    use radix_types::{BitsWidth, IndexExpr};
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let f_a = interner.intern("a");
+    let f_b = interner.intern("b");
+    let f_from = interner.intern("from");
+    let f_to = interner.intern("to");
+    let spec_dec = interner.intern(".2");
+    let spec_inf = interner.intern("04d");
+    let empty_spec = interner.intern("");
+    let str_hi = interner.intern("hi");
+
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let str_ty = MirType::semantic(types.primitive(Primitive::String));
+    let none_ty = MirType::semantic(types.primitive(Primitive::None));
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let f32_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32)));
+    let b8_ty = MirType::semantic(types.intern(Type::Bits(BitsWidth::B8)));
+    let val_ty = MirType::semantic(types.primitive(Primitive::Value));
+    let dec_ty = MirType::semantic(types.primitive(Primitive::Decimal));
+    let inf_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)));
+    let opt_str_ty = MirType::semantic(types.intern(Type::Option(str_ty.semantic_id())));
+    let list_str_ty = MirType::semantic(types.intern(Type::Array(str_ty.semantic_id())));
+    let cap3 = types.intern_index(IndexExpr::Literal(3));
+    let bounded_str_ty = MirType::semantic(types.intern(Type::BoundedArray {
+        element: str_ty.semantic_id(),
+        capacity: cap3,
+    }));
+    let tuple_ty = MirType::semantic(types.intern(Type::Tuple(vec![
+        i64_ty.semantic_id(),
+        str_ty.semantic_id(),
+    ])));
+    let rec_ty = MirType::semantic(
+        types.intern(Type::Record(
+            [(f_a, i64_ty.semantic_id()), (f_b, str_ty.semantic_id())]
+                .into_iter()
+                .collect(),
+        )),
+    );
+    let struct_def = DefId(9100);
+    let struct_ty = MirType::semantic(types.intern(Type::Struct(struct_def)));
+    let enum_def = DefId(9101);
+    let var_empty = DefId(9102);
+    let var_conv = DefId(9103);
+    let var_arith = DefId(9104);
+    let enum_ty = MirType::semantic(types.intern(Type::Enum(enum_def)));
+    let union_ty = MirType::semantic(types.intern(Type::Union(vec![
+        i64_ty.semantic_id(),
+        str_ty.semantic_id(),
+    ])));
+    let chan_def = DefId(9105);
+    let chan_ty = MirType::semantic(types.intern(Type::Struct(chan_def)));
+    let map_b8_ty =
+        MirType::semantic(types.intern(Type::Map(b8_ty.semantic_id(), f32_ty.semantic_id())));
+    let set_b8_ty = MirType::semantic(types.intern(Type::Set(b8_ty.semantic_id())));
+    let fn_ty = MirType::semantic(types.intern(Type::Func(radix_types::FuncSig {
+        type_params: vec![],
+        params: vec![],
+        ret: void_ty.semantic_id(),
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    })));
+
+    let fmt_val = |dst: u32, spec: radix_lexer::Symbol, arg: MirOperand| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(place(dst)),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::FormatValue { spec },
+                args: vec![arg],
+                return_ty: str_ty,
+            },
+        },
+        span: span(),
+    };
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: b8_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: f32_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(2),
+                name: None,
+                ty: none_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(3),
+                name: None,
+                ty: opt_str_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(4),
+                name: None,
+                ty: list_str_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(5),
+                name: None,
+                ty: bounded_str_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(6),
+                name: None,
+                ty: tuple_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(7),
+                name: None,
+                ty: struct_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(8),
+                name: None,
+                ty: rec_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(9),
+                name: None,
+                ty: enum_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(10),
+                name: None,
+                ty: union_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(11),
+                name: None,
+                ty: val_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(12),
+                name: None,
+                ty: chan_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(13),
+                name: None,
+                ty: map_b8_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(14),
+                name: None,
+                ty: set_b8_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(15),
+                name: None,
+                ty: dec_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(16),
+                name: None,
+                ty: inf_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(17),
+                name: None,
+                ty: fn_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+        ],
+        locals: vec![
+            local(0, b8_ty),
+            local(1, f32_ty),
+            local(2, none_ty),
+            local(3, opt_str_ty),
+            local(4, list_str_ty),
+            local(5, bounded_str_ty),
+            local(6, tuple_ty),
+            local(7, struct_ty),
+            local(8, rec_ty),
+            local(9, enum_ty),
+            local(10, union_ty),
+            local(11, val_ty),
+            local(12, chan_ty),
+            local(13, map_b8_ty),
+            local(14, set_b8_ty),
+            local(15, dec_ty),
+            local(16, inf_ty),
+            local(17, fn_ty),
+            local(18, str_ty),
+            local(19, enum_ty),
+        ],
+        temps: vec![],
+        blocks: vec![block(
+            0,
+            vec![
+                fmt_val(18, empty_spec, MirOperand::Place(place(0))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(1))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(2))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(3))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(4))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(5))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(6))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(7))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(8))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(9))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(10))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(11))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(12))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(13))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(14))),
+                fmt_val(18, spec_dec, MirOperand::Place(place(15))),
+                fmt_val(18, spec_inf, MirOperand::Place(place(16))),
+                fmt_val(18, empty_spec, MirOperand::Place(place(17))),
+                // Construct a built-in ConversioFault.Failed enum variant and format it.
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: place(19),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::EnumVariant(var_conv),
+                            ty: enum_ty,
+                            fields: MirAggregateFields::Named(vec![
+                                MirNamedOperand {
+                                    name: f_from,
+                                    value: MirOperand::Constant(MirConstant::String(str_hi)),
+                                },
+                                MirNamedOperand {
+                                    name: f_to,
+                                    value: MirOperand::Constant(MirConstant::String(str_hi)),
+                                },
+                            ]),
+                        },
+                    },
+                    span: span(),
+                },
+                fmt_val(18, empty_spec, MirOperand::Place(place(19))),
+            ],
+            MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+        )],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.struct_field_order.insert(struct_def, vec![f_a, f_b]);
+    ctx.struct_fields.insert(
+        struct_def,
+        [(f_a, i64_ty), (f_b, str_ty)].into_iter().collect(),
+    );
+    ctx.display_names.insert(struct_def, "Punctum".to_owned());
+    ctx.enum_variants
+        .insert(enum_def, vec![var_empty, var_conv, var_arith]);
+    ctx.variant_parents.insert(var_empty, enum_def);
+    ctx.variant_parents.insert(var_conv, enum_def);
+    ctx.variant_parents.insert(var_arith, enum_def);
+    ctx.variant_fields.insert(var_empty, Default::default());
+    ctx.variant_field_order.insert(var_empty, vec![]);
+    ctx.variant_fields.insert(
+        var_conv,
+        [(f_from, str_ty), (f_to, str_ty)].into_iter().collect(),
+    );
+    ctx.variant_field_order.insert(var_conv, vec![f_from, f_to]);
+    ctx.variant_fields.insert(var_arith, Default::default());
+    ctx.variant_field_order.insert(var_arith, vec![]);
+    ctx.display_names.insert(enum_def, "Fault".to_owned());
+    ctx.display_names
+        .insert(var_empty, "Fault.Empty".to_owned());
+    ctx.display_names
+        .insert(var_conv, "ConversioFault.Failed".to_owned());
+    ctx.display_names
+        .insert(var_arith, "ArithmeticaFault.DivideByZero".to_owned());
+    ctx.opaque_structs.insert(chan_def);
+
+    let mir = ValidatedMir::new(
+        MirProgram {
+            functions: vec![func],
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+    let lir = lower_program(&mir).expect("lower all display format types");
+    let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode LIR");
+    validate(&decoded).expect("validate LIR");
+
+    let imports: Vec<&str> = decoded.imports.iter().map(|i| i.name.as_str()).collect();
+    for expected in [
+        SYMBOL_TEXT_BITS,
+        SYMBOL_TEXT_F32,
+        SYMBOL_TEXT_NONE,
+        SYMBOL_TEXT_TUPLE_PREFIX,
+        SYMBOL_TEXT_DEBUG,
+        SYMBOL_VALOR_DISPLAY,
+        SYMBOL_SERMO_TEXT,
+        SYMBOL_FORMAT_DEC_SPEC,
+        SYMBOL_FORMAT_INF_SPEC,
+        SYMBOL_CONVERSION_FAULT_TEXT,
+    ] {
+        assert!(
+            imports.contains(&expected),
+            "missing expected import `{expected}` in {imports:?}"
+        );
+    }
+    assert!(
+        decoded.data.iter().any(|d| d.bytes.ends_with(b"<closure>")),
+        "expected <closure> static text"
+    );
+    assert!(
+        decoded
+            .data
+            .iter()
+            .any(|d| std::str::from_utf8(&d.bytes).is_ok_and(|s| s.contains("[ERR032]"))),
+        "expected built-in ArithmeticaFault.DivideByZero coded sentence"
+    );
+}
+
+#[test]
+fn display_format_bits_and_panic_bits_oracle_parity() {
+    use radix_abi::{SYMBOL_TEXT_BITS, SYMBOL_TEXT_F32, SYMBOL_TEXT_NONE, SYMBOL_TRAP};
+    use radix_types::BitsWidth;
+
+    struct DisplayOracleHost {
+        traps: Vec<String>,
+    }
+
+    impl RuntimeHost for DisplayOracleHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            let args = &args[1..]; // skip arena
+            let text = match import.name.as_str() {
+                SYMBOL_TEXT_BITS => {
+                    let (Scalar::I64(pat), Scalar::I32(w)) = (args[0], args[1]) else {
+                        panic!("bad text_bits args: {args:?}");
+                    };
+                    let digits = ((w + 3) / 4) as usize;
+                    format!("0x{:0digits$x}", u64::from_ne_bytes(pat.to_ne_bytes()))
+                }
+                SYMBOL_TEXT_F32 => {
+                    let Scalar::F32(v) = args[0] else {
+                        panic!("bad text_f32 args: {args:?}");
+                    };
+                    format!("{v}")
+                }
+                SYMBOL_TEXT_NONE => "none".to_owned(),
+                SYMBOL_TRAP => {
+                    let Scalar::Ptr(p) = args[0] else {
+                        panic!("bad trap args: {args:?}");
+                    };
+                    self.traps
+                        .push(ConsoleTrapHost::read_len_prefixed_utf8(mem, p));
+                    return Ok(None);
+                }
+                other => panic!("unexpected import {other}"),
+            };
+            let ptr = mem.alloc_bytes(8 + text.len(), 8);
+            mem.write(ptr, &(text.len() as i64).to_le_bytes()).unwrap();
+            mem.write(ptr + 8, text.as_bytes()).unwrap();
+            Ok(Some(Scalar::Ptr(ptr)))
+        }
+    }
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let empty_spec = interner.intern("");
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let never_ty = MirType::semantic(types.primitive(Primitive::Never));
+    let str_ty = MirType::semantic(types.primitive(Primitive::String));
+    let b8_ty = MirType::semantic(types.intern(Type::Bits(BitsWidth::B8)));
+    let f32_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32)));
+    let none_ty = MirType::semantic(types.primitive(Primitive::None));
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: b8_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: f32_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+            MirParam {
+                local: MirLocalId(2),
+                name: None,
+                ty: none_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            },
+        ],
+        locals: vec![
+            local(0, b8_ty),
+            local(1, f32_ty),
+            local(2, none_ty),
+            local(3, str_ty),
+            local(4, str_ty),
+            local(5, str_ty),
+        ],
+        temps: vec![],
+        blocks: vec![block(
+            0,
+            vec![
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(place(3)),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::FormatValue { spec: empty_spec },
+                            args: vec![MirOperand::Place(place(0))],
+                            return_ty: str_ty,
+                        },
+                    },
+                    span: span(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(place(4)),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::FormatValue { spec: empty_spec },
+                            args: vec![MirOperand::Place(place(1))],
+                            return_ty: str_ty,
+                        },
+                    },
+                    span: span(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(place(5)),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::FormatValue { spec: empty_spec },
+                            args: vec![MirOperand::Place(place(2))],
+                            return_ty: str_ty,
+                        },
+                    },
+                    span: span(),
+                },
+                // Report formatted bits[8] via Panic(string) so oracle captures exact hex output.
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Panic,
+                            args: vec![MirOperand::Place(place(3))],
+                            return_ty: never_ty,
+                        },
+                    },
+                    span: span(),
+                },
+            ],
+            MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+        )],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let mir = ValidatedMir::new(
+        MirProgram {
+            functions: vec![func],
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+    let lir = lower_program(&mir).expect("lower bits/f32/none/panic");
+    let checked = validate(&lir).expect("validate LIR");
+
+    let mut host = DisplayOracleHost { traps: vec![] };
+    let out = run(
+        &checked,
+        FuncId(0),
+        &[Scalar::Ptr(0), Scalar::I8(0x0f), Scalar::F32(0.1_f32)],
+        &mut host,
+    )
+    .expect("oracle run");
+    assert!(matches!(
+        out,
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            ..
+        }
+    ));
+    assert_eq!(host.traps, vec!["0x0f".to_owned()]);
 }
