@@ -433,8 +433,8 @@ fn emit_provider_shims(list<string> provider_shims, mut list<string> out) → vo
             out.append("def _norma_process_argv():\n    return list(sys.argv[1:])\n\ndef _norma_process_read_env(name):\n    return os.environ.get(name)\n\ndef _norma_process_cwd():\n    return os.getcwd()\n\ndef _norma_process_chdir(path):\n    try:\n        os.chdir(path)\n    except OSError as _exc:\n        raise _Failure(str(_exc), 66)\n\ndef _norma_process_pid():\n    return os.getpid()\n\ndef _norma_process_exit_process(code):\n    sys.exit(code)\n")
         }
         elif shim ≡ "time" {
-            # Per lib/norma/src/time.fab, monotonic/active return nanoseconds while sleep and duration constants use milliseconds.
-            out.append("import time as _time\n\ndef _norma_time_monotonic():\n    return _time.monotonic_ns()\n\ndef _norma_time_active():\n    return _time.process_time_ns()\n\ndef _norma_time_sleep(ms):\n    _time.sleep(ms / 1000.0)\n\ndef _norma_time_millisecond():\n    return 1\n\ndef _norma_time_second():\n    return 1000\n\ndef _norma_time_minute():\n    return 60000\n\ndef _norma_time_hour():\n    return 3600000\n\ndef _norma_time_day():\n    return 86400000\n")
+            # Per lib/norma/src/time.fab and crates/faber-leaf/src/clock.rs, monotonic/active return nanoseconds while sleep and duration constants use milliseconds.
+            out.append("import time as _time\n\ndef _norma_time_monotonic():\n    return _time.monotonic_ns()\n\ndef _norma_time_active():\n    return _time.process_time_ns()\n\ndef _norma_time_sleep(ms):\n    if ms < 0:\n        raise _Failure('sleep duration must be non-negative', 65)\n    _time.sleep(ms / 1000.0)\n\ndef _norma_time_millisecond():\n    return 1\n\ndef _norma_time_second():\n    return 1000\n\ndef _norma_time_minute():\n    return 60000\n\ndef _norma_time_hour():\n    return 3600000\n\ndef _norma_time_day():\n    return 86400000\n")
         }
     }
 }
@@ -956,7 +956,7 @@ fn is_supported_type_atom(state.Emitter em, int type_atom) → bool {
     let _ tag ← em.tag(node)
     let _ ks ← em.kids(node)
 
-    if ["cursor", "async-cursor", "witness-ranged-int", "policy-float", "ranged-float", "bits", "symbolic-bits", "symbolic-signed", "symbolic-unsigned"].contains(tag) then return true
+    if ["cursor", "async-cursor", "witness-ranged-int", "policy-float", "ranged-float", "symbolic-float", "symbolic-decimal", "sized-instant", "bits", "symbolic-bits", "symbolic-signed", "symbolic-unsigned"].contains(tag) then return true
 
     if tag ≡ "primitive" and ks.length() ≽ 2 and ["signed", "unsigned"].contains(em.atom(ks[1])) then return true
 
@@ -1062,7 +1062,7 @@ fn bind_unique_size_params(mut state.Emitter em, int fn_def, int type_params_nod
     }
 }
 
-fn size_check_lines(state.Emitter em, int params_node, string indent) → list<string> ⇥ string {
+fn size_check_lines(state.Emitter em, int params_node, string indent, list<string> bound_unique, mut list<string> checked_params) → list<string> ⇥ string {
     if em.tag(params_node) ≢ "parameters" then return []
 
     let _ table ← hir.find_child_by_tag(em.tree, em.tree.root, "type-table")
@@ -1075,6 +1075,7 @@ fn size_check_lines(state.Emitter em, int params_node, string indent) → list<s
     mut list<string> unique_pnames ← []
     mut list<string> pexprs ← []
     mut list<int> pprods ← []
+    mut list<bool> poptional ← []
 
     for range 1 ‥ params.length() let j {
         let _ param ← em.kids(params[j])
@@ -1083,6 +1084,7 @@ fn size_check_lines(state.Emitter em, int params_node, string indent) → list<s
 
         mut int ty_atom ← param[3]
         mut int ty_node ← em.type_node(ty_atom)
+        mut bool is_opt ← false
 
         if em.tag(ty_node) ≡ "ref" and em.kids(ty_node).length() ≡ 3 {
             ty_atom ← em.kids(ty_node)[2]
@@ -1090,6 +1092,7 @@ fn size_check_lines(state.Emitter em, int params_node, string indent) → list<s
         }
 
         if em.tag(ty_node) ≡ "option" and em.kids(ty_node).length() ≡ 2 {
+            is_opt ← true
             ty_atom ← em.kids(ty_node)[1]
             ty_node ← em.type_node(ty_atom)
         }
@@ -1149,6 +1152,7 @@ fn size_check_lines(state.Emitter em, int params_node, string indent) → list<s
             pnames.append(found_param)
             pexprs.append(access)
             pprods.append(other_prod)
+            poptional.append(is_opt)
 
             if ¬ unique_pnames.contains(found_param) then unique_pnames.append(found_param)
         }
@@ -1164,9 +1168,34 @@ fn size_check_lines(state.Emitter em, int params_node, string indent) → list<s
             if pn ≡ uname then hits ← hits + 1
         }
 
-        if hits ≺ 2 then continue
+        if hits ≡ 1 and bound_unique.contains(uname) then continue
 
-        let _ sz_var ← "_sz_§"(u)
+        let _ sz_var ← "_sz_§"(uname)
+        checked_params.append(uname)
+
+        if hits ≡ 1 {
+            for range 0 ‥ pnames.length() let k {
+                if pnames[k] ≢ uname then continue
+
+                let _ pexpr ← pexprs[k]
+                let _ prod ← pprods[k]
+                let _ dim_expr ← when prod ≡ 1 then "len(§)"(pexpr) else "len(§) // §"(pexpr, prod)
+
+                if poptional[k] {
+                    lines.append("§§ = None"(indent, sz_var))
+                    lines.append("§if § is not None:"(indent, pexpr))
+                    lines.append("§    § = §"(indent, sz_var, dim_expr))
+                }
+                else {
+                    lines.append("§§ = §"(indent, sz_var, dim_expr))
+                }
+
+                break
+            }
+
+            continue
+        }
+
         lines.append("§§ = None"(indent, sz_var))
 
         for range 0 ‥ pnames.length() let k {
@@ -1192,7 +1221,47 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
 
     em.check_generics(fnparts[2])
 
+    # Snapshot previous size-param entries before binding this function's scope.
+    let _ tparams ← em.kids(fnparts[2])
+    mut list<string> size_keys ← []
+    mut list<string> size_pnames ← []
+    mut list<string> size_def_keys ← []
+    mut list<bool> size_had_prev ← []
+    mut list<string> size_prev_vals ← []
+    mut list<bool> def_had_prev ← []
+    mut list<string> def_prev_vals ← []
+
+    for range 1 ‥ tparams.length() let ti {
+        let _ tp ← em.kids(tparams[ti])
+
+        if tp.length() ≺ 4 then continue
+
+        let _ spec ← em.kids(tp[3])
+
+        if spec.length() ≺ 4 or em.atom(spec[2]) ≢ "size" then continue
+
+        let _ pname ← em.atom(spec[1])
+        let _ skey ← "size:" + pname
+        let _ pdef ← hir.decode_def_id(em.tree, tp[1])
+        let _ dkey ← "§"(pdef)
+        size_keys.append(skey)
+        size_pnames.append(pname)
+        size_def_keys.append(dkey)
+        size_had_prev.append(em.names.has(skey))
+        size_prev_vals.append(when em.names.has(skey) then em.names[skey] else "")
+        def_had_prev.append(pdef ≽ 0 and em.names.has(dkey))
+        def_prev_vals.append(when pdef ≽ 0 and em.names.has(dkey) then em.names[dkey] else "")
+    }
+
     if ¬ (is_public and em.prefix ≢ "") then bind_unique_size_params(mut em, fn_def, fnparts[2])
+
+    mut list<string> bound_unique ← []
+
+    for range 0 ‥ size_pnames.length() let si {
+        let _ dkey ← size_def_keys[si]
+
+        if dkey ≢ "-1" and em.names.has(dkey) then bound_unique.append(size_pnames[si])
+    }
 
     if ¬ is_supported_type_atom(em, fnparts[5]) then throw "unsupported return type"
 
@@ -1213,6 +1282,14 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
     }
 
     if hir.is_nil(em.tree, fnparts[7]) {
+        for range 0 ‥ size_keys.length() let si {
+            if size_had_prev[si] then em.names[size_keys[si]] ← size_prev_vals[si]
+            elif em.names.has(size_keys[si]) then em.names.delete(size_keys[si])
+
+            if def_had_prev[si] then em.names[size_def_keys[si]] ← def_prev_vals[si]
+            elif size_def_keys[si] ≢ "-1" and em.names.has(size_def_keys[si]) then em.names.delete(size_def_keys[si])
+        }
+
         return ["def §(§):"(name, names.join(", ")), "    raise _Failure('not yet implemented', 70)", ""]
     }
 
@@ -1222,7 +1299,26 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
     let _ ret_type_atom ← fnparts[5]
     em.return_type ← em.type_name(hir.parse_int_atom(em.tree, ret_type_atom))
     let _ copy_lines ← stmt.copy_param_lines(mut em, fnparts[3], "    ")
-    let _ check_lines ← size_check_lines(em, fnparts[3], "    ")
+    mut list<string> checked_params ← []
+    let _ check_lines ← size_check_lines(em, fnparts[3], "    ", bound_unique, mut checked_params)
+
+    for range 0 ‥ size_pnames.length() let si {
+        let _ pname ← size_pnames[si]
+        let _ skey ← size_keys[si]
+        let _ dkey ← size_def_keys[si]
+
+        if checked_params.contains(pname) {
+            let _ sz_var ← "_sz_§"(pname)
+            em.names[skey] ← sz_var
+
+            if dkey ≢ "-1" and ¬ em.names.has(dkey) then em.names[dkey] ← sz_var
+        }
+        elif dkey ≢ "-1" and em.names.has(dkey) {
+            em.names[skey] ← em.names[dkey]
+        }
+    }
+
+    stmt.record_tensor_axis_bindings(mut em, fnparts[3])
     let _ wrap_async_defaults ← em.async_context and (copy_lines.length() ≻ 0 or check_lines.length() ≻ 0)
     mut list<string> lines ← []
     mut int inner_def_line ← -1
@@ -1284,6 +1380,14 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
                 lines[li] ← replace_const_reads(lines[li], receiver, global_ref, keys)
             }
         }
+    }
+
+    for range 0 ‥ size_keys.length() let si {
+        if size_had_prev[si] then em.names[size_keys[si]] ← size_prev_vals[si]
+        elif em.names.has(size_keys[si]) then em.names.delete(size_keys[si])
+
+        if def_had_prev[si] then em.names[size_def_keys[si]] ← def_prev_vals[si]
+        elif size_def_keys[si] ≢ "-1" and em.names.has(size_def_keys[si]) then em.names.delete(size_def_keys[si])
     }
 
     em.return_type ← prev_return

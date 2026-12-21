@@ -377,6 +377,34 @@ class Emitter {
         return hir.resolve_alias_node(self.tree, self.types, hir.parse_int_atom(self.tree, atom_id))
     }
 
+    fn float_bits_name(int width_node) → string {
+        let _ width ← self.atom(width_node)
+
+        if ["f16", "bf16", "f32", "f64"].contains(width) then return width
+
+        if self.tag(width_node) ≡ "float-bits" {
+            let _ fk ← self.kids(width_node)
+
+            if fk.length() ≡ 4 {
+                let _ signed ← hir.parse_bool_atom(self.tree, fk[1])
+                let _ exp ← hir.parse_int_atom(self.tree, fk[2])
+                let _ mant ← hir.parse_int_atom(self.tree, fk[3])
+
+                if signed and exp ≡ 5 and mant ≡ 10 then return "f16"
+
+                if signed and exp ≡ 8 and mant ≡ 7 then return "bf16"
+
+                if signed and exp ≡ 8 and mant ≡ 23 then return "f32"
+
+                if signed and exp ≡ 11 and mant ≡ 52 then return "f64"
+
+                return "float"
+            }
+        }
+
+        return ""
+    }
+
     fn type_name(int id) → string {
         let _ types ← self.types
         let _ ty ← hir.resolve_alias_node(self.tree, types, id)
@@ -388,7 +416,19 @@ class Emitter {
             if width ≡ "b8" then return "b8"
 
             if ["b16", "b32", "b64"].contains(width) then return "bits"
+
+            if self.tag(ks[1]) ≡ "bits-width" {
+                let _ bk ← self.kids(ks[1])
+
+                if bk.length() ≡ 2 and hir.parse_int_atom(self.tree, bk[1]) ≻ 0 then return "bits"
+            }
         }
+
+        if self.tag(ty) ≡ "symbolic-bits" and ks.length() ≡ 2 then return "bits"
+
+        if ["symbolic-signed", "symbolic-unsigned"].contains(self.tag(ty)) and ks.length() ≡ 2 then return "int"
+
+        if self.tag(ty) ≡ "symbolic-float" and ks.length() ≡ 4 then return "float"
 
         if self.tag(ty) ≡ "promise" and ks.length() ≡ 2 then return "promise"
 
@@ -431,7 +471,11 @@ class Emitter {
         if self.tag(ty) ≡ "sized-numeric" and ks.length() ≡ 3 {
             let _ width ← self.atom(ks[2])
 
-            if self.atom(ks[1]) ≡ "float" and ["f16", "bf16", "f32", "f64"].contains(width) then return width
+            if self.atom(ks[1]) ≡ "float" {
+                let _ fname ← self.float_bits_name(ks[2])
+
+                if fname ≢ "" then return fname
+            }
 
             if self.atom(ks[1]) ≡ "int" and ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "inf"].contains(width) then return "int"
 
@@ -456,7 +500,13 @@ class Emitter {
             if inner_id ≽ 0 and inner_id ≢ id and self.type_name(inner_id) ≢ "" then return "option"
         }
 
-        if self.tag(ty) ≡ "primitive" and ks.length() ≽ 2 then return self.atom(ks[1])
+        if self.tag(ty) ≡ "primitive" and ks.length() ≽ 2 {
+            let _ pname ← self.atom(ks[1])
+
+            if ["signed", "unsigned"].contains(pname) then return "int"
+
+            return pname
+        }
 
         return ""
     }
@@ -553,13 +603,13 @@ class Emitter {
         throw "unsupported integer width"
     }
 
-    fn witness_bound(int index, int depth) → string ⇥ string {
-        if depth ≻ 32 then throw "unsupported numeric destination"
+    fn resolve_index_expr(int index, int depth, bool require_non_negative, string err_msg) → string ⇥ string {
+        if depth ≻ 32 then throw err_msg
 
         let _ table ← hir.find_child_by_tag(self.tree, self.tree.root, "type-table")
         let _ indices ← self.kids(hir.find_child_by_tag(self.tree, table, "indices"))
 
-        if index ≺ 0 or index ≽ indices.length() - 1 then throw "unsupported numeric destination"
+        if index ≺ 0 or index ≽ indices.length() - 1 then throw err_msg
 
         let _ entry ← indices[index + 1]
         let _ parts ← self.kids(entry)
@@ -568,20 +618,64 @@ class Emitter {
         if entry_tag ≡ "literal" and parts.length() ≡ 2 {
             let _ raw ← self.atom(parts[1])
 
-            if is_signed_int_text(raw) then return normalize_int_text(raw)
+            if ¬ is_signed_int_text(raw) then throw err_msg
+
+            let _ norm ← normalize_int_text(raw)
+
+            if require_non_negative and norm.starts_with("-") then throw "invalid tensor extent"
+
+            return norm
         }
 
         if entry_tag ≡ "affine" and parts.length() ≡ 3 {
             let _ base_idx ← hir.parse_int_atom(self.tree, parts[1])
             let _ offset ← self.atom(parts[2])
 
-            if is_signed_int_text(offset) then return "(§ + §)"(self.witness_bound(base_idx, depth + 1), normalize_int_text(offset))
+            if is_signed_int_text(offset) then return "(§ + §)"(self.resolve_index_expr(base_idx, depth + 1, false, err_msg), normalize_int_text(offset))
+        }
+
+        if entry_tag ≡ "add" and parts.length() ≡ 3 {
+            let _ lhs_idx ← hir.parse_int_atom(self.tree, parts[1])
+            let _ rhs_idx ← hir.parse_int_atom(self.tree, parts[2])
+            return "(§ + §)"(self.resolve_index_expr(lhs_idx, depth + 1, false, err_msg), self.resolve_index_expr(rhs_idx, depth + 1, false, err_msg))
+        }
+
+        if entry_tag ≡ "subtract" and parts.length() ≡ 3 {
+            let _ lhs_idx ← hir.parse_int_atom(self.tree, parts[1])
+            let _ rhs_idx ← hir.parse_int_atom(self.tree, parts[2])
+            return "(§ - §)"(self.resolve_index_expr(lhs_idx, depth + 1, false, err_msg), self.resolve_index_expr(rhs_idx, depth + 1, false, err_msg))
+        }
+
+        if entry_tag ≡ "scale" and parts.length() ≡ 3 {
+            let _ base_idx ← hir.parse_int_atom(self.tree, parts[1])
+            let _ factor ← self.atom(parts[2])
+
+            if is_signed_int_text(factor) then return "(§ * §)"(self.resolve_index_expr(base_idx, depth + 1, false, err_msg), normalize_int_text(factor))
+        }
+
+        if entry_tag ≡ "divide" and parts.length() ≡ 3 {
+            let _ num_idx ← hir.parse_int_atom(self.tree, parts[1])
+            let _ divisor ← self.atom(parts[2])
+
+            if is_signed_int_text(divisor) {
+                let _ norm_div ← normalize_int_text(divisor)
+
+                if norm_div ≢ "0" then return "(§ // §)"(self.resolve_index_expr(num_idx, depth + 1, false, err_msg), norm_div)
+            }
+        }
+
+        if entry_tag ≡ "param" and parts.length() ≡ 2 {
+            let _ pname ← self.atom(parts[1])
+            let string key ← "size:" + pname
+
+            if self.names.has(key) then return self.names[key]
         }
 
         if entry_tag ≡ "runtime" and parts.length() ≡ 2 {
             let _ inner ← self.kids(parts[1])
+            let _ rtag ← self.tag(parts[1])
 
-            if self.tag(parts[1]) ≡ "scalar-binding" and inner.length() ≡ 2 {
+            if rtag ≡ "scalar-binding" and inner.length() ≡ 2 {
                 let int def ← hir.decode_def_id(self.tree, inner[1])
                 let string key ← "§"(def)
 
@@ -590,9 +684,28 @@ class Emitter {
                     return when self.cells.has(name) then name + "[0]" else name
                 }
             }
+
+            if rtag ≡ "tensor-binding-axis" and inner.length() ≡ 3 {
+                let int def ← hir.decode_def_id(self.tree, inner[1])
+                let int axis ← hir.parse_int_atom(self.tree, inner[2])
+
+                if def ≽ 0 and axis ≽ 0 {
+                    let string axis_key ← "axis:§:§"(def, axis)
+
+                    if self.names.has(axis_key) then return self.names[axis_key]
+                }
+            }
         }
 
-        throw "unsupported numeric destination"
+        throw err_msg
+    }
+
+    fn dim_expr(int index, int depth) → string ⇥ string {
+        return self.resolve_index_expr(index, depth, false, "dynamic dimension")
+    }
+
+    fn witness_bound(int index, int depth) → string ⇥ string {
+        return self.resolve_index_expr(index, depth, false, "unsupported numeric destination")
     }
 
     fn word(int type_atom, string expression, string context) → string ⇥ string {
@@ -601,6 +714,14 @@ class Emitter {
         let _ tag ← self.tag(node)
 
         if tag ≡ "primitive" and fields.length() ≡ 2 and self.atom(fields[1]) ≡ "int" then return "_store(§, 'i64', 'checked', §)"(expression, literal(context))
+
+        if tag ≡ "primitive" and fields.length() ≡ 2 and self.atom(fields[1]) ≡ "signed" then return "_store(§, 'i64', 'checked', §)"(expression, literal(context))
+
+        if tag ≡ "primitive" and fields.length() ≡ 2 and self.atom(fields[1]) ≡ "unsigned" then return "_store(§, 'u64', 'checked', §)"(expression, literal(context))
+
+        if tag ≡ "symbolic-signed" and fields.length() ≡ 2 then return "_store(§, 'i64', 'checked', §)"(expression, literal(context))
+
+        if tag ≡ "symbolic-unsigned" and fields.length() ≡ 2 then return "_store(§, 'u64', 'checked', §)"(expression, literal(context))
 
         if tag ≡ "ranged-int" and fields.length() ≡ 5 {
             let _ policy ← self.atom(fields[1])
@@ -670,13 +791,25 @@ class Emitter {
 
             if ["bool", "int", "string", "ascii", "char"].contains(name) then return name
 
+            if ["signed", "unsigned"].contains(name) then return "int"
+
             if name ≡ "decimal" then return "d64"
         }
+
+        if ["symbolic-signed", "symbolic-unsigned"].contains(tag) and fields.length() ≡ 2 then return "int"
+
+        if tag ≡ "symbolic-float" and fields.length() ≡ 4 then return "float"
 
         if tag ≡ "sized-numeric" and fields.length() ≡ 3 {
             let _ width ← self.atom(fields[2])
 
             if ["f16", "bf16", "f32", "f64", "d64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return width
+
+            if self.atom(fields[1]) ≡ "float" {
+                let _ fname ← self.float_bits_name(fields[2])
+
+                if fname ≢ "" then return fname
+            }
 
             if self.atom(fields[1]) ≡ "int" and width ≡ "inf" then return "int"
 
@@ -699,6 +832,15 @@ class Emitter {
                 let _ hi ← self.atom(fields[4])
 
                 if is_signed_int_text(lo) and is_signed_int_text(hi) then return "ranged:§:§:§:§"(policy, width, lo, hi)
+            }
+        }
+
+        if tag ≡ "witness-ranged-int" and fields.length() ≡ 5 {
+            let _ policy ← self.atom(fields[1])
+
+            if ["trapping", "saturating", "wrapping"].contains(policy) {
+                let _ ? ← self.word_width(fields[2])
+                return "int"
             }
         }
 
@@ -755,16 +897,7 @@ class Emitter {
 
             if dim ≺ 0 or dim ≽ indices.length() - 1 then throw "invalid dimension index"
 
-            let _ literal_node ← indices[dim + 1]
-            let _ pair ← self.kids(literal_node)
-
-            if self.tag(literal_node) ≢ "literal" or pair.length() ≢ 2 then throw "dynamic dimension"
-
-            let _ extent ← hir.parse_int_atom(self.tree, pair[1])
-
-            if extent ≺ 0 then throw "invalid tensor extent"
-
-            values.append("§"(extent))
+            values.append(self.resolve_index_expr(dim, 0, true, "dynamic dimension"))
         }
 
         return values

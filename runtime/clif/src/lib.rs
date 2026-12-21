@@ -82,6 +82,7 @@ pub mod rt_v1_instans;
 pub mod rt_v1_lifecycle;
 pub mod rt_v1_numerics;
 pub mod rt_v1_provider;
+pub mod rt_v1_tensor;
 pub mod rt_v1_wide;
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an
 // export of its own: `-D warnings` treats an unreachable `pub` item in a

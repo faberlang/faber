@@ -1623,6 +1623,185 @@ fn emit_check_text_exact_len(
 }
 
 @ public
+fn conv_is_code_hint(sexp.Tree htree, int conv_or_params) → bool {
+    if conv_or_params ≺ 0 or hir.is_nil(htree, conv_or_params) then return false
+
+    mut int params ← conv_or_params
+
+    if hir.head_sym(htree, conv_or_params) ≡ "conversion" {
+        if hir.kid_count(htree, conv_or_params) ≺ 4 then return false
+
+        params ← hir.kid_at(htree, conv_or_params, 3)
+    }
+
+    if params ≺ 0 or hir.is_nil(htree, params) or hir.kid_count(htree, params) ≺ 2 then return false
+
+    return hir.atom_text(htree, hir.kid_at(htree, params, 1)) ≡ "code"
+}
+
+fn emit_codepoint_to_text(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    bool ascii_only
+) → void {
+    mod.register_word_imports()
+    let int cp_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.local_set(cp_loc)
+    # Validate range: 0 <= cp <= max_cp and not a UTF-16 surrogate (0xD800..=0xDFFF).
+    st.local_get(cp_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.local_get(cp_loc)
+    st.i64_const(when ascii_only then 0x7F else 0x10FFFF)
+    st.op(binary.OP_I64_GT_S)
+    st.op(binary.OP_I32_OR)
+
+    if ¬ascii_only {
+        st.local_get(cp_loc)
+        st.i64_const(0xD800)
+        st.op(binary.OP_I64_GE_S)
+        st.local_get(cp_loc)
+        st.i64_const(0xDFFF)
+        st.op(binary.OP_I64_LE_S)
+        st.op(binary.OP_I32_AND)
+        st.op(binary.OP_I32_OR)
+    }
+
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    emit_throw_or_trap_text(mut st, mut mod, "codepoint out of range")
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.i32_const(1)
+    st.call(mod.imp_array_new)
+    st.local_set(arr_loc)
+    # 1-byte UTF-8: cp <= 0x7F
+    st.local_get(cp_loc)
+    st.i64_const(0x7F)
+    st.op(binary.OP_I64_LE_U)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(arr_loc)
+    st.local_get(cp_loc)
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    # 2-byte UTF-8: cp <= 0x7FF
+    st.local_get(cp_loc)
+    st.i64_const(0x7FF)
+    st.op(binary.OP_I64_LE_U)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(arr_loc)
+    st.local_get(cp_loc)
+    st.i64_const(6)
+    st.op(binary.OP_I64_SHR_U)
+    st.i64_const(0xC0)
+    st.op(binary.OP_I64_OR)
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+    st.local_get(arr_loc)
+    st.local_get(cp_loc)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(0x80)
+    st.op(binary.OP_I64_OR)
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    # 3-byte UTF-8: cp <= 0xFFFF
+    st.local_get(cp_loc)
+    st.i64_const(0xFFFF)
+    st.op(binary.OP_I64_LE_U)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(arr_loc)
+    st.local_get(cp_loc)
+    st.i64_const(12)
+    st.op(binary.OP_I64_SHR_U)
+    st.i64_const(0xE0)
+    st.op(binary.OP_I64_OR)
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+    st.local_get(arr_loc)
+    st.local_get(cp_loc)
+    st.i64_const(6)
+    st.op(binary.OP_I64_SHR_U)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(0x80)
+    st.op(binary.OP_I64_OR)
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+    st.local_get(arr_loc)
+    st.local_get(cp_loc)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(0x80)
+    st.op(binary.OP_I64_OR)
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    # 4-byte UTF-8: cp <= 0x10FFFF
+    st.local_get(arr_loc)
+    st.local_get(cp_loc)
+    st.i64_const(18)
+    st.op(binary.OP_I64_SHR_U)
+    st.i64_const(0xF0)
+    st.op(binary.OP_I64_OR)
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+    st.local_get(arr_loc)
+    st.local_get(cp_loc)
+    st.i64_const(12)
+    st.op(binary.OP_I64_SHR_U)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(0x80)
+    st.op(binary.OP_I64_OR)
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+    st.local_get(arr_loc)
+    st.local_get(cp_loc)
+    st.i64_const(6)
+    st.op(binary.OP_I64_SHR_U)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(0x80)
+    st.op(binary.OP_I64_OR)
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+    st.local_get(arr_loc)
+    st.local_get(cp_loc)
+    st.i64_const(0x3F)
+    st.op(binary.OP_I64_AND)
+    st.i64_const(0x80)
+    st.op(binary.OP_I64_OR)
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(arr_loc)
+    st.call(mod.imp_bytes_text)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+}
+
+@ public
 fn emit_ascii_conv(
     sexp.Tree htree,
     int root_node,
@@ -1644,11 +1823,18 @@ fn emit_ascii_conv(
     if dst_nid ≺ 0 then return false
 
     let string dst_head ← hir.head_sym(htree, dst_nid)
+    let bool dst_bounded_ascii ← dst_head ≡ "bounded-ascii"
+    let bool dst_ascii ← dst_bounded_ascii or (dst_head ≡ "primitive" and hir.kid_count(htree, dst_nid) ≽ 2 and hir.atom_text(htree, hir.kid_at(htree, dst_nid, 1)) ≡ "ascii")
 
-    if dst_head ≡ "bounded-string" and sk ≡ "string" {
+    if sk ≡ "int" and conv_is_code_hint(htree, conv_node) {
+        emit_codepoint_to_text(mut st, mut mod, dst_ascii)
+        return true
+    }
+
+    if dst_head ≡ "bounded-string" {
         let int cap ← when hir.kid_count(htree, dst_nid) ≽ 2 then index_literal_cap(htree, root_node, hir.parse_int_atom(htree, hir.kid_at(htree, dst_nid, 1))) else -1
 
-        if cap ≽ 0 {
+        if sk ≡ "string" and cap ≽ 0 {
             let int text_loc ← st.alloc_local(-1, binary.VAL_I32)
             st.local_set(text_loc)
             emit_check_text_exact_len(mut st, mut mod, text_loc, cap, "text to bounded text conversion failed")
@@ -1656,15 +1842,36 @@ fn emit_ascii_conv(
             return true
         }
 
+        if sk ≡ "int" and cap ≽ 0 {
+            let int text_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.call(mod.imp_text_from_i64)
+            st.local_set(text_loc)
+            emit_check_text_exact_len(mut st, mut mod, text_loc, cap, "integer to bounded text conversion failed")
+            st.local_get(text_loc)
+            return true
+        }
+
         return false
     }
 
-    let bool dst_bounded ← dst_head ≡ "bounded-ascii"
-    let bool dst_ascii ← dst_bounded or (dst_head ≡ "primitive" and hir.kid_count(htree, dst_nid) ≽ 2 and hir.atom_text(htree, hir.kid_at(htree, dst_nid, 1)) ≡ "ascii")
+    let bool dst_bounded ← dst_bounded_ascii
 
     if ¬dst_ascii then return false
 
     let string radix_ch ← ascii_pack_radix_char(htree, conv_node)
+
+    if dst_bounded and radix_ch.length() ≡ 0 and sk ≡ "int" {
+        let int cap ← when hir.kid_count(htree, dst_nid) ≽ 2 then index_literal_cap(htree, root_node, hir.parse_int_atom(htree, hir.kid_at(htree, dst_nid, 1))) else -1
+
+        if cap ≽ 0 {
+            let int text_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.call(mod.imp_text_from_i64)
+            st.local_set(text_loc)
+            emit_check_text_exact_len(mut st, mut mod, text_loc, cap, "integer to bounded ascii conversion failed")
+            st.local_get(text_loc)
+            return true
+        }
+    }
 
     if dst_bounded and radix_ch.length() ≻ 0 and (sk ≡ "int" or sk ≡ "wide" or sk ≡ "inf") {
         let int cap ← when hir.kid_count(htree, dst_nid) ≽ 2 then index_literal_cap(htree, root_node, hir.parse_int_atom(htree, hir.kid_at(htree, dst_nid, 1))) else -1

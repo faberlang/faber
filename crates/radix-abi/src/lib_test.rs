@@ -256,6 +256,25 @@ fn sermo_math_and_window_rows_have_expected_link_names() {
         ("SYMBOL_ARRAY_WINDOW", SYMBOL_ARRAY_WINDOW),
         ("SYMBOL_ARRAY_SUM_U64", SYMBOL_ARRAY_SUM_U64),
         ("SYMBOL_MAP_SET_KEY_DESC", SYMBOL_MAP_SET_KEY_DESC),
+        ("SYMBOL_TENSOR_EMPTY", super::SYMBOL_TENSOR_EMPTY),
+        ("SYMBOL_TENSOR_FORMAT", super::SYMBOL_TENSOR_FORMAT),
+        ("SYMBOL_TENSOR_WHOLE_EQ", super::SYMBOL_TENSOR_WHOLE_EQ),
+        (
+            "SYMBOL_TENSOR_FROM_FLAT_CELLS",
+            super::SYMBOL_TENSOR_FROM_FLAT_CELLS,
+        ),
+        (
+            "SYMBOL_VALOR_STRUCT_FROM_LEDGER",
+            super::SYMBOL_VALOR_STRUCT_FROM_LEDGER,
+        ),
+        (
+            "SYMBOL_VALOR_IS_GENUS_OR_MAP",
+            super::SYMBOL_VALOR_IS_GENUS_OR_MAP,
+        ),
+        (
+            "SYMBOL_VALOR_GET_STRUCT_MAP_OR",
+            super::SYMBOL_VALOR_GET_STRUCT_MAP_OR,
+        ),
     ] {
         assert!(
             all_rows().any(|(row_name, row_symbol)| *row_name == name && *row_symbol == symbol),
