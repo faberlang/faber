@@ -194,6 +194,7 @@ fn build_boxed_eq_helper(
             bit_width: 1,
         }),
         err_repr: None,
+        err_ty: None,
         err_out: false,
         is_generator: false,
         thread_arena: config.thread_arena,

@@ -1468,6 +1468,159 @@ fn duplicate_boxed_struct_works_with_thread_arena_false() {
 }
 
 #[test]
+fn arena_fn_promotes_applied_boxed_error_list() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_t = interner.intern("T");
+    let f_val = interner.intern("value");
+    let i64_t = i64_ty(&mut types);
+    let t_param = MirType::semantic(types.intern(Type::Param(sym_t)));
+    let box_def = DefId(9070);
+    let box_base = types.intern(Type::Struct(box_def));
+    let box_i64 = MirType::semantic(types.intern(Type::Applied(
+        box_base,
+        vec![AppliedArg::Type(i64_t.semantic_id())],
+    )));
+    let list_box = MirType::semantic(types.intern(Type::Array(box_i64.semantic_id())));
+
+    // fn 1() @ arena -> i64 ⇥ list<Box<i64>>: constructs [b, b] and returns error
+    let fallible = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![local(0, box_i64), local(1, list_box)],
+        temps: vec![],
+        blocks: vec![blk(
+            0,
+            vec![
+                construct(
+                    place(0),
+                    MirAggregate {
+                        kind: MirAggregateKind::Struct(box_def),
+                        ty: box_i64,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: f_val,
+                            value: MirOperand::Constant(MirConstant::Int(19)),
+                        }]),
+                    },
+                ),
+                construct(
+                    place(1),
+                    MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: list_box,
+                        fields: MirAggregateFields::Ordered(vec![
+                            MirAggregateItem::Operand(MirOperand::Place(place(0))),
+                            MirAggregateItem::Operand(MirOperand::Place(place(0))),
+                        ]),
+                    },
+                ),
+            ],
+            MirTerminator {
+                kind: MirTerminatorKind::ReturnError(MirOperand::Place(place(1))),
+                span: span(),
+            },
+        )],
+        return_ty: i64_t,
+        error_ty: Some(list_box),
+        is_async: false,
+        is_generator: false,
+        is_arena: true,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let caller = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![local(0, i64_t), local(1, list_box), local(2, i64_t)],
+        temps: vec![],
+        blocks: vec![
+            blk(
+                0,
+                vec![],
+                MirTerminator {
+                    kind: MirTerminatorKind::TryCall {
+                        destination: Some(place(0)),
+                        callee: MirCallee::Function(MirFunctionId(1)),
+                        args: vec![],
+                        ok_block: MirBlockId(1),
+                        error_place: place(1),
+                        error_block: MirBlockId(2),
+                    },
+                    span: span(),
+                },
+            ),
+            blk(1, vec![], ret(0)),
+            blk(
+                2,
+                vec![
+                    assign(
+                        proj(
+                            1,
+                            vec![
+                                MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))),
+                                MirProjection::Field(f_val),
+                            ],
+                        ),
+                        0,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(88))),
+                        i64_t,
+                    ),
+                    assign(
+                        place(2),
+                        1,
+                        MirValueKind::Operand(MirOperand::Place(proj(
+                            1,
+                            vec![
+                                MirProjection::Index(MirOperand::Constant(MirConstant::Int(1))),
+                                MirProjection::Field(f_val),
+                            ],
+                        ))),
+                        i64_t,
+                    ),
+                ],
+                ret(2),
+            ),
+        ],
+        return_ty: i64_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.struct_type_params.insert(box_def, vec![sym_t]);
+    ctx.struct_fields
+        .entry(box_def)
+        .or_default()
+        .insert(f_val, t_param);
+    ctx.struct_field_order.insert(box_def, vec![f_val]);
+
+    let mut host = GraphHost::default();
+    let (_, out) = roundtrip_and_run(
+        MirProgram {
+            functions: vec![caller, fallible],
+        },
+        ctx,
+        &[Scalar::Ptr(1)],
+        &mut host,
+    );
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(88)]));
+    assert_eq!(host.detached.len(), 1);
+    assert_eq!(host.detached, host.released);
+    // Child box + promoted parent box (proves list<Box<i64>> was walked, not shallow-promoted).
+    assert!(host.arena_allocs >= 2);
+}
+
+#[test]
 fn io_fault_panic_emits_err001_and_exit_66() {
     let mut types = TypeTable::new();
     let interner = Interner::new();

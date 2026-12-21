@@ -612,8 +612,14 @@ impl FnLowerer<'_> {
                 };
                 err_child = self.emit_arena_detach(&mut cursor.insts)?;
                 let handle = match err_child {
-                    Some(c) => self
-                        .emit_arena_promote_value(c, handle, &err_repr, None, cursor, completed)?,
+                    Some(c) => self.emit_arena_promote_value(
+                        c,
+                        handle,
+                        &err_repr,
+                        self.err_ty,
+                        cursor,
+                        completed,
+                    )?,
                     None => handle,
                 };
                 if self.err_out {
@@ -638,8 +644,14 @@ impl FnLowerer<'_> {
                 }
                 err_child = self.emit_arena_detach(&mut cursor.insts)?;
                 let handle = match err_child {
-                    Some(c) => self
-                        .emit_arena_promote_value(c, handle, &err_repr, None, cursor, completed)?,
+                    Some(c) => self.emit_arena_promote_value(
+                        c,
+                        handle,
+                        &err_repr,
+                        self.err_ty,
+                        cursor,
+                        completed,
+                    )?,
                     None => handle,
                 };
                 if self.err_out {
@@ -669,8 +681,13 @@ impl FnLowerer<'_> {
                     }
                     err_child = self.emit_arena_detach(&mut cursor.insts)?;
                     if let Some(c) = err_child {
-                        self.emit_arena_promote_physical_in_place(
-                            c, err_ptr, layout, cursor, completed,
+                        self.emit_arena_promote_physical_with_ty(
+                            c,
+                            err_ptr,
+                            layout,
+                            self.err_ty,
+                            cursor,
+                            completed,
                         )?;
                     }
                 }

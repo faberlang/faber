@@ -1877,6 +1877,7 @@ pub(crate) fn build_deep_copy_helper(
         lifecycle_err_reg_ty: None,
         ret_repr: ValueRepr::Handle(kind),
         err_repr: None,
+        err_ty: None,
         err_out: false,
         is_generator: false,
         thread_arena: with_arena,
