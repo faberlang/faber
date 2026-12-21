@@ -2571,3 +2571,588 @@ fn wave10a_sermo_materialize_channel_ops_receive_option_and_inf_key() {
         "int key must widen via inf_int before map_put"
     );
 }
+
+#[test]
+fn wave11c_sermo_def_bare_and_typed_channel_params_close_and_materialize() {
+    use radix_abi::{
+        SYMBOL_SERMO_CLOSE, SYMBOL_SERMO_FAILED, SYMBOL_SERMO_MATERIALIZE_TEXT,
+        SYMBOL_SERMO_OPEN_HANDLER, SYMBOL_SERMO_SET_HANDLER_REPLY, SYMBOL_VALOR_I64,
+    };
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sermo_def = DefId(950);
+    let sermo_base_id = types.intern(Type::Struct(sermo_def));
+    let int_id = types.primitive(Primitive::Int);
+    let bool_id = types.primitive(Primitive::Bool);
+    let text_id = types.primitive(Primitive::String);
+    let typed_sermo_id = types.intern(Type::Applied(
+        sermo_base_id,
+        vec![
+            radix_types::AppliedArg::Type(int_id),
+            radix_types::AppliedArg::Type(int_id),
+        ],
+    ));
+    let sermo_ty = MirType::semantic(sermo_base_id);
+    let typed_sermo_ty = MirType::semantic(typed_sermo_id);
+    let int_ty = MirType::semantic(int_id);
+    let bool_ty = MirType::semantic(bool_id);
+    let text_ty = MirType::semantic(text_id);
+    let route_sym = interner.intern("m:ping");
+
+    let stmt = |kind| MirStatement { kind, span: span() };
+    // fn 0: handler returning 1
+    let handler_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(DefId(951)),
+        name: Some(interner.intern("ping")),
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(1)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    // fn 1: finis(sermo<int, int> s) -> bool { return s.close() }
+    let finis_fn = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: Some(interner.intern("finis")),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: typed_sermo_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(1, bool_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(place(1)),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Channel(radix_mir::MirSermoOp::Close),
+                    args: vec![MirOperand::Place(place(0))],
+                    return_ty: bool_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(1)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: bool_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    // fn 2: lege(sermo s) -> text { return s ↦ text }
+    let lege_fn = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: Some(interner.intern("lege")),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: sermo_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(1, text_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(place(1)),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(radix_mir::MirConversion {
+                        source_ty: sermo_ty,
+                        target_ty: text_ty,
+                        flavor: radix_mir::MirConversionFlavor::Runtime,
+                        recovery: None,
+                        recovery_block: None,
+                        params: vec![],
+                        struct_defaults: vec![],
+                        store: None,
+                    }),
+                    args: vec![MirOperand::Place(place(0))],
+                    return_ty: text_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(1)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: text_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    // fn 3: main() -> bool { s = open 'm:ping'; _ = lege(s); return finis(s) }
+    let main_fn = MirFunction {
+        id: MirFunctionId(3),
+        source: None,
+        name: Some(interner.intern("main")),
+        params: vec![],
+        locals: vec![
+            local(0, typed_sermo_ty),
+            local(1, text_ty),
+            local(2, bool_ty),
+        ],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(0)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelOpen,
+                        args: vec![MirOperand::Constant(MirConstant::String(route_sym))],
+                        return_ty: typed_sermo_ty,
+                    },
+                }),
+                stmt(MirStatementKind::Call {
+                    destination: Some(place(1)),
+                    callee: MirCallee::Function(MirFunctionId(2)),
+                    args: vec![MirOperand::Place(place(0))],
+                }),
+                stmt(MirStatementKind::Call {
+                    destination: Some(place(2)),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Place(place(0))],
+                }),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(2)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: bool_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.sermo_def = Some(sermo_def);
+    ctx.ad_routes.insert("m:ping".to_owned(), DefId(951));
+    let validated = ValidatedMir::new(
+        MirProgram {
+            functions: vec![handler_fn, finis_fn, lege_fn, main_fn],
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+    let lir = lower_program_with_config(&validated, LowerConfig::canonical()).expect("lower");
+    let encoded = radix_lir::sexp::encode(&lir).to_string_pretty();
+    let decoded = radix_lir::sexp::decode(&encoded).expect("decode LIR");
+    let checked = radix_lir::validate(&decoded).expect("decoded LIR validates");
+
+    struct SermoDefHost {
+        calls: Vec<String>,
+    }
+    impl RuntimeHost for SermoDefHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            _args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            self.calls.push(import.name.clone());
+            match import.name.as_str() {
+                SYMBOL_SERMO_OPEN_HANDLER => Ok(Some(Scalar::Ptr(0x55))),
+                SYMBOL_VALOR_I64 => Ok(Some(Scalar::Ptr(0x66))),
+                SYMBOL_SERMO_SET_HANDLER_REPLY => Ok(None),
+                SYMBOL_SERMO_MATERIALIZE_TEXT => Ok(Some(Scalar::Ptr(0x77))),
+                SYMBOL_SERMO_FAILED => Ok(Some(Scalar::I8(0))),
+                SYMBOL_SERMO_CLOSE => Ok(Some(Scalar::I8(1))),
+                other => panic!("unexpected import {other}"),
+            }
+        }
+    }
+    let mut host = SermoDefHost { calls: vec![] };
+    assert_eq!(
+        run(&checked, FuncId(3), &[Scalar::Ptr(0)], &mut host).expect("oracle run"),
+        Outcome::Returned(vec![Scalar::I8(1)])
+    );
+    for sym in [SYMBOL_SERMO_MATERIALIZE_TEXT, SYMBOL_SERMO_CLOSE] {
+        assert!(host.calls.iter().any(|c| c == sym), "missing {sym}");
+    }
+}
+
+#[test]
+fn wave11c_channel_materialize_recovery_b8_array_option_and_physical_handler() {
+    use radix_abi::{
+        SYMBOL_ARENA_ALLOC, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH,
+        SYMBOL_SERMO_FAILED, SYMBOL_SERMO_INTEGER_STATUS, SYMBOL_SERMO_MATERIALIZE_BYTES,
+        SYMBOL_SERMO_MATERIALIZE_INTEGER, SYMBOL_SERMO_MATERIALIZE_VALOR,
+        SYMBOL_SERMO_OPEN_HANDLER, SYMBOL_SERMO_SET_HANDLER_REPLY, SYMBOL_VALOR_GET_I64_OR,
+        SYMBOL_VALOR_IS, SYMBOL_VALOR_NIHIL,
+    };
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sermo_def = DefId(960);
+    let sermo_ty = MirType::semantic(types.intern(Type::Struct(sermo_def)));
+    let int_id = types.primitive(Primitive::Int);
+    let b8_id = types.intern(Type::Bits(radix_types::BitsWidth::B8));
+    let opt_int_id = types.intern(Type::Option(int_id));
+    let list_b8_id = types.intern(Type::Array(b8_id));
+    let int_ty = MirType::semantic(int_id);
+    let opt_int_ty = MirType::semantic(opt_int_id);
+    let list_b8_ty = MirType::semantic(list_b8_id);
+    let route_opt = interner.intern("m:opt");
+
+    let mk_conv = |src: MirType, dst: MirType, rec: Option<MirOperand>| {
+        MirIntrinsic::Convert(radix_mir::MirConversion {
+            source_ty: src,
+            target_ty: dst,
+            flavor: radix_mir::MirConversionFlavor::Runtime,
+            recovery: rec,
+            recovery_block: None,
+            params: vec![],
+            struct_defaults: vec![],
+            store: None,
+        })
+    };
+    let stmt = |kind| MirStatement { kind, span: span() };
+
+    // fn 0: recovered int materialize `ch ↦ int ⊥ (-1)`
+    let int_rec_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: Some(interner.intern("mat_int_rec")),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: sermo_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(1, int_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(place(1)),
+                call: MirRuntimeCall {
+                    intrinsic: mk_conv(
+                        sermo_ty,
+                        int_ty,
+                        Some(MirOperand::Constant(MirConstant::Int(-1))),
+                    ),
+                    args: vec![MirOperand::Place(place(0))],
+                    return_ty: int_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(1)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    // fn 1: `ch ↦ list<b8>` (RuntimeArray(b8) unpacked from sermo_materialize_bytes)
+    let b8_fn = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: Some(interner.intern("mat_b8")),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: sermo_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(1, list_b8_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(place(1)),
+                call: MirRuntimeCall {
+                    intrinsic: mk_conv(sermo_ty, list_b8_ty, None),
+                    args: vec![MirOperand::Place(place(0))],
+                    return_ty: list_b8_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(1)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: list_b8_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    // fn 2: `ch ↦ Option<int>`
+    let opt_fn = MirFunction {
+        id: MirFunctionId(2),
+        source: Some(DefId(961)),
+        name: Some(interner.intern("mat_opt")),
+        params: vec![],
+        locals: vec![local(0, opt_int_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::Assign {
+                place: place(0),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil)),
+                    ty: opt_int_ty,
+                    span: span(),
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(0)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: opt_int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    // fn 3: caller opening physical-returning handler `m:opt` and materializing Option<int>
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let opt_mat_fn = MirFunction {
+        id: MirFunctionId(3),
+        source: None,
+        name: Some(interner.intern("call_opt")),
+        params: vec![],
+        locals: vec![local(0, sermo_ty), local(1, opt_int_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(0)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelOpen,
+                        args: vec![MirOperand::Constant(MirConstant::String(route_opt))],
+                        return_ty: sermo_ty,
+                    },
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(1)),
+                    call: MirRuntimeCall {
+                        intrinsic: mk_conv(sermo_ty, opt_int_ty, None),
+                        args: vec![MirOperand::Place(place(0))],
+                        return_ty: opt_int_ty,
+                    },
+                }),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.sermo_def = Some(sermo_def);
+    ctx.ad_routes.insert("m:opt".to_owned(), DefId(961));
+    let validated = ValidatedMir::new(
+        MirProgram {
+            functions: vec![int_rec_fn, b8_fn, opt_fn, opt_mat_fn],
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+    let lir = lower_program_with_config(&validated, LowerConfig::canonical()).expect("lower");
+    let encoded = radix_lir::sexp::encode(&lir).to_string_pretty();
+    let decoded = radix_lir::sexp::decode(&encoded).expect("decode LIR");
+    let checked = radix_lir::validate(&decoded).expect("decoded LIR validates");
+
+    struct ExtraHost {
+        failed: i8,
+        int_status: i32,
+        int_val: i64,
+        bytes_ptr: u64,
+        pushed: Vec<u8>,
+        val_is_nil: i8,
+        saw_set_reply: bool,
+        saw_get_i64: bool,
+    }
+    impl RuntimeHost for ExtraHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            match import.name.as_str() {
+                SYMBOL_SERMO_OPEN_HANDLER => Ok(Some(Scalar::Ptr(0x10))),
+                SYMBOL_SERMO_MATERIALIZE_INTEGER => Ok(Some(Scalar::I64(self.int_val))),
+                SYMBOL_SERMO_FAILED => Ok(Some(Scalar::I8(self.failed))),
+                SYMBOL_SERMO_INTEGER_STATUS => Ok(Some(Scalar::I32(self.int_status))),
+                SYMBOL_SERMO_MATERIALIZE_BYTES => {
+                    if self.bytes_ptr == 0 {
+                        let p = mem.alloc_bytes(16, 8);
+                        mem.write(p, &3i64.to_le_bytes()).unwrap();
+                        mem.write(p + 8, &[0x41, 0x42, 0x43]).unwrap();
+                        self.bytes_ptr = p;
+                    }
+                    Ok(Some(Scalar::Ptr(self.bytes_ptr)))
+                }
+                SYMBOL_ARRAY_NEW => Ok(Some(Scalar::Ptr(0x200))),
+                SYMBOL_ARRAY_LENGTH => Ok(Some(Scalar::I64(self.pushed.len() as i64))),
+                SYMBOL_ARRAY_PUSH => {
+                    let Scalar::I64(b) = args[2] else {
+                        panic!("expected i64 byte");
+                    };
+                    self.pushed.push(b as u8);
+                    Ok(Some(args[1]))
+                }
+                SYMBOL_ARENA_ALLOC => {
+                    let Scalar::I64(sz) = args[1] else {
+                        panic!("arena_alloc size");
+                    };
+                    let Scalar::I64(al) = args[2] else {
+                        panic!("arena_alloc align");
+                    };
+                    let p =
+                        mem.alloc_bytes(usize::try_from(sz).unwrap(), usize::try_from(al).unwrap());
+                    Ok(Some(Scalar::Ptr(p)))
+                }
+                SYMBOL_VALOR_NIHIL => Ok(Some(Scalar::Ptr(0x300))),
+                SYMBOL_SERMO_SET_HANDLER_REPLY => {
+                    self.saw_set_reply = true;
+                    Ok(None)
+                }
+                SYMBOL_SERMO_MATERIALIZE_VALOR => Ok(Some(Scalar::Ptr(0x300))),
+                SYMBOL_VALOR_IS => Ok(Some(Scalar::I8(self.val_is_nil))),
+                SYMBOL_VALOR_GET_I64_OR => {
+                    self.saw_get_i64 = true;
+                    Ok(Some(Scalar::I64(7)))
+                }
+                other => panic!("unexpected import {other}"),
+            }
+        }
+    }
+
+    let mut host = ExtraHost {
+        failed: 1,
+        int_status: 0,
+        int_val: 42,
+        bytes_ptr: 0,
+        pushed: vec![],
+        val_is_nil: 1,
+        saw_set_reply: false,
+        saw_get_i64: false,
+    };
+    // 1. Failed handler recovers to -1.
+    assert_eq!(
+        run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::Ptr(0x10)],
+            &mut host
+        )
+        .expect("oracle run"),
+        Outcome::Returned(vec![Scalar::I64(-1)])
+    );
+    // 2. Succeeded handler returns 42.
+    host.failed = 0;
+    assert_eq!(
+        run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::Ptr(0x10)],
+            &mut host
+        )
+        .expect("oracle run"),
+        Outcome::Returned(vec![Scalar::I64(42)])
+    );
+    // 3. Nonzero integer status with `⊥ (-1)` recovers instead of trapping.
+    host.int_status = 2;
+    assert_eq!(
+        run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::Ptr(0x10)],
+            &mut host
+        )
+        .expect("oracle run"),
+        Outcome::Returned(vec![Scalar::I64(-1)])
+    );
+    // 4. `ch ↦ list<b8>` unpacks `[len: i64, 0x41, 0x42, 0x43]` into runtime array.
+    assert_eq!(
+        run(
+            &checked,
+            FuncId(1),
+            &[Scalar::Ptr(0), Scalar::Ptr(0x10)],
+            &mut host
+        )
+        .expect("oracle run"),
+        Outcome::Returned(vec![Scalar::Ptr(0x200)])
+    );
+    assert_eq!(host.pushed, vec![0x41, 0x42, 0x43]);
+    // 5. Physical-returning `@answer` handler boxes reply and `ch ↦ Option<int>` decodes nil & some.
+    assert_eq!(
+        run(&checked, FuncId(3), &[Scalar::Ptr(0)], &mut host).expect("oracle run nil"),
+        Outcome::Returned(vec![])
+    );
+    assert!(host.saw_set_reply, "physical handler reply must be stored");
+    assert!(!host.saw_get_i64, "nil option must not decode payload");
+    host.val_is_nil = 0;
+    assert_eq!(
+        run(&checked, FuncId(3), &[Scalar::Ptr(0)], &mut host).expect("oracle run some"),
+        Outcome::Returned(vec![])
+    );
+    assert!(host.saw_get_i64, "some option must decode i64 payload");
+}
