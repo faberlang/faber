@@ -3426,6 +3426,267 @@ def test_radix_traps_wide():
     print(r.stdout.strip())
 
 
+def test_display_valor():
+    """Verify anonymous record display, bool map/set keys, valor/Genus round-trips, enum optionals, and mori exit codes."""
+    script = WASM_DIR / "tests" / "display_valor_test.mjs"
+    env = os.environ.copy()
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"display/valor test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_bulk_bits_and_generics():
+    """Verify bulk bits/numeric/float list conversions and uncalled generic skipping vs called generic refusal."""
+    script = WASM_DIR / "tests" / "bulk_bits_and_generics_test.mjs"
+    env = os.environ.copy()
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"bulk bits and generics test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_wave5_generics_copy_conv_wrapping():
+    """Regression tests for handle-erased generics, wider list conversions, and signed wrapping<i64>."""
+    parity_cases = [
+        (
+            "generic_complex",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+fn add_complex<T>(complex<T> a, complex<T> b) → complex<T> {
+    return a + b
+}
+fn conj_param<size E, size M>(complex<float[E, M]> z) → complex<float[E, M]> {
+    return z.conj()
+}
+main {
+    let cf32 r32 ← add_complex<f32>(cf32 { re ← 1.0, im ← 2.0 }, cf32 { re ← 3.0, im ← -1.0 })
+    let cf64 r64 ← add_complex<f64>(cf64 { re ← 2.5, im ← 0.5 }, cf64 { re ← -0.5, im ← 1.5 })
+    let complex<float[4, 3]> rp ← conj_param<size 4, size 3>(complex<float[4, 3]> { re ← 1.5, im ← 2.0 })
+    console.out ⇇ "§\\n"(r32)
+    console.out ⇇ "§\\n"(r64)
+    console.out ⇇ "§\\n"(rp)
+}
+""",
+            "4.0 + 1.0i\n2.0 + 2.0i\n1.5 - 2.0i\n",
+        ),
+        (
+            "plain_list_wider",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    mut list<i32> t ← [1, 2, 3]
+    mut list<i32> b ← t
+    let list<i64> o ← b ↦ list<i64>
+    console.out ⇇ "§\\n"(o)
+}
+""",
+            "[1, 2, 3]\n",
+        ),
+        (
+            "copy_list_wider",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let list<i32> t ← [1, 2, 3]
+    mut list<i32> b ← copy t
+    let list<i64> o ← b ↦ list<i64>
+    console.out ⇇ "§\\n"(o)
+}
+""",
+            "[1, 2, 3]\n",
+        ),
+        (
+            "wrapping_i64_dec",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+class Cell {
+    mut wrapping<i64> mw
+}
+main {
+    mut Cell p ← Cell { mw = -9223372036854775808 }
+    p.mw ↓
+    console.out ⇇ "§\\n"(p.mw)
+}
+""",
+            "9223372036854775807\n",
+        ),
+        (
+            "wrapping_i64_inc",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+class Cell {
+    mut wrapping<i64> mw
+}
+main {
+    mut Cell p ← Cell { mw = 9223372036854775807 }
+    p.mw ↑
+    console.out ⇇ "§\\n"(p.mw)
+}
+""",
+            "-9223372036854775808\n",
+        ),
+    ]
+    emit_only_cases = [
+        (
+            "generic_bounded_queue_stack",
+            """+++ toml
+locale = "la"
++++ faber
+functio peek_bounded_queue<T>(queue<T, [4]> q) → numerus {
+    redde 0
+}
+functio peek_bounded_stack<T>(stack<T, [4]> s) → numerus {
+    redde 0
+}
+functio caller(queue<numerus, [4]> bq, stack<numerus, [4]> bs) → numerus {
+    redde peek_bounded_queue(bq) + peek_bounded_stack(bs)
+}
+""",
+        ),
+        (
+            "generic_ledger",
+            """+++ toml
+locale = "la"
++++ faber
+functio peek_ledger<T>(tabulae<textus, T> m) → numerus {
+    redde 0
+}
+functio caller(tabulae<textus, numerus> m) → numerus {
+    redde peek_ledger(m)
+}
+""",
+        ),
+        (
+            "generic_queue_stack",
+            """+++ toml
+locale = "la"
++++ faber
+functio peek_lista<T>(lista<T> xs) → numerus {
+    redde 0
+}
+functio peek_queue<T>(queue<T> q) → numerus {
+    redde 0
+}
+functio peek_stack<T>(stack<T> s) → numerus {
+    redde 0
+}
+functio caller(lista<numerus> l, queue<numerus> q, stack<numerus> s) → numerus {
+    redde peek_lista(l) + peek_queue(q) + peek_stack(s)
+}
+""",
+        ),
+        (
+            "generic_heap_alias",
+            """+++ toml
+locale = "en"
++++ faber
+type Priority<T, size N> = heap<T, size N, via desc>
+fn preserve<T, size N>(heap<T, size N, via desc> value) → heap<T, size N, via desc> {
+    return value
+}
+fn concrete(Priority<int, size 4> value) → heap<int, size 4, via desc> {
+    return preserve(value)
+}
+fn canonical(heap<int, size 4> value) → heap<int, size 4, via asc> {
+    return value
+}
+fn alias_ops(mut Priority<int, size 4> h) → int ∪ none ⇥ string {
+    h.push(3)
+    h ⇇ 4
+    return h.peek()
+}
+""",
+        ),
+        (
+            "generic_size_default_unify_queue_stack",
+            """+++ toml
+locale = "la"
++++ faber
+functio peek_lista<T>(lista<T> q) → numerus {
+    redde 0
+}
+functio peek_queue<T>(queue<T> q) → numerus {
+    redde 0
+}
+functio peek_stack<T>(stack<T> s) → numerus {
+    redde 0
+}
+functio peek_bounded_queue<T>(queue<T, [4]> q) → numerus {
+    redde 0
+}
+functio peek_bounded_stack<T>(stack<T, [4]> s) → numerus {
+    redde 0
+}
+functio caller(lista<numerus> l, queue<numerus> q, stack<numerus> s, queue<numerus, [4]> bq, stack<numerus, [4]> bs) → numerus {
+    sit numerus a ← peek_lista<numerus>(l)
+    sit numerus b ← peek_queue<numerus>(q)
+    sit numerus c ← peek_stack<numerus>(s)
+    sit numerus d ← peek_bounded_queue<numerus>(bq)
+    sit numerus e ← peek_bounded_stack<numerus>(bs)
+    redde a + b + c + d + e
+}
+""",
+        ),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        for label, src, expected in parity_cases:
+            fab = tmp_dir / f"{label}.fab"
+            fab.write_text(src, encoding="utf-8")
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            assert em.returncode == 0, f"emit failed for {label}: {em.stderr.decode()}"
+            wasm_path = tmp_dir / f"{label}.wasm"
+            wasm_path.write_bytes(em.stdout)
+            for host_mjs in [RUNTIME_DIR / "host.mjs", RUNTIME_DIR / "browser.mjs"]:
+                out = run_node_wasm(host_mjs, wasm_path)
+                assert out == expected, f"{label} ({host_mjs.name}) mismatch: {out!r} != {expected!r}"
+        for label, src in emit_only_cases:
+            fab = tmp_dir / f"{label}.fab"
+            fab.write_text(src, encoding="utf-8")
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            assert em.returncode == 0, f"emit failed for {label}: {em.stderr.decode()}"
+            wasm_path = tmp_dir / f"{label}.wasm"
+            wasm_path.write_bytes(em.stdout)
+            r = subprocess.run(
+                [NODE, "--input-type=module", "-e", f'import fs from "node:fs"; new WebAssembly.Module(fs.readFileSync({json.dumps(str(wasm_path))}));'],
+                capture_output=True,
+                text=True,
+            )
+            assert r.returncode == 0, f"wasm validation failed for {label}: {r.stderr}"
+    print(f"[PASS] wave5 handle-erased generics, wider list convs, and wrapping<i64> ({len(parity_cases)} parity + {len(emit_only_cases)} emit-only)")
+
+
 def test_wave4_traps_coalesce_convassign_loops():
     """Regression tests for lazy coalesce, !/? chains, conversion-assign, store/shift traps, inc-dec policy, stepped ranges, wide extrema/reductions, and checked list conversions."""
     cases = [
@@ -3908,8 +4169,11 @@ if __name__ == "__main__":
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_host_diagnostics()
+    test_display_valor()
+    test_bulk_bits_and_generics()
     test_radix_traps_wide()
     test_wave4_traps_coalesce_convassign_loops()
+    test_wave5_generics_copy_conv_wrapping()
     test_call_answer_routes()
     test_console_io()
     test_pair_elision()

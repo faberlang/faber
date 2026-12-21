@@ -215,6 +215,31 @@ fn sized_float_kind(
 }
 
 @ public
+fn modular_word_spec(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → list<int> {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "modular-word" or hir.kid_count(htree, nid) ≺ 2 then return [0, 0]
+
+    switch hir.atom_text(htree, hir.kid_at(htree, nid, 1)) {
+        case "i8" { return [8, 0] }
+        case "i16" { return [16, 0] }
+        case "i32" { return [32, 0] }
+        case "i64" { return [64, 0] }
+        case "b8", "u8" { return [8, 1] }
+        case "u16" { return [16, 1] }
+        case "u32" { return [32, 1] }
+        case "u64" { return [64, 1] }
+        default { return [0, 0] }
+    }
+}
+
+@ public
 fn word_width(
     sexp.Tree htree,
     list<int> type_nodes,
@@ -312,7 +337,11 @@ fn compute_type_kind(
         if ss[0] ≻ 0 then return "int"
     }
 
-    if head ≡ "modular-word" and word_width(htree, type_nodes, mut resolved_types, ty_id) ≻ 0 then return "int"
+    if head ≡ "modular-word" {
+        let list<int> ms ← modular_word_spec(htree, type_nodes, mut resolved_types, ty_id)
+
+        if ms[0] ≻ 0 then return "int"
+    }
 
     if head ≡ "ref" and kn ≽ 3 {
         let string rmode ← hir.atom_text(htree, hir.kid_at(htree, nid, 1))
@@ -579,7 +608,7 @@ fn int_target_width_sign(
 
     if head ≡ "saturating-word" then return saturating_word_spec(htree, type_nodes, mut resolved_types, target_ty)
 
-    if head ≡ "modular-word" then return [word_width(htree, type_nodes, mut resolved_types, target_ty), 1]
+    if head ≡ "modular-word" then return modular_word_spec(htree, type_nodes, mut resolved_types, target_ty)
 
     if head ≡ "sized-numeric" and hir.kid_count(htree, nid) ≽ 3 {
         switch hir.atom_text(htree, hir.kid_at(htree, nid, 2)) {
