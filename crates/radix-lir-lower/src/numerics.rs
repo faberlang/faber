@@ -2835,35 +2835,44 @@ impl FnLowerer<'_> {
         Ok(true)
     }
 
-    /// Branchless count-leading-zeros on `Ty::I64` (returns `64` for `0`).
-    fn emit_clz64(&mut self, insts: &mut Vec<Inst>, val: ValId) -> ValId {
-        let zero = self.emit_const(insts, Constant::I64(0));
+    /// Branchless count-leading-zeros on `Ty::I64` or `Ty::I128` (returns bit width for `0`).
+    fn emit_clz(&mut self, insts: &mut Vec<Inst>, val: ValId, ty: Ty) -> ValId {
+        let zero = self.emit_const(insts, crate::emit::encode_constant(ty, 0));
         let mut x = val;
         let mut n = zero;
-        for step in [32_i64, 16, 8, 4, 2, 1] {
-            let shift = self.emit_const(insts, Constant::I64(step));
-            let hi = self.emit_bit(insts, BitOp::LShr, Ty::I64, x, shift);
+        let steps: &[i128] = if ty == Ty::I128 {
+            &[64, 32, 16, 8, 4, 2, 1]
+        } else {
+            &[32, 16, 8, 4, 2, 1]
+        };
+        for &step in steps {
+            let shift = self.emit_const(insts, crate::emit::encode_constant(ty, step));
+            let hi = self.emit_bit(insts, BitOp::LShr, ty, x, shift);
             let hi_is_zero = self.emit_cmp(insts, CmpOp::Eq, hi, zero);
-            let shifted_x = self.emit_bit(insts, BitOp::Shl, Ty::I64, x, shift);
-            x = self.emit_select(insts, Ty::I64, hi_is_zero, shifted_x, x);
+            let shifted_x = self.emit_bit(insts, BitOp::Shl, ty, x, shift);
+            x = self.emit_select(insts, ty, hi_is_zero, shifted_x, x);
             let n_plus = self.emit_tagged(
                 insts,
-                Ty::I64,
+                ty,
                 Op::IntBin {
                     op: IntBinOp::Add,
                     lhs: n,
                     rhs: shift,
                 },
             );
-            n = self.emit_select(insts, Ty::I64, hi_is_zero, n_plus, n);
+            n = self.emit_select(insts, ty, hi_is_zero, n_plus, n);
         }
         let is_zero = self.emit_cmp(insts, CmpOp::Eq, val, zero);
-        let sixty_four = self.emit_const(insts, Constant::I64(64));
-        self.emit_select(insts, Ty::I64, is_zero, sixty_four, n)
+        let width = self.emit_const(
+            insts,
+            crate::emit::encode_constant(ty, if ty == Ty::I128 { 128 } else { 64 }),
+        );
+        self.emit_select(insts, ty, is_zero, width, n)
     }
 
-    /// Convert an integer to `f64` with round-to-odd conditioning so a downstream
-    /// rounding to `mant_bits <= 50` never double-rounds (ties-to-even for `mant_bits == 51`).
+    /// Convert an integer (`<= 64`-bit or `128`-bit) to `f64` with round-to-odd conditioning
+    /// so a downstream rounding to `mant_bits <= 50` never double-rounds (ties-to-even for
+    /// `mant_bits == 51`).
     fn convert_int_exact_for_narrow_float(
         &mut self,
         insts: &mut Vec<Inst>,
@@ -2872,12 +2881,17 @@ impl FnLowerer<'_> {
         mant_bits: u8,
     ) -> ValId {
         let unsigned = src_info.is_unsigned();
-        if src_info.ty == Ty::I128 || mant_bits >= 52 {
-            let value = if src_info.ty == Ty::I128 {
-                src
-            } else {
-                self.fit_extend(insts, src, src_info, Ty::I64)
-            };
+        let work_ty = if src_info.ty == Ty::I128 {
+            Ty::I128
+        } else {
+            Ty::I64
+        };
+        let value = if src_info.ty == work_ty {
+            src
+        } else {
+            self.fit_extend(insts, src, src_info, work_ty)
+        };
+        if mant_bits >= 52 {
             let op = if unsigned {
                 ConvertOp::UIntToFloat
             } else {
@@ -2885,8 +2899,7 @@ impl FnLowerer<'_> {
             };
             return self.emit_convert(insts, op, value, Ty::F64);
         }
-        let value = self.fit_extend(insts, src, src_info, Ty::I64);
-        let zero = self.emit_const(insts, Constant::I64(0));
+        let zero = self.emit_const(insts, crate::emit::encode_constant(work_ty, 0));
         let (neg, mag) = if unsigned {
             let f = self.emit_const(insts, Constant::I8(0));
             (f, value)
@@ -2894,67 +2907,77 @@ impl FnLowerer<'_> {
             let neg = self.emit_cmp(insts, CmpOp::SLt, value, zero);
             let negated = self.emit_tagged(
                 insts,
-                Ty::I64,
+                work_ty,
                 Op::IntBin {
                     op: IntBinOp::Sub,
                     lhs: zero,
                     rhs: value,
                 },
             );
-            let mag = self.emit_select(insts, Ty::I64, neg, negated, value);
+            let mag = self.emit_select(insts, work_ty, neg, negated, value);
             (neg, mag)
         };
-        let lz = self.emit_clz64(insts, mag);
-        let cond_bits = if mant_bits == 51 { 12_i64 } else { 11_i64 };
-        let limit = self.emit_const(insts, Constant::I64(cond_bits));
+        let lz = self.emit_clz(insts, mag, work_ty);
+        let (cond_bits, carry_val) = if work_ty == Ty::I128 {
+            (
+                if mant_bits == 51 { 76_i128 } else { 75_i128 },
+                340_282_366_920_938_463_463_374_607_431_768_211_456.0_f64,
+            )
+        } else {
+            (
+                if mant_bits == 51 { 12_i128 } else { 11_i128 },
+                18_446_744_073_709_551_616.0_f64,
+            )
+        };
+        let limit = self.emit_const(insts, crate::emit::encode_constant(work_ty, cond_bits));
         let needs_cond = self.emit_cmp(insts, CmpOp::ULt, lz, limit);
         let raw_shift = self.emit_tagged(
             insts,
-            Ty::I64,
+            work_ty,
             Op::IntBin {
                 op: IntBinOp::Sub,
                 lhs: limit,
                 rhs: lz,
             },
         );
-        let shift = self.emit_select(insts, Ty::I64, needs_cond, raw_shift, zero);
-        let one = self.emit_const(insts, Constant::I64(1));
-        let bit_at_shift = self.emit_bit(insts, BitOp::Shl, Ty::I64, one, shift);
-        let neg_one = self.emit_const(insts, Constant::I64(-1));
+        let shift = self.emit_select(insts, work_ty, needs_cond, raw_shift, zero);
+        let one = self.emit_const(insts, crate::emit::encode_constant(work_ty, 1));
+        let bit_at_shift = self.emit_bit(insts, BitOp::Shl, work_ty, one, shift);
+        let neg_one = self.emit_const(insts, crate::emit::encode_constant(work_ty, -1));
         let low_mask = self.emit_tagged(
             insts,
-            Ty::I64,
+            work_ty,
             Op::IntBin {
                 op: IntBinOp::Add,
                 lhs: bit_at_shift,
                 rhs: neg_one,
             },
         );
-        let low_bits = self.emit_bit(insts, BitOp::And, Ty::I64, mag, low_mask);
-        let high_mask = self.emit_bit(insts, BitOp::Xor, Ty::I64, low_mask, neg_one);
-        let cleared = self.emit_bit(insts, BitOp::And, Ty::I64, mag, high_mask);
+        let low_bits = self.emit_bit(insts, BitOp::And, work_ty, mag, low_mask);
+        let high_mask = self.emit_bit(insts, BitOp::Xor, work_ty, low_mask, neg_one);
+        let cleared = self.emit_bit(insts, BitOp::And, work_ty, mag, high_mask);
         let conditioned = if mant_bits == 51 {
             let raw_shift_m1 = self.emit_tagged(
                 insts,
-                Ty::I64,
+                work_ty,
                 Op::IntBin {
                     op: IntBinOp::Add,
                     lhs: shift,
                     rhs: neg_one,
                 },
             );
-            let shift_m1 = self.emit_select(insts, Ty::I64, needs_cond, raw_shift_m1, zero);
-            let half = self.emit_bit(insts, BitOp::Shl, Ty::I64, one, shift_m1);
+            let shift_m1 = self.emit_select(insts, work_ty, needs_cond, raw_shift_m1, zero);
+            let half = self.emit_bit(insts, BitOp::Shl, work_ty, one, shift_m1);
             let gt_half = self.emit_cmp(insts, CmpOp::UGt, low_bits, half);
             let eq_half = self.emit_cmp(insts, CmpOp::Eq, low_bits, half);
-            let lsb_bit = self.emit_bit(insts, BitOp::And, Ty::I64, mag, bit_at_shift);
+            let lsb_bit = self.emit_bit(insts, BitOp::And, work_ty, mag, bit_at_shift);
             let lsb_odd = self.emit_cmp(insts, CmpOp::Ne, lsb_bit, zero);
             let tie_up = self.emit_bit(insts, BitOp::And, Ty::I8, eq_half, lsb_odd);
             let round_up = self.emit_bit(insts, BitOp::Or, Ty::I8, gt_half, tie_up);
-            let inc = self.emit_select(insts, Ty::I64, round_up, bit_at_shift, zero);
+            let inc = self.emit_select(insts, work_ty, round_up, bit_at_shift, zero);
             self.emit_tagged(
                 insts,
-                Ty::I64,
+                work_ty,
                 Op::IntBin {
                     op: IntBinOp::Add,
                     lhs: cleared,
@@ -2963,16 +2986,16 @@ impl FnLowerer<'_> {
             )
         } else {
             let has_low = self.emit_cmp(insts, CmpOp::Ne, low_bits, zero);
-            let sticky = self.emit_select(insts, Ty::I64, has_low, bit_at_shift, zero);
-            self.emit_bit(insts, BitOp::Or, Ty::I64, cleared, sticky)
+            let sticky = self.emit_select(insts, work_ty, has_low, bit_at_shift, zero);
+            self.emit_bit(insts, BitOp::Or, work_ty, cleared, sticky)
         };
-        let final_mag = self.emit_select(insts, Ty::I64, needs_cond, conditioned, mag);
+        let final_mag = self.emit_select(insts, work_ty, needs_cond, conditioned, mag);
         let f_mag = self.emit_convert(insts, ConvertOp::UIntToFloat, final_mag, Ty::F64);
         let f_mag = if mant_bits == 51 {
             let wrapped = self.emit_cmp(insts, CmpOp::Eq, final_mag, zero);
             let carry_out = self.emit_bit(insts, BitOp::And, Ty::I8, needs_cond, wrapped);
-            let two_64 = self.emit_const(insts, Constant::F64(18_446_744_073_709_551_616.0));
-            self.emit_select(insts, Ty::F64, carry_out, two_64, f_mag)
+            let carry = self.emit_const(insts, Constant::F64(carry_val));
+            self.emit_select(insts, Ty::F64, carry_out, carry, f_mag)
         } else {
             f_mag
         };
