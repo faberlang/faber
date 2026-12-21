@@ -289,6 +289,130 @@ if (fs.existsSync(EMITTER_BIN) && fs.existsSync(FABER_BIN)) {
     runCase("behavior/entry-exit/computed-call-status-over-integer-carrier/main.fab", [], 70, "before\n", "main exit code outside 0..255");
     runCase("reference/conversio/bits/endian-recovery-scope.fab", [], 0, "9\n42\n9\ncaught-inline\ncaught\n");
     runCase("behavior/bounded-value/optional-record-genus-conversion-independence/main.fab", [], 0, "1\n2\n3\n2\n1\n2\ntrue\ntrue\ntrue\ntrue\n");
+
+    // Optional integer CLI bindings (int ∪ none) must read via cli_get_i64, not cli_get_ptr.
+    const optIntDir = path.join(tmp, "opt_int_cli");
+    fs.mkdirSync(optIntDir, { recursive: true });
+    const optIntFab = path.join(optIntDir, "main.fab");
+    fs.writeFileSync(
+      optIntFab,
+      [
+        "+++ toml",
+        'locale = "en"',
+        "",
+        "+++ faber",
+        'import from "norma:console"',
+        "",
+        '@ cli { name = "tool" }',
+        '@ option { binding = limit, long = "limit", type = int }',
+        "@ operand { type = int, binding = count }",
+        "main args args {",
+        '    console.out ⇇ "§\\n"(args.limit coalesce -99)',
+        '    console.out ⇇ "§\\n"(args.count)',
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const optIntOutDir = path.join(tmp, "opt_int_cli_out");
+    const optIntBuild = spawnSync(FABER_BIN, ["build", "-t", "wasm", "--out-dir", optIntOutDir, optIntFab], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(optIntBuild.status, 0, `build failed for opt_int_cli: ${optIntBuild.stderr}`);
+    const optIntWasm = fs.readdirSync(optIntOutDir).find((f) => f.endsWith(".wasm"));
+    assert.ok(optIntWasm, "no .wasm output for opt_int_cli");
+    const optIntPresent = spawnSync(process.execPath, [HOST_MJS, path.join(optIntOutDir, optIntWasm), "--limit", "42", "7"], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(optIntPresent.status, 0, optIntPresent.stderr);
+    assert.equal(optIntPresent.stdout, "42\n7\n");
+    const optIntAbsent = spawnSync(process.execPath, [HOST_MJS, path.join(optIntOutDir, optIntWasm), "7"], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(optIntAbsent.status, 0, optIntAbsent.stderr);
+    assert.equal(optIntAbsent.stdout, "-99\n7\n");
+
+    // Optional integer @ operand with default must also read via cli_get_i64.
+    const optIntOpFab = path.join(optIntDir, "op_main.fab");
+    fs.writeFileSync(
+      optIntOpFab,
+      [
+        "+++ toml",
+        'locale = "en"',
+        "",
+        "+++ faber",
+        'import from "norma:console"',
+        "",
+        '@ cli { name = "tool" }',
+        "@ operand { type = int, binding = count, coalesce = 12 }",
+        "main args args {",
+        '    console.out ⇇ "§\\n"(args.count)',
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const optIntOpOutDir = path.join(tmp, "opt_int_op_out");
+    const optIntOpBuild = spawnSync(FABER_BIN, ["build", "-t", "wasm", "--out-dir", optIntOpOutDir, optIntOpFab], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(optIntOpBuild.status, 0, `build failed for opt_int_op: ${optIntOpBuild.stderr}`);
+    const optIntOpWasm = fs.readdirSync(optIntOpOutDir).find((f) => f.endsWith(".wasm"));
+    assert.ok(optIntOpWasm, "no .wasm output for opt_int_op");
+    const optIntOpDef = spawnSync(process.execPath, [HOST_MJS, path.join(optIntOpOutDir, optIntOpWasm)], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(optIntOpDef.status, 0, optIntOpDef.stderr);
+    assert.equal(optIntOpDef.stdout, "12\n");
+    const optIntOpGiven = spawnSync(process.execPath, [HOST_MJS, path.join(optIntOpOutDir, optIntOpWasm), "99"], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(optIntOpGiven.status, 0, optIntOpGiven.stderr);
+    assert.equal(optIntOpGiven.stdout, "99\n");
+
+    // Optional integer @ option (explicit `int ∪ none`) tested for absent `none` formatting and present value.
+    const optIntNoneFab = path.join(optIntDir, "none_main.fab");
+    fs.writeFileSync(
+      optIntNoneFab,
+      [
+        "+++ toml",
+        'locale = "en"',
+        "",
+        "+++ faber",
+        'import from "norma:console"',
+        "",
+        '@ cli { name = "tool" }',
+        '@ option { binding = limit, long = "limit", type = int }',
+        "main args args {",
+        '    console.out ⇇ "§\\n"(args.limit)',
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const optIntNoneOutDir = path.join(tmp, "opt_int_none_out");
+    const optIntNoneBuild = spawnSync(FABER_BIN, ["build", "-t", "wasm", "--out-dir", optIntNoneOutDir, optIntNoneFab], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(optIntNoneBuild.status, 0, `build failed for opt_int_none: ${optIntNoneBuild.stderr}`);
+    const optIntNoneWasm = fs.readdirSync(optIntNoneOutDir).find((f) => f.endsWith(".wasm"));
+    assert.ok(optIntNoneWasm, "no .wasm output for opt_int_none");
+    const optIntNoneRes = spawnSync(process.execPath, [HOST_MJS, path.join(optIntNoneOutDir, optIntNoneWasm)], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(optIntNoneRes.status, 0, optIntNoneRes.stderr);
+    assert.equal(optIntNoneRes.stdout, "none\n");
+    const optIntValRes = spawnSync(process.execPath, [HOST_MJS, path.join(optIntNoneOutDir, optIntNoneWasm), "--limit", "42"], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(optIntValRes.status, 0, optIntValRes.stderr);
+    assert.equal(optIntValRes.stdout, "42\n");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

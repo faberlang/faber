@@ -33,6 +33,7 @@ import from "./units" let ug
 
 @ public
 class CliCmdTarget {
+    let int spec_idx
     let int target_uid
     let int fn_decl_idx
     let int args_ty_id
@@ -352,12 +353,15 @@ fn collect_cli_commands(mut eg.GraphBuilder gb) → list<CliCmdTarget> {
     if ks.length() ≺ 11 then return out
 
     let list<int> cks ← hir.kids_or_empty(htree, ks[10])
+    mut int spec_idx ← 0
 
     for range 1 ‥ cks.length() let i {
         let list<int> cmd ← hir.kids_or_empty(htree, cks[i])
 
         if cmd.length() ≺ 10 then continue
 
+        let int cur_spec_idx ← spec_idx
+        spec_idx ← spec_idx + 1
         let int target_uid ← resolve_command_unit(htree, gb.units, cmd[2])
 
         if target_uid ≺ 0 then continue
@@ -383,6 +387,7 @@ fn collect_cli_commands(mut eg.GraphBuilder gb) → list<CliCmdTarget> {
         let list<int> args_info ← ensure_cmd_args_param(mut gb, target_uid, fn_def_id, payload_node)
         let int fi ← gb.find_fn_key(target_uid, fn_def_id, "")
         out.append(CliCmdTarget {
+            spec_idx ← cur_spec_idx,
             target_uid ← target_uid,
             fn_decl_idx ← fi,
             args_ty_id ← args_info[0],
@@ -406,6 +411,7 @@ fn emit_cli_struct_ctor(
     let ug.UnitInfo u ← units[target_uid]
     let sexp.Tree t ← trees[u.tree_idx]
     mut list<int> rtypes ← copy u.resolved_types
+    mut list<string> tkinds ← copy u.type_kinds
     let int sdef ← et.struct_def_of_type(t, u.type_nodes, mut rtypes, args_ty_id)
     let int sidx ← ea.resolve_struct_idx(mod, units, target_uid, sdef)
 
@@ -423,13 +429,15 @@ fn emit_cli_struct_ctor(
         let int opt_code ← sm.field_opt_codes[i]
 
         if opt_code ≻ 0 {
+            let string ek ← ea.option_elem_kind_in(t, u.type_nodes, mut rtypes, mut tkinds, sm.field_ty_ids[i])
+            let int elem_wty ← et.wasm_val_type_of_kind(ek)
             es.emit_text_const(mut st, mut mod, fname)
             st.call(mod.imp_cli_has)
             st.op(binary.OP_IF)
             st.op(binary.VAL_I32)
             es.emit_text_const(mut st, mut mod, fname)
 
-            if fwty ≡ binary.VAL_I64 {
+            if elem_wty ≡ binary.VAL_I64 {
                 st.call(mod.imp_cli_get_i64)
             }
             else {
@@ -524,7 +532,7 @@ fn emit_entry_preamble(
 
         let es.FnDecl fd ← fn_decls[ct.fn_decl_idx]
         st.local_get(cmd_loc)
-        st.i32_const(ci)
+        st.i32_const(ct.spec_idx)
         st.op(binary.OP_I32_EQ)
         st.op(binary.OP_IF)
         st.op(binary.BLOCK_VOID)
