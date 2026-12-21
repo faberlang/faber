@@ -36,13 +36,17 @@ use crate::map::{
     map_new_from_entries,
 };
 use crate::sermo::{
-    __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_failed, __faber_clif_v1_sermo_fault_message,
-    __faber_clif_v1_sermo_fault_record, __faber_clif_v1_sermo_integer_status,
-    __faber_clif_v1_sermo_materialize_integer, __faber_clif_v1_sermo_materialize_text,
-    __faber_clif_v1_sermo_materialize_valor, __faber_clif_v1_sermo_open,
-    __faber_clif_v1_sermo_open_handler, __faber_clif_v1_sermo_set_handler_error,
-    __faber_clif_v1_sermo_set_handler_reply, __faber_clif_v1_sermo_set_opener_valor,
-    __faber_clif_v1_sermo_text,
+    __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_close_error,
+    __faber_clif_v1_sermo_close_failed, __faber_clif_v1_sermo_failed,
+    __faber_clif_v1_sermo_fault_message, __faber_clif_v1_sermo_fault_record,
+    __faber_clif_v1_sermo_finish, __faber_clif_v1_sermo_flush, __faber_clif_v1_sermo_id,
+    __faber_clif_v1_sermo_integer_status, __faber_clif_v1_sermo_materialize_bytes,
+    __faber_clif_v1_sermo_materialize_integer, __faber_clif_v1_sermo_materialize_strs,
+    __faber_clif_v1_sermo_materialize_text, __faber_clif_v1_sermo_materialize_valor,
+    __faber_clif_v1_sermo_open, __faber_clif_v1_sermo_open_handler, __faber_clif_v1_sermo_receive,
+    __faber_clif_v1_sermo_route, __faber_clif_v1_sermo_send,
+    __faber_clif_v1_sermo_set_handler_error, __faber_clif_v1_sermo_set_handler_reply,
+    __faber_clif_v1_sermo_set_opener_valor, __faber_clif_v1_sermo_text,
 };
 use crate::text::{
     __faber_clif_v1_text_concat, __faber_clif_v1_text_debug, __faber_clif_v1_text_eq,
@@ -390,11 +394,12 @@ pub(crate) unsafe fn length_prefixed_bytes<'a>(handle: *const u8) -> &'a [u8] {
 }
 
 fn channel_to_id(channel: *mut u8) -> i64 {
-    i64::try_from(channel.addr()).unwrap_or(0)
+    // Preserve signed directional handles: negative values encode `ReceiveView` (`tuus`).
+    u64::try_from(channel.addr()).map_or(0, u64::cast_signed)
 }
 
 fn id_to_channel(handle: i64) -> *mut u8 {
-    match usize::try_from(handle) {
+    match usize::try_from(handle.cast_unsigned()) {
         Ok(addr) => std::ptr::without_provenance_mut(addr),
         Err(_) => std::ptr::null_mut(),
     }
@@ -1397,6 +1402,138 @@ pub extern "C" fn __faber_rt_v1_sermo_release_storage(arena: *const Arena, chann
     if __faber_clif_v1_sermo_close(arena, channel_to_id(channel)) == 0 {
         return;
     }
+}
+
+/// Materialize a conversation reply as an arena-owned [`RtArray`] of text handles.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_materialize_strs(
+    arena: *const Arena,
+    channel: *mut u8,
+) -> *mut RtArray {
+    let list =
+        __faber_clif_v1_sermo_materialize_strs(arena, channel_to_id(channel), std::ptr::null_mut());
+    let list = if list.is_null() {
+        __faber_clif_v1_list_new(arena)
+    } else {
+        list
+    };
+    arena.put(RtArray {
+        elem_tag: TAG_TEXT,
+        list,
+    })
+}
+
+/// Materialize a conversation reply into an arena-owned 8-byte-aligned `[len: i64 (LE), bytes...]`
+/// handle matching `HandleKind::Bytes`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_materialize_bytes(
+    arena: *const Arena,
+    channel: *mut u8,
+) -> *mut u8 {
+    let list = __faber_clif_v1_sermo_materialize_bytes(
+        arena,
+        channel_to_id(channel),
+        std::ptr::null_mut(),
+    );
+    let mut payload = Vec::new();
+    if !list.is_null() {
+        let list_data = unsafe { list_ref(list) };
+        payload.reserve(list_data.items.len());
+        for i in 0..list_data.items.len() {
+            if let Some((item_tag, item_bits)) = list_data.items.get(i)
+                && (item_tag == TAG_BITS || item_tag == TAG_INT)
+                && let Ok(byte) = u8::try_from(item_bits)
+            {
+                payload.push(byte);
+            }
+        }
+    }
+    let Some(arena_ref) = (unsafe { arena.as_ref() }) else {
+        return std::ptr::null_mut();
+    };
+    let total = 8usize.saturating_add(payload.len());
+    let ptr = arena_ref.alloc_raw(total, 8);
+    let len_i64 = i64::try_from(payload.len()).unwrap_or(i64::MAX);
+    unsafe {
+        std::ptr::write_unaligned(ptr.cast::<i64>(), len_i64);
+        if !payload.is_empty() {
+            std::ptr::copy_nonoverlapping(payload.as_ptr(), ptr.add(8), payload.len());
+        }
+    }
+    ptr
+}
+
+/// Enqueue one outbound boxed `Present` frame on `channel` (null sends unit).
+/// Returns `1` while the send half is open, `0` once closed or unknown.
+///
+/// # Safety
+///
+/// `arena` is live and `payload` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_sermo_send(
+    arena: *const Arena,
+    channel: *mut u8,
+    payload: *const Present,
+) -> i8 {
+    let (tag, bits) = match unsafe { payload.as_ref() } {
+        Some(present) => (present.tag, present.bits),
+        None => (TAG_UNIT, 0),
+    };
+    __faber_clif_v1_sermo_send(arena, channel_to_id(channel), tag, bits)
+}
+
+/// Flush pending outbound frames on `channel`; returns `1` while open, `0` once closed/unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_flush(arena: *const Arena, channel: *mut u8) -> i8 {
+    __faber_clif_v1_sermo_flush(arena, channel_to_id(channel))
+}
+
+/// Finish a directional view on `channel`, returning `0` (done), `1` (error), or `2` (cancel).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_finish(arena: *const Arena, channel: *mut u8) -> i32 {
+    __faber_clif_v1_sermo_finish(arena, channel_to_id(channel))
+}
+
+/// Close `channel`; returns `1` on the first close, `0` if already closed or unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_close(arena: *const Arena, channel: *mut u8) -> i8 {
+    __faber_clif_v1_sermo_close(arena, channel_to_id(channel))
+}
+
+/// Return `1` when `channel`'s close mailbox holds an unconsumed error message, else `0`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_close_failed(arena: *const Arena, channel: *mut u8) -> i8 {
+    __faber_clif_v1_sermo_close_failed(arena, channel_to_id(channel))
+}
+
+/// Take `channel`'s close error message as an arena text handle (empty text when absent).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_close_error(
+    arena: *const Arena,
+    channel: *mut u8,
+) -> *const u8 {
+    __faber_clif_v1_sermo_close_error(arena, channel_to_id(channel))
+}
+
+/// Receive the next inbound frame payload as a boxed `Present` (null when exhausted or faulted).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_receive(
+    arena: *const Arena,
+    channel: *mut u8,
+) -> *mut Present {
+    __faber_clif_v1_sermo_receive(arena, channel_to_id(channel))
+}
+
+/// Return the raw route of `channel` as an arena text handle (empty when unknown).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_route(arena: *const Arena, channel: *mut u8) -> *const u8 {
+    __faber_clif_v1_sermo_route(arena, channel_to_id(channel))
+}
+
+/// Return the run-scoped identifier of `channel` as an arena text handle (empty when unknown).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_rt_v1_sermo_id(arena: *const Arena, channel: *mut u8) -> *const u8 {
+    __faber_clif_v1_sermo_id(arena, channel_to_id(channel))
 }
 
 /// Extract the Unicode scalar code point of a single-character text (`via code`).
