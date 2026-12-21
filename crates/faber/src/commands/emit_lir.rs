@@ -375,9 +375,32 @@ mod imp {
         explicit_locale: Option<&str>,
     ) -> Result<EmittedLirDocument, Vec<String>> {
         let abs_path = package::absolutize_path(path);
-        let name = abs_path.display().to_string();
-        let pack =
-            resolve_lir_diagnostic_pack(&name, Some(&abs_path), None, &config, explicit_locale);
+        let entry_path = if abs_path.is_dir()
+            || abs_path
+                .file_name()
+                .is_some_and(|name| name == "faber.toml")
+        {
+            package::discover_package(&abs_path)
+                .ok()
+                .map(|spec| spec.entry)
+        } else {
+            Some(abs_path.clone())
+        };
+        let entry_name = entry_path
+            .as_deref()
+            .unwrap_or(abs_path.as_path())
+            .display()
+            .to_string();
+        let entry_source = entry_path
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok());
+        let pack = resolve_lir_diagnostic_pack(
+            &entry_name,
+            Some(&abs_path),
+            entry_source.as_deref(),
+            &config,
+            explicit_locale,
+        );
         let mut retained_warnings: Vec<String> = Vec::new();
         match package::with_native_lowered_package_mir_and_help(
             &config,

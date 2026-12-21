@@ -1779,4 +1779,45 @@ fn emit_portable_lir_uses_latin_frontmatter_locale_pack_without_explicit_locale(
         file_combined.contains("contractus destinationem"),
         "expected Latin E0489 prose for stamped file: {file_combined}"
     );
+
+    // 4. Linked-entry route (`emit_linked_lir_document`) with `locale = "la"` frontmatter.
+    let warn_path = dir.path().join("warn_la.fab");
+    fs::write(&warn_path, warn_source).expect("write Latin warning file");
+    let linked_emitted =
+        super::imp::emit_linked_lir_document(&warn_path, lir_test_config_with_norma(), false, None)
+            .expect("linked Latin unit-step loop emits LIR with W0072 warning");
+    let linked_warnings = linked_emitted.warnings.join("\n");
+    assert!(
+        linked_warnings.contains("W0072"),
+        "expected W0072: {linked_warnings}"
+    );
+    assert!(
+        linked_warnings.contains("haec iteratio"),
+        "expected Latin W0072 prose for linked entry: {linked_warnings}"
+    );
+    assert!(
+        !linked_warnings.contains("this `for ∞` loop"),
+        "must not fall back to English W0072 prose on linked entry: {linked_warnings}"
+    );
+
+    let linked_errors = super::imp::emit_linked_lir_document(
+        &stamped_path,
+        lir_test_config_with_norma(),
+        false,
+        None,
+    )
+    .expect_err("linked Latin EVM contract must be rejected with E0489");
+    let linked_err_combined = linked_errors.join("\n");
+    assert!(
+        linked_err_combined.contains("E0489"),
+        "expected E0489: {linked_err_combined}"
+    );
+    assert!(
+        linked_err_combined.contains("contractus destinationem"),
+        "expected Latin E0489 prose for linked entry: {linked_err_combined}"
+    );
+    assert!(
+        !linked_err_combined.contains("contract requires target"),
+        "must not fall back to English E0489 prose on linked entry: {linked_err_combined}"
+    );
 }
