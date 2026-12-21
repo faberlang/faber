@@ -859,8 +859,29 @@ fn emit_json_map(
     st.local_get(h_loc)
 }
 
-@ public
-fn emit_conversion_cast_op(
+fn conv_radix_hint(sexp.Tree htree, int conv_node) → int {
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 4 then return 0
+
+    let int params ← hir.kid_at(htree, conv_node, 3)
+
+    if hir.kid_count(htree, params) ≺ 2 then return 0
+
+    switch hir.atom_text(htree, hir.kid_at(htree, params, 1)) {
+        case "hex" { return 16 }
+        case "oct" { return 8 }
+        case "bin" { return 2 }
+        default { return 0 }
+    }
+}
+
+fn conv_is_store(sexp.Tree htree, int conv_node) → bool {
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 7 then return false
+
+    let int store_node ← hir.kid_at(htree, conv_node, 6)
+    return ¬hir.is_nil(htree, store_node) and hir.head_sym(htree, store_node) ≡ "store"
+}
+
+fn emit_conversion_cast_op_with_mode(
     mut es.FnState st,
     mb.WasmModule mod,
     mut es.EmitErr err,
@@ -875,11 +896,21 @@ fn emit_conversion_cast_op(
     string dst_opt_ekind,
     int dst_int_w,
     int dst_int_sign,
-    int round_mode
+    int round_mode,
+    int radix,
+    bool is_store
 ) → void {
     if sk ≡ "wide" and (tk ≡ "int" or tk ≡ "wide") {
-        st.i32_const(when tk ≡ "wide" then dst_wide_w else 64)
-        st.call(mod.imp_wide_narrow)
+        if is_store and tk ≡ "int" {
+            st.i32_const(dst_int_w)
+            st.i32_const(dst_int_sign)
+            st.call(mod.imp_wide_narrow_store)
+        }
+        else {
+            st.i32_const(when tk ≡ "wide" then dst_wide_w else 64)
+            st.call(mod.imp_wide_narrow)
+        }
+
         es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
         return
     }
@@ -897,7 +928,7 @@ fn emit_conversion_cast_op(
     if sk ≡ "int" and tk ≡ "int" {
         if dst_word_w ≻ 0 and dst_head ≡ "sized-numeric" and (src_word_w ≡ 0 or src_word_w ≻ dst_word_w) {
             st.i32_const(dst_word_w)
-            st.call(mod.imp_checked_unsigned)
+            st.call(when is_store then mod.imp_checked_unsigned_store else mod.imp_checked_unsigned)
             es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
         }
         else {
@@ -918,6 +949,15 @@ fn emit_conversion_cast_op(
         return
     }
 
+    if sk ≡ "string" and tk ≡ "int" and radix ≻ 0 {
+        st.i32_const(radix)
+        st.i32_const(dst_int_w)
+        st.i32_const(dst_int_sign)
+        st.call(mod.imp_text_parse_integer_radix)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        return
+    }
+
     if try_emit_text_conversion_cast(mut st, mod, sk, tk) then return
 
     if sk ≡ "int" and tk ≡ "float" {
@@ -926,7 +966,11 @@ fn emit_conversion_cast_op(
     }
 
     if sk ≡ "float" and tk ≡ "int" {
-        st.op(binary.OP_I64_TRUNC_F64_S)
+        st.i32_const(round_mode)
+        st.i32_const(dst_int_w)
+        st.i32_const(dst_int_sign)
+        st.call(mod.imp_f64_to_int)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
         return
     }
 
@@ -1038,6 +1082,45 @@ fn emit_conversion_cast_op(
     if sk ≢ tk {
         err.set_err("wasm_unsupported_conversion_not_yet", «§→§»(sk, tk), «conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
     }
+}
+
+@ public
+fn emit_conversion_cast_op(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string sk,
+    string tk,
+    int dst_wide_w,
+    int src_word_w,
+    int dst_word_w,
+    string dst_head,
+    int src_elem_w,
+    int dst_elem_w,
+    string dst_opt_ekind,
+    int dst_int_w,
+    int dst_int_sign,
+    int round_mode
+) → void {
+    emit_conversion_cast_op_with_mode(
+        mut st,
+        mod,
+        mut err,
+        sk,
+        tk,
+        dst_wide_w,
+        src_word_w,
+        dst_word_w,
+        dst_head,
+        src_elem_w,
+        dst_elem_w,
+        dst_opt_ekind,
+        dst_int_w,
+        dst_int_sign,
+        round_mode,
+        0,
+        false
+    )
 }
 
 @ public
@@ -1688,12 +1771,32 @@ fn emit_conversion_cast_full(
     mut int dst_int_w ← 64
     mut int dst_int_sign ← 0
 
-    if sk ≡ "inf" and tk ≡ "int" {
+    if (sk ≡ "inf" or sk ≡ "float" or sk ≡ "wide" or sk ≡ "string") and tk ≡ "int" {
         let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
         dst_int_w ← ws[0]
         dst_int_sign ← ws[1]
     }
 
-    let int round_mode ← when sk ≡ "float" and tk ≡ "inf" then et.conv_round_mode(htree, conv_node) else 0
-    emit_conversion_cast_op(mut st, mod, mut err, sk, tk, dst_wide, src_ww, dst_ww, dhead, src_ew, dst_ew, dst_opt_ek, dst_int_w, dst_int_sign, round_mode)
+    let int round_mode ← when sk ≡ "float" and (tk ≡ "inf" or tk ≡ "int") then et.conv_round_mode(htree, conv_node) else 0
+    let int radix ← when sk ≡ "string" and tk ≡ "int" then conv_radix_hint(htree, conv_node) else 0
+    let bool is_store ← conv_is_store(htree, conv_node)
+    emit_conversion_cast_op_with_mode(
+        mut st,
+        mod,
+        mut err,
+        sk,
+        tk,
+        dst_wide,
+        src_ww,
+        dst_ww,
+        dhead,
+        src_ew,
+        dst_ew,
+        dst_opt_ek,
+        dst_int_w,
+        dst_int_sign,
+        round_mode,
+        radix,
+        is_store
+    )
 }

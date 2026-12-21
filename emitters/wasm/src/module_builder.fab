@@ -87,10 +87,12 @@ class WasmModule {
     mut int imp_wide_parse
     mut int imp_wide_int
     mut int imp_wide_narrow
+    mut int imp_wide_narrow_store
     mut int imp_wide_op
     mut int imp_wide_text
     mut int imp_word_text
     mut int imp_checked_unsigned
+    mut int imp_checked_unsigned_store
     mut int imp_saturate_i64
     mut int imp_saturate_wide
     mut int imp_saturate_inf
@@ -120,7 +122,9 @@ class WasmModule {
     mut int imp_text_char_class
     mut int imp_text_is_empty
     mut int imp_text_parse_integer
+    mut int imp_text_parse_integer_radix
     mut int imp_text_parse_float
+    mut int imp_f64_to_int
     mut int imp_assert
     mut int imp_assert_message
     mut int imp_trap
@@ -385,7 +389,9 @@ class WasmModule {
         self.imp_text_char_class ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_char_class", [i32, i32], [i32])
         self.imp_text_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_is_empty", [i32], [i32])
         self.imp_text_parse_integer ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_parse_integer", [i32], [i64])
+        self.imp_text_parse_integer_radix ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_parse_integer_radix", [i32, i32, i32, i32], [i64])
         self.imp_text_parse_float ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_parse_float", [i32], [f64])
+        self.imp_f64_to_int ← self.add_import("faber_rt_v1", "__faber_rt_v1_f64_to_int", [f64, i32, i32, i32], [i64])
         self.imp_assert ← self.add_import("faber_rt_v1", "__faber_rt_v1_assert", [i32], [])
         self.imp_assert_message ← self.add_import("faber_rt_v1", "__faber_rt_v1_assert_message", [i32, i32], [])
         self.imp_trap ← self.add_import("faber_rt_v1", "__faber_rt_v1_trap", [i32, i32], [])
@@ -532,10 +538,12 @@ class WasmModule {
         self.imp_wide_parse ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_parse", [i32, i32], [i64])
         self.imp_wide_int ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_int", [i64], [i64])
         self.imp_wide_narrow ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_narrow", [i64, i32], [i64])
+        self.imp_wide_narrow_store ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_narrow_store", [i64, i32, i32], [i64])
         self.imp_wide_op ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_op", [i64, i64, i32, i32], [i64])
         self.imp_wide_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_text", [i64], [i32])
         self.imp_word_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_word_text", [i64, i32], [i32])
         self.imp_checked_unsigned ← self.add_import("faber_rt_v1", "__faber_rt_v1_checked_unsigned", [i64, i32], [i64])
+        self.imp_checked_unsigned_store ← self.add_import("faber_rt_v1", "__faber_rt_v1_checked_unsigned_store", [i64, i32], [i64])
         self.imp_saturate_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_saturate_i64", [i64, i32, i32, i32], [i64])
         self.imp_saturate_wide ← self.add_import("faber_rt_v1", "__faber_rt_v1_saturate_wide", [i64, i32, i32], [i64])
         self.imp_saturate_inf ← self.add_import("faber_rt_v1", "__faber_rt_v1_saturate_inf", [i32, i32, i32], [i64])
@@ -942,10 +950,12 @@ fn new_module() → WasmModule {
         imp_wide_parse ← -1,
         imp_wide_int ← -1,
         imp_wide_narrow ← -1,
+        imp_wide_narrow_store ← -1,
         imp_wide_op ← -1,
         imp_wide_text ← -1,
         imp_word_text ← -1,
         imp_checked_unsigned ← -1,
+        imp_checked_unsigned_store ← -1,
         imp_saturate_i64 ← -1,
         imp_saturate_wide ← -1,
         imp_saturate_inf ← -1,
@@ -975,7 +985,9 @@ fn new_module() → WasmModule {
         imp_text_char_class ← -1,
         imp_text_is_empty ← -1,
         imp_text_parse_integer ← -1,
+        imp_text_parse_integer_radix ← -1,
         imp_text_parse_float ← -1,
+        imp_f64_to_int ← -1,
         imp_assert ← -1,
         imp_assert_message ← -1,
         imp_trap ← -1,

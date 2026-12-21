@@ -2349,6 +2349,18 @@ export function buildFaberHost({
     return (BigInt(handles.alloc({ kind: "wide", value: v })) << 1n) | 1n;
   }
 
+  function finishWide(value, width) {
+    if (width === 0) {
+      if (BigInt.asIntN(64, value) !== value) {
+        const msg = `${value} does not fit in \`i64\``;
+        if (raiseHostError(msg)) return 0n;
+        throw faberRangeError(msg, `error: ${msg} (integer overflow)`, 70);
+      }
+      return value;
+    }
+    return packWide(value, width);
+  }
+
   function unpackWide(bits) {
     return bits & 1n ? handles.get(Number(bits >> 1n)).value : bits >> 1n;
   }
@@ -2401,6 +2413,8 @@ export function buildFaberHost({
         line = "error[ERR028]: range step must be positive";
       } else if (msg === "interval bounds must be monotonic (start ≼ end)") {
         line = "error[ERR030]: interval bounds must be monotonic (start ≼ end)";
+      } else if (msg === "negative shift count") {
+        line = "error[ERR035]: negative shift count";
       } else if (msg === "iteration sources must have equal length") {
         line = "error: iteration sources must have equal length";
       } else {
@@ -2488,6 +2502,12 @@ export function buildFaberHost({
       if (BigInt.asUintN(width, v) === v) return v;
       if (raiseHostError("integer out of range")) return 0n;
       throw faberRangeError("integer out of range", "error[ERR017]: integer conversion out of range", 65);
+    },
+    __faber_rt_v1_checked_unsigned_store(v, width) {
+      if (BigInt.asUintN(width, v) === v) return v;
+      const msg = `${v} does not fit in \`u${width}\``;
+      if (raiseHostError(msg)) return 0n;
+      throw faberRangeError(msg, `error: ${msg} (integer overflow)`, 70);
     },
     __faber_rt_v1_saturate_i64(v, srcUns, dstW, dstUns) {
       const bi = srcUns !== 0 ? BigInt.asUintN(64, v) : BigInt.asIntN(64, v);
@@ -2787,6 +2807,69 @@ export function buildFaberHost({
         throw faberError(`invalid integer: ${s}`, "error[ERR016]: text to integer conversion failed", 65);
       }
       return BigInt(s);
+    },
+    __faber_rt_v1_text_parse_integer_radix(h, radix, width, isUnsigned) {
+      const s = texts.read(h);
+      let re;
+      let prefix;
+      if (radix === 16) {
+        re = /^[+-]?[0-9a-fA-F]+$/;
+        prefix = "0x";
+      } else if (radix === 8) {
+        re = /^[+-]?[0-7]+$/;
+        prefix = "0o";
+      } else if (radix === 2) {
+        re = /^[+-]?[01]+$/;
+        prefix = "0b";
+      } else {
+        if (raiseHostError(`invalid integer: ${s}`)) return 0n;
+        throw faberError(`invalid integer: ${s}`, "error[ERR016]: text to integer conversion failed", 65);
+      }
+      if (!re.test(s)) {
+        if (raiseHostError(`invalid integer: ${s}`)) return 0n;
+        throw faberError(`invalid integer: ${s}`, "error[ERR016]: text to integer conversion failed", 65);
+      }
+      const neg = s.startsWith("-");
+      const digits = neg || s.startsWith("+") ? s.slice(1) : s;
+      const v = neg ? -BigInt(prefix + digits) : BigInt(prefix + digits);
+      const effW = width > 0 ? width : 64;
+      const minV = isUnsigned !== 0 ? 0n : -(1n << BigInt(effW - 1));
+      const maxV = isUnsigned !== 0 ? (1n << BigInt(effW)) - 1n : (1n << BigInt(effW - 1)) - 1n;
+      if (v < minV || v > maxV) {
+        if (raiseHostError("integer out of range")) return 0n;
+        throw faberRangeError("integer out of range", "error[ERR017]: text to integer conversion out of range", 65);
+      }
+      return isUnsigned !== 0 ? BigInt.asIntN(64, v) : v;
+    },
+    __faber_rt_v1_f64_to_int(v, mode, width, isUnsigned) {
+      if (!Number.isFinite(v)) {
+        if (raiseHostError("float out of range")) return 0n;
+        throw faberRangeError("float out of range", "error[ERR017]: float to integer conversion out of range", 65);
+      }
+      let rounded;
+      switch (mode) {
+        case 0: rounded = Math.trunc(v); break;
+        case 1: rounded = Math.floor(v); break;
+        case 2: rounded = Math.ceil(v); break;
+        case 3: {
+          const fl = Math.floor(v);
+          const diff = v - fl;
+          if (diff < 0.5) rounded = fl;
+          else if (diff > 0.5) rounded = fl + 1;
+          else rounded = fl % 2 === 0 ? fl : fl + 1;
+          break;
+        }
+        default: rounded = Math.trunc(v); break;
+      }
+      const bi = BigInt(rounded);
+      const effW = width > 0 ? width : 64;
+      const minV = isUnsigned !== 0 ? 0n : -(1n << BigInt(effW - 1));
+      const maxV = isUnsigned !== 0 ? (1n << BigInt(effW)) - 1n : (1n << BigInt(effW - 1)) - 1n;
+      if (bi < minV || bi > maxV) {
+        if (raiseHostError("float out of range")) return 0n;
+        throw faberRangeError("float out of range", "error[ERR017]: float to integer conversion out of range", 65);
+      }
+      return isUnsigned !== 0 ? BigInt.asIntN(64, bi) : bi;
     },
     __faber_rt_v1_text_parse_float(h) {
       const s = texts.read(h);
@@ -3531,6 +3614,20 @@ export function buildFaberHost({
       }
       return width > 64 ? bits : v;
     },
+    __faber_rt_v1_wide_narrow_store(bits, width, isUnsigned) {
+      const v = unpackWide(bits);
+      const effW = width > 0 ? width : 64;
+      const ok = isUnsigned !== 0
+        ? BigInt.asUintN(effW, v) === v
+        : BigInt.asIntN(effW, v) === v;
+      if (!ok) {
+        const tyName = isUnsigned !== 0 ? `u${effW}` : `i${effW}`;
+        const msg = `${v} does not fit in \`${tyName}\``;
+        if (raiseHostError(msg)) return 0n;
+        throw faberRangeError(msg, `error: ${msg} (integer overflow)`, 70);
+      }
+      return width > 64 ? bits : (isUnsigned !== 0 ? BigInt.asIntN(64, v) : v);
+    },
     __faber_rt_v1_wide_op(lhs, rhs, op, width) {
       const a = unpackWide(lhs);
       const b = unpackWide(rhs);
@@ -3544,9 +3641,9 @@ export function buildFaberHost({
           const larger = absA >= absB ? absA : absB;
           return diff * 1000000000n <= larger ? 1n : 0n;
         }
-        case 0x7c: return packWide(a + b, width);
-        case 0x7d: return packWide(a - b, width);
-        case 0x7e: return packWide(a * b, width);
+        case 0x7c: return finishWide(a + b, width);
+        case 0x7d: return finishWide(a - b, width);
+        case 0x7e: return finishWide(a * b, width);
         case 0x7f:
         case 0x81: {
           if (b === 0n) {
@@ -3556,15 +3653,19 @@ export function buildFaberHost({
           const r = a % b;
           const adjust = r !== 0n && (r < 0n) !== (b < 0n);
           const q = a / b - (adjust ? 1n : 0n);
-          return packWide(op === 0x7f ? q : a - q * b, width);
+          return finishWide(op === 0x7f ? q : a - q * b, width);
         }
-        case 0x83: return packWide(a & b, width);
-        case 0x84: return packWide(a | b, width);
-        case 0x85: return packWide(a ^ b, width);
+        case 0x83: return finishWide(a & b, width);
+        case 0x84: return finishWide(a | b, width);
+        case 0x85: return finishWide(a ^ b, width);
         case 0x86: {
           if (b < 0n) {
             if (raiseHostError("negative shift count")) return 0n;
             throw faberRangeError("negative shift count", "error[ERR035]: negative shift count", 70);
+          }
+          if (width === 0) {
+            if (a === 0n) return 0n;
+            return finishWide(a << (b >= 64n ? 64n : b), 0);
           }
           return packWide(b >= BigInt(width) ? 0n : a << b, width);
         }
@@ -3572,6 +3673,10 @@ export function buildFaberHost({
           if (b < 0n) {
             if (raiseHostError("negative shift count")) return 0n;
             throw faberRangeError("negative shift count", "error[ERR035]: negative shift count", 70);
+          }
+          if (width === 0) {
+            if (b > 4096n) return a < 0n ? -1n : 0n;
+            return finishWide(a >> b, 0);
           }
           if (b >= BigInt(width)) return packWide(a < 0n ? -1n : 0n, width);
           return packWide(a >> b, width);
