@@ -68,6 +68,7 @@ pub(super) fn scaled_mean_companion() {
         ),
         return_ty: scalar,
         span: span(),
+        device: false,
         role: AirOriginRole::Primal,
     };
     // The corpus also launches the rank-two primal reduction before its companion.

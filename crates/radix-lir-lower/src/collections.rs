@@ -2159,8 +2159,22 @@ impl FnLowerer<'_> {
                 let imp = self.imports.format_text_spec();
                 Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[txt, spec_ptr], Ty::Ptr))
             }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Decimal,
+            } => {
+                let imp = self.imports.format_dec_spec();
+                Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, spec_ptr], Ty::Ptr))
+            }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Inf,
+            } => {
+                let imp = self.imports.format_inf_spec();
+                Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, spec_ptr], Ty::Ptr))
+            }
             LoweredValue::Scalar(v, info) if info.policy == ScalarPolicy::Float => {
-                let narrow = i32::from(info.ty == Ty::F32);
+                let narrow = i32::from(info.ty == Ty::F32 || info.bit_width < 64);
                 let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::F64);
                 let narrow_v = self.emit_const(&mut cursor.insts, Constant::I32(narrow));
                 let imp = self.imports.format_float_spec();
@@ -2568,69 +2582,27 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
+        let opt_ty = self.operand_type_id(arg);
         let val = self.lower_typed_operand(arg, cursor, completed, None)?;
-        if let Some(txt) = self.try_render_wide_to_text(&val, cursor) {
-            return Ok(txt);
-        }
-        match val {
-            LoweredValue::Handle {
-                ptr,
-                kind: HandleKind::Text,
-            } => Ok(ptr),
-            LoweredValue::Handle {
-                ptr,
-                kind: HandleKind::Ascii,
-            } => {
-                let imp = self.imports.text_from_ascii();
-                Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr))
-            }
-            LoweredValue::Handle {
-                ptr,
-                kind: HandleKind::Bytes,
-            } => {
-                let imp = self.imports.text_from_bytes();
-                Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr))
-            }
-            LoweredValue::Scalar(v, info) => {
-                match info.policy {
-                    ScalarPolicy::Bool => {
-                        let imp = self.imports.text_i1();
-                        Ok(self.call_rt_import_val(
-                            &mut cursor.insts,
-                            import_check(imp),
-                            &[v],
-                            Ty::Ptr,
-                        ))
+        let dynamic = opt_ty.is_some_and(|t| crate::runtime::holds_dynamic_data(self.types, t, 0));
+        let ctx = crate::runtime::DisplayCtx {
+            in_collection: false,
+            dynamic,
+        };
+        self.render_lowered_value_to_text_ctx(val, opt_ty, ctx, cursor, completed)
+            .map_err(|err| {
+                if matches!(
+                    err,
+                    LowerError::Unsupported {
+                        feature: "runtime-call-format",
+                        ..
                     }
-                    ScalarPolicy::Float => {
-                        let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::F64);
-                        let imp = self.imports.text_f64();
-                        Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[v64], Ty::Ptr))
-                    }
-                    _ => {
-                        if info.ty == Ty::I128 || (info.is_unsigned() && info.bit_width >= 64) {
-                            let (lo, hi) = self.split_wide_to_i64_pair(&mut cursor.insts, v, info);
-                            let unsigned = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I8(i8::from(info.is_unsigned() || info.is_raw_bits())),
-                            );
-                            let imp = self.imports.text_wide();
-                            Ok(self.call_rt_import_val(
-                                &mut cursor.insts,
-                                imp,
-                                &[lo, hi, unsigned],
-                                Ty::Ptr,
-                            ))
-                        } else {
-                            let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::I64);
-                            let imp = self.imports.text_i64();
-                            Ok(self.call_rt_import_val(&mut cursor.insts, imp, &[v64], Ty::Ptr))
-                        }
-                    }
+                ) {
+                    refuse("runtime-call-convert", &self.name)
+                } else {
+                    err
                 }
-            }
-            _ => Err(refuse("runtime-call-convert", &self.name)),
-        }
+            })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3663,10 +3635,6 @@ impl FnLowerer<'_> {
             completed,
         )
     }
-}
-
-fn import_check(id: radix_lir::ImportId) -> radix_lir::ImportId {
-    id
 }
 
 #[cfg(test)]
