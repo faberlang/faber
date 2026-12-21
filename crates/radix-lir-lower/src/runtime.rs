@@ -798,10 +798,7 @@ impl FnLowerer<'_> {
             LoweredValue::Handle {
                 ptr,
                 kind: HandleKind::Bytes,
-            } => {
-                let import = self.imports.text_from_bytes();
-                Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr))
-            }
+            } => self.render_bytes_handle_to_text(ptr, ctx, cursor, completed),
             LoweredValue::Handle {
                 ptr,
                 kind: HandleKind::Value,
@@ -1146,7 +1143,7 @@ impl FnLowerer<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn render_named_fields(
+    pub(crate) fn render_named_fields(
         &mut self,
         addr: ValId,
         type_name: Option<&str>,
@@ -1817,6 +1814,10 @@ impl FnLowerer<'_> {
                 Ok(self.render_tagged_names(addr, entries, "fault", cursor, completed))
             }
             AggregateLayoutKind::Enum { def, variants, .. } => {
+                if self.is_io_fault_with_payload(layout) {
+                    return self
+                        .render_io_fault_enum_panic_text(addr, *def, variants, cursor, completed);
+                }
                 let fallback = self
                     .mir_ctx
                     .display_names
@@ -1978,7 +1979,11 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-format", &self.name));
         };
         let ptr = if raw_spec.is_empty() || decoded_spec.is_empty() {
-            self.render_operand_to_text(arg, cursor, completed)?
+            if self.is_float_operand_for_format(arg) {
+                self.lower_float_empty_spec(arg, cursor, completed)?
+            } else {
+                self.render_operand_to_text(arg, cursor, completed)?
+            }
         } else if let Some(ins_txt) =
             self.try_render_instant_with_spec(arg, &decoded_spec, cursor, completed)?
         {
@@ -2162,7 +2167,13 @@ impl FnLowerer<'_> {
         // 2. Boxing any supported value (including an already-boxed `Value`) into `Handle(Value)`.
         if matches!(dst_repr, ValueRepr::Handle(HandleKind::Value)) && conv.recovery.is_none() {
             let val = self.lower_typed_operand(arg, cursor, completed, None)?;
-            let ptr = self.box_to_value(val, &mut cursor.insts)?;
+            let ptr = self.box_to_value_typed(
+                val,
+                Some(conv.source_ty.semantic_id()),
+                cursor,
+                completed,
+                0,
+            )?;
             if let Some(dst_place) = destination {
                 let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
                 self.write_resolved_place(
@@ -2469,13 +2480,7 @@ impl FnLowerer<'_> {
         target_ty: TypeId,
         insts: &mut Vec<Inst>,
     ) -> Result<ValId, LowerError> {
-        let Some(class_code) = self.value_class_for_type(target_ty) else {
-            return Err(refuse("runtime-call-type-check", &self.name));
-        };
-        let cls = self.emit_const(insts, Constant::I32(i32::try_from(class_code).unwrap_or(0)));
-        let zero = self.emit_const(insts, Constant::I32(0));
-        let imp = self.imports.value_is();
-        Ok(self.call_rt_import_val(insts, imp, &[val_ptr, cls, zero], Ty::I8))
+        self.emit_value_type_check_impl(val_ptr, target_ty, insts)
     }
 }
 
