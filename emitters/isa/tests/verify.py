@@ -1176,6 +1176,233 @@ def test_func_addr_and_data_sections(tmpdir):
         assert proc.returncode == 0, ("data-relocs", proc.returncode, proc.stderr)
 
 
+FLOAT_OPS_HARNESS_C = r"""
+#include <math.h>
+#include <setjmp.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern float f32_arith(float a, float b);
+extern double f64_arith(double a, double b);
+extern int32_t f32_cmp_mask(float a, float b);
+extern int32_t f64_cmp_mask(double a, double b);
+extern double f64_cmp_br_select(double a, double b);
+extern double sitofp_sum_f64(int8_t a, int16_t b, int32_t c, int64_t d);
+extern double uitofp_sum_f64(uint8_t a, uint16_t b, uint32_t c, uint64_t d);
+extern double u64_to_f64(uint64_t d);
+extern float u64_to_f32(uint64_t d);
+extern float s64_to_f32(int64_t d);
+extern double f32_promote(float x);
+extern float f64_demote(double x);
+extern uint32_t f32_bitcast_rt(float x);
+extern uint64_t f64_bitcast_rt(double x);
+extern uint8_t f64_to_i8_he(double x);
+extern uint16_t f64_to_i16_fl(double x);
+extern int32_t f64_to_i32_ce(double x);
+extern int64_t f64_to_i64_tr(double x);
+extern int64_t f64_to_i64_he(double x);
+extern int64_t f64_to_i64_fl(double x);
+extern int64_t f64_to_i64_ce(double x);
+extern uint8_t f64_to_u8_he(double x);
+extern uint8_t f64_to_u8_fl(double x);
+extern uint16_t f64_to_u16_ce(double x);
+extern uint32_t f64_to_u32_tr(double x);
+extern uint64_t f64_to_u64_tr(double x);
+extern int32_t f32_to_i32_he(float x);
+extern uint64_t f32_to_u64_he(float x);
+
+static sigjmp_buf g_trap_jmp;
+static volatile int g_trap_armed = 0;
+static volatile int64_t g_last_trap_kind = -1;
+
+void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {
+    (void)arena;
+    (void)site;
+    g_last_trap_kind = kind;
+    if (g_trap_armed) {
+        g_trap_armed = 0;
+        siglongjmp(g_trap_jmp, 1);
+    }
+    fprintf(stderr, "unexpected trap kind=%lld\n", (long long)kind);
+    _Exit(99);
+}
+
+static uint32_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }
+static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }
+
+#define EXPECT_CONV_TRAP(expr, code) do { \
+    g_last_trap_kind = -1; \
+    g_trap_armed = 1; \
+    if (sigsetjmp(g_trap_jmp, 0) == 0) { \
+        (void)(expr); \
+        g_trap_armed = 0; \
+        fprintf(stderr, "expected trap did not fire at %d\n", (code)); \
+        return (code); \
+    } \
+    if (g_last_trap_kind != 1) { \
+        fprintf(stderr, "wrong trap kind=%lld at %d\n", (long long)g_last_trap_kind, (code)); \
+        return (code); \
+    } \
+} while (0)
+
+int main(void) {
+    /* 1. FloatBin f32 & f64 */
+    float r32 = f32_arith(6.5f, 2.0f);
+    float e32 = ((6.5f + 2.0f) - (6.5f * 2.0f)) / 2.0f;
+    if (f32_bits(r32) != f32_bits(e32)) return 1;
+    double r64 = f64_arith(-3.75, 1.5);
+    double e64 = ((-3.75 + 1.5) - (-3.75 * 1.5)) / 1.5;
+    if (f64_bits(r64) != f64_bits(e64)) return 2;
+
+    /* 2. Float Cmp (feq=1, fne=2, flt=4, fle=8, fgt=16, fge=32) */
+    float nan32 = NAN;
+    double nan64 = NAN;
+    if (f32_cmp_mask(1.5f, 2.5f) != (2 | 4 | 8)) return 3;
+    if (f32_cmp_mask(2.5f, 2.5f) != (1 | 8 | 32)) return 4;
+    if (f32_cmp_mask(3.5f, 2.5f) != (2 | 16 | 32)) return 5;
+    if (f32_cmp_mask(-0.0f, 0.0f) != (1 | 8 | 32)) return 6;
+    if (f32_cmp_mask(nan32, 1.0f) != 2) return 7;
+    if (f32_cmp_mask(1.0f, nan32) != 2) return 8;
+    if (f32_cmp_mask(nan32, nan32) != 2) return 9;
+
+    if (f64_cmp_mask(-5.0, 2.0) != (2 | 4 | 8)) return 10;
+    if (f64_cmp_mask(0.0, -0.0) != (1 | 8 | 32)) return 11;
+    if (f64_cmp_mask(7.25, 2.0) != (2 | 16 | 32)) return 12;
+    if (f64_cmp_mask(nan64, 0.0) != 2) return 13;
+    if (f64_cmp_mask(0.0, nan64) != 2) return 14;
+    if (f64_cmp_mask(nan64, nan64) != 2) return 15;
+
+    /* Float Cmp feeding br and select */
+    if (f64_bits(f64_cmp_br_select(2.0, 5.5)) != f64_bits(3.5)) return 16;
+    if (f64_bits(f64_cmp_br_select(4.0, 4.0)) != f64_bits(4.0)) return 17;
+    if (f64_bits(f64_cmp_br_select(9.0, 4.0)) != f64_bits(4.0)) return 18;
+    if (f64_bits(f64_cmp_br_select(nan64, 4.0)) != f64_bits(4.0)) return 19;
+
+    /* 3. SIntToFloat & UIntToFloat */
+    double s_sum = sitofp_sum_f64(-128, -32768, -100000, -1000000000LL);
+    double s_exp = (double)(-128) + (double)(-32768) + (double)(-100000) + (double)(-1000000000LL);
+    if (f64_bits(s_sum) != f64_bits(s_exp)) return 20;
+    double u_sum = uitofp_sum_f64(255u, 65535u, 3000000000u, 1000000000000ULL);
+    double u_exp = (double)255u + (double)65535u + (double)3000000000u + (double)1000000000000ULL;
+    if (f64_bits(u_sum) != f64_bits(u_exp)) return 21;
+
+    uint64_t high_u64s[4] = {
+        0x8000000000000000ULL,
+        0x8000000000000001ULL,
+        0xFFFFFFFFFFFFFFFFULL,
+        0xC000000000000401ULL
+    };
+    for (int i = 0; i < 4; i++) {
+        uint64_t u = high_u64s[i];
+        if (f64_bits(u64_to_f64(u)) != f64_bits((double)u)) return 22;
+        if (f32_bits(u64_to_f32(u)) != f32_bits((float)u)) return 23;
+    }
+    if (f32_bits(s64_to_f32(INT64_MIN)) != f32_bits((float)INT64_MIN)) return 24;
+
+    /* 4. Promote, Demote, Bitcast */
+    if (f64_bits(f32_promote(-12.375f)) != f64_bits((double)(-12.375f))) return 25;
+    if (f32_bits(f64_demote(3.141592653589793)) != f32_bits((float)3.141592653589793)) return 26;
+    if (f32_bitcast_rt(-0.0f) != 0x80000000u) return 27;
+    if (f64_bitcast_rt(-0.0) != 0x8000000000000000ULL) return 28;
+
+    /* 5. FloatToSInt & FloatToUInt across all 4 rounding modes and widths */
+    if (f64_to_i64_he(2.5) != 2 || f64_to_i64_he(3.5) != 4) return 29;
+    if (f64_to_i64_he(-2.5) != -2 || f64_to_i64_he(-3.5) != -4) return 30;
+    if (f64_to_i64_fl(2.3) != 2 || f64_to_i64_fl(-2.3) != -3) return 31;
+    if (f64_to_i64_ce(2.3) != 3 || f64_to_i64_ce(-2.3) != -2) return 32;
+    if (f64_to_i64_tr(2.9) != 2 || f64_to_i64_tr(-2.9) != -2) return 33;
+
+    if ((int8_t)f64_to_i8_he(-128.0) != -128 || (int8_t)f64_to_i8_he(127.0) != 127) return 34;
+    if ((int16_t)f64_to_i16_fl(-32768.0) != -32768 || (int16_t)f64_to_i16_fl(32767.9) != 32767) return 35;
+    if (f64_to_i32_ce(-2147483648.0) != INT32_MIN || f64_to_i32_ce(2147483646.1) != INT32_MAX) return 36;
+    if (f64_to_i64_tr(-9223372036854775808.0) != INT64_MIN) return 37;
+    if (f64_to_i64_tr(9223372036854774784.0) != 9223372036854774784LL) return 38;
+
+    if (f64_to_u8_he(-0.0) != 0 || f64_to_u8_he(-0.4) != 0 || f64_to_u8_he(255.0) != 255) return 39;
+    if (f64_to_u16_ce(65534.1) != 65535u) return 40;
+    if (f64_to_u32_tr(4294967295.9) != 4294967295u) return 41;
+    if (f64_to_u64_tr(0.0) != 0ULL) return 42;
+    if (f64_to_u64_tr(9223372036854775808.0) != 9223372036854775808ULL) return 43;
+    if (f64_to_u64_tr(18446744073709549568.0) != 18446744073709549568ULL) return 44;
+    if (f32_to_i32_he(-42.5f) != -42) return 45;
+    if (f32_to_u64_he(16777216.0f) != 16777216ULL) return 46;
+
+    /* 6. Out-of-range / NaN / Inf traps with ConversionFailed (kind = 1) */
+    EXPECT_CONV_TRAP(f64_to_i8_he(nan64), 50);
+    EXPECT_CONV_TRAP(f64_to_i8_he(INFINITY), 51);
+    EXPECT_CONV_TRAP(f64_to_i8_he(-INFINITY), 52);
+    EXPECT_CONV_TRAP(f64_to_i8_he(127.6), 53);
+    EXPECT_CONV_TRAP(f64_to_i8_he(-128.6), 54);
+    EXPECT_CONV_TRAP(f64_to_u8_he(-0.6), 55);
+    EXPECT_CONV_TRAP(f64_to_u8_fl(-0.1), 56);
+    EXPECT_CONV_TRAP(f64_to_u8_he(255.6), 57);
+    EXPECT_CONV_TRAP(f64_to_i64_tr(9223372036854775808.0), 58);
+    EXPECT_CONV_TRAP(f64_to_u64_tr(18446744073709551616.0), 59);
+    EXPECT_CONV_TRAP(f32_to_i32_he(nan32), 60);
+    return 0;
+}
+"""
+
+
+def test_float_ops(tmpdir):
+    host_arch = None
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        host_arch = "aarch64-apple-darwin"
+    elif platform.system() == "Linux" and platform.machine() in ("x86_64", "amd64"):
+        host_arch = "x86_64-unknown-linux-gnu"
+    can_run_native = host_arch is not None and shutil.which("cc") is not None
+    objdump = shutil.which("llvm-objdump")
+
+    fp_fixture = (ROOT / "tests" / "fixtures" / "float-ops.lir").read_bytes()
+    fp_canon = fp_fixture.replace(
+        b"(schema 1)",
+        b"(format 1) (requires (float-32-v1 float-64-v1 int-64-v1))",
+        1,
+    )
+
+    for arch in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+        for opt in ("none", "basic"):
+            fp_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=fp_fixture)
+            fp_canon_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=fp_canon)
+            assert fp_canon_res.stdout == fp_res.stdout, (arch, opt, "canonical float-ops mismatch")
+
+            fp_obj = tmpdir / f"float-ops-{arch}-{opt}.o"
+            fp_obj.write_bytes(fp_res.stdout)
+
+            if arch == "x86_64-unknown-linux-gnu" and objdump is not None:
+                dis = subprocess.check_output([objdump, "-dr", str(fp_obj)], text=True, timeout=30)
+                for needle in (
+                    "addss",
+                    "subss",
+                    "mulss",
+                    "divss",
+                    "addsd",
+                    "subsd",
+                    "mulsd",
+                    "divsd",
+                    "ucomiss",
+                    "ucomisd",
+                    "cvtss2sd",
+                    "cvtsd2ss",
+                    "cvtsi2ss",
+                    "cvtsi2sd",
+                    "cvttsd2si",
+                    "roundsd",
+                    "R_X86_64_PLT32\t__faber_rt_v1_trap_kind_site-0x4",
+                ):
+                    assert needle in dis, (opt, needle, dis[:2000])
+
+            if can_run_native and arch == host_arch:
+                c_path = tmpdir / "float_ops.c"
+                c_path.write_text(FLOAT_OPS_HARNESS_C)
+                exe_path = tmpdir / f"float-ops-{opt}"
+                subprocess.run(["cc", "-O2", "-o", str(exe_path), str(fp_obj), str(c_path)], check=True, timeout=30)
+                proc = subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=30)
+                assert proc.returncode == 0, ("float-ops", opt, proc.returncode, proc.stderr)
+
+
 def main():
     assert PLUGIN.is_file(), f"missing plugin binary: {PLUGIN}"
     caps = subprocess.run([str(PLUGIN), "capabilities"], capture_output=True, timeout=30)
@@ -1209,12 +1436,9 @@ def main():
         ("format-unsupported-feature", b'(lir (format 1) (requires (i128-arith-v1)) (name "n") (functions))', "unsupported LIR required feature(s)"),
         ("legacy-target", b'(lir (schema 1) (name "n") (target "aarch64-apple-darwin"))', "legacy LIR"),
         ("validation-undef", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))', "undefined or non-dominating"),
-        ("unsupported-op-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets f64)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 f64)) (float fadd v0 v1)) (ret v2)))))', "unsupported LIR op"),
         ("unsupported-const-i128", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i128)) (block bb0 (inst (res (v0 i128)) (const (i128 +1))) (ret v0)))))', "unsupported const type: i128"),
         ("unsupported-term-switch", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (switch v0 (cases (1 (bb1))) (bb1))) (block bb1 (inst (res (v1 i32)) (const (i32 +0))) (ret v1)))))', "switch"),
         ("unsupported-data-section", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', ".isr_vector"),
-        ("unsupported-cmp-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets i8)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 i8)) (cmp feq v0 v1)) (ret v2)))))', "float cmp"),
-        ("unsupported-convert-sitofp", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets f64)) (block bb0 (params (v0 i32)) (inst (res (v1 f64)) (convert sitofp v0 f64)) (ret v1)))))', "sitofp"),
         ("invalid-fn-section", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section "bad section") (block bb0 (ret)))))', "invalid linker section name"),
         ("duplicate-main", b'(lir (schema 1) (name "n") (entries (entry main "a" fn0) (entry main "b" fn0)) (functions (fn fn0 "m" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "multiple main entries"),
         ("bad-main-param", b'(lir (schema 1) (name "n") (entries (entry main "main" fn0)) (functions (fn fn0 "m" (sig (cc fast) (params i64) (rets)) (block bb0 (params (v0 i64)) (ret)))))', "unsupported main entry parameter"),
@@ -1329,8 +1553,9 @@ def main():
         test_abi_spilled_and_large_frames(tmpdir)
         test_m1_3b_ops(tmpdir)
         test_func_addr_and_data_sections(tmpdir)
+        test_float_ops(tmpdir)
 
-    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame + data/func.addr contracts (x86-64 ELF + AArch64 Mach-O)")
+    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame + data/func.addr + float contracts (x86-64 ELF + AArch64 Mach-O)")
 
 
 if __name__ == "__main__":
