@@ -189,11 +189,41 @@ fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string>
     }
 }
 
-fn is_metadata_annotation(string name) → bool {
-    return ["privata", "radix", "faber", "doc", "deprecated"].contains(name)
+fn is_metadata_annotation(string name, list<string> user_annotations) → bool {
+    if user_annotations.contains(name) then return true
+
+    return ["privata", "protecta", "radix", "faber", "doc", "deprecated", "annotatio", "conversio", "json", "nomen", "descriptio", "versio", "alias", "purus", "meta", "nondum", "verte", "tag", "solum", "omitte", "metior"].contains(name)
 }
 
-fn check_item_annotations(state.Emitter em, int ann_node) → bool ⇥ string {
+fn collect_user_annotations(state.Emitter em, int items_node) → list<string> {
+    let _ items ← em.kids(items_node)
+    mut list<string> names ← []
+
+    for range 1 ‥ items.length() let i {
+        let _ item ← em.kids(items[i])
+
+        if item.length() ≺ 5 or em.tag(item[4]) ≢ "struct" then continue
+
+        let _ marks ← em.kids(item[3])
+        mut bool is_ann ← false
+
+        for range 1 ‥ marks.length() let j {
+            let _ mark ← em.kids(marks[j])
+
+            if mark.length() ≽ 2 and em.atom(mark[1]) ≡ "annotatio" then is_ann ← true
+        }
+
+        if is_ann {
+            let _ decl ← em.kids(item[4])
+
+            if decl.length() ≽ 2 then names.append(em.atom(decl[1]))
+        }
+    }
+
+    return names
+}
+
+fn check_item_annotations(state.Emitter em, int ann_node, list<string> user_annotations) → bool ⇥ string {
     let _ marks ← em.kids(ann_node)
     mut bool is_public ← false
 
@@ -206,7 +236,7 @@ fn check_item_annotations(state.Emitter em, int ann_node) → bool ⇥ string {
 
         if name ≡ "nucleum" then state.unsupported_feature("unsupported kernel declaration")
         elif name ≡ "publica" or name ≡ "interna" then is_public ← true
-        elif is_metadata_annotation(name) then continue
+        elif is_metadata_annotation(name, user_annotations) then continue
         else {
             throw "unsupported annotations"
         }
@@ -215,7 +245,7 @@ fn check_item_annotations(state.Emitter em, int ann_node) → bool ⇥ string {
     return is_public
 }
 
-fn function_annotations(state.Emitter em, int ann_node, int cli) → list<bool> ⇥ string {
+fn function_annotations(state.Emitter em, int ann_node, int cli, list<string> user_annotations) → list<bool> ⇥ string {
     let _ marks ← em.kids(ann_node)
     mut bool is_public ← false
     mut bool is_command ← false
@@ -231,7 +261,7 @@ fn function_annotations(state.Emitter em, int ann_node, int cli) → list<bool> 
         if name ≡ "nucleum" then state.unsupported_feature("unsupported kernel declaration")
         elif name ≡ "publica" then is_public ← true
         elif name ≡ "imperium" and cli ≽ 0 then is_command ← true
-        elif ¬ is_metadata_annotation(name) then has_unsupported ← true
+        elif ¬ is_metadata_annotation(name, user_annotations) then has_unsupported ← true
     }
 
     if ¬ is_command and has_unsupported then throw "unsupported annotation"
@@ -239,8 +269,8 @@ fn function_annotations(state.Emitter em, int ann_node, int cli) → list<bool> 
     return [is_public, is_command]
 }
 
-fn publish_item(state.Emitter em, list<int> item, string key, mut map<string, string> exports) → void ⇥ string {
-    if ¬ check_item_annotations(em, item[3]) then return
+fn publish_item(state.Emitter em, list<int> item, string key, mut map<string, string> exports, list<string> user_annotations) → void ⇥ string {
+    if ¬ check_item_annotations(em, item[3], user_annotations) then return
 
     if exports.has(key) then throw "duplicate export"
 
@@ -343,6 +373,10 @@ fn definition(mut state.Emitter em, string name, list<int> fnparts, string recei
     let _ qualifier ← when em.async_context then "async " else ""
     mut list<string> lines ← ["§def §(§):"(qualifier, name, names.join(", "))]
 
+    for from stmt.copy_param_lines(em, fnparts[3], "    ") let line {
+        lines.append(line)
+    }
+
     for from stmt.emit_block(mut em, fnparts[7], "    ") let line {
         lines.append(line)
     }
@@ -406,6 +440,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
     }
 
     let _ items ← em.kids(mks[1])
+    let _ user_annotations ← collect_user_annotations(em, mks[1])
 
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
@@ -415,7 +450,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         let _ kind ← em.tag(item[4])
 
         if ["type-alias", "interface"].contains(kind) {
-            let _ is_public ← check_item_annotations(em, item[3])
+            let _ is_public ← check_item_annotations(em, item[3], user_annotations)
 
             if is_public {
                 let _ decl ← em.kids(item[4])
@@ -433,7 +468,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
         }
 
         if kind ≡ "function" {
-            let _ ? ← function_annotations(em, item[3], cli)
+            let _ ? ← function_annotations(em, item[3], cli, user_annotations)
             let _ ? ← em.bind(item[2])
         }
         elif kind ≡ "constant" {
@@ -450,16 +485,16 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
             if initializer.length() ≢ 5 then throw "unsupported constant initializer"
 
             let _ ? ← em.bind(item[2])
-            publish_item(em, item, prefix + em.atom(decl[1]), mut exports)
+            publish_item(em, item, prefix + em.atom(decl[1]), mut exports, user_annotations)
         }
         elif kind ≡ "enum" {
-            let _ ? ← check_item_annotations(em, item[3])
+            let _ ? ← check_item_annotations(em, item[3], user_annotations)
             enum_items(mut em, item[4])
         }
         elif kind ≡ "struct" {
             let _ owner ← em.bind(item[2])
             register_class(mut em, owner, item[4])
-            publish_item(em, item, "class:§§"(prefix, em.classes[owner]), mut exports)
+            publish_item(em, item, "class:§§"(prefix, em.classes[owner]), mut exports, user_annotations)
         }
         elif kind ≡ "import" {
             bind_import(mut em, item[4], resolver, imports)
@@ -532,7 +567,7 @@ fn translate(string unit_text, string prefix, map<string, string> imports, mut m
 
         if fnparts.length() ≺ 10 then throw "invalid function"
 
-        let _ flags ← function_annotations(em, item[3], cli)
+        let _ flags ← function_annotations(em, item[3], cli, user_annotations)
         let _ is_public ← flags[0]
         let _ is_command ← flags[1]
 
