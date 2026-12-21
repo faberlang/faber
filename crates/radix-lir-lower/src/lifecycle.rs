@@ -16,9 +16,9 @@ use crate::{
     classify_scalar_type, refuse, zero_constant,
 };
 use radix_abi::{
-    PROMOTE_KIND_ARRAY, PROMOTE_KIND_BYTES, PROMOTE_KIND_LEDGER, PROMOTE_KIND_MAP,
-    PROMOTE_KIND_MATCH, PROMOTE_KIND_PASSTHROUGH, PROMOTE_KIND_REGEX, PROMOTE_KIND_SET,
-    PROMOTE_KIND_TEXT, PROMOTE_KIND_VALUE,
+    PROMOTE_KIND_ARRAY, PROMOTE_KIND_BYTES, PROMOTE_KIND_INSTANS, PROMOTE_KIND_LEDGER,
+    PROMOTE_KIND_MAP, PROMOTE_KIND_MATCH, PROMOTE_KIND_PASSTHROUGH, PROMOTE_KIND_REGEX,
+    PROMOTE_KIND_SET, PROMOTE_KIND_TEXT, PROMOTE_KIND_VALUE,
 };
 use radix_hir::DefId;
 use radix_lir::{
@@ -313,6 +313,7 @@ pub(crate) fn promote_kind_for_repr(repr: &ValueRepr) -> i32 {
             HandleKind::Set => PROMOTE_KIND_SET,
             HandleKind::Regex => PROMOTE_KIND_REGEX,
             HandleKind::Match => PROMOTE_KIND_MATCH,
+            HandleKind::Instant => PROMOTE_KIND_INSTANS,
             HandleKind::Channel
             | HandleKind::BoxedStruct(_)
             | HandleKind::BoxedEnum(_)

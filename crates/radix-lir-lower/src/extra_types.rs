@@ -14,8 +14,55 @@ use radix_lir::{
     TrapKind, Ty, ValId,
 };
 use radix_mir::{MirCollectionOp, MirOperand, MirPlace, MirType, MirValidationContext};
-use radix_types::{AppliedArg, IndexExpr, SemanticMutability, Type, TypeId};
+use radix_types::{
+    AppliedArg, IndexExpr, IntPolicy, NumericWidth, SemanticMutability, Type, TypeId,
+};
 use std::collections::{HashMap, HashSet};
+
+#[path = "instant.rs"]
+mod instant;
+
+/// Classify `Type::WitnessRangedInt` matching `classify_int_width` and CLIF `rep_of`.
+pub(crate) fn classify_witness_ranged_int(
+    policy: IntPolicy,
+    width: NumericWidth,
+    context: &str,
+) -> Result<ValueRepr, LowerError> {
+    let (bits, unsigned) = match width {
+        NumericWidth::I8 => (8, false),
+        NumericWidth::I16 => (16, false),
+        NumericWidth::I32 => (32, false),
+        NumericWidth::I64 => (64, false),
+        NumericWidth::U8 => (8, true),
+        NumericWidth::U16 => (16, true),
+        NumericWidth::U32 => (32, true),
+        NumericWidth::U64 => (64, true),
+        NumericWidth::SignedBits(w) if (2..=128).contains(&w) => (w, false),
+        NumericWidth::UnsignedBits(w) if (1..=128).contains(&w) => (w, true),
+        _ => return Err(refuse("non-native-int-width", context)),
+    };
+    let ty = match bits {
+        1..=8 => Ty::I8,
+        9..=16 => Ty::I16,
+        17..=32 => Ty::I32,
+        33..=64 => Ty::I64,
+        65..=128 => Ty::I128,
+        _ => return Err(refuse("non-native-int-width", context)),
+    };
+    let scalar_policy = match (policy, unsigned) {
+        (IntPolicy::Wrapping, false) => ScalarPolicy::WrappingSigned,
+        (IntPolicy::Wrapping, true) => ScalarPolicy::WrappingUnsigned,
+        (IntPolicy::Saturating, false) => ScalarPolicy::SaturatingSigned,
+        (IntPolicy::Saturating, true) => ScalarPolicy::SaturatingUnsigned,
+        (IntPolicy::Trapping, false) => ScalarPolicy::TrappingSigned,
+        (IntPolicy::Trapping, true) => ScalarPolicy::TrappingUnsigned,
+    };
+    Ok(ValueRepr::Scalar(ScalarInfo {
+        ty,
+        policy: scalar_policy,
+        bit_width: bits,
+    }))
+}
 
 /// Return `true` when nominal `struct`/`enum` `target` participates in a recursive type cycle
 /// through aggregate fields, options, tuples, unions, or arrays (order-independent).

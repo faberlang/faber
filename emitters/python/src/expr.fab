@@ -66,6 +66,8 @@ fn byte_width_info(state.Emitter em, int type_atom) → list<string> ⇥ string 
 
     if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "int" then return ["int", "8", "true"]
 
+    if tag ≡ "primitive" and fields.length() ≡ 2 and em.atom(fields[1]) ≡ "float" then return ["f64", "8", "false"]
+
     if tag ≡ "sized-numeric" and fields.length() ≡ 3 {
         let _ fam ← em.atom(fields[1])
         let _ w ← em.atom(fields[2])
@@ -239,7 +241,67 @@ fn endian_conversion(mut state.Emitter em, int source, int target, string hint) 
 
         let _ info ← byte_width_info(em, target)
 
-        if info.length() ≢ 3 then throw "unsupported endian target"
+        if info.length() ≢ 3 {
+            if ["array", "bounded-array"].contains(dst_ty) {
+                let _ dst_kids ← em.kids(dst_node)
+
+                if dst_kids.length() ≺ 2 then throw "unsupported endian target"
+
+                let _ el_info ← byte_width_info(em, dst_kids[1])
+
+                if el_info.length() ≢ 3 then throw "unsupported endian target"
+
+                let _ src ← emit_expr(mut em, source)
+                let _ width_n ← el_info[1] ↦ int ⊥ 0
+                mut string decoded ← ""
+
+                if el_info[0] ≡ "f32" then decoded ← "(lambda _bs: [_F32(_x) for _x in struct.unpack('§' + 'f' * (len(_bs) // 4), bytes(_bs))] if len(_bs) % 4 == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, src)
+                elif el_info[0] ≡ "f64" then decoded ← "(lambda _bs: list(struct.unpack('§' + 'd' * (len(_bs) // 8), bytes(_bs))) if len(_bs) % 8 == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, src)
+                else {
+                    let _ signed_py ← when el_info[2] ≡ "true" then "True" else "False"
+                    decoded ← "(lambda _bs: [int.from_bytes(_bs[_i:_i + §], byteorder='§', signed=§) for _i in range(0, len(_bs), §)] if len(_bs) % § == 0 else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(width_n, bo, signed_py, width_n, width_n, src)
+                }
+
+                if ["bounded-array", "bounded-bytes"].contains(dst_tag) {
+                    let _ cap ← bounded_capacity(em, target)
+                    return capacity_guard(decoded, cap, "list to bounded list conversion failed")
+                }
+
+                return decoded
+            }
+
+            if dst_ty ≡ "vector" or dst_ty ≡ "matrix" {
+                let _ dst_kids ← em.kids(dst_node)
+
+                if dst_kids.length() ≢ 3 then throw "unsupported endian target"
+
+                let _ el_info ← byte_width_info(em, dst_kids[1])
+
+                if el_info.length() ≢ 3 then throw "unsupported endian target"
+
+                let _ src ← emit_expr(mut em, source)
+                let _ width_n ← el_info[1] ↦ int ⊥ 0
+                let _ count ← when dst_ty ≡ "vector" then vec_dim(em, target) else mat_dims(em, target)[0] * mat_dims(em, target)[1]
+                let _ need ← count * width_n
+                mut string flat ← ""
+
+                if el_info[0] ≡ "f32" then flat ← "(lambda _bs: [_F32(_x) for _x in struct.unpack('§' + 'f' * §, bytes(_bs))] if len(_bs) == § else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, count, need, src)
+                elif el_info[0] ≡ "f64" then flat ← "(lambda _bs: list(struct.unpack('§' + 'd' * §, bytes(_bs))) if len(_bs) == § else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(sp, count, need, src)
+                else {
+                    let _ signed_py ← when el_info[2] ≡ "true" then "True" else "False"
+                    flat ← "(lambda _bs: [int.from_bytes(_bs[_i:_i + §], byteorder='§', signed=§) for _i in range(0, §, §)] if len(_bs) == § else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(width_n, bo, signed_py, need, width_n, need, src)
+                }
+
+                if dst_ty ≡ "matrix" {
+                    let _ dims ← mat_dims(em, target)
+                    return "(lambda _f: [_f[_r * §:(_r + 1) * §] for _r in range(§)])(§)"(dims[1], dims[1], dims[0], flat)
+                }
+
+                return flat
+            }
+
+            throw "unsupported endian target"
+        }
 
         let _ src ← emit_expr(mut em, source)
 
@@ -260,7 +322,66 @@ fn endian_conversion(mut state.Emitter em, int source, int target, string hint) 
 
         let _ info ← byte_width_info(em, src_kids[3])
 
-        if info.length() ≢ 3 then throw "unsupported endian source"
+        if info.length() ≢ 3 {
+            if ["array", "bounded-array"].contains(src_ty) {
+                let _ arr_kids ← em.kids(src_node)
+
+                if arr_kids.length() ≺ 2 then throw "unsupported endian source"
+
+                let _ el_info ← byte_width_info(em, arr_kids[1])
+
+                if el_info.length() ≢ 3 then throw "unsupported endian source"
+
+                let _ src ← emit_expr(mut em, source)
+                mut string encoded ← ""
+
+                if el_info[0] ≡ "f32" then encoded ← "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'f' * len(_xs), *_xs)])(§)"(sp, src)
+                elif el_info[0] ≡ "f64" then encoded ← "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'd' * len(_xs), *_xs)])(§)"(sp, src)
+                else {
+                    let _ signed_py ← when el_info[2] ≡ "true" then "True" else "False"
+                    encoded ← "[_Byte(_b) for _x in (§) for _b in _x.to_bytes(§, byteorder='§', signed=§)]"(src, el_info[1], bo, signed_py)
+                }
+
+                if dst_tag ≡ "bounded-bytes" or dst_ty ≡ "bounded-array" {
+                    let _ cap ← bounded_capacity(em, target)
+                    let _ msg ← when dst_tag ≡ "bounded-bytes" then "list<b8> to bounded list<b8> conversion failed" else "list to bounded list conversion failed"
+                    return capacity_guard(encoded, cap, msg)
+                }
+
+                return encoded
+            }
+
+            if src_ty ≡ "vector" or src_ty ≡ "matrix" {
+                let _ r_kids ← em.kids(src_node)
+
+                if r_kids.length() ≢ 3 then throw "unsupported endian source"
+
+                let _ el_info ← byte_width_info(em, r_kids[1])
+
+                if el_info.length() ≢ 3 then throw "unsupported endian source"
+
+                let _ src ← emit_expr(mut em, source)
+                let _ flat ← when src_ty ≡ "matrix" then "[_x for _row in (§) for _x in _row]"(src) else src
+                mut string encoded ← ""
+
+                if el_info[0] ≡ "f32" then encoded ← "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'f' * len(_xs), *_xs)])(§)"(sp, flat)
+                elif el_info[0] ≡ "f64" then encoded ← "(lambda _xs: [_Byte(_b) for _b in struct.pack('§' + 'd' * len(_xs), *_xs)])(§)"(sp, flat)
+                else {
+                    let _ signed_py ← when el_info[2] ≡ "true" then "True" else "False"
+                    encoded ← "[_Byte(_b) for _x in (§) for _b in _x.to_bytes(§, byteorder='§', signed=§)]"(flat, el_info[1], bo, signed_py)
+                }
+
+                if dst_tag ≡ "bounded-bytes" or dst_ty ≡ "bounded-array" {
+                    let _ cap ← bounded_capacity(em, target)
+                    let _ msg ← when dst_tag ≡ "bounded-bytes" then "list<b8> to bounded list<b8> conversion failed" else "list to bounded list conversion failed"
+                    return capacity_guard(encoded, cap, msg)
+                }
+
+                return encoded
+            }
+
+            throw "unsupported endian source"
+        }
 
         let _ src ← emit_expr(mut em, source)
         mut string encoded ← ""
@@ -274,13 +395,150 @@ fn endian_conversion(mut state.Emitter em, int source, int target, string hint) 
 
         if dst_tag ≡ "bounded-bytes" or dst_ty ≡ "bounded-array" {
             let _ cap ← bounded_capacity(em, target)
-            return capacity_guard(encoded, cap, "list to bounded list conversion failed")
+            let _ msg ← when dst_tag ≡ "bounded-bytes" then "list<b8> to bounded list<b8> conversion failed" else "list to bounded list conversion failed"
+            return capacity_guard(encoded, cap, msg)
         }
 
         return encoded
     }
 
     throw "unsupported endian conversion"
+}
+
+fn bits_width(state.Emitter em, int type_atom) → int {
+    let _ node ← em.type_node(type_atom)
+    let _ fields ← em.kids(node)
+
+    if em.tag(node) ≢ "bits" or fields.length() ≢ 2 then return 0
+
+    let _ w ← em.atom(fields[1])
+
+    if w ≡ "b8" then return 8
+
+    if w ≡ "b16" then return 16
+
+    if w ≡ "b32" then return 32
+
+    if w ≡ "b64" then return 64
+
+    return 0
+}
+
+fn bits_text_encoding(int width) → string {
+    if width ≡ 8 then return "utf-8"
+
+    if width ≡ 16 then return "utf-16-le"
+
+    if width ≡ 32 then return "utf-32-le"
+
+    return ""
+}
+
+fn vec_mat_elem(state.Emitter em, int type_atom) → string ⇥ string {
+    mut int ty ← em.type_node(type_atom)
+
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+
+    let _ fields ← em.kids(ty)
+
+    if ¬ ["vector", "matrix"].contains(em.tag(ty)) or fields.length() ≢ 3 then throw "invalid register type"
+
+    let _ node ← em.type_node(fields[1])
+    let _ nk ← em.kids(node)
+    let _ ntag ← em.tag(node)
+
+    if ntag ≡ "primitive" and nk.length() ≡ 2 and ["bool", "int", "float"].contains(em.atom(nk[1])) then return em.atom(nk[1])
+
+    if ntag ≡ "sized-numeric" and nk.length() ≡ 3 {
+        let _ w ← em.atom(nk[2])
+
+        if ["f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "d64"].contains(w) then return w
+    }
+
+    if ["modular-word", "saturating-word", "ranged-int"].contains(ntag) then return "int"
+
+    throw "unsupported register element"
+}
+
+fn vec_dim(state.Emitter em, int type_atom) → int ⇥ string {
+    mut int ty ← em.type_node(type_atom)
+
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+
+    let _ fields ← em.kids(ty)
+
+    if em.tag(ty) ≢ "vector" or fields.length() ≢ 3 then throw "invalid vector type"
+
+    let _ table ← hir.find_child_by_tag(em.tree, em.tree.root, "type-table")
+    let _ indices ← em.kids(hir.find_child_by_tag(em.tree, table, "indices"))
+    let _ idx ← hir.parse_int_atom(em.tree, fields[2])
+
+    if idx ≺ 0 or idx ≽ indices.length() - 1 then throw "invalid vector dimension index"
+
+    let _ lit ← indices[idx + 1]
+    let _ pair ← em.kids(lit)
+
+    if em.tag(lit) ≢ "literal" or pair.length() ≢ 2 then throw "dynamic vector dimension"
+
+    let _ n ← hir.parse_int_atom(em.tree, pair[1])
+
+    if n ≺ 0 then throw "invalid vector dimension"
+
+    return n
+}
+
+fn mat_dims(state.Emitter em, int type_atom) → list<int> ⇥ string {
+    mut int ty ← em.type_node(type_atom)
+
+    if em.tag(ty) ≡ "ref" and em.kids(ty).length() ≡ 3 then ty ← em.type_node(em.kids(ty)[2])
+
+    let _ fields ← em.kids(ty)
+
+    if em.tag(ty) ≢ "matrix" or fields.length() ≢ 3 then throw "invalid matrix type"
+
+    let _ table ← hir.find_child_by_tag(em.tree, em.tree.root, "type-table")
+    let _ indices ← em.kids(hir.find_child_by_tag(em.tree, table, "indices"))
+    let _ idx ← hir.parse_int_atom(em.tree, fields[2])
+
+    if idx ≺ 0 or idx ≽ indices.length() - 1 then throw "invalid matrix shape index"
+
+    let _ tuple_node ← indices[idx + 1]
+    let _ dims ← em.kids(tuple_node)
+
+    if em.tag(tuple_node) ≢ "tuple" or dims.length() ≢ 3 then throw "unsupported matrix shape"
+
+    mut list<int> out ← []
+
+    for range 1 ‥ 3 let i {
+        let _ d ← hir.parse_int_atom(em.tree, dims[i])
+
+        if d ≺ 0 or d ≽ indices.length() - 1 then throw "invalid matrix dimension index"
+
+        let _ lit ← indices[d + 1]
+        let _ pair ← em.kids(lit)
+
+        if em.tag(lit) ≢ "literal" or pair.length() ≢ 2 then throw "dynamic matrix dimension"
+
+        let _ n ← hir.parse_int_atom(em.tree, pair[1])
+
+        if n ≺ 0 then throw "invalid matrix dimension"
+
+        out.append(n)
+    }
+
+    return out
+}
+
+fn elem_zero(string el) → string {
+    if el ≡ "f32" then return "_f32(0.0)"
+
+    if el ≡ "f64" or el ≡ "float" then return "0.0"
+
+    if el ≡ "bool" then return "False"
+
+    if el ≡ "d64" then return "Decimal(0)"
+
+    return "0"
 }
 
 fn elem_bit_width(state.Emitter em, int elem_atom) → int {
@@ -360,9 +618,9 @@ fn list_elem_expr(state.Emitter em, int src_atom, int dst_atom) → string ⇥ s
 
         if sw ≡ dw then return "_x"
 
-        if dw ≡ 8 then return "_Byte(_x & 0xff)"
+        if dw ≡ 8 then return "_Byte(int(_x) & 0xff)"
 
-        if dw ≻ 0 then return "(_x & ((1 << §) - 1))"(dw)
+        if dw ≻ 0 then return "_Bits(int(_x), §)"(dw)
 
         throw "unsupported list element conversion"
     }
@@ -385,12 +643,12 @@ fn list_elem_expr(state.Emitter em, int src_atom, int dst_atom) → string ⇥ s
         if sw ≡ dw and elem_is_signed(em, src_atom) and dw ≻ 0 {
             if dw ≡ 8 then return "_Byte(_x & 0xff)"
 
-            return "(_x & ((1 << §) - 1))"(dw)
+            return "_Bits(_x, §)"(dw)
         }
 
         if dw ≡ 8 then return "(_Byte(_x) if 0 <= _x <= 255 else (_ for _ in ()).throw(_Failure('integer conversion out of range', 65, 'ERR017')))"
 
-        if dw ≻ 0 then return "(_x if 0 <= _x < (1 << §) else (_ for _ in ()).throw(_Failure('integer conversion out of range', 65, 'ERR017')))"(dw)
+        if dw ≻ 0 then return "(_Bits(_x, §) if 0 <= _x < (1 << §) else (_ for _ in ()).throw(_Failure('integer conversion out of range', 65, 'ERR017')))"(dw, dw)
 
         throw "unsupported list element conversion"
     }
@@ -400,7 +658,7 @@ fn list_elem_expr(state.Emitter em, int src_atom, int dst_atom) → string ⇥ s
     }
 
     if src_ty ≡ "f32" and dst_bits and elem_bit_width(em, dst_atom) ≡ 32 {
-        return "struct.unpack('<I', struct.pack('<f', _x))[0]"
+        return "_Bits(struct.unpack('<I', struct.pack('<f', _x))[0], 32)"
     }
 
     if src_bits and ["f64", "float"].contains(dst_ty) and elem_bit_width(em, src_atom) ≡ 64 {
@@ -408,7 +666,7 @@ fn list_elem_expr(state.Emitter em, int src_atom, int dst_atom) → string ⇥ s
     }
 
     if ["f64", "float"].contains(src_ty) and dst_bits and elem_bit_width(em, dst_atom) ≡ 64 {
-        return "struct.unpack('<Q', struct.pack('<d', _x))[0]"
+        return "_Bits(struct.unpack('<Q', struct.pack('<d', _x))[0], 64)"
     }
 
     if src_ty ≡ "int" and dst_ty ≡ "int" {
@@ -510,7 +768,8 @@ fn list_conversion(mut state.Emitter em, int source, int target) → string ⇥ 
 
     if ["bounded-array", "bounded-bytes"].contains(dst_tag) {
         let _ cap ← bounded_capacity(em, target)
-        return capacity_guard(converted, cap, "list to bounded list conversion failed")
+        let _ msg ← when dst_tag ≡ "bounded-bytes" or src_tag ≡ "bounded-bytes" then "list<b8> to bounded list<b8> conversion failed" else "list to bounded list conversion failed"
+        return capacity_guard(converted, cap, msg)
     }
 
     return converted
@@ -535,13 +794,21 @@ fn text_conversion(mut state.Emitter em, int source, int target) → string ⇥ 
     if ["array", "bounded-array"].contains(dst_ty) {
         let _ dst_kids ← em.kids(dst_node)
 
-        if dst_kids.length() ≺ 2 or em.type_name(hir.parse_int_atom(em.tree, dst_kids[1])) ≢ "b8" then throw "unsupported text conversion"
+        if dst_kids.length() ≺ 2 then throw "unsupported text conversion"
 
-        let _ encoded ← "[_Byte(_b) for _b in (§).encode('utf-8')]"(src)
+        let _ elem_w ← bits_width(em, dst_kids[1])
 
-        if dst_tag ≡ "bounded-array" {
+        if elem_w ≢ 8 and elem_w ≢ 16 and elem_w ≢ 32 then throw "unsupported text conversion"
+
+        mut string encoded ← "[_Byte(_b) for _b in (§).encode('utf-8')]"(src)
+
+        if elem_w ≡ 16 then encoded ← "(lambda _b: [_Bits(_u, 16) for _u in struct.unpack('<' + 'H' * (len(_b) // 2), _b)])((§).encode('utf-16-le'))"(src)
+        elif elem_w ≡ 32 then encoded ← "(lambda _b: [_Bits(_u, 32) for _u in struct.unpack('<' + 'I' * (len(_b) // 4), _b)])((§).encode('utf-32-le'))"(src)
+
+        if dst_tag ≡ "bounded-array" or dst_tag ≡ "bounded-bytes" {
             let _ cap ← bounded_capacity(em, target)
-            return capacity_guard(encoded, cap, "list to bounded list conversion failed")
+            let _ msg ← when dst_tag ≡ "bounded-bytes" then "list<b8> to bounded list<b8> conversion failed" else "list to bounded list conversion failed"
+            return capacity_guard(encoded, cap, msg)
         }
 
         return encoded
@@ -594,16 +861,26 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
 
         let _ arr_kids ← em.kids(em.type_node(src_kids[3]))
 
-        if arr_kids.length() ≺ 2 or em.type_name(hir.parse_int_atom(em.tree, arr_kids[1])) ≢ "b8" then throw "unsupported text conversion"
+        if arr_kids.length() ≺ 2 then throw "unsupported text conversion"
+
+        let _ elem_w ← bits_width(em, arr_kids[1])
+
+        if elem_w ≢ 8 and elem_w ≢ 16 and elem_w ≢ 32 then throw "unsupported text conversion"
 
         let _ src ← emit_expr(mut em, source)
         mut string decoded ← ""
 
-        if dst_ty ≡ "ascii" {
+        if elem_w ≡ 8 and dst_ty ≡ "ascii" {
             decoded ← "(lambda _bs: (lambda _b: _b.decode('ascii', 'ignore') if all(_x < 128 for _x in _b) else (_ for _ in ()).throw(_Failure('list<b8> to ascii conversion failed', 65, 'ERR016')))(bytes(_bs)))(§)"(src)
         }
-        else {
+        elif elem_w ≡ 8 {
             decoded ← "(lambda _bs: (lambda _b: _b.decode('utf-8') if _b.decode('utf-8', 'replace').encode('utf-8') == _b else (_ for _ in ()).throw(_Failure('list<b8> to text conversion failed', 65, 'ERR016')))(bytes(_bs)))(§)"(src)
+        }
+        else {
+            let _ enc ← bits_text_encoding(elem_w)
+            let _ fmt ← when elem_w ≡ 16 then "H" else "I"
+            let _ fmsg ← "list<b§> to text conversion failed"(elem_w)
+            decoded ← "(lambda _us: (lambda _b: _b.decode('§') if _b.decode('§', 'replace').encode('§') == _b else (_ for _ in ()).throw(_Failure(§, 65, 'ERR016')))(struct.pack('<' + '§' * len(_us), *[int(_u) for _u in _us])))(§)"(enc, enc, enc, state.literal(fmsg), fmt, src)
         }
 
         return guard_bounded_text(em, target_atom, decoded)
@@ -667,6 +944,10 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
 
     if ["f64", "float"].contains(dst_ty) and ["f32", "f64", "float", "int", "d64"].contains(src_ty) then return "float(§)"(emit_expr(mut em, source))
 
+    if dst_ty ≡ "vector" or dst_ty ≡ "matrix" or src_ty ≡ "vector" or src_ty ≡ "matrix" {
+        return convert_register(mut em, source, target_atom)
+    }
+
     if ["tensor", "sparse"].contains(dst_ty) then return convert_tensor(mut em, source, target_atom)
 
     if dst_ty ≡ "d64" and ["d64", "int"].contains(src_ty) then return "_decimal_store(Decimal(§), §)"(emit_expr(mut em, source), state.literal(ctx))
@@ -692,7 +973,7 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
 
     if ["string", "ascii"].contains(src_ty) and dst_ty ≡ "bool" {
         let _ src ← emit_expr(mut em, source)
-        return "(lambda _s: True if _s == 'true' else (False if _s == 'false' else (_ for _ in ()).throw(_Failure('text to bool conversion failed', 65, 'ERR016'))))(§)"(src)
+        return "(lambda _s, _w: True if _s == _w[0] else (False if _s == _w[1] else (_ for _ in ()).throw(_Failure('text to bool conversion failed', 65, 'ERR016'))))(§, §)"(src, em.words)
     }
 
     if dst_ty ≡ "bits" or src_ty ≡ "bits" {
@@ -703,7 +984,7 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
             let _ dw ← elem_bit_width(em, target_atom)
             let _ src ← emit_expr(mut em, source)
 
-            if dw ≡ 16 or dw ≡ 32 or dw ≡ 64 then return "((§) & ((1 << §) - 1))"(src, dw)
+            if dw ≡ 16 or dw ≡ 32 or dw ≡ 64 then return "_Bits(§, §)"(src, dw)
 
             throw "unsupported bits conversion"
         }
@@ -725,7 +1006,7 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
         }
 
         if src_atom ≽ 0 and src_ty ≡ "f32" and is_bits_tag(em, target_atom) and elem_bit_width(em, target_atom) ≡ 32 {
-            return "struct.unpack('<I', struct.pack('<f', §))[0]"(emit_expr(mut em, source))
+            return "_Bits(struct.unpack('<I', struct.pack('<f', §))[0], 32)"(emit_expr(mut em, source))
         }
 
         if src_atom ≽ 0 and is_bits_tag(em, src_atom) and ["f64", "float"].contains(dst_ty) and elem_bit_width(em, src_atom) ≡ 64 {
@@ -733,7 +1014,15 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
         }
 
         if src_atom ≽ 0 and ["f64", "float"].contains(src_ty) and is_bits_tag(em, target_atom) and elem_bit_width(em, target_atom) ≡ 64 {
-            return "struct.unpack('<Q', struct.pack('<d', §))[0]"(emit_expr(mut em, source))
+            return "_Bits(struct.unpack('<Q', struct.pack('<d', §))[0], 64)"(emit_expr(mut em, source))
+        }
+
+        if src_atom ≽ 0 and is_bits_tag(em, src_atom) and dst_ty ≡ "d64" and elem_bit_width(em, src_atom) ≡ 64 {
+            return "(lambda _x: Decimal((_x - (1 << 64)) if _x >= (1 << 63) else _x) / Decimal(100000000))(int(§) & 0xffffffffffffffff)"(emit_expr(mut em, source))
+        }
+
+        if src_atom ≽ 0 and src_ty ≡ "d64" and is_bits_tag(em, target_atom) and elem_bit_width(em, target_atom) ≡ 64 {
+            return "_Bits(int((§) * 100000000), 64)"(emit_expr(mut em, source))
         }
 
         if src_atom ≽ 0 and is_bits_tag(em, src_atom) and is_bits_tag(em, target_atom) {
@@ -742,7 +1031,7 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
 
             if dw ≡ 8 then return "_Byte(int(§) & 0xff)"(src)
 
-            if dw ≻ 0 then return "(int(§) & ((1 << §) - 1))"(src, dw)
+            if dw ≻ 0 then return "_Bits(int(§), §)"(src, dw)
         }
     }
 
@@ -1252,6 +1541,8 @@ fn arguments(mut state.Emitter em, int node) → list<string> ⇥ string {
         if arg.length() ≺ 5 or em.atom(arg[2]) ≢ "#false" or ¬ hir.is_nil(em.tree, arg[1]) then throw "unsupported call argument"
 
         if em.atom(arg[3]) ≡ "mut" then values.append(reference(mut em, arg[4]))
+        elif em.atom(arg[3]) ≡ "copy" then values.append("copy.deepcopy(§)"(emit_expr(mut em, arg[4])))
+        elif em.atom(arg[3]) ≡ "own" then values.append(emit_expr(mut em, arg[4]))
         elif em.atom(arg[3]) ≡ "ref" then values.append(emit_expr(mut em, arg[4]))
         elif em.atom(arg[3]) ≡ "axis" then values.append(emit_expr(mut em, arg[4]))
         elif hir.is_nil(em.tree, arg[3]) then values.append(emit_expr(mut em, arg[4]))
@@ -1267,6 +1558,105 @@ fn invoke(mut state.Emitter em, string callee, int node) → string ⇥ string {
     if em.variants.has(callee) then return variant_value(mut em, callee, node)
 
     return "§(§)"(callee, arguments(mut em, node).join(", "))
+}
+
+fn register_cast_elem(string dst_el, string var_name) → string ⇥ string {
+    if dst_el ≡ "f32" then return "_f32(float(§))"(var_name)
+
+    if dst_el ≡ "f64" or dst_el ≡ "float" then return "float(§)"(var_name)
+
+    if dst_el ≡ "bool" then return "bool(§)"(var_name)
+
+    if ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(dst_el) then return "_store(§, §, 'checked', ' (collection element)')"(var_name, state.literal(dst_el))
+
+    if dst_el ≡ "int" then return "int(§)"(var_name)
+
+    return var_name
+}
+
+fn convert_register(mut state.Emitter em, int source, int target) → string ⇥ string {
+    let _ src_ty ← em.operand_type(source)
+    let _ src_kids ← em.kids(source)
+
+    if src_kids.length() ≢ 5 then throw "invalid register operand"
+
+    let _ dst_ty ← em.type_name(hir.parse_int_atom(em.tree, target))
+    let _ src ← emit_expr(mut em, source)
+
+    if dst_ty ≡ "vector" {
+        let _ n ← vec_dim(em, target)
+        let _ el ← vec_mat_elem(em, target)
+        let _ cast ← register_cast_elem(el, "_x")
+
+        if src_ty ≡ "vector" or src_ty ≡ "tensor" or ["array", "bounded-array"].contains(src_ty) {
+            return "(lambda _vs: [§ for _x in _vs] if len(_vs) == § else (_ for _ in ()).throw(_Failure(f'vector conversion expected § elements, got {len(_vs)}', 65)))(§)"(cast, n, n, src)
+        }
+
+        throw "unsupported vector conversion"
+    }
+
+    if dst_ty ≡ "matrix" {
+        let _ dims ← mat_dims(em, target)
+        let _ rows ← dims[0]
+        let _ cols ← dims[1]
+        let _ el ← vec_mat_elem(em, target)
+        let _ cast ← register_cast_elem(el, "_x")
+
+        if src_ty ≡ "matrix" {
+            return "(lambda _m: [[§ for _x in _row] for _row in _m] if len(_m) == § and all(len(_r) == § for _r in _m) else _trap('matrix conversion shape mismatch'))(§)"(cast, rows, cols, src)
+        }
+
+        if src_ty ≡ "tensor" {
+            return "(lambda _vs: [[§ for _x in _vs[_r * §:(_r + 1) * §]] for _r in range(§)] if len(_vs) == § else _trap('matrix conversion shape mismatch'))(§)"(cast, cols, cols, rows, rows * cols, src)
+        }
+
+        if ["array", "bounded-array"].contains(src_ty) {
+            let _ arr_kids ← em.kids(em.type_node(src_kids[3]))
+
+            if arr_kids.length() ≽ 2 and ["array", "bounded-array"].contains(em.tag(em.type_node(arr_kids[1]))) {
+                return "(lambda _m: [[§ for _x in _row] for _row in _m] if len(_m) == § and all(len(_r) == § for _r in _m) else _trap('matrix conversion shape mismatch'))(§)"(cast, rows, cols, src)
+            }
+
+            return "(lambda _vs: [[§ for _x in _vs[_r * §:(_r + 1) * §]] for _r in range(§)] if len(_vs) == § else _trap('matrix conversion shape mismatch'))(§)"(cast, cols, cols, rows, rows * cols, src)
+        }
+
+        throw "unsupported matrix conversion"
+    }
+
+    if src_ty ≡ "vector" and ["array", "bounded-array"].contains(dst_ty) {
+        let _ converted ← "list(§)"(src)
+
+        if ["bounded-array", "bounded-bytes"].contains(em.tag(em.type_node(target))) {
+            let _ cap ← bounded_capacity(em, target)
+            return capacity_guard(converted, cap, "list to bounded list conversion failed")
+        }
+
+        return converted
+    }
+
+    if src_ty ≡ "matrix" and ["array", "bounded-array"].contains(dst_ty) {
+        let _ dst_kids ← em.kids(em.type_node(target))
+        mut string converted ← "[_x for _row in (§) for _x in _row]"(src)
+
+        if dst_kids.length() ≽ 2 and ["array", "bounded-array"].contains(em.tag(em.type_node(dst_kids[1]))) {
+            converted ← "copy.deepcopy(§)"(src)
+        }
+
+        if ["bounded-array", "bounded-bytes"].contains(em.tag(em.type_node(target))) {
+            let _ cap ← bounded_capacity(em, target)
+            return capacity_guard(converted, cap, "list to bounded list conversion failed")
+        }
+
+        return converted
+    }
+
+    if (src_ty ≡ "vector" or src_ty ≡ "matrix") and dst_ty ≡ "tensor" {
+        let _ shape ← em.tensor_shape(target)
+        let _ flat ← when src_ty ≡ "matrix" then "[_x for _row in (§) for _x in _row]"(src) else "list(§)"(src)
+        return "(lambda _vs, _sh: _vs if len(_vs) == math.prod(_sh) else (_ for _ in ()).throw(_Failure(f'tensor conversion expected {math.prod(_sh)} elements, got {len(_vs)}', 65)))(§, §)"(flat, shape)
+    }
+
+    throw "unsupported register conversion"
 }
 
 fn convert_tensor(mut state.Emitter em, int source, int target) → string ⇥ string {
@@ -1328,6 +1718,56 @@ fn convert_tensor(mut state.Emitter em, int source, int target) → string ⇥ s
 
     let _ src_code ← emit_expr(mut em, source)
     return "(lambda _vs, _sh: list(_vs) if len(_vs) == math.prod(_sh) else (_ for _ in ()).throw(_Failure(f'tensor conversion expected {math.prod(_sh)} elements, got {len(_vs)}', 65)))(§, §)"(src_code, shape)
+}
+
+fn emit_block_expr(mut state.Emitter em, int block_node) → string ⇥ string {
+    let _ parts ← em.kids(block_node)
+
+    if em.tag(block_node) ≢ "block" or parts.length() ≺ 3 then throw "malformed block"
+
+    let _ stmts ← em.kids(parts[1])
+    mut list<string> bind_names ← []
+    mut list<string> bind_vals ← []
+    mut int tail_node ← -1
+
+    for range 1 ‥ stmts.length() let i {
+        let _ st ← em.kids(stmts[i])
+
+        if st.length() ≺ 4 then throw "unsupported expression block"
+
+        let _ stag ← em.tag(st[3])
+        let _ skids ← em.kids(st[3])
+
+        if stag ≡ "local-statement" and skids.length() ≽ 2 and em.tag(skids[1]) ≡ "local" {
+            let _ loc ← em.kids(skids[1])
+
+            if loc.length() ≺ 5 or em.atom(loc[5]) ≡ "#true" then throw "unsupported expression block"
+
+            let _ vname ← em.bind(loc[1])
+            let _ vval ← emit_expr(mut em, loc[4])
+            bind_names.append(vname)
+            bind_vals.append(vval)
+        }
+        elif stag ≡ "return" and skids.length() ≡ 2 and i ≡ stmts.length() - 1 {
+            tail_node ← skids[1]
+        }
+        else {
+            throw "unsupported expression block"
+        }
+    }
+
+    if tail_node ≺ 0 and ¬ hir.is_nil(em.tree, parts[2]) then tail_node ← parts[2]
+
+    if tail_node ≺ 0 then throw "unsupported expression block"
+
+    mut string body ← emit_expr(mut em, tail_node)
+
+    for range 0 ‥ bind_names.length() let step {
+        let _ idx ← bind_names.length() - 1 - step
+        body ← "(lambda §: §)(§)"(bind_names[idx], body, bind_vals[idx])
+    }
+
+    return body
 }
 
 fn block_value_expr(state.Emitter em, int block_node) → int ⇥ string {
@@ -1405,6 +1845,26 @@ fn non_null_expr(mut state.Emitter em, list<int> parts) → string ⇥ string {
     throw "unsupported non-null access"
 }
 
+fn bounded_list_method(string operation, string base, list<string> args, int cap) → string ⇥ string {
+    if cap ≺ 0 then throw "unsupported bounded list mutation"
+
+    if args.length() ≡ 1 {
+        if operation ≡ "appende" or operation ≡ "immerge" {
+            return "(lambda _xs, _v: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) >= § else _xs.append(_v))(§, §)"(cap, base, args[0])
+        }
+
+        if operation ≡ "extende" {
+            return "(lambda _xs, _vs: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) + len(_vs) > § else _xs.extend(_vs))(§, §)"(cap, base, args[0])
+        }
+
+        if operation ≡ "addita" {
+            return "(lambda _xs, _v: (_ for _ in ()).throw(_Failure('bounded collection push at capacity', 70, 'ERR027')) if len(_xs) >= § else _xs + [_v])(§, §)"(cap, base, args[0])
+        }
+    }
+
+    throw "unsupported bounded list mutation"
+}
+
 fn dispatch_member_on_var(mut state.Emitter em, int inner_atom, string var_name, string operation, int args_node) → string ⇥ string {
     let _ ty ← em.type_node(inner_atom)
     let _ fields ← em.kids(ty)
@@ -1452,7 +1912,10 @@ fn dispatch_member_on_var(mut state.Emitter em, int inner_atom, string var_name,
         return text_method(operation, var_name, args)
     }
 
-    if kind ≡ "bounded-array" and ["appende", "immerge", "extende", "addita"].contains(operation) then throw "unsupported bounded list mutation"
+    if kind ≡ "bounded-array" and ["appende", "immerge", "extende", "addita"].contains(operation) {
+        let _ args ← arguments(mut em, args_node)
+        return bounded_list_method(operation, var_name, args, bounded_capacity(em, underlying))
+    }
 
     if ["array", "bounded-array"].contains(kind) {
         let _ args ← arguments(mut em, args_node)
@@ -2202,27 +2665,40 @@ fn closure_expr(mut state.Emitter em, list<int> parts) → string ⇥ string {
 
     if body_kids.length() ≢ 5 then throw "invalid closure body"
 
-    mut int body_node ← parts[4]
+    mut string body_code ← ""
 
     if em.tag(body_kids[4]) ≡ "block-expr" {
         let _ be ← em.kids(body_kids[4])
 
         if be.length() ≢ 2 then throw "invalid closure block"
 
-        body_node ← block_value_expr(em, be[1])
+        body_code ← emit_block_expr(mut em, be[1])
+    }
+    else {
+        body_code ← emit_expr(mut em, parts[4])
     }
 
-    return "(lambda §: §)"(names.join(", "), emit_expr(mut em, body_node))
+    return "(lambda §: §)"(names.join(", "), body_code)
 }
 
 fn if_expr(mut state.Emitter em, list<int> parts) → string ⇥ string {
     # In HIR, `parts[3]` is `then_catch`; `elif` chains arrive as a nested `if` in `parts[4]`'s tail.
     if parts.length() ≢ 5 or ¬ hir.is_nil(em.tree, parts[3]) or hir.is_nil(em.tree, parts[4]) then throw "unsupported conditional expression"
 
+    let _ cond_ty ← expr_operand_type(em, parts[1])
     let _ cond ← emit_expr(mut em, parts[1])
-    let _ then_expr ← block_value_expr(em, parts[2])
-    let _ else_expr ← block_value_expr(em, parts[4])
-    return "(§ if § else §)"(emit_expr(mut em, then_expr), cond, emit_expr(mut em, else_expr))
+    let _ then_code ← emit_block_expr(mut em, parts[2])
+    let _ else_code ← emit_block_expr(mut em, parts[4])
+
+    if cond_ty ≡ "vector" {
+        return "(lambda _c, _t, _e: [_tv if _cv else _ev for _cv, _tv, _ev in zip(_c, _t, _e)])(§, §, §)"(cond, then_code, else_code)
+    }
+
+    if cond_ty ≡ "matrix" {
+        return "(lambda _c, _t, _e: [[_tv if _cv else _ev for _cv, _tv, _ev in zip(_cr, _tr, _er)] for _cr, _tr, _er in zip(_c, _t, _e)])(§, §, §)"(cond, then_code, else_code)
+    }
+
+    return "(§ if § else §)"(then_code, cond, else_code)
 }
 
 fn list_method(string operation, string base, list<string> args) → string ⇥ string {
@@ -2680,8 +3156,8 @@ fn tensor_call(mut state.Emitter em, int type_atom, list<int> parts) → string 
         return "(lambda _a, _lo, _hi: [§ for _x in _a])(§, §, §)"(clamp_body, base, args[0], args[1])
     }
 
-    if args.length() ≡ 2 and operation ≡ "ponde" {
-        return "(lambda _t, _c, _v: (_put(_t, §, _c, _v, §) or _t))(§, §, §)"(shape, state.literal(element), base, args[0], args[1])
+    if args.length() ≡ 2 and ["ponde", "set"].contains(operation) {
+        return "(lambda _t, _c, _v: (lambda _s, _cs: _t.__setitem__(sum((_i * math.prod(_s[_k + 1:]) for _k, _i in enumerate(_cs))), _cell(_v, §)) if len(_s) == len(_cs) and all(0 <= _i < _e for _e, _i in zip(_s, _cs)) else (_ for _ in ()).throw(_Failure('tensor set invalid index', 70, 'ERR024')))(§, [_c] if isinstance(_c, int) and not isinstance(_c, bool) else _c))(§, §, §)"(state.literal(element), shape, base, args[0], args[1])
     }
 
     if args.length() ≡ 2 and operation ≡ "rope" {
@@ -2726,6 +3202,532 @@ fn tensor_call(mut state.Emitter em, int type_atom, list<int> parts) → string 
     }
 
     throw "unsupported tensor method"
+}
+
+fn swizzle_index(string ch) → int {
+    if ch ≡ "x" or ch ≡ "r" or ch ≡ "s" then return 0
+
+    if ch ≡ "y" or ch ≡ "g" or ch ≡ "t" then return 1
+
+    if ch ≡ "z" or ch ≡ "b" or ch ≡ "p" then return 2
+
+    if ch ≡ "w" or ch ≡ "a" or ch ≡ "q" then return 3
+
+    return -1
+}
+
+fn swizzle_expr(string base, string name) → string ⇥ string {
+    if name.length() ≡ 0 or name.length() ≻ 4 then throw "unsupported vector field " + name
+
+    mut list<string> picks ← []
+
+    for from name let c {
+        let _ idx ← swizzle_index(c ↦ string)
+
+        if idx ≺ 0 then throw "unsupported vector field " + name
+
+        picks.append("_v[§]"(idx))
+    }
+
+    if picks.length() ≡ 1 then return "(lambda _v: §)(§)"(picks[0], base)
+
+    return "(lambda _v: [§])(§)"(picks.join(", "), base)
+}
+
+fn fma_scalar_expr(string el, string a, string b, string c) → string {
+    let _ exact ← "_frac_to_f32(Fraction(§) * Fraction(§) + Fraction(§))"(a, b, c)
+    let _ exact64 ← "_frac_to_f64(Fraction(§) * Fraction(§) + Fraction(§))"(a, b, c)
+    let _ finite_val ← when el ≡ "f32" then exact else exact64
+    let _ wrap ← when el ≡ "f32" then "_f32(§ * § + §)"(a, b, c) else "(§ * § + §)"(a, b, c)
+    return "(§ if math.isfinite(§) and math.isfinite(§) and math.isfinite(§) else §)"(finite_val, a, b, c, wrap)
+}
+
+fn matrix_inverse_expr(string el, int dim, string base) → string ⇥ string {
+    let _ wrap ← when el ≡ "f32" then "_f32" else "float"
+
+    if dim ≡ 2 {
+        return "(lambda _m: (lambda _d: (_ for _ in ()).throw(_Failure('matrix is singular')) if _d == 0 else [[§(_m[1][1] / _d), §(-_m[0][1] / _d)], [§(-_m[1][0] / _d), §(_m[0][0] / _d)]])(_m[0][0] * _m[1][1] - _m[0][1] * _m[1][0]))(§)"(wrap, wrap, wrap, wrap, base)
+    }
+
+    if dim ≡ 3 or dim ≡ 4 {
+        return "(lambda _m: (lambda _n: (lambda _aug: (lambda _ok: [[§(_aug[_i][_n + _j]) for _j in range(_n)] for _i in range(_n)] if _ok else (_ for _ in ()).throw(_Failure('matrix is singular')))((lambda _a: all((lambda _piv: False if _piv < 0 else (lambda _tmp: (_a.__setitem__(_k, [float(_x) / float(_a[_piv][_k]) for _x in _a[_piv]]), _a.__setitem__(_piv, _tmp) if _piv != _k else None, [(_a.__setitem__(_r, [_a[_r][_c] - _a[_r][_k] * _a[_k][_c] for _c in range(2 * _n)])) for _r in range(_n) if _r != _k], True)[-1])(_a[_k]))(next((_r for _r in range(_k, _n) if _a[_r][_k] != 0), -1)) for _k in range(_n)))(_aug)))([list(_m[_i]) + [1.0 if _i == _j else 0.0 for _j in range(_n)] for _i in range(_n)]))(len(_m)))(§)"(wrap, base)
+    }
+
+    throw "unsupported matrix inverse dimension"
+}
+
+fn matrix_det_expr(int dim, string base) → string ⇥ string {
+    if dim ≡ 2 {
+        return "(lambda _m: _m[0][0] * _m[1][1] - _m[0][1] * _m[1][0])(§)"(base)
+    }
+
+    if dim ≡ 3 {
+        return "(lambda _m: _m[0][0] * (_m[1][1] * _m[2][2] - _m[1][2] * _m[2][1]) - _m[0][1] * (_m[1][0] * _m[2][2] - _m[1][2] * _m[2][0]) + _m[0][2] * (_m[1][0] * _m[2][1] - _m[1][1] * _m[2][0]))(§)"(base)
+    }
+
+    if dim ≡ 4 {
+        return "(lambda _m: sum(((-1) ** _c) * _m[0][_c] * (lambda _s: _s[0][0] * (_s[1][1] * _s[2][2] - _s[1][2] * _s[2][1]) - _s[0][1] * (_s[1][0] * _s[2][2] - _s[1][2] * _s[2][0]) + _s[0][2] * (_s[1][0] * _s[2][1] - _s[1][1] * _s[2][0]))([[_m[_r][_j] for _j in range(4) if _j != _c] for _r in range(1, 4)]) for _c in range(4)))(§)"(base)
+    }
+
+    throw "unsupported matrix determinant dimension"
+}
+
+fn register_bin_body(string op, string el, string lhs, string rhs) → string ⇥ string {
+    let _ is_float ← ["f32", "f64", "float"].contains(el)
+
+    if op ≡ "add" then return wrap_element_expr(el, "(§ + §)"(lhs, rhs))
+
+    if op ≡ "sub" then return wrap_element_expr(el, "(§ - §)"(lhs, rhs))
+
+    if op ≡ "mul" or op ≡ "hadamard" then return wrap_element_expr(el, "(§ * §)"(lhs, rhs))
+
+    if op ≡ "true-div" then return "_fdiv(§, §)"(lhs, rhs)
+
+    if op ≡ "div" {
+        if is_float then return wrap_element_expr(el, "_fdiv(§, §)"(lhs, rhs))
+
+        return "_divide(§, §, operator.floordiv)"(lhs, rhs)
+    }
+
+    if op ≡ "hadamard-div" {
+        if is_float then return wrap_element_expr(el, "_fdiv(§, §)"(lhs, rhs))
+
+        return "_divide(§, §, operator.floordiv)"(lhs, rhs)
+    }
+
+    if op ≡ "mod" {
+        if is_float then return wrap_element_expr(el, "_fmod(§, §)"(lhs, rhs))
+
+        return "_divide(§, §, operator.mod)"(lhs, rhs)
+    }
+
+    if op ≡ "lt" then return "(§ < §)"(lhs, rhs)
+
+    if op ≡ "le" then return "(§ <= §)"(lhs, rhs)
+
+    if op ≡ "gt" then return "(§ > §)"(lhs, rhs)
+
+    if op ≡ "ge" then return "(§ >= §)"(lhs, rhs)
+
+    if op ≡ "eq" then return "(§ == §)"(lhs, rhs)
+
+    if op ≡ "ne" then return "(§ != §)"(lhs, rhs)
+
+    if op ≡ "and" then return "(§ and §)"(lhs, rhs)
+
+    if op ≡ "or" then return "(§ or §)"(lhs, rhs)
+
+    if op ≡ "bit-and" then return "(§ & §)"(lhs, rhs)
+
+    if op ≡ "bit-or" then return "(§ | §)"(lhs, rhs)
+
+    if op ≡ "bit-xor" then return "(§ ^ §)"(lhs, rhs)
+
+    throw "unsupported register operator " + op
+}
+
+fn register_binary(mut state.Emitter em, int result_atom, string op, int lhs_node, int rhs_node, string left_type, string right_type) → string ⇥ string {
+    let _ lhs ← emit_expr(mut em, lhs_node)
+    let _ rhs ← emit_expr(mut em, rhs_node)
+
+    if (left_type ≡ "vector" or left_type ≡ "matrix") and (right_type ≡ "vector" or right_type ≡ "matrix") {
+        if op ≡ "eq" or op ≡ "approx-eq" then return "_equal(§, §)"(lhs, rhs)
+
+        if op ≡ "ne" or op ≡ "approx-not-eq" then return "(not _equal(§, §))"(lhs, rhs)
+
+        if op ≡ "fuzzy-eq" or op ≡ "fuzzy-not-eq" {
+            let _ src_el ← vec_mat_elem(em, em.kids(lhs_node)[3])
+            let _ narrow ← when src_el ≡ "f32" then "True" else "False"
+            let _ test ← when left_type ≡ "vector" then "(lambda _a, _b: len(_a) == len(_b) and all(_fuzzy(_x, _y, §) for _x, _y in zip(_a, _b)))(§, §)"(narrow, lhs, rhs) else "(lambda _a, _b: len(_a) == len(_b) and all(len(_ra) == len(_rb) and all(_fuzzy(_x, _y, §) for _x, _y in zip(_ra, _rb)) for _ra, _rb in zip(_a, _b)))(§, §)"(narrow, lhs, rhs)
+            return when op ≡ "fuzzy-eq" then test else "(not §)"(test)
+        }
+
+        if op ≡ "dot" {
+            if left_type ≡ "vector" and right_type ≡ "vector" {
+                let _ el ← vec_mat_elem(em, em.kids(lhs_node)[3])
+                let _ dot_body ← wrap_element_expr(el, "sum(_x * _y for _x, _y in zip(_a, _b))")
+                return "(lambda _a, _b: §)(§, §)"(dot_body, lhs, rhs)
+            }
+
+            if left_type ≡ "vector" and right_type ≡ "matrix" {
+                let _ el ← vec_mat_elem(em, result_atom)
+                let _ cell ← wrap_element_expr(el, "sum(_v[_k] * _m[_k][_j] for _k in range(len(_v)))")
+                return "(lambda _v, _m: [§ for _j in range(len(_m[0]))])(§, §)"(cell, lhs, rhs)
+            }
+
+            if left_type ≡ "matrix" and right_type ≡ "vector" {
+                let _ el ← vec_mat_elem(em, result_atom)
+                let _ cell ← wrap_element_expr(el, "sum(_m[_i][_k] * _v[_k] for _k in range(len(_v)))")
+                return "(lambda _m, _v: [§ for _i in range(len(_m))])(§, §)"(cell, lhs, rhs)
+            }
+
+            let _ el ← vec_mat_elem(em, result_atom)
+            let _ cell ← wrap_element_expr(el, "sum(_a[_i][_k] * _b[_k][_j] for _k in range(len(_b)))")
+            return "(lambda _a, _b: [[§ for _j in range(len(_b[0]))] for _i in range(len(_a))])(§, §)"(cell, lhs, rhs)
+        }
+
+        if op ≡ "tensor-product" and left_type ≡ "vector" and right_type ≡ "vector" {
+            let _ el ← vec_mat_elem(em, result_atom)
+            let _ cell ← wrap_element_expr(el, "_x * _y")
+            return "(lambda _a, _b: [[§ for _y in _b] for _x in _a])(§, §)"(cell, lhs, rhs)
+        }
+
+        let _ res_el ← vec_mat_elem(em, result_atom)
+        let _ cell ← register_bin_body(op, res_el, "_x", "_y")
+
+        if left_type ≡ "vector" and right_type ≡ "vector" {
+            return "(lambda _a, _b: [§ for _x, _y in zip(_a, _b)])(§, §)"(cell, lhs, rhs)
+        }
+
+        if left_type ≡ "matrix" and right_type ≡ "matrix" {
+            return "(lambda _a, _b: [[§ for _x, _y in zip(_ra, _rb)] for _ra, _rb in zip(_a, _b)])(§, §)"(cell, lhs, rhs)
+        }
+
+        throw "unsupported register binary operator " + op
+    }
+
+    let _ is_left_reg ← left_type ≡ "vector" or left_type ≡ "matrix"
+    let _ res_el ← vec_mat_elem(em, result_atom)
+
+    if is_left_reg {
+        let _ cell ← register_bin_body(op, res_el, "_x", "_s")
+
+        if left_type ≡ "vector" then return "(lambda _a, _s: [§ for _x in _a])(§, §)"(cell, lhs, rhs)
+
+        return "(lambda _a, _s: [[§ for _x in _r] for _r in _a])(§, §)"(cell, lhs, rhs)
+    }
+
+    let _ cell ← register_bin_body(op, res_el, "_s", "_x")
+
+    if right_type ≡ "vector" then return "(lambda _s, _a: [§ for _x in _a])(§, §)"(cell, lhs, rhs)
+
+    return "(lambda _s, _a: [[§ for _x in _r] for _r in _a])(§, §)"(cell, lhs, rhs)
+}
+
+fn register_call(mut state.Emitter em, int type_atom, bool is_matrix, list<int> parts) → string ⇥ string {
+    let _ operation ← em.atom(parts[2])
+    let _ el ← vec_mat_elem(em, type_atom)
+    let _ is_float ← ["f32", "f64", "float"].contains(el)
+    let _ args_node ← parts[4]
+    let _ arg_items ← em.kids(args_node)
+    mut list<string> arg_types ← []
+
+    for range 1 ‥ arg_items.length() let i {
+        let _ ak ← em.kids(arg_items[i])
+
+        if ak.length() ≽ 5 then arg_types.append(em.operand_type(ak[4]))
+        else {
+            arg_types.append("")
+        }
+    }
+
+    let _ base ← emit_expr(mut em, parts[1])
+    let _ args ← arguments(mut em, args_node)
+
+    if args.length() ≡ 0 {
+        if ["longitudo", "length", "len"].contains(operation) {
+            if is_matrix then return "(lambda _m: sum(len(_r) for _r in _m))(§)"(base)
+
+            return "len(§)"(base)
+        }
+
+        if operation ≡ "norm" or operation ≡ "norma" {
+            return wrap_element_expr(el, "math.sqrt(sum(_x * _x for _x in (§)))"(base))
+        }
+
+        if operation ≡ "normalize" or operation ≡ "normalizata" {
+            let _ n_wrap ← when el ≡ "f32" then "_f32(_x / _n)" else "(_x / _n)"
+            let _ z_val ← elem_zero(el)
+            return "(lambda _v: (lambda _n: [§ for _x in _v] if _n != 0.0 else [§ for _ in _v])(math.sqrt(sum(_x * _x for _x in _v))))(§)"(n_wrap, z_val, base)
+        }
+
+        if operation ≡ "summa" or operation ≡ "sum" {
+            if is_matrix then return wrap_element_expr(el, "sum(_x for _r in (§) for _x in _r)"(base))
+
+            return wrap_element_expr(el, "sum(§)"(base))
+        }
+
+        if operation ≡ "mean" {
+            if is_matrix then return "(lambda _m: (lambda _f: §)( [_x for _r in _m for _x in _r] ))(§)"(wrap_element_expr(el, "sum(_f) / len(_f)"), base)
+
+            return "(lambda _v: §)(§)"(wrap_element_expr(el, "sum(_v) / len(_v)"), base)
+        }
+
+        if operation ≡ "transpose" or operation ≡ "__faber_glyph_transpose" {
+            if ¬ is_matrix then throw "unsupported vector transpose"
+
+            return "(lambda _m: [[_m[_i][_j] for _i in range(len(_m))] for _j in range(len(_m[0]))])(§)"(base)
+        }
+
+        if operation ≡ "det" or operation ≡ "determinans" {
+            if ¬ is_matrix then throw "unsupported vector det"
+
+            let _ dims ← mat_dims(em, type_atom)
+
+            if dims[0] ≢ dims[1] then throw "non-square matrix determinant"
+
+            return matrix_det_expr(dims[0], base)
+        }
+
+        if operation ≡ "inversa" or operation ≡ "inverse" {
+            if ¬ is_matrix then throw "unsupported vector inverse"
+
+            let _ dims ← mat_dims(em, type_atom)
+
+            if dims[0] ≢ dims[1] then throw "non-square matrix inverse"
+
+            return matrix_inverse_expr(el, dims[0], base)
+        }
+
+        if ¬ is_float and operation ≡ "abs" {
+            if is_matrix then return "[[abs(_x) for _x in _r] for _r in (§)]"(base)
+
+            return "[abs(_x) for _x in (§)]"(base)
+        }
+
+        if ¬ is_float and operation ≡ "neg" {
+            if is_matrix then return "[[(-_x) for _x in _r] for _r in (§)]"(base)
+
+            return "[(-_x) for _x in (§)]"(base)
+        }
+
+        let _ u_body ← float_unary_expr(operation, "_x")
+
+        if u_body ≢ "" and is_float {
+            let _ wrapped ← wrap_element_expr(el, u_body)
+
+            if is_matrix then return "[[§ for _x in _r] for _r in (§)]"(wrapped, base)
+
+            return "[§ for _x in (§)]"(wrapped, base)
+        }
+    }
+
+    if args.length() ≡ 1 {
+        if operation ≡ "accipe" or operation ≡ "get" {
+            if is_matrix then return "(lambda _m, _c: _m[_c[0]][_c[1]] if len(_c) == 2 and 0 <= _c[0] < len(_m) and 0 <= _c[1] < len(_m[0]) else None)(§, §)"(base, args[0])
+
+            return "(lambda _v, _c: (lambda _i: _v[_i] if 0 <= _i < len(_v) else None)(_c[0] if isinstance(_c, list) else _c))(§, §)"(base, args[0])
+        }
+
+        if operation ≡ "apud" or operation ≡ "at" {
+            if is_matrix then return "(lambda _m, _c: _m[_c[0]][_c[1]] if len(_c) == 2 and 0 <= _c[0] < len(_m) and 0 <= _c[1] < len(_m[0]) else (_ for _ in ()).throw(_Failure('at: index out of range or key missing')))(§, §)"(base, args[0])
+
+            return "(lambda _v, _c: (lambda _i: _v[_i] if 0 <= _i < len(_v) else (_ for _ in ()).throw(_Failure('at: index out of range or key missing')))(_c[0] if isinstance(_c, list) else _c))(§, §)"(base, args[0])
+        }
+
+        if operation ≡ "dot" or operation ≡ "punctum" {
+            return "(lambda _a, _b: §)(§, §)"(wrap_element_expr(el, "sum(_x * _y for _x, _y in zip(_a, _b))"), base, args[0])
+        }
+
+        if operation ≡ "cross" or operation ≡ "crux" {
+            let _ c0 ← wrap_element_expr(el, "_a[1] * _b[2] - _a[2] * _b[1]")
+            let _ c1 ← wrap_element_expr(el, "_a[2] * _b[0] - _a[0] * _b[2]")
+            let _ c2 ← wrap_element_expr(el, "_a[0] * _b[1] - _a[1] * _b[0]")
+            return "(lambda _a, _b: [§, §, §])(§, §)"(c0, c1, c2, base, args[0])
+        }
+
+        if operation ≡ "matmul" {
+            let _ cell ← wrap_element_expr(el, "sum(_a[_i][_k] * _b[_k][_j] for _k in range(len(_b)))")
+            return "(lambda _a, _b: [[§ for _j in range(len(_b[0]))] for _i in range(len(_a))])(§, §)"(cell, base, args[0])
+        }
+
+        if operation ≡ "applica" or operation ≡ "apply" {
+            let _ cell ← wrap_element_expr(el, "sum(_m[_i][_k] * _v[_k] for _k in range(len(_v)))")
+            return "(lambda _m, _v: [§ for _i in range(len(_m))])(§, §)"(cell, base, args[0])
+        }
+
+        if operation ≡ "ldexp" {
+            let _ l_expr ← wrap_element_expr(el, "(_x if not math.isfinite(_x) or _x == 0.0 else (math.copysign(math.inf, _x) if math.frexp(_x)[1] + _k > 1024 else (math.copysign(0.0, _x) if math.frexp(_x)[1] + _k < -1075 else math.ldexp(_x, _k))))")
+
+            if is_matrix then return "(lambda _m, _k: [[§ for _x in _r] for _r in _m])(§, §)"(l_expr, base, args[0])
+
+            return "(lambda _v, _k: [§ for _x in _v])(§, §)"(l_expr, base, args[0])
+        }
+
+        if ["below", "beloweq", "above", "aboveeq"].contains(operation) {
+            mut string cmp ← "<"
+
+            if operation ≡ "beloweq" then cmp ← "<="
+            elif operation ≡ "above" then cmp ← ">"
+            elif operation ≡ "aboveeq" then cmp ← ">="
+
+            let _ is_rhs_reg ← arg_types.length() ≡ 1 and (arg_types[0] ≡ "vector" or arg_types[0] ≡ "matrix")
+
+            if is_rhs_reg {
+                if is_matrix then return "(lambda _a, _b: all(_x § _y for _ra, _rb in zip(_a, _b) for _x, _y in zip(_ra, _rb)))(§, §)"(cmp, base, args[0])
+
+                return "(lambda _a, _b: all(_x § _y for _x, _y in zip(_a, _b)))(§, §)"(cmp, base, args[0])
+            }
+
+            if is_matrix then return "(lambda _a, _s: all(_x § _s for _r in _a for _x in _r))(§, §)"(cmp, base, args[0])
+
+            return "(lambda _a, _s: all(_x § _s for _x in _a))(§, §)"(cmp, base, args[0])
+        }
+
+        if ["minimus", "maximus", "min", "max"].contains(operation) {
+            let _ is_rhs_reg ← arg_types.length() ≡ 1 and (arg_types[0] ≡ "vector" or arg_types[0] ≡ "matrix")
+            let _ is_min ← operation ≡ "minimus" or operation ≡ "min"
+            mut string cell ← when is_min then "min(_x, _y)" else "max(_x, _y)"
+
+            if is_float {
+                cell ← when is_min then wrap_element_expr(el, "(math.nan if math.isnan(_x) or math.isnan(_y) else (_x if _x < _y or (_x == _y and math.copysign(1.0, _x) < 0) else _y))") else wrap_element_expr(el, "(math.nan if math.isnan(_x) or math.isnan(_y) else (_x if _x > _y or (_x == _y and math.copysign(1.0, _x) > 0) else _y))")
+            }
+
+            if is_rhs_reg {
+                if is_matrix then return "(lambda _a, _b: [[§ for _x, _y in zip(_ra, _rb)] for _ra, _rb in zip(_a, _b)])(§, §)"(cell, base, args[0])
+
+                return "(lambda _a, _b: [§ for _x, _y in zip(_a, _b)])(§, §)"(cell, base, args[0])
+            }
+
+            if is_matrix then return "(lambda _a, _y: [[§ for _x in _r] for _r in _a])(§, §)"(cell, base, args[0])
+
+            return "(lambda _a, _y: [§ for _x in _a])(§, §)"(cell, base, args[0])
+        }
+    }
+
+    if args.length() ≡ 2 {
+        if operation ≡ "ponde" or operation ≡ "set" {
+            if is_matrix then return "(lambda _m, _c, _v: _m[_c[0]].__setitem__(_c[1], _cell(_v, §)) if len(_c) == 2 and 0 <= _c[0] < len(_m) and 0 <= _c[1] < len(_m[0]) else (_ for _ in ()).throw(_Failure('tensor set invalid index', 70, 'ERR024')))(§, §, §)"(state.literal(el), base, args[0], args[1])
+
+            return "(lambda _v, _c, _val: (lambda _i: _v.__setitem__(_i, _cell(_val, §)) if 0 <= _i < len(_v) else (_ for _ in ()).throw(_Failure('tensor set invalid index', 70, 'ERR024')))(_c[0] if isinstance(_c, list) else _c))(§, §, §)"(state.literal(el), base, args[0], args[1])
+        }
+
+        if operation ≡ "clamp" {
+            let _ c_expr ← when is_float then wrap_element_expr(el, "(math.nan if math.isnan(_x) or math.isnan(_lo) or math.isnan(_hi) else min(max(_x, _lo), _hi))") else "min(max(_x, _lo), _hi)"
+
+            if is_matrix then return "(lambda _a, _lo, _hi: [[§ for _x in _r] for _r in _a])(§, §, §)"(c_expr, base, args[0], args[1])
+
+            return "(lambda _a, _lo, _hi: [§ for _x in _a])(§, §, §)"(c_expr, base, args[0], args[1])
+        }
+
+        if operation ≡ "fma" {
+            let _ cell ← fma_scalar_expr(el, "_x", "_y", "_z")
+            let _ is_b_reg ← arg_types.length() ≽ 1 and (arg_types[0] ≡ "vector" or arg_types[0] ≡ "matrix")
+            let _ is_c_reg ← arg_types.length() ≽ 2 and (arg_types[1] ≡ "vector" or arg_types[1] ≡ "matrix")
+
+            if is_matrix {
+                let _ y_pick ← when is_b_reg then "_b[_i][_j]" else "_b"
+                let _ z_pick ← when is_c_reg then "_c[_i][_j]" else "_c"
+                return "(lambda _a, _b, _c: [[(lambda _x, _y, _z: §)(_a[_i][_j], §, §) for _j in range(len(_a[0]))] for _i in range(len(_a))])(§, §, §)"(cell, y_pick, z_pick, base, args[0], args[1])
+            }
+
+            let _ y_pick ← when is_b_reg then "_b[_i]" else "_b"
+            let _ z_pick ← when is_c_reg then "_c[_i]" else "_c"
+            return "(lambda _a, _b, _c: [(lambda _x, _y, _z: §)(_a[_i], §, §) for _i in range(len(_a))])(§, §, §)"(cell, y_pick, z_pick, base, args[0], args[1])
+        }
+
+        if operation ≡ "lerp" {
+            let _ cell ← wrap_element_expr(el, "(_x + (_y - _x) * _t)")
+            let _ is_t_reg ← arg_types.length() ≽ 2 and (arg_types[1] ≡ "vector" or arg_types[1] ≡ "matrix")
+
+            if is_matrix {
+                let _ t_pick ← when is_t_reg then "_w[_i][_j]" else "_w"
+                return "(lambda _a, _b, _w: [[(lambda _x, _y, _t: §)(_a[_i][_j], _b[_i][_j], §) for _j in range(len(_a[0]))] for _i in range(len(_a))])(§, §, §)"(cell, t_pick, base, args[0], args[1])
+            }
+
+            let _ t_pick ← when is_t_reg then "_w[_i]" else "_w"
+            return "(lambda _a, _b, _w: [(lambda _x, _y, _t: §)(_a[_i], _b[_i], §) for _i in range(len(_a))])(§, §, §)"(cell, t_pick, base, args[0], args[1])
+        }
+    }
+
+    throw "unsupported register method " + operation
+}
+
+fn format_template(mut state.Emitter em, string tmpl, int args_node) → string ⇥ string {
+    let _ args ← em.kids(args_node)
+
+    if args.length() ≺ 1 then throw "unsupported format template"
+
+    if tmpl ≡ "" and args.length() ≡ 1 then return state.literal("")
+
+    let _ chunks ← tmpl.split("§")
+
+    if chunks.length() ≡ 1 and args.length() ≡ 1 then return state.literal(tmpl)
+
+    mut bool has_numbered ← false
+
+    for range 1 ‥ chunks.length() let i {
+        let _ ch_str ← chunks[i]
+
+        for from ch_str let ch {
+            if "0123456789".contains(ch ↦ string) then has_numbered ← true
+
+            break
+        }
+
+        if has_numbered then break
+    }
+
+    if ¬ has_numbered {
+        if args.length() ≢ chunks.length() or args.length() ≺ 2 then throw "unsupported format template"
+
+        mut list<string> terms ← [state.literal(chunks[0])]
+
+        for range 1 ‥ args.length() let i {
+            let _ ty ← em.operand_type(args[i])
+            let _ rendered ← emit_expr(mut em, args[i])
+
+            if ¬ ["int", "char", "string", "ascii", "bool", "b8", "bits", "array", "bounded-array", "map", "set", "tuple", "record", "option", "f32", "f64", "float", "d64", "tensor", "vector", "matrix", "struct", "enum", "union"].contains(ty) then throw "unsupported formatted value"
+
+            if ty ≡ "f32" then terms.append("_float_text(§, True)"(rendered))
+            elif ty ≡ "float" or ty ≡ "f64" then terms.append("_float_text(§, False)"(rendered))
+            else {
+                terms.append("_show(§, §)"(rendered, em.words))
+            }
+
+            terms.append(state.literal(chunks[i]))
+        }
+
+        return "(§)"(terms.join(" + "))
+    }
+
+    let _ arg_count ← args.length() - 1
+    mut list<string> param_names ← []
+    mut list<string> arg_exprs ← []
+    mut list<string> arg_types ← []
+
+    for range 1 ‥ args.length() let i {
+        let _ ty ← em.operand_type(args[i])
+
+        if ¬ ["int", "char", "string", "ascii", "bool", "b8", "bits", "array", "bounded-array", "map", "set", "tuple", "record", "option", "f32", "f64", "float", "d64", "tensor", "vector", "matrix", "struct", "enum", "union"].contains(ty) then throw "unsupported formatted value"
+
+        param_names.append("_f§"(i - 1))
+        arg_exprs.append(emit_expr(mut em, args[i]))
+        arg_types.append(ty)
+    }
+
+    mut list<string> terms ← [state.literal(chunks[0])]
+
+    for range 1 ‥ chunks.length() let i {
+        let _ chunk ← chunks[i]
+        mut int d_len ← 0
+
+        for from chunk let ch {
+            if "0123456789".contains(ch ↦ string) then d_len ← d_len + 1
+            else {
+                break
+            }
+        }
+
+        if d_len ≡ 0 then throw "unsupported format template"
+
+        let _ idx ← chunk[0 ‥ d_len] ↦ int ⊥ -1
+
+        if idx ≺ 0 or idx ≽ arg_count then throw "unsupported format template"
+
+        let _ ty ← arg_types[idx]
+        let _ pname ← param_names[idx]
+
+        if ty ≡ "f32" then terms.append("_float_text(§, True)"(pname))
+        elif ty ≡ "float" or ty ≡ "f64" then terms.append("_float_text(§, False)"(pname))
+        else {
+            terms.append("_show(§, §)"(pname, em.words))
+        }
+
+        terms.append(state.literal(chunk[d_len ‥ chunk.length()]))
+    }
+
+    return "(lambda §: §)(§)"(param_names.join(", "), terms.join(" + "), arg_exprs.join(", "))
 }
 
 fn method_call(mut state.Emitter em, int result_type, list<int> parts) → string ⇥ string {
@@ -2813,6 +3815,8 @@ fn method_call(mut state.Emitter em, int result_type, list<int> parts) → strin
 
     if kind ≡ "tensor" then return tensor_call(mut em, underlying, parts)
 
+    if kind ≡ "vector" or kind ≡ "matrix" then return register_call(mut em, underlying, kind ≡ "matrix", parts)
+
     if ["string", "ascii"].contains(kind) {
         let _ args ← arguments(mut em, parts[4])
         let _ base ← emit_expr(mut em, parts[1])
@@ -2852,7 +3856,11 @@ fn method_call(mut state.Emitter em, int result_type, list<int> parts) → strin
     }
 
     if kind ≡ "bounded-array" {
-        if ["appende", "immerge", "extende", "addita"].contains(operation) then throw "unsupported bounded list mutation"
+        if ["appende", "immerge", "extende", "addita"].contains(operation) {
+            let _ args ← arguments(mut em, parts[4])
+            let _ base ← emit_expr(mut em, parts[1])
+            return bounded_list_method(operation, base, args, bounded_capacity(em, underlying))
+        }
 
         let _ args ← arguments(mut em, parts[4])
         let _ base ← emit_expr(mut em, parts[1])
@@ -2936,6 +3944,18 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
     if tag ≡ "carried-reduce" then return carried_reduce_expr(mut em, parts)
 
     if tag ≡ "closure" then return closure_expr(mut em, parts)
+
+    if tag ≡ "marked" and parts.length() ≡ 3 {
+        let _ mode ← em.atom(parts[1])
+
+        if mode ≡ "copy" then return "copy.deepcopy(§)"(emit_expr(mut em, parts[2]))
+
+        if mode ≡ "own" or mode ≡ "ref" then return emit_expr(mut em, parts[2])
+
+        throw "unsupported expression marked"
+    }
+
+    if tag ≡ "block-expr" and parts.length() ≡ 2 then return emit_block_expr(mut em, parts[1])
 
     if tag ≡ "return-await" {
         if ¬ em.async_context or parts.length() ≢ 2 then throw "invalid return await"
@@ -3024,6 +4044,14 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
             return "§.get(§)"(emit_expr(mut em, parts[1]), state.literal(em.atom(parts[2])))
         }
 
+        if em.atom(parts[2]) ≡ "nuntius" {
+            return "(lambda _v: _v if isinstance(_v, str) else _v['nuntius'])(§)"(emit_expr(mut em, parts[1]))
+        }
+
+        if em.operand_type(parts[1]) ≡ "vector" {
+            return swizzle_expr(emit_expr(mut em, parts[1]), em.atom(parts[2]))
+        }
+
         return "§[§]"(emit_expr(mut em, parts[1]), state.literal(em.atom(parts[2])))
     }
 
@@ -3032,6 +4060,18 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
     if tag ≡ "empty" and em.expr_type(node) ≡ "map" then return "{}"
 
     if tag ≡ "empty" and em.expr_type(node) ≡ "set" then return "set()"
+
+    if tag ≡ "empty" and em.expr_type(node) ≡ "vector" {
+        let _ el ← vec_mat_elem(em, ks[3])
+        let _ n ← vec_dim(em, ks[3])
+        return "[§] * §"(elem_zero(el), n)
+    }
+
+    if tag ≡ "empty" and em.expr_type(node) ≡ "matrix" {
+        let _ el ← vec_mat_elem(em, ks[3])
+        let _ dims ← mat_dims(em, ks[3])
+        return "[[§] * § for _ in range(§)]"(elem_zero(el), dims[1], dims[0])
+    }
 
     if tag ≡ "empty" and em.expr_type(node) ≡ "tensor" {
         let _ el ← tensor_elem(em, ks[3])
@@ -3072,9 +4112,21 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
     if tag ≡ "sort" then return sorted_values(mut em, parts)
 
     if tag ≡ "unary" and parts.length() ≡ 3 and em.atom(parts[1]) ≡ "bit-not" {
-        let _ code ← "(~§)"(emit_expr(mut em, parts[2]))
+        let _ op_ty ← em.operand_type(parts[2])
 
-        if em.operand_type(parts[2]) ≡ "b8" then return "_Byte((§) & 0xff)"(code)
+        if op_ty ≡ "b8" then return "_Byte((~§) & 0xff)"(emit_expr(mut em, parts[2]))
+
+        if op_ty ≡ "bits" {
+            let _ w ← bits_width(em, ks[3])
+
+            if w ≻ 0 then return "(lambda _x: _Bits((~int(_x)) & ((1 << §) - 1), §))(§)"(w, w, emit_expr(mut em, parts[2]))
+        }
+
+        if op_ty ≡ "vector" then return "[(~_x) for _x in (§)]"(emit_expr(mut em, parts[2]))
+
+        if op_ty ≡ "matrix" then return "[[(~_x) for _x in _r] for _r in (§)]"(emit_expr(mut em, parts[2]))
+
+        let _ code ← "(~§)"(emit_expr(mut em, parts[2]))
 
         if em.tag(em.type_node(ks[3])) ≡ "modular-word" then return em.word(ks[3], code, "")
 
@@ -3082,7 +4134,13 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
     }
 
     if tag ≡ "unary" and parts.length() ≡ 3 and em.atom(parts[1]) ≡ "neg" {
-        if ¬ ["int", "float", "f32", "f64", "d64"].contains(em.operand_type(parts[2])) then throw "unsupported negation"
+        let _ op_ty ← em.operand_type(parts[2])
+
+        if op_ty ≡ "vector" then return "[(-_x) for _x in (§)]"(emit_expr(mut em, parts[2]))
+
+        if op_ty ≡ "matrix" then return "[[(-_x) for _x in _r] for _r in (§)]"(emit_expr(mut em, parts[2]))
+
+        if ¬ ["int", "float", "f32", "f64", "d64"].contains(op_ty) then throw "unsupported negation"
 
         let _ code ← "(-§)"(emit_expr(mut em, parts[2]))
 
@@ -3148,6 +4206,12 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
                 return "_Byte(§)"(raw)
             }
 
+            if em.expr_type(node) ≡ "bits" {
+                let _ w ← bits_width(em, ks[3])
+
+                if w ≻ 0 then return "_Bits(§, §)"(raw, w)
+            }
+
             return raw
         }
 
@@ -3189,6 +4253,18 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
 
         if base_ty ≡ "tensor" then return "_get(§, §, §)"(emit_expr(mut em, parts[1]), em.tensor_shape(base_kids[3]), emit_expr(mut em, parts[2]))
 
+        if base_ty ≡ "vector" {
+            let _ v ← emit_expr(mut em, parts[1])
+            let _ idx ← emit_expr(mut em, parts[2])
+            return "(lambda _v, _c: _index(_v, _c[0] if isinstance(_c, list) else _c))(§, §)"(v, idx)
+        }
+
+        if base_ty ≡ "matrix" {
+            let _ m ← emit_expr(mut em, parts[1])
+            let _ idx ← emit_expr(mut em, parts[2])
+            return "(lambda _m, _c: _m[_c[0]][_c[1]] if len(_c) == 2 and 0 <= _c[0] < len(_m) and 0 <= _c[1] < len(_m[0]) else _trap('tensor get invalid index'))(§, §)"(m, idx)
+        }
+
         if base_ty ≡ "map" {
             let _ map_val ← emit_expr(mut em, parts[1])
             let _ key_val ← emit_expr(mut em, parts[2])
@@ -3201,7 +4277,13 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
 
         if em.expr_type(parts[2]) ≢ "int" then throw "unsupported index"
 
-        if ["array", "bounded-array"].contains(base_ty) or base_node_tag ≡ "bounded-bytes" then return "_index(§, §)"(emit_expr(mut em, parts[1]), emit_expr(mut em, parts[2]))
+        if ["array", "bounded-array"].contains(base_ty) or base_node_tag ≡ "bounded-bytes" {
+            let _ item ← "_index(§, §)"(emit_expr(mut em, parts[1]), emit_expr(mut em, parts[2]))
+
+            if base_node_tag ≡ "bounded-bytes" and em.expr_type(node) ≡ "int" then return "int(§)"(item)
+
+            return item
+        }
 
         if base_ty ≡ "tuple" {
             let _ tup_val ← emit_expr(mut em, parts[1])
@@ -3225,29 +4307,8 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
     }
 
     if tag ≡ "format-call" and parts.length() ≡ 3 {
-        let _ args ← em.kids(parts[2])
-        let _ chunks ← em.atom(parts[1]).split("§")
-
-        if args.length() ≢ chunks.length() or args.length() ≺ 2 then throw "unsupported format template"
-
-        mut list<string> terms ← [state.literal(chunks[0])]
-
-        for range 1 ‥ args.length() let i {
-            let _ ty ← em.operand_type(args[i])
-            let _ rendered ← emit_expr(mut em, args[i])
-
-            if ¬ ["int", "char", "string", "ascii", "bool", "b8", "array", "bounded-array", "map", "set", "tuple", "record", "option", "f32", "f64", "float", "d64", "tensor", "struct", "enum", "union"].contains(ty) then throw "unsupported formatted value"
-
-            if ty ≡ "f32" then terms.append("_float_text(§, True)"(rendered))
-            elif ty ≡ "float" or ty ≡ "f64" then terms.append("_float_text(§, False)"(rendered))
-            else {
-                terms.append("_show(§, §)"(rendered, em.words))
-            }
-
-            terms.append(state.literal(chunks[i]))
-        }
-
-        return "(§)"(terms.join(" + "))
+        let _ tmpl ← em.atom(parts[1])
+        return format_template(mut em, tmpl, parts[2])
     }
 
     if tag ≡ "path" and parts.length() ≽ 2 then return em.read_path(parts[1])
@@ -3266,6 +4327,8 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
     if tag ≡ "shaped-conversion" and parts.length() ≽ 5 {
         let _ src_ty ← expr_operand_type(em, parts[3])
         let _ dst_ty ← em.type_name(hir.parse_int_atom(em.tree, parts[4]))
+
+        if dst_ty ≡ "vector" or dst_ty ≡ "matrix" or src_ty ≡ "vector" or src_ty ≡ "matrix" then return convert_register(mut em, parts[3], parts[4])
 
         if ["tensor", "sparse"].contains(dst_ty) then return convert_tensor(mut em, parts[3], parts[4])
 
@@ -3448,6 +4511,49 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
             return "(lambda _a, _k: _trap('negative shift count', 70, 'ERR035') if _k < 0 else (_Byte(0) if _k >= 8 else §))(§, §)"(shifted, lhs, rhs)
         }
 
+        if left_type ≡ "bits" and right_type ≡ "bits" {
+            let _ lhs ← emit_expr(mut em, parts[2])
+            let _ rhs ← emit_expr(mut em, parts[3])
+            let _ w ← bits_width(em, em.kids(parts[2])[3])
+
+            if w ≻ 0 {
+                if op ≡ "bit-and" then return "_Bits(int(§) & int(§), §)"(lhs, rhs, w)
+
+                if op ≡ "bit-or" then return "_Bits(int(§) | int(§), §)"(lhs, rhs, w)
+
+                if op ≡ "bit-xor" then return "_Bits(int(§) ^ int(§), §)"(lhs, rhs, w)
+            }
+
+            if op ≡ "eq" then return "(int(§) == int(§))"(lhs, rhs)
+
+            if op ≡ "ne" then return "(int(§) != int(§))"(lhs, rhs)
+
+            if op ≡ "lt" then return "(int(§) < int(§))"(lhs, rhs)
+
+            if op ≡ "le" then return "(int(§) <= int(§))"(lhs, rhs)
+
+            if op ≡ "gt" then return "(int(§) > int(§))"(lhs, rhs)
+
+            if op ≡ "ge" then return "(int(§) >= int(§))"(lhs, rhs)
+
+            throw "unsupported bits operator " + op
+        }
+
+        if left_type ≡ "bits" and right_type ≡ "int" and ["shl", "shr"].contains(op) {
+            let _ w ← bits_width(em, em.kids(parts[2])[3])
+
+            if w ≻ 0 {
+                let _ lhs ← emit_expr(mut em, parts[2])
+                let _ rhs ← emit_expr(mut em, parts[3])
+                let _ shifted ← when op ≡ "shl" then "_Bits((int(_a) << _k) & ((1 << §) - 1), §)"(w, w) else "_Bits(int(_a) >> _k, §)"(w)
+                return "(lambda _a, _k: _trap('negative shift count', 70, 'ERR035') if _k < 0 else (_Bits(0, §) if _k >= § else §))(§, §)"(w, w, shifted, lhs, rhs)
+            }
+        }
+
+        if ["vector", "matrix"].contains(left_type) or ["vector", "matrix"].contains(right_type) {
+            return register_binary(mut em, ks[3], op, parts[2], parts[3], left_type, right_type)
+        }
+
         let _ numeric_all ← ["int", "f32", "f64", "float", "d64"]
 
         if numeric_all.contains(left_type) and numeric_all.contains(right_type) and left_type ≢ right_type and ["eq", "ne", "approx-eq", "approx-not-eq", "lt", "le", "gt", "ge"].contains(op) {
@@ -3472,7 +4578,7 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
         }
 
         if ["approx-eq", "approx-not-eq", "fuzzy-eq", "fuzzy-not-eq"].contains(op) {
-            let _ numeric ← ["int", "f32", "f64", "float"]
+            let _ numeric ← ["int", "f32", "f64", "float", "d64"]
 
             if ¬ numeric.contains(left_type) or ¬ numeric.contains(right_type) then throw "unsupported numeric comparison"
 
@@ -3482,6 +4588,11 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
             if op ≡ "approx-eq" then return "(§ == §)"(lhs, rhs)
 
             if op ≡ "approx-not-eq" then return "(§ != §)"(lhs, rhs)
+
+            if left_type ≡ "d64" or right_type ≡ "d64" {
+                let _ test ← "(lambda _a, _b: False if (isinstance(_a, Decimal) and _a.is_nan()) or (isinstance(_b, Decimal) and _b.is_nan()) or (isinstance(_a, float) and math.isnan(_a)) or (isinstance(_b, float) and math.isnan(_b)) else (lambda _da, _db: (_da == _db) if _da.is_infinite() or _db.is_infinite() else abs(_da - _db) <= Decimal('1e-9') * max(abs(_da), abs(_db)))(_a if isinstance(_a, Decimal) else Decimal(str(_a)), _b if isinstance(_b, Decimal) else Decimal(str(_b))))(§, §)"(lhs, rhs)
+                return when op ≡ "fuzzy-eq" then test else "(not §)"(test)
+            }
 
             let _ narrow ← when left_type ≡ "f32" and right_type ≡ "f32" then "True" else "False"
             let _ test ← "_fuzzy(§, §, §)"(lhs, rhs, narrow)
@@ -3571,6 +4682,10 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
             if op ≡ "sub" then return "(§ - §)"(lhs, rhs)
 
             if op ≡ "mul" then return "(§ * §)"(lhs, rhs)
+
+            if op ≡ "div" or op ≡ "true-div" then return "_decimal_store((lambda _a, _b: _trap('integer division failed', 70, 'ERR032') if _b == 0 else _a / _b)(§, §))"(lhs, rhs)
+
+            if op ≡ "mod" then return "(lambda _a, _b: _trap('integer division failed', 70, 'ERR032') if _b == 0 else _a % _b)(§, §)"(lhs, rhs)
 
             if op ≡ "eq" then return "((§) == (§))"(lhs, rhs)
 
