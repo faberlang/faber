@@ -3,7 +3,7 @@
 
 const f32FmtBuf = new ArrayBuffer(4);
 const f32FmtDv = new DataView(f32FmtBuf);
-const endianBuf = new ArrayBuffer(8);
+const endianBuf = new ArrayBuffer(16);
 const endianDv = new DataView(endianBuf);
 
 export function formatF32(v) {
@@ -113,6 +113,12 @@ function decodeLaneBytes(rawBytes, offset, spec, little) {
   for (let b = 0; b < spec.byteWidth; b += 1) {
     endianDv.setUint8(b, Number(rawBytes[offset + b]) & 0xff);
   }
+  if (spec.cls === "complex") {
+    if (spec.bits === 32) {
+      return { re: endianDv.getFloat32(0, little), im: endianDv.getFloat32(4, little) };
+    }
+    return { re: endianDv.getFloat64(0, little), im: endianDv.getFloat64(8, little) };
+  }
   if (spec.cls === "float") {
     if (spec.byteWidth === 4) return endianDv.getFloat32(0, little);
     return endianDv.getFloat64(0, little);
@@ -125,7 +131,16 @@ function decodeLaneBytes(rawBytes, offset, spec, little) {
 }
 
 function encodeLaneBytes(val, spec, little, out) {
-  if (spec.cls === "float") {
+  if (spec.cls === "complex") {
+    const c = (val && typeof val === "object" && "re" in val) ? val : { re: Number(val), im: 0 };
+    if (spec.bits === 32) {
+      endianDv.setFloat32(0, Number(c.re), little);
+      endianDv.setFloat32(4, Number(c.im), little);
+    } else {
+      endianDv.setFloat64(0, Number(c.re), little);
+      endianDv.setFloat64(8, Number(c.im), little);
+    }
+  } else if (spec.cls === "float") {
     if (spec.byteWidth === 4) endianDv.setFloat32(0, Number(val), little);
     else endianDv.setFloat64(0, Number(val), little);
   } else if (spec.cls === "bool") {
@@ -255,6 +270,14 @@ export function createVectorRuntime({
     if (op === "and") return Boolean(x) && Boolean(y);
     if (op === "or") return Boolean(x) || Boolean(y);
     if (op === "lt" || op === "lt-eq" || op === "le" || op === "gt" || op === "gt-eq" || op === "ge" || op === "lane-eq" || op === "lane-ne") {
+      if (inSpec.cls === "complex") {
+        const a = (x && typeof x === "object" && "re" in x) ? x : { re: Number(x), im: 0 };
+        const b = (y && typeof y === "object" && "re" in y) ? y : { re: Number(y), im: 0 };
+        const eq = a.re === b.re && a.im === b.im;
+        if (op === "lane-eq") return eq;
+        if (op === "lane-ne") return !eq;
+        return false;
+      }
       const a = inSpec.cls === "float" ? Number(x) : inSpec.cls === "bool" ? (x ? 1n : 0n) : BigInt(x);
       const b = inSpec.cls === "float" ? Number(y) : inSpec.cls === "bool" ? (y ? 1n : 0n) : BigInt(y);
       if (op === "lt") return a < b;
@@ -316,6 +339,13 @@ export function createVectorRuntime({
 
   function vecLaneUnary(op, x, spec, elem) {
     if (op === "not") return !Boolean(x);
+    if (spec.cls === "complex") {
+      const f = spec.bits === 32 ? Math.fround : (v) => v;
+      const a = (x && typeof x === "object" && "re" in x) ? x : { re: Number(x), im: 0 };
+      if (op === "neg") return { re: f(-a.re), im: f(-a.im) };
+      if (op === "conj" || op === "conjugate") return { re: f(a.re), im: f(-a.im) };
+      return { re: f(a.re), im: f(a.im) };
+    }
     if (spec.cls === "float") {
       const a = Number(x);
       let r = a;
@@ -524,7 +554,7 @@ export function createVectorRuntime({
     const items = new Array(count);
     const spec = vecSpec(elem);
     if (listH === 0) {
-      const z = spec.cls === "float" ? 0 : spec.cls === "bool" ? false : 0n;
+      const z = spec.cls === "complex" ? { re: 0, im: 0 } : spec.cls === "float" ? 0 : spec.cls === "bool" ? false : 0n;
       items.fill(z);
       return handles.alloc({ kind: isMat ? "matrix" : "vector", rows: isMat ? rows : 0, cols, elem, items });
     }
@@ -577,16 +607,28 @@ export function createVectorRuntime({
 
   function vecToFlatList(v) {
     const spec = vecSpec(v.elem);
-    const ek = spec.cls === "float" ? 2 : spec.cls === "bool" ? 4 : 1;
-    const pack = (x) => spec.cls === "float" ? Number(x) : spec.cls === "bool" ? (x ? 1n : 0n) : BigInt(x);
+    const ek = spec.cls === "float" ? 2 : spec.cls === "bool" ? 4 : spec.cls === "complex" ? 3 : 1;
+    const pack = (x) => {
+      if (spec.cls === "complex") {
+        const c = (x && typeof x === "object" && "re" in x) ? x : { re: Number(x), im: 0 };
+        return BigInt(handles.alloc({ kind: "complex", re: c.re, im: c.im, isF32: spec.bits === 32 }));
+      }
+      return spec.cls === "float" ? Number(x) : spec.cls === "bool" ? (x ? 1n : 0n) : BigInt(x);
+    };
     return handles.alloc({ kind: "array", elemKind: ek, items: v.items.map(pack) });
   }
 
   function vecToNestedList(v) {
     if (v.kind === "vector") return vecToFlatList(v);
     const spec = vecSpec(v.elem);
-    const ek = spec.cls === "float" ? 2 : spec.cls === "bool" ? 4 : 1;
-    const pack = (x) => spec.cls === "float" ? Number(x) : spec.cls === "bool" ? (x ? 1n : 0n) : BigInt(x);
+    const ek = spec.cls === "float" ? 2 : spec.cls === "bool" ? 4 : spec.cls === "complex" ? 3 : 1;
+    const pack = (x) => {
+      if (spec.cls === "complex") {
+        const c = (x && typeof x === "object" && "re" in x) ? x : { re: Number(x), im: 0 };
+        return BigInt(handles.alloc({ kind: "complex", re: c.re, im: c.im, isF32: spec.bits === 32 }));
+      }
+      return spec.cls === "float" ? Number(x) : spec.cls === "bool" ? (x ? 1n : 0n) : BigInt(x);
+    };
     const rows = [];
     for (let r = 0; r < v.rows; r += 1) {
       const rowItems = [];
@@ -613,6 +655,9 @@ export function createVectorRuntime({
     if (idx < 0) return 0n;
     const val = v.items[idx];
     if (typeof val === "boolean") return val ? 1n : 0n;
+    if (val && typeof val === "object" && "re" in val) {
+      return BigInt(handles.alloc({ kind: "complex", re: val.re, im: val.im, isF32: vecSpec(v.elem).bits === 32 }));
+    }
     return BigInt.asIntN(64, BigInt(val));
   }
 
@@ -790,6 +835,10 @@ export function createVectorRuntime({
       if (lanes.length === 1) {
         const v = lanes[0];
         const spec = vecSpec(a.elem);
+        if (spec.cls === "complex") {
+          const c = (v && typeof v === "object" && "re" in v) ? v : { re: Number(v), im: 0 };
+          return BigInt(handles.alloc({ kind: "complex", re: c.re, im: c.im, isF32: spec.bits === 32 }));
+        }
         if (spec.cls === "float") return f64ToI64Bits(Number(v));
         if (spec.cls === "bool") return v ? 1n : 0n;
         return BigInt.asIntN(64, BigInt(v));
@@ -803,6 +852,20 @@ export function createVectorRuntime({
       const spec = vecSpec(a.elem);
       if (op === "norm" && spec.cls === "complex") {
         throw faberError("unary operation Sqrt on Complex", "error[E0002]: unary operation Sqrt on Complex", 70);
+      }
+      if (spec.cls === "complex") {
+        const f = spec.bits === 32 ? Math.fround : (x) => x;
+        let re = 0;
+        let im = 0;
+        for (const x of a.items) {
+          re += Number(x.re);
+          im += Number(x.im);
+        }
+        if (op === "mean") {
+          re /= a.items.length;
+          im /= a.items.length;
+        }
+        return BigInt(handles.alloc({ kind: "complex", re: f(re), im: f(im), isF32: spec.bits === 32 }));
       }
       if (spec.cls === "float") {
         let acc = 0;
@@ -877,6 +940,10 @@ export function createVectorRuntime({
       if (k === 2) return i64BitsToF64(raw);
       if (k === 3) return Number(raw) !== 0;
       if (k === 4) return BigInt.asUintN(64, BigInt(raw));
+      if (k === 5) {
+        const c = handles.get(Number(raw));
+        return { re: c.re, im: c.im };
+      }
       return BigInt(raw);
     };
     const aSc = aVec ? null : vecCastVal(unpack(aRaw, aKind), spec, elem);
