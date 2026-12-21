@@ -3498,6 +3498,108 @@ try {{
     print(f"[PASS] bounded-array capacity traps ({len(cases)} cases × 2 hosts)")
 
 
+def test_spread_copy_param_isolation():
+    """Verify spread collection elements passed to `copy` parameters are cloned before callee mutation."""
+    import re
+
+    src = """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+
+fn bump_two(copy list<int> a, copy list<int> b) → int {
+    a.append(77)
+    b.append(88)
+    return a.length() * 10 + b.length()
+}
+
+fn sink_lists(list<list<int>> xs) → int {
+    return xs.length()
+}
+
+main {
+    let list<int> orig ← [1, 2]
+    let list<int> other ← [3]
+    let list<list<int>> pair ← [orig, other]
+    let int ? ← sink_lists(pair)
+    let int res ← bump_two(copy orig, copy other)
+    console.out ⇇ "§ § §\\n"(res, orig.length(), other.length())
+}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        fab = tmp_dir / "spread_copy.fab"
+        fab.write_text(src, encoding="utf-8")
+        hir_res = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, text=True, check=True)
+        hir_text = hir_res.stdout
+        def find_balanced(text: str, start: int) -> int:
+            depth = 0
+            in_str = False
+            esc = False
+            i = start
+            while i < len(text):
+                c = text[i]
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif c == "\\":
+                        esc = True
+                    elif c == '"':
+                        in_str = False
+                else:
+                    if c == '"':
+                        in_str = True
+                    elif c == "(":
+                        depth += 1
+                    elif c == ")":
+                        depth -= 1
+                        if depth == 0:
+                            return i + 1
+                i += 1
+            raise AssertionError("unbalanced sexp")
+
+        def iter_tagged(text: str, tag: str):
+            idx = 0
+            pat = re.compile(rf"\(\s*{re.escape(tag)}\b")
+            while True:
+                m = pat.search(text, idx)
+                if not m:
+                    break
+                end = find_balanced(text, m.start())
+                yield m.start(), end, text[m.start() : end]
+                idx = m.start() + 1
+
+        # Extract the `(expression ...)` for `pair` from the 1-arg `sink_lists(pair)` call
+        # and splice it as `(argument <pair_expr> #true #nil)` into the 2-arg `bump_two(...)` call.
+        pair_expr = None
+        for _, _, block in iter_tagged(hir_text, "arguments"):
+            args = list(iter_tagged(block, "argument"))
+            if len(args) == 1 and "copy" not in block and "(path" in block:
+                exprs = list(iter_tagged(args[0][2], "expression"))
+                if exprs:
+                    pair_expr = exprs[0][2]
+                    break
+        assert pair_expr is not None, "could not locate pair argument expression in HIR"
+
+        replaced = False
+        for start, end, block in iter_tagged(hir_text, "arguments"):
+            args = list(iter_tagged(block, "argument"))
+            if len(args) == 2 and "copy" in block:
+                hir_text = hir_text[:start] + f"(arguments (argument #nil #true #nil {pair_expr} (span 0 0)))" + hir_text[end:]
+                replaced = True
+                break
+        assert replaced, "could not locate bump_two copy arguments in HIR"
+
+        em = subprocess.run([PLUGIN, "emit", "-"], input=hir_text.encode("utf-8"), capture_output=True)
+        assert em.returncode == 0, f"emit failed for spread_copy: {em.stderr.decode()}"
+        wasm_path = tmp_dir / "spread_copy.wasm"
+        wasm_path.write_bytes(em.stdout)
+        for host_mjs in [RUNTIME_DIR / "host.mjs", RUNTIME_DIR / "browser.mjs"]:
+            out = run_node_wasm(host_mjs, wasm_path)
+            assert out == "32 2 1\n", f"spread_copy ({host_mjs.name}) expected '32 2 1\\n', got {out!r}"
+    print("[PASS] spread copy-param isolation (2 hosts)")
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -3534,6 +3636,7 @@ if __name__ == "__main__":
     test_capabilities()
     test_fixtures_parity()
     test_bounded_array_capacity_traps()
+    test_spread_copy_param_isolation()
     test_regex_replace_failable_closure()
     test_json_genus_corpus()
     test_extra_types_corpus()
