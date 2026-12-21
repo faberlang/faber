@@ -190,6 +190,7 @@ impl FunctionBuilder<'_> {
 
 pub(super) fn decimal_constant(carrier: i64, width: NumericWidth) -> MirConstant {
     match width {
+        NumericWidth::D64 => MirConstant::Decimal { carrier, bits: 64, scale: 8 },
         NumericWidth::DecimalBits(fmt) => MirConstant::Decimal { carrier, bits: fmt.bits(), scale: fmt.scale() },
         _ => MirConstant::Int(carrier),
     }

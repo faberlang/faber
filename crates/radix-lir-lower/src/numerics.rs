@@ -948,8 +948,7 @@ impl FnLowerer<'_> {
                 })
             }
             (HandleKind::Decimal, MirUnOp::Neg) => {
-                let is_lit = matches!(operand, MirOperand::Constant(MirConstant::Int(_)));
-                let ptr = self.coerce_to_dec(src, is_lit, &mut cursor.insts)?;
+                let ptr = self.coerce_to_dec(src, false, &mut cursor.insts)?;
                 let imp = self.imports.dec_neg();
                 let out = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
                 Ok(LoweredValue::Handle {
@@ -1053,10 +1052,8 @@ impl FnLowerer<'_> {
                 let Some(code) = dec_bin_code(base_op) else {
                     return Err(refuse("decimal-binary-op", &self.name));
                 };
-                let lhs_lit = matches!(lhs_op, MirOperand::Constant(MirConstant::Int(_)));
-                let rhs_lit = matches!(rhs_op, MirOperand::Constant(MirConstant::Int(_)));
-                let a = self.coerce_to_dec(lhs, lhs_lit, &mut cursor.insts)?;
-                let b = self.coerce_to_dec(rhs, rhs_lit, &mut cursor.insts)?;
+                let a = self.coerce_to_dec(lhs, false, &mut cursor.insts)?;
+                let b = self.coerce_to_dec(rhs, false, &mut cursor.insts)?;
                 let code_val = self.emit_const(&mut cursor.insts, Constant::I32(code));
                 let imp = self.imports.dec_binary();
                 let out =
@@ -2089,8 +2086,7 @@ impl FnLowerer<'_> {
                 let hint = ValueRepr::Handle(HandleKind::Decimal);
                 let other_val =
                     self.lower_typed_operand(other_op, cursor, completed, Some(&hint))?;
-                let is_lit = matches!(other_op, MirOperand::Constant(MirConstant::Int(_)));
-                let other = self.coerce_to_dec(other_val, is_lit, &mut cursor.insts)?;
+                let other = self.coerce_to_dec(other_val, false, &mut cursor.insts)?;
                 let cmp_imp = self.imports.dec_compare();
                 let ord =
                     self.call_rt_import_val(&mut cursor.insts, cmp_imp, &[recv, other], Ty::I32);
@@ -2532,7 +2528,7 @@ impl FnLowerer<'_> {
                     }
                     (MirConstant::Int(n), HandleKind::Decimal) => {
                         let v = self.emit_const(&mut insts, Constant::I64(*n));
-                        let imp = self.imports.dec_stored();
+                        let imp = self.imports.dec_int();
                         self.call_rt_import_val(&mut insts, imp, &[v], Ty::Ptr)
                     }
                     _ => {

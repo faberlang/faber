@@ -1138,8 +1138,8 @@ fn find_def_op<'a>(
 }
 
 #[test]
-fn d64_scaled_int_literals_use_dec_stored_in_assign_neg_binary_and_switch() {
-    // 1. Direct assign of scaled MirConstant::Int into d64 local
+fn d64_decimal_constants_use_dec_stored_scaled_and_unscaled_ints_use_dec_int() {
+    // 1. Direct assign of MirConstant::Decimal (d64) uses dec_stored_scaled
     {
         let mut types = TypeTable::new();
         let interner = Interner::new();
@@ -1153,17 +1153,22 @@ fn d64_scaled_int_literals_use_dec_stored_in_assign_neg_binary_and_switch() {
                 value: val(
                     0,
                     d64_ty,
-                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(500_000_000))),
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                        carrier: 500_000_000,
+                        bits: 64,
+                        scale: 8,
+                    })),
                 ),
             })],
             Some(0),
         );
         let lir = make_lir(types, interner, func);
-        assert!(has_import(&lir, "__faber_rt_v1_dec_stored"));
+        assert!(has_import(&lir, "__faber_rt_v1_dec_stored_scaled"));
         assert!(!has_import(&lir, "__faber_rt_v1_dec_int"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_stored"));
     }
 
-    // 2. Unary Neg of scaled MirConstant::Int producing d64
+    // 2. Unary Neg of MirConstant::Decimal (d64) uses dec_stored_scaled + dec_neg
     {
         let mut types = TypeTable::new();
         let interner = Interner::new();
@@ -1179,19 +1184,24 @@ fn d64_scaled_int_literals_use_dec_stored_in_assign_neg_binary_and_switch() {
                     d64_ty,
                     MirValueKind::Unary {
                         op: MirUnOp::Neg,
-                        operand: MirOperand::Constant(MirConstant::Int(150_000_000)),
+                        operand: MirOperand::Constant(MirConstant::Decimal {
+                            carrier: 150_000_000,
+                            bits: 64,
+                            scale: 8,
+                        }),
                     },
                 ),
             })],
             Some(0),
         );
         let lir = make_lir(types, interner, func);
-        assert!(has_import(&lir, "__faber_rt_v1_dec_stored"));
+        assert!(has_import(&lir, "__faber_rt_v1_dec_stored_scaled"));
         assert!(has_import(&lir, "__faber_rt_v1_dec_neg"));
         assert!(!has_import(&lir, "__faber_rt_v1_dec_int"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_stored"));
     }
 
-    // 3. Binary op with scaled MirConstant::Int operand producing d64
+    // 3. Binary op with MirConstant::Decimal (d64) uses dec_stored_scaled
     {
         let mut types = TypeTable::new();
         let interner = Interner::new();
@@ -1221,7 +1231,11 @@ fn d64_scaled_int_literals_use_dec_stored_in_assign_neg_binary_and_switch() {
                         MirValueKind::Binary {
                             op: MirBinOp::Add,
                             lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
-                            rhs: MirOperand::Constant(MirConstant::Int(200_000_000)),
+                            rhs: MirOperand::Constant(MirConstant::Decimal {
+                                carrier: 200_000_000,
+                                scale: 8,
+                                bits: 64,
+                            }),
                         },
                     ),
                 }),
@@ -1229,12 +1243,13 @@ fn d64_scaled_int_literals_use_dec_stored_in_assign_neg_binary_and_switch() {
             Some(1),
         );
         let lir = make_lir(types, interner, func);
-        assert!(has_import(&lir, "__faber_rt_v1_dec_stored"));
+        assert!(has_import(&lir, "__faber_rt_v1_dec_stored_scaled"));
         assert!(has_import(&lir, "__faber_rt_v1_dec_binary"));
         assert!(!has_import(&lir, "__faber_rt_v1_dec_int"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_stored"));
     }
 
-    // 4. Switch on d64 scrutinee with MirConstant::Int case
+    // 4. Switch on d64 scrutinee with MirConstant::Decimal (d64) case uses dec_stored_scaled
     {
         let mut types = TypeTable::new();
         let interner = Interner::new();
@@ -1270,7 +1285,11 @@ fn d64_scaled_int_literals_use_dec_stored_in_assign_neg_binary_and_switch() {
                         kind: MirTerminatorKind::Switch {
                             value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
                             cases: vec![MirSwitchCase {
-                                value: MirConstant::Int(500_000_000),
+                                value: MirConstant::Decimal {
+                                    carrier: 500_000_000,
+                                    scale: 8,
+                                    bits: 64,
+                                },
                                 target: MirBlockId(1),
                             }],
                             default: MirBlockId(2),
@@ -1309,8 +1328,156 @@ fn d64_scaled_int_literals_use_dec_stored_in_assign_neg_binary_and_switch() {
             span: Span::default(),
         };
         let lir = make_lir(types, interner, func);
-        assert!(has_import(&lir, "__faber_rt_v1_dec_stored"));
+        assert!(has_import(&lir, "__faber_rt_v1_dec_stored_scaled"));
         assert!(!has_import(&lir, "__faber_rt_v1_dec_int"));
+        assert!(!has_import(&lir, "__faber_rt_v1_dec_stored"));
+    }
+
+    // 5. Unscaled MirConstant::Int(1) (e.g. product reduction seed) uses dec_int, NOT dec_stored
+    for mode in ["assign", "neg", "binary", "switch"] {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let int_id = types.intern(Type::Primitive(Primitive::Int));
+        let d64_ty = MirType::semantic(d64_id);
+        let int_ty = MirType::semantic(int_id);
+        let func = match mode {
+            "assign" => ret_fn(
+                vec![local(0, d64_ty, true)],
+                d64_ty,
+                vec![stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
+                    ),
+                })],
+                Some(0),
+            ),
+            "neg" => ret_fn(
+                vec![local(0, d64_ty, true)],
+                d64_ty,
+                vec![stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        d64_ty,
+                        MirValueKind::Unary {
+                            op: MirUnOp::Neg,
+                            operand: MirOperand::Constant(MirConstant::Int(1)),
+                        },
+                    ),
+                })],
+                Some(0),
+            ),
+            "binary" => ret_fn(
+                vec![local(0, d64_ty, true), local(1, d64_ty, true)],
+                d64_ty,
+                vec![
+                    stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            0,
+                            d64_ty,
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                                carrier: 200_000_000,
+                                scale: 8,
+                                bits: 64,
+                            })),
+                        ),
+                    }),
+                    stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(1)),
+                        value: val(
+                            1,
+                            d64_ty,
+                            MirValueKind::Binary {
+                                op: MirBinOp::Mul,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                rhs: MirOperand::Constant(MirConstant::Int(1)),
+                            },
+                        ),
+                    }),
+                ],
+                Some(1),
+            ),
+            _ => MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![],
+                locals: vec![local(0, d64_ty, true)],
+                temps: vec![],
+                return_ty: int_ty,
+                error_ty: None,
+                blocks: vec![
+                    MirBlock {
+                        id: MirBlockId(0),
+                        statements: vec![stmt(MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: val(
+                                0,
+                                d64_ty,
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                                    carrier: 100_000_000,
+                                    scale: 8,
+                                    bits: 64,
+                                })),
+                            ),
+                        })],
+                        terminator: MirTerminator {
+                            kind: MirTerminatorKind::Switch {
+                                value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                cases: vec![MirSwitchCase {
+                                    value: MirConstant::Int(1),
+                                    target: MirBlockId(1),
+                                }],
+                                default: MirBlockId(2),
+                            },
+                            span: Span::default(),
+                        },
+                        span: Span::default(),
+                    },
+                    MirBlock {
+                        id: MirBlockId(1),
+                        statements: vec![],
+                        terminator: MirTerminator {
+                            kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                                MirConstant::Int(1),
+                            ))),
+                            span: Span::default(),
+                        },
+                        span: Span::default(),
+                    },
+                    MirBlock {
+                        id: MirBlockId(2),
+                        statements: vec![],
+                        terminator: MirTerminator {
+                            kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                                MirConstant::Int(0),
+                            ))),
+                            span: Span::default(),
+                        },
+                        span: Span::default(),
+                    },
+                ],
+                is_async: false,
+                is_arena: false,
+                is_generator: false,
+                shader_stage: None,
+                span: Span::default(),
+            },
+        };
+        let lir = make_lir(types, interner, func);
+        assert!(
+            has_import(&lir, "__faber_rt_v1_dec_int"),
+            "mode={mode}: unscaled MirConstant::Int(1) must call dec_int"
+        );
+        assert!(
+            !has_import(&lir, "__faber_rt_v1_dec_stored"),
+            "mode={mode}: unscaled MirConstant::Int(1) must not call dec_stored"
+        );
     }
 }
 
