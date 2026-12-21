@@ -1238,7 +1238,7 @@ impl FnLowerer<'_> {
             } else {
                 self.emit_bounded_trap_if(
                     too_long,
-                    "string exceeds bounded capacity",
+                    radix_runtime_contract::trap::text::TEXTUS_TO_BOUNDED_TEXTUS_FAILED,
                     cursor,
                     completed,
                 );
@@ -1296,7 +1296,7 @@ impl FnLowerer<'_> {
             } else {
                 self.emit_bounded_trap_if(
                     too_long,
-                    "ascii exceeds bounded capacity",
+                    "ascii to bounded ascii conversion failed",
                     cursor,
                     completed,
                 );

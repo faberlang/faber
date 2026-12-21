@@ -922,6 +922,17 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) extra_blocks: Vec<Block>,
 }
 
+/// Overflow trap policy for scalar range/store checks.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ScalarOverflowTrap<'a> {
+    /// Emit a bare `Term::Trap { kind: TrapKind::StoreOverflow }`.
+    Bare,
+    /// Emit a cold call to `__faber_rt_v1_trap_store` (or `_wide`) with baked suffix bytes.
+    Store(&'a StoreTrapInfo),
+    /// Emit a cold call to `__faber_rt_v1_trap_conversion_status(6)` (`integer conversion out of range`, exit 65).
+    ConversionOutOfRange,
+}
+
 /// Compiler-baked diagnostic metadata for a checked implicit store-overflow trap.
 #[derive(Debug, Clone)]
 pub(crate) struct StoreTrapInfo {
@@ -1198,48 +1209,79 @@ impl FnLowerer<'_> {
         cursor.cur_bb_id = cont_bb;
     }
 
-    /// Branch to a cold block that invokes `__faber_rt_v1_trap_store` (or `_wide`)
-    /// with the runtime value, compiler-baked suffix bytes, and unsigned-slot flag,
-    /// preserving CLIF's exact store-overflow diagnostic payload without perturbing hot code.
-    pub(crate) fn emit_store_trap_branch(
+    /// Branch to a cold block that reports `msg` through
+    /// `__faber_rt_v1_trap([arena: ptr], message: ptr, rt_kind)` and terminates with `lir_kind`.
+    pub(crate) fn emit_message_trap_branch(
         &mut self,
         cursor: &mut BlockCursor,
         completed_blocks: &mut Vec<Block>,
         cond: ValId,
+        msg: &str,
+        rt_kind: i32,
+        lir_kind: TrapKind,
+    ) {
+        let mut trap_insts = Vec::new();
+        let msg_id = self.data.intern_text(msg);
+        let msg_ptr = self.emit_data_addr(&mut trap_insts, msg_id);
+        let kind_val = self.emit_const(&mut trap_insts, Constant::I32(rt_kind));
+        let import = self.imports.trap();
+        self.call_rt_import_void(&mut trap_insts, import, &[msg_ptr, kind_val]);
+        self.emit_cold_trap_branch(cursor, completed_blocks, cond, trap_insts, lir_kind);
+    }
+
+    /// Branch to a cold block that reports a conversion fault status through
+    /// `__faber_rt_v1_trap_conversion_status([arena: ptr], status)` (exit 65).
+    pub(crate) fn emit_conversion_status_trap_branch(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+        cond: ValId,
+        status: ValId,
+    ) {
+        let mut trap_insts = Vec::new();
+        let import = self.imports.trap_conversion_status();
+        self.call_rt_import_void(&mut trap_insts, import, &[status]);
+        self.emit_cold_trap_branch(
+            cursor,
+            completed_blocks,
+            cond,
+            trap_insts,
+            TrapKind::ConversionFailed,
+        );
+    }
+
+    /// Emit the cold call sequence for a baked [`StoreTrapInfo`] diagnostic.
+    fn emit_store_trap_call(
+        &mut self,
+        trap_insts: &mut Vec<Inst>,
         val: ValId,
         val_info: ScalarInfo,
-        store_trap: Option<&StoreTrapInfo>,
+        info: &StoreTrapInfo,
     ) {
-        let Some(info) = store_trap else {
-            self.emit_trap_branch(cursor, completed_blocks, cond, TrapKind::StoreOverflow);
-            return;
-        };
-        let mut trap_insts = Vec::new();
         let suffix_id = self.data.intern_raw_utf8(&info.suffix);
-        let suffix_ptr = self.emit_data_addr(&mut trap_insts, suffix_id);
+        let suffix_ptr = self.emit_data_addr(trap_insts, suffix_id);
         let suffix_len = self.emit_const(
-            &mut trap_insts,
+            trap_insts,
             Constant::I64(i64::try_from(info.suffix.len()).unwrap_or(0)),
         );
-        let unsigned_flag =
-            self.emit_const(&mut trap_insts, Constant::I8(i8::from(info.unsigned_slot)));
+        let unsigned_flag = self.emit_const(trap_insts, Constant::I8(i8::from(info.unsigned_slot)));
         if val_info.ty == Ty::I128 {
-            let low = self.emit_convert(&mut trap_insts, ConvertOp::Trunc, val, Ty::I64);
-            let shift = self.emit_const(&mut trap_insts, Constant::I128(64));
-            let shifted = self.emit_bit(&mut trap_insts, BitOp::AShr, Ty::I128, val, shift);
-            let high = self.emit_convert(&mut trap_insts, ConvertOp::Trunc, shifted, Ty::I64);
+            let low = self.emit_convert(trap_insts, ConvertOp::Trunc, val, Ty::I64);
+            let shift = self.emit_const(trap_insts, Constant::I128(64));
+            let shifted = self.emit_bit(trap_insts, BitOp::AShr, Ty::I128, val, shift);
+            let high = self.emit_convert(trap_insts, ConvertOp::Trunc, shifted, Ty::I64);
             let import = self.imports.trap_store_wide();
             self.call_rt_import_void(
-                &mut trap_insts,
+                trap_insts,
                 import,
                 &[low, high, suffix_ptr, suffix_len, unsigned_flag],
             );
         } else if val_info.ty == Ty::I64 && val_info.is_unsigned() {
             // Preserve unsigned values > i64::MAX without mis-rendering them as negative i64.
-            let high = self.emit_const(&mut trap_insts, Constant::I64(0));
+            let high = self.emit_const(trap_insts, Constant::I64(0));
             let import = self.imports.trap_store_wide();
             self.call_rt_import_void(
-                &mut trap_insts,
+                trap_insts,
                 import,
                 &[val, high, suffix_ptr, suffix_len, unsigned_flag],
             );
@@ -1252,15 +1294,112 @@ impl FnLowerer<'_> {
                 } else {
                     ConvertOp::ZExt
                 };
-                self.emit_convert(&mut trap_insts, op, val, Ty::I64)
+                self.emit_convert(trap_insts, op, val, Ty::I64)
             };
             let import = self.imports.trap_store();
             self.call_rt_import_void(
-                &mut trap_insts,
+                trap_insts,
                 import,
                 &[val_i64, suffix_ptr, suffix_len, unsigned_flag],
             );
         }
+    }
+
+    /// Branch to a cold block that invokes `__faber_rt_v1_trap_store` (or `_wide`),
+    /// `__faber_rt_v1_trap_conversion_status(6)`, or a bare `StoreOverflow` trap,
+    /// preserving CLIF's exact diagnostic payload without perturbing hot code.
+    pub(crate) fn emit_store_trap_branch(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+        cond: ValId,
+        val: ValId,
+        val_info: ScalarInfo,
+        store_trap: ScalarOverflowTrap<'_>,
+    ) {
+        let info = match store_trap {
+            ScalarOverflowTrap::Bare => {
+                self.emit_trap_branch(cursor, completed_blocks, cond, TrapKind::StoreOverflow);
+                return;
+            }
+            ScalarOverflowTrap::ConversionOutOfRange => {
+                let mut trap_insts = Vec::new();
+                let status = self.emit_const(&mut trap_insts, Constant::I32(6));
+                let import = self.imports.trap_conversion_status();
+                self.call_rt_import_void(&mut trap_insts, import, &[status]);
+                self.emit_cold_trap_branch(
+                    cursor,
+                    completed_blocks,
+                    cond,
+                    trap_insts,
+                    TrapKind::ConversionFailed,
+                );
+                return;
+            }
+            ScalarOverflowTrap::Store(info) => info,
+        };
+        let mut trap_insts = Vec::new();
+        self.emit_store_trap_call(&mut trap_insts, val, val_info, info);
+        self.emit_cold_trap_branch(
+            cursor,
+            completed_blocks,
+            cond,
+            trap_insts,
+            TrapKind::StoreOverflow,
+        );
+    }
+
+    /// Cold-path exact arithmetic recomputation for a fused trapping `Add`/`Sub`/`Mul`
+    /// (and `Neg` expressed as `0 - src`). Zero `I128` instructions are emitted when
+    /// `store_trap` is `None`.
+    pub(crate) fn emit_fused_arith_store_trap_branch(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+        cond: ValId,
+        op: MirBinOp,
+        lhs: ValId,
+        rhs: ValId,
+        op_info: ScalarInfo,
+        store_trap: Option<&StoreTrapInfo>,
+    ) {
+        let Some(info) = store_trap else {
+            self.emit_trap_branch(cursor, completed_blocks, cond, TrapKind::StoreOverflow);
+            return;
+        };
+        let mut trap_insts = Vec::new();
+        let wide_ty = if op_info.ty == Ty::I64 {
+            Ty::I128
+        } else {
+            Ty::I64
+        };
+        let ext_op = if op_info.is_signed_int() {
+            ConvertOp::SExt
+        } else {
+            ConvertOp::ZExt
+        };
+        let w_lhs = self.emit_convert(&mut trap_insts, ext_op, lhs, wide_ty);
+        let w_rhs = self.emit_convert(&mut trap_insts, ext_op, rhs, wide_ty);
+        let exact_op = match op {
+            MirBinOp::Add => IntBinOp::Add,
+            MirBinOp::Sub => IntBinOp::Sub,
+            _ => IntBinOp::Mul,
+        };
+        let exact = self.alloc_val();
+        trap_insts.push(Inst {
+            results: vec![(exact, wide_ty)],
+            op: Op::IntBin {
+                op: exact_op,
+                lhs: w_lhs,
+                rhs: w_rhs,
+            },
+        });
+        let wide_info = ScalarInfo {
+            ty: wide_ty,
+            policy: ScalarPolicy::TrappingSigned,
+            bit_width: if wide_ty == Ty::I128 { 128 } else { 64 },
+        };
+        self.emit_store_trap_call(&mut trap_insts, exact, wide_info, info);
         self.emit_cold_trap_branch(
             cursor,
             completed_blocks,
@@ -1347,7 +1486,14 @@ impl FnLowerer<'_> {
                     rhs: zero,
                 },
             });
-            self.emit_trap_branch(cursor, completed_blocks, negative, TrapKind::ProgramLogic);
+            self.emit_message_trap_branch(
+                cursor,
+                completed_blocks,
+                negative,
+                radix_runtime_contract::trap::text::NEGATIVE_SHIFT_COUNT,
+                radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+                TrapKind::ProgramLogic,
+            );
         }
 
         // Compare on the original count carrier before any width conversion so
@@ -1848,6 +1994,28 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed_blocks: &mut Vec<Block>,
     ) -> Result<(ValId, ScalarInfo), LowerError> {
+        self.lower_binary_with_store_trap(
+            op,
+            lhs_op,
+            rhs_op,
+            dst_info,
+            None,
+            cursor,
+            completed_blocks,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn lower_binary_with_store_trap(
+        &mut self,
+        op: MirBinOp,
+        lhs_op: &MirOperand,
+        rhs_op: &MirOperand,
+        dst_info: ScalarInfo,
+        store_trap: Option<&StoreTrapInfo>,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+    ) -> Result<(ValId, ScalarInfo), LowerError> {
         let base_op = op.without_word_route();
         if let Some(res) = self.try_lower_unit_enum_eq(
             base_op,
@@ -1873,7 +2041,7 @@ impl FnLowerer<'_> {
                 | MirBinOp::LtEq
                 | MirBinOp::GtEq
         ) && let Some(res) = self.try_lower_wide_binary_to_scalar(
-            base_op,
+            op,
             lhs_op,
             rhs_op,
             dst_info,
@@ -1960,6 +2128,19 @@ impl FnLowerer<'_> {
             return Ok((out, dst_info));
         }
 
+        let is_modular_div = op.word_route_width().is_some()
+            || matches!(
+                lhs_info.policy,
+                ScalarPolicy::WrappingSigned | ScalarPolicy::WrappingUnsigned
+            )
+            || matches!(
+                rhs_info.policy,
+                ScalarPolicy::WrappingSigned | ScalarPolicy::WrappingUnsigned
+            )
+            || matches!(
+                dst_info.policy,
+                ScalarPolicy::WrappingSigned | ScalarPolicy::WrappingUnsigned
+            );
         let (lhs, rhs, lhs_info) = if matches!(base_op, MirBinOp::Shl | MirBinOp::Shr) {
             (lhs, rhs, lhs_info)
         } else {
@@ -1996,13 +2177,23 @@ impl FnLowerer<'_> {
                         });
                         (res, ovf)
                     };
-                    self.emit_trap_branch(cursor, completed_blocks, ovf, TrapKind::StoreOverflow);
-                    let res = self.finish_scalar_to_dst(
+                    self.emit_fused_arith_store_trap_branch(
+                        cursor,
+                        completed_blocks,
+                        ovf,
+                        base_op,
+                        lhs,
+                        rhs,
+                        lhs_info,
+                        store_trap,
+                    );
+                    let res = self.finish_scalar_to_dst_with_store(
                         cursor,
                         completed_blocks,
                         res,
                         lhs_info,
                         dst_info,
+                        store_trap.map_or(ScalarOverflowTrap::Bare, ScalarOverflowTrap::Store),
                     );
                     Ok((res, dst_info))
                 }
@@ -2117,7 +2308,23 @@ impl FnLowerer<'_> {
                         rhs: zero,
                     },
                 });
-                self.emit_trap_branch(cursor, completed_blocks, is_zero, TrapKind::DivisionByZero);
+                if is_modular_div {
+                    self.emit_message_trap_branch(
+                        cursor,
+                        completed_blocks,
+                        is_zero,
+                        radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED,
+                        radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+                        TrapKind::DivisionByZero,
+                    );
+                } else {
+                    self.emit_trap_branch(
+                        cursor,
+                        completed_blocks,
+                        is_zero,
+                        TrapKind::DivisionByZero,
+                    );
+                }
 
                 let iop = match (base_op, lhs_info.is_unsigned()) {
                     (MirBinOp::Div, false) => IntBinOp::SDivFloor,

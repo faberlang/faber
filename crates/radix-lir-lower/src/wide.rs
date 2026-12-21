@@ -647,6 +647,32 @@ impl FnLowerer<'_> {
         )?;
         let op_v = self.wide_const_arg(&mut cursor.insts, op_code);
         let signed_v = self.wide_const_arg(&mut cursor.insts, i32::from(dst_spec.signed));
+        let is_modular_div =
+            op.word_route_width().is_some() || matches!(dst_spec.policy, WideIntPolicy::Wrapping);
+        if matches!(base_op, MirBinOp::Div | MirBinOp::Mod) && is_modular_div {
+            let zero_ptr = self.alloc_wide_slot(&mut cursor.insts, &out_layout);
+            let zero_v = self.emit_const(&mut cursor.insts, Constant::I64(0));
+            let is_bits_v = self.wide_const_arg(&mut cursor.insts, 0);
+            let from_i64 = self.imports.wide_limbs_from_i64();
+            self.call_rt_import_void(
+                &mut cursor.insts,
+                from_i64,
+                &[zero_ptr, zero_v, bits_v, signed_v, is_bits_v],
+            );
+            let cmp_imp = self.imports.wide_limbs_cmp();
+            let cmp_res =
+                self.call_rt_import_val(&mut cursor.insts, cmp_imp, &[rhs_ptr, zero_ptr], Ty::I32);
+            let zero_i32 = self.emit_const(&mut cursor.insts, Constant::I32(0));
+            let is_zero = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, cmp_res, zero_i32);
+            self.emit_message_trap_branch(
+                cursor,
+                completed,
+                is_zero,
+                radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED,
+                radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+                TrapKind::DivisionByZero,
+            );
+        }
         let imp = self.imports.wide_limbs_binop();
         self.call_rt_import_void(
             &mut cursor.insts,

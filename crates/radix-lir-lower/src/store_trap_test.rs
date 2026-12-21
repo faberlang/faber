@@ -5,7 +5,7 @@
 use crate::*;
 use radix_abi::{
     SYMBOL_TRAP, SYMBOL_TRAP_FLOAT_STORE, SYMBOL_TRAP_STORE, SYMBOL_TRAP_STORE_WIDE,
-    TRAP_KIND_ABORT,
+    TRAP_KIND_ABORT, TRAP_KIND_PROGRAM_LOGIC,
 };
 use radix_hir::{HirStoreKind, HirStoreSite};
 use radix_lexer::{Interner, Span};
@@ -855,8 +855,11 @@ fn division_by_zero_panic_abort_and_store_traps_are_strictly_distinct() {
     );
     assert!(div_host.seen_imports.is_empty());
 
-    // Panic and Abort exclusively use SYMBOL_TRAP with TRAP_KIND_ABORT, never store-trap imports.
-    for intrinsic in [MirIntrinsic::Panic, MirIntrinsic::Abort] {
+    // Panic uses TRAP_KIND_PROGRAM_LOGIC and Abort uses TRAP_KIND_ABORT, never store-trap imports.
+    for (intrinsic, expected_kind) in [
+        (MirIntrinsic::Panic, TRAP_KIND_PROGRAM_LOGIC),
+        (MirIntrinsic::Abort, TRAP_KIND_ABORT),
+    ] {
         let mut interner = Interner::new();
         let boom = interner.intern("boom");
         let prog = MirProgram {
@@ -917,8 +920,471 @@ fn division_by_zero_panic_abort_and_store_traps_are_strictly_distinct() {
             host.events,
             vec![CapturedTrap::Panic {
                 message: "boom".to_owned(),
-                kind: TRAP_KIND_ABORT,
+                kind: expected_kind,
             }]
         );
     }
+}
+
+#[test]
+fn exact_message_and_status_traps_for_modular_div_shift_unwrap_abs_and_parse() {
+    use radix_abi::{
+        SYMBOL_PARSE_STATUS, SYMBOL_TEXT_PARSE_U64_STATUS, SYMBOL_TRAP_CONVERSION_STATUS,
+    };
+    use radix_mir::MirOptionOp;
+    use radix_runtime_contract::trap::text as trap_text;
+
+    struct DiagHost {
+        traps: Vec<(String, i32)>,
+        statuses: Vec<i32>,
+        parse_ok: i8,
+        parse_val: u64,
+        parse_status: i32,
+    }
+    impl RuntimeHost for DiagHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            let rest = &args[1..];
+            match import.name.as_str() {
+                SYMBOL_TRAP => {
+                    let [Scalar::Ptr(p), Scalar::I32(k)] = rest else {
+                        panic!("bad trap args: {rest:?}");
+                    };
+                    self.traps
+                        .push((TrapCaptureHost::read_len_prefixed_utf8(mem, *p), *k));
+                    Ok(None)
+                }
+                SYMBOL_TRAP_CONVERSION_STATUS => {
+                    let [Scalar::I32(st)] = rest else {
+                        panic!("bad status trap args: {rest:?}");
+                    };
+                    self.statuses.push(*st);
+                    Ok(None)
+                }
+                SYMBOL_PARSE_STATUS => Ok(Some(Scalar::I32(self.parse_status))),
+                SYMBOL_TEXT_PARSE_U64_STATUS => {
+                    let [_, _, Scalar::Ptr(out)] = rest else {
+                        panic!("bad parse args: {rest:?}");
+                    };
+                    if self.parse_ok != 0 {
+                        mem.write(*out, &self.parse_val.to_le_bytes())
+                            .expect("write parsed");
+                    }
+                    Ok(Some(Scalar::I8(self.parse_ok)))
+                }
+                other => panic!("unexpected import {other}"),
+            }
+        }
+    }
+
+    let span = Span::default();
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let i8_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I8)));
+    let u8_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8)));
+    let str_ty = MirType::semantic(types.primitive(Primitive::String));
+    let opt_i64 = MirType::semantic(types.intern(Type::Option(i64_ty.semantic_id())));
+    let w_i64 = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::I64)));
+
+    // 1. Modular div by zero -> "modular division failed", TRAP_KIND_PROGRAM_LOGIC.
+    let mod_div_prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: w_i64,
+                mutable: true,
+                span,
+            }],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Div,
+                                lhs: MirOperand::Constant(MirConstant::Int(10)),
+                                rhs: MirOperand::Constant(MirConstant::Int(0)),
+                            },
+                            ty: w_i64,
+                            span,
+                        },
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            }],
+            return_ty: void_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let lir = lower_and_validate(&types, &interner, mod_div_prog, LowerConfig::default());
+    let checked = validate(&lir).expect("validate mod div");
+    let mut host = DiagHost {
+        traps: vec![],
+        statuses: vec![],
+        parse_ok: 0,
+        parse_val: 0,
+        parse_status: 0,
+    };
+    assert_eq!(
+        run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("run mod div"),
+        Outcome::Trapped {
+            kind: TrapKind::DivisionByZero,
+            site: 0,
+        }
+    );
+    assert_eq!(
+        host.traps,
+        vec![(
+            trap_text::MODULUS_DIVISION_FAILED.to_owned(),
+            TRAP_KIND_PROGRAM_LOGIC
+        )]
+    );
+
+    // 2. Negative shift count -> "negative shift count", TRAP_KIND_PROGRAM_LOGIC.
+    let neg_shift_prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: i64_ty,
+                mutable: true,
+                span,
+            }],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Shl,
+                                lhs: MirOperand::Constant(MirConstant::Int(1)),
+                                rhs: MirOperand::Constant(MirConstant::Int(-1)),
+                            },
+                            ty: i64_ty,
+                            span,
+                        },
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            }],
+            return_ty: void_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let lir = lower_and_validate(&types, &interner, neg_shift_prog, LowerConfig::default());
+    let checked = validate(&lir).expect("validate shift");
+    host.traps.clear();
+    assert_eq!(
+        run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("run shift"),
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            site: 0,
+        }
+    );
+    assert_eq!(
+        host.traps,
+        vec![(
+            trap_text::NEGATIVE_SHIFT_COUNT.to_owned(),
+            TRAP_KIND_PROGRAM_LOGIC
+        )]
+    );
+
+    // 3. Option unwrap of none -> "unwrap of none", TRAP_KIND_PROGRAM_LOGIC.
+    let unwrap_prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: opt_i64,
+                    mutable: true,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: i64_ty,
+                    mutable: true,
+                    span,
+                },
+            ],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Nil)),
+                                ty: opt_i64,
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(1)),
+                            value: MirValue {
+                                id: MirValueId(1),
+                                kind: MirValueKind::Option(MirOptionOp::Unwrap {
+                                    value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    mode: radix_mir::MirOptionUnwrapMode::Assume,
+                                }),
+                                ty: i64_ty,
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            }],
+            return_ty: void_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let lir = lower_and_validate(&types, &interner, unwrap_prog, LowerConfig::default());
+    let checked = validate(&lir).expect("validate unwrap");
+    host.traps.clear();
+    assert_eq!(
+        run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("run unwrap"),
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            site: 0,
+        }
+    );
+    assert_eq!(
+        host.traps,
+        vec![(
+            trap_text::UNWRAP_OF_NIHIL.to_owned(),
+            TRAP_KIND_PROGRAM_LOGIC
+        )]
+    );
+
+    // 4. (-128i8).abs() -> widens before negate so store into i8 traps StoreOverflow.
+    let abs_prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: i8_ty,
+                    mutable: true,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: i8_ty,
+                    mutable: true,
+                    span,
+                },
+            ],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(-128),
+                                )),
+                                ty: i8_ty,
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(1))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(
+                                    radix_mir::MirCollectionOp::Absolute,
+                                ),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                                return_ty: i8_ty,
+                            },
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            }],
+            return_ty: void_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let lir = lower_and_validate(&types, &interner, abs_prog, LowerConfig::default());
+    let checked = validate(&lir).expect("validate abs");
+    assert_eq!(
+        run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("run abs"),
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+
+    // 5. text -> u8 parse failure reads parse_status; range failure passes status 2.
+    let txt_sym = interner.intern("256");
+    let parse_prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: u8_ty,
+                mutable: true,
+                span,
+            }],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: str_ty,
+                                target_ty: u8_ty,
+                                params: vec![],
+                                recovery: None,
+                                recovery_block: None,
+                                struct_defaults: vec![],
+                            }),
+                            args: vec![MirOperand::Constant(MirConstant::String(txt_sym))],
+                            return_ty: u8_ty,
+                        },
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            }],
+            return_ty: void_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let lir = lower_and_validate(&types, &interner, parse_prog, LowerConfig::default());
+    let checked = validate(&lir).expect("validate text parse");
+
+    let mut fail_host = DiagHost {
+        traps: vec![],
+        statuses: vec![],
+        parse_ok: 0,
+        parse_val: 0,
+        parse_status: 1,
+    };
+    assert_eq!(
+        run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut fail_host).expect("run parse fail"),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            site: 0,
+        }
+    );
+    assert_eq!(fail_host.statuses, vec![1]);
+
+    let mut range_host = DiagHost {
+        traps: vec![],
+        statuses: vec![],
+        parse_ok: 1,
+        parse_val: 256,
+        parse_status: 0,
+    };
+    assert_eq!(
+        run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut range_host).expect("run range fail"),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            site: 0,
+        }
+    );
+    assert_eq!(range_host.statuses, vec![2]);
 }

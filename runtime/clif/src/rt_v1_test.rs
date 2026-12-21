@@ -592,3 +592,31 @@ fn rt_v1_display_wrappers_match_clif_contract() {
         });
     }
 }
+
+#[test]
+fn rt_v1_array_sum_wide_returns_exact_signed_and_unsigned_i128() {
+    use crate::rt_v1_collections::__faber_rt_v1_array_sum_wide;
+    use crate::rt_v1_wide::__faber_rt_v1_wide_hi;
+
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    unsafe {
+        // Signed overflow past i64::MAX: [i64::MAX, 1] -> i128(i64::MAX) + 1.
+        let s_arr = __faber_rt_v1_array_new(arena_ptr, 4); // VALUE_KIND_I64
+        __faber_rt_v1_array_push(arena_ptr, s_arr, i64::MAX);
+        __faber_rt_v1_array_push(arena_ptr, s_arr, 1);
+        let s_lo = __faber_rt_v1_array_sum_wide(arena_ptr, s_arr, 0);
+        let s_hi = __faber_rt_v1_wide_hi(arena_ptr);
+        let s_sum = (i128::from(s_hi) << 64) | i128::from(s_lo.cast_unsigned());
+        assert_eq!(s_sum, i128::from(i64::MAX) + 1);
+
+        // Unsigned u64 overflow past u64::MAX: [u64::MAX, 1] -> 18446744073709551616.
+        let u_arr = __faber_rt_v1_array_new(arena_ptr, 12); // VALUE_KIND_U64
+        __faber_rt_v1_array_push(arena_ptr, u_arr, u64::MAX.cast_signed());
+        __faber_rt_v1_array_push(arena_ptr, u_arr, 1);
+        let u_lo = __faber_rt_v1_array_sum_wide(arena_ptr, u_arr, 1);
+        let u_hi = __faber_rt_v1_wide_hi(arena_ptr);
+        let u_sum = (i128::from(u_hi) << 64) | i128::from(u_lo.cast_unsigned());
+        assert_eq!(u_sum, i128::from(u64::MAX) + 1);
+    }
+}

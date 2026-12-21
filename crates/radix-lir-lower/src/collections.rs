@@ -1937,28 +1937,58 @@ impl FnLowerer<'_> {
     ) -> Result<(), LowerError> {
         match op {
             MirCollectionOp::Absolute if !info.ty.is_float() => {
-                let zero = self.emit_const(&mut cursor.insts, crate::zero_constant(info.ty));
-                let out = if info.is_signed_int() {
-                    let is_neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, val, zero);
+                if info.is_signed_int() {
+                    let src_bits = info.ty.int_bits().unwrap_or(64);
+                    let dst_bits = destination
+                        .as_ref()
+                        .and_then(|place| match place.base {
+                            radix_mir::MirPlaceBase::Local(id) => self.local_tys.get(&id).copied(),
+                            radix_mir::MirPlaceBase::Temp(_) => None,
+                        })
+                        .and_then(|ty| crate::classify_scalar_type(self.types, ty, &self.name).ok())
+                        .and_then(|s| s.ty.int_bits())
+                        .unwrap_or(src_bits);
+                    let work_ty = if dst_bits > src_bits {
+                        if dst_bits > 64 { Ty::I128 } else { Ty::I64 }
+                    } else if src_bits < 64 {
+                        Ty::I64
+                    } else {
+                        Ty::I128
+                    };
+                    let work_val =
+                        self.emit_convert(&mut cursor.insts, ConvertOp::SExt, val, work_ty);
+                    let work_info = ScalarInfo {
+                        ty: work_ty,
+                        policy: ScalarPolicy::TrappingSigned,
+                        bit_width: if work_ty == Ty::I128 { 128 } else { 64 },
+                    };
+                    let zero = self.emit_const(&mut cursor.insts, crate::zero_constant(work_ty));
+                    let is_neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, work_val, zero);
                     let negated = self.emit_tagged(
                         &mut cursor.insts,
-                        info.ty,
+                        work_ty,
                         Op::IntBin {
                             op: IntBinOp::Sub,
                             lhs: zero,
-                            rhs: val,
+                            rhs: work_val,
                         },
                     );
-                    self.emit_select(&mut cursor.insts, info.ty, is_neg, negated, val)
+                    let out =
+                        self.emit_select(&mut cursor.insts, work_ty, is_neg, negated, work_val);
+                    self.write_opt_dest(
+                        destination,
+                        LoweredValue::Scalar(out, work_info),
+                        cursor,
+                        completed,
+                    )
                 } else {
-                    val
-                };
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::Scalar(out, info),
-                    cursor,
-                    completed,
-                )
+                    self.write_opt_dest(
+                        destination,
+                        LoweredValue::Scalar(val, info),
+                        cursor,
+                        completed,
+                    )
+                }
             }
             MirCollectionOp::Minimum | MirCollectionOp::Maximum => {
                 let [_, rhs_op] = args else {
@@ -2648,7 +2678,8 @@ impl FnLowerer<'_> {
         };
         let ok_bb = self.alloc_block();
         let range_bb = self.alloc_block();
-        let fail_bb = self.alloc_block();
+        let parse_fail_bb = self.alloc_block();
+        let range_fail_bb = self.alloc_block();
         let done_bb = self.alloc_block();
         let cur = std::mem::replace(
             cursor,
@@ -2669,7 +2700,7 @@ impl FnLowerer<'_> {
                 cond: ok,
                 then_bb: range_bb,
                 then_args: vec![],
-                else_bb: fail_bb,
+                else_bb: parse_fail_bb,
                 else_args: vec![],
             },
         });
@@ -2724,7 +2755,7 @@ impl FnLowerer<'_> {
                 cond: in_range,
                 then_bb: ok_bb,
                 then_args: vec![],
-                else_bb: fail_bb,
+                else_bb: range_fail_bb,
                 else_args: vec![],
             },
         });
@@ -2749,10 +2780,10 @@ impl FnLowerer<'_> {
         let ok_done = std::mem::replace(
             cursor,
             BlockCursor {
-                cur_bb_id: fail_bb,
+                cur_bb_id: parse_fail_bb,
                 cur_bb_params: vec![],
                 insts: Vec::new(),
-                block_vals: cur.block_vals,
+                block_vals: cur.block_vals.clone(),
             },
         );
         completed.push(Block {
@@ -2765,32 +2796,47 @@ impl FnLowerer<'_> {
                 args: vec![],
             },
         });
-        let fail_term = if let Some(rec_op) = &conv.recovery {
-            let fb = self.lower_typed_operand(
-                rec_op,
-                cursor,
-                completed,
-                Some(&ValueRepr::Scalar(dst_info)),
-            )?;
-            self.write_opt_dest(destination, fb, cursor, completed)?;
-            Term::Jump {
-                target: done_bb,
-                args: vec![],
-            }
-        } else if let Some(rec_bb) = conv.recovery_block {
-            Term::Jump {
-                target: self.resolve_block(rec_bb)?,
-                args: vec![],
-            }
+        let has_recovery = conv.recovery.is_some() || conv.recovery_block.is_some();
+        let parse_fail_term = if has_recovery {
+            self.emit_text_parse_recovery(destination, conv, dst_info, done_bb, cursor, completed)?
         } else {
+            let status_imp = self.imports.parse_status();
+            let status = self.call_rt_import_val(&mut cursor.insts, status_imp, &[], Ty::I32);
             let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
-            self.emit_trap_branch(cursor, completed, always, TrapKind::ConversionFailed);
+            self.emit_conversion_status_trap_branch(cursor, completed, always, status);
             Term::Jump {
                 target: done_bb,
                 args: vec![],
             }
         };
-        let fail_done = std::mem::replace(
+        let parse_fail_done = std::mem::replace(
+            cursor,
+            BlockCursor {
+                cur_bb_id: range_fail_bb,
+                cur_bb_params: vec![],
+                insts: Vec::new(),
+                block_vals: cur.block_vals,
+            },
+        );
+        completed.push(Block {
+            id: parse_fail_done.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: parse_fail_done.cur_bb_params,
+            insts: parse_fail_done.insts,
+            term: parse_fail_term,
+        });
+        let range_fail_term = if has_recovery {
+            self.emit_text_parse_recovery(destination, conv, dst_info, done_bb, cursor, completed)?
+        } else {
+            let status = self.emit_const(&mut cursor.insts, Constant::I32(2));
+            let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
+            self.emit_conversion_status_trap_branch(cursor, completed, always, status);
+            Term::Jump {
+                target: done_bb,
+                args: vec![],
+            }
+        };
+        let range_fail_done = std::mem::replace(
             cursor,
             BlockCursor {
                 cur_bb_id: done_bb,
@@ -2799,15 +2845,49 @@ impl FnLowerer<'_> {
                 block_vals: Default::default(),
             },
         );
-        cursor.block_vals = fail_done.block_vals;
+        cursor.block_vals = range_fail_done.block_vals;
         completed.push(Block {
-            id: fail_done.cur_bb_id,
+            id: range_fail_done.cur_bb_id,
             hint: BlockHint::Normal,
-            params: fail_done.cur_bb_params,
-            insts: fail_done.insts,
-            term: fail_term,
+            params: range_fail_done.cur_bb_params,
+            insts: range_fail_done.insts,
+            term: range_fail_term,
         });
         Ok(true)
+    }
+
+    fn emit_text_parse_recovery(
+        &mut self,
+        destination: &Option<MirPlace>,
+        conv: &MirConversion,
+        dst_info: ScalarInfo,
+        done_bb: radix_lir::BlockId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<Term, LowerError> {
+        if let Some(rec_op) = &conv.recovery {
+            let fb = self.lower_typed_operand(
+                rec_op,
+                cursor,
+                completed,
+                Some(&ValueRepr::Scalar(dst_info)),
+            )?;
+            self.write_opt_dest(destination, fb, cursor, completed)?;
+            Ok(Term::Jump {
+                target: done_bb,
+                args: vec![],
+            })
+        } else if let Some(rec_bb) = conv.recovery_block {
+            Ok(Term::Jump {
+                target: self.resolve_block(rec_bb)?,
+                args: vec![],
+            })
+        } else {
+            Ok(Term::Trap {
+                kind: TrapKind::ConversionFailed,
+                site: 0,
+            })
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

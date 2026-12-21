@@ -554,6 +554,21 @@ fn ranged_array_and_bounded_text_conversions_emit_bounds_traps() {
     let lir = lower_and_validate(prog, ctx);
     let imports: Vec<&str> = lir.imports.iter().map(|i| i.name.as_str()).collect();
     assert!(imports.contains(&"__faber_rt_v1_bounded_range_trap"));
+    let data_texts: Vec<String> = lir
+        .data
+        .iter()
+        .filter_map(|d| {
+            d.bytes
+                .get(8..)
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+        })
+        .collect();
+    assert!(
+        data_texts.contains(
+            &radix_runtime_contract::trap::text::TEXTUS_TO_BOUNDED_TEXTUS_FAILED.to_owned()
+        ),
+        "missing bounded text trap wording in {data_texts:?}"
+    );
 }
 
 #[test]
