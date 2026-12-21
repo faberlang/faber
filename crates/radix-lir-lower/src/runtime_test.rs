@@ -3016,7 +3016,7 @@ fn anonymous_record_prints_in_written_order_and_compares_structurally_equal() {
     let mut interner = Interner::new();
     let sym_loss = interner.intern("loss");
     let sym_steps = interner.intern("steps");
-    let tmpl = interner.intern("§|§|§");
+    let tmpl = interner.intern("§|§|§|§");
     let void_ty = MirType::semantic(types.primitive(Primitive::Void));
     let never_ty = MirType::semantic(types.primitive(Primitive::Never));
     let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
@@ -3050,6 +3050,7 @@ fn anonymous_record_prints_in_written_order_and_compares_structurally_equal() {
             local(2, bool_ty),
             local(3, str_ty),
             local(4, f32_ty),
+            local(5, rec_ty),
         ],
         temps: vec![],
         blocks: vec![block(
@@ -3108,6 +3109,24 @@ fn anonymous_record_prints_in_written_order_and_compares_structurally_equal() {
                         span: span(),
                     },
                 ),
+                assign(
+                    place(5),
+                    MirValue {
+                        id: MirValueId(1),
+                        kind: MirValueKind::Operand(MirOperand::Place(place(0))),
+                        ty: rec_ty,
+                        span: span(),
+                    },
+                ),
+                assign(
+                    place(5),
+                    MirValue {
+                        id: MirValueId(2),
+                        kind: MirValueKind::Operand(MirOperand::Place(place(1))),
+                        ty: rec_ty,
+                        span: span(),
+                    },
+                ),
                 MirStatement {
                     kind: MirStatementKind::RuntimeCall {
                         destination: Some(place(3)),
@@ -3116,6 +3135,7 @@ fn anonymous_record_prints_in_written_order_and_compares_structurally_equal() {
                             args: vec![
                                 MirOperand::Place(place(0)),
                                 MirOperand::Place(place(1)),
+                                MirOperand::Place(place(5)),
                                 MirOperand::Place(place(2)),
                             ],
                             return_ty: str_ty,
@@ -3180,6 +3200,9 @@ fn anonymous_record_prints_in_written_order_and_compares_structurally_equal() {
     ));
     assert_eq!(
         host.traps,
-        vec!["{ loss = 3.0, steps = 4 }|{ steps = 4, loss = 3.0 }|true".to_owned()]
+        vec![
+            "{ loss = 3.0, steps = 4 }|{ steps = 4, loss = 3.0 }|{ loss = 3.0, steps = 4 }|true"
+                .to_owned()
+        ]
     );
 }

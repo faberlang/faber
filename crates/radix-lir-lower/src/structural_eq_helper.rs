@@ -256,6 +256,7 @@ fn build_boxed_eq_helper(
         local_tys: HashMap::new(),
         temp_tys: HashMap::new(),
         wrapping_temps: HashMap::new(),
+        record_field_orders: HashMap::new(),
         block_val_tys: HashMap::new(),
         block_map: HashMap::new(),
         val_reprs: HashMap::new(),
@@ -382,6 +383,7 @@ fn build_boxed_display_helper(
         local_tys: HashMap::new(),
         temp_tys: HashMap::new(),
         wrapping_temps: HashMap::new(),
+        record_field_orders: HashMap::new(),
         block_val_tys: HashMap::new(),
         block_map: HashMap::new(),
         val_reprs: HashMap::new(),
@@ -435,4 +437,149 @@ fn build_boxed_display_helper(
         slots: lowerer.slots,
         blocks: completed,
     })
+}
+
+/// Stable hashable key for a `MirPlaceBase` (`Local` vs `Temp`).
+pub(crate) fn record_base_key(base: &radix_mir::MirPlaceBase) -> (u8, u32) {
+    match base {
+        radix_mir::MirPlaceBase::Local(id) => (0, id.0),
+        radix_mir::MirPlaceBase::Temp(id) => (1, id.0),
+    }
+}
+
+/// Infer unambiguous written field order for anonymous `Record` places without altering layout.
+pub(crate) fn collect_record_field_orders(
+    func: &radix_mir::MirFunction,
+) -> HashMap<(u8, u32), Vec<radix_lexer::Symbol>> {
+    use radix_lexer::Symbol;
+    use radix_mir::{
+        MirAggregateFields, MirAggregateKind, MirOperand, MirStatementKind, MirValueId,
+        MirValueKind,
+    };
+    use std::collections::HashSet;
+
+    let mut orders: HashMap<(u8, u32), Vec<Symbol>> = HashMap::new();
+    let mut ambig: HashSet<(u8, u32)> = func.params.iter().map(|p| (0, p.local.0)).collect();
+    let mut edges: Vec<((u8, u32), (u8, u32))> = Vec::new();
+    let record = |orders: &mut HashMap<(u8, u32), Vec<Symbol>>,
+                  ambig: &mut HashSet<(u8, u32)>,
+                  base: (u8, u32),
+                  ord: Vec<Symbol>|
+     -> bool {
+        if ambig.contains(&base) {
+            return false;
+        }
+        match orders.get(&base) {
+            None => {
+                orders.insert(base, ord);
+                true
+            }
+            Some(prev) if *prev == ord => false,
+            Some(_) => {
+                orders.remove(&base);
+                ambig.insert(base);
+                true
+            }
+        }
+    };
+    for block in &func.blocks {
+        let mut vals: HashMap<MirValueId, (u8, u32)> = HashMap::new();
+        for stmt in &block.statements {
+            match &stmt.kind {
+                MirStatementKind::Construct {
+                    destination: d,
+                    aggregate,
+                } if d.projections.is_empty() => {
+                    let key = record_base_key(&d.base);
+                    if matches!(aggregate.kind, MirAggregateKind::Record)
+                        && let MirAggregateFields::Named(named) = &aggregate.fields
+                    {
+                        record(
+                            &mut orders,
+                            &mut ambig,
+                            key,
+                            named.iter().map(|f| f.name).collect(),
+                        );
+                    } else {
+                        orders.remove(&key);
+                        ambig.insert(key);
+                    }
+                }
+                MirStatementKind::Assign { place, value } => {
+                    let origin = match &value.kind {
+                        MirValueKind::Operand(MirOperand::Place(s)) if s.projections.is_empty() => {
+                            Some(record_base_key(&s.base))
+                        }
+                        MirValueKind::Operand(MirOperand::Temp(t)) => Some((1, t.0)),
+                        MirValueKind::Operand(MirOperand::Value(v)) => vals.get(v).copied(),
+                        _ => None,
+                    };
+                    if let Some(o) = origin {
+                        vals.insert(value.id, o);
+                    }
+                    if place.projections.is_empty() {
+                        let dst = record_base_key(&place.base);
+                        if let Some(o) = origin {
+                            edges.push((o, dst));
+                        } else {
+                            orders.remove(&dst);
+                            ambig.insert(dst);
+                        }
+                    }
+                }
+                MirStatementKind::Call {
+                    destination: Some(d),
+                    ..
+                }
+                | MirStatementKind::RuntimeCall {
+                    destination: Some(d),
+                    ..
+                } if d.projections.is_empty() => {
+                    let key = record_base_key(&d.base);
+                    orders.remove(&key);
+                    ambig.insert(key);
+                }
+                _ => {}
+            }
+        }
+        if let radix_mir::MirTerminatorKind::TryCall {
+            destination,
+            error_place,
+            ..
+        } = &block.terminator.kind
+        {
+            for p in destination.iter().chain(std::iter::once(error_place)) {
+                if p.projections.is_empty() {
+                    let key = record_base_key(&p.base);
+                    orders.remove(&key);
+                    ambig.insert(key);
+                }
+            }
+        }
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(src, dst) in &edges {
+            if ambig.contains(&src) {
+                if ambig.insert(dst) {
+                    orders.remove(&dst);
+                    changed = true;
+                }
+            } else if let Some(ord) = orders.get(&src).cloned() {
+                changed |= record(&mut orders, &mut ambig, dst, ord);
+            }
+        }
+    }
+    changed = true;
+    while changed {
+        changed = false;
+        for &(src, dst) in &edges {
+            if !orders.contains_key(&src) && ambig.insert(dst) {
+                orders.remove(&dst);
+                changed = true;
+            }
+        }
+    }
+    orders
 }

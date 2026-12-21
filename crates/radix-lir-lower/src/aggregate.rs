@@ -1556,15 +1556,6 @@ impl FnLowerer<'_> {
                     | AggregateLayoutKind::Struct { fields, .. } => fields.clone(),
                     _ => return Err(refuse("aggregate-construct-kind-mismatch", &self.name)),
                 };
-                let (order_off, mut order) = if matches!(aggregate.kind, MirAggregateKind::Record) {
-                    let off = crate::layout::record_order_offset(&fields);
-                    (
-                        off,
-                        Vec::with_capacity(if off.is_some() { named.len() } else { 0 }),
-                    )
-                } else {
-                    (None, Vec::new())
-                };
                 let needs_staging = fields_use_base(&aggregate.fields, &dst_base);
                 let target_addr = if needs_staging && layout.size > 0 {
                     let slot = self.alloc_layout_slot(layout.size, layout.align);
@@ -1574,15 +1565,9 @@ impl FnLowerer<'_> {
                 };
                 // Evaluate fields strictly in MIR written order and store at resolved offsets.
                 for item in named {
-                    let Some(idx) = fields.iter().position(|f| f.name == item.name) else {
+                    let Some(field) = fields.iter().find(|f| f.name == item.name) else {
                         return Err(refuse("aggregate-construct-unknown-field", &self.name));
                     };
-                    let field = &fields[idx];
-                    if order_off.is_some()
-                        && let Ok(b) = u8::try_from(idx)
-                    {
-                        order.push(b);
-                    }
                     let val = self.lower_typed_operand(
                         &item.value,
                         cursor,
@@ -1597,13 +1582,6 @@ impl FnLowerer<'_> {
                         cursor,
                         completed,
                     )?;
-                }
-                if let Some(off) = order_off
-                    && order.len() == fields.len()
-                {
-                    let id = self.data.intern_raw_bytes(&order);
-                    let ptr = self.emit_data_addr(&mut cursor.insts, id);
-                    self.emit_store_at(&mut cursor.insts, target_addr, off, ptr);
                 }
                 if needs_staging && layout.size > 0 {
                     self.emit_mem_copy(&mut cursor.insts, dst_addr, target_addr, layout.size);

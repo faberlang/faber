@@ -638,7 +638,17 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         let opt_ty = self.operand_type_id(arg);
-        let val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        let mut val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        if let LoweredValue::Physical { base_place, .. } = &mut val {
+            match arg {
+                MirOperand::Place(p) if p.projections.is_empty() => {
+                    *base_place = Some(p.base.clone())
+                }
+                MirOperand::Place(_) => *base_place = None,
+                MirOperand::Temp(t) => *base_place = Some(radix_mir::MirPlaceBase::Temp(*t)),
+                _ => {}
+            }
+        }
         let dynamic = opt_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
         let ctx = DisplayCtx {
             in_collection: false,
@@ -882,9 +892,19 @@ impl FnLowerer<'_> {
             LoweredValue::RuntimeArray { handle } => {
                 self.render_runtime_array_to_text(handle, opt_ty, ctx, cursor, completed)
             }
-            LoweredValue::Physical { addr, layout, .. } => {
-                self.render_physical_to_text(addr, &layout, opt_ty, ctx, cursor, completed)
-            }
+            LoweredValue::Physical {
+                addr,
+                layout,
+                base_place,
+            } => self.render_physical_to_text_with_base(
+                addr,
+                &layout,
+                opt_ty,
+                base_place.as_ref(),
+                ctx,
+                cursor,
+                completed,
+            ),
             LoweredValue::Void => Err(refuse("runtime-call-format", &self.name)),
         }
     }
@@ -1197,34 +1217,6 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
-        self.render_named_fields_ordered(
-            addr,
-            type_name,
-            is_variant,
-            struct_or_variant_def,
-            record_ty,
-            fields,
-            None,
-            ctx,
-            cursor,
-            completed,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_named_fields_ordered(
-        &mut self,
-        addr: ValId,
-        type_name: Option<&str>,
-        is_variant: bool,
-        struct_or_variant_def: Option<DefId>,
-        record_ty: Option<TypeId>,
-        fields: &[FieldLayout],
-        order_off: Option<u32>,
-        ctx: DisplayCtx,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<ValId, LowerError> {
         let Some(interner) = self.interner else {
             return Err(refuse("runtime-call-format", &self.name));
         };
@@ -1244,18 +1236,10 @@ impl FnLowerer<'_> {
         };
         let open_id = self.data.intern_text(&open);
         let mut acc = self.emit_data_addr(&mut cursor.insts, open_id);
-        let entries = order_off.map(|_| {
-            let slot = self.alloc_layout_slot(u32::try_from(fields.len() * 8).unwrap_or(0), 8);
-            self.emit_stack_addr(&mut cursor.insts, slot)
-        });
         let peeled_record = record_ty.and_then(|t| peel_aliases(self.mir_ctx, t));
         for (idx, field) in fields.iter().enumerate() {
             let field_name = interner.resolve(field.name);
-            let sep = if idx == 0 || order_off.is_some() {
-                ""
-            } else {
-                ", "
-            };
+            let sep = if idx == 0 { "" } else { ", " };
             let label = if ctx.dynamic {
                 format!("{sep}{field_name:?}: ")
             } else {
@@ -1263,6 +1247,7 @@ impl FnLowerer<'_> {
             };
             let label_id = self.data.intern_text(&label);
             let label_ptr = self.emit_data_addr(&mut cursor.insts, label_id);
+            acc = self.text_concat_val(&mut cursor.insts, acc, label_ptr);
             let f_addr = self.emit_ptr_offset(&mut cursor.insts, addr, field.offset);
             let f_val = self.load_from_addr(&mut cursor.insts, f_addr, &field.repr);
             let f_ty = if let Some(def) = struct_or_variant_def {
@@ -1287,64 +1272,7 @@ impl FnLowerer<'_> {
             };
             let f_txt =
                 self.render_lowered_value_to_text_ctx(f_val, f_ty, f_ctx, cursor, completed)?;
-            if let Some(base) = entries {
-                let ptr = self.text_concat_val(&mut cursor.insts, label_ptr, f_txt);
-                self.emit_store_at(
-                    &mut cursor.insts,
-                    base,
-                    u32::try_from(idx * 8).unwrap_or(0),
-                    ptr,
-                );
-            } else {
-                acc = self.text_concat_val(&mut cursor.insts, acc, label_ptr);
-                acc = self.text_concat_val(&mut cursor.insts, acc, f_txt);
-            }
-        }
-        if let (Some(off), Some(base)) = (order_off, entries) {
-            let def: Vec<u8> = (0..fields.len())
-                .filter_map(|i| u8::try_from(i).ok())
-                .collect();
-            let def_id = self.data.intern_raw_bytes(&def);
-            let def_ptr = self.emit_data_addr(&mut cursor.insts, def_id);
-            let raw = self.emit_load_ptr(&mut cursor.insts, addr, off);
-            let null = self.emit_const(&mut cursor.insts, Constant::NullPtr);
-            let cond = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, raw, null);
-            let ord = self.emit_val(
-                &mut cursor.insts,
-                Ty::Ptr,
-                Op::Select {
-                    cond,
-                    when_true: def_ptr,
-                    when_false: raw,
-                },
-            );
-            let sep_id = self.data.intern_text(", ");
-            let sep_ptr = self.emit_data_addr(&mut cursor.insts, sep_id);
-            let eight = self.emit_const(&mut cursor.insts, Constant::I64(8));
-            for k in 0..fields.len() {
-                if k > 0 {
-                    acc = self.text_concat_val(&mut cursor.insts, acc, sep_ptr);
-                }
-                let b = self.emit_load_at(
-                    &mut cursor.insts,
-                    ord,
-                    i32::try_from(k).unwrap_or(0),
-                    Ty::I8,
-                );
-                let i64v = self.emit_convert(&mut cursor.insts, ConvertOp::ZExt, b, Ty::I64);
-                let offset = self.emit_val(
-                    &mut cursor.insts,
-                    Ty::I64,
-                    Op::IntBin {
-                        op: IntBinOp::Mul,
-                        lhs: i64v,
-                        rhs: eight,
-                    },
-                );
-                let ep = self.emit_val(&mut cursor.insts, Ty::Ptr, Op::PtrAdd { base, offset });
-                let txt = self.emit_load_ptr(&mut cursor.insts, ep, 0);
-                acc = self.text_concat_val(&mut cursor.insts, acc, txt);
-            }
+            acc = self.text_concat_val(&mut cursor.insts, acc, f_txt);
         }
         let close_id = self.data.intern_text(if ctx.dynamic { "}" } else { " }" });
         let close_ptr = self.emit_data_addr(&mut cursor.insts, close_id);
@@ -1376,6 +1304,20 @@ impl FnLowerer<'_> {
         addr: ValId,
         layout: &PhysicalLayout,
         opt_ty: Option<TypeId>,
+        ctx: DisplayCtx,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        self.render_physical_to_text_with_base(addr, layout, opt_ty, None, ctx, cursor, completed)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_physical_to_text_with_base(
+        &mut self,
+        addr: ValId,
+        layout: &PhysicalLayout,
+        opt_ty: Option<TypeId>,
+        base_place: Option<&radix_mir::MirPlaceBase>,
         ctx: DisplayCtx,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
@@ -1501,18 +1443,34 @@ impl FnLowerer<'_> {
                     completed,
                 )
             }
-            AggregateLayoutKind::Record(fields) => self.render_named_fields_ordered(
-                addr,
-                None,
-                false,
-                None,
-                opt_ty,
-                fields,
-                crate::layout::record_order_offset(fields),
-                ctx,
-                cursor,
-                completed,
-            ),
+            AggregateLayoutKind::Record(fields) => {
+                let reordered: Vec<FieldLayout>;
+                let display_fields = if let Some(order) = base_place.and_then(|b| {
+                    self.record_field_orders
+                        .get(&crate::structural_eq_helper::record_base_key(b))
+                }) && order.len() == fields.len()
+                    && let Some(mapped) = order
+                        .iter()
+                        .map(|sym| fields.iter().find(|f| f.name == *sym).cloned())
+                        .collect::<Option<Vec<_>>>()
+                {
+                    reordered = mapped;
+                    &reordered
+                } else {
+                    fields
+                };
+                self.render_named_fields(
+                    addr,
+                    None,
+                    false,
+                    None,
+                    opt_ty,
+                    display_fields,
+                    ctx,
+                    cursor,
+                    completed,
+                )
+            }
             AggregateLayoutKind::Enum { def, variants, .. } => {
                 let enum_name = self
                     .mir_ctx
