@@ -57,8 +57,7 @@ fn rounding_conversion(mut state.Emitter em, int source, int target, string hint
         if dst_kids.length() ≡ 3 and em.atom(dst_kids[2]) ≢ "inf" and bw ≻ 0 {
             let _ lo ← when expr_values.elem_is_signed(em, target) then "-(1 << §)"(bw - 1) else "0"
             let _ hi ← when expr_values.elem_is_signed(em, target) then "(1 << §)"(bw - 1) else "(1 << §)"(bw)
-            let _ msg ← state.literal("float to integer conversion out of range" + context)
-            return "(lambda _r: _r if § <= _r < § else (_ for _ in ()).throw(_Failure(§, 65, 'ERR017')))(§)"(lo, hi, msg, rounded)
+            return "(lambda _r: _r if § <= _r < § else (_ for _ in ()).throw(_Failure('float to integer conversion out of range', 65, 'ERR017')))(§)"(lo, hi, rounded)
         }
     }
 
