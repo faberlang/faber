@@ -1396,10 +1396,8 @@ export function buildFaberHost({
   seams = null,
   external = null,
   routes = null,
-  memory = null,
 } = {}) {
   let instanceRef = null;
-  let importedMemory = null;
   let routeTable = null;
   let activeOnDiagnostic = onDiagnostic;
   let activeOnStdout = onStdout;
@@ -1409,11 +1407,7 @@ export function buildFaberHost({
   const activeIo = io ?? memStdin;
   let stdoutPartial = "";
   let stderrPartial = "";
-  // WebAssembly 1.0 JS API exposes locally-defined `exports.memory` only after
-  // `new WebAssembly.Instance()` returns (after any `start` section completes);
-  // modules that read linear memory from host imports inside `start` must import
-  // memory (re-exporting it if desired). `faber-emit-wasm` never emits a `start` section.
-  const getMemory = () => instanceRef?.exports?.memory ?? importedMemory ?? null;
+  const getMemory = () => instanceRef?.exports?.memory ?? null;
   const decodedMemCache = new Map();
   let texts = createTextStore(getMemory, decodedMemCache);
   let handles = createHandleTable();
@@ -4570,85 +4564,9 @@ export function buildFaberHost({
     throw new Error(`host faber_external refused: ${fieldName}`);
   }
 
-  function parseMemoryImportLimits(rawInput) {
-    const limits = new Map();
-    let bytes = null;
-    if (rawInput instanceof Uint8Array) bytes = rawInput;
-    else if (rawInput instanceof ArrayBuffer) bytes = new Uint8Array(rawInput);
-    else if (ArrayBuffer.isView(rawInput)) bytes = new Uint8Array(rawInput.buffer, rawInput.byteOffset, rawInput.byteLength);
-    if (!bytes || bytes.length < 8) return limits;
-    let pos = 8;
-    const readU32 = () => {
-      let val = 0;
-      let shift = 0;
-      while (pos < bytes.length) {
-        const b = bytes[pos++];
-        val |= (b & 0x7f) << shift;
-        if ((b & 0x80) === 0) return val >>> 0;
-        shift += 7;
-      }
-      return 0;
-    };
-    const dec = new TextDecoder("utf-8");
-    const readStr = () => {
-      const len = readU32();
-      const s = dec.decode(bytes.subarray(pos, pos + len));
-      pos += len;
-      return s;
-    };
-    while (pos < bytes.length) {
-      const secId = bytes[pos++];
-      const secLen = readU32();
-      const secEnd = pos + secLen;
-      if (secId === 2) {
-        const count = readU32();
-        for (let i = 0; i < count && pos < secEnd; i += 1) {
-          const modName = readStr();
-          const fieldName = readStr();
-          const kind = bytes[pos++];
-          if (kind === 0) {
-            readU32();
-          } else if (kind === 1) {
-            pos += 1;
-            const flags = bytes[pos++];
-            readU32();
-            if (flags & 1) readU32();
-          } else if (kind === 2) {
-            const flags = bytes[pos++];
-            const initial = readU32();
-            const desc = { initial };
-            if (flags & 1) desc.maximum = readU32();
-            limits.set(`${modName}\0${fieldName}`, desc);
-          } else if (kind === 3) {
-            pos += 2;
-          } else {
-            break;
-          }
-        }
-        break;
-      }
-      pos = secEnd;
-    }
-    return limits;
-  }
-
-  function buildImportsForModule(mod, rawInput = null) {
+  function buildImportsForModule(mod) {
     const imports = {};
-    const memLimits = parseMemoryImportLimits(rawInput);
     for (const desc of WebAssembly.Module.imports(mod)) {
-      if (desc.kind === "memory") {
-        if (!importedMemory) {
-          if (memory instanceof WebAssembly.Memory) {
-            importedMemory = memory;
-          } else {
-            const lim = memLimits.get(`${desc.module}\0${desc.name}`) ?? { initial: 1 };
-            importedMemory = new WebAssembly.Memory(lim);
-          }
-        }
-        if (!imports[desc.module]) imports[desc.module] = {};
-        imports[desc.module][desc.name] = importedMemory;
-        continue;
-      }
       if (desc.kind !== "function") {
         throw new Error(`host does not support non-function import: ${desc.module}::${desc.name}`);
       }
@@ -4739,7 +4657,7 @@ export function buildFaberHost({
     }
     const mod = input instanceof WebAssembly.Module ? input : new WebAssembly.Module(input);
     routeTable = typeof routes === "function" ? routes(answer) : routes;
-    const importObject = buildImportsForModule(mod, input instanceof WebAssembly.Module ? null : input);
+    const importObject = buildImportsForModule(mod);
     const instance = new WebAssembly.Instance(mod, importObject);
     instanceRef = instance;
     return { module: mod, instance, exports: instance.exports, answer, texts, handles, createSession };
@@ -4750,20 +4668,17 @@ export function buildFaberHost({
       throw new TypeError("instantiateFaberAsync does not accept an existing WebAssembly.Instance");
     }
     let mod;
-    let rawBytes = null;
     if (input instanceof WebAssembly.Module) {
       mod = input;
     } else if (typeof Response !== "undefined" && input instanceof Response) {
       const bytes = await input.arrayBuffer();
-      rawBytes = bytes;
       mod = await WebAssembly.compile(bytes);
     } else {
       const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-      rawBytes = bytes;
       mod = await WebAssembly.compile(bytes);
     }
     routeTable = typeof routes === "function" ? routes(answer) : routes;
-    const importObject = buildImportsForModule(mod, rawBytes);
+    const importObject = buildImportsForModule(mod);
     const instance = await WebAssembly.instantiate(mod, importObject);
     instanceRef = instance;
     return { module: mod, instance, exports: instance.exports, answer, texts, handles, createSession };

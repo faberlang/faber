@@ -367,82 +367,13 @@ try {
     assert.equal(r.stderr, "abort: assertion failed\n");
   }
   {
-    // Dynamic write into imported live memory during start section (works for raw bytes,
-    // precompiled WebAssembly.Module, and caller-supplied options.memory).
-    const msgBytes = Buffer.from("start boom", "utf8");
-    const storeInstrs = [];
-    for (let i = 0; i < msgBytes.length; i += 1) {
-      storeInstrs.push(0x41, ...sleb64(i), 0x41, ...sleb64(msgBytes[i]), 0x3a, 0x00, 0x00); // i32.store8
-    }
-    const wStart = buildWasm({
-      types: [
-        funcType([I32, I32], [I32]), // text_from_mem
-        funcType([I32, I32], []),    // trap
-        funcType([], []),            // start
-      ],
-      imports: [
-        [...encStr("faber_rt_v1"), ...encStr("memory"), 0x02, 0x00, 0x01],
-        fnImport("faber_rt_v1", "__faber_rt_v1_text_from_mem", 0),
-        fnImport("faber_rt_v1", "__faber_rt_v1_trap", 1),
-      ],
-      funcs: [2],
-      start: 2,
-      code: [
-        fnBody([
-          ...storeInstrs,
-          0x41, 0, 0x41, msgBytes.length, 0x10, 0, // text_from_mem(0, len)
-          0x41, 0, 0x10, 1,                        // trap(handle, 0)
-        ]),
-      ],
-    });
-    const r = runHostCli(tmpDir, "start_trap_live_mem", wStart);
+    const r = runHostCli(
+      tmpDir,
+      "start_div_zero",
+      makeMainInstrs([0x42, 1, 0x42, 0, 0x7f, 0x1a], { isStart: true }),
+    );
     assert.equal(r.status, 70);
-    assert.equal(r.stderr, "abort: start boom\n");
-
-    const precompiled = new WebAssembly.Module(wStart);
-    const sharedMem = new WebAssembly.Memory({ initial: 2 });
-    assert.throws(
-      () => instantiateFaber(precompiled, { memory: sharedMem }),
-      (err) =>
-        err instanceof Error &&
-        err.faberStderr === "abort: start boom" &&
-        err.faberExitCode === 70,
-    );
-    assert.equal(
-      Buffer.from(sharedMem.buffer, 0, msgBytes.length).toString("utf8"),
-      "start boom",
-    );
-
-    // Imported memory limits must match declared initial/maximum (both smaller max and larger min).
-    const wSmallMax = buildWasm({
-      types: [funcType([I32, I32], [I32]), funcType([I32, I32], []), funcType([], [])],
-      imports: [
-        [...encStr("faber_rt_v1"), ...encStr("memory"), 0x02, 0x01, 0x01, 0x02], // min=1, max=2 (< 16)
-        fnImport("faber_rt_v1", "__faber_rt_v1_text_from_mem", 0),
-        fnImport("faber_rt_v1", "__faber_rt_v1_trap", 1),
-      ],
-      funcs: [2],
-      start: 2,
-      code: [fnBody([...storeInstrs, 0x41, 0, 0x41, msgBytes.length, 0x10, 0, 0x41, 0, 0x10, 1])],
-    });
-    const rSmallMax = runHostCli(tmpDir, "start_trap_small_max_mem", wSmallMax);
-    assert.equal(rSmallMax.status, 70);
-    assert.equal(rSmallMax.stderr, "abort: start boom\n");
-
-    const wLargeMin = buildWasm({
-      types: [funcType([I32, I32], [I32]), funcType([I32, I32], []), funcType([], [])],
-      imports: [
-        [...encStr("faber_rt_v1"), ...encStr("memory"), 0x02, 0x00, 0x14], // min=20 (> 16)
-        fnImport("faber_rt_v1", "__faber_rt_v1_text_from_mem", 0),
-        fnImport("faber_rt_v1", "__faber_rt_v1_trap", 1),
-      ],
-      funcs: [2],
-      start: 2,
-      code: [fnBody([...storeInstrs, 0x41, 0, 0x41, msgBytes.length, 0x10, 0, 0x41, 0, 0x10, 1])],
-    });
-    const rLargeMin = runHostCli(tmpDir, "start_trap_large_min_mem", wLargeMin);
-    assert.equal(rLargeMin.status, 70);
-    assert.equal(rLargeMin.stderr, "abort: start boom\n");
+    assert.equal(r.stderr, "error[ERR032]: integer division failed\n");
   }
   {
     const r = runHostCli(tmpDir, "start_unreachable", makeMainInstrs([0x00], { isStart: true }));
