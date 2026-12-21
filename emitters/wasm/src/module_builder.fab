@@ -237,6 +237,7 @@ class WasmModule {
     mut int imp_err_enter
     mut int imp_err_leave
     mut int imp_err_throw
+    mut int imp_err_throw_text
     mut int imp_err_is_set
     mut int imp_err_take
     mut int imp_map_keys
@@ -502,6 +503,7 @@ class WasmModule {
         self.imp_err_enter ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_enter", [], [])
         self.imp_err_leave ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_leave", [], [])
         self.imp_err_throw ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_throw", [i64], [])
+        self.imp_err_throw_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_throw_text", [i32], [])
         self.imp_err_is_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_is_set", [], [i32])
         self.imp_err_take ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_take", [], [i64])
         self.imp_map_keys ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_keys", [i32], [i32])
@@ -1090,6 +1092,7 @@ fn new_module() → WasmModule {
         imp_err_enter ← -1,
         imp_err_leave ← -1,
         imp_err_throw ← -1,
+        imp_err_throw_text ← -1,
         imp_err_is_set ← -1,
         imp_err_take ← -1,
         imp_map_keys ← -1,
