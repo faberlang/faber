@@ -2023,6 +2023,12 @@ pub(crate) fn classify_type_id(
         Type::BoundedString { .. } => Ok(ValueRepr::Handle(HandleKind::Text)),
         Type::BoundedAscii { .. } => Ok(ValueRepr::Handle(HandleKind::Ascii)),
         Type::Func(sig) if !sig.is_generator => Ok(ValueRepr::Handle(HandleKind::Closure)),
+        Type::Interface(contract) => {
+            crate::extra_types::interface::classify_interface(ctx, *contract, context)
+        }
+        Type::Intersection(members) => {
+            crate::extra_types::interface::classify_intersection(ctx, members, context)
+        }
         Type::Applied(base, args) => {
             let Some(base_id) = peel_aliases(ctx, *base) else {
                 return Err(refuse("recursive-type-alias", context));
@@ -2049,6 +2055,9 @@ pub(crate) fn classify_type_id(
                     channel_handles,
                     in_aggregate,
                 ),
+                Type::Interface(contract) => {
+                    crate::extra_types::interface::classify_interface(ctx, *contract, context)
+                }
                 _ => Err(refuse("applied-type", context)),
             }
         }

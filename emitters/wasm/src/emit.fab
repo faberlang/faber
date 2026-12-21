@@ -10,6 +10,8 @@ import from "./binary"
 
 import from "./emit_aggregates" let ea
 
+import from "./emit_cli" let ecli
+
 import from "./emit_closures" let ec
 
 import from "./emit_collections" let ecol
@@ -88,6 +90,10 @@ class WasmEmitter {
     mut string err_msg
     mut list<int> local_name_defs
     mut list<string> local_name_strs
+    mut bool in_entry_block
+    mut bool has_cli_plan
+    mut string entry_args_name
+    mut list<ecli.CliCmdTarget> cli_cmds
 
     fn select_unit(int uid) → void {
         self.cur_unit ← uid
@@ -572,6 +578,19 @@ class WasmEmitter {
             return []
         }
 
+        self.has_cli_plan ← ecli.find_cli_node(self.htree, u0) ≽ 0
+        self.entry_args_name ← ecli.entry_args_name(self.htree, u0)
+        self.cli_cmds ← ecli.collect_cli_commands(mut gb)
+
+        if gb.has_err() {
+            self.sync_err(gb.err)
+            return []
+        }
+
+        if ecli.needs_cli_imports(self.htree, u0, u0.entry_node) {
+            gb.mod.register_cli_imports()
+        }
+
         gb.push_work(0, u0.entry_node, [], [])
         gb.run_reachability()
         self.sync_from_graph(gb)
@@ -596,57 +615,10 @@ class WasmEmitter {
     # emitting or altering any WebAssembly bytecode.
     @ public
     fn analyze_all_pairs_json() → string {
-        self.select_unit(0)
-        let ug.UnitInfo u0 ← self.units[0]
-
-        if u0.mod_node ≺ 0 {
-            self.set_err("wasm_missing_module", "artifact", "missing (module ...) section in HIR")
-            return ""
-        }
-
-        self.mod.register_core_imports()
-        mut eg.GraphBuilder gb ← eg.new_graph_builder(self.trees, self.units, self.mod)
-        gb.collect_items(u0.items_node)
-        self.sync_from_graph(gb)
-
-        if self.has_err() then return ""
-
-        mut list<string> fn_rows ← []
-
-        for from self.fn_decls let fd {
-            self.select_unit(fd.unit_id)
-            let pe.PairAnalysis pa ← pe.analyze_function_pairs(
-                self.htree,
-                self.type_nodes,
-                fd.unit_id,
-                self.units[fd.unit_id].items_node,
-                self.mod.structs,
-                fd.param_defs,
-                fd.body_node
-            )
-            fn_rows.append(self.format_pair_analysis_json(fd.name, pa))
-        }
-
-        self.select_unit(0)
-
-        if u0.entry_node ≽ 0 and ¬hir.is_nil(self.htree, u0.entry_node) {
-            let pe.PairAnalysis pa ← pe.analyze_function_pairs(
-                self.htree,
-                self.type_nodes,
-                0,
-                u0.items_node,
-                self.mod.structs,
-                [],
-                u0.entry_node
-            )
-            fn_rows.append(self.format_pair_analysis_json("main", pa))
-        }
-
-        return «{"functions":[§]}»(fn_rows.join(","))
-    }
-
-    fn format_pair_analysis_json(string fn_name, pe.PairAnalysis pa) → string {
-        return eha.format_pair_analysis_json(self.htree, fn_name, pa)
+        mut es.EmitErr err ← es.new_emit_err()
+        let string out ← ecli.analyze_all_pairs_json(self.trees, self.units, mut self.mod, mut err)
+        self.sync_err(err)
+        return out
     }
 
     fn find_answer_fn(string route_name) → int {
@@ -853,27 +825,33 @@ class WasmEmitter {
     fn emit_entry_block(int block_node) → void {
         self.select_unit(0)
         let int tidx ← self.mod.add_type([], [])
-        let pe.PairAnalysis pa ← pe.analyze_function_pairs(
-            self.htree,
-            self.type_nodes,
-            0,
-            self.units[0].items_node,
-            self.mod.structs,
-            [],
-            block_node
-        )
-        mut es.FnState st ← es.new_fn_state(
-            ec.collect_boxed_defs(self.htree, block_node),
-            0,
-            0,
-            -1,
-            0,
-            false,
-            pa
-        )
-        self.emit_display_tokens_init(mut st)
-        ej.emit_schema_registrations(self.trees, mut self.units, mut st, mut self.mod)
-        self.emit_block(mut st, block_node)
+        let pe.PairAnalysis pa ← pe.analyze_function_pairs(self.htree, self.type_nodes, 0, self.units[0].items_node, self.mod.structs, [], block_node)
+        mut es.FnState st ← es.new_fn_state(ec.collect_boxed_defs(self.htree, block_node), 0, 0, -1, 0, false, pa)
+        ecli.emit_entry_preamble(self.trees, mut self.units, mut st, mut self.mod, self.fn_decls, self.cli_cmds, self.has_cli_plan)
+        self.in_entry_block ← true
+        let int bn ← hir.kid_count(self.htree, block_node)
+
+        if bn ≽ 2 {
+            let int stmts_node ← hir.kid_at(self.htree, block_node, 1)
+
+            for range 1 ‥ hir.kid_count(self.htree, stmts_node) let i {
+                self.emit_stmt(mut st, hir.kid_at(self.htree, stmts_node, i))
+
+                if self.has_err() then return
+            }
+        }
+
+        self.in_entry_block ← false
+
+        if bn ≽ 3 {
+            let int tail ← hir.kid_at(self.htree, block_node, 2)
+
+            if ¬hir.is_nil(self.htree, tail) {
+                self.emit_expr(mut st, tail)
+                st.i32_const(when self.type_kind(self.expr_type(tail)) ≡ "wide" then 1 else 0)
+                st.call(self.mod.imp_set_exit_code)
+            }
+        }
 
         if self.has_err() then return
 
@@ -1176,6 +1154,11 @@ class WasmEmitter {
         if def_id ≽ 0 {
             self.local_name_defs.append(def_id)
             self.local_name_strs.append(hir.atom_text(self.htree, hir.kid_at(self.htree, local_node, 2)))
+        }
+
+        if self.in_entry_block and hir.is_nil(self.htree, init_node) and self.entry_args_name.length() ≻ 0 and hir.atom_text(self.htree, hir.kid_at(self.htree, local_node, 2)) ≡ self.entry_args_name {
+            ecli.emit_entry_args_init(self.trees, mut self.units, mut st, mut self.mod, self.has_cli_plan, ty_id, lidx, is_boxed, wty)
+            return
         }
 
         if is_boxed {
@@ -4098,8 +4081,12 @@ class WasmEmitter {
     }
 
     fn emit_conversion_cast_mode(mut es.FnState st, int src_ty, int target_ty, int conv_node) → void {
-        let string sk ← self.type_kind(src_ty)
+        let string sk_raw ← self.type_kind(src_ty)
         let string tk ← self.type_kind(target_ty)
+
+        if ecli.try_emit_struct_remap_cast(self.trees, mut self.units, self.cur_unit, mut st, self.mod, src_ty, target_ty, sk_raw, tk) then return
+
+        let string sk ← ecli.resolve_conv_src_kind(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, src_ty, sk_raw, tk)
         let string dst_opt_ek ← when tk ≡ "option" and sk ≢ "option" then self.option_elem_kind(target_ty) else ""
         mut es.EmitErr err ← es.new_emit_err()
         ecol.emit_conversion_cast_dispatch(self.htree, self.units, self.cur_unit, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, mut err, src_ty, target_ty, conv_node, sk, tk, dst_opt_ek)
@@ -5550,7 +5537,7 @@ class WasmEmitter {
             let int ty_id ← self.expr_type(aexpr)
             let int aet ← self.array_elem_type(ty_id)
 
-            if et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty_id) or (aet ≽ 0 and et.bits_width(self.htree, self.type_nodes, mut self.resolved_types, aet) ≻ 0) {
+            if ecli.needs_array_display_desc(self.htree, self.type_nodes, mut self.resolved_types, ty_id, aet) {
                 ej.emit_display_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, ty_id, akind)
                 return
             }
@@ -6766,6 +6753,10 @@ fn new_package_emitter(pkg.LoadedPackage loaded) → WasmEmitter {
         err_shape ← graph.err_shape,
         err_msg ← graph.err_msg,
         local_name_defs ← [],
-        local_name_strs ← []
+        local_name_strs ← [],
+        in_entry_block ← false,
+        has_cli_plan ← false,
+        entry_args_name ← "",
+        cli_cmds ← []
     }
 }

@@ -99,6 +99,174 @@ pub struct RtMap {
     pub(crate) key_tag: i32,
     pub(crate) val_tag: i32,
     pub(crate) map: *mut Map,
+    pub(crate) key_desc: *const u8,
+}
+
+const KEY_DESC_LEAF: u32 = 1;
+const KEY_DESC_STRUCT: u32 = 2;
+const KEY_DESC_OPTION: u32 = 3;
+const KEY_DESC_DEREF_PTR: u32 = 4;
+const KEY_DESC_ROOT_MAGNUS: u32 = 5;
+
+fn desc_read_u32(desc: *const u8, cursor: &mut usize) -> u32 {
+    let val = unsafe { desc.add(*cursor).cast::<u32>().read_unaligned() };
+    *cursor += 4;
+    u32::from_le(val)
+}
+
+unsafe fn key_desc_eq_at(desc: *const u8, cursor: &mut usize, a: *const u8, b: *const u8) -> bool {
+    match desc_read_u32(desc, cursor) {
+        KEY_DESC_LEAF => {
+            let kind = desc_read_u32(desc, cursor);
+            match kind {
+                1 => unsafe { (*a != 0) == (*b != 0) },
+                2 | 9 => unsafe { *a == *b },
+                8 | 10 => unsafe {
+                    a.cast::<u16>().read_unaligned() == b.cast::<u16>().read_unaligned()
+                },
+                3 | 11 => unsafe {
+                    a.cast::<u32>().read_unaligned() == b.cast::<u32>().read_unaligned()
+                },
+                4 | 12 => unsafe {
+                    a.cast::<u64>().read_unaligned() == b.cast::<u64>().read_unaligned()
+                },
+                5 => unsafe {
+                    let la = f32::from_bits(a.cast::<u32>().read_unaligned());
+                    let lb = f32::from_bits(b.cast::<u32>().read_unaligned());
+                    la == lb
+                },
+                6 => unsafe {
+                    let la = f64::from_bits(a.cast::<u64>().read_unaligned());
+                    let lb = f64::from_bits(b.cast::<u64>().read_unaligned());
+                    la == lb
+                },
+                14 => unsafe {
+                    let pa = a.cast::<*const u8>().read_unaligned();
+                    let pb = b.cast::<*const u8>().read_unaligned();
+                    text_bytes(pa) == text_bytes(pb)
+                },
+                18 => unsafe {
+                    let pa = a.cast::<*const u8>().read_unaligned();
+                    let pb = b.cast::<*const u8>().read_unaligned();
+                    ascii_bytes(pa) == ascii_bytes(pb)
+                },
+                19 => unsafe {
+                    let pa = a.cast::<*const u8>().read_unaligned();
+                    let pb = b.cast::<*const u8>().read_unaligned();
+                    crate::inf::order(pa, pb).is_eq()
+                },
+                17 => unsafe {
+                    let pa = a.cast::<*const u8>().read_unaligned();
+                    let pb = b.cast::<*const u8>().read_unaligned();
+                    crate::values::element_equal(TAG_INS, pa as i64, pb as i64)
+                },
+                _ => false,
+            }
+        }
+        KEY_DESC_STRUCT => {
+            let count = desc_read_u32(desc, cursor);
+            let mut ok = true;
+            for _ in 0..count {
+                let off = desc_read_u32(desc, cursor) as usize;
+                if ok {
+                    ok = unsafe { key_desc_eq_at(desc, cursor, a.add(off), b.add(off)) };
+                } else {
+                    skip_key_desc(desc, cursor);
+                }
+            }
+            ok
+        }
+        KEY_DESC_OPTION => {
+            let tag_off = desc_read_u32(desc, cursor) as usize;
+            let pay_off = desc_read_u32(desc, cursor) as usize;
+            let ta = unsafe { *a.add(tag_off) != 0 };
+            let tb = unsafe { *b.add(tag_off) != 0 };
+            if ta != tb {
+                skip_key_desc(desc, cursor);
+                false
+            } else if !ta {
+                skip_key_desc(desc, cursor);
+                true
+            } else {
+                unsafe { key_desc_eq_at(desc, cursor, a.add(pay_off), b.add(pay_off)) }
+            }
+        }
+        KEY_DESC_DEREF_PTR => {
+            let pa = unsafe { a.cast::<*const u8>().read_unaligned() };
+            let pb = unsafe { b.cast::<*const u8>().read_unaligned() };
+            if pa.is_null() && pb.is_null() {
+                skip_key_desc(desc, cursor);
+                true
+            } else if pa.is_null() || pb.is_null() {
+                skip_key_desc(desc, cursor);
+                false
+            } else {
+                unsafe { key_desc_eq_at(desc, cursor, pa, pb) }
+            }
+        }
+        _ => false,
+    }
+}
+
+fn skip_key_desc(desc: *const u8, cursor: &mut usize) {
+    match desc_read_u32(desc, cursor) {
+        KEY_DESC_LEAF => {
+            let _ = desc_read_u32(desc, cursor);
+        }
+        KEY_DESC_STRUCT => {
+            let count = desc_read_u32(desc, cursor);
+            for _ in 0..count {
+                let _ = desc_read_u32(desc, cursor);
+                skip_key_desc(desc, cursor);
+            }
+        }
+        KEY_DESC_OPTION => {
+            let _ = desc_read_u32(desc, cursor);
+            let _ = desc_read_u32(desc, cursor);
+            skip_key_desc(desc, cursor);
+        }
+        KEY_DESC_DEREF_PTR => skip_key_desc(desc, cursor),
+        _ => {}
+    }
+}
+
+pub(crate) unsafe fn rt_map_find_desc(map: &Map, desc: *const u8, key: i64) -> Option<usize> {
+    let key_ptr = key as *const u8;
+    if key_ptr.is_null() {
+        return None;
+    }
+    map.entries.iter().position(|&(_, entry_key, _, _)| {
+        let entry_ptr = entry_key as *const u8;
+        if entry_ptr.is_null() {
+            return false;
+        }
+        let mut cursor = 0usize;
+        unsafe { key_desc_eq_at(desc, &mut cursor, entry_ptr, key_ptr) }
+    })
+}
+
+pub(crate) unsafe fn rt_map_set_desc(
+    arena: *const Arena,
+    rt: &RtMap,
+    key: i64,
+    val_tag: i32,
+    val: i64,
+) {
+    let map = unsafe { &mut *rt.map };
+    if let Some(at) = unsafe { rt_map_find_desc(map, rt.key_desc, key) } {
+        map.entries[at] = (rt.key_tag, key, val_tag, val);
+    } else {
+        map.entries.push(arena, (rt.key_tag, key, val_tag, val));
+    }
+}
+
+pub(crate) unsafe fn rt_map_remove_desc(rt: &RtMap, key: i64) -> i8 {
+    let map = unsafe { &mut *rt.map };
+    let Some(at) = (unsafe { rt_map_find_desc(map, rt.key_desc, key) }) else {
+        return 0;
+    };
+    map.entries.remove(at);
+    1
 }
 
 /// Map `radix_abi::VALUE_KIND_*` wire codes to `runtime/clif`'s internal `TAG_*`.
@@ -133,6 +301,7 @@ fn is_unhandled_io_fault_message(message: &str) -> bool {
     let Some((family, variant)) = rest.split_once('.') else {
         return false;
     };
+    let variant = variant.split_whitespace().next().unwrap_or(variant);
     family == "IoFault" && fault_code(family, variant) == Some(code)
 }
 
@@ -886,6 +1055,7 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
             key_tag,
             val_tag: TAG_OPT,
             map: out_map,
+            key_desc: std::ptr::null(),
         });
     }
     let val_tag = orig.entries.first().map_or(TAG_OPT, |&(_, _, vt, _)| vt);
@@ -893,6 +1063,7 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
         key_tag,
         val_tag,
         map: map_ptr,
+        key_desc: std::ptr::null(),
     })
 }
 
@@ -987,7 +1158,33 @@ pub extern "C" fn __faber_rt_v1_map_new(
         key_tag: value_kind_to_tag(key_kind),
         val_tag: value_kind_to_tag(val_kind),
         map,
+        key_desc: std::ptr::null(),
     })
+}
+
+/// Attach a structural key descriptor (static `KEY_DESC_*` bytecode) to `handle`.
+///
+/// # Safety
+///
+/// `handle` addresses a live [`RtMap`], and `desc` is null or points to static immutable
+/// `KEY_DESC_*` words valid for the lifetime of `handle`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_map_set_key_desc(
+    _arena: *const Arena,
+    handle: *mut RtMap,
+    desc: *const u8,
+) -> *mut RtMap {
+    let map = unsafe { &mut *handle };
+    if !desc.is_null() {
+        let mut cursor = 0usize;
+        if desc_read_u32(desc, &mut cursor) == KEY_DESC_ROOT_MAGNUS {
+            map.key_tag = TAG_INF;
+            map.key_desc = std::ptr::null();
+            return handle;
+        }
+    }
+    map.key_desc = desc;
+    handle
 }
 
 /// Insert or replace `(key, val)` in `handle`, returning `handle`.
@@ -1003,7 +1200,11 @@ pub unsafe extern "C" fn __faber_rt_v1_map_put(
     val: i64,
 ) -> *mut RtMap {
     let map = unsafe { &*handle };
-    unsafe { __faber_clif_v1_map_set(arena, map.map, map.key_tag, key, map.val_tag, val) };
+    if !map.key_desc.is_null() {
+        unsafe { rt_map_set_desc(arena, map, key, map.val_tag, val) };
+    } else {
+        unsafe { __faber_clif_v1_map_set(arena, map.map, map.key_tag, key, map.val_tag, val) };
+    }
     handle
 }
 
@@ -1019,6 +1220,16 @@ pub unsafe extern "C" fn __faber_rt_v1_map_get(
     key: i64,
 ) -> i64 {
     let map = unsafe { &*handle };
+    if !map.key_desc.is_null() {
+        let inner = unsafe { &*map.map };
+        return match unsafe { rt_map_find_desc(inner, map.key_desc, key) } {
+            Some(at) => inner.entries[at].3,
+            None => crate::exit_contract_trap(
+                radix_runtime_contract::trap::Trap::MapMissingKey,
+                radix_runtime_contract::trap::TrapKind::ProgramLogic,
+            ),
+        };
+    }
     unsafe { __faber_clif_v1_map_get(arena, map.map, map.key_tag, key) }
 }
 

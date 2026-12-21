@@ -1336,6 +1336,492 @@ impl FnLowerer<'_> {
         cursor.block_vals = old_vals;
         Ok(())
     }
+    /// Lower `MirIntrinsic::Channel(op)` including destination-producing `DrainCursor`.
+    pub(crate) fn lower_channel_op_dest(
+        &mut self,
+        destination: &Option<MirPlace>,
+        op: &radix_mir::MirSermoOp,
+        args: &[MirOperand],
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        if matches!(op, radix_mir::MirSermoOp::DrainCursor) {
+            let [cursor_op] = args else {
+                return Err(refuse("runtime-call-channel", &self.name));
+            };
+            let LoweredValue::RuntimeArray { handle } =
+                self.lower_typed_operand(cursor_op, cursor, completed, None)?
+            else {
+                return Err(refuse("runtime-call-channel", &self.name));
+            };
+            let start = self.emit_const(&mut cursor.insts, Constant::I64(0));
+            let end = self.emit_const(&mut cursor.insts, Constant::I64(i64::MAX));
+            let mode = self.emit_const(
+                &mut cursor.insts,
+                Constant::I32(crate::layout::RT_ARRAY_RANGE_SLICE as i32),
+            );
+            let imp = self.imports.array_range();
+            let copied = self.call_rt_import_val(
+                &mut cursor.insts,
+                imp,
+                &[handle, mode, start, end],
+                Ty::Ptr,
+            );
+            return self.write_opt_dest(
+                destination,
+                LoweredValue::RuntimeArray { handle: copied },
+                cursor,
+                completed,
+            );
+        }
+        self.lower_channel_op(op, args, cursor, completed)
+    }
+
+    /// Lower a `switch` over 128-bit integer scrutinees (`i128`/`u128` and wide signed/unsigned).
+    /// Out-of-range case constants (including `MirConstant::Magnus` outside the scrutinee range)
+    /// are statically skipped, matching CLIF semantics.
+    pub(crate) fn lower_wide_int_switch(
+        &mut self,
+        scrut: ValId,
+        info: ScalarInfo,
+        cases: &[radix_mir::MirSwitchCase],
+        default_bb: radix_lir::BlockId,
+        cursor: &mut BlockCursor,
+    ) -> Result<Term, LowerError> {
+        let _ = cursor;
+        let is_unsigned = info.is_unsigned() || info.is_raw_bits();
+        let range = info.int_range();
+        let mut next = default_bb;
+        for case in cases.iter().rev() {
+            let bits: i128 = match &case.value {
+                MirConstant::Int(n) => {
+                    let v = i128::from(*n);
+                    if is_unsigned && v < 0 {
+                        continue;
+                    }
+                    if let Some((lo, hi)) = range
+                        && (v < lo || v > hi)
+                    {
+                        continue;
+                    }
+                    v
+                }
+                MirConstant::UInt(n) => {
+                    let v = i128::from(*n);
+                    if let Some((lo, hi)) = range
+                        && (v < lo || v > hi)
+                    {
+                        continue;
+                    }
+                    v
+                }
+                MirConstant::Bool(b) => i128::from(*b),
+                MirConstant::Magnus(digits) => {
+                    if is_unsigned {
+                        let Ok(u) = digits.parse::<u128>() else {
+                            continue;
+                        };
+                        if let Some((lo, hi)) = range
+                            && (u < u128::try_from(lo.max(0)).unwrap_or(0)
+                                || !i128::try_from(u).is_ok_and(|v| v <= hi))
+                        {
+                            continue;
+                        }
+                        u.cast_signed()
+                    } else {
+                        let Ok(v) = digits.parse::<i128>() else {
+                            continue;
+                        };
+                        if let Some((lo, hi)) = range
+                            && (v < lo || v > hi)
+                        {
+                            continue;
+                        }
+                        v
+                    }
+                }
+                MirConstant::Float(_) => return Err(refuse("non-int-switch-case", &self.name)),
+                other => return Err(refuse(crate::emit::switch_constant_kind(other), &self.name)),
+            };
+            let bb = self.alloc_block();
+            let mut insts = Vec::new();
+            let case_val = self.emit_const(&mut insts, Constant::I128(bits));
+            let eq = self.emit_cmp(&mut insts, CmpOp::Eq, scrut, case_val);
+            let target = self.resolve_block(case.target)?;
+            self.extra_blocks.push(Block {
+                id: bb,
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts,
+                term: Term::Branch {
+                    cond: eq,
+                    then_bb: target,
+                    then_args: vec![],
+                    else_bb: next,
+                    else_args: vec![],
+                },
+            });
+            next = bb;
+        }
+        Ok(Term::Jump {
+            target: next,
+            args: vec![],
+        })
+    }
+
+    /// Lower `MirConstant::Magnus` in scalar context, widening to `Ty::I128` when the hint
+    /// is narrower than 128 bits so store/comparison checks evaluate the full value.
+    pub(crate) fn lower_magnus_scalar_fallback(
+        &mut self,
+        digits: &str,
+        expected: Option<ScalarInfo>,
+        insts: &mut Vec<Inst>,
+    ) -> Result<(ValId, ScalarInfo), LowerError> {
+        if let Some(info) = expected
+            && let Some(constant) = crate::wide::parse_magnus_for_i128(digits, info)
+        {
+            return Ok((self.emit_const(insts, constant), info));
+        }
+        if let Ok(v) = digits.parse::<i128>() {
+            let info = ScalarInfo {
+                ty: Ty::I128,
+                policy: ScalarPolicy::TrappingSigned,
+                bit_width: 128,
+            };
+            return Ok((self.emit_const(insts, Constant::I128(v)), info));
+        }
+        if let Ok(u) = digits.parse::<u128>() {
+            let info = ScalarInfo {
+                ty: Ty::I128,
+                policy: ScalarPolicy::TrappingUnsigned,
+                bit_width: 128,
+            };
+            return Ok((
+                self.emit_const(insts, Constant::I128(u.cast_signed())),
+                info,
+            ));
+        }
+        Err(refuse("constant-magnus", &self.name))
+    }
+
+    /// Lower `MirCollectionOp::Append` on a `HandleKind::Bytes` receiver (including
+    /// `Type::BoundedBytes { capacity }`, trapping with `BOUNDED_COLLECTION_PUSH_AT_CAPACITY`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn lower_bytes_append(
+        &mut self,
+        destination: &Option<MirPlace>,
+        recv_op: &MirOperand,
+        bytes_ptr: ValId,
+        args: &[MirOperand],
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let [_, item_op] = args else {
+            return Err(refuse("runtime-call-collection", &self.name));
+        };
+        let len = self.load_i64(&mut cursor.insts, bytes_ptr);
+        if let Some(raw_ty) = self.operand_type_id(recv_op) {
+            let mut cur = raw_ty;
+            for _ in 0..64 {
+                let Some(next) = peel_aliases(self.mir_ctx, cur) else {
+                    break;
+                };
+                match self.types.get(next) {
+                    radix_types::Type::Ref(_, inner) => cur = *inner,
+                    radix_types::Type::BoundedBytes { capacity } => {
+                        if let radix_types::IndexExpr::Literal(raw_cap) =
+                            self.types.get_index(*capacity)
+                            && let Ok(bound) = i64::try_from(*raw_cap)
+                        {
+                            let limit = self.emit_const(&mut cursor.insts, Constant::I64(bound));
+                            let full = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, len, limit);
+                            self.emit_message_trap_branch(
+                                cursor,
+                                completed,
+                                full,
+                                radix_runtime_contract::trap::text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY,
+                                TRAP_KIND_PROGRAM_LOGIC,
+                                TrapKind::ProgramLogic,
+                            );
+                        }
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        let byte_hint = ScalarInfo {
+            ty: Ty::I8,
+            policy: ScalarPolicy::Bits,
+            bit_width: 8,
+        };
+        let (raw_byte, raw_info) =
+            self.lower_scalar_operand(item_op, cursor, completed, Some(byte_hint))?;
+        let byte_val = if raw_info.ty == Ty::I8 {
+            raw_byte
+        } else {
+            self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, raw_byte, Ty::I8)
+        };
+        let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
+        let new_len = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: radix_lir::IntBinOp::Add,
+                lhs: len,
+                rhs: one,
+            },
+        );
+        let hdr = self.emit_const(&mut cursor.insts, Constant::I64(8));
+        let alloc_bytes = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
+                op: radix_lir::IntBinOp::Add,
+                lhs: new_len,
+                rhs: hdr,
+            },
+        );
+        let align_v = self.emit_const(&mut cursor.insts, Constant::I64(8));
+        let alloc_imp = self.imports.arena_alloc();
+        let new_ptr = self.call_rt_import_val(
+            &mut cursor.insts,
+            alloc_imp,
+            &[alloc_bytes, align_v],
+            Ty::Ptr,
+        );
+        self.store_i64(&mut cursor.insts, new_ptr, new_len);
+        let src_data = self.emit_ptr_offset(&mut cursor.insts, bytes_ptr, 8);
+        let dst_data = self.emit_ptr_offset(&mut cursor.insts, new_ptr, 8);
+        cursor.insts.push(Inst {
+            results: vec![],
+            op: Op::MemCopy {
+                dst: dst_data,
+                src: src_data,
+                len,
+            },
+        });
+        let tail_addr = self.emit_tagged(
+            &mut cursor.insts,
+            Ty::Ptr,
+            Op::PtrAdd {
+                base: dst_data,
+                offset: len,
+            },
+        );
+        cursor.insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr: tail_addr,
+                offset: 0,
+                val: byte_val,
+                flags: radix_lir::MemFlags::natural(),
+            },
+        });
+        if let MirOperand::Place(place) = recv_op {
+            let dst = self.resolve_place_typed(place, cursor, completed)?;
+            self.write_resolved_place(
+                dst,
+                LoweredValue::Handle {
+                    ptr: new_ptr,
+                    kind: HandleKind::Bytes,
+                },
+                cursor,
+                completed,
+            )?;
+        }
+        self.write_opt_dest(destination, LoweredValue::Void, cursor, completed)
+    }
+
+    pub(crate) fn container_key_info(
+        &self,
+        recv_op: &MirOperand,
+    ) -> Result<Option<(TypeId, ValueRepr)>, LowerError> {
+        let Some(mut cur) = self.operand_type_id(recv_op) else {
+            return Ok(None);
+        };
+        for _ in 0..64 {
+            let Some(next) = peel_aliases(self.mir_ctx, cur) else {
+                return Ok(None);
+            };
+            match self.types.get(next) {
+                radix_types::Type::Ref(_, inner) => cur = *inner,
+                radix_types::Type::Map(k, _)
+                | radix_types::Type::Ledger(k, _)
+                | radix_types::Type::Set(k) => {
+                    let kr = crate::layout::classify_repr_with_channels(
+                        self.mir_ctx,
+                        radix_mir::MirType::semantic(*k),
+                        &self.name,
+                        self.channel_handles,
+                    )?;
+                    return Ok(Some((*k, kr)));
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn maybe_attach_key_desc(
+        &mut self,
+        handle: ValId,
+        key_ty: Option<TypeId>,
+        key_repr: &ValueRepr,
+        cursor: &mut BlockCursor,
+    ) -> ValId {
+        let mut buf = Vec::<u8>::new();
+        let ok = match key_repr {
+            ValueRepr::Handle(HandleKind::Inf) => {
+                buf.extend_from_slice(&5u32.to_le_bytes()); // KEY_DESC_ROOT_MAGNUS
+                true
+            }
+            ValueRepr::Handle(HandleKind::BoxedStruct(def)) => {
+                let Ok(layout) = crate::deep_copy::unbox_nominal_for_ty(
+                    self.mir_ctx,
+                    HandleKind::BoxedStruct(*def),
+                    key_ty,
+                    &self.name,
+                    self.channel_handles,
+                ) else {
+                    return handle;
+                };
+                encode_key_desc_node(self, &ValueRepr::Physical(layout), &mut buf, 0)
+            }
+            ValueRepr::Physical(l)
+                if matches!(
+                    l.kind,
+                    AggregateLayoutKind::Struct { .. } | AggregateLayoutKind::Option { .. }
+                ) =>
+            {
+                encode_key_desc_node(self, key_repr, &mut buf, 0)
+            }
+            _ => false,
+        };
+        if !ok {
+            return handle;
+        }
+        let data_id = self.data.intern_bytes(&buf);
+        let base_ptr = self.emit_data_addr(&mut cursor.insts, data_id);
+        let desc_ptr = self.emit_ptr_offset(&mut cursor.insts, base_ptr, 8);
+        let imp = self.imports.map_set_key_desc();
+        self.call_rt_import_val(&mut cursor.insts, imp, &[handle, desc_ptr], Ty::Ptr)
+    }
+
+    pub(crate) fn prepare_container_key(
+        &mut self,
+        handle: ValId,
+        key_op: &MirOperand,
+        key_info: Option<&(TypeId, ValueRepr)>,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(ValId, ValId), LowerError> {
+        let Some((key_ty, key_repr)) = key_info else {
+            let key = self.lower_typed_operand(key_op, cursor, completed, None)?;
+            return Ok((
+                self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?,
+                handle,
+            ));
+        };
+        let ptr = self.maybe_attach_key_desc(handle, Some(*key_ty), key_repr, cursor);
+        let key = self.lower_typed_operand(key_op, cursor, completed, Some(key_repr))?;
+        let encoded = match key_repr {
+            ValueRepr::Handle(HandleKind::Inf) => {
+                self.encode_array_elem_value(key, key_repr, cursor, completed)?
+            }
+            ValueRepr::Physical(l)
+                if matches!(
+                    l.kind,
+                    AggregateLayoutKind::Option { .. } | AggregateLayoutKind::Struct { .. }
+                ) =>
+            {
+                self.encode_array_elem_value(key, key_repr, cursor, completed)?
+            }
+            _ => self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?,
+        };
+        Ok((encoded, ptr))
+    }
+}
+
+impl crate::layout::ImportTable {
+    pub(crate) fn map_set_key_desc(&mut self) -> radix_lir::ImportId {
+        self.intern(
+            radix_abi::SYMBOL_MAP_SET_KEY_DESC,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+}
+
+pub(crate) fn container_abi_value_kind(repr: &ValueRepr) -> u32 {
+    if matches!(repr, ValueRepr::Handle(HandleKind::Inf)) {
+        radix_abi::VALUE_KIND_MAGNUS
+    } else {
+        crate::layout::repr_abi_value_kind(repr)
+    }
+}
+
+fn encode_key_desc_node(
+    lowerer: &FnLowerer<'_>,
+    repr: &ValueRepr,
+    out: &mut Vec<u8>,
+    depth: u32,
+) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    match repr {
+        ValueRepr::Physical(layout) => match &layout.kind {
+            AggregateLayoutKind::Struct { fields, .. } => {
+                out.extend_from_slice(&2u32.to_le_bytes()); // KEY_DESC_STRUCT
+                let Ok(count) = u32::try_from(fields.len()) else {
+                    return false;
+                };
+                out.extend_from_slice(&count.to_le_bytes());
+                for f in fields {
+                    out.extend_from_slice(&f.offset.to_le_bytes());
+                    if !encode_key_desc_node(lowerer, &f.repr, out, depth + 1) {
+                        return false;
+                    }
+                }
+                true
+            }
+            AggregateLayoutKind::Option {
+                payload_offset,
+                payload,
+                ..
+            } => {
+                out.extend_from_slice(&3u32.to_le_bytes()); // KEY_DESC_OPTION
+                out.extend_from_slice(&0u32.to_le_bytes()); // tag_offset
+                out.extend_from_slice(&payload_offset.to_le_bytes());
+                encode_key_desc_node(lowerer, payload, out, depth + 1)
+            }
+            _ => false,
+        },
+        ValueRepr::Handle(HandleKind::BoxedStruct(def)) => {
+            let Ok(layout) = crate::deep_copy::unbox_nominal_for_ty(
+                lowerer.mir_ctx,
+                HandleKind::BoxedStruct(*def),
+                None,
+                &lowerer.name,
+                lowerer.channel_handles,
+            ) else {
+                return false;
+            };
+            out.extend_from_slice(&4u32.to_le_bytes()); // KEY_DESC_DEREF_PTR
+            encode_key_desc_node(lowerer, &ValueRepr::Physical(layout), out, depth + 1)
+        }
+        ValueRepr::Scalar(_)
+        | ValueRepr::Handle(
+            HandleKind::Text | HandleKind::Ascii | HandleKind::Inf | HandleKind::Instant,
+        ) => {
+            let kind = container_abi_value_kind(repr);
+            out.extend_from_slice(&1u32.to_le_bytes()); // KEY_DESC_LEAF
+            out.extend_from_slice(&kind.to_le_bytes());
+            true
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

@@ -822,6 +822,7 @@ impl FnLowerer<'_> {
             } => self.lower_map_collection_op(
                 destination,
                 op,
+                recv_op,
                 ptr,
                 args,
                 return_ty,
@@ -834,6 +835,7 @@ impl FnLowerer<'_> {
             } => self.lower_set_collection_op(
                 destination,
                 op,
+                recv_op,
                 ptr,
                 args,
                 return_ty,
@@ -867,15 +869,27 @@ impl FnLowerer<'_> {
             LoweredValue::Handle {
                 ptr,
                 kind: HandleKind::Bytes,
-            } => self.lower_bytes_collection_op(
-                destination,
-                op,
-                ptr,
-                args,
-                return_ty,
-                cursor,
-                completed,
-            ),
+            } => {
+                if matches!(op, MirCollectionOp::Append) {
+                    return self.lower_bytes_append(
+                        destination,
+                        recv_op,
+                        ptr,
+                        args,
+                        cursor,
+                        completed,
+                    );
+                }
+                self.lower_bytes_collection_op(
+                    destination,
+                    op,
+                    ptr,
+                    args,
+                    return_ty,
+                    cursor,
+                    completed,
+                )
+            }
             LoweredValue::Handle {
                 ptr,
                 kind: HandleKind::Text | HandleKind::Ascii,
@@ -1422,12 +1436,14 @@ impl FnLowerer<'_> {
         &mut self,
         destination: &Option<MirPlace>,
         op: &MirCollectionOp,
+        recv_op: &MirOperand,
         map_ptr: ValId,
         args: &[MirOperand],
         return_ty: MirType,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        let key_info = self.container_key_info(recv_op)?;
         match op {
             MirCollectionOp::Length => {
                 let imp = self.imports.map_length();
@@ -1453,11 +1469,16 @@ impl FnLowerer<'_> {
                 let [_, key_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let key = self.lower_typed_operand(key_op, cursor, completed, None)?;
-                let key_i64 = self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?;
+                let (key_i64, ptr) = self.prepare_container_key(
+                    map_ptr,
+                    key_op,
+                    key_info.as_ref(),
+                    cursor,
+                    completed,
+                )?;
                 let imp = self.imports.map_contains();
                 let found =
-                    self.call_rt_import_val(&mut cursor.insts, imp, &[map_ptr, key_i64], Ty::I8);
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, key_i64], Ty::I8);
                 self.write_opt_dest(
                     destination,
                     LoweredValue::Scalar(found, bool_info()),
@@ -1469,11 +1490,16 @@ impl FnLowerer<'_> {
                 let [_, key_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let key = self.lower_typed_operand(key_op, cursor, completed, None)?;
-                let key_i64 = self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?;
+                let (key_i64, ptr) = self.prepare_container_key(
+                    map_ptr,
+                    key_op,
+                    key_info.as_ref(),
+                    cursor,
+                    completed,
+                )?;
                 let imp = self.imports.map_delete();
                 let removed =
-                    self.call_rt_import_val(&mut cursor.insts, imp, &[map_ptr, key_i64], Ty::I8);
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, key_i64], Ty::I8);
                 self.write_opt_dest(
                     destination,
                     LoweredValue::Scalar(removed, bool_info()),
@@ -1485,16 +1511,21 @@ impl FnLowerer<'_> {
                 let [_, key_op, val_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let key = self.lower_typed_operand(key_op, cursor, completed, None)?;
+                let (key_i64, ptr) = self.prepare_container_key(
+                    map_ptr,
+                    key_op,
+                    key_info.as_ref(),
+                    cursor,
+                    completed,
+                )?;
                 let val = self.lower_typed_operand(val_op, cursor, completed, None)?;
-                let key_i64 = self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?;
                 let val_repr = match &val {
                     LoweredValue::Physical { layout, .. } => ValueRepr::Physical(layout.clone()),
                     LoweredValue::Handle { kind, .. } => ValueRepr::Handle(*kind),
                     LoweredValue::Scalar(_, info) => ValueRepr::Scalar(*info),
                     LoweredValue::RuntimeArray { .. } => {
                         return self.put_map_runtime_array(
-                            map_ptr,
+                            ptr,
                             key_i64,
                             val,
                             destination,
@@ -1507,12 +1538,7 @@ impl FnLowerer<'_> {
                 };
                 let val_i64 = self.encode_array_elem_value(val, &val_repr, cursor, completed)?;
                 let imp = self.imports.map_put();
-                self.call_rt_import_val(
-                    &mut cursor.insts,
-                    imp,
-                    &[map_ptr, key_i64, val_i64],
-                    Ty::Ptr,
-                );
+                self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, key_i64, val_i64], Ty::Ptr);
                 self.write_opt_dest(destination, LoweredValue::Void, cursor, completed)
             }
             MirCollectionOp::Keys => {
@@ -1539,8 +1565,13 @@ impl FnLowerer<'_> {
                 let [_, key_op] = args else {
                     return Err(refuse("runtime-call-collection", &self.name));
                 };
-                let key = self.lower_typed_operand(key_op, cursor, completed, None)?;
-                let key_i64 = self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?;
+                let (key_i64, map_ptr) = self.prepare_container_key(
+                    map_ptr,
+                    key_op,
+                    key_info.as_ref(),
+                    cursor,
+                    completed,
+                )?;
                 let Some(dst_place) = destination else {
                     return Ok(());
                 };
@@ -2376,63 +2407,6 @@ impl FnLowerer<'_> {
                 insts: fail_done.insts,
                 term: fail_term,
             });
-            return Ok(true);
-        }
-
-        // 8. Struct extraction with `struct_defaults` (default-seeded fields from `Handle(Value)`).
-        if !conv.struct_defaults.is_empty()
-            && matches!(src_repr, ValueRepr::Handle(HandleKind::Value))
-            && let ValueRepr::Handle(HandleKind::BoxedStruct(def)) = &dst_repr
-        {
-            let Some(dst_place) = destination else {
-                return Ok(true);
-            };
-            self.lower_boxed_struct_defaults(
-                dst_place,
-                conv,
-                *def,
-                Some(conv.target_ty.semantic_id()),
-                cursor,
-                completed,
-            )?;
-            return Ok(true);
-        }
-        if !conv.struct_defaults.is_empty()
-            && matches!(src_repr, ValueRepr::Handle(HandleKind::Value))
-            && let ValueRepr::Physical(PhysicalLayout {
-                kind: AggregateLayoutKind::Struct { def, fields },
-                size,
-                ..
-            }) = &dst_repr
-        {
-            let Some(dst_place) = destination else {
-                return Ok(true);
-            };
-            let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
-            let ResolvedPlace::Physical { addr: dst_addr, .. } = dst else {
-                return Err(refuse("runtime-call-convert", &self.name));
-            };
-            self.emit_mem_zero(&mut cursor.insts, dst_addr, *size);
-            if let Some(defaults) = conv.struct_defaults.iter().find(|d| d.def_id == *def) {
-                for named in &defaults.fields {
-                    if let Some(field) = fields.iter().find(|f| f.name == named.name) {
-                        let dv = self.lower_typed_operand(
-                            &named.value,
-                            cursor,
-                            completed,
-                            Some(&field.repr),
-                        )?;
-                        self.store_into_offset(
-                            dst_addr,
-                            field.offset,
-                            &field.repr,
-                            dv,
-                            cursor,
-                            completed,
-                        )?;
-                    }
-                }
-            }
             return Ok(true);
         }
 

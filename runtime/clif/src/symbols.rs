@@ -672,6 +672,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(rt_v1, __faber_rt_v1_map_new),
         sym!(rt_v1, __faber_rt_v1_map_put),
         sym!(rt_v1, __faber_rt_v1_map_get),
+        sym!(rt_v1, __faber_rt_v1_map_set_key_desc),
         sym!(rt_v1, __faber_rt_v1_sermo_open),
         sym!(rt_v1, __faber_rt_v1_sermo_open_handler),
         sym!(rt_v1, __faber_rt_v1_sermo_set_opener),

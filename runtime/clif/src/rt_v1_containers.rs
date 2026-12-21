@@ -275,6 +275,7 @@ pub extern "C" fn __faber_rt_v1_set_new(arena: *const Arena, elem_kind: i32) -> 
         key_tag: value_kind_to_tag(elem_kind),
         val_tag: 0,
         map,
+        key_desc: std::ptr::null(),
     })
 }
 
@@ -290,7 +291,11 @@ pub unsafe extern "C" fn __faber_rt_v1_set_add(
     elem: i64,
 ) -> *mut RtMap {
     let set = unsafe { &*handle };
-    unsafe { __faber_clif_v1_map_set(arena, set.map, set.key_tag, elem, 0, 0) };
+    if !set.key_desc.is_null() {
+        unsafe { crate::rt_v1::rt_map_set_desc(arena, set, elem, 0, 0) };
+    } else {
+        unsafe { __faber_clif_v1_map_set(arena, set.map, set.key_tag, elem, 0, 0) };
+    }
     handle
 }
 
@@ -306,6 +311,12 @@ pub unsafe extern "C" fn __faber_rt_v1_set_contains(
     elem: i64,
 ) -> i8 {
     let set = unsafe { &*handle };
+    if !set.key_desc.is_null() {
+        let inner = unsafe { &*set.map };
+        return i8::from(
+            unsafe { crate::rt_v1::rt_map_find_desc(inner, set.key_desc, elem) }.is_some(),
+        );
+    }
     unsafe { __faber_clif_v1_map_has(arena, set.map, set.key_tag, elem) }
 }
 
@@ -321,6 +332,9 @@ pub unsafe extern "C" fn __faber_rt_v1_set_delete(
     elem: i64,
 ) -> i8 {
     let set = unsafe { &*handle };
+    if !set.key_desc.is_null() {
+        return unsafe { crate::rt_v1::rt_map_remove_desc(set, elem) };
+    }
     unsafe { __faber_clif_v1_map_remove(arena, set.map, set.key_tag, elem) }
 }
 
@@ -344,6 +358,7 @@ pub unsafe extern "C" fn __faber_rt_v1_set_algebra(
         key_tag: l.key_tag,
         val_tag: 0,
         map,
+        key_desc: l.key_desc,
     })
 }
 
@@ -404,6 +419,7 @@ pub unsafe extern "C" fn __faber_rt_v1_set_duplicate(
         key_tag: src.key_tag,
         val_tag: 0,
         map: cloned,
+        key_desc: src.key_desc,
     })
 }
 
@@ -419,6 +435,7 @@ pub extern "C" fn __faber_rt_v1_ledger_new(
         key_tag: value_kind_to_tag(key_kind),
         val_tag: value_kind_to_tag(val_kind),
         map,
+        key_desc: std::ptr::null(),
     })
 }
 
@@ -489,6 +506,7 @@ pub unsafe extern "C" fn __faber_rt_v1_list_to_set(
         key_tag: arr.elem_tag,
         val_tag: 0,
         map,
+        key_desc: std::ptr::null(),
     })
 }
 
