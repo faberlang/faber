@@ -27,6 +27,7 @@
 mod air_inspect;
 /// Validated prepared AIR documents, with an unavailable fallback.
 pub mod air_validation;
+mod ast_json;
 mod check;
 mod commands;
 mod emit;
@@ -64,8 +65,9 @@ pub use emit::{build_output_path, output_code};
 /// Phase summary payloads and source inspection entry points owned by `inspect`.
 pub use inspect::{
     SourceInspection, cli_ir_inspection_for_source, cli_ir_inspection_for_source_with_config,
-    hir_inspection_for_source, hir_inspection_for_source_with_config, hir_inspection_json, lex_inspection_for_source,
-    lex_inspection_for_source_with_config, parse_inspection_for_source, parse_inspection_for_source_with_config,
+    full_parse_inspection_for_source_with_config, hir_inspection_for_source, hir_inspection_for_source_with_config,
+    hir_inspection_json, lex_inspection_for_source, lex_inspection_for_source_with_config, parse_inspection_for_source,
+    parse_inspection_for_source_with_config,
 };
 /// Analyzed, validated MIR documents from `inspect`; no execution is requested.
 #[cfg(feature = "mir-core")]

@@ -225,8 +225,8 @@ pub struct DebugArgs {
 pub enum DebugCommand {
     /// Tokenize source and output JSON
     Lex(InputArgs),
-    /// Parse source and output AST as JSON
-    Parse(InputArgs),
+    /// Parse source and output a syntax summary or the full AST as JSON
+    Parse(ParseInputArgs),
     /// Inspect HIR from source or a loaded artifact
     ///
     /// Source output is a canonical S-expression with `hir-fhir`, otherwise JSON.
@@ -278,6 +278,18 @@ pub enum AbiFormat {
 /// Single-file or stdin inspection inputs.
 #[derive(clap::Args, Debug)]
 pub struct InputArgs {
+    /// Input file path, or `-` to read one source document from stdin
+    #[arg(required = true, value_name = "PATH")]
+    pub input: Vec<String>,
+}
+
+/// Parse-only inspection of one file or stdin.
+#[derive(clap::Args, Debug)]
+pub struct ParseInputArgs {
+    /// Include the recursive syntax tree with resolved symbol text in the JSON ast field.
+    #[arg(long)]
+    pub full: bool,
+
     /// Input file path, or `-` to read one source document from stdin
     #[arg(required = true, value_name = "PATH")]
     pub input: Vec<String>,

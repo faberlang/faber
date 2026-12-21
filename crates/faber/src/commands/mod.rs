@@ -467,7 +467,7 @@ fn dispatch_debug_command(command: crate::cli::DebugCommand) {
         }
         DebugCommand::Parse(args) => {
             reject_mixed_stdin(&args.input, "debug parse");
-            cmd_inspect_parse(&args.input);
+            cmd_inspect_parse(&args.input, args.full);
         }
         DebugCommand::Hir(args) => {
             reject_mixed_stdin(&args.input, "debug hir");
@@ -2040,13 +2040,14 @@ fn cmd_inspect_lex(input: &[String]) {
 
 /// Print parsed syntax inspection JSON; no semantic typechecking or execution is requested.
 /// Reader selection and failure handling match token inspection.
-fn cmd_inspect_parse(input: &[String]) {
+fn cmd_inspect_parse(input: &[String], full: bool) {
     let (name, source) = read_source(input);
-    print_inspection(&radix::services::parse_inspection_for_source_with_config(
-        &name,
-        &source,
-        &single_file_locale_config(input),
-    ));
+    let inspect = if full {
+        radix::services::full_parse_inspection_for_source_with_config
+    } else {
+        radix::services::parse_inspection_for_source_with_config
+    };
+    print_inspection(&inspect(&name, &source, &single_file_locale_config(input)));
 }
 
 fn reject_single_unit_fhir(mode: radix::services::DiagnosticMode) -> ! {

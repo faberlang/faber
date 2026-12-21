@@ -385,7 +385,8 @@ locale = "en"
 import from "norma:console"
 main { console.print("1") }'         # one-liner through the MIR interpreter (reads en unless the frontmatter says otherwise)
 faber test [path]                    # test cases on the Cranelift JIT (defaults to `.`; `--json` for JSON report; `--device cpu [--partitions N]` runs kernels on a CPU device session)
-faber debug parse <file>             # parse-only AST JSON (`faber debug lex|hir|mir|cli-ir` and `faber emit` likewise)
+faber debug parse <file>             # JSON summary of top-level syntax
+faber debug parse --full <file>      # recursive parse-only JSON in ast, with symbol text. Use - for stdin. The debug schema may change.
 faber init [dir]                     # scaffold (defaults to `.`): faber.toml ([package], [paths], [build] kind = "bin") + src/main.fab
 faber doctor                         # resolved library home and per-library availability (`norma:*` is embedded in the binary)
 faber library check <name>           # check a named library's interface graph from the library home
