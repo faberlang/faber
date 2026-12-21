@@ -107,7 +107,7 @@ fn wide_width_signed(
 
 @ public
 fn is_handle_kind(string k) → bool {
-    return k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" or es.is_i32_handle_kind(k)
+    return k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" or k ≡ "tensor" or es.is_i32_handle_kind(k)
 }
 
 @ public
@@ -524,7 +524,7 @@ fn compute_type_kind(
         let string rmode ← hir.atom_text(htree, hir.kid_at(htree, nid, 1))
         let string ik ← type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
 
-        if ik ≡ "array" or ik ≡ "struct" or ik ≡ "interface" or ik ≡ "map" or ik ≡ "set" or ik ≡ "range" or ik ≡ "tuple" or ik ≡ "complex" or ik ≡ "queue" or ik ≡ "stack" or ik ≡ "heap" or ik ≡ "vector" or ik ≡ "matrix" {
+        if ik ≡ "array" or ik ≡ "struct" or ik ≡ "interface" or ik ≡ "map" or ik ≡ "set" or ik ≡ "range" or ik ≡ "tuple" or ik ≡ "complex" or ik ≡ "queue" or ik ≡ "stack" or ik ≡ "heap" or ik ≡ "vector" or ik ≡ "matrix" or ik ≡ "tensor" {
             return ik
         }
 
@@ -562,6 +562,8 @@ fn compute_type_kind(
     if head ≡ "vector" then return "vector"
 
     if head ≡ "matrix" then return "matrix"
+
+    if head ≡ "tensor" then return "tensor"
 
     if head ≡ "map" or head ≡ "ledger" then return "map"
 
@@ -607,7 +609,7 @@ fn wasm_val_type_of_kind(string k) → int {
 
     if k ≡ "float" then return binary.VAL_F64
 
-    if k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" or es.is_i32_handle_kind(k) then return binary.VAL_I32
+    if k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" or k ≡ "tensor" or es.is_i32_handle_kind(k) then return binary.VAL_I32
 
     return 0
 }

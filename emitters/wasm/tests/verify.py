@@ -259,7 +259,9 @@ def test_fixtures_parity():
 
 def test_refusal():
     for name, expected_issue in [
-        ("reject_tensor", "wasm_unsupported_type_not_yet"),
+        # `tensor<f32, [2]>` is now supported, while `array ↤ tensor` conversion-assign
+        # remains fail-closed as `wasm_unsupported_conversion_not_yet`.
+        ("reject_tensor", "wasm_unsupported_conversion_not_yet"),
     ]:
         fab = FIX_DIR / f"{name}.fab"
         hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
@@ -3818,6 +3820,27 @@ def test_vector_and_matrix():
     print(r.stdout.strip())
 
 
+def test_tensor_support():
+    """Verify Wave 11 PR 1 CPU N-D tensor support, word-boundary fix, enum display, and u128 width."""
+    script = WASM_DIR / "tests" / "tensor_support_test.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_BIN"] = FABER
+    env["FABER_EMIT_WASM"] = PLUGIN
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"tensor_support test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_wave7_pr3_regressions():
     """Verify Wave 7 PR 3 fixes: non-byte int aliases, non-native fields, d64 display, wide unsigned gating, and bits.inverte."""
     parity_cases = [
@@ -4765,6 +4788,7 @@ if __name__ == "__main__":
     test_wave10_vector_polish_and_hooks()
     test_wave11_lists_and_burndown()
     test_vector_and_matrix()
+    test_tensor_support()
     test_radix_traps_wide()
     test_wave4_traps_coalesce_convassign_loops()
     test_wave5_generics_copy_conv_wrapping()

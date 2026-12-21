@@ -29,6 +29,8 @@ import from "./emit_scalar_ops" let eso
 
 import from "./emit_state" let es
 
+import from "./emit_tensor" let eten
+
 import from "./emit_types" let et
 
 import from "./emit_vector" let ev
@@ -39,16 +41,34 @@ import from "./module_builder" let mb
 
 import from "./units" let ug
 
+fn is_user_enum_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "enum" or hir.kid_count(htree, nid) ≺ 2 then return false
+
+    let int def_n ← hir.kid_at(htree, nid, 1)
+
+    if hir.head_sym(htree, def_n) ≢ "def" or hir.kid_count(htree, def_n) ≺ 2 then return false
+
+    return hir.atom_text(htree, hir.kid_at(htree, def_n, 1)) ≡ "user"
+}
+
 @ public
 fn host_kind_code(string k) → int {
-    if k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" then return 3
+    if k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" or k ≡ "tensor" then return 3
 
     return es.host_kind_code(k)
 }
 
 @ public
 fn wty_for_kind(string k) → int {
-    if k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" then return binary.VAL_I32
+    if k ≡ "d64" or k ≡ "vector" or k ≡ "matrix" or k ≡ "tensor" then return binary.VAL_I32
 
     return es.wty_for_kind(k)
 }
@@ -772,7 +792,27 @@ fn emit_console_value_tail_in(
         return
     }
 
-    if akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or akind ≡ "map" or akind ≡ "set" or akind ≡ "tuple" or akind ≡ "complex" or akind ≡ "queue" or akind ≡ "stack" or akind ≡ "heap" or akind ≡ "range" or akind ≡ "array" {
+    if akind ≡ "tensor" {
+        st.call(mod.imp_ten_text)
+        st.call(mod.imp_diagnostic_nota_ptr)
+        return
+    }
+
+    let bool is_user_enum ← akind ≡ "enum" and is_user_enum_type(htree, type_nodes, mut resolved_types, ty_id)
+
+    if akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or is_user_enum or akind ≡ "map" or akind ≡ "set" or akind ≡ "tuple" or akind ≡ "complex" or akind ≡ "queue" or akind ≡ "stack" or akind ≡ "heap" or akind ≡ "range" or akind ≡ "array" {
+        if akind ≡ "array" {
+            let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
+
+            if aet ≽ 0 and et.is_f32_type(htree, type_nodes, mut resolved_types, aet) {
+                ej.emit_pack_raw_i64(mut st, akind)
+                es.emit_text_const(mut st, mut mod, "arr:f32")
+                st.call(mod.imp_display_desc)
+                st.call(mod.imp_diagnostic_nota_ptr)
+                return
+            }
+        }
+
         if ¬try_emit_ranged_container_display(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind) {
             ej.emit_display_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind)
         }
@@ -832,6 +872,11 @@ fn emit_format_arg_text_tail_in(
         return
     }
 
+    if akind ≡ "tensor" {
+        st.call(mod.imp_ten_text)
+        return
+    }
+
     mut int elem_code ← -1
 
     if try_emit_ranged_container_display(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind) then return
@@ -847,6 +892,13 @@ fn emit_format_arg_text_tail_in(
     elif akind ≡ "array" {
         let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, ty_id)
 
+        if aet ≽ 0 and et.is_f32_type(htree, type_nodes, mut resolved_types, aet) {
+            ej.emit_pack_raw_i64(mut st, akind)
+            es.emit_text_const(mut st, mut mod, "arr:f32")
+            st.call(mod.imp_display_desc)
+            return
+        }
+
         if ecli.needs_array_display_desc(htree, type_nodes, mut resolved_types, ty_id, aet) or (aet ≽ 0 and et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, aet) ≡ "d64") {
             ej.emit_display_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind)
             return
@@ -860,7 +912,7 @@ fn emit_format_arg_text_tail_in(
             return
         }
     }
-    elif akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or akind ≡ "map" or akind ≡ "set" or akind ≡ "tuple" or akind ≡ "complex" or akind ≡ "queue" or akind ≡ "stack" or akind ≡ "heap" or akind ≡ "range" {
+    elif akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or (akind ≡ "enum" and is_user_enum_type(htree, type_nodes, mut resolved_types, ty_id)) or akind ≡ "map" or akind ≡ "set" or akind ≡ "tuple" or akind ≡ "complex" or akind ≡ "queue" or akind ≡ "stack" or akind ≡ "heap" or akind ≡ "range" {
         ej.emit_display_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, ty_id, akind)
         return
     }
@@ -891,6 +943,11 @@ fn emit_empty_in(
 
     if k ≡ "vector" or k ≡ "matrix" {
         ev.emit_empty_vec(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, ty_id)
+        return
+    }
+
+    if k ≡ "tensor" {
+        eten.emit_empty_tensor(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, ty_id)
         return
     }
 

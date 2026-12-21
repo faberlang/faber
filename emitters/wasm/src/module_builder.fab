@@ -363,6 +363,19 @@ class WasmModule {
     mut int imp_vec_select
     mut int imp_vec_cast
     mut int imp_vec_text
+    mut int imp_ten_new
+    mut int imp_ten_from_list
+    mut int imp_ten_to_list
+    mut int imp_ten_get_f64
+    mut int imp_ten_get_i64
+    mut int imp_ten_set_f64
+    mut int imp_ten_set_i64
+    mut int imp_ten_slice
+    mut int imp_ten_binop
+    mut int imp_ten_unary
+    mut int imp_ten_reduce
+    mut int imp_ten_norm
+    mut int imp_ten_text
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -555,6 +568,28 @@ class WasmModule {
         self.register_console_imports()
         self.register_extra_type_imports()
         self.register_vector_imports()
+        self.register_tensor_imports()
+    }
+
+    fn register_tensor_imports() → void {
+        if self.imp_ten_new ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        let int f64 ← binary.VAL_F64
+        self.imp_ten_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_new", [i32, i32, i32, f64, i64], [i32])
+        self.imp_ten_from_list ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_from_list", [i32, i32, i32, i32], [i32])
+        self.imp_ten_to_list ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_to_list", [i32, i32, i32], [i32])
+        self.imp_ten_get_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_get_f64", [i32, i32], [f64])
+        self.imp_ten_get_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_get_i64", [i32, i32], [i64])
+        self.imp_ten_set_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_set_f64", [i32, i32, f64], [])
+        self.imp_ten_set_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_set_i64", [i32, i32, i64], [])
+        self.imp_ten_slice ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_slice", [i32, i32, i32], [i32])
+        self.imp_ten_binop ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_binop", [i64, i32, i64, i32, i32, i32], [i64])
+        self.imp_ten_unary ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_unary", [i32, i32, i64, i64, i32], [i64])
+        self.imp_ten_reduce ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_reduce", [i32, i32, i32, i32], [i64])
+        self.imp_ten_norm ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_norm", [i32, i32, i32, f64, i32, i32], [i32])
+        self.imp_ten_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_ten_text", [i32], [i32])
     }
 
     fn register_vector_imports() → void {
@@ -1229,6 +1264,19 @@ fn new_module() → WasmModule {
         imp_vec_select ← -1,
         imp_vec_cast ← -1,
         imp_vec_text ← -1,
+        imp_ten_new ← -1,
+        imp_ten_from_list ← -1,
+        imp_ten_to_list ← -1,
+        imp_ten_get_f64 ← -1,
+        imp_ten_get_i64 ← -1,
+        imp_ten_set_f64 ← -1,
+        imp_ten_set_i64 ← -1,
+        imp_ten_slice ← -1,
+        imp_ten_binop ← -1,
+        imp_ten_unary ← -1,
+        imp_ten_reduce ← -1,
+        imp_ten_norm ← -1,
+        imp_ten_text ← -1,
         imp_genus_id ← -1,
         imp_field_get_i64 ← -1,
         imp_field_get_f64 ← -1,
