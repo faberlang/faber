@@ -18,6 +18,7 @@ fn prelude() → string {
             import asyncio
             import math
             import operator
+            import os
             import itertools
             import struct
             from decimal import Decimal, ROUND_HALF_EVEN, getcontext, localcontext
@@ -25,6 +26,19 @@ fn prelude() → string {
         finally:
             if _script_dir:
                 sys.path.insert(0, _first)
+
+        # Match the runner's 10000-call depth limit without crashing on Python's default 1000.
+        sys.setrecursionlimit(max(sys.getrecursionlimit(), 10003))
+        _prev_excepthook = sys.excepthook
+
+        def _excepthook(exc_type, exc, tb):
+            if issubclass(exc_type, RecursionError):
+                sys.stdout.flush()
+                print('error: call depth limit of 10000 exceeded', file=sys.stderr, flush=True)
+                os._exit(70)
+            _prev_excepthook(exc_type, exc, tb)
+
+        sys.excepthook = _excepthook
 
         # Keep decimal intermediates exact past 128-bit carriers until store time.
         getcontext().prec = max(getcontext().prec, 1024)
@@ -85,9 +99,22 @@ fn prelude() → string {
             print(prefix + reason, file=sys.stderr)
             raise SystemExit(exit_code)
 
+        _ABORT_EXIT_CODES = {
+            'ERR001': 66, 'ERR002': 77, 'ERR003': 74, 'ERR004': 74,
+            'ERR006': 73, 'ERR007': 75, 'ERR008': 69, 'ERR009': 74,
+            'ERR010': 73, 'ERR011': 74, 'ERR012': 74, 'ERR014': 69,
+            'ERR015': 75,
+        }
+
         def _abort(reason='assertion failed'):
             print('abort: ' + reason, file=sys.stderr)
-            raise SystemExit(70)
+            code = 70
+            if reason and not reason[0].isspace():
+                for i, ch in enumerate(reason):
+                    if ch.isspace():
+                        code = _ABORT_EXIT_CODES.get(reason[:i], 70)
+                        break
+            raise SystemExit(code)
 
         def _parse_decimal_int(text):
             negative = text.startswith('-')
@@ -187,7 +214,7 @@ fn prelude() → string {
         def _divide(left, right, operation):
             if not right:
                 if operation is operator.mod:
-                    _trap('modular division failed', 70, 'ERR034')
+                    _trap('integer division failed', 70, 'ERR032')
                 if operation is operator.floordiv:
                     _trap('integer division failed', 70, 'ERR032')
                 _trap('integer division failed')
@@ -196,8 +223,6 @@ fn prelude() → string {
         def _shift(value, count, left):
             if count < 0:
                 _trap('negative shift count')
-            if left and value and count > 64:
-                _trap('integer overflow')
             return value << count if left else value >> count
 
         def _index(items, i):
@@ -352,23 +377,23 @@ fn prelude() → string {
                 _trap('tensor create invalid shape')
             return [_cell(value, element)] * math.prod(shape)
 
-        def _offset(shape, coords):
+        def _offset(shape, coords, message='tensor get invalid index'):
             if isinstance(coords, int) and not isinstance(coords, bool):
                 coords = [coords]
             if len(shape) != len(coords):
-                _trap('tensor get invalid index')
+                _trap(message)
             position = 0
             for extent, i in zip(shape, coords):
                 if not 0 <= i < extent:
-                    _trap('tensor get invalid index')
+                    _trap(message)
                 position = position * extent + i
             return position
 
         def _get(values, shape, coords):
-            return values[_offset(shape, coords)]
+            return values[_offset(shape, coords, 'tensor get invalid index')]
 
         def _put(values, shape, coords, value, element):
-            values[_offset(shape, coords)] = _cell(value, element)
+            values[_offset(shape, coords, 'tensor set invalid index')] = _cell(value, element)
 
         def _matmul(a, left_shape, b, right_shape):
             rows, k = left_shape
@@ -421,6 +446,68 @@ fn prelude() → string {
                 a, b, epsilon = _f32(a), _f32(b), _f32(epsilon)
             return abs(a - b) <= epsilon * max(abs(a), abs(b))
 
+        _FAULT_TYPE_WORDS = {
+            'bivalens': 'bool',
+            'instans': 'instant',
+            'littera': 'character',
+            'valor': 'value',
+            'lista': 'list',
+            'verba': 'words',
+            'paginae': 'pages',
+            'ranged lista': 'ranged list',
+            'tabula': 'map',
+            'genus': 'record',
+            'nihil': 'none',
+            'sermo': 'channel',
+            'numerus': 'integer',
+            'fractus': 'float',
+            'textus': 'text',
+            'decimal': 'decimal',
+        }
+
+        _FAULT_DISPLAY = {
+            'IndexFault.NegativeIndex': ('ERR018', 'expected non-negative integer index'),
+            'IndexFault.ListIndexOutOfBounds': ('ERR019', 'array index out of bounds'),
+            'IndexFault.ListWindowOutOfBounds': ('ERR020', 'list window out of bounds'),
+            'IndexFault.TextIndexOutOfBounds': ('ERR021', 'text index out of bounds'),
+            'IndexFault.TextWindowOutOfBounds': ('ERR022', 'text window out of bounds'),
+            'IndexFault.BytesIndexOutOfBounds': ('ERR023', 'list<b8> index trap'),
+            'IndexFault.TensorStoreOutOfBounds': ('ERR024', 'tensor set invalid index'),
+            'MapFault.MissingKey': ('ERR025', 'map missing key'),
+            'MapFault.ChangedDuringIteration': ('ERR026', 'map changed size during iteration'),
+            'MapFault.PushAtCapacity': ('ERR027', 'bounded collection push at capacity'),
+            'RangeFault.RangeStep': ('ERR028', 'range step must be positive'),
+            'RangeFault.IntervalStep': ('ERR029', 'interval step must be positive'),
+            'RangeFault.IntervalBoundsMonotonic': ('ERR030', 'interval bounds must be monotonic (start ≼ end)'),
+            'RangeFault.IntervalClampEmpty': ('ERR031', 'interval clamp produced an empty interval'),
+            'ArithmeticaFault.DivideByZero': ('ERR032', 'integer division failed'),
+            'ArithmeticaFault.Overflow': ('ERR033', 'integer overflow'),
+            'ArithmeticaFault.ModulusDivideByZero': ('ERR034', 'modular division failed'),
+            'ArithmeticaFault.NegativeShiftCount': ('ERR035', 'negative shift count'),
+            'ArithmeticaFault.ShiftCountTooLarge': ('ERR036', 'integer overflow'),
+            'ArithmeticaFault.NegativeExponent': ('ERR037', 'integer power failed: negative exponent'),
+        }
+
+        def _fault_display(value):
+            if not value.variant:
+                return None
+            if value.name == 'ConversioFault.Failed':
+                src = _FAULT_TYPE_WORDS.get(value.get('from', ''), value.get('from', ''))
+                dst = _FAULT_TYPE_WORDS.get(value.get('to', ''), value.get('to', ''))
+                return f'[ERR016] {src} to {dst} conversion failed'
+            if value.name == 'ConversioFault.OutOfRange':
+                src = _FAULT_TYPE_WORDS.get(value.get('from', ''), value.get('from', ''))
+                dst = _FAULT_TYPE_WORDS.get(value.get('to', ''), value.get('to', ''))
+                if src == dst == 'integer':
+                    return '[ERR017] integer conversion out of range'
+                if src == 'float' and dst == 'integer':
+                    return '[ERR017] float to integer conversion out of range'
+                if src == dst:
+                    return f'[ERR017] {dst} conversion out of range'
+                return f'[ERR017] {src} to {dst} conversion out of range'
+            entry = _FAULT_DISPLAY.get(value.name)
+            return f'[{entry[0]}] {entry[1]}' if entry else None
+
         def _show(value, words, nested=False):
             if isinstance(value, bool):
                 return words[0] if value else words[1]
@@ -431,6 +518,9 @@ fn prelude() → string {
             if isinstance(value, Decimal):
                 return _decimal_text(value)
             if isinstance(value, _Object):
+                fault = _fault_display(value)
+                if fault is not None:
+                    return fault
                 fields = ', '.join(key + ' = ' + _show(item, words, True) for key, item in value.items())
                 if value.kind == 'record':
                     return '{ ' + fields + ' }' if fields else '{}'
