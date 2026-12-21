@@ -2528,6 +2528,26 @@ fn external_plugin_capability_refusals_classify_by_category_and_keep_build_error
         ),
         None
     );
+
+    // Structured external emit/build `--threads` refusals classify as NotYet.
+    assert_eq!(
+        named_capability_refusal(
+            "error: : [not_yet] external emit target `python` cannot honor `--threads`; the plugin defines its own output [external_emit_threads_not_yet]\n"
+        ),
+        Some((
+            "external_emit_threads_not_yet".to_owned(),
+            RefusalClass::NotYet
+        ))
+    );
+    assert_eq!(
+        named_capability_refusal(
+            "error: : [not_yet] external build target `python` cannot honor `--threads`; the plugin defines its own output [external_build_threads_not_yet]\n"
+        ),
+        Some((
+            "external_build_threads_not_yet".to_owned(),
+            RefusalClass::NotYet
+        ))
+    );
 }
 
 #[test]
