@@ -511,3 +511,51 @@ fn checked_wide_power_width_guard_requires_fixed_bits() {
     assert_eq!(NumericWidth::Inf.int_bit_width(), None);
     assert!(!NumericWidth::U64.is_wide_int());
 }
+
+#[test]
+fn checked_potentia_mul_uses_wide_limit_type_for_narrow_unsigned_widths() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    for width in [NumericWidth::U8, NumericWidth::U16, NumericWidth::U32] {
+        let narrow = types.intern(Type::SizedNumeric(Primitive::Int, width));
+        let builder = lower_arith_helper(&types, ScalarArithOp::Pow, narrow, int, narrow);
+        let helper = builder
+            .synthetics
+            .functions
+            .last()
+            .expect("power helper synthesized");
+        let bound_divs: Vec<MirType> = helper
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .filter_map(|s| match &s.kind {
+                MirStatementKind::Assign {
+                    value:
+                        MirValue {
+                            kind:
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Div | MirBinOp::Mod,
+                                    lhs: MirOperand::Constant(MirConstant::Int(i64::MAX | i64::MIN)),
+                                    ..
+                                },
+                            ty,
+                            ..
+                        },
+                    ..
+                } => Some(*ty),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !bound_divs.is_empty(),
+            "expected checked_potentia_mul bound divisions for {width:?}"
+        );
+        for ty in bound_divs {
+            assert_eq!(
+                ty.semantic_id(),
+                int,
+                "bound division for {width:?} must use wide i64 carrier, not narrow {width:?}"
+            );
+        }
+    }
+}

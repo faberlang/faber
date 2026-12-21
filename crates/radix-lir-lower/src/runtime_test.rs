@@ -2946,3 +2946,263 @@ fn recursive_boxed_struct_display_uses_cached_helper() {
         "expected cached __faber_boxed_display_* helper function"
     );
 }
+
+#[test]
+fn anonymous_record_prints_in_written_order_and_compares_structurally_equal() {
+    use radix_abi::{SYMBOL_TEXT_CONCAT, SYMBOL_TEXT_F32, SYMBOL_TEXT_I64, SYMBOL_TRAP};
+    use radix_mir::{
+        MirAggregate, MirAggregateFields, MirAggregateKind, MirNamedOperand, MirValueId,
+    };
+
+    struct RecordHost {
+        traps: Vec<String>,
+    }
+
+    impl RuntimeHost for RecordHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            let args = &args[1..]; // skip arena
+            let text = match import.name.as_str() {
+                SYMBOL_TEXT_I64 => {
+                    let Scalar::I64(v) = args[0] else {
+                        panic!("bad text_i64 args: {args:?}");
+                    };
+                    format!("{v}")
+                }
+                "__faber_rt_v1_text_i1" => {
+                    let Scalar::I8(v) = args[0] else {
+                        panic!("bad text_i1 args: {args:?}");
+                    };
+                    if v != 0 { "true" } else { "false" }.to_owned()
+                }
+                SYMBOL_TEXT_F32 => {
+                    let Scalar::F32(v) = args[0] else {
+                        panic!("bad text_f32 args: {args:?}");
+                    };
+                    format!("{v:.1}")
+                }
+                SYMBOL_TEXT_CONCAT => {
+                    let (Scalar::Ptr(a), Scalar::Ptr(b)) = (args[0], args[1]) else {
+                        panic!("bad text_concat args: {args:?}");
+                    };
+                    format!(
+                        "{}{}",
+                        ConsoleTrapHost::read_len_prefixed_utf8(mem, a),
+                        ConsoleTrapHost::read_len_prefixed_utf8(mem, b)
+                    )
+                }
+                SYMBOL_TRAP => {
+                    let Scalar::Ptr(p) = args[0] else {
+                        panic!("bad trap args: {args:?}");
+                    };
+                    self.traps
+                        .push(ConsoleTrapHost::read_len_prefixed_utf8(mem, p));
+                    return Ok(None);
+                }
+                other => panic!("unexpected import {other}"),
+            };
+            let ptr = mem.alloc_bytes(8 + text.len(), 8);
+            mem.write(ptr, &(text.len() as i64).to_le_bytes()).unwrap();
+            mem.write(ptr + 8, text.as_bytes()).unwrap();
+            Ok(Some(Scalar::Ptr(ptr)))
+        }
+    }
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_loss = interner.intern("loss");
+    let sym_steps = interner.intern("steps");
+    let tmpl = interner.intern("§|§|§|§");
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let never_ty = MirType::semantic(types.primitive(Primitive::Never));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let str_ty = MirType::semantic(types.primitive(Primitive::String));
+    let i64_id = types.primitive(Primitive::Int);
+    let f32_id = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+    let f32_ty = MirType::semantic(f32_id);
+    let rec_id = types.intern(Type::Record(
+        [(sym_loss, f32_id), (sym_steps, i64_id)]
+            .into_iter()
+            .collect(),
+    ));
+    let rec_ty = MirType::semantic(rec_id);
+    let f32_val = MirOperand::Place(place(4));
+    let i64_val = MirOperand::Constant(MirConstant::Int(4));
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(4),
+            name: None,
+            ty: f32_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![
+            local(0, rec_ty),
+            local(1, rec_ty),
+            local(2, bool_ty),
+            local(3, str_ty),
+            local(4, f32_ty),
+            local(5, rec_ty),
+        ],
+        temps: vec![],
+        blocks: vec![block(
+            0,
+            vec![
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: place(0),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Record,
+                            ty: rec_ty,
+                            fields: MirAggregateFields::Named(vec![
+                                MirNamedOperand {
+                                    name: sym_loss,
+                                    value: f32_val.clone(),
+                                },
+                                MirNamedOperand {
+                                    name: sym_steps,
+                                    value: i64_val.clone(),
+                                },
+                            ]),
+                        },
+                    },
+                    span: span(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: place(1),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Record,
+                            ty: rec_ty,
+                            fields: MirAggregateFields::Named(vec![
+                                MirNamedOperand {
+                                    name: sym_steps,
+                                    value: i64_val,
+                                },
+                                MirNamedOperand {
+                                    name: sym_loss,
+                                    value: f32_val,
+                                },
+                            ]),
+                        },
+                    },
+                    span: span(),
+                },
+                assign(
+                    place(2),
+                    MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Eq,
+                            lhs: MirOperand::Place(place(0)),
+                            rhs: MirOperand::Place(place(1)),
+                        },
+                        ty: bool_ty,
+                        span: span(),
+                    },
+                ),
+                assign(
+                    place(5),
+                    MirValue {
+                        id: MirValueId(1),
+                        kind: MirValueKind::Operand(MirOperand::Place(place(0))),
+                        ty: rec_ty,
+                        span: span(),
+                    },
+                ),
+                assign(
+                    place(5),
+                    MirValue {
+                        id: MirValueId(2),
+                        kind: MirValueKind::Operand(MirOperand::Place(place(1))),
+                        ty: rec_ty,
+                        span: span(),
+                    },
+                ),
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(place(3)),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::FormatString { template: tmpl },
+                            args: vec![
+                                MirOperand::Place(place(0)),
+                                MirOperand::Place(place(1)),
+                                MirOperand::Place(place(5)),
+                                MirOperand::Place(place(2)),
+                            ],
+                            return_ty: str_ty,
+                        },
+                    },
+                    span: span(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Panic,
+                            args: vec![MirOperand::Place(place(3))],
+                            return_ty: never_ty,
+                        },
+                    },
+                    span: span(),
+                },
+            ],
+            MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+        )],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(
+        MirProgram {
+            functions: vec![func],
+            ..MirProgram::default()
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+    let lir = lower_program_with_config(&validated, LowerConfig::canonical()).expect("lower");
+    validate(&lir).expect("valid LIR");
+    let encoded = sexp::encode(&lir).to_string_pretty();
+    let decoded = sexp::decode(&encoded).expect("decode");
+    let checked = validate(&decoded).expect("revalidate");
+    let mut host = RecordHost { traps: vec![] };
+    let out = run(
+        &checked,
+        FuncId(0),
+        &[Scalar::Ptr(0), Scalar::F32(3.0)],
+        &mut host,
+    )
+    .expect("oracle run");
+    assert!(matches!(
+        out,
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            ..
+        }
+    ));
+    assert_eq!(
+        host.traps,
+        vec![
+            "{ loss = 3.0, steps = 4 }|{ steps = 4, loss = 3.0 }|{ loss = 3.0, steps = 4 }|true"
+                .to_owned()
+        ]
+    );
+}

@@ -1832,6 +1832,29 @@ impl FnLowerer<'_> {
         }
     }
 
+    pub(crate) fn emit_store_at(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        base_addr: ValId,
+        offset: u32,
+        val: ValId,
+    ) {
+        let (addr, off) = match i32::try_from(offset) {
+            Ok(o) => (base_addr, o),
+            Err(_) => (self.emit_ptr_offset(insts, base_addr, offset), 0),
+        };
+        insts.push(Inst {
+            results: vec![],
+            op: Op::Store {
+                addr,
+                offset: off,
+                val,
+                flags: MemFlags::natural(),
+            },
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn store_into_offset(
         &mut self,
         base_addr: ValId,
@@ -1845,22 +1868,7 @@ impl FnLowerer<'_> {
             (ValueRepr::Void, LoweredValue::Void) | (ValueRepr::Nil, LoweredValue::Nil) => Ok(()),
             (ValueRepr::Scalar(info), LoweredValue::Scalar(v, v_info)) => {
                 let v = self.finish_scalar_to_dst(cursor, completed, v, v_info, *info);
-                let (addr, off) = match i32::try_from(offset) {
-                    Ok(o) => (base_addr, o),
-                    Err(_) => (
-                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
-                        0,
-                    ),
-                };
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr,
-                        offset: off,
-                        val: v,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                self.emit_store_at(&mut cursor.insts, base_addr, offset, v);
                 Ok(())
             }
             (
@@ -1872,22 +1880,7 @@ impl FnLowerer<'_> {
                 },
             ) if crate::wide::wide_spec(&layout).is_some() && !dst_info.ty.is_float() => {
                 let v = self.narrow_wide_to_scalar(src_ptr, *dst_info, None, cursor, completed)?;
-                let (addr, off) = match i32::try_from(offset) {
-                    Ok(o) => (base_addr, o),
-                    Err(_) => (
-                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
-                        0,
-                    ),
-                };
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr,
-                        offset: off,
-                        val: v,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                self.emit_store_at(&mut cursor.insts, base_addr, offset, v);
                 Ok(())
             }
             (ValueRepr::Physical(layout), val)
@@ -1947,22 +1940,7 @@ impl FnLowerer<'_> {
                 Ok(())
             }
             (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle, .. }) => {
-                let (addr, off) = match i32::try_from(offset) {
-                    Ok(o) => (base_addr, o),
-                    Err(_) => (
-                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
-                        0,
-                    ),
-                };
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr,
-                        offset: off,
-                        val: handle,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                self.emit_store_at(&mut cursor.insts, base_addr, offset, handle);
                 Ok(())
             }
             (ValueRepr::Physical(layout), LoweredValue::Handle { ptr, kind })
@@ -1981,22 +1959,7 @@ impl FnLowerer<'_> {
                 },
             ) if Self::boxed_kind_matches_layout(*kind, &src_layout) => {
                 let box_ptr = self.box_physical_to_arena(src_addr, &src_layout, &mut cursor.insts);
-                let (addr, off) = match i32::try_from(offset) {
-                    Ok(o) => (base_addr, o),
-                    Err(_) => (
-                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
-                        0,
-                    ),
-                };
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr,
-                        offset: off,
-                        val: box_ptr,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                self.emit_store_at(&mut cursor.insts, base_addr, offset, box_ptr);
                 Ok(())
             }
             (
@@ -2014,22 +1977,7 @@ impl FnLowerer<'_> {
                 } else {
                     ptr
                 };
-                let (addr, off) = match i32::try_from(offset) {
-                    Ok(o) => (base_addr, o),
-                    Err(_) => (
-                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
-                        0,
-                    ),
-                };
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr,
-                        offset: off,
-                        val,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                self.emit_store_at(&mut cursor.insts, base_addr, offset, val);
                 Ok(())
             }
             (ValueRepr::Handle(dst_kind), other)

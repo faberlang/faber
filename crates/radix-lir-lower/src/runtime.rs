@@ -638,7 +638,17 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         let opt_ty = self.operand_type_id(arg);
-        let val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        let mut val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        if let LoweredValue::Physical { base_place, .. } = &mut val {
+            match arg {
+                MirOperand::Place(p) if p.projections.is_empty() => {
+                    *base_place = Some(p.base.clone())
+                }
+                MirOperand::Place(_) => *base_place = None,
+                MirOperand::Temp(t) => *base_place = Some(radix_mir::MirPlaceBase::Temp(*t)),
+                _ => {}
+            }
+        }
         let dynamic = opt_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
         let ctx = DisplayCtx {
             in_collection: false,
@@ -882,9 +892,19 @@ impl FnLowerer<'_> {
             LoweredValue::RuntimeArray { handle } => {
                 self.render_runtime_array_to_text(handle, opt_ty, ctx, cursor, completed)
             }
-            LoweredValue::Physical { addr, layout, .. } => {
-                self.render_physical_to_text(addr, &layout, opt_ty, ctx, cursor, completed)
-            }
+            LoweredValue::Physical {
+                addr,
+                layout,
+                base_place,
+            } => self.render_physical_to_text_with_base(
+                addr,
+                &layout,
+                opt_ty,
+                base_place.as_ref(),
+                ctx,
+                cursor,
+                completed,
+            ),
             LoweredValue::Void => Err(refuse("runtime-call-format", &self.name)),
         }
     }
@@ -981,15 +1001,15 @@ impl FnLowerer<'_> {
             self.render_lowered_value_to_text_ctx(elem_val, elem_ty, elem_ctx, cursor, completed)?;
         let acc_next = self.text_concat_val(&mut cursor.insts, acc_sep, elem_txt);
         let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
-        let i_next = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(i_next, Ty::I64)],
-            op: Op::IntBin {
+        let i_next = self.emit_val(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
                 op: IntBinOp::Add,
                 lhs: i_param,
                 rhs: one,
             },
-        });
+        );
         let body_insts = std::mem::take(&mut cursor.insts);
         let body_params = std::mem::take(&mut cursor.cur_bb_params);
         completed.push(Block {
@@ -1023,16 +1043,7 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         let elem_ty = self.array_elem_type_id(opt_ty);
-        let len = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(len, Ty::I64)],
-            op: Op::Load {
-                addr,
-                offset: 0,
-                ty: Ty::I64,
-                flags: MemFlags::natural(),
-            },
-        });
+        let len = self.emit_load_at(&mut cursor.insts, addr, 0, Ty::I64);
         let open_id = self.data.intern_text("[");
         let acc0 = self.emit_data_addr(&mut cursor.insts, open_id);
         let i0 = self.emit_const(&mut cursor.insts, Constant::I64(0));
@@ -1082,32 +1093,32 @@ impl FnLowerer<'_> {
         let stride_val = self.emit_const(&mut cursor.insts, Constant::I64(i64::from(elem_stride)));
         let data_off_val =
             self.emit_const(&mut cursor.insts, Constant::I64(i64::from(data_offset)));
-        let scaled = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(scaled, Ty::I64)],
-            op: Op::IntBin {
+        let scaled = self.emit_val(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
                 op: IntBinOp::Mul,
                 lhs: i_param,
                 rhs: stride_val,
             },
-        });
-        let total = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(total, Ty::I64)],
-            op: Op::IntBin {
+        );
+        let total = self.emit_val(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
                 op: IntBinOp::Add,
                 lhs: scaled,
                 rhs: data_off_val,
             },
-        });
-        let elem_addr = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(elem_addr, Ty::Ptr)],
-            op: Op::PtrAdd {
+        );
+        let elem_addr = self.emit_val(
+            &mut cursor.insts,
+            Ty::Ptr,
+            Op::PtrAdd {
                 base: addr,
                 offset: total,
             },
-        });
+        );
         let elem_val = self.load_from_addr(&mut cursor.insts, elem_addr, elem);
         let elem_dyn = ctx.dynamic || elem_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
         let elem_ctx = DisplayCtx {
@@ -1118,15 +1129,15 @@ impl FnLowerer<'_> {
             self.render_lowered_value_to_text_ctx(elem_val, elem_ty, elem_ctx, cursor, completed)?;
         let acc_next = self.text_concat_val(&mut cursor.insts, acc_sep, elem_txt);
         let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
-        let i_next = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(i_next, Ty::I64)],
-            op: Op::IntBin {
+        let i_next = self.emit_val(
+            &mut cursor.insts,
+            Ty::I64,
+            Op::IntBin {
                 op: IntBinOp::Add,
                 lhs: i_param,
                 rhs: one,
             },
-        });
+        );
         let body_insts = std::mem::take(&mut cursor.insts);
         let body_params = std::mem::take(&mut cursor.cur_bb_params);
         completed.push(Block {
@@ -1148,6 +1159,51 @@ impl FnLowerer<'_> {
         Ok(self.text_concat_val(&mut cursor.insts, acc_param, close_ptr))
     }
 
+    fn emit_val(&mut self, insts: &mut Vec<Inst>, ty: Ty, op: Op) -> ValId {
+        let v = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(v, ty)],
+            op,
+        });
+        v
+    }
+
+    fn emit_load_at(&mut self, insts: &mut Vec<Inst>, addr: ValId, offset: i32, ty: Ty) -> ValId {
+        self.emit_val(
+            insts,
+            ty,
+            Op::Load {
+                addr,
+                offset,
+                ty,
+                flags: MemFlags::natural(),
+            },
+        )
+    }
+
+    fn branch_to(
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        cond: ValId,
+        then_bb: radix_lir::BlockId,
+        else_bb: radix_lir::BlockId,
+    ) {
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Normal,
+            params: std::mem::take(&mut cursor.cur_bb_params),
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Branch {
+                cond,
+                then_bb,
+                then_args: vec![],
+                else_bb,
+                else_args: vec![],
+            },
+        });
+        cursor.cur_bb_id = then_bb;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_named_fields(
         &mut self,
@@ -1165,72 +1221,50 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-format", &self.name));
         };
         if fields.is_empty() {
-            let empty = if ctx.dynamic {
-                "{}".to_owned()
-            } else if let Some(name) = type_name {
-                if is_variant {
-                    name.to_owned()
-                } else {
-                    format!("{name} {{}}")
-                }
-            } else {
-                "{}".to_owned()
+            let empty = match (ctx.dynamic, type_name, is_variant) {
+                (false, Some(n), true) => n.to_owned(),
+                (false, Some(n), false) => format!("{n} {{}}"),
+                _ => "{}".to_owned(),
             };
             let id = self.data.intern_text(&empty);
             return Ok(self.emit_data_addr(&mut cursor.insts, id));
         }
-        let open = if ctx.dynamic {
-            "{".to_owned()
-        } else if let Some(name) = type_name {
-            format!("{name} {{ ")
-        } else {
-            "{ ".to_owned()
+        let open = match (ctx.dynamic, type_name) {
+            (true, _) => "{".to_owned(),
+            (false, Some(n)) => format!("{n} {{ "),
+            (false, None) => "{ ".to_owned(),
         };
         let open_id = self.data.intern_text(&open);
         let mut acc = self.emit_data_addr(&mut cursor.insts, open_id);
         let peeled_record = record_ty.and_then(|t| peel_aliases(self.mir_ctx, t));
         for (idx, field) in fields.iter().enumerate() {
             let field_name = interner.resolve(field.name);
-            let label = if idx == 0 {
-                if ctx.dynamic {
-                    format!("{field_name:?}: ")
-                } else {
-                    format!("{field_name} = ")
-                }
-            } else if ctx.dynamic {
-                format!(", {field_name:?}: ")
+            let sep = if idx == 0 { "" } else { ", " };
+            let label = if ctx.dynamic {
+                format!("{sep}{field_name:?}: ")
             } else {
-                format!(", {field_name} = ")
+                format!("{sep}{field_name} = ")
             };
             let label_id = self.data.intern_text(&label);
             let label_ptr = self.emit_data_addr(&mut cursor.insts, label_id);
             acc = self.text_concat_val(&mut cursor.insts, acc, label_ptr);
-
             let f_addr = self.emit_ptr_offset(&mut cursor.insts, addr, field.offset);
             let f_val = self.load_from_addr(&mut cursor.insts, f_addr, &field.repr);
             let f_ty = if let Some(def) = struct_or_variant_def {
-                if is_variant {
-                    self.mir_ctx
-                        .variant_fields
-                        .get(&def)
-                        .and_then(|m| m.get(&field.name))
-                        .copied()
-                        .map(MirType::semantic_id)
+                let map = if is_variant {
+                    &self.mir_ctx.variant_fields
                 } else {
-                    self.mir_ctx
-                        .struct_fields
-                        .get(&def)
-                        .and_then(|m| m.get(&field.name))
-                        .copied()
-                        .map(MirType::semantic_id)
-                }
-            } else if let Some(rec_ty) = peeled_record {
-                match self.types.get(rec_ty) {
+                    &self.mir_ctx.struct_fields
+                };
+                map.get(&def)
+                    .and_then(|m| m.get(&field.name))
+                    .copied()
+                    .map(MirType::semantic_id)
+            } else {
+                peeled_record.and_then(|r| match self.types.get(r) {
                     Type::Record(map) => map.get(&field.name).copied(),
                     _ => None,
-                }
-            } else {
-                None
+                })
             };
             let f_ctx = DisplayCtx {
                 in_collection: true,
@@ -1240,8 +1274,7 @@ impl FnLowerer<'_> {
                 self.render_lowered_value_to_text_ctx(f_val, f_ty, f_ctx, cursor, completed)?;
             acc = self.text_concat_val(&mut cursor.insts, acc, f_txt);
         }
-        let close = if ctx.dynamic { "}" } else { " }" };
-        let close_id = self.data.intern_text(close);
+        let close_id = self.data.intern_text(if ctx.dynamic { "}" } else { " }" });
         let close_ptr = self.emit_data_addr(&mut cursor.insts, close_id);
         Ok(self.text_concat_val(&mut cursor.insts, acc, close_ptr))
     }
@@ -1258,18 +1291,7 @@ impl FnLowerer<'_> {
                 if interner.resolve(field.name) == target_name
                     && matches!(field.repr, ValueRepr::Handle(HandleKind::Text))
                 {
-                    let f_addr = self.emit_ptr_offset(&mut cursor.insts, addr, field.offset);
-                    let ptr = self.alloc_val();
-                    cursor.insts.push(Inst {
-                        results: vec![(ptr, Ty::Ptr)],
-                        op: Op::Load {
-                            addr: f_addr,
-                            offset: 0,
-                            ty: Ty::Ptr,
-                            flags: MemFlags::natural(),
-                        },
-                    });
-                    return ptr;
+                    return self.emit_load_ptr(&mut cursor.insts, addr, field.offset);
                 }
             }
         }
@@ -1286,46 +1308,33 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
+        self.render_physical_to_text_with_base(addr, layout, opt_ty, None, ctx, cursor, completed)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_physical_to_text_with_base(
+        &mut self,
+        addr: ValId,
+        layout: &PhysicalLayout,
+        opt_ty: Option<TypeId>,
+        base_place: Option<&radix_mir::MirPlaceBase>,
+        ctx: DisplayCtx,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
         match &layout.kind {
             AggregateLayoutKind::Option {
                 payload_ty,
                 payload,
                 payload_offset,
             } => {
-                let tag = self.alloc_val();
-                cursor.insts.push(Inst {
-                    results: vec![(tag, Ty::I8)],
-                    op: Op::Load {
-                        addr,
-                        offset: 0,
-                        ty: Ty::I8,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                let tag = self.emit_load_at(&mut cursor.insts, addr, 0, Ty::I8);
                 let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
                 let is_some = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, zero);
                 let some_bb = self.alloc_block();
                 let none_bb = self.alloc_block();
                 let merge_bb = self.alloc_block();
-                let cur_insts = std::mem::take(&mut cursor.insts);
-                let cur_params = std::mem::take(&mut cursor.cur_bb_params);
-                completed.push(Block {
-                    id: cursor.cur_bb_id,
-                    hint: BlockHint::Normal,
-                    params: cur_params,
-                    insts: cur_insts,
-                    term: Term::Branch {
-                        cond: is_some,
-                        then_bb: some_bb,
-                        then_args: vec![],
-                        else_bb: none_bb,
-                        else_args: vec![],
-                    },
-                });
-
-                cursor.cur_bb_id = some_bb;
-                cursor.cur_bb_params = vec![];
-                cursor.insts = vec![];
+                Self::branch_to(cursor, completed, is_some, some_bb, none_bb);
                 let p_addr = self.emit_ptr_offset(&mut cursor.insts, addr, *payload_offset);
                 let p_val = self.load_from_addr(&mut cursor.insts, p_addr, payload);
                 let p_txt = self.render_lowered_value_to_text_ctx(
@@ -1434,9 +1443,34 @@ impl FnLowerer<'_> {
                     completed,
                 )
             }
-            AggregateLayoutKind::Record(fields) => self.render_named_fields(
-                addr, None, false, None, opt_ty, fields, ctx, cursor, completed,
-            ),
+            AggregateLayoutKind::Record(fields) => {
+                let reordered: Vec<FieldLayout>;
+                let display_fields = if let Some(order) = base_place.and_then(|b| {
+                    self.record_field_orders
+                        .get(&crate::structural_eq_helper::record_base_key(b))
+                }) && order.len() == fields.len()
+                    && let Some(mapped) = order
+                        .iter()
+                        .map(|sym| fields.iter().find(|f| f.name == *sym).cloned())
+                        .collect::<Option<Vec<_>>>()
+                {
+                    reordered = mapped;
+                    &reordered
+                } else {
+                    fields
+                };
+                self.render_named_fields(
+                    addr,
+                    None,
+                    false,
+                    None,
+                    opt_ty,
+                    display_fields,
+                    ctx,
+                    cursor,
+                    completed,
+                )
+            }
             AggregateLayoutKind::Enum { def, variants, .. } => {
                 let enum_name = self
                     .mir_ctx
@@ -1448,16 +1482,7 @@ impl FnLowerer<'_> {
                     let id = self.data.intern_text(&enum_name);
                     return Ok(self.emit_data_addr(&mut cursor.insts, id));
                 }
-                let tag_val = self.alloc_val();
-                cursor.insts.push(Inst {
-                    results: vec![(tag_val, Ty::I32)],
-                    op: Op::Load {
-                        addr,
-                        offset: 0,
-                        ty: Ty::I32,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                let tag_val = self.emit_load_at(&mut cursor.insts, addr, 0, Ty::I32);
                 let merge_bb = self.alloc_block();
                 let merge_res = self.alloc_val();
                 for v in variants {
@@ -1465,25 +1490,7 @@ impl FnLowerer<'_> {
                     let matches = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag_val, target_tag);
                     let hit_bb = self.alloc_block();
                     let next_bb = self.alloc_block();
-                    let cur_insts = std::mem::take(&mut cursor.insts);
-                    let cur_params = std::mem::take(&mut cursor.cur_bb_params);
-                    completed.push(Block {
-                        id: cursor.cur_bb_id,
-                        hint: BlockHint::Normal,
-                        params: cur_params,
-                        insts: cur_insts,
-                        term: Term::Branch {
-                            cond: matches,
-                            then_bb: hit_bb,
-                            then_args: vec![],
-                            else_bb: next_bb,
-                            else_args: vec![],
-                        },
-                    });
-
-                    cursor.cur_bb_id = hit_bb;
-                    cursor.cur_bb_params = vec![];
-                    cursor.insts = vec![];
+                    Self::branch_to(cursor, completed, matches, hit_bb, next_bb);
                     let qname = self
                         .mir_ctx
                         .display_names
@@ -1522,16 +1529,15 @@ impl FnLowerer<'_> {
                                 cursor,
                                 completed,
                             )?;
-                            let chosen = self.alloc_val();
-                            cursor.insts.push(Inst {
-                                results: vec![(chosen, Ty::Ptr)],
-                                op: Op::Select {
+                            self.emit_val(
+                                &mut cursor.insts,
+                                Ty::Ptr,
+                                Op::Select {
                                     cond: is_null,
                                     when_true: fallback,
                                     when_false: coded,
                                 },
-                            });
-                            chosen
+                            )
                         } else if let Some(sentence) =
                             radix_runtime_contract::trap::Trap::carrier_text(
                                 family, variant, "", "",
@@ -1608,16 +1614,7 @@ impl FnLowerer<'_> {
                     let none_imp = self.imports.text_none();
                     return Ok(self.call_rt_import_val(&mut cursor.insts, none_imp, &[], Ty::Ptr));
                 }
-                let tag_val = self.alloc_val();
-                cursor.insts.push(Inst {
-                    results: vec![(tag_val, Ty::I32)],
-                    op: Op::Load {
-                        addr,
-                        offset: 0,
-                        ty: Ty::I32,
-                        flags: MemFlags::natural(),
-                    },
-                });
+                let tag_val = self.emit_load_at(&mut cursor.insts, addr, 0, Ty::I32);
                 let merge_bb = self.alloc_block();
                 let merge_res = self.alloc_val();
                 for m in members {
@@ -1625,25 +1622,7 @@ impl FnLowerer<'_> {
                     let matches = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag_val, target_tag);
                     let hit_bb = self.alloc_block();
                     let next_bb = self.alloc_block();
-                    let cur_insts = std::mem::take(&mut cursor.insts);
-                    let cur_params = std::mem::take(&mut cursor.cur_bb_params);
-                    completed.push(Block {
-                        id: cursor.cur_bb_id,
-                        hint: BlockHint::Normal,
-                        params: cur_params,
-                        insts: cur_insts,
-                        term: Term::Branch {
-                            cond: matches,
-                            then_bb: hit_bb,
-                            then_args: vec![],
-                            else_bb: next_bb,
-                            else_args: vec![],
-                        },
-                    });
-
-                    cursor.cur_bb_id = hit_bb;
-                    cursor.cur_bb_params = vec![];
-                    cursor.insts = vec![];
+                    Self::branch_to(cursor, completed, matches, hit_bb, next_bb);
                     let m_addr = self.emit_ptr_offset(&mut cursor.insts, addr, *payload_offset);
                     let m_val = self.load_from_addr(&mut cursor.insts, m_addr, &m.repr);
                     let m_txt =
@@ -1719,16 +1698,7 @@ impl FnLowerer<'_> {
         if entries.is_empty() {
             return self.emit_data_addr(&mut cursor.insts, fallback_id);
         }
-        let tag_val = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(tag_val, Ty::I32)],
-            op: Op::Load {
-                addr,
-                offset: 0,
-                ty: Ty::I32,
-                flags: MemFlags::natural(),
-            },
-        });
+        let tag_val = self.emit_load_at(&mut cursor.insts, addr, 0, Ty::I32);
         let merge_bb = self.alloc_block();
         let merge_msg = self.alloc_val();
         for (tag, label) in entries {
@@ -1737,22 +1707,7 @@ impl FnLowerer<'_> {
             let matches = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag_val, target_tag);
             let hit_bb = self.alloc_block();
             let next_bb = self.alloc_block();
-            let cur_insts = std::mem::take(&mut cursor.insts);
-            let cur_params = std::mem::take(&mut cursor.cur_bb_params);
-            completed.push(Block {
-                id: cursor.cur_bb_id,
-                hint: BlockHint::Normal,
-                params: cur_params,
-                insts: cur_insts,
-                term: Term::Branch {
-                    cond: matches,
-                    then_bb: hit_bb,
-                    then_args: vec![],
-                    else_bb: next_bb,
-                    else_args: vec![],
-                },
-            });
-            cursor.cur_bb_id = hit_bb;
+            Self::branch_to(cursor, completed, matches, hit_bb, next_bb);
             let hit_ptr = self.emit_data_addr(&mut cursor.insts, label_id);
             let hit_insts = std::mem::take(&mut cursor.insts);
             completed.push(Block {
