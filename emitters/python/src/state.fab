@@ -49,34 +49,246 @@ fn is_signed_int_text(string raw) → bool {
     return seen_digit ≻ 0
 }
 
+fn normalize_int_text(string raw) → string {
+    if raw.length() ≡ 0 then return "0"
+
+    mut string sign ← ""
+    mut int start ← 0
+
+    if raw[0] ≡ "+" then start ← 1
+    elif raw[0] ≡ "-" {
+        sign ← "-"
+        start ← 1
+    }
+
+    mut int pos ← start
+
+    for range start ‥ raw.length() let i {
+        if raw[i] ≢ "0" {
+            pos ← i
+            break
+        }
+
+        pos ← raw.length()
+    }
+
+    if pos ≽ raw.length() then return "0"
+
+    return sign + raw[pos ‥ raw.length()]
+}
+
+fn hex_digit_value(string ch) → int {
+    let string lower ← "0123456789abcdef"
+    let string upper ← "0123456789ABCDEF"
+
+    for range 0 ‥ 16 let i {
+        if (lower[i] ↦ string) ≡ ch or (upper[i] ↦ string) ≡ ch then return i
+    }
+
+    return -1
+}
+
+fn hex_fixed(int value, int width) → string {
+    let string digits ← "0123456789abcdef"
+    mut list<string> rev ← []
+    mut int n ← value
+
+    for range 0 ‥ width let ? {
+        let int d ← n % 16
+        rev.append(digits[d] ↦ string)
+        n ← n / 16
+    }
+
+    mut list<string> out ← []
+
+    for reverse 0 ‥ width let i {
+        out.append(rev[i])
+    }
+
+    return out.join("")
+}
+
+fn ascii_control_escape(int code) → string {
+    if code ≡ 9 then return "\\t"
+
+    if code ≡ 10 then return "\\n"
+
+    if code ≡ 13 then return "\\r"
+
+    return "\\x" + hex_fixed(code, 2)
+}
+
+fn escape_codepoint(int cp) → string {
+    if cp ≡ 9 then return "\\t"
+
+    if cp ≡ 10 then return "\\n"
+
+    if cp ≡ 13 then return "\\r"
+
+    if cp ≡ 34 then return "\\\""
+
+    if cp ≡ 92 then return "\\\\"
+
+    if cp ≺ 32 or cp ≡ 127 then return "\\x" + hex_fixed(cp, 2)
+
+    if cp ≺ 127 then return printable_ascii(cp)
+
+    if cp ≼ 65535 then return "\\u" + hex_fixed(cp, 4)
+
+    return "\\U" + hex_fixed(cp, 8)
+}
+
+fn ascii_byte_of(string ch) → int {
+    let ref list<b8> raw_bytes ← ch.bytes()
+
+    if raw_bytes.length() ≢ 1 then return -1
+
+    return raw_bytes[0] ↦ int
+}
+
+fn try_decode_unicode_escape(list<string> cs, int brace_index) → list<int> {
+    if brace_index ≽ cs.length() or cs[brace_index] ≢ "{" then return []
+
+    mut int value ← 0
+    mut int digits ← 0
+    mut int pos ← brace_index + 1
+
+    for ∞ {
+        if pos ≽ cs.length() then return []
+
+        let string ch ← cs[pos]
+
+        if ch ≡ "}" then break
+
+        let int d ← hex_digit_value(ch)
+
+        if d ≺ 0 or digits ≽ 6 then return []
+
+        value ← value * 16 + d
+        digits ← digits + 1
+        pos ← pos + 1
+    }
+
+    if digits ≡ 0 or value ≻ 1114111 or (value ≽ 55296 and value ≼ 57343) then return []
+
+    return [value, pos]
+}
+
+fn printable_ascii(int cp) → string {
+    let string table ← « !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~»
+    return table[cp - 32] ↦ string
+}
+
+fn is_passthrough_escape(string ch) → bool {
+    return ch ≡ "'" or ch ≡ "»" or ch ≡ "`" or ch ≡ "§"
+}
+
 @ public
 fn literal(string raw) → string ⇥ string {
-    mut list<string> chars ← []
-    mut bool escaped ← false
+    mut list<string> cs ← []
 
     for from raw let c {
-        let _ ch ← c ↦ string
+        cs.append(c ↦ string)
+    }
 
-        if escaped {
-            if ch ≡ "n" then chars.append("\n")
-            elif ch ≡ "r" then chars.append("\r")
-            elif ch ≡ "t" then chars.append("\t")
-            elif ["\\", «"», "§"].contains(c) then chars.append(ch)
+    mut list<string> out ← []
+    mut int i ← 0
+    let int total ← cs.length()
+
+    for ∞ {
+        if i ≽ total then break
+
+        let string ch ← cs[i]
+
+        if ch ≡ "\\" {
+            if i + 1 ≽ total then throw "incomplete string escape"
+
+            let string next ← cs[i + 1]
+
+            if next ≡ "n" {
+                out.append("\\n")
+                i ← i + 2
+            }
+            elif next ≡ "r" {
+                out.append("\\r")
+                i ← i + 2
+            }
+            elif next ≡ "t" {
+                out.append("\\t")
+                i ← i + 2
+            }
+            elif next ≡ "0" {
+                out.append("\\x00")
+                i ← i + 2
+            }
+            elif next ≡ "\\" {
+                out.append("\\\\")
+                i ← i + 2
+            }
+            elif next ≡ «"» {
+                out.append("\\\"")
+                i ← i + 2
+            }
+            elif is_passthrough_escape(next) {
+                out.append(next)
+                i ← i + 2
+            }
+            elif next ≡ "u" {
+                let list<int> decoded ← try_decode_unicode_escape(cs, i + 2)
+
+                if decoded.length() ≡ 2 {
+                    let int cp ← decoded[0]
+
+                    if cp ≽ 32 and cp ≺ 127 and cp ≢ 34 and cp ≢ 92 {
+                        out.append(printable_ascii(cp))
+                    }
+                    else {
+                        out.append(escape_codepoint(cp))
+                    }
+
+                    i ← decoded[1] + 1
+                }
+                else {
+                    out.append("\\\\u")
+                    i ← i + 2
+                }
+            }
             else {
-                throw "unsupported string escape"
+                let int code ← ascii_byte_of(next)
+
+                if code ≽ 0 and (code ≺ 32 or code ≡ 127) {
+                    out.append("\\\\" + ascii_control_escape(code))
+                }
+                else {
+                    out.append("\\\\" + next)
+                }
+
+                i ← i + 2
+            }
+        }
+        elif ch ≡ "\u{21B5}" {
+            out.append("\\n")
+            i ← i + 1
+        }
+        elif ch ≡ «"» {
+            out.append("\\\"")
+            i ← i + 1
+        }
+        else {
+            let int code ← ascii_byte_of(ch)
+
+            if code ≽ 0 and (code ≺ 32 or code ≡ 127) {
+                out.append(ascii_control_escape(code))
+            }
+            else {
+                out.append(ch)
             }
 
-            escaped ← false
-        }
-        elif ch ≡ "\\" then escaped ← true
-        else {
-            chars.append(ch)
+            i ← i + 1
         }
     }
 
-    if escaped then throw "incomplete string escape"
-
-    return protocol.json_escape(chars.join(""))
+    return «"§"»(out.join(""))
 }
 
 @ public
@@ -174,6 +386,10 @@ class Emitter {
 
         if self.tag(ty) ≡ "set" and ks.length() ≡ 2 then return "set"
 
+        if ["queue", "stack"].contains(self.tag(ty)) and ks.length() ≡ 2 then return self.tag(ty)
+
+        if ["bounded-queue", "bounded-stack", "range"].contains(self.tag(ty)) and ks.length() ≡ 3 then return self.tag(ty)
+
         if self.tag(ty) ≡ "applied" and ks.length() ≽ 3 {
             let _ base ← self.type_node(ks[1])
 
@@ -199,7 +415,7 @@ class Emitter {
         if self.tag(ty) ≡ "sized-numeric" and ks.length() ≡ 3 {
             let _ width ← self.atom(ks[2])
 
-            if self.atom(ks[1]) ≡ "float" and ["f32", "f64"].contains(width) then return width
+            if self.atom(ks[1]) ≡ "float" and ["f16", "bf16", "f32", "f64"].contains(width) then return width
 
             if self.atom(ks[1]) ≡ "int" and ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return "int"
 
@@ -339,7 +555,7 @@ class Emitter {
 
             if ¬ is_signed_int_text(lo) or ¬ is_signed_int_text(hi) then throw "invalid ranged integer bound"
 
-            return "_store_ranged(§, §, §, §, §, §)"(expression, literal(width), literal(policy), lo, hi, literal(context))
+            return "_store_ranged(§, §, §, §, §, §)"(expression, literal(width), literal(policy), normalize_int_text(lo), normalize_int_text(hi), literal(context))
         }
 
         if ¬ ["sized-numeric", "modular-word", "saturating-word"].contains(tag) then throw "unsupported numeric destination"
@@ -387,7 +603,7 @@ class Emitter {
         if tag ≡ "sized-numeric" and fields.length() ≡ 3 {
             let _ width ← self.atom(fields[2])
 
-            if ["f32", "f64", "d64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return width
+            if ["f16", "bf16", "f32", "f64", "d64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return width
 
             if self.atom(fields[1]) ≡ "int" and ["signed-bits", "unsigned-bits"].contains(self.tag(fields[2])) then return self.word_width(fields[2])
         }
@@ -422,6 +638,11 @@ class Emitter {
 
         if ["struct", "record", "enum"].contains(tag) then return tag
 
+        if ["vector", "matrix"].contains(tag) and fields.length() ≡ 3 {
+            let _ ? ← self.element_kind(fields[1])
+            return tag
+        }
+
         throw "unsupported tensor element"
     }
 
@@ -442,7 +663,7 @@ class Emitter {
         let _ tuple_node ← indices[index + 1]
         let _ dims ← self.kids(tuple_node)
 
-        if self.tag(tuple_node) ≢ "tuple" or dims.length() ≺ 2 then throw "unsupported shape"
+        if self.tag(tuple_node) ≢ "tuple" or dims.length() ≺ 1 then throw "unsupported shape"
 
         mut list<string> values ← []
 

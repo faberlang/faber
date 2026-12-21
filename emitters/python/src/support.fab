@@ -434,9 +434,10 @@ fn prelude() → string {
                         return value._materialize()
                     if not context:
                         raise _Failure('integer conversion out of range', 65, 'ERR017')
+                    rendered = context.replace(' was inferred from ', f' was inferred as `trapping<{width}, {lo}‥{hi + 1}>` from ', 1)
                     top_s, top_c = value.terms[-1]
                     display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
-                    _trap(f'{display} does not fit in `trapping<{width}, {lo}‥{hi + 1}>`{context} (integer overflow)')
+                    _trap(f'{display} does not fit in `trapping<{width}, {lo}‥{hi + 1}>`{rendered} (integer overflow)')
             if lo <= value <= hi:
                 return value
             if policy == 'saturating':
@@ -446,7 +447,8 @@ fn prelude() → string {
                 return lo + ((value - lo) % span)
             if not context:
                 raise _Failure('integer conversion out of range', 65, 'ERR017')
-            _trap(f'{value} does not fit in `trapping<{width}, {lo}‥{hi + 1}>`{context} (integer overflow)')
+            rendered = context.replace(' was inferred from ', f' was inferred as `trapping<{width}, {lo}‥{hi + 1}>` from ', 1)
+            _trap(f'{value} does not fit in `trapping<{width}, {lo}‥{hi + 1}>`{rendered} (integer overflow)')
 
         def _walk(begin, end, step, inclusive, implied, descending):
             if step <= 0:
@@ -943,7 +945,7 @@ fn prelude() → string {
             if value is None:
                 return words[2]
             if isinstance(value, float):
-                return _float_text(value, isinstance(value, _F32))
+                return _float_text(value, isinstance(value, (_F32, _F16, _BF16)))
             if isinstance(value, Decimal):
                 return _decimal_text(value)
             if isinstance(value, _Object):

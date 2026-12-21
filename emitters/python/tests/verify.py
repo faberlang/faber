@@ -448,8 +448,65 @@ assert _bf16_to_bits(2.0 ** -133) == 0x0001
 assert _bf16_to_bits(1e39) == 0x7f80
 assert _bf16_to_bits(-1e39) == 0xff80
 assert _bits_to_bf16(0x3f80) == 1.0 and -_bf16(1.5) == -1.5
+
+# Wave 8: rank-0 _expand, _F16/_BF16 _show formatting, and _store_ranged parity
+_show, _f32 = m["_show"], m["_f32"]
+words = ("true", "false", "none", "tuple")
+assert _expand({}, [], "f32") == [_f32(0.0)]
+assert _show(_f16(0.1), words) == "0.099975586"
+assert _show(_f16(1.5), words) == "1.5"
+assert _show(_f16(0.0), words) == "0.0"
+assert _show(_f16(65504.0), words) == "65504.0"
+assert _show(_f16(1.0 / 3.0), words) == "0.33325195"
+assert _show(_f16(-0.0), words) == "-0.0"
+assert _show(_bf16(0.1), words) == "0.100097656"
+assert _show(_bf16(1.5), words) == "1.5"
+assert _show(_bf16(1.0 / 3.0), words) == "0.33398438"
+
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store_ranged(3, "i32", "trapping", -2, 2, " (declaration of `boom`) was inferred from `int`")
+    raise AssertionError("expected inferred trapping ranged-int trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: 3 does not fit in `trapping<i32, -2‥3>` (declaration of `boom`) was inferred as `trapping<i32, -2‥3>` from `int` (integer overflow)\n", buf.getvalue()
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store_ranged(_shift(1, 2000, True), "u64", "trapping", 0, u64_max, " (declaration of `w`) was inferred from `inf`")
+    raise AssertionError("expected inferred shifted trapping ranged-int trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert "does not fit in `trapping<u64, 0‥18446744073709551616>` (declaration of `w`) was inferred as `trapping<u64, 0‥18446744073709551616>` from `inf` (integer overflow)" in buf.getvalue(), buf.getvalue()
 '''
     run("python3", "-c", wave7_check, scalar_script)
+
+    assert execute("escapes", r'''
+main {
+    let ascii a ← 'a\n\'\\'
+    let ascii b ← 'tab\there'
+    let ascii c ← '\u{1B}'
+    let ascii d ← '\u{0}\u{7f}'
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d.length())
+    console.out ⇇ "§\n"("100%s %d %n")
+    console.out ⇇ "§\n"("what??!")
+    console.out ⇇ "§\n"("??/ ??( ??)")
+    console.out ⇇ "§\n"("héab")
+    console.out ⇇ "§\n"("ça\u{41}")
+    console.out ⇇ "§\n"("\u{e9}\u{1f600}")
+    console.out ⇇ "§\n"("\\u{41")
+    console.out ⇇ "§\n"("\\q")
+    let map<string, string> m ← { "a↵b": "x↵y" }
+    console.out ⇇ "§\n"(m["a↵b"])
+}
+''') == (
+        "a\n'\\\ntab\there\n\x1b\n2\n100%s %d %n\nwhat??!\n??/ ??( ??)\nhéab\nçaA\né😀\n\\u{41\n\\q\nx\ny\n".encode(),
+        b"",
+    )
 
     # Probe dispatch without assuming the compiler has released this target.
     caps["target"] = "pyprobe"
