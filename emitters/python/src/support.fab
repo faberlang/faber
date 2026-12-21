@@ -223,7 +223,15 @@ fn prelude() → string {
         def _shift(value, count, left):
             if count < 0:
                 _trap('negative shift count')
-            return value << count if left else value >> count
+            if not value:
+                return 0
+            if left:
+                if count > 1024:
+                    return (1 if value > 0 else -1) << 1024
+                return value << count
+            if count > value.bit_length():
+                return -1 if value < 0 else 0
+            return value >> count
 
         def _index(items, i):
             if not 0 <= i < len(items):
