@@ -1902,70 +1902,6 @@ impl FnLowerer<'_> {
         Ok(())
     }
 
-    /// Lower `MirIntrinsic::ChannelOpen` (`ad 'route'`).
-    pub(crate) fn lower_channel_open(
-        &mut self,
-        destination: &Option<MirPlace>,
-        args: &[MirOperand],
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
-        let [route_op] = args else {
-            return Err(refuse("runtime-call-channel", &self.name));
-        };
-        let LoweredValue::Handle {
-            ptr: route_ptr,
-            kind: HandleKind::Text,
-        } = self.lower_typed_operand(
-            route_op,
-            cursor,
-            completed,
-            Some(&ValueRepr::Handle(HandleKind::Text)),
-        )?
-        else {
-            return Err(refuse("runtime-call-channel", &self.name));
-        };
-        let import = self.imports.channel_open();
-        let handle = self.call_rt_import_val(&mut cursor.insts, import, &[route_ptr], Ty::Ptr);
-        if let Some(dst_place) = destination {
-            let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
-            self.write_resolved_place(
-                dst,
-                LoweredValue::Handle {
-                    ptr: handle,
-                    kind: HandleKind::Channel,
-                },
-                cursor,
-                completed,
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Lower `MirIntrinsic::ChannelSetOpener`.
-    pub(crate) fn lower_channel_set_opener(
-        &mut self,
-        args: &[MirOperand],
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
-        let [channel_op, payload_op] = args else {
-            return Err(refuse("runtime-call-channel", &self.name));
-        };
-        let LoweredValue::Handle {
-            ptr: channel_ptr,
-            kind: HandleKind::Channel,
-        } = self.lower_typed_operand(channel_op, cursor, completed, None)?
-        else {
-            return Err(refuse("runtime-call-channel", &self.name));
-        };
-        let payload = self.lower_typed_operand(payload_op, cursor, completed, None)?;
-        let value_ptr = self.box_to_value(payload, &mut cursor.insts)?;
-        let import = self.imports.channel_set_opener();
-        self.call_rt_import_void(&mut cursor.insts, import, &[channel_ptr, value_ptr]);
-        Ok(())
-    }
-
     /// Lower `MirIntrinsic::Channel(op)` (currently `ReleaseStorage`).
     pub(crate) fn lower_channel_op(
         &mut self,
@@ -2097,111 +2033,19 @@ impl FnLowerer<'_> {
             return Ok(false);
         }
 
-        // 1. `Handle(Channel)` materialization (`channel ↦ void | string | value`).
+        // 1. `Handle(Channel)` materialization (`channel ↦ void | string | value | scalar`).
         if matches!(src_repr, ValueRepr::Handle(HandleKind::Channel))
             && !matches!(dst_repr, ValueRepr::Handle(HandleKind::Channel))
             && conv.recovery.is_none()
         {
-            let LoweredValue::Handle {
-                ptr: channel_ptr,
-                kind: HandleKind::Channel,
-            } = self.lower_typed_operand(arg, cursor, completed, Some(&src_repr))?
-            else {
-                return Err(refuse("runtime-call-convert", &self.name));
-            };
-            let result = match dst_repr {
-                ValueRepr::Void => {
-                    let imp = self.imports.channel_materialize_value();
-                    self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::Ptr);
-                    LoweredValue::Void
-                }
-                ValueRepr::Handle(HandleKind::Text) => {
-                    let imp = self.imports.channel_materialize_text();
-                    let ptr =
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::Ptr);
-                    LoweredValue::Handle {
-                        ptr,
-                        kind: HandleKind::Text,
-                    }
-                }
-                ValueRepr::Handle(HandleKind::Value) => {
-                    let imp = self.imports.channel_materialize_value();
-                    let ptr =
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[channel_ptr], Ty::Ptr);
-                    LoweredValue::Handle {
-                        ptr,
-                        kind: HandleKind::Value,
-                    }
-                }
-                ValueRepr::Scalar(info) => {
-                    let mat = self.imports.channel_materialize_value();
-                    let val_ptr =
-                        self.call_rt_import_val(&mut cursor.insts, mat, &[channel_ptr], Ty::Ptr);
-                    match info.policy {
-                        ScalarPolicy::Bool => {
-                            let fb = self.emit_const(&mut cursor.insts, Constant::I8(0));
-                            let get = self.imports.value_get_i1_or();
-                            let v = self.call_rt_import_val(
-                                &mut cursor.insts,
-                                get,
-                                &[val_ptr, fb],
-                                Ty::I8,
-                            );
-                            LoweredValue::Scalar(v, info)
-                        }
-                        ScalarPolicy::Float => {
-                            let fb = self.emit_const(&mut cursor.insts, Constant::F64(0.0));
-                            let get = self.imports.value_get_f64_or();
-                            let v64 = self.call_rt_import_val(
-                                &mut cursor.insts,
-                                get,
-                                &[val_ptr, fb],
-                                Ty::F64,
-                            );
-                            let f64_info = ScalarInfo {
-                                ty: Ty::F64,
-                                policy: ScalarPolicy::Float,
-                                bit_width: 64,
-                            };
-                            let v =
-                                self.finish_scalar_to_dst(cursor, completed, v64, f64_info, info);
-                            LoweredValue::Scalar(v, info)
-                        }
-                        _ => {
-                            if info.ty == Ty::I128 || (info.is_unsigned() && info.bit_width >= 64) {
-                                return Err(refuse("runtime-call-convert", &self.name));
-                            }
-                            let fb = self.emit_const(&mut cursor.insts, Constant::I64(0));
-                            let get = self.imports.value_get_i64_or();
-                            let v64 = self.call_rt_import_val(
-                                &mut cursor.insts,
-                                get,
-                                &[val_ptr, fb],
-                                Ty::I64,
-                            );
-                            let i64_info = ScalarInfo {
-                                ty: Ty::I64,
-                                policy: ScalarPolicy::TrappingSigned,
-                                bit_width: 64,
-                            };
-                            let v = self.finish_scalar_to_dst_with_store(
-                                cursor,
-                                completed,
-                                v64,
-                                i64_info,
-                                info,
-                                crate::ScalarOverflowTrap::ConversionOutOfRange,
-                            );
-                            LoweredValue::Scalar(v, info)
-                        }
-                    }
-                }
-                _ => return Err(refuse("runtime-call-convert", &self.name)),
-            };
-            if let Some(dst_place) = destination {
-                let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
-                self.write_resolved_place(dst, result, cursor, completed)?;
-            }
+            self.lower_channel_materialize(
+                destination,
+                arg,
+                &src_repr,
+                &dst_repr,
+                cursor,
+                completed,
+            )?;
             return Ok(true);
         }
 
@@ -2231,6 +2075,9 @@ impl FnLowerer<'_> {
             if let Some(dst_place) = destination {
                 let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
                 self.write_resolved_place(dst, val, cursor, completed)?;
+                if matches!(dst_repr, ValueRepr::Handle(HandleKind::Channel)) {
+                    self.propagate_channel_handler_copy(dst_place, arg);
+                }
             }
             return Ok(true);
         }

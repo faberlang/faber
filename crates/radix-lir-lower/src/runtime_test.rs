@@ -113,6 +113,12 @@ impl RuntimeHost for ConsoleTrapHost {
                 output.push(Self::read_len_prefixed_utf8(mem, text));
                 Ok(Some(Scalar::Ptr(0)))
             }
+            radix_abi::SYMBOL_SERMO_FAILED => Ok(Some(Scalar::I8(0))),
+            radix_abi::SYMBOL_SERMO_FAULT_MESSAGE => {
+                let ptr = mem.alloc_bytes(8, 8);
+                mem.write(ptr, &0i64.to_le_bytes()).unwrap();
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
             radix_abi::SYMBOL_TEXT_I64
             | radix_abi::SYMBOL_TEXT_F64
             | radix_abi::SYMBOL_TEXT_I1
@@ -469,8 +475,9 @@ fn static_data_dedup_escapes_and_console_parity() {
         let lir =
             lower_program_with_config(&validated, LowerConfig { thread_arena }).expect("LIR lower");
 
-        // Three distinct original literals plus the two shared routes; § has no literal part.
-        assert_eq!(lir.data.len(), 3 + 2);
+        // Three distinct original literals, the two shared routes, plus their two
+        // route-unavailable trap messages; § has no literal part.
+        assert_eq!(lir.data.len(), 3 + 2 + 2);
         assert!(lir.data.iter().all(|d| d.readonly));
         // All imports must be neutral `__faber_rt_v1_*` symbols.
         assert!(

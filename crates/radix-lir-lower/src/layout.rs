@@ -38,35 +38,37 @@ use radix_abi::{
     SYMBOL_PROVIDER_CALL_I1_OR, SYMBOL_PROVIDER_CALL_I64_OR, SYMBOL_PROVIDER_CALL_TEXT_OR,
     SYMBOL_READ_ALL, SYMBOL_REGEX_FIND, SYMBOL_REGEX_FIND_ALL, SYMBOL_REGEX_FROM_TEXT,
     SYMBOL_REGEX_GET_TEXT, SYMBOL_REGEX_LITERAL_1_PTR_TO_PTR, SYMBOL_REGEX_MATCHES,
-    SYMBOL_REGEX_REPLACE, SYMBOL_REGEX_REPLACE_EACH, SYMBOL_REGEX_SPLIT,
-    SYMBOL_SERMO_MATERIALIZE_TEXT, SYMBOL_SERMO_MATERIALIZE_VALOR, SYMBOL_SERMO_OPEN,
-    SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_SET_OPENER, SYMBOL_SERMO_TEXT, SYMBOL_SET_ADD,
-    SYMBOL_SET_ALGEBRA, SYMBOL_SET_CONTAINS, SYMBOL_SET_DELETE, SYMBOL_SET_DISPLAY_TOKENS,
-    SYMBOL_SET_DUPLICATE, SYMBOL_SET_NEW, SYMBOL_SET_SUBSET, SYMBOL_TEXT_BITS,
-    SYMBOL_TEXT_BYTE_LEN, SYMBOL_TEXT_BYTES_LIST, SYMBOL_TEXT_CMP, SYMBOL_TEXT_CONCAT,
-    SYMBOL_TEXT_CONTAINS, SYMBOL_TEXT_DEBUG, SYMBOL_TEXT_DUPLICATE, SYMBOL_TEXT_ENDS_WITH,
-    SYMBOL_TEXT_EQ, SYMBOL_TEXT_ESCAPE, SYMBOL_TEXT_F32, SYMBOL_TEXT_F64, SYMBOL_TEXT_FIND,
-    SYMBOL_TEXT_FROM_ASCII, SYMBOL_TEXT_FROM_BYTES, SYMBOL_TEXT_I1, SYMBOL_TEXT_I64,
-    SYMBOL_TEXT_INDEX, SYMBOL_TEXT_INDEX_OPT, SYMBOL_TEXT_IS_EMPTY, SYMBOL_TEXT_JOIN_LIST,
-    SYMBOL_TEXT_LENGTH, SYMBOL_TEXT_LOWERCASE, SYMBOL_TEXT_NE, SYMBOL_TEXT_NONE,
-    SYMBOL_TEXT_PARSE_F64_STATUS, SYMBOL_TEXT_PARSE_I64_STATUS, SYMBOL_TEXT_PARSE_U64_STATUS,
-    SYMBOL_TEXT_REPLACE, SYMBOL_TEXT_SLICE, SYMBOL_TEXT_SLICE_BYTES, SYMBOL_TEXT_SLICE_FROM,
-    SYMBOL_TEXT_SPLIT, SYMBOL_TEXT_STARTS_WITH, SYMBOL_TEXT_TRIM, SYMBOL_TEXT_TUPLE_PREFIX,
-    SYMBOL_TEXT_UPPERCASE, SYMBOL_TEXT_WIDE, SYMBOL_TRAP, SYMBOL_TRAP_CONVERSION_STATUS,
-    SYMBOL_TRAP_FLOAT_STORE, SYMBOL_TRAP_STORE, SYMBOL_TRAP_STORE_WIDE, SYMBOL_VALOR_ARRAY,
-    SYMBOL_VALOR_ASCII, SYMBOL_VALOR_DISPLAY, SYMBOL_VALOR_F64, SYMBOL_VALOR_GET_F64_OR,
-    SYMBOL_VALOR_GET_I1_OR, SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR,
-    SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_I1, SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP,
-    SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_OCTETI, SYMBOL_VALOR_TEXT, SYMBOL_WIDE_BITS_BINOP,
-    SYMBOL_WIDE_BITS_NOT, SYMBOL_WIDE_BITS_SHIFT, SYMBOL_WIDE_HI, SYMBOL_WIDE_LIMBS_BINOP,
-    SYMBOL_WIDE_LIMBS_CMP, SYMBOL_WIDE_LIMBS_CMP_FLOAT, SYMBOL_WIDE_LIMBS_FORMAT,
-    SYMBOL_WIDE_LIMBS_FROM_DEC, SYMBOL_WIDE_LIMBS_FROM_FLOAT, SYMBOL_WIDE_LIMBS_FROM_I64,
-    SYMBOL_WIDE_LIMBS_FROM_I128, SYMBOL_WIDE_LIMBS_FROM_U64, SYMBOL_WIDE_LIMBS_PARSE,
-    SYMBOL_WIDE_LIMBS_REINTERPRET, SYMBOL_WIDE_LIMBS_STORE, SYMBOL_WIDE_LIMBS_TEXT,
-    SYMBOL_WIDE_LIMBS_TO_FLOAT, SYMBOL_WIDE_LIMBS_TO_NARROW_STORE, SYMBOL_WIDE_LIMBS_UNOP,
-    VALUE_KIND_F32, VALUE_KIND_F64, VALUE_KIND_I1, VALUE_KIND_I8, VALUE_KIND_I16, VALUE_KIND_I32,
-    VALUE_KIND_I64, VALUE_KIND_PTR, VALUE_KIND_TEXT, VALUE_KIND_U8, VALUE_KIND_U16, VALUE_KIND_U32,
-    VALUE_KIND_U64, VALUE_KIND_VALOR,
+    SYMBOL_REGEX_REPLACE, SYMBOL_REGEX_REPLACE_EACH, SYMBOL_REGEX_SPLIT, SYMBOL_SERMO_FAILED,
+    SYMBOL_SERMO_FAULT_MESSAGE, SYMBOL_SERMO_FAULT_RECORD, SYMBOL_SERMO_INTEGER_STATUS,
+    SYMBOL_SERMO_MATERIALIZE_INTEGER, SYMBOL_SERMO_MATERIALIZE_TEXT,
+    SYMBOL_SERMO_MATERIALIZE_VALOR, SYMBOL_SERMO_OPEN, SYMBOL_SERMO_OPEN_HANDLER,
+    SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_SET_HANDLER_ERROR, SYMBOL_SERMO_SET_HANDLER_REPLY,
+    SYMBOL_SERMO_SET_OPENER, SYMBOL_SERMO_TEXT, SYMBOL_SET_ADD, SYMBOL_SET_ALGEBRA,
+    SYMBOL_SET_CONTAINS, SYMBOL_SET_DELETE, SYMBOL_SET_DISPLAY_TOKENS, SYMBOL_SET_DUPLICATE,
+    SYMBOL_SET_NEW, SYMBOL_SET_SUBSET, SYMBOL_TEXT_BITS, SYMBOL_TEXT_BYTE_LEN,
+    SYMBOL_TEXT_BYTES_LIST, SYMBOL_TEXT_CMP, SYMBOL_TEXT_CONCAT, SYMBOL_TEXT_CONTAINS,
+    SYMBOL_TEXT_DEBUG, SYMBOL_TEXT_DUPLICATE, SYMBOL_TEXT_ENDS_WITH, SYMBOL_TEXT_EQ,
+    SYMBOL_TEXT_ESCAPE, SYMBOL_TEXT_F32, SYMBOL_TEXT_F64, SYMBOL_TEXT_FIND, SYMBOL_TEXT_FROM_ASCII,
+    SYMBOL_TEXT_FROM_BYTES, SYMBOL_TEXT_I1, SYMBOL_TEXT_I64, SYMBOL_TEXT_INDEX,
+    SYMBOL_TEXT_INDEX_OPT, SYMBOL_TEXT_IS_EMPTY, SYMBOL_TEXT_JOIN_LIST, SYMBOL_TEXT_LENGTH,
+    SYMBOL_TEXT_LOWERCASE, SYMBOL_TEXT_NE, SYMBOL_TEXT_NONE, SYMBOL_TEXT_PARSE_F64_STATUS,
+    SYMBOL_TEXT_PARSE_I64_STATUS, SYMBOL_TEXT_PARSE_U64_STATUS, SYMBOL_TEXT_REPLACE,
+    SYMBOL_TEXT_SLICE, SYMBOL_TEXT_SLICE_BYTES, SYMBOL_TEXT_SLICE_FROM, SYMBOL_TEXT_SPLIT,
+    SYMBOL_TEXT_STARTS_WITH, SYMBOL_TEXT_TRIM, SYMBOL_TEXT_TUPLE_PREFIX, SYMBOL_TEXT_UPPERCASE,
+    SYMBOL_TEXT_WIDE, SYMBOL_TRAP, SYMBOL_TRAP_CONVERSION_STATUS, SYMBOL_TRAP_FLOAT_STORE,
+    SYMBOL_TRAP_STORE, SYMBOL_TRAP_STORE_WIDE, SYMBOL_VALOR_ARRAY, SYMBOL_VALOR_ASCII,
+    SYMBOL_VALOR_DISPLAY, SYMBOL_VALOR_F64, SYMBOL_VALOR_GET_F64_OR, SYMBOL_VALOR_GET_I1_OR,
+    SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_I1,
+    SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP, SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_OCTETI,
+    SYMBOL_VALOR_TEXT, SYMBOL_WIDE_BITS_BINOP, SYMBOL_WIDE_BITS_NOT, SYMBOL_WIDE_BITS_SHIFT,
+    SYMBOL_WIDE_HI, SYMBOL_WIDE_LIMBS_BINOP, SYMBOL_WIDE_LIMBS_CMP, SYMBOL_WIDE_LIMBS_CMP_FLOAT,
+    SYMBOL_WIDE_LIMBS_FORMAT, SYMBOL_WIDE_LIMBS_FROM_DEC, SYMBOL_WIDE_LIMBS_FROM_FLOAT,
+    SYMBOL_WIDE_LIMBS_FROM_I64, SYMBOL_WIDE_LIMBS_FROM_I128, SYMBOL_WIDE_LIMBS_FROM_U64,
+    SYMBOL_WIDE_LIMBS_PARSE, SYMBOL_WIDE_LIMBS_REINTERPRET, SYMBOL_WIDE_LIMBS_STORE,
+    SYMBOL_WIDE_LIMBS_TEXT, SYMBOL_WIDE_LIMBS_TO_FLOAT, SYMBOL_WIDE_LIMBS_TO_NARROW_STORE,
+    SYMBOL_WIDE_LIMBS_UNOP, VALUE_KIND_F32, VALUE_KIND_F64, VALUE_KIND_I1, VALUE_KIND_I8,
+    VALUE_KIND_I16, VALUE_KIND_I32, VALUE_KIND_I64, VALUE_KIND_PTR, VALUE_KIND_TEXT, VALUE_KIND_U8,
+    VALUE_KIND_U16, VALUE_KIND_U32, VALUE_KIND_U64, VALUE_KIND_VALOR,
 };
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
@@ -75,10 +77,7 @@ use radix_mir::generic::{
     ExistingTypeIndex, MirGenericBindings, MirShapeBindings,
     instantiate_existing_generic_type_with_index,
 };
-use radix_mir::{
-    MirIntrinsic, MirProgram, MirStatementKind, MirStructLayout, MirType, MirValidationContext,
-    resolve_struct_layout,
-};
+use radix_mir::{MirStructLayout, MirType, MirValidationContext, resolve_struct_layout};
 use radix_types::{AppliedArg, IndexExpr, NumericWidth, Primitive, Type, TypeId};
 use std::collections::{HashMap, HashSet};
 
@@ -658,8 +657,28 @@ impl ImportTable {
         self.intern(SYMBOL_SERMO_OPEN, vec![Ty::Ptr], vec![Ty::Ptr])
     }
 
+    pub(crate) fn channel_open_handler(&mut self) -> ImportId {
+        self.intern(SYMBOL_SERMO_OPEN_HANDLER, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
     pub(crate) fn channel_set_opener(&mut self) -> ImportId {
         self.intern(SYMBOL_SERMO_SET_OPENER, vec![Ty::Ptr, Ty::Ptr], vec![])
+    }
+
+    pub(crate) fn channel_set_handler_reply(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_SERMO_SET_HANDLER_REPLY,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![],
+        )
+    }
+
+    pub(crate) fn channel_set_handler_error(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_SERMO_SET_HANDLER_ERROR,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![],
+        )
     }
 
     pub(crate) fn channel_materialize_text(&mut self) -> ImportId {
@@ -668,6 +687,30 @@ impl ImportTable {
 
     pub(crate) fn channel_materialize_value(&mut self) -> ImportId {
         self.intern(SYMBOL_SERMO_MATERIALIZE_VALOR, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn channel_materialize_integer(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_SERMO_MATERIALIZE_INTEGER,
+            vec![Ty::Ptr, Ty::I64, Ty::I64, Ty::I64],
+            vec![Ty::I64],
+        )
+    }
+
+    pub(crate) fn channel_integer_status(&mut self) -> ImportId {
+        self.intern(SYMBOL_SERMO_INTEGER_STATUS, vec![Ty::Ptr], vec![Ty::I32])
+    }
+
+    pub(crate) fn channel_failed(&mut self) -> ImportId {
+        self.intern(SYMBOL_SERMO_FAILED, vec![Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn channel_fault_record(&mut self) -> ImportId {
+        self.intern(SYMBOL_SERMO_FAULT_RECORD, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn channel_fault_message(&mut self) -> ImportId {
+        self.intern(SYMBOL_SERMO_FAULT_MESSAGE, vec![Ty::Ptr], vec![Ty::Ptr])
     }
 
     pub(crate) fn channel_release_storage(&mut self) -> ImportId {
@@ -1473,27 +1516,6 @@ impl ImportTable {
     pub(crate) fn eligibility_exit(&mut self) -> ImportId {
         self.intern(SYMBOL_ELIGIBILITY_EXIT, vec![], vec![])
     }
-}
-
-/// Collect all peeled `TypeId`s produced by `MirIntrinsic::ChannelOpen` in `program`.
-pub(crate) fn collect_channel_handle_types(
-    program: &MirProgram,
-    ctx: &MirValidationContext<'_>,
-) -> HashSet<TypeId> {
-    let mut handles = HashSet::new();
-    for func in &program.functions {
-        for block in &func.blocks {
-            for stmt in &block.statements {
-                if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind
-                    && matches!(call.intrinsic, MirIntrinsic::ChannelOpen)
-                    && let Some(peeled) = peel_aliases(ctx, call.return_ty.semantic_id())
-                {
-                    handles.insert(peeled);
-                }
-            }
-        }
-    }
-    handles
 }
 
 /// Map a MIR type into a `VALUE_KIND_*` code for runtime map/array creation.
@@ -2707,70 +2729,33 @@ fn classify_runtime_array(
 }
 
 fn scalar_abi_value_kind(info: ScalarInfo) -> Option<u32> {
-    match (info.policy, info.ty, info.bit_width) {
-        (ScalarPolicy::Bool, Ty::I8, _) => Some(VALUE_KIND_I1),
-        (ScalarPolicy::Float, Ty::F32, _) => Some(VALUE_KIND_F32),
-        (ScalarPolicy::Float, Ty::F64, _) => Some(VALUE_KIND_F64),
-        (
-            ScalarPolicy::TrappingSigned
-            | ScalarPolicy::WrappingSigned
-            | ScalarPolicy::SaturatingSigned,
-            Ty::I8,
-            8,
-        ) => Some(VALUE_KIND_I8),
-        (
-            ScalarPolicy::TrappingSigned
-            | ScalarPolicy::WrappingSigned
-            | ScalarPolicy::SaturatingSigned,
-            Ty::I16,
-            16,
-        ) => Some(VALUE_KIND_I16),
-        (
-            ScalarPolicy::TrappingSigned
-            | ScalarPolicy::WrappingSigned
-            | ScalarPolicy::SaturatingSigned,
-            Ty::I32,
-            32,
-        ) => Some(VALUE_KIND_I32),
-        (
-            ScalarPolicy::TrappingSigned
-            | ScalarPolicy::WrappingSigned
-            | ScalarPolicy::SaturatingSigned,
-            Ty::I64,
-            64,
-        ) => Some(VALUE_KIND_I64),
-        (
-            ScalarPolicy::TrappingUnsigned
-            | ScalarPolicy::WrappingUnsigned
-            | ScalarPolicy::SaturatingUnsigned
-            | ScalarPolicy::Bits,
-            Ty::I8,
-            8,
-        ) => Some(VALUE_KIND_U8),
-        (
-            ScalarPolicy::TrappingUnsigned
-            | ScalarPolicy::WrappingUnsigned
-            | ScalarPolicy::SaturatingUnsigned
-            | ScalarPolicy::Bits,
-            Ty::I16,
-            16,
-        ) => Some(VALUE_KIND_U16),
-        (
-            ScalarPolicy::TrappingUnsigned
-            | ScalarPolicy::WrappingUnsigned
-            | ScalarPolicy::SaturatingUnsigned
-            | ScalarPolicy::Bits,
-            Ty::I32,
-            32,
-        ) => Some(VALUE_KIND_U32),
-        (
-            ScalarPolicy::TrappingUnsigned
-            | ScalarPolicy::WrappingUnsigned
-            | ScalarPolicy::SaturatingUnsigned
-            | ScalarPolicy::Bits,
-            Ty::I64,
-            64,
-        ) => Some(VALUE_KIND_U64),
-        _ => None,
+    if info.policy == ScalarPolicy::Bool && info.ty == Ty::I8 {
+        return Some(VALUE_KIND_I1);
     }
+    if info.policy == ScalarPolicy::Float {
+        return match info.ty {
+            Ty::F32 => Some(VALUE_KIND_F32),
+            Ty::F64 => Some(VALUE_KIND_F64),
+            _ => None,
+        };
+    }
+    if info.is_signed_int() {
+        return match (info.ty, info.bit_width) {
+            (Ty::I8, 8) => Some(VALUE_KIND_I8),
+            (Ty::I16, 16) => Some(VALUE_KIND_I16),
+            (Ty::I32, 32) => Some(VALUE_KIND_I32),
+            (Ty::I64, 64) => Some(VALUE_KIND_I64),
+            _ => None,
+        };
+    }
+    if info.is_unsigned() || info.is_raw_bits() {
+        return match (info.ty, info.bit_width) {
+            (Ty::I8, 8) => Some(VALUE_KIND_U8),
+            (Ty::I16, 16) => Some(VALUE_KIND_U16),
+            (Ty::I32, 32) => Some(VALUE_KIND_U32),
+            (Ty::I64, 64) => Some(VALUE_KIND_U64),
+            _ => None,
+        };
+    }
+    None
 }
