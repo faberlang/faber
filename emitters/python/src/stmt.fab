@@ -577,7 +577,7 @@ fn is_int_word_type_node(state.Emitter em, int type_atom) → bool {
     let _ node ← em.type_node(val_atom)
     let _ tag ← em.tag(node)
 
-    if ["modular-word", "saturating-word", "ranged-int"].contains(tag) then return true
+    if ["modular-word", "saturating-word", "ranged-int", "witness-ranged-int"].contains(tag) then return true
 
     return tag ≡ "sized-numeric" and em.type_name(hir.parse_int_atom(em.tree, val_atom)) ≡ "int"
 }
@@ -593,6 +593,8 @@ fn store_value_from(state.Emitter em, int type_atom, int src_expr_node, string v
     if ty ≡ "bf16" then return "_bf16(§)"(value)
 
     if ty ≡ "ranged-int" then return store_ranged_int(em, val_atom, value, context)
+
+    if ty ≡ "witness-ranged-int" then return em.word(val_atom, value, context)
 
     if ty ≡ "ranged-array" then return store_ranged_array(em, val_atom, value, context)
 
@@ -712,11 +714,13 @@ fn store_int(state.Emitter em, int type_atom, string value, string context) → 
 
     if tag ≡ "ranged-int" then return store_ranged_int(em, val_atom, value, context)
 
+    if tag ≡ "witness-ranged-int" then return em.word(val_atom, value, context)
+
     return value
 }
 
 fn supported_binding_type(string ty) → bool {
-    return ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "cursor", "option", "float", "f16", "bf16", "f32", "f64", "d64", "decimal", "param", "array", "bounded-array", "ranged-array", "ranged-int", "witness-ranged-int", "policy-float", "ranged-float", "signed", "unsigned", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "promise", "json", "regex", "match", "instant", "bytes", "none", "never"].contains(ty)
+    return ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "cursor", "option", "void", "float", "f16", "bf16", "f32", "f64", "d64", "decimal", "param", "array", "bounded-array", "ranged-array", "ranged-int", "witness-ranged-int", "policy-float", "ranged-float", "signed", "unsigned", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "promise", "json", "regex", "match", "instant", "bytes", "none", "never"].contains(ty)
 }
 
 fn binding_type_name(state.Emitter em, int type_atom) → string {
@@ -729,7 +733,11 @@ fn binding_type_name(state.Emitter em, int type_atom) → string {
 
     if ["witness-ranged-int", "symbolic-signed", "symbolic-unsigned"].contains(tag) then return "int"
 
-    if ["policy-float", "ranged-float"].contains(tag) then return "float"
+    if ["policy-float", "ranged-float", "symbolic-float"].contains(tag) then return "float"
+
+    if tag ≡ "symbolic-decimal" then return "decimal"
+
+    if tag ≡ "sized-instant" then return "instant"
 
     if ["bits", "symbolic-bits"].contains(tag) then return "bits"
 
@@ -865,6 +873,131 @@ fn try_tensor_dim_exprs(state.Emitter em, int type_atom) → list<string> {
     return try_tensor_dim_exprs_at(em, type_atom, -1)
 }
 
+fn is_signed_int_text(string raw) → bool {
+    if raw.length() ≡ 0 then return false
+
+    mut int start ← 0
+
+    if raw.starts_with("-") or raw.starts_with("+") {
+        if raw.length() ≡ 1 then return false
+
+        start ← 1
+    }
+
+    for range start ‥ raw.length() let i {
+        if ¬ "0123456789".contains(raw[i ‥ i + 1]) then return false
+    }
+
+    return true
+}
+
+fn normalize_signed_int_text(string raw) → string {
+    return when raw.starts_with("+") then raw[1 ‥ raw.length()] else raw
+}
+
+fn dim_index_expr_at(state.Emitter em, list<int> indices, int dim, int site_node, int depth) → string {
+    if depth ≻ 32 or dim ≺ 0 or dim ≽ indices.length() - 1 then return ""
+
+    let _ dnode ← indices[dim + 1]
+    let _ dtag ← em.tag(dnode)
+    let _ dkids ← em.kids(dnode)
+
+    if dtag ≡ "literal" and dkids.length() ≡ 2 {
+        let _ extent ← hir.parse_int_atom(em.tree, dkids[1])
+
+        if extent ≺ 0 then return ""
+
+        return "§"(extent)
+    }
+
+    if dtag ≡ "affine" and dkids.length() ≡ 3 {
+        let _ base ← dim_index_expr_at(em, indices, hir.parse_int_atom(em.tree, dkids[1]), site_node, depth + 1)
+        let _ offset ← em.atom(dkids[2])
+
+        if base ≡ "" or ¬ is_signed_int_text(offset) then return ""
+
+        return "(§ + §)"(base, normalize_signed_int_text(offset))
+    }
+
+    if dtag ≡ "add" and dkids.length() ≡ 3 {
+        let _ lhs ← dim_index_expr_at(em, indices, hir.parse_int_atom(em.tree, dkids[1]), site_node, depth + 1)
+        let _ rhs ← dim_index_expr_at(em, indices, hir.parse_int_atom(em.tree, dkids[2]), site_node, depth + 1)
+
+        if lhs ≡ "" or rhs ≡ "" then return ""
+
+        return "(§ + §)"(lhs, rhs)
+    }
+
+    if dtag ≡ "subtract" and dkids.length() ≡ 3 {
+        let _ lhs ← dim_index_expr_at(em, indices, hir.parse_int_atom(em.tree, dkids[1]), site_node, depth + 1)
+        let _ rhs ← dim_index_expr_at(em, indices, hir.parse_int_atom(em.tree, dkids[2]), site_node, depth + 1)
+
+        if lhs ≡ "" or rhs ≡ "" then return ""
+
+        return "(§ - §)"(lhs, rhs)
+    }
+
+    if dtag ≡ "scale" and dkids.length() ≡ 3 {
+        let _ base ← dim_index_expr_at(em, indices, hir.parse_int_atom(em.tree, dkids[1]), site_node, depth + 1)
+        let _ factor ← hir.parse_int_atom(em.tree, dkids[2])
+
+        if base ≡ "" or factor ≺ 0 then return ""
+
+        return "(§ * §)"(base, factor)
+    }
+
+    if dtag ≡ "divide" and dkids.length() ≡ 3 {
+        let _ num ← dim_index_expr_at(em, indices, hir.parse_int_atom(em.tree, dkids[1]), site_node, depth + 1)
+        let _ divisor ← hir.parse_int_atom(em.tree, dkids[2])
+
+        if num ≡ "" or divisor ≼ 0 then return ""
+
+        return "(§ // §)"(num, divisor)
+    }
+
+    if dtag ≡ "param" and dkids.length() ≡ 2 {
+        let _ pname ← em.atom(dkids[1])
+        let _ skey ← "size:" + pname
+
+        if em.names.has(skey) then return em.names[skey]
+
+        if site_node ≽ 0 {
+            let _ resolved ← resolve_enclosing_size_param(em, site_node, pname)
+
+            if resolved ≢ "" then return resolved
+        }
+
+        return ""
+    }
+
+    if dtag ≡ "runtime" and dkids.length() ≡ 2 {
+        let _ rtag ← em.tag(dkids[1])
+        let _ rkids ← em.kids(dkids[1])
+
+        if rtag ≡ "scalar-binding" and rkids.length() ≡ 2 {
+            let _ def_id ← hir.decode_def_id(em.tree, rkids[1])
+            let _ key ← "§"(def_id)
+
+            if def_id ≺ 0 or ¬ em.names.has(key) then return ""
+
+            let _ name ← em.names[key]
+            return when em.cells.has(name) then name + "[0]" else name
+        }
+
+        if rtag ≡ "tensor-binding-axis" and rkids.length() ≡ 3 {
+            let _ def_id ← hir.decode_def_id(em.tree, rkids[1])
+            let _ axis ← hir.parse_int_atom(em.tree, rkids[2])
+            let _ akey ← "axis:§:§"(def_id, axis)
+
+            if def_id ≺ 0 or axis ≺ 0 or ¬ em.names.has(akey) then return ""
+
+            return em.names[akey]
+        }
+    }
+
+    return ""
+}
+
 fn try_tensor_dim_exprs_at(state.Emitter em, int type_atom, int site_node) → list<string> {
     mut int ty ← em.type_node(unwrap_ref_type(em, type_atom))
     let _ fields ← em.kids(ty)
@@ -889,46 +1022,55 @@ fn try_tensor_dim_exprs_at(state.Emitter em, int type_atom, int site_node) → l
 
     for range 1 ‥ dims.length() let i {
         let _ dim ← hir.parse_int_atom(em.tree, dims[i])
+        let _ expr_text ← dim_index_expr_at(em, indices, dim, site_node, 0)
 
-        if dim ≺ 0 or dim ≽ indices.length() - 1 then return []
+        if expr_text ≡ "" then return []
 
-        let _ dnode ← indices[dim + 1]
-        let _ dtag ← em.tag(dnode)
-        let _ dkids ← em.kids(dnode)
-
-        if dtag ≡ "literal" and dkids.length() ≡ 2 {
-            let _ extent ← hir.parse_int_atom(em.tree, dkids[1])
-
-            if extent ≺ 0 then return []
-
-            out.append("§"(extent))
-        }
-        elif dtag ≡ "runtime" and dkids.length() ≡ 2 and em.tag(dkids[1]) ≡ "scalar-binding" {
-            let _ sb ← em.kids(dkids[1])
-
-            if sb.length() ≢ 2 then return []
-
-            let _ def_id ← hir.decode_def_id(em.tree, sb[1])
-            let _ key ← "§"(def_id)
-
-            if def_id ≺ 0 or ¬ em.names.has(key) then return []
-
-            let _ name ← em.names[key]
-            out.append(when em.cells.has(name) then name + "[0]" else name)
-        }
-        elif dtag ≡ "param" and dkids.length() ≡ 2 and site_node ≽ 0 {
-            let _ resolved ← resolve_enclosing_size_param(em, site_node, em.atom(dkids[1]))
-
-            if resolved ≡ "" then return []
-
-            out.append(resolved)
-        }
-        else {
-            return []
-        }
+        out.append(expr_text)
     }
 
     return out
+}
+
+fn record_tensor_axes(mut state.Emitter em, int def_node, int type_atom, bool is_cell) → void {
+    let _ val_atom ← unwrap_ref_type(em, type_atom)
+    let _ ty_name ← em.type_name(hir.parse_int_atom(em.tree, val_atom))
+
+    if ¬ ["tensor", "sparse"].contains(ty_name) then return
+
+    let _ def_id ← hir.decode_def_id(em.tree, def_node)
+    let _ key ← "§"(def_id)
+
+    if def_id ≺ 0 or ¬ em.names.has(key) then return
+
+    let _ dims ← try_tensor_dim_exprs_at(em, val_atom, -1)
+
+    if dims.length() ≻ 0 {
+        for range 0 ‥ dims.length() let idx {
+            em.names["axis:§:§"(def_id, idx)] ← dims[idx]
+        }
+    }
+    elif tensor_rank(em, val_atom) ≡ 1 {
+        let _ name ← em.names[key]
+        let _ read_expr ← when is_cell then name + "[0]" else name
+        em.names["axis:§:0"(def_id)] ← "len(§)"(read_expr)
+    }
+}
+
+@ public
+fn record_tensor_axis_bindings(mut state.Emitter em, int params_node) → void {
+    if em.tag(params_node) ≢ "parameters" then return
+
+    let _ params ← em.kids(params_node)
+
+    for range 1 ‥ params.length() let j {
+        let _ param ← em.kids(params[j])
+
+        if param.length() ≺ 8 then continue
+
+        let _ is_cell ← em.atom(param[4]) ≡ "mut"
+        record_tensor_axes(mut em, param[1], param[3], is_cell)
+    }
 }
 
 fn tensor_shape_is_symbolic(state.Emitter em, int type_atom) → bool {
@@ -970,7 +1112,7 @@ fn tensor_list_convert_at(mut state.Emitter em, int target_type_atom, string src
     let _ fields ← em.tensor_fields(target_type_atom)
     let _ elem ← try_element_kind(em, fields[1])
     let _ wrap ← when is_cell_checked_element(elem) then "[_cell(_x, §) for _x in _vs]"(state.literal(elem)) else "list(_vs)"
-    let _ flat ← when ["vector", "matrix", "array", "bounded-array"].contains(elem) then "_raw" else "(lambda _f: lambda _xs: _f(_f, _xs))(lambda _s, _xs: [_y for _x in _xs for _y in (_s(_s, _x) if isinstance(_x, list) else [_x])])(_raw) if _raw and isinstance(_raw[0], list) else _raw"
+    let _ flat ← when ["struct", "record", "enum", "vector", "matrix", "array", "bounded-array"].contains(elem) then "_raw" else "(lambda _f: lambda _xs: _f(_f, _xs))(lambda _s, _xs: [_y for _x in _xs for _y in (_s(_s, _x) if isinstance(_x, list) else [_x])])(_raw) if _raw and isinstance(_raw[0], list) else _raw"
 
     if ¬ has_dynamic_tensor_dim(em, target_type_atom) {
         let _ shape ← em.tensor_shape(target_type_atom)
@@ -1983,7 +2125,7 @@ fn local_lines(mut state.Emitter em, int node, string indent, list<int> loop_mut
                     shape ← em.tensor_shape(local[3])
                 }
                 else {
-                    let _ dims ← try_tensor_dim_exprs(em, local[3])
+                    let _ dims ← try_tensor_dim_exprs_at(em, local[3], local[4])
 
                     if dims.length() ≻ 0 then shape ← "[§]"(dims.join(", "))
                 }
@@ -2033,9 +2175,15 @@ fn local_lines(mut state.Emitter em, int node, string indent, list<int> loop_mut
 
     if ¬ is_value_copy_type(local_val_ty) then val ← copy_expr(em, local[3], val)
 
-    if em.atom(local[5]) ≡ "#true" then return ["§§ = [§]"(indent, em.cell(local[1]), val)]
+    if em.atom(local[5]) ≡ "#true" {
+        let _ target ← em.cell(local[1])
+        record_tensor_axes(mut em, local[1], local[3], true)
+        return ["§§ = [§]"(indent, target, val)]
+    }
 
-    return ["§§ = §"(indent, em.bind(local[1]), val)]
+    let _ target ← em.bind(local[1])
+    record_tensor_axes(mut em, local[1], local[3], false)
+    return ["§§ = §"(indent, target, val)]
 }
 
 fn range_source(mut state.Emitter em, int node, bool finite) → string ⇥ string {

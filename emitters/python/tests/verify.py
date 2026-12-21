@@ -770,6 +770,36 @@ assert buf.getvalue() == "error: 9 does not fit in `trapping<i32, witness range>
 '''
     run("python3", "-c", wave12_check, scalar_script)
 
+    wave13_check = r'''
+import math, runpy, sys
+m = runpy.run_path(sys.argv[1])
+_float_text, _f32, _shift, _show = m["_float_text"], m["_f32"], m["_shift"], m["_show"]
+words = ("true", "false", "none", "tuple")
+
+# Narrow float formatting matches Rust shortest-decimal ROUND_HALF_UP tie-breaking.
+assert _float_text(_f32(25.0 / 1024.0), True) == "0.024414063"
+assert _float_text(_f32(-25.0 / 1024.0), True) == "-0.024414063"
+assert _float_text(_f32(27.0 / 1024.0), True) == "0.026367188"
+assert _float_text(_f32(29.0 / 1024.0), True) == "0.028320313"
+assert _float_text(_f32(23.0 / 1024.0), True) == "0.022460938"
+assert _float_text(_f32(0.0), True) == "0.0"
+assert _float_text(_f32(-0.0), True) == "-0.0"
+assert _float_text(_f32(1.0 / 3.0), True) == "0.33333334"
+assert _float_text(_f32(0.1), True) == "0.1"
+assert _float_text(_f32(65504.0), True) == "65504.0"
+assert _float_text(math.inf, True) == "inf"
+assert _float_text(-math.inf, True) == "-inf"
+assert _float_text(math.nan, True) == "NaN"
+assert _show(_f32(25.0 / 1024.0), words) == "0.024414063"
+
+# _Shifted supports abs() for wide integer to float conversions.
+assert _shift(_shift(abs(_shift(1, 1025, True)), 1025, False), 0, False) == 1
+assert _shift(abs(_shift(-3, 1025, True)), 1025, False) == 3
+assert abs(_shift(1, 1025, True)) > ((1 << 1024) - (1 << 970))
+assert abs(_shift(-1, 1025, True)) > ((1 << 1024) - (1 << 970))
+'''
+    run("python3", "-c", wave13_check, scalar_script)
+
     assert execute("for_fields_break", r'''
 class Pair {
     let int a
