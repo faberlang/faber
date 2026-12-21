@@ -285,8 +285,14 @@ fn type_desc(
     }
 
     if (head ≡ "map" or head ≡ "ledger") and kn ≽ 3 {
+        let int key_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
         let int val_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
-        return «map:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, val_ty))
+        let string kdesc ← type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, key_ty)
+        let string vdesc ← type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, val_ty)
+
+        if kdesc ≡ "str" then return «map:§»(vdesc)
+
+        return «map:§=>§»(kdesc, vdesc)
     }
 
     if head ≡ "struct" and kn ≽ 2 {
@@ -295,6 +301,14 @@ fn type_desc(
 
         if sidx ≽ 0 then return «rec:§»(mod.structs[sidx].genus_id)
     }
+
+    if head ≡ "record" {
+        let int sidx ← mod.find_struct(uid, -1000000 - nid)
+
+        if sidx ≽ 0 then return «rec:§»(mod.structs[sidx].genus_id)
+    }
+
+    if head ≡ "enum" then return "enum"
 
     return "none"
 }
@@ -307,6 +321,43 @@ fn escape_schema_text(string s) → string {
     out ← out.replace("\n", "\\n")
     out ← out.replace("\r", "\\r")
     return out
+}
+
+fn extract_field_default_spec(sexp.Tree htree, int expr_node) → string {
+    if expr_node ≺ 0 then return ""
+
+    let string head ← hir.head_sym(htree, expr_node)
+    let list<int> ks ← hir.kids_or_empty(htree, expr_node)
+
+    if head ≡ "expr" and ks.length() ≽ 2 then return extract_field_default_spec(htree, ks[1])
+
+    if head ≡ "expression" and ks.length() ≽ 5 then return extract_field_default_spec(htree, ks[4])
+
+    if head ≡ "literal" and ks.length() ≽ 2 then return extract_field_default_spec(htree, ks[1])
+
+    if head ≡ "nil" or head ≡ "null" then return "n:"
+
+    if head ≡ "bool" and ks.length() ≽ 2 {
+        return when hir.parse_bool_atom(htree, ks[1]) then "b:1" else "b:0"
+    }
+
+    if head ≡ "int" and ks.length() ≽ 2 {
+        return «i:§»(hir.atom_text(htree, ks[1]))
+    }
+
+    if (head ≡ "float" or head ≡ "float-text" or head ≡ "math-atom") and ks.length() ≽ 2 {
+        let int fnode ← ks[1]
+
+        if hir.kid_count(htree, fnode) ≽ 2 {
+            return «f:§»(hir.parse_u64_bits_atom(htree, hir.kid_at(htree, fnode, 1)))
+        }
+    }
+
+    if (head ≡ "string" or head ≡ "ascii" or head ≡ "char") and ks.length() ≽ 2 {
+        return «s:§»(escape_schema_text(hir.string_atom_text(htree, ks[1])))
+    }
+
+    return ""
 }
 
 @ public
@@ -338,12 +389,23 @@ fn emit_schema_registrations(
             let string wire ← escape_schema_text(when fi ≺ sm.field_wire_keys.length() then sm.field_wire_keys[fi] else sm.field_names[fi])
             let string opt_flag ← when fi ≺ sm.field_is_opt.length() and sm.field_is_opt[fi] then "1" else "0"
             let string fdesc ← type_desc(shtree, tnodes, mut rtypes, mut tkinds, units, mod, suid, sm.field_ty_ids[fi])
+            mut string def_spec ← ""
+
+            if sm.def_id ≽ 0 {
+                let int def_expr ← ea.struct_field_default_expr(trees, units, suid, sm.def_id, sm.field_names[fi])
+                def_spec ← extract_field_default_spec(shtree, def_expr)
+            }
 
             if fi ≻ 0 {
                 spec ← spec + "\n"
             }
 
-            spec ← spec + "§\t§\t§\t§"(fname, wire, opt_flag, fdesc)
+            if def_spec.length() ≻ 0 {
+                spec ← spec + "§\t§\t§\t§\t§"(fname, wire, opt_flag, fdesc, def_spec)
+            }
+            else {
+                spec ← spec + "§\t§\t§\t§"(fname, wire, opt_flag, fdesc)
+            }
         }
 
         units[suid].resolved_types ← rtypes
