@@ -150,7 +150,7 @@ fn prelude() → string {
             if policy == 'saturating-word':
                 return min(upper, max(lower, value))
             if not context:
-                _trap('integer conversion out of range', 65, 'ERR017')
+                raise _Failure('integer conversion out of range', 65, 'ERR017')
             rendered = context.replace(' was inferred from ', f' was inferred as `{width}` from ', 1)
             detail = f'{value} does not fit in `{width}`{rendered}'
             if not context.startswith(' (declaration of '):
