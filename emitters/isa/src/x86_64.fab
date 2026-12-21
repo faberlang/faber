@@ -4311,6 +4311,7 @@ fn compile_lir_sexp_to_elf_with_tokens(string payload, bool opt_basic, lir.Displ
     mut map<string, list<string>> fn_param_tys_map ← {}
     mut map<string, bool> fn_is_global ← {}
     mut map<string, int> used_names ← {}
+    mut map<string, bool> used_syms ← {}
     mut map<string, bool> import_syms ← {}
     mut map<string, bool> export_pairs ← {}
 
@@ -4319,6 +4320,20 @@ fn compile_lir_sexp_to_elf_with_tokens(string payload, bool opt_basic, lir.Displ
         import_syms[imp_base] ← true
         fn_sym_map[imp.id] ← imp_base
         fn_param_tys_map[imp.id] ← imp.param_tys
+    }
+
+    mut string entry_body_sym ← PRIVATE_ENTRY_BODY_SYM
+
+    if has_main {
+        mut int entry_disambig ← 0
+
+        for ∞ while entry_body_sym ∈ import_syms {
+            entry_disambig ↑
+            entry_body_sym ← "§_§"(PRIVATE_ENTRY_BODY_SYM, entry_disambig)
+        }
+
+        used_syms[entry_body_sym] ← true
+        used_syms[PROGRAM_ENTRY_SYM] ← true
     }
 
     if has_explicit_exports {
@@ -4338,7 +4353,7 @@ fn compile_lir_sexp_to_elf_with_tokens(string payload, bool opt_basic, lir.Displ
         fn_param_tys_map[f.id] ← f.param_tys
 
         if main_fid.length() ≻ 0 and f.id ≡ main_fid {
-            fn_sym_map[f.id] ← PRIVATE_ENTRY_BODY_SYM
+            fn_sym_map[f.id] ← entry_body_sym
             fn_is_global[f.id] ← false
             continue
         }
@@ -4358,18 +4373,38 @@ fn compile_lir_sexp_to_elf_with_tokens(string payload, bool opt_basic, lir.Displ
         }
 
         let int cnt ← when base ∈ used_names then used_names[base] else 0
-        let string sym ← when cnt ≡ 0 then base else base + "_" + f.id
+        mut string cand ← when cnt ≡ 0 then base else base + "_" + f.id
         used_names[base] ← cnt + 1
+        mut bool disambiguated ← false
+
+        if ¬ (is_direct_export and cnt ≡ 0) {
+            mut int disambig ← 0
+
+            for ∞ while cand ∈ import_syms or cand ∈ used_syms {
+                disambiguated ← true
+                disambig ↑
+
+                if disambig ≡ 1 and cnt ≡ 0 {
+                    cand ← base + "_" + f.id
+                }
+                else {
+                    cand ← "§_§_§"(base, f.id, disambig)
+                }
+            }
+        }
+
+        used_syms[cand] ← true
+        let string sym ← cand
         fn_sym_map[f.id] ← sym
         mut bool is_glob ← false
 
         if is_reserved {
-            is_glob ← true
+            is_glob ← ¬ disambiguated
         }
         elif has_explicit_exports {
-            is_glob ← is_direct_export and cnt ≡ 0
+            is_glob ← is_direct_export and cnt ≡ 0 and ¬ disambiguated
         }
-        elif ¬ has_main and ¬ is_import_collision {
+        elif ¬ has_main and ¬ is_import_collision and ¬ disambiguated and cand ≡ raw_base {
             is_glob ← true
         }
 
@@ -4423,7 +4458,7 @@ fn compile_lir_sexp_to_elf_with_tokens(string payload, bool opt_basic, lir.Displ
 
         let int main_fidx ← lir.find_func_idx_by_id(prog, main_fid)
         let int adapter_off ← all_bytes.length()
-        let int adapter_len ← emit_entry_adapter(prog.funcs[main_fidx], PRIVATE_ENTRY_BODY_SYM, tokens, adapter_off, mut all_bytes, mut all_relocs)
+        let int adapter_len ← emit_entry_adapter(prog.funcs[main_fidx], entry_body_sym, tokens, adapter_off, mut all_bytes, mut all_relocs)
         defined.append(elf.DefinedSym { name ← PROGRAM_ENTRY_SYM, section ← elf.SectionKind.Text, offset ← adapter_off, size ← adapter_len, global ← true })
     }
 

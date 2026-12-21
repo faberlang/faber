@@ -476,6 +476,85 @@ def test_entry_contracts(tmpdir):
         assert syms.get(local_sym) == "t", syms
         assert syms.get(exp_sym) == "T", syms
 
+    # Confirm generated names avoid colliding with an import named `faber_fn_write`
+    # both with `main` (executable) and without `main` (standalone).
+    prefixed_import_main_doc = (
+        b'+++ sexp lir\n'
+        b'(lir (schema 1) (name "prefixed_import_main")\n'
+        b'  (imports\n'
+        b'    (import imp0 "faber_fn_write" (sig (cc c) (params i32) (rets i64))))\n'
+        b'  (entries (entry main "main" fn0) (entry export "write" fn1))\n'
+        b'  (functions\n'
+        b'    (fn fn0 "main" (sig (cc fast) (params) (rets))\n'
+        b'      (block bb0\n'
+        b'        (inst (res (v0 i32)) (const (i32 +1)))\n'
+        b'        (inst (res (v1 i64)) (call.import imp0 v0))\n'
+        b'        (inst (res (v2 i64)) (call fn1))\n'
+        b'        (ret)))\n'
+        b'    (fn fn1 "write" (sig (cc fast) (params) (rets i64))\n'
+        b'      (block bb0\n'
+        b'        (inst (res (v0 i64)) (const (i64 +2)))\n'
+        b'        (ret v0)))))\n'
+    )
+    prefixed_import_lib_doc = (
+        b'+++ sexp lir\n'
+        b'(lir (schema 1) (name "prefixed_import_lib")\n'
+        b'  (imports\n'
+        b'    (import imp0 "faber_fn_write" (sig (cc c) (params i32) (rets i64)))\n'
+        b'    (import imp1 "write" (sig (cc c) (params i32) (rets i64))))\n'
+        b'  (entries (entry export "call_both" fn1))\n'
+        b'  (functions\n'
+        b'    (fn fn0 "write" (sig (cc fast) (params) (rets i64))\n'
+        b'      (block bb0\n'
+        b'        (inst (res (v0 i64)) (const (i64 +2)))\n'
+        b'        (ret v0)))\n'
+        b'    (fn fn1 "call_both" (sig (cc fast) (params i32) (rets i64))\n'
+        b'      (block bb0 (params (v0 i32))\n'
+        b'        (inst (res (v1 i64)) (call.import imp0 v0))\n'
+        b'        (inst (res (v2 i64)) (call.import imp1 v0))\n'
+        b'        (inst (res (v3 i64)) (call fn0))\n'
+        b'        (inst (res (v4 i64)) (int add v1 v2))\n'
+        b'        (inst (res (v5 i64)) (int add v4 v3))\n'
+        b'        (ret v5)))))\n'
+    )
+    objdump = shutil.which("llvm-objdump")
+    for label, doc, cases in [
+        (
+            "prefixed-import-main",
+            prefixed_import_main_doc,
+            [
+                ("aarch64-apple-darwin", "_faber_fn_write", "_faber_fn_write_fn1", ["_write", "write"], "___faber_program_entry_v1"),
+                ("x86_64-unknown-linux-gnu", "faber_fn_write", "faber_fn_write_fn1", ["write"], "__faber_program_entry_v1"),
+            ],
+        ),
+        (
+            "prefixed-import-lib",
+            prefixed_import_lib_doc,
+            [
+                ("aarch64-apple-darwin", "_faber_fn_write", "_faber_fn_write_fn0", [], "_call_both"),
+                ("x86_64-unknown-linux-gnu", "faber_fn_write", "faber_fn_write_fn0", [], "call_both"),
+            ],
+        ),
+    ]:
+        for arch, imp_sym, local_sym, absent_syms, exp_sym in cases:
+            res = run(str(PLUGIN), "emit", "--arch", arch, input_bytes=doc)
+            obj_path = tmpdir / f"{label}-{arch}.o"
+            obj_path.write_bytes(res.stdout)
+            syms = parse_nm(nm_tool, obj_path)
+            assert syms.get(imp_sym) == "U", (label, arch, syms)
+            assert syms.get(local_sym) == "t", (label, arch, syms)
+            assert syms.get(exp_sym) == "T", (label, arch, syms)
+            for sym in absent_syms:
+                assert sym not in syms, (label, arch, sym, syms)
+            if objdump is not None:
+                dis = subprocess.check_output([objdump, "-dr", str(obj_path)], text=True, timeout=30)
+                if arch == "aarch64-apple-darwin":
+                    assert f"ARM64_RELOC_BRANCH26\t{imp_sym}" in dis, (label, arch, dis)
+                    assert f"ARM64_RELOC_BRANCH26\t{local_sym}" in dis, (label, arch, dis)
+                else:
+                    assert f"R_X86_64_PLT32\t{imp_sym}-0x4" in dis, (label, arch, dis)
+                    assert f"R_X86_64_PLT32\t{local_sym}-0x4" in dis, (label, arch, dis)
+
 
 def test_trap_symbols(tmpdir):
     nm_tool = shutil.which("llvm-nm") or shutil.which("nm")

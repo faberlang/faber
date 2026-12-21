@@ -3936,6 +3936,7 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
     mut map<string, list<string>> fn_param_tys_map ← {}
     mut map<string, bool> fn_is_global ← {}
     mut map<string, int> used_names ← {}
+    mut map<string, bool> used_syms ← {}
     mut map<string, bool> import_syms ← {}
     mut map<string, bool> export_pairs ← {}
 
@@ -3945,6 +3946,22 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         fn_sym_map[imp.id] ← "_" + imp_base
         fn_param_tys_map[imp.id] ← imp.param_tys
     }
+
+    mut string entry_body_key ← "__faber_entry_body"
+
+    if has_main {
+        mut int entry_disambig ← 0
+
+        for ∞ while entry_body_key ∈ import_syms {
+            entry_disambig ↑
+            entry_body_key ← "__faber_entry_body_§"(entry_disambig)
+        }
+
+        used_syms[entry_body_key] ← true
+        used_syms["__faber_program_entry_v1"] ← true
+    }
+
+    let string entry_body_sym ← "_" + entry_body_key
 
     if has_explicit_exports {
         for range 0 ‥ prog.entry_names.length() let idx {
@@ -3963,7 +3980,7 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         fn_param_tys_map[f.id] ← f.param_tys
 
         if main_fid.length() ≻ 0 and f.id ≡ main_fid {
-            fn_sym_map[f.id] ← PRIVATE_ENTRY_BODY_SYM
+            fn_sym_map[f.id] ← entry_body_sym
             fn_is_global[f.id] ← false
             continue
         }
@@ -3983,18 +4000,38 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         }
 
         let int cnt ← when base ∈ used_names then used_names[base] else 0
-        let string sym ← "_" + (when cnt ≡ 0 then base else base + "_" + f.id)
+        mut string cand ← when cnt ≡ 0 then base else base + "_" + f.id
         used_names[base] ← cnt + 1
+        mut bool disambiguated ← false
+
+        if ¬ (is_direct_export and cnt ≡ 0) {
+            mut int disambig ← 0
+
+            for ∞ while cand ∈ import_syms or cand ∈ used_syms {
+                disambiguated ← true
+                disambig ↑
+
+                if disambig ≡ 1 and cnt ≡ 0 {
+                    cand ← base + "_" + f.id
+                }
+                else {
+                    cand ← "§_§_§"(base, f.id, disambig)
+                }
+            }
+        }
+
+        used_syms[cand] ← true
+        let string sym ← "_" + cand
         fn_sym_map[f.id] ← sym
         mut bool is_glob ← false
 
         if is_reserved {
-            is_glob ← true
+            is_glob ← ¬ disambiguated
         }
         elif has_explicit_exports {
-            is_glob ← is_direct_export and cnt ≡ 0
+            is_glob ← is_direct_export and cnt ≡ 0 and ¬ disambiguated
         }
-        elif ¬ has_main and ¬ is_import_collision {
+        elif ¬ has_main and ¬ is_import_collision and ¬ disambiguated and cand ≡ raw_base {
             is_glob ← true
         }
 
@@ -4035,7 +4072,7 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
     if main_idx ≽ 0 {
         let int main_fidx ← lir.find_func_idx_by_id(prog, main_fid)
         let int adapter_off ← all_words.length() * 4
-        emit_entry_adapter(prog.funcs[main_fidx], PRIVATE_ENTRY_BODY_SYM, tokens, adapter_off, mut all_words, mut all_relocs)
+        emit_entry_adapter(prog.funcs[main_fidx], entry_body_sym, tokens, adapter_off, mut all_words, mut all_relocs)
         defined.append(macho.DefinedSym { name ← PROGRAM_ENTRY_SYM, section ← macho.SectionKind.Text, offset ← adapter_off, global ← true })
     }
 
