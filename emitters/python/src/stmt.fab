@@ -132,8 +132,10 @@ fn literal_condition(state.Emitter em, int lit_node, bool negated, string subjec
 
     if ty ≡ "float-text" and lit.length() ≡ 3 {
         let _ num ← state.literal(em.atom(lit[2]))
-        let _ val ← when negated then "(-float(§))"(num) else "float(§)"(num)
-        return "(isinstance(§, float) and § == §)"(subject, subject, val)
+        let _ f32_val ← when negated then "(-_frac_to_f32(Fraction(§)))"(num) else "_frac_to_f32(Fraction(§))"(num)
+        let _ f64_val ← when negated then "(-float(§))"(num) else "float(§)"(num)
+        let _ dec_val ← when negated then "(-Decimal(§))"(num) else "Decimal(§)"(num)
+        return "(§ == § if isinstance(§, _F32) else (§ == § if isinstance(§, Decimal) else (isinstance(§, float) and § == §)))"(subject, f32_val, subject, subject, dec_val, subject, subject, subject, f64_val)
     }
 
     if ty ≡ "bool" and lit.length() ≡ 2 and ¬ negated {
