@@ -876,6 +876,25 @@ abi_string_family! {
         // Status-indexed conversion trap and wide integer list sum helpers.
         SYMBOL_TRAP_CONVERSION_STATUS = "__faber_rt_v1_trap_conversion_status",
         SYMBOL_ARRAY_SUM_WIDE = "__faber_rt_v1_array_sum_wide",
+        // Local `@answer` / `@ad` sermo handlers, fault crossing, and checked integer reply.
+        SYMBOL_SERMO_OPEN_HANDLER = "__faber_rt_v1_sermo_open_handler",
+        SYMBOL_SERMO_SET_HANDLER_REPLY = "__faber_rt_v1_sermo_set_handler_reply",
+        SYMBOL_SERMO_SET_HANDLER_ERROR = "__faber_rt_v1_sermo_set_handler_error",
+        SYMBOL_SERMO_FAILED = "__faber_rt_v1_sermo_failed",
+        SYMBOL_SERMO_FAULT_RECORD = "__faber_rt_v1_sermo_fault_record",
+        SYMBOL_SERMO_FAULT_MESSAGE = "__faber_rt_v1_sermo_fault_message",
+        SYMBOL_SERMO_MATERIALIZE_INTEGER = "__faber_rt_v1_sermo_materialize_integer",
+        SYMBOL_SERMO_INTEGER_STATUS = "__faber_rt_v1_sermo_integer_status",
+        // Scalar math intrinsics and approximate integer comparison.
+        SYMBOL_MATH_F64 = "__faber_rt_v1_math_f64",
+        SYMBOL_FLOAT_ATAN2 = "__faber_rt_v1_float_atan2",
+        SYMBOL_FLOAT_HYPOT = "__faber_rt_v1_float_hypot",
+        SYMBOL_FLOAT_REM = "__faber_rt_v1_float_rem",
+        SYMBOL_FLOAT_SINCOS = "__faber_rt_v1_float_sincos",
+        SYMBOL_APPROX_INT = "__faber_rt_v1_approx_int",
+        // Text interval windowing and checked unsigned 64-bit array sum.
+        SYMBOL_TEXT_RANGE = "__faber_rt_v1_text_range",
+        SYMBOL_ARRAY_SUM_U64 = "__faber_rt_v1_array_sum_u64",
     }
 }
 
