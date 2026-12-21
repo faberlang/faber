@@ -69,28 +69,24 @@ fn refuse_unsupported_kind(mut es.EmitErr err, string k, string shape) → bool 
     return false
 }
 
-fn opt_target_code_in(
+@ public
+fn option_elem_kind_in(
     sexp.Tree htree,
     list<int> type_nodes,
     mut list<int> resolved_types,
     mut list<string> type_kinds,
     int ty_id
-) → int {
-    if ty_id ≺ 0 then return 0
-
-    if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id) ≢ "option" then return 0
-
+) → string {
     let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
     let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
-    if nid ≺ 0 then return es.host_kind_code("int")
+    if nid ≺ 0 then return "int"
 
     let string head ← hir.head_sym(htree, nid)
     let int kn ← hir.kid_count(htree, nid)
 
     if head ≡ "option" and kn ≽ 2 {
-        let int ety ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
-        return es.host_kind_code(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ety))
+        return et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1)))
     }
 
     if head ≡ "union" {
@@ -104,11 +100,25 @@ fn opt_target_code_in(
                 if hir.atom_text(htree, hir.kid_at(htree, mid, 1)) ≡ "none" then continue
             }
 
-            return es.host_kind_code(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, mty))
+            return et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, mty)
         }
     }
 
-    return es.host_kind_code("int")
+    return "int"
+}
+
+fn opt_target_code_in(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int ty_id
+) → int {
+    if ty_id ≺ 0 then return 0
+
+    if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id) ≢ "option" then return 0
+
+    return es.host_kind_code(option_elem_kind_in(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id))
 }
 
 @ public
@@ -804,7 +814,7 @@ fn ensure_type_structs(
                 )
             }
         }
-        case "array", "set", "option" {
+        case "array", "bounded-array", "set", "option" {
             if ks.length() ≽ 2 {
                 ensure_type_structs(
                     trees,
@@ -1035,6 +1045,127 @@ fn tree_contains_head(sexp.Tree htree, int root, string target) → bool {
         let int k ← hir.kid_at(htree, root, i)
 
         if tree_contains_head(htree, k, target) then return true
+    }
+
+    return false
+}
+
+@ public
+fn pre_register_late_imports(
+    list<sexp.Tree> trees,
+    list<ug.UnitInfo> units,
+    mut mb.WasmModule mod
+) → void {
+    mut bool need_closure ← mod.imp_closure_new ≽ 0
+    mut bool need_word ← mod.imp_text_bytes ≽ 0
+
+    for range 0 ‥ units.length() let ui {
+        let ug.UnitInfo u ← units[ui]
+        let sexp.Tree t ← trees[u.tree_idx]
+
+        if ¬need_closure {
+            for from u.type_nodes let tn {
+                if hir.head_sym(t, tn) ≡ "func" {
+                    need_closure ← true
+                    break
+                }
+            }
+        }
+
+        if ¬need_word {
+            if tree_contains_head(t, u.items_node, "spread") or tree_contains_head(t, u.entry_node, "spread") {
+                need_word ← true
+            }
+            else {
+                for from u.type_nodes let tn {
+                    let string th ← hir.head_sym(t, tn)
+
+                    if th ≡ "bounded-array" or th ≡ "bounded-bytes" {
+                        need_word ← true
+                        break
+                    }
+                }
+            }
+        }
+
+        if need_closure and need_word then break
+    }
+
+    if need_closure then mod.register_closure_imports()
+
+    if need_word then mod.register_word_imports()
+}
+
+@ public
+fn find_struct_spread_source(sexp.Tree htree, int fields_node) → int {
+    let int ekn ← hir.kid_count(htree, fields_node)
+
+    for range 1 ‥ ekn let i {
+        let int of_node ← hir.kid_at(htree, fields_node, i)
+
+        if hir.kid_count(htree, of_node) ≺ 2 then continue
+
+        let int id_node ← hir.kid_at(htree, of_node, 1)
+
+        if hir.head_sym(htree, id_node) ≡ "spread" and hir.kid_count(htree, id_node) ≽ 2 {
+            return hir.kid_at(htree, id_node, 1)
+        }
+    }
+
+    return -1
+}
+
+@ public
+fn emit_struct_field_copy(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int src_loc,
+    int slot,
+    int fty,
+    bool should_copy
+) → void {
+    st.local_get(src_loc)
+    st.i32_const(slot)
+
+    if fty ≡ binary.VAL_I64 {
+        st.call(mod.imp_field_get_i64)
+        return
+    }
+
+    if fty ≡ binary.VAL_F64 {
+        st.call(mod.imp_field_get_f64)
+        return
+    }
+
+    st.call(mod.imp_field_get_i32)
+
+    if should_copy {
+        st.call(mod.imp_collection_copy)
+    }
+}
+
+@ public
+fn spread_needs_length(
+    list<sexp.Tree> trees,
+    list<ug.UnitInfo> units,
+    es.FnDecl callee,
+    int emitted_params,
+    int rem
+) → bool {
+    for range 0 ‥ rem let j {
+        let int pidx ← emitted_params + j
+        let int def_expr ← find_fn_param_default_expr(trees, units, callee.unit_id, callee.def_id, pidx)
+
+        if def_expr ≽ 0 then return true
+
+        if pidx ≺ callee.param_ty_ids.length() {
+            let ug.UnitInfo cu ← units[callee.unit_id]
+            let sexp.Tree ct ← trees[cu.tree_idx]
+            mut list<int> rtypes ← copy cu.resolved_types
+            mut list<string> tkinds ← copy cu.type_kinds
+
+            if opt_target_code_in(ct, cu.type_nodes, mut rtypes, mut tkinds, callee.param_ty_ids[pidx]) ≻ 0 then return true
+        }
     }
 
     return false

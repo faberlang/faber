@@ -4,11 +4,283 @@ locale = "en"
 +++ faber
 # Classification, policy, and bytecode-tail helpers for list, map, and option lowering in `emit.fab`.
 
+import from "norma:sexp"
+
 import from "./binary"
+
+import from "./emit_extra_types" let eet
+
+import from "./emit_json" let ej
+
+import from "./emit_scalar_ops" let eso
 
 import from "./emit_state" let es
 
+import from "./emit_types" let et
+
+import from "./hir"
+
 import from "./module_builder" let mb
+
+import from "./units" let ug
+
+@ public
+fn is_bounded_array(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    return nid ≽ 0 and hir.head_sym(htree, nid) ≡ "bounded-array"
+}
+
+@ public
+fn bounded_array_cap_idx(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "bounded-array" or hir.kid_count(htree, nid) ≺ 3 then return -1
+
+    return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
+}
+
+@ public
+fn emit_bounded_array_set_cap(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int cap,
+    string trap_msg
+) → void {
+    let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.local_set(h_loc)
+    st.local_get(h_loc)
+    st.call(mod.imp_array_length)
+    st.i64_const(cap)
+    st.op(binary.OP_I64_GT_S)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    es.emit_text_const(mut st, mut mod, trap_msg)
+    st.i32_const(0)
+    st.call(mod.imp_trap)
+    st.op(binary.OP_END)
+    st.local_get(h_loc)
+    st.i32_const(cap)
+    st.call(mod.imp_array_set_cap)
+}
+
+@ public
+fn emit_array_lit_cap_tail(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int ty_id
+) → void {
+    if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) {
+        let int cap ← eet.index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+
+        if cap ≽ 0 {
+            st.i32_const(cap)
+            st.call(mod.imp_bytes_to_bounded)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        }
+    }
+    elif is_bounded_array(htree, type_nodes, mut resolved_types, ty_id) {
+        let int cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+
+        if cap ≽ 0 {
+            emit_bounded_array_set_cap(mut st, mut mod, cap, "bounded collection push at capacity")
+        }
+    }
+}
+
+@ public
+fn emit_bounded_array_conv_tail(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int src_ty,
+    int target_ty
+) → bool {
+    let bool src_ba ← is_bounded_array(htree, type_nodes, mut resolved_types, src_ty)
+    let bool dst_ba ← is_bounded_array(htree, type_nodes, mut resolved_types, target_ty)
+
+    if dst_ba {
+        let int cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, target_ty))
+
+        if cap ≽ 0 {
+            st.call(mod.imp_collection_copy)
+            emit_bounded_array_set_cap(mut st, mut mod, cap, "list to bounded list conversion failed")
+            return true
+        }
+    }
+    elif src_ba and ¬et.is_bounded_bytes(htree, type_nodes, mut resolved_types, target_ty) {
+        st.call(mod.imp_collection_copy)
+        st.i32_const(-1)
+        st.call(mod.imp_array_set_cap)
+        return true
+    }
+
+    return false
+}
+
+@ public
+fn emit_conversion_cast_dispatch(
+    sexp.Tree htree,
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int src_ty,
+    int target_ty,
+    int conv_node,
+    string sk,
+    string tk,
+    string dst_opt_ek
+) → void {
+    let int root_node ← units[cur_unit].root_node
+
+    if eet.emit_extra_conversion(htree, root_node, type_nodes, mut resolved_types, mut st, mod, src_ty, target_ty, sk, tk, conv_node) then return
+
+    if sk ≡ "array" and tk ≡ "array" and emit_bounded_array_conv_tail(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty) then return
+
+    if ej.emit_json_or_value_conversion(htree, type_nodes, mut resolved_types, mut type_kinds, units, cur_unit, mut st, mut mod, src_ty, target_ty, sk, tk) then return
+
+    if eet.emit_qstack_conversion(mut st, mod, sk, tk) then return
+
+    eso.emit_conversion_cast_full(htree, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, mut err, src_ty, target_ty, conv_node, dst_opt_ek)
+}
+
+@ public
+fn emit_empty_collection(
+    sexp.Tree htree,
+    int root_node,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    int ty_id,
+    string k,
+    int ek,
+    int vk
+) → void {
+    if eet.emit_extra_empty(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, ty_id, k) then return
+
+    eso.emit_empty_op(mut st, mod, mut err, k, ek, vk)
+
+    if k ≡ "map" and et.is_ledger_type(htree, type_nodes, mut resolved_types, ty_id) {
+        st.call(mod.imp_map_set_ordered)
+    }
+    elif k ≡ "array" and et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) {
+        let int cap ← eet.index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+        st.i32_const(cap)
+        st.call(mod.imp_array_set_cap)
+    }
+    elif k ≡ "array" and is_bounded_array(htree, type_nodes, mut resolved_types, ty_id) {
+        let int cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+
+        if cap ≽ 0 {
+            st.i32_const(cap)
+            st.call(mod.imp_array_set_cap)
+        }
+    }
+}
+
+@ public
+fn count_explicit_args_after(sexp.Tree htree, int args_node, int start_idx) → int {
+    let int akn ← hir.kid_count(htree, args_node)
+    mut int count ← 0
+
+    for range start_idx ‥ akn let k {
+        let int next_arg ← hir.kid_at(htree, args_node, k)
+
+        if hir.kid_count(htree, next_arg) ≺ 5 then continue
+
+        if ¬hir.parse_bool_atom(htree, hir.kid_at(htree, next_arg, 2)) {
+            count ← count + 1
+        }
+    }
+
+    return count
+}
+
+@ public
+fn is_copy_ref_param(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
+    return nid ≽ 0 and hir.kid_count(htree, nid) ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "copy"
+}
+
+@ public
+fn param_needs_copy_clone(
+    list<sexp.Tree> trees,
+    list<ug.UnitInfo> units,
+    es.FnDecl callee,
+    int pidx,
+    bool arg_has_copy
+) → bool {
+    if pidx ≺ 0 or pidx ≽ callee.param_ty_ids.length() then return false
+
+    let ug.UnitInfo cu ← units[callee.unit_id]
+    let sexp.Tree ct ← trees[cu.tree_idx]
+    mut list<int> rtypes ← copy cu.resolved_types
+    mut list<string> tkinds ← copy cu.type_kinds
+    let int pty ← callee.param_ty_ids[pidx]
+
+    if ¬arg_has_copy and ¬is_copy_ref_param(ct, cu.type_nodes, mut rtypes, pty) then return false
+
+    return eet.is_copyable_kind(et.type_kind(ct, cu.type_nodes, mut rtypes, mut tkinds, pty))
+}
+
+@ public
+fn emit_spread_arg_elem(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int arr_loc,
+    int j,
+    int pwty,
+    bool clone_copy
+) → void {
+    st.local_get(arr_loc)
+    st.i64_const(j)
+
+    if pwty ≡ binary.VAL_F64 {
+        st.call(mod.imp_array_get_f64)
+    }
+    else {
+        st.call(mod.imp_array_get)
+
+        if pwty ≡ binary.VAL_I32 {
+            st.op(binary.OP_I32_WRAP_I64)
+
+            if clone_copy {
+                st.call(mod.imp_collection_copy)
+            }
+        }
+    }
+}
 
 @ public
 fn is_bisect_upper(string policy) → bool {
