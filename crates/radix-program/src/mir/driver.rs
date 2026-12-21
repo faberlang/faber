@@ -238,7 +238,7 @@ pub fn with_interpreted_lowered_package_mir_and_native_help<R>(
 
 /// Analyze and lower a source package with linked library bodies in native-process CLI mode,
 /// lending validated MIR together with the entry's generated `--help` text (independent of the
-/// `mir-clif` engine selector).
+/// `mir-clif` engine selector) and the non-error diagnostics retained by package analysis.
 ///
 /// # Errors
 /// Returns preparation or target diagnostics before `run`.
@@ -246,7 +246,7 @@ pub fn with_native_lowered_package_mir_and_help<R>(
     config: &Config,
     input: &Path,
     seams: &MirSeams,
-    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, Option<&str>) -> R,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, Option<&str>, &[Diagnostic]) -> R,
 ) -> Result<R, Vec<Diagnostic>> {
     with_prepared_package_mir_for_consumer(
         config,
@@ -257,7 +257,13 @@ pub fn with_native_lowered_package_mir_and_help<R>(
         seams,
         None,
         None,
-        |prepared, lowered| Ok(run(lowered, prepared.native_help.as_deref())),
+        |prepared, lowered| {
+            Ok(run(
+                lowered,
+                prepared.native_help.as_deref(),
+                &prepared.analysis_diagnostics,
+            ))
+        },
     )
 }
 
@@ -855,7 +861,11 @@ fn prepare_package_mir<R>(
     {
         return Err(package.diagnostics);
     }
-    if cli_mode == CliPlanningMode::Parsed && consumer == PackageMirConsumer::Interpreted {
+    if matches!(
+        cli_mode,
+        CliPlanningMode::Parsed | CliPlanningMode::NativeProcess
+    ) && consumer == PackageMirConsumer::Interpreted
+    {
         // The external-target route lends MIR to inspection probes. Actual
         // external artifact builders enforce their target at the owning emit
         // seam; inspection retains the caller's existing CLI-planning rules.
