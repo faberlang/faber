@@ -501,6 +501,63 @@ fn prelude() → string {
                 _trap(f'{display} does not fit in `{spec}`{rendered}{suffix}')
             return _store_ranged(value, width, policy, eff_lo, eff_hi, context, 'witness range')
 
+        class _Range:
+            __slots__ = ('lo', 'hi', 'step', 'inclusive', '_r')
+
+            def __init__(self, lo, hi, step=1, inclusive=False):
+                self.lo = lo
+                self.hi = hi
+                self.step = step
+                self.inclusive = bool(inclusive)
+                if lo > hi or (lo == hi and not self.inclusive):
+                    self._r = range(0)
+                else:
+                    self._r = range(lo, hi + int(self.inclusive), step)
+
+            @property
+            def start(self):
+                return self._r.start
+
+            @property
+            def stop(self):
+                return self._r.stop
+
+            def __iter__(self):
+                return iter(self._r)
+
+            def __reversed__(self):
+                return reversed(self._r)
+
+            def __len__(self):
+                return len(self._r)
+
+            def __contains__(self, item):
+                return item in self._r
+
+            def __getitem__(self, index):
+                return self._r[index]
+
+            def __bool__(self):
+                return bool(self._r)
+
+            def __eq__(self, other):
+                if isinstance(other, _Range):
+                    return self._r == other._r
+                if isinstance(other, range):
+                    return self._r == other
+                return NotImplemented
+
+            def __hash__(self):
+                return hash(self._r)
+
+            def __deepcopy__(self, memo):
+                return self
+
+            def __repr__(self):
+                glyph = '…' if self.inclusive else '‥'
+                base = f'{self.lo}{glyph}{self.hi}'
+                return base if self.step == 1 else f'{base} per {self.step}'
+
         def _walk(begin, end, step, inclusive, implied, descending):
             if step <= 0:
                 _trap('range step must be positive')
@@ -522,12 +579,14 @@ fn prelude() → string {
             return range(begin, end + int(inclusive), step)
 
         def _range_len(r):
+            if isinstance(r, _Range):
+                r = r._r
             if r.step > 0:
                 return max(0, (r.stop - r.start + r.step - 1) // r.step)
             return max(0, (r.start - r.stop - r.step - 1) // (-r.step))
 
         def _source_len(source):
-            return _range_len(source) if isinstance(source, range) else len(source)
+            return _range_len(source) if isinstance(source, (range, _Range)) else len(source)
 
         def _lockstep(*sources):
             if len({_source_len(source) for source in sources}) != 1:
@@ -779,6 +838,102 @@ fn prelude() → string {
         def _bf16(value):
             return _bits_to_bf16(_bf16_to_bits(value))
 
+        def _f64_from_bits(bits):
+            return 0.0 if bits == 0 else struct.unpack('<d', struct.pack('<Q', int(bits)))[0]
+
+        def _narrow_float(value, width):
+            if width == 'f16':
+                return _f16(value)
+            if width == 'bf16':
+                return _bf16(value)
+            if width == 'f32':
+                return _f32(value)
+            return float(value)
+
+        def _max_finite_float(width):
+            if width == 'f16':
+                return 65504.0
+            if width == 'bf16':
+                return 3.3895313892515355e+38
+            if width == 'f32':
+                return 3.4028234663852886e+38
+            return 1.7976931348623157e+308
+
+        def _prev_float(value, width):
+            f = float(value)
+            if math.isinf(f) and f > 0:
+                return _narrow_float(_max_finite_float(width), width)
+            if math.isinf(f) and f < 0:
+                return _narrow_float(-math.inf, width)
+            if width == 'f16':
+                bits = _f16_to_bits(f)
+                if f == 0.0:
+                    return _bits_to_f16(0x8001)
+                return _bits_to_f16(bits - 1 if f > 0.0 else bits + 1)
+            if width == 'bf16':
+                bits = _bf16_to_bits(f)
+                if f == 0.0:
+                    return _bits_to_bf16(0x8001)
+                return _bits_to_bf16(bits - 1 if f > 0.0 else bits + 1)
+            if width == 'f32':
+                bits = struct.unpack('!I', struct.pack('!f', float(_f32(f))))[0]
+                if f == 0.0:
+                    return _F32(struct.unpack('!f', struct.pack('!I', 0x80000001))[0])
+                step_bits = bits - 1 if f > 0.0 else bits + 1
+                return _F32(struct.unpack('!f', struct.pack('!I', step_bits))[0])
+            return math.nextafter(f, -math.inf)
+
+        def _float_store_display(value, width):
+            if math.isnan(value):
+                return 'NaN'
+            if math.isinf(value):
+                return 'inf' if value > 0 else '-inf'
+            return _float_text(value, width in ('f16', 'bf16', 'f32'))
+
+        def _format_float_bound(value):
+            if math.isinf(value):
+                return '∞' if value > 0 else '-∞'
+            return _float_text(value, False)
+
+        def _store_policy_float(value, width, policy, context=''):
+            if width not in ('f16', 'bf16', 'f32', 'f64', 'float'):
+                raise _Failure(f'unsupported float width `{width}`', 70)
+            if policy not in ('trapping', 'saturating'):
+                raise _Failure(f'unsupported float policy `{policy}`', 70)
+            label = width if policy == 'trapping' else f'saturating<{width}>'
+            rendered = context.replace(' was inferred from ', f' was inferred as `{label}` from ', 1)
+            if math.isnan(value):
+                raise _Failure(f'NaN does not fit in `{label}`{rendered}', 70)
+            narrowed = _narrow_float(value, width)
+            if not math.isfinite(narrowed):
+                if policy == 'trapping':
+                    raise _Failure(f'{_float_store_display(narrowed, width)} does not fit in `{label}`{rendered}', 70)
+                return _narrow_float(math.copysign(_max_finite_float(width), narrowed), width)
+            return narrowed
+
+        def _store_ranged_float(value, width, policy, lo, hi, context='', hi_inclusive=True):
+            if width not in ('f16', 'bf16', 'f32', 'f64', 'float'):
+                raise _Failure(f'unsupported float width `{width}`', 70)
+            if policy not in ('trapping', 'saturating'):
+                raise _Failure(f'unsupported float policy `{policy}`', 70)
+            lo_val = float(lo)
+            hi_val = float(hi)
+            glyph = '…' if hi_inclusive else '‥'
+            spec = f'{policy}<{width}, {_format_float_bound(lo_val)} {glyph} {_format_float_bound(hi_val)}>'
+            rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
+            if math.isnan(value):
+                raise _Failure(f'NaN does not fit in `{spec}`{rendered}', 70)
+            narrowed = _narrow_float(value, width)
+            too_low = narrowed < lo_val
+            too_high = (narrowed > hi_val) if hi_inclusive else (narrowed >= hi_val)
+            if too_low or too_high:
+                if policy == 'trapping':
+                    raise _Failure(f'{_float_store_display(narrowed, width)} does not fit in `{spec}`{rendered}', 70)
+                if too_low:
+                    return _narrow_float(lo_val, width)
+                return _narrow_float(hi_val, width) if hi_inclusive else _prev_float(hi_val, width)
+            return narrowed
+
         def _rank(values, shape):
             return len(shape)
 
@@ -804,6 +959,21 @@ fn prelude() → string {
                 zero = 0j
             elif element == 'option':
                 zero = None
+            elif element.startswith('policy-float:'):
+                zero = _narrow_float(0.0, element.split(':')[2])
+            elif element.startswith('ranged-float:'):
+                parts = element.split(':')
+                width = parts[2]
+                lo = _f64_from_bits(parts[3])
+                hi = _f64_from_bits(parts[4])
+                hi_inc = parts[5] == '1' if len(parts) > 5 else True
+                in_range = lo <= 0.0 and (0.0 <= hi if hi_inc else 0.0 < hi)
+                if in_range:
+                    zero = _narrow_float(0.0, width)
+                elif lo > 0.0:
+                    zero = _narrow_float(lo, width)
+                else:
+                    zero = _narrow_float(hi, width) if hi_inc else _prev_float(hi, width)
             elif element.startswith('ranged:'):
                 parts = element.split(':')
                 lo, hi = int(parts[3]), int(parts[4])
@@ -839,6 +1009,16 @@ fn prelude() → string {
                 return _bf16(value)
             if element == 'complex':
                 return complex(value)
+            if element.startswith('policy-float:'):
+                _, policy, width = element.split(':')
+                return _store_policy_float(value, width, policy, ' (collection element)')
+            if element.startswith('ranged-float:'):
+                parts = element.split(':')
+                policy, width = parts[1], parts[2]
+                lo = _f64_from_bits(parts[3])
+                hi = _f64_from_bits(parts[4])
+                hi_inc = parts[5] == '1' if len(parts) > 5 else True
+                return _store_ranged_float(value, width, policy, lo, hi, ' (collection element)', hi_inc)
             if element.startswith('ranged:'):
                 _, policy, width, lo, hi = element.split(':')
                 return _store_ranged(value, width, policy, int(lo), int(hi), ' (collection element)')
@@ -1020,6 +1200,10 @@ fn prelude() → string {
                 return _float_text(value, isinstance(value, (_F32, _F16, _BF16)))
             if isinstance(value, _Shifted):
                 return str(value._materialize())
+            if isinstance(value, _Range):
+                glyph = '…' if value.inclusive else '‥'
+                base = f'{value.lo}{glyph}{value.hi}'
+                return base if value.step == 1 else f'{base} per {value.step}'
             if isinstance(value, range):
                 if value.step == 1:
                     return f'{value.start}‥{value.stop}'

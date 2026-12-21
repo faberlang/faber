@@ -708,6 +708,20 @@ class Emitter {
         return self.resolve_index_expr(index, depth, false, "unsupported numeric destination")
     }
 
+    fn f64_bits_info(int node) → list<string> ⇥ string {
+        let _ parts ← self.kids(node)
+
+        if self.tag(node) ≢ "f64-bits" or parts.length() ≢ 2 then throw "invalid float bound"
+
+        let _ raw ← normalize_int_text(self.atom(parts[1]))
+
+        if ¬ is_signed_int_text(raw) or raw.starts_with("-") then throw "invalid float bound"
+
+        if raw ≡ "0" then return [raw, "0.0"]
+
+        return [raw, "struct.unpack('<d', struct.pack('<Q', §))[0]"(raw)]
+    }
+
     fn word(int type_atom, string expression, string context) → string ⇥ string {
         let _ node ← self.type_node(type_atom)
         let _ fields ← self.kids(node)
@@ -748,6 +762,33 @@ class Emitter {
             let _ lo_expr ← self.witness_bound(lo_idx, 0)
             let _ hi_expr ← self.witness_bound(hi_idx, 0)
             return "_store_witness_ranged(§, §, §, §, §, §)"(expression, literal(width), literal(policy), lo_expr, hi_expr, literal(context))
+        }
+
+        if tag ≡ "policy-float" and fields.length() ≡ 3 {
+            let _ policy ← self.atom(fields[1])
+
+            if ¬ ["trapping", "saturating"].contains(policy) then throw "unsupported float policy"
+
+            let _ width ← self.float_bits_name(fields[2])
+
+            if width ≡ "" then throw "unsupported float width"
+
+            return "_store_policy_float(§, §, §, §)"(expression, literal(width), literal(policy), literal(context))
+        }
+
+        if tag ≡ "ranged-float" and fields.length() ≡ 6 {
+            let _ policy ← self.atom(fields[1])
+
+            if ¬ ["trapping", "saturating"].contains(policy) then throw "unsupported float policy"
+
+            let _ width ← self.float_bits_name(fields[2])
+
+            if width ≡ "" then throw "unsupported float width"
+
+            let _ lo ← self.f64_bits_info(fields[3])
+            let _ hi ← self.f64_bits_info(fields[4])
+            let _ hi_inc ← when hir.parse_bool_atom(self.tree, fields[5]) then "True" else "False"
+            return "_store_ranged_float(§, §, §, §, §, §, §)"(expression, literal(width), literal(policy), lo[1], hi[1], literal(context), hi_inc)
         }
 
         if ¬ ["sized-numeric", "modular-word", "saturating-word"].contains(tag) then throw "unsupported numeric destination"
@@ -792,6 +833,8 @@ class Emitter {
             if ["bool", "int", "string", "ascii", "char"].contains(name) then return name
 
             if ["signed", "unsigned"].contains(name) then return "int"
+
+            if name ≡ "float" then return "f64"
 
             if name ≡ "decimal" then return "d64"
         }
@@ -841,6 +884,31 @@ class Emitter {
             if ["trapping", "saturating", "wrapping"].contains(policy) {
                 let _ ? ← self.word_width(fields[2])
                 return "int"
+            }
+        }
+
+        if tag ≡ "policy-float" and fields.length() ≡ 3 {
+            let _ policy ← self.atom(fields[1])
+
+            if ["trapping", "saturating"].contains(policy) {
+                let _ width ← self.float_bits_name(fields[2])
+
+                if width ≢ "" then return "policy-float:§:§"(policy, width)
+            }
+        }
+
+        if tag ≡ "ranged-float" and fields.length() ≡ 6 {
+            let _ policy ← self.atom(fields[1])
+
+            if ["trapping", "saturating"].contains(policy) {
+                let _ width ← self.float_bits_name(fields[2])
+
+                if width ≢ "" {
+                    let _ lo ← self.f64_bits_info(fields[3])
+                    let _ hi ← self.f64_bits_info(fields[4])
+                    let _ hi_inc ← when hir.parse_bool_atom(self.tree, fields[5]) then "1" else "0"
+                    return "ranged-float:§:§:§:§:§"(policy, width, lo[0], hi[0], hi_inc)
+                }
             }
         }
 
