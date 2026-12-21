@@ -6,6 +6,7 @@ use radix::program::source_files::MAX_PACKAGE_SOURCE_BYTES;
 use super::imp::{
     HostLirRoute, capture_host_lir_key_context, emit_lir_with_host_cache,
     host_lir_abi_profile_for_target, refresh_portable_lir_cache_file, validate_lir_sexp_bytes,
+    validate_lir_sexp_bytes_for_family,
 };
 use crate::commands::phase_counts;
 use crate::commands::source::read_source_file_with_limit;

@@ -226,7 +226,10 @@ pub use manifest::{
 };
 #[cfg(any(feature = "run", feature = "mir-clif"))]
 /// Validated package MIR consumer boundary owned by the public `mir` module.
-pub use mir::{with_interpreted_lowered_package_mir, with_lowered_package_mir};
+pub use mir::{
+    with_interpreted_lowered_package_mir, with_lowered_package_mir,
+    with_native_lowered_package_mir_and_help,
+};
 use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
 use radix::module::driver::Config;

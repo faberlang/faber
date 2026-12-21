@@ -621,6 +621,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(wide_limbs, __faber_clif_v1_wide_limbs_format),
         // Versioned `faber-rt-v1` facade for native direct-ISA (`radix-lir-lower`) programs.
         sym!(rt_v1, __faber_rt_v1_main),
+        sym!(rt_v1, __faber_rt_v1_set_display_tokens),
         sym!(rt_v1, __faber_rt_v1_trap),
         sym!(rt_v1, __faber_rt_v1_trap_kind_site),
         sym!(rt_v1, __faber_rt_v1_trap_store),

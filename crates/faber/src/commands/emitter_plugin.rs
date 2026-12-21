@@ -356,6 +356,8 @@ pub(crate) struct TierInput<'a> {
     /// Whether Canonical LIR `format 1` encoding was negotiated.
     pub lir_canonical: bool,
     pub mir_arena: bool,
+    /// Optional explicit source locale forwarded to LIR preparation.
+    pub locale: Option<&'a str>,
 }
 
 /// Hook that produces one tier's `+++ sexp <tier>` document.
@@ -393,6 +395,9 @@ fn spawn_prepare(
     }
     if tier == Tier::Lir && request.lir_canonical {
         command.arg("--internal-lir-canonical");
+    }
+    if let Some(locale) = request.locale {
+        command.args(["--locale", locale]);
     }
     if tier == Tier::Mir && request.mir_arena {
         command.arg("--internal-mir-arena");
@@ -531,6 +536,8 @@ pub(crate) fn emit(
             cache_mode,
             program_requires: &[],
             with_tests: false,
+            locale: None,
+            release: false,
             destination: if output.is_some() {
                 OutputDestination::SingleFile
             } else {
@@ -554,6 +561,7 @@ fn emit_with_tests(
     package: bool,
     emit_library: bool,
     with_tests: bool,
+    locale: Option<&str>,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> Result<(), Failure> {
     let canonical = canonical_external_target(target);
@@ -588,13 +596,14 @@ fn emit_with_tests(
             package: None,
         }
     } else {
-        preflight_external_input(
+        preflight_external_input_with_locale(
             canonical,
             input,
             stdin,
             library_home,
             air_library,
             retain_package,
+            locale,
         )?
     };
     emit_with_options(
@@ -613,7 +622,9 @@ fn emit_with_tests(
             deferred_preflight,
             cache_mode,
             program_requires: &[],
-            with_tests,
+            with_tests: with_tests,
+            locale,
+            release: false,
             destination,
         },
         Tier::preparation_available,
@@ -676,6 +687,8 @@ pub(crate) fn emit_cache(
             cache_mode: None,
             program_requires: &[],
             with_tests: false,
+            locale: None,
+            release: false,
             destination: OutputDestination::Stdout,
         },
         Tier::preparation_available,
@@ -707,6 +720,8 @@ pub(crate) fn emit_cache_with(
             cache_mode: None,
             program_requires: &[],
             with_tests: false,
+            locale: None,
+            release: false,
             destination: OutputDestination::Stdout,
         },
         |_| true,
@@ -731,6 +746,8 @@ struct EmitRequest<'a> {
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
     program_requires: &'a [(Tier, &'a [RequiredFeature])],
     with_tests: bool,
+    locale: Option<&'a str>,
+    release: bool,
     destination: OutputDestination,
 }
 
@@ -966,6 +983,8 @@ pub(crate) fn emit_with_requirements(
             cache_mode: None,
             program_requires,
             with_tests: false,
+            locale: None,
+            release: false,
             destination: if output.is_some() {
                 OutputDestination::SingleFile
             } else {
@@ -1008,6 +1027,8 @@ fn emit_with_mode_checked(
             cache_mode: None,
             program_requires: &[],
             with_tests: false,
+            locale: None,
+            release: false,
             destination: if build_dir.is_some() {
                 OutputDestination::BundleDir
             } else if output.is_some() {
@@ -1187,7 +1208,7 @@ fn preflight_external_input(
     air_library: bool,
     retain_package: bool,
 ) -> Result<PreflightResult, Failure> {
-    preflight_external_input_with_policy_digest(
+    preflight_external_input_with_locale(
         target,
         input,
         stdin,
@@ -1198,6 +1219,28 @@ fn preflight_external_input(
     )
 }
 
+fn preflight_external_input_with_locale(
+    target: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    library_home: Option<&Path>,
+    air_library: bool,
+    retain_package: bool,
+    locale: Option<&str>,
+) -> Result<PreflightResult, Failure> {
+    preflight_external_input_with_policy_digest(
+        target,
+        input,
+        stdin,
+        library_home,
+        air_library,
+        retain_package,
+        locale,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn preflight_external_input_with_policy_digest(
     target: &str,
     input: &str,
@@ -1205,6 +1248,7 @@ fn preflight_external_input_with_policy_digest(
     library_home: Option<&Path>,
     air_library: bool,
     retain_package: bool,
+    locale: Option<&str>,
     #[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))] template_policy_digest: Option<
         radix::program::ir_cache::Sha256Hex,
     >,
@@ -1225,7 +1269,7 @@ fn preflight_external_input_with_policy_digest(
         || faber_cli::package::absolutize_path(Path::new(input)),
         |file| file.path().to_path_buf(),
     );
-    let reuse_eligible = retain_package && staged.is_none() && !air_library;
+    let reuse_eligible = retain_package && staged.is_none() && !air_library && locale.is_none();
     let config = if reuse_eligible {
         super::emitter_package::package_analysis_config(&path, library_home)
     } else {
@@ -1233,6 +1277,22 @@ fn preflight_external_input_with_policy_digest(
             .with_target(radix::module::codegen::Target::HirFhir);
         if let Some(home) = library_home {
             config = config.with_library_home(faber_cli::package::absolutize_path(home));
+        }
+        if let Some(locale_name) = locale {
+            let input_list = vec![input.to_owned()];
+            match faber_cli::package::locale_pack_for_emit_with_diagnostic(
+                &input_list,
+                Some(locale_name),
+            ) {
+                Ok(Some(pack)) => config = config.with_resolved_locale_pack(pack),
+                Ok(None) => {}
+                Err(diagnostic) => {
+                    return Err(Failure::new(
+                        faber_cli::exit_status::DATA_ERROR,
+                        radix::module::diagnostics::render_plain(&diagnostic),
+                    ));
+                }
+            }
         }
         if staged.is_some() {
             let cwd = std::env::current_dir()
@@ -1426,6 +1486,8 @@ fn emit_with_artifact(
         cache_mode,
         program_requires,
         with_tests,
+        locale,
+        release,
         destination,
     } = request;
     let target = canonical_external_target(target);
@@ -1893,6 +1955,7 @@ fn emit_with_artifact(
                                     library_home,
                                     false,
                                     true,
+                                    locale,
                                     policy_digest,
                                 )?;
                                 check_preflight_rational(
@@ -1946,6 +2009,7 @@ fn emit_with_artifact(
                         emit_library: false,
                         mir_arena: false,
                         kir_profile: caps.kir_profile(),
+                        locale: None,
                     },
                 )?)
             } else {
@@ -2184,6 +2248,11 @@ fn emit_with_artifact(
                 } else {
                     None
                 },
+                locale: if request.tier == Tier::Lir {
+                    locale
+                } else {
+                    None
+                },
             };
             let text = prepare(request.tier, &tier_input)?;
             if request.tier == Tier::Hir
@@ -2318,6 +2387,7 @@ fn emit_with_artifact(
     command.arg(verb);
     if let Some(triple) = &host_isa_triple {
         command.args(["--arch", triple]);
+        command.args(["--opt", if release { "basic" } else { "none" }]);
     }
     if emit_library && caps.supports_emit_library && build_dir.is_none() {
         command.arg("--library");
@@ -2718,7 +2788,7 @@ pub(crate) fn dispatch_emit(
     if args.routing.no_package {
         refuse("`--no-package` is not supported for an external emit target");
     }
-    if args.source.locale.is_some() {
+    if args.source.locale.is_some() && canonical_external_target(target) != "isa" {
         refuse("`--locale` is not supported for an external emit target");
     }
     let diagnostics = &args.diagnostics;
@@ -2821,6 +2891,7 @@ pub(crate) fn dispatch_emit(
         package,
         args.emit_library,
         args.with_tests,
+        args.source.locale.as_deref(),
         cache_mode,
     ) {
         failure.report();
@@ -2859,11 +2930,14 @@ pub(crate) fn dispatch_build(
         || Path::new(&args.input)
             .file_name()
             .is_some_and(|name| name == "faber.toml");
-    if args.release
+    let is_isa_build = args
+        .target
+        .as_deref()
+        .is_some_and(|name| canonical_external_target(name) == "isa");
+    if (!is_isa_build && (args.release || args.source.locale.is_some()))
         || args.threads.is_some()
         || args.format
         || args.linter
-        || args.source.locale.is_some()
     {
         refuse(
             "external build cannot honor release, threads, formatting, linting or locale options",
@@ -2908,7 +2982,7 @@ pub(crate) fn dispatch_build(
     } else {
         dir
     };
-    let result = external_build_with_tests(
+    let result = external_build_with_options(
         target,
         &args.input,
         dir,
@@ -2916,6 +2990,8 @@ pub(crate) fn dispatch_build(
         args.library.library_home.as_deref(),
         false,
         args.with_tests,
+        args.source.locale.as_deref(),
+        args.release,
         cache_mode,
     );
     match result {
@@ -2956,6 +3032,7 @@ fn wasm_browser_enabled(manifest: &faber_cli::package::FaberManifest) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(test)]
 pub(super) fn external_build(
     target: &str,
     input: &str,
@@ -2965,13 +3042,15 @@ pub(super) fn external_build(
     runnable: bool,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> Result<PathBuf, Failure> {
-    external_build_with_tests(
+    external_build_with_options(
         target,
         input,
         dir,
         package,
         library_home,
         runnable,
+        false,
+        None,
         false,
         cache_mode,
     )?
@@ -2984,7 +3063,7 @@ pub(super) fn external_build(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn external_build_with_tests(
+fn external_build_with_options(
     target: &str,
     input: &str,
     dir: &Path,
@@ -2992,6 +3071,8 @@ fn external_build_with_tests(
     library_home: Option<&Path>,
     runnable: bool,
     with_tests: bool,
+    locale: Option<&str>,
+    release: bool,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> Result<Option<PathBuf>, Failure> {
     let canonical = canonical_external_target(target);
@@ -3020,7 +3101,15 @@ fn external_build_with_tests(
             package: None,
         }
     } else {
-        preflight_external_input(canonical, input, None, library_home, false, retain_package)?
+        preflight_external_input_with_locale(
+            canonical,
+            input,
+            None,
+            library_home,
+            false,
+            retain_package,
+            locale,
+        )?
     };
     let mut browser_source = None;
     let browser = if package && canonical == "wasm" {
@@ -3062,6 +3151,8 @@ fn external_build_with_tests(
             cache_mode,
             program_requires: &[],
             with_tests,
+            locale,
+            release,
             destination: OutputDestination::BundleDir,
         },
         Tier::preparation_available,
@@ -3177,7 +3268,7 @@ pub(crate) fn dispatch_external_run(
     let diagnostics = &args.diagnostics;
     let kernel = &args.kernel;
     if args.routing.no_package
-        || args.source.locale.is_some()
+        || (canonical_external_target(target) != "isa" && args.source.locale.is_some())
         || args.threads.is_some()
         || args.device.is_some()
         || args.partitions.is_some()
@@ -3282,15 +3373,26 @@ pub(crate) fn dispatch_external_run(
         exit_with(faber_cli::exit_status::CANT_CREATE)
     });
     let interpreter = (target == "python").then(python_interpreter);
-    let artifact = external_build(
+    let artifact = external_build_with_options(
         target,
         input_str,
         scratch.path(),
         package,
         args.library.library_home.as_deref(),
         true,
+        false,
+        args.source.locale.as_deref(),
+        false,
         ir_cache_mode,
-    );
+    )
+    .and_then(|opt| {
+        opt.ok_or_else(|| {
+            Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                "external build did not publish an artifact",
+            )
+        })
+    });
     let artifact = match artifact {
         Ok(artifact) => artifact,
         Err(failure) => {

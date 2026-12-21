@@ -5,7 +5,8 @@ use super::{
     refuse, zero_constant,
 };
 use crate::aggregate::LoweredValue;
-use crate::layout::peel_aliases;
+use crate::layout::{HandleKind, ValueRepr, peel_aliases};
+use radix_abi::TRAP_KIND_ABORT;
 use radix_hir::HirStoreSite;
 use radix_lir::{
     BitOp, BlockHint, BlockId, CmpOp, Constant, ConvertOp, Inst, IntOvfOp, Op, RoundingMode,
@@ -785,8 +786,15 @@ impl FnLowerer<'_> {
         if args.is_empty() || args.len() > 2 {
             return Err(refuse("runtime-call-assert", &self.name));
         }
-        if args.len() == 2 && !matches!(args[1], MirOperand::Constant(MirConstant::String(_))) {
-            return Err(refuse("runtime-call-assert", &self.name));
+        if let Some(msg_arg) = args.get(1) {
+            let is_text = matches!(msg_arg, MirOperand::Constant(MirConstant::String(_)))
+                || matches!(
+                    self.peek_operand_repr(msg_arg, &cursor.block_vals),
+                    Some(ValueRepr::Handle(HandleKind::Text))
+                );
+            if !is_text {
+                return Err(refuse("runtime-call-assert", &self.name));
+            }
         }
         let (cond, _) = self.lower_scalar_operand(
             args.first()
@@ -797,7 +805,64 @@ impl FnLowerer<'_> {
         )?;
         let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
         let fail = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, cond, zero);
-        self.emit_trap_branch(cursor, completed, fail, TrapKind::ProgramLogic);
+
+        let fail_bb = self.alloc_block();
+        let cont_bb = self.alloc_block();
+        let prev_id = cursor.cur_bb_id;
+        let prev_params = std::mem::take(&mut cursor.cur_bb_params);
+        let prev_insts = std::mem::take(&mut cursor.insts);
+        completed.push(Block {
+            id: prev_id,
+            params: prev_params,
+            hint: BlockHint::Normal,
+            insts: prev_insts,
+            term: Term::Branch {
+                cond: fail,
+                then_bb: fail_bb,
+                then_args: vec![],
+                else_bb: cont_bb,
+                else_args: vec![],
+            },
+        });
+
+        let mut fail_cursor = BlockCursor {
+            cur_bb_id: fail_bb,
+            cur_bb_params: vec![],
+            insts: vec![],
+            block_vals: cursor.block_vals.clone(),
+        };
+        let msg_ptr = match args.get(1) {
+            Some(msg_arg) => {
+                match self.lower_typed_operand(msg_arg, &mut fail_cursor, completed, None)? {
+                    LoweredValue::Handle {
+                        ptr,
+                        kind: HandleKind::Text,
+                    } => ptr,
+                    _ => return Err(refuse("runtime-call-assert", &self.name)),
+                }
+            }
+            None => {
+                let data_id = self
+                    .data
+                    .intern_text(radix_runtime_contract::trap::text::ASSERTION_FAILED);
+                self.emit_data_addr(&mut fail_cursor.insts, data_id)
+            }
+        };
+        let import = self.imports.trap();
+        let kind_val = self.emit_const(&mut fail_cursor.insts, Constant::I32(TRAP_KIND_ABORT));
+        self.call_rt_import_void(&mut fail_cursor.insts, import, &[msg_ptr, kind_val]);
+        self.extra_blocks.push(Block {
+            id: fail_cursor.cur_bb_id,
+            params: fail_cursor.cur_bb_params,
+            hint: BlockHint::Cold,
+            insts: fail_cursor.insts,
+            term: Term::Trap {
+                kind: TrapKind::ProgramLogic,
+                site: 0,
+            },
+        });
+
+        cursor.cur_bb_id = cont_bb;
         Ok(())
     }
 
