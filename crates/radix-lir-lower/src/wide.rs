@@ -917,6 +917,45 @@ impl FnLowerer<'_> {
         self.emit_trap_branch(cursor, completed, failed, kind);
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn finish_wide_status_check(
+        &mut self,
+        destination: &Option<MirPlace>,
+        conv: &MirConversion,
+        ok_val: LoweredValue,
+        dst_repr: &ValueRepr,
+        trap_kind: TrapKind,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let status_imp = self.imports.parse_status();
+        let status = self.call_rt_import_val(&mut cursor.insts, status_imp, &[], Ty::I32);
+        let zero = self.wide_const_arg(&mut cursor.insts, 0);
+        let failed = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, status, zero);
+        if conv.recovery.is_some() || conv.recovery_block.is_some() {
+            return self.emit_branch_with_recovery(
+                failed,
+                destination,
+                conv,
+                dst_repr,
+                cursor,
+                completed,
+                move |_, _, _| Ok((ok_val, None)),
+            );
+        }
+        if conv.store.is_none() && self.is_conversion_error_channel() {
+            self.emit_conversion_failure(
+                failed,
+                crate::conversion_errors::ConversionFailureSource::Status(status),
+                cursor,
+                completed,
+            )?;
+        } else {
+            self.emit_trap_branch(cursor, completed, failed, trap_kind);
+        }
+        self.write_opt_dest(destination, ok_val, cursor, completed)
+    }
+
     fn wide_store_suffix(
         &self,
         conv: &MirConversion,
@@ -1032,9 +1071,9 @@ impl FnLowerer<'_> {
         if src_wide.is_none() && dst_wide.is_none() {
             return Ok(false);
         }
-        if conv.recovery.is_some() || conv.recovery_block.is_some() {
-            return Err(refuse("wide-convert-recovery", &self.name));
-        }
+        let has_recovery = conv.recovery.is_some() || conv.recovery_block.is_some();
+        let use_status_channel =
+            has_recovery || (conv.store.is_none() && self.is_conversion_error_channel());
         let Some(arg) = args.first() else {
             return Ok(false);
         };
@@ -1235,6 +1274,12 @@ impl FnLowerer<'_> {
             let out = self.alloc_wide_slot(&mut cursor.insts, &out_layout);
             let bits_v = self.wide_const_arg(&mut cursor.insts, i32::from(dst_bits));
             let signed_v = self.wide_const_arg(&mut cursor.insts, i32::from(dst_signed));
+            let out_val = LoweredValue::Physical {
+                addr: out,
+                layout: out_layout.clone(),
+                base_place: None,
+            };
+            let dst_repr = ValueRepr::Physical(out_layout);
             match src_val {
                 LoweredValue::Handle {
                     ptr,
@@ -1250,7 +1295,16 @@ impl FnLowerer<'_> {
                         imp,
                         &[out, ptr, radix_v, bits_v, signed_v],
                     );
-                    self.emit_wide_status_trap_into(cursor, completed, TrapKind::ConversionFailed);
+                    self.finish_wide_status_check(
+                        destination,
+                        conv,
+                        out_val,
+                        &dst_repr,
+                        TrapKind::ConversionFailed,
+                        cursor,
+                        completed,
+                    )?;
+                    return Ok(true);
                 }
                 LoweredValue::Scalar(f, f_info) if f_info.ty.is_float() => {
                     let names = self.param_names(&conv.params)?;
@@ -1264,7 +1318,16 @@ impl FnLowerer<'_> {
                         imp,
                         &[out, f64_val, mode_v, bits_v, signed_v],
                     );
-                    self.emit_wide_status_trap_into(cursor, completed, TrapKind::ConversionFailed);
+                    self.finish_wide_status_check(
+                        destination,
+                        conv,
+                        out_val,
+                        &dst_repr,
+                        TrapKind::ConversionFailed,
+                        cursor,
+                        completed,
+                    )?;
+                    return Ok(true);
                 }
                 other => {
                     let src_ptr = self.promote_to_wide_limbs(
@@ -1275,8 +1338,11 @@ impl FnLowerer<'_> {
                         &mut cursor.insts,
                     )?;
                     let marker = NumericWidth::from_parts(dst_signed, dst_bits);
-                    let suffix =
-                        self.wide_store_suffix(conv, &marker, policy == WideIntPolicy::Trapping);
+                    let suffix = if use_status_channel {
+                        None
+                    } else {
+                        self.wide_store_suffix(conv, &marker, policy == WideIntPolicy::Trapping)
+                    };
                     let (suf_ptr, suf_len) =
                         self.wide_suffix_args(&mut cursor.insts, suffix.as_deref());
                     let policy_v = self.wide_const_arg(&mut cursor.insts, policy.code());
@@ -1287,21 +1353,21 @@ impl FnLowerer<'_> {
                         &[out, src_ptr, bits_v, signed_v, policy_v, suf_ptr, suf_len],
                     );
                     if policy == WideIntPolicy::Trapping && suffix.is_none() {
-                        self.emit_wide_status_trap_into(cursor, completed, TrapKind::StoreOverflow);
+                        self.finish_wide_status_check(
+                            destination,
+                            conv,
+                            out_val,
+                            &dst_repr,
+                            TrapKind::StoreOverflow,
+                            cursor,
+                            completed,
+                        )?;
+                        return Ok(true);
                     }
                 }
             }
             return self
-                .write_opt_dest(
-                    destination,
-                    LoweredValue::Physical {
-                        addr: out,
-                        layout: out_layout,
-                        base_place: None,
-                    },
-                    cursor,
-                    completed,
-                )
+                .write_opt_dest(destination, out_val, cursor, completed)
                 .map(|()| true);
         }
 
@@ -1313,14 +1379,67 @@ impl FnLowerer<'_> {
             let dst_info = super::classify_scalar_type(self.types, dst_ty_id, &self.name)?;
             let policy = WideIntPolicy::from_scalar(dst_info.policy);
             let marker = self.store_target_marker(dst_ty_id, dst_info);
-            let suffix = self.wide_store_suffix(conv, &marker, policy == WideIntPolicy::Trapping);
-            let out_val = self.narrow_wide_to_scalar(
-                src_ptr,
-                dst_info,
-                suffix.as_deref(),
-                cursor,
-                completed,
-            )?;
+            let suffix = if use_status_channel {
+                None
+            } else {
+                self.wide_store_suffix(conv, &marker, policy == WideIntPolicy::Trapping)
+            };
+            let out_val = if policy == WideIntPolicy::Trapping && use_status_channel {
+                // Emit without immediate trap so `finish_wide_status_check` routes recovery/channel.
+                let (suf_ptr, suf_len) = self.wide_suffix_args(&mut cursor.insts, None);
+                let policy_v = self.wide_const_arg(&mut cursor.insts, policy.code());
+                let raw = if dst_info.ty == Ty::I128 {
+                    let tmp_layout =
+                        wide_limbs_layout(128, dst_info.is_signed_int(), false, policy);
+                    let tmp = self.alloc_wide_slot(&mut cursor.insts, &tmp_layout);
+                    let bits_v = self.wide_const_arg(&mut cursor.insts, 128);
+                    let signed_v =
+                        self.wide_const_arg(&mut cursor.insts, i32::from(dst_info.is_signed_int()));
+                    let imp = self.imports.wide_limbs_store();
+                    self.call_rt_import_void(
+                        &mut cursor.insts,
+                        imp,
+                        &[tmp, src_ptr, bits_v, signed_v, policy_v, suf_ptr, suf_len],
+                    );
+                    self.load_i128_from_wide_slot(&mut cursor.insts, tmp)
+                } else {
+                    let Some((lo, hi)) = dst_info.int_range() else {
+                        return Err(refuse("wide-to-narrow-range", &self.name));
+                    };
+                    let (lo_lo, lo_hi) = split_i128_le(lo);
+                    let (hi_lo, hi_hi) = split_i128_le(hi);
+                    let lo_lo_v = self.emit_const(&mut cursor.insts, Constant::I64(lo_lo));
+                    let lo_hi_v = self.emit_const(&mut cursor.insts, Constant::I64(lo_hi));
+                    let hi_lo_v = self.emit_const(&mut cursor.insts, Constant::I64(hi_lo));
+                    let hi_hi_v = self.emit_const(&mut cursor.insts, Constant::I64(hi_hi));
+                    let imp = self.imports.wide_limbs_to_narrow_store();
+                    let low = self.call_rt_import_val(
+                        &mut cursor.insts,
+                        imp,
+                        &[
+                            src_ptr, lo_lo_v, lo_hi_v, hi_lo_v, hi_hi_v, policy_v, suf_ptr, suf_len,
+                        ],
+                        Ty::I64,
+                    );
+                    if dst_info.ty == Ty::I64 {
+                        low
+                    } else {
+                        self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, low, dst_info.ty)
+                    }
+                };
+                self.finish_wide_status_check(
+                    destination,
+                    conv,
+                    LoweredValue::Scalar(raw, dst_info),
+                    &ValueRepr::Scalar(dst_info),
+                    TrapKind::StoreOverflow,
+                    cursor,
+                    completed,
+                )?;
+                return Ok(true);
+            } else {
+                self.narrow_wide_to_scalar(src_ptr, dst_info, suffix.as_deref(), cursor, completed)?
+            };
             return self
                 .write_opt_dest(
                     destination,
