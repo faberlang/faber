@@ -1333,6 +1333,7 @@ pub extern "C" fn __faber_rt_v1_approx_int(arena: *const Arena, a: i64, b: i64) 
 // ---------------------------------------------------------------------------
 
 /// Construct a unit-step integer interval handle `(start, end, inclusive)`.
+/// Traps if `start > end`.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_rt_v1_interval_new(
     arena: *const Arena,
@@ -1340,6 +1341,9 @@ pub extern "C" fn __faber_rt_v1_interval_new(
     end: i64,
     inclusive: i32,
 ) -> *mut List {
+    if start > end {
+        exact_trap(trap_text::INTERVAL_BOUNDS_MONOTONIC);
+    }
     list_new_from(
         arena,
         &[

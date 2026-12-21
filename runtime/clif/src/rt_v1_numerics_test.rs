@@ -201,8 +201,39 @@ fn rt_v1_interval_combine_query_materialize_and_text() {
             );
             assert_eq!(__faber_rt_v1_interval_query(arena, 0, stepped, 0), 6);
             assert_eq!(__faber_rt_v1_interval_relation(arena, 0, inter, left), 1);
+
+            // Empty half-open interval (5..5) is monotonic and allowed.
+            let empty = __faber_rt_v1_interval_new(arena, 5, 5, 0);
+            assert_eq!(__faber_rt_v1_interval_query(arena, 0, empty, 0), 0);
         });
     }
+}
+
+#[test]
+fn rt_v1_interval_new_reversed_bounds_traps_monotonic() {
+    const ENV_KEY: &str = "FABER_RT_V1_INTERVAL_TRAP_CHILD";
+    if std::env::var_os(ENV_KEY).is_some() {
+        unsafe {
+            with_run_arena(Vec::new(), |arena| {
+                let _ = __faber_rt_v1_interval_new(arena.cast::<Arena>(), 5, 1, 0);
+            });
+        }
+        return;
+    }
+    let exe = std::env::current_exe().expect("current test binary");
+    let output = std::process::Command::new(exe)
+        .arg("--exact")
+        .arg("rt_v1_numerics::rt_v1_numerics_test::rt_v1_interval_new_reversed_bounds_traps_monotonic")
+        .arg("--nocapture")
+        .env(ENV_KEY, "1")
+        .output()
+        .expect("spawn isolated interval trap test");
+    assert!(!output.status.success(), "reversed bounds must trap");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("monotonic"),
+        "expected monotonic trap message, got: {stderr:?}"
+    );
 }
 
 #[test]

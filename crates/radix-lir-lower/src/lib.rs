@@ -1160,7 +1160,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn emit_trap_branch(
+    pub(crate) fn emit_trap_branch(
         &mut self,
         cursor: &mut BlockCursor,
         completed_blocks: &mut Vec<Block>,
@@ -4373,6 +4373,8 @@ pub(crate) fn lower_call_args(
 mod ad_routes;
 mod adt;
 mod aggregate;
+mod array_lifts;
+mod bounded_ops;
 mod closures;
 mod collections;
 mod containers;
