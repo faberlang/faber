@@ -1378,6 +1378,46 @@ impl FnLowerer<'_> {
                     completed,
                 )
             }
+            MirCollectionOp::Argsort => {
+                let [_, dir_op] = args else {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                };
+                let Some(ValueRepr::Scalar(el)) = elem_repr else {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                };
+                let (desc, _) = self.lower_scalar_operand(dir_op, cursor, completed, None)?;
+                let (idx_h, _) =
+                    self.lower_array_argsort_handle(handle, desc, el, cursor, completed)?;
+                self.write_opt_dest(
+                    destination,
+                    LoweredValue::RuntimeArray { handle: idx_h },
+                    cursor,
+                    completed,
+                )
+            }
+            MirCollectionOp::TopK => {
+                let [_, k_op, dir_op] = args else {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                };
+                let Some(ValueRepr::Scalar(el)) = elem_repr else {
+                    return Err(refuse("runtime-call-collection", &self.name));
+                };
+                let (kv, ki) = self.lower_scalar_operand(k_op, cursor, completed, None)?;
+                let k_val = self.fit_extend(&mut cursor.insts, kv, ki, Ty::I64);
+                let (desc, _) = self.lower_scalar_operand(dir_op, cursor, completed, None)?;
+                let vk = crate::layout::repr_abi_value_kind(&ValueRepr::Scalar(el));
+                self.lower_array_topk(
+                    destination,
+                    handle,
+                    k_val,
+                    desc,
+                    el,
+                    vk,
+                    return_ty.semantic_id(),
+                    cursor,
+                    completed,
+                )
+            }
             _ => Err(refuse("runtime-call-collection", &self.name)),
         }
     }
@@ -1550,13 +1590,13 @@ impl FnLowerer<'_> {
                 else_args: vec![],
             },
         });
-        let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+        let tag = self.opt_valor_tag(payload_repr, raw_slot_addr, cursor);
         cursor.insts.push(Inst {
             results: vec![],
             op: Op::Store {
                 addr: dst_addr,
                 offset: 0,
-                val: one,
+                val: tag,
                 flags: MemFlags::natural(),
             },
         });
@@ -2251,6 +2291,58 @@ impl FnLowerer<'_> {
     // Extended `Convert` (`string ↦ T`, `T ↦ string`, recovery, `recovery_block`,
     // `struct_defaults`, `MirConversionFlavor::Shaped`)
     // -----------------------------------------------------------------------
+
+    /// Lower `Int / sized-int -> Ascii` as its infallible decimal digit representation.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn xconv_int_to_ascii(
+        &mut self,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        arg: &MirOperand,
+        dst_ty: radix_types::TypeId,
+        src_r: &ValueRepr,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let ValueRepr::Scalar(si) = *src_r else {
+            return Ok(false);
+        };
+        if !matches!(
+            self.types.get(dst_ty),
+            radix_types::Type::Primitive(radix_types::Primitive::Ascii)
+        ) || !matches!(dst_r, ValueRepr::Handle(HandleKind::Ascii))
+            || !conv.params.is_empty()
+            || conv.recovery.is_some()
+            || conv.recovery_block.is_some()
+            || si.ty.is_float()
+            || si.policy == ScalarPolicy::Bool
+            || si.is_raw_bits()
+        {
+            return Ok(false);
+        }
+        let (raw, _) = self.lower_scalar_operand(arg, cur, comp, Some(si))?;
+        let text_ptr = if si.ty == Ty::I128 || (si.is_unsigned() && si.bit_width == 64) {
+            let (lo, hi) = self.split_wide_to_i64_pair(&mut cur.insts, raw, si);
+            let uns = self.emit_const(&mut cur.insts, Constant::I8(i8::from(si.is_unsigned())));
+            let empty = self.data.intern_text("");
+            let spec = self.emit_data_addr(&mut cur.insts, empty);
+            let imp = self.imports.format_int_spec();
+            self.call_rt_import_val(&mut cur.insts, imp, &[lo, hi, uns, spec], Ty::Ptr)
+        } else {
+            let s64 = self.fit_extend(&mut cur.insts, raw, si, Ty::I64);
+            let imp = self.imports.text_i64();
+            self.call_rt_import_val(&mut cur.insts, imp, &[s64], Ty::Ptr)
+        };
+        let aft = self.imports.ascii_from_text();
+        let ap = self.call_rt_import_val(&mut cur.insts, aft, &[text_ptr], Ty::Ptr);
+        let lv = LoweredValue::Handle {
+            ptr: ap,
+            kind: HandleKind::Ascii,
+        };
+        self.write_opt_dest(dest, lv, cur, comp)?;
+        Ok(true)
+    }
 
     pub(crate) fn try_lower_extended_convert(
         &mut self,

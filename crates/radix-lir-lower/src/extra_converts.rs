@@ -253,6 +253,11 @@ impl FnLowerer<'_> {
             || self.xconv_bytes_regroup(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
             || self.xconv_bytes_endian(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
             || self.xconv_valor(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
+            || self.xconv_int_to_ascii(dest, conv, arg, dst_ty, src_r, dst_r, cur, comp)?
+            || self.xconv_option_valor(dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp)?
+            || self.xconv_collection_convert(
+                dest, conv, arg, src_ty, dst_ty, src_r, dst_r, cur, comp,
+            )?
         {
             return Ok(true);
         }
@@ -1561,8 +1566,23 @@ impl FnLowerer<'_> {
         if !self.can_handle_valor_dst(conv, dst_ty, dst_r) {
             return Ok(false);
         }
-        let (b_str, b_asc) = self.literal_cap(dst_ty);
         let vp = self.expect_handle_ptr(arg, src_r, cur, comp)?;
+        self.xconv_valor_ptr(vp, dest, conv, src_ty, dst_ty, dst_r, cur, comp)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn xconv_valor_ptr(
+        &mut self,
+        vp: ValId,
+        dest: &Option<MirPlace>,
+        conv: &MirConversion,
+        src_ty: TypeId,
+        dst_ty: TypeId,
+        dst_r: &ValueRepr,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<bool, LowerError> {
+        let (b_str, b_asc) = self.literal_cap(dst_ty);
         match dst_r {
             ValueRepr::Scalar(di) if di.policy == ScalarPolicy::Bool => {
                 let bad = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_BIVALENS);
@@ -1795,6 +1815,158 @@ impl FnLowerer<'_> {
         let ok = self.call_rt_import_val(insts, imp, &[vp, cls, z32], Ty::I8);
         let z8 = self.emit_const(insts, Constant::I8(0));
         self.emit_cmp(insts, CmpOp::Eq, ok, z8)
+    }
+
+    /// Stable pure-LIR `argsort` indices for scalar numeric lists (`descending: bool`).
+    pub(crate) fn lower_array_argsort_handle(
+        &mut self,
+        src: ValId,
+        desc: ValId,
+        elem: ScalarInfo,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<(ValId, ValId), LowerError> {
+        let li = self.imports.array_length();
+        let len = self.call_rt_import_val(&mut cur.insts, li, &[src], Ty::I64);
+        let idx_slot = self.slot_addr(&mut cur.insts, 8, 8);
+        let init = self.emit_array_new(&mut cur.insts, radix_abi::VALUE_KIND_I64);
+        self.st_ptr(&mut cur.insts, idx_slot, init);
+        let i0 = self.i64_slot(&mut cur.insts, 0);
+        self.emit_spread_loop(cur, comp, i0, len, |t, i, bc, _| {
+            let h = t.emit_load_ptr(&mut bc.insts, idx_slot, 0);
+            let nh = t.emit_array_push(&mut bc.insts, h, i);
+            t.st_ptr(&mut bc.insts, idx_slot, nh);
+            Ok(())
+        })?;
+        let idx_h = self.emit_load_ptr(&mut cur.insts, idx_slot, 0);
+        let (oa, ja) = (
+            self.i64_slot(&mut cur.insts, 1),
+            self.i64_slot(&mut cur.insts, 0),
+        );
+        let [oh, ob, wh, wc, wb, wi, oe] = self.ab();
+        let saved = cur.block_vals.clone();
+        seal_jmp(cur, comp, oh, oh, saved.clone());
+        let i = self.load_i64(&mut cur.insts, oa);
+        let oc = self.emit_cmp(&mut cur.insts, CmpOp::SLt, i, len);
+        seal_br(cur, comp, oc, ob, oe, ob, saved.clone());
+        let key_idx = self.emit_array_get(&mut cur.insts, idx_h, i);
+        let key_raw = self.emit_array_get(&mut cur.insts, src, key_idx);
+        let jm1 = self.i64_sub(&mut cur.insts, i, 1);
+        self.store_i64(&mut cur.insts, ja, jm1);
+        seal_jmp(cur, comp, wh, wh, saved.clone());
+        let j = self.load_i64(&mut cur.insts, ja);
+        let ge0 = self.cmp_i(&mut cur.insts, CmpOp::SGe, j, 0);
+        seal_br(cur, comp, ge0, wc, wi, wc, saved.clone());
+        let cur_idx = self.emit_array_get(&mut cur.insts, idx_h, j);
+        let cur_raw = self.emit_array_get(&mut cur.insts, src, cur_idx);
+        let (kf, cf, lt_op, gt_op) = if elem.ty == Ty::F32 {
+            let k32 = self.emit_convert(&mut cur.insts, ConvertOp::Trunc, key_raw, Ty::I32);
+            let c32 = self.emit_convert(&mut cur.insts, ConvertOp::Trunc, cur_raw, Ty::I32);
+            (
+                self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, k32, Ty::F32),
+                self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, c32, Ty::F32),
+                CmpOp::FLt,
+                CmpOp::FGt,
+            )
+        } else if elem.ty == Ty::F64 {
+            (
+                self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, key_raw, Ty::F64),
+                self.emit_convert(&mut cur.insts, ConvertOp::Bitcast, cur_raw, Ty::F64),
+                CmpOp::FLt,
+                CmpOp::FGt,
+            )
+        } else if elem.is_unsigned() || elem.is_raw_bits() {
+            (key_raw, cur_raw, CmpOp::ULt, CmpOp::UGt)
+        } else {
+            (key_raw, cur_raw, CmpOp::SLt, CmpOp::SGt)
+        };
+        let lt = self.emit_cmp(&mut cur.insts, lt_op, kf, cf);
+        let gt = self.emit_cmp(&mut cur.insts, gt_op, kf, cf);
+        let swap = self.emit_select(&mut cur.insts, Ty::I8, desc, gt, lt);
+        seal_br(cur, comp, swap, wb, wi, wb, saved.clone());
+        let jp1 = self.i64_add(&mut cur.insts, j, 1);
+        self.emit_array_set(&mut cur.insts, idx_h, jp1, cur_idx);
+        let jn = self.i64_sub(&mut cur.insts, j, 1);
+        self.store_i64(&mut cur.insts, ja, jn);
+        seal_jmp(cur, comp, wh, wi, saved.clone());
+        let j_fin = self.load_i64(&mut cur.insts, ja);
+        let jp = self.i64_add(&mut cur.insts, j_fin, 1);
+        self.emit_array_set(&mut cur.insts, idx_h, jp, key_idx);
+        let ni = self.i64_add(&mut cur.insts, i, 1);
+        self.store_i64(&mut cur.insts, oa, ni);
+        seal_jmp(cur, comp, oh, oe, saved);
+        Ok((idx_h, len))
+    }
+
+    /// Lower `list.topk(k, descending)` -> `[list<T>, list<int>]` in pure LIR.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn lower_array_topk(
+        &mut self,
+        dest: &Option<MirPlace>,
+        src: ValId,
+        k_val: ValId,
+        desc: ValId,
+        elem: ScalarInfo,
+        val_kind: u32,
+        return_ty: TypeId,
+        cur: &mut BlockCursor,
+        comp: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let (idx_h, len) = self.lower_array_argsort_handle(src, desc, elem, cur, comp)?;
+        let z = self.emit_const(&mut cur.insts, Constant::I64(0));
+        let neg = self.emit_cmp(&mut cur.insts, CmpOp::SLt, k_val, z);
+        let lo = self.emit_select(&mut cur.insts, Ty::I64, neg, z, k_val);
+        let over = self.emit_cmp(&mut cur.insts, CmpOp::SGt, lo, len);
+        let lim = self.emit_select(&mut cur.insts, Ty::I64, over, len, lo);
+        let (vs, ps) = (
+            self.slot_addr(&mut cur.insts, 8, 8),
+            self.slot_addr(&mut cur.insts, 8, 8),
+        );
+        let v0 = self.emit_array_new(&mut cur.insts, val_kind);
+        let p0 = self.emit_array_new(&mut cur.insts, radix_abi::VALUE_KIND_I64);
+        self.st_ptr(&mut cur.insts, vs, v0);
+        self.st_ptr(&mut cur.insts, ps, p0);
+        let ia = self.i64_slot(&mut cur.insts, 0);
+        self.emit_spread_loop(cur, comp, ia, lim, |t, i, bc, _| {
+            let oi = t.emit_array_get(&mut bc.insts, idx_h, i);
+            let ev = t.emit_array_get(&mut bc.insts, src, oi);
+            for (slot, val) in [(vs, ev), (ps, oi)] {
+                let c = t.emit_load_ptr(&mut bc.insts, slot, 0);
+                let n = t.emit_array_push(&mut bc.insts, c, val);
+                t.st_ptr(&mut bc.insts, slot, n);
+            }
+            Ok(())
+        })?;
+        let (vh, ph) = (
+            self.emit_load_ptr(&mut cur.insts, vs, 0),
+            self.emit_load_ptr(&mut cur.insts, ps, 0),
+        );
+        let ValueRepr::Physical(layout) = crate::layout::classify_repr_with_channels(
+            self.mir_ctx,
+            radix_mir::MirType::semantic(return_ty),
+            &self.name,
+            self.channel_handles,
+        )?
+        else {
+            return Err(refuse("runtime-call-collection", &self.name));
+        };
+        let AggregateLayoutKind::Tuple(ref fields) = layout.kind else {
+            return Err(refuse("runtime-call-collection", &self.name));
+        };
+        let [f0, f1] = fields.as_slice() else {
+            return Err(refuse("runtime-call-collection", &self.name));
+        };
+        let tup = self.slot_addr(&mut cur.insts, layout.size, layout.align);
+        let p0a = self.emit_ptr_offset(&mut cur.insts, tup, f0.offset);
+        let p1a = self.emit_ptr_offset(&mut cur.insts, tup, f1.offset);
+        self.st_ptr(&mut cur.insts, p0a, vh);
+        self.st_ptr(&mut cur.insts, p1a, ph);
+        let lv = LoweredValue::Physical {
+            addr: tup,
+            layout,
+            base_place: None,
+        };
+        self.write_opt_dest(dest, lv, cur, comp)
     }
 }
 
