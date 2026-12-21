@@ -1,0 +1,936 @@
++++ toml
+locale = "en"
+
++++ faber
+# Expression lowering for `faber-emit-python`.
+
+import from "./hir"
+import from "./state"
+
+@ public
+fn parse_text(mut state.Emitter em, int source, int target) → string ⇥ string {
+    let _ destination ← em.type_node(target)
+    let _ fields ← em.kids(destination)
+
+    if em.operand_type(source) ≢ "string" or em.tag(destination) ≢ "primitive" or fields.length() ≢ 2 or em.atom(fields[1]) ≢ "int" then throw "unsupported text conversion"
+
+    return "_parse_decimal_int(§)"(emit_expr(mut em, source))
+}
+
+fn integer_store(mut state.Emitter em, list<int> parts) → string ⇥ string {
+    let _ context ← em.store_context(parts[6])
+
+    if em.operand_type(parts[1]) ≡ "string" then return parse_text(mut em, parts[1], parts[2])
+
+    if em.operand_type(parts[1]) ≢ "int" then throw "unsupported integer source"
+
+    return em.word(parts[2], emit_expr(mut em, parts[1]), context)
+}
+
+fn nonzero_float_literal(state.Emitter em, int node) → bool {
+    let _ ks ← em.kids(node)
+
+    if em.tag(node) ≢ "expression" or ks.length() ≺ 5 then return false
+
+    let _ parts ← em.kids(ks[4])
+
+    if em.tag(ks[4]) ≢ "literal" or parts.length() ≺ 2 then return false
+
+    let _ lit ← em.kids(parts[1])
+
+    if em.tag(parts[1]) ≢ "float-text" or lit.length() ≢ 3 then return false
+
+    for from em.atom(lit[2]) let c {
+        let _ ch ← c ↦ string
+
+        if "123456789".contains(ch) then return true
+
+        if ch ≡ "e" or ch ≡ "E" then return false
+    }
+
+    return false
+}
+
+fn exact_float_expr(state.Emitter em, int node) → string ⇥ string {
+    let _ ks ← em.kids(node)
+
+    if em.tag(node) ≢ "expression" or ks.length() ≺ 5 then return ""
+
+    let _ tag ← em.tag(ks[4])
+    let _ parts ← em.kids(ks[4])
+
+    if tag ≡ "literal" and parts.length() ≽ 2 {
+        let _ lit ← em.kids(parts[1])
+
+        if em.tag(parts[1]) ≡ "float-text" and lit.length() ≡ 3 {
+            return "Fraction(§)"(state.literal(em.atom(lit[2])))
+        }
+
+        return ""
+    }
+
+    if tag ≡ "unary" and parts.length() ≡ 3 and em.atom(parts[1]) ≡ "neg" {
+        if ¬ nonzero_float_literal(em, parts[2]) and em.tag(em.kids(parts[2])[4]) ≡ "literal" then return ""
+
+        let _ inner ← exact_float_expr(em, parts[2])
+
+        if inner ≡ "" then return ""
+
+        return "(-§)"(inner)
+    }
+
+    if tag ≡ "binary" and parts.length() ≽ 4 {
+        let _ op ← em.atom(parts[1])
+
+        if ¬ ["add", "sub", "mul", "div", "true-div"].contains(op) then return ""
+
+        if (op ≡ "div" or op ≡ "true-div") and ¬ nonzero_float_literal(em, parts[3]) then return ""
+
+        let _ lhs ← exact_float_expr(em, parts[2])
+
+        if lhs ≡ "" then return ""
+
+        let _ rhs ← exact_float_expr(em, parts[3])
+
+        if rhs ≡ "" then return ""
+
+        if op ≡ "add" then return "(§ + §)"(lhs, rhs)
+
+        if op ≡ "sub" then return "(§ - §)"(lhs, rhs)
+
+        if op ≡ "mul" then return "(§ * §)"(lhs, rhs)
+
+        return "(§ / §)"(lhs, rhs)
+    }
+
+    return ""
+}
+
+fn integer_op(state.Emitter em, int result, string op, string left, string right) → string ⇥ string {
+    let _ ty ← em.type_node(result)
+    let _ kind ← em.tag(ty)
+
+    if op ≡ "true-div" {
+        let _ width ← em.type_name(hir.parse_int_atom(em.tree, result))
+
+        if width ≡ "f32" then return "_f32(_divide(§, §, operator.truediv))"(left, right)
+
+        if width ≡ "float" or width ≡ "f64" then return "_divide(§, §, operator.truediv)"(left, right)
+
+        throw "unsupported division result"
+    }
+
+    if em.type_name(hir.parse_int_atom(em.tree, result)) ≢ "int" then throw "unsupported arithmetic result"
+
+    mut string code ← ""
+
+    if op ≡ "add" then code ← "(§ + §)"(left, right)
+    elif op ≡ "sub" then code ← "(§ - §)"(left, right)
+    elif op ≡ "mul" then code ← "(§ * §)"(left, right)
+    elif op ≡ "mod" then code ← "_divide(§, §, operator.mod)"(left, right)
+    elif op ≡ "div" then code ← "_divide(§, §, operator.floordiv)"(left, right)
+    elif op ≡ "bit-or" then code ← "(§ | §)"(left, right)
+    elif op ≡ "bit-and" then code ← "(§ & §)"(left, right)
+    elif op ≡ "bit-xor" then code ← "(§ ^ §)"(left, right)
+    elif op ≡ "shl" then code ← "_shift(§, §, True)"(left, right)
+    elif op ≡ "shr" then code ← "_shift(§, §, False)"(left, right)
+    else {
+        throw "unsupported integer operation"
+    }
+
+    if kind ≡ "modular-word" or kind ≡ "saturating-word" then return em.word(result, code, "")
+
+    return code
+}
+
+fn matrix_product(mut state.Emitter em, int lhs, int rhs) → string ⇥ string {
+    let _ left ← em.kids(lhs)
+    let _ right ← em.kids(rhs)
+
+    if left.length() ≢ 5 or right.length() ≢ 5 then throw "invalid matrix input"
+
+    if em.tensor_element(left[3]) ≢ "f32" or em.tensor_element(right[3]) ≢ "f32" then throw "unsupported matrix element"
+
+    let _ a ← em.dimensions(left[3])
+    let _ b ← em.dimensions(right[3])
+
+    if a.length() ≢ 2 or b.length() ≢ 2 then throw "unsupported matmul rank"
+
+    if a[1] ≢ b[0] then throw "incompatible matrix shapes"
+
+    return "_matmul(§, [§], §, [§])"(emit_expr(mut em, lhs), a.join(", "), emit_expr(mut em, rhs), b.join(", "))
+}
+
+fn elementwise(mut state.Emitter em, int result, list<int> parts) → string ⇥ string {
+    let _ left ← em.kids(parts[2])
+    let _ right ← em.kids(parts[3])
+
+    if left.length() ≢ 5 or right.length() ≢ 5 then throw "malformed tensor operands"
+
+    if em.atom(parts[1]) ≡ "dot" then return matrix_product(mut em, parts[2], parts[3])
+
+    if em.tensor_element(result) ≢ "f32" or em.tensor_element(left[3]) ≢ "f32" or em.tensor_element(right[3]) ≢ "f32" then throw "unsupported arithmetic element"
+
+    let _ shape ← em.tensor_shape(result)
+
+    if em.tensor_shape(left[3]) ≢ shape or em.tensor_shape(right[3]) ≢ shape then throw "unsupported tensor broadcast"
+
+    let _ op ← em.atom(parts[1])
+
+    if ¬ ["add", "sub", "hadamard"].contains(op) then throw "unsupported tensor operation"
+
+    let _ operation ← when op ≡ "hadamard" then "mul" else op
+    return "_elementwise(§, §, operator.§)"(emit_expr(mut em, parts[2]), emit_expr(mut em, parts[3]), operation)
+}
+
+fn construct(mut state.Emitter em, list<int> parts) → string ⇥ string {
+    if parts.length() ≢ 4 then throw "malformed ascription"
+
+    if hir.is_nil(em.tree, parts[3]) {
+        if em.type_name(hir.parse_int_atom(em.tree, parts[2])) ≡ "f32" {
+            let _ exact ← exact_float_expr(em, parts[1])
+
+            if exact ≢ "" then return "_frac_to_f32(§)"(exact)
+
+            return "_f32(§)"(emit_expr(mut em, parts[1]))
+        }
+
+        return emit_expr(mut em, parts[1])
+    }
+
+    let _ base ← em.kids(parts[1])
+
+    if base.length() ≢ 5 or em.tag(base[4]) ≢ "tuple" or em.tag(parts[3]) ≢ "entries" then throw "unsupported object base"
+
+    let _ tuple_parts ← em.kids(base[4])
+
+    if tuple_parts.length() ≢ 3 or em.kids(tuple_parts[1]).length() ≢ 1 or ¬ hir.is_nil(em.tree, tuple_parts[2]) then throw "unsupported object update"
+
+    let _ entries ← em.kids(parts[3])
+    mut list<string> fields ← []
+    mut list<string> seen ← []
+
+    for range 1 ‥ entries.length() let i {
+        let _ field ← em.kids(entries[i])
+
+        if field.length() ≢ 3 or em.tag(entries[i]) ≢ "object-field" then throw "unsupported object entry"
+
+        let _ label ← em.kids(field[1])
+
+        if label.length() ≢ 2 or em.tag(field[1]) ≢ "ident" then throw "unsupported field label"
+
+        let _ key ← state.literal(em.atom(label[1]))
+
+        if seen.contains(key) then throw "duplicate object field"
+
+        seen.append(key)
+        fields.append("§: §"(key, emit_expr(mut em, field[2])))
+    }
+
+    let _ owner ← em.object_kind(parts[2])
+    let _ label ← when em.classes.has(owner) then em.classes[owner] else "record"
+    return "_Object(§, {§}, §)"(state.literal(owner), fields.join(", "), state.literal(label))
+}
+
+fn variant_value(mut state.Emitter em, string name, int node) → string ⇥ string {
+    let _ args ← em.kids(node)
+    let _ labels ← em.variants[name]
+
+    if args.length() ≢ labels.length() + 1 then throw "invalid variant arity"
+
+    mut list<string> entries ← []
+    mut list<string> seen ← []
+
+    for range 1 ‥ args.length() let i {
+        let _ arg ← em.kids(args[i])
+
+        if arg.length() ≺ 5 or em.atom(arg[2]) ≢ "#false" or ¬ hir.is_nil(em.tree, arg[3]) then throw "invalid variant argument"
+
+        let _ key ← when hir.is_nil(em.tree, arg[1]) then labels[i - 1] else em.atom(arg[1])
+
+        if seen.contains(key) or ¬ labels.contains(key) then throw "unknown or duplicate variant field"
+
+        seen.append(key)
+        entries.append("§: §"(state.literal(key), emit_expr(mut em, arg[4])))
+    }
+
+    return "_Object(§, {§}, §, True)"(state.literal(name), entries.join(", "), state.literal(em.classes[name]))
+}
+
+fn list_value(mut state.Emitter em, list<int> parts) → string ⇥ string {
+    mut list<string> values ← []
+
+    for range 1 ‥ parts.length() let i {
+        let _ element ← em.kids(parts[i])
+
+        if element.length() ≢ 2 or em.tag(parts[i]) ≢ "element" then throw "unsupported list element"
+
+        values.append(emit_expr(mut em, element[1]))
+    }
+
+    return "[§]"(values.join(", "))
+}
+
+fn sorted_values(mut state.Emitter em, list<int> parts) → string ⇥ string {
+    if parts.length() ≢ 7 or em.atom(parts[2]) ≢ "values" or em.expr_type(parts[3]) ≢ "array" then throw "unsupported sort source"
+
+    if ¬ hir.is_nil(em.tree, parts[4]) or ¬ hir.is_nil(em.tree, parts[5]) or em.atom(parts[6]) ≢ "#false" then throw "unsupported sort policy"
+
+    let _ direction ← em.tag(parts[1])
+
+    if ¬ ["ascending", "descending"].contains(direction) then throw "unsupported sort order"
+
+    let _ reverse ← when direction ≡ "descending" then "True" else "False"
+    return "sorted(§, key=_order, reverse=§)"(emit_expr(mut em, parts[3]), reverse)
+}
+
+fn window(mut state.Emitter em, int receiver, int node) → string ⇥ string {
+    let _ bounds ← em.kids(node)
+    let _ kind ← em.operand_type(receiver)
+
+    if ¬ ["string", "ascii", "array"].contains(kind) or bounds.length() ≢ 8 or em.atom(bounds[5]) ≢ "#false" then throw "unsupported window"
+
+    if ¬ ["#false", "#true"].contains(em.atom(bounds[4])) or ¬ ["exclusive", "inclusive"].contains(em.atom(bounds[6])) then throw "invalid window mode"
+
+    if ¬ ["absent", "known-positive", "known-nonpositive", "unknown"].contains(em.atom(bounds[7])) then throw "invalid window step fact"
+
+    let _ inclusive ← when em.atom(bounds[6]) ≡ "inclusive" then "True" else "False"
+    let _ step ← when hir.is_nil(em.tree, bounds[3]) then "1" else emit_expr(mut em, bounds[3])
+    return "_window(§, §, §, §, §)"(emit_expr(mut em, receiver), emit_expr(mut em, bounds[1]), emit_expr(mut em, bounds[2]), step, inclusive)
+}
+
+fn reference(state.Emitter em, int node) → string ⇥ string {
+    let _ expr ← em.kids(node)
+
+    if expr.length() ≢ 5 or em.tag(expr[4]) ≢ "path" then throw "unsupported mutable argument place"
+
+    let _ path ← em.kids(expr[4])
+
+    if path.length() ≢ 2 then throw "invalid mutable argument"
+
+    let _ name ← em.name(path[1])
+
+    if ¬ em.cells.has(name) then throw "argument has no mutable storage"
+
+    return name
+}
+
+fn arguments(mut state.Emitter em, int node) → list<string> ⇥ string {
+    if em.tag(node) ≢ "arguments" then throw "malformed arguments"
+
+    let _ args ← em.kids(node)
+    mut list<string> values ← []
+
+    for range 1 ‥ args.length() let i {
+        let _ arg ← em.kids(args[i])
+
+        if arg.length() ≺ 5 or em.atom(arg[2]) ≢ "#false" or ¬ hir.is_nil(em.tree, arg[1]) then throw "unsupported call argument"
+
+        if em.atom(arg[3]) ≡ "mut" then values.append(reference(em, arg[4]))
+        elif hir.is_nil(em.tree, arg[3]) then values.append(emit_expr(mut em, arg[4]))
+        else {
+            throw "unsupported argument mode"
+        }
+    }
+
+    return values
+}
+
+fn invoke(mut state.Emitter em, string callee, int node) → string ⇥ string {
+    if em.variants.has(callee) then return variant_value(mut em, callee, node)
+
+    return "§(§)"(callee, arguments(mut em, node).join(", "))
+}
+
+fn convert_tensor(mut state.Emitter em, int source, int target) → string ⇥ string {
+    let _ kind ← em.operand_type(source)
+    let _ expr ← em.kids(source)
+
+    if expr.length() ≢ 5 then throw "invalid tensor operand"
+
+    let _ element ← em.tensor_element(target)
+    let _ shape ← em.tensor_shape(target)
+    let _ sparse ← em.tag(em.type_node(target)) ≡ "sparse"
+
+    if sparse or kind ≡ "sparse" {
+        if (sparse and kind ≢ "tensor") or (¬ sparse and kind ≢ "sparse") then throw "unsupported sparse conversion"
+
+        if element ≢ em.tensor_element(expr[3]) or shape ≢ em.tensor_shape(expr[3]) then throw "incompatible sparse conversion"
+
+        if sparse then return "_compress(§)"(emit_expr(mut em, source))
+
+        return "_expand(§, §, §)"(emit_expr(mut em, source), shape, state.literal(element))
+    }
+
+    if ¬ ["array", "bounded-array"].contains(kind) then throw "unsupported tensor conversion"
+
+    let _ array_type ← em.kids(em.type_node(expr[3]))
+
+    if array_type.length() ≺ 2 then throw "invalid tensor source"
+
+    let _ inner ← em.type_node(array_type[1])
+
+    if ["array", "bounded-array"].contains(em.tag(inner)) {
+        let _ row ← em.kids(inner)
+
+        if row.length() ≺ 2 or em.element_kind(row[1]) ≢ element or em.dimensions(target).length() ≢ 2 then throw "unsupported matrix source"
+
+        return "_matrix(§, §)"(emit_expr(mut em, source), shape)
+    }
+
+    if em.element_kind(array_type[1]) ≢ element then throw "unsupported tensor source"
+
+    return "_tensor(§, §)"(emit_expr(mut em, source), shape)
+}
+
+fn tensor_call(mut state.Emitter em, int type_atom, list<int> parts) → string ⇥ string {
+    let _ operation ← em.atom(parts[2])
+    let _ shape ← em.tensor_shape(type_atom)
+    let _ element ← em.tensor_element(type_atom)
+
+    if operation ≡ "rank" and em.kids(parts[4]).length() ≡ 1 then return "_rank(§, §)"(emit_expr(mut em, parts[1]), shape)
+
+    if element ≢ "f32" and ¬ ["crea", "flatten", "accipe"].contains(operation) then throw "unsupported tensor method"
+
+    let _ args ← arguments(mut em, parts[4])
+
+    if args.length() ≡ 1 and operation ≡ "matmul" {
+        let _ arguments ← em.kids(parts[4])
+        let _ arg ← em.kids(arguments[1])
+        return matrix_product(mut em, parts[1], arg[4])
+    }
+
+    if args.length() ≡ 2 and operation ≡ "crea" {
+        let _ receiver ← em.kids(parts[1])
+
+        if em.tag(receiver[4]) ≢ "empty" then throw "unsupported tensor constructor"
+
+        return "_filled(§, §, §, §)"(args[0], args[1], shape, state.literal(element))
+    }
+
+    let _ base ← emit_expr(mut em, parts[1])
+
+    if args.length() ≡ 0 {
+        if operation ≡ "flatten" then return "list(§)"(base)
+
+        if operation ≡ "summa" then return "_f32(sum(§))"(base)
+
+        if operation ≡ "mean" then return "_mean(§)"(base)
+    }
+
+    if args.length() ≡ 1 and operation ≡ "accipe" then return "_get(§, §, §)"(base, shape, args[0])
+
+    throw "unsupported tensor method"
+}
+
+fn method_call(mut state.Emitter em, list<int> parts) → string ⇥ string {
+    let _ receiver ← em.kids(parts[1])
+
+    if receiver.length() ≢ 5 or em.kids(parts[3]).length() ≢ 1 or ¬ hir.is_nil(em.tree, parts[5]) then throw "unsupported method receiver"
+
+    let _ operation ← em.atom(parts[2])
+    let _ ty ← em.type_node(receiver[3])
+    let _ fields ← em.kids(ty)
+    mut int underlying ← receiver[3]
+
+    if em.tag(ty) ≡ "ref" and fields.length() ≡ 3 then underlying ← fields[2]
+
+    let _ kind ← em.type_name(hir.parse_int_atom(em.tree, underlying))
+
+    if kind ≡ "struct" {
+        let _ key ← "§:§"(em.object_kind(underlying), operation)
+
+        if ¬ em.methods.has(key) then throw "unresolved method"
+
+        mut list<string> args ← [emit_expr(mut em, parts[1])]
+
+        for from arguments(mut em, parts[4]) let arg {
+            args.append(arg)
+        }
+
+        return "§(§)"(em.methods[key], args.join(", "))
+    }
+
+    if ["int", "float", "f32", "f64"].contains(kind) and operation ≡ "power" {
+        if kind ≡ "int" then state.unsupported_feature("unsupported integer power operation")
+
+        let _ args ← arguments(mut em, parts[4])
+
+        if args.length() ≢ 1 then throw "invalid power arguments"
+
+        let _ code ← "_float_power(§, §)"(emit_expr(mut em, parts[1]), args[0])
+        return when kind ≡ "f32" then "_f32(§)"(code) else code
+    }
+
+    if kind ≡ "sparse" and operation ≡ "count_nonzero" and em.kids(parts[4]).length() ≡ 1 then return "len(§)"(emit_expr(mut em, parts[1]))
+
+    if kind ≡ "tensor" then return tensor_call(mut em, underlying, parts)
+
+    if ["string", "ascii"].contains(kind) {
+        let _ args ← arguments(mut em, parts[4])
+        let _ base ← emit_expr(mut em, parts[1])
+
+        if operation ≡ "accipe" and args.length() ≡ 1 then return "_lookup(§, §)"(base, args[0])
+
+        if operation ≡ "longitudo" and args.length() ≡ 0 then return "len(§)"(base)
+
+        if operation ≡ "sectio" and args.length() ≡ 2 then return "_slice(§, §, §)"(base, args[0], args[1])
+
+        throw "unsupported string method"
+    }
+
+    if kind ≡ "bounded-array" and em.kids(parts[4]).length() ≡ 1 {
+        if operation ≡ "longitudo" then return "len(§)"(emit_expr(mut em, parts[1]))
+
+        if operation ≡ "vacua" then return "(not §)"(emit_expr(mut em, parts[1]))
+    }
+
+    if kind ≡ "array" {
+        let _ args ← arguments(mut em, parts[4])
+        let _ base ← emit_expr(mut em, parts[1])
+
+        if operation ≡ "summa" and args.length() ≡ 0 {
+            let _ list_type ← em.kids(em.type_node(underlying))
+
+            if list_type.length() ≢ 2 or em.type_name(hir.parse_int_atom(em.tree, list_type[1])) ≢ "int" then throw "unsupported sum"
+
+            return "_sum(§)"(base)
+        }
+
+        if operation ≡ "accipe" and args.length() ≡ 1 then return "_lookup(§, §)"(base, args[0])
+
+        if operation ≡ "longitudo" and args.length() ≡ 0 then return "len(§)"(base)
+
+        if operation ≡ "sectio" and args.length() ≡ 2 then return "_slice(§, §, §)"(base, args[0], args[1])
+
+        if operation ≡ "apud" and args.length() ≡ 1 then return "_at(§, §)"(base, args[0])
+
+        if operation ≡ "vacua" and args.length() ≡ 0 then return "(not §)"(base)
+
+        if operation ≡ "appende" and args.length() ≡ 1 then return "§.append(§)"(base, args[0])
+
+        throw "unsupported list method"
+    }
+
+    if em.tag(receiver[4]) ≢ "path" then throw "unsupported receiver"
+
+    let _ path ← em.kids(receiver[4])
+
+    if path.length() ≢ 2 then throw "invalid namespace"
+
+    let _ id ← hir.decode_def_id(em.tree, path[1])
+    let _ key ← "§"(id)
+
+    if em.namespaces.has(key) {
+        let _ member ← em.namespaces[key] + operation
+
+        if ¬ em.exports.has(member) then throw "unresolved module function"
+
+        let _ target ← em.exports[member]
+        return invoke(mut em, target, parts[4])
+    }
+
+    if id ≽ 0 and id ≡ em.text_def {
+        let _ args ← arguments(mut em, parts[4])
+
+        if operation ≡ "reverse" and args.length() ≡ 1 then return "(§)[::-1]"(args[0])
+
+        if ["keep_between", "drop_between"].contains(operation) and args.length() ≡ 3 {
+            let _ keep ← when operation ≡ "keep_between" then "True" else "False"
+            return "_between(§, §, §, §)"(args[0], args[1], args[2], keep)
+        }
+
+        state.unsupported_feature("unsupported text operation")
+    }
+
+    if id ≺ 0 or id ≢ em.console_def then throw "unsupported provider"
+
+    if operation ≢ "read_line" or em.kids(parts[4]).length() ≢ 1 then throw "unsupported console method"
+
+    return "_faber_read()"
+}
+
+@ public
+fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
+    let _ ks ← em.kids(node)
+
+    if em.tag(node) ≢ "expression" or ks.length() ≺ 5 then throw "malformed expression"
+
+    let _ kind ← ks[4]
+    let _ parts ← em.kids(kind)
+    let _ tag ← em.tag(kind)
+
+    if tag ≡ "return-await" {
+        if ¬ em.async_context or parts.length() ≢ 2 then throw "invalid return await"
+
+        return "(await §)"(emit_expr(mut em, parts[1]))
+    }
+
+    if tag ≡ "type-check" and parts.length() ≡ 4 and em.type_name(hir.parse_int_atom(em.tree, parts[3])) ≡ "none" {
+        if em.atom(parts[1]) ≡ "#true" then return "(§ is None)"(emit_expr(mut em, parts[2]))
+
+        if em.atom(parts[1]) ≡ "#false" then return "(§ is not None)"(emit_expr(mut em, parts[2]))
+
+        throw "invalid type test"
+    }
+
+    if tag ≡ "ascribe" then return construct(mut em, parts)
+
+    if tag ≡ "field" and parts.length() ≡ 3 {
+        let _ base ← em.kids(parts[1])
+
+        if base.length() ≢ 5 then throw "invalid field base"
+
+        let _ path ← em.kids(base[4])
+
+        if em.tag(base[4]) ≡ "path" and path.length() ≡ 2 {
+            let _ key ← "§"(hir.decode_def_id(em.tree, path[1]))
+
+            if em.namespaces.has(key) {
+                let _ member ← em.namespaces[key] + em.atom(parts[2])
+
+                if ¬ em.exports.has(member) then throw "unresolved namespace field"
+
+                return em.exports[member]
+            }
+        }
+
+        return "§[§]"(emit_expr(mut em, parts[1]), state.literal(em.atom(parts[2])))
+    }
+
+    if tag ≡ "empty" and ["array", "bounded-array"].contains(em.expr_type(node)) then return "[]"
+
+    if tag ≡ "unary" and parts.length() ≡ 3 and em.atom(parts[1]) ≡ "not" and em.expr_type(parts[2]) ≡ "bool" then return "(not §)"(emit_expr(mut em, parts[2]))
+
+    if tag ≡ "tuple" and parts.length() ≡ 3 {
+        let _ items ← em.kids(parts[1])
+        let _ types ← em.kids(parts[2])
+
+        if em.tag(parts[1]) ≢ "elements" or em.tag(parts[2]) ≢ "types" or items.length() ≢ types.length() then throw "unsupported tuple"
+
+        mut list<string> fields ← []
+
+        for range 1 ‥ items.length() let i {
+            fields.append(emit_expr(mut em, items[i]))
+        }
+
+        return "tuple([§])"(fields.join(", "))
+    }
+
+    if tag ≡ "array" then return list_value(mut em, parts)
+
+    if tag ≡ "sort" then return sorted_values(mut em, parts)
+
+    if tag ≡ "unary" and parts.length() ≡ 3 and em.atom(parts[1]) ≡ "bit-not" {
+        let _ code ← "(~§)"(emit_expr(mut em, parts[2]))
+
+        if em.tag(em.type_node(ks[3])) ≡ "modular-word" then return em.word(ks[3], code, "")
+
+        return code
+    }
+
+    if tag ≡ "unary" and parts.length() ≡ 3 and em.atom(parts[1]) ≡ "neg" {
+        if ¬ ["int", "float", "f32", "f64", "d64"].contains(em.operand_type(parts[2])) then throw "unsupported negation"
+
+        let _ code ← "(-§)"(emit_expr(mut em, parts[2]))
+
+        if em.tag(em.type_node(ks[3])) ≡ "modular-word" then return em.word(ks[3], code, "")
+
+        return code
+    }
+
+    if tag ≡ "literal" and parts.length() ≽ 2 {
+        let _ lit ← em.kids(parts[1])
+
+        if lit.length() ≡ 1 and em.tag(parts[1]) ≡ "nil" then return "None"
+
+        if lit.length() ≺ 2 then throw "malformed literal"
+
+        let _ ty ← em.tag(parts[1])
+        let _ raw ← em.atom(lit[1])
+
+        if ty ≡ "float" and em.tag(lit[1]) ≡ "f64-bits" {
+            let _ bits ← em.kids(lit[1])
+
+            if bits.length() ≡ 2 and em.atom(bits[1]) ≡ "0" then return "0.0"
+
+            throw "unsupported binary float literal"
+        }
+
+        if ty ≡ "float-text" and lit.length() ≡ 3 {
+            let _ number ← state.literal(em.atom(lit[2]))
+            let _ width ← em.expr_type(node)
+
+            if width ≡ "d64" then return "Decimal(§)"(number)
+
+            if width ≡ "f32" then return "_frac_to_f32(Fraction(§))"(number)
+
+            if width ≡ "f64" or width ≡ "float" then return "float(§)"(number)
+
+            throw "unsupported float width"
+        }
+
+        if ty ≡ "int" {
+            if raw.length() ≡ 0 or raw.length() ≻ 78 then throw "invalid integer"
+
+            for from raw let c {
+                if ¬ "0123456789".contains(c ↦ string) then throw "invalid integer digit"
+            }
+
+            if raw.length() ≻ 1 and raw.starts_with("0") then throw "noncanonical integer"
+
+            if em.expr_type(node) ≡ "b8" {
+                if raw.length() ≻ 3 or (raw ↦ int ⊥ 256) ≻ 255 then throw "invalid byte"
+
+                return "_Byte(§)"(raw)
+            }
+
+            return raw
+        }
+
+        if ["string", "text", "ascii", "char"].contains(ty) then return state.literal(raw)
+
+        if ty ≡ "bool" {
+            if raw ≢ "#true" and raw ≢ "#false" then throw "invalid boolean"
+
+            return when raw ≡ "#true" then "True" else "False"
+        }
+
+        throw "unsupported literal " + ty
+    }
+
+    if tag ≡ "index" and parts.length() ≡ 3 {
+        if em.operand_type(parts[1]) ≡ "tensor" {
+            let _ input ← em.kids(parts[1])
+            return "_get(§, §, §)"(emit_expr(mut em, parts[1]), em.tensor_shape(input[3]), emit_expr(mut em, parts[2]))
+        }
+
+        let _ index ← em.kids(parts[2])
+
+        if index.length() ≡ 5 and em.tag(index[4]) ≡ "range" then return window(mut em, parts[1], index[4])
+
+        if em.expr_type(parts[2]) ≢ "int" then throw "unsupported index"
+
+        if em.operand_type(parts[1]) ≡ "array" then return "_index(§, §)"(emit_expr(mut em, parts[1]), emit_expr(mut em, parts[2]))
+
+        if ¬ ["string", "ascii"].contains(em.operand_type(parts[1])) then throw "unsupported indexed type"
+
+        return "_faber_char(§, §)"(emit_expr(mut em, parts[1]), emit_expr(mut em, parts[2]))
+    }
+
+    if tag ≡ "method-call" and parts.length() ≡ 6 then return method_call(mut em, parts)
+
+    if tag ≡ "call-default" and parts.length() ≡ 4 {
+        let _ attempt ← em.kids(parts[1])
+
+        if attempt.length() ≺ 3 or em.kids(attempt[1]).length() ≢ 1 then throw "unsupported default block"
+
+        return "_recover(lambda: §, lambda: §)"(emit_expr(mut em, attempt[2]), emit_expr(mut em, parts[2]))
+    }
+
+    if tag ≡ "format-call" and parts.length() ≡ 3 {
+        let _ args ← em.kids(parts[2])
+        let _ chunks ← em.atom(parts[1]).split("§")
+
+        if args.length() ≢ chunks.length() or args.length() ≺ 2 then throw "unsupported format template"
+
+        mut list<string> terms ← [state.literal(chunks[0])]
+
+        for range 1 ‥ args.length() let i {
+            let _ ty ← em.operand_type(args[i])
+            let _ rendered ← emit_expr(mut em, args[i])
+
+            if ¬ ["int", "char", "string", "ascii", "bool", "b8", "array", "bounded-array", "tuple", "record", "option", "f32", "f64", "float", "d64", "tensor", "struct", "enum", "union"].contains(ty) then throw "unsupported formatted value"
+
+            if ty ≡ "f32" then terms.append("_float_text(§, True)"(rendered))
+            elif ty ≡ "float" or ty ≡ "f64" then terms.append("_float_text(§, False)"(rendered))
+            else {
+                terms.append("_show(§, §)"(rendered, em.words))
+            }
+
+            terms.append(state.literal(chunks[i]))
+        }
+
+        return "(§)"(terms.join(" + "))
+    }
+
+    if tag ≡ "path" and parts.length() ≽ 2 then return em.read_path(parts[1])
+
+    if tag ≡ "conversion" and parts.length() ≽ 7 {
+        if em.kids(parts[3]).length() ≢ 1 or ¬ hir.is_nil(em.tree, parts[4]) or ¬ hir.is_nil(em.tree, parts[5]) then throw "unsupported conversion policy"
+
+        let int target ← hir.parse_int_atom(em.tree, parts[2])
+
+        if em.type_name(target) ≡ "string" and ["char", "ascii"].contains(em.operand_type(parts[1])) then return emit_expr(mut em, parts[1])
+
+        if em.type_name(target) ≡ "f32" and em.operand_type(parts[1]) ≡ "int" then return "_frac_to_f32(Fraction(§))"(emit_expr(mut em, parts[1]))
+
+        if em.type_name(target) ≡ "f32" and ["f32", "f64", "float"].contains(em.operand_type(parts[1])) then return "_f32(float(§))"(emit_expr(mut em, parts[1]))
+
+        if ["f64", "float"].contains(em.type_name(target)) and ["f32", "f64", "float", "int"].contains(em.operand_type(parts[1])) then return "float(§)"(emit_expr(mut em, parts[1]))
+
+        if ["tensor", "sparse"].contains(em.type_name(target)) then return convert_tensor(mut em, parts[1], parts[2])
+
+        if em.type_name(target) ≡ "d64" and em.expr_type(parts[1]) ≡ "d64" then return "_decimal_store(§, §)"(emit_expr(mut em, parts[1]), state.literal(em.store_context(parts[6])))
+
+        return integer_store(mut em, parts)
+    }
+
+    if tag ≡ "binary" and parts.length() ≽ 4 {
+        mut string op ← em.atom(parts[1])
+
+        if op ≡ "not-eq" then op ← "ne"
+        elif op ≡ "lt-eq" then op ← "le"
+        elif op ≡ "gt-eq" then op ← "ge"
+
+        let _ left_type ← em.operand_type(parts[2])
+        let _ right_type ← em.operand_type(parts[3])
+
+        if op ≡ "coalesce" and left_type ≡ "option" {
+            return "(lambda _item: _item if _item is not None else §)(§)"(emit_expr(mut em, parts[3]), emit_expr(mut em, parts[2]))
+        }
+
+        if ["string", "ascii"].contains(left_type) and ["string", "ascii"].contains(right_type) {
+            let _ lhs ← emit_expr(mut em, parts[2])
+            let _ rhs ← emit_expr(mut em, parts[3])
+
+            if op ≡ "add" then return "(§ + §)"(lhs, rhs)
+
+            if op ≡ "eq" then return "(§ == §)"(lhs, rhs)
+
+            if op ≡ "ne" then return "(§ != §)"(lhs, rhs)
+
+            if op ≡ "lt" then return "(§ < §)"(lhs, rhs)
+
+            if op ≡ "le" then return "(§ <= §)"(lhs, rhs)
+
+            if op ≡ "gt" then return "(§ > §)"(lhs, rhs)
+
+            if op ≡ "ge" then return "(§ >= §)"(lhs, rhs)
+        }
+
+        if ["approx-eq", "approx-not-eq", "fuzzy-eq", "fuzzy-not-eq"].contains(op) {
+            let _ numeric ← ["int", "f32", "f64", "float"]
+
+            if ¬ numeric.contains(left_type) or ¬ numeric.contains(right_type) then throw "unsupported numeric comparison"
+
+            let _ lhs ← emit_expr(mut em, parts[2])
+            let _ rhs ← emit_expr(mut em, parts[3])
+
+            if op ≡ "approx-eq" then return "(§ == §)"(lhs, rhs)
+
+            if op ≡ "approx-not-eq" then return "(§ != §)"(lhs, rhs)
+
+            let _ narrow ← when left_type ≡ "f32" and right_type ≡ "f32" then "True" else "False"
+            let _ test ← "_fuzzy(§, §, §)"(lhs, rhs, narrow)
+            return when op ≡ "fuzzy-eq" then test else "(not §)"(test)
+        }
+
+        if left_type ≡ "tensor" and right_type ≡ "tensor" then return elementwise(mut em, ks[3], parts)
+
+        if (left_type ≡ "option" and right_type ≡ "none") or (left_type ≡ "none" and right_type ≡ "option") {
+            if op ≡ "eq" then return "(§ is §)"(emit_expr(mut em, parts[2]), emit_expr(mut em, parts[3]))
+
+            if op ≡ "ne" then return "(§ is not §)"(emit_expr(mut em, parts[2]), emit_expr(mut em, parts[3]))
+        }
+
+        if left_type ≡ "option" and right_type ≡ "option" {
+            if op ≡ "eq" then return "_equal(§, §)"(emit_expr(mut em, parts[2]), emit_expr(mut em, parts[3]))
+
+            if op ≡ "ne" then return "(not _equal(§, §))"(emit_expr(mut em, parts[2]), emit_expr(mut em, parts[3]))
+        }
+
+        let _ floats ← ["float", "f32", "f64"]
+
+        if floats.contains(left_type) and floats.contains(right_type) {
+            if ["add", "sub", "mul", "div", "true-div"].contains(op) {
+                let _ exact ← exact_float_expr(em, node)
+
+                if exact ≢ "" {
+                    if em.expr_type(node) ≡ "f32" then return "_frac_to_f32(§)"(exact)
+
+                    return "_frac_to_f64(§)"(exact)
+                }
+            }
+
+            let _ lhs ← emit_expr(mut em, parts[2])
+            let _ rhs ← emit_expr(mut em, parts[3])
+
+            if op ≡ "add" then return "((§) + (§))"(lhs, rhs)
+            elif op ≡ "sub" then return "((§) - (§))"(lhs, rhs)
+            elif op ≡ "mul" then return "((§) * (§))"(lhs, rhs)
+            elif op ≡ "div" or op ≡ "true-div" then return "_fdiv(§, §)"(lhs, rhs)
+            elif op ≡ "mod" then return "_fmod(§, §)"(lhs, rhs)
+            elif op ≡ "eq" then return "((§) == (§))"(lhs, rhs)
+            elif op ≡ "ne" then return "((§) != (§))"(lhs, rhs)
+            elif op ≡ "lt" then return "((§) < (§))"(lhs, rhs)
+            elif op ≡ "le" then return "((§) <= (§))"(lhs, rhs)
+            elif op ≡ "gt" then return "((§) > (§))"(lhs, rhs)
+            elif op ≡ "ge" then return "((§) >= (§))"(lhs, rhs)
+            else {
+                throw "unsupported float operator " + op
+            }
+        }
+
+        if left_type ≡ "d64" and right_type ≡ "d64" {
+            let _ lhs ← emit_expr(mut em, parts[2])
+            let _ rhs ← emit_expr(mut em, parts[3])
+
+            if op ≡ "add" then return "(§ + §)"(lhs, rhs)
+
+            if op ≡ "sub" then return "(§ - §)"(lhs, rhs)
+
+            if op ≡ "mul" then return "(§ * §)"(lhs, rhs)
+
+            if op ≡ "eq" then return "((§) == (§))"(lhs, rhs)
+
+            if op ≡ "ne" then return "((§) != (§))"(lhs, rhs)
+
+            if op ≡ "gt" then return "(§ > §)"(lhs, rhs)
+
+            if op ≡ "ge" then return "(§ >= §)"(lhs, rhs)
+
+            if op ≡ "lt" then return "(§ < §)"(lhs, rhs)
+
+            if op ≡ "le" then return "(§ <= §)"(lhs, rhs)
+
+            throw "unsupported decimal operation"
+        }
+
+        if left_type ≢ right_type or ¬ ["int", "bool"].contains(left_type) then throw "unsupported binary operand type"
+
+        if ["add", "sub", "mul", "lt", "le", "gt", "ge"].contains(op) and left_type ≢ "int" then throw "unsupported arithmetic type"
+
+        if ["and", "or"].contains(op) and left_type ≢ "bool" then throw "unsupported logical type"
+
+        let _ a ← emit_expr(mut em, parts[2])
+        let _ b ← emit_expr(mut em, parts[3])
+
+        if left_type ≡ "int" and ¬ ["eq", "ne", "lt", "le", "gt", "ge"].contains(op) then return integer_op(em, ks[3], op, a, b)
+
+        if op ≡ "eq" then return "((§) == (§))"(a, b)
+
+        if op ≡ "ne" then return "((§) != (§))"(a, b)
+
+        if op ≡ "lt" then return "((§) < (§))"(a, b)
+
+        if op ≡ "le" then return "((§) <= (§))"(a, b)
+
+        if op ≡ "gt" then return "((§) > (§))"(a, b)
+
+        if op ≡ "ge" then return "((§) >= (§))"(a, b)
+
+        if op ≡ "and" then return "((§) and (§))"(a, b)
+
+        if op ≡ "or" then return "((§) or (§))"(a, b)
+
+        throw "unsupported binary operator " + op
+    }
+
+    if tag ≡ "call" and parts.length() ≽ 4 {
+        let _ callee ← emit_expr(mut em, parts[1])
+        return invoke(mut em, callee, parts[3])
+    }
+
+    throw "unsupported expression " + tag
+}

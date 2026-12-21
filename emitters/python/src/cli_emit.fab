@@ -1,0 +1,145 @@
++++ toml
+locale = "en"
+
++++ faber
+# CLI dispatch plan lowering for `faber-emit-python`.
+
+import from "norma:sexp"
+import from "./hir"
+import from "./state"
+
+fn cli_text(state.Emitter em, int node) → string ⇥ string {
+    if hir.is_nil(em.tree, node) then return "None"
+
+    if ¬ sexp.is_string(em.tree, node) then throw "invalid CLI text"
+
+    return state.literal(em.atom(node))
+}
+
+fn cli_flags(state.Emitter em, int node) → string ⇥ string {
+    let _ options ← em.kids(node)
+
+    if em.tag(node) ≢ "options" then throw "invalid CLI options"
+
+    mut list<string> values ← []
+
+    for range 1 ‥ options.length() let i {
+        let _ option ← em.kids(options[i])
+
+        if option.length() ≡ 10 and em.atom(option[3]) ≡ "bytes" then state.unsupported_feature("unsupported byte option")
+
+        if option.length() ≡ 10 and em.atom(option[3]) ≡ "text" and hir.is_nil(em.tree, option[8]) and em.atom(option[9]) ≡ "#false" {
+            values.append("(§, §, §, §, True)"(cli_text(em, option[1]), cli_text(em, option[4]), cli_text(em, option[5]), cli_text(em, option[6])))
+            continue
+        }
+
+        if option.length() ≢ 10 or em.atom(option[3]) ≢ "bool" or em.atom(option[9]) ≢ "#true" then throw "unsupported CLI option"
+
+        let _ initial ← em.kids(option[8])
+
+        if initial.length() ≢ 2 or em.atom(initial[1]) ≢ "#false" then throw "unsupported flag default"
+
+        values.append("(§, §, §, §, False)"(cli_text(em, option[1]), cli_text(em, option[4]), cli_text(em, option[5]), cli_text(em, option[6])))
+    }
+
+    return "[§]"(values.join(", "))
+}
+
+fn cli_operands(state.Emitter em, int node) → string ⇥ string {
+    if em.tag(node) ≢ "operands" then throw "invalid CLI operands"
+
+    let _ operands ← em.kids(node)
+    mut list<string> values ← []
+
+    for range 1 ‥ operands.length() let i {
+        let _ arg ← em.kids(operands[i])
+
+        if arg.length() ≡ 8 and ["int", "bytes"].contains(em.atom(arg[3])) then state.unsupported_feature("unsupported CLI operand type")
+
+        if arg.length() ≢ 8 or em.atom(arg[3]) ≢ "text" or em.atom(arg[4]) ≢ "#false" or ¬ hir.is_nil(em.tree, arg[7]) then throw "unsupported CLI operand"
+
+        values.append("(§, §)"(cli_text(em, arg[1]), cli_text(em, arg[5])))
+    }
+
+    return "[§]"(values.join(", "))
+}
+
+fn command_target(state.Emitter em, list<int> cmd, map<string, string> functions) → string ⇥ string {
+    let _ symbol ← em.atom(cmd[4])
+
+    if hir.is_nil(em.tree, cmd[2]) {
+        if ¬ functions.has(symbol) then throw "unresolved command"
+
+        return functions[symbol]
+    }
+
+    let _ owner ← em.kids(cmd[2])
+
+    if em.tag(cmd[2]) ≢ "module-path" or owner.length() ≺ 2 then throw "invalid command module"
+
+    mut list<string> segments ← []
+
+    for range 1 ‥ owner.length() let i {
+        if ¬ sexp.is_string(em.tree, owner[i]) then throw "invalid module segment"
+
+        segments.append(em.atom(owner[i]))
+    }
+
+    let _ key ← state.module_key(segments)
+
+    if ¬ em.exports.has(key) then throw "unresolved command module"
+
+    let _ target ← "command:§§"(em.exports[key], symbol)
+
+    if ¬ em.exports.has(target) then throw "unresolved mounted command"
+
+    return em.exports[target]
+}
+
+@ public
+fn cli_plan(mut state.Emitter em, int node, map<string, string> functions) → string ⇥ string {
+    let _ plan ← em.kids(node)
+
+    if plan.length() ≢ 12 or ¬ hir.is_nil(em.tree, plan[11]) then throw "unsupported CLI exit"
+
+    let _ commands ← em.kids(plan[10])
+
+    if em.tag(plan[10]) ≢ "commands" then throw "unsupported CLI layout"
+
+    let _ subcommands ← em.atom(plan[3]) ≡ "subcommand"
+
+    if subcommands ≢ (commands.length() ≻ 1) then throw "invalid CLI mode"
+
+    mut list<string> routes ← []
+
+    for range 1 ‥ commands.length() let i {
+        let _ cmd ← em.kids(commands[i])
+
+        if cmd.length() ≢ 10 then throw "invalid command"
+
+        let _ route ← em.kids(cmd[1])
+        let _ target ← command_target(em, cmd, functions)
+
+        if em.tag(cmd[1]) ≢ "path" or route.length() ≺ 2 then throw "invalid command path"
+
+        mut list<string> path ← []
+
+        for range 1 ‥ route.length() let j {
+            if ¬ sexp.is_string(em.tree, route[j]) then throw "invalid command segment"
+
+            path.append(cli_text(em, route[j]))
+        }
+
+        let _ aliases ← em.kids(cmd[6])
+        mut list<string> labels ← []
+
+        for range 1 ‥ aliases.length() let j {
+            labels.append(cli_text(em, aliases[j]))
+        }
+
+        let _ binding ← when hir.is_nil(em.tree, cmd[5]) then "False" else "True"
+        routes.append("([§], [§], §, §, §, §, § + §)"(path.join(", "), labels.join(", "), cli_text(em, cmd[7]), target, binding, cli_flags(em, cmd[8]), cli_operands(em, plan[7]), cli_operands(em, cmd[9])))
+    }
+
+    return "_cli(§, §, §, §, §, §, [§])"(cli_text(em, plan[1]), cli_text(em, plan[4]), cli_text(em, plan[5]), cli_flags(em, plan[6]), cli_flags(em, plan[8]), cli_operands(em, plan[9]), routes.join(", "))
+}
