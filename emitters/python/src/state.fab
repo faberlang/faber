@@ -222,16 +222,37 @@ class Emitter {
     fn store_context(int site_node) → string {
         let _ site ← self.kids(site_node)
 
-        if self.tag(site_node) ≡ "store" and site.length() ≽ 3 {
-            let _ kind ← self.atom(site[1])
-            let _ name ← self.atom(site[2])
+        if self.tag(site_node) ≢ "store" or site.length() ≺ 2 then return ""
 
-            if kind ≡ "declaration" then return " (declaration of `§`)"(name)
-            elif kind ≡ "assignment" then return " (assignment to `§`)"(name)
-            elif kind ≡ "return" then return " (return)"
+        let _ kind ← self.atom(site[1])
+        let _ has_name ← site.length() ≽ 3 and ¬ hir.is_nil(self.tree, site[2])
+        let _ name ← when has_name then self.atom(site[2]) else ""
+        mut string position ← ""
+
+        if kind ≡ "declaration" then position ← when has_name then "declaration of `§`"(name) else "declaration"
+        elif kind ≡ "assignment" then position ← when has_name then "assignment to `§`"(name) else "assignment"
+        elif kind ≡ "argument" then position ← when has_name then "argument `§`"(name) else "argument"
+        elif kind ≡ "parameter-default" then position ← "parameter default"
+        elif kind ≡ "return" then position ← "return"
+        elif kind ≡ "yield" then position ← "yield"
+        elif kind ≡ "throw" then position ← "throw"
+        elif kind ≡ "field" then position ← when has_name then "field `§`"(name) else "field"
+        elif kind ≡ "element" then position ← "collection element"
+        elif kind ≡ "tuple-position" then position ← "tuple position"
+        elif kind ≡ "conversion-default" then position ← "conversion default"
+        elif kind ≡ "await-binding" then position ← when has_name then "await-binding `§`"(name) else "await-binding"
+        else {
+            return ""
         }
 
-        return ""
+        mut string context ← " (§)"(position)
+
+        if site.length() ≽ 5 and ¬ hir.is_nil(self.tree, site[4]) {
+            let _ slot ← when has_name then name else "the slot"
+            context ← context + "; `§` was inferred from `§`, declare its type"(slot, self.atom(site[4]))
+        }
+
+        return context
     }
 
     fn word(int type_atom, string expression, string context) → string ⇥ string {
@@ -243,9 +264,20 @@ class Emitter {
 
         if ¬ ["sized-numeric", "modular-word", "saturating-word"].contains(tag) then throw "unsupported numeric destination"
 
-        let _ width ← self.atom(fields[fields.length() - 1])
+        let _ width_node ← fields[fields.length() - 1]
+        mut string width ← self.atom(width_node)
 
-        if ¬ ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then throw "unsupported integer width"
+        if ¬ ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) {
+            let _ bits ← self.kids(width_node)
+            let _ width_tag ← self.tag(width_node)
+            let _ bit_count ← when bits.length() ≡ 2 then hir.parse_int_atom(self.tree, bits[1]) else 0
+
+            if width_tag ≡ "signed-bits" and bit_count ≻ 0 then width ← "i§"(bit_count)
+            elif width_tag ≡ "unsigned-bits" and bit_count ≻ 0 then width ← "u§"(bit_count)
+            else {
+                throw "unsupported integer width"
+            }
+        }
 
         return "_store(§, §, §, §)"(expression, literal(width), literal(tag), literal(context))
     }
