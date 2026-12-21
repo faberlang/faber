@@ -128,6 +128,17 @@ impl RuntimeHost for ArrayTestHost {
             args
         };
         match import.name.as_str() {
+            radix_abi::SYMBOL_ARENA_ALLOC => {
+                let size = match args[0] {
+                    Scalar::I64(s) => usize::try_from(s.max(1)).unwrap_or(1),
+                    _ => return Err(TrapKind::ProgramLogic),
+                };
+                let align = match args[1] {
+                    Scalar::I64(a) => usize::try_from(a.max(1)).unwrap_or(1),
+                    _ => return Err(TrapKind::ProgramLogic),
+                };
+                Ok(Some(Scalar::Ptr(_memory.alloc_bytes(size, align))))
+            }
             SYMBOL_ARRAY_NEW => {
                 let [Scalar::I32(_kind)] = args else {
                     return Err(TrapKind::ProgramLogic);
@@ -514,15 +525,25 @@ fn aggregate_nominal_struct_declaration_order() {
     ctx.struct_field_order.insert(def, vec![f_z, f_a, f_m]);
 
     let mir = ValidatedMir::new(program, ctx).expect("validated mir");
+    let unboxed = crate::layout::classify_struct_unboxed(
+        mir.validation(),
+        def,
+        "test",
+        &std::collections::HashSet::new(),
+    )
+    .expect("unboxed struct layout");
+    assert_eq!(unboxed.storage_size(), 24);
+    assert_eq!(unboxed.storage_align(), 8);
+    let mut host = ArrayTestHost::new(Some(0x1000));
     let decoded = assert_decoded_parity(
         mir,
         LowerConfig::default(),
-        &[],
-        &mut NoopHost,
+        &[Scalar::Ptr(0x1000)],
+        &mut host,
         Scalar::I64(42),
     );
-    // Declaration order (z: i8 @0, a: i64 @8, m: f64 @16) -> size 24, align 8.
-    assert_eq!(decoded.functions[0].slots[0].size, 24);
+    // BoxedStruct handle slot is 8 bytes, align 8.
+    assert_eq!(decoded.functions[0].slots[0].size, 8);
     assert_eq!(decoded.functions[0].slots[0].align, 8);
 }
 
@@ -2268,19 +2289,33 @@ fn applied_struct_construct_field_access_and_nested_inline() {
             .collect(),
     );
 
-    // Nested Box<Box<i64>> must lay out Box<i64> inline (not boxed pointer).
+    // Nested Box<Box<i64>> is a BoxedStruct handle whose unboxed field is also BoxedStruct.
     let nested_repr =
         crate::layout::classify_repr(&ctx, box_box_i64, "test").expect("classify Box<Box<i64>>");
     assert_eq!(nested_repr.storage_size(), 8);
     assert!(matches!(
         nested_repr,
+        crate::layout::ValueRepr::Handle(crate::layout::HandleKind::BoxedStruct(def)) if def == box_def
+    ));
+    let nested_unboxed = crate::layout::classify_struct_unboxed_applied(
+        &ctx,
+        box_box_i64.semantic_id(),
+        box_def,
+        &[AppliedArg::Type(box_i64.semantic_id())],
+        "test",
+        &std::collections::HashSet::new(),
+    )
+    .expect("unboxed Box<Box<i64>>");
+    assert_eq!(nested_unboxed.storage_size(), 8);
+    assert!(matches!(
+        nested_unboxed,
         crate::layout::ValueRepr::Physical(crate::layout::PhysicalLayout {
             kind: crate::layout::AggregateLayoutKind::Struct { def, ref fields },
             ..
         }) if def == box_def
             && matches!(
                 fields.as_slice(),
-                [crate::layout::FieldLayout { repr: crate::layout::ValueRepr::Physical(_), .. }]
+                [crate::layout::FieldLayout { repr: crate::layout::ValueRepr::Handle(crate::layout::HandleKind::BoxedStruct(inner)), .. }] if *inner == box_def
             )
     ));
 
@@ -2372,8 +2407,8 @@ fn applied_struct_construct_field_access_and_nested_inline() {
     let lir = lower_program(&mir).expect("applied struct lowers");
     let decoded = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode sexp");
     let checked = validate(&decoded).expect("validate lir");
-    let mut host = NoopHost;
-    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle");
+    let mut host = ArrayTestHost::new(Some(0x1000));
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0x1000)], &mut host).expect("oracle");
     assert_eq!(out, Outcome::Returned(vec![Scalar::I64(42)]));
 }
 
@@ -2548,6 +2583,19 @@ fn applied_struct_recursive_self_ref_and_refusals() {
             crate::layout::classify_repr(&ctx, node_i64, "test").expect("classify Node<i64>");
         assert!(matches!(
             repr,
+            crate::layout::ValueRepr::Handle(crate::layout::HandleKind::BoxedStruct(d)) if d == node_def
+        ));
+        let unboxed = crate::layout::classify_struct_unboxed_applied(
+            &ctx,
+            node_i64.semantic_id(),
+            node_def,
+            &[AppliedArg::Type(i64_t.semantic_id())],
+            "test",
+            &std::collections::HashSet::new(),
+        )
+        .expect("unboxed Node<i64>");
+        assert!(matches!(
+            unboxed,
             crate::layout::ValueRepr::Physical(crate::layout::PhysicalLayout {
                 kind: crate::layout::AggregateLayoutKind::Struct { def, ref fields },
                 ..

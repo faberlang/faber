@@ -2294,6 +2294,23 @@ impl FnLowerer<'_> {
         // 8. Struct extraction with `struct_defaults` (default-seeded fields from `Handle(Value)`).
         if !conv.struct_defaults.is_empty()
             && matches!(src_repr, ValueRepr::Handle(HandleKind::Value))
+            && let ValueRepr::Handle(HandleKind::BoxedStruct(def)) = &dst_repr
+        {
+            let Some(dst_place) = destination else {
+                return Ok(true);
+            };
+            self.lower_boxed_struct_defaults(
+                dst_place,
+                conv,
+                *def,
+                Some(conv.target_ty.semantic_id()),
+                cursor,
+                completed,
+            )?;
+            return Ok(true);
+        }
+        if !conv.struct_defaults.is_empty()
+            && matches!(src_repr, ValueRepr::Handle(HandleKind::Value))
             && let ValueRepr::Physical(PhysicalLayout {
                 kind: AggregateLayoutKind::Struct { def, fields },
                 size,
@@ -3041,67 +3058,6 @@ impl FnLowerer<'_> {
             cursor,
             completed,
         )
-    }
-
-    pub(crate) fn lower_duplicate(
-        &mut self,
-        destination: &Option<MirPlace>,
-        args: &[MirOperand],
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
-        let [arg] = args else {
-            return Err(refuse("runtime-call-duplicate", &self.name));
-        };
-        let val = self.lower_typed_operand(arg, cursor, completed, None)?;
-        let cloned = match val {
-            LoweredValue::Void | LoweredValue::Nil | LoweredValue::Scalar(_, _) => val,
-            LoweredValue::Physical { addr, layout, .. } => {
-                let snap = self.snapshot_physical(&mut cursor.insts, addr, &layout);
-                LoweredValue::Physical {
-                    addr: snap,
-                    layout,
-                    base_place: None,
-                }
-            }
-            LoweredValue::Handle {
-                ptr,
-                kind: HandleKind::Text,
-            } => {
-                let imp = self.imports.text_duplicate();
-                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
-                LoweredValue::Handle {
-                    ptr: out,
-                    kind: HandleKind::Text,
-                }
-            }
-            LoweredValue::Handle {
-                ptr,
-                kind: kind @ (HandleKind::Map | HandleKind::Ledger),
-            } => {
-                let imp = self.imports.map_duplicate();
-                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
-                LoweredValue::Handle { ptr: out, kind }
-            }
-            LoweredValue::Handle {
-                ptr,
-                kind: HandleKind::Set,
-            } => {
-                let imp = self.imports.set_duplicate();
-                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
-                LoweredValue::Handle {
-                    ptr: out,
-                    kind: HandleKind::Set,
-                }
-            }
-            LoweredValue::Handle { ptr, kind } => LoweredValue::Handle { ptr, kind },
-            LoweredValue::RuntimeArray { handle } => {
-                let imp = self.imports.array_duplicate();
-                let out = self.call_rt_import_val(&mut cursor.insts, imp, &[handle], Ty::Ptr);
-                LoweredValue::RuntimeArray { handle: out }
-            }
-        };
-        self.write_opt_dest(destination, cloned, cursor, completed)
     }
 
     pub(crate) fn lower_pow(

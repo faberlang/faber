@@ -176,14 +176,24 @@ impl FnLowerer<'_> {
                             field_idx += 1;
                         }
                         MirAggregateItem::Spread(op) => {
+                            let spread_ty = self.operand_type_id(op);
                             let spread = self.lower_typed_operand(op, cursor, completed, None)?;
-                            let LoweredValue::Physical {
-                                addr: src_addr,
-                                layout: src_layout,
-                                ..
-                            } = spread
-                            else {
-                                return Err(refuse("variant-spread", &self.name));
+                            let (src_addr, src_layout) = match spread {
+                                LoweredValue::Physical { addr, layout, .. } => (addr, layout),
+                                LoweredValue::Handle {
+                                    ptr,
+                                    kind: kind @ crate::layout::HandleKind::BoxedStruct(_),
+                                } => {
+                                    let layout = crate::deep_copy::unbox_nominal_for_ty(
+                                        self.mir_ctx,
+                                        kind,
+                                        spread_ty,
+                                        &self.name,
+                                        self.channel_handles,
+                                    )?;
+                                    (ptr, layout)
+                                }
+                                _ => return Err(refuse("variant-spread", &self.name)),
                             };
                             match src_layout.kind {
                                 AggregateLayoutKind::Tuple(members) => {
@@ -436,7 +446,70 @@ impl FnLowerer<'_> {
             MirOperand::Place(place) => {
                 let storage = self.base_storage(&place.base).ok()?;
                 let mut repr = Self::repr_of_storage(storage);
+                let mut sem_ty = match place.base {
+                    MirPlaceBase::Local(id) => self.local_tys.get(&id).copied(),
+                    MirPlaceBase::Temp(id) => self.temp_tys.get(&id).copied(),
+                };
                 for proj in &place.projections {
+                    if let ValueRepr::Handle(
+                        kind @ (crate::layout::HandleKind::BoxedStruct(_)
+                        | crate::layout::HandleKind::BoxedEnum(_)),
+                    ) = repr
+                    {
+                        let layout = crate::deep_copy::unbox_nominal_for_ty(
+                            self.mir_ctx,
+                            kind,
+                            sem_ty,
+                            &self.name,
+                            self.channel_handles,
+                        )
+                        .ok()?;
+                        repr = ValueRepr::Physical(layout);
+                    }
+                    let next_ty =
+                        sem_ty
+                            .and_then(|t| peel_aliases(self.mir_ctx, t))
+                            .and_then(|p| match (proj, self.types.get(p)) {
+                                (MirProjection::Field(sym), Type::Record(fields)) => {
+                                    fields.get(sym).copied()
+                                }
+                                (MirProjection::Field(sym), Type::Struct(_) | Type::Enum(_))
+                                | (MirProjection::Field(sym), Type::Applied(_, _)) => {
+                                    crate::layout::resolve_nominal_field_ty(
+                                        self.mir_ctx,
+                                        p,
+                                        *sym,
+                                        &self.name,
+                                    )
+                                    .ok()
+                                    .flatten()
+                                }
+                                (
+                                    MirProjection::VariantField { variant, field },
+                                    Type::Enum(_) | Type::Applied(_, _),
+                                ) => crate::layout::resolve_variant_field_ty(
+                                    self.mir_ctx,
+                                    p,
+                                    *variant,
+                                    *field,
+                                    &self.name,
+                                )
+                                .ok()
+                                .flatten(),
+                                (
+                                    MirProjection::Index(_) | MirProjection::ProvenIndex(_),
+                                    Type::Map(_, v) | Type::Ledger(_, v),
+                                ) => Some(*v),
+                                (
+                                    MirProjection::Index(_) | MirProjection::ProvenIndex(_),
+                                    Type::Array(e)
+                                    | Type::RangedArray { element: e, .. }
+                                    | Type::BoundedArray { element: e, .. }
+                                    | Type::Cursor(e)
+                                    | Type::AsyncCursor(e, _),
+                                ) => Some(*e),
+                                _ => None,
+                            });
                     repr = match (proj, repr) {
                         (
                             MirProjection::Field(sym),
@@ -493,8 +566,24 @@ impl FnLowerer<'_> {
                             MirProjection::Index(_) | MirProjection::ProvenIndex(_),
                             ValueRepr::RuntimeArray(info),
                         ) => *info.elem,
+                        (
+                            MirProjection::Index(_) | MirProjection::ProvenIndex(_),
+                            ValueRepr::Handle(
+                                crate::layout::HandleKind::Map | crate::layout::HandleKind::Ledger,
+                            ),
+                        ) => {
+                            let val_ty = next_ty?;
+                            crate::layout::classify_repr_with_channels(
+                                self.mir_ctx,
+                                radix_mir::MirType::semantic(val_ty),
+                                &self.name,
+                                self.channel_handles,
+                            )
+                            .ok()?
+                        }
                         _ => return None,
                     };
+                    sem_ty = next_ty;
                 }
                 Some(repr)
             }
@@ -675,10 +764,21 @@ impl FnLowerer<'_> {
                 hint: BlockHint::Normal,
             });
 
+            let mut trap_insts = Vec::new();
+            let msg_id = self
+                .data
+                .intern_text(radix_runtime_contract::trap::text::MUT_UNION_MEMBER_CHANGED);
+            let msg_ptr = self.emit_data_addr(&mut trap_insts, msg_id);
+            let kind_val = self.emit_const(
+                &mut trap_insts,
+                Constant::I32(radix_abi::TRAP_KIND_PROGRAM_LOGIC),
+            );
+            let trap_imp = self.imports.trap();
+            self.call_rt_import_void(&mut trap_insts, trap_imp, &[msg_ptr, kind_val]);
             self.extra_blocks.push(Block {
                 id: trap_bb,
                 params: vec![],
-                insts: vec![],
+                insts: trap_insts,
                 term: Term::Trap {
                     kind: TrapKind::ProgramLogic,
                     site: 0,
@@ -881,7 +981,14 @@ impl FnLowerer<'_> {
         let tag = self.load_i32_tag(&mut cursor.insts, src_addr, 0);
         let expected = self.emit_const(&mut cursor.insts, Constant::I32(member.tag));
         let wrong = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, expected);
-        self.emit_trap_branch(cursor, completed, wrong, TrapKind::ProgramLogic);
+        self.emit_message_trap_branch(
+            cursor,
+            completed,
+            wrong,
+            radix_runtime_contract::trap::text::MUT_UNION_MEMBER_CHANGED,
+            radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+            TrapKind::ProgramLogic,
+        );
         self.read_option_payload(src_addr, src_base, &member.repr, *payload_offset, cursor)
     }
 
@@ -1553,6 +1660,10 @@ impl FnLowerer<'_> {
                             kind: AggregateLayoutKind::Struct { def, .. },
                             ..
                         },
+                    ..
+                }
+                | LoweredValue::Handle {
+                    kind: crate::layout::HandleKind::BoxedStruct(def),
                     ..
                 } => Ok(TargetAtom::StructDef(*def)),
                 _ => Err(refuse("runtime-call-type-check", &self.name)),

@@ -137,7 +137,45 @@ fn resolve_place_scalar_info(
         MirPlaceBase::Temp(id) => *temp_types.get(&id)?,
     };
     let mut repr = classify_repr(mir_ctx, base_ty, "fusion").ok()?;
+    let mut sem_ty = Some(base_ty.semantic_id());
     for proj in &place.projections {
+        if let ValueRepr::Handle(
+            kind @ (crate::layout::HandleKind::BoxedStruct(_)
+            | crate::layout::HandleKind::BoxedEnum(_)),
+        ) = repr
+        {
+            let layout = crate::deep_copy::unbox_nominal_for_ty(
+                mir_ctx,
+                kind,
+                sem_ty,
+                "fusion",
+                &std::collections::HashSet::new(),
+            )
+            .ok()?;
+            repr = ValueRepr::Physical(layout);
+        }
+        sem_ty = sem_ty
+            .and_then(|t| crate::layout::peel_aliases(mir_ctx, t))
+            .and_then(|p| match (proj, mir_ctx.types.as_table().get(p)) {
+                (MirProjection::Field(sym), radix_types::Type::Record(fields)) => {
+                    fields.get(sym).copied()
+                }
+                (
+                    MirProjection::Field(sym),
+                    radix_types::Type::Struct(_)
+                    | radix_types::Type::Enum(_)
+                    | radix_types::Type::Applied(_, _),
+                ) => crate::layout::resolve_nominal_field_ty(mir_ctx, p, *sym, "fusion")
+                    .ok()
+                    .flatten(),
+                (
+                    MirProjection::Index(_) | MirProjection::ProvenIndex(_),
+                    radix_types::Type::Array(e)
+                    | radix_types::Type::BoundedArray { element: e, .. }
+                    | radix_types::Type::RangedArray { element: e, .. },
+                ) => Some(*e),
+                _ => None,
+            });
         repr = match (proj, repr) {
             (
                 MirProjection::Field(sym),

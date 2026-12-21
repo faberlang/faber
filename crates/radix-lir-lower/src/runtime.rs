@@ -344,9 +344,25 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-panic-format", &self.name));
         }
         let opt_ty = self.operand_type_id(arg);
+        let mut is_io_fault = false;
         let ptr = match self.lower_typed_operand(arg, cursor, completed, None)? {
             LoweredValue::Physical { addr, layout, .. } => {
+                is_io_fault = self.is_io_fault_enum(&layout);
                 self.render_physical_panic_text(addr, &layout, cursor, completed)?
+            }
+            LoweredValue::Handle {
+                ptr,
+                kind: kind @ (HandleKind::BoxedStruct(_) | HandleKind::BoxedEnum(_)),
+            } => {
+                let layout = crate::deep_copy::unbox_nominal_for_ty(
+                    self.mir_ctx,
+                    kind,
+                    opt_ty,
+                    &self.name,
+                    self.channel_handles,
+                )?;
+                is_io_fault = self.is_io_fault_enum(&layout);
+                self.render_physical_panic_text(ptr, &layout, cursor, completed)?
             }
             val => {
                 let dynamic = opt_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
@@ -371,7 +387,7 @@ impl FnLowerer<'_> {
             }
         };
         let import = self.imports.trap();
-        let kind_code = if is_abort {
+        let kind_code = if is_abort || is_io_fault {
             TRAP_KIND_ABORT
         } else {
             TRAP_KIND_PROGRAM_LOGIC
@@ -805,6 +821,19 @@ impl FnLowerer<'_> {
                 ptr,
                 kind: kind @ (HandleKind::Map | HandleKind::Ledger | HandleKind::Set),
             } => self.format_container_handle_ctx(ptr, kind, opt_ty, ctx, cursor, completed),
+            LoweredValue::Handle {
+                ptr,
+                kind: kind @ (HandleKind::BoxedStruct(_) | HandleKind::BoxedEnum(_)),
+            } => {
+                let layout = crate::deep_copy::unbox_nominal_for_ty(
+                    self.mir_ctx,
+                    kind,
+                    opt_ty,
+                    &self.name,
+                    self.channel_handles,
+                )?;
+                self.render_physical_to_text(ptr, &layout, opt_ty, ctx, cursor, completed)
+            }
             LoweredValue::Handle { ptr, kind } => self
                 .format_container_handle(ptr, kind, &mut cursor.insts)
                 .ok_or_else(|| refuse("runtime-call-format", &self.name)),
@@ -1621,7 +1650,8 @@ impl FnLowerer<'_> {
                 kind:
                     AggregateLayoutKind::Struct { def, .. } | AggregateLayoutKind::Enum { def, .. },
                 ..
-            }) => self
+            })
+            | ValueRepr::Handle(HandleKind::BoxedStruct(def) | HandleKind::BoxedEnum(def)) => self
                 .mir_ctx
                 .display_names
                 .get(def)
@@ -1715,6 +1745,23 @@ impl FnLowerer<'_> {
         merge_msg
     }
 
+    fn is_io_fault_enum(&self, layout: &PhysicalLayout) -> bool {
+        let AggregateLayoutKind::Enum { variants, .. } = &layout.kind else {
+            return false;
+        };
+        variants.iter().any(|v| {
+            self.mir_ctx
+                .display_names
+                .get(&v.def)
+                .and_then(|qname| qname.split_once('.'))
+                .is_some_and(|(family, variant)| {
+                    family == "IoFault"
+                        && radix_runtime_contract::fault_codes::fault_code(family, variant)
+                            .is_some()
+                })
+        })
+    }
+
     fn render_physical_panic_text(
         &mut self,
         addr: ValId,
@@ -1745,7 +1792,16 @@ impl FnLowerer<'_> {
                             .get(&v.def)
                             .cloned()
                             .unwrap_or_else(|| fallback.to_owned());
-                        (v.tag, name)
+                        let label = if let Some((family, variant)) = name.split_once('.')
+                            && family == "IoFault"
+                            && let Some(code) =
+                                radix_runtime_contract::fault_codes::fault_code(family, variant)
+                        {
+                            format!("{code} {name}")
+                        } else {
+                            name
+                        };
+                        (v.tag, label)
                     })
                     .collect();
                 Ok(self.render_tagged_names(addr, entries, fallback, cursor, completed))

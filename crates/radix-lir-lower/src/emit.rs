@@ -941,7 +941,7 @@ impl FnLowerer<'_> {
                 self.lower_text_bytes_view(destination, &call.args, cursor, completed)
             }
             MirIntrinsic::Duplicate => {
-                self.lower_duplicate(destination, &call.args, cursor, completed)
+                self.lower_duplicate(destination, &call.args, call.return_ty, cursor, completed)
             }
             MirIntrinsic::Pow => self.lower_pow(destination, &call.args, cursor, completed),
             MirIntrinsic::WordBit(op) => self.lower_word_bit(
