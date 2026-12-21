@@ -4346,6 +4346,7 @@ mod containers;
 mod conversion_errors;
 mod deep_copy;
 mod emit;
+mod extra_converts;
 mod extra_types;
 mod fusion;
 mod layout;

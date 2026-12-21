@@ -1364,7 +1364,15 @@ impl FnLowerer<'_> {
             return Ok(true);
         }
 
-        Ok(false)
+        self.try_lower_extra_convert(
+            destination,
+            conv,
+            arg,
+            src_repr,
+            dst_repr,
+            cursor,
+            completed,
+        )
     }
 
     /// Emit a runtime length check for `list<T, [min .. max]>`, trapping via
