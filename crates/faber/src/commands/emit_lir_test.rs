@@ -1682,3 +1682,101 @@ fn emit_portable_lir_renders_locale_pack_prose_for_frontend_errors() {
         "expected localized prose in portable error: {combined}"
     );
 }
+
+#[test]
+fn emit_portable_lir_uses_latin_frontmatter_locale_pack_without_explicit_locale() {
+    let config = package::product_locale_base().with_target(super::imp::default_lir_target());
+
+    // 1. Warning on stdin (`path = None`) with `locale = "la"` frontmatter.
+    let warn_source = concat!(
+        "+++ toml\n",
+        "locale = \"la\"\n\n",
+        "+++ faber\n",
+        "functio summa_ab(numerus i, numerus finis) → numerus {\n",
+        "    varia numerus summa ← 0\n",
+        "    varia numerus j ← i\n",
+        "    itera ∞ dum j ≺ finis {\n",
+        "        summa ← summa + j\n",
+        "        j ↑\n",
+        "    }\n",
+        "    redde summa\n",
+        "}\n",
+        "incipit {\n",
+        "    sit numerus _x ← summa_ab(1, 4)\n",
+        "}\n",
+    );
+    let emitted = super::imp::emit_portable_lir_with_diagnostics(
+        "<stdin>",
+        warn_source,
+        None,
+        config.clone(),
+        false,
+        None,
+    )
+    .expect("Latin unit-step loop emits LIR with W0072 warning");
+    let warnings = emitted.warnings.join("\n");
+    assert!(warnings.contains("W0072"), "expected W0072: {warnings}");
+    assert!(
+        warnings.contains("haec iteratio"),
+        "expected Latin W0072 prose from frontmatter locale: {warnings}"
+    );
+    assert!(
+        !warnings.contains("this `for ∞` loop"),
+        "must not fall back to English W0072 prose: {warnings}"
+    );
+
+    // 2. `@contract` error on stdin (`path = None`) with `locale = "la"` frontmatter.
+    let contract_source = concat!(
+        "+++ toml\n",
+        "locale = \"la\"\n\n",
+        "+++ faber\n",
+        "@ contract { target = \"evm\" }\n",
+        "genus Arithmetic {\n",
+        "    @ publica\n",
+        "    functio add(numerus a, numerus b) → numerus { redde a + b }\n",
+        "}\n",
+        "incipit {}\n",
+    );
+    let errors = super::imp::emit_portable_lir_with_diagnostics(
+        "<stdin>",
+        contract_source,
+        None,
+        config.clone(),
+        false,
+        None,
+    )
+    .expect_err("Latin EVM contract must be rejected with E0489");
+    let combined = errors.join("\n");
+    assert!(combined.contains("E0489"), "expected E0489: {combined}");
+    assert!(
+        combined.contains("contractus destinationem"),
+        "expected Latin E0489 prose from frontmatter locale: {combined}"
+    );
+    assert!(
+        !combined.contains("contract requires target"),
+        "must not fall back to English E0489 prose: {combined}"
+    );
+
+    // 3. Stamped-file route (`path = Some(...)`) with `locale = "la"` frontmatter.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let stamped_path = dir.path().join("contract_la.fab");
+    fs::write(&stamped_path, contract_source).expect("write Latin contract file");
+    let file_errors = super::imp::emit_portable_lir_with_diagnostics(
+        &stamped_path.display().to_string(),
+        contract_source,
+        Some(&stamped_path),
+        config,
+        false,
+        None,
+    )
+    .expect_err("stamped Latin EVM contract must be rejected with E0489");
+    let file_combined = file_errors.join("\n");
+    assert!(
+        file_combined.contains("E0489"),
+        "expected E0489: {file_combined}"
+    );
+    assert!(
+        file_combined.contains("contractus destinationem"),
+        "expected Latin E0489 prose for stamped file: {file_combined}"
+    );
+}

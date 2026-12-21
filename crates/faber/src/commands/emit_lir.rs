@@ -279,23 +279,54 @@ mod imp {
         pub(super) warnings: Vec<String>,
     }
 
+    fn frontmatter_locale_from_source(name: &str, source: &str) -> Option<String> {
+        let peeled = radix::module::driver::peel_raw_source(name, source).ok()?;
+        let locale = peeled.frontmatter.as_ref()?.locale()?.trim();
+        (!locale.is_empty()).then(|| locale.to_owned())
+    }
+
     fn resolve_lir_diagnostic_pack(
+        name: &str,
         path: Option<&Path>,
+        source: Option<&str>,
         config: &radix::module::driver::Config,
         explicit_locale: Option<&str>,
     ) -> Option<radix::module::locale::LocalePack> {
         if let Some(pack) = config.locale_pack.clone() {
             return Some(pack);
         }
-        match path {
-            Some(path) => package::load_locale_pack_for_input(path, explicit_locale)
-                .ok()
-                .flatten(),
-            None => package::embedded_conversion_locale_pack(
-                explicit_locale.unwrap_or(package::DEFAULT_CODE_LOCALE),
-            )
-            .ok(),
+        if let Some(locale) = explicit_locale {
+            if let Some(path) = path
+                && let Some(pack) = package::load_locale_pack_for_input(path, Some(locale))
+                    .ok()
+                    .flatten()
+            {
+                return Some(pack);
+            }
+            if let Ok(pack) = package::embedded_conversion_locale_pack(locale) {
+                return Some(pack);
+            }
         }
+        if let Some(src) = source
+            && let Some(locale) = frontmatter_locale_from_source(name, src)
+        {
+            if let Some(path) = path
+                && let Some(pack) = package::load_locale_pack_for_input(path, Some(&locale))
+                    .ok()
+                    .flatten()
+            {
+                return Some(pack);
+            }
+            if let Ok(pack) = package::embedded_conversion_locale_pack(&locale) {
+                return Some(pack);
+            }
+        }
+        if let Some(path) = path {
+            return package::load_locale_pack_for_input(path, explicit_locale)
+                .ok()
+                .flatten();
+        }
+        package::embedded_conversion_locale_pack(package::DEFAULT_CODE_LOCALE).ok()
     }
 
     fn render_lir_diagnostics(
@@ -321,7 +352,7 @@ mod imp {
         canonical: bool,
         explicit_locale: Option<&str>,
     ) -> Result<EmittedLirDocument, Vec<String>> {
-        let pack = resolve_lir_diagnostic_pack(path, &config, explicit_locale);
+        let pack = resolve_lir_diagnostic_pack(name, path, Some(source), &config, explicit_locale);
         radix::services::emit_portable_lir_document_with_diagnostics(
             name, source, config, canonical,
         )
@@ -344,7 +375,9 @@ mod imp {
         explicit_locale: Option<&str>,
     ) -> Result<EmittedLirDocument, Vec<String>> {
         let abs_path = package::absolutize_path(path);
-        let pack = resolve_lir_diagnostic_pack(Some(&abs_path), &config, explicit_locale);
+        let name = abs_path.display().to_string();
+        let pack =
+            resolve_lir_diagnostic_pack(&name, Some(&abs_path), None, &config, explicit_locale);
         let mut retained_warnings: Vec<String> = Vec::new();
         match package::with_native_lowered_package_mir_and_help(
             &config,
