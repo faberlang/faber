@@ -2872,6 +2872,16 @@ class WasmEmitter {
         mut es.EmitErr err ← es.new_emit_err()
         eso.emit_literal_scalar_op(self.htree, mut st, mut self.mod, mut err, inner, lkind, ikn, tkind, wide_w, word_w)
         self.sync_err(err)
+
+        if lkind ≡ "bytes" and et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty_id) {
+            let int cap ← eet.index_literal_cap(self.htree, self.units[self.cur_unit].root_node, et.bounded_bytes_cap_idx(self.htree, self.type_nodes, mut self.resolved_types, ty_id))
+
+            if cap ≽ 0 {
+                st.i32_const(cap)
+                st.call(self.mod.imp_bytes_to_bounded)
+                es.emit_post_failable_check(mut st, self.mod, binary.VAL_I32)
+            }
+        }
     }
 
     fn emit_nil_literal(mut es.FnState st, int ty_id) → void {
@@ -5978,6 +5988,16 @@ class WasmEmitter {
         }
 
         st.local_get(h_loc)
+
+        if et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty_id) {
+            let int cap ← eet.index_literal_cap(self.htree, self.units[self.cur_unit].root_node, et.bounded_bytes_cap_idx(self.htree, self.type_nodes, mut self.resolved_types, ty_id))
+
+            if cap ≽ 0 {
+                st.i32_const(cap)
+                st.call(self.mod.imp_bytes_to_bounded)
+                es.emit_post_failable_check(mut st, self.mod, binary.VAL_I32)
+            }
+        }
     }
 
     fn emit_set_from_array_literal(mut es.FnState st, int arr_node, int ty_id) → void {
