@@ -735,3 +735,194 @@ fn bounded_string_ascii_use_exact_length_and_ranged_array_supports_recovery_bloc
         );
     }
 }
+
+#[test]
+fn bounded_text_and_ascii_exact_length_execution_oracle() {
+    use radix_abi::{
+        SYMBOL_ASCII_EQ, SYMBOL_TEXT_BYTE_LEN, SYMBOL_TEXT_EQ, SYMBOL_TEXT_FROM_ASCII,
+        SYMBOL_TEXT_LENGTH,
+    };
+    use radix_lir::semantics::Scalar;
+    use radix_lir::sexp;
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+    use radix_mir::MirBinOp;
+
+    struct TextLenHost;
+
+    impl TextLenHost {
+        fn read_bytes(mem: &OracleMemory, ptr: u64) -> Vec<u8> {
+            let len_bytes = mem.read(ptr, 8).expect("len header");
+            let len =
+                usize::try_from(u64::from_le_bytes(len_bytes.try_into().unwrap())).expect("len");
+            mem.read(ptr + 8, len).expect("payload").to_vec()
+        }
+
+        fn read_cstr(mem: &OracleMemory, mut ptr: u64) -> Vec<u8> {
+            let mut out = Vec::new();
+            loop {
+                let b = mem.read(ptr, 1).expect("cstr byte")[0];
+                if b == 0 {
+                    return out;
+                }
+                out.push(b);
+                ptr += 1;
+            }
+        }
+    }
+
+    impl RuntimeHost for TextLenHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            let rest = &args[1..];
+            match import.name.as_str() {
+                SYMBOL_TEXT_FROM_ASCII => {
+                    let [Scalar::Ptr(ptr)] = rest else {
+                        panic!("bad text_from_ascii args: {rest:?}");
+                    };
+                    let bytes = Self::read_cstr(mem, *ptr);
+                    let mut buf = Vec::with_capacity(8 + bytes.len());
+                    buf.extend_from_slice(&u64::try_from(bytes.len()).unwrap().to_le_bytes());
+                    buf.extend_from_slice(&bytes);
+                    let out = mem.alloc_bytes(buf.len(), 8);
+                    mem.write(out, &buf).expect("write text");
+                    Ok(Some(Scalar::Ptr(out)))
+                }
+                SYMBOL_TEXT_LENGTH => {
+                    let [Scalar::Ptr(ptr)] = rest else {
+                        panic!("bad text_length args: {rest:?}");
+                    };
+                    let bytes = Self::read_bytes(mem, *ptr);
+                    let s = std::str::from_utf8(&bytes).expect("utf8");
+                    Ok(Some(Scalar::I64(i64::try_from(s.chars().count()).unwrap())))
+                }
+                SYMBOL_TEXT_BYTE_LEN => {
+                    let [Scalar::Ptr(ptr)] = rest else {
+                        panic!("bad text_byte_len args: {rest:?}");
+                    };
+                    let bytes = Self::read_bytes(mem, *ptr);
+                    Ok(Some(Scalar::I64(i64::try_from(bytes.len()).unwrap())))
+                }
+                SYMBOL_TEXT_EQ => {
+                    let [Scalar::Ptr(a), Scalar::Ptr(b)] = rest else {
+                        panic!("bad text_eq args: {rest:?}");
+                    };
+                    let eq = Self::read_bytes(mem, *a) == Self::read_bytes(mem, *b);
+                    Ok(Some(Scalar::I8(i8::from(eq))))
+                }
+                SYMBOL_ASCII_EQ => {
+                    let [Scalar::Ptr(a), Scalar::Ptr(b)] = rest else {
+                        panic!("bad ascii_eq args: {rest:?}");
+                    };
+                    let eq = Self::read_cstr(mem, *a) == Self::read_cstr(mem, *b);
+                    Ok(Some(Scalar::I8(i8::from(eq))))
+                }
+                other => panic!("unexpected import in exact-length oracle test: {other}"),
+            }
+        }
+    }
+
+    let cases = [
+        (false, "hi", "------", "------"),
+        (false, "abcdef", "------", "abcdef"),
+        (true, "hi", "------", "------"),
+        (true, "abcdef", "------", "abcdef"),
+    ];
+
+    for (is_ascii, input_lit, fallback_lit, expected_lit) in cases {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let cap = types.intern_index(IndexExpr::Literal(6));
+        let bool_ty = MirType::semantic(types.intern(Type::Primitive(Primitive::Bool)));
+        let (src_ty, dst_ty, in_const, fb_const, exp_const) = if is_ascii {
+            let s = MirType::semantic(types.intern(Type::Primitive(Primitive::Ascii)));
+            let d = MirType::semantic(types.intern(Type::BoundedAscii { capacity: cap }));
+            let in_sym = interner.intern(input_lit);
+            let fb_sym = interner.intern(fallback_lit);
+            let exp_sym = interner.intern(expected_lit);
+            (
+                s,
+                d,
+                MirConstant::Ascii(in_sym),
+                MirConstant::Ascii(fb_sym),
+                MirConstant::Ascii(exp_sym),
+            )
+        } else {
+            let s = MirType::semantic(types.intern(Type::Primitive(Primitive::String)));
+            let d = MirType::semantic(types.intern(Type::BoundedString { capacity: cap }));
+            let in_sym = interner.intern(input_lit);
+            let fb_sym = interner.intern(fallback_lit);
+            let exp_sym = interner.intern(expected_lit);
+            (
+                s,
+                d,
+                MirConstant::String(in_sym),
+                MirConstant::String(fb_sym),
+                MirConstant::String(exp_sym),
+            )
+        };
+        let conv = MirConversion {
+            store: None,
+            flavor: MirConversionFlavor::Runtime,
+            source_ty: src_ty,
+            target_ty: dst_ty,
+            params: vec![],
+            recovery: Some(MirOperand::Constant(fb_const)),
+            recovery_block: None,
+            struct_defaults: vec![],
+        };
+        let func = make_fn(
+            vec![],
+            vec![local(0, dst_ty, false), local(1, bool_ty, false)],
+            bool_ty,
+            vec![
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv),
+                        args: vec![MirOperand::Constant(in_const)],
+                        return_ty: dst_ty,
+                    },
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: radix_mir::MirValue {
+                        id: radix_mir::MirValueId(0),
+                        kind: radix_mir::MirValueKind::Binary {
+                            op: MirBinOp::Eq,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            rhs: MirOperand::Constant(exp_const),
+                        },
+                        ty: bool_ty,
+                        span: Span::default(),
+                    },
+                }),
+            ],
+            Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+        );
+        let program = MirProgram {
+            functions: vec![func],
+            ..MirProgram::default()
+        };
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = radix_mir::MirInterner::Borrowed(&interner);
+        let validated = ValidatedMir::new(program, ctx).expect("MIR valid");
+        let lir =
+            lower_program_with_config(&validated, LowerConfig::canonical()).expect("LIR lower");
+        let encoded = sexp::encode(&lir).to_string_pretty();
+        let decoded = sexp::decode(&encoded).expect("decode LIR");
+        let checked = validate(&decoded).expect("LIR valid");
+
+        let mut host = TextLenHost;
+        let entry = decoded.functions[0].id;
+        let outcome = run(&checked, entry, &[Scalar::Ptr(0)], &mut host).expect("oracle run");
+        assert_eq!(
+            outcome,
+            Outcome::Returned(vec![Scalar::I8(1)]),
+            "case is_ascii={is_ascii}, input={input_lit}, expected={expected_lit}"
+        );
+    }
+}

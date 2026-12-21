@@ -1222,6 +1222,10 @@ impl FnLowerer<'_> {
             let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[text_ptr], Ty::I64);
             let cap_i64 = i64::try_from(cap).unwrap_or(i64::MAX);
             let cap_val = self.emit_const(&mut cursor.insts, Constant::I64(cap_i64));
+            // `string[N]` (`Type::BoundedString`) is an exact-length fixed-width type per
+            // `radix-mir-clif::lower::convert::sequence_bound_text` (`IntCC::NotEqual`), commit
+            // `4b222a4e`, and `corpus/behavior/bounded-textus/exact-length-widening-and-constant-slice/main.fab`.
+            // Shorter strings must fail/recover rather than silently passing.
             let bad_len = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, len, cap_val);
             let out_ptr = self.emit_bounded_conv_check(
                 bad_len,
@@ -1265,6 +1269,10 @@ impl FnLowerer<'_> {
             let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[text_ptr], Ty::I64);
             let cap_i64 = i64::try_from(cap).unwrap_or(i64::MAX);
             let cap_val = self.emit_const(&mut cursor.insts, Constant::I64(cap_i64));
+            // `ascii[N]` (`Type::BoundedAscii`) is an exact-length fixed-width type per
+            // `radix-mir-clif::lower::convert::sequence_bound_text` (`IntCC::NotEqual`), commit
+            // `4b222a4e`, and `corpus/behavior/bounded-textus/exact-length-widening-and-constant-slice/main.fab`.
+            // Shorter ASCII values must fail/recover rather than silently passing.
             let bad_len = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, len, cap_val);
             let out_ptr = self.emit_bounded_conv_check(
                 bad_len,

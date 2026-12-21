@@ -530,6 +530,8 @@ fn ranged_array_and_bounded_text_conversions_emit_bounds_traps() {
                     return_ty: i64_t,
                 },
             }),
+            // Lowering-only check: `"hi"` (len 2) into exact-length `string[3]` emits the
+            // bounded text failure trap (`TEXTUS_TO_BOUNDED_TEXTUS_FAILED`).
             stmt(MirStatementKind::RuntimeCall {
                 destination: Some(place(2)),
                 call: MirRuntimeCall {
