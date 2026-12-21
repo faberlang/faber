@@ -785,7 +785,10 @@ impl FnLowerer<'_> {
                                     current_repr = ValueRepr::Physical(layout);
                                 }
                                 other @ (ValueRepr::Handle(
-                                    HandleKind::Map | HandleKind::Ledger,
+                                    HandleKind::Map
+                                    | HandleKind::Ledger
+                                    | HandleKind::BoxedStruct(_)
+                                    | HandleKind::BoxedEnum(_),
                                 )
                                 | ValueRepr::RuntimeArray(_)) => {
                                     let ptr = self.emit_convert(
@@ -1516,6 +1519,13 @@ impl FnLowerer<'_> {
             self.channel_handles,
         )?;
         match (&aggregate.kind, &aggregate.fields, repr) {
+            (
+                MirAggregateKind::Struct(def),
+                MirAggregateFields::Named(_),
+                ValueRepr::Handle(HandleKind::BoxedStruct(hdef)),
+            ) if *def == hdef => {
+                self.lower_boxed_struct_construct(destination, aggregate, *def, cursor, completed)
+            }
             (
                 MirAggregateKind::Record | MirAggregateKind::Struct(_),
                 MirAggregateFields::Named(named),

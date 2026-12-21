@@ -78,7 +78,7 @@ use radix_mir::generic::{
     ExistingTypeIndex, MirGenericBindings, MirShapeBindings,
     instantiate_existing_generic_type_with_index,
 };
-use radix_mir::{MirStructLayout, MirType, MirValidationContext, resolve_struct_layout};
+use radix_mir::{MirType, MirValidationContext, resolve_struct_layout};
 use radix_types::{AppliedArg, IndexExpr, NumericWidth, Primitive, Type, TypeId};
 use std::collections::{HashMap, HashSet};
 
@@ -1765,19 +1765,19 @@ pub(crate) fn classify_struct_unboxed(
     context: &str,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
-    let Some(ty_id) = ctx.types.as_table().find_struct(def) else {
-        return Err(refuse("unknown-struct-fields", context));
-    };
-    let mut visiting = Vec::new();
-    classify_struct(
+    let ty_id = ctx
+        .types
+        .as_table()
+        .find_struct(def)
+        .ok_or_else(|| refuse("unknown-struct-fields", context))?;
+    classify_struct_layout(
         ctx,
         ty_id,
         def,
         None,
         context,
-        &mut visiting,
+        &mut Vec::new(),
         channel_handles,
-        false,
     )
 }
 
@@ -1790,16 +1790,14 @@ pub(crate) fn classify_struct_unboxed_applied(
     context: &str,
     channel_handles: &HashSet<TypeId>,
 ) -> Result<ValueRepr, LowerError> {
-    let mut visiting = Vec::new();
-    classify_struct(
+    classify_struct_layout(
         ctx,
         ty_id,
         def,
         Some(applied_args),
         context,
-        &mut visiting,
+        &mut Vec::new(),
         channel_handles,
-        false,
     )
 }
 
@@ -1979,16 +1977,9 @@ fn classify_type_id(
         Type::Record(fields) => {
             classify_record(ctx, ty_id, fields, context, visiting, channel_handles)
         }
-        Type::Struct(def) => classify_struct(
-            ctx,
-            ty_id,
-            *def,
-            None,
-            context,
-            visiting,
-            channel_handles,
-            in_aggregate,
-        ),
+        Type::Struct(def) => {
+            classify_struct(ctx, ty_id, *def, None, context, visiting, channel_handles)
+        }
         Type::Tuple(elems) => classify_tuple(ctx, elems, context, visiting, channel_handles),
         Type::BoundedArray { element, capacity } => {
             classify_bounded_array(ctx, *element, *capacity, context, visiting, channel_handles)
@@ -2050,7 +2041,6 @@ fn classify_type_id(
                     context,
                     visiting,
                     channel_handles,
-                    in_aggregate,
                 ),
                 Type::Enum(def) => classify_enum(
                     ctx,
@@ -2098,7 +2088,7 @@ fn classify_record<S>(
     }
     let use_shared = shared
         .as_ref()
-        .filter(|sl| shared_layout_compatible(sl, &resolved_fields));
+        .filter(|sl| crate::deep_copy::shared_layout_compatible(sl, &resolved_fields));
 
     let mut field_layouts = Vec::with_capacity(resolved_fields.len());
     let mut cursor: u32 = 0;
@@ -2108,7 +2098,7 @@ fn classify_record<S>(
         let f_align = repr.storage_align();
         let f_size = repr.storage_size();
         let offset = use_shared
-            .and_then(|sl| find_shared_offset(sl, sym))
+            .and_then(|sl| sl.fields.iter().find(|f| f.name == sym).map(|f| f.offset))
             .unwrap_or_else(|| align_up(cursor, f_align).unwrap_or(u32::MAX));
         if offset == u32::MAX {
             return Err(refuse("aggregate-layout-overflow", context));
@@ -2154,13 +2144,35 @@ fn classify_struct(
     context: &str,
     visiting: &mut Vec<TypeId>,
     channel_handles: &HashSet<TypeId>,
-    in_aggregate: bool,
 ) -> Result<ValueRepr, LowerError> {
     if ctx.opaque_structs.contains(&def) {
         return Ok(ValueRepr::Handle(HandleKind::Channel));
     }
-    if in_aggregate && (visiting.contains(&ty_id) || is_nominal_in_cycle(ctx, def)) {
-        return Ok(ValueRepr::Handle(HandleKind::BoxedStruct(def)));
+    if !visiting.contains(&ty_id) {
+        classify_struct_layout(
+            ctx,
+            ty_id,
+            def,
+            applied_args,
+            context,
+            visiting,
+            channel_handles,
+        )?;
+    }
+    Ok(ValueRepr::Handle(HandleKind::BoxedStruct(def)))
+}
+
+fn classify_struct_layout(
+    ctx: &MirValidationContext<'_>,
+    ty_id: TypeId,
+    def: DefId,
+    applied_args: Option<&[AppliedArg]>,
+    context: &str,
+    visiting: &mut Vec<TypeId>,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    if ctx.opaque_structs.contains(&def) {
+        return Ok(ValueRepr::Handle(HandleKind::Channel));
     }
     if visiting.contains(&ty_id) {
         return Ok(ValueRepr::Handle(HandleKind::BoxedStruct(def)));
@@ -2168,12 +2180,14 @@ fn classify_struct(
     if visiting.len() >= MAX_ALIAS_DEPTH {
         return Err(refuse("applied-type", context));
     }
-    let Some(order) = ctx.struct_field_order.get(&def) else {
-        return Err(refuse("unknown-struct-fields", context));
-    };
-    let Some(field_map) = ctx.struct_fields.get(&def) else {
-        return Err(refuse("unknown-struct-fields", context));
-    };
+    let order = ctx
+        .struct_field_order
+        .get(&def)
+        .ok_or_else(|| refuse("unknown-struct-fields", context))?;
+    let field_map = ctx
+        .struct_fields
+        .get(&def)
+        .ok_or_else(|| refuse("unknown-struct-fields", context))?;
     let applied_env = match applied_args {
         Some(args) => match ctx.struct_type_params.get(&def) {
             Some(params) => {
@@ -2208,14 +2222,18 @@ fn classify_struct(
             },
             None => field_ty.semantic_id(),
         };
-        let repr =
-            match classify_type_id(ctx, resolved_ty, context, visiting, channel_handles, true) {
-                Ok(r) => r,
-                Err(err) => {
-                    visiting.pop();
-                    return Err(err);
-                }
-            };
+        let repr = if crate::deep_copy::is_nullable_struct_field(ctx, def, sym, resolved_ty) {
+            classify_option(ctx, resolved_ty, context, visiting, channel_handles)
+        } else {
+            classify_type_id(ctx, resolved_ty, context, visiting, channel_handles, true)
+        };
+        let repr = match repr {
+            Ok(r) => r,
+            Err(err) => {
+                visiting.pop();
+                return Err(err);
+            }
+        };
         if matches!(repr, ValueRepr::Never) {
             visiting.pop();
             return Err(refuse("never-field", context));
@@ -2225,72 +2243,7 @@ fn classify_struct(
 
     visiting.pop();
 
-    let use_shared = shared
-        .as_ref()
-        .filter(|sl| shared_layout_compatible(sl, &resolved_fields));
-
-    let mut field_layouts = Vec::with_capacity(resolved_fields.len());
-    let mut cursor: u32 = 0;
-    let mut max_align: u32 = 1;
-
-    for (sym, repr) in resolved_fields {
-        let f_align = repr.storage_align();
-        let f_size = repr.storage_size();
-        let offset = use_shared
-            .and_then(|sl| find_shared_offset(sl, sym))
-            .unwrap_or_else(|| align_up(cursor, f_align).unwrap_or(u32::MAX));
-        if offset == u32::MAX {
-            return Err(refuse("aggregate-layout-overflow", context));
-        }
-        let end = offset
-            .checked_add(f_size)
-            .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
-        if end > MAX_PHYSICAL_LAYOUT_BYTES {
-            return Err(refuse("aggregate-layout-overflow", context));
-        }
-        cursor = cursor.max(end);
-        max_align = max_align.max(f_align);
-        field_layouts.push(FieldLayout {
-            name: sym,
-            offset,
-            repr,
-        });
-    }
-
-    let (size, align) = if let Some(sl) = use_shared {
-        (sl.size, sl.align.max(1))
-    } else {
-        let padded = align_up(cursor, max_align)
-            .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
-        if padded > MAX_PHYSICAL_LAYOUT_BYTES {
-            return Err(refuse("aggregate-layout-overflow", context));
-        }
-        (padded, max_align)
-    };
-
-    Ok(ValueRepr::Physical(PhysicalLayout {
-        size,
-        align,
-        kind: AggregateLayoutKind::Struct {
-            def,
-            fields: field_layouts,
-        },
-    }))
-}
-
-fn shared_layout_compatible(shared: &MirStructLayout, fields: &[(Symbol, ValueRepr)]) -> bool {
-    shared.fields.len() == fields.len()
-        && shared.fields.iter().zip(fields).all(|(sf, (sym, repr))| {
-            sf.name == *sym && sf.size == repr.storage_size() && sf.align == repr.storage_align()
-        })
-}
-
-fn find_shared_offset(layout: &MirStructLayout, sym: Symbol) -> Option<u32> {
-    layout
-        .fields
-        .iter()
-        .find(|f| f.name == sym)
-        .map(|f| f.offset)
+    crate::deep_copy::build_struct_physical_layout(def, shared.as_ref(), resolved_fields, context)
 }
 
 fn classify_tuple(

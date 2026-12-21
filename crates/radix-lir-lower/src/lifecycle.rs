@@ -523,31 +523,7 @@ impl FnLowerer<'_> {
         match repr {
             ValueRepr::Void | ValueRepr::Nil | ValueRepr::Never | ValueRepr::Scalar(_) => false,
             ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => true,
-            ValueRepr::Physical(layout) => Self::physical_needs_arena_promote(layout),
-        }
-    }
-
-    fn physical_needs_arena_promote(layout: &PhysicalLayout) -> bool {
-        match &layout.kind {
-            AggregateLayoutKind::WideLimbs { .. } => false,
-            AggregateLayoutKind::Record(fields) | AggregateLayoutKind::Struct { fields, .. } => {
-                fields
-                    .iter()
-                    .any(|f| Self::repr_needs_arena_promote(&f.repr))
-            }
-            AggregateLayoutKind::Tuple(members) => members
-                .iter()
-                .any(|m| Self::repr_needs_arena_promote(&m.repr)),
-            AggregateLayoutKind::BoundedArray { elem, .. } => Self::repr_needs_arena_promote(elem),
-            AggregateLayoutKind::Option { payload, .. } => Self::repr_needs_arena_promote(payload),
-            AggregateLayoutKind::Enum { variants, .. } => variants.iter().any(|v| {
-                v.fields
-                    .iter()
-                    .any(|f| Self::repr_needs_arena_promote(&f.repr))
-            }),
-            AggregateLayoutKind::Union { members, .. } => members
-                .iter()
-                .any(|m| Self::repr_needs_arena_promote(&m.repr)),
+            ValueRepr::Physical(layout) => crate::deep_copy::physical_needs_arena_promote(layout),
         }
     }
 
@@ -564,10 +540,14 @@ impl FnLowerer<'_> {
     ) -> Result<ValId, LowerError> {
         let kind = promote_kind_for_repr(repr);
         if kind == PROMOTE_KIND_PASSTHROUGH {
-            if matches!(repr, ValueRepr::Handle(_)) {
-                return Err(refuse("arena-non-promotable-return", &self.name));
-            }
-            return Ok(ptr);
+            return match repr {
+                ValueRepr::Handle(k @ (HandleKind::BoxedStruct(_) | HandleKind::BoxedEnum(_))) => {
+                    let a = self.require_arena_val()?;
+                    Ok(self.emit_arena_promote_boxed(insts, child, ptr, *k, a, None))
+                }
+                ValueRepr::Handle(_) => Err(refuse("arena-non-promotable-return", &self.name)),
+                _ => Ok(ptr),
+            };
         }
         let arena = self.require_arena_val()?;
         let bits = self.emit_convert(insts, ConvertOp::Bitcast, ptr, Ty::I64);
@@ -594,7 +574,7 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
-        if !Self::physical_needs_arena_promote(layout) {
+        if !crate::deep_copy::physical_needs_arena_promote(layout) {
             return Ok(());
         }
         match &layout.kind {
@@ -1013,7 +993,7 @@ impl FnLowerer<'_> {
                     },
                 });
                 let promoted =
-                    self.emit_arena_promote_ptr(&mut cursor.insts, child, raw_ptr, repr)?;
+                    self.emit_arena_promote_value(child, raw_ptr, repr, None, cursor, completed)?;
                 cursor.insts.push(Inst {
                     results: vec![],
                     op: Op::Store {

@@ -37,6 +37,8 @@ pub(crate) struct AuxFuncs {
     pub(crate) pending_producers: Vec<MirFunctionId>,
     pub(crate) eq_helper_map: HashMap<BoxedEqHelperKey, FuncId>,
     pub(crate) pending_eq_helpers: Vec<PendingBoxedEqHelper>,
+    pub(crate) deep_copy_map: HashMap<crate::deep_copy::DeepCopyKey, FuncId>,
+    pub(crate) pending_deep_copies: Vec<crate::deep_copy::DeepCopyEntry>,
     pub(crate) next_func_id: u32,
 }
 
@@ -49,6 +51,8 @@ impl AuxFuncs {
             pending_producers: Vec::new(),
             eq_helper_map: HashMap::new(),
             pending_eq_helpers: Vec::new(),
+            deep_copy_map: HashMap::new(),
+            pending_deep_copies: Vec::new(),
             next_func_id,
         }
     }
@@ -90,6 +94,22 @@ pub(crate) fn drain_aux_functions(
             data,
             imports,
             config,
+        )?);
+    }
+    while let Some(entry) = aux.pending_deep_copies.pop() {
+        functions.push(crate::deep_copy::build_deep_copy_helper(
+            entry,
+            aux,
+            mir_ctx,
+            types,
+            fn_map,
+            def_index,
+            closure_envs,
+            channel_handles,
+            handler_targets,
+            handler_routes,
+            data,
+            imports,
         )?);
     }
     for mir_fn_id in std::mem::take(&mut aux.pending_shims) {

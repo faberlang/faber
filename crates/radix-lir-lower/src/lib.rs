@@ -1044,53 +1044,6 @@ impl FnLowerer<'_> {
     /// When `child` is `Some`, heap handles and pointer-bearing physical aggregates are
     /// promoted out of the detached child arena before writing through `*out_addr` and
     /// before the child arena is released.
-    pub(crate) fn emit_mut_ref_writebacks(
-        &mut self,
-        child: Option<ValId>,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
-        let entries = self.mut_ref_out_slots.clone();
-        for (local_id, addr_slot) in entries {
-            let out_addr = self.load_slot(&mut cursor.insts, addr_slot, Ty::Ptr);
-            let storage = self.local_storage[&local_id].clone();
-            match storage {
-                LocalStorage::Void | LocalStorage::Nil => {}
-                LocalStorage::Scalar { slot, info } => {
-                    let val = self.load_slot(&mut cursor.insts, slot, info.ty);
-                    self.store_through(&mut cursor.insts, out_addr, val);
-                }
-                LocalStorage::RuntimeArray { slot, info } => {
-                    let mut handle = self.load_slot(&mut cursor.insts, slot, Ty::Ptr);
-                    if let Some(c) = child {
-                        let repr = ValueRepr::RuntimeArray(info);
-                        handle =
-                            self.emit_arena_promote_ptr(&mut cursor.insts, c, handle, &repr)?;
-                    }
-                    self.store_through(&mut cursor.insts, out_addr, handle);
-                }
-                LocalStorage::Handle { slot, kind } => {
-                    let mut ptr = self.load_slot(&mut cursor.insts, slot, Ty::Ptr);
-                    if let Some(c) = child {
-                        let repr = ValueRepr::Handle(kind);
-                        ptr = self.emit_arena_promote_ptr(&mut cursor.insts, c, ptr, &repr)?;
-                    }
-                    self.store_through(&mut cursor.insts, out_addr, ptr);
-                }
-                LocalStorage::Physical { slot, layout } => {
-                    let src_addr = self.emit_stack_addr(&mut cursor.insts, slot);
-                    self.emit_mem_copy(&mut cursor.insts, out_addr, src_addr, layout.size);
-                    if let Some(c) = child {
-                        self.emit_arena_promote_physical_in_place(
-                            c, out_addr, &layout, cursor, completed,
-                        )?;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Write caller `MutRef` scratch cells back to their pre-call resolved destinations.
     pub(crate) fn apply_mut_ref_writebacks(
         &mut self,
@@ -3601,11 +3554,13 @@ fn lower_function(
                             };
                             child = lowerer.emit_arena_detach(&mut cursor.insts)?;
                             let handle = match child {
-                                Some(c) => lowerer.emit_arena_promote_ptr(
-                                    &mut cursor.insts,
+                                Some(c) => lowerer.emit_arena_promote_value(
                                     c,
                                     handle,
                                     &sig_info.ret_repr,
+                                    Some(func.return_ty.semantic_id()),
+                                    &mut cursor,
+                                    &mut completed_blocks,
                                 )?,
                                 None => handle,
                             };
@@ -3636,11 +3591,13 @@ fn lower_function(
                             }
                             child = lowerer.emit_arena_detach(&mut cursor.insts)?;
                             let ptr = match child {
-                                Some(c) => lowerer.emit_arena_promote_ptr(
-                                    &mut cursor.insts,
+                                Some(c) => lowerer.emit_arena_promote_value(
                                     c,
                                     ptr,
                                     &sig_info.ret_repr,
+                                    Some(func.return_ty.semantic_id()),
+                                    &mut cursor,
+                                    &mut completed_blocks,
                                 )?,
                                 None => ptr,
                             };
@@ -3693,10 +3650,11 @@ fn lower_function(
                             }
                             child = lowerer.emit_arena_detach(&mut cursor.insts)?;
                             if let (Some(c), Some(out_ptr)) = (child, lowerer.ret_out_ptr) {
-                                lowerer.emit_arena_promote_physical_in_place(
+                                lowerer.emit_arena_promote_physical_with_ty(
                                     c,
                                     out_ptr,
                                     layout,
+                                    Some(func.return_ty.semantic_id()),
                                     &mut cursor,
                                     &mut completed_blocks,
                                 )?;
@@ -4376,6 +4334,7 @@ mod aggregate;
 mod closures;
 mod collections;
 mod containers;
+mod deep_copy;
 mod emit;
 mod fusion;
 mod layout;
@@ -4406,6 +4365,9 @@ mod parity_tests;
 #[path = "store_trap_test.rs"]
 mod store_trap_tests;
 
+#[cfg(test)]
+#[path = "deep_copy_test.rs"]
+mod deep_copy_test;
 #[cfg(test)]
 #[path = "structural_eq_test.rs"]
 mod structural_eq_tests;

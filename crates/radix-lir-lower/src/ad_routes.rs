@@ -612,9 +612,8 @@ impl FnLowerer<'_> {
                 };
                 err_child = self.emit_arena_detach(&mut cursor.insts)?;
                 let handle = match err_child {
-                    Some(c) => {
-                        self.emit_arena_promote_ptr(&mut cursor.insts, c, handle, &err_repr)?
-                    }
+                    Some(c) => self
+                        .emit_arena_promote_value(c, handle, &err_repr, None, cursor, completed)?,
                     None => handle,
                 };
                 if self.err_out {
@@ -639,9 +638,8 @@ impl FnLowerer<'_> {
                 }
                 err_child = self.emit_arena_detach(&mut cursor.insts)?;
                 let handle = match err_child {
-                    Some(c) => {
-                        self.emit_arena_promote_ptr(&mut cursor.insts, c, handle, &err_repr)?
-                    }
+                    Some(c) => self
+                        .emit_arena_promote_value(c, handle, &err_repr, None, cursor, completed)?,
                     None => handle,
                 };
                 if self.err_out {
