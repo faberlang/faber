@@ -77,10 +77,7 @@ use radix_mir::generic::{
     ExistingTypeIndex, MirGenericBindings, MirShapeBindings,
     instantiate_existing_generic_type_with_index,
 };
-use radix_mir::{
-    MirIntrinsic, MirProgram, MirStatementKind, MirStructLayout, MirType, MirValidationContext,
-    resolve_struct_layout,
-};
+use radix_mir::{MirStructLayout, MirType, MirValidationContext, resolve_struct_layout};
 use radix_types::{AppliedArg, IndexExpr, NumericWidth, Primitive, Type, TypeId};
 use std::collections::{HashMap, HashSet};
 
@@ -1521,27 +1518,6 @@ impl ImportTable {
     }
 }
 
-/// Collect all peeled `TypeId`s produced by `MirIntrinsic::ChannelOpen` in `program`.
-pub(crate) fn collect_channel_handle_types(
-    program: &MirProgram,
-    ctx: &MirValidationContext<'_>,
-) -> HashSet<TypeId> {
-    let mut handles = HashSet::new();
-    for func in &program.functions {
-        for block in &func.blocks {
-            for stmt in &block.statements {
-                if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind
-                    && matches!(call.intrinsic, MirIntrinsic::ChannelOpen)
-                    && let Some(peeled) = peel_aliases(ctx, call.return_ty.semantic_id())
-                {
-                    handles.insert(peeled);
-                }
-            }
-        }
-    }
-    handles
-}
-
 /// Map a MIR type into a `VALUE_KIND_*` code for runtime map/array creation.
 pub(crate) fn repr_abi_value_kind(repr: &ValueRepr) -> u32 {
     match repr {
@@ -2753,70 +2729,33 @@ fn classify_runtime_array(
 }
 
 fn scalar_abi_value_kind(info: ScalarInfo) -> Option<u32> {
-    match (info.policy, info.ty, info.bit_width) {
-        (ScalarPolicy::Bool, Ty::I8, _) => Some(VALUE_KIND_I1),
-        (ScalarPolicy::Float, Ty::F32, _) => Some(VALUE_KIND_F32),
-        (ScalarPolicy::Float, Ty::F64, _) => Some(VALUE_KIND_F64),
-        (
-            ScalarPolicy::TrappingSigned
-            | ScalarPolicy::WrappingSigned
-            | ScalarPolicy::SaturatingSigned,
-            Ty::I8,
-            8,
-        ) => Some(VALUE_KIND_I8),
-        (
-            ScalarPolicy::TrappingSigned
-            | ScalarPolicy::WrappingSigned
-            | ScalarPolicy::SaturatingSigned,
-            Ty::I16,
-            16,
-        ) => Some(VALUE_KIND_I16),
-        (
-            ScalarPolicy::TrappingSigned
-            | ScalarPolicy::WrappingSigned
-            | ScalarPolicy::SaturatingSigned,
-            Ty::I32,
-            32,
-        ) => Some(VALUE_KIND_I32),
-        (
-            ScalarPolicy::TrappingSigned
-            | ScalarPolicy::WrappingSigned
-            | ScalarPolicy::SaturatingSigned,
-            Ty::I64,
-            64,
-        ) => Some(VALUE_KIND_I64),
-        (
-            ScalarPolicy::TrappingUnsigned
-            | ScalarPolicy::WrappingUnsigned
-            | ScalarPolicy::SaturatingUnsigned
-            | ScalarPolicy::Bits,
-            Ty::I8,
-            8,
-        ) => Some(VALUE_KIND_U8),
-        (
-            ScalarPolicy::TrappingUnsigned
-            | ScalarPolicy::WrappingUnsigned
-            | ScalarPolicy::SaturatingUnsigned
-            | ScalarPolicy::Bits,
-            Ty::I16,
-            16,
-        ) => Some(VALUE_KIND_U16),
-        (
-            ScalarPolicy::TrappingUnsigned
-            | ScalarPolicy::WrappingUnsigned
-            | ScalarPolicy::SaturatingUnsigned
-            | ScalarPolicy::Bits,
-            Ty::I32,
-            32,
-        ) => Some(VALUE_KIND_U32),
-        (
-            ScalarPolicy::TrappingUnsigned
-            | ScalarPolicy::WrappingUnsigned
-            | ScalarPolicy::SaturatingUnsigned
-            | ScalarPolicy::Bits,
-            Ty::I64,
-            64,
-        ) => Some(VALUE_KIND_U64),
-        _ => None,
+    if info.policy == ScalarPolicy::Bool && info.ty == Ty::I8 {
+        return Some(VALUE_KIND_I1);
     }
+    if info.policy == ScalarPolicy::Float {
+        return match info.ty {
+            Ty::F32 => Some(VALUE_KIND_F32),
+            Ty::F64 => Some(VALUE_KIND_F64),
+            _ => None,
+        };
+    }
+    if info.is_signed_int() {
+        return match (info.ty, info.bit_width) {
+            (Ty::I8, 8) => Some(VALUE_KIND_I8),
+            (Ty::I16, 16) => Some(VALUE_KIND_I16),
+            (Ty::I32, 32) => Some(VALUE_KIND_I32),
+            (Ty::I64, 64) => Some(VALUE_KIND_I64),
+            _ => None,
+        };
+    }
+    if info.is_unsigned() || info.is_raw_bits() {
+        return match (info.ty, info.bit_width) {
+            (Ty::I8, 8) => Some(VALUE_KIND_U8),
+            (Ty::I16, 16) => Some(VALUE_KIND_U16),
+            (Ty::I32, 32) => Some(VALUE_KIND_U32),
+            (Ty::I64, 64) => Some(VALUE_KIND_U64),
+            _ => None,
+        };
+    }
+    None
 }

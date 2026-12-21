@@ -3435,3 +3435,371 @@ fn sermo_fault_crossing_and_checked_integer_materialization() {
     assert!(matches!(status_out, Outcome::Trapped { .. }));
     assert_eq!(status_host.status_traps, vec![7]);
 }
+
+#[test]
+fn ad_route_dynamic_and_cfg_handler_origin_checks() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let text_ty = MirType::semantic(types.primitive(Primitive::String));
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let channel_ty = MirType::semantic(types.intern(Type::Struct(DefId(930))));
+
+    let r_a = interner.intern("m:a");
+    let r_b = interner.intern("m:b");
+    let r_ext = interner.intern("ext:op");
+    let main_sym = interner.intern("main");
+    let helper_sym = interner.intern("helper");
+    let h_a_sym = interner.intern("h_a");
+    let h_b_sym = interner.intern("h_b");
+    let stmt = |kind| MirStatement { kind, span: span() };
+
+    let mk_handler = |id: u32, def: u32, name: radix_lexer::Symbol| MirFunction {
+        id: MirFunctionId(id),
+        source: Some(DefId(def)),
+        name: Some(name),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: int_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(0, int_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(0)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let lower_with_routes = |mut extra_fns: Vec<MirFunction>| {
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.ad_routes.insert("m:a".to_owned(), DefId(200));
+        ctx.ad_routes.insert("m:b".to_owned(), DefId(201));
+        let mut functions = vec![mk_handler(0, 200, h_a_sym), mk_handler(1, 201, h_b_sym)];
+        functions.append(&mut extra_fns);
+        let validated = ValidatedMir::new(MirProgram { functions }, ctx).expect("valid MIR");
+        lower_program_with_config(&validated, LowerConfig { thread_arena: true })
+    };
+
+    // 1. Dynamic route string fails closed with `ad-route-dynamic`.
+    let dyn_main = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: Some(main_sym),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: text_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(0, text_ty), local(1, channel_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(place(1)),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::ChannelOpen,
+                    args: vec![MirOperand::Place(place(0))],
+                    return_ty: channel_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let err = lower_with_routes(vec![dyn_main]).expect_err("dynamic route must refuse");
+    assert!(
+        matches!(
+            err,
+            LowerError::Unsupported {
+                feature: "ad-route-dynamic",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+
+    // Helper building a CFG diamond: if cond { ch = open(lhs) } else { ch = open(rhs) }; set_opener(ch, 1).
+    let mk_diamond = |lhs: radix_lexer::Symbol, rhs: radix_lexer::Symbol| MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: Some(main_sym),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: bool_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(0, bool_ty), local(1, channel_ty)],
+        temps: vec![],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Place(place(0)),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(2),
+                    },
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(1)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelOpen,
+                        args: vec![MirOperand::Constant(MirConstant::String(lhs))],
+                        return_ty: channel_ty,
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(3)),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(1)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelOpen,
+                        args: vec![MirOperand::Constant(MirConstant::String(rhs))],
+                        return_ty: channel_ty,
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(3)),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelSetOpener,
+                        args: vec![
+                            MirOperand::Place(place(1)),
+                            MirOperand::Constant(MirConstant::Int(1)),
+                        ],
+                        return_ty: void_ty,
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: span(),
+                },
+                span: span(),
+            },
+        ],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    // 2a. Conflicting local handlers across diamond -> refuses `ad-handler-ambiguous`.
+    let err = lower_with_routes(vec![mk_diamond(r_a, r_b)]).expect_err("conflicting handlers");
+    assert!(
+        matches!(
+            err,
+            LowerError::Unsupported {
+                feature: "ad-handler-ambiguous",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+
+    // 2b. Local handler + external route across diamond -> refuses `ad-handler-ambiguous`.
+    let err =
+        lower_with_routes(vec![mk_diamond(r_a, r_ext)]).expect_err("local + external conflict");
+    assert!(
+        matches!(
+            err,
+            LowerError::Unsupported {
+                feature: "ad-handler-ambiguous",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+
+    // 3. Same local handler on both diamond arms -> lowers & validates cleanly.
+    let lir = lower_with_routes(vec![mk_diamond(r_a, r_a)]).expect("same handler diamond");
+    validate(&lir).expect("valid LIR");
+
+    // 4a. Passing a pending local handler channel into a helper -> refuses `ad-handler-ambiguous`.
+    let helper_fn = MirFunction {
+        id: MirFunctionId(3),
+        source: None,
+        name: Some(helper_sym),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: channel_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(0, channel_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let pass_pending = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: Some(main_sym),
+        params: vec![],
+        locals: vec![local(0, channel_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(0)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelOpen,
+                        args: vec![MirOperand::Constant(MirConstant::String(r_a))],
+                        return_ty: channel_ty,
+                    },
+                }),
+                stmt(MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(3)),
+                    args: vec![MirOperand::Place(place(0))],
+                }),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let err = lower_with_routes(vec![pass_pending, helper_fn.clone()])
+        .expect_err("passing pending channel across call must refuse");
+    assert!(
+        matches!(
+            err,
+            LowerError::Unsupported {
+                feature: "ad-handler-ambiguous",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+
+    // 4b. Passing an already-dispatched channel into a helper (like integral-float-reply-trap) succeeds.
+    let pass_dispatched = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: Some(main_sym),
+        params: vec![],
+        locals: vec![local(0, channel_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(0)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelOpen,
+                        args: vec![MirOperand::Constant(MirConstant::String(r_a))],
+                        return_ty: channel_ty,
+                    },
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ChannelSetOpener,
+                        args: vec![
+                            MirOperand::Place(place(0)),
+                            MirOperand::Constant(MirConstant::Int(1)),
+                        ],
+                        return_ty: void_ty,
+                    },
+                }),
+                stmt(MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(3)),
+                    args: vec![MirOperand::Place(place(0))],
+                }),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let lir = lower_with_routes(vec![pass_dispatched, helper_fn])
+        .expect("passing dispatched channel to helper must succeed");
+    validate(&lir).expect("valid LIR");
+}
