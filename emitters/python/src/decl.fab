@@ -288,6 +288,7 @@ fn register_provider_exports(string source, mut map<string, string> local_export
         local_exports["norma_fs:read_file"] ← "_norma_fs_read_file"
         local_exports["norma_fs:write_file"] ← "_norma_fs_write_file"
         local_exports["norma_fs:exists"] ← "_norma_fs_exists"
+        local_exports["norma_fs:temp_dir"] ← "_norma_fs_temp_dir"
     }
     elif is_tensor_module(source) {
         local_exports["norma_tensor:flatten"] ← "_norma_tensor_flatten"
@@ -371,8 +372,6 @@ fn validate_fs_calls(state.Emitter em, int node, int fs_def) → void {
             if path.length() ≡ 2 and hir.decode_def_id(em.tree, path[1]) ≡ fs_def {
                 let _ op ← em.atom(ks[2])
 
-                if op ≡ "temp_dir" then state.unsupported_feature("unsupported provider member norma:fs.temp_dir")
-
                 if op ≡ "read_file" {
                     let _ targs ← em.kids(ks[3])
 
@@ -421,7 +420,7 @@ fn emit_provider_shims(list<string> provider_shims, mut list<string> out) → vo
             out.append("import json as _json\n\ndef _norma_json_parse(text):\n    try:\n        return _json.loads(text)\n    except ValueError as _exc:\n        raise _Failure(f'invalid json: {_exc}', 65, 'ERR016')\n\ndef _norma_json_try_parse(text):\n    try:\n        return _json.loads(text)\n    except ValueError:\n        return None\n\ndef _norma_json_default(v):\n    if isinstance(v, Decimal):\n        return float(v)\n    if isinstance(v, (_Byte, _Bits)):\n        return int(v)\n    raise TypeError(f'Object of type {type(v).__name__} is not JSON serializable')\n\ndef _norma_json_stringify(val):\n    return _json.dumps(val, separators=(',', ':'), ensure_ascii=False, default=_norma_json_default)\n")
         }
         elif shim ≡ "fs" {
-            out.append("def _norma_fs_read_file(path):\n    try:\n        with open(path, 'r', encoding='utf-8') as _f:\n            return _f.read()\n    except FileNotFoundError:\n        raise _Failure(f'ERR001 file not found: {path}', 66)\n    except PermissionError:\n        raise _Failure(f'ERR002 permission denied: {path}', 77)\n\ndef _norma_fs_write_file(path, text):\n    try:\n        with open(path, 'w', encoding='utf-8') as _f:\n            _f.write(text)\n    except PermissionError:\n        raise _Failure(f'ERR002 permission denied: {path}', 77)\n\ndef _norma_fs_exists(path):\n    return os.path.exists(path)\n")
+            out.append("import tempfile as _tempfile\n\ndef _norma_fs_read_file(path):\n    try:\n        with open(path, 'r', encoding='utf-8') as _f:\n            return _f.read()\n    except FileNotFoundError:\n        raise _Failure(f'ERR001 file not found: {path}', 66)\n    except PermissionError:\n        raise _Failure(f'ERR002 permission denied: {path}', 77)\n\ndef _norma_fs_write_file(path, text):\n    try:\n        with open(path, 'w', encoding='utf-8') as _f:\n            _f.write(text)\n    except PermissionError:\n        raise _Failure(f'ERR002 permission denied: {path}', 77)\n\ndef _norma_fs_exists(path):\n    return os.path.exists(path)\n\ndef _norma_fs_temp_dir():\n    return _tempfile.gettempdir()\n")
         }
         elif shim ≡ "tensor" {
             out.append("def _norma_tensor_flatten(grid):\n    return list(grid)\n\ndef _norma_tensor_construct(data):\n    return list(data)\n\ndef _norma_tensor_product(shape):\n    _p = 1\n    for _d in shape:\n        _p *= _d\n    return _p\n\ndef _norma_tensor_apply(grid, f):\n    return [f(_x) for _x in grid]\n\ndef _norma_tensor_sum(grid):\n    return sum(grid)\n\ndef _norma_tensor_sum_f32(grid):\n    return _f32(sum(grid))\n\ndef _norma_tensor_concat(axis, tensors):\n    return [_x for _t in tensors for _x in _t]\n")
@@ -1075,6 +1074,8 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
     mut list<string> unique_pnames ← []
     mut list<string> pexprs ← []
     mut list<int> pprods ← []
+    mut list<int> poffsets ← []
+    mut list<int> pdivs ← []
     mut list<bool> poptional ← []
 
     for range 1 ‥ params.length() let j {
@@ -1113,6 +1114,8 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
         mut string found_param ← ""
         mut int param_count ← 0
         mut int other_prod ← 1
+        mut int axis_offset ← 0
+        mut int axis_div ← 1
         mut bool all_other_lit ← true
 
         for range 1 ‥ dims.length() let d {
@@ -1128,6 +1131,49 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
 
             if em.tag(dnode) ≡ "param" and dkids.length() ≡ 2 {
                 found_param ← em.atom(dkids[1])
+                param_count ← param_count + 1
+            }
+            elif em.tag(dnode) ≡ "affine" and dkids.length() ≡ 3 {
+                let _ base_idx ← hir.parse_int_atom(em.tree, dkids[1])
+                let _ off_raw ← em.atom(dkids[2])
+
+                if base_idx ≺ 0 or base_idx ≽ indices.length() - 1 or ¬ state.is_signed_int_text(off_raw) {
+                    all_other_lit ← false
+                    break
+                }
+
+                let _ bnode ← indices[base_idx + 1]
+                let _ bkids ← em.kids(bnode)
+
+                if em.tag(bnode) ≢ "param" or bkids.length() ≢ 2 {
+                    all_other_lit ← false
+                    break
+                }
+
+                found_param ← em.atom(bkids[1])
+                axis_offset ← off_raw ↦ int ⊥ 0
+                param_count ← param_count + 1
+            }
+            elif em.tag(dnode) ≡ "divide" and dkids.length() ≡ 3 {
+                let _ base_idx ← hir.parse_int_atom(em.tree, dkids[1])
+                let _ div_raw ← em.atom(dkids[2])
+                let _ div_val ← div_raw ↦ int ⊥ 0
+
+                if base_idx ≺ 0 or base_idx ≽ indices.length() - 1 or ¬ state.is_signed_int_text(div_raw) or div_val ≼ 0 {
+                    all_other_lit ← false
+                    break
+                }
+
+                let _ bnode ← indices[base_idx + 1]
+                let _ bkids ← em.kids(bnode)
+
+                if em.tag(bnode) ≢ "param" or bkids.length() ≢ 2 {
+                    all_other_lit ← false
+                    break
+                }
+
+                found_param ← em.atom(bkids[1])
+                axis_div ← div_val
                 param_count ← param_count + 1
             }
             elif em.tag(dnode) ≡ "literal" and dkids.length() ≡ 2 {
@@ -1152,6 +1198,8 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
             pnames.append(found_param)
             pexprs.append(access)
             pprods.append(other_prod)
+            poffsets.append(axis_offset)
+            pdivs.append(axis_div)
             poptional.append(is_opt)
 
             if ¬ unique_pnames.contains(found_param) then unique_pnames.append(found_param)
@@ -1179,7 +1227,17 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
 
                 let _ pexpr ← pexprs[k]
                 let _ prod ← pprods[k]
-                let _ dim_expr ← when prod ≡ 1 then "len(§)"(pexpr) else "len(§) // §"(pexpr, prod)
+                let _ off ← poffsets[k]
+                let _ dv ← pdivs[k]
+                let _ raw_dim ← when prod ≡ 1 then "len(§)"(pexpr) else "len(§) // §"(pexpr, prod)
+                mut string dim_expr ← raw_dim
+
+                if dv ≢ 1 {
+                    dim_expr ← "(§) * §"(raw_dim, dv)
+                }
+                elif off ≢ 0 {
+                    dim_expr ← "(§) - §"(raw_dim, off)
+                }
 
                 if poptional[k] {
                     lines.append("§§ = None"(indent, sz_var))
@@ -1198,16 +1256,39 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
 
         lines.append("§§ = None"(indent, sz_var))
 
-        for range 0 ‥ pnames.length() let k {
-            if pnames[k] ≢ uname then continue
+        for range 0 ‥ 2 let pass {
+            for range 0 ‥ pnames.length() let k {
+                if pnames[k] ≢ uname then continue
 
-            let _ pexpr ← pexprs[k]
-            let _ prod ← pprods[k]
-            let _ dim_expr ← when prod ≡ 1 then "len(§)"(pexpr) else "len(§) // §"(pexpr, prod)
-            lines.append("§if § is not None:"(indent, pexpr))
-            lines.append("§    _d = §"(indent, dim_expr))
-            lines.append("§    if § is not None and _d != §: raise _Failure('tensor shape mismatch', 65)"(indent, sz_var, sz_var))
-            lines.append("§    § = _d"(indent, sz_var))
+                let _ off ← poffsets[k]
+                let _ dv ← pdivs[k]
+                let _ is_plain ← off ≡ 0 and dv ≡ 1
+
+                if (pass ≡ 0 and ¬ is_plain) or (pass ≡ 1 and is_plain) then continue
+
+                let _ pexpr ← pexprs[k]
+                let _ prod ← pprods[k]
+                let _ dim_expr ← when prod ≡ 1 then "len(§)"(pexpr) else "len(§) // §"(pexpr, prod)
+                lines.append("§if § is not None:"(indent, pexpr))
+                lines.append("§    _d = §"(indent, dim_expr))
+
+                if dv ≢ 1 {
+                    lines.append("§    if § is not None:"(indent, sz_var))
+                    lines.append("§        if § % § != 0 or _d != § // §: raise _Failure(f'tensor runtime shape mismatch: {_d} != {§ // §}', 70)"(indent, sz_var, dv, sz_var, dv, sz_var, dv))
+                    lines.append("§    else:"(indent))
+                    lines.append("§        § = _d * §"(indent, sz_var, dv))
+                }
+                elif off ≢ 0 {
+                    lines.append("§    if § is not None:"(indent, sz_var))
+                    lines.append("§        if _d != § + (§): raise _Failure(f'tensor runtime shape mismatch: {_d} != {§ + (§)}', 70)"(indent, sz_var, off, sz_var, off))
+                    lines.append("§    else:"(indent))
+                    lines.append("§        § = _d - (§)"(indent, sz_var, off))
+                }
+                else {
+                    lines.append("§    if § is not None and _d != §: raise _Failure(f'tensor runtime shape mismatch: {_d} != {§}', 70)"(indent, sz_var, sz_var, sz_var))
+                    lines.append("§    § = _d"(indent, sz_var))
+                }
+            }
         }
     }
 
@@ -1319,7 +1400,35 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
     }
 
     stmt.record_tensor_axis_bindings(mut em, fnparts[3])
-    let _ wrap_async_defaults ← em.async_context and (copy_lines.length() ≻ 0 or check_lines.length() ≻ 0)
+    mut list<string> witness_lines ← []
+
+    if em.tag(fnparts[3]) ≡ "parameters" {
+        let _ wparams ← em.kids(fnparts[3])
+
+        for range 1 ‥ wparams.length() let wi {
+            let _ wparam ← em.kids(wparams[wi])
+
+            if wparam.length() ≺ 8 then continue
+
+            let _ wty_node ← em.type_node(wparam[3])
+
+            if em.tag(wty_node) ≢ "witness-ranged-int" then continue
+
+            let _ wp_name ← em.name(wparam[1])
+            let _ wp_read ← when em.atom(wparam[4]) ≡ "mut" then "§[0]"(wp_name) else wp_name
+            let _ wp_ctx ← " (argument `§`)"(em.atom(wparam[2]))
+
+            do {
+                let _ checked ← em.word(wparam[3], wp_read, wp_ctx)
+                witness_lines.append("    § = §"(wp_read, checked))
+            }
+            catch err {
+                let _ ? ← err
+            }
+        }
+    }
+
+    let _ wrap_async_defaults ← em.async_context and (copy_lines.length() ≻ 0 or check_lines.length() ≻ 0 or witness_lines.length() ≻ 0)
     mut list<string> lines ← []
     mut int inner_def_line ← -1
 
@@ -1341,6 +1450,10 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
             lines.append(line)
         }
 
+        for from witness_lines let line {
+            lines.append(line)
+        }
+
         inner_def_line ← lines.length()
         lines.append("    async def §(§):"(inner_name, bare_names.join(", ")))
 
@@ -1359,6 +1472,10 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
         }
 
         for from check_lines let line {
+            lines.append(line)
+        }
+
+        for from witness_lines let line {
             lines.append(line)
         }
 
