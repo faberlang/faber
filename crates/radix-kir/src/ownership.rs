@@ -12,7 +12,7 @@ use crate::ir::{ArithOp, Block, Expr, MemorySpace, Place, Stmt, VarId};
 use crate::lane_expr;
 use crate::program::{KernelDomain, Stage, StageSpan, WriteTarget};
 use crate::validate::ValidationError;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The stripe width, in elements, of every proven device or shared store
 /// target of a lane kernel, by memory space and name.
@@ -76,7 +76,7 @@ pub fn lane_stripes(stage: &Stage) -> Result<Vec<(WriteTarget, u64)>, Vec<Valida
 /// position copied into a local is one, and its value is the one expression
 /// wherever the assignment is in scope.
 pub(crate) fn single_assigned(body: &Block) -> HashSet<VarId> {
-    let mut counts: HashMap<VarId, usize> = HashMap::new();
+    let mut counts: BTreeMap<VarId, usize> = BTreeMap::new();
     crate::walk::for_each_stmt(body, &mut |stmt| {
         let defined: Vec<VarId> = match stmt {
             Stmt::Assign { var, .. } | Stmt::For { var, .. } => vec![*var],

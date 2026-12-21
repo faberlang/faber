@@ -352,7 +352,11 @@ fn tile_requirement(spec: FragmentSpec, tier: KernelTier) -> Requirement {
             spec.shape.m,
             spec.shape.n,
             spec.shape.k,
-            tier.label()
+            match tier {
+                KernelTier::Default => "default",
+                KernelTier::Relaxed => "relaxed",
+                KernelTier::Unsafe => "unsafe",
+            }
         )),
         tile: Some((spec.elem, spec.shape)),
     }

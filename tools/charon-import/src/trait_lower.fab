@@ -327,7 +327,8 @@ fn append_cb_spec_key(CallbackBinding cb, mut list<string> parts, int depth) →
 }
 
 fn append_cb_tag_ids(CallbackBinding cb, mut list<string> ids, int depth) → void {
-    ids.append("§"(cb.closure_type_id))
+    let string tag ← when cb.closure_type_id ≽ 0 then "§"(cb.closure_type_id) else "fp§"(cb.call_fun_id)
+    ids.append(tag)
 
     if depth ≻ 8 then return
 

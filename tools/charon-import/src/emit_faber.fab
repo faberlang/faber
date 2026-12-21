@@ -265,30 +265,45 @@ fn is_ident_char_or_dot(string ch) → bool {
     return (s ≽ "0" and s ≼ "9") or (s ≽ "A" and s ≼ "Z") or (s ≽ "a" and s ≼ "z")
 }
 
+fn is_ident_byte_or_dot(int b) → bool {
+    return b ≡ 46 or b ≡ 95 or (b ≽ 48 and b ≼ 57) or (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
+}
+
 fn has_module_qualifier(string text, string mod_name) → bool {
     let string needle ← "§."(mod_name)
 
     if ¬ text.contains(needle) then return false
 
-    let int nlen ← needle.length()
-    let int tlen ← text.length()
+    let list<b8> tb ← text ↦ list<b8>
+    let list<b8> nb ← needle ↦ list<b8>
+    let int tlen ← tb.length()
+    let int nlen ← nb.length()
+
+    if nlen ≡ 0 or nlen ≻ tlen then return false
+
+    let int first ← (nb[0] ↦ u8) ↦ int
     mut int pos ← 0
+    let int limit ← tlen - nlen
 
-    for ∞ while pos + nlen ≼ tlen {
-        let string seg ← text.slice(pos, pos + nlen) ⊥ ""
+    for ∞ while pos ≼ limit {
+        if ((tb[pos] ↦ u8) ↦ int) ≡ first {
+            mut bool matched ← true
+            mut int j ← 1
 
-        if seg ≡ needle {
-            mut bool boundary_ok ← true
-
-            if pos ≻ 0 {
-                let string prev ← text.slice(pos - 1, pos) ⊥ ""
-
-                if is_ident_char_or_dot(prev) {
-                    boundary_ok ← false
+            for ∞ while j ≺ nlen {
+                if ((tb[pos + j] ↦ u8) ↦ int) ≢ ((nb[j] ↦ u8) ↦ int) {
+                    matched ← false
+                    break
                 }
+
+                j ↑
             }
 
-            if boundary_ok then return true
+            if matched {
+                if pos ≡ 0 or ¬ is_ident_byte_or_dot((tb[pos - 1] ↦ u8) ↦ int) {
+                    return true
+                }
+            }
         }
 
         pos ↑
@@ -438,6 +453,120 @@ fn shared_types_mod_name(body_lower.CoreLowerEnv cenv) → string {
     return "types"
 }
 
+fn is_ident_byte(b8 c) → bool {
+    let int ch ← c ↦ u8 ↦ int
+    return (ch ≽ 48 and ch ≼ 57) or (ch ≽ 65 and ch ≼ 90) or (ch ≽ 97 and ch ≼ 122) or ch ≡ 95
+}
+
+fn replace_module_qualifier(string text, string old_q, string new_q) → string {
+    if old_q.length() ≡ 0 or old_q ≡ new_q then return text
+
+    let list<b8> tb ← text ↦ list<b8>
+    let list<b8> qb ← old_q ↦ list<b8>
+    let int n ← tb.length()
+    let int qn ← qb.length()
+
+    if n ≺ qn + 1 then return text
+
+    mut list<b8> out ← []
+    let list<b8> nb ← (when new_q.length() ≻ 0 then (new_q + ".") else "") ↦ list<b8>
+    mut bool changed ← false
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        if i + qn ≺ n and (tb[i + qn] ↦ u8 ↦ int) ≡ 46 and (i ≡ 0 or ¬ is_ident_byte(tb[i - 1])) {
+            mut bool matched ← true
+            mut int j ← 0
+
+            for ∞ while j ≺ qn {
+                if tb[i + j] ≢ qb[j] {
+                    matched ← false
+                    break
+                }
+
+                j ↑
+            }
+
+            if matched {
+                for from nb let b {
+                    out.append(b)
+                }
+
+                changed ← true
+                i ← i + qn + 1
+                continue
+            }
+        }
+
+        out.append(tb[i])
+        i ↑
+    }
+
+    if ¬ changed then return text
+
+    return out ↦ string ⊥ text
+}
+
+fn compute_module_cycle_canon(list<string> safe_mods, map<string, list<string>> deps) → map<string, string> {
+    # Compute transitive reachability across the module graph (small: tens of modules).
+    mut map<string, map<string, bool>> reach ← empty
+
+    for from safe_mods let m {
+        mut map<string, bool> seen ← empty
+        mut list<string> stack ← []
+
+        if deps.has(m) {
+            for from deps[m] let d {
+                if ¬ seen.has(d) {
+                    seen[d] ← true
+                    stack.append(d)
+                }
+            }
+        }
+
+        mut int si ← 0
+
+        for ∞ while si ≺ stack.length() {
+            let string cur ← stack[si]
+            si ↑
+
+            if deps.has(cur) {
+                for from deps[cur] let nxt {
+                    if ¬ seen.has(nxt) {
+                        seen[nxt] ← true
+                        stack.append(nxt)
+                    }
+                }
+            }
+        }
+
+        reach[m] ← seen
+    }
+
+    mut map<string, string> canon ← empty
+
+    for from safe_mods let m {
+        mut string best ← m
+
+        for from safe_mods let other {
+            if other ≡ m then continue
+
+            let bool m_to_o ← reach[m].has(other)
+            let bool o_to_m ← reach[other].has(m)
+
+            if m_to_o and o_to_m {
+                if other.length() ≺ best.length() or (other.length() ≡ best.length() and other ≺ best) {
+                    best ← other
+                }
+            }
+        }
+
+        canon[m] ← best
+    }
+
+    return canon
+}
+
 fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> adts, list<string> mod_keys, list<string> exported, string library_provider) → EmitUnitResult {
     # Shared types/tuples/globals live in `src/types.fab` when cross-module imports would otherwise cycle;
     # functions are grouped strictly by their Rust submodule (`src/<mod>.fab`) with relative imports
@@ -493,6 +622,32 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
                     ctor_lines.append("}")
                     append_block(mut t_body, ctor_lines)
                 }
+
+                if adt.variants.length() ≡ 1 {
+                    let type_lower.LoweredVariant only_v ← adt.variants[0]
+
+                    if only_v.fields.length() ≡ 1 {
+                        let type_lower.LoweredField f0 ← only_v.fields[0]
+                        append_block(mut t_body, ["@ public", "fn unwrap_§_§(§ v) → § {"(adt.faber_name, f0.faber_name, adt.faber_name, f0.ty.faber_type), "    match v {", "        case §.§ let uv { return uv }"(adt.faber_name, only_v.faber_name), "    }", "}"])
+                    }
+                    elif only_v.fields.length() ≻ 1 {
+                        mut list<string> binders ← []
+                        mut int bi ← 0
+
+                        for from only_v.fields let ? {
+                            binders.append("uv_§"(bi))
+                            bi ↑
+                        }
+
+                        let string pat ← "let §"(binders.join(", "))
+                        mut int fi ← 0
+
+                        for from only_v.fields let f {
+                            append_block(mut t_body, ["@ public", "fn unwrap_§_§(§ v) → § {"(adt.faber_name, f.faber_name, adt.faber_name, f.ty.faber_type), "    match v {", "        case §.§ § { return uv_§ }"(adt.faber_name, only_v.faber_name, pat, fi), "    }", "}"])
+                            fi ↑
+                        }
+                    }
+                }
             }
         }
 
@@ -514,12 +669,10 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
     }
 
     mut string primary_src ← ""
-    mut map<string, bool> emitted_fn_mods ← empty
-
-    for from cenv.fun_order let f {
-        let string fmk ← when f.module_key.length() ≻ 0 then f.module_key else "lib"
-        emitted_fn_mods[fmk] ← true
-    }
+    mut map<string, list<body_lower.LoweredFn>> raw_fn_by_mod ← empty
+    mut map<string, string> raw_text_by_mod ← empty
+    mut list<string> safe_mods ← []
+    mut map<string, bool> safe_mod_seen ← empty
 
     for from mod_keys let mk {
         mut list<body_lower.LoweredFn> mfuncs ← []
@@ -535,14 +688,76 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
         if mfuncs.length() ≡ 0 then continue
 
         let string safe_mk ← when mk ≡ "types" then "types_ops" else mk
-        mut list<string> mlines ← file_header()
         mut list<string> fn_blocks ← []
 
         for from mfuncs let f {
             append_block(mut fn_blocks, render_fn_decl(f, type_quals))
         }
 
-        let string fn_text ← fn_blocks.join("\n")
+        raw_fn_by_mod[safe_mk] ← mfuncs
+        raw_text_by_mod[safe_mk] ← fn_blocks.join("\n")
+
+        if ¬ safe_mod_seen.has(safe_mk) {
+            safe_mod_seen[safe_mk] ← true
+            safe_mods.append(safe_mk)
+        }
+    }
+
+    # Merge any cyclic module SCC into its shortest-named representative so emitted
+    # Faber module imports always form an acyclic DAG (avoiding E0470).
+    mut map<string, list<string>> mod_deps ← empty
+
+    for from safe_mods let sm {
+        let string txt ← raw_text_by_mod[sm]
+        mut list<string> ds ← []
+
+        for from safe_mods let osm {
+            if osm ≢ sm and has_module_qualifier(txt, alias_prefix + osm) {
+                ds.append(osm)
+            }
+        }
+
+        mod_deps[sm] ← ds
+    }
+
+    let map<string, string> canon_mod ← compute_module_cycle_canon(safe_mods, mod_deps)
+    mut list<string> canon_order ← []
+    mut map<string, bool> canon_seen ← empty
+
+    for from safe_mods let sm {
+        let string cm ← canon_mod[sm]
+
+        if ¬ canon_seen.has(cm) {
+            canon_seen[cm] ← true
+            canon_order.append(cm)
+        }
+    }
+
+    for from canon_order let cm {
+        mut list<string> merged_texts ← []
+
+        for from safe_mods let sm {
+            if canon_mod[sm] ≡ cm {
+                merged_texts.append(raw_text_by_mod[sm])
+            }
+        }
+
+        mut string fn_text ← merged_texts.join("\n\n")
+
+        for from safe_mods let osm {
+            let string target_cm ← canon_mod[osm]
+
+            if target_cm ≢ osm {
+                let string old_q ← alias_prefix + osm
+                let string new_q ← when target_cm ≡ cm then "" else (alias_prefix + target_cm)
+                fn_text ← replace_module_qualifier(fn_text, old_q, new_q)
+            }
+            elif osm ≡ cm {
+                fn_text ← replace_module_qualifier(fn_text, alias_prefix + osm, "")
+            }
+        }
+
+        mut list<string> mlines ← file_header()
         let list<string> m_bimports ← boundary_lower.render_boundary_imports(all_bimports, fn_text)
 
         for from m_bimports let bi {
@@ -559,20 +774,19 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
         }
 
         mut map<string, bool> imported_mods ← empty
-        let string self_fq ← alias_prefix + safe_mk
+        let string self_fq ← alias_prefix + cm
 
-        for from mod_keys let omk {
-            let string safe_omk ← when omk ≡ "types" then "types_ops" else omk
-            let string fq ← alias_prefix + safe_omk
+        for from canon_order let ocm {
+            let string fq ← alias_prefix + ocm
 
-            if fq.length() ≻ 0 and fq ≢ self_fq and ¬ imported_mods.has(fq) and emitted_fn_mods.has(omk) and has_module_qualifier(fn_text, fq) {
+            if fq.length() ≻ 0 and fq ≢ self_fq and ¬ imported_mods.has(fq) and has_module_qualifier(fn_text, fq) {
                 imported_mods[fq] ← true
 
                 if use_prov {
-                    append_block(mut mlines, [«import from "§:§" let §»(library_provider, safe_omk, fq)])
+                    append_block(mut mlines, [«import from "§:§" let §»(library_provider, ocm, fq)])
                 }
                 else {
-                    append_block(mut mlines, [«import from "./§"»(safe_omk)])
+                    append_block(mut mlines, [«import from "./§"»(ocm)])
                 }
             }
         }
@@ -581,10 +795,10 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
             append_block(mut mlines, normalize_block_blank_lines(call_lower.emit_needed_runtime_helpers(cenv.runtime_helpers)))
         }
 
-        append_block(mut mlines, fn_blocks)
+        append_block(mut mlines, [fn_text])
 
         let string src ← mlines.join("\n") + "\n"
-        out_mods.append(EmittedModule { rel_path ← "src/§.fab"(safe_mk), module_key ← safe_mk, source ← src })
+        out_mods.append(EmittedModule { rel_path ← "src/§.fab"(cm), module_key ← cm, source ← src })
 
         if primary_src.length() ≡ 0 {
             primary_src ← src

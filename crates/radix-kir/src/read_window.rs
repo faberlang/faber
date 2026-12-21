@@ -5,7 +5,7 @@ use crate::param::Param;
 use crate::program::{ReadWindow, RelativeRead, Stage, WriteTarget};
 use crate::range::Facts;
 use crate::size::Size;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Default)]
 struct Accum {
@@ -33,14 +33,16 @@ pub fn lane_read_windows(stage: &Stage) -> Vec<ReadWindow> {
         return grid_read_windows(stage);
     }
     let mut aliases = HashMap::new();
+    let mut alias_keys = BTreeSet::new();
     let single = crate::ownership::single_assigned(&kernel.body);
     let mut facts = Facts::analyze_kernel(kernel, Some(&stage.launch));
-    let mut accum: HashMap<String, Accum> = HashMap::new();
-    let mut grid: HashMap<String, GridAccum> = HashMap::new();
+    let mut accum: BTreeMap<String, Accum> = BTreeMap::new();
+    let mut grid: BTreeMap<String, GridAccum> = BTreeMap::new();
     visit_block(
         stage,
         &kernel.body,
         &mut aliases,
+        &mut alias_keys,
         &single,
         &mut facts,
         &mut accum,
@@ -105,10 +107,11 @@ fn visit_block(
     stage: &Stage,
     block: &Block,
     aliases: &mut HashMap<crate::ir::VarId, Expr>,
+    alias_keys: &mut BTreeSet<crate::ir::VarId>,
     single: &std::collections::HashSet<crate::ir::VarId>,
     facts: &mut Facts,
-    accum: &mut HashMap<String, Accum>,
-    mut grid: Option<&mut HashMap<String, GridAccum>>,
+    accum: &mut BTreeMap<String, Accum>,
+    mut grid: Option<&mut BTreeMap<String, GridAccum>>,
     guards: &mut Vec<Expr>,
 ) {
     for stmt in block {
@@ -232,19 +235,21 @@ fn visit_block(
             Stmt::Let { var, value } => {
                 facts.pin_let(*var, value);
                 aliases.insert(*var, value.clone());
+                alias_keys.insert(*var);
             }
             Stmt::Assign { var, value } => {
                 facts.invalidate_flow_var(*var);
-                invalidate_aliases(aliases, &[*var]);
+                invalidate_aliases(aliases, alias_keys, &[*var]);
                 if single.contains(var) {
                     aliases.insert(*var, value.clone());
+                    alias_keys.insert(*var);
                 }
             }
             Stmt::Atomic {
                 result: Some(var), ..
             } => {
                 facts.invalidate_flow_var(*var);
-                invalidate_aliases(aliases, &[*var]);
+                invalidate_aliases(aliases, alias_keys, &[*var]);
             }
             Stmt::If {
                 cond,
@@ -252,6 +257,7 @@ fn visit_block(
                 else_block,
             } => {
                 let saved = aliases.clone();
+                let saved_keys = alias_keys.clone();
                 let snapshot = facts.snapshot_flow();
                 let mark = facts.push_flow_guard(cond, true);
                 guards.push(cond.clone());
@@ -259,6 +265,7 @@ fn visit_block(
                     stage,
                     then_block,
                     aliases,
+                    alias_keys,
                     single,
                     facts,
                     accum,
@@ -269,6 +276,7 @@ fn visit_block(
                 facts.pop_guards(mark);
                 facts.restore_flow(snapshot);
                 *aliases = saved.clone();
+                *alias_keys = saved_keys.clone();
                 let snapshot = facts.snapshot_flow();
                 let mark = facts.push_flow_guard(cond, false);
                 // A `then` arm that only returns leaves the else arm under the
@@ -281,6 +289,7 @@ fn visit_block(
                     stage,
                     else_block,
                     aliases,
+                    alias_keys,
                     single,
                     facts,
                     accum,
@@ -295,22 +304,33 @@ fn visit_block(
                 facts.invalidate_assigned_in(then_block);
                 facts.invalidate_assigned_in(else_block);
                 *aliases = saved;
+                *alias_keys = saved_keys;
                 let assigned = Facts::assigned_in_arms(then_block, else_block);
-                invalidate_aliases(aliases, &assigned.into_iter().collect::<Vec<_>>());
+                invalidate_aliases(
+                    aliases,
+                    alias_keys,
+                    &assigned.into_iter().collect::<Vec<_>>(),
+                );
             }
             Stmt::For { body, .. } | Stmt::Loop { body } => {
                 if let Stmt::For { var, .. } = stmt {
                     facts.invalidate_flow_var(*var);
-                    invalidate_aliases(aliases, &[*var]);
+                    invalidate_aliases(aliases, alias_keys, &[*var]);
                 }
                 facts.invalidate_assigned_in(body);
                 let assigned = Facts::assigned_in_arms(body, &[]);
-                invalidate_aliases(aliases, &assigned.into_iter().collect::<Vec<_>>());
+                invalidate_aliases(
+                    aliases,
+                    alias_keys,
+                    &assigned.into_iter().collect::<Vec<_>>(),
+                );
                 let saved = aliases.clone();
+                let saved_keys = alias_keys.clone();
                 visit_block(
                     stage,
                     body,
                     aliases,
+                    alias_keys,
                     single,
                     facts,
                     accum,
@@ -318,6 +338,7 @@ fn visit_block(
                     guards,
                 );
                 *aliases = saved;
+                *alias_keys = saved_keys;
             }
             _ => {}
         }
@@ -327,13 +348,17 @@ fn visit_block(
 // An alias captures a value, not a live reference to its mutable inputs.
 fn invalidate_aliases(
     aliases: &mut HashMap<crate::ir::VarId, Expr>,
+    alias_keys: &mut BTreeSet<crate::ir::VarId>,
     assigned: &[crate::ir::VarId],
 ) {
-    let mut invalid: std::collections::HashSet<_> = assigned.iter().copied().collect();
+    let mut invalid: BTreeSet<_> = assigned.iter().copied().collect();
     loop {
         let mut removed = Vec::new();
-        aliases.retain(|var, value| {
-            let mut depends = invalid.contains(var);
+        for &var in alias_keys.iter() {
+            let Some(value) = aliases.get(&var) else {
+                continue;
+            };
+            let mut depends = invalid.contains(&var);
             crate::walk::for_each_expr(value, &mut |expr| {
                 if let Expr::Var(id) = expr
                     && invalid.contains(id)
@@ -342,12 +367,15 @@ fn invalidate_aliases(
                 }
             });
             if depends {
-                removed.push(*var);
+                removed.push(var);
             }
-            !depends
-        });
+        }
         if removed.is_empty() {
             break;
+        }
+        for var in &removed {
+            aliases.remove(var);
+            alias_keys.remove(var);
         }
         invalid.extend(removed);
     }
@@ -1090,7 +1118,7 @@ struct GridWindows {
 
 // A buffer with a load the proof does not cover states no window, so every
 // partition reads it whole.
-fn grid_windows(grid: &HashMap<String, GridAccum>) -> GridWindows {
+fn grid_windows(grid: &BTreeMap<String, GridAccum>) -> GridWindows {
     let mut windows = Vec::new();
     let mut names: Vec<_> = grid.keys().cloned().collect();
     names.sort();
@@ -1122,14 +1150,16 @@ pub fn grid_read_windows(stage: &Stage) -> Vec<ReadWindow> {
         return Vec::new();
     }
     let mut aliases = HashMap::new();
+    let mut alias_keys = BTreeSet::new();
     let single = crate::ownership::single_assigned(&kernel.body);
     let mut facts = Facts::analyze_kernel(kernel, Some(&stage.launch));
-    let mut accum: HashMap<String, Accum> = HashMap::new();
-    let mut grid: HashMap<String, GridAccum> = HashMap::new();
+    let mut accum: BTreeMap<String, Accum> = BTreeMap::new();
+    let mut grid: BTreeMap<String, GridAccum> = BTreeMap::new();
     visit_block(
         stage,
         &kernel.body,
         &mut aliases,
+        &mut alias_keys,
         &single,
         &mut facts,
         &mut accum,

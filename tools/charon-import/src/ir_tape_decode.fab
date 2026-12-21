@@ -674,7 +674,13 @@ fn decode_type_inner(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, js
         return ir_decode.IrType { kind ← "dyn_trait", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← cache.empty_tys, const_args ← cache.empty_strs, elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "DynTrait", is_generic ← false, is_dyn_trait ← true, dyn_trait_id ← tid }
     }
 
-    return unknown_ty(cache, json_tape.obj_first_key(t, u))
+    let string tk ← json_tape.obj_first_key(t, u)
+
+    if tk ≡ "FnPtr" {
+        return ir_decode.IrType { kind ← "fn_ptr", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← cache.empty_tys, const_args ← cache.empty_strs, elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "FnPtr", is_generic ← false }
+    }
+
+    return unknown_ty(cache, tk)
 }
 
 fn empty_const(TapeDecodeCache cache, string raw_kind) → ir_decode.IrConstExpr {
@@ -1356,7 +1362,11 @@ fn decode_rvalue_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
         elif json_tape.is_obj(t, un_u) {
             let int cast_v ← unwrap_node(t, json_tape.obj_get(t, un_u, "Cast"))
 
-            if cast_v ≽ 0 and json_tape.is_obj(t, cast_v) {
+            if cast_v ≽ 0 and json_tape.is_str(t, cast_v) {
+                uname ← "Cast"
+                ckind ← json_tape.as_str(t, cast_v, "")
+            }
+            elif cast_v ≽ 0 and json_tape.is_obj(t, cast_v) {
                 uname ← "Cast"
                 ckind ← json_tape.obj_first_key(t, cast_v)
 
@@ -1676,6 +1686,18 @@ fn decode_call_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_t
                         }
 
                         call_trefs ← built_r
+                    }
+                }
+            }
+            elif json_tape.obj_get(t, fp, "Dynamic") ≽ 0 {
+                fn_kind ← "fn_ptr"
+                let int dyn_arr ← json_tape.obj_get(t, fp, "Dynamic")
+
+                if json_tape.arr_len(t, dyn_arr) ≽ 1 {
+                    let ir_decode.IrOperand dop ← decode_operand_t(mut cache, mut tbl, t, json_tape.arr_get(t, dyn_arr, 0))
+
+                    if dop.place ≢ null and dop.place.local_id ≽ 0 {
+                        tr_id ← dop.place.local_id
                     }
                 }
             }

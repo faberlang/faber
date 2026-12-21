@@ -557,7 +557,11 @@ impl fmt::Display for ValidationError {
                 shape.m,
                 shape.n,
                 shape.k,
-                tier.label()
+                match tier {
+                    KernelTier::Default => "default",
+                    KernelTier::Relaxed => "relaxed",
+                    KernelTier::Unsafe => "unsafe",
+                }
             ),
             Self::InvalidFoldOrder { kernel, reason } => write!(f, "kernel `{kernel}`: {reason}"),
             Self::InvalidMatmul2d { kernel, reason } => {

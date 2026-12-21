@@ -11,7 +11,7 @@ use crate::program::{INDEX_LIMIT, Scratch, Stage};
 use crate::range::Facts;
 use crate::semantics::integer_range;
 use crate::types::{ElemType, Type};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Signed-word arithmetic sites that need a carrier wider than `i64` before
 /// their eventual landing. Sites whose interval is proven to stay in `i64`
@@ -28,7 +28,7 @@ pub(crate) fn wide_carrier_sites(stage: &Stage, scratch: &[Scratch]) -> Vec<&'st
     let single_defs = single_definitions(&kernel.body);
     let checked_indices = checked_index_lets(&kernel.body, &single_defs);
     let mut vars = HashMap::new();
-    let mut lets: HashMap<VarId, &Expr> = HashMap::new();
+    let mut lets: BTreeMap<VarId, &Expr> = BTreeMap::new();
     let mut uses: HashMap<VarId, Vec<UseKind>> = HashMap::new();
     collect_declarations_and_uses(
         &kernel.body,
@@ -117,7 +117,7 @@ fn bounds_check(stmt: &Stmt) -> Option<(VarId, BoundsCheck)> {
 }
 
 fn single_definitions(block: &Block) -> HashSet<VarId> {
-    let mut counts = HashMap::new();
+    let mut counts = BTreeMap::new();
     count_definitions(block, &mut counts);
     counts
         .into_iter()
@@ -125,7 +125,7 @@ fn single_definitions(block: &Block) -> HashSet<VarId> {
         .collect()
 }
 
-fn count_definitions(block: &Block, counts: &mut HashMap<VarId, usize>) {
+fn count_definitions(block: &Block, counts: &mut BTreeMap<VarId, usize>) {
     for stmt in block {
         match stmt {
             Stmt::Let { var, .. } | Stmt::Assign { var, .. } => {
@@ -207,7 +207,7 @@ fn checked_index_lets(block: &Block, single_defs: &HashSet<VarId>) -> HashMap<Va
     checked
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum IndexSelect {
     Let(VarId),
     Expr(usize),
@@ -392,7 +392,7 @@ fn collect_declarations_and_uses<'a>(
     scratch: &[Scratch],
     single_defs: &HashSet<VarId>,
     vars: &mut HashMap<VarId, Type>,
-    lets: &mut HashMap<VarId, &'a Expr>,
+    lets: &mut BTreeMap<VarId, &'a Expr>,
     uses: &mut HashMap<VarId, Vec<UseKind>>,
 ) {
     let checked = checked_index_lets(block, single_defs);
@@ -564,7 +564,7 @@ fn store_type_for(
 }
 
 fn eligible_lets(
-    lets: &HashMap<VarId, &Expr>,
+    lets: &BTreeMap<VarId, &Expr>,
     uses: &HashMap<VarId, Vec<UseKind>>,
 ) -> HashSet<VarId> {
     let mut eligible = HashSet::new();
@@ -601,7 +601,7 @@ fn eligible_lets(
 }
 
 fn eligible_index_lets(
-    lets: &HashMap<VarId, &Expr>,
+    lets: &BTreeMap<VarId, &Expr>,
     uses: &HashMap<VarId, Vec<UseKind>>,
     checked: &HashMap<VarId, bool>,
 ) -> HashSet<VarId> {
@@ -669,7 +669,7 @@ fn index_predicate_is_index_use(
     ) {
         return true;
     }
-    let mut selects = HashSet::new();
+    let mut selects = BTreeSet::new();
     collect_guarded_selects(condition, uses, &mut HashSet::new(), &mut selects);
     !selects.is_empty()
         && selects.into_iter().all(|select| {
@@ -707,7 +707,7 @@ fn collect_guarded_selects(
     condition: VarId,
     uses: &HashMap<VarId, Vec<UseKind>>,
     visited: &mut HashSet<VarId>,
-    selects: &mut HashSet<IndexSelect>,
+    selects: &mut BTreeSet<IndexSelect>,
 ) {
     if !visited.insert(condition) {
         return;
@@ -736,7 +736,7 @@ fn inspect_landings<'a>(
     stage_kernel: &crate::program::Kernel,
     scratch: &[Scratch],
     vars: &HashMap<VarId, Type>,
-    lets: &HashMap<VarId, &'a Expr>,
+    lets: &BTreeMap<VarId, &'a Expr>,
     eligible: &HashSet<VarId>,
     eligible_indices: &HashSet<VarId>,
     checked_indices: &HashMap<VarId, bool>,
@@ -981,7 +981,7 @@ fn inspect_landings<'a>(
 fn inspect_expr<'a>(
     expr: &'a Expr,
     landing: bool,
-    lets: &HashMap<VarId, &'a Expr>,
+    lets: &BTreeMap<VarId, &'a Expr>,
     eligible: &HashSet<VarId>,
     sites: &BTreeMap<usize, &'static str>,
     landed: &mut HashSet<usize>,
@@ -1079,7 +1079,7 @@ fn inspect_checked_index(
     expr: &Expr,
     facts: &mut Facts,
     has_lt: bool,
-    lets: &HashMap<VarId, &Expr>,
+    lets: &BTreeMap<VarId, &Expr>,
     eligible_indices: &HashSet<VarId>,
     sites: &BTreeMap<usize, &'static str>,
     landed: &mut HashSet<usize>,
@@ -1101,7 +1101,7 @@ struct CheckedPathContext<'a> {
     facts: &'a mut Facts,
     path: Vec<CheckedPathStep>,
     has_lt: bool,
-    lets: &'a HashMap<VarId, &'a Expr>,
+    lets: &'a BTreeMap<VarId, &'a Expr>,
     eligible_indices: &'a HashSet<VarId>,
     resolving: HashSet<VarId>,
     sites: &'a BTreeMap<usize, &'static str>,
@@ -1601,7 +1601,7 @@ fn bounded_range(facts: &mut Facts, expr: &Expr) -> Option<(i128, i128)> {
 
 fn inspect_index_expr<'a>(
     expr: &'a Expr,
-    lets: &HashMap<VarId, &'a Expr>,
+    lets: &BTreeMap<VarId, &'a Expr>,
     eligible: &HashSet<VarId>,
     sites: &BTreeMap<usize, &'static str>,
     landed: &mut HashSet<usize>,
@@ -1663,7 +1663,7 @@ fn collect_index_vars(expr: &Expr, vars: &mut HashSet<VarId>) {
 fn inspect_index_guard<'a>(
     expr: &'a Expr,
     branch_vars: &HashSet<VarId>,
-    lets: &HashMap<VarId, &'a Expr>,
+    lets: &BTreeMap<VarId, &'a Expr>,
     eligible: &HashSet<VarId>,
     sites: &BTreeMap<usize, &'static str>,
     landed: &mut HashSet<usize>,
@@ -1691,7 +1691,7 @@ fn inspect_index_guard<'a>(
 fn inspect_index_guard_operand<'a>(
     expr: &'a Expr,
     branch_vars: &HashSet<VarId>,
-    lets: &HashMap<VarId, &'a Expr>,
+    lets: &BTreeMap<VarId, &'a Expr>,
     eligible: &HashSet<VarId>,
     sites: &BTreeMap<usize, &'static str>,
     landed: &mut HashSet<usize>,

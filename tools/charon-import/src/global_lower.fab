@@ -693,7 +693,8 @@ fn ensure_global_lowered(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry ty
 
     let string mod_key ← type_lower.module_key_from_segments(gd.meta.module_segments)
     let string fname ← alloc_global_name(mut reg, mut types, gd.meta.short_name, mod_key, def_id)
-    let bool is_scalar_const ← (fty.kind ≡ "scalar" and ¬ fty.is_float) or fty.is_bool or fty.is_char or fty.is_str or (fty.kind ≡ "array" and fty.elem_type ≢ null and ((fty.elem_type.kind ≡ "scalar" and ¬ fty.elem_type.is_float) or fty.elem_type.is_bool or fty.elem_type.is_char or fty.elem_type.is_str))
+    let bool exceeds_i128_max ← fty.faber_type ≡ "u128" and (ev.text.length() ≻ 39 or (ev.text.length() ≡ 39 and ev.text ≻ "170141183460469231731687303715884105727"))
+    let bool is_scalar_const ← (fty.kind ≡ "scalar" and ¬ fty.is_float and ¬ exceeds_i128_max) or fty.is_bool or fty.is_char or fty.is_str or (fty.kind ≡ "array" and fty.elem_type ≢ null and ((fty.elem_type.kind ≡ "scalar" and ¬ fty.elem_type.is_float) or fty.elem_type.is_bool or fty.elem_type.is_char or fty.elem_type.is_str))
     let LoweredGlobal lowered ← LoweredGlobal { def_id ← def_id, typed_id ← gd.meta.typed_id, rust_path ← rpath, faber_name ← fname, module_key ← mod_key, global_kind ← gd.global_kind, ty ← fty, val ← ev, is_public ← gd.meta.is_public, emit_as_const ← is_scalar_const, deps ← er.deps }
     reg.visit_state[gkey] ← 2
     reg.by_def_id[gkey] ← lowered
@@ -918,6 +919,12 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
     }
 
     if val.kind ≡ "array" {
+        if expected_ty ≢ null and is_raw_byte_elems(val.elems) {
+            let string ∪ none rm_out ← render_raw_memory_typed(val.elems, 0, val.elems.length(), expected_ty, types, qualifier_by_def_id)
+
+            if rm_out ≢ null then return rm_out
+        }
+
         if expected_ty ≢ null and expected_ty.kind ≡ "enum" and val.elems.length() ≡ 1 {
             return render_const_val(val.elems[0], expected_ty, types, qualifier_by_def_id)
         }
@@ -976,9 +983,23 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
             return render_const_val(val.elems[0], expected_ty, types, qualifier_by_def_id)
         }
 
+        mut type_lower.LoweredAdt ∪ none adt_opt ← null
+        mut string qname ← ""
+
         if types.by_def_id.has(akey) {
-            let type_lower.LoweredAdt adt ← types.by_def_id[akey]
-            let string qname ← when qualifier_by_def_id.has(akey) and qualifier_by_def_id[akey].length() ≻ 0 then "§.§"(qualifier_by_def_id[akey], adt.faber_name) else adt.faber_name
+            let type_lower.LoweredAdt adt0 ← types.by_def_id[akey]
+            adt_opt ← adt0
+            qname ← when qualifier_by_def_id.has(akey) and qualifier_by_def_id[akey].length() ≻ 0 then "§.§"(qualifier_by_def_id[akey], adt0.faber_name) else adt0.faber_name
+        }
+        elif expected_ty ≢ null and types.by_faber_name.has(expected_ty.faber_type) {
+            let type_lower.LoweredAdt adt1 ← types.by_faber_name[expected_ty.faber_type]
+            adt_opt ← adt1
+            let string k1 ← "§"(adt1.def_id)
+            qname ← when qualifier_by_def_id.has(k1) and qualifier_by_def_id[k1].length() ≻ 0 then "§.§"(qualifier_by_def_id[k1], adt1.faber_name) else adt1.faber_name
+        }
+
+        if adt_opt ≢ null {
+            let type_lower.LoweredAdt adt ← adt_opt
 
             if adt.adt_kind ≡ "struct" {
                 mut list<string> finits ← []
@@ -1001,7 +1022,7 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
 
             for from adt.variants let v {
                 if v.variant_id ≡ vid {
-                    if v.fields.length() ≡ 0 then return "variant §"(v.faber_name)
+                    if v.fields.length() ≡ 0 then return "variant §.§"(qname, v.faber_name)
 
                     mut list<string> finits ← []
                     mut int i ← 0
@@ -1014,7 +1035,7 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
                         i ↑
                     }
 
-                    return "variant § { § }"(v.faber_name, finits.join(", "))
+                    return "variant §.§ { § }"(qname, v.faber_name, finits.join(", "))
                 }
             }
         }
@@ -1037,6 +1058,166 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
     }
 
     return "0"
+}
+
+fn render_raw_memory_typed(list<GlobalConstVal> elems, int off, int len, type_lower.FaberType ty, type_lower.TypeRegistry types, map<string, string> qualifier_by_def_id) → string ∪ none {
+    if off ≺ 0 or len ≼ 0 or off + len ≻ elems.length() then return null
+
+    if ty.kind ≡ "option" {
+        let type_lower.FaberType ∪ none ety ← ty.elem_type
+
+        if ety ≡ null then return null
+
+        if len ≡ 8 and (ety.kind ≡ "scalar" or ety.is_bool or ety.is_char) {
+            let u64 bits ← read_le_u64(elems, off, 8)
+            return "§"(bits)
+        }
+
+        if len ≡ 16 and ety.kind ≡ "scalar" {
+            let u64 tag ← read_le_u64(elems, off, 8)
+
+            if tag ≡ 0 then return "null"
+
+            let u64 bits ← read_le_u64(elems, off + 8, 8)
+            return "§"(bits)
+        }
+
+        if len ≡ 1 and ety.kind ≡ "enum" {
+            return render_enum_discriminant(byte_elem_val(elems[off]), ety, types, qualifier_by_def_id)
+        }
+
+        if len ≽ 16 and ety.kind ≡ "enum" {
+            return render_raw_memory_typed(elems, off, len, ety, types, qualifier_by_def_id)
+        }
+
+        return null
+    }
+
+    if ty.kind ≡ "tuple" and ty.tuple_elems.length() ≡ 2 and len ≡ 64 {
+        let string ∪ none p0 ← render_raw_memory_typed(elems, off, 32, ty.tuple_elems[0], types, qualifier_by_def_id)
+        let string ∪ none p1 ← render_raw_memory_typed(elems, off + 32, 32, ty.tuple_elems[1], types, qualifier_by_def_id)
+
+        if p0 ≢ null and p1 ≢ null {
+            return "§ { f0 ← §, f1 ← § }"(ty.faber_type, p0, p1)
+        }
+
+        return null
+    }
+
+    if (ty.kind ≡ "array" or ty.kind ≡ "slice") and ty.elem_type ≢ null and ty.array_len ≻ 0 and len % ty.array_len ≡ 0 {
+        let int esz ← len / ty.array_len
+        mut list<string> unpacked ← []
+        mut int i ← 0
+
+        for ∞ while i ≺ ty.array_len {
+            let string ∪ none ev ← render_raw_memory_typed(elems, off + i * esz, esz, ty.elem_type, types, qualifier_by_def_id)
+
+            if ev ≡ null {
+                return null
+            }
+
+            unpacked.append(ev)
+            i ↑
+        }
+
+        return "[§]"(unpacked.join(", "))
+    }
+
+    if ty.kind ≡ "enum" or ty.kind ≡ "result" {
+        let string akey ← "§"(ty.def_id)
+        mut type_lower.LoweredAdt ∪ none adt_opt ← null
+        mut string qname ← ""
+
+        # Check `by_faber_name` first so monomorphized generic enums (e.g. `Result<T, E>`)
+        # resolve to their concrete instantiation instead of colliding on the shared Rust `def_id`.
+        if types.by_faber_name.has(ty.faber_type) {
+            let type_lower.LoweredAdt a1 ← types.by_faber_name[ty.faber_type]
+            adt_opt ← a1
+            let string k1 ← "§"(a1.def_id)
+            qname ← when qualifier_by_def_id.has(k1) and qualifier_by_def_id[k1].length() ≻ 0 then "§.§"(qualifier_by_def_id[k1], a1.faber_name) else a1.faber_name
+        }
+        elif types.by_def_id.has(akey) {
+            let type_lower.LoweredAdt a0 ← types.by_def_id[akey]
+            adt_opt ← a0
+            qname ← when qualifier_by_def_id.has(akey) and qualifier_by_def_id[akey].length() ≻ 0 then "§.§"(qualifier_by_def_id[akey], a0.faber_name) else a0.faber_name
+        }
+
+        if adt_opt ≡ null then return null
+
+        let type_lower.LoweredAdt adt ← adt_opt
+
+        # Closed 2-variant `Option_i128`-shaped union (16-byte tag + 16-byte i128 LE).
+        if len ≡ 32 and adt.variants.length() ≡ 2 and adt.variants[0].fields.length() ≡ 0 and adt.variants[1].fields.length() ≡ 1 and adt.variants[1].fields[0].ty.faber_type ≡ "i128" {
+            let u64 t0 ← read_le_u64(elems, off, 8)
+            let u64 t1 ← read_le_u64(elems, off + 8, 8)
+
+            if t0 ≡ 0 and t1 ≡ 0 {
+                return "variant §.§"(qname, adt.variants[0].faber_name)
+            }
+
+            let u64 lo ← read_le_u64(elems, off + 16, 8)
+            return "variant §.§ { § ← § }"(qname, adt.variants[1].faber_name, adt.variants[1].fields[0].faber_name, lo)
+        }
+
+        # Niche-packed `Result<Option<u64>, E>` / `Result<u64, E>` (32 bytes, `Ok` tag = all-ones).
+        if len ≡ 32 and adt.variants.length() ≡ 2 and adt.variants[0].rust_name ≡ "Ok" and adt.variants[0].fields.length() ≡ 1 {
+            let int b0 ← byte_elem_val(elems[off])
+            let int b7 ← byte_elem_val(elems[off + 7])
+
+            if b0 ≡ 255 and b7 ≡ 255 {
+                let type_lower.FaberType ok_ty ← adt.variants[0].fields[0].ty
+                let string ok_fn ← adt.variants[0].fields[0].faber_name
+
+                if ok_ty.kind ≡ "option" and ok_ty.elem_type ≢ null and ok_ty.elem_type.kind ≡ "scalar" {
+                    let u64 otag ← read_le_u64(elems, off + 8, 8)
+
+                    if otag ≡ 0 {
+                        return "variant §.Ok { § ← null }"(qname, ok_fn)
+                    }
+
+                    let u64 oval ← read_le_u64(elems, off + 16, 8)
+                    return "variant §.Ok { § ← § }"(qname, ok_fn, oval)
+                }
+
+                if ok_ty.kind ≡ "scalar" {
+                    let u64 oval ← read_le_u64(elems, off + 8, 8)
+                    return "variant §.Ok { § ← § }"(qname, ok_fn, oval)
+                }
+            }
+        }
+
+        # Niche-tagged `Scalar`/`Literal` variant with `0x8000_0000_0000_0000` marker at offset 0.
+        if len ≽ 16 and byte_elem_val(elems[off + 7]) ≡ 128 and byte_elem_val(elems[off]) ≡ 0 and adt.variants.length() ≽ 1 {
+            let type_lower.LoweredVariant v0 ← adt.variants[0]
+
+            if v0.fields.length() ≡ 1 {
+                let type_lower.FaberType f0ty ← v0.fields[0].ty
+
+                if f0ty.kind ≡ "enum" {
+                    let string ∪ none ev ← render_enum_discriminant(byte_elem_val(elems[off + 8]), f0ty, types, qualifier_by_def_id)
+
+                    if ev ≢ null {
+                        return "variant §.§ { § ← § }"(qname, v0.faber_name, v0.fields[0].faber_name, ev)
+                    }
+                }
+                elif f0ty.kind ≡ "scalar" {
+                    let u64 lv ← read_le_u64(elems, off + 8, 8)
+                    return "variant §.§ { § ← § }"(qname, v0.faber_name, v0.fields[0].faber_name, lv)
+                }
+            }
+        }
+
+        # Unit variant tag at offset 0 (e.g. `StorePolicy`, `Int64VarUse`).
+        let int disc ← byte_elem_val(elems[off])
+
+        for from adt.variants let v {
+            if v.variant_id ≡ disc and v.fields.length() ≡ 0 {
+                return "variant §.§"(qname, v.faber_name)
+            }
+        }
+    }
+
+    return null
 }
 
 @ public

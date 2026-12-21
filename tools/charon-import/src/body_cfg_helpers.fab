@@ -207,19 +207,19 @@ fn switch_has_variant_ref_fallthrough(ir_decode.IrStmt st) → bool {
     if st.fallback ≢ null and ¬ block_always_exits(st.fallback, 0) then return false
 
     mut int ft ← 0
-    mut bool saw_vref ← false
+    mut int vref_ft ← 0
 
     for from st.branches let br {
         if ¬ block_always_exits(br.block, 0) {
             ft ↑
 
             if block_assigns_variant_ref(br.block) {
-                saw_vref ← true
+                vref_ft ↑
             }
         }
     }
 
-    return ft ≽ 1 and saw_vref
+    return ft ≽ 1 and vref_ft ≡ ft
 }
 
 @ public
@@ -395,6 +395,90 @@ fn stmt_reads_variant_for(ir_decode.IrStmt s, int local_id) → bool {
     }
 
     return false
+}
+
+@ public
+fn collect_place_variant_ids(ir_decode.IrPlace ∪ none p, int local_id, mut list<int> out) → void {
+    if p ≡ null or p.kind ≢ "local" or p.local_id ≢ local_id then return
+
+    for from p.projs let pr {
+        if pr.is_variant_field and pr.variant_id ≽ 0 {
+            if ¬ out.contains(pr.variant_id) {
+                out.append(pr.variant_id)
+            }
+
+            return
+        }
+    }
+}
+
+fn collect_op_variant_ids(ir_decode.IrOperand ∪ none op, int local_id, mut list<int> out) → void {
+    if op ≡ null then return
+
+    collect_place_variant_ids(op.place, local_id, mut out)
+}
+
+fn collect_stmt_variant_ids(ir_decode.IrStmt s, int local_id, mut list<int> out) → void {
+    collect_place_variant_ids(s.lhs, local_id, mut out)
+    collect_place_variant_ids(s.switch_place, local_id, mut out)
+    collect_place_variant_ids(s.drop_place, local_id, mut out)
+    collect_op_variant_ids(s.cond, local_id, mut out)
+    let ir_decode.IrRvalue ∪ none rv ← s.rhs
+
+    if rv ≢ null {
+        collect_place_variant_ids(rv.place, local_id, mut out)
+        collect_op_variant_ids(rv.op1, local_id, mut out)
+        collect_op_variant_ids(rv.op2, local_id, mut out)
+
+        for from rv.agg_ops let a {
+            collect_op_variant_ids(a, local_id, mut out)
+        }
+    }
+
+    let ir_decode.IrCallInfo ∪ none ci ← s.call
+
+    if ci ≢ null {
+        collect_place_variant_ids(ci.dest, local_id, mut out)
+
+        for from ci.args let a {
+            collect_op_variant_ids(a, local_id, mut out)
+        }
+    }
+
+    for from s.branches let br {
+        for from br.block.stmts let bs {
+            collect_stmt_variant_ids(bs, local_id, mut out)
+        }
+    }
+
+    let ir_decode.IrBlock ∪ none fb ← s.fallback
+
+    if fb ≢ null {
+        for from fb.stmts let bs {
+            collect_stmt_variant_ids(bs, local_id, mut out)
+        }
+    }
+
+    let ir_decode.IrBlock ∪ none lb ← s.loop_body
+
+    if lb ≢ null {
+        for from lb.stmts let bs {
+            collect_stmt_variant_ids(bs, local_id, mut out)
+        }
+    }
+}
+
+@ public
+fn tail_variant_ids_for(list<ir_decode.IrStmt> tail, int local_id) → list<int> {
+    mut list<int> out ← []
+
+    if local_id ≺ 0 then return out
+
+    for from tail let s {
+        collect_stmt_variant_ids(s, local_id, mut out)
+    }
+
+    return out
 }
 
 @ public
