@@ -1554,3 +1554,94 @@ fn neg_magnus_i128_min_and_shr_truncation_to_narrow_dest() {
         Outcome::Returned(vec![Scalar::I16(-1)])
     );
 }
+
+#[test]
+fn signed_i64_to_u128_with_recovery_takes_fallback_on_negative() {
+    let mut types = TypeTable::new();
+    let i64_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64)));
+    let u128_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::UnsignedBits(128),
+    )));
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, i64_ty)],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: i64_ty,
+                mutable: false,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: u128_ty,
+                mutable: false,
+                span: span(),
+            },
+        ],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(MirConversion {
+                        store: None,
+                        flavor: MirConversionFlavor::Runtime,
+                        source_ty: i64_ty,
+                        target_ty: u128_ty,
+                        params: vec![],
+                        recovery: Some(MirOperand::Constant(MirConstant::UInt(42))),
+                        recovery_block: None,
+                        struct_defaults: vec![],
+                    }),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: u128_ty,
+                },
+            })],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: u128_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let decoded = decode_and_validate(&types, func);
+    let checked = validate(&decoded).expect("LIR valid");
+    let mut host = RangedHost::default();
+    assert_eq!(
+        run(
+            &checked,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(-1)],
+            &mut host
+        )
+        .expect("neg fallback"),
+        Outcome::Returned(vec![Scalar::I128(42)])
+    );
+    assert_eq!(
+        run(
+            &checked,
+            radix_lir::FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(7)],
+            &mut host
+        )
+        .expect("pos passthrough"),
+        Outcome::Returned(vec![Scalar::I128(7)])
+    );
+}

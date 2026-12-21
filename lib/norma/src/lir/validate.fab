@@ -253,7 +253,66 @@ fn get_binding_list(map<int, list<ir.ValBinding>> m, int key) → list<ir.ValBin
     return []
 }
 
-fn compute_dominators(program.Function func) → map<int, map<int, bool>> {
+class DomTree {
+    let map<int, bool> reachable
+    let map<int, list<int>> children
+}
+
+class UndoEntry {
+    let int val
+    let bool had_prev
+    let types.Ty prev_ty
+}
+
+fn get_int_or(map<int, int> m, int key, int fallback) → int {
+    let int ∪ none found ← m.get(key)
+
+    if found ≢ null then return found
+
+    return fallback
+}
+
+fn intersect_idom(int b1, int b2, map<int, int> idom, map<int, int> rpo_pos) → int {
+    mut int f1 ← b1
+    mut int f2 ← b2
+
+    for ∞ while f1 ≢ f2 {
+        mut int p1 ← get_int_or(rpo_pos, f1, 0)
+        mut int p2 ← get_int_or(rpo_pos, f2, 0)
+
+        for ∞ while p1 ≻ p2 {
+            let int next1 ← get_int_or(idom, f1, f1)
+
+            if next1 ≡ f1 then break
+
+            f1 ← next1
+            p1 ← get_int_or(rpo_pos, f1, 0)
+        }
+
+        for ∞ while p2 ≻ p1 {
+            let int next2 ← get_int_or(idom, f2, f2)
+
+            if next2 ≡ f2 then break
+
+            f2 ← next2
+            p2 ← get_int_or(rpo_pos, f2, 0)
+        }
+
+        if p1 ≡ p2 and f1 ≢ f2 {
+            let int next1 ← get_int_or(idom, f1, f1)
+            let int next2 ← get_int_or(idom, f2, f2)
+
+            if next1 ≡ f1 and next2 ≡ f2 then break
+
+            f1 ← next1
+            f2 ← next2
+        }
+    }
+
+    return f1
+}
+
+fn compute_dom_tree(program.Function func) → DomTree {
     mut map<int, bool> valid_blocks ← empty
 
     for from func.blocks let b {
@@ -278,108 +337,107 @@ fn compute_dominators(program.Function func) → map<int, map<int, bool>> {
         succs[b.id] ← s
     }
 
+    # Iterative DFS post-order from entry block 0 for fast Cooper-Harvey-Kennedy convergence.
     mut map<int, bool> reachable ← empty
+    mut list<int> postorder ← []
 
     if valid_blocks.has(0) {
-        mut list<int> queue ← [0]
-        mut int qhead ← 0
+        mut list<int> dfs_bid ← [0]
+        mut list<int> dfs_idx ← [0]
+        reachable[0] ← true
 
-        for ∞ while qhead ≺ queue.length() {
-            let int cur ← queue[qhead]
-            qhead ↑
+        for ∞ while dfs_bid.length() ≻ 0 {
+            let int top ← dfs_bid.length() - 1
+            let int cur ← dfs_bid[top]
+            let int ci ← dfs_idx[top]
+            let list<int> nexts ← get_int_list(succs, cur)
 
-            if ¬ reachable.has(cur) {
-                reachable[cur] ← true
-                let list<int> nexts ← get_int_list(succs, cur)
+            if ci ≺ nexts.length() {
+                dfs_idx[top] ← ci + 1
+                let int nx ← nexts[ci]
 
-                for from nexts let nx {
-                    if ¬ reachable.has(nx) then queue.append(nx)
+                if ¬ reachable.has(nx) {
+                    reachable[nx] ← true
+                    dfs_bid.append(nx)
+                    dfs_idx.append(0)
                 }
-            }
-        }
-    }
-
-    mut map<int, map<int, bool>> doms ← empty
-    let list<int> reach_keys ← reachable.keys()
-
-    for from reach_keys let b {
-        mut map<int, bool> initial ← empty
-
-        if b ≡ 0 {
-            initial[0] ← true
-        }
-        else {
-            for from reach_keys let rk {
-                initial[rk] ← true
-            }
-        }
-
-        doms[b] ← initial
-    }
-
-    mut bool changed ← true
-
-    for ∞ while changed {
-        changed ← false
-
-        for from func.blocks let block {
-            let int b ← block.id
-
-            if b ≡ 0 or ¬ reachable.has(b) then continue
-
-            let list<int> p_list ← get_int_list(preds, b)
-            mut list<int> reach_preds ← []
-
-            for from p_list let p {
-                if reachable.has(p) then reach_preds.append(p)
-            }
-
-            if reach_preds.length() ≡ 0 then continue
-
-            let map<int, bool> first_dom ← get_bool_map(doms, reach_preds[0])
-            mut map<int, bool> next_dom ← empty
-
-            for from first_dom.keys() let cand {
-                mut bool in_all ← true
-
-                for range 1 ‥ reach_preds.length() let pi {
-                    let map<int, bool> other ← get_bool_map(doms, reach_preds[pi])
-
-                    if ¬ other.has(cand) {
-                        in_all ← false
-                        break
-                    }
-                }
-
-                if in_all then next_dom[cand] ← true
-            }
-
-            next_dom[b] ← true
-            let map<int, bool> old_dom ← get_bool_map(doms, b)
-
-            if next_dom.length() ≢ old_dom.length() {
-                doms[b] ← next_dom
-                changed ← true
             }
             else {
-                mut bool diff ← false
+                let _ ? ← dfs_bid.remove_last()
+                let _ ? ← dfs_idx.remove_last()
+                postorder.append(cur)
+            }
+        }
+    }
 
-                for from next_dom.keys() let k {
-                    if ¬ old_dom.has(k) {
-                        diff ← true
-                        break
+    mut list<int> rpo ← []
+    mut map<int, int> rpo_pos ← empty
+    mut int pi ← postorder.length() - 1
+
+    for ∞ while pi ≽ 0 {
+        let int bid ← postorder[pi]
+        rpo_pos[bid] ← rpo.length()
+        rpo.append(bid)
+        pi ↓
+    }
+
+    mut map<int, int> idom ← empty
+
+    if reachable.has(0) {
+        idom[0] ← 0
+        mut bool changed ← true
+
+        for ∞ while changed {
+            changed ← false
+
+            for range 1 ‥ rpo.length() let ri {
+                let int b ← rpo[ri]
+                let list<int> p_list ← get_int_list(preds, b)
+                mut int new_idom ← -1
+
+                for from p_list let p {
+                    if ¬ idom.has(p) then continue
+
+                    if new_idom ≺ 0 {
+                        new_idom ← p
+                    }
+                    else {
+                        new_idom ← intersect_idom(p, new_idom, idom, rpo_pos)
                     }
                 }
 
-                if diff {
-                    doms[b] ← next_dom
-                    changed ← true
+                if new_idom ≽ 0 {
+                    let int ∪ none old_v ← idom.get(b)
+
+                    if old_v ≡ null or old_v ≢ new_idom {
+                        idom[b] ← new_idom
+                        changed ← true
+                    }
                 }
             }
         }
     }
 
-    return doms
+    # Build children in func.blocks order for deterministic error ordering.
+    mut map<int, list<int>> children ← empty
+    mut map<int, bool> seen_child ← empty
+
+    for from func.blocks let block {
+        let int bid ← block.id
+
+        if bid ≡ 0 or ¬ idom.has(bid) or seen_child.has(bid) then continue
+
+        seen_child[bid] ← true
+        let int ∪ none parent ← idom.get(bid)
+
+        if parent ≢ null {
+            mut list<int> cl ← get_int_list(children, parent)
+            cl.append(bid)
+            children[parent] ← cl
+        }
+    }
+
+    return DomTree { reachable ← reachable, children ← children }
 }
 
 fn lookup_val(string fname, int bid, int v, map<int, types.Ty> available, mut list<ValidationError> errors) → types.Ty ∪ none {
@@ -983,37 +1041,123 @@ fn validate_function(program.Function func, map<int, program.Function> funcs, ma
         block_defs[block.id] ← defs
     }
 
-    let map<int, map<int, bool>> doms ← compute_dominators(func)
+    let DomTree dom_tree ← compute_dom_tree(func)
+    mut map<int, int> first_block_idx ← empty
 
-    for from func.blocks let block {
+    for range 0 ‥ func.blocks.length() let bi {
+        let int bid ← func.blocks[bi].id
+
+        if ¬ first_block_idx.has(bid) then first_block_idx[bid] ← bi
+    }
+
+    if dom_tree.reachable.has(0) {
         mut map<int, types.Ty> available ← empty
-        let map<int, bool> ∪ none bdoms ← doms.get(block.id)
+        mut list<int> work_bid ← [0]
+        mut list<bool> work_enter ← [true]
+        mut list<UndoEntry> undo_log ← []
+        mut list<int> frame_marks ← []
 
-        if bdoms ≢ null {
-            for from bdoms.keys() let dom {
-                if dom ≡ block.id then continue
+        for ∞ while work_bid.length() ≻ 0 {
+            let int top ← work_bid.length() - 1
+            let int bid ← work_bid[top]
+            let bool entering ← work_enter[top]
+            let _ ? ← work_bid.remove_last()
+            let _ ? ← work_enter.remove_last()
 
-                let list<ir.ValBinding> defs ← get_binding_list(block_defs, dom)
+            if ¬ entering {
+                let int mark ← frame_marks[frame_marks.length() - 1]
+                let _ ? ← frame_marks.remove_last()
 
-                for from defs let d {
-                    available[d.val] ← d.ty
+                for ∞ while undo_log.length() ≻ mark {
+                    let UndoEntry entry ← undo_log[undo_log.length() - 1]
+                    let _ ? ← undo_log.remove_last()
+
+                    if entry.had_prev {
+                        available[entry.val] ← entry.prev_ty
+                    }
+                    else {
+                        available.delete(entry.val)
+                    }
+                }
+
+                continue
+            }
+
+            frame_marks.append(undo_log.length())
+            work_bid.append(bid)
+            work_enter.append(false)
+
+            let int ∪ none bidx ← first_block_idx.get(bid)
+
+            if bidx ≢ null {
+                let ir.Block block ← func.blocks[bidx]
+
+                for from block.params let p {
+                    let types.Ty ∪ none prev ← available.get(p.val)
+
+                    if prev ≢ null {
+                        undo_log.append(UndoEntry { val ← p.val, had_prev ← true, prev_ty ← prev })
+                    }
+                    else {
+                        undo_log.append(UndoEntry { val ← p.val, had_prev ← false, prev_ty ← p.ty })
+                    }
+
+                    available[p.val] ← p.ty
+                }
+
+                for from block.insts let inst {
+                    validate_inst(func, block.id, inst, available, slots, funcs, imports, datas, mut errors)
+
+                    for from inst.results let r {
+                        let types.Ty ∪ none prev ← available.get(r.val)
+
+                        if prev ≢ null {
+                            undo_log.append(UndoEntry { val ← r.val, had_prev ← true, prev_ty ← prev })
+                        }
+                        else {
+                            undo_log.append(UndoEntry { val ← r.val, had_prev ← false, prev_ty ← r.ty })
+                        }
+
+                        available[r.val] ← r.ty
+                    }
+                }
+
+                validate_term(func, block.id, block.term, available, block_params, mut errors)
+            }
+
+            let list<int> kids ← get_int_list(dom_tree.children, bid)
+            mut int ki ← kids.length() - 1
+
+            for ∞ while ki ≽ 0 {
+                work_bid.append(kids[ki])
+                work_enter.append(true)
+                ki ↓
+            }
+        }
+    }
+
+    # Validate unreachable blocks and any duplicate-ID occurrences with an empty available map.
+    for range 0 ‥ func.blocks.length() let bi {
+        let ir.Block block ← func.blocks[bi]
+        let int ∪ none first_idx ← first_block_idx.get(block.id)
+
+        if ¬ dom_tree.reachable.has(block.id) or first_idx ≡ null or first_idx ≢ bi {
+            mut map<int, types.Ty> available ← empty
+
+            for from block.params let p {
+                available[p.val] ← p.ty
+            }
+
+            for from block.insts let inst {
+                validate_inst(func, block.id, inst, available, slots, funcs, imports, datas, mut errors)
+
+                for from inst.results let r {
+                    available[r.val] ← r.ty
                 }
             }
+
+            validate_term(func, block.id, block.term, available, block_params, mut errors)
         }
-
-        for from block.params let p {
-            available[p.val] ← p.ty
-        }
-
-        for from block.insts let inst {
-            validate_inst(func, block.id, inst, available, slots, funcs, imports, datas, mut errors)
-
-            for from inst.results let r {
-                available[r.val] ← r.ty
-            }
-        }
-
-        validate_term(func, block.id, block.term, available, block_params, mut errors)
     }
 }
 
