@@ -851,7 +851,30 @@ fn convert_core(mut state.Emitter em, list<int> parts, bool has_default) → str
 
         if ["le", "be"].contains(hint) then return endian_conversion(mut em, source, target_atom, hint)
 
-        if hint ≡ "code" then return em.word(target_atom, "(lambda _s: ord(_s) if len(_s) == 1 else (_ for _ in ()).throw(_Failure('text to code point conversion failed', 65, 'ERR016')))(§)"(emit_expr(mut em, source)), ctx)
+        if hint ≡ "code" {
+            let _ code_src_ty ← em.operand_type(source)
+            let _ code_dst_ty ← em.type_name(hir.parse_int_atom(em.tree, target_atom))
+
+            if ["string", "ascii", "char"].contains(code_src_ty) and code_dst_ty ≡ "int" {
+                return em.word(target_atom, "(lambda _s: ord(_s) if len(_s) == 1 else (_ for _ in ()).throw(_Failure('text to code point conversion failed', 65, 'ERR016')))(§)"(emit_expr(mut em, source)), ctx)
+            }
+
+            if code_src_ty ≡ "int" and ["string", "ascii", "char"].contains(code_dst_ty) {
+                let _ dst_tag ← em.tag(em.type_node(target_atom))
+                mut string converted ← ""
+
+                if code_dst_ty ≡ "ascii" or dst_tag ≡ "bounded-ascii" {
+                    converted ← "(lambda _n: chr(_n) if 0 <= _n <= 127 else (_ for _ in ()).throw(_Failure('character conversion failed', 65, 'ERR016')))(§)"(emit_expr(mut em, source))
+                }
+                else {
+                    converted ← "(lambda _n: chr(_n) if 0 <= _n <= 0x10FFFF and not (0xD800 <= _n <= 0xDFFF) else (_ for _ in ()).throw(_Failure('character conversion failed', 65, 'ERR016')))(§)"(emit_expr(mut em, source))
+                }
+
+                return guard_bounded_text(em, target_atom, converted)
+            }
+
+            throw "unsupported conversion policy"
+        }
 
         throw "unsupported conversion policy"
     }
@@ -1583,6 +1606,29 @@ fn sorted_values(mut state.Emitter em, list<int> parts) → string ⇥ string {
     let _ binder ← em.bind(b_kids[1])
     let _ key_body ← emit_block_expr(mut em, parts[5])
     return "sorted(§, key=lambda _p: (lambda _k: tuple(_order(_x) for _x in _k) if isinstance(_k, (list, tuple)) else _order(_k))((lambda §: §)(_p)), reverse=§)"(src, binder, key_body, reverse)
+}
+
+fn slice_range_expr(mut state.Emitter em, int range_node, string dim_str) → string ⇥ string {
+    let _ r ← em.kids(range_node)
+
+    if r.length() ≢ 8 then throw "invalid slice range"
+
+    let _ open_end ← hir.is_nil(em.tree, r[2])
+    let _ desc ← when em.atom(r[5]) ≡ "#true" then "True" else "False"
+
+    if open_end and desc ≡ "True" then throw "unsupported descending unbounded range"
+
+    let _ lo ← emit_expr(mut em, r[1])
+    mut string hi ← dim_str
+
+    if ¬ open_end then hi ← emit_expr(mut em, r[2])
+
+    let _ step ← when hir.is_nil(em.tree, r[3]) then "1" else emit_expr(mut em, r[3])
+    mut string inc ← "False"
+
+    if ¬ open_end and em.atom(r[6]) ≡ "inclusive" then inc ← "True"
+
+    return "(lambda _lo, _hi, _st, _inc, _desc, _dim: _trap('range step must be positive') if _st <= 0 else (_trap('tensor slice out of bounds') if _lo < 0 or (_hi + int(_inc)) > _dim or _lo > (_hi + int(_inc)) else (range((_hi if _inc else _hi - 1), _lo - 1, -_st) if _desc else range(_lo, _hi + int(_inc), _st))))(§, §, §, §, §, §)"(lo, hi, step, inc, desc, dim_str)
 }
 
 fn window(mut state.Emitter em, int receiver, int node) → string ⇥ string {
@@ -4735,20 +4781,7 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
                             }
 
                             if em.tag(ek[4]) ≡ "range" {
-                                let _ r ← em.kids(ek[4])
-                                let _ open_end ← hir.is_nil(em.tree, r[2])
-                                let _ desc ← when em.atom(r[5]) ≡ "#true" then "True" else "False"
-
-                                if open_end and desc ≡ "True" then throw "unsupported descending unbounded range"
-
-                                let _ lo ← emit_expr(mut em, r[1])
-                                let _ hi ← when open_end then dims[d] else emit_expr(mut em, r[2])
-                                let _ step ← when hir.is_nil(em.tree, r[3]) then "1" else emit_expr(mut em, r[3])
-                                mut string inc ← "False"
-
-                                if ¬ open_end and em.atom(r[6]) ≡ "inclusive" then inc ← "True"
-
-                                let _ rng ← "(lambda _lo, _hi, _st, _inc, _desc, _dim: _trap('range step must be positive') if _st <= 0 else (_trap('tensor slice out of bounds') if _lo < 0 or (_hi + int(_inc)) > _dim or _lo > (_hi + int(_inc)) else (range((_hi if _inc else _hi - 1), _lo - 1, -_st) if _desc else range(_lo, _hi + int(_inc), _st))))(§, §, §, §, §, §)"(lo, hi, step, inc, desc, dims[d])
+                                let _ rng ← slice_range_expr(mut em, ek[4], dims[d])
                                 param_names.append(pname)
                                 arg_exprs.append(rng)
                                 loops.append("for _i§ in §"(d, pname))
@@ -4789,40 +4822,16 @@ fn emit_expr(mut state.Emitter em, int node) → string ⇥ string {
                         mut string a1 ← ""
 
                         if r0_is {
-                            let _ r ← em.kids(em.kids(e0)[4])
-                            let _ open_end ← hir.is_nil(em.tree, r[2])
-                            let _ desc ← when em.atom(r[5]) ≡ "#true" then "True" else "False"
-
-                            if open_end and desc ≡ "True" then throw "unsupported descending unbounded range"
-
-                            let _ lo ← emit_expr(mut em, r[1])
-                            let _ hi ← when open_end then "§"(dims[0]) else emit_expr(mut em, r[2])
-                            let _ step ← when hir.is_nil(em.tree, r[3]) then "1" else emit_expr(mut em, r[3])
-                            mut string inc ← "False"
-
-                            if ¬ open_end and em.atom(r[6]) ≡ "inclusive" then inc ← "True"
-
-                            a0 ← "(lambda _lo, _hi, _st, _inc, _desc, _dim: _trap('range step must be positive') if _st <= 0 else (_trap('tensor slice out of bounds') if _lo < 0 or (_hi + int(_inc)) > _dim or _lo > (_hi + int(_inc)) else (range((_hi if _inc else _hi - 1), _lo - 1, -_st) if _desc else range(_lo, _hi + int(_inc), _st))))(§, §, §, §, §, §)"(lo, hi, step, inc, desc, dims[0])
+                            let _ r0_node ← em.kids(e0)[4]
+                            a0 ← slice_range_expr(mut em, r0_node, dims[0] ↦ string)
                         }
                         else {
                             a0 ← "(lambda _i, _dim: _i if 0 <= _i < _dim else _trap('tensor get invalid index'))(§, §)"(emit_expr(mut em, e0), dims[0])
                         }
 
                         if r1_is {
-                            let _ r ← em.kids(em.kids(e1)[4])
-                            let _ open_end ← hir.is_nil(em.tree, r[2])
-                            let _ desc ← when em.atom(r[5]) ≡ "#true" then "True" else "False"
-
-                            if open_end and desc ≡ "True" then throw "unsupported descending unbounded range"
-
-                            let _ lo ← emit_expr(mut em, r[1])
-                            let _ hi ← when open_end then "§"(dims[1]) else emit_expr(mut em, r[2])
-                            let _ step ← when hir.is_nil(em.tree, r[3]) then "1" else emit_expr(mut em, r[3])
-                            mut string inc ← "False"
-
-                            if ¬ open_end and em.atom(r[6]) ≡ "inclusive" then inc ← "True"
-
-                            a1 ← "(lambda _lo, _hi, _st, _inc, _desc, _dim: _trap('range step must be positive') if _st <= 0 else (_trap('tensor slice out of bounds') if _lo < 0 or (_hi + int(_inc)) > _dim or _lo > (_hi + int(_inc)) else (range((_hi if _inc else _hi - 1), _lo - 1, -_st) if _desc else range(_lo, _hi + int(_inc), _st))))(§, §, §, §, §, §)"(lo, hi, step, inc, desc, dims[1])
+                            let _ r1_node ← em.kids(e1)[4]
+                            a1 ← slice_range_expr(mut em, r1_node, dims[1] ↦ string)
                         }
                         else {
                             a1 ← "(lambda _i, _dim: _i if 0 <= _i < _dim else _trap('tensor get invalid index'))(§, §)"(emit_expr(mut em, e1), dims[1])
