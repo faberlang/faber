@@ -1032,6 +1032,87 @@ impl FnLowerer<'_> {
         }
     }
 
+    /// Narrow a `WideLimbs` array/bytes index to `i64`, trapping with
+    /// `INTEGER_INDEX_OUT_OF_RANGE` when outside signed `i64`.
+    pub(crate) fn narrow_wide_index_to_i64(
+        &mut self,
+        src_ptr: ValId,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> ValId {
+        let (lo_lo, lo_hi) = split_i128_le(i128::from(i64::MIN));
+        let (hi_lo, hi_hi) = split_i128_le(i128::from(i64::MAX));
+        let lo_lo_v = self.emit_const(&mut cursor.insts, Constant::I64(lo_lo));
+        let lo_hi_v = self.emit_const(&mut cursor.insts, Constant::I64(lo_hi));
+        let hi_lo_v = self.emit_const(&mut cursor.insts, Constant::I64(hi_lo));
+        let hi_hi_v = self.emit_const(&mut cursor.insts, Constant::I64(hi_hi));
+        let policy_v = self.wide_const_arg(&mut cursor.insts, WideIntPolicy::Trapping.code());
+        let (suf_ptr, suf_len) = self.wide_suffix_args(&mut cursor.insts, None);
+        let imp = self.imports.wide_limbs_to_narrow_store();
+        let idx_i64 = self.call_rt_import_val(
+            &mut cursor.insts,
+            imp,
+            &[
+                src_ptr, lo_lo_v, lo_hi_v, hi_lo_v, hi_hi_v, policy_v, suf_ptr, suf_len,
+            ],
+            Ty::I64,
+        );
+        let status_imp = self.imports.parse_status();
+        let status = self.call_rt_import_val(&mut cursor.insts, status_imp, &[], Ty::I32);
+        let zero = self.wide_const_arg(&mut cursor.insts, 0);
+        let failed = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, status, zero);
+        self.emit_message_trap_branch(
+            cursor,
+            completed,
+            failed,
+            radix_runtime_contract::trap::text::INTEGER_INDEX_OUT_OF_RANGE,
+            radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+            TrapKind::ProgramLogic,
+        );
+        idx_i64
+    }
+
+    /// Narrow a `WideLimbs` index to `0..=i64::MAX`, returning `-1` when out of range
+    /// (for option-returning `Index` operations).
+    pub(crate) fn narrow_wide_index_fits_i64_opt(
+        &mut self,
+        src_ptr: ValId,
+        cursor: &mut BlockCursor,
+    ) -> ValId {
+        let (lo_lo, lo_hi) = split_i128_le(0);
+        let (hi_lo, hi_hi) = split_i128_le(i128::from(i64::MAX));
+        let lo_lo_v = self.emit_const(&mut cursor.insts, Constant::I64(lo_lo));
+        let lo_hi_v = self.emit_const(&mut cursor.insts, Constant::I64(lo_hi));
+        let hi_lo_v = self.emit_const(&mut cursor.insts, Constant::I64(hi_lo));
+        let hi_hi_v = self.emit_const(&mut cursor.insts, Constant::I64(hi_hi));
+        let policy_v = self.wide_const_arg(&mut cursor.insts, WideIntPolicy::Trapping.code());
+        let (suf_ptr, suf_len) = self.wide_suffix_args(&mut cursor.insts, None);
+        let imp = self.imports.wide_limbs_to_narrow_store();
+        let idx_i64 = self.call_rt_import_val(
+            &mut cursor.insts,
+            imp,
+            &[
+                src_ptr, lo_lo_v, lo_hi_v, hi_lo_v, hi_hi_v, policy_v, suf_ptr, suf_len,
+            ],
+            Ty::I64,
+        );
+        let status_imp = self.imports.parse_status();
+        let status = self.call_rt_import_val(&mut cursor.insts, status_imp, &[], Ty::I32);
+        let zero = self.wide_const_arg(&mut cursor.insts, 0);
+        let fits = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, status, zero);
+        let neg_one = self.emit_const(&mut cursor.insts, Constant::I64(-1));
+        let out = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(out, Ty::I64)],
+            op: Op::Select {
+                cond: fits,
+                when_true: idx_i64,
+                when_false: neg_one,
+            },
+        });
+        out
+    }
+
     fn load_i128_from_wide_slot(&mut self, insts: &mut Vec<Inst>, addr: ValId) -> ValId {
         let val = self.alloc_val();
         insts.push(Inst {

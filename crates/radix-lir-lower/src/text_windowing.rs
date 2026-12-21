@@ -104,14 +104,28 @@ impl<'a> FnLowerer<'a> {
                 repr: ValueRepr::RuntimeArray(info),
             });
         }
-        let LoweredValue::Scalar(scalar_val, idx_info) = idx_val else {
-            return Err(refuse("non-int-array-index", &self.name));
+        let idx_i64 = match idx_val {
+            LoweredValue::Scalar(scalar_val, idx_info) if idx_info.ty.is_int() => {
+                self.emit_runtime_index_check(handle, scalar_val, idx_info, cursor, completed)
+            }
+            LoweredValue::Physical {
+                addr: waddr,
+                layout,
+                ..
+            } if crate::wide::wide_spec(&layout).is_some() => {
+                let narrowed = self.narrow_wide_index_to_i64(waddr, cursor, completed);
+                let import = self.imports.array_length();
+                let live_len =
+                    self.call_rt_import_val(&mut cursor.insts, import, &[handle], Ty::I64);
+                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, narrowed, zero);
+                let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, narrowed, live_len);
+                let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
+                self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
+                narrowed
+            }
+            _ => return Err(refuse("non-int-array-index", &self.name)),
         };
-        if !idx_info.ty.is_int() {
-            return Err(refuse("non-int-array-index", &self.name));
-        }
-        let idx_i64 =
-            self.emit_runtime_index_check(handle, scalar_val, idx_info, cursor, completed);
         if is_last {
             return Ok(ProjectedStep::Done(ResolvedPlace::RuntimeArrayElem {
                 handle,
@@ -288,47 +302,60 @@ impl<'a> FnLowerer<'a> {
                 completed,
             );
         }
-        let LoweredValue::Scalar(scalar_val, idx_info) = idx_val else {
-            return Err(refuse("runtime-call-collection", &self.name));
-        };
-        if !idx_info.ty.is_int() {
-            return Err(refuse("runtime-call-collection", &self.name));
-        }
         let dst_repr =
             classify_repr_with_channels(self.mir_ctx, return_ty, &self.name, self.channel_handles)?;
-        if matches!(
+        let is_opt = matches!(
             dst_repr,
             ValueRepr::Physical(PhysicalLayout {
                 kind: AggregateLayoutKind::Option { .. },
                 ..
             })
-        ) {
-            let idx = if idx_info.ty == Ty::I128 {
-                let max_i64 =
-                    self.emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MAX)));
-                let fits = if idx_info.is_signed_int() {
-                    let zero = self.emit_const(&mut cursor.insts, Constant::I128(0));
-                    let ge_zero = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, scalar_val, zero);
-                    let le_max = self.emit_cmp(&mut cursor.insts, CmpOp::SLe, scalar_val, max_i64);
-                    self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, ge_zero, le_max)
-                } else {
-                    self.emit_cmp(&mut cursor.insts, CmpOp::ULe, scalar_val, max_i64)
-                };
-                let trunc =
-                    self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, scalar_val, Ty::I64);
-                let neg_one = self.emit_const(&mut cursor.insts, Constant::I64(-1));
-                let sel = self.alloc_val();
-                cursor.insts.push(Inst {
-                    results: vec![(sel, Ty::I64)],
-                    op: Op::Select {
-                        cond: fits,
-                        when_true: trunc,
-                        when_false: neg_one,
-                    },
-                });
-                sel
-            } else {
-                self.fit_extend(&mut cursor.insts, scalar_val, idx_info, Ty::I64)
+        );
+        if is_opt {
+            let idx = match idx_val {
+                LoweredValue::Scalar(scalar_val, idx_info) if idx_info.ty.is_int() => {
+                    if idx_info.ty == Ty::I128 {
+                        let max_i64 = self
+                            .emit_const(&mut cursor.insts, Constant::I128(i128::from(i64::MAX)));
+                        let fits = if idx_info.is_signed_int() {
+                            let zero = self.emit_const(&mut cursor.insts, Constant::I128(0));
+                            let ge_zero =
+                                self.emit_cmp(&mut cursor.insts, CmpOp::SGe, scalar_val, zero);
+                            let le_max =
+                                self.emit_cmp(&mut cursor.insts, CmpOp::SLe, scalar_val, max_i64);
+                            self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, ge_zero, le_max)
+                        } else {
+                            self.emit_cmp(&mut cursor.insts, CmpOp::ULe, scalar_val, max_i64)
+                        };
+                        let trunc = self.emit_convert(
+                            &mut cursor.insts,
+                            ConvertOp::Trunc,
+                            scalar_val,
+                            Ty::I64,
+                        );
+                        let neg_one = self.emit_const(&mut cursor.insts, Constant::I64(-1));
+                        let sel = self.alloc_val();
+                        cursor.insts.push(Inst {
+                            results: vec![(sel, Ty::I64)],
+                            op: Op::Select {
+                                cond: fits,
+                                when_true: trunc,
+                                when_false: neg_one,
+                            },
+                        });
+                        sel
+                    } else {
+                        self.fit_extend(&mut cursor.insts, scalar_val, idx_info, Ty::I64)
+                    }
+                }
+                LoweredValue::Physical {
+                    addr: waddr,
+                    layout,
+                    ..
+                } if crate::wide::wide_spec(&layout).is_some() => {
+                    self.narrow_wide_index_fits_i64_opt(waddr, cursor)
+                }
+                _ => return Err(refuse("runtime-call-collection", &self.name)),
             };
             self.emit_array_opt_result(
                 destination,
@@ -340,8 +367,28 @@ impl<'a> FnLowerer<'a> {
                 completed,
             )
         } else {
-            let idx =
-                self.emit_runtime_index_check(handle, scalar_val, idx_info, cursor, completed);
+            let idx = match idx_val {
+                LoweredValue::Scalar(scalar_val, idx_info) if idx_info.ty.is_int() => {
+                    self.emit_runtime_index_check(handle, scalar_val, idx_info, cursor, completed)
+                }
+                LoweredValue::Physical {
+                    addr: waddr,
+                    layout,
+                    ..
+                } if crate::wide::wide_spec(&layout).is_some() => {
+                    let narrowed = self.narrow_wide_index_to_i64(waddr, cursor, completed);
+                    let import = self.imports.array_length();
+                    let live_len =
+                        self.call_rt_import_val(&mut cursor.insts, import, &[handle], Ty::I64);
+                    let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                    let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, narrowed, zero);
+                    let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, narrowed, live_len);
+                    let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
+                    self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
+                    narrowed
+                }
+                _ => return Err(refuse("runtime-call-collection", &self.name)),
+            };
             let raw = self.emit_array_get(&mut cursor.insts, handle, idx);
             let decoded = self.decode_array_elem_value(&mut cursor.insts, raw, &dst_repr);
             self.write_opt_dest(destination, decoded, cursor, completed)
