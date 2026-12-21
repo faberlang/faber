@@ -10,14 +10,19 @@ use crate::layout::{
     AggregateLayoutKind, HandleKind, ImportTable, PhysicalLayout, ValueRepr,
     classify_repr_with_channels, repr_abi_value_kind,
 };
-use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, refuse};
-use radix_abi::SYMBOL_TEXT_CHARS;
+use crate::{
+    BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarOverflowTrap, ScalarPolicy,
+    StoreTrapInfo, refuse,
+};
+use radix_abi::{SYMBOL_TEXT_CHARS, TRAP_KIND_PROGRAM_LOGIC};
+use radix_hir::{HirStoreKind, HirStoreSite};
 use radix_lir::{
-    BitOp, Block, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, IntBinOp, IntOvfOp, Op,
-    TrapKind, Ty, ValId,
+    BitOp, Block, CmpOp, Constant, ConvertOp, FloatBinOp, ImportId, Inst, IntBinOp, IntOvfOp,
+    MemFlags, Op, TrapKind, Ty, ValId,
 };
 use radix_mir::{MirBinOp, MirCollectionOp, MirOperand, MirPlace, MirType};
 use radix_runtime_contract::trap::text as trap_text;
+use radix_types::{Type, TypeId};
 
 impl ImportTable {
     /// `__faber_rt_v1_text_chars(arena, text_ptr: *const u8) -> *mut RtArray`.
@@ -176,6 +181,7 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-collection", &self.name));
         }
 
+        let dst_elem_ty = self.array_lift_elem_type(return_ty);
         let dst_repr =
             classify_repr_with_channels(self.mir_ctx, return_ty, &self.name, self.channel_handles)?;
         let (dst_elem_repr, dst_is_bounded) = match &dst_repr {
@@ -261,7 +267,14 @@ impl FnLowerer<'_> {
                     Some(first) => {
                         let differ = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, first, live);
                         let msg = trap_text::list_lift_length_mismatch(mismatch_operation(lift));
-                        self.emit_bounded_trap_if(differ, &msg, cursor, completed);
+                        self.emit_message_trap_branch(
+                            cursor,
+                            completed,
+                            differ,
+                            &msg,
+                            TRAP_KIND_PROGRAM_LOGIC,
+                            TrapKind::ProgramLogic,
+                        );
                     }
                 }
             }
@@ -354,8 +367,13 @@ impl FnLowerer<'_> {
                 let computed = this.emit_lift_element(lift, &picked, bc, comp)?;
                 match &dst {
                     LiftDest::RuntimeArray { handle, elem_repr } => {
-                        let encoded =
-                            this.encode_array_elem_value(computed, elem_repr, bc, comp)?;
+                        let encoded = this.encode_lift_elem_value(
+                            computed,
+                            elem_repr,
+                            dst_elem_ty,
+                            bc,
+                            comp,
+                        )?;
                         let push_imp = this.imports.array_push();
                         let _next = this.call_rt_import_val(
                             &mut bc.insts,
@@ -376,7 +394,14 @@ impl FnLowerer<'_> {
                         let dv =
                             this.emit_const(&mut bc.insts, Constant::I64(i64::from(*data_offset)));
                         let eaddr = this.emit_array_slot_addr(&mut bc.insts, *addr, idx, sv, dv);
-                        this.store_into_offset(eaddr, 0, elem_repr, computed, bc, comp)?;
+                        this.store_lift_elem_into_addr(
+                            eaddr,
+                            elem_repr,
+                            dst_elem_ty,
+                            computed,
+                            bc,
+                            comp,
+                        )?;
                     }
                 }
                 Ok(())
@@ -394,6 +419,97 @@ impl FnLowerer<'_> {
         let resolved = self.resolve_place_typed(dst_place, cursor, completed)?;
         self.write_resolved_place(resolved, out_val, cursor, completed)?;
         Ok(true)
+    }
+
+    fn array_lift_elem_type(&self, return_ty: MirType) -> Option<TypeId> {
+        let resolved = crate::layout::peel_aliases(self.mir_ctx, return_ty.semantic_id())
+            .unwrap_or(return_ty.semantic_id());
+        match *self.types.get(resolved) {
+            Type::Array(elem) | Type::BoundedArray { element: elem, .. } => Some(elem),
+            _ => None,
+        }
+    }
+
+    fn lift_elem_store_trap_info(
+        &self,
+        dst_elem_ty: Option<TypeId>,
+        dst_info: ScalarInfo,
+    ) -> Option<StoreTrapInfo> {
+        let elem_ty = dst_elem_ty?;
+        let site = HirStoreSite {
+            kind: HirStoreKind::Element,
+            slot: None,
+            inferred_from: None,
+            inferred_text: None,
+        };
+        let integer_overflow = dst_info.ty.is_int();
+        Some(StoreTrapInfo {
+            suffix: self.store_trap_suffix(&site, elem_ty, dst_info, integer_overflow),
+            unsigned_slot: dst_info.is_unsigned(),
+        })
+    }
+
+    fn encode_lift_elem_value(
+        &mut self,
+        val: LoweredValue,
+        elem_repr: &ValueRepr,
+        dst_elem_ty: Option<TypeId>,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        if let (ValueRepr::Scalar(dst_info), LoweredValue::Scalar(v, v_info)) = (elem_repr, &val) {
+            let store_info = self.lift_elem_store_trap_info(dst_elem_ty, *dst_info);
+            let trap = store_info
+                .as_ref()
+                .map_or(ScalarOverflowTrap::Bare, ScalarOverflowTrap::Store);
+            let converted = self
+                .finish_scalar_to_dst_with_store(cursor, completed, *v, *v_info, *dst_info, trap);
+            if dst_info.ty == Ty::I128 {
+                let slot = self.emit_arena_alloc(&mut cursor.insts, 16, 16);
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: slot,
+                        offset: 0,
+                        val: converted,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                return Ok(self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, slot, Ty::I64));
+            }
+            return Ok(self.encode_runtime_elem(&mut cursor.insts, converted, *dst_info));
+        }
+        self.encode_array_elem_value(val, elem_repr, cursor, completed)
+    }
+
+    fn store_lift_elem_into_addr(
+        &mut self,
+        eaddr: ValId,
+        elem_repr: &ValueRepr,
+        dst_elem_ty: Option<TypeId>,
+        val: LoweredValue,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        if let (ValueRepr::Scalar(dst_info), LoweredValue::Scalar(v, v_info)) = (elem_repr, &val) {
+            let store_info = self.lift_elem_store_trap_info(dst_elem_ty, *dst_info);
+            let trap = store_info
+                .as_ref()
+                .map_or(ScalarOverflowTrap::Bare, ScalarOverflowTrap::Store);
+            let converted = self
+                .finish_scalar_to_dst_with_store(cursor, completed, *v, *v_info, *dst_info, trap);
+            cursor.insts.push(Inst {
+                results: vec![],
+                op: Op::Store {
+                    addr: eaddr,
+                    offset: 0,
+                    val: converted,
+                    flags: MemFlags::natural(),
+                },
+            });
+            return Ok(());
+        }
+        self.store_into_offset(eaddr, 0, elem_repr, val, cursor, completed)
     }
 
     fn lowered_to_lift_elem(&self, val: LoweredValue) -> Result<LiftElem, LowerError> {
@@ -465,11 +581,13 @@ impl FnLowerer<'_> {
                     let b64 = self.fit_extend(&mut cursor.insts, *b, *bi, Ty::I64);
                     let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
                     let is_zero = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, b64, zero);
-                    self.emit_bounded_trap_if(
-                        is_zero,
-                        trap_text::NUMERUS_DIVISION_FAILED,
+                    self.emit_message_trap_branch(
                         cursor,
                         completed,
+                        is_zero,
+                        trap_text::NUMERUS_DIVISION_FAILED,
+                        TRAP_KIND_PROGRAM_LOGIC,
+                        TrapKind::ProgramLogic,
                     );
                 }
                 let af = self.emit_lift_to_f64(&mut cursor.insts, *a, *ai);
@@ -546,11 +664,13 @@ impl FnLowerer<'_> {
                     MirBinOp::Div | MirBinOp::Mod => {
                         let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
                         let is_zero = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, b64, zero);
-                        self.emit_bounded_trap_if(
-                            is_zero,
-                            trap_text::NUMERUS_DIVISION_FAILED,
+                        self.emit_message_trap_branch(
                             cursor,
                             completed,
+                            is_zero,
+                            trap_text::NUMERUS_DIVISION_FAILED,
+                            TRAP_KIND_PROGRAM_LOGIC,
+                            TrapKind::ProgramLogic,
                         );
                         if op == MirBinOp::Div {
                             let min_i64 =

@@ -2015,7 +2015,19 @@ impl FnLowerer<'_> {
                 }
             }
             MirValueKind::Binary { op, lhs, rhs } => {
-                self.lower_binary(*op, lhs, rhs, dst_info, cursor, completed_blocks)?
+                if let Some(res) = self.try_lower_ranged_or_exact_binop(
+                    *op,
+                    lhs,
+                    rhs,
+                    value.ty,
+                    dst_info,
+                    cursor,
+                    completed_blocks,
+                )? {
+                    res
+                } else {
+                    self.lower_binary(*op, lhs, rhs, dst_info, cursor, completed_blocks)?
+                }
             }
             MirValueKind::Closure(_) => return Err(refuse("closure-value", &self.name)),
             MirValueKind::Option(_) => return Err(refuse("option-op", &self.name)),
@@ -3050,11 +3062,18 @@ fn lower_function(
         .map(|b| (b.id, collect_referenced_value_ids(b)))
         .collect();
     let fusion_plan = fusion::analyze_fusions(func, mir_ctx, &referenced_per_block);
-    let wide_exact_slots = wide_int_ops::analyze_wide_exact_slots(
+    let mut wide_exact_slots = wide_int_ops::analyze_wide_exact_slots(
         func,
         mir_ctx,
         &special_slots,
         &fusion_plan.fused_temps,
+    );
+    ranged_int::extend_wide_exact_slots(
+        func,
+        mir_ctx,
+        &special_slots,
+        &fusion_plan.fused_temps,
+        &mut wide_exact_slots,
     );
     let reachable_blocks = wide_int_ops::compute_reachable_blocks(func);
     let channel_entry_states = if !handler_routes.is_empty() {
