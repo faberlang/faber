@@ -32,6 +32,7 @@ const int COND_EQ = 0
 const int COND_NE = 1
 const int COND_CS = 2
 const int COND_CC = 3
+const int COND_MI = 4
 const int COND_VS = 6
 const int COND_HI = 8
 const int COND_LS = 9
@@ -384,6 +385,75 @@ class FuncEmitter {
     fn fmadd(bool is64, int fd, int fn_reg, int fm, int fa) → void {
         let int ft ← when is64 then 0x00400000 else 0
         self.emit(0x1f000000 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fa ∧ 31) ⇐ 10) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fadd(bool is64, int fd, int fn_reg, int fm) → void {
+        let int ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e202800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fsub(bool is64, int fd, int fn_reg, int fm) → void {
+        let int ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e203800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fmul(bool is64, int fd, int fn_reg, int fm) → void {
+        let int ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e200800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fdiv(bool is64, int fd, int fn_reg, int fm) → void {
+        let int ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e201800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fcmp(bool is64, int fn_reg, int fm) → void {
+        let int ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e202000 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5))
+    }
+
+    fn fcvt_s_to_d(int dd, int sn) → void then self.emit(0x1e22c000 ∨ ((sn ∧ 31) ⇐ 5) ∨ (dd ∧ 31))
+
+    fn fcvt_d_to_s(int sd, int dn) → void then self.emit(0x1e624000 ∨ ((dn ∧ 31) ⇐ 5) ∨ (sd ∧ 31))
+
+    fn frintn(bool is64, int fd, int fn_reg) → void {
+        let int ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e244000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn frintp(bool is64, int fd, int fn_reg) → void {
+        let int ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e24c000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn frintm(bool is64, int fd, int fn_reg) → void {
+        let int ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e254000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn frintz(bool is64, int fd, int fn_reg) → void {
+        let int ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e25c000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn scvtf(bool is64_fp, int sf, int fd, int rn) → void {
+        let int ft ← when is64_fp then 0x00400000 else 0
+        self.emit(0x1e220000 ∨ (sf ⇐ 31) ∨ ft ∨ ((rn ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn ucvtf(bool is64_fp, int sf, int fd, int rn) → void {
+        let int ft ← when is64_fp then 0x00400000 else 0
+        self.emit(0x1e230000 ∨ (sf ⇐ 31) ∨ ft ∨ ((rn ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fcvtzs(int sf, bool is64_fp, int rd, int fn_reg) → void {
+        let int ft ← when is64_fp then 0x00400000 else 0
+        self.emit(0x1e380000 ∨ (sf ⇐ 31) ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn fcvtzu(int sf, bool is64_fp, int rd, int fn_reg) → void {
+        let int ft ← when is64_fp then 0x00400000 else 0
+        self.emit(0x1e390000 ∨ (sf ⇐ 31) ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
     }
 
     fn atomic_sz_bits(int sz) → int {
@@ -785,7 +855,7 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
                 mut bool matched ← false
 
                 if last.op ≡ "int.ovf" and last.res_names.length() ≡ 2 and last.res_names[1] ≡ blk.term_cond and (last.res_tys[0] ≡ "i32" or last.res_tys[0] ≡ "i64") and is_supported_ovf_subop(last.subop) then matched ← true
-                elif last.op ≡ "cmp" and last.res_names.length() ≡ 1 and last.res_names[0] ≡ blk.term_cond then matched ← true
+                elif last.op ≡ "cmp" and ¬ lir.is_float_cmp_op(last.subop) and last.res_names.length() ≡ 1 and last.res_names[0] ≡ blk.term_cond then matched ← true
 
                 if matched {
                     elided[blk.term_cond] ← true
@@ -840,7 +910,7 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
                 let lir.LirInst c_inst ← blk.insts[i]
                 let lir.LirInst sel_inst ← blk.insts[i + 1]
 
-                if c_inst.op ≡ "cmp" and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" and ¬ lir.is_v128_ty(sel_inst.res_tys[0]) {
+                if c_inst.op ≡ "cmp" and ¬ lir.is_float_cmp_op(c_inst.subop) and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" and ¬ lir.is_v128_ty(sel_inst.res_tys[0]) {
                     let string cmp_v ← c_inst.res_names[0]
                     let int cmp_uc ← when cmp_v ∈ use_counts then use_counts[cmp_v] else 0
 
@@ -1376,6 +1446,206 @@ fn shift_alloc_plan_stack(mut opt.AllocPlan plan, lir.LirFunc func, int delta) �
     plan.frame_size ← lir.align_up(plan.frame_size + delta, 16)
 }
 
+fn lower_float_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+    let string ty ← inst.res_tys[0]
+
+    if ¬ lir.is_float_ty(ty) then throw "non-float type in float op: " + ty
+
+    let bool is64 ← ty ≡ "f64"
+    let int r_lhs ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+    let int r_rhs ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+    fe.fmov_from_gpr(is64, FP_SCRATCH0, r_lhs)
+    fe.fmov_from_gpr(is64, FP_SCRATCH1, r_rhs)
+
+    switch inst.subop {
+        case "fadd" then fe.fadd(is64, FP_SCRATCH2, FP_SCRATCH0, FP_SCRATCH1)
+        case "fsub" then fe.fsub(is64, FP_SCRATCH2, FP_SCRATCH0, FP_SCRATCH1)
+        case "fmul" then fe.fmul(is64, FP_SCRATCH2, FP_SCRATCH0, FP_SCRATCH1)
+        case "fdiv" then fe.fdiv(is64, FP_SCRATCH2, FP_SCRATCH0, FP_SCRATCH1)
+        default then throw "unsupported float op in AArch64: " + inst.subop
+    }
+
+    let int dst ← dest_reg_or(plan, rv, SCRATCH2)
+    fe.fmov_to_gpr(is64, dst, FP_SCRATCH2)
+    store_if_spilled(mut fe, plan, rv, dst)
+}
+
+fn arm_float_cmp_cond(string op) → int ⇥ string {
+    switch op {
+        case "feq" then return COND_EQ
+        case "fne" then return COND_NE
+        case "flt" then return COND_MI
+        case "fle" then return COND_LS
+        case "fgt" then return COND_GT
+        case "fge" then return COND_GE
+        default then throw "unsupported float cmp op in AArch64: " + op
+    }
+}
+
+fn lower_float_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+    let string ty ← plan.val_types[inst.a]
+
+    if ¬ lir.is_float_ty(ty) then throw "non-float operand in float cmp: " + ty
+
+    let bool is64 ← ty ≡ "f64"
+    let int r_lhs ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+    let int r_rhs ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+    fe.fmov_from_gpr(is64, FP_SCRATCH0, r_lhs)
+    fe.fmov_from_gpr(is64, FP_SCRATCH1, r_rhs)
+    fe.fcmp(is64, FP_SCRATCH0, FP_SCRATCH1)
+    let int cond ← arm_float_cmp_cond(inst.subop)
+    let int dst ← dest_reg_or(plan, rv, SCRATCH2)
+    fe.cset(dst, cond)
+    store_if_spilled(mut fe, plan, rv, dst)
+}
+
+fn lower_float_to_int(mut FuncEmitter fe, int base_byte_off, string src_ty, string dst_ty, string mode, bool signed) → void ⇥ string {
+    if src_ty ≡ "f32" {
+        fe.fmov_from_gpr(false, FP_SCRATCH0, SCRATCH0)
+        fe.fcvt_s_to_d(FP_SCRATCH0, FP_SCRATCH0)
+    }
+    elif src_ty ≡ "f64" {
+        fe.fmov_from_gpr(true, FP_SCRATCH0, SCRATCH0)
+    }
+    else then throw "non-float source in float-to-int: " + src_ty
+
+    switch mode {
+        case "half-even" then fe.frintn(true, FP_SCRATCH0, FP_SCRATCH0)
+        case "floor" then fe.frintm(true, FP_SCRATCH0, FP_SCRATCH0)
+        case "ceil" then fe.frintp(true, FP_SCRATCH0, FP_SCRATCH0)
+        case "trunc" then fe.frintz(true, FP_SCRATCH0, FP_SCRATCH0)
+        default then throw "unsupported float rounding mode in AArch64: " + mode
+    }
+
+    let lir.FloatIntBounds bounds ← lir.float_to_int_bounds(dst_ty, signed)
+    let int seq ← fe.words.length()
+    let string l_ok_lo ← "Lf2i_ok_lo_§"(seq)
+    let string l_ok_hi ← "Lf2i_ok_hi_§"(seq)
+    let string l_trap ← "Lf2i_trap_§"(seq)
+
+    fe.mov_imm64(SCRATCH1, bounds.min_bits)
+    fe.fmov_from_gpr(true, FP_SCRATCH1, SCRATCH1)
+    fe.fcmp(true, FP_SCRATCH0, FP_SCRATCH1)
+    fe.b_cond_label(COND_GE, l_ok_lo)
+    fe.b_label(l_trap)
+
+    fe.bind(l_ok_lo)
+    fe.mov_imm64(SCRATCH1, bounds.max_bits)
+    fe.fmov_from_gpr(true, FP_SCRATCH1, SCRATCH1)
+    fe.fcmp(true, FP_SCRATCH0, FP_SCRATCH1)
+    let int upper_cond ← when bounds.upper_excl then COND_MI else COND_LS
+    fe.b_cond_label(upper_cond, l_ok_hi)
+
+    fe.bind(l_trap)
+    fe.mov_imm64(0, 0)
+    fe.mov_imm64(1, lir.trap_code("conversion-failed"))
+    fe.mov_imm64(2, 0)
+    fe.bl_symbol(base_byte_off, "___faber_rt_v1_trap_kind_site")
+    fe.brk(1)
+
+    fe.bind(l_ok_hi)
+
+    if signed then fe.fcvtzs(1, true, SCRATCH0, FP_SCRATCH0)
+    else then fe.fcvtzu(1, true, SCRATCH0, FP_SCRATCH0)
+
+    switch dst_ty {
+        case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
+        case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
+        case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
+    }
+}
+
+fn lower_convert_inst(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, int base_byte_off) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+    let string src_ty ← plan.val_types[inst.a]
+    let string dst_ty ← inst.ty
+    load_val(mut fe, plan, inst.a, SCRATCH0)
+
+    if inst.subop.starts_with("fptosi.") {
+        let string mode ← inst.subop.slice(7, inst.subop.length()) ⊥ ""
+        lower_float_to_int(mut fe, base_byte_off, src_ty, dst_ty, mode, true)
+    }
+    elif inst.subop.starts_with("fptoui.") {
+        let string mode ← inst.subop.slice(7, inst.subop.length()) ⊥ ""
+        lower_float_to_int(mut fe, base_byte_off, src_ty, dst_ty, mode, false)
+    }
+    else {
+        switch inst.subop {
+            case "trunc" {
+                switch dst_ty {
+                    case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
+                    case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
+                    case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
+                }
+            }
+            case "sext" {
+                switch src_ty {
+                    case "i8" then fe.sxtb(SCRATCH0, SCRATCH0)
+                    case "i16" then fe.sxth(SCRATCH0, SCRATCH0)
+                    case "i32" then fe.sxtw(SCRATCH0, SCRATCH0)
+                }
+
+                switch dst_ty {
+                    case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
+                    case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
+                    case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
+                }
+            }
+            case "zext" {
+                switch src_ty {
+                    case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
+                    case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
+                    case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
+                }
+            }
+            case "sitofp" {
+                if ¬ lir.is_float_ty(dst_ty) then throw "non-float destination in sitofp: " + dst_ty
+
+                switch src_ty {
+                    case "i8" then fe.sxtb(SCRATCH0, SCRATCH0)
+                    case "i16" then fe.sxth(SCRATCH0, SCRATCH0)
+                    case "i32" then fe.sxtw(SCRATCH0, SCRATCH0)
+                }
+
+                let bool is64_fp ← dst_ty ≡ "f64"
+                fe.scvtf(is64_fp, 1, FP_SCRATCH0, SCRATCH0)
+                fe.fmov_to_gpr(is64_fp, SCRATCH0, FP_SCRATCH0)
+            }
+            case "uitofp" {
+                if ¬ lir.is_float_ty(dst_ty) then throw "non-float destination in uitofp: " + dst_ty
+
+                switch src_ty {
+                    case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
+                    case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
+                    case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
+                }
+
+                let bool is64_fp ← dst_ty ≡ "f64"
+                fe.ucvtf(is64_fp, 1, FP_SCRATCH0, SCRATCH0)
+                fe.fmov_to_gpr(is64_fp, SCRATCH0, FP_SCRATCH0)
+            }
+            case "fpromote" {
+                fe.fmov_from_gpr(false, FP_SCRATCH0, SCRATCH0)
+                fe.fcvt_s_to_d(FP_SCRATCH0, FP_SCRATCH0)
+                fe.fmov_to_gpr(true, SCRATCH0, FP_SCRATCH0)
+            }
+            case "fdemote" {
+                fe.fmov_from_gpr(true, FP_SCRATCH0, SCRATCH0)
+                fe.fcvt_d_to_s(FP_SCRATCH0, FP_SCRATCH0)
+                fe.fmov_to_gpr(false, SCRATCH0, FP_SCRATCH0)
+            }
+            case "bitcast" {
+                if (src_ty ≡ "f32" and dst_ty ≡ "i32") or (src_ty ≡ "i32" and dst_ty ≡ "f32") then fe.mov_w32(SCRATCH0, SCRATCH0)
+            }
+            default then throw "unsupported convert op in AArch64: " + inst.subop
+        }
+    }
+
+    store_val(mut fe, plan, rv, SCRATCH0)
+}
+
 fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, lir.LirInst inst, int base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
@@ -1621,12 +1891,18 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
 
             store_if_spilled(mut fe, plan, rv, dst)
         }
+        case "float" then lower_float_bin(mut fe, plan, inst)
         case "cmp" {
-            let string rv ← inst.res_names[0]
-            let int cond ← emit_int_cmp(mut fe, plan, imm_consts, inst.subop, inst.a, inst.b)
-            let int dst ← dest_reg_or(plan, rv, SCRATCH2)
-            fe.cset(dst, cond)
-            store_if_spilled(mut fe, plan, rv, dst)
+            if lir.is_float_cmp_op(inst.subop) {
+                lower_float_cmp(mut fe, plan, inst)
+            }
+            else {
+                let string rv ← inst.res_names[0]
+                let int cond ← emit_int_cmp(mut fe, plan, imm_consts, inst.subop, inst.a, inst.b)
+                let int dst ← dest_reg_or(plan, rv, SCRATCH2)
+                fe.cset(dst, cond)
+                store_if_spilled(mut fe, plan, rv, dst)
+            }
         }
         case "ptr.add" {
             let string rv ← inst.res_names[0]
@@ -1757,47 +2033,7 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             fe.csel(sf, dst, r_t, r_f, COND_NE)
             store_if_spilled(mut fe, plan, rv, dst)
         }
-        case "convert" {
-            let string rv ← inst.res_names[0]
-            let string src_ty ← plan.val_types[inst.a]
-            let string dst_ty ← inst.ty
-            load_val(mut fe, plan, inst.a, SCRATCH0)
-
-            switch inst.subop {
-                case "trunc" {
-                    switch dst_ty {
-                        case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
-                        case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
-                        case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
-                    }
-                }
-                case "sext" {
-                    switch src_ty {
-                        case "i8" then fe.sxtb(SCRATCH0, SCRATCH0)
-                        case "i16" then fe.sxth(SCRATCH0, SCRATCH0)
-                        case "i32" then fe.sxtw(SCRATCH0, SCRATCH0)
-                    }
-
-                    switch dst_ty {
-                        case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
-                        case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
-                        case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
-                    }
-                }
-                case "zext" {
-                    switch src_ty {
-                        case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
-                        case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
-                        case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
-                    }
-                }
-                case "bitcast" {
-                }
-                default then throw "unsupported convert op in AArch64: " + inst.subop
-            }
-
-            store_val(mut fe, plan, rv, SCRATCH0)
-        }
+        case "convert" then lower_convert_inst(mut fe, plan, inst, base_byte_off)
         case "call" {
             if ¬ (inst.a ∈ fn_sym_map) then throw "unknown callee: " + inst.a
 
@@ -1980,7 +2216,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     fused_kind ← 1
                     inst_count ↓
                 }
-                elif last.op ≡ "cmp" and last.res_names.length() ≡ 1 and last.res_names[0] ≡ blk.term_cond {
+                elif last.op ≡ "cmp" and ¬ lir.is_float_cmp_op(last.subop) and last.res_names.length() ≡ 1 and last.res_names[0] ≡ blk.term_cond {
                     fused_kind ← 2
                     inst_count ↓
                 }
@@ -2047,7 +2283,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     let lir.LirInst c_inst ← blk.insts[ii]
                     let lir.LirInst sel_inst ← blk.insts[ii + 1]
 
-                    if c_inst.op ≡ "cmp" and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" and ¬ lir.is_v128_ty(sel_inst.res_tys[0]) {
+                    if c_inst.op ≡ "cmp" and ¬ lir.is_float_cmp_op(c_inst.subop) and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" and ¬ lir.is_v128_ty(sel_inst.res_tys[0]) {
                         let string cmp_v ← c_inst.res_names[0]
                         let int cmp_uc ← when cmp_v ∈ plan.val_use_counts then plan.val_use_counts[cmp_v] else 0
 

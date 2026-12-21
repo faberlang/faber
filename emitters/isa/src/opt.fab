@@ -156,11 +156,11 @@ fn reachable_blocks(lir.LirFunc f) → map<string, bool> {
 }
 
 fn is_pure_non_trapping_arm_op(lir.LirInst inst, map<string, bool> promotable, map<string, string> stack_addr_vals, map<string, int> slot_sizes) → bool ⇥ string {
-    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" or inst.op ≡ "bit" or inst.op ≡ "bitnot" or inst.op ≡ "cmp" or inst.op ≡ "select" or inst.op ≡ "int.ovf" ∴ true
+    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "bitnot" or inst.op ≡ "cmp" or inst.op ≡ "select" or inst.op ≡ "int.ovf" ∴ true
 
     if inst.op ≡ "int" ∴ inst.subop ≡ "add" or inst.subop ≡ "sub" or inst.subop ≡ "mul"
 
-    if inst.op ≡ "convert" ∴ inst.subop ≡ "sext" or inst.subop ≡ "zext" or inst.subop ≡ "trunc" or inst.subop ≡ "bitcast"
+    if inst.op ≡ "convert" ∴ inst.subop ≡ "sext" or inst.subop ≡ "zext" or inst.subop ≡ "trunc" or inst.subop ≡ "bitcast" or inst.subop ≡ "sitofp" or inst.subop ≡ "uitofp" or inst.subop ≡ "fpromote" or inst.subop ≡ "fdemote"
 
     if inst.op ≡ "load" and inst.disp ≡ 0 and ¬ inst.volatile {
         if inst.a ∈ stack_addr_vals {

@@ -201,6 +201,40 @@ fn ty_is64(string ty) → bool ∴ ty ≡ "i64" or ty ≡ "f64" or ty ≡ "ptr"
 fn is_float_ty(string ty) → bool ∴ ty ≡ "f32" or ty ≡ "f64"
 
 @ public
+fn is_float_cmp_op(string subop) → bool ∴ subop ≡ "feq" or subop ≡ "fne" or subop ≡ "flt" or subop ≡ "fle" or subop ≡ "fgt" or subop ≡ "fge"
+
+@ public
+class FloatIntBounds {
+    let int min_bits
+    let int max_bits
+    let bool upper_excl
+}
+
+@ public
+const int SIGN_BIT_I64 = -9223372036854775807 - 1
+
+@ public
+fn float_to_int_bounds(string dst_ty, bool signed) → FloatIntBounds ⇥ string {
+    if signed {
+        switch dst_ty {
+            case "i8" then return FloatIntBounds { min_bits ← 0x4060000000000000 ∨ SIGN_BIT_I64, max_bits ← 0x405fc00000000000, upper_excl ← false }
+            case "i16" then return FloatIntBounds { min_bits ← 0x40e0000000000000 ∨ SIGN_BIT_I64, max_bits ← 0x40dfffc000000000, upper_excl ← false }
+            case "i32" then return FloatIntBounds { min_bits ← 0x41e0000000000000 ∨ SIGN_BIT_I64, max_bits ← 0x41dfffffffc00000, upper_excl ← false }
+            case "i64" then return FloatIntBounds { min_bits ← 0x43e0000000000000 ∨ SIGN_BIT_I64, max_bits ← 0x43e0000000000000, upper_excl ← true }
+            default then throw "unsupported float-to-int destination type: " + dst_ty
+        }
+    }
+
+    switch dst_ty {
+        case "i8" then return FloatIntBounds { min_bits ← 0, max_bits ← 0x406fe00000000000, upper_excl ← false }
+        case "i16" then return FloatIntBounds { min_bits ← 0, max_bits ← 0x40efffe000000000, upper_excl ← false }
+        case "i32" then return FloatIntBounds { min_bits ← 0, max_bits ← 0x41efffffffe00000, upper_excl ← false }
+        case "i64" then return FloatIntBounds { min_bits ← 0, max_bits ← 0x43f0000000000000, upper_excl ← true }
+        default then throw "unsupported float-to-uint destination type: " + dst_ty
+    }
+}
+
+@ public
 fn is_v128_ty(string ty) → bool ∴ ty.starts_with("v128.")
 
 @ public
@@ -295,7 +329,7 @@ fn inst_used_vals(LirInst inst) → list<string> {
         return out
     }
 
-    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "ptr.add" {
+    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "ptr.add" {
         out.append(inst.a)
         out.append(inst.b)
         return out
@@ -399,7 +433,7 @@ fn rewrite_inst_vals(mut LirInst inst, map<string, string> subst) → void {
         return
     }
 
-    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "ptr.add" {
+    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "ptr.add" {
         inst.a ← resolve_subst(inst.a, subst)
         inst.b ← resolve_subst(inst.b, subst)
         return
@@ -597,18 +631,27 @@ fn map_tys(list<types.Ty> tys) → list<string> {
     return out
 }
 
-fn convert_op_name(ir.ConvertOp op) → string ⇥ string {
+fn rounding_mode_name(types.RoundingMode mode) → string {
+    match mode {
+        case HalfEven then return "half-even"
+        case Floor then return "floor"
+        case Ceil then return "ceil"
+        case types.RoundingMode.Trunc then return "trunc"
+    }
+}
+
+fn convert_op_name(ir.ConvertOp op) → string {
     match op {
         case SExt then return "sext"
         case ZExt then return "zext"
         case ir.ConvertOp.Trunc then return "trunc"
         case Bitcast then return "bitcast"
-        case SIntToFloat then throw "unsupported convert op in pure-Faber ISA emitter: sitofp"
-        case UIntToFloat then throw "unsupported convert op in pure-Faber ISA emitter: uitofp"
-        case FloatToSInt let ? then throw "unsupported convert op in pure-Faber ISA emitter: fptosi"
-        case FloatToUInt let ? then throw "unsupported convert op in pure-Faber ISA emitter: fptoui"
-        case FloatPromote then throw "unsupported convert op in pure-Faber ISA emitter: fpromote"
-        case FloatDemote then throw "unsupported convert op in pure-Faber ISA emitter: fdemote"
+        case SIntToFloat then return "sitofp"
+        case UIntToFloat then return "uitofp"
+        case FloatToSInt let mode then return "fptosi." + rounding_mode_name(mode)
+        case FloatToUInt let mode then return "fptoui." + rounding_mode_name(mode)
+        case FloatPromote then return "fpromote"
+        case FloatDemote then return "fdemote"
     }
 }
 
@@ -669,7 +712,12 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
             inst.b ← val_name(rhs)
         }
         case IntBinSat let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: int.sat"
-        case FloatBin let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: float"
+        case FloatBin let op, lhs, rhs {
+            inst.op ← "float"
+            inst.subop ← ir.float_bin_name(op)
+            inst.a ← val_name(lhs)
+            inst.b ← val_name(rhs)
+        }
         case Fma let a, b, c {
             inst.op ← "fma"
             inst.a ← val_name(a)
@@ -687,8 +735,6 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
             inst.a ← val_name(val)
         }
         case Cmp let op, lhs, rhs {
-            if ir.cmp_is_float(op) then throw "unsupported float cmp op in pure-Faber ISA emitter: " + ir.cmp_name(op)
-
             inst.op ← "cmp"
             inst.subop ← ir.cmp_name(op)
             inst.a ← val_name(lhs)
