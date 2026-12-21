@@ -619,6 +619,10 @@ fn emit_reduction_combine(
 
         if rkind ≡ "float" {
             st.op(when is_max then binary.OP_F64_GT else binary.OP_F64_LT)
+            st.local_get(acc_loc)
+            st.local_get(acc_loc)
+            st.op(binary.OP_F64_NE)
+            st.op(binary.OP_I32_OR)
         }
         elif rkind ≡ "wide" {
             st.i32_const(0x50)
