@@ -716,7 +716,7 @@ fn store_int(state.Emitter em, int type_atom, string value, string context) → 
 }
 
 fn supported_binding_type(string ty) → bool {
-    return ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "cursor", "option", "float", "f16", "bf16", "f32", "f64", "d64", "param", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "promise"].contains(ty)
+    return ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "cursor", "option", "float", "f16", "bf16", "f32", "f64", "d64", "decimal", "param", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "promise", "json", "regex", "match", "instant", "bytes", "none", "never"].contains(ty)
 }
 
 fn binding_type_name(state.Emitter em, int type_atom) → string {
@@ -1035,6 +1035,10 @@ fn match_pattern(mut state.Emitter em, int pat_node, string subject, string nest
     throw "unsupported match pattern"
 }
 
+fn shift_checked_expr(string left_flag, string value_expr, string count_expr) → string {
+    return "(lambda _v, _k: (_ for _ in ()).throw(_Failure('negative shift count', 70, 'ERR035')) if _k < 0 else _shift(_v, _k, §))(§, §)"(left_flag, value_expr, count_expr)
+}
+
 fn match_lines(mut state.Emitter em, int node, string indent, string break_target, list<int> loop_mut_defs, string reduce_ctx, int return_type_atom) → list<string> ⇥ string {
     let _ parts ← em.kids(node)
 
@@ -1043,10 +1047,18 @@ fn match_lines(mut state.Emitter em, int node, string indent, string break_targe
     let _ subjects ← em.kids(parts[1])
     let _ arms ← em.kids(parts[2])
 
-    if subjects.length() ≢ 2 or arms.length() ≺ 2 then throw "unsupported match subjects"
+    if subjects.length() ≺ 2 or arms.length() ≺ 2 then throw "unsupported match subjects"
 
-    let _ subject ← "_subject_§"(node)
-    mut list<string> lines ← ["§§ = §"(indent, subject, expr.emit_expr(mut em, subjects[1]))]
+    let _ multi ← subjects.length() ≻ 2
+    mut list<string> subject_vars ← []
+    mut list<string> lines ← []
+
+    for range 1 ‥ subjects.length() let s {
+        let _ svar ← when multi then "_subject_§_§"(node, s - 1) else "_subject_§"(node)
+        subject_vars.append(svar)
+        lines.append("§§ = §"(indent, svar, expr.emit_expr(mut em, subjects[s])))
+    }
+
     let _ nested ← indent + "    "
 
     for range 1 ‥ arms.length() let i {
@@ -1061,8 +1073,25 @@ fn match_lines(mut state.Emitter em, int node, string indent, string break_targe
         mut string condition ← ""
         mut list<string> assignments ← []
 
-        if patterns.length() ≡ 2 {
-            let _ matched ← match_pattern(mut em, patterns[1], subject, nested)
+        if multi {
+            if patterns.length() ≢ subjects.length() then throw "unsupported match patterns"
+
+            mut list<string> conds ← []
+
+            for range 1 ‥ patterns.length() let p {
+                let _ matched ← match_pattern(mut em, patterns[p], subject_vars[p - 1], nested)
+
+                if matched[0] ≢ "*" then conds.append(matched[0])
+
+                for range 1 ‥ matched.length() let k {
+                    assignments.append(matched[k])
+                }
+            }
+
+            condition ← when conds.length() ≡ 0 then "*" else "(§)"(conds.join(" and "))
+        }
+        elif patterns.length() ≡ 2 {
+            let _ matched ← match_pattern(mut em, patterns[1], subject_vars[0], nested)
             condition ← matched[0]
 
             for range 1 ‥ matched.length() let k {
@@ -1073,7 +1102,7 @@ fn match_lines(mut state.Emitter em, int node, string indent, string break_targe
             mut list<string> conds ← []
 
             for range 1 ‥ patterns.length() let p {
-                let _ matched ← match_pattern(mut em, patterns[p], subject, nested)
+                let _ matched ← match_pattern(mut em, patterns[p], subject_vars[0], nested)
 
                 if matched.length() ≻ 1 then throw "unsupported binding in or pattern"
 
@@ -1768,7 +1797,10 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
         mut bool is_map ← false
 
         if mode ≡ "range" {
-            if materialize_reusable {
+            if ¬ is_range_expr(em, parts[7]) and src_op_type ≡ "range" {
+                source ← expr.emit_expr(mut em, parts[7])
+            }
+            elif materialize_reusable {
                 source ← range_source_factory(mut em, parts[7])
                 is_factory ← "1"
             }
@@ -1817,7 +1849,11 @@ fn prepare_iteration(mut state.Emitter em, int node, bool materialize_reusable) 
                 source ← "(_x for _row in (§) for _x in _row)"(mat_expr)
             }
         }
-        elif ["from", "ref"].contains(mode) and ["string", "ascii", "array", "bounded-array", "ranged-array", "vector", "tensor", "set", "queue", "stack", "bounded-queue", "bounded-stack", "range"].contains(src_op_type) {
+        elif ["from", "ref"].contains(mode) and ["stack", "bounded-stack"].contains(src_op_type) {
+            let _ stack_expr ← expr.emit_expr(mut em, parts[7])
+            source ← when materialize_reusable then "list(reversed(§))"(stack_expr) else "reversed(§)"(stack_expr)
+        }
+        elif ["from", "ref"].contains(mode) and ["string", "ascii", "array", "bounded-array", "ranged-array", "vector", "tensor", "set", "queue", "bounded-queue", "range"].contains(src_op_type) {
             source ← expr.emit_expr(mut em, parts[7])
         }
         elif mode ≡ "from" and src_op_type ≡ "enum" {
@@ -2794,7 +2830,7 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
                                     let _ sname ← when path.length() ≽ 2 then find_binding_name(em, hir.decode_def_id(em.tree, path[1])) else ""
                                     let _ ctx ← when sname ≢ "" then " (assignment to `§`)"(sname) else " (assignment)"
                                     let _ place ← expr.emit_expr(mut em, mc[1])
-                                    let _ shifted ← "(lambda _v, _k: (_ for _ in ()).throw(_Failure('negative shift count', 70, 'ERR035')) if _k < 0 else _shift(_v, _k, §))(§, §)"(left_flag, place, count_expr)
+                                    let _ shifted ← shift_checked_expr(left_flag, place, count_expr)
                                     out.append("§§ = §"(indent, place, store_int(em, recv_ek[3], shifted, ctx)))
                                     continue
                                 }
@@ -2806,7 +2842,7 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
                                         let _ base_tmp ← "_place_§"(body)
                                         let _ field_name ← em.atom(field[2])
                                         let _ key ← state.literal(field_name)
-                                        let _ shifted ← "(lambda _v, _k: (_ for _ in ()).throw(_Failure('negative shift count', 70, 'ERR035')) if _k < 0 else _shift(_v, _k, §))(§[§], §)"(left_flag, base_tmp, key, count_expr)
+                                        let _ shifted ← shift_checked_expr(left_flag, "§[§]"(base_tmp, key), count_expr)
                                         out.append("§§ = §"(indent, base_tmp, expr.emit_expr(mut em, field[1])))
                                         out.append("§§[§] = §"(indent, base_tmp, key, store_int(em, recv_ek[3], shifted, " (assignment to `§`)"(field_name))))
                                         continue
@@ -2819,7 +2855,7 @@ fn emit_block_slice(mut state.Emitter em, int node, int start_idx, int end_idx, 
                                     if index.length() ≡ 3 and ["array", "bounded-array", "ranged-array"].contains(em.operand_type(index[1])) {
                                         let _ base_tmp ← "_place_§"(body)
                                         let _ idx_tmp ← "_index_§"(body)
-                                        let _ shifted ← "(lambda _v, _k: (_ for _ in ()).throw(_Failure('negative shift count', 70, 'ERR035')) if _k < 0 else _shift(_v, _k, §))(_index(§, §), §)"(left_flag, base_tmp, idx_tmp, count_expr)
+                                        let _ shifted ← shift_checked_expr(left_flag, "_index(§, §)"(base_tmp, idx_tmp), count_expr)
                                         out.append("§§ = §"(indent, base_tmp, expr.emit_expr(mut em, index[1])))
                                         out.append("§§ = §"(indent, idx_tmp, expr.emit_expr(mut em, index[2])))
                                         out.append("§_set_index(§, §, §)"(indent, base_tmp, idx_tmp, store_int(em, recv_ek[3], shifted, " (assignment)")))

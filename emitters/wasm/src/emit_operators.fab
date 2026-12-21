@@ -593,7 +593,7 @@ fn emit_int_method_op(
         case "rotl" { emit_word_rotate(mut st, eff_w, true) }
         case "rotr" { emit_word_rotate(mut st, eff_w, false) }
         case "bswap" { emit_word_bswap(mut st, eff_w) }
-        case "reverse", "retro" { emit_word_bit_reverse(mut st, eff_w) }
+        case "reverse", "retro", "inverte" { emit_word_bit_reverse(mut st, eff_w) }
         case "sinistrata" { emit_checked_shl(mut st, mod, is_unsigned) }
         case "dextrata" { emit_checked_shr(mut st, mod, is_unsigned) }
         case "divisa" { emit_checked_div_mod(mut st, mod, is_unsigned, false) }

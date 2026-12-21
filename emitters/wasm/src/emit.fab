@@ -2258,7 +2258,6 @@ class WasmEmitter {
                 binary.write_u32(mut st.code, vtmp)
             }
 
-            ed.emit_array_push_d64_pack(mut st, vkind)
             ecol.emit_index_map_put_tail(mut st, self.mod, vkind)
 
             if vtmp ≽ 0 {
@@ -2294,7 +2293,6 @@ class WasmEmitter {
             binary.write_u32(mut st.code, etmp)
         }
 
-        ed.emit_array_push_d64_pack(mut st, ekind)
         ecol.emit_index_array_set_tail(mut st, self.mod, ekind)
 
         if etmp ≽ 0 {
@@ -5997,7 +5995,6 @@ class WasmEmitter {
                 st.call(self.mod.imp_array_extend)
             }
             else {
-                ed.emit_array_push_d64_pack(mut st, ekind)
                 ecol.emit_array_push_elem(mut st, self.mod, ekind, true)
             }
         }
@@ -6018,7 +6015,6 @@ class WasmEmitter {
 
             st.local_get(a_loc)
             self.emit_expr(mut st, elk[1])
-            ed.emit_array_push_d64_pack(mut st, ekind)
             ecol.emit_array_push_elem(mut st, self.mod, ekind, false)
         }
 
@@ -6071,7 +6067,6 @@ class WasmEmitter {
             }
 
             ecol.emit_index_map_get_tail(mut st, self.mod, rk)
-            ed.emit_index_d64_unwrap(mut st, rk)
             return
         }
 
@@ -6090,7 +6085,6 @@ class WasmEmitter {
         let string rk ← self.type_kind(res_ty)
         self.emit_int_operand(mut st, idx_expr)
         ecol.emit_index_array_get_tail(mut st, self.mod, rk)
-        ed.emit_index_d64_unwrap(mut st, rk)
     }
 
     fn emit_index(mut es.FnState st, int idx_node, int res_ty) → void {
