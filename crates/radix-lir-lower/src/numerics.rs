@@ -824,7 +824,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    /// Materialize an `inf` handle from a lowered value (`Inf`, scalar int/wide).
+    /// Materialize an `inf` handle from a lowered value (`Inf`, scalar int/wide, or `WideLimbs`).
     pub(crate) fn coerce_to_inf(
         &mut self,
         val: LoweredValue,
@@ -835,6 +835,14 @@ impl FnLowerer<'_> {
                 ptr,
                 kind: HandleKind::Inf,
             } => Ok(ptr),
+            LoweredValue::Physical { addr, layout, .. }
+                if crate::wide::wide_spec(&layout).is_some() =>
+            {
+                let txt_imp = self.imports.wide_limbs_text();
+                let txt = self.call_rt_import_val(insts, txt_imp, &[addr], Ty::Ptr);
+                let digits_imp = self.imports.inf_digits();
+                Ok(self.call_rt_import_val(insts, digits_imp, &[txt], Ty::Ptr))
+            }
             LoweredValue::Scalar(v, info) if info.ty == Ty::I128 => {
                 let (lo, hi) = self.split_wide_to_i64_pair(insts, v, info);
                 let imp = self.imports.inf_wide();
@@ -1847,6 +1855,44 @@ impl FnLowerer<'_> {
                         LoweredValue::Handle {
                             ptr: out,
                             kind: HandleKind::Decimal,
+                        },
+                        cursor,
+                        completed,
+                    )?;
+                    Ok(true)
+                }
+                ValueRepr::Scalar(elem_info)
+                    if !elem_info.ty.is_float()
+                        && matches!(
+                            crate::layout::classify_repr_with_channels(
+                                self.mir_ctx,
+                                return_ty,
+                                &self.name,
+                                self.channel_handles,
+                            ),
+                            Ok(ValueRepr::Handle(HandleKind::Inf))
+                        ) =>
+                {
+                    let LoweredValue::RuntimeArray { handle: arr } =
+                        self.lower_typed_operand(first, cursor, completed, None)?
+                    else {
+                        return Ok(false);
+                    };
+                    let mode_code = i32::from(elem_info.is_unsigned() && elem_info.bit_width == 64);
+                    let mode = self.emit_const(&mut cursor.insts, Constant::I32(mode_code));
+                    let sum_imp = self.imports.array_sum_wide();
+                    let low =
+                        self.call_rt_import_val(&mut cursor.insts, sum_imp, &[arr, mode], Ty::I64);
+                    let hi_imp = self.imports.wide_hi();
+                    let high = self.call_rt_import_val(&mut cursor.insts, hi_imp, &[], Ty::I64);
+                    let inf_wide = self.imports.inf_wide();
+                    let out =
+                        self.call_rt_import_val(&mut cursor.insts, inf_wide, &[low, high], Ty::Ptr);
+                    self.write_optional_dest(
+                        destination,
+                        LoweredValue::Handle {
+                            ptr: out,
+                            kind: HandleKind::Inf,
                         },
                         cursor,
                         completed,
@@ -3208,275 +3254,6 @@ impl FnLowerer<'_> {
         cursor.block_vals.clear();
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn try_lower_inf_convert(
-        &mut self,
-        destination: &Option<MirPlace>,
-        conv: &MirConversion,
-        src_val: LoweredValue,
-        dst_ty: TypeId,
-        dst_repr: &ValueRepr,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<bool, LowerError> {
-        let out = match (src_val, dst_repr) {
-            // Int / Float / Text / Bytes / Value -> Inf
-            (src, ValueRepr::Handle(HandleKind::Inf)) => {
-                let ptr = match src {
-                    LoweredValue::Handle {
-                        ptr,
-                        kind: HandleKind::Inf,
-                    } => ptr,
-                    LoweredValue::Scalar(v, info) if info.ty.is_float() => {
-                        let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::F64);
-                        let mode = self.emit_const(
-                            &mut cursor.insts,
-                            Constant::I32(self.conversion_rounding_mode(conv, 3)),
-                        );
-                        let imp = self.imports.inf_from_float();
-                        let out =
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[v64, mode], Ty::Ptr);
-                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                        out
-                    }
-                    LoweredValue::Scalar(v, info) => {
-                        self.coerce_to_inf(LoweredValue::Scalar(v, info), &mut cursor.insts)?
-                    }
-                    LoweredValue::Handle {
-                        ptr: txt,
-                        kind: HandleKind::Text,
-                    } => {
-                        let radix = self.emit_const(
-                            &mut cursor.insts,
-                            Constant::I32(self.conversion_radix_hint(conv)),
-                        );
-                        let imp = self.imports.inf_parse();
-                        let out =
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[txt, radix], Ty::Ptr);
-                        self.emit_parse_status_trap(cursor, completed, TrapKind::ConversionFailed);
-                        out
-                    }
-                    LoweredValue::Handle {
-                        ptr: bytes,
-                        kind: HandleKind::Bytes,
-                    } => {
-                        let be = self.emit_const(&mut cursor.insts, Constant::I32(0));
-                        let imp = self.imports.inf_from_bytes();
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[bytes, be], Ty::Ptr)
-                    }
-                    LoweredValue::Handle {
-                        ptr: valor,
-                        kind: HandleKind::Value,
-                    } => {
-                        let imp = self.imports.inf_unbox();
-                        let out =
-                            self.call_rt_import_val(&mut cursor.insts, imp, &[valor], Ty::Ptr);
-                        let null = self.emit_const(&mut cursor.insts, Constant::NullPtr);
-                        let bad = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, out, null);
-                        self.emit_trap_branch(cursor, completed, bad, TrapKind::ConversionFailed);
-                        out
-                    }
-                    _ => return Err(refuse("inf-convert-src", &self.name)),
-                };
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Inf,
-                }
-            }
-            // Inf -> Text
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Inf,
-                },
-                ValueRepr::Handle(HandleKind::Text),
-            ) => {
-                let imp = self.imports.inf_text();
-                let txt = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
-                LoweredValue::Handle {
-                    ptr: txt,
-                    kind: HandleKind::Text,
-                }
-            }
-            // Inf -> Bytes
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Inf,
-                },
-                ValueRepr::Handle(HandleKind::Bytes),
-            ) => {
-                let be = self.emit_const(&mut cursor.insts, Constant::I32(0));
-                let imp = self.imports.inf_to_bytes();
-                let bytes = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, be], Ty::Ptr);
-                LoweredValue::Handle {
-                    ptr: bytes,
-                    kind: HandleKind::Bytes,
-                }
-            }
-            // Inf -> Value
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Inf,
-                },
-                ValueRepr::Handle(HandleKind::Value),
-            ) => {
-                let imp = self.imports.inf_box();
-                let boxed = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::Ptr);
-                LoweredValue::Handle {
-                    ptr: boxed,
-                    kind: HandleKind::Value,
-                }
-            }
-            // Inf -> Float or fixed Int
-            (
-                LoweredValue::Handle {
-                    ptr,
-                    kind: HandleKind::Inf,
-                },
-                ValueRepr::Scalar(dst_info),
-            ) => {
-                if dst_info.ty.is_float() {
-                    let fmt = any_float_format(self.types, dst_ty).unwrap_or(FloatFormat::F64);
-                    let f64_val = if fmt == FloatFormat::F64 {
-                        let imp = self.imports.inf_to_float();
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::F64)
-                    } else {
-                        let code = if fmt == FloatFormat::F32 {
-                            1
-                        } else if fmt == FloatFormat::F16 {
-                            2
-                        } else if fmt == FloatFormat::BF16 {
-                            3
-                        } else {
-                            0
-                        };
-                        let code_val = self.emit_const(&mut cursor.insts, Constant::I32(code));
-                        let imp = self.imports.inf_float();
-                        let raw = self.call_rt_import_val(
-                            &mut cursor.insts,
-                            imp,
-                            &[ptr, code_val],
-                            Ty::F64,
-                        );
-                        if code == 0 {
-                            let pf = self.emit_const(
-                                &mut cursor.insts,
-                                Constant::I32(pack_float_format(fmt)),
-                            );
-                            let rnd = self.imports.param_float_round();
-                            self.call_rt_import_val(&mut cursor.insts, rnd, &[raw, pf], Ty::F64)
-                        } else {
-                            raw
-                        }
-                    };
-                    let out = self.finish_scalar_to_dst(
-                        cursor,
-                        completed,
-                        f64_val,
-                        f64_info(),
-                        *dst_info,
-                    );
-                    LoweredValue::Scalar(out, *dst_info)
-                } else if dst_info.is_unsigned() && dst_info.bit_width == 64 {
-                    let imp = self.imports.inf_to_u64();
-                    let raw = self.call_rt_import_val(&mut cursor.insts, imp, &[ptr], Ty::I64);
-                    self.emit_inf_store_status_trap(cursor, completed, ptr, conv, *dst_info);
-                    LoweredValue::Scalar(raw, *dst_info)
-                } else {
-                    let (lo_i, hi_i) =
-                        dst_info.int_range().map_or((i64::MIN, i64::MAX), |(l, h)| {
-                            (
-                                i64::try_from(l).unwrap_or(i64::MIN),
-                                i64::try_from(h).unwrap_or(i64::MAX),
-                            )
-                        });
-                    let lo = self.emit_const(&mut cursor.insts, Constant::I64(lo_i));
-                    let hi = self.emit_const(&mut cursor.insts, Constant::I64(hi_i));
-                    let imp = self.imports.inf_to_int();
-                    let raw =
-                        self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, lo, hi], Ty::I64);
-                    self.emit_inf_store_status_trap(cursor, completed, ptr, conv, *dst_info);
-                    let out =
-                        self.finish_scalar_to_dst(cursor, completed, raw, i64_info(), *dst_info);
-                    LoweredValue::Scalar(out, *dst_info)
-                }
-            }
-            _ => return Err(refuse("inf-convert", &self.name)),
-        };
-        self.write_optional_dest(destination, out, cursor, completed)?;
-        Ok(true)
-    }
-
-    fn emit_inf_store_status_trap(
-        &mut self,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-        inf_ptr: ValId,
-        conv: &MirConversion,
-        dst_info: ScalarInfo,
-    ) {
-        let status_imp = self.imports.numeric_parse_status();
-        let status = self.call_rt_import_val(&mut cursor.insts, status_imp, &[], Ty::I32);
-        let zero = self.emit_const(&mut cursor.insts, Constant::I32(0));
-        let failed = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, status, zero);
-        let marker = if dst_info.is_unsigned() {
-            format!("u{}", dst_info.bit_width)
-        } else {
-            format!("i{}", dst_info.bit_width)
-        };
-        let suffix = conv.store.as_ref().map_or_else(
-            || format!(" -> {marker} (integer overflow)"),
-            |site| {
-                let slot = site
-                    .slot
-                    .and_then(|sym| self.interner.map(|i| i.resolve(sym)));
-                let mut s = radix_mir::store_trap::store_trap_suffix(site, slot, &marker, false);
-                s.push_str(" (integer overflow)");
-                s
-            },
-        );
-        let suffix_data = self.data.intern_raw_utf8(&suffix);
-        let suffix_len = i64::try_from(suffix.len()).unwrap_or(0);
-        let trap_bb = self.alloc_block();
-        let cont_bb = self.alloc_block();
-        completed.push(Block {
-            id: cursor.cur_bb_id,
-            hint: BlockHint::Normal,
-            params: std::mem::take(&mut cursor.cur_bb_params),
-            insts: std::mem::take(&mut cursor.insts),
-            term: Term::Branch {
-                cond: failed,
-                then_bb: trap_bb,
-                then_args: vec![],
-                else_bb: cont_bb,
-                else_args: vec![],
-            },
-        });
-        let mut trap_insts = Vec::new();
-        let s_ptr = self.emit_data_addr(&mut trap_insts, suffix_data);
-        let s_len = self.emit_const(&mut trap_insts, Constant::I64(suffix_len));
-        let uns = self.emit_const(
-            &mut trap_insts,
-            Constant::I8(i8::from(dst_info.is_unsigned())),
-        );
-        let trap_imp = self.imports.inf_trap_store();
-        self.call_rt_import_void(&mut trap_insts, trap_imp, &[inf_ptr, s_ptr, s_len, uns]);
-        completed.push(Block {
-            id: trap_bb,
-            hint: BlockHint::Cold,
-            params: vec![],
-            insts: trap_insts,
-            term: Term::Trap {
-                kind: TrapKind::StoreOverflow,
-                site: 0,
-            },
-        });
-        cursor.cur_bb_id = cont_bb;
-        cursor.block_vals.clear();
-    }
-
     fn try_lower_rational_convert(
         &mut self,
         destination: &Option<MirPlace>,
@@ -3541,6 +3318,9 @@ impl FnLowerer<'_> {
         Ok(true)
     }
 }
+
+#[path = "inf_convert.rs"]
+mod inf_convert;
 
 #[cfg(test)]
 #[path = "numerics_test.rs"]

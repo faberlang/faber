@@ -713,11 +713,16 @@ fn numeric_conversions_read_parse_status_immediately_and_trap() {
                 stmt(MirStatementKind::RuntimeCall {
                     destination: Some(MirPlace::local(MirLocalId(1))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Convert(conv(
-                            inf_ty,
-                            int_ty,
-                            MirConversionFlavor::Runtime,
-                        )),
+                        intrinsic: MirIntrinsic::Convert({
+                            let mut c = conv(inf_ty, int_ty, MirConversionFlavor::Runtime);
+                            c.store = Some(radix_hir::HirStoreSite {
+                                kind: radix_hir::HirStoreKind::Declaration,
+                                slot: None,
+                                inferred_from: None,
+                                inferred_text: None,
+                            });
+                            c
+                        }),
                         args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                         return_ty: int_ty,
                     },
@@ -1710,11 +1715,16 @@ fn dec_and_inf_store_traps_emit_raw_utf8_suffix_without_length_prefix() {
                 stmt(MirStatementKind::RuntimeCall {
                     destination: Some(MirPlace::local(MirLocalId(1))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Convert(conv(
-                            inf_ty,
-                            i32_ty,
-                            MirConversionFlavor::Runtime,
-                        )),
+                        intrinsic: MirIntrinsic::Convert({
+                            let mut c = conv(inf_ty, i32_ty, MirConversionFlavor::Runtime);
+                            c.store = Some(radix_hir::HirStoreSite {
+                                kind: radix_hir::HirStoreKind::Declaration,
+                                slot: None,
+                                inferred_from: None,
+                                inferred_text: None,
+                            });
+                            c
+                        }),
                         args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                         return_ty: i32_ty,
                     },
@@ -1742,7 +1752,7 @@ fn dec_and_inf_store_traps_emit_raw_utf8_suffix_without_length_prefix() {
         );
         let text = std::str::from_utf8(&obj.bytes).expect("suffix must be valid UTF-8");
         assert!(
-            text.contains(" -> i32 (integer overflow)"),
+            text.contains("does not fit in `i32`") && text.contains("(integer overflow)"),
             "unexpected suffix: {text:?}"
         );
     }
@@ -2927,4 +2937,987 @@ fn interval_new_narrows_i128_bounds_to_i64() {
     let lir = make_lir(types, interner, func);
     validate(&lir).expect("interval_new with i128 bounds must validate");
     assert!(has_import(&lir, "__faber_rt_v1_interval_new"));
+}
+
+// ---------------------------------------------------------------------------
+// Wave 7A: `inf` store policies, `valor -> inf`, `inf <-> bytes/list<b8>`,
+// `inf -> BoundedAscii via hex`, recovery/error channels, and `list<u64>.sum() -> inf`.
+// ---------------------------------------------------------------------------
+
+struct Wave7InfHost {
+    infs: Vec<i128>,
+    parse_status: i32,
+    last_trap_suffix: Option<String>,
+    last_trap_status: Option<i32>,
+    last_trap_msg: Option<String>,
+    values: Vec<Option<i128>>,
+    bytes_bufs: Vec<Vec<u8>>,
+    lists: Vec<Vec<i64>>,
+}
+
+impl Wave7InfHost {
+    fn new() -> Self {
+        Self {
+            infs: Vec::new(),
+            parse_status: 0,
+            last_trap_suffix: None,
+            last_trap_status: None,
+            last_trap_msg: None,
+            values: Vec::new(),
+            bytes_bufs: Vec::new(),
+            lists: Vec::new(),
+        }
+    }
+
+    fn alloc_inf(&mut self, v: i128) -> u64 {
+        let id = self.infs.len() as u64 + 0x1000;
+        self.infs.push(v);
+        id
+    }
+
+    fn get_inf(&self, ptr: u64) -> i128 {
+        self.infs[(ptr - 0x1000) as usize]
+    }
+
+    fn read_raw_utf8(mem: &radix_lir_oracle::OracleMemory, ptr: u64, len: i64) -> String {
+        let bytes = mem.read(ptr, len as usize).expect("valid utf8 bytes");
+        String::from_utf8(bytes.to_vec()).expect("utf8")
+    }
+
+    fn read_len_prefixed_bytes(mem: &radix_lir_oracle::OracleMemory, ptr: u64) -> Vec<u8> {
+        let len_bytes = mem.read(ptr, 8).expect("len bytes");
+        let len = i64::from_le_bytes(len_bytes.try_into().unwrap()) as usize;
+        mem.read(ptr + 8, len).expect("payload bytes").to_vec()
+    }
+
+    fn write_len_prefixed_bytes(mem: &mut radix_lir_oracle::OracleMemory, data: &[u8]) -> u64 {
+        let total = 8 + data.len();
+        let ptr = mem.alloc_bytes(total, 8);
+        mem.write(ptr, &(data.len() as i64).to_le_bytes())
+            .expect("store len");
+        mem.write(ptr + 8, data).expect("store bytes");
+        ptr
+    }
+
+    fn encode_twos_complement(val: i128, big_endian: bool) -> Vec<u8> {
+        let mut le = val.to_le_bytes().to_vec();
+        while le.len() > 1 {
+            let last = *le.last().unwrap();
+            let prev = le[le.len() - 2];
+            if (last == 0 && (prev & 0x80) == 0) || (last == 0xff && (prev & 0x80) != 0) {
+                le.pop();
+            } else {
+                break;
+            }
+        }
+        if big_endian {
+            le.reverse();
+        }
+        le
+    }
+
+    fn decode_twos_complement(bytes: &[u8], big_endian: bool) -> i128 {
+        if bytes.is_empty() {
+            return 0;
+        }
+        let mut le = bytes.to_vec();
+        if big_endian {
+            le.reverse();
+        }
+        let fill = if (*le.last().unwrap() & 0x80) != 0 {
+            0xff
+        } else {
+            0x00
+        };
+        while le.len() < 16 {
+            le.push(fill);
+        }
+        let mut arr = [0u8; 16];
+        arr.copy_from_slice(&le[..16]);
+        i128::from_le_bytes(arr)
+    }
+}
+
+impl radix_lir_oracle::RuntimeHost for Wave7InfHost {
+    fn call_import(
+        &mut self,
+        import: &radix_lir::Import,
+        args: &[radix_lir::semantics::Scalar],
+        mem: &mut radix_lir_oracle::OracleMemory,
+    ) -> Result<Option<radix_lir::semantics::Scalar>, radix_lir::TrapKind> {
+        use radix_lir::semantics::Scalar;
+        match import.name.as_str() {
+            "__faber_rt_v1_arena_alloc" => {
+                let [Scalar::Ptr(_), Scalar::I64(size), Scalar::I64(align)] = args else {
+                    panic!("bad arena_alloc args: {args:?}");
+                };
+                Ok(Some(Scalar::Ptr(
+                    mem.alloc_bytes(*size as usize, *align as usize),
+                )))
+            }
+            "__faber_rt_v1_inf_int" => {
+                let [Scalar::Ptr(_), Scalar::I64(v)] = args else {
+                    panic!("bad inf_int args: {args:?}");
+                };
+                Ok(Some(Scalar::Ptr(self.alloc_inf(i128::from(*v)))))
+            }
+            "__faber_rt_v1_inf_wide" => {
+                let [Scalar::Ptr(_), Scalar::I64(lo), Scalar::I64(hi)] = args else {
+                    panic!("bad inf_wide args: {args:?}");
+                };
+                let v = ((*hi as i128) << 64) | ((*lo as u64) as i128);
+                Ok(Some(Scalar::Ptr(self.alloc_inf(v))))
+            }
+            "__faber_rt_v1_inf_digits" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(txt_ptr)] = args else {
+                    panic!("bad inf_digits args: {args:?}");
+                };
+                let bytes = Self::read_len_prefixed_bytes(mem, *txt_ptr);
+                let s = String::from_utf8(bytes).expect("digits utf8");
+                let v = s.parse::<i128>().expect("digits i128");
+                Ok(Some(Scalar::Ptr(self.alloc_inf(v))))
+            }
+            "__faber_rt_v1_inf_binary" => {
+                let [
+                    Scalar::Ptr(_),
+                    Scalar::Ptr(a),
+                    Scalar::Ptr(b),
+                    Scalar::I32(op),
+                ] = args
+                else {
+                    panic!("bad inf_binary args: {args:?}");
+                };
+                let lhs = self.get_inf(*a);
+                let rhs = self.get_inf(*b);
+                let out = match *op {
+                    0 => lhs + rhs,
+                    1 => lhs - rhs,
+                    2 => lhs * rhs,
+                    3 => lhs.div_euclid(rhs),
+                    4 => lhs.rem_euclid(rhs),
+                    _ => panic!("unexpected op {op}"),
+                };
+                Ok(Some(Scalar::Ptr(self.alloc_inf(out))))
+            }
+            "__faber_rt_v1_inf_shift" => {
+                let [
+                    Scalar::Ptr(_),
+                    Scalar::Ptr(a),
+                    Scalar::Ptr(b),
+                    Scalar::I32(dir),
+                ] = args
+                else {
+                    panic!("bad inf_shift args: {args:?}");
+                };
+                let v = self.get_inf(*a);
+                let c = self.get_inf(*b) as u32;
+                let out = if *dir == 0 {
+                    v.checked_shl(c).unwrap_or(0)
+                } else {
+                    v.checked_shr(c).unwrap_or(0)
+                };
+                Ok(Some(Scalar::Ptr(self.alloc_inf(out))))
+            }
+            "__faber_rt_v1_inf_compare" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(a), Scalar::Ptr(b)] = args else {
+                    panic!("bad inf_compare args: {args:?}");
+                };
+                let ord = self.get_inf(*a).cmp(&self.get_inf(*b));
+                Ok(Some(Scalar::I32(match ord {
+                    std::cmp::Ordering::Less => -1,
+                    std::cmp::Ordering::Equal => 0,
+                    std::cmp::Ordering::Greater => 1,
+                })))
+            }
+            "__faber_rt_v1_inf_negative" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(a)] = args else {
+                    panic!("bad inf_negative args: {args:?}");
+                };
+                Ok(Some(Scalar::I8(i8::from(self.get_inf(*a) < 0))))
+            }
+            "__faber_rt_v1_inf_to_int" => {
+                let [
+                    Scalar::Ptr(_),
+                    Scalar::Ptr(a),
+                    Scalar::I64(lo),
+                    Scalar::I64(hi),
+                ] = args
+                else {
+                    panic!("bad inf_to_int args: {args:?}");
+                };
+                let v = self.get_inf(*a);
+                if v >= i128::from(*lo) && v <= i128::from(*hi) {
+                    self.parse_status = 0;
+                    Ok(Some(Scalar::I64(v as i64)))
+                } else {
+                    self.parse_status = 6;
+                    Ok(Some(Scalar::I64(0)))
+                }
+            }
+            "__faber_rt_v1_inf_to_u64" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(a)] = args else {
+                    panic!("bad inf_to_u64 args: {args:?}");
+                };
+                let v = self.get_inf(*a);
+                if let Ok(u) = u64::try_from(v) {
+                    self.parse_status = 0;
+                    Ok(Some(Scalar::I64(u.cast_signed())))
+                } else {
+                    self.parse_status = 6;
+                    Ok(Some(Scalar::I64(0)))
+                }
+            }
+            "__faber_rt_v1_inf_from_float" => {
+                let [Scalar::Ptr(_), Scalar::F64(f), Scalar::I32(_mode)] = args else {
+                    panic!("bad inf_from_float args: {args:?}");
+                };
+                if !f.is_finite() {
+                    self.parse_status = 7;
+                    Ok(Some(Scalar::Ptr(0)))
+                } else {
+                    self.parse_status = 0;
+                    Ok(Some(Scalar::Ptr(self.alloc_inf(f.trunc() as i128))))
+                }
+            }
+            "__faber_rt_v1_inf_parse" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(txt_ptr), Scalar::I32(radix)] = args else {
+                    panic!("bad inf_parse args: {args:?}");
+                };
+                let s = String::from_utf8(Self::read_len_prefixed_bytes(mem, *txt_ptr)).unwrap();
+                match i128::from_str_radix(&s, *radix as u32) {
+                    Ok(v) => {
+                        self.parse_status = 0;
+                        Ok(Some(Scalar::Ptr(self.alloc_inf(v))))
+                    }
+                    Err(_) => {
+                        self.parse_status = 1;
+                        Ok(Some(Scalar::Ptr(0)))
+                    }
+                }
+            }
+            "__faber_rt_v1_inf_unbox" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(vp)] = args else {
+                    panic!("bad inf_unbox args: {args:?}");
+                };
+                if *vp == 0 {
+                    return Ok(Some(Scalar::Ptr(0)));
+                }
+                match self.values[(*vp - 0x4000) as usize] {
+                    Some(v) => Ok(Some(Scalar::Ptr(self.alloc_inf(v)))),
+                    None => Ok(Some(Scalar::Ptr(0))),
+                }
+            }
+            "__faber_rt_v1_inf_to_bytes" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(p), Scalar::I32(be)] = args else {
+                    panic!("bad inf_to_bytes args: {args:?}");
+                };
+                let data = Self::encode_twos_complement(self.get_inf(*p), *be != 0);
+                let ptr = Self::write_len_prefixed_bytes(mem, &data);
+                self.bytes_bufs.push(data);
+                Ok(Some(Scalar::Ptr(ptr)))
+            }
+            "__faber_rt_v1_inf_from_bytes" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(bp), Scalar::I32(be)] = args else {
+                    panic!("bad inf_from_bytes args: {args:?}");
+                };
+                let data = Self::read_len_prefixed_bytes(mem, *bp);
+                let v = Self::decode_twos_complement(&data, *be != 0);
+                Ok(Some(Scalar::Ptr(self.alloc_inf(v))))
+            }
+            "__faber_rt_v1_array_new" => {
+                let [Scalar::Ptr(_), Scalar::I32(_kind)] = args else {
+                    panic!("bad array_new args: {args:?}");
+                };
+                let id = self.lists.len() as u64 + 0x7000;
+                self.lists.push(Vec::new());
+                Ok(Some(Scalar::Ptr(id)))
+            }
+            "__faber_rt_v1_array_push" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(arr), Scalar::I64(elem)] = args else {
+                    panic!("bad array_push args: {args:?}");
+                };
+                self.lists[(*arr - 0x7000) as usize].push(*elem);
+                Ok(Some(Scalar::Ptr(*arr)))
+            }
+            "__faber_rt_v1_array_length" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(arr)] = args else {
+                    panic!("bad array_length args: {args:?}");
+                };
+                Ok(Some(Scalar::I64(
+                    self.lists[(*arr - 0x7000) as usize].len() as i64,
+                )))
+            }
+            "__faber_rt_v1_array_get" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(arr), Scalar::I64(idx)] = args else {
+                    panic!("bad array_get args: {args:?}");
+                };
+                Ok(Some(Scalar::I64(
+                    self.lists[(*arr - 0x7000) as usize][*idx as usize],
+                )))
+            }
+            "__faber_rt_v1_numeric_parse_status" => Ok(Some(Scalar::I32(self.parse_status))),
+            "__faber_rt_v1_inf_trap_store" => {
+                let [
+                    Scalar::Ptr(_),
+                    Scalar::Ptr(_),
+                    Scalar::Ptr(s_ptr),
+                    Scalar::I64(s_len),
+                    Scalar::I8(_),
+                ] = args
+                else {
+                    panic!("bad inf_trap_store args: {args:?}");
+                };
+                self.last_trap_suffix = Some(Self::read_raw_utf8(mem, *s_ptr, *s_len));
+                Ok(None)
+            }
+            "__faber_rt_v1_trap_conversion_status" => {
+                let [Scalar::Ptr(_), Scalar::I32(status)] = args else {
+                    panic!("bad trap_conversion_status args: {args:?}");
+                };
+                self.last_trap_status = Some(*status);
+                Ok(None)
+            }
+            "__faber_rt_v1_trap" => {
+                let [Scalar::Ptr(_), Scalar::Ptr(msg_ptr), Scalar::I32(_kind)] = args else {
+                    panic!("bad trap args: {args:?}");
+                };
+                let bytes = Self::read_len_prefixed_bytes(mem, *msg_ptr);
+                self.last_trap_msg = Some(String::from_utf8(bytes).unwrap());
+                Ok(None)
+            }
+            other => panic!("unexpected import `{other}` in Wave7InfHost"),
+        }
+    }
+}
+
+fn roundtrip_and_run_wave7(
+    lir: &radix_lir::Program,
+    args: &[radix_lir::semantics::Scalar],
+    host: &mut Wave7InfHost,
+) -> radix_lir_oracle::Outcome {
+    let encoded = radix_lir::sexp::encode(lir).to_string_pretty();
+    let decoded = radix_lir::sexp::decode(&encoded).expect("decode schema-1 LIR");
+    let checked = validate(&decoded).expect("validate decoded LIR");
+    radix_lir_oracle::run(&checked, radix_lir::FuncId(0), args, host).expect("run decoded LIR")
+}
+
+fn make_inf_convert_lir(
+    digits: &str,
+    dst_ty_fn: fn(&mut TypeTable) -> radix_types::TypeId,
+    slot_name: Option<&str>,
+) -> radix_lir::Program {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let dst_id = dst_ty_fn(&mut types);
+    let inf_ty = MirType::semantic(inf_id);
+    let dst_ty = MirType::semantic(dst_id);
+    let mut c = conv(inf_ty, dst_ty, MirConversionFlavor::Runtime);
+    if let Some(name) = slot_name {
+        let slot = (!name.is_empty()).then(|| interner.intern(name));
+        c.store = Some(radix_hir::HirStoreSite {
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot,
+            inferred_from: None,
+            inferred_text: None,
+        });
+    }
+    let func = ret_fn(
+        vec![local(0, inf_ty, true), local(1, dst_ty, true)],
+        dst_ty,
+        vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: val(
+                    0,
+                    inf_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(digits.into()))),
+                ),
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(c),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: dst_ty,
+                },
+            }),
+        ],
+        Some(1),
+    );
+    make_lir(types, interner, func)
+}
+
+#[test]
+fn wave7_inf_wrapping_saturating_and_non_native_store_policies_execute() {
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::Outcome;
+    use radix_types::IntPolicy;
+
+    let run_case = |digits: &str, dst_ty_fn: fn(&mut TypeTable) -> radix_types::TypeId| -> i64 {
+        let lir = make_inf_convert_lir(digits, dst_ty_fn, None);
+        let mut host = Wave7InfHost::new();
+        match roundtrip_and_run_wave7(&lir, &[Scalar::Ptr(0)], &mut host) {
+            Outcome::Returned(vals) => match vals[0] {
+                Scalar::I8(v) => i64::from(v),
+                Scalar::I16(v) => i64::from(v),
+                Scalar::I32(v) => i64::from(v),
+                Scalar::I64(v) => v,
+                other => panic!("unexpected scalar {other:?}"),
+            },
+            other => panic!("expected return for {digits}, got {other:?}"),
+        }
+    };
+
+    assert_eq!(
+        run_case("300", |t| t.intern(Type::ModularWord(NumericWidth::U8))) as u8,
+        44
+    );
+    assert_eq!(
+        run_case("-5", |t| t.intern(Type::ModularWord(NumericWidth::U8))) as u8,
+        251
+    );
+    assert_eq!(
+        run_case("300", |t| t.intern(Type::SaturatingWord(NumericWidth::U8))) as u8,
+        255
+    );
+    assert_eq!(
+        run_case("-5", |t| t.intern(Type::SaturatingWord(NumericWidth::U8))) as u8,
+        0
+    );
+    assert_eq!(
+        run_case("200", |t| t
+            .intern(Type::ModularWord(NumericWidth::UnsignedBits(6)))) as u8,
+        8
+    );
+    assert_eq!(
+        run_case("200", |t| t
+            .intern(Type::ModularWord(NumericWidth::SignedBits(4)))) as i8,
+        -8
+    );
+    assert_eq!(
+        run_case("-200", |t| t
+            .intern(Type::ModularWord(NumericWidth::SignedBits(4)))) as i8,
+        -8
+    );
+    assert_eq!(
+        run_case("200", |t| t
+            .intern(Type::SaturatingWord(NumericWidth::UnsignedBits(6)))) as u8,
+        63
+    );
+    assert_eq!(
+        run_case("200", |t| t
+            .intern(Type::SaturatingWord(NumericWidth::SignedBits(4)))) as i8,
+        7
+    );
+    assert_eq!(
+        run_case("-200", |t| t
+            .intern(Type::SaturatingWord(NumericWidth::SignedBits(4)))) as i8,
+        -8
+    );
+    assert_eq!(
+        run_case("305", |t| t.intern(Type::RangedInt {
+            policy: IntPolicy::Wrapping,
+            width: NumericWidth::U16,
+            lo: 0,
+            hi: 99
+        })) as u16,
+        5
+    );
+    assert_eq!(
+        run_case("305", |t| t.intern(Type::RangedInt {
+            policy: IntPolicy::Saturating,
+            width: NumericWidth::U16,
+            lo: 0,
+            hi: 99
+        })) as u16,
+        99
+    );
+}
+
+#[test]
+fn wave7_inf_ranged_u64_high_and_explicit_narrowing_traps_execute() {
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::Outcome;
+    use radix_types::IntPolicy;
+
+    let lir = make_inf_convert_lir(
+        "9223372036854775807",
+        |t| {
+            t.intern(Type::RangedInt {
+                policy: IntPolicy::Trapping,
+                width: NumericWidth::U64,
+                lo: 9_223_372_036_854_775_808,
+                hi: 18_446_744_073_709_551_615,
+            })
+        },
+        Some("value"),
+    );
+    let mut host = Wave7InfHost::new();
+    let outcome = roundtrip_and_run_wave7(&lir, &[Scalar::Ptr(0)], &mut host);
+    assert!(matches!(
+        outcome,
+        Outcome::Trapped {
+            kind: radix_lir::TrapKind::StoreOverflow,
+            ..
+        }
+    ));
+    let suffix = host.last_trap_suffix.expect("store trap suffix");
+    assert!(
+        suffix.contains("trapping<u64, 9223372036854775808‥18446744073709551616>"),
+        "unexpected suffix: {suffix}"
+    );
+
+    let lir = make_inf_convert_lir(
+        "128",
+        |t| t.sized_numeric(Primitive::Int, NumericWidth::I8),
+        None,
+    );
+    let mut host = Wave7InfHost::new();
+    let outcome = roundtrip_and_run_wave7(&lir, &[Scalar::Ptr(0)], &mut host);
+    assert!(matches!(
+        outcome,
+        Outcome::Trapped {
+            kind: radix_lir::TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    assert_eq!(host.last_trap_status, Some(6));
+}
+
+#[test]
+fn wave7_valor_float_text_to_inf_recovery_and_error_channels_execute() {
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::Outcome;
+
+    // 1. `valor ↦ inf ⊥ (-1)`: integer unboxes, non-integer recovers to -1
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let val_id = types.intern(Type::Primitive(Primitive::Value));
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let val_ty = MirType::semantic(val_id);
+        let inf_ty = MirType::semantic(inf_id);
+        let mut c = conv(val_ty, inf_ty, MirConversionFlavor::Runtime);
+        c.recovery = Some(MirOperand::Constant(MirConstant::Int(-1)));
+        let mut func = ret_fn(
+            vec![local(0, val_ty, true), local(1, inf_ty, true)],
+            inf_ty,
+            vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(c),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: inf_ty,
+                },
+            })],
+            Some(1),
+        );
+        func.params.push(radix_mir::MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: val_ty,
+            mode: radix_mir::MirParamMode::Owned,
+            span: Span::default(),
+        });
+        let lir = make_lir(types, interner, func);
+
+        let mut host = Wave7InfHost::new();
+        host.values.push(Some(18_446_744_073_709_551_616));
+        host.values.push(None);
+        let ok = roundtrip_and_run_wave7(&lir, &[Scalar::Ptr(0), Scalar::Ptr(0x4000)], &mut host);
+        let Outcome::Returned(vals) = ok else {
+            panic!("expected return, got {ok:?}");
+        };
+        let Scalar::Ptr(ptr) = vals[0] else {
+            panic!("expected ptr");
+        };
+        assert_eq!(host.get_inf(ptr), 18_446_744_073_709_551_616);
+
+        let fb = roundtrip_and_run_wave7(&lir, &[Scalar::Ptr(0), Scalar::Ptr(0x4001)], &mut host);
+        let Outcome::Returned(vals) = fb else {
+            panic!("expected return, got {fb:?}");
+        };
+        let Scalar::Ptr(ptr) = vals[0] else {
+            panic!("expected ptr");
+        };
+        assert_eq!(host.get_inf(ptr), -1);
+    }
+
+    // 2. `valor ↦ inf` with `textus` error channel returns Err("value to integer conversion failed")
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let val_id = types.intern(Type::Primitive(Primitive::Value));
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let str_id = types.intern(Type::Primitive(Primitive::String));
+        let val_ty = MirType::semantic(val_id);
+        let inf_ty = MirType::semantic(inf_id);
+        let str_ty = MirType::semantic(str_id);
+        let mut func = ret_fn(
+            vec![local(0, val_ty, true), local(1, inf_ty, true)],
+            inf_ty,
+            vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(conv(
+                        val_ty,
+                        inf_ty,
+                        MirConversionFlavor::Runtime,
+                    )),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: inf_ty,
+                },
+            })],
+            Some(1),
+        );
+        func.params.push(radix_mir::MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: val_ty,
+            mode: radix_mir::MirParamMode::Owned,
+            span: Span::default(),
+        });
+        func.error_ty = Some(str_ty);
+        let lir = make_lir(types, interner, func);
+        let encoded = radix_lir::sexp::encode(&lir).to_string_pretty();
+        let decoded = radix_lir::sexp::decode(&encoded).expect("decode");
+        validate(&decoded).expect("validate decoded error-channel LIR");
+        assert!(has_import(&decoded, "__faber_rt_v1_inf_unbox"));
+        let has_msg = decoded.data.iter().any(|obj| {
+            obj.bytes.len() > 8
+                && std::str::from_utf8(&obj.bytes[8..]) == Ok("value to integer conversion failed")
+        });
+        assert!(
+            has_msg,
+            "expected `value to integer conversion failed` data object in:\n{encoded}"
+        );
+        let has_err_ret = decoded.functions[0].blocks.iter().any(|b| {
+            b.hint == radix_lir::BlockHint::Cold
+                && matches!(&b.term, radix_lir::Term::Return { vals } if vals.len() == 2)
+        });
+        assert!(
+            has_err_ret,
+            "expected cold error return block in:\n{encoded}"
+        );
+    }
+
+    // 3. `float ↦ inf via trunc ⊥ 42`: NaN -> 42, -2.9 -> -2
+    {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let trunc_sym = interner.intern("trunc");
+        let f64_id = types.intern(Type::Primitive(Primitive::Float));
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let f64_ty = MirType::semantic(f64_id);
+        let inf_ty = MirType::semantic(inf_id);
+        let mut c = conv(f64_ty, inf_ty, MirConversionFlavor::Runtime);
+        c.params = vec![trunc_sym];
+        c.recovery = Some(MirOperand::Constant(MirConstant::Int(42)));
+        let mut func = ret_fn(
+            vec![local(0, f64_ty, true), local(1, inf_ty, true)],
+            inf_ty,
+            vec![stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(c),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: inf_ty,
+                },
+            })],
+            Some(1),
+        );
+        func.params.push(radix_mir::MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: f64_ty,
+            mode: radix_mir::MirParamMode::Owned,
+            span: Span::default(),
+        });
+        let lir = make_lir(types, interner, func);
+        let mut host = Wave7InfHost::new();
+        let nan_out =
+            roundtrip_and_run_wave7(&lir, &[Scalar::Ptr(0), Scalar::F64(f64::NAN)], &mut host);
+        let Outcome::Returned(vals) = nan_out else {
+            panic!("expected return");
+        };
+        let Scalar::Ptr(p) = vals[0] else {
+            panic!("ptr")
+        };
+        assert_eq!(host.get_inf(p), 42);
+
+        let neg_out =
+            roundtrip_and_run_wave7(&lir, &[Scalar::Ptr(0), Scalar::F64(-2.9)], &mut host);
+        let Outcome::Returned(vals) = neg_out else {
+            panic!("expected return");
+        };
+        let Scalar::Ptr(p) = vals[0] else {
+            panic!("ptr")
+        };
+        assert_eq!(host.get_inf(p), -2);
+    }
+}
+
+#[test]
+fn wave7_inf_bytes_list_roundtrip_and_ascii_hex_handoff() {
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::Outcome;
+
+    // 1. `inf -> list<b8> via be -> inf via be` round-trip for -129 (`[0xff, 0x7f]`)
+    {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let be_sym = interner.intern("be");
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let b8_id = types.intern(Type::Bits(BitsWidth::B8));
+        let list_b8_id = types.intern(Type::Array(b8_id));
+        let inf_ty = MirType::semantic(inf_id);
+        let list_b8_ty = MirType::semantic(list_b8_id);
+        let mut to_be = conv(inf_ty, list_b8_ty, MirConversionFlavor::Runtime);
+        to_be.params = vec![be_sym];
+        let mut from_be = conv(list_b8_ty, inf_ty, MirConversionFlavor::Runtime);
+        from_be.params = vec![be_sym];
+        let func = ret_fn(
+            vec![
+                local(0, inf_ty, true),
+                local(1, list_b8_ty, true),
+                local(2, inf_ty, true),
+            ],
+            inf_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        inf_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-129))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(to_be),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: list_b8_ty,
+                    },
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(2))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(from_be),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                        return_ty: inf_ty,
+                    },
+                }),
+            ],
+            Some(2),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_inf_to_bytes"));
+        assert!(has_import(&lir, "__faber_rt_v1_inf_from_bytes"));
+        let mut host = Wave7InfHost::new();
+        let out = roundtrip_and_run_wave7(&lir, &[Scalar::Ptr(0)], &mut host);
+        let Outcome::Returned(vals) = out else {
+            panic!("expected return, got {out:?}");
+        };
+        let Scalar::Ptr(p) = vals[0] else {
+            panic!("ptr")
+        };
+        assert_eq!(host.get_inf(p), -129);
+        assert_eq!(host.lists[0], vec![0xff, 0x7f]);
+    }
+
+    // 2. `inf -> ascii[17] via hex` hands off to `extra_converts::xconv_pack_ascii`
+    {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let hex_sym = interner.intern("hex");
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let cap17 = types.intern_index(IndexExpr::Literal(17));
+        let ascii17_id = types.intern(Type::BoundedAscii { capacity: cap17 });
+        let inf_ty = MirType::semantic(inf_id);
+        let ascii17_ty = MirType::semantic(ascii17_id);
+        let mut c = conv(inf_ty, ascii17_ty, MirConversionFlavor::Runtime);
+        c.params = vec![hex_sym];
+        let func = ret_fn(
+            vec![local(0, inf_ty, true), local(1, ascii17_ty, true)],
+            ascii17_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        inf_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                            "18446744073709551616".into(),
+                        ))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(c),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: ascii17_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_inf_pack"));
+    }
+}
+
+#[test]
+fn wave7_u64_list_sum_returning_inf_uses_wide_sum() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let u64_id = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    let list_u64_id = types.intern(Type::Array(u64_id));
+    let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let list_u64_ty = MirType::semantic(list_u64_id);
+    let inf_ty = MirType::semantic(inf_id);
+    let mut func = ret_fn(
+        vec![local(0, list_u64_ty, true), local(1, inf_ty, true)],
+        inf_ty,
+        vec![stmt(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Sum),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                return_ty: inf_ty,
+            },
+        })],
+        Some(1),
+    );
+    func.params.push(radix_mir::MirParam {
+        local: MirLocalId(0),
+        name: None,
+        ty: list_u64_ty,
+        mode: radix_mir::MirParamMode::Owned,
+        span: Span::default(),
+    });
+    let lir = make_lir(types, interner, func);
+    assert!(has_import(&lir, "__faber_rt_v1_array_sum_wide"));
+    assert!(has_import(&lir, "__faber_rt_v1_wide_hi"));
+    assert!(has_import(&lir, "__faber_rt_v1_inf_wide"));
+}
+
+#[test]
+fn wave7_trapping_inf_to_u8_no_double_trunc_and_nonzero_saturating_range_execute() {
+    use radix_lir::semantics::Scalar;
+    use radix_lir_oracle::Outcome;
+    use radix_types::IntPolicy;
+
+    let run_inf_to = |digits: &str,
+                      dst_ty_fn: fn(&mut TypeTable) -> radix_types::TypeId,
+                      is_store: bool|
+     -> (Outcome, Wave7InfHost) {
+        let lir = make_inf_convert_lir(digits, dst_ty_fn, is_store.then_some(""));
+        // Assert no invalid same-width `Trunc` (`Ty::I8 -> Ty::I8`, etc.) exists anywhere.
+        for f in &lir.functions {
+            for b in &f.blocks {
+                for inst in &b.insts {
+                    if let radix_lir::Op::Convert {
+                        op: radix_lir::ConvertOp::Trunc,
+                        src,
+                        dst,
+                    } = &inst.op
+                    {
+                        let src_ty = f
+                            .blocks
+                            .iter()
+                            .flat_map(|bb| bb.insts.iter())
+                            .flat_map(|i| i.results.iter())
+                            .find(|(id, _)| id == src)
+                            .map(|(_, ty)| *ty);
+                        assert_ne!(
+                            src_ty,
+                            Some(*dst),
+                            "found invalid same-width Trunc({dst:?} -> {dst:?})"
+                        );
+                    }
+                }
+            }
+        }
+        let mut host = Wave7InfHost::new();
+        let out = roundtrip_and_run_wave7(&lir, &[Scalar::Ptr(0)], &mut host);
+        (out, host)
+    };
+
+    // 1. Trapping `inf -> u8`: in-range 200 succeeds without double Trunc; 300 traps.
+    let (ok_out, _) = run_inf_to(
+        "200",
+        |t| t.sized_numeric(Primitive::Int, NumericWidth::U8),
+        false,
+    );
+    assert_eq!(
+        ok_out,
+        Outcome::Returned(vec![Scalar::I8(200u8.cast_signed())])
+    );
+
+    let (trap_out, host) = run_inf_to(
+        "300",
+        |t| t.sized_numeric(Primitive::Int, NumericWidth::U8),
+        false,
+    );
+    assert!(matches!(
+        trap_out,
+        Outcome::Trapped {
+            kind: radix_lir::TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    assert_eq!(host.last_trap_status, Some(6));
+
+    let (store_trap_out, store_host) = run_inf_to(
+        "300",
+        |t| t.sized_numeric(Primitive::Int, NumericWidth::U8),
+        true,
+    );
+    assert!(matches!(
+        store_trap_out,
+        Outcome::Trapped {
+            kind: radix_lir::TrapKind::StoreOverflow,
+            ..
+        }
+    ));
+    assert!(
+        store_host
+            .last_trap_suffix
+            .as_deref()
+            .is_some_and(|s| s.contains("u8")),
+        "unexpected suffix: {:?}",
+        store_host.last_trap_suffix
+    );
+
+    // 2. Non-zero-straddling saturating ranges clamp to the nearer bound (not chosen by sign).
+    let (pos_clamp, _) = run_inf_to(
+        "5",
+        |t| {
+            t.intern(Type::RangedInt {
+                policy: IntPolicy::Saturating,
+                width: NumericWidth::I32,
+                lo: 10,
+                hi: 20,
+            })
+        },
+        false,
+    );
+    assert_eq!(pos_clamp, Outcome::Returned(vec![Scalar::I32(10)]));
+
+    let (neg_clamp, _) = run_inf_to(
+        "-5",
+        |t| {
+            t.intern(Type::RangedInt {
+                policy: IntPolicy::Saturating,
+                width: NumericWidth::I32,
+                lo: -20,
+                hi: -10,
+            })
+        },
+        false,
+    );
+    assert_eq!(neg_clamp, Outcome::Returned(vec![Scalar::I32(-10)]));
 }
