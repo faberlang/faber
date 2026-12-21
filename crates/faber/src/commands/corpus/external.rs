@@ -652,6 +652,7 @@ struct EmitRoute {
 struct Emitted {
     code: String,
     object_bytes: Option<Vec<u8>>,
+    emit_stderr: Vec<u8>,
     emit_ms: f64,
     emit_command: Value,
     artifact: PathBuf,
@@ -769,6 +770,7 @@ fn run_case(
         &mut row,
         &mut artifact,
         &mut package_linked,
+        &emitted.emit_stderr,
         build_total_ms,
     );
     row
@@ -889,10 +891,10 @@ fn emit_case(ctx: &CaseCtx<'_>, route: &EmitRoute, emitting: Instant) -> Result<
     // through the same recipe build (and run) as a single-file emit.
     let mut package_linked = false;
     let mut package_modules: Vec<PathBuf> = Vec::new();
-    let (emitted_code, emit_ms, emit_command) = if route.thread_sweep {
+    let (emitted_code, emit_stderr, emit_ms, emit_command) = if route.thread_sweep {
         // The run loop below emits per count with the count fixed; nothing has
         // been emitted yet.
-        (String::new(), 0.0, Value::Null)
+        (String::new(), Vec::new(), 0.0, Value::Null)
     } else if route.package_build {
         let out_dir = if target == "python" {
             case_dir.join("python-build")
@@ -1011,6 +1013,7 @@ fn emit_case(ctx: &CaseCtx<'_>, route: &EmitRoute, emitting: Instant) -> Result<
         }
         (
             package_code,
+            output.stderr,
             emit_ms,
             json!({"argv":build_args,"cwd":case_dir}),
         )
@@ -1045,8 +1048,10 @@ fn emit_case(ctx: &CaseCtx<'_>, route: &EmitRoute, emitting: Instant) -> Result<
             row["timing_ms"]["emit"] = json!(emit_ms);
             return Err(row);
         }
+        let emit_stderr = format_api_emit_stderr(case, &compilation.diagnostics);
         (
             emitted_code,
+            emit_stderr,
             emit_ms,
             json!({"api_target":api_target.as_str(),"input":case.input}),
         )
@@ -1100,11 +1105,17 @@ fn emit_case(ctx: &CaseCtx<'_>, route: &EmitRoute, emitting: Instant) -> Result<
             return Err(row);
         }
         let code = String::from_utf8_lossy(&output.stdout).into_owned();
-        (code, emit_ms, json!({"argv":emit_args,"cwd":case.dir}))
+        (
+            code,
+            output.stderr,
+            emit_ms,
+            json!({"argv":emit_args,"cwd":case.dir}),
+        )
     };
     Ok(Emitted {
         code: emitted_code,
         object_bytes,
+        emit_stderr,
         emit_ms,
         emit_command,
         artifact,
@@ -1230,12 +1241,14 @@ fn stage_and_build(
 
 /// Run the target command per thread count and judge the run against the
 /// goldens. Mutates the row in place; sweep artifacts land in `artifact`.
+#[allow(clippy::too_many_arguments)]
 fn run_and_judge(
     ctx: &CaseCtx<'_>,
     route: &EmitRoute,
     row: &mut Value,
     artifact: &mut PathBuf,
     package_linked: &mut bool,
+    initial_emit_stderr: &[u8],
     build_total_ms: &mut f64,
 ) {
     let case = ctx.case;
@@ -1261,6 +1274,7 @@ fn run_and_judge(
     let running = Instant::now();
     let mut runs = Vec::with_capacity(thread_counts.len());
     for threads in thread_counts {
+        let mut run_emit_stderr = initial_emit_stderr.to_vec();
         if let Some(threads) = threads
             && thread_sweep
         {
@@ -1290,11 +1304,14 @@ fn run_and_judge(
                         started,
                         library_home,
                     )
-                    .map(|(emit_ms, build_ms, emit_record)| SweptArtifact {
-                        emit_ms,
-                        build_ms,
-                        emit_record,
-                        linked_artifact: None,
+                    .map(|(emit_ms, build_ms, emit_record, emit_stderr)| {
+                        SweptArtifact {
+                            emit_ms,
+                            build_ms,
+                            emit_record,
+                            emit_stderr,
+                            linked_artifact: None,
+                        }
                     })
                 }
             };
@@ -1302,6 +1319,7 @@ fn run_and_judge(
                 Ok(sweep) => {
                     row["emit_command"] = sweep.emit_record;
                     row["timing_ms"]["emit"] = json!(sweep.emit_ms);
+                    run_emit_stderr = sweep.emit_stderr;
                     if !recipe.build.is_empty() {
                         row["timing_ms"]["build"] = json!(sweep.build_ms);
                         *build_total_ms += sweep.build_ms;
@@ -1425,15 +1443,15 @@ fn run_and_judge(
                 return;
             }
         }
-        runs.push((threads, argv, output, file_output));
+        runs.push((threads, argv, output, file_output, run_emit_stderr));
     }
     row["timing_ms"]["run"] = json!(ms(running));
-    let (first_threads, argv, output, file_output) = &runs[0];
+    let (first_threads, argv, output, file_output, first_emit_stderr) = &runs[0];
     let mut failure_threads = *first_threads;
     row["command"] = json!({"argv":argv,"cwd":case_dir});
     row["exit"] = json!(output.status.code());
     let comparing = Instant::now();
-    let (mut status, mut reason, mut refusal) = judge_phase(case, "run", output);
+    let (mut status, mut reason, mut refusal) = judge_run_phase(case, output, first_emit_stderr);
     let (judged, judged_reason) = file_output.judge(case, status, reason);
     status = judged;
     reason = judged_reason;
@@ -1445,7 +1463,7 @@ fn run_and_judge(
             reason.unwrap_or_else(|| "run did not pass".to_owned())
         ));
     }
-    for (threads, _, candidate, candidate_files) in runs.iter().skip(1) {
+    for (threads, _, candidate, candidate_files, candidate_emit_stderr) in runs.iter().skip(1) {
         let Some(threads) = threads else { continue };
         if super::thread_outputs_disagree(output, candidate) {
             status = "fail";
@@ -1457,7 +1475,7 @@ fn run_and_judge(
             break;
         }
         let (candidate_status, candidate_reason, candidate_refusal) =
-            judge_phase(case, "run", candidate);
+            judge_run_phase(case, candidate, candidate_emit_stderr);
         let (candidate_status, candidate_reason) =
             candidate_files.judge(case, candidate_status, candidate_reason);
         if candidate_status != "pass" {
@@ -1575,13 +1593,37 @@ fn retry_corpus_package_analysis(
     )
 }
 
+/// Render nonfatal compile diagnostics from an in-process API emission using the
+/// plain format that the CLI emit/build routes print to stderr.
+fn format_api_emit_stderr(case: &Case, diagnostics: &[radix::Diagnostic]) -> Vec<u8> {
+    if diagnostics.is_empty() {
+        return Vec::new();
+    }
+    let pack = faber_cli::package::load_locale_pack_for_input(&case.input, None)
+        .ok()
+        .flatten();
+    let mut rendered = String::new();
+    for diagnostic in diagnostics {
+        let text = pack
+            .as_ref()
+            .and_then(|pack| {
+                radix::module::diagnostics::render_plain_with_pack(diagnostic, pack).ok()
+            })
+            .unwrap_or_else(|| radix::module::diagnostics::render_plain(diagnostic));
+        rendered.push_str(&text);
+        rendered.push('\n');
+    }
+    rendered.into_bytes()
+}
+
 /// What one thread-sweep emit left behind: its timings, the emit command
-/// record for the row, and the linked artifact when the emit was a package
-/// build that produced one.
+/// record for the row, compile-phase stderr, and the linked artifact when the
+/// emit was a package build that produced one.
 struct SweptArtifact {
     emit_ms: f64,
     build_ms: f64,
     emit_record: Value,
+    emit_stderr: Vec<u8>,
     linked_artifact: Option<PathBuf>,
 }
 
@@ -1765,6 +1807,7 @@ fn package_build_for_thread_count(
         emit_ms,
         build_ms,
         emit_record,
+        emit_stderr: output.stderr,
         linked_artifact,
     })
 }
@@ -1787,12 +1830,12 @@ fn emit_build_for_thread_count(
     threads: u32,
     started: Instant,
     library_home: Option<&Path>,
-) -> Result<(f64, f64, Value), Value> {
+) -> Result<(f64, f64, Value, Vec<u8>), Value> {
     let case_dir = paths.case_dir;
     let workers = std::num::NonZeroU32::new(threads)
         .map(radix::module::driver::HostWorkerCount::Fixed)
         .unwrap_or(radix::module::driver::HostWorkerCount::RuntimeDefault);
-    let (emitted_code, emit_ms, emit_record) = match external_target(target) {
+    let (emitted_code, emit_stderr, emit_ms, emit_record) = match external_target(target) {
         Some(api_target) => {
             let emitting = Instant::now();
             let compilation = compile_api_emit_with_host_workers(
@@ -1811,8 +1854,10 @@ fn emit_build_for_thread_count(
                 return Err(row);
             };
             let code = radix::services::output_code(output);
+            let emit_stderr = format_api_emit_stderr(case, &compilation.diagnostics);
             (
                 code,
+                emit_stderr,
                 emit_ms,
                 json!({"api_target":api_target.as_str(),"input":case.input}),
             )
@@ -1870,7 +1915,12 @@ fn emit_build_for_thread_count(
                 return Err(row);
             }
             let code = String::from_utf8_lossy(&output.stdout).into_owned();
-            (code, emit_ms, json!({"argv":emit_args,"cwd":case_dir}))
+            (
+                code,
+                output.stderr,
+                emit_ms,
+                json!({"argv":emit_args,"cwd":case_dir}),
+            )
         }
     };
     let emitted_code = if target == "go" && !emitted_code.contains("func main()") {
@@ -1894,7 +1944,7 @@ fn emit_build_for_thread_count(
         ));
     }
     if recipe.build.is_empty() {
-        return Ok((emit_ms, 0.0, emit_record));
+        return Ok((emit_ms, 0.0, emit_record, emit_stderr));
     }
     let building = Instant::now();
     let build = run_command(&recipe.build, paths, case_dir, None, case.setup_timeout());
@@ -1921,7 +1971,7 @@ fn emit_build_for_thread_count(
         lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
         return Err(row);
     }
-    Ok((emit_ms, build_ms, emit_record))
+    Ok((emit_ms, build_ms, emit_record, emit_stderr))
 }
 
 fn record_run_error(case: &Case, error: RecipeCommandError, row: &mut Value) {
@@ -2287,11 +2337,7 @@ fn judge_api_emit_success(case: &Case) -> super::Verdict {
 /// Compare runtime output, or report a compile/build step without a target outcome pin.
 pub(super) fn judge_phase(case: &Case, phase: &str, output: &Output) -> super::Verdict {
     if phase == "run" {
-        if let Some(judged) = super::judge_reject_tokens(case, output) {
-            return judged;
-        }
-        let (status, reason) = judge_run_output(case, output);
-        return (status, reason, None);
+        return judge_run_phase(case, output, &[]);
     }
     let diagnostics = format!(
         "{}{}",
@@ -2327,6 +2373,14 @@ pub(super) fn judge_phase(case: &Case, phase: &str, output: &Output) -> super::V
     }
 }
 
+fn judge_run_phase(case: &Case, output: &Output, emit_stderr: &[u8]) -> super::Verdict {
+    if let Some(judged) = super::judge_reject_tokens(case, output) {
+        return judged;
+    }
+    let (status, reason) = judge_run_output_with_emit_stderr(case, output, emit_stderr);
+    (status, reason, None)
+}
+
 /// Compare a program run against the case's expected exit, goldens and
 /// fragments, whatever phase the case pins.
 ///
@@ -2340,7 +2394,19 @@ pub(super) fn judge_phase(case: &Case, phase: &str, output: &Output) -> super::V
 /// `stderr_contains` pins the target's trap diagnostic. The `stdout_contains`/`stderr_contains`
 /// fragments compare lossily decoded text. A missing expectation is a case failure,
 /// never a panic.
+#[cfg(any(test, feature = "corpus-rust"))]
 pub(super) fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<String>) {
+    judge_run_output_with_emit_stderr(case, output, &[])
+}
+
+/// Like [`judge_run_output`], while also letting compile-phase warning stderr
+/// satisfy `stderr_contains` fragments. Exact `stderr` goldens and sanitizer
+/// checks remain strictly scoped to the program's runtime stderr.
+pub(super) fn judge_run_output_with_emit_stderr(
+    case: &Case,
+    output: &Output,
+    emit_stderr: &[u8],
+) -> (&'static str, Option<String>) {
     if super::sanitizer_report(&String::from_utf8_lossy(&output.stderr)) {
         return ("fail", Some("sanitizer report on stderr".to_owned()));
     }
@@ -2398,12 +2464,16 @@ pub(super) fn judge_run_output(case: &Case, output: &Output) -> (&'static str, O
     {
         return ("fail", Some("stdout diagnostic mismatch".to_owned()));
     }
-    if expected
-        .stderr_contains
-        .iter()
-        .any(|fragment| !String::from_utf8_lossy(&output.stderr).contains(fragment))
-    {
-        return ("fail", Some("stderr diagnostic mismatch".to_owned()));
+    if !expected.stderr_contains.is_empty() {
+        let runtime_stderr = String::from_utf8_lossy(&output.stderr);
+        let emit_stderr = String::from_utf8_lossy(emit_stderr);
+        if expected
+            .stderr_contains
+            .iter()
+            .any(|fragment| !runtime_stderr.contains(fragment) && !emit_stderr.contains(fragment))
+        {
+            return ("fail", Some("stderr diagnostic mismatch".to_owned()));
+        }
     }
     ("pass", None)
 }

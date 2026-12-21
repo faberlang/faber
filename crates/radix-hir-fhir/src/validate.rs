@@ -2667,6 +2667,7 @@ fn validate_type_table_snapshot(
 /// There is no deliberate panic path when the companion snapshots are coherent.
 /// Recursive tree, type-form, and eligibility-graph walks have no depth limit;
 /// this is not a resource-exhaustion guard for arbitrary input.
+#[cfg(test)]
 pub(crate) fn validate_referential_integrity(
     artifact: &HirArtifact,
     type_count: usize,
